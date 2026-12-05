@@ -153,6 +153,50 @@ def test_sample_augmentation_keeps_explicit_role_seeds(data, engine, step_seed, 
         assert all(entry == [{"operator": type(role).__name__, "seed": seed} for role, seed in zip(config["transformers"], expected, strict=True)] for entry in recorded)
 
 
+@pytest.mark.parametrize(
+    "method",
+    ["augmentation.noise.gaussian_noise", "augmentation.environmental.temperature", "augmentation.wavelength.wavelength_shift"],
+    ids=["no-axis", "axis-required", "axis-optional"],
+)
+def test_batch_scope_augments_the_calibration_batch_once_with_the_role_seed(method):
+    """The qualified augmentation recipe: one seeded draw over the whole calibration batch, one origin per row."""
+    from nirs4all.data.dataset import SpectroDataset
+    from nirs4all.pipeline.config.context import ExecutionContext, RuntimeContext
+    from nirs4all.pipeline.steps.step_runner import StepRunner
+
+    rng = np.random.default_rng(5)
+    X, y = rng.normal(size=(10, 6)) + 2.0, rng.normal(size=10)
+    wavelengths = np.linspace(1100.0, 1150.0, 6)
+    train, test = {"partition": "train"}, {"partition": "test"}
+
+    def augmented(scope):
+        dataset = SpectroDataset("batch_scope")
+        dataset.add_samples(X[:8], train, headers=[str(v) for v in wavelengths], header_unit="nm")
+        dataset.add_samples(X[8:], test)
+        dataset.add_targets(y)
+        held_out = dataset.x(test).copy()
+        step = {"transformers": [roles.method_class(method)(seed=11)], "count": 1, "selection": "all", "variation_scope": scope}
+        runner = StepRunner(verbose=0)
+        runner.execute({"sample_augmentation": step}, dataset, ExecutionContext(), RuntimeContext(step_runner=runner))
+        rows, origins = dataset._indexer.x_indices(train), dataset._indexer.y_indices(train)
+        generated = rows != origins
+        np.testing.assert_array_equal(origins[generated], np.arange(8))
+        np.testing.assert_array_equal(dataset.y(train)[generated], dataset.y(train, include_augmented=False))
+        np.testing.assert_array_equal(dataset.x(test), held_out)
+        return dataset.x(train, include_augmented=False), dataset.x(train)[generated]
+
+    base, batch = augmented("batch")
+    role = roles.method_class(method)(seed=11)
+    axis = None if role.input_requirements()["axis"] == "none" else wavelengths
+    np.testing.assert_array_equal(batch, role.augment(base.astype(np.float64), axis=axis).astype(batch.dtype))
+    # The default "sample" scope is another recipe: row i is augmented alone with seed 11 + i.
+    rows = [roles.method_class(method)(seed=11 + i).augment(base[i : i + 1].astype(np.float64), axis=axis) for i in range(len(base))]
+    per_row = np.vstack(rows).astype(batch.dtype)
+    np.testing.assert_array_equal(augmented("sample")[1], per_row)
+    if method == "augmentation.noise.gaussian_noise":
+        assert not np.array_equal(per_row, batch)
+
+
 def test_role_token_round_trips_through_serialization():
     from nirs4all.pipeline.config.component_serialization import deserialize_component, serialize_component
 
