@@ -7,6 +7,7 @@ import polars as pl
 from nirs4all.data._indexer import (
     AugmentationTracker,
     IndexStore,
+    MixtureRecord,
     ParameterNormalizer,
     ProcessingManager,
     QueryBuilder,
@@ -262,6 +263,10 @@ class Indexer:
             base_condition = self._query_builder.build_base_samples_filter()
             return filtered_df.filter(base_condition).select(pl.col("origin")).to_series().to_numpy().astype(np.int32)
 
+        if self.has_mixtures:
+            # Mixture rows are selected only with both parents, as in x_indices.
+            rows = self.x_indices(selector, include_augmented=True, include_excluded=include_excluded)
+            return np.asarray(self.get_origins_for_samples(rows.tolist()), dtype=np.int32)
         # Include augmented samples: all origins are returned (with augmented samples mapped)
         return filtered_df.select(pl.col("origin")).to_series().to_numpy().astype(np.int32)
 
@@ -345,6 +350,33 @@ class Indexer:
     def get_origins_for_samples(self, sample_ids: list[int]) -> list[int | None]:
         """Resolve origins in input order, preserving duplicates and missing IDs."""
         return self._augmentation_tracker.get_origins_for_samples(sample_ids)
+
+    @property
+    def has_mixtures(self) -> bool:
+        """Whether generated mixture rows with a second parent exist."""
+        return bool(self._augmentation_tracker.mixtures)
+
+    def add_mixtures(self, sample_ids: list[int], partners: list[int], primary_weights: np.ndarray, targets: np.ndarray) -> None:
+        """Record the second parent, primary weight and mixed target of generated rows.
+
+        The rows must already be augmented rows whose ``origin`` is their primary
+        parent. A mixture row is then selected with its parents only when both
+        parents are selected, and reads its own target instead of its origin's.
+
+        Args:
+            sample_ids: Generated row IDs, in generation order.
+            partners: Second parent sample ID of each row.
+            primary_weights: Weight of each row's origin; the partner has ``1 - weight``.
+            targets: Mixed numeric target rows, shape ``(len(sample_ids), n_targets)``.
+        """
+        mixtures = self._augmentation_tracker.mixtures
+        for sample_id, partner, weight, target in zip(sample_ids, partners, primary_weights, targets, strict=True):
+            mixtures[int(sample_id)] = MixtureRecord(int(partner), float(weight), np.array(target, dtype=np.float64))
+
+    def mixture_records(self, sample_ids: list[int]) -> list[MixtureRecord | None]:
+        """Mixture record of each sample in input order; None for rows that are not mixtures."""
+        mixtures = self._augmentation_tracker.mixtures
+        return [mixtures.get(int(sample_id)) for sample_id in sample_ids]
 
     def replace_processings(self, source_processings: list[str], new_processings: list[str]) -> None:
         """

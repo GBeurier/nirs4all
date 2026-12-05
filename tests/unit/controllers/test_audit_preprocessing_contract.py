@@ -50,7 +50,9 @@ def test_mixup_refuses_before_mutating_labels_or_samples(kind, balanced):
     config = {"transformers": [FunctionTransformer(), operators[kind]], "selection": "all", "count": 2}
     if balanced:
         config.update(balance="y", max_factor=2)
-    with pytest.raises(RuntimeError, match="joint X/y mixing"):
+    # Native roles mix targets only in the single-role batch profile; this mixed step is refused before mutation.
+    refusal = "Supervised (Local)?Mixup requires" if "native" in kind else "joint X/y mixing"
+    with pytest.raises(RuntimeError, match=refusal):
         StepRunner(verbose=0).execute({"sample_augmentation": config}, dataset, ExecutionContext(), RuntimeContext())
     np.testing.assert_array_equal(dataset.x({}), before.x({}))
     np.testing.assert_array_equal(dataset.y({}), before.y({}))
@@ -78,7 +80,8 @@ def test_public_sample_augmentation_refuses_unmixed_targets(tmp_path, engine, ki
     dataset, _, _ = _dataset()
     before = deepcopy(dataset)
     pipeline = [{"sample_augmentation": {"transformers": [FunctionTransformer(), operator], "count": 2}}, KFold(2), Ridge()]
-    with pytest.raises((ValueError, RuntimeError), match="joint X/y mixing"):
+    refusal = "Supervised (Local)?Mixup requires" if engine == "legacy" and "native" in kind else "joint X/y mixing"
+    with pytest.raises((ValueError, RuntimeError), match=refusal):
         nirs4all.run(pipeline, dataset, engine=engine, workspace_path=tmp_path, refit=False, verbose=0, save_charts=False)
     np.testing.assert_array_equal(dataset.x({}), before.x({}))
     np.testing.assert_array_equal(dataset.y({}), before.y({}))

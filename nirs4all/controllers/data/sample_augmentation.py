@@ -158,9 +158,12 @@ class SampleAugmentationController(OperatorController):
             else:
                 transformers.append(as_augmenter(deserialize_component(t)))
 
-        # Validate the entire selection before any augmenter mutates the dataset.
-        for transformer in transformers:
-            TransformerMixinController.validate_target_preserving_operator(transformer)
+        # Validate the entire selection before any augmenter mutates the dataset. n4m Mixup roles
+        # mix targets with their rows and run through _execute_mixup.
+        mixup_roles = [self._mixup_role(transformer) for transformer in transformers]
+        for transformer, role in zip(transformers, mixup_roles, strict=True):
+            if role is None:
+                TransformerMixinController.validate_target_preserving_operator(transformer)
 
         # Seed priority: an explicit operator seed (an n4m role's ``seed`` included, see
         # as_augmenter) wins; the step-level random_state, which also drives selection, derives
@@ -178,6 +181,9 @@ class SampleAugmentationController(OperatorController):
             for raw in transformers_raw
         ]
 
+        if any(role is not None for role in mixup_roles):
+            return self._execute_mixup(config, transformers, variation_scopes, dataset, context)
+
         # Determine mode
         is_balanced = "balance" in config
 
@@ -185,6 +191,86 @@ class SampleAugmentationController(OperatorController):
             return self._execute_balanced(config, transformers, variation_scopes, dataset, context, runtime_context, loaded_binaries)
         else:
             return self._execute_standard(config, transformers, variation_scopes, dataset, context, runtime_context, loaded_binaries)
+
+    @staticmethod
+    def _mixup_role(transformer: Any) -> Any | None:
+        """The ``n4m.roles`` Mixup or LocalMixup role a sample augmenter runs, or None."""
+        role = transformer.role if isinstance(transformer, NativeRoleAugmenter) else None
+        if role is not None and type(role).__module__.startswith("n4m.roles") and type(role).__name__ in ("Mixup", "LocalMixup"):
+            return role
+        return None
+
+    def _execute_mixup(
+        self,
+        config: dict,
+        transformers: list,
+        variation_scopes: list[str],
+        dataset: 'SpectroDataset',
+        context: 'ExecutionContext',
+    ) -> tuple['ExecutionContext', list]:
+        """Mix spectra and targets of the training rows with one n4m Mixup or LocalMixup call.
+
+        Supported profile: a single role with an explicit seed (its own ``seed`` or the step
+        ``random_state``), ``count`` 1, ``selection`` "all" and ``variation_scope`` "batch", on a
+        single-source, single-processing regression dataset with numeric targets and no folds.
+        The owner method receives the non-excluded base training rows in index order with their
+        targets and returns the mixed rows, mixed targets, partner rows and primary weights of one
+        draw. Generated row ``i`` has input row ``i`` as origin (primary parent) and records its
+        partner, primary weight and mixed target: it is selected only together with both parents
+        and never inherits the origin's unmixed target. Every other shape is refused.
+        """
+        from sklearn.base import clone
+
+        from nirs4all.utils.operator_formatting import format_operator_with_params
+
+        transformer = transformers[0]
+        name = next(type(role).__name__ for role in map(self._mixup_role, transformers) if role is not None)
+        control =(len(transformers), "balance" in config, config.get("count", 1), config.get("selection", "random"), variation_scopes[0])
+        if control != (1, False, 1, "all", "batch"):
+            raise ValueError(
+                f"Supervised {name} requires a step with this single transformer, count 1, selection 'all' "
+                "and variation_scope 'batch', without balancing: one draw mixes the whole training batch."
+            )
+        if transformer.random_state is None:
+            raise ValueError(f"Supervised {name} requires an explicit seed (the role seed or the step random_state).")
+        if dataset.folds:
+            raise ValueError(
+                f"Supervised {name} cannot run after cross-validation folds are assigned: both parents of every "
+                "generated row must be in each fit's training population. Fold-local Mixup is unsupported."
+            )
+        if not dataset.is_regression:
+            raise ValueError(f"Supervised {name} requires a regression task: mixed class labels are not class labels.")
+        if context.state.y_processing != "numeric":
+            raise ValueError(f"Supervised {name} mixes numeric targets; target processing must not precede it.")
+        if dataset.n_sources != 1 or len(dataset.features_processings(0)) != 1:
+            raise ValueError(f"Supervised {name} requires a single source with a single processing.")
+
+        train = context.with_partition("train").selector
+        ids = np.asarray(dataset._indexer.x_indices(train, include_augmented=False))  # noqa: SLF001
+        if len(ids) == 0:
+            return context, []
+        X = np.asarray(dataset.x(train, layout="2d", include_augmented=False), dtype=np.float64)
+        y = np.asarray(dataset.y(train, include_augmented=False), dtype=np.float64)
+        if len(y) != len(ids) or not np.all(np.isfinite(y)):
+            raise ValueError(f"Supervised {name} requires a finite target for every training row.")
+
+        role = clone(transformer.role).set_params(seed=transformer.base_seed, return_lineage=True)
+        result = role.run(X, y)
+        # Resolve the lineage before the dataset changes, so rows never exist without it.
+        partners = ids[np.asarray(result["partner_indices"], dtype=np.int64)].tolist()
+        weights = np.asarray(result["primary_weights"]).reshape(-1)
+        targets = np.asarray(result["Y"]).reshape(len(ids), -1)
+        mixed = np.asarray(result["X"])
+        if len(partners) != len(ids) or len(weights) != len(ids) or mixed.shape != X.shape:
+            raise ValueError(f"Supervised {name} returned a lineage that does not match its {len(ids)} training rows.")
+        first = dataset._indexer.next_sample_index()  # noqa: SLF001
+        label = format_operator_with_params(transformer)
+        dataset.add_samples_batch(
+            mixed[:, None, :],
+            [{"partition": "train", "origin": int(sample_id), "augmentation": label} for sample_id in ids],
+        )
+        dataset._indexer.add_mixtures(list(range(first, first + len(ids))), partners, weights, targets)  # noqa: SLF001
+        return context, []
 
     def _execute_standard(
         self,

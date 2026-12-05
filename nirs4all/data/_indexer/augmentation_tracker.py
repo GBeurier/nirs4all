@@ -5,10 +5,23 @@ This module provides the AugmentationTracker class for managing the
 relationships between base samples and their augmented versions.
 """
 
-from typing import Optional
+from typing import NamedTuple
 
 import numpy as np
 import polars as pl
+
+
+class MixtureRecord(NamedTuple):
+    """Second parent, primary weight and mixed target of a generated mixture row.
+
+    The row's ``origin`` is its primary parent, weighted ``primary_weight``;
+    ``partner`` carries ``1 - primary_weight``. ``target`` is the numeric
+    target row the owner method mixed with the same draw.
+    """
+
+    partner: int
+    primary_weight: float
+    target: np.ndarray
 
 
 class AugmentationTracker:
@@ -38,6 +51,8 @@ class AugmentationTracker:
         """
         self._store = store
         self._query_builder = query_builder
+        # Generated mixture rows by sample ID; their primary parent is the origin column.
+        self.mixtures: dict[int, MixtureRecord] = {}
 
     def get_augmented_for_origins(self, origin_ids: list[int], additional_filter: pl.Expr | None = None) -> np.ndarray:
         """
@@ -215,6 +230,13 @@ class AugmentationTracker:
 
         # Phase 2: Get augmented versions (apply additional_filter to exclude marked samples)
         augmented = self.get_augmented_for_origins(base_samples.tolist(), additional_filter=additional_filter)
+        if self.mixtures and len(augmented):
+            # A mixture row joins a selection only with both of its parents.
+            selected = set(base_samples.tolist())
+            augmented = augmented[[
+                record is None or record.partner in selected
+                for record in map(self.mixtures.get, augmented.tolist())
+            ]]
 
         if len(augmented) == 0:
             return base_samples

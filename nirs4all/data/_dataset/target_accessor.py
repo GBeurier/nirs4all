@@ -126,7 +126,21 @@ class TargetAccessor:
             )
 
         processing = selector_dict.get("y", "numeric") if selector_dict else "numeric"
-        return self._block.y(y_indices, processing)
+        y = self._block.y(y_indices, processing)
+        if include_augmented and self._indexer.has_mixtures:
+            mixed = [(row, record.target) for row, record in enumerate(self._indexer.mixture_records(x_indices.tolist())) if record is not None]
+            if mixed:
+                # Mixture rows own the target their method mixed; they never inherit an origin's.
+                if processing != "numeric":
+                    raise ValueError(
+                        f"Generated mixture rows carry numeric targets only; target processing {processing!r} "
+                        "after a supervised Mixup step is unsupported."
+                    )
+                if len(y) != len(x_indices):
+                    raise ValueError("Generated mixture rows require a target for every selected row.")
+                y = np.array(y, dtype=np.float64)
+                y[[row for row, _ in mixed]] = np.stack([target for _, target in mixed])
+        return y
 
     def add_targets(self, y: np.ndarray) -> None:
         """

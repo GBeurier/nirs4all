@@ -1781,7 +1781,32 @@ class SpectroDataset:
 
     def set_folds(self, folds_iterable) -> None:
         """Set cross-validation folds from an iterable of (train_idx, val_idx) tuples."""
-        self._folds = list(folds_iterable)
+        folds = list(folds_iterable)
+        if folds and self._indexer.has_mixtures:
+            # Fold views admit a generated row through its origin only, so a mixture could
+            # train with its second parent on the validation side of the fold.
+            raise ValueError(
+                "Cross-validation folds cannot be assigned after a supervised Mixup step: both parents of every "
+                "generated row must stay in each fit's training population. Fold-local Mixup is unsupported."
+            )
+        self._folds = folds
+
+    def mixture_lineage(self, sample_ids: list[int]) -> list[tuple[int, int, float] | None]:
+        """Parents and primary weight of generated mixture rows.
+
+        Args:
+            sample_ids: Sample IDs, for example from ``dataset._indexer.x_indices``.
+
+        Returns:
+            One ``(primary_id, partner_id, primary_weight)`` per input ID, in input
+            order, or None for rows that are not mixtures. The partner weight is
+            ``1 - primary_weight``; the row's target comes from ``dataset.y``.
+        """
+        origins = self._indexer.get_origins_for_samples(list(sample_ids))
+        return [
+            None if record is None else (int(origin), record.partner, record.primary_weight)  # type: ignore[arg-type]
+            for origin, record in zip(origins, self._indexer.mixture_records(list(sample_ids)), strict=True)
+        ]
 
     @property
     def num_folds(self) -> int:

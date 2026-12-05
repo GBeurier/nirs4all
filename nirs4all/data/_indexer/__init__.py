@@ -12,7 +12,7 @@ within the indexer system:
 - ParameterNormalizer: Input validation and normalization
 """
 
-from .augmentation_tracker import AugmentationTracker
+from .augmentation_tracker import AugmentationTracker, MixtureRecord
 from .index_store import IndexStore
 from .parameter_normalizer import ParameterNormalizer
 from .processing_manager import ProcessingManager
@@ -24,6 +24,7 @@ __all__ = [
     "QueryBuilder",
     "SampleManager",
     "AugmentationTracker",
+    "MixtureRecord",
     "ProcessingManager",
     "ParameterNormalizer",
 ]

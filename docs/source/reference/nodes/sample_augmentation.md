@@ -137,6 +137,28 @@ For `GaussianAdditiveNoise(sigma=0.01)` in sample mode, noise standard deviation
 
 **Common mistake:** generating copies, then randomly treating them as independent samples. Also, mixing two materials requires corresponding mixed targets; target-changing mixup cannot be used as a target-preserving augmenter here.
 
+### Supervised Mixup (legacy engine)
+
+The native `n4m.roles.Mixup` and `n4m.roles.LocalMixup` roles mix spectra and targets with one draw. With `engine="legacy"`, `sample_augmentation` runs them in a single supported shape:
+
+```python
+from n4m import roles
+
+pipeline = [
+    {"sample_augmentation": {
+        "transformers": [roles.LocalMixup(alpha=0.65, k_neighbors=2, seed=1)],
+        "count": 1, "selection": "all", "variation_scope": "batch",
+    }},
+    {"model": PLSRegression(n_components=2)},
+]
+```
+
+The Methods role receives the non-excluded original training rows in index order and their numeric targets. Generated row `i` has training row `i` as its origin (primary parent, weight `λ`) and records its second parent (weight `1 - λ`) and the mixed target from the same draw. `dataset.mixture_lineage(sample_ids)` returns `(primary_id, partner_id, λ)` for each generated row, and `dataset.y` returns its mixed target. A generated row is selected only when both of its parents are selected. Test rows and their predictions are unchanged.
+
+The step requires an explicit seed (role `seed` or step `random_state`), one role, `count=1`, `selection="all"` and `variation_scope="batch"`. The dataset must be a single-source regression with one processing, numeric targets and no cross-validation folds. Other shapes are refused before the dataset changes. Assigning folds after the step, hyperparameter search (`finetune_params`), reading other target processings for generated rows, and the X-only `MixupAugmenter`/`LocalMixupAugmenter` classes are also refused. `engine="dag-ml"` refuses Mixup: its sample relations carry one origin per row and the origin's target.
+
+Estimators that run their own internal cross-validation over the rows they receive (for example scikit-learn `*CV` estimators) see generated rows and their parents as independent rows; the SDK cannot keep both parents on one side of such internal splits.
+
 ## DAG-ML execution
 
 With `engine="dag-ml"`, augmentation trains on original and synthetic training rows. Validation and test scores still cover the original rows only. Without a cross-validator, DAG-ML fits once and reports no CV score. With a cross-validator, stateless augmenters can generate rows before splitting; balanced or data-dependent augmenters generate separate rows within each fold's training partition and during refit. Repetition datasets retain group-aware folds.

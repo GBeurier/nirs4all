@@ -959,6 +959,13 @@ class BaseModelController(OperatorController, ABC):
         # Store dataset reference for model building
 
         self.dataset = dataset
+        if dataset._indexer.has_mixtures:  # noqa: SLF001
+            # Without folds the search validates on a positional holdout of the training rows, which
+            # would put generated mixtures and their parents on both sides.
+            raise ValueError(
+                "Hyperparameter search after a supervised Mixup step is unsupported: its holdout ignores "
+                "the parents of generated rows."
+            )
 
         constraint_hook = getattr(self, "_constrain_finetune_params", None)
         if callable(constraint_hook):

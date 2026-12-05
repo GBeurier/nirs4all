@@ -9,6 +9,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Run `n4m.roles.Mixup` and `n4m.roles.LocalMixup` in a legacy
+  `sample_augmentation` step with their mixed targets. One Methods call per
+  step mixes the training rows (`count=1`, `selection="all"`,
+  `variation_scope="batch"`, explicit seed, single-source regression, numeric
+  targets, no folds). Each generated row keeps its primary parent as origin and
+  records its second parent, weight and mixed target
+  (`SpectroDataset.mixture_lineage`). It is selected only with both parents.
+  Other shapes, folds assigned afterwards, hyperparameter search after the
+  step and the DAG-ML engine still refuse Mixup.
+
 ## [1.4.15] — 2026-11-03
 
 ### Changed
