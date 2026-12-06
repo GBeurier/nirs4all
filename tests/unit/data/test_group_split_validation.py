@@ -134,6 +134,19 @@ class TestGroupSplitSyntax:
 class TestResolveSplitGroups:
     """Unit tests for the shared group resolution helper."""
 
+    @pytest.mark.parametrize("requirement", ["required", "optional"])
+    def test_declared_group_consumer_receives_sample_aligned_groups(self, requirement):
+        class ExternalSplitter:
+            def input_requirements(self):
+                return {"groups": requirement}
+
+        dataset = make_dataset()
+        resolved = resolve_split_groups(dataset, ExternalSplitter(), "batch")
+
+        assert resolved.capability.group_required is (requirement == "required")
+        assert resolved.effective_groups is not None
+        assert not resolved.requires_wrapper
+
     def test_spxygfold_without_groups_is_allowed(self):
         dataset = make_dataset()
 

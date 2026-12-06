@@ -87,6 +87,15 @@ _SPLITTER_GROUPING_CAPABILITIES: dict[str, SplitGroupingCapability] = {
 
 def get_split_grouping_capability(splitter: Any) -> SplitGroupingCapability:
     """Return how a splitter consumes effective groups."""
+    requirements = getattr(splitter, "input_requirements", None)
+    if callable(requirements):
+        groups = requirements().get("groups")
+        if groups == "required":
+            return _NATIVE_REQUIRED_GROUP_CAPABILITY
+        if groups == "optional":
+            return _NATIVE_OPTIONAL_GROUP_CAPABILITY
+        if groups == "none":
+            return _OPTIONAL_WRAPPER_GROUP_CAPABILITY
     return _SPLITTER_GROUPING_CAPABILITIES.get(
         splitter.__class__.__name__,
         _OPTIONAL_WRAPPER_GROUP_CAPABILITY,
