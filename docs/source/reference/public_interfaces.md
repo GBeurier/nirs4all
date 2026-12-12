@@ -466,7 +466,7 @@ the call raises `CanonicalN4aDependencyError`.
 | Item | Contract |
 | --- | --- |
 | Pipeline | A native recipe (`steps`, `candidates`) as a mapping or a JSON/YAML path. Step lists are refused; a classifier final step is refused (regression scores only). |
-| Dataset | `dataset=<IO record path or bytes>` plus `source_id=<id>`; the record bytes are passed to Core unchanged. |
+| Dataset | `dataset=<IO record path, bytes or nirs4all_io.Dataset>` plus `source_id=<id>`. Path and bytes records are passed to Core unchanged; an IO `Dataset` is passed as its complete compact JSON record (`Dataset.to_dict()`). |
 | Result | `CanonicalN4aRunResult`: scores projected from Core's training outcome, `selection` (the owner's single OOF SELECT decision: variant, metric, objective, level, score), `native_archive_reference` (`container_id`, `archive_sha256`) and `canonical_view` (manifest, receipt, training, limits). |
 | Scores | The winner comes only from the outcome's `selected_variant_id`, `selection_output_id` and `execution_bundle.selections`; a missing, ambiguous, non-OOF or inconsistent decision is refused. `best_score` (and the shortcut matching the selection metric) is Core's selected OOF score, never a retained-test value or a report-order winner. A shortcut for a metric that was not selected is unavailable: `best_mae` is `None`, and the others (`best_rmse`, `best_r2`, `best_accuracy`) are NaN. The train-only Core producer admits no held-out test rows, so this profile has no retained-test scores (`best["test_score"]` and `final_score` are `None`). |
 | Export | `result.export("m.n4a")` writes the already sealed bytes atomically. It never trains, replays or re-inspects; selectors and non-`n4a` formats are refused. |

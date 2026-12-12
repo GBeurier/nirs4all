@@ -91,7 +91,7 @@ def _read_record(dataset: Any, source_id: Any) -> tuple[bytes, str]:
     """
 
     if isinstance(dataset, Mapping):
-        raise TypeError("the canonical .n4a profile requires dataset=<IO record path or bytes> and source_id=<id>")
+        raise TypeError("the canonical .n4a profile requires dataset=<IO record path, bytes or nirs4all_io.Dataset> and source_id=<id>")
     if not isinstance(source_id, str) or not source_id.strip():
         raise ValueError("the canonical .n4a profile requires a nonempty source_id option")
     if not isinstance(dataset, (str, Path, bytes, bytearray, memoryview)):
