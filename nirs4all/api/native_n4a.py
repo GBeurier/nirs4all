@@ -83,12 +83,22 @@ def _label(prefix: str) -> str:
 
 
 def _read_record(dataset: Any, source_id: Any) -> tuple[bytes, str]:
-    """Return the exact IO record bytes and its source id; never re-encode."""
+    """Return the IO record bytes and its source id.
+
+    A path or bytes record is passed through exactly, never re-encoded. An IO-owned
+    ``nirs4all_io.Dataset`` is serialized as its complete compact JSON record
+    (``Dataset.to_dict``), keeping every field IO owns.
+    """
 
     if isinstance(dataset, Mapping):
         raise TypeError("the canonical .n4a profile requires dataset=<IO record path or bytes> and source_id=<id>")
     if not isinstance(source_id, str) or not source_id.strip():
         raise ValueError("the canonical .n4a profile requires a nonempty source_id option")
+    if not isinstance(dataset, (str, Path, bytes, bytearray, memoryview)):
+        from nirs4all_io import Dataset
+
+        if isinstance(dataset, Dataset):
+            return json.dumps(dataset.to_dict(), ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode("utf-8"), source_id
     return _record_bytes(dataset, "dataset"), source_id
 
 

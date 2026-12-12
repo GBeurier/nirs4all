@@ -239,7 +239,7 @@ def record_file(tmp_path: Path) -> Path:
     return path
 
 
-def _run(record_file: Path, library: Path, **overrides: Any) -> CanonicalN4aRunResult:
+def _run(record_file: Any, library: Path, **overrides: Any) -> CanonicalN4aRunResult:
     arguments: dict[str, Any] = {
         "pipeline": RECIPE,
         "dataset": record_file,
@@ -298,6 +298,40 @@ def test_produce_receives_exact_record_recipe_and_options(bridge: Bridge, librar
     assert call["methods_library_path"] == str(library.resolve())
     assert call["methods_library_sha256"] == hashlib.sha256(b"stub-methods-library").hexdigest()
     assert call["run_id"].startswith("run:") and call["container_id"].startswith("container:")
+
+
+def test_io_dataset_input_produces_the_same_record_bytes_and_result(bridge: Bridge, library: Path, tmp_path: Path) -> None:
+    from nirs4all_io import Dataset
+
+    value = Dataset.from_sources(
+        {"nir": [[1.0, 2.0], [3.0, 4.0], [5.0, 6.5]]}, sample_ids=["a", "b", "c"], y=[1.0, 2.0, 3.0],
+        task_type="regression", axis_units={"nir": {"wavelength": "nm"}},
+    )
+    record = tmp_path / "dataset-record.json"
+    record.write_bytes(json.dumps(value.to_dict(), ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode("utf-8"))
+
+    from_dataset = _run(value, library, source_id="nir")
+    from_bytes = _run(record, library, source_id="nir")
+
+    dataset_call, bytes_call = bridge.produce_calls
+    assert dataset_call["record"] == bytes_call["record"] == record.read_bytes()
+    assert dataset_call["source_id"] == bytes_call["source_id"] == "nir"
+    assert dataset_call["recipe_json"] == bytes_call["recipe_json"]
+    assert from_dataset.native_archive_reference == from_bytes.native_archive_reference
+    assert from_dataset.per_dataset == from_bytes.per_dataset
+    assert from_dataset.export(tmp_path / "a.n4a").read_bytes() == from_bytes.export(tmp_path / "b.n4a").read_bytes() == SEALED
+
+
+def test_io_dataset_input_still_requires_a_source_id(bridge: Bridge, library: Path) -> None:
+    from nirs4all_io import Dataset
+
+    value = Dataset.from_sources({"nir": [[1.0], [2.0]]}, sample_ids=["a", "b"], y=[1.0, 2.0], task_type="regression")
+    with pytest.raises(ValueError, match="source_id"):
+        nirs4all.run(
+            pipeline=RECIPE, dataset=value, engine="native", native_profile=CANONICAL_N4A_NATIVE_PROFILE,
+            methods_library_path=str(library), verbose=0,
+        )
+    assert bridge.produce_calls == []
 
 
 def test_yaml_recipe_path_is_lowered_to_json_without_changes(bridge: Bridge, library: Path, record_file: Path, tmp_path: Path) -> None:
