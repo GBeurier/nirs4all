@@ -69,9 +69,9 @@ def _groups_aligned_to_pool(spectro: Any, pool: list[int], groups_all: np.ndarra
             "resolved split groups do not align with the legacy train sample index "
             f"({len(groups_all)} groups for {len(stored)} samples)"
         )
-    group_of_sample = {int(sample_int): groups_all[row] for row, sample_int in enumerate(stored)}
+    row_of_sample = {sample_int: row for row, sample_int in enumerate(stored)}
     try:
-        return np.array([group_of_sample[int(sample_int)] for sample_int in pool], dtype=object)
+        return groups_all[[row_of_sample[sample_int] for sample_int in pool]]
     except KeyError as exc:
         raise ValueError(f"split group resolution missed sample {exc.args[0]}") from exc
 
@@ -105,12 +105,29 @@ def _explicit_groups_for_pool(splitter: Any, spectro: Any, pool: list[int]) -> n
     return _groups_aligned_to_pool(spectro, pool, resolved.effective_groups)
 
 
+def _group_ids_for_pool(pool: list[int], groups: np.ndarray) -> dict[int, str]:
+    """Map label equivalence classes to distinct DAG-ML DataIds for this pool."""
+    from nirs4all.controllers.splitters.split import _freeze_group_value
+
+    from .identity import validate_data_id
+
+    keys = [_freeze_group_value(group) for group in groups]
+    ids_by_key = {key: str(group) for key, group in zip(keys, groups, strict=True)}
+    try:
+        distinct_ids = {validate_data_id(group_id) for group_id in ids_by_key.values()}
+    except ValueError:
+        distinct_ids = set()
+    if len(distinct_ids) != len(ids_by_key):
+        ids_by_key = {key: f"group-{index}" for index, key in enumerate(ids_by_key)}
+    return {sample_int: ids_by_key[key] for sample_int, key in zip(pool, keys, strict=True)}
+
+
 def _split_group_grain(splitter: Any, spectro: Any, pool: list[int]) -> dict[int, str] | None:
-    """``{sample_int: group_value}`` for explicit ``split``-step group constraints."""
+    """``{sample_int: group_id}`` for explicit ``split``-step group constraints."""
     groups = _explicit_groups_for_pool(splitter, spectro, pool)
     if groups is None:
         return None
-    return {sample_int: str(group) for sample_int, group in zip(pool, groups, strict=True)}
+    return _group_ids_for_pool(pool, groups)
 
 
 def _split_pool(splitter: Any, spectro: Any, pool: list[int]) -> list[tuple[Any, Any]]:
@@ -122,14 +139,9 @@ def _split_pool(splitter: Any, spectro: Any, pool: list[int]) -> list[tuple[Any,
     ignore y, so passing the real X (same row count) and y is a no-op for them — folds are identical to
     splitting on a bare index list, which the parity gate verifies.
 
-    ``y`` is supplied whenever the splitter's ``split`` signature declares it (``_needs`` is true for
-    every sklearn-contract splitter) and the dataset has targets — exactly the legacy feed. ``groups``
-    are NOT resolved here: the dag-ml engine path carries no ``group_by``/repetition group source yet
-    (backlog #21), so a splitter that genuinely REQUIRES a group (``group_required`` capability, e.g.
-    ``BinnedStratifiedGroupKFold``) is rejected loud rather than split without its group constraint.
-    Optional-group splitters (``SPXYGFold``, a ``GroupedSplitterWrapper``) run group-free here — they
-    degrade to their non-grouped behavior (matching the legacy controller when no group source exists)
-    and gain the group constraint once #21 wires it.
+    ``y`` is supplied when the splitter declares it and the dataset has targets.
+    Explicit split-step groups and multimodal cohort groups are aligned to the same pool.
+    Splitters that require groups refuse requests without a group source.
     """
     from nirs4all.controllers.splitters.split import _needs, get_split_grouping_capability
     from nirs4all.operators.splitters import GroupedSplitterWrapper
@@ -151,7 +163,7 @@ def _split_pool(splitter: Any, spectro: Any, pool: list[int]) -> list[tuple[Any,
     kwargs: dict[str, Any] = {}
     op = splitter
     if groups is not None:
-        kwargs["groups"] = groups
+        kwargs["groups"] = capability.groups_for_split(groups)
         if capability.group_handling == "wrapper":
             op = GroupedSplitterWrapper(
                 splitter=splitter,
@@ -241,8 +253,8 @@ def _repetition_groups_for_pool(spectro: Any, pool: list[int]) -> np.ndarray:
     stored = spectro._indexer.x_indices(selector, include_augmented=False, include_excluded=False).tolist()
     if len(stored) != len(groups_all):
         raise ValueError(f"repetition groups do not align with base rows ({len(groups_all)} groups for {len(stored)} rows)")
-    group_of_sample = {sample_int: groups_all[row] for row, sample_int in enumerate(stored)}
-    return np.array([group_of_sample[sample_int] for sample_int in pool], dtype=object)
+    row_of_sample = {sample_int: row for row, sample_int in enumerate(stored)}
+    return groups_all[[row_of_sample[sample_int] for sample_int in pool]]
 
 
 def _repetition_refit_order(spectro: Any, pool: list[int]) -> list[int]:
@@ -270,13 +282,12 @@ def _repetition_refit_order(spectro: Any, pool: list[int]) -> list[int]:
 
 
 def _repetition_grain(spectro: Any, pool: list[int]) -> dict[int, str]:
-    """``{sample_int: group_value}`` for ``pool`` — the ``group_id`` emitted onto the relations.
+    """``{sample_int: group_id}`` for ``pool`` — the ``group_id`` emitted onto the relations.
 
-    The group value is stringified so it is a stable dag-ml-data id token; dag-ml-data then
+    The group IDs preserve the declared repetitions; dag-ml-data then
     refuses any fold that splits a group across train/validation (native group-leakage check).
     """
-    groups = _repetition_groups_for_pool(spectro, pool)
-    return {sample_int: str(group) for sample_int, group in zip(pool, groups, strict=True)}
+    return _group_ids_for_pool(pool, _repetition_groups_for_pool(spectro, pool))
 
 
 def _build_group_folds(splitter: Any, spectro: Any, pool: list[int]) -> list[tuple[list[int], list[int]]]:
@@ -308,14 +319,15 @@ def _build_group_folds(splitter: Any, spectro: Any, pool: list[int]) -> list[tup
     needs_y, _ = _needs(splitter)
 
     op = splitter
-    if get_split_grouping_capability(splitter).group_handling == "wrapper":
+    capability = get_split_grouping_capability(splitter)
+    if capability.group_handling == "wrapper":
         op = GroupedSplitterWrapper(
             splitter=splitter,
             aggregation=split_step.aggregation if split_step is not None else "mean",
             y_aggregation=split_step.y_aggregation if split_step is not None else None,
         )
 
-    kwargs: dict[str, Any] = {"groups": groups}
+    kwargs: dict[str, Any] = {"groups": capability.groups_for_split(groups)}
     if needs_y:
         targets = _pool_targets(spectro, pool)
         if targets.size:

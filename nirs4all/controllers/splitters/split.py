@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import copy
 import inspect
+import sys
 import warnings
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal
@@ -27,6 +28,22 @@ SplitGroupHandling = Literal["native", "wrapper"]
 class SplitGroupingCapability:
     group_required: bool
     group_handling: SplitGroupHandling
+    integer_groups: bool = False
+
+    def groups_for_split(self, groups: np.ndarray) -> np.ndarray:
+        """Adapt categorical labels to the splitter's input representation."""
+        if not self.integer_groups or groups.dtype.kind in "iub":
+            return groups
+        if groups.dtype.kind == "f" and np.all(np.isfinite(groups) & (groups == np.trunc(groups))):
+            return groups
+
+        # Assign an ID per distinct label, preserving row order and equality.
+        ids: dict[Any, int] = {}
+        return np.fromiter(
+            (ids.setdefault(_freeze_group_value(group), len(ids)) for group in groups),
+            dtype=np.int64,
+            count=len(groups),
+        )
 
 
 @dataclass(frozen=True)
@@ -87,10 +104,27 @@ _SPLITTER_GROUPING_CAPABILITIES: dict[str, SplitGroupingCapability] = {
 
 def get_split_grouping_capability(splitter: Any) -> SplitGroupingCapability:
     """Return how a splitter consumes effective groups."""
+    requirements = getattr(splitter, "input_requirements", None)
+    if callable(requirements):
+        requirement = requirements().get("groups")
+        if requirement in ("required", "optional"):
+            # Only Methods roles use the native integer group input.
+            roles = sys.modules.get("n4m.roles")
+            return SplitGroupingCapability(
+                group_required=requirement == "required",
+                group_handling="native",
+                integer_groups=roles is not None and isinstance(splitter, roles.NativeSplitter),
+            )
+        if requirement == "none":
+            return _OPTIONAL_WRAPPER_GROUP_CAPABILITY
+
     return _SPLITTER_GROUPING_CAPABILITIES.get(
         splitter.__class__.__name__,
         _OPTIONAL_WRAPPER_GROUP_CAPABILITY,
     )
+
+
+_NAN_GROUP = object()
 
 
 def _freeze_group_value(value: Any) -> Any:
@@ -98,11 +132,8 @@ def _freeze_group_value(value: Any) -> Any:
     if isinstance(value, np.generic):
         value = value.item()
 
-    if value is None:
-        return ("__missing__", "none")
-
     if isinstance(value, (float, np.floating)) and np.isnan(value):
-        return ("__missing__", "nan")
+        return _NAN_GROUP
 
     if isinstance(value, np.ndarray):
         value = value.tolist()
@@ -662,7 +693,7 @@ class CrossValidatorController(OperatorController):
         elif groups is not None and y is not None:
             kwargs["y"] = y
         if groups is not None:
-            kwargs["groups"] = groups
+            kwargs["groups"] = resolved_groups.capability.groups_for_split(groups)
 
         # Train mode: perform actual fold splitting
         folds = list(op.split(X, **kwargs))  # Convert to list to avoid iterator consumption
@@ -712,7 +743,7 @@ class CrossValidatorController(OperatorController):
             elif aux_groups is not None and aux_y is not None:
                 aux_kwargs["y"] = aux_y
             if aux_groups is not None:
-                aux_kwargs["groups"] = aux_groups
+                aux_kwargs["groups"] = aux_resolved_groups.capability.groups_for_split(aux_groups)
 
             aux_folds = list(aux_op.split(X, **aux_kwargs))
             aom_pipeline_sample_id_folds = [
