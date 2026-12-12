@@ -1018,6 +1018,18 @@ def run(
 
     from .run_selection import select_run_engine
 
+    # A serialized native recipe is loaded strictly: root parameters and generators are refused, never dropped.
+    # The canonical .n4a profile hands its recipe to Core unchanged, and a native session owns its exact pipeline.
+    if engine == "native" and native_profile != "nirs4all.n4a.container.v1" and (
+        isinstance(pipeline, (str, Path))
+        or (isinstance(pipeline, Mapping) and not {"pipeline", "steps"}.isdisjoint(pipeline))
+        or PipelineConfigs.is_serialized_steps(pipeline)
+    ):
+        from .native_session import NativeMethodsSession
+
+        if not isinstance(session, NativeMethodsSession):
+            pipeline = PipelineConfigs.load_native_steps(pipeline)
+
     # Resolve the shared Session defaults before capability selection. Explicit
     # False and None retain their public meaning and override configuration.
     verbose = _session_run_option(session, "verbose", verbose, 1)

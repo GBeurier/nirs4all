@@ -235,15 +235,19 @@ class PipelineConfigs:
             return steps
 
     @staticmethod
-    def _load_steps(definition: dict | list[Any] | str) -> list[Any]:
+    def _load_steps(definition: dict | list[Any] | str, *, strict_wrapper: bool = False) -> list[Any]:
         """
         Load steps from a definition which can be a dict, list, or string.
+
+        With ``strict_wrapper`` a mapping must hold exactly one ``pipeline`` or ``steps`` key and nothing else.
         """
         if isinstance(definition, str):
-            return PipelineConfigs._load_str_steps(definition)
+            return PipelineConfigs._load_str_steps(definition, strict_wrapper=strict_wrapper)
         elif isinstance(definition, list):
             return definition
         elif isinstance(definition, dict):
+            if strict_wrapper and (len(set(definition) & {"pipeline", "steps"}) != 1 or set(definition) - {"pipeline", "steps"}):
+                raise ValueError("native pipeline wrapper supports exactly one pipeline/steps key; root parameters must be explicit run options")
             steps_key = None
             if "pipeline" in definition:
                 steps_key = "pipeline"
@@ -266,11 +270,12 @@ class PipelineConfigs:
             raise TypeError("Pipeline definition must be a list, dict, or string.")
 
     @staticmethod
-    def _load_str_steps(definition: str) -> list[Any]:
+    def _load_str_steps(definition: str, *, strict_wrapper: bool = False) -> list[Any]:
         """Load steps from a string definition which can be a JSON or YAML file path, or a JSON/YAML string.
 
         Args:
             definition: Path to a JSON/YAML file, or a JSON/YAML string.
+            strict_wrapper: Refuse root keys other than exactly one ``pipeline``/``steps`` key.
 
         Returns:
             List of pipeline steps.
@@ -343,7 +348,7 @@ class PipelineConfigs:
                     parsed = yaml.safe_load(definition)
                     if not isinstance(parsed, (dict, list)):
                         raise ValueError("Pipeline YAML must contain a list or a mapping with pipeline/steps")
-                    return PipelineConfigs._load_steps(parsed)
+                    return PipelineConfigs._load_steps(parsed, strict_wrapper=strict_wrapper)
                 except yaml.YAMLError as exc2:
                     raise ValueError(
                         "Invalid pipeline definition string.\n"
@@ -358,7 +363,51 @@ class PipelineConfigs:
                 "The configuration file must contain a 'pipeline' or 'steps' key with a list of steps."
             )
 
-        return PipelineConfigs._load_steps(pipeline_definition)
+        return PipelineConfigs._load_steps(pipeline_definition, strict_wrapper=strict_wrapper)
+
+    @staticmethod
+    def is_serialized_steps(value: Any) -> bool:
+        """Return whether ``value`` is a JSON-native step list without live operators.
+
+        A list containing live objects keeps the existing native input behavior;
+        native sessions in particular keep their exact pipeline list.
+        """
+        if not isinstance(value, list):
+            return False
+        try:
+            json.dumps(value, allow_nan=False)
+        except (TypeError, ValueError):
+            return False
+        return True
+
+    @staticmethod
+    def load_native_steps(definition: dict | list[Any] | str | Path) -> list[Any]:
+        """Load one serialized ``engine="native"`` recipe into live steps.
+
+        Accepts a JSON-native step list, a mapping with exactly one ``pipeline`` or
+        ``steps`` key, a JSON/YAML string or a JSON/YAML file path. Root parameters
+        (for example ``random_state``) and generator keywords are refused rather than
+        silently discarded; pass run options to :func:`nirs4all.run` explicitly.
+        This is an SDK pipeline config, not a DAG GraphSpec or a Core native Methods
+        recipe. Nothing is fitted, split or expanded here.
+
+        Args:
+            definition: Serialized step list, wrapper mapping, string or path.
+
+        Returns:
+            The deserialized list of steps.
+
+        Raises:
+            ValueError: Root parameters, a missing or duplicated steps key, or an unimportable step.
+            NotImplementedError: The recipe contains generator keywords.
+        """
+        from .component_serialization import deserialize_component
+
+        steps = PipelineConfigs._load_steps(str(definition) if isinstance(definition, Path) else definition, strict_wrapper=True)
+        if PipelineConfigs._has_gen_keys(steps, skip_branch=False):
+            raise NotImplementedError("native pipeline file profile does not expand generated recipes")
+        # Deserialize step by step: strict imports apply to each executable step reference.
+        return [deserialize_component(step, strict_imports=True) for step in steps]
 
     @staticmethod
     def _extract_random_state(definition: dict | list[Any] | str) -> int | None:

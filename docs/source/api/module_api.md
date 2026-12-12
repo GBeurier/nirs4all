@@ -257,6 +257,19 @@ with nirs4all.session(pipeline, engine="native") as native:
     result.export("model.n4a")
 ```
 
+A serialized native pipeline is loaded strictly before execution: a JSON-native
+step list, a mapping, a JSON/YAML string or a JSON/YAML file path. A mapping must
+hold exactly one `pipeline` or `steps` key. Root parameters such as `random_state`
+are refused, not dropped: pass them as explicit `run()` options. Generator
+keywords and unimportable step references are also refused. Live step lists are
+passed through unchanged. The canonical `.n4a` profile
+(`native_profile="nirs4all.n4a.container.v1"`) hands its recipe to Core as is.
+
+```python
+nirs4all.run("recipe.json", dataset, engine="native")  # file holds {"pipeline": [...]}
+nirs4all.run({"pipeline": steps, "random_state": 0}, dataset, engine="native")  # ValueError
+```
+
 ##### Live Methods execution observation
 
 Before a strict native result is closed, `result.native_execution_claim` gives
