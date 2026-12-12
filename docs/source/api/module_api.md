@@ -835,6 +835,31 @@ with nirs4all.session(verbose=1, save_artifacts=True) as s:
         print(f"PLS({n_components}): RMSE = {result.best_rmse:.4f}")
 ```
 
+### Optional server facade
+
+`nirs4all.push_results`, `push_archive`, `fetch_archive`, `pull_scores` and
+`pull_public_scores` are thin wrappers over an authenticated nirs4all server. Their
+clients are optional and imported only when called: the server client
+(`pip install "nirs4all-server[client]"`) and, for Arena ingestion and public score
+reads, `nirs4all-benchmarks`. A missing client raises `ImportError` naming it.
+
+| Function | Behavior |
+|----------|----------|
+| `push_archive(path, url, token=None, *, token_file=None, actions=None)` | Uploads an existing `.n4a` byte for byte. Without `actions` the server only stores it and asks Core to inspect it. |
+| `push_results(result, url, token=None, *, ingest=None, actions=None, **export_options)` | Store-only by default: writes the result's complete model archive with `result.export(...)` and uploads it, with no Arena ingestion. `ingest="arena"` is the explicit opt-in: Arena's adapter writes a weights-free score evidence archive and `arena.export.v2` ingest actions are requested (`context=` and `collection=` apply only there; explicit `actions` replace the defaults). |
+| `fetch_archive(artifact_id, destination, url, token=None)` | Downloads an original archive to a new path, verified by SHA-256 and size. |
+| `pull_scores(url, token=None, *, mode="observations", execution_hash=None, **filters)` | Reads private Arena observations, the ranked leaderboard (`mode="leaderboard"`) or one run. |
+| `pull_public_scores(url, publication_id)` | Reads one public Arena run through Arena's public reader. |
+
+The token comes from `token`, `token_file` or `NIRS4ALL_PROJECT_TOKEN`, as resolved by
+the server client. A model archive can contain fitted state and training data.
+
+```python
+reply = nirs4all.push_results(result, "https://server.example", token_file="project.token")
+# Arena ingestion only on request
+reply = nirs4all.push_results(result, "https://server.example", ingest="arena", context=context)
+```
+
 ## Result Classes
 
 ### RunResult
