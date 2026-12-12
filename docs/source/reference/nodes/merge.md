@@ -33,7 +33,7 @@ Ridge learns to combine their predictions. This is **stacking**: its features
 are model outputs, not wavelengths.
 
 :::{note}
-These tabs express the same **Python SDK workflow**. JSON and YAML are recipe
+These tabs show the same **workflow for the nirs4all Python library**. JSON and YAML are recipe
 files; Python can also use sklearn/nirs4all objects. R, Octave and WASM native
 pipeline facades do not execute this host-controller node directly.
 For a recipe that runs in those languages, use {doc}`/guide/languages`.

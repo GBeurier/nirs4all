@@ -14,10 +14,15 @@ The finite CPU recipe needs the matching Methods shared library. Set `N4M_LIBRAR
 :::{tab-item} Python
 :sync: python
 
-Use Python 3.11 or later. Install the current Core wheel for the shared recipe; it includes the native dispatcher. Keep `NIRS4ALL_CORE_CLI` unset unless you deliberately want an external CLI. Set the Methods library path described above. Add the full SDK for the advanced Python lessons.
+Use Python 3.11 or later. Install `nirs4all-core` to run the shared recipe. This package includes the native dispatcher. Keep `NIRS4ALL_CORE_CLI` unset unless you deliberately want an external CLI. Set the Methods library path described above. Install the `nirs4all` Python library for the optional example and the advanced Python lessons.
 
 ```bash
 python -m pip install 'nirs4all-core[all]'
+```
+
+For the optional Python example, also install the library.
+
+```bash
 python -m pip install nirs4all
 ```
 
@@ -26,7 +31,7 @@ python -m pip install nirs4all
 :::{tab-item} R
 :sync: r
 
-Install the R package and inspect the upstream tools it detects. The native pipeline also needs the Core CLI and Methods library described above.
+Install `nirs4all` for R from R-universe and inspect the available tools. The native pipeline also needs the Core CLI and Methods library described above.
 
 ```r
 install.packages("nirs4all", repos = c(
@@ -53,7 +58,7 @@ which('nirs4all.runPipeline')
 :::{tab-item} WASM / JavaScript
 :sync: javascript
 
-Use your existing bundler, and serve the example through HTTP so it can fetch JSON and WASM assets. Configure the installed packages' WASM assets in the bundler.
+Install `nirs4all` for JavaScript from npm together with the WebAssembly packages below. Configure their WebAssembly assets in your bundler and serve the example through HTTP so it can load them and the JSON files.
 
 ```bash
 npm install nirs4all @nirs4all/methods @nirs4all/io-wasm dag-ml-wasm
@@ -209,7 +214,8 @@ Open a new process or browser session and follow {doc}`languages`. It includes t
 
 **Expected result:** two predictions, attached to the two requested sample IDs. No target labels are needed and no fitting occurs during prediction. The browser package is reloaded with the browser loader; use the CPU loader for the CPU export.
 
-## Optional · Run the full Python SDK example
+(optional-run-the-full-python-sdk-example)=
+## Optional · Run an example with the nirs4all Python library
 
 Choose this route when you need sklearn-compatible Python objects. It creates 60 synthetic observations and uses StandardScaler → three-fold CV → two-component PLS. This is a second example with a different model; it is not a translation of the Ridge recipe above.
 
@@ -288,27 +294,27 @@ finally:
 :::{tab-item} R
 :sync: r
 
-This example uses Python SDK objects. An equivalent public operation is unavailable in this host. Use the shared native recipe in {doc}`languages` for the executable cross-language path.
+This example requires the nirs4all Python library. For R, Octave, or JavaScript, follow the shared recipe in {doc}`languages`.
 
 :::
 
 :::{tab-item} Octave / MATLAB
 :sync: matlab
 
-This example uses Python SDK objects. An equivalent public operation is unavailable in this host. Use the shared native recipe in {doc}`languages` for the executable cross-language path.
+This example requires the nirs4all Python library. For R, Octave, or JavaScript, follow the shared recipe in {doc}`languages`.
 
 :::
 
 :::{tab-item} WASM / JavaScript
 :sync: javascript
 
-This example uses Python SDK objects. An equivalent public operation is unavailable in this host. Use the shared native recipe in {doc}`languages` for the executable cross-language path.
+This example requires the nirs4all Python library. For R, Octave, or JavaScript, follow the shared recipe in {doc}`languages`.
 
 :::
 
 ::::
 
-The JSON/YAML tabs contain the same SDK recipe. Save one as `first-pipeline.json` or `.yaml` and pass its filename in place of `pipeline`; the Python arrays remain the input dataset. These class paths construct Python operators and are not native method IDs.
+The JSON and YAML tabs describe the same recipe using Python classes. Save one as `first-pipeline.json` or `first-pipeline.yaml` and pass its filename to `nirs4all.run` in place of `pipeline`. Keep the Python arrays as the input dataset.
 
 The scaler estimates column statistics inside the training folds; PLS learns two target-related directions. `cv_best_score` describes candidate-selection evidence. There is no separate external test cohort in `(X, y)`, so `final_score` does not establish external test performance. `result.close()` releases its resources.
 

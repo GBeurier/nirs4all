@@ -189,7 +189,7 @@ pipeline = [
     {"model": {"class": PLSRegression,
                "params": {"n_components": {"_range_": [2, 6, 2]}}}},
 ]
-# Run against the dataset from the first Python SDK exercise:
+# Run against the dataset from the first Python example:
 # result = nirs4all.run(pipeline, (X, y), engine="dag-ml", refit=True)
 ```
 
@@ -198,27 +198,27 @@ pipeline = [
 :::{tab-item} R
 :sync: r
 
-This example uses Python SDK objects. An equivalent public operation is unavailable in this host. Use the shared native recipe in {doc}`languages` for the executable cross-language path.
+This example requires the nirs4all Python library. For R, Octave, or JavaScript, follow the shared recipe in {doc}`languages`.
 
 :::
 
 :::{tab-item} Octave / MATLAB
 :sync: matlab
 
-This example uses Python SDK objects. An equivalent public operation is unavailable in this host. Use the shared native recipe in {doc}`languages` for the executable cross-language path.
+This example requires the nirs4all Python library. For R, Octave, or JavaScript, follow the shared recipe in {doc}`languages`.
 
 :::
 
 :::{tab-item} WASM / JavaScript
 :sync: javascript
 
-This example uses Python SDK objects. An equivalent public operation is unavailable in this host. Use the shared native recipe in {doc}`languages` for the executable cross-language path.
+This example requires the nirs4all Python library. For R, Octave, or JavaScript, follow the shared recipe in {doc}`languages`.
 
 :::
 
 ::::
 
-**Expected result:** six candidate recipes, each evaluated with the same folds and target. `_range_: [2, 6, 2]` includes 2, 4 and 6. Keep the component count within the feature rank and smallest training-fold size. Use the synthetic SDK arrays from {doc}`start`, or supply your actual dataset.
+**Expected result:** six candidate recipes, each evaluated with the same folds and target. `_range_: [2, 6, 2]` includes 2, 4 and 6. Keep the component count within the feature rank and smallest training-fold size. Use the synthetic data from the Python example in {doc}`start`, or supply your actual dataset.
 
 ### Enumerate the generator vocabulary
 
@@ -370,21 +370,21 @@ with tempfile.TemporaryDirectory() as workspace:
 :::{tab-item} R
 :sync: r
 
-This example uses Python SDK objects. An equivalent public operation is unavailable in this host. Use the shared native recipe in {doc}`languages` for the executable cross-language path.
+This example requires the nirs4all Python library. For R, Octave, or JavaScript, follow the shared recipe in {doc}`languages`.
 
 :::
 
 :::{tab-item} Octave / MATLAB
 :sync: matlab
 
-This example uses Python SDK objects. An equivalent public operation is unavailable in this host. Use the shared native recipe in {doc}`languages` for the executable cross-language path.
+This example requires the nirs4all Python library. For R, Octave, or JavaScript, follow the shared recipe in {doc}`languages`.
 
 :::
 
 :::{tab-item} WASM / JavaScript
 :sync: javascript
 
-This example uses Python SDK objects. An equivalent public operation is unavailable in this host. Use the shared native recipe in {doc}`languages` for the executable cross-language path.
+This example requires the nirs4all Python library. For R, Octave, or JavaScript, follow the shared recipe in {doc}`languages`.
 
 :::
 
@@ -540,21 +540,21 @@ with tempfile.TemporaryDirectory() as workspace:
 :::{tab-item} R
 :sync: r
 
-This example uses Python SDK objects. An equivalent public operation is unavailable in this host. Use the shared native recipe in {doc}`languages` for the executable cross-language path.
+This example requires the nirs4all Python library. For R, Octave, or JavaScript, follow the shared recipe in {doc}`languages`.
 
 :::
 
 :::{tab-item} Octave / MATLAB
 :sync: matlab
 
-This example uses Python SDK objects. An equivalent public operation is unavailable in this host. Use the shared native recipe in {doc}`languages` for the executable cross-language path.
+This example requires the nirs4all Python library. For R, Octave, or JavaScript, follow the shared recipe in {doc}`languages`.
 
 :::
 
 :::{tab-item} WASM / JavaScript
 :sync: javascript
 
-This example uses Python SDK objects. An equivalent public operation is unavailable in this host. Use the shared native recipe in {doc}`languages` for the executable cross-language path.
+This example requires the nirs4all Python library. For R, Octave, or JavaScript, follow the shared recipe in {doc}`languages`.
 
 :::
 
@@ -730,21 +730,21 @@ with tempfile.TemporaryDirectory() as workspace:
 :::{tab-item} R
 :sync: r
 
-This example uses Python SDK objects. An equivalent public operation is unavailable in this host. Use the shared native recipe in {doc}`languages` for the executable cross-language path.
+This example requires the nirs4all Python library. For R, Octave, or JavaScript, follow the shared recipe in {doc}`languages`.
 
 :::
 
 :::{tab-item} Octave / MATLAB
 :sync: matlab
 
-This example uses Python SDK objects. An equivalent public operation is unavailable in this host. Use the shared native recipe in {doc}`languages` for the executable cross-language path.
+This example requires the nirs4all Python library. For R, Octave, or JavaScript, follow the shared recipe in {doc}`languages`.
 
 :::
 
 :::{tab-item} WASM / JavaScript
 :sync: javascript
 
-This example uses Python SDK objects. An equivalent public operation is unavailable in this host. Use the shared native recipe in {doc}`languages` for the executable cross-language path.
+This example requires the nirs4all Python library. For R, Octave, or JavaScript, follow the shared recipe in {doc}`languages`.
 
 :::
 

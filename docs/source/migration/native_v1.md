@@ -106,8 +106,8 @@ Inference does not manufacture validation scores. An explicit `engine="native"`
 still requires a portable Core archive and never silently loads a host model.
 General archives contain trusted Python/joblib objects: load them only from a
 trusted producer. Recorded SHA-256 digests detect corruption, not malicious
-producers. A current host envelope carrying an older payload without an SDK-recorded
-artifact digest retains a visible warning and does not claim verified artifact provenance.
+producers. If the Python library did not record an artifact digest for an older payload,
+the current host envelope shows a warning that artifact provenance is unverified.
 Core storage integrity is checked separately. Loaded Sessions are bound to their source
 archive fingerprint and refuse replacement after loading.
 
@@ -216,20 +216,20 @@ uses its real hard predictions, never fabricated one-hot probabilities.
 In subprocess execution the same evidence travels in a host-only capture
 sidecar, separate from the coordinator's native result protocol.
 
-SDK Python-host `.n4a` bundles use Core V1 storage, schema
+Python-host `.n4a` bundles created by nirs4all use Core V1 storage, schema
 `nirs4all.n4a.container.v1`, with required feature `nirs4all-python-host@1`
 and owner `nirs4all.python-host`. Root `manifest.json` is Core's inventory;
-SDK bundle metadata lives at `host/bundle_manifest.json`. The physical profile
+Python bundle metadata lives at `host/bundle_manifest.json`. The physical profile
 is uncompressed `zip-stored.v1`, with no public `compress` option. These transport
 changes describe the unpublished local source cohort, not a new release.
 
 Directory-backed Python models such as AutoGluon keep a small joblib reference
-and store predictor files under `host_artifacts/`. The SDK manifest records each
+and store predictor files under `host_artifacts/`. The Python bundle manifest records each
 relative filename, byte length and SHA-256 digest. Core verifies storage inventory
-and integrity; SDK semantic and sidecar checks, followed by full verified private
+and integrity. The Python library's semantic and sidecar checks, followed by full verified private
 extraction, precede trusted joblib loading. Missing, extra or changed sidecars are
 refused. An inline predictor-directory payload can still be carried in a current
-host envelope. Old SDK ZIP inputs are explicitly refused with current re-export
+host envelope. Old nirs4all Python ZIP inputs are explicitly refused with current re-export
 advice; there is no old-ZIP reader shim. Python/joblib payloads remain nonportable
 and require a trusted producer: checksums neither make pickle safe nor confer
 native executability.
@@ -305,10 +305,10 @@ profile but has different payload owners, features and execution contracts. Rout
 Core-validated owner/feature/profile declarations, not suffix or V1 schema alone. Core's native
 producer is the only fit; `result.export()` writes the sealed bytes without retraining, and
 prediction validates the file through Core. The explicit native Package V2/V3 lanes remain
-separately qualified and are distinct from refused old SDK ZIP inputs.
+separately qualified and are distinct from refused old nirs4all Python ZIP inputs.
 Package V2 (predictor) and Package V3 (standalone full-refit child) exports are Core V1
 containers that require the `native-methods-package@1` feature; the package schema versions 2
-and 3, the container version and the Methods ABI/wire versions are independent. The SDK opens the
+and 3, the container version and the Methods ABI/wire versions are independent. The nirs4all Python library opens the
 container once through Core (`open_native_package` over the same handle), routes on the native
 view's `package_schema_version` and passes that retained proof to every read and replay of the
 call; it selects no root or entrypoint and validates no closure itself. Core never replaces an

@@ -2512,7 +2512,7 @@ is placed under `params`, which can affect identity.
 
 This correction does not add root-wrapper field support to `PipelineConfigs` and
 does not make component serialization a security boundary. Repository admission
-guards remain necessary. SDK optional-dependency preflight alignment is a separate
+guards remain necessary. Alignment of optional-dependency checks in the nirs4all Python library is a separate
 pending change; authorization can still refuse a dotted display label such as
 `Plant.v2`. Studio and frontend migrations are outside this change.
 

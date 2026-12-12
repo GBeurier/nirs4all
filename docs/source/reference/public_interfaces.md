@@ -81,7 +81,7 @@ The storage profile is `dagml_methods_role_pipeline_raw_sha256`; payloads remain
 at their relative `artifacts/<sha256>.json` paths. Core validates the bounded
 archive container and exact member inventory. DAG-ML validates package/outcome
 links, controller contracts, artifact fingerprints and the complete union of
-RAW payloads. The SDK delegates both layers and supplies no ZIP reader, model
+RAW payloads. The nirs4all Python library delegates both layers and supplies no ZIP reader, model
 deserializer or numerical implementation.
 
 Use the captured native outcome and package produced by DAG-ML CV/SELECT/REFIT:
@@ -136,7 +136,7 @@ errors and result objects. HPO executes FIT_CV trials and does not REFIT;
 Capture a portable package while the native `TrainingResult` is attached, then
 call `detach()` after export. These functions do not lower a high-level pipeline
 or implement numerical models. The runnable
-{doc}`/user_guide/data/octave_multimodal` example calls both SDK functions before
+{doc}`/user_guide/data/octave_multimodal` example calls both nirs4all Python functions before
 capturing all five models and replaying the archive in a fresh Octave process.
 
 ## Train from Config Files
@@ -315,7 +315,7 @@ different maps. Score metadata and captured archives retain recipe, exact fitted
 boundaries, encoder versions, hashes and training sample IDs. PREDICT reuses the
 captured refit domain without fitting on the inference cohort.
 For scoring newly observed targets, `prediction.scoring_targets(y_observed,
-validity_mask=None)` applies the captured target map and the original SDK numeric
+validity_mask=None)` applies the captured target map and the original nirs4all Python numeric
 conversion. Its versioned result carries `values`, `validity_mask`, the canonical
 `binary_classification`/`multiclass_classification` task for `eval_multi`, and the
 target-domain provenance. Missing, nonfinite and unseen input labels stay masked.
@@ -335,7 +335,7 @@ refits, or Python-expanded candidate comparisons are outside the bounded profile
 and fail explicitly. An older native
 extension without the declared target-domain capability refuses learned CV
 before fitting. DAG-ML 0.3.42 is a local candidate until the dependency release
-train has been published; building this SDK source does not publish that train.
+train has been published; building this Python package from source does not publish that train.
 
 The frozen public `nirs4all.run(...)` signature deliberately has no product
 execution-profile parameter. It remains the rollback-capable Python API through
@@ -416,22 +416,22 @@ result = nirs4all.run(
 
 ## Python-host `.n4a` storage
 
-The SDK Python-host profile uses Core V1 schema `nirs4all.n4a.container.v1`,
+In nirs4all, Python-host bundles use Core V1 schema `nirs4all.n4a.container.v1`,
 required feature `nirs4all-python-host@1` and owner `nirs4all.python-host`.
 Root `manifest.json` is the Core inventory; `host/bundle_manifest.json` contains
-the SDK bundle metadata. Storage uses uncompressed `zip-stored.v1` and has no
+the Python bundle metadata. Storage uses uncompressed `zip-stored.v1` and has no
 public `compress` option. This describes the unpublished local source cohort,
 not a published release or a cross-language execution guarantee.
 
-Core validates storage inventory and integrity. SDK semantic and sidecar checks
+Core validates storage inventory and integrity. The Python library’s semantic and sidecar checks
 and full verified extraction into a private file precede trusted joblib loading.
 These Python/joblib artifacts remain nonportable and require a trusted producer;
-checksums do not make pickle safe or establish native executability. Old SDK ZIP
+checksums do not make pickle safe or establish native executability. Old nirs4all Python ZIP
 inputs refuse explicitly with current re-export advice and no reader shim.
-The explicit native Package V2/V3 lanes remain separately qualified and are distinct from old SDK ZIPs.
+The explicit native Package V2/V3 lanes remain separately qualified and are distinct from old nirs4all Python ZIPs.
 Package V2 (predictor) and Package V3 (standalone full-refit child) exports are Core V1
 containers that require the `native-methods-package@1` feature; the package schema versions 2
-and 3, the container version and the Methods ABI/wire versions are independent. The SDK opens the
+and 3, the container version and the Methods ABI/wire versions are independent. The nirs4all Python library opens the
 container once through Core (`open_native_package` over the same handle), routes on the native
 view's `package_schema_version` and passes that retained proof to every read and replay of the
 call; it selects no root or entrypoint and validates no closure itself. Core never replaces an
@@ -473,7 +473,7 @@ the call raises `CanonicalN4aDependencyError`.
 | Predict | `nirs4all.predict("m.n4a", {"record": <IO record>, "partition": <partition>}, engine="native")` reuses one opened Core V1 source, reads its readability receipt and `training_view`, and passes the same Core file handle to `nirs4all_core.predict_n4a_native(..., record=..., entrypoint="predict-external", ...)`. Core refusals propagate. |
 | Retrain | `nirs4all.retrain("m.n4a", <new IO record path or bytes, or {"record": ...}>, engine="native")` (the source may also be the `CanonicalN4aRunResult`) makes Core read the recipe and source id stored in the validated container and run fresh cross-validation, selection and refit on the new record (`nirs4all_core.retrain_n4a_native`). It is always a fresh full retrain: you supply no recipe or source id, and `transfer`/`finetune`, `new_model`, `epochs` and sessions are refused. The only accepted option is `methods_library_path`. It returns a new `CanonicalN4aRunResult` (same score projection and `export()` as `run`); the source file and result are unchanged. Routing uses Core-validated owner/feature/profile declarations, and a canonical native archive without `engine="native"` is refused instead of reaching the bundle, V3 or legacy lanes. An installed `nirs4all-core` without `retrain_n4a_native` refuses retrain only (`CanonicalN4aDependencyError`); produce, inspect and predict are unaffected. The shared real-Core gate passed for the tested native profile (`tests/integration/canonical_n4a_retrain_gate.py`). |
 | Inspect | `nirs4all.inspect_n4a(path)` returns Core's validated view. |
-| Routing | Core V1 schema is shared by canonical native and Python-host storage. Core-validated owner/feature/profile declarations select the route; old SDK ZIP inputs refuse with current re-export advice. |
+| Routing | Core V1 schema is shared by canonical native and Python-host storage. Core-validated owner/feature/profile declarations select the route; old nirs4all Python ZIP inputs refuse with current re-export advice. |
 
 Explicitly refused rather than ignored: `random_state` (Core's producer exposes no seed),
 `tuning`, `calibration`, `terminal_predict`, sessions (`load_session` of a canonical file
@@ -851,12 +851,13 @@ Studio and other products should consume `summary.json` or
 full report for audit. They must not recompute statistical meaning from partial
 metrics.
 
-## Read-only SDK-host JSON inspection
+(read-only-sdk-host-json-inspection)=
+## Inspect JSON in a Python host bundle without modifying it
 
 `inspect_n4a(path, *, source: N4aSource | None = None, include_host_json=False)` keeps
-its existing default Core view. Host JSON mode preserves full exact SDK JSON bytes,
+its existing default Core view. Host JSON mode preserves the original JSON bytes from the Python bundle,
 complete decoded values and member/artifact/content-type/inventory identity, without
-loading joblib/pickle or extracting fitted objects. SDK roles distinguish the raw
+loading joblib/pickle or extracting fitted objects. The Python bundle’s roles distinguish the raw
 bundle manifest, cosmetic prediction config, original training declaration, chain,
 trace, fold weights, relation replay manifest and source training capture. Additional
 declared host JSON has role `host_json`; fitted/blob artifacts have descriptors only.
@@ -870,9 +871,9 @@ pre-model checks run when a bundle exists; bundle-less inspection reports they d
 not run. This does not evaluate scientific scoring or executability.
 
 For a retained Core file use the single borrowing seam
-`open_n4a_source(path, *, memory_budget_bytes=None, core_file=None)` in the SDK host
-container module, then pass the SDK source to `inspect_n4a`. The borrowed file is
-never reopened or closed by SDK; the source releases only its local references.
+`open_n4a_source(path, *, memory_budget_bytes=None, core_file=None)` in the Python library’s host
+container module, then pass the returned source to `inspect_n4a`. The borrowed file is
+never reopened or closed by the Python library. The source releases only its local references.
 The outer Core context owns its lifetime. Path is caller context; actual receipt
 identity binds the retained bytes. Owned source calls still open/close normally.
 No fallback to historical physical ZIP, serializer execution or native refit occurs.

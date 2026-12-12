@@ -21,7 +21,7 @@ Start from the job you need. Each link below leads to the parameter table and ex
 
 ## Enumerated spectroscopy methods
 
-These are the Python SDK's maintained spectroscopy families, not UI component counts. A class listed here does not imply native/WASM execution support. For native IDs, supported host/runtime combinations and portable recipes, consult {doc}`/guide/catalog` and {doc}`/guide/languages`.
+These are the spectroscopy families maintained by the nirs4all Python library, not UI component counts. A class listed here does not imply native/WASM execution support. For native IDs, supported host/runtime combinations and portable recipes, consult {doc}`/guide/catalog` and {doc}`/guide/languages`.
 
 ### Transforms
 
@@ -45,7 +45,7 @@ These are the Python SDK's maintained spectroscopy families, not UI component co
 
 ## Compatible host estimators beyond this list
 
-The Python SDK also accepts compatible sklearn estimators and installed neural frameworks. For regression, useful comparison families include Ridge/Lasso/ElasticNet, PLS, SVR, random forests, boosting, Gaussian processes and a dummy baseline. Classification counterparts include logistic regression, discriminant analysis, PLSDA, SVC, tree ensembles and calibrated probability models. Their input and target constraints still apply; discovery alone does not establish that an estimator is suitable.
+The nirs4all Python library also accepts compatible sklearn estimators and installed neural frameworks. For regression, useful comparison families include Ridge/Lasso/ElasticNet, PLS, SVR, random forests, boosting, Gaussian processes and a dummy baseline. Classification counterparts include logistic regression, discriminant analysis, PLSDA, SVC, tree ensembles and calibrated probability models. Their input and target constraints still apply; discovery alone does not establish that an estimator is suitable.
 
 Examples connect these choices to experiments: [multiple models](https://github.com/nirs4all/nirs4all/blob/main/examples/user/04_models/U01_multi_model.py), [PLS variants](https://github.com/nirs4all/nirs4all/blob/main/examples/user/04_models/U04_pls_variants.py), [augmentation](https://github.com/nirs4all/nirs4all/blob/main/examples/user/03_preprocessing/U03_sample_augmentation.py), and [CV strategies](https://github.com/nirs4all/nirs4all/blob/main/examples/user/05_cross_validation/U01_cv_strategies.py). Exact constructors, fitting methods and learned attributes are under {doc}`/api/modules`.
 

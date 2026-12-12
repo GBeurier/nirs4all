@@ -1,6 +1,6 @@
 # Legacy — Python documentation
 
-This section preserves the previous Python documentation and its detailed references. Start with the {doc}`common user and developer guide </guide/index>` for the current task-oriented documentation. The Python SDK remains supported; this section keeps its existing guides available.
+This section preserves the previous Python documentation and its detailed references. Start with the {doc}`common user and developer guide </guide/index>` for the current task-oriented documentation. The nirs4all Python library remains supported; this section keeps its existing guides available.
 
 <div align="center" style="margin-bottom: 20px;">
 <img src="../_static/nirs4all_logo.png" width="300" alt="NIRS4ALL Logo" style="margin-bottom: 15px;">

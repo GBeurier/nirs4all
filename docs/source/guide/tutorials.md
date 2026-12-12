@@ -21,7 +21,7 @@ Keep an experiment notebook with inputs, recipe, split, figure and conclusion. W
 | Optimize, resume, refit and export | {doc}`/user_guide/models/native_pls_fold_hpo` and {doc}`/user_guide/models/structural_hpo` | Search contract, parent/checkpoint identity and refit state |
 | Conformal intervals | {doc}`/user_guide/models/native_tuning_conformal` | Calibration cohort, calibrator and observed coverage |
 | Reuse/deploy a selected model | {doc}`/examples/user/deployment` | Frozen input schema and portable/host-specific artifact profile |
-| Native pipeline, SDK workspace and browser/CPU transport | {doc}`interop` | Profile/version, masks, native state, SDK snapshot and closeable sessions |
+| Native pipeline, Python experiment workspace and browser/CPU transport | {doc}`interop` | Profile/version, masks, native state, workspace snapshot and closeable sessions |
 
 The {doc}`examples index </examples/index>` connects runnable examples with guides. Synthetic datasets illustrate behavior and support deterministic qualification; they do not substitute for evidence on a real acquisition or instrument. Label that distinction in reports and charts.
 

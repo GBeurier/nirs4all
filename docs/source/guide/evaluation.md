@@ -48,7 +48,7 @@ For examples, see {doc}`/user_guide/scoring_and_refit`, {doc}`/reference/metrics
 | New laboratory/instrument/batch | Explicit held-out groups | Tests the acquisition shift of interest | Enough independent groups for the conclusion |
 
 Splitter availability and grouping syntax depend on the execution profile.
-The SDK
+The nirs4all Python library
 [U01_cv_strategies.py](https://github.com/GBeurier/nirs4all/blob/main/examples/user/05_cross_validation/U01_cv_strategies.py)
 and
 [U02_group_splitting.py](https://github.com/GBeurier/nirs4all/blob/main/examples/user/05_cross_validation/U02_group_splitting.py)
@@ -219,7 +219,7 @@ console.log({rmse, mae}); // 2.23606797749979, 2
 
 ## Separate selection from the final score
 
-`cv_best_score` identifies CV selection evidence in the SDK result.
+`cv_best_score` identifies CV selection evidence in the result returned by `nirs4all.run`.
 `final_score` refers to the refit predictor's test evidence where that cohort
 exists. `best_score` is a convenience accessor; inspect its associated entry
 and metric rather than treating the name as a complete definition of the
@@ -233,14 +233,14 @@ score.
 :::{tab-item} JSON
 :sync: json
 
-This example uses Python SDK objects. An equivalent public operation is unavailable in this host. Use the shared native recipe in {doc}`languages` for the executable cross-language path.
+This example requires the nirs4all Python library. For R, Octave, or JavaScript, follow the shared recipe in {doc}`languages`.
 
 :::
 
 :::{tab-item} YAML
 :sync: yaml
 
-This example uses Python SDK objects. An equivalent public operation is unavailable in this host. Use the shared native recipe in {doc}`languages` for the executable cross-language path.
+This example requires the nirs4all Python library. For R, Octave, or JavaScript, follow the shared recipe in {doc}`languages`.
 
 :::
 
@@ -262,21 +262,21 @@ print("Refit test score:", result.final_score)
 :::{tab-item} R
 :sync: r
 
-This example uses Python SDK objects. An equivalent public operation is unavailable in this host. Use the shared native recipe in {doc}`languages` for the executable cross-language path.
+This example requires the nirs4all Python library. For R, Octave, or JavaScript, follow the shared recipe in {doc}`languages`.
 
 :::
 
 :::{tab-item} Octave / MATLAB
 :sync: matlab
 
-This example uses Python SDK objects. An equivalent public operation is unavailable in this host. Use the shared native recipe in {doc}`languages` for the executable cross-language path.
+This example requires the nirs4all Python library. For R, Octave, or JavaScript, follow the shared recipe in {doc}`languages`.
 
 :::
 
 :::{tab-item} WASM / JavaScript
 :sync: javascript
 
-This example uses Python SDK objects. An equivalent public operation is unavailable in this host. Use the shared native recipe in {doc}`languages` for the executable cross-language path.
+This example requires the nirs4all Python library. For R, Octave, or JavaScript, follow the shared recipe in {doc}`languages`.
 
 :::
 

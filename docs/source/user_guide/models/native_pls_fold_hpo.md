@@ -3,7 +3,7 @@
 Set `finetune_params.scope="fold"` with
 `native_profile="n4m.pls_role_pipeline.v1"` to select PLS parameters separately
 inside each outer training fold. DAG-ML schedules independent native studies,
-and Methods performs fitting and prediction. The SDK materializes the declared
+and Methods performs fitting and prediction. The nirs4all Python library materializes the declared
 splitter's sample-ID memberships; it does not run a Python optimizer or compute
 the training scores.
 

@@ -17,23 +17,23 @@ nirs4all supports two bundle formats:
 
 ### `.n4a` Format (Full Bundle)
 
-The SDK Python-host profile is stored inside a Core V1 container, schema
+The nirs4all Python library stores Python-host bundles inside a Core V1 container with schema
 `nirs4all.n4a.container.v1`, with required feature `nirs4all-python-host@1`
 and owner `nirs4all.python-host`. Its physical profile is uncompressed
 `zip-stored.v1`; there is no public `compress` option.
 
 - Root `manifest.json`: Core storage inventory and artifact declarations
-- `host/bundle_manifest.json`: SDK bundle metadata
+- `host/bundle_manifest.json`: Python bundle metadata
 - `chain.json`, or `pipeline.json` and optional `trace.json`: Host replay declarations
 - `artifacts/`: Serialized model and transformer payloads
 
-Core validates storage inventory and integrity. SDK semantic and sidecar checks
+Core validates storage inventory and integrity. The Python library’s semantic and sidecar checks
 and full verified private extraction precede trusted joblib loading. Python/joblib
 host payloads are nonportable and require a trusted producer: checksums do not make
 pickle safe or confer native executability. Core-validated owner/feature/profile
 declarations determine routing; suffix or V1 schema alone does not choose execution.
-Old SDK ZIP inputs explicitly refuse with current re-export advice and no reader shim.
-Explicit V2/V3 lanes remain temporary and separately qualified; they are not old SDK ZIPs.
+Old nirs4all Python ZIP inputs explicitly refuse with current re-export advice and no reader shim.
+Explicit V2/V3 lanes remain temporary and separately qualified; they are not old nirs4all Python ZIPs.
 The host transport described here is an unpublished local source cohort, not a release.
 
 **Best for**: Deployment with nirs4all, archival, full reproducibility
@@ -260,7 +260,7 @@ with open_n4a_source(Path("exports/model.n4a")) as source:
     for name in container.namelist():
         print(f"  {name}: {container.size(name) / 1024:.1f} KB")
 
-    # SDK metadata is separate from root manifest.json, the Core inventory.
+    # Python bundle metadata is separate from the Core inventory in root manifest.json.
     manifest = container.bundle_manifest  # host/bundle_manifest.json
     print(f"\nPipeline UID: {manifest.get('pipeline_uid', 'N/A')}")
     print(f"Preprocessing: {manifest.get('preprocessing_chain', 'N/A')}")

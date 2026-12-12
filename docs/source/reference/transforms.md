@@ -46,7 +46,7 @@ pipeline = [SNV()]
 
 ::::
 
-These are Python SDK operators. Native R/Octave/WASM recipes use their own method IDs and facade; see {doc}`/guide/languages`.
+Use these operators with the nirs4all Python library. For recipes based on method IDs in R, Octave or WebAssembly, see {doc}`/guide/languages`.
 
 ---
 
@@ -300,7 +300,7 @@ assert derivative.shape == X_train.shape
 ::::
 
 For workflow-level fit scope use {doc}`nodes/preprocessing`, not manual
-prefitting on the whole dataset. A Python SDK serialized preprocessing node
+prefitting on the whole dataset. A preprocessing node saved by the nirs4all Python library
 can be written as follows; this import-path form is not a portable native ID:
 
 ::::{tab-set}

@@ -6,7 +6,7 @@
 
 Use **run**. It fits candidates, evaluates them, selects one and creates the final predictor. Start with {doc}`start`, then add nodes in {doc}`pipelines`.
 
-Python SDK calls `nirs4all.run(pipeline, dataset, ...)`. The shared finite native recipe uses Python Core `run_pipeline(data, recipe)`, R `nirs4all_run_pipeline`, Octave `nirs4all.runPipeline`, or WASM `runBrowserPipeline`. Real calls appear together in {doc}`languages`.
+With the nirs4all Python library, call `nirs4all.run(pipeline, dataset, ...)`. For the shared recipe, call `run_pipeline(data, recipe)` from `nirs4all-core` in Python, `nirs4all_run_pipeline` from the R package, `nirs4all.runPipeline` in Octave, or `runBrowserPipeline` from the JavaScript package. Real calls appear together in {doc}`languages`.
 
 ## I want to see which recipes will be tried
 

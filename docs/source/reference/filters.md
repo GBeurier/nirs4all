@@ -60,7 +60,7 @@ pipeline = [{"tag": YOutlierFilter(
 
 ::::
 
-These are Python SDK operators. Native R/Octave/WASM recipes use their own method IDs and facade; see {doc}`/guide/languages`.
+Use these operators with the nirs4all Python library. For recipes based on method IDs in R, Octave or WebAssembly, see {doc}`/guide/languages`.
 
 ---
 
@@ -162,7 +162,7 @@ Filters samples based on metadata column values.
 | `values_to_exclude` | `None` | List of values that should be excluded |
 | `values_to_keep` | `None` | List of values that should be kept |
 
-Usage examples (the callable condition is Python-only; value-list filters serialize in SDK recipes):
+Usage examples (the callable condition is Python-only; value-list filters can be saved in recipes for the Python library):
 
 ::::{tab-set}
 :sync-group: language

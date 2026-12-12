@@ -14,7 +14,7 @@ A language binding should call the numerical implementation rather than recalcul
 | IO | Dataset assembly | Joins, source declarations and public dataset transport |
 | Methods | Numerical estimators and portable learned state | Encoder, model, artifact version and C ABI binding |
 | Core | Product facades and artifact containers | Thin tasks, runtime loaders, cross-language surface and packaging |
-| Python SDK / R product | Idiomatic public workflows and host controllers | New operator/controller or host integration |
+| `nirs4all` for Python and R | Idiomatic public workflows and host controllers | New operator/controller or host integration |
 | Studio/Web/UI | Application orchestration and presentation | User flow and visualization of existing scientific results |
 
 ## Add a feature end to end
@@ -104,14 +104,14 @@ Build the documentation after editing:
 :::{tab-item} JSON
 :sync: json
 
-This example uses Python SDK objects. An equivalent public operation is unavailable in this host. Use the shared native recipe in {doc}`languages` for the executable cross-language path.
+This example requires the nirs4all Python library. For R, Octave, or JavaScript, follow the shared recipe in {doc}`languages`.
 
 :::
 
 :::{tab-item} YAML
 :sync: yaml
 
-This example uses Python SDK objects. An equivalent public operation is unavailable in this host. Use the shared native recipe in {doc}`languages` for the executable cross-language path.
+This example requires the nirs4all Python library. For R, Octave, or JavaScript, follow the shared recipe in {doc}`languages`.
 
 :::
 
@@ -129,21 +129,21 @@ sphinx-build -b html docs/source docs/_build/html --keep-going
 :::{tab-item} R
 :sync: r
 
-This example uses Python SDK objects. An equivalent public operation is unavailable in this host. Use the shared native recipe in {doc}`languages` for the executable cross-language path.
+This example requires the nirs4all Python library. For R, Octave, or JavaScript, follow the shared recipe in {doc}`languages`.
 
 :::
 
 :::{tab-item} Octave / MATLAB
 :sync: matlab
 
-This example uses Python SDK objects. An equivalent public operation is unavailable in this host. Use the shared native recipe in {doc}`languages` for the executable cross-language path.
+This example requires the nirs4all Python library. For R, Octave, or JavaScript, follow the shared recipe in {doc}`languages`.
 
 :::
 
 :::{tab-item} WASM / JavaScript
 :sync: javascript
 
-This example uses Python SDK objects. An equivalent public operation is unavailable in this host. Use the shared native recipe in {doc}`languages` for the executable cross-language path.
+This example requires the nirs4all Python library. For R, Octave, or JavaScript, follow the shared recipe in {doc}`languages`.
 
 :::
 

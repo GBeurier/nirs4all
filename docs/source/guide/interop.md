@@ -31,9 +31,9 @@ Use matching installed Core, IO, DAG and Methods versions, and configure the Met
 
 ## Exercise B · Relocate the scientific workspace
 
-A workspace contains scores and prediction arrays as well as selected models. This exercise needs an **existing supported SDK workspace** named `workspace-source`, containing a native run with a portable selected predictor. It is not the finite `ridge.native.json` file. Provide raw `predict.json` compatible with that workspace model's feature count/order.
+A workspace contains scores and prediction arrays as well as selected models. For this exercise, use an existing workspace named `workspace-source` that was created with the nirs4all Python library and contains a native run with a portable selected predictor. Provide raw `predict.json` compatible with that workspace model's feature count/order.
 
-Choose fresh destinations: `snapshot.n4w` and `workspace-relocated` must not already exist. R and Octave workspace bridges need a Python installation with Core and the full SDK. Set `NIRS4ALL_WORKSPACE_PYTHON` if its executable is not the default `python3`.
+Choose fresh destinations: `snapshot.n4w` and `workspace-relocated` must not already exist. R and Octave workspace bridges need a Python installation with the `nirs4all-core` and `nirs4all` packages. Set `NIRS4ALL_WORKSPACE_PYTHON` if its executable is not the default `python3`.
 
 ::::{tab-set}
 :sync-group: language
@@ -41,14 +41,14 @@ Choose fresh destinations: `snapshot.n4w` and `workspace-relocated` must not alr
 :::{tab-item} JSON
 :sync: json
 
-A workspace snapshot is a stored experiment, not a JSON/YAML recipe. The full SDK relocation/query/session bridge shown here is a CPU operation. Browser openWorkspace reads validated bytes and native experiments; it does not provide this SQLite/Parquet importer. Use Python, R or Octave for this exercise.
+A workspace snapshot contains a saved experiment. Use Python, R or Octave to import, move and query the SQLite/Parquet workspace files in this exercise. In the browser, `openWorkspace` validates the snapshot and opens its native experiments.
 
 :::
 
 :::{tab-item} YAML
 :sync: yaml
 
-A workspace snapshot is a stored experiment, not a JSON/YAML recipe. The full SDK relocation/query/session bridge shown here is a CPU operation. Browser openWorkspace reads validated bytes and native experiments; it does not provide this SQLite/Parquet importer. Use Python, R or Octave for this exercise.
+A workspace snapshot contains a saved experiment. Use Python, R or Octave to import, move and query the SQLite/Parquet workspace files in this exercise. In the browser, `openWorkspace` validates the snapshot and opens its native experiments.
 
 :::
 
@@ -123,7 +123,7 @@ session.close();
 :::{tab-item} WASM / JavaScript
 :sync: javascript
 
-A workspace snapshot is a stored experiment, not a JSON/YAML recipe. The full SDK relocation/query/session bridge shown here is a CPU operation. Browser openWorkspace reads validated bytes and native experiments; it does not provide this SQLite/Parquet importer. Use Python, R or Octave for this exercise.
+A workspace snapshot contains a saved experiment. Use Python, R or Octave to import, move and query the SQLite/Parquet workspace files in this exercise. In the browser, `openWorkspace` validates the snapshot and opens its native experiments.
 
 :::
 
@@ -140,7 +140,7 @@ Closing the parent workspace invalidates its child sessions. Export before closi
 | Finite native `run_pipeline` | Exact native package JSON | CPU `NativePipeline.load` and corresponding host facade |
 | Browser `runBrowserPipeline` | Browser native pipeline package | `loadBrowserPipeline` |
 | Supported native training/archive | Archive V2 `.n4a` | Its documented archive/workflow consumer |
-| SDK workspace export | `.n4w` snapshot | Workspace importer/host gateway |
+| Python experiment workspace export | `.n4w` snapshot | Workspace importer/host gateway |
 | Browser tuning | `browser-tuning.v1` study plus predictor package | Its supported browser/CPU transport API |
 
 **Prediction support, retraining support and optimizer resume are separate capabilities.** Loading browser tuning state on CPU can reuse the predictor without continuing the browser optimizer there. Read the precise directions in {doc}`deployment`.
@@ -155,7 +155,7 @@ A live runtime handle points to memory in its process. A saved fitted artifact p
 
 Native masked regression projections explicitly preserve target names and observation masks. Classification labels have separate dtype/exact-representation requirements. Missing labels do not become invented target zeros; false mask cells are placeholders excluded from fitting/scoring. Read {doc}`/reference/multimodal_execution_matrix` before mixing partial targets with a model profile.
 
-Workspace loading validates closed file inventories, hashes and links between runs, scores, predictions and models. It can reject active SQLite journals, altered metrics or inconsistent relationships even when files exist. Browser workspace readers validate hashes and native experiments; the Python gateway checks SDK SQLite/Parquet semantics before exporting the snapshot.
+Workspace loading validates closed file inventories, hashes and links between runs, scores, predictions and models. It can reject active SQLite journals, altered metrics or inconsistent relationships even when files exist. Browser workspace readers validate hashes and native experiments; the Python gateway checks the workspace’s SQLite and Parquet data before exporting the snapshot.
 ```
 
 **Checkpoint:** identify whether your colleague needs only prediction or the full experiment record. Hand over the corresponding artifact and verify the actual consumer.

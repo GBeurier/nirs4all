@@ -81,7 +81,7 @@ pipeline = [
 
 ::::
 
-These are Python SDK operators. Native R/Octave/WASM recipes use their own method IDs and facade; see {doc}`/guide/languages`.
+Use these operators with the nirs4all Python library. For recipes based on method IDs in R, Octave or WebAssembly, see {doc}`/guide/languages`.
 
 ---
 
@@ -439,7 +439,7 @@ from sklearn.cross_decomposition import PLSRegression
 from sklearn.model_selection import KFold
 from nirs4all.operators.transforms import SNV
 
-# Python SDK recipe definition: three alternative fitted calibrations.
+# Define three alternative calibrations in Python.
 pipeline = [
     SNV(),
     KFold(n_splits=5, shuffle=True, random_state=42),
@@ -460,7 +460,7 @@ native IDs and parameter contracts rather than sklearn import paths.
 
 ## More models than this spectroscopy shortlist
 
-The SDK also routes compatible sklearn estimators and installed neural
+The nirs4all Python library also routes compatible sklearn estimators and installed neural
 framework models. A discoverable class is not necessarily appropriate for the
 task: for example, a classifier needs categorical targets, a count model has
 domain constraints, and a supervised feature selector needs training-only y.

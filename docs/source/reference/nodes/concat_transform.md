@@ -17,7 +17,7 @@ Observation count stays fixed. Output width is the sum of block widths: 31 + 3 =
 ```
 
 :::{note}
-These tabs express the same **Python SDK workflow**. JSON and YAML are recipe
+These tabs show the same **workflow for the nirs4all Python library**. JSON and YAML are recipe
 files; Python can also use sklearn/nirs4all objects. R, Octave and WASM native
 pipeline facades do not execute this host-controller node directly.
 For a recipe that runs in those languages, use {doc}`/guide/languages`.

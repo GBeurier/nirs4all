@@ -1,6 +1,6 @@
 # Octave models in a Python multimodal workflow
 
-The public Python SDK can schedule native DAG training and host HPO while
+The nirs4all Python library can schedule native DAG training and host HPO while
 Methods models execute in an Octave process. The shipped example uses the
 existing twelve-sample numeric NIR, image, series and metadata fixture, three
 recorded parameter proposals, and a meta-model trained on out-of-fold branch
@@ -44,7 +44,7 @@ proposals and reference results; this example does not create a new dataset.
 
 ## Train and save all five models
 
-From the SDK checkout, run the example with your installed Python interpreter.
+From the nirs4all Python library checkout, run the example with your installed Python interpreter.
 Choose a new output directory:
 
 ```bash
@@ -106,11 +106,12 @@ bash ./run.sh
 The runner performs both U15 commands in separate Python interpreters and new
 output directories. It fails if the inputs are absent or either operation fails.
 
-## Use the same SDK entry points with another controller
+(use-the-same-sdk-entry-points-with-another-controller)=
+## Use the same Python functions with another controller
 
 Both training functions pass the public DAG-ML contracts and callbacks through
 unchanged, including candidate-local controller factories, progress callbacks
-and durable HPO checkpoints. R controllers can use the same SDK entry points.
+and durable HPO checkpoints. R controllers can use the same nirs4all Python functions.
 `execute_training` returns the native `TrainingResult` with typed outcome and
 portable export; close its attached lifetime with `detach()` after capture.
 The higher-level `run(pipeline, dataset)` retains its normal `RunResult` API.

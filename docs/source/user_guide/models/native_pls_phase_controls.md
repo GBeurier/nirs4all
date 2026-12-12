@@ -89,6 +89,6 @@ Calls without `native_profile` retain the historical N4MM profile.
 The opt-in qualification gate is
 `NIRS4ALL_REQUIRE_NATIVE_PLS_PHASE_CONTROLS=1`. Select the actual Methods
 library with `NIRS4ALL_CORE_LIVE_METHODS_LIBRARY`. Detached replay requires an
-installed SDK with the same production bytes; use
+installed nirs4all Python package with the same production bytes. Use
 `NIRS4ALL_NATIVE_PLS_INSTALLED_PYTHON` to select its Python executable when
 the parent test process uses a separate environment.

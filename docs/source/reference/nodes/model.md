@@ -12,7 +12,7 @@ Educational prediction example. Prediction count and target units are preserved.
 
 ## Worked recipe
 
-Download `dataset.json` from {doc}`/guide/start`. JSON/YAML can be saved as SDK pipeline files; the Python tab defines `pipeline`. The execution box below loads those same observations and runs this SDK recipe.
+Download `dataset.json` from {doc}`/guide/start`. Save the JSON or YAML as a recipe for the nirs4all Python library, or define `pipeline` using the Python tab. The execution box below loads those same observations and runs the recipe.
 
 ::::{tab-set}
 :sync-group: language
@@ -87,7 +87,7 @@ pipeline = [
 
 ::::
 
-The JSON/YAML tabs define SDK recipes; the Python tab builds the same recipe with objects. These examples use Python SDK operators. The R, Octave and browser/WASM finite pipeline facade uses native method IDs, not Python import paths. Use {doc}`/guide/languages` for its actual binding calls and {doc}`/guide/interfaces` to choose the runtime.
+The JSON and YAML recipes refer to Python classes. The Python tab creates the same operators directly. For R, Octave and WebAssembly, see {doc}`/guide/languages` for recipes that use native method IDs and {doc}`/guide/interfaces` for package names.
 
 ## Choices and controls
 
@@ -143,7 +143,7 @@ A sequence of two `model` nodes records/evaluates successive models on the activ
 
 ## A portable model recipe in all six representations
 
-This alternative uses **feature standardization followed by Ridge**, rather than the SDK PLS example. Standardization learns each feature's mean and scale from the training rows; Ridge shrinks its coefficients by `alpha=1`. This operation is available through the finite native facade in every host below. The exact recipe syntax differs from SDK import-path serialization.
+This alternative uses **feature standardization followed by Ridge**, as an alternative to the Python PLS example. Standardization learns each feature's mean and scale from the training rows; Ridge shrinks its coefficients by `alpha=1`. This operation is available through the finite native facade in every host below. Use method IDs in this recipe. The Python PLS example refers to Python classes by their import paths.
 
 Use `dataset.json` from {doc}`/guide/start`. Save the JSON tab as `ridge.recipe.json`. YAML expresses the same mapping; parse it with your host YAML library before calling the facade. CPU hosts need the Core CLI and Methods library configured as in {doc}`/guide/interop`; the browser needs the matching WASM assets served over HTTP. This example defines one candidate; its dataset carries the validation assignment.
 
@@ -252,12 +252,12 @@ localStorage.setItem('ridge-native', model.export());
 
 ## Run the recipe on the downloadable observations
 
-Install the full Python SDK as described in {doc}`/guide/start`, execute the Python tab in the **Worked recipe** section to define `pipeline`, then run this box. It reads the first experiment's complete single-source dense fixture into its numeric SDK arrays. The fixture has **12 rows × 7 features**, one target and training rows only; its figures' small numeric examples explain the mechanisms independently of the fixture's fitted predictions.
+Install the nirs4all Python library as described in {doc}`/guide/start`, execute the Python tab in the **Worked recipe** section to define `pipeline`, then run this box. It reads the first experiment's complete single-source dense fixture into its numeric Python arrays. The fixture has **12 rows × 7 features**, one target and training rows only; its figures' small numeric examples explain the mechanisms independently of the fixture's fitted predictions.
 
 ::::{tab-set}
 :sync-group: language
 
-:::{tab-item} Python SDK execution
+:::{tab-item} Run in Python
 :sync: python
 
 ```python

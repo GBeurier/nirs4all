@@ -12,7 +12,7 @@ Educational 3-fold assignment. The final independent test population is separate
 
 ## Worked recipe
 
-Download `dataset.json` from {doc}`/guide/start`. JSON/YAML can be saved as SDK pipeline files; the Python tab defines `pipeline`. The execution box below loads those same observations and runs this SDK recipe.
+Download `dataset.json` from {doc}`/guide/start`. Save the JSON or YAML as a recipe for the nirs4all Python library, or define `pipeline` using the Python tab. The execution box below loads those same observations and runs the recipe.
 
 ::::{tab-set}
 :sync-group: language
@@ -80,7 +80,7 @@ pipeline = [
 
 ::::
 
-The JSON/YAML tabs define SDK recipes; the Python tab builds the same recipe with objects. These examples use Python SDK operators. The R, Octave and browser/WASM finite pipeline facade uses native method IDs, not Python import paths. Use {doc}`/guide/languages` for its actual binding calls and {doc}`/guide/interfaces` to choose the runtime.
+The JSON and YAML recipes refer to Python classes. The Python tab creates the same operators directly. For R, Octave and WebAssembly, see {doc}`/guide/languages` for recipes that use native method IDs and {doc}`/guide/interfaces` for package names.
 
 ## Choices and controls
 
@@ -201,12 +201,12 @@ Fold files carry sample IDs, not arbitrary positions after filtering or joins. T
 
 ## Run the recipe on the downloadable observations
 
-Install the full Python SDK as described in {doc}`/guide/start`, execute the Python tab in the **Worked recipe** section to define `pipeline`, then run this box. It reads the first experiment's complete single-source dense fixture into its numeric SDK arrays. The fixture has **12 rows × 7 features**, one target and training rows only; its figures' small numeric examples explain the mechanisms independently of the fixture's fitted predictions.
+Install the nirs4all Python library as described in {doc}`/guide/start`, execute the Python tab in the **Worked recipe** section to define `pipeline`, then run this box. It reads the first experiment's complete single-source dense fixture into its numeric Python arrays. The fixture has **12 rows × 7 features**, one target and training rows only; its figures' small numeric examples explain the mechanisms independently of the fixture's fitted predictions.
 
 ::::{tab-set}
 :sync-group: language
 
-:::{tab-item} Python SDK execution
+:::{tab-item} Run in Python
 :sync: python
 
 ```python

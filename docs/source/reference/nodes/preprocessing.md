@@ -52,7 +52,7 @@ pipeline = [SNV()]
 
 ::::
 
-The JSON/YAML tabs define SDK recipes; the Python tab builds the same recipe with objects. These examples use Python SDK operators. The R, Octave and browser/WASM finite pipeline facade uses native method IDs, not Python import paths. Use {doc}`/guide/languages` for its actual binding calls and {doc}`/guide/interfaces` to choose the runtime.
+The JSON and YAML recipes refer to Python classes. The Python tab creates the same operators directly. For R, Octave and WebAssembly, see {doc}`/guide/languages` for recipes that use native method IDs and {doc}`/guide/interfaces` for package names.
 
 ## Choices and controls
 
@@ -165,16 +165,16 @@ console.log(result);
 :::
 ::::
 
-**Expected printed matrix:** both rows are approximately `[-1.224745, 0, 1.224745]`. A constant spectrum is centered to zeros; the zero-scale safeguard divides by one. A whole SDK recipe still needs the appropriate supported runtime described above.
+**Expected printed matrix:** both rows are approximately `[-1.224745, 0, 1.224745]`. A constant spectrum is centered to zeros; the zero-scale safeguard divides by one. The full recipe uses the nirs4all Python library.
 
 ## Run the recipe on the downloadable observations
 
-The node recipe above performs a preprocessing/diagnostic operation. The execution box adds three-fold validation and a two-component PLS learner so you can run a complete calibration. Install the full Python SDK as described in {doc}`/guide/start`, execute the Python tab in the **Worked recipe** section to define `pipeline`, then run this box. It reads the first experiment's complete single-source dense fixture into its numeric SDK arrays. The fixture has **12 rows × 7 features**, one target and training rows only; its figures' small numeric examples explain the mechanisms independently of the fixture's fitted predictions.
+The node recipe above performs a preprocessing/diagnostic operation. The execution box adds three-fold validation and a two-component PLS learner so you can run a complete calibration. Install the nirs4all Python library as described in {doc}`/guide/start`, execute the Python tab in the **Worked recipe** section to define `pipeline`, then run this box. It reads the first experiment's complete single-source dense fixture into its numeric Python arrays. The fixture has **12 rows × 7 features**, one target and training rows only; its figures' small numeric examples explain the mechanisms independently of the fixture's fitted predictions.
 
 ::::{tab-set}
 :sync-group: language
 
-:::{tab-item} Python SDK execution
+:::{tab-item} Run in Python
 :sync: python
 
 ```python

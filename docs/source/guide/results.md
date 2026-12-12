@@ -86,7 +86,7 @@ console.log('Learned final nodes:', model.outcome.execution_bundle.refit_artifac
 
 ## Interpret scores before ranking models
 
-| Result field in Python SDK | What it tells you | Check |
+| Field in the Python result | What it tells you | Check |
 |---|---|---|
 | `execution_engine` | Which runtime executed the recipe | Matches the intended example |
 | `cv_best` | Candidate selected using CV evidence | Recipe parameters and ranking metric |
@@ -96,7 +96,7 @@ console.log('Learned final nodes:', model.outcome.execution_bundle.refit_artifac
 | `top(...)` | Ranked stored entries | Ranking partition and metric |
 | `num_predictions` | Number of stored prediction entries | Not the number of independent specimens |
 
-For the Python SDK exercise in {doc}`start`, inspect the result inside its `try` block before `result.close()`:
+For the Python example in {doc}`start`, inspect the result inside its `try` block before `result.close()`:
 
 ::::{tab-set}
 :sync-group: language
@@ -104,14 +104,14 @@ For the Python SDK exercise in {doc}`start`, inspect the result inside its `try`
 :::{tab-item} JSON
 :sync: json
 
-This example uses Python SDK objects. An equivalent public operation is unavailable in this host. Use the shared native recipe in {doc}`languages` for the executable cross-language path.
+This example requires the nirs4all Python library. For R, Octave, or JavaScript, follow the shared recipe in {doc}`languages`.
 
 :::
 
 :::{tab-item} YAML
 :sync: yaml
 
-This example uses Python SDK objects. An equivalent public operation is unavailable in this host. Use the shared native recipe in {doc}`languages` for the executable cross-language path.
+This example requires the nirs4all Python library. For R, Octave, or JavaScript, follow the shared recipe in {doc}`languages`.
 
 :::
 
@@ -136,21 +136,21 @@ for entry in result.top(n=3, display_metrics=["rmse", "r2"]):
 :::{tab-item} R
 :sync: r
 
-This example uses Python SDK objects. An equivalent public operation is unavailable in this host. Use the shared native recipe in {doc}`languages` for the executable cross-language path.
+This example requires the nirs4all Python library. For R, Octave, or JavaScript, follow the shared recipe in {doc}`languages`.
 
 :::
 
 :::{tab-item} Octave / MATLAB
 :sync: matlab
 
-This example uses Python SDK objects. An equivalent public operation is unavailable in this host. Use the shared native recipe in {doc}`languages` for the executable cross-language path.
+This example requires the nirs4all Python library. For R, Octave, or JavaScript, follow the shared recipe in {doc}`languages`.
 
 :::
 
 :::{tab-item} WASM / JavaScript
 :sync: javascript
 
-This example uses Python SDK objects. An equivalent public operation is unavailable in this host. Use the shared native recipe in {doc}`languages` for the executable cross-language path.
+This example requires the nirs4all Python library. For R, Octave, or JavaScript, follow the shared recipe in {doc}`languages`.
 
 :::
 
@@ -211,13 +211,13 @@ This is an example reporting template, not a measured experimental result. Suppl
 
 A **workspace** stores runs, metadata, predictions and models. A **session** keeps execution or loaded-predictor resources open. Use public export/import APIs to relocate a workspace, and close results/sessions after use. The {doc}`interoperability exercise <interop>` shows native model and workspace relocation separately.
 
-The full SDK uses SQLite metadata, Parquet prediction arrays and stored artifacts. The native result directory and a browser workflow record have different layouts. Use the loader corresponding to the producer API; changing an extension does not convert a workspace into a model.
+The nirs4all Python library stores workspace metadata in SQLite and predictions in Parquet, alongside saved artifacts. The native result directory and a browser workflow record have different layouts. Use the loader corresponding to the producer API; changing an extension does not convert a workspace into a model.
 
 ```{dropdown} Advanced: portable workspace readers and their requirements
 
 Core exposes `save_workspace`, `open_workspace` and `import_workspace`. Its `Workspace` queries `runs()` and `query_predictions(native_run_id)` and opens a closeable native prediction session with `session(native_run_id)`. Export creates an immutable `.n4w` snapshot.
 
-R uses `nirs4all_workspace_*` functions. Octave exposes `Workspace.runs`, `.predictions`, `.session`, `.export` and `.close`. These bridges require a Python executable with Core and the full SDK installed. Browser `openWorkspace(indexBytes, members)` validates hashes and native experiments; it does not become a SQLite engine.
+R uses `nirs4all_workspace_*` functions. Octave exposes `Workspace.runs`, `.predictions`, `.session`, `.export` and `.close`. These bridges require a Python executable with the `nirs4all-core` and `nirs4all` packages installed. Browser `openWorkspace(indexBytes, members)` validates hashes and native experiments; it does not become a SQLite engine.
 
 Workspace loading checks file inventories and relationships between scores, prediction arrays and selected models. Active journals or changed links can be refused. Consult {doc}`/reference/workspace` and {doc}`/reference/storage` for exact layouts and validation rules.
 ```

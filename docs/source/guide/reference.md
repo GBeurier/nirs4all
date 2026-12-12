@@ -72,7 +72,7 @@ Executable source companions include [U07 multimodal](https://github.com/GBeurie
 - {doc}`deployment`: export, cold reload, raw-input prediction and diagnosis.
 - {doc}`interop`: moving a supported native predictor or full workspace.
 - {doc}`/user_guide/deployment/export_bundles`: complete fitted bundle.
-- {doc}`/reference/public_interfaces`: exact full Python SDK surface.
+- {doc}`/reference/public_interfaces`: Python functions and their requirements.
 - {doc}`/reference/cli`: command groups, arguments and output files.
 
 A recipe, a fitted model, an optimizer checkpoint and a workspace contain different things. Use the loader corresponding to the producing API. Keep exact native package text when large signed integers are present.

@@ -29,7 +29,7 @@ Run the same documented workflow in Python, R, Node/WASM, MATLAB/Octave and the 
 :link: guide/interfaces
 :link-type: doc
 
-Choose the Python SDK or portable Core, then check the supported data, artifact and runtime profile.
+Find the package for your language and see which analyses and saved models it supports.
 :::
 
 :::{grid-item-card} Legacy — Python

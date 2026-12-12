@@ -12,7 +12,7 @@ A **representation** describes what the numbers mean: an ordered spectrum is dif
 
 | Input | Reader/assembly route | Required decisions |
 |---|---|---|
-| Matrix or array | In-memory SDK/IO declaration | Rows, feature axes, source IDs and dtype |
+| Matrix or array | In-memory input to `nirs4all` or `nirs4all-io` in Python | Rows, feature axes, source IDs and dtype |
 | CSV/Parquet/Excel | IO loaders and table assembly | ID columns, targets, metadata and join rules |
 | Vendor instrument payload | Formats reader then IO | Representation, physical coordinates and units |
 | Catalog dataset | DOI-pinned catalog then IO | Dataset/version and the intended evaluation cohort |
@@ -32,7 +32,7 @@ Missing modalities, invalid feature values and unobserved targets are different 
 
 The complete native early-fusion example uses four named sources: NIR, image, series and mixed metadata. Encoders are fitted on training-only rows in each fold. Their learned scaling, PCA, category vocabulary and fusion model are exported together. Unknown metadata categories follow the declared one-hot policy. The frozen raw schema accompanies the fitted state.
 
-For the executable recipe, see {doc}`/user_guide/data/methods_multimodal_u07`. For source alignment, grouped multimodal CV and local/global tuning, see {doc}`/user_guide/data/multimodal`. The SDK late-fusion partial-cohort profile is described in {doc}`/user_guide/data/multimodal_late_partial`; it is a distinct execution profile from dense native early fusion.
+For the executable recipe, see {doc}`/user_guide/data/methods_multimodal_u07`. For source alignment, grouped multimodal CV and local/global tuning, see {doc}`/user_guide/data/multimodal`. For observations with missing measurements from some sources or missing targets, see the Python library's {doc}`late-fusion example </user_guide/data/multimodal_late_partial>`.
 
 ## Build a declaration step by step
 
@@ -43,13 +43,13 @@ For the executable recipe, see {doc}`/user_guide/data/methods_multimodal_u07`. F
 5. Assign train/test/calibration/predict partitions without leaking labels into fitting.
 6. Validate the declaration and select a workflow profile that accepts it.
 
-The {doc}`configuration reference </reference/configuration>` lists SDK fields, defaults and file forms. {doc}`/user_guide/data/loading_data` covers practical assembly; {doc}`/user_guide/data/heterogeneous_repetitions` covers repeated observations; {doc}`/user_guide/data/signal_types` describes signal semantics. The [IO reference](https://github.com/GBeurier/nirs4all-io) owns native source and public-dataset contracts; the [Formats reference](https://github.com/GBeurier/nirs4all-formats) owns reader parameters.
+The {doc}`configuration reference </reference/configuration>` lists the fields, defaults and file formats the Python library accepts. {doc}`/user_guide/data/loading_data` covers practical assembly; {doc}`/user_guide/data/heterogeneous_repetitions` covers repeated observations; {doc}`/user_guide/data/signal_types` describes signal semantics. The [IO reference](https://github.com/GBeurier/nirs4all-io) owns native source and public-dataset contracts; the [Formats reference](https://github.com/GBeurier/nirs4all-formats) owns reader parameters.
 
 
 ## Start with a matrix and an explicit external test cohort
 
 A numeric matrix has one observation per row and one feature per column. The
-following declaration is the SDK form used by the flexible-input example:
+following declaration shows how to pass flexible inputs to the nirs4all Python library.
 
 ::::{tab-set}
 :sync-group: language
@@ -57,14 +57,14 @@ following declaration is the SDK form used by the flexible-input example:
 :::{tab-item} JSON
 :sync: json
 
-This example uses Python SDK objects. An equivalent public operation is unavailable in this host. Use the shared native recipe in {doc}`languages` for the executable cross-language path.
+This example requires the nirs4all Python library. For R, Octave, or JavaScript, follow the shared recipe in {doc}`languages`.
 
 :::
 
 :::{tab-item} YAML
 :sync: yaml
 
-This example uses Python SDK objects. An equivalent public operation is unavailable in this host. Use the shared native recipe in {doc}`languages` for the executable cross-language path.
+This example requires the nirs4all Python library. For R, Octave, or JavaScript, follow the shared recipe in {doc}`languages`.
 
 :::
 
@@ -86,7 +86,7 @@ dataset = {
     "test_x": X[60:],
     "test_y": y[60:],
 }
-# Pass dataset to the SDK nirs4all.run(pipeline, dataset, ...).
+# Pass the dataset to nirs4all.run(pipeline, dataset, ...).
 ```
 
 :::
@@ -94,21 +94,21 @@ dataset = {
 :::{tab-item} R
 :sync: r
 
-This example uses Python SDK objects. An equivalent public operation is unavailable in this host. Use the shared native recipe in {doc}`languages` for the executable cross-language path.
+This example requires the nirs4all Python library. For R, Octave, or JavaScript, follow the shared recipe in {doc}`languages`.
 
 :::
 
 :::{tab-item} Octave / MATLAB
 :sync: matlab
 
-This example uses Python SDK objects. An equivalent public operation is unavailable in this host. Use the shared native recipe in {doc}`languages` for the executable cross-language path.
+This example requires the nirs4all Python library. For R, Octave, or JavaScript, follow the shared recipe in {doc}`languages`.
 
 :::
 
 :::{tab-item} WASM / JavaScript
 :sync: javascript
 
-This example uses Python SDK objects. An equivalent public operation is unavailable in this host. Use the shared native recipe in {doc}`languages` for the executable cross-language path.
+This example requires the nirs4all Python library. For R, Octave, or JavaScript, follow the shared recipe in {doc}`languages`.
 
 :::
 

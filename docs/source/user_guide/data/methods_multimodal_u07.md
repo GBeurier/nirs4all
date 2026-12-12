@@ -100,7 +100,7 @@ The portable export/replay route does not expose legacy sessions or a
 and Core builds that provide this profile; an older binding without
 `n4m.MultimodalPipeline` fails without a numerical fallback.
 
-From the SDK repository, run the real example after the native stack is built:
+From the nirs4all Python library repository, run the real example after the native stack is built:
 
 ```bash
 python examples/user/02_data_handling/U07_multimodal.py --backend methods --search grid --output /tmp/u07-methods

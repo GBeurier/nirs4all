@@ -74,7 +74,7 @@ tuning["n_trials"] = 12
 These declarations describe six native recipes: three preprocessing branches
 paired with the two model choices. The SNV and Savitzky-Golay operators remain
 one ordered branch; their order and every constructor parameter belong to its
-native recipe identity. Changing either changes the bound catalogue. The SDK
+native recipe identity. Changing either changes the bound catalogue. The nirs4all Python library
 does not enumerate the Cartesian product in Python. A trial budget does not
 guarantee that a random sampler visits every declared recipe.
 
@@ -166,7 +166,7 @@ by every declared choice.
 The optional-scaling declarations above describe four recipes: raw or scaled
 features, followed by Ridge or PLS. The chain example adds two more recipes.
 DAG-ML expands the existing Cartesian generator, assigns native
-recipe identities and validates the ordered catalogue. The SDK does not
+recipe identities and validates the ordered catalogue. The nirs4all Python library does not
 enumerate and schedule four independent Python pipelines.
 
 Methods uses its native conditional activation: `model.alpha` is active only
@@ -345,7 +345,7 @@ grouped inner OOF on the complete training cohort before fitting the terminal
 meta-model and complete branch predictors. External test targets never train
 the meta-model or select the recipe.
 
-The SDK turns named branches into an ordered native list. That order also
+The nirs4all Python library turns named branches into an ordered native list. That order also
 defines the meta-model prediction columns and belongs to the signed topology.
 PCA components must fit every actual native inner training scope, outer training
 scope and full REFIT scope; the native catalogue checks these bounds before
@@ -396,7 +396,7 @@ thread count. Upgrade Methods and DAG-ML together for this profile.
 
 DAG-ML admits bounded candidate windows and owns all worker execution, grouped
 folds, nested OOF, scoring and winner selection. Each candidate has distinct
-controller/model handles over the complete signed raw inputs. The SDK supplies
+controller/model handles over the complete signed raw inputs. The nirs4all Python library supplies
 raw buffers and declarations; it creates no Python pool and computes no fits.
 Serial `n_jobs=1` retains its previous request and checkpoint representation.
 Automatic or negative worker counts, more than four workers, adaptive samplers,
@@ -494,7 +494,7 @@ and UTF-8 string labels of at most 1 MiB each, including empty strings.
 Native preflight enforces the 16,777,216-cell class matrix budget, including
 concatenated late probability columns, and checks every actual outer, inner and
 full-refit training scope for all declared classes and component bounds before
-FIT or optimizer construction. The SDK signs identities and decodes exact
+FIT or optimizer construction. The nirs4all Python library signs identities and decodes exact
 finite integral class IDs; it never constructs inner folds or computes scores.
 
 The portable winner retains N4MC raw classifier states and the complete
@@ -582,6 +582,6 @@ tunes its numeric parameters. Its deterministic arrays are software fixtures.
 
 `cpu_threads=1` signs sequential native scheduling; it does not promise a cap on
 Torch's internal numerical threads. These source declarations require the
-matching DAG/SDK adapters and Torch dependency. Whole-phase review and release
+matching DAG-ML and nirs4all Python adapters and Torch dependency. Whole-phase review and release
 qualification are separate gates; an older installed runtime is not claimed
 to support this profile.
