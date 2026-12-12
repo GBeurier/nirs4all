@@ -124,6 +124,26 @@ def test_role_tokens_preserve_historical_prefix_source_and_compression(filename,
     assert result["train_group"] is None
 
 
+def test_io_dataset_spec_keeps_declarations_and_resolves_only_file_fields(tmp_path, monkeypatch):
+    pytest.importorskip("nirs4all_io._native")
+    spec = {
+        "schema_version": 1, "name": "Explicit paths", "description": "Folder-independent recipe",
+        "sources": [{"id": "nir", "input": "X.csv", "role": "features", "partition": "train"}],
+        "folds": {"file": "folds.csv", "key": "input"},
+    }
+    original = json.loads(json.dumps(spec))
+    monkeypatch.setattr(Path, "open", lambda *a, **kw: pytest.fail("matrix or fold contents must not be opened"))
+    normalized = normalize_dataset_document(spec, base_dir=tmp_path)
+    assert spec == original
+    assert normalized == {
+        **spec, "sources": [spec["sources"][0] | {"input": str(tmp_path / "X.csv")}],
+        "folds": spec["folds"] | {"file": str(tmp_path / "folds.csv")},
+    }
+    assert normalize_dataset_document(normalized) == normalized
+    with pytest.raises(ValueError, match="schema_version 2 is not supported"):
+        normalize_dataset_document(spec | {"schema_version": 2}, base_dir=tmp_path)
+
+
 def test_folder_alias_relative_to_explicit_base_and_config_file_sources(tmp_path):
     folder = tmp_path / "dataset"
     folder.mkdir()

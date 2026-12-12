@@ -139,6 +139,17 @@ or implement numerical models. The runnable
 {doc}`/user_guide/data/octave_multimodal` example calls both nirs4all Python functions before
 capturing all five models and replaying the archive in a fresh Octave process.
 
+## Inspect an IO DatasetSpec
+
+`nirs4all.api.dataset_documents.normalize_dataset_document` accepts a saved IO
+DatasetSpec v1 with explicit local files. It keeps declared roles, parameters and
+order. Relative bindings in a dictionary use the supplied `base_dir`. Relative
+bindings in a JSON or YAML document use its directory unless `base_dir` is set.
+Normalization validates the declaration without opening the data files. Hosts
+authorize the resolved files before calling `preview_dataset` or
+`dataset_statistics` from `nirs4all.api.dataset_inspection`. These projections
+use native IO and its `SpectroDataset` adapter.
+
 ## Train from Config Files
 
 ::::{tab-set}

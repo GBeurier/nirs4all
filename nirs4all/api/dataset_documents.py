@@ -1,15 +1,19 @@
 """Bounded dataset-document normalization for library hosts.
 
 This boundary reads configuration documents and directory names, never matrix
-payloads. ConfigNormalizer remains the owner of aliases, sources, variations and
-folder conventions. Path authorization remains the caller's responsibility.
+payloads. ConfigNormalizer handles SDK editing documents. Native IO handles
+declared DatasetSpec documents. Path authorization remains the caller's
+responsibility.
 """
 
 from __future__ import annotations
 
+import importlib
 import json
 import math
 import os
+from collections.abc import Iterator
+from copy import deepcopy
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, cast
@@ -175,14 +179,60 @@ def _explicit_paths(value: Any, base: Path, *, path_value: bool = False) -> Any:
     return value
 
 
+def is_io_dataset_spec(document: dict[str, Any]) -> bool:
+    """Identify a versioned IO DatasetSpec, including versions IO may refuse."""
+    return "schema_version" in document and "sources" in document
+
+
+def _io_dataset_spec_file_fields(spec: dict[str, Any]) -> Iterator[tuple[dict[str, Any], str]]:
+    for source in spec["sources"]:
+        if "input" in source:
+            yield source, "input"
+        variations = source.get("variations")
+        if isinstance(variations, list):
+            for variation in variations:
+                yield variation, "input"
+    partitions = spec.get("partitions")
+    if isinstance(partitions, dict):
+        for key in ("train_file", "test_file", "val_file", "predict_file"):
+            if partitions.get(key) is not None:
+                yield partitions, key
+    folds = spec.get("folds")
+    if isinstance(folds, dict) and folds.get("file") is not None:
+        yield folds, "file"
+
+
+def _io_dataset_spec_references(spec: dict[str, Any]) -> Iterator[Path]:
+    for declaration, key in _io_dataset_spec_file_fields(spec):
+        paths = declaration[key]
+        for path in paths if isinstance(paths, list) else [paths]:
+            yield Path(path)
+
+
+def _normalize_io_dataset_spec(document: dict[str, Any], base: Path, limits: DatasetDocumentLimits) -> dict[str, Any]:
+    io = importlib.import_module("nirs4all_io")
+    importlib.import_module("nirs4all_io._native")
+    io.validate(document)
+    spec = deepcopy(document)
+    for declaration, key in _io_dataset_spec_file_fields(spec):
+        value = declaration.get(key)
+        paths = value if isinstance(value, list) else [value]
+        if not paths or any(not isinstance(path, str) or not path or "://" in path for path in paths):
+            raise ValueError(f"DatasetSpec inspection requires explicit local file paths for {key}")
+        declaration[key] = _explicit_paths(value, base, path_value=True)
+    _plain_document(spec, limits)
+    return spec
+
+
 def normalize_dataset_document(
     document: str | Path | dict[str, Any], *, base_dir: str | Path | None = None,
     limits: DatasetDocumentLimits | None = None,
 ) -> dict[str, Any]:
     """Return a JSON-compatible config with explicit absolute file references.
 
-    Supports existing folder, JSON/YAML, aliases, sources and variations syntax.
-    Config bytes/structure and directory enumeration are bounded before parser
+    Supports existing folder, JSON/YAML, aliases, sources and variations syntax
+    and versioned IO DatasetSpec documents with explicit local files. Config
+    bytes/structure and directory enumeration are bounded before parser
     conversion. Matrix files are not opened. Relative references in files use
     the document's directory; dictionary references use ``base_dir`` or cwd.
     This normalizes paths, but does not authorize them or claim an OS sandbox.
@@ -198,10 +248,14 @@ def normalize_dataset_document(
             if path.suffix.lower() not in {".json", ".yaml", ".yml"}:
                 raise ValueError("Dataset document path must name a directory or JSON/YAML config")
             parsed, name = normalizer._load_config_file(str(path))
+            if is_io_dataset_spec(parsed):
+                return _normalize_io_dataset_spec(parsed, base, limits)
             normalized, _ = normalizer.normalize(parsed)
     elif isinstance(document, dict):
         _plain_document(document, limits)
         base = Path(base_dir or Path.cwd()).resolve()
+        if is_io_dataset_spec(document):
+            return _normalize_io_dataset_spec(document, base, limits)
         normalizer = _BoundedNormalizer(limits, base)
         normalized, name = normalizer.normalize(document)
     else:

@@ -1,9 +1,8 @@
 """Scientific dataset previews for thin application hosts (no jobs or stores).
 
-CSV/Parquet assembly uses the installed native IO owner. Other formats are
-selected before loading through the existing library loaders; this is an
-explicit format route, not retry/fallback after a native error. Presentation
-arrays always accompany textual/numeric summaries and keep original axes.
+Declared IO DatasetSpec and flat CSV/Parquet assembly use the installed native
+IO owner. Other SDK file configurations use the existing library loaders.
+Presentation arrays accompany textual/numeric summaries and keep original axes.
 """
 
 from __future__ import annotations
@@ -16,7 +15,7 @@ from typing import Any, cast
 import numpy as np
 import pandas as pd
 
-from nirs4all.api.dataset_documents import normalize_dataset_document
+from nirs4all.api.dataset_documents import _io_dataset_spec_references, is_io_dataset_spec, normalize_dataset_document
 
 _NATIVE_SUFFIXES = (".csv", ".tsv", ".txt", ".csv.gz", ".csv.zip", ".parquet", ".pq")
 _DATA_KEYS = frozenset(f"{partition}_{role}" for partition in ("train", "test") for role in ("x", "y", "group"))
@@ -114,12 +113,13 @@ def load_dataset_for_analysis(
     """Load one authorized explicit config and return dataset/reader evidence.
 
     Paths are normalized but must be authorized by the host before this call.
-    Native CSV/Parquet errors propagate; other formats are selected before
-    loading through the existing registered library loaders. The returned
-    dataset retains all sources, partitions, targets and metadata.
+    Explicit IO DatasetSpec and native CSV/Parquet errors propagate. Other SDK
+    file configurations use the existing registered library loaders. The
+    returned dataset retains all sources, partitions, targets and metadata.
     """
     config = normalize_dataset_document(config)
-    paths = list(dict.fromkeys(_references(config)))
+    declared = is_io_dataset_spec(config)
+    paths = list(dict.fromkeys(_io_dataset_spec_references(config) if declared else _references(config)))
     if not paths:
         raise ValueError("Dataset inspection requires explicit input file references")
     if type(max_input_bytes) is not int or max_input_bytes <= 0:
@@ -133,7 +133,7 @@ def load_dataset_for_analysis(
             raise ValueError("Dataset inspection exceeds aggregate raw input byte budget")
     # Fold/index config files do not select the matrix reader.
     data_paths = [path for key, value in config.items() if key in _DATA_KEYS for path in _references(value, True)]
-    native = bool(data_paths) and all(str(path).lower().endswith(_NATIVE_SUFFIXES) for path in data_paths)
+    native = declared or (bool(data_paths) and all(str(path).lower().endswith(_NATIVE_SUFFIXES) for path in data_paths))
     reader: dict[str, Any] = {"raw_input_bytes": total, "max_input_bytes": max_input_bytes}
     if native:
         nio = importlib.import_module("nirs4all_io")
