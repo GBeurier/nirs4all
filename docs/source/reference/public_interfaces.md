@@ -400,13 +400,29 @@ Use the exact Methods IDs `n4m:preprocessing.scatter.vsn` and
 transforms. The `n4m.VSN` alias selects the correlation-weighted role when
 given `eps`, and the Rabatel VSN role when given `compat`.
 
+For generic selectors, use a catalog role such as
+`{"class": "n4m:selection.random_frog", "params": {"top_k": 5, "seed": 7}}`.
+The portable `n4m.Selector` envelope also requires a catalog ID in its
+`method` field, for example `selection.spa`. Historical selector names
+such as `spa_select` and `random_frog_select` are refused.
+
 ### Methods fit inputs in Python controllers
 
 The Python transformer and model controllers read declared Methods fit inputs
 from the current fit rows. They use numeric feature headers for `axis`, source
 widths for `blocks`, dataset group IDs for `groups`, and fit-influence
-weights for `sample_weight`. The bridge restricts validation fold IDs to the
-fit rows and preserves their original fold numbers.
+weights for `sample_weight`. Source blocks require contiguous columns after
+flattening. Axis conversions propagate the fitted output coordinates and units.
+Cross-validation fits learned transfer stages on the training rows of each
+fold. Augmented rows inherit metadata and folds from their origins.
+
+For selectors, request optional pipeline folds with
+`{"fit_inputs": {"fold_ids": "pipeline"}}`. Their original numbers are
+preserved so that a selector can refer to a particular validation fold.
+AOM uses the surviving folds numbered locally from zero. Set
+`train_params.use_pipeline_folds_for_aom` to `False` to disable forwarding
+or `"required"` to refuse a training slice without usable pipeline folds.
+Optuna trials resolve fit inputs and weights on their own training rows.
 
 A step can declare `fit_inputs` beside `model` or `preprocessing`. For example,
 `{"fit_inputs": {"external_parameter": "temperature"}}` reads that metadata
@@ -418,7 +434,8 @@ fit row.
 With two aligned sources the controller can provide the other source as
 `X_target`. Set `target_source` to select a reference source by zero-based index
 or `target_partition` to select an independent reference partition. Independent
-references must be disjoint from the fit rows and held-out test partition.
+references must be disjoint from fitting and evaluation. The names
+`train`, `val`, `validation`, `test` and `all` cannot designate a reference.
 An unavailable required input raises an error before fitting.
 
 ### Native Methods lane of the general profile
