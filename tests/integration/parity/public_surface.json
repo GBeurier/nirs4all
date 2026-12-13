@@ -568,6 +568,7 @@
     "reserved_keywords": [
       "fill_value",
       "finetune_params",
+      "fit_inputs",
       "fit_on_all",
       "force_layout",
       "metadata",
