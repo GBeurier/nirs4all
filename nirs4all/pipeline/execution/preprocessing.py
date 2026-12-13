@@ -179,12 +179,19 @@ class FoldPreprocessedModel:
 
     model: Any
     preprocessing: PreprocessingReplay
+    flatten: bool = False
+
+    def _features(self, X: np.ndarray) -> np.ndarray:
+        features = self.preprocessing.transform(X)
+        if self.flatten and features.ndim > 2:
+            return features.reshape(len(features), -1)
+        return features
 
     def predict(self, X: np.ndarray, **kwargs: Any) -> Any:
-        return self.model.predict(self.preprocessing.transform(X), **kwargs)
+        return self.model.predict(self._features(X), **kwargs)
 
     def predict_proba(self, X: np.ndarray, **kwargs: Any) -> Any:
-        return self.model.predict_proba(self.preprocessing.transform(X), **kwargs)
+        return self.model.predict_proba(self._features(X), **kwargs)
 
     def __getattr__(self, name: str) -> Any:
         if name == "model":

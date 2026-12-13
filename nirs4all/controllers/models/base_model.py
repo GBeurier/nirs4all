@@ -520,6 +520,10 @@ class BaseModelController(OperatorController, ABC):
             # In prediction mode, use all available data (no partition split)
             pred_context = context.with_partition(None)
 
+            # A workspace replay receives raw, source-contiguous columns just
+            # like an exported bundle. The replay applies the saved model layout.
+            if context.custom.get("cv_replay_bounds") and layout in ("3d", "3d_transpose"):
+                layout = "2d"
             X_all_raw = self._get_model_features(dataset, pred_context, layout)
             assert isinstance(X_all_raw, np.ndarray)
             X_all = X_all_raw
@@ -1644,7 +1648,7 @@ class BaseModelController(OperatorController, ABC):
                 pipeline_folds=pipeline_folds, train_sample_ids=train_sample_ids, methods_dataset=methods_dataset,
             )
             if replay is not None:
-                trained_model = FoldPreprocessedModel(trained_model, replay)
+                trained_model = FoldPreprocessedModel(trained_model, replay, flatten=self.get_preferred_layout() == "2d")
 
         # === 4-8. PREDICT, TRANSFORM, SCORE, ASSEMBLE ===
         return self._assemble_prediction_result(
@@ -1999,10 +2003,17 @@ class BaseModelController(OperatorController, ABC):
         Shared state: read-only over inputs. Returns
         ``(trained_model, model_id, val_score, model_name, prediction_data)``.
         """
-        # === 4. GENERATE PREDICTIONS (scaled) ===
-        X_train_prep, y_train_prep = self._prepare_data(X_train, y_train, context or {})
-        X_val_prep, y_val_prep = self._prepare_data(X_val, y_val, context or {})
-        X_test_prep, _ = self._prepare_data(X_test, None, context or {})
+        # As in training, fold replay must see the source axes before flattening.
+        from nirs4all.pipeline.execution.preprocessing import FoldPreprocessedModel
+
+        if isinstance(trained_model, FoldPreprocessedModel):
+            X_train_prep, y_train_prep = X_train, y_train
+            X_val_prep, y_val_prep = X_val, y_val
+            X_test_prep = X_test
+        else:
+            X_train_prep, y_train_prep = self._prepare_data(X_train, y_train, context or {})
+            X_val_prep, y_val_prep = self._prepare_data(X_val, y_val, context or {})
+            X_test_prep, _ = self._prepare_data(X_test, None, context or {})
 
         # Generate predictions for all partitions with data (based on X, not y)
         predictions_scaled = {
