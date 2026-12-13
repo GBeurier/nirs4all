@@ -134,6 +134,15 @@ def _n4m_role_method_id(obj: Any) -> str | None:
     return None
 
 
+def _resolve_selector_instance(operator: Any) -> Any:
+    if type(operator).__module__.startswith("n4m.feature_selection"):
+        from n4m.feature_selection import Selector
+
+        if isinstance(operator, Selector):
+            return _selector_role(**operator.get_params(deep=False))
+    return operator
+
+
 def _selector_role(method: str, n_components: int | None = None, method_params: dict[str, Any] | None = None) -> Any:
     """Lower the portable selector envelope directly to a catalog role."""
     from n4m.roles import NativeSelector, method_class
@@ -144,6 +153,8 @@ def _selector_role(method: str, n_components: int | None = None, method_params: 
         raise ValueError(f"unknown operator {method!r} in n4m.Selector") from exc
     if not issubclass(cls, NativeSelector):
         raise ValueError(f"{method!r} is not a Methods selector")
+    if method_params is not None and not isinstance(method_params, dict):
+        raise ValueError("method_params must be a mapping")
     params = {} if method_params is None else method_params.copy()
     if n_components is not None:
         params.setdefault("n_components", n_components)
@@ -390,6 +401,7 @@ def _serialize(obj: Any, scope: _Scope) -> Any:
         except (AttributeError, TypeError):
             pass
 
+    obj = _resolve_selector_instance(obj)
     params = _changed_kwargs(obj)
 
     method_id = _n4m_role_method_id(obj)
@@ -549,7 +561,7 @@ def _deserialize(blob: Any, infer_type: Any, strict_imports: bool, scope: _Scope
             assert isinstance(portable_name, str)
             if key == "class":
                 raw_params = blob.get("params", {})
-                if portable_name in {"n4m.Selector", "n4m.feature_selection.Selector", "n4m.feature_selection.generic.Selector"}:
+                if portable_name == "n4m.Selector":
                     return _selector_role(**raw_params)
                 if method_id := _portable_role(portable_name, raw_params):
                     return _n4m_role_class(method_id)(**_deserialize(raw_params, None, False, _Scope.ARGUMENT))
@@ -637,7 +649,7 @@ def _deserialize(blob: Any, infer_type: Any, strict_imports: bool, scope: _Scope
                     return partial(cls_or_func, *args, **params) if args or params else cls_or_func
 
                 if key == "class" or key == "instance":
-                    return cls_or_func(**params)
+                    return _resolve_selector_instance(cls_or_func(**params))
 
                 # Fallback for other cases
                 if len(params) == 0:

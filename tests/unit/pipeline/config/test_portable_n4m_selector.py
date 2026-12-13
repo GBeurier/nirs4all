@@ -109,3 +109,12 @@ def test_selector_empty_method_params_remains_json_object() -> None:
 def test_selector_refuses_unknown_operator(method) -> None:
     with pytest.raises(ValueError, match="unknown operator"):
         StepParser().parse({"class": "n4m.Selector", "params": {"method": method}})
+
+
+def test_direct_selector_instances_follow_catalog_dispatch() -> None:
+    from n4m.feature_selection import Selector
+    from n4m.roles import SPA
+
+    with pytest.raises(ValueError, match="unknown operator"):
+        StepParser().parse(Selector("spa_select"))
+    assert isinstance(StepParser().parse({"preprocessing": Selector("selection.spa")}).operator, SPA)

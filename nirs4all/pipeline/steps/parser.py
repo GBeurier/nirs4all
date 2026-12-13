@@ -3,7 +3,7 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import Any, Optional
 
-from nirs4all.pipeline.config.component_serialization import deserialize_component
+from nirs4all.pipeline.config.component_serialization import _resolve_selector_instance, deserialize_component
 
 
 class StepType(Enum):
@@ -113,7 +113,7 @@ class StepParser:
 
         # Handle direct operator instances
         return ParsedStep(
-            operator=step,
+            operator=_resolve_selector_instance(step),
             keyword="",
             step_type=StepType.DIRECT,
             original_step=step,
@@ -259,7 +259,7 @@ class StepParser:
 
         # Already an instance or class type - return as-is
         if not isinstance(value, (dict, str)):
-            return value
+            return _resolve_selector_instance(value)
 
         # Dictionary with class/function
         if isinstance(value, dict):
