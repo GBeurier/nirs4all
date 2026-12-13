@@ -7,7 +7,7 @@ from enum import Enum
 from functools import partial
 from typing import Annotated, Any, Union, get_args, get_origin, get_type_hints
 
-from .portable_method_specs import PORTABLE_METHOD_SPECS
+from .portable_method_specs import PORTABLE_METHOD_SPECS, PORTABLE_ROLE_ALIASES
 
 
 class _Scope(Enum):
@@ -94,7 +94,6 @@ build_aliases: dict[str, str] = {
     "n4m.Detrend": "n4m.transform.baseline.Detrend",
     "n4m.MSC": "n4m.transform.scatter.MSC",
     "n4m.EMSC": "n4m.transform.scatter.EMSC",
-    "n4m.SPA": "n4m.feature_selection.wrapper.SPA",
     "n4m.Selector": "n4m.feature_selection.Selector",
     "n4m.PLS": "pls4all.sklearn.PLSRegression",
     "n4m.PLSRegression": "pls4all.sklearn.PLSRegression",
@@ -131,10 +130,22 @@ def _n4m_role_method_id(obj: Any) -> str | None:
     return None
 
 
-def _n4m_role_class(token: str) -> Any:
+def _n4m_role_class(method_id: str) -> Any:
     from n4m.roles import method_class
 
-    return method_class(token[len(N4M_ROLE_PREFIX):])
+    return method_class(method_id)
+
+
+def _portable_role(name: str, params: dict[str, Any]) -> str | None:
+    if name in {"n4m.VSN", "n4m.vsn"}:
+        if "eps" in params:
+            return "preprocessing.scatter.correlation_weighted_snv"
+        if "compat" not in params:
+            raise ValueError("Ambiguous VSN alias; declare compat for Rabatel VSN or use an exact Methods ID")
+        return "preprocessing.scatter.vsn"
+    if name.startswith(N4M_ROLE_PREFIX):
+        return name[len(N4M_ROLE_PREFIX):]
+    return PORTABLE_ROLE_ALIASES.get(name)
 
 
 # Shared recipe defaults follow R's n4m dispatch, not host-specific estimator
@@ -418,8 +429,8 @@ def _deserialize(blob: Any, infer_type: Any, strict_imports: bool, scope: _Scope
     if isinstance(blob, str):
         if scope is _Scope.LITERAL or infer_type is str or "/" in blob or "\\" in blob:
             return blob
-        if blob.startswith(N4M_ROLE_PREFIX):
-            return _n4m_role_class(blob)()
+        if method_id := _portable_role(blob, {}):
+            return _n4m_role_class(method_id)()
         portable_name = blob
         if blob in build_aliases:
             blob = build_aliases[blob]
@@ -516,8 +527,16 @@ def _deserialize(blob: Any, infer_type: Any, strict_imports: bool, scope: _Scope
 
             portable_name = blob[key]
             assert isinstance(portable_name, str)
-            if key == "class" and portable_name.startswith(N4M_ROLE_PREFIX):
-                return _n4m_role_class(portable_name)(**_deserialize(blob.get("params", {}), None, False, _Scope.ARGUMENT))
+            if key == "class":
+                raw_params = blob.get("params", {})
+                if method_id := _portable_role(portable_name, raw_params):
+                    return _n4m_role_class(method_id)(**_deserialize(raw_params, None, False, _Scope.ARGUMENT))
+                if portable_name == "n4m.ContinuumRegression" and "root_stop" in raw_params:
+                    if raw_params["root_stop"] != "roundoff":
+                        return _n4m_role_class("models.regularized.continuum_regression")(
+                            **_deserialize(raw_params, None, False, _Scope.ARGUMENT)
+                        )
+                    blob = {**blob, "params": {name: value for name, value in raw_params.items() if name != "root_stop"}}
             resolved_name = build_aliases.get(portable_name, portable_name)
             mod_name, _, cls_or_func_name = resolved_name.rpartition(".")
 

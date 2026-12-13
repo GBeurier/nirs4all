@@ -42,3 +42,21 @@ PORTABLE_METHOD_SPECS: dict[str, PortableMethodSpec] = {
         validate=_validate_group_sparse,
     ),
 }
+
+
+PORTABLE_ROLE_ALIASES = {
+    "n4m.AomChainScores": "aom_pop.aom_chain_scores",
+    "n4m.LinearRidgeGrid": "aom_pop.linear_ridge_grid",
+    "n4m.ComponentwiseBoosting": "models.ensembles.componentwise_boosting",
+    "n4m.MBPLSStandardizedSIMPLS": "models.multiblock.mb_pls_standardized_simpls",
+    "n4m.KernelRosipalTrejo": "models.pls.kernel_rosipal_trejo",
+    "n4m.AxisUnitConversion": "preprocessing.resampling.axis_unit_conversion",
+    "n4m.CorrelationWeightedSNV": "preprocessing.scatter.correlation_weighted_snv",
+    "n4m.FromKubelkaMunk": "preprocessing.signal_conversion.from_kubelka_munk",
+    "n4m.ReflectanceFromReferences": "preprocessing.signal_conversion.reflectance_from_references",
+    "n4m.SpliceCorrection": "preprocessing.signal_conversion.splice_correction",
+    "n4m.EnplsFs": "selection.enpls_fs",
+    "n4m.IntervalSelect": "selection.interval_select",
+    "n4m.SPA": "selection.spa",
+    "n4m.SwpaPLS": "selection.swpa_pls",
+}

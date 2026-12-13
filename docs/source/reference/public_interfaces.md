@@ -392,6 +392,13 @@ and `elimination=False`.
 
 `n4m.ContinuumRegression` takes `alpha` in `[0, 1)`. Zero gives OLS, the
 default of 0.5 gives PLS, and values approaching one approach PCR.
+The portable affine envelope uses `root_stop="roundoff"`. Other stopping
+profiles resolve through the Methods role.
+
+Use the exact Methods IDs `n4m:preprocessing.scatter.vsn` and
+`n4m:preprocessing.scatter.correlation_weighted_snv` for the two scatter
+transforms. The `n4m.VSN` alias selects the correlation-weighted role when
+given `eps`, and the Rabatel VSN role when given `compat`.
 
 ### Native Methods lane of the general profile
 

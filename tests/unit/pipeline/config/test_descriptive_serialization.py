@@ -221,7 +221,7 @@ def fixtures():
     synthetic_module("n4m.transform")
     synthetic_module("n4m.transform.scatter", SNV=Holder)
     synthetic_module("phase7_source")
-    synthetic_module("phase7_source.portable_method_specs", PORTABLE_METHOD_SPECS={})
+    synthetic_module("phase7_source.portable_method_specs", PORTABLE_METHOD_SPECS={}, PORTABLE_ROLE_ALIASES={})
     return safe
 
 

@@ -5,7 +5,7 @@ import json
 import numpy as np
 import pytest
 
-from nirs4all.pipeline.config.component_serialization import deserialize_component
+from nirs4all.pipeline.config.component_serialization import deserialize_component, serialize_component
 from nirs4all.pipeline.config.pipeline_config import PipelineConfigs
 from nirs4all.pipeline.steps.parser import StepParser
 
@@ -89,6 +89,49 @@ def test_group_sparse_alias_resolves_with_explicit_groups() -> None:
 def test_group_sparse_string_alias_requires_groups() -> None:
     with pytest.raises(ValueError, match="group_assignment"):
         deserialize_component("n4m.GroupSparsePLS")
+
+
+@pytest.mark.parametrize(("alias", "method"), [
+    ("AomChainScores", "aom_pop.aom_chain_scores"),
+    ("LinearRidgeGrid", "aom_pop.linear_ridge_grid"),
+    ("ComponentwiseBoosting", "models.ensembles.componentwise_boosting"),
+    ("MBPLSStandardizedSIMPLS", "models.multiblock.mb_pls_standardized_simpls"),
+    ("KernelRosipalTrejo", "models.pls.kernel_rosipal_trejo"),
+    ("AxisUnitConversion", "preprocessing.resampling.axis_unit_conversion"),
+    ("CorrelationWeightedSNV", "preprocessing.scatter.correlation_weighted_snv"),
+    ("FromKubelkaMunk", "preprocessing.signal_conversion.from_kubelka_munk"),
+    ("ReflectanceFromReferences", "preprocessing.signal_conversion.reflectance_from_references"),
+    ("SpliceCorrection", "preprocessing.signal_conversion.splice_correction"),
+    ("EnplsFs", "selection.enpls_fs"),
+    ("IntervalSelect", "selection.interval_select"),
+    ("SPA", "selection.spa"),
+    ("SwpaPLS", "selection.swpa_pls"),
+])
+def test_methods_aliases_roundtrip_through_canonical_ids(alias: str, method: str) -> None:
+    operator = deserialize_component(f"n4m.{alias}")
+    assert serialize_component(operator) == f"n4m:{method}"
+
+
+def test_vsn_alias_resolves_declared_profile() -> None:
+    with pytest.raises(ValueError, match="Ambiguous VSN alias"):
+        deserialize_component("n4m.VSN")
+    operator = deserialize_component({"class": "n4m.VSN", "params": {"eps": 1e-8}})
+    assert serialize_component(operator) == {
+        "class": "n4m:preprocessing.scatter.correlation_weighted_snv", "params": {"eps": 1e-8},
+    }
+
+
+def test_continuum_root_stop_resolves_owner_profile() -> None:
+    from n4m.estimators.regression import latent
+    from n4m.roles import ContinuumRegression
+
+    role = deserialize_component({"class": "n4m.ContinuumRegression", "params": {"alpha": 0.4, "root_stop": "jico"}})
+    assert isinstance(role, ContinuumRegression)
+    assert role.alpha == 0.4
+    assert role.root_stop == "jico"
+    affine = deserialize_component({"class": "n4m.ContinuumRegression", "params": {"alpha": 0.4, "root_stop": "roundoff"}})
+    assert affine.alpha == 0.4
+    assert isinstance(affine, latent.ContinuumRegression)
 
 
 @pytest.mark.parametrize("extension", ["json", "yaml"])

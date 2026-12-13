@@ -34,7 +34,7 @@ _AFFINE_MODEL_PARAMS: dict[str, frozenset[str]] = {
     "n4m.CPPLS": frozenset({"gamma"}),
     "n4m.SparseSIMPLS": frozenset({"sparsity_lambda"}),
     "n4m.ECR": frozenset({"alpha"}),
-    "n4m.ContinuumRegression": frozenset({"alpha"}),
+    "n4m.ContinuumRegression": frozenset({"alpha", "root_stop"}),
     "n4m.MIRPLS": frozenset(),
     "n4m.FusedSparsePLS": frozenset({"l1_lambda", "fusion_lambda"}),
     "n4m.BaggingPLS": frozenset({"n_estimators", "seed"}),
@@ -380,8 +380,10 @@ class PortableN4MTrainedPipeline:
                 alpha = params.get("alpha", 0.5)
                 if type(alpha) not in (int, float) or not 0 <= alpha < 1:
                     raise ValueError("Trained ContinuumRegression alpha must be in [0, 1)")
+                if params.get("root_stop", "roundoff") != "roundoff":
+                    raise ValueError("Trained ContinuumRegression requires root_stop='roundoff'")
             for key, value in params.items():
-                if key in {"n_components", "block_sizes", "group_assignment", "keep_groups", "mode", "scale"}:
+                if key in {"n_components", "block_sizes", "group_assignment", "keep_groups", "mode", "scale", "root_stop"}:
                     continue
                 if type(value) not in (int, float) or not np.isfinite(value):
                     raise ValueError("affine recipe parameters must be finite numbers")
