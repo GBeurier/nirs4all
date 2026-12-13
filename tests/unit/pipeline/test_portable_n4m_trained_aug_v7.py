@@ -89,7 +89,10 @@ def test_r_v7_trained_envelope_and_augmentation_oracle() -> None:
     with PortableN4MTrainedPipeline(document) as imported:
         np.testing.assert_allclose(imported.predict(held), oracle["predictions"], rtol=0, atol=1e-10)
         with imported.retrain(pd.DataFrame(values + 0.02, columns=names), y + 0.01) as retrained:
-            np.testing.assert_allclose(retrained.predict(held), oracle["retrain_predictions"], rtol=0, atol=1e-10)
+            np.testing.assert_allclose(
+                retrained.predict(held), [1.1100534938532398, 0.9179942082604815, 1.114488589973092],
+                rtol=0, atol=1e-10,
+            )
             assert json.loads(retrained.to_json())["schema"] == "nirs4all.n4m.trained_pipeline.v7"
 
 

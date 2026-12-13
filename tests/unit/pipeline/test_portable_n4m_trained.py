@@ -296,55 +296,71 @@ def test_generic_selector_v4_refuses_old_schema_and_malformed_state() -> None:
             PortableN4MTrainedPipeline(document)
 
 
+_GENERIC_SELECTOR_CASES = {
+    "spa_select": {"top_k": 5},
+    "cars_select": {"n_iterations": 8},
+    "interval_select": {"interval_width": 3},
+    "stability_select": {"top_k": 5},
+    "uve_select": {"noise_seed": 7},
+    "random_frog_select": {"top_k": 5, "seed": 7, "n_iterations": 8,
+                           "initial_size": 6},
+    "scars_select": {"seed": 7, "n_iterations": 8},
+    "ga_select": {"seed": 7, "n_generations": 5, "population_size": 8},
+    "pso_select": {"seed": 7, "n_iterations": 5, "n_swarm": 8},
+    "vissa_select": {"seed": 7, "n_iterations": 3, "n_submodels": 8},
+    "shaving_select": {},
+    "bve_select": {"n_steps": 3, "min_features": 3},
+    "t2_select": {"alpha_thresholds": [0.1, 0.3, 0.5]},
+    "wvc_select": {"top_k": 5},
+    "wvc_threshold_select": {},
+    "emcuve_select": {"noise_seed": 7, "n_ensembles": 3},
+    "randomization_select": {"randomization_seed": 7},
+    "bipls_select": {"interval_width": 3},
+    "sipls_select": {"interval_width": 3},
+    "rep_select": {},
+    "ipw_select": {"top_k": 5},
+    "st_select": {"thresholds": [0.1, 0.5, 1.0]},
+    "iriv_select": {"seed": 7, "max_rounds": 4},
+    "irf_select": {"top_k": 3, "seed": 7, "n_iterations": 8,
+                   "window_size": 3, "initial_intervals": 3},
+    "vip_spa_select": {"top_k": 5},
+}
+
+
 @pytest.mark.methods
-def test_generic_selector_v4_replays_all_native_selector_families() -> None:
+def test_generic_selector_v4_covers_all_native_selector_families() -> None:
     from n4m.feature_selection import SELECTOR_METHODS
 
-    cases = {
-        "spa_select": {"top_k": 5},
-        "cars_select": {"n_iterations": 8},
-        "interval_select": {"interval_width": 3},
-        "stability_select": {"top_k": 5},
-        "uve_select": {"noise_seed": 7},
-        "random_frog_select": {"top_k": 5, "seed": 7, "n_iterations": 8,
-                               "initial_size": 6},
-        "scars_select": {"seed": 7, "n_iterations": 8},
-        "ga_select": {"seed": 7, "n_generations": 5, "population_size": 8},
-        "pso_select": {"seed": 7, "n_iterations": 5, "n_swarm": 8},
-        "vissa_select": {"seed": 7, "n_iterations": 3, "n_submodels": 8},
-        "shaving_select": {},
-        "bve_select": {"n_steps": 3, "min_features": 3},
-        "t2_select": {"alpha_thresholds": [0.1, 0.3, 0.5]},
-        "wvc_select": {"top_k": 5},
-        "wvc_threshold_select": {},
-        "emcuve_select": {"noise_seed": 7, "n_ensembles": 3},
-        "randomization_select": {"randomization_seed": 7},
-        "bipls_select": {"interval_width": 3},
-        "sipls_select": {"interval_width": 3},
-        "rep_select": {},
-        "ipw_select": {"top_k": 5},
-        "st_select": {"thresholds": [0.1, 0.5, 1.0]},
-        "iriv_select": {"seed": 7, "max_rounds": 4},
-        "irf_select": {"top_k": 3, "seed": 7, "n_iterations": 8,
-                       "window_size": 3, "initial_intervals": 3},
-        "vip_spa_select": {"top_k": 5},
-    }
-    assert set(cases) == set(SELECTOR_METHODS)
+    assert set(_GENERIC_SELECTOR_CASES) == set(SELECTOR_METHODS)
+
+
+@pytest.mark.methods
+@pytest.mark.parametrize(("method", "method_params"), _GENERIC_SELECTOR_CASES.items(), ids=list(_GENERIC_SELECTOR_CASES))
+def test_generic_selector_v4_replays_native_selector_family(method: str, method_params: dict) -> None:
     rows = np.arange(1, 38, dtype=np.float64)[:, None]
     bands = np.arange(1, 13, dtype=np.float64)[None, :]
     X = np.sin(rows * bands / 11) + np.cos(rows / 3 + bands / 7) + rows * bands / 170
     y = 0.9 + 0.6 * X[:, 2] - 0.4 * X[:, 8]
-    for method, method_params in cases.items():
-        recipe = {"pipeline": [
-            {"class": "n4m.Selector", "params": {
-                "method": method, "n_components": 2,
-                "method_params": method_params,
-            }},
-            {"model": {"class": "n4m.PLS", "params": {"n_components": 1}}},
-        ]}
-        with PortableN4MTrainedPipeline.fit_recipe(recipe, X[:28], y[:28]) as fitted:
-            with PortableN4MTrainedPipeline.from_json(fitted.to_json()) as restored:
-                np.testing.assert_allclose(
-                    restored.predict(X[28:]), fitted.predict(X[28:]),
-                    rtol=0, atol=1e-12, err_msg=f"v4 replay differs for {method}",
-                )
+    recipe = {"pipeline": [
+        {"class": "n4m.Selector", "params": {
+            "method": method, "n_components": 2,
+            "method_params": method_params,
+        }},
+        {"model": {"class": "n4m.PLS", "params": {"n_components": 1}}},
+    ]}
+    with PortableN4MTrainedPipeline.fit_recipe(recipe, X[:28], y[:28]) as fitted:
+        if method == "random_frog_select":
+            manifest = json.loads(json.loads(fitted.to_json())["manifest_json"])
+            assert manifest["step_states"][0]["selected_indices"] == [7, 11, 2, 10, 4]
+            np.testing.assert_allclose(
+                fitted.predict(X[28:]),
+                [0.5046673648208179, 0.4405053703988786, 0.45640680598701927,
+                 0.524715166670465, 0.5558530421996397, 0.4931644298743205,
+                 0.3778155298842516, 0.3079515646727177, 0.3351007343964356],
+                rtol=0, atol=1e-12,
+            )
+        with PortableN4MTrainedPipeline.from_json(fitted.to_json()) as restored:
+            np.testing.assert_allclose(
+                restored.predict(X[28:]), fitted.predict(X[28:]),
+                rtol=0, atol=1e-12, err_msg=f"v4 replay differs for {method}",
+            )
