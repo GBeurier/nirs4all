@@ -489,3 +489,80 @@ def test_forced_layout_fold_predictions_and_export(tmp_path, transfer) -> None:
             np.testing.assert_allclose(actual.y_pred.ravel(), np.mean(expected, axis=0), rtol=1e-5, atol=1e-6)
             replay = nirs4all.predict(result.best, matrix, engine="legacy", workspace_path=tmp_path / "ws", verbose=0)
             np.testing.assert_allclose(replay.y_pred.ravel(), np.mean(expected, axis=0), rtol=1e-5, atol=1e-6)
+
+
+@pytest.mark.parametrize("engine,phases", [("optuna", False), ("optuna", True), ("n4m", False)])
+@pytest.mark.parametrize("preprocess", [False, True])
+def test_tuning_holdout_keeps_augmented_origins(monkeypatch, engine, phases, preprocess) -> None:
+    from sklearn.preprocessing import StandardScaler
+
+    from nirs4all.optimization.n4m_engine import N4MFinetuneManager
+    from nirs4all.pipeline.execution.preprocessing import FoldPreprocessing
+
+    data = _fold_data()
+    data.augment_samples(data.x_rows([0, 9]), ["raw"], "copy", count=[int(i in {0, 9}) for i in range(24)])
+    context = ExecutionContext().with_partition(None).with_processing([["raw"]])
+    seen = {}
+    if preprocess:
+        plan = FoldPreprocessing.capture(data, context)
+        plan.replay.steps = [(1, StandardScaler())]
+        plan.active = True
+        context.custom["cv_preprocessing"] = plan
+        fit = StandardScaler.fit
+
+        def capture(self, X, *args, **kwargs):
+            seen["preprocessing"] = X.copy()
+            return fit(self, X, *args, **kwargs)
+
+        monkeypatch.setattr(StandardScaler, "fit", capture)
+    controller = SklearnModelController()
+    controller.verbose = 0
+    train = controller._train_model
+
+    def capture_trial(model, X, y, X_val, y_val, **kwargs):
+        seen.update(train=y.ravel(), val=y_val.ravel(), ids=kwargs["_methods_fit"][1])
+        return train(model, X, y, X_val, y_val, **kwargs)
+
+    monkeypatch.setattr(controller, "_train_model", capture_trial)
+    config = {"model_instance": roles.GroupSparsePLS(), "fit_inputs": {"feature_groups": np.repeat(np.arange(4), 4).tolist()}}
+    tuning = {"approach": "single", "n_trials": 1, "model_params": {"n_components": [1]}}
+    if phases:
+        tuning["phases"] = [{"n_trials": 1, "sampler": "random"}]
+    manager = controller.optuna_manager if engine == "optuna" else N4MFinetuneManager()
+    result = manager.finetune(data, config, data.x({}), data.y({}), None, None, [], tuning, context, controller)
+    assert np.isfinite(result.best_value)
+    if preprocess:
+        np.testing.assert_array_equal(seen["preprocessing"], data.x_rows(sorted(seen["ids"])))
+    assert len(seen["val"]) == 5
+    assert 9 in seen["ids"] and 25 in seen["ids"]
+    assert not set(seen["train"]).intersection(seen["val"])
+    for origin, child in [(0, 24), (9, 25)]:
+        assert (origin in seen["ids"]) == (child in seen["ids"])
+
+
+@pytest.mark.parametrize("approach,phases", [("single", False), ("individual", False), ("grouped", False), ("grouped", True), ("single", True)])
+@pytest.mark.parametrize("role,missing", [(roles.GroupSparsePLS, "feature_groups"), (roles.DIPLS, "X_target")])
+def test_optuna_propagates_required_inputs(approach, phases, role, missing) -> None:
+    data = _fold_data()
+    controller = SklearnModelController()
+    controller.verbose = 0
+    tuning = {"approach": approach, "n_trials": 1, "model_params": {"n_components": [1]}}
+    if phases:
+        tuning["phases"] = [{"n_trials": 1, "sampler": "random"}]
+    with pytest.raises(ValueError, match=f"requires Methods fit input '{missing}'"):
+        controller.optuna_manager.finetune(
+            data, {"model_instance": role()}, data.x({}), data.y({}), None, None, data.folds if approach != "single" else [], tuning, ExecutionContext(), controller,
+        )
+
+
+def test_native_study_propagates_required_inputs() -> None:
+    from nirs4all.optimization.n4m_engine import N4MFinetuneManager
+
+    data = _fold_data()
+    controller = SklearnModelController()
+    controller.verbose = 0
+    with pytest.raises(ValueError, match="requires Methods fit input 'feature_groups'"):
+        N4MFinetuneManager().finetune(
+            data, {"model_instance": roles.GroupSparsePLS()}, data.x({}), data.y({}), None, None, data.folds,
+            {"approach": "grouped", "n_trials": 1, "model_params": {"n_components": [1]}}, ExecutionContext(), controller,
+        )

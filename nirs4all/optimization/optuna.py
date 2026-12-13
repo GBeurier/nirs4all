@@ -15,9 +15,10 @@ from typing import TYPE_CHECKING, Any, Literal, Optional, Union, cast
 
 import numpy as np
 
+from nirs4all.core.exceptions import MethodsFitInputError
 from nirs4all.core.logging import get_logger
 
-from .preprocessing import finetune_fold, finetune_inputs
+from .preprocessing import _train_trial, finetune_fold, finetune_holdout, finetune_inputs
 
 logger = get_logger(__name__)
 
@@ -542,9 +543,6 @@ class OptunaManager:
         # Resolve metric and direction
         finetune_params = self._resolve_metric_direction(finetune_params, dataset)
         X_train, context = finetune_inputs(dataset, context, controller, X_train)
-        if callable(getattr(model_config.get("model_instance"), "fit_input_requirements", None)) and "finetune_sample_ids" in context.custom:
-            context.custom["methods_fold_data"] = {}
-
         # Extract configuration
         strategy = finetune_params.get("approach", "grouped")
         eval_mode = finetune_params.get("eval_mode", "best")
@@ -564,10 +562,6 @@ class OptunaManager:
             if metric:
                 logger.info(f"   Metric: {metric} ({finetune_params.get('direction', 'minimize')})")
 
-        # Multi-phase search: when 'phases' is present, run phases sequentially on one study
-        if phases:
-            return self._optimize_multiphase(dataset, model_config, X_train, y_train, X_test, y_test, folds, finetune_params, context, controller, eval_mode, verbose)
-
         # Route to appropriate optimization strategy
         if folds and strategy == "individual":
             # Individual fold optimization: best_params = [], foreach fold: best_params.append(optuna.loop(...))
@@ -579,9 +573,7 @@ class OptunaManager:
 
         else:
             # Single optimization (no folds): use holdout split for validation
-            from sklearn.model_selection import train_test_split
-
-            train_indices, val_indices = train_test_split(np.arange(len(X_train)), test_size=0.2, random_state=42)
+            train_indices, val_indices = finetune_holdout(dataset, context, controller, X_train)
             X_opt_train, X_val = finetune_fold(dataset, context, X_train, train_indices, val_indices)
             y_opt_train, y_val = y_train[train_indices], y_train[val_indices]
             return self._optimize_single(dataset, model_config, X_opt_train, y_opt_train, X_val, y_val, finetune_params, n_trials, context, controller, verbose, train_indices)
@@ -614,25 +606,6 @@ class OptunaManager:
             params.setdefault("direction", "minimize")
 
         return params
-
-    @staticmethod
-    def _train_trial(controller, dataset, model_config, context, model, X_train, y_train, X_val, y_val, train_indices, params):
-        """Keep trial inputs aligned with the actual training subset."""
-        from nirs4all.controllers.models.base_model import BaseModelController
-
-        if isinstance(controller, BaseModelController) and (
-            callable(getattr(model, "fit_input_requirements", None)) or "physical_sample_id" in dataset.metadata_columns
-        ):
-            config = {**model_config, "train_params": {**model_config.get("train_params", {}), **params}}
-            ids = context.custom.get("finetune_sample_ids")
-            local = None
-            if "methods_fold_data" in context.custom:
-                local = context.custom["methods_fold_data"][tuple(ids[train_indices])]
-            return controller._fit_training_slice(
-                dataset, config, context, model, X_train, y_train, X_val, y_val, train_indices,
-                train_sample_ids=ids, methods_dataset=local,
-            )
-        return controller._train_model(model, X_train, y_train, X_val, y_val, **params)
 
     def _optimize_individual_folds(
         self, dataset: "SpectroDataset", model_config: dict[str, Any], X_train: Any, y_train: Any, folds: list, finetune_params: dict[str, Any], n_trials: int, context: "ExecutionContext", controller: Any, verbose: int
@@ -722,7 +695,7 @@ class OptunaManager:
                     # Ensure task_type is passed for models that need it (e.g., TensorFlow)
                     if "task_type" not in train_params_for_trial:
                         train_params_for_trial["task_type"] = dataset.task_type
-                    trained_model = self._train_trial(controller, dataset, model_config, context, model, X_train_prep, y_train_prep, X_val_prep, y_val_prep, train_indices, train_params_for_trial)
+                    trained_model = _train_trial(controller, dataset, model_config, context, model, X_train_prep, y_train_prep, X_val_prep, y_val_prep, train_indices, train_params_for_trial)
                     score = controller._evaluate_model(trained_model, X_val_prep, y_val_prep, metric=opt_metric, direction=opt_direction)  # noqa: SLF001
                     if not np.isfinite(score):
                         score = float("-inf") if opt_direction == "maximize" else float("inf")
@@ -735,8 +708,8 @@ class OptunaManager:
                         if trial.should_prune():
                             raise optuna.TrialPruned()
 
-                except optuna.TrialPruned:
-                    raise  # Re-raise pruning exception
+                except (optuna.TrialPruned, MethodsFitInputError):
+                    raise
                 except Exception as e:
                     if verbose >= 2:
                         logger.debug(f"   Fold failed: {e}")
@@ -745,22 +718,7 @@ class OptunaManager:
             # Return evaluation based on eval_mode
             return self._aggregate_scores(scores, eval_mode, opt_direction)
 
-        # Run optimization with the multi-fold objective
-        study = self._create_study(finetune_params)
-        self._configure_logging(verbose)
-
-        if verbose > 1:
-            logger.starting(f"Running grouped optimization ({n_trials} trials)...")
-
-        # Extract n_jobs for parallel trial evaluation (default=1 to avoid conflicts with branch parallelization)
-        n_jobs = finetune_params.get("n_jobs", 1)
-        study.optimize(objective, n_trials=n_trials, show_progress_bar=False, n_jobs=n_jobs)
-
-        if verbose > 1:
-            logger.success(f"Best score: {study.best_value:.4f}")
-            logger.info(f"Best parameters: {study.best_params}")
-
-        return self._build_finetune_result(study, finetune_params)
+        return self._run_study(objective, finetune_params, n_trials, verbose)
 
     def _optimize_single(
         self,
@@ -780,143 +738,24 @@ class OptunaManager:
         """Optimize without folds - single train/val split."""
         return self._run_single_optimization(dataset, model_config, X_train, y_train, X_val, y_val, finetune_params, n_trials, context, controller, verbose, train_indices)
 
-    def _optimize_multiphase(
-        self,
-        dataset: "SpectroDataset",
-        model_config: dict[str, Any],
-        X_train: Any,
-        y_train: Any,
-        X_test: Any,
-        y_test: Any,
-        folds: list | None,
-        finetune_params: dict[str, Any],
-        context: "ExecutionContext",
-        controller: Any,
-        eval_mode: str,
-        verbose: int,
-    ) -> FinetuneResult:
-        """Run multi-phase optimization with different samplers on the same study.
-
-        Each phase runs sequentially on a shared study. After phase 1 completes,
-        later phases benefit from the accumulated trial history (e.g., TPE in
-        phase 2 learns from random exploration in phase 1).
-
-        Args:
-            dataset: SpectroDataset.
-            model_config: Model configuration.
-            X_train: Training features.
-            y_train: Training targets.
-            X_test: Test features.
-            y_test: Test targets.
-            folds: CV fold indices or None.
-            finetune_params: Full finetune configuration (must contain 'phases').
-            context: Pipeline context.
-            controller: Model controller instance.
-            eval_mode: Score aggregation mode.
-            verbose: Verbosity level.
-
-        Returns:
-            FinetuneResult with trial history across all phases.
-        """
-        phases = finetune_params["phases"]
-
-        # Extract metric/direction for _evaluate_model
-        opt_metric = finetune_params.get("metric")
-        opt_direction = finetune_params.get("direction", "minimize")
-
-        # Build the objective function (same for all phases)
-        if folds:
-            pruner_type = finetune_params.get("pruner", "none")
-
-            def objective(trial):
-                model_params, sampled_train_params = self.sample_hyperparameters(trial, finetune_params)
-                if hasattr(controller, "process_hyperparameters"):
-                    model_params = controller.process_hyperparameters(model_params)
-                scores = []
-                for fold_idx, (train_indices, val_indices) in enumerate(folds):
-                    X_train_fold, X_val_fold = finetune_fold(dataset, context, X_train, train_indices, val_indices)
-                    y_train_fold = y_train[train_indices]
-                    y_val_fold = y_train[val_indices]
-                    try:
-                        model = controller._get_model_instance(dataset, model_config, force_params=model_params)  # noqa: SLF001
-                        X_train_prep, y_train_prep = controller._prepare_data(X_train_fold, y_train_fold, context)  # noqa: SLF001
-                        X_val_prep, y_val_prep = controller._prepare_data(X_val_fold, y_val_fold, context)  # noqa: SLF001
-                        train_params_for_trial = sampled_train_params.copy()
-                        train_params_for_trial.update(model_params)
-                        if "task_type" not in train_params_for_trial:
-                            train_params_for_trial["task_type"] = dataset.task_type
-                        trained_model = self._train_trial(controller, dataset, model_config, context, model, X_train_prep, y_train_prep, X_val_prep, y_val_prep, train_indices, train_params_for_trial)
-                        score = controller._evaluate_model(trained_model, X_val_prep, y_val_prep, metric=opt_metric, direction=opt_direction)  # noqa: SLF001
-                        if not np.isfinite(score):
-                            score = float("-inf") if opt_direction == "maximize" else float("inf")
-                        scores.append(score)
-                        if pruner_type != "none":
-                            intermediate_score = self._aggregate_scores(scores, eval_mode, opt_direction)
-                            trial.report(intermediate_score, fold_idx)
-                            if trial.should_prune():
-                                raise optuna.TrialPruned()
-                    except optuna.TrialPruned:
-                        raise
-                    except Exception as e:
-                        if verbose >= 2:
-                            logger.debug(f"   Fold failed: {e}")
-                        scores.append(float("-inf") if opt_direction == "maximize" else float("inf"))
-                return self._aggregate_scores(scores, eval_mode, opt_direction)
-        else:
-            # Single split for no-folds case
-            from sklearn.model_selection import train_test_split
-
-            train_indices, val_indices = train_test_split(np.arange(len(X_train)), test_size=0.2, random_state=42)
-            X_opt_train, X_val = finetune_fold(dataset, context, X_train, train_indices, val_indices)
-            y_opt_train, y_val = y_train[train_indices], y_train[val_indices]
-
-            def objective(trial):
-                model_params, sampled_train_params = self.sample_hyperparameters(trial, finetune_params)
-                if hasattr(controller, "process_hyperparameters"):
-                    model_params = controller.process_hyperparameters(model_params)
-                try:
-                    model = controller._get_model_instance(dataset, model_config, force_params=model_params)  # noqa: SLF001
-                    X_train_prep, y_train_prep = controller._prepare_data(X_opt_train, y_opt_train, context)  # noqa: SLF001
-                    X_val_prep, y_val_prep = controller._prepare_data(X_val, y_val, context)  # noqa: SLF001
-                    train_params_for_trial = sampled_train_params.copy()
-                    train_params_for_trial.update(model_params)
-                    if "task_type" not in train_params_for_trial:
-                        train_params_for_trial["task_type"] = dataset.task_type
-                    trained_model = self._train_trial(controller, dataset, model_config, context, model, X_train_prep, y_train_prep, X_val_prep, y_val_prep, train_indices, train_params_for_trial)
-                    score = controller._evaluate_model(trained_model, X_val_prep, y_val_prep, metric=opt_metric, direction=opt_direction)  # noqa: SLF001
-                    if not np.isfinite(score):
-                        score = float("-inf") if opt_direction == "maximize" else float("inf")
-                    return score
-                except Exception as e:
-                    if verbose >= 2:
-                        logger.warning(f"Trial failed: {e}")
-                    return float("-inf") if opt_direction == "maximize" else float("inf")
-
-        # Create study with first phase's config (inherits direction, pruner, storage, seed from top-level)
+    def _run_study(self, objective: Any, finetune_params: dict[str, Any], n_trials: int, verbose: int) -> FinetuneResult:
+        """Use the same objective and row cohorts across sampler phases."""
         study = self._create_study(finetune_params)
         self._configure_logging(verbose)
-
-        # Run phases sequentially, changing sampler between phases
-        for phase_idx, phase_config in enumerate(phases):
-            phase_n_trials = phase_config["n_trials"]
-            phase_sampler_type = phase_config.get("sampler", "tpe")
-            seed = finetune_params.get("seed")
-
-            # Create new sampler for this phase
-            sampler = self._create_sampler(phase_sampler_type, finetune_params, seed)
-            study.sampler = sampler
-
-            if verbose > 1:
-                logger.info(f"Phase {phase_idx + 1}/{len(phases)}: {phase_sampler_type} sampler, {phase_n_trials} trials")
-
-            # Extract n_jobs for parallel trial evaluation (default=1)
-            n_jobs = finetune_params.get("n_jobs", 1)
-            study.optimize(objective, n_trials=phase_n_trials, show_progress_bar=False, n_jobs=n_jobs)
-
+        n_jobs = finetune_params.get("n_jobs", 1)
+        phases = finetune_params.get("phases")
+        if phases:
+            for index, phase in enumerate(phases, start=1):
+                sampler = phase.get("sampler", "tpe")
+                study.sampler = self._create_sampler(sampler, finetune_params, finetune_params.get("seed"))
+                if verbose > 1:
+                    logger.info(f"Phase {index}/{len(phases)}: {sampler} sampler, {phase['n_trials']} trials")
+                study.optimize(objective, n_trials=phase["n_trials"], show_progress_bar=False, n_jobs=n_jobs)
+        else:
+            study.optimize(objective, n_trials=n_trials, show_progress_bar=False, n_jobs=n_jobs)
         if verbose > 1:
-            logger.success(f"Multi-phase optimization complete. Best score: {study.best_value:.4f}")
+            logger.success(f"Best score: {study.best_value:.4f}")
             logger.info(f"Best parameters: {study.best_params}")
-
         return self._build_finetune_result(study, finetune_params)
 
     def _create_sampler(self, sampler_type: str, finetune_params: dict[str, Any], seed: int | None = None) -> Any:
@@ -1005,34 +844,21 @@ class OptunaManager:
                 # Ensure task_type is passed for models that need it (e.g., TensorFlow)
                 if "task_type" not in train_params_for_trial:
                     train_params_for_trial["task_type"] = dataset.task_type
-                trained_model = self._train_trial(controller, dataset, model_config, context, model, X_train_prep, y_train_prep, X_val_prep, y_val_prep, train_indices, train_params_for_trial)
+                trained_model = _train_trial(controller, dataset, model_config, context, model, X_train_prep, y_train_prep, X_val_prep, y_val_prep, train_indices, train_params_for_trial)
                 score = controller._evaluate_model(trained_model, X_val_prep, y_val_prep, metric=opt_metric, direction=opt_direction)  # noqa: SLF001
                 if not np.isfinite(score):
                     score = float("-inf") if opt_direction == "maximize" else float("inf")
 
                 return score
 
+            except MethodsFitInputError:
+                raise
             except Exception as e:
                 if verbose >= 2:
                     logger.warning(f"Trial failed: {e}")
                 return float("-inf") if opt_direction == "maximize" else float("inf")
 
-        # Create and run optimization
-        study = self._create_study(finetune_params)
-        self._configure_logging(verbose)
-
-        if verbose > 1:
-            logger.starting(f"Running optimization ({n_trials} trials)...")
-
-        # Extract n_jobs for parallel trial evaluation (default=1 to avoid conflicts with branch parallelization)
-        n_jobs = finetune_params.get("n_jobs", 1)
-        study.optimize(objective, n_trials=n_trials, show_progress_bar=False, n_jobs=n_jobs)
-
-        if verbose > 1:
-            logger.success(f"Best score: {study.best_value:.4f}")
-            logger.info(f"Best parameters: {study.best_params}")
-
-        return self._build_finetune_result(study, finetune_params)
+        return self._run_study(objective, finetune_params, n_trials, verbose)
 
     def _create_study(self, finetune_params: dict[str, Any]) -> Any:
         """

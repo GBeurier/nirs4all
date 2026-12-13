@@ -628,7 +628,10 @@ class BaseModelController(OperatorController, ABC):
         self,
         dataset: 'SpectroDataset',
         context: 'ExecutionContext',
-        mode: str
+        mode: str,
+        *,
+        raw_folds: list[tuple[list[int], list[int]]] | None = None,
+        train_sample_ids: Sequence[int] | None = None,
     ) -> list[tuple[list[int], list[int]]]:
         """Convert fold sample IDs to positional indices for the current active samples.
 
@@ -643,12 +646,15 @@ class BaseModelController(OperatorController, ABC):
         Args:
             dataset: SpectroDataset with the fold information.
             context: Execution context with partition info.
-            mode: Execution mode ('train', 'predict', 'explain').
+            mode: Current execution mode.
+            raw_folds: Optional refit or tuning split in dataset sample IDs.
+            train_sample_ids: Active sample IDs in training matrix order.
 
         Returns:
             List of (train_indices, val_indices) tuples with positional indices.
         """
-        raw_folds = dataset.folds
+        if raw_folds is None:
+            raw_folds = dataset.folds
 
         if not raw_folds:
             return []
@@ -657,23 +663,9 @@ class BaseModelController(OperatorController, ABC):
         if mode in ("predict", "explain"):
             return raw_folds
 
-        # Get current active sample IDs for train partition (respecting indexer exclusions)
-        train_context = context.with_partition("train")
-        active_sample_ids = dataset._indexer.x_indices(  # noqa: SLF001
-            train_context.selector, include_augmented=True, include_excluded=False
-        )
-
-        # Check for sample partition (from sample_partitioner branches)
-        # When active, we need to filter active_sample_ids to only those in the partition
-        sample_partition = context.custom.get("sample_partition")
-        partition_sample_ids_set = None
-        if sample_partition:
-            partition_sample_ids_set = set(sample_partition.get("sample_indices", []))
-            # Filter active_sample_ids to only those in the partition
-            active_sample_ids = np.array([
-                sid for sid in active_sample_ids
-                if int(sid) in partition_sample_ids_set
-            ])
+        if train_sample_ids is None:
+            train_sample_ids, _ = self._get_partition_sample_indices(dataset, context, mode, include_augmented=True)
+        active_sample_ids = np.asarray(train_sample_ids)
 
         # Build a mapping from sample ID to positional index
         id_to_pos = {int(sid): pos for pos, sid in enumerate(active_sample_ids)}
@@ -748,12 +740,7 @@ class BaseModelController(OperatorController, ABC):
         if not raw_folds:
             return []
 
-        current_folds = dataset.folds
-        try:
-            dataset.set_folds(raw_folds)
-            return self._remap_folds_to_positions(dataset, context, mode)
-        finally:
-            dataset.set_folds(current_folds)
+        return self._remap_folds_to_positions(dataset, context, mode, raw_folds=raw_folds)
 
     def _get_partition_sample_indices(
         self,
@@ -887,7 +874,7 @@ class BaseModelController(OperatorController, ABC):
         # Convert fold sample IDs to positional indices
         # Folds now store absolute sample IDs, which remain valid even after sample filtering
         # We need to convert them to positional indices into the current X_train array
-        folds = self._remap_folds_to_positions(dataset, context, mode)
+        folds = self._remap_folds_to_positions(dataset, context, mode, train_sample_ids=train_sample_ids)
 
         if self.verbose > 0:
             logger.debug(f"Model config: {model_config}")

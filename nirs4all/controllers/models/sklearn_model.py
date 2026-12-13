@@ -20,6 +20,7 @@ from sklearn.base import BaseEstimator, ClassifierMixin, is_classifier, is_regre
 from sklearn.metrics import mean_squared_error
 
 from nirs4all.controllers.registry import register_controller
+from nirs4all.core.exceptions import MethodsFitInputError
 from nirs4all.core.logging import get_logger
 from nirs4all.pipeline.storage.artifacts.artifact_persistence import ArtifactMeta
 
@@ -332,7 +333,12 @@ class SklearnModelController(BaseModelController):
         )
 
         # Fit the model
-        fit_inputs = n4m_fit_inputs(trained_model, *methods_fit) if methods_fit is not None else None
+        try:
+            fit_inputs = n4m_fit_inputs(trained_model, *methods_fit) if methods_fit is not None else None
+        except ValueError as exc:
+            # Search may penalize bad hyperparameters, but a missing dataset
+            # input invalidates the study, even if another fold succeeds.
+            raise MethodsFitInputError(str(exc)) from exc
         self._fit_sklearn_model(trained_model, X_train, y_train, X_val, y_val, sample_weight=sample_weight, fit_inputs=fit_inputs)
 
         # Reset GPU memory AFTER training as well to free model's training buffers

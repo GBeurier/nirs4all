@@ -27,12 +27,13 @@ from typing import Any, cast
 
 import numpy as np
 
+from nirs4all.core.exceptions import MethodsFitInputError
 from nirs4all.core.logging import get_logger
 
 # Reuse the exact result types the controller refit path expects.
 from nirs4all.optimization.optuna import FinetuneResult, TrialSummary
 
-from .preprocessing import finetune_fold, finetune_inputs
+from .preprocessing import _train_trial, finetune_fold, finetune_holdout, finetune_inputs
 
 logger = get_logger(__name__)
 
@@ -157,14 +158,8 @@ class N4MFinetuneManager:
         if folds and approach == "grouped":
             return self._optimize(dataset, model_config, X_train, y_train, folds, params, n_trials, eval_mode, context, controller, verbose)
 
-        # approach == "single" (even with folds), or no folds -> holdout split
-        # (matches the Optuna path).
-        from sklearn.model_selection import train_test_split
-
-        tr, va = train_test_split(np.arange(len(X_train)), test_size=0.2, random_state=42)
-        Xtr, Xva = finetune_fold(dataset, context, X_train, tr, va)
-        ytr, yva = y_train[tr], y_train[va]
-        return self._optimize(dataset, model_config, Xtr, ytr, [(None, None)], params, n_trials, eval_mode, context, controller, verbose, holdout=(Xva, yva))
+        holdout = finetune_holdout(dataset, context, controller, X_train)
+        return self._optimize(dataset, model_config, X_train, y_train, [holdout], params, n_trials, eval_mode, context, controller, verbose)
 
     # -- validation / metric -------------------------------------------------
     def _normalize(self, finetune_params: dict[str, Any]) -> dict[str, Any]:
@@ -408,7 +403,7 @@ class N4MFinetuneManager:
         return model_params, sampled_train
 
     # -- optimization loop ---------------------------------------------------
-    def _optimize(self, dataset, model_config, X, y, folds, params, n_trials, eval_mode, context, controller, verbose, *, holdout=None, study_name=None) -> FinetuneResult:
+    def _optimize(self, dataset, model_config, X, y, folds, params, n_trials, eval_mode, context, controller, verbose, *, study_name=None) -> FinetuneResult:
         space, slots, static_model, static_train = self._compile_space(params)
         # Standalone declared param heads (set_params addressing targets) — computed
         # from the DECLARATION, not per-trial activity, so it is stable across trials.
@@ -416,7 +411,7 @@ class N4MFinetuneManager:
         direction = params.get("direction", "minimize")
         opt_metric = params.get("metric")
         pruner_name = _PRUNER_MAP[params.get("pruner", "none")]
-        use_pruner = pruner_name != "none" and holdout is None and len(folds) > 1
+        use_pruner = pruner_name != "none" and len(folds) > 1
 
         opt = Optimizer(
             space,
@@ -453,7 +448,7 @@ class N4MFinetuneManager:
                 if verbose >= 2:
                     logger.debug(f"   n4m trial resolution failed: {e}")
                 continue
-            score, state = self._eval_trial(opt, trial, dataset, model_config, X, y, folds, holdout, model_params, sampled_train, eval_mode, opt_metric, direction, context, controller, use_pruner, verbose)
+            score, state = self._eval_trial(opt, trial, dataset, model_config, X, y, folds, model_params, sampled_train, eval_mode, opt_metric, direction, context, controller, use_pruner, verbose)
             dur = time.perf_counter() - t0
             if state == "PRUNED":
                 n_pruned += 1
@@ -522,25 +517,23 @@ class N4MFinetuneManager:
                 continue
         raise ValueError(f"n4m force_params for categorical parameter '{slot.origin_name}' must use one of the public decoded choices")
 
-    def _eval_trial(self, opt, trial, dataset, model_config, X, y, folds, holdout, model_params, sampled_train, eval_mode, opt_metric, direction, context, controller, use_pruner, verbose) -> tuple[float, str]:
+    def _eval_trial(self, opt, trial, dataset, model_config, X, y, folds, model_params, sampled_train, eval_mode, opt_metric, direction, context, controller, use_pruner, verbose) -> tuple[float, str]:
         scores: list[float] = []
         for fold_idx, (tr_idx, va_idx) in enumerate(folds):
+            X_tr, X_va = finetune_fold(dataset, context, X, tr_idx, va_idx)
+            y_tr, y_va = y[tr_idx], y[va_idx]
             try:
-                if holdout is not None:
-                    X_tr, y_tr = X, y
-                    X_va, y_va = holdout
-                else:
-                    X_tr, X_va = finetune_fold(dataset, context, X, tr_idx, va_idx)
-                    y_tr, y_va = y[tr_idx], y[va_idx]
                 model = controller._get_model_instance(dataset, model_config, force_params=model_params)
                 X_tr_p, y_tr_p = controller._prepare_data(X_tr, y_tr, context)
                 X_va_p, y_va_p = controller._prepare_data(X_va, y_va, context)
                 train_kw = dict(sampled_train)
                 train_kw.update(model_params)
                 train_kw.setdefault("task_type", dataset.task_type)
-                trained = controller._train_model(model, X_tr_p, y_tr_p, X_va_p, y_va_p, **train_kw)
+                trained = _train_trial(controller, dataset, model_config, context, model, X_tr_p, y_tr_p, X_va_p, y_va_p, tr_idx, train_kw)
                 score = controller._evaluate_model(trained, X_va_p, y_va_p, metric=opt_metric, direction=direction)
                 scores.append(float(score))
+            except MethodsFitInputError:
+                raise
             except Exception as e:  # a fold failure is a bad trial, not a crash
                 if verbose >= 2:
                     logger.debug(f"   n4m fold failed: {e}")
