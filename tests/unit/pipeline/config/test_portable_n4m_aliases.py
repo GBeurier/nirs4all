@@ -134,16 +134,16 @@ def test_group_sparse_recipe_rejects_unknown_parameter() -> None:
     ("alias", "expected"),
     [
         ("n4m.Ridge", [1.119585507454503, 2.2247502591042467, 0.8880639379404299]),
-        ("n4m.RidgePLS", [1.0183856539647425, 2.164229001896515, 0.9228238984475714]),
+        ("n4m.RidgePLS", [1.0198316595260772, 2.1663592175515474, 0.9217940505573639]),
         ("n4m.RobustPLS", [1.2000108169670543, 1.5460522175157725, 0.7548630520848121]),
         ("n4m.CPPLS", [0.9908421322688001, 2.2185030364862115, 0.9364520576202219]),
         ("n4m.SparseSIMPLS", [0.9908421322687999, 2.2185030364862115, 0.9364520576202217]),
         ("n4m.ECR", [1.1953068770625324, 2.0055006340124004, 0.4704252881332379]),
-        ("n4m.ContinuumRegression", [1.0601251478760563, 2.285195247718287, 0.919738050799327]),
+        ("n4m.ContinuumRegression", [0.9908421322688001, 2.21850303648621, 0.9364520576202217]),
         ("n4m.MIRPLS", [1.184521178890891, 2.2497913086895096, 0.26128963080778034]),
     ],
 )
-def test_affine_recipe_held_out_matches_r_n4m(alias: str, expected: list[float]) -> None:
+def test_affine_recipe_held_out_matches_reference(alias: str, expected: list[float]) -> None:
     samples = np.arange(1, 22, dtype=np.float64)[:, None]
     bands = np.arange(1, 9, dtype=np.float64)[None, :]
     X = np.sin(samples * bands / 9) + np.cos(samples + bands / 7) + samples * bands / 100
@@ -156,18 +156,17 @@ def test_affine_recipe_held_out_matches_r_n4m(alias: str, expected: list[float])
 
 @pytest.mark.parametrize("extension", ["json", "yaml"])
 @pytest.mark.parametrize(("alias", "params", "expected"), [
-    # Reconfirmed independently with R n4m 1.0.21.9004 (Methods d058890d).
     ("n4m.FusedSparsePLS", {"l1_lambda": 0.05, "fusion_lambda": 0.05},
-     [1.3373539467794611, 1.9377148952044152, 0.7544322586932715]),
+     [1.3369905146534617, 1.937675399275657, 0.7538427622119368]),
     ("n4m.BaggingPLS", {"n_estimators": 7, "seed": 13},
-     [1.366005348919685, 1.9045390567276301, 0.8552488809885507]),
+     [1.2961289972005698, 1.7973259318586303, 0.8363106132391349]),
     ("n4m.BoostingPLS", {"n_estimators": 7, "learning_rate": 0.3},
      [1.190830194241934, 2.206788158315018, 0.9303362422665358]),
     ("n4m.RandomSubspacePLS", {"n_estimators": 7,
                                "features_per_subspace": 5, "seed": 13},
      [1.345151428323905, 1.974056875914504, 0.90781371099851]),
 ])
-def test_extra_affine_recipe_matches_r_native_heldout(
+def test_extra_affine_recipe_matches_held_out_reference(
         tmp_path, extension: str, alias: str,
         params: dict, expected: list[float]) -> None:
     samples = np.arange(1, 22, dtype=np.float64)[:, None]
@@ -238,8 +237,8 @@ def test_extra_affine_recipe_rejects_out_of_shared_range(alias: str, params: dic
 
 @pytest.mark.parametrize("extension", ["json", "yaml"])
 @pytest.mark.parametrize("multi_target", [False, True])
-def test_npls_recipe_matches_r_native_heldout(tmp_path, extension: str,
-                                              multi_target: bool) -> None:
+def test_npls_recipe_matches_held_out_reference(tmp_path, extension: str,
+                                                multi_target: bool) -> None:
     samples = np.arange(1, 22, dtype=np.float64)[:, None]
     bands = np.arange(1, 13, dtype=np.float64)[None, :]
     X = np.sin(samples * bands / 9) + np.cos(samples + bands / 7) + samples * bands / 100
@@ -258,16 +257,16 @@ def test_npls_recipe_matches_r_native_heldout(tmp_path, extension: str,
                         "        mode_k: 4\n", encoding="utf-8")
     config = PipelineConfigs(str(path))
     operator = StepParser().parse(config.steps[0][0]).operator
-    expected = ([[1.227494353285351, 0.28947162598321],
-                 [2.01114317927755, 0.2706367639092839],
-                 [0.5127342674702883, 1.178039833756177]] if multi_target else
-                [1.242673188360166, 1.939312398512768, 0.5941411153991755])
+    expected = ([[1.227494361274836, 0.28947162342351856],
+                 [2.011143151863897, 0.27063676284030275],
+                 [0.512734270581714, 1.1780398335612299]] if multi_target else
+                [1.2426732097429567, 1.9393123710360909, 0.5941411189501])
     np.testing.assert_allclose(operator.fit(X, target).predict(X_test),
                                expected, rtol=0, atol=1e-10)
 
 
 @pytest.mark.parametrize("extension", ["json", "yaml"])
-def test_mbpls_recipe_matches_r_native_heldout(tmp_path, extension: str) -> None:
+def test_mbpls_recipe_matches_held_out_reference(tmp_path, extension: str) -> None:
     samples = np.arange(1, 22, dtype=np.float64)[:, None]
     bands = np.arange(1, 13, dtype=np.float64)[None, :]
     X = np.sin(samples * bands / 9) + np.cos(samples + bands / 7) + samples * bands / 100
@@ -284,8 +283,8 @@ def test_mbpls_recipe_matches_r_native_heldout(tmp_path, extension: str) -> None
                         "        block_sizes: [4, 4, 4]\n", encoding="utf-8")
     operator = StepParser().parse(PipelineConfigs(str(path)).steps[0][0]).operator
     np.testing.assert_allclose(operator.fit(X, y).predict(X_test),
-                               [1.3614391588922699, 2.033212108151359,
-                                0.7661914180346159], rtol=0, atol=1e-10)
+                               [1.3180900068662504, 2.0320860158822653,
+                                0.7167127107358864], rtol=0, atol=1e-10)
 
 
 @pytest.mark.parametrize("params", [

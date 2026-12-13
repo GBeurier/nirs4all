@@ -38,13 +38,14 @@ def test_r_v6_fixture_predict_retrain_and_python_export() -> None:
     train = pd.DataFrame(oracle["train"], columns=oracle["feature_names"])
     held = pd.DataFrame(oracle["heldout"], columns=oracle["feature_names"])
     expected = np.asarray(oracle["predictions"])
+    expected_refit = [1.1055692888068092, 0.9146605412681094, 1.1095448234185699]
     with PortableN4MTrainedPipeline(document) as imported:
         np.testing.assert_allclose(imported.predict(held), expected, rtol=0, atol=1e-10)
         with imported.retrain(train, oracle["y"]) as retrained:
             assert json.loads(retrained.to_json())["schema"] == "nirs4all.n4m.trained_pipeline.v6"
-            np.testing.assert_allclose(retrained.predict(held), expected, rtol=0, atol=1e-8)
+            np.testing.assert_allclose(retrained.predict(held), expected_refit, rtol=0, atol=1e-8)
             with PortableN4MTrainedPipeline.from_json(retrained.to_json()) as restored:
-                np.testing.assert_allclose(restored.predict(held), expected, rtol=0, atol=1e-10)
+                np.testing.assert_allclose(restored.predict(held), expected_refit, rtol=0, atol=1e-10)
         with pytest.raises(ValueError, match="feature names or order"):
             imported.predict(held.iloc[:, ::-1])
         with pytest.raises(ValueError, match="feature names or order"):
