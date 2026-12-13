@@ -712,46 +712,20 @@ class TransformerMixinController(OperatorController):
         mode: str,
         fit_on_all: bool,
         requires_y: bool,
-    ) -> tuple[Any, Any]:
-        """Fetch fitting data and targets for sample-augmentation transformers.
-
-        In predict/explain mode no fitting data is needed, so ``(None, None)`` is
-        returned. Otherwise builds the (non-augmented) fit selector from the full
-        or train partition, fetches list-normalized ``fit_data`` and, if
-        ``requires_y``, the flattened first-column targets.
-
-        Args:
-            dataset: Source dataset.
-            context: Execution context providing the selector.
-            mode: Execution mode ("train", "predict", "explain").
-            fit_on_all: Whether to fit on all data rather than train only.
-            requires_y: Whether the operator needs target values for fitting.
-
-        Returns:
-            Tuple of ``(fit_data, y_fit)``; either may be ``None``.
-        """
-        fit_data = None
-        y_fit = None
-        if mode not in ["predict", "explain"]:
-            if fit_on_all:
-                # Fit on all data (unsupervised preprocessing)
-                fit_selector = context.selector.with_augmented(False)
-            else:
-                # Standard: fit on train data only
-                train_context = context.with_partition("train")
-                fit_selector = train_context.selector.with_augmented(False)
-            fit_data = dataset.x(fit_selector, "3d", concat_source=False)
-            if not isinstance(fit_data, list):
-                fit_data = [fit_data]
-
-            # Get target values if required
-            if requires_y:
-                y_fit = dataset.y(fit_selector, include_excluded=False)
-                # Handle multi-target datasets: use first target column
-                if y_fit.ndim > 1:
-                    y_fit = y_fit[:, 0]
-                y_fit = y_fit.ravel()
-        return fit_data, y_fit
+        operator: Any,
+    ) -> tuple[Any, Any, Any]:
+        """Read X, y and Methods row IDs with identical augmentation and exclusion policy."""
+        if mode in {"predict", "explain"}:
+            return None, None, None
+        selector = context.selector if fit_on_all else context.selector.with_partition("train")
+        fit_data = dataset.x(selector, "3d", concat_source=False, include_augmented=True)
+        if not isinstance(fit_data, list):
+            fit_data = [fit_data]
+        fit_ids = None
+        if callable(getattr(operator, "fit_input_requirements", None)):
+            fit_ids = dataset._indexer.x_indices(selector, include_augmented=True)
+        y_fit = TransformerMixinController._compute_y_fit(dataset, context, fit_on_all) if requires_y else None
+        return fit_data, y_fit, fit_ids
 
     def _prefit_sample_aug_transformers(
         self,
@@ -1023,8 +997,8 @@ class TransformerMixinController(OperatorController):
 
         # Get data for fitting (if not in predict/explain mode) - once for all samples
         fitted_transformers_cache: dict[tuple[int, int], Any] = {}  # Cache fitted transformers per source/processing
-        fit_data, y_fit = self._prepare_sample_aug_fit_data(
-            dataset, context, mode, fit_on_all, requires_y
+        fit_data, y_fit, fit_ids = self._prepare_sample_aug_fit_data(
+            dataset, context, mode, fit_on_all, requires_y, operator
         )
 
         # Batch fetch all target samples at once
@@ -1050,8 +1024,6 @@ class TransformerMixinController(OperatorController):
 
         # Pre-fit and cache transformers for each source/processing combination (once!)
         if mode not in ["predict", "explain"] and fit_data:
-            fit_selector = context.selector if fit_on_all else context.selector.with_partition("train")
-            fit_ids = dataset._indexer.x_indices(fit_selector, include_augmented=False) if callable(getattr(operator, "fit_input_requirements", None)) else None
             self._prefit_sample_aug_transformers(
                 operator=operator,
                 dataset=dataset,
@@ -1138,30 +1110,9 @@ class TransformerMixinController(OperatorController):
         requires_y = self._uses_y(operator)
 
         # Get data for fitting (if not in predict/explain mode)
-        fit_data = None
-        y_fit = None
-        fit_ids = None
-        if mode not in ["predict", "explain"]:
-            if fit_on_all:
-                # Fit on all data (unsupervised preprocessing)
-                fit_selector = context.selector.with_augmented(False)
-            else:
-                # Standard: fit on train data only
-                train_context = context.with_partition("train")
-                fit_selector = train_context.selector.with_augmented(False)
-            fit_data = dataset.x(fit_selector, "3d", concat_source=False)
-            if callable(getattr(operator, "fit_input_requirements", None)):
-                fit_ids = dataset._indexer.x_indices(fit_selector, include_augmented=False)
-            if not isinstance(fit_data, list):
-                fit_data = [fit_data]
-
-            # Get target values if required
-            if requires_y:
-                y_fit = dataset.y(fit_selector, include_excluded=False)
-                # Handle multi-target datasets: use first target column
-                if y_fit.ndim > 1:
-                    y_fit = y_fit[:, 0]
-                y_fit = y_fit.ravel()
+        fit_data, y_fit, fit_ids = self._prepare_sample_aug_fit_data(
+            dataset, context, mode, fit_on_all, requires_y, operator
+        )
 
         # Process each target sample
         for sample_id in target_sample_ids:

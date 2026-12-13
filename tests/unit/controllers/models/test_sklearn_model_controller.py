@@ -7,7 +7,8 @@ from sklearn.cross_decomposition import PLSRegression
 from sklearn.linear_model import Ridge
 
 from nirs4all.controllers.models.sklearn_model import SklearnModelController
-from nirs4all.pipeline.config.context import ExecutionPhase
+from nirs4all.data.dataset import SpectroDataset
+from nirs4all.pipeline.config.context import ExecutionContext, ExecutionPhase
 from nirs4all.pipeline.steps.parser import StepParser
 
 
@@ -18,46 +19,14 @@ class _DummyDataset:
         return np.zeros((4, 3))
 
 
-class _Column:
-    def __init__(self, values):
-        self._values = values
-
-    def to_numpy(self):
-        return np.asarray(self._values, dtype=object)
-
-
-class _MetadataFrame:
-    def __init__(self, data):
-        self._data = data
-        self.columns = list(data)
-
-    def __getitem__(self, column):
-        return _Column(self._data[column])
-
-
-class _RelationDataset(_DummyDataset):
-    def __init__(self):
-        self._metadata = _MetadataFrame(
-            {
-                "physical_sample_id": ["S1", "S1", "S1", "S2"],
-                "unit_level": ["combo", "combo", "combo", "combo"],
-                "origin_sample_id": ["S1", "S1", "S1", "S2"],
-                "representation": ["cartesian_full"] * 4,
-            }
-        )
-
-    def metadata(self, selector):
-        assert selector == {"partition": "train"}
-        return self._metadata
-
-
-class _LegacyPhysicalIdDataset(_DummyDataset):
-    def __init__(self):
-        self._metadata = _MetadataFrame({"physical_sample_id": ["S1", "S1", "S1", "S2"]})
-
-    def metadata(self, selector):
-        assert selector == {"partition": "train"}
-        return self._metadata
+def _relation_dataset(legacy=False):
+    data = SpectroDataset("relation")
+    data.add_samples(np.zeros((4, 2)), {"partition": "train"})
+    data.add_metadata(np.array([["S1"], ["S1"], ["S1"], ["S2"]]), ["physical_sample_id"])
+    if not legacy:
+        data.add_metadata_column("representation", ["cartesian_full"] * 4)
+        data.add_metadata_column("unit_level", ["combo"] * 4)
+    return data
 
 
 class _RecordingWeightedEstimator(BaseEstimator):
@@ -173,9 +142,9 @@ class TestSklearnFitInfluence:
         X_train = x_train if x_train is not None else np.arange(8, dtype=float).reshape(4, 2)
         y_train = y_train if y_train is not None else np.arange(X_train.shape[0], dtype=float)
         return controller._build_and_train_model(
-            dataset=dataset or _RelationDataset(),
+            dataset=dataset or _relation_dataset(),
             model_config={"model_instance": estimator},
-            context=SimpleNamespace(custom={}),
+            context=ExecutionContext(),
             runtime_context=SimpleNamespace(phase=ExecutionPhase.CV),
             identifiers=SimpleNamespace(name="recording"),
             X_train=X_train,
@@ -188,7 +157,7 @@ class TestSklearnFitInfluence:
         )
 
     def test_passes_equal_sample_weight_when_estimator_supports_it(self):
-        dataset = _RelationDataset()
+        dataset = _relation_dataset()
         model = self._build_model(_RecordingWeightedEstimator(), dataset=dataset)
 
         assert model.fit_shape_ == (4, 2)
@@ -216,7 +185,7 @@ class TestSklearnFitInfluence:
         np.testing.assert_allclose(model.sample_weight_, [0.5, 0.5, 1.0])
 
     def test_legacy_physical_sample_metadata_does_not_enable_fit_influence(self):
-        model = self._build_model(_RecordingWeightedEstimator(), dataset=_LegacyPhysicalIdDataset())
+        model = self._build_model(_RecordingWeightedEstimator(), dataset=_relation_dataset(legacy=True))
 
         assert model.fit_shape_ == (4, 2)
         assert model.sample_weight_ is None

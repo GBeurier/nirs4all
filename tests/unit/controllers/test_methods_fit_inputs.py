@@ -249,3 +249,43 @@ def test_rosa_requires_contiguous_blocks(dataset) -> None:
     inputs = n4m_fit_inputs(roles.ROSA(), dataset, range(6), ExecutionContext())
     assert inputs["blocks"] == [3, 3]
     roles.ROSA().fit(dataset.x_rows(range(6)), dataset.y({})[:6].ravel(), **inputs)
+
+
+def test_branch_weights_use_active_sample_ids() -> None:
+    data = SpectroDataset("branch")
+    data.add_samples(np.ones((8, 3)), {"partition": "train"})
+    data.add_metadata(np.array([[i, "cartesian_full"] for i in "aabcdeef"]), ["physical_sample_id", "representation"])
+    context = ExecutionContext(custom={"sample_partition": {"sample_indices": [4, 5, 6, 7]}})
+    controller = SklearnModelController()
+    weighted = roles.method_class("models.regularized.weighted_pls")
+    for model in (weighted(), roles.DIPLS()):
+        resolution, _ = controller._resolve_fit_influence_for_training(
+            dataset=data, context=context, model_config={}, model=model, X_train=data.x_rows([4, 5, 6]), train_indices=[0, 1, 2],
+        )
+        if isinstance(model, weighted):
+            np.testing.assert_array_equal(resolution.sample_weight, [1, 0.5, 0.5])
+        else:
+            np.testing.assert_array_equal(np.bincount(resolution.resample_indices), [2, 1, 1])
+
+
+@pytest.mark.parametrize("sequential", [False, True])
+def test_sample_augmentation_fit_rows_include_children(monkeypatch, sequential) -> None:
+    import nirs4all.controllers.transforms.transformer as transforms
+
+    data = _fold_data()
+    data.augment_samples(data.x_rows([0, 9]), ["raw"], "copy", count=[int(i in {0, 9}) for i in range(24)])
+    context = ExecutionContext().with_processing([["raw"]]).with_metadata(augment_sample=True, target_samples=[1, 2])
+    ids = []
+
+    def capture(operator, dataset, fit_ids, fit_context):
+        ids.extend(fit_ids)
+        return n4m_fit_inputs(operator, dataset, fit_ids, fit_context)
+
+    monkeypatch.setattr(transforms, "n4m_fit_inputs", capture)
+    controller = TransformerMixinController()
+    execute = controller._execute_for_sample_augmentation_sequential if sequential else controller._execute_for_sample_augmentation
+    execute(roles.SNV(), data, context, RuntimeContext(), "train", None, None, declared_inputs={})
+    np.testing.assert_array_equal(ids, np.arange(26))
+    np.testing.assert_array_equal(n4m_fit_inputs(roles.EPO(), data, [24, 25, 0], context)["groups"], [0, 1, 0])
+    context.custom["fit_inputs"] = {"fold_ids": "pipeline"}
+    np.testing.assert_array_equal(n4m_fit_inputs(roles.SPA(), data, [24, 25, 0], context)["fold_ids"], [0, 1, 0])

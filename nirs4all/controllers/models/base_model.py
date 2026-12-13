@@ -109,11 +109,12 @@ def n4m_fit_inputs(
                         raise ValueError(f"{method} needs the same per-feature group IDs on each fit row")
                     value = value[0]
             elif name == "groups" and value is None:
-                selector = {"sample": ids}
+                origins = dataset._indexer.get_origins_for_samples(ids)
+                selector = {"sample": origins}
                 indexed_groups = dict(zip(
                     dataset.index_column("sample", selector), dataset.index_column("group", selector), strict=True,
                 ))
-                value = [indexed_groups.get(sample) for sample in ids]
+                value = [indexed_groups.get(origin) for origin in origins]
                 if any(group is None for group in value):
                     value = None
             if name in {"groups", "external_parameter"} and value is not None and np.shape(value) != (len(ids),):
@@ -1778,6 +1779,7 @@ class BaseModelController(OperatorController, ABC):
             model=model,
             X_train=X_train_prep,
             train_indices=train_indices,
+            train_sample_ids=train_sample_ids,
         )
         if fit_influence is not None:
             resolution, manifest = fit_influence
@@ -1852,6 +1854,7 @@ class BaseModelController(OperatorController, ABC):
         model: Any,
         X_train: Any,
         train_indices: Any = None,
+        train_sample_ids: Sequence[int] | None = None,
     ) -> tuple[FitInfluenceResolution, dict[str, Any]] | None:
         """Resolve N7 fit influence for relation-materialised training rows.
 
@@ -1863,7 +1866,19 @@ class BaseModelController(OperatorController, ABC):
         n_rows = int(getattr(X_train, "shape", [0])[0])
         if n_rows == 0:
             return None
-        metadata = self._training_metadata_for_fit_influence(dataset, train_indices, n_rows)
+        available = getattr(dataset, "metadata_columns", ())
+        if "physical_sample_id" not in available:
+            return None
+        if train_sample_ids is None:
+            train_sample_ids, _ = self._get_partition_sample_indices(dataset, context, "train", include_augmented=True)
+        fit_ids = np.asarray(train_sample_ids)
+        if train_indices is not None:
+            fit_ids = fit_ids[train_indices]
+        if len(fit_ids) != n_rows:
+            raise ValueError("Fit influence sample IDs do not align with the training matrix")
+        origins = dataset._indexer.get_origins_for_samples(fit_ids.tolist())
+        columns = ["physical_sample_id", "origin_sample_id", "unit_level", "representation"]
+        metadata = dataset._metadata.get(np.asarray(origins, dtype=int), [c for c in columns if c in available]).to_dict(as_series=False)
         sample_ids = metadata.get("physical_sample_id")
         if not sample_ids:
             return None
@@ -1882,38 +1897,6 @@ class BaseModelController(OperatorController, ABC):
         manifest = resolution.to_manifest()
         manifest["source"] = "training_metadata.physical_sample_id"
         return resolution, manifest
-
-    def _training_metadata_for_fit_influence(
-        self,
-        dataset: 'SpectroDataset',
-        train_indices: Any,
-        n_rows: int,
-    ) -> dict[str, list[Any]]:
-        columns = ("physical_sample_id", "origin_sample_id", "unit_level", "representation")
-        try:
-            meta_df = dataset.metadata({"partition": "train"})
-        except (KeyError, AttributeError, ValueError, TypeError):
-            return {}
-        if meta_df is None or not hasattr(meta_df, "columns"):
-            return {}
-
-        out: dict[str, list[Any]] = {}
-        available = set(getattr(meta_df, "columns", []))
-        indices = np.asarray(train_indices, dtype=int) if train_indices is not None else None
-        for column in columns:
-            if column not in available:
-                continue
-            values = np.asarray(meta_df[column].to_numpy(), dtype=object)
-            if indices is not None:
-                if indices.size == 0:
-                    values = values[:0]
-                elif indices.max(initial=-1) >= len(values) or indices.min(initial=0) < 0:
-                    continue
-                else:
-                    values = values[indices]
-            if len(values) == n_rows:
-                out[column] = values.tolist()
-        return out
 
     def _has_relation_fit_influence_context(
         self,
