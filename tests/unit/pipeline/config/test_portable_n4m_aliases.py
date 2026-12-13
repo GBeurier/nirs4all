@@ -259,10 +259,18 @@ def test_group_sparse_recipe_rejects_invalid_groups(bad: dict) -> None:
 
 
 @pytest.mark.parametrize("bad", [-1, 1.0, 2**31, True, "1", []])
-def test_group_sparse_recipe_rejects_invalid_keep_groups(bad: object) -> None:
+def test_group_sparse_owner_validates_keep_groups_at_fit(bad: object) -> None:
+    model = StepParser().parse({"model": {"class": "n4m.GroupSparsePLS", "params": {
+        "group_assignment": [0, 0, 1, 1], "keep_groups": bad}}}).operator
     with pytest.raises(ValueError, match="keep_groups"):
-        StepParser().parse({"model": {"class": "n4m.GroupSparsePLS", "params": {
-            "group_assignment": [0, 1], "keep_groups": bad}}})
+        model.fit(np.ones((8, 4)), np.arange(8.))
+
+
+def test_group_sparse_owner_validates_mode_at_fit() -> None:
+    model = StepParser().parse({"model": {"class": "n4m.GroupSparsePLS", "params": {
+        "group_assignment": [0, 0, 1, 1], "mode": "other"}}}).operator
+    with pytest.raises(ValueError, match="mode"):
+        model.fit(np.ones((8, 4)), np.arange(8.))
 
 
 @pytest.mark.parametrize("bad", [0, -1, 2**31, 2.0, True])

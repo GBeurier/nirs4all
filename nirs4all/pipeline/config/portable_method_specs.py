@@ -26,12 +26,6 @@ def _validate_group_sparse(params: dict[str, Any]) -> None:
             or any(type(group) is not int or not 0 <= group <= 2**31 - 1
                    for group in groups)):
         raise ValueError("portable n4m group_assignment must contain at least two nonnegative int32 group IDs")
-    keep = params["keep_groups"]
-    counts = keep if isinstance(keep, (list, tuple)) else [keep]
-    if not counts or any(type(count) is not int or not 0 <= count <= 2**31 - 1 for count in counts):
-        raise ValueError("portable n4m keep_groups must contain nonnegative int32 counts")
-    if params["mode"] not in ("regression", "canonical"):
-        raise ValueError("portable n4m group-sparse mode must be regression or canonical")
 
 
 PORTABLE_METHOD_SPECS: dict[str, PortableMethodSpec] = {
