@@ -49,9 +49,20 @@ class PreprocessingReplay:
         if len(X) == 0:
             return X
         values = np.asarray(X)
+        context = self.context.copy()
+        source_index = context.custom.get("_current_source_idx")
+        indices = list(range(len(self.shapes)))
+        source_artifacts = self.source_artifacts
+        # A paired reference is fit-only. Prediction may supply just the primary source.
+        if source_index is not None and len(indices) > 1 and values[0].size == np.prod(self.shapes[source_index]):
+            indices = [source_index]
+            context.custom["_current_source_idx"] = 0
+            context.selector.processing = [self.processings[source_index]]
+            source_artifacts = {(step, 0): entries for (step, src), entries in self.source_artifacts.items() if src == source_index}
         sources = []
         offset = 0
-        for n_processings, n_features in self.shapes:
+        for idx in indices:
+            n_processings, n_features = self.shapes[idx]
             width = n_processings * n_features
             if values.ndim == 3 and self.context.selector.layout == "3d_transpose":
                 source = values[:, :, offset:offset + n_processings].transpose(0, 2, 1)
@@ -70,20 +81,20 @@ class PreprocessingReplay:
             sources.append(source)
         dataset = SpectroDataset("preprocessing_replay")
         dataset.add_samples(sources[0][:, 0, :] if len(sources) == 1 else [a[:, 0, :] for a in sources], {"partition": "test"},
-                            headers=(self.headers[0] or None) if len(sources) == 1 else (self.headers if any(self.headers) else None),
-                            header_unit=self.units[0] if len(sources) == 1 else self.units)
+                            headers=(self.headers[indices[0]] or None) if len(sources) == 1 else (self.headers if any(self.headers) else None),
+                            header_unit=self.units[indices[0]] if len(sources) == 1 else self.units)
         dataset.add_targets(np.zeros(len(X)))
-        for index, (array, names) in enumerate(zip(sources, self.processings, strict=True)):
+        for index, array in enumerate(sources):
+            names = self.processings[indices[index]]
             if array.shape[1] > 1:
                 dataset.update_features(source_processings=[""] * (array.shape[1] - 1),
                                         features=[array[:, i, :] for i in range(1, array.shape[1])],
                                         processings=names[1:], source=index)
             dataset._features.sources[index]._processing_mgr.reset_processings(names)
-        context = self.context.copy()
         context.state.mode = "predict"
         runner = StepRunner(mode="predict", verbose=0, show_spinner=False)
         runtime = RuntimeContext(step_runner=runner, save_artifacts=False, save_charts=False,
-                                 artifact_provider=MapArtifactProvider(self.artifacts, source_artifact_map=self.source_artifacts))
+                                 artifact_provider=MapArtifactProvider(self.artifacts, source_artifact_map=source_artifacts))
         for index, step in self.steps:
             runtime.step_number = index
             runtime.reset_processing_counter()

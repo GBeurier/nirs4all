@@ -170,6 +170,8 @@ def test_dipls_fold_replay_keeps_primary_source() -> None:
     target = n4m_fit_inputs(roles.DIPLS(), data, train, context)
     roles.DIPLS().fit(X, data.y({})[train].ravel(), **target)
     assert X.shape == target["X_target"].shape == (16, 3)
+    primary = data.x_rows(train, concat_source=False)[0]
+    np.testing.assert_array_equal(replay.transform(primary), X)
 
 
 def test_axis_density_round_trip() -> None:
