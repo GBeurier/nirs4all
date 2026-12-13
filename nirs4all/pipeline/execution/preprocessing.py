@@ -89,7 +89,9 @@ class PreprocessingReplay:
             runtime.reset_processing_counter()
             context = context.with_step_number(index)
             context = runner.execute(step, dataset, context, runtime).updated_context
-        return np.asarray(dataset.x(context.selector, cast(Layout, context.selector.layout or "2d")))
+        from nirs4all.controllers.models.base_model import BaseModelController
+
+        return BaseModelController._get_model_features(dataset, context, cast(Layout, context.selector.layout or "2d"))
 
 
 @dataclass
@@ -127,6 +129,8 @@ class FoldPreprocessing:
                                     reason="cv_validation", cascade_to_augmented=False)
         replay = deepcopy(self.replay)
         replay.context.selector.layout = model_context.selector.layout
+        if "_current_source_idx" in model_context.custom:
+            replay.context.custom["_current_source_idx"] = model_context.custom["_current_source_idx"]
         context = replay.context.copy()
         context.state.mode = "train"
         context.state.y_processing = model_context.state.y_processing
@@ -209,7 +213,14 @@ def feature_step(step: Any) -> tuple[bool, bool]:
     controller = ControllerRouter().route(parsed, step)
     is_model = controller.__class__.__module__.startswith("nirs4all.controllers.models")
     is_feature = not is_model and parsed.keyword not in ("model", "meta_model", "y_processing") and hasattr(op, "transform") and hasattr(op, "fit")
-    return is_feature, bool(is_feature and (TransformerMixinController._uses_y(op) or controller.__class__.__name__ == "FeatureSelectionController"))
+    if not is_feature:
+        return False, False
+    requirements = getattr(op, "fit_input_requirements", None)
+    if callable(requirements):
+        inputs = requirements()
+        if any(inputs.get(name) in {"required", "optional"} for name in ("X_target", "groups", "fold_ids", "sample_weight", "external_parameter", "feature_groups")):
+            return True, True
+    return True, TransformerMixinController._uses_y(op) or controller.__class__.__name__ == "FeatureSelectionController"
 
 
 def observe_feature_step(step: Any, dataset: SpectroDataset, context: ExecutionContext, runtime: Any) -> bool:

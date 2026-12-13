@@ -140,7 +140,7 @@ def n4m_fit_inputs(
             target_partition = declared.get("target_partition")
             target_source = declared.get("target_source")
             if target_partition is not None:
-                if target_partition in {"train", "test", "all"}:
+                if target_partition in {"train", "test", "all", "val", "validation"}:
                     raise ValueError(f"{method} needs a separate target reference partition")
                 target_ids = dataset._indexer.x_indices({"partition": target_partition}, include_augmented=False).tolist()
                 if set(target_ids).intersection(dataset._indexer.get_origins_for_samples(ids)):

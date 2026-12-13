@@ -105,3 +105,67 @@ def test_static_feature_groups(dataset: SpectroDataset) -> None:
 def test_required_fit_input_is_refused(dataset: SpectroDataset) -> None:
     with pytest.raises(ValueError, match="requires Methods fit input 'feature_groups'"):
         n4m_fit_inputs(roles.GroupSparsePLS(), dataset, [4, 1], ExecutionContext())
+
+
+def _paired_dataset(delta=0.0):
+    rng = np.random.default_rng(42)
+    X = rng.normal(size=(24, 3))
+    target = X + rng.normal(size=X.shape) * 0.1
+    target[:8] += delta
+    data = SpectroDataset("paired")
+    data.add_samples([X, target], {"partition": "train"})
+    data.add_targets(X[:, 0] + X[:, 1])
+    data.set_folds([([i for i in range(24) if i // 8 != k], list(range(k * 8, k * 8 + 8))) for k in range(3)])
+    return data
+
+
+def test_ds_training_is_independent_of_validation_reference() -> None:
+    from nirs4all.pipeline.execution.preprocessing import observe_feature_step
+
+    def transformed(delta):
+        data = _paired_dataset(delta)
+        context = ExecutionContext().with_partition(None).with_processing([["raw"], ["raw"]])
+        step = {"preprocessing": roles.DS(), "fit_inputs": {"target_source": 1}}
+        observe_feature_step(step, data, context, RuntimeContext())
+        train = data.folds[0][0]
+        plan = context.custom["cv_preprocessing"]
+        if plan.active:
+            return plan.prepare_fold(data, context, train).transform(plan.raw_features(train))
+        TransformerMixinController().execute(StepParser().parse(step), data, context, RuntimeContext(), mode="train")
+        return data.x_rows(train)
+
+    np.testing.assert_array_equal(transformed(0), transformed(10))
+
+
+@pytest.mark.parametrize("partition", ["val", "validation", "train", "test", "all"])
+def test_dipls_refuses_evaluation_reference(partition) -> None:
+    data = SpectroDataset("reference")
+    data.add_samples(np.ones((9, 3)), {"partition": ["train"] * 6 + [partition] * 3})
+    context = ExecutionContext(custom={"fit_inputs": {"target_partition": partition}})
+    with pytest.raises(ValueError, match="separate target reference partition"):
+        n4m_fit_inputs(roles.DIPLS(), data, [0, 1, 2], context)
+
+
+def test_ds_cannot_skip_its_only_source() -> None:
+    data = SpectroDataset("single")
+    data.add_samples(np.ones((6, 3)), {"partition": "train"})
+    step = StepParser().parse({"preprocessing": roles.DS(), "fit_inputs": {"target_source": 0}})
+    with pytest.raises(ValueError, match="different source for paired X_target"):
+        TransformerMixinController().execute(step, data, ExecutionContext().with_partition(None).with_processing([["raw"]]), RuntimeContext(), mode="train")
+
+
+def test_dipls_fold_replay_keeps_primary_source() -> None:
+    from sklearn.feature_selection import SelectKBest, f_regression
+
+    from nirs4all.pipeline.execution.preprocessing import FoldPreprocessing
+
+    data = _paired_dataset()
+    context = ExecutionContext(custom={"_current_source_idx": 0}).with_processing([["raw"], ["raw"]])
+    plan = FoldPreprocessing.capture(data, context)
+    plan.replay.steps = [(1, SelectKBest(f_regression, k=3))]
+    train = data.folds[0][0]
+    replay = plan.prepare_fold(data, context, train)
+    X = replay.transform(plan.raw_features(train))
+    target = n4m_fit_inputs(roles.DIPLS(), data, train, context)
+    roles.DIPLS().fit(X, data.y({})[train].ravel(), **target)
+    assert X.shape == target["X_target"].shape == (16, 3)

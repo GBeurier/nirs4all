@@ -496,7 +496,7 @@ class TransformerMixinController(OperatorController):
 
         # Loop through each data source
         for sd_idx, (fit_x, all_x) in enumerate(zip(fit_data, all_data, strict=False)):
-            if sd_idx == reference_source:
+            if sd_idx == reference_source and len(fit_data) > 1:
                 transformed_features_list.append([])
                 new_processing_names.append([])
                 processing_names.append([])
