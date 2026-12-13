@@ -582,7 +582,7 @@ class OptunaManager:
             train_indices, val_indices = train_test_split(np.arange(len(X_train)), test_size=0.2, random_state=42)
             X_opt_train, X_val = finetune_fold(dataset, context, X_train, train_indices, val_indices)
             y_opt_train, y_val = y_train[train_indices], y_train[val_indices]
-            return self._optimize_single(dataset, model_config, X_opt_train, y_opt_train, X_val, y_val, finetune_params, n_trials, context, controller, verbose)
+            return self._optimize_single(dataset, model_config, X_opt_train, y_opt_train, X_val, y_val, finetune_params, n_trials, context, controller, verbose, train_indices)
 
     def _resolve_metric_direction(self, finetune_params: dict[str, Any], dataset: "SpectroDataset") -> dict[str, Any]:
         """Resolve metric name and direction from finetune_params and dataset task_type.
@@ -613,6 +613,18 @@ class OptunaManager:
 
         return params
 
+    @staticmethod
+    def _train_trial(controller, dataset, model_config, context, model, X_train, y_train, X_val, y_val, train_indices, params):
+        """Keep trial inputs aligned with the actual training subset."""
+        from nirs4all.controllers.models.base_model import BaseModelController
+
+        if isinstance(controller, BaseModelController) and (
+            callable(getattr(model, "fit_input_requirements", None)) or "physical_sample_id" in dataset.metadata_columns
+        ):
+            config = {**model_config, "train_params": {**model_config.get("train_params", {}), **params}}
+            return controller._fit_training_slice(dataset, config, context, model, X_train, y_train, X_val, y_val, train_indices)
+        return controller._train_model(model, X_train, y_train, X_val, y_val, **params)
+
     def _optimize_individual_folds(
         self, dataset: "SpectroDataset", model_config: dict[str, Any], X_train: Any, y_train: Any, folds: list, finetune_params: dict[str, Any], n_trials: int, context: "ExecutionContext", controller: Any, verbose: int
     ) -> list[FinetuneResult]:
@@ -633,7 +645,7 @@ class OptunaManager:
             y_val_fold = y_train[val_indices]
 
             # Run optimization for this fold
-            fold_result = self._run_single_optimization(dataset, model_config, X_train_fold, y_train_fold, X_val_fold, y_val_fold, finetune_params, n_trials, context, controller, verbose=0)
+            fold_result = self._run_single_optimization(dataset, model_config, X_train_fold, y_train_fold, X_val_fold, y_val_fold, finetune_params, n_trials, context, controller, verbose=0, train_indices=train_indices)
 
             results.append(fold_result)
 
@@ -701,7 +713,7 @@ class OptunaManager:
                     # Ensure task_type is passed for models that need it (e.g., TensorFlow)
                     if "task_type" not in train_params_for_trial:
                         train_params_for_trial["task_type"] = dataset.task_type
-                    trained_model = controller._train_model(model, X_train_prep, y_train_prep, X_val_prep, y_val_prep, **train_params_for_trial)  # noqa: SLF001
+                    trained_model = self._train_trial(controller, dataset, model_config, context, model, X_train_prep, y_train_prep, X_val_prep, y_val_prep, train_indices, train_params_for_trial)
                     score = controller._evaluate_model(trained_model, X_val_prep, y_val_prep, metric=opt_metric, direction=opt_direction)  # noqa: SLF001
                     if not np.isfinite(score):
                         score = float("-inf") if opt_direction == "maximize" else float("inf")
@@ -754,9 +766,10 @@ class OptunaManager:
         context: "ExecutionContext",
         controller: Any,
         verbose: int,
+        train_indices: Any,
     ) -> FinetuneResult:
         """Optimize without folds - single train/val split."""
-        return self._run_single_optimization(dataset, model_config, X_train, y_train, X_val, y_val, finetune_params, n_trials, context, controller, verbose)
+        return self._run_single_optimization(dataset, model_config, X_train, y_train, X_val, y_val, finetune_params, n_trials, context, controller, verbose, train_indices)
 
     def _optimize_multiphase(
         self,
@@ -823,7 +836,7 @@ class OptunaManager:
                         train_params_for_trial.update(model_params)
                         if "task_type" not in train_params_for_trial:
                             train_params_for_trial["task_type"] = dataset.task_type
-                        trained_model = controller._train_model(model, X_train_prep, y_train_prep, X_val_prep, y_val_prep, **train_params_for_trial)  # noqa: SLF001
+                        trained_model = self._train_trial(controller, dataset, model_config, context, model, X_train_prep, y_train_prep, X_val_prep, y_val_prep, train_indices, train_params_for_trial)
                         score = controller._evaluate_model(trained_model, X_val_prep, y_val_prep, metric=opt_metric, direction=opt_direction)  # noqa: SLF001
                         if not np.isfinite(score):
                             score = float("-inf") if opt_direction == "maximize" else float("inf")
@@ -860,7 +873,7 @@ class OptunaManager:
                     train_params_for_trial.update(model_params)
                     if "task_type" not in train_params_for_trial:
                         train_params_for_trial["task_type"] = dataset.task_type
-                    trained_model = controller._train_model(model, X_train_prep, y_train_prep, X_val_prep, y_val_prep, **train_params_for_trial)  # noqa: SLF001
+                    trained_model = self._train_trial(controller, dataset, model_config, context, model, X_train_prep, y_train_prep, X_val_prep, y_val_prep, train_indices, train_params_for_trial)
                     score = controller._evaluate_model(trained_model, X_val_prep, y_val_prep, metric=opt_metric, direction=opt_direction)  # noqa: SLF001
                     if not np.isfinite(score):
                         score = float("-inf") if opt_direction == "maximize" else float("inf")
@@ -947,6 +960,7 @@ class OptunaManager:
         context: "ExecutionContext",
         controller: Any,
         verbose: int = 1,
+        train_indices: Any = None,
     ) -> FinetuneResult:
         """
         Run single optimization study for a train/val split.
@@ -982,7 +996,7 @@ class OptunaManager:
                 # Ensure task_type is passed for models that need it (e.g., TensorFlow)
                 if "task_type" not in train_params_for_trial:
                     train_params_for_trial["task_type"] = dataset.task_type
-                trained_model = controller._train_model(model, X_train_prep, y_train_prep, X_val_prep, y_val_prep, **train_params_for_trial)  # noqa: SLF001
+                trained_model = self._train_trial(controller, dataset, model_config, context, model, X_train_prep, y_train_prep, X_val_prep, y_val_prep, train_indices, train_params_for_trial)
                 score = controller._evaluate_model(trained_model, X_val_prep, y_val_prep, metric=opt_metric, direction=opt_direction)  # noqa: SLF001
                 if not np.isfinite(score):
                     score = float("-inf") if opt_direction == "maximize" else float("inf")

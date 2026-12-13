@@ -1761,7 +1761,16 @@ class BaseModelController(OperatorController, ABC):
                   f"X_val: {X_val_prep.shape}, y_val: {y_val_prep.shape if y_val_prep is not None else 'None'}, "
                   f"X_test: {X_test_prep.shape}")
 
-        # Pass task_type to train_model
+        return self._fit_training_slice(
+            dataset, model_config, context, model, X_train_prep, y_train_prep, X_val_prep, y_val_prep,
+            train_indices, train_sample_ids=train_sample_ids, pipeline_folds=pipeline_folds, name=identifiers.name,
+        )
+
+    def _fit_training_slice(
+        self, dataset, model_config, context, model, X_train_prep, y_train_prep, X_val_prep, y_val_prep,
+        train_indices, *, train_sample_ids=None, pipeline_folds=None, name="trial",
+    ):
+        """Apply the same row selection, weights and declared inputs in trials and final fits."""
         train_params = model_config.get('train_params', {}).copy()
         train_params.pop('fit_influence', None)
         train_params['task_type'] = dataset.task_type
@@ -1802,7 +1811,7 @@ class BaseModelController(OperatorController, ABC):
                 pipeline_folds,
                 n_samples=int(X_train_prep.shape[0]),
                 train_indices=train_indices,
-                label=f"pipeline:{identifiers.name}",
+                label=f"pipeline:{name}",
             )
             if pipeline_fold_splitter is not None:
                 train_params['_pipeline_fold_splitter_for_aom'] = pipeline_fold_splitter

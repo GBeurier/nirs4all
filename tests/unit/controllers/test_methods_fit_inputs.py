@@ -289,3 +289,44 @@ def test_sample_augmentation_fit_rows_include_children(monkeypatch, sequential) 
     np.testing.assert_array_equal(n4m_fit_inputs(roles.EPO(), data, [24, 25, 0], context)["groups"], [0, 1, 0])
     context.custom["fit_inputs"] = {"fold_ids": "pipeline"}
     np.testing.assert_array_equal(n4m_fit_inputs(roles.SPA(), data, [24, 25, 0], context)["fold_ids"], [0, 1, 0])
+
+
+@pytest.mark.parametrize("approach,phases", [("single", False), ("individual", False), ("grouped", False), ("grouped", True), ("single", True)])
+def test_optuna_supplies_feature_groups(approach, phases) -> None:
+    data = _fold_data()
+    tuning = {"approach": approach, "n_trials": 1, "model_params": {"n_components": [1]}, "metric": "rmse"}
+    if phases:
+        tuning["phases"] = [{"n_trials": 1, "sampler": "random"}]
+    config = {"model_instance": roles.GroupSparsePLS(), "fit_inputs": {"feature_groups": np.repeat(np.arange(4), 4).tolist()}}
+    controller = SklearnModelController()
+    controller.verbose = 0
+    results = controller.optuna_manager.finetune(
+        data, config, data.x({}), data.y({}), None, None, data.folds if approach != "single" else [], tuning, ExecutionContext(), controller,
+    )
+    for result in results if isinstance(results, list) else [results]:
+        assert np.isfinite(result.best_value)
+
+
+def test_optuna_weights_follow_trial_rows(monkeypatch) -> None:
+    data = _fold_data()
+    data.add_metadata(np.array([[str(i // 3), "cartesian_full"] for i in range(24)]), ["physical_sample_id", "representation"])
+    weighted = roles.method_class("models.regularized.weighted_pls")
+    seen = []
+    fit = weighted.fit
+
+    def capture(self, X, y, **kwargs):
+        seen.append((X.copy(), kwargs.get("sample_weight")))
+        return fit(self, X, y, **kwargs)
+
+    monkeypatch.setattr(weighted, "fit", capture)
+    controller = SklearnModelController()
+    controller.verbose = 0
+    controller.optuna_manager.finetune(
+        data, {"model_instance": weighted()}, data.x({}), data.y({}), None, None, data.folds,
+        {"approach": "grouped", "n_trials": 1, "model_params": {"n_components": [1]}}, ExecutionContext(), controller,
+    )
+    assert len(seen) == 3
+    for (X, weights), (train, _) in zip(seen, data.folds, strict=True):
+        np.testing.assert_array_equal(X, data.x_rows(train))
+        groups = np.asarray(train) // 3
+        np.testing.assert_allclose(weights, 1 / np.bincount(groups)[groups])
