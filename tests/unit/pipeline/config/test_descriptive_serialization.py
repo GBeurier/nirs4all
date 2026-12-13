@@ -206,8 +206,6 @@ def fixtures():
         pass
 
     class Role(NativeMethod):
-        _method_id = "synthetic"
-
         def __init__(self, name=None):
             self.name = name
 
@@ -217,7 +215,10 @@ def fixtures():
         assert identifier == "synthetic"
         return Role
 
-    synthetic_module("n4m.roles", NativeMethod=NativeMethod, method_class=method_class, Role=Role)
+    def manifest():
+        return {"methods": [{"method_id": "synthetic"}]}
+
+    synthetic_module("n4m.roles", NativeMethod=NativeMethod, method_class=method_class, manifest=manifest, Role=Role)
     synthetic_module("n4m.transform")
     synthetic_module("n4m.transform.scatter", SNV=Holder)
     synthetic_module("phase7_source")
