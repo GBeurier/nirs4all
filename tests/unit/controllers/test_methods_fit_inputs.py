@@ -130,10 +130,7 @@ def test_ds_training_is_independent_of_validation_reference() -> None:
         observe_feature_step(step, data, context, RuntimeContext())
         train = data.folds[0][0]
         plan = context.custom["cv_preprocessing"]
-        if plan.active:
-            return plan.prepare_fold(data, context, train).transform(plan.raw_features(train))
-        TransformerMixinController().execute(StepParser().parse(step), data, context, RuntimeContext(), mode="train")
-        return data.x_rows(train)
+        return plan.prepare_fold(data, context, train).transform(plan.raw_features(train))
 
     np.testing.assert_array_equal(transformed(0), transformed(10))
 
@@ -201,7 +198,8 @@ def _fold_data():
 def test_aom_outer_folds(role) -> None:
     data = _fold_data()
     for train, _ in data.folds:
-        inputs = n4m_fit_inputs(role(), data, train, ExecutionContext())
+        assert "fold_ids" not in n4m_fit_inputs(role(), data, train, ExecutionContext())
+        inputs = n4m_fit_inputs(role(), data, train, ExecutionContext(custom={"use_pipeline_folds_for_aom": "auto"}))
         role().fit(data.x_rows(train), data.y({})[train].ravel(), **inputs)
         np.testing.assert_array_equal(inputs["fold_ids"], np.repeat([0, 1], 8))
 
@@ -343,7 +341,6 @@ def test_trial_reference_uses_fold_fitted_preprocessing(monkeypatch) -> None:
     context = ExecutionContext(custom={"_current_source_idx": 0}).with_partition(None).with_processing([["raw"], ["raw"]])
     plan = FoldPreprocessing.capture(data, context)
     plan.replay.steps = [(1, StandardScaler())]
-    plan.active = True
     context.custom["cv_preprocessing"] = plan
     targets = []
     fit = roles.DIPLS.fit
@@ -506,7 +503,6 @@ def test_tuning_holdout_keeps_augmented_origins(monkeypatch, engine, phases, pre
     if preprocess:
         plan = FoldPreprocessing.capture(data, context)
         plan.replay.steps = [(1, StandardScaler())]
-        plan.active = True
         context.custom["cv_preprocessing"] = plan
         fit = StandardScaler.fit
 
@@ -566,3 +562,158 @@ def test_native_study_propagates_required_inputs() -> None:
             data, {"model_instance": roles.GroupSparsePLS()}, data.x({}), data.y({}), None, None, data.folds,
             {"approach": "grouped", "n_trials": 1, "model_params": {"n_components": [1]}}, ExecutionContext(), controller,
         )
+
+
+def test_variance_selection_is_fold_local() -> None:
+    from n4m.feature_selection import Selector
+    from sklearn.linear_model import Ridge
+
+    from nirs4all.pipeline.execution.preprocessing import observe_feature_step
+
+    def fit(delta):
+        data = _fold_data()
+        train, val = data.folds[0]
+        X = data.x({})
+        X[val, 15] += delta
+        changed = SpectroDataset("perturbation")
+        changed.add_samples(X, {"partition": "train"})
+        changed.add_targets(data.y({}))
+        context = ExecutionContext().with_partition(None).with_processing([["raw"]])
+        op = Selector("filters.variance", 2, {"top_k": 1})
+        changed.set_folds(data.folds)
+        observe_feature_step(op, changed, context, RuntimeContext())
+        plan = context.custom["cv_preprocessing"]
+        features = plan.prepare_fold(changed, context, train).transform(plan.raw_features(train))
+        return features, Ridge().fit(features, data.y({})[train]).predict(features)
+
+    baseline, perturbed = fit(0), fit(100)
+    for expected, actual in zip(baseline, perturbed, strict=True):
+        np.testing.assert_array_equal(actual, expected)
+
+
+def test_feature_fit_state_controls_replay() -> None:
+    from sklearn.preprocessing import FunctionTransformer, StandardScaler
+
+    from nirs4all.pipeline.execution.preprocessing import feature_step
+
+    assert feature_step(FunctionTransformer()) == (True, False)
+    assert feature_step(StandardScaler()) == (True, True)
+    assert feature_step(roles.MSC()) == (True, True)
+    assert feature_step(roles.SNV()) == (True, False)
+
+
+def _repeated_data(partitions=None):
+    from nirs4all.data.raw_multisource import AlignedMaterialization
+
+    X = np.repeat(_fold_data().x({})[:12], 2, axis=0)
+    return AlignedMaterialization(
+        "cartesian_full", X, [f"sample-{i // 2}" for i in range(24)], [str(i) for i in range(16)],
+        (X[:, 0] + X[:, 1]).tolist(), partitions=partitions,
+    ).to_spectro_dataset()
+
+
+@pytest.mark.parametrize("engine", ["optuna", "n4m"])
+def test_tuning_holdout_keeps_physical_samples(monkeypatch, engine) -> None:
+    from nirs4all.optimization.n4m_engine import N4MFinetuneManager
+
+    data = _repeated_data()
+    data.set_folds(_fold_data().folds)
+    controller = SklearnModelController()
+    controller.verbose = 0
+    manager = controller.optuna_manager if engine == "optuna" else N4MFinetuneManager()
+    seen = []
+    train = controller._train_model
+
+    def capture(model, X, y, X_val, y_val, **kwargs):
+        seen.append((X.copy(), X_val.copy()))
+        return train(model, X, y, X_val, y_val, **kwargs)
+
+    monkeypatch.setattr(controller, "_train_model", capture)
+    result = manager.finetune(
+        data, {"model_instance": roles.WeightedPLS()}, data.x({}), data.y({}), None, None, data.folds,
+        {"approach": "single", "n_trials": 1, "model_params": {"n_components": [1]}}, ExecutionContext(), controller,
+    )
+    assert np.isfinite(result.best_value)
+    [(training, validation)] = seen
+    assert set(map(tuple, training)).isdisjoint(map(tuple, validation))
+    assert (len(training), len(validation)) == (18, 6)
+
+
+@pytest.mark.parametrize("defect", ["exclusions", "overlap"])
+@pytest.mark.parametrize("policy", ["required", "auto"])
+def test_lossy_refit_folds_are_not_forwarded(defect, policy) -> None:
+    data = _fold_data()
+    blocks = [val for _, val in data.folds]
+    folds = [(blocks[(i + 1) % 3], val) for i, val in enumerate(blocks)] if defect == "exclusions" else data.folds + data.folds[:1]
+    data.set_folds([(list(range(24)), [])])
+    data._nirs4all_aom_pipeline_folds = folds
+    context = ExecutionContext(custom={"use_pipeline_folds_for_aom": policy})
+    if policy == "required":
+        with pytest.raises(ValueError, match="fold_ids"):
+            n4m_fit_inputs(roles.AOMSweep(), data, range(24), context)
+    else:
+        assert "fold_ids" not in n4m_fit_inputs(roles.AOMSweep(), data, range(24), context)
+
+
+@pytest.mark.parametrize("partition", ["train", "test", "val", "validation"])
+def test_reference_must_be_physically_independent(partition) -> None:
+    data = _repeated_data(["train"] * 16 + [partition, "reference"] * 4)
+    context = ExecutionContext(custom={"fit_inputs": {"target_partition": "reference"}})
+    with pytest.raises(ValueError, match="overlap"):
+        n4m_fit_inputs(roles.DIPLS(), data, range(16), context)
+
+
+@pytest.mark.parametrize("generic", [False, True])
+@pytest.mark.parametrize("method", ["selection.interval_select", "selection.uve"])
+def test_selector_pipeline_folds_are_local(method, generic) -> None:
+    from n4m.feature_selection import Selector
+
+    data = _fold_data()
+    context = ExecutionContext(custom={"fit_inputs": {"fold_ids": "pipeline"}})
+    params = {"interval_width": 4} if method == "selection.interval_select" else {"noise_seed": 7, "min_features": 1}
+    for train, _ in data.folds:
+        op = Selector(method, 2, params) if generic else roles.method_class(method)(**params)
+        inputs = n4m_fit_inputs(op, data, train, context)
+        op.fit(data.x_rows(train), data.y({})[train].ravel(), **inputs)
+        np.testing.assert_array_equal(inputs["fold_ids"], np.repeat([0, 1], 8))
+
+
+def test_poppls_preserves_owner_cv_by_default() -> None:
+    from sklearn.model_selection import KFold
+
+    data = _fold_data()
+    X = data.x({})
+    y = np.random.default_rng(42).normal(size=len(X))
+    data.set_folds([(train.tolist(), val.tolist()) for train, val in KFold(3, shuffle=True, random_state=42).split(X)])
+    controller = SklearnModelController()
+    controller.verbose = 0
+    model = controller._build_and_train_model(
+        data, {"model_instance": roles.POPPLS()}, ExecutionContext(), RuntimeContext(), SimpleNamespace(name="POPPLS"),
+        X, y[:, None], None, None, X, None, None, pipeline_folds=data.folds, train_sample_ids=list(range(24)),
+    )
+    np.testing.assert_array_equal(model.predict(X), roles.POPPLS().fit(X, y).predict(X))
+    assert "fold_ids" not in n4m_fit_inputs(roles.POPPLS(), data, range(24), ExecutionContext())
+    explicit = ExecutionContext(custom={"use_pipeline_folds_for_aom": "required"})
+    assert "fold_ids" in n4m_fit_inputs(roles.POPPLS(), data, range(24), explicit)
+
+
+def test_repetition_key_controls_reference_folds_and_children() -> None:
+    data = _fold_data()
+    data.add_metadata(np.array([[str(i // 2)] for i in range(24)]), ["specimen"])
+    data.set_repetition("specimen")
+    data.augment_samples(data.x_rows([1]), ["raw"], "copy", count=[int(i == 1) for i in range(24)])
+    requested = ExecutionContext(custom={"fit_inputs": {"fold_ids": "pipeline"}})
+    ids = [24, 16, 0, 9, 24]
+    inputs = n4m_fit_inputs(roles.IntervalSelect(), data, ids, requested)
+    np.testing.assert_array_equal(inputs["fold_ids"], [0, 2, 0, 1, 0])
+
+    # The split is complementary by row, but splits every physical sample.
+    even, odd = list(range(0, 24, 2)), list(range(1, 24, 2))
+    data.set_folds([(even, odd), (odd, even)])
+    with pytest.raises(ValueError, match="physical sample"):
+        n4m_fit_inputs(roles.IntervalSelect(), data, ids, requested)
+    with pytest.raises(ValueError, match="physical sample"):
+        SklearnModelController()._remap_folds_to_positions(data, ExecutionContext(), "train")
+    data._indexer.update_by_indices([0], {"partition": "reference"})
+    with pytest.raises(ValueError, match="overlap"):
+        n4m_fit_inputs(roles.DIPLS(), data, [24], ExecutionContext(custom={"fit_inputs": {"target_partition": "reference"}}))

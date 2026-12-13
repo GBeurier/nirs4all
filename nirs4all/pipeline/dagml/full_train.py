@@ -186,7 +186,7 @@ def run_full_train(
         dsl["data_bindings"] = data_bindings_for(model_id, envelope, model_input=named_inputs)
     else:
         dsl["data_bindings"] = data_bindings_for_fitted_x_chain(
-            graph, model_id, envelope, force=needs_dynamic_feature_axis(steps),
+            graph, model_id, envelope, force=needs_dynamic_feature_axis(steps), full_train_only=True,
         )
     if base_fit_model_count:
         from .cli_runner import data_bindings_for_nodes

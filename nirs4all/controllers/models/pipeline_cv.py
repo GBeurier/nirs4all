@@ -59,12 +59,15 @@ class PrecomputedFoldSplitter:
         if self.n_samples is None:
             raise ValueError("n4m fold_ids require a splitter with a known row count")
         result = np.full(int(self.n_samples), -1, dtype=np.int32)
-        for fold_id, (_, val_idx) in enumerate(self.folds):
+        universe = set(range(self.n_samples))
+        for fold_id, (train_idx, val_idx) in enumerate(self.folds):
             positions = np.asarray(val_idx, dtype=int)
             if np.any(positions < 0) or np.any(positions >= int(self.n_samples)):
                 raise ValueError("pipeline validation fold contains an out-of-range row")
-            if np.any(result[positions] != -1):
+            if len(set(val_idx)) != len(val_idx) or np.any(result[positions] != -1):
                 raise ValueError("pipeline validation folds assign a row more than once")
+            if len(set(train_idx)) != len(train_idx) or set(train_idx) != universe.difference(val_idx):
+                raise ValueError("fold_ids require the training rows to be the exact complement of validation")
             result[positions] = fold_id
         if np.any(result == -1):
             raise ValueError("pipeline validation folds must assign every training row")
@@ -85,21 +88,7 @@ class PrecomputedFoldSplitter:
         active = np.asarray(train_indices, dtype=int)
         if active.ndim != 1 or active.size == 0:
             return None
-        position_by_parent = {int(parent_pos): int(local_pos) for local_pos, parent_pos in enumerate(active)}
-        local_folds: list[tuple[list[int], list[int]]] = []
-        for parent_train_idx, parent_val_idx in self.folds:
-            local_val = [position_by_parent[int(i)] for i in parent_val_idx if int(i) in position_by_parent]
-            if not local_val:
-                continue
-            local_val_set = set(local_val)
-            local_train = [
-                position_by_parent[int(i)]
-                for i in parent_train_idx
-                if int(i) in position_by_parent and position_by_parent[int(i)] not in local_val_set
-            ]
-            if not local_train:
-                continue
-            local_folds.append((local_train, local_val))
+        local_folds = [(train, val) for _, train, val in _project_folds(self.folds, active) if train]
         if not local_folds:
             return None
         return PrecomputedFoldSplitter.from_folds(
@@ -107,6 +96,39 @@ class PrecomputedFoldSplitter:
             n_samples=int(active.size),
             label=label or f"{self.label}:subset",
         )
+
+
+def _project_folds(
+    folds: Iterable[tuple[Sequence[int], Sequence[int]]], active: np.ndarray,
+) -> Iterable[tuple[int, tuple[int, ...], tuple[int, ...]]]:
+    """Restrict both sides of each represented fold to the active row order."""
+    positions = {row: i for i, row in enumerate(active)}
+    for number, (train, validation) in enumerate(folds):
+        held_out = tuple(positions[row] for row in validation if row in positions)
+        if held_out:
+            yield number, tuple(positions[row] for row in train if row in positions), held_out
+
+
+def methods_fold_ids(dataset: Any, ids: list[int], *, preserve_numbers: bool) -> np.ndarray:
+    """Encode the restricted split exactly, including repeated and resampled observations."""
+    from nirs4all.controllers.splitters.split import split_identities
+
+    folds = getattr(dataset, "_nirs4all_aom_pipeline_folds", None) or dataset.folds
+    origins, keys = split_identities(dataset, ids)
+    parents, inverse = np.unique(origins, return_inverse=True)
+    projected = list(_project_folds(folds, parents))
+    local = tuple((train, val) for _, train, val in projected)
+    if len(local) < 2:
+        raise ValueError("fewer than two pipeline folds remain")
+    assignment = PrecomputedFoldSplitter(local, len(parents)).fold_ids[inverse]
+    by_sample: dict[Any, int] = {}
+    for key, fold in zip(keys, assignment, strict=True):
+        if by_sample.setdefault(key, fold) != fold:
+            raise ValueError("pipeline folds split a physical sample across validation sets")
+    if preserve_numbers:
+        numbers = np.asarray([number for number, _, _ in projected], dtype=np.int32)
+        return np.asarray(numbers[assignment])
+    return assignment
 
 
 def make_pipeline_fold_splitter(
@@ -206,7 +228,12 @@ def apply_pipeline_folds_to_aom_estimator(
         if "cv" in params:
             updates["cv"] = splitter.get_n_splits()
     if "fold_ids" in params:
-        updates["fold_ids"] = splitter.fold_ids
+        try:
+            updates["fold_ids"] = splitter.fold_ids
+        except ValueError:
+            if pipeline_cv_policy_required(policy):
+                raise
+            return False
         if "cv" in params:
             updates["cv"] = splitter.get_n_splits()
     if "outer_cv" in params:

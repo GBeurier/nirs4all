@@ -1231,7 +1231,7 @@ def _flagged_by_filter(dataset, sample_ints: list[int], filter_obj) -> set[int]:
 
 
 def _direct_exclude_oof_and_test(dataset, filter_obj, n_components: int = 5) -> tuple[float, float, set[int]]:  # noqa: ANN001
-    """Direct sklearn baseline for default exclude: remove flagged samples from the CV universe."""
+    """Fit the filter independently on each training fold and the full refit cohort."""
     from sklearn.metrics import mean_squared_error
     from sklearn.pipeline import make_pipeline
 
@@ -1241,11 +1241,13 @@ def _direct_exclude_oof_and_test(dataset, filter_obj, n_components: int = 5) -> 
     test = [int(s) for s in dataset.index_column("sample", {"partition": "test"})]
     excluded = _flagged_by_filter(dataset, train, filter_obj)
     kept = [sample_int for sample_int in train if sample_int not in excluded]
-    folds = [([kept[i] for i in tr], [kept[i] for i in va]) for tr, va in KFold(n_splits=_N_SPLITS, shuffle=True, random_state=42).split(kept)]
+    folds = [([train[i] for i in tr], [train[i] for i in va]) for tr, va in KFold(n_splits=_N_SPLITS, shuffle=True, random_state=42).split(train)]
 
     oof_pred: dict[int, float] = {}
     oof_true: dict[int, float] = {}
     for train_ints, val_ints in folds:
+        fold_excluded = _flagged_by_filter(dataset, train_ints, filter_obj)
+        train_ints = [row for row in train_ints if row not in fold_excluded]
         model = make_pipeline(StandardNormalVariate(), PLSRegression(n_components=n_components))
         x_train, y_train = _xy_for_sample_order(dataset, train_ints)
         model.fit(x_train, y_train)
@@ -1266,18 +1268,7 @@ def _direct_exclude_oof_and_test(dataset, filter_obj, n_components: int = 5) -> 
 
 @pytest.mark.skipif(not _DAGML_CLI.exists(), reason=f"dag-ml-cli binary not built at {_DAGML_CLI}")
 def test_public_run_engine_dagml_exclude_default_legacy_parity() -> None:
-    """exclude (DEFAULT mode, keep_in_oof=False) on engine="dag-ml" == legacy: excluded removed from CV.
-
-    The default exclude mode removes excluded samples from the CV universe ENTIRELY (verified legacy
-    semantic: ExcludeController runs before the splitter, which splits over ``include_excluded=False``).
-    Asserts engine="dag-ml"'s ``cv_best_score`` matches the legacy/default engine's on the same pipeline,
-    and ``best_rmse`` matches the CLEAN refit-on-kept test score.
-
-    NOTE: ``best_rmse`` is asserted only on the dag-ml result. Both engines now report the selected
-    model's refit-on-kept final-test for ``best_rmse`` (the former legacy get_best quirk — returning a
-    lowest-val per-fold model's test_score rather than the refit's — was fixed in ``RunResult``: every
-    scalar shortcut now anchors on the selected model, see ``RunResult._selected_metric``).
-    """
+    """Both engines fit learned exclusions per fold and on the full refit cohort."""
     from sklearn.metrics import mean_squared_error
     from sklearn.pipeline import make_pipeline
 
@@ -1295,7 +1286,7 @@ def test_public_run_engine_dagml_exclude_default_legacy_parity() -> None:
     legacy = nirs4all.run(pipeline(), dataset_path("regression"), engine="legacy")
     dagml = nirs4all.run(pipeline(), dataset_path("regression"), engine="dag-ml")
 
-    # cv_best_score: dag-ml default == legacy (both KFold over the kept universe; excluded absent).
+    # Training exclusions must preserve full validation coverage.
     assert abs(dagml.cv_best_score - legacy.cv_best_score) < 1e-3, (dagml.cv_best_score, legacy.cv_best_score)
 
     # best_rmse: the selected model's clean refit-on-kept test — both engines now agree
@@ -1405,7 +1396,7 @@ def test_public_run_engine_dagml_exclude_keep_in_oof(tmp_path) -> None:
     Opt-in mode keeps every sample in its fold's VALIDATION (predicted in OOF) and refits the filter
     on each fold's TRAIN alone, dropping what it flags from that train. Asserts (a) the full-train
     excluded samples DO appear in the validation/OOF predictions and the OOF covers the FULL train
-    universe; (b) ``cv_best_score`` differs from the default mode (which removes them from CV); (c) it
+    universe; (b) ``cv_best_score`` matches the default for learned filters; (c) it
     equals the leakage-pure baseline (filter fitted per fold train, validation untouched).
     """
     from sklearn.metrics import mean_squared_error
@@ -1430,8 +1421,8 @@ def test_public_run_engine_dagml_exclude_keep_in_oof(tmp_path) -> None:
     default = nirs4all.run(pipeline(False), dataset_path("regression"), engine="dag-ml")
     optin = nirs4all.run(pipeline(True), dataset_path("regression"), engine="dag-ml")
 
-    # (b) opt-in CV differs from default (excluded kept in OOF vs removed from the CV universe).
-    assert abs(optin.cv_best_score - default.cv_best_score) > 1e-3, (optin.cv_best_score, default.cv_best_score)
+    # (b) A learned filter preserves validation coverage under either spelling.
+    assert optin.cv_best_score == pytest.approx(default.cv_best_score, abs=1e-12, rel=0)
 
     dataset = DatasetConfigs(dataset_path("regression")).get_dataset_at(0)
     identity = mint_identity(dataset)
@@ -1522,8 +1513,8 @@ def test_resolve_exclude_all_excluded_guard_keeps_one() -> None:
     """A combined keep-mask that would exclude EVERY train row keeps one sample (legacy guard).
 
     Mirrors ExcludeController's all-excluded guard (exclude.py:213-222): exclusion must never empty the
-    pool. With a filter that excludes everything, _resolve_exclude keeps exactly one sample in the CV
-    pool (default mode) so the fold-train pool is non-empty. No CLI needed (pure host-side logic).
+    training cohort. With a learned filter, every validation row stays in the CV universe.
+    Both the full refit and each training fold keep one sample.
     """
     from nirs4all.operators.filters.y_outlier import YOutlierFilter
     from nirs4all.pipeline.dagml.run_backend import _excluded_from_pool, _resolve_exclude
@@ -1539,10 +1530,14 @@ def test_resolve_exclude_all_excluded_guard_keeps_one() -> None:
     excluded = _excluded_from_pool({"exclude": _ExcludeAll(method="iqr")}, dataset, train)
     assert len(train) - len(excluded) == 1, "guard must keep exactly one sample"
 
-    # Through _resolve_exclude (default mode): the CV pool is non-empty (exactly one sample).
+    from nirs4all.pipeline.dagml.folds import _build_folds
+
     _remaining, pool, envelope_excluded = _resolve_exclude([{"exclude": _ExcludeAll(method="iqr")}], dataset)
-    assert len(pool) == 1, pool
-    assert envelope_excluded == set()  # default mode marks nothing excluded in the envelope
+    assert pool == train
+    assert envelope_excluded == excluded
+    folds = _build_folds(KFold(3), dataset, pool, envelope_excluded)
+    assert all(len(fit) == 1 and fit[0] not in val for fit, val in folds)
+    assert sorted(row for _, val in folds for row in val) == sorted(train)
 
 
 @pytest.mark.skipif(not _DAGML_CLI.exists(), reason=f"dag-ml-cli binary not built at {_DAGML_CLI}")

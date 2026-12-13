@@ -54,6 +54,11 @@ class RangeDiscretizer(TransformerMixin, BaseEstimator):
             self._bins_array = np.array(bins)
             self.n_bins = len(bins) + 1
 
+    @property
+    def _stateless(self) -> bool:
+        """Explicit nonempty edges fix both classes and their representatives."""
+        return not isinstance(self.bins, Integral) and len(self.bins) > 0
+
     def get_params(self, deep=True):
         """Get parameters for this estimator."""
         # Return the original bins (not the numpy array) for proper cloning

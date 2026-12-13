@@ -141,7 +141,7 @@ def data_bindings_for_nodes(model_ids: list[str], envelope: dict[str, Any], *, s
 
 def data_bindings_for_fitted_x_chain(
     graph: dict[str, Any], model_id: str, envelope: dict[str, Any], *, source_id: str = _SOURCE_ID,
-    force: bool = False,
+    force: bool = False, full_train_only: bool = False,
 ) -> list[dict[str, Any]]:
     """Bind each X node when any step requests a native, node-local fit scope."""
     bindings = data_bindings_for(model_id, envelope, source_id=source_id)
@@ -151,11 +151,13 @@ def data_bindings_for_fitted_x_chain(
     for node in transforms:
         binding = _data_binding(node["id"], envelope, source_id=source_id)
         if node.get("metadata", {}).get("nirs4all_fit_on_all") is True:
+            # A CV task needs the exact fold train list, including any exclusions.
+            # The opt-in all-observation scope applies only during full training.
             binding["view_policy"] = {
                 "fit_partition": "all_observations",
                 "include_augmented_train": True,
                 "unsafe_flags": ["allow_fit_cv_all_observations_view"],
-            }
+            } if full_train_only else {"include_refit_test_view": True, "include_augmented_train": True}
         bindings.append(binding)
     return bindings
 

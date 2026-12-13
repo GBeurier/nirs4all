@@ -121,16 +121,16 @@ N4M_ROLE_PREFIX = "n4m:"
 
 
 @cache
-def _role_ids() -> dict[type, str]:
+def _role_descriptors() -> dict[type, dict[str, Any]]:
     from n4m.roles import manifest, method_class
 
-    return {method_class(entry["method_id"]): entry["method_id"] for entry in manifest()["methods"]}
+    return {method_class(entry["method_id"]): entry for entry in manifest()["methods"]}
 
 
 def _n4m_role_method_id(obj: Any) -> str | None:
     """Resolve native roles lazily through the public Methods catalog."""
     if type(obj).__module__.startswith("n4m.roles"):
-        return _role_ids().get(type(obj))
+        return _role_descriptors().get(type(obj), {}).get("method_id")
     return None
 
 
@@ -150,6 +150,14 @@ def _selector_role(operator: Any) -> Any:
     if not issubclass(cls, NativeSelector):
         raise ValueError(f"{operator.method!r} is not a Methods selector")
     return cls
+
+
+def _methods_descriptor(operator: Any) -> dict[str, Any] | None:
+    """Return the public role descriptor for direct and generic operators."""
+    role = _selector_role(operator)
+    if role is None and not type(operator).__module__.startswith("n4m.roles"):
+        return None
+    return _role_descriptors().get(role or type(operator))
 
 
 def _resolve_selector_instance(operator: Any) -> Any:

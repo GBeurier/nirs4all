@@ -1276,6 +1276,9 @@ class MergeController(OperatorController):
         # re-sync context processing with the new dataset processing names
         result_context = self._finalize_branch_merge_context(context, dataset)
 
+        if mode == "train":
+            self._merge_fold_plans(dataset, result_context, branch_contexts, merged_parts, merge_info, config.output_as)
+
         # Build metadata with serialized config for prediction mode reproducibility
         metadata = self._build_branch_merge_metadata(config, n_branches, merge_info)
 
@@ -1286,6 +1289,33 @@ class MergeController(OperatorController):
         )
 
         return result_context, StepOutput(metadata=metadata)
+
+    def _merge_fold_plans(self, dataset, context, branches, parts, info, output_as):
+        """Keep selected raw feature blocks in the same order as the merge."""
+        from nirs4all.pipeline.execution.preprocessing import FoldPreprocessing
+
+        prefix = context.custom.pop("cv_preprocessing", None)
+        plans = [prefix] if info.get("include_original") else []
+        for index in info.get("feature_branches_used", []):
+            branch = self._get_branch_context(branches, index)
+            assert branch is not None
+            child = branch.get("context")
+            plan = child.custom.get("cv_preprocessing") if child is not None else None
+            if plan is not None and info.get("source_branch_merge"):
+                plan.replay.context.custom["_current_source_idx"] = index
+                plan.replay.context.selector.processing = child.selector.processing
+            plans.append(plan)
+        if not any(plans):
+            return
+        if output_as != "features":
+            raise ValueError("Fold-local branch feature merge is unsupported for non-matrix outputs")
+        merged = FoldPreprocessing.capture(dataset, context)
+        merged.replay.input_step = min(plan.replay.start_step for plan in plans if plan is not None)
+        merged.replay.shared_branch_input = not info.get("source_branch_merge") and not info.get("prediction_shape")
+        if info.get("prediction_shape"):
+            plans.append(None)
+        merged.branches = [(part.shape[1], plan) for part, plan in zip(parts, plans, strict=True)]
+        context.custom["cv_preprocessing"] = merged
 
     def _collect_branch_merge_parts(
         self,
@@ -1701,6 +1731,9 @@ class MergeController(OperatorController):
             "merge_config": config.to_dict(),
             **merge_info,
         }
+
+        if mode == "train":
+            self._merge_fold_plans(dataset, result_context, source_contexts, merged_parts, metadata, config.output_as)
 
         logger.success(f"Source branch merge completed: {len(merged_parts)} sources → output_as={config.output_as}")
 
@@ -5776,6 +5809,12 @@ class MergeController(OperatorController):
             "source_merge_config": source_merge_config.to_dict(),
             **merge_info,
         }
+
+        branches = context.custom.get("source_branch_contexts")
+        if branches and mode == "train":
+            info = {"source_branch_merge": True, "feature_branches_used": source_indices}
+            parts = [source_features[i] for i in source_indices]
+            self._merge_fold_plans(dataset, result_context, branches, parts, info, "features" if strategy == SourceMergeStrategy.CONCAT else strategy)
 
         return result_context, StepOutput(metadata=metadata)
 

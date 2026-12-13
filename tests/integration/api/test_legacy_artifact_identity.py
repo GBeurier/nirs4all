@@ -35,7 +35,15 @@ def test_repeated_named_runs_preserve_both_models_and_export_provenance(tmp_path
         identities = []
         for index, (chain_id, X, expected, archive) in enumerate(fitted):
             chain = store.get_chain(chain_id)
-            identities.append(set(chain["shared_artifacts"]["1"]) | set(chain["fold_artifacts"].values()))
+            model_ids = set(chain["fold_artifacts"].values())
+            assert model_ids
+            for artifact_id in model_ids:
+                model = store.load_artifact(artifact_id)
+                [(_, scaler)] = model.preprocessing.artifacts[1]
+                assert isinstance(scaler, StandardScaler)
+                assert scaler.n_samples_seen_ == 32
+                assert scaler.n_features_in_ == X.shape[1]
+            identities.append(model_ids)
             new_export = store.export_chain(chain_id, tmp_path / f"reopened-{index}.n4a")
             for model in (archive, new_export):
                 predicted = nirs4all.predict(model=model, data=X, engine="legacy").y_pred

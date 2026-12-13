@@ -22,6 +22,7 @@ import numpy as np
 from joblib import Parallel, delayed
 
 from nirs4all.controllers.controller import OperatorController
+from nirs4all.controllers.splitters.split import split_identities
 from nirs4all.core import metrics as evaluator
 from nirs4all.core.exceptions import NAError
 from nirs4all.core.logging import get_logger
@@ -41,7 +42,7 @@ import contextlib
 from nirs4all.pipeline.storage.artifacts.types import ArtifactType
 
 from .components import IndexNormalizer, ModelIdentifierGenerator, PartitionScores, PredictionDataAssembler, PredictionTransformer, ScoreCalculator
-from .pipeline_cv import is_aom_estimator, make_pipeline_fold_splitter, pipeline_cv_policy_enabled, pipeline_cv_policy_required
+from .pipeline_cv import is_aom_estimator, make_pipeline_fold_splitter, methods_fold_ids, pipeline_cv_policy_enabled, pipeline_cv_policy_required
 
 if TYPE_CHECKING:
     from nirs4all.data.dataset import SpectroDataset
@@ -73,7 +74,7 @@ def n4m_fit_inputs(
     The controllers pass step-level `fit_inputs` and the current source,
     processing, or fit-influence weights through the local execution context.
     """
-    from nirs4all.pipeline.config.component_serialization import _n4m_role_method_id
+    from nirs4all.pipeline.config.component_serialization import _methods_descriptor
 
     requirements = _methods_fit_requirements(operator)
     declared = context.custom.get("fit_inputs", {})
@@ -85,9 +86,9 @@ def n4m_fit_inputs(
     ids = [int(sample) for sample in fit_ids]
     method = type(operator).__name__
 
-    aom = (_n4m_role_method_id(operator) or "").startswith("aom_pop.")
-    policy = context.custom.get("use_pipeline_folds_for_aom", "auto")
-    if declared.get("fold_ids") == "pipeline" or (aom and pipeline_cv_policy_required(policy)):
+    descriptor = _methods_descriptor(operator)
+    policy = context.custom.get("use_pipeline_folds_for_aom") if descriptor and descriptor["method_id"].startswith("aom_pop.") else None
+    if declared.get("fold_ids") == "pipeline" or pipeline_cv_policy_required(policy):
         if requirements.get("fold_ids", "none") == "none":
             raise ValueError(f"{method} cannot accept the requested pipeline fold_ids")
         requirements = {**requirements, "fold_ids": "required"}
@@ -143,29 +144,18 @@ def n4m_fit_inputs(
                 labels = {group: code for code, group in enumerate(dict.fromkeys(value))}
                 value = np.asarray([labels[group] for group in value], dtype=np.int32)
         elif name == "fold_ids":
-            if aom and not pipeline_cv_policy_enabled(policy):
+            if need == "optional" and not pipeline_cv_policy_enabled(policy):
+                continue
+            if policy is not None and not pipeline_cv_policy_enabled(policy):
+                raise ValueError(f"{method} requires fold_ids but pipeline folds are disabled")
+            # A named validation fold addresses the original split. All other
+            # consumers receive a dense partition of the current fit matrix.
+            numbered = descriptor is not None and any(param["name"] == "validation_fold" for param in descriptor["params"])
+            try:
+                value = methods_fold_ids(dataset, ids, preserve_numbers=numbered)
+            except ValueError as exc:
                 if need == "required":
-                    raise ValueError(f"{method} requires fold_ids but pipeline folds are disabled")
-                continue
-            if not aom and need == "optional":
-                continue
-            folds = getattr(dataset, "_nirs4all_aom_pipeline_folds", None) or dataset.folds
-            fold_origins = np.asarray(dataset._indexer.get_origins_for_samples(ids), dtype=int)
-            if aom:
-                # A child or resampled row belongs to its parent's validation fold.
-                parents, inverse = np.unique(fold_origins, return_inverse=True)
-                splitter = make_pipeline_fold_splitter(folds, n_samples=len(parents), train_indices=parents.tolist())
-                if splitter is not None:
-                    value = splitter.fold_ids[inverse]
-            else:
-                by_row: dict[int, int] = {}
-                active = set(fold_origins)
-                for fold, (_, validation) in enumerate(folds):
-                    for sample in active.intersection(validation):
-                        by_row[sample] = fold if sample not in by_row else -1
-                assignment = [by_row.get(origin, -1) for origin in fold_origins]
-                if len(set(assignment)) >= 2 and -1 not in assignment:
-                    value = np.asarray(assignment, dtype=np.int32)
+                    raise ValueError(f"{method} requires pipeline fold_ids: {exc}") from exc
         elif name == "sample_weight":
             value = context.custom.get("_methods_sample_weight")
         elif name == "X_target":
@@ -175,8 +165,10 @@ def n4m_fit_inputs(
                 if target_partition in {"train", "test", "all", "val", "validation"}:
                     raise ValueError(f"{method} needs a separate target reference partition")
                 target_ids = dataset._indexer.x_indices({"partition": target_partition}, include_augmented=False).tolist()
-                if set(target_ids).intersection(dataset._indexer.get_origins_for_samples(ids)):
-                    raise ValueError(f"{method} target reference partition overlaps the fit rows")
+                protected = dataset._indexer.x_indices({"partition": ["train", "test", "val", "validation"]}, include_excluded=True)
+                _, keys = split_identities(dataset, target_ids + ids + protected.tolist())
+                if not set(keys[:len(target_ids)]).isdisjoint(keys[len(target_ids):]):
+                    raise ValueError(f"{method} target reference partition overlaps fitting or evaluation samples")
             else:
                 target_ids = ids
                 if target_source is None and dataset.n_sources == 2:
@@ -685,45 +677,19 @@ class BaseModelController(OperatorController, ABC):
                     if i < len(mask) and not mask[i]:
                         excluded_sample_ids_set.add(int(sid))
 
-        # Resolve once for all folds, preserving the active matrix's row order.
-        # Per-sample frame filtering here costs a full index scan per row/fold.
-        origins_by_id = dict(zip(
-            active_sample_ids.tolist(),
-            dataset._indexer.get_origins_for_samples(active_sample_ids.tolist()),  # noqa: SLF001
-            strict=True,
-        ))
-
-        def augmented_train_positions(train_ids) -> list[int]:
-            """Return synthetic children for this fold train set, never for validation."""
-            train_origin_ids = {
-                int(sid)
-                for sid in train_ids
-                if int(sid) in id_to_pos and int(sid) not in excluded_sample_ids_set
-            }
-            if not train_origin_ids:
-                return []
-            positions: list[int] = []
-            for sid in active_sample_ids:
-                sample_id = int(sid)
-                origin_id = origins_by_id.get(sample_id)
-                if origin_id is not None and sample_id != origin_id and origin_id in train_origin_ids:
-                    positions.append(id_to_pos[sample_id])
-            return positions
-
-        # Remap each fold's sample IDs to positional indices. The splitter stores
-        # base IDs only, but the training matrix includes augmented rows after all
-        # base rows. Include synthetic children in the fold train slice while
-        # keeping validation base-only to avoid leakage.
+        origins, keys = split_identities(dataset, active_sample_ids.tolist())
+        children = np.flatnonzero(active_sample_ids != origins).tolist()
         remapped_folds = []
         for train_ids, val_ids in raw_folds:
-            # For train indices: filter to partition and exclude outlier_excluder samples
-            train_indices = [
-                id_to_pos[int(sid)] for sid in train_ids
-                if int(sid) in id_to_pos and int(sid) not in excluded_sample_ids_set
-            ]
-            train_indices.extend(augmented_train_positions(train_ids))
-            # For val indices: filter to partition (keep all samples in partition for evaluation)
-            val_indices = [id_to_pos[int(sid)] for sid in val_ids if int(sid) in id_to_pos]
+            train_indices = [id_to_pos[sid] for sid in train_ids if sid in id_to_pos and sid not in excluded_sample_ids_set]
+            val_indices = [id_to_pos[sid] for sid in val_ids if sid in id_to_pos]
+            training_keys = {keys[i] for i in train_indices}
+            if not training_keys.isdisjoint(keys[i] for i in val_indices):
+                raise ValueError("Pipeline training and validation overlap on a physical sample")
+            # Keep validation base-only. Never restore an excluded observation's
+            # children just because another repetition was used for training.
+            training_rows = set(train_ids) - excluded_sample_ids_set
+            train_indices.extend(i for i in children if origins[i] in training_rows and keys[i] in training_keys)
             remapped_folds.append((train_indices, val_indices))
 
         return remapped_folds
@@ -1219,7 +1185,7 @@ class BaseModelController(OperatorController, ABC):
         """
 
         plan = None if context.custom.get("meta_operator") is not None else context.custom.get("cv_preprocessing")
-        if plan is not None and plan.active and mode not in ("predict", "explain"):
+        if plan is not None and mode not in ("predict", "explain"):
             layout = context.selector.layout or "2d"
             X_train = plan.raw_features(train_sample_ids, layout)
             X_test = plan.raw_features(test_sample_ids, layout)
@@ -1619,20 +1585,31 @@ class BaseModelController(OperatorController, ABC):
             plan = None if context.custom.get("meta_operator") is not None else context.custom.get("cv_preprocessing")
             replay = None
             methods_dataset = dataset
-            fit_train, fit_val, fit_test = X_train, X_val, X_test
-            if plan is not None and plan.active:
+            fit_train, fit_val, fit_test, fit_y, fit_val_y = X_train, X_val, X_test, y_train, y_val
+            fit_ids, fit_indices = train_sample_ids, train_indices
+            if plan is not None:
                 from nirs4all.pipeline.execution.preprocessing import FoldPreprocessedModel
 
                 ids = np.asarray(train_sample_ids)
                 fold_ids = ids[train_indices] if train_indices is not None else ids
                 replay, methods_dataset = plan.fit_fold(dataset, context, fold_ids)
-                fit_train = replay.transform(X_train)
+                context.custom["cv_processings"] = methods_dataset.short_preprocessings_str()
+                keep, effective_ids, fit_train, fit_y = plan.training_rows(
+                    methods_dataset, fold_ids, replay.transform(X_train), y_train, replay.context.selector.layout or "2d",
+                )
+                if not keep.all():
+                    train_indices = np.flatnonzero(keep) if train_indices is None else np.asarray(train_indices)[keep]
+                    X_train, y_train, y_train_unscaled = X_train[keep], y_train[keep], y_train_unscaled[keep]
+                fit_indices = train_indices
+                if len(effective_ids) != len(X_train):
+                    fit_ids, fit_indices = effective_ids, None
+                fit_y, fit_val_y = replay.targets(fit_y), replay.targets(y_val)
                 fit_val = replay.transform(X_val)
                 fit_test = replay.transform(X_test)
             trained_model = self._build_and_train_model(
-                dataset, model_config, context, runtime_context, identifiers,
-                fit_train, y_train, fit_val, y_val, fit_test, best_params, train_indices,
-                pipeline_folds=pipeline_folds, train_sample_ids=train_sample_ids, methods_dataset=methods_dataset,
+                methods_dataset, model_config, context, runtime_context, identifiers,
+                fit_train, fit_y, fit_val, fit_val_y, fit_test, best_params, fit_indices,
+                pipeline_folds=pipeline_folds, train_sample_ids=fit_ids, methods_dataset=methods_dataset,
             )
             if replay is not None:
                 trained_model = FoldPreprocessedModel(trained_model, replay, flatten=self.get_preferred_layout() == "2d")
@@ -1780,7 +1757,7 @@ class BaseModelController(OperatorController, ABC):
         train_params = model_config.get('train_params', {}).copy()
         train_params.pop('fit_influence', None)
         train_params['task_type'] = dataset.task_type
-        pipeline_cv_policy = train_params.pop('use_pipeline_folds_for_aom', 'auto')
+        pipeline_cv_policy = train_params.pop('use_pipeline_folds_for_aom', None)
         methods_role = callable(getattr(model, "fit_input_requirements", None))
         use_pipeline_cv_for_aom = not methods_role and is_aom_estimator(model)
         if use_pipeline_cv_for_aom:
@@ -2098,6 +2075,9 @@ class BaseModelController(OperatorController, ABC):
             best_params=best_params,
             context=context
         )
+        if isinstance(trained_model, FoldPreprocessedModel) and "cv_processings" in context.custom:
+            prediction_data["preprocessings"] = context.custom["cv_processings"]
+            prediction_data["n_features"] = trained_model.n_features_in_ if hasattr(trained_model, "n_features_in_") else prediction_data["n_features"]
         prediction_data['branch_path'] = context.selector.branch_path or None
         if train_sample_ids is not None:
             prediction_data['partition_metadata'] = self._metadata_for_sample_ids(dataset, indices)
@@ -2868,7 +2848,7 @@ class BaseModelController(OperatorController, ABC):
             'task_type': dataset.task_type,
             'target_processing': context.state.y_processing,  # Track which target processing was used
             'n_features': X_shape[1] if len(X_shape) > 1 else 1,
-            'preprocessings': dataset.short_preprocessings_str(),
+            'preprocessings': context.custom.get('cv_processings') or dataset.short_preprocessings_str(),
             'partitions': partitions,
             'partition_metadata': partition_metadata,
             'best_params': best_params if best_params else {},

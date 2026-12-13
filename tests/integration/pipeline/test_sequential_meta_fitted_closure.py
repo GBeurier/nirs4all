@@ -60,9 +60,17 @@ def test_sequential_meta_cv_and_final_cold_exact_heldout_function(tmp_path, prof
                          and item["pipeline_uid"] == row["pipeline_uid"] and str(item["fold_id"]) not in ("avg", "w_avg")]
             assert len(base_rows) == (2 if index == 0 else 1)
             base_chain = store.get_chain(base_rows[0]["chain_id"])
-            prefix = store.load_artifact(base_chain["shared_artifacts"]["1"][0])
-            base_x = prefix.transform(x[32:])
             base_models = [store.load_artifact(item["model_artifact_id"]) for item in base_rows]
+            if index == 0:
+                assert "1" not in base_chain["shared_artifacts"]
+                for model in base_models:
+                    [(_, scaler)] = model.preprocessing.artifacts[1]
+                    assert scaler.n_samples_seen_ == 16
+                base_x = x[32:]
+            else:
+                prefix = store.load_artifact(base_chain["shared_artifacts"]["1"][0])
+                assert prefix.n_samples_seen_ == 32
+                base_x = prefix.transform(x[32:])
             if classification:
                 values = [model.predict_proba(base_x)[:, 1:] if classes == 2 else model.predict_proba(base_x) for model in base_models]
             else:

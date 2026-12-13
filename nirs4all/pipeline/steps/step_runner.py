@@ -171,7 +171,7 @@ class StepRunner:
         fitted_input = prepare_fitted_input(dataset, context, runtime_context)
         from nirs4all.pipeline.execution.preprocessing import observe_feature_step
 
-        if observe_feature_step(step, dataset, context, runtime_context):
+        if (self.mode in ("predict", "explain") or getattr(runtime_context, "_cv_planning", False)) and observe_feature_step(step, dataset, context, runtime_context):
             return StepResult(updated_context=context, artifacts=[])
         previous_container = getattr(runtime_context, "_cv_container", False)
         if runtime_context is not None and parsed_step.keyword in ("feature_augmentation", "concat_transform"):

@@ -83,7 +83,10 @@ def test_materialized_pipeline_folds_are_restricted_to_the_current_aom_scope():
         "nirs4all_train_params": {"use_pipeline_folds_for_aom": "required"},
         "nirs4all_pipeline_fold_set": fold_set,
     }
-    assert controls.apply_pipeline_folds_to_model(model, metadata, "FIT_CV", ["s0", "s1", "s2", "s4", "s5", "s6"])
+    ids = ["s0", "s1", "s2", "s4", "s5", "s6"]
+    assert not controls.apply_pipeline_folds_to_model(model, {"nirs4all_pipeline_fold_set": fold_set}, "FIT_CV", ids)
+    assert model.cv == 4 and model.fold_ids is None
+    assert controls.apply_pipeline_folds_to_model(model, metadata, "FIT_CV", ids)
     assert model.cv == 3
     np.testing.assert_array_equal(model.fold_ids, np.array([0, 1, 2, 0, 1, 2], dtype=np.int32))
 

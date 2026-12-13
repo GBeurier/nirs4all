@@ -192,10 +192,9 @@ def test_parallel_supervised_models_match_fold_oracles_and_archive(tmp_path, par
 @pytest.mark.parametrize("parallel", [False, True])
 @pytest.mark.parametrize("refit", [False, True])
 def test_physical_branch_substeps_replay_workspace_and_archive(tmp_path, parallel, refit):
-    """Replay real fitted substeps and tuples without a fold-preprocessing wrapper."""
+    """Replay fitted substeps and tuples from each training cohort."""
     dataset = _dataset()
     X, y = dataset.x({}).copy(), dataset.y({}).ravel().copy()
-    prefix = StandardScaler().fit(X[:24]).transform(X).astype(np.float32)
     specifications = [
         [{"concat_transform": [StandardScaler(), PCA(2)]}, PCA(3)],
         [MinMaxScaler(), {"concat_transform": [StandardScaler(), PCA(2)]}],
@@ -203,23 +202,28 @@ def test_physical_branch_substeps_replay_workspace_and_archive(tmp_path, paralle
     ]
     folds = KFold(2, shuffle=True, random_state=17)
     expected_tests, expected_final, scores = [], [], []
-    for branch_id, steps in enumerate(specifications):
-        current = prefix.copy()
+
+    def features(steps, train):
+        current = StandardScaler().fit(X[train]).transform(X).astype(np.float32)
         for step in steps:
             if isinstance(step, dict):
-                current = np.hstack([clone(op).fit(current[:24]).transform(current) for op in step["concat_transform"]]).astype(np.float32)
+                working = current.astype(np.float64)
+                current = np.hstack([clone(op).fit(working[train]).transform(working) for op in step["concat_transform"]]).astype(np.float32)
             else:
-                current = clone(step).fit(current[:24]).transform(current).astype(np.float32)
+                current = clone(step).fit(current[train]).transform(current).astype(np.float32)
+        return current
+
+    for branch_id, steps in enumerate(specifications):
         test_folds, fold_scores = [], []
-        for train, val in folds.split(current[:24]):
+        for train, val in folds.split(X[:24]):
+            current = features(steps, train)
             fitted = Ridge(alpha=branch_id + 1).fit(current[train], y[train])
             test_folds.append(fitted.predict(current[24:]))
             fold_scores.append(np.sqrt(np.mean((fitted.predict(current[val]) - y[val]) ** 2)))
         expected_tests.append(np.mean(test_folds, axis=0))
+        current = features(steps, slice(24))
         expected_final.append(Ridge(alpha=branch_id + 1).fit(current[:24], y[:24]).predict(current[24:]))
         scores.append(np.mean(fold_scores))
-    # Legacy unsupervised-only stages retain their declared global train fit;
-    # this oracle tests physical artifact replay, independently of CV wrappers.
     branches = [steps + [Ridge(alpha=i + 1)] for i, steps in enumerate(specifications)]
     with nirs4all.run([StandardScaler(), folds, {"branch": branches, "parallel": parallel, "n_jobs": 2 if parallel else 1}], dataset,
                       engine="legacy", refit=refit, workspace_path=tmp_path / "workspace", save_charts=False, verbose=0) as result:

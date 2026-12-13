@@ -7,7 +7,7 @@ from nirs4all.controllers.models.base_model import _methods_fit_requirements, n4
 from nirs4all.controllers.registry import register_controller
 from nirs4all.core.exceptions import NAError
 from nirs4all.operators.base import SpectraTransformerMixin
-from nirs4all.pipeline.config.context import ExecutionContext, RuntimeContext
+from nirs4all.pipeline.config.context import ExecutionContext, ExecutionPhase, RuntimeContext
 from nirs4all.pipeline.storage.artifacts.types import ArtifactType
 
 if TYPE_CHECKING:
@@ -438,7 +438,7 @@ class TransformerMixinController(OperatorController):
         fit_on_all, na_policy, fill_value = self._resolve_transform_options(step_info)
         # Nested steps share this runtime. Only the fold's training partition
         # can fit a transform, even when the recipe requests all partitions.
-        if getattr(runtime_context, "_cv_fitting", False):
+        if getattr(runtime_context, "_cv_fitting", False) and runtime_context.phase != ExecutionPhase.REFIT:
             fit_on_all = False
         declared_inputs = step_info.original_step.get("fit_inputs", {}) if isinstance(step_info.original_step, dict) else {}
         role_inputs = _methods_fit_requirements(op)
@@ -1210,20 +1210,22 @@ class TransformerMixinController(OperatorController):
 
     @staticmethod
     def _is_stateless(operator: Any) -> bool:
-        """Check if the operator is stateless (fit produces no data-dependent state).
+        """Trust only the operator owner's declaration of row-independent fit state."""
+        from nirs4all.pipeline.config.component_serialization import _methods_descriptor
 
-        An operator is stateless when its output depends only on the input data
-        and fixed constructor parameters, not on any state learned during fit().
-        For such operators, the cache can skip the data hash entirely and use
-        only the chain path hash + operator params hash.
-
-        Args:
-            operator: The operator to check.
-
-        Returns:
-            True if the operator declares ``_stateless = True``.
-        """
-        return getattr(operator, '_stateless', False) is True
+        descriptor = _methods_descriptor(operator)
+        if descriptor is not None:
+            # Width-only state records schema, without statistics from fit rows.
+            return descriptor["state_format"] in ("", "width")
+        if getattr(operator, "_stateless", False) is True:
+            return True
+        tags = getattr(operator, "__sklearn_tags__", None)
+        if callable(tags):
+            return not tags().requires_fit
+        # Older scikit-learn versions use dictionary tags.
+        legacy_tags = getattr(operator, "_get_tags", None)
+        values = legacy_tags() if callable(legacy_tags) else {}
+        return values.get("requires_fit", True) is False or values.get("stateless", False) is True
 
     @staticmethod
     def _compute_operator_params_hash(operator: Any) -> str:

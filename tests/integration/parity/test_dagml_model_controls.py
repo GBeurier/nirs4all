@@ -387,8 +387,7 @@ def test_operator_sweep_without_refit_keeps_all_cv_variants(monkeypatch, mechani
     assert result._dagml_refit_artifacts == []  # noqa: SLF001
     assert {row["config_name"] for row in result.predictions.filter_predictions()} == legacy_names
     assert {row["partition"] for row in result.predictions.filter_predictions()} == {"train", "val"}
-    # Legacy fits StandardScaler globally before splitting; the two independent
-    # sklearn oracles distinguish that behavior from leakage-safe fold-local CV.
+    # Both engines must match the independent fold fits. Keep the global fit as a leakage witness.
     direct = np.empty_like(y)
     global_direct = np.empty_like(y)
     globally_scaled = StandardScaler().fit_transform(x)
@@ -396,7 +395,8 @@ def test_operator_sweep_without_refit_keeps_all_cv_variants(monkeypatch, mechani
         direct[val] = make_pipeline(StandardScaler(), Ridge(alpha=0.5)).fit(x[train], y[train]).predict(x[val])
         global_direct[val] = Ridge(alpha=0.5).fit(globally_scaled[train], y[train]).predict(globally_scaled[val])
     np.testing.assert_allclose(result.cv_best_score, np.sqrt(np.mean((direct - y) ** 2)), rtol=1e-5)
-    np.testing.assert_allclose(legacy_best, np.sqrt(np.mean((global_direct - y) ** 2)), rtol=1e-5)
+    np.testing.assert_allclose(legacy_best, np.sqrt(np.mean((direct - y) ** 2)), rtol=1e-5)
+    assert not np.isclose(legacy_best, np.sqrt(np.mean((global_direct - y) ** 2)), rtol=1e-5)
     result.close()
 
 

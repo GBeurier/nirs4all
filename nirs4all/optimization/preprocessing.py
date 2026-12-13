@@ -10,7 +10,7 @@ def finetune_inputs(dataset: Any, context: Any, controller: Any, X: Any) -> tupl
     from nirs4all.controllers.models.base_model import BaseModelController
 
     custom = getattr(context, "custom", None)
-    if not isinstance(custom, dict) or custom.get("meta_operator") or not isinstance(controller, BaseModelController):
+    if not isinstance(custom, dict) or not isinstance(controller, BaseModelController):
         return X, context
     ids, _ = controller._get_partition_sample_indices(dataset, context, "finetune", include_augmented=True)
     if len(ids) != len(X):
@@ -20,24 +20,33 @@ def finetune_inputs(dataset: Any, context: Any, controller: Any, X: Any) -> tupl
     local = context.copy()
     local.custom["finetune_sample_ids"] = np.asarray(ids)
     plan = custom.get("cv_preprocessing")
-    if plan is None or not plan.active:
+    if custom.get("meta_operator") or plan is None:
         return X, local
     local.custom["finetune_preprocessing_cache"] = {}
     return plan.raw_features(ids, context.selector.layout or "2d"), local
 
 
 def finetune_holdout(dataset: Any, context: Any, controller: Any, X: Any) -> tuple[Any, Any]:
-    """Split original observations and expand only training origins to children."""
-    from sklearn.model_selection import train_test_split
+    """Split physical samples once, keeping validation free of augmented rows."""
+    from sklearn.model_selection import ShuffleSplit
 
+    from nirs4all.controllers.splitters.split import split_identities
+    from nirs4all.operators.splitters import GroupedSplitterWrapper
+
+    splitter = ShuffleSplit(n_splits=1, test_size=0.2, random_state=42)
     custom = getattr(context, "custom", None)
-    if not isinstance(custom, dict) or "finetune_sample_ids" not in custom or custom.get("meta_operator"):
-        train, val = train_test_split(np.arange(len(X)), test_size=0.2, random_state=42)
+    if not isinstance(custom, dict) or "finetune_sample_ids" not in custom:
+        train, val = next(splitter.split(X))
         return train, val
     ids = custom["finetune_sample_ids"]
-    origins = dataset._indexer.get_origins_for_samples(ids.tolist())
-    train, val = train_test_split(ids[ids == origins], test_size=0.2, random_state=42)
-    train_positions, val_positions = controller._remap_folds_to_positions(dataset, context, "finetune", raw_folds=[(train, val)], train_sample_ids=ids)[0]
+    origins, keys = split_identities(dataset, ids.tolist())
+    base = ids == origins
+    rows = ids[base]
+    grouped = GroupedSplitterWrapper(splitter, aggregation="first")
+    train, val = next(grouped.split(rows[:, None], groups=np.asarray(keys, dtype=object)[base]))
+    train_positions, val_positions = controller._remap_folds_to_positions(
+        dataset, context, "finetune", raw_folds=[(rows[train], rows[val])], train_sample_ids=ids,
+    )[0]
     return train_positions, val_positions
 
 
@@ -61,17 +70,29 @@ def _train_trial(controller, dataset, model_config, context, model, X_train, y_t
     """Keep trial inputs aligned with the actual training subset."""
     from nirs4all.controllers.models.base_model import BaseModelController
 
+    custom = getattr(context, "custom", {})
+    ids = custom.get("finetune_sample_ids")
+    replay = None
+    local = None
+    cache = custom.get("finetune_preprocessing_cache")
+    if cache is not None:
+        train_ids = ids[train_indices]
+        replay, local = cache[tuple(train_ids)]
+        _, ids, X_train, y_train = custom["cv_preprocessing"].training_rows(local, train_ids, X_train, y_train, replay.context.selector.layout or "2d")
+        train_indices = None
+        y_train, y_val = replay.targets(y_train), replay.targets(y_val)
     if isinstance(controller, BaseModelController) and (
         callable(getattr(model, "fit_input_requirements", None)) or "physical_sample_id" in dataset.metadata_columns
     ):
         config = {**model_config, "train_params": {**model_config.get("train_params", {}), **params}}
-        ids = context.custom.get("finetune_sample_ids")
-        local = None
-        cache = context.custom.get("finetune_preprocessing_cache")
-        if cache is not None and not context.custom.get("meta_operator"):
-            _, local = cache[tuple(ids[train_indices])]
-        return controller._fit_training_slice(
-            dataset, config, context, model, X_train, y_train, X_val, y_val, train_indices,
+        trained = controller._fit_training_slice(
+            local if local is not None else dataset, config, context, model, X_train, y_train, X_val, y_val, train_indices,
             train_sample_ids=ids, methods_dataset=local,
         )
-    return controller._train_model(model, X_train, y_train, X_val, y_val, **params)
+    else:
+        trained = controller._train_model(model, X_train, y_train, X_val, y_val, **params)
+    if replay is not None and replay.target_transforms:
+        from nirs4all.pipeline.execution.preprocessing import FoldPreprocessedModel
+
+        return FoldPreprocessedModel(trained, replay, features_prepared=True)
+    return trained

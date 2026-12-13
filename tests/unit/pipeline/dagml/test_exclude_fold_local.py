@@ -1,4 +1,4 @@
-"""``exclude(keep_in_oof=True)`` fits its filters on each fold's train rows only.
+"""Exclusion fits learned filters on each fold's train rows only.
 
 Validation targets must never decide which rows a fold trains on; the full-train fit marks the
 envelope and drives the refit. Filter errors and multi-target Y follow ``ExcludeController``.
@@ -48,10 +48,12 @@ def test_fold_train_ignores_validation_targets():
     assert _fold_trains(y)[0] == _fold_trains(shifted)[0]
 
 
-def test_fold_train_drops_what_its_own_fit_flags():
+@pytest.mark.parametrize("options", [{}, {"keep_in_oof": True}])
+def test_fold_train_drops_what_its_own_fit_flags(options):
     y = _targets()
     dataset = _dataset(y)
-    _, pool, excluded = _resolve_exclude([{"exclude": YOutlierFilter(threshold=0.5), "keep_in_oof": True}], dataset)
+    _, pool, excluded = _resolve_exclude([{"exclude": YOutlierFilter(threshold=0.5), **options}], dataset)
+    assert pool == list(range(len(y)))
     folds = _build_folds(KFold(3), dataset, pool, excluded)
 
     for (train, validation), (raw_train, raw_validation) in zip(folds, KFold(3).split(pool), strict=True):
@@ -86,14 +88,6 @@ def test_fold_set_declares_fold_local_train_lists():
 
     assert build_fold_set(identity, FoldLocalFolds(folds))["train_exclusion"] == "fold_local"
     assert "train_exclusion" not in build_fold_set(identity, folds)
-
-
-def test_default_mode_removes_excluded_from_the_cv_universe():
-    y = _targets()
-    _, pool, excluded = _resolve_exclude([{"exclude": YOutlierFilter(threshold=0.5)}], _dataset(y))
-
-    assert excluded == set()
-    assert len(pool) < 60
 
 
 class _Refuses(SampleFilter):
@@ -134,9 +128,10 @@ def test_multi_target_y_reaches_filters_unflattened():
     dataset.add_targets(rng.normal(size=(30, 2)))
     _TargetShape.shapes = []
 
-    _, pool, _ = _resolve_exclude([{"exclude": _TargetShape()}], dataset)
+    _, pool, excluded = _resolve_exclude([{"exclude": _TargetShape()}], dataset)
     _, tags = _resolve_tags([{"tag": _TargetShape()}], dataset, list(range(30)))
 
     assert _TargetShape.shapes == [(30, 2), (30, 2)]
-    assert len(pool) == 15
+    assert pool == list(range(30))
+    assert excluded == set(range(1, 30, 2))
     assert tags is not None and len(tags) == 15

@@ -46,11 +46,8 @@ def test_late_failure_preserves_completed_model_and_replay(tmp_path, cross_valid
         chain_id = chains[0]["chain_id"]
         archive = store.export_chain(chain_id, tmp_path / "completed-ridge.n4a")
         if cross_validate:
-            # Preprocessing is fitted before the splitter, matching the pipeline.
-            scaler = StandardScaler().fit(X)
-            transformed = scaler.transform(X)
             expected = np.mean([
-                Ridge().fit(transformed[train], y[train]).predict(transformed)
+                make_pipeline(StandardScaler(), Ridge()).fit(X[train], y[train]).predict(X)
                 for train, _ in KFold(n_splits=2).split(X)
             ], axis=0)
         else:

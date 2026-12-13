@@ -26,6 +26,22 @@ if TYPE_CHECKING:
     from nirs4all.pipeline.runner import PipelineRunner
     from nirs4all.pipeline.steps.parser import ParsedStep
 
+
+def _augmentation_transformers(step: dict[str, Any]) -> list[Any]:
+    """Resolve and validate the entire selection before any row changes."""
+    raw = step["sample_augmentation"].get("transformers", [])
+    transformers = [deserialize_component(item.get("transformer", item) if isinstance(item, dict) else item) for item in raw]
+    for transformer in transformers:
+        TransformerMixinController.validate_target_preserving_operator(transformer)
+    return transformers
+
+
+def _augmentation_is_leakage_free(step: dict[str, Any]) -> bool:
+    """Only independent, unbalanced augmentation can precede splitting."""
+    transformers = _augmentation_transformers(step)
+    return "balance" not in step["sample_augmentation"] and bool(transformers) and all(TransformerMixinController._is_stateless(op) for op in transformers)
+
+
 @register_controller
 class SampleAugmentationController(OperatorController):
     """
@@ -149,18 +165,7 @@ class SampleAugmentationController(OperatorController):
         if not transformers_raw:
             raise ValueError("sample_augmentation requires at least one transformer")
 
-        # Deserialize transformers (they may be stored as serialized class paths)
-        # For dict-style specs, extract the transformer object and keep the spec for variation_scope parsing
-        transformers = []
-        for t in transformers_raw:
-            if isinstance(t, dict) and "transformer" in t:
-                transformers.append(as_augmenter(deserialize_component(t["transformer"])))
-            else:
-                transformers.append(as_augmenter(deserialize_component(t)))
-
-        # Validate the entire selection before any augmenter mutates the dataset.
-        for transformer in transformers:
-            TransformerMixinController.validate_target_preserving_operator(transformer)
+        transformers = [as_augmenter(op) for op in _augmentation_transformers(step)]
 
         # Seed priority: an explicit operator seed (an n4m role's ``seed`` included, see
         # as_augmenter) wins; the step-level random_state, which also drives selection, derives

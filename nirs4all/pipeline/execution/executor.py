@@ -749,6 +749,28 @@ class PipelineExecutor:
 
         if self.mode in ("predict", "explain"):
             self._set_cv_replay_bounds(context, runtime_context, list(range(1, len(steps) + 1)))
+        elif runtime_context is not None:
+            from nirs4all.pipeline.config.context import ExecutionPhase
+            from nirs4all.pipeline.execution.refit.executor import _step_is_splitter
+
+            def needs_fold_plan(step: Any) -> bool:
+                if isinstance(step, list):
+                    return any(needs_fold_plan(item) for item in step)
+                if isinstance(step, dict):
+                    if "branch" in step:
+                        branch = step["branch"]
+                        children = branch.get("steps", []) if isinstance(branch, dict) else branch
+                        return any(needs_fold_plan(child) for child in children.values()) if isinstance(children, dict) else needs_fold_plan(children)
+                    if "finetune_params" in step:
+                        return True
+                return _step_is_splitter(step)
+
+            # A refit with a captured graph owns its replay. Otherwise keep
+            # branch paths and source schemas with the model that consumed them.
+            if runtime_context.phase == ExecutionPhase.REFIT:
+                runtime_context._cv_planning = not runtime_context.capture_fitted_predictor
+            else:
+                runtime_context._cv_planning = bool(dataset.folds) or needs_fold_plan(steps)
 
         for step in steps:
             self.step_number += 1
@@ -1192,7 +1214,7 @@ class PipelineExecutor:
 
         if self.mode in ("predict", "explain") and feature_step(step)[0]:
             bounds = context.custom.get("cv_replay_bounds")
-            if bounds and bounds[0] <= self.step_number < bounds[1]:
+            if bounds and bounds[0] <= self.step_number <= bounds[1]:
                 return context
 
         # --- Step cache: lookup before execution ---

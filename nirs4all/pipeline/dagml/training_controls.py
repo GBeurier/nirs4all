@@ -179,8 +179,8 @@ def apply_model_training_controls(model: Any, metadata: Mapping[str, Any], phase
             if nested_name == "fit" and explicit_verbose:
                 merged["verbose"] = verbose
             controls[estimator_name] = merged
-    pipeline_fold_policy = controls.pop("use_pipeline_folds_for_aom", "auto")
-    if pipeline_fold_policy != "auto" and not is_aom_estimator(model):
+    pipeline_fold_policy = controls.pop("use_pipeline_folds_for_aom", None)
+    if pipeline_fold_policy is not None and not is_aom_estimator(model):
         raise ValueError("train/refit_params.use_pipeline_folds_for_aom requires an AOM estimator")
     reserved = {"reset_gpu", "fit_influence"} & controls.keys()
     if reserved:
@@ -220,7 +220,7 @@ def apply_pipeline_folds_to_model(
 
     if not is_aom_estimator(model):
         return False
-    policy = effective_training_controls(metadata, phase).get("use_pipeline_folds_for_aom", "auto")
+    policy = effective_training_controls(metadata, phase).get("use_pipeline_folds_for_aom")
     fold_set = metadata.get("nirs4all_pipeline_fold_set")
     if not isinstance(fold_set, Mapping):
         return apply_pipeline_folds_to_aom_estimator(

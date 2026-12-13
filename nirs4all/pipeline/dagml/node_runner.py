@@ -1130,9 +1130,10 @@ def _run_fitted_transform_node(
         resolver.is_multi_source() or view["partition"] not in ("fold_train", "full_train")
     ):
         raise ValueError("generated fitted transform requires one source and a native train view")
-    if not (node_lookup(task["node_plan"]["node_id"]).get("metadata") or {}).get("nirs4all_fit_full_fold"):
+    metadata = node_lookup(task["node_plan"]["node_id"]).get("metadata") or {}
+    if not metadata.get("nirs4all_fit_full_fold"):
         _filter_by_branch_view(view, sample_metadata)
-    if view["partition"] == "all_observations":
+    if view["partition"] == "all_observations" or (task["phase"] == "REFIT" and metadata.get("nirs4all_fit_on_all")):
         dataset = resolver._dataset  # noqa: SLF001 - host data provider owns the all-observation cohort
         samples = [int(sample) for sample in dataset.index_column("sample", {})]
         origins = [int(origin) for origin in dataset.index_column("origin", {})]
@@ -1148,6 +1149,12 @@ def _run_fitted_transform_node(
         ids = _sample_ids(view)
         if view.get("include_augmented"):
             ids = resolver.expand_with_augmented_children(ids, task.get("fold_id") or "refit")
+        if metadata.get("nirs4all_auto_transfer_preproc"):
+            # Transfer selection declares a separate target domain. Its source
+            # is still restricted to the native fold training view.
+            for target in task["data_views"].values():
+                if target.get("partition") == "predict":
+                    ids.extend(_sample_ids(target))
     if not ids:
         raise ValueError("fitted transform node received an empty fit cohort")
     if generated_views is not None and resolver.expand_with_augmented_children(ids, task.get("fold_id") or "refit") != ids:
@@ -1164,8 +1171,8 @@ def _run_fitted_transform_node(
     current_axes = preceding.feature_axes if preceding is not None else _feature_axes(task)
 
     def partitioned_views(x_fit: Any) -> dict[str, tuple[Any, np.ndarray | None]]:
-        if view["partition"] != "all_observations":
-            raise ValueError("partition-aware transform requires a native all-observations fit view")
+        if not metadata.get("nirs4all_auto_transfer_preproc"):
+            raise ValueError("partition-aware transform requires declared source and target views")
         dataset = resolver._dataset  # noqa: SLF001 -- host provider maps native sample IDs to partitions
         identity = resolver._identity  # noqa: SLF001 -- host wire identity
         views: dict[str, tuple[Any, np.ndarray | None]] = {}

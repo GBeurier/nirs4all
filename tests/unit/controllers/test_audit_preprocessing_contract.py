@@ -133,7 +133,6 @@ def test_fold_replay_preserves_multiple_processing_layouts(layout):
     context = ExecutionContext().with_processing([["raw", "second"]])
     plan = FoldPreprocessing.capture(dataset, context)
     plan.replay.steps = [(1, StandardScaler()), (2, SelectKBest(f_regression, k=3))]
-    plan.active = True
     train = np.arange(12)
     replay = plan.prepare_fold(dataset, context.with_layout(layout), train)
     raw = plan.raw_features(np.arange(24, 30), layout)
@@ -151,21 +150,33 @@ def test_fold_replay_preserves_multiple_processing_layouts(layout):
 
 
 @pytest.mark.parametrize("learned_before", [False, True])
-def test_post_snapshot_augmentation_is_explicitly_refused(tmp_path, learned_before):
-    dataset, _, _ = _dataset()
+def test_augmentation_after_learning_is_fold_local(tmp_path, learned_before):
+    dataset, sources, y = _dataset()
+    X = sources[0].astype(np.float32)
     selector = SelectKBest(f_regression, k=3)
     augmentation = {"sample_augmentation": {"transformers": [FunctionTransformer()], "count": 1}}
     prefix = [selector, augmentation] if learned_before else [StandardScaler(), augmentation, selector]
-    with pytest.raises(RuntimeError, match="place sample_augmentation before"):
-        nirs4all.run(prefix + [KFold(3), Ridge()], dataset, engine="legacy", workspace_path=tmp_path,
-                     refit=False, verbose=0, save_charts=False)
-
-
-def test_supervised_branch_feature_merge_is_explicitly_refused(tmp_path):
-    dataset, _, _ = _dataset()
-    stages = [{"branch": [[SelectKBest(f_regression, k=3)], [StandardScaler()]]}, {"merge": "features"}, KFold(3), Ridge()]
-    with pytest.raises(RuntimeError, match="branch feature merge is unsupported"):
-        nirs4all.run(stages, dataset, engine="legacy", workspace_path=tmp_path, refit=False, verbose=0, save_charts=False)
+    expected = np.empty(24)
+    test = []
+    for train, val in KFold(3).split(X[:24]):
+        doubled = np.tile(train, 2)
+        scaled = X if learned_before else StandardScaler().fit(X[train]).transform(X)
+        fit_ids = train if learned_before else doubled
+        features = deepcopy(selector).fit(scaled[fit_ids], y[fit_ids]).transform(scaled)
+        model = Ridge().fit(features[doubled], y[doubled])
+        expected[val] = model.predict(features[val])
+        test.append(model.predict(features[24:]))
+    with nirs4all.run(prefix + [KFold(3), Ridge()], dataset, engine="legacy", workspace_path=tmp_path,
+                      refit=False, verbose=0, save_charts=False) as result:
+        seen = []
+        for record in result.predictions.filter_predictions(partition="val", load_arrays=True):
+            if record["fold_id"] not in ("avg", "w_avg"):
+                seen.extend(record["sample_indices"])
+                np.testing.assert_allclose(record["y_pred"].ravel(), expected[record["sample_indices"]], atol=1e-6)
+        assert sorted(seen) == list(range(24))
+        archive = result.export(tmp_path / "augmentation.n4a")
+        replay = nirs4all.predict(archive, X[24:], engine="legacy", verbose=0)
+        np.testing.assert_allclose(replay.y_pred.ravel(), np.mean(test, axis=0), atol=1e-6)
 
 
 @pytest.mark.parametrize("per_source", [False, True])
@@ -238,3 +249,95 @@ def test_resampler_keeps_skipped_source_headers_and_features():
     assert dataset.header_unit(1) == "nm"
     assert result.updated_context.selector.processing[1] == []
     np.testing.assert_array_equal(dataset.x({}, "3d", concat_source=False)[1], original)
+
+
+def test_cv_fits_scaler_only_on_training_rows(tmp_path, monkeypatch):
+    dataset, _, _ = _dataset()
+    seen = []
+    fit = StandardScaler.fit
+
+    def capture(self, X, *args, **kwargs):
+        seen.append(len(X))
+        return fit(self, X, *args, **kwargs)
+
+    monkeypatch.setattr(StandardScaler, "fit", capture)
+    with nirs4all.run([StandardScaler(), KFold(3), Ridge()], dataset, engine="legacy", workspace_path=tmp_path, refit=False, verbose=0, save_charts=False):
+        assert seen == [16, 16, 16]
+
+
+def test_cv_exclusion_fits_and_removes_only_training_rows(tmp_path):
+    from nirs4all.operators.filters import YOutlierFilter
+
+    data, sources, y = _dataset()
+    X = sources[0].astype(np.float32)
+    expected = np.empty(24)
+    for train, val in KFold(3).split(X[:24]):
+        filt = YOutlierFilter(method="iqr", threshold=0.5).fit(X[train], y[train])
+        kept = train[filt.get_mask(X[train], y[train])]
+        expected[val] = Ridge().fit(X[kept], y[kept]).predict(X[val])
+    stages = [{"exclude": YOutlierFilter(method="iqr", threshold=0.5)}, KFold(3), Ridge()]
+    with nirs4all.run(stages, data, engine="legacy", workspace_path=tmp_path, refit=False, verbose=0, save_charts=False) as result:
+        seen = []
+        for record in result.predictions.filter_predictions(partition="val", load_arrays=True):
+            if record["fold_id"] not in ("avg", "w_avg"):
+                seen.extend(record["sample_indices"])
+                np.testing.assert_allclose(record["y_pred"].ravel(), expected[record["sample_indices"]], atol=1e-6)
+        assert sorted(seen) == list(range(24))
+
+
+@pytest.mark.parametrize("refit", [False, True])
+@pytest.mark.parametrize("selection", [False, True])
+def test_cv_branch_feature_merge_matches_fold_fits_and_replay(tmp_path, selection, refit):
+    from sklearn.preprocessing import MinMaxScaler
+
+    data, sources, y = _dataset()
+    X = sources[0].astype(np.float32)
+    expected = np.empty(24)
+    test = []
+    first = SelectKBest(f_regression, k=3) if selection else MinMaxScaler()
+    for train, val in KFold(3).split(X[:24]):
+        features = np.hstack([op.fit(X[train], y[train]).transform(X) for op in (deepcopy(first), StandardScaler())])
+        model = Ridge().fit(features[train], y[train])
+        expected[val] = model.predict(features[val])
+        test.append(model.predict(features[24:]))
+    stages = [{"branch": [[first], [StandardScaler()]]}, {"merge": "features"}, KFold(3), Ridge()]
+    with nirs4all.run(stages, data, engine="legacy", workspace_path=tmp_path, refit=refit, verbose=0, save_charts=False) as result:
+        seen = []
+        for record in result.predictions.filter_predictions(partition="val", load_arrays=True):
+            if record["fold_id"] not in ("avg", "w_avg"):
+                seen.extend(record["sample_indices"])
+                np.testing.assert_allclose(record["y_pred"].ravel(), expected[record["sample_indices"]], atol=1e-6)
+        assert sorted(seen) == list(range(24))
+        expected_test = np.mean(test, axis=0)
+        if refit:
+            features = np.hstack([op.fit(X[:24], y[:24]).transform(X) for op in (deepcopy(first), StandardScaler())])
+            expected_test = Ridge().fit(features[:24], y[:24]).predict(features[24:])
+        archive = result.export(tmp_path / "branches.n4a")
+        for source in (archive, result.best):
+            replay = nirs4all.predict(source, X[24:], engine="legacy", workspace_path=tmp_path, verbose=0)
+            np.testing.assert_allclose(replay.y_pred.ravel(), expected_test, atol=1e-6)
+
+
+def test_cv_target_scaler_fits_only_training_rows_and_replays(tmp_path, monkeypatch):
+    from sklearn.dummy import DummyRegressor
+
+    dataset, sources, y = _dataset()
+    seen = []
+    fit = StandardScaler.fit
+
+    def capture(self, X, *args, **kwargs):
+        seen.append(len(X))
+        return fit(self, X, *args, **kwargs)
+
+    monkeypatch.setattr(StandardScaler, "fit", capture)
+    stages = [{"y_processing": StandardScaler()}, KFold(3), DummyRegressor(strategy="constant", constant=0)]
+    with nirs4all.run(stages, dataset, engine="legacy", workspace_path=tmp_path, refit=False, verbose=0, save_charts=False) as result:
+        assert seen == [16, 16, 16]
+        folds = list(KFold(3).split(y[:24]))
+        for row in result.predictions.filter_predictions(partition="val", load_arrays=True):
+            if row["fold_id"] not in ("avg", "w_avg"):
+                train, _ = folds[int(row["fold_id"])]
+                np.testing.assert_allclose(row["y_pred"], np.mean(y[train]), atol=1e-6)
+        archive = result.export(tmp_path / "targets.n4a")
+        predicted = nirs4all.predict(archive, sources[0][24:], engine="legacy", verbose=0)
+        np.testing.assert_allclose(predicted.y_pred, np.mean(y[:24]), atol=1e-6)

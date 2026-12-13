@@ -65,25 +65,30 @@ def test_by_source_fitted_chains_keep_source_prefixes_and_sample_identity(tmp_pa
             chain = next(chain for chain in chains if json.loads(chain["branch_path"]) == [branch])
             shared = json.loads(chain["shared_artifacts"])
             scaler_ids = [artifact for key, artifacts in shared.items() if not key.startswith("_") for artifact in artifacts]
-            assert len(scaler_ids) == 1
-            scaler = store.load_artifact(scaler_ids[0])
-            reference_scaler = StandardScaler().fit(sources[branch][:20])
-            np.testing.assert_allclose(scaler.mean_, reference_scaler.mean_)
-            np.testing.assert_allclose(scaler.scale_, reference_scaler.scale_)
+            assert not scaler_ids
+            splits = list(KFold(2).split(sources[branch][:20]))
+            scalers = [StandardScaler().fit(sources[branch][train]) for train, _ in splits]
             fold_ids = json.loads(chain["fold_artifacts"])
             for row in (row for row in rows if row["branch_id"] == branch):
                 assert row["model_artifact_id"] == fold_ids[f"fold_{row['fold_id']}"]
                 persisted = store.get_prediction(row["id"])
                 assert persisted["chain_id"] == chain["chain_id"]
-                train, _ = list(KFold(2).split(sources[branch][:20]))[int(row["fold_id"])]
+                fold = int(row["fold_id"])
+                train, _ = splits[fold]
+                reference_scaler = scalers[fold]
+                fitted = store.load_artifact(row["model_artifact_id"])
+                [(_, scaler)] = fitted.preprocessing.artifacts[1]
+                np.testing.assert_allclose(scaler.mean_, reference_scaler.mean_)
+                np.testing.assert_allclose(scaler.scale_, reference_scaler.scale_)
                 reference = Ridge(alpha=.5).fit(reference_scaler.transform(sources[branch][train]), y[train])
                 indices = np.asarray(row["sample_indices"], dtype=int)
                 expected = reference.predict(reference_scaler.transform(sources[branch][indices]))
                 np.testing.assert_allclose(np.asarray(row["y_pred"]).ravel(), expected, rtol=1e-5, atol=1e-5)
-            expected_all = np.mean([
+            fold_predictions = [
                 Ridge(alpha=.5).fit(reference_scaler.transform(sources[branch][train]), y[train]).predict(reference_scaler.transform(sources[branch]))
-                for train, _ in KFold(2).split(sources[branch][:20])
-            ], axis=0)
+                for reference_scaler, (train, _) in zip(scalers, splits, strict=True)
+            ]
+            expected_all = np.mean(fold_predictions, axis=0)
             np.testing.assert_allclose(store.replay_chain(chain["chain_id"], sources[branch]), expected_all, rtol=1e-5, atol=1e-5)
             archive = store.export_chain(chain["chain_id"], tmp_path / f"source-{branch}.n4a")
             selected = next(row for row in rows if row["branch_id"] == branch)
@@ -102,10 +107,7 @@ def test_by_source_fitted_chains_keep_source_prefixes_and_sample_identity(tmp_pa
             inputs = tmp_path / f"source-{branch}.npz"
             np.savez(inputs, raw_x=sources[branch], expected=expected_all, branch=branch)
             weighted_inputs = tmp_path / f"source-{branch}-weighted.npz"
-            weighted_expected = np.average([
-                Ridge(alpha=.5).fit(reference_scaler.transform(sources[branch][train]), y[train]).predict(reference_scaler.transform(sources[branch]))
-                for train, _ in KFold(2).split(sources[branch][:20])
-            ], axis=0, weights=[1., 3.])
+            weighted_expected = np.average(fold_predictions, axis=0, weights=[1., 3.])
             np.savez(weighted_inputs, raw_x=sources[branch], expected=weighted_expected, branch=branch)
             probe = r'''
 import pathlib, sys
@@ -161,7 +163,8 @@ def test_residual_submodels_keep_distinct_fitted_chains_and_shared_prefix(tmp_pa
                 assert row["model_artifact_id"] == fold_ids[f"fold_{row['fold_id']}"]
                 assert store.get_prediction(row["id"])["chain_id"] == chain["chain_id"]
                 fitted = store.load_artifact(row["model_artifact_id"])
-                assert type(fitted).__name__ == chain["model_class"]
-        assert shared_ids[0] == shared_ids[1] and len(shared_ids[0]) == 1
-        scaler = store.load_artifact(shared_ids[0][0])
-        np.testing.assert_allclose(scaler.mean_, np.mean(x[:20], axis=0, dtype=np.float64))
+                assert type(fitted.model).__name__ == chain["model_class"]
+                train, _ = list(KFold(2).split(x[:20]))[int(row["fold_id"])]
+                [(_, scaler)] = fitted.preprocessing.artifacts[1]
+                np.testing.assert_allclose(scaler.mean_, np.mean(x[train], axis=0, dtype=np.float64))
+        assert shared_ids == [[], []]

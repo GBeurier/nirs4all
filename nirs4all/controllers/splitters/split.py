@@ -221,6 +221,26 @@ def _compute_connected_group_components(
 
     return component_ids
 
+
+def _repetition_column(dataset: SpectroDataset) -> str | None:
+    """Resolve the statistical unit shared by splitters and fit-row consumers."""
+    return getattr(dataset, "repetition", None) or ("physical_sample_id" if "physical_sample_id" in getattr(dataset, "metadata_columns", ()) else None)
+
+
+def split_identities(dataset: SpectroDataset, sample_ids: list[int]) -> tuple[np.ndarray, list[Any]]:
+    """Return storage origins and statistical keys in exact matrix order.
+
+    Metadata belongs to the base observation. Several base observations can
+    describe one sample, even across partitions or outside the active fold.
+    """
+    origins = np.asarray(dataset._indexer.get_origins_for_samples(sample_ids), dtype=int)
+    column = _repetition_column(dataset)
+    if column is None:
+        return origins, origins.tolist()
+    groups = dataset._metadata.get_column(column, origins)
+    return origins, [_freeze_group_value(value) for value in groups]
+
+
 def compute_effective_groups(
     dataset: SpectroDataset,
     group_by: str | list[str] | None = None,
@@ -286,8 +306,9 @@ def compute_effective_groups(
     columns_to_use: list[str] = []
 
     # Add repetition column first (unless ignored)
-    if not ignore_repetition and dataset.repetition:
-        columns_to_use.append(dataset.repetition)
+    repetition_column = None if ignore_repetition else _repetition_column(dataset)
+    if repetition_column:
+        columns_to_use.append(repetition_column)
 
     # Add group_by columns (deduplicate if already in repetition)
     if group_by:
@@ -318,7 +339,6 @@ def compute_effective_groups(
             include_augmented=include_augmented,
         )
 
-    repetition_column = dataset.repetition if not ignore_repetition else None
     if repetition_column and columns_to_use[0] == repetition_column:
         repetition_constraint = dataset.metadata_column(
             repetition_column,
@@ -420,7 +440,7 @@ def resolve_split_groups(
     """Resolve effective split groups from repetition + explicit grouping."""
     capability = get_split_grouping_capability(splitter)
     normalized_group_by = _normalize_group_alias(group_by, legacy_group)
-    uses_repetition = bool(dataset.repetition and not ignore_repetition)
+    uses_repetition = bool(not ignore_repetition and _repetition_column(dataset))
     uses_group_by = normalized_group_by is not None
     effective_group_required = (
         capability.group_required if group_required is None else group_required
@@ -445,7 +465,7 @@ def resolve_split_groups(
         warnings.warn(
             f"{splitter.__class__.__name__} requires an effective group. No explicit "
             f"'group_by' was provided, so the split will use only the configured dataset "
-            f"repetition '{dataset.repetition}'.",
+            f"repetition '{_repetition_column(dataset)}'.",
             UserWarning,
             stacklevel=3,
         )
@@ -778,7 +798,7 @@ class CrossValidatorController(OperatorController):
         # Leakage warning: Check if groups are split across train/val folds
         # This only applies when groups exist and is a safety check
         if groups is not None and len(sample_id_folds) > 0:
-            self._check_group_leakage(groups, folds, base_sample_ids, dataset.repetition)
+            self._check_group_leakage(groups, folds, base_sample_ids, _repetition_column(dataset))
 
         # Generate binary output with fold information (using sample IDs)
         headers = [f"fold_{i}" for i in range(len(sample_id_folds))]
@@ -797,7 +817,7 @@ class CrossValidatorController(OperatorController):
         base_splitter = op.splitter if requires_wrapper else op
         folds_name = f"folds_{base_splitter.__class__.__name__}"
         if groups is not None:
-            group_info_parts = _group_info_parts(resolved_groups, dataset.repetition)
+            group_info_parts = _group_info_parts(resolved_groups, _repetition_column(dataset))
             if group_info_parts:
                 folds_name += f"_groups-{'+'.join(group_info_parts)}"
             if requires_wrapper and aggregation != "mean":

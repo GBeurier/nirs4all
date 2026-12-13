@@ -52,6 +52,11 @@ def _cohort_source_values(cohort: Any, sample_ints: list[int], source_names: tup
     return [by_name[name] for name in source_names]
 
 
+def ordered_fold_children(by_origin: dict[int, list[int]]) -> list[int]:
+    """Restore the append order across augmentation stages and parent groups."""
+    return sorted(child for children in by_origin.values() for child in children)
+
+
 class MaterializationResolver:
     """Resolve dag-ml view identity refs to real ``SpectroDataset`` X/y, in request order.
 
@@ -96,17 +101,12 @@ class MaterializationResolver:
             if sample.augmented:
                 self._augmented_order.append(sample.observation_id)
                 self._children_of_origin.setdefault(sample.origin_int, []).append(sample.observation_id)
-        # Fold-local children: per (fold_label, origin) → child observation ids (the fold's own
+        # Fold-local children in materialization order (the fold's own
         # synthetic rows). Translated from sample ints to wire observation ids once here.
-        self._fold_children: dict[str, dict[int, list[str]]] | None = None
-        self._fold_children_order: dict[str, list[str]] | None = None
+        self._fold_children: dict[str, list[str]] | None = None
         if fold_children is not None:
             self._fold_children = {
-                fold_label: {origin_int: [self._identity.to_wire(child_int) for child_int in child_ints] for origin_int, child_ints in by_origin.items()}
-                for fold_label, by_origin in fold_children.items()
-            }
-            self._fold_children_order = {
-                fold_label: [self._identity.to_wire(child_int) for child_ints in by_origin.values() for child_int in child_ints]
+                fold_label: [self._identity.to_wire(child_int) for child_int in ordered_fold_children(by_origin)]
                 for fold_label, by_origin in fold_children.items()
             }
 
@@ -158,15 +158,12 @@ class MaterializationResolver:
         origin_ints = {self._identity.to_int(observation_id) for observation_id in observation_ids}
         if self._fold_children is not None:
             excluded = self._fold_feature_views[fold_label][2] if self._fold_feature_views is not None and fold_label in self._fold_feature_views else set()
-            by_origin = self._fold_children.get(fold_label or "", {})
-            fold_order = (self._fold_children_order or {}).get(fold_label or "", [])
+            fold_order = self._fold_children.get(fold_label or "", [])
             children = [
                 child_id
                 for child_id in fold_order
                 if self._origin_of_observation.get(child_id) in origin_ints and self._identity.to_int(child_id) not in excluded
             ]
-            if not children and by_origin:
-                children = [child_id for origin_int in origin_ints for child_id in by_origin.get(origin_int, []) if self._identity.to_int(child_id) not in excluded]
             return [*(observation_id for observation_id in observation_ids if self._identity.to_int(observation_id) not in excluded), *children]
         if not self._children_of_origin:
             return list(observation_ids)

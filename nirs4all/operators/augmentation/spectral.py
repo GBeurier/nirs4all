@@ -72,6 +72,11 @@ class GaussianAdditiveNoise(TransformerMixin, BaseEstimator):
         self.random_state = random_state
         self.variation_scope = variation_scope
 
+    @property
+    def _stateless(self) -> bool:
+        """Only sample-wise noise is independent of the surrounding batch."""
+        return self.variation_scope == "sample"
+
     def fit(self, X, y=None, **kwargs):
         self._rng = np.random.default_rng(self.random_state)
         return self

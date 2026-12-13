@@ -90,6 +90,9 @@ class Resampler(TransformerMixin, BaseEstimator):
         "tags": ["resampling", "interpolation", "wavelength-grid", "wavelength-aware"],
     }
 
+    # Fit stores only the feature axis and interpolation parameters.
+    _stateless = True
+
     def __init__(
         self,
         target_wavelengths: np.ndarray | None = None,

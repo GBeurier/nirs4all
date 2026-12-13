@@ -279,19 +279,14 @@ def test_interleaved_augmentation_checkpoints_match_legacy(
         native_rows = native.predictions.filter_predictions()
         legacy_rows = legacy.predictions.filter_predictions()
         assert len(native_rows) == len(legacy_rows) == 28
-        kept_base_ids = None
+        validation_ids = []
         original_targets = None
         if interleaving.startswith("exclude"):
             dataset = DatasetConfigs(path).get_dataset_at(0)
-            x_train = np.asarray(dataset.x({"partition": "train"}, layout="2d"))
             y_train = np.asarray(dataset.y({"partition": "train"})).ravel()
             original_targets = dict(zip(dataset.index_column("sample", {"partition": "train"}), y_train, strict=True))
-            outlier_filter = YOutlierFilter(method="iqr", threshold=1.0)
-            outlier_filter.fit(x_train, y_train)
-            kept_base_ids = [int(sample_id) for sample_id, keep in zip(
-                dataset.index_column("sample", {"partition": "train"}),
-                outlier_filter.get_mask(x_train, y_train), strict=True,
-            ) if keep]
+            for _, validation in KFold(n_splits=2, shuffle=True, random_state=42).split(y_train):
+                validation_ids.append(set(np.asarray(list(original_targets))[validation]))
         for model_name in native.get_models():
             for partition, fold_id in [("val", 0), ("val", 1), ("test", "final")]:
                 legacy_row = next(row for row in legacy_rows if row["model_name"] == model_name
@@ -299,9 +294,9 @@ def test_interleaved_augmentation_checkpoints_match_legacy(
                 native_row = next(row for row in native_rows if row["model_name"] == model_name
                                   and row["partition"] == partition and str(row["fold_id"]) == str(fold_id))
                 legacy_ids = legacy_row["sample_indices"]
-                if kept_base_ids is not None and model_name == "Ridge" and partition == "val":
-                    # Both engines now persist physical IDs after exclusion.
-                    assert set(legacy_ids) <= set(kept_base_ids)
+                if validation_ids and model_name == "Ridge" and partition == "val":
+                    # Training exclusions preserve every original validation identity.
+                    assert set(legacy_ids) == validation_ids[int(fold_id)]
                     assert original_targets is not None
                     np.testing.assert_allclose(np.asarray(legacy_row["y_true"]).ravel(), [original_targets[index] for index in legacy_ids])
                 legacy_by_id = dict(zip(legacy_ids, np.asarray(legacy_row["y_pred"]).ravel(), strict=True))

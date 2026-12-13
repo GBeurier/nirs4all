@@ -415,26 +415,40 @@ from the current fit rows. They use numeric feature headers for `axis`, source
 widths for `blocks`, dataset group IDs for `groups`, and fit-influence
 weights for `sample_weight`. Source blocks require contiguous columns after
 flattening. Axis conversions propagate the fitted output coordinates and units.
-Cross-validation fits learned transfer stages on the training rows of each
-fold, including operations inside `feature_augmentation`. A fold fit ignores
-`fit_on_all` so held-out rows cannot influence the transform. Prediction
-replays each fold's transforms before flattening features for scikit-learn.
+Cross-validation fits selectors, scalers, transfers and exclusion filters on
+each fold's training rows, including transforms inside feature augmentation.
+This also applies to steps that learn without targets. A Methods role with
+only input width as state or a scikit-learn transformer with
+`requires_fit=False` can run once. An explicit `fit_on_all=True` applies
+during full training. Each CV fit still uses its training rows. Learned
+exclusion filters keep every validation row in the out-of-fold predictions.
+Only the training rows flagged by that fold's filter are removed from its fit.
 
-For selectors, request optional pipeline folds with
-`{"fit_inputs": {"fold_ids": "pipeline"}}`. Their original numbers are
-preserved so that a selector can refer to a particular validation fold.
-AOM uses the surviving folds numbered locally from zero. Set
-`train_params.use_pipeline_folds_for_aom` to `False` to disable forwarding
-or `"required"` to refuse a training slice without usable pipeline folds.
-Full-training refits reuse the original pipeline folds. An explicit request
-for pipeline folds fails if the role cannot consume them or the split is
-unavailable.
+Prediction replays each fold's transforms before flattening features for
+scikit-learn. A separation branch that depends on tags or metadata needs
+those routing inputs. Its fold-specific assignment cannot be recovered
+from a raw feature matrix alone.
+
+Estimators including POPPLS retain their own internal CV by default. To
+require the pipeline split, set `{"fit_inputs": {"fold_ids": "pipeline"}}`
+on the model or preprocessing step. For AOM and POP models, set
+`train_params.use_pipeline_folds_for_aom` to `"required"` for the same
+guarantee, `"auto"` for optional forwarding, or `False` to disable forwarding.
+Full-training refits can reuse the original folds.
+
+Each fit slice numbers surviving folds from zero. Roles declaring
+`validation_fold` keep the original numbers so the selected validation
+fold retains its identity. Each row must belong to exactly one validation
+fold and each training set must be the complement of validation. If the
+split cannot be represented, a required request raises an error and optional
+forwarding leaves the estimator's own CV in effect.
 
 Optuna and n4m trials resolve fit inputs and weights on their own training
-rows. A missing required input stops the study. A single holdout splits
-original observations first. Only children of training observations join
-the training set, and only originals contribute to validation. Augmented
-rows inherit metadata and folds from their origins.
+rows. A missing required input stops the study. A single holdout groups
+observations by the dataset's repetition column, falling back to
+`physical_sample_id` and then augmentation origin. All repetitions stay
+together. Only children of training observations join the training set,
+and only originals contribute to validation.
 
 A step can declare `fit_inputs` beside `model` or `preprocessing`. For example,
 `{"fit_inputs": {"external_parameter": "temperature"}}` reads that metadata
@@ -446,7 +460,8 @@ fit row.
 With two aligned sources the controller can provide the other source as
 `X_target`. Set `target_source` to select a reference source by zero-based index
 or `target_partition` to select an independent reference partition. Independent
-references must be disjoint from fitting and evaluation. The names
+references must be physically disjoint from all fitting and evaluation samples,
+including held-out repetitions. The names
 `train`, `val`, `validation`, `test` and `all` cannot designate a reference.
 An unavailable required input raises an error before fitting.
 

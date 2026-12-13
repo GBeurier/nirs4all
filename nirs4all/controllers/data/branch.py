@@ -383,7 +383,7 @@ class BranchController(OperatorController):
 
         # Store branch contexts in custom dict for post-branch iteration
         existing_branches = context.custom.get("branch_contexts", [])
-        new_branch_contexts = self._multiply_branch_contexts(existing_branches, branch_contexts) if existing_branches else branch_contexts
+        new_branch_contexts = self._multiply_branch_contexts(existing_branches, branch_contexts, context.custom.get("cv_preprocessing")) if existing_branches else branch_contexts
 
         # Update context with branch contexts
         result_context = context.copy()
@@ -1490,7 +1490,7 @@ class BranchController(OperatorController):
 
         # Handle nested branching
         existing_branches = context.custom.get("branch_contexts", [])
-        new_branch_contexts = self._multiply_branch_contexts(existing_branches, branch_contexts) if existing_branches else branch_contexts
+        new_branch_contexts = self._multiply_branch_contexts(existing_branches, branch_contexts, context.custom.get("cv_preprocessing")) if existing_branches else branch_contexts
 
         # Update result context
         result_context = context.copy()
@@ -2138,9 +2138,12 @@ class BranchController(OperatorController):
     def _multiply_branch_contexts(
         self,
         existing: list[dict[str, Any]],
-        new: list[dict[str, Any]]
+        new: list[dict[str, Any]],
+        shared_plan: Any = None,
     ) -> list[dict[str, Any]]:
         """Multiply existing branch contexts with new branches (for nesting)."""
+        from nirs4all.pipeline.execution.preprocessing import FoldPreprocessing
+
         result = []
         flattened_id = 0
 
@@ -2156,6 +2159,17 @@ class BranchController(OperatorController):
                 child_context = child["context"]
 
                 combined_context = child_context.copy()
+                parent_plan = parent_context.custom.get("cv_preprocessing")
+                if isinstance(parent_plan, FoldPreprocessing):
+                    # Each Cartesian path needs its parent stages, followed by
+                    # the child's own stages without the common prefix.
+                    path = copy.deepcopy(parent_plan)
+                    child_plan = child_context.custom.get("cv_preprocessing")
+                    if child_plan is not None:
+                        common = len(shared_plan.replay.steps) if shared_plan is not None else 0
+                        for _, stage in child_plan.replay.steps[common:]:
+                            path.replay.steps.append((len(path.replay.steps) + 1, stage))
+                    combined_context.custom["cv_preprocessing"] = path
                 combined_branch_path = parent_branch_path + [child_id]
 
                 combined_context.selector = combined_context.selector.with_branch(

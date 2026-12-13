@@ -45,17 +45,18 @@ def _pipeline(*, keep_in_oof: bool) -> list[object]:
     ]
 
 
-def _oracle(features: np.ndarray, targets: np.ndarray, groups: np.ndarray, *, keep_in_oof: bool) -> tuple[float, float, int]:
-    """Fit the filter globally, then each fold's model only on kept rows of its group."""
+def _oracle(features: np.ndarray, targets: np.ndarray, groups: np.ndarray) -> tuple[float, float, int]:
+    """Fit the filter on each training cohort before fitting per-group models."""
     exclusion = YOutlierFilter(method="iqr", threshold=1.0)
     exclusion.fit(features[:96], targets[:96])
     kept_mask = exclusion.get_mask(features[:96], targets[:96])
     kept = set(np.flatnonzero(kept_mask).tolist())
     assert len(kept) == 95 and 3 not in kept
-    pool = list(range(96)) if keep_in_oof else sorted(kept)
+    pool = list(range(96))
     predictions: dict[int, float] = {}
     for train_positions, validation_positions in KFold(n_splits=3, shuffle=True, random_state=42).split(pool):
-        train = [pool[position] for position in train_positions if pool[position] in kept]
+        fold_filter = YOutlierFilter(method="iqr", threshold=1.0).fit(features[train_positions], targets[train_positions])
+        train = train_positions[fold_filter.get_mask(features[train_positions], targets[train_positions])]
         validation = [pool[position] for position in validation_positions]
         for group in ("A", "B"):
             local_train = [sample for sample in train if groups[sample] == group]
@@ -89,7 +90,7 @@ def test_exclude_then_metadata_branch_matches_per_group_oracle(
         monkeypatch.setenv("N4A_DAGML_CLI", str(cli))
 
     dataset, features, targets, groups = _case()
-    expected_cv, expected_test, expected_oof_rows = _oracle(features, targets, groups, keep_in_oof=keep_in_oof)
+    expected_cv, expected_test, expected_oof_rows = _oracle(features, targets, groups)
     if mechanism == "inprocess" and not keep_in_oof:
         # The historical grammar executes, but cv_best_score selects its best
         # group-local row rather than scoring the reassembled OOF universe.

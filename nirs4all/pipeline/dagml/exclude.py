@@ -201,11 +201,11 @@ def _resolve_exclude(pipeline: list[Any], spectro: Any) -> tuple[list[Any], list
     """Consume ALL ``exclude`` steps and return ``(pipeline_without_exclude, cv_pool, excluded)``.
 
     * **No exclude step** → ``(pipeline, full_train, set())``.
-    * **``keep_in_oof=False`` (default = legacy parity)** → dataset cleaning before CV: the filters
+    * **Fixed criteria without ``keep_in_oof``** → dataset cleaning before CV: the filters
       fit on the full train and the CV pool is the train universe MINUS the excluded ints, so
       excluded samples are absent from the folds (train AND validation) and the envelope, matching
       legacy (the splitter runs over ``include_excluded=False``).
-    * **``keep_in_oof=True`` (opt-in)** → the CV pool is the FULL train universe and ``excluded`` is
+    * **Learned filters or ``keep_in_oof=True``** → the CV pool is the FULL train universe and ``excluded`` is
       a :class:`FoldLocalExclusion`: each fold refits the filters on its own train rows and drops
       what they flag from that train only (validation keeps every sample, predicted in the OOF);
       the full-train fit marks the envelope and drives the refit.
@@ -233,7 +233,9 @@ def _resolve_exclude(pipeline: list[Any], spectro: Any) -> tuple[list[Any], list
         if sample_int != origin_int:
             children_by_origin.setdefault(origin_int, []).append(sample_int)
 
-    keep_in_oof = any(bool(step.get("keep_in_oof", False)) for step in exclude_steps)
+    from nirs4all.pipeline.execution.preprocessing import feature_step
+
+    keep_in_oof = any(step.get("keep_in_oof", False) or feature_step(step)[1] for step in exclude_steps)
     cascade_to_augmented = any(bool(step.get("cascade_to_augmented", True)) for step in exclude_steps)
     capture_charts = getattr(spectro, "_dagml_capture_exclusion_charts", False)
     chart_stages: list[tuple[list[int], str, bool]] | None = [] if capture_charts else None

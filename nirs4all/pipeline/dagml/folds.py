@@ -231,7 +231,9 @@ def lower_fold_file_holdout(pipeline: list[Any], spectro: Any) -> tuple[list[Any
 
 def _is_repetition_dataset(spectro: Any) -> bool:
     """True when the dataset declares a repetition column (sample-grain grouping of replicate rows)."""
-    return bool(getattr(spectro, "repetition", None))
+    from nirs4all.controllers.splitters.split import _repetition_column
+
+    return bool(_repetition_column(spectro))
 
 
 def _repetition_groups_for_pool(spectro: Any, pool: list[int]) -> np.ndarray:

@@ -54,8 +54,8 @@ def rows(result) -> dict[tuple[Any, ...], dict[str, Any]]:
     }
 
 
-def assert_lanes_agree(native_result, callback_result) -> None:
-    assert native_result.execution_lane == "native_methods"
+def assert_lanes_agree(native_result, callback_result, *, expected_lane="native_methods") -> None:
+    assert native_result.execution_lane == expected_lane
     assert callback_result.execution_lane == "host_callback"
     assert math.isclose(native_result.cv_best_score, callback_result.cv_best_score, rel_tol=TOLERANCE, abs_tol=TOLERANCE)
     # Selected variant and its refit row.
@@ -103,7 +103,6 @@ def _report_key(report: dict[str, Any]) -> tuple[Any, ...]:
         pytest.param(lambda: [roles.MSC(), KFold(3), {"model": roles.CPPLS(), "n_components": {"_range_": [1, 6, 2]}}], "y", {}, id="param-sweep"),
         pytest.param(lambda: [roles.SNV(), KFold(3), {"model": roles.CPPLS(), "n_components": {"_range_": [1, 6, 2]}}], "y", {"refit": {"top_k": 2}}, id="sweep-top-k"),
         pytest.param(lambda: [roles.SNV(), KFold(3), {"model": roles.CPPLS(n_components=3)}], "y", {"refit": False}, id="cv-only"),
-        pytest.param(lambda: [{"exclude": roles.YOutlierFilter(threshold=1.0)}, roles.SNV(), KFold(3), {"model": roles.CPPLS(n_components=3)}], "y", {}, id="host-resolved-exclude"),
         pytest.param(lambda: [roles.SNV(), KFold(3), {"model": roles.PLSLogistic(n_components=2)}], "classes", {}, id="classifier-probabilities"),
         pytest.param(lambda: [KFold(4), {"model": roles.PLSLDA(n_components=3)}], "classes", {}, id="classifier"),
     ],
@@ -114,6 +113,21 @@ def test_native_lane_matches_host_callback_lane(spectra, monkeypatch, pipeline, 
     native_result = run(pipeline(), dataset, monkeypatch, native_lane=True, **options)
     callback_result = run(pipeline(), dataset, monkeypatch, native_lane=False, **options)
     assert_lanes_agree(native_result, callback_result)
+
+
+def test_learned_exclusion_retains_validation_and_requires_fold_local_callback(spectra, monkeypatch):
+    X, y, *_ = spectra
+
+    def pipeline():
+        return [{"exclude": roles.YOutlierFilter(threshold=1.0)}, roles.SNV(), KFold(3), {"model": roles.CPPLS(n_components=3)}]
+
+    selected = run(pipeline(), (X, y), monkeypatch, native_lane=True)
+    callback = run(pipeline(), (X, y), monkeypatch, native_lane=False)
+    assert_lanes_agree(selected, callback, expected_lane="host_callback")
+    assert "excluded samples" in selected.per_dataset["array_dataset"]["execution_lane_reason"]
+    for fold, (_, validation) in enumerate(KFold(3).split(X)):
+        row = next(r for r in rows(selected).values() if r["partition"] == "val" and str(r["fold_id"]) == str(fold))
+        np.testing.assert_array_equal(row["sample_indices"], validation)
 
 
 def test_native_lane_runs_no_python_operator(spectra, monkeypatch):

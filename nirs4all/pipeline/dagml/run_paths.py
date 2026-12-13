@@ -18,6 +18,8 @@ import numpy as np
 from sklearn.base import BaseEstimator, RegressorMixin, TransformerMixin
 
 from nirs4all.api.result import RunResult
+from nirs4all.controllers.data.sample_augmentation import _augmentation_is_leakage_free, _augmentation_transformers
+from nirs4all.controllers.transforms.transformer import TransformerMixinController
 from nirs4all.core.metrics import eval_list, get_default_metrics, is_higher_better
 from nirs4all.data.ensemble_utils import EnsembleUtils
 from nirs4all.data.predictions import Predictions
@@ -32,8 +34,11 @@ from .folds import FoldLocalFolds, _build_folds, _build_group_folds, _is_repetit
 from .identity import mint_identity
 from .in_process_runner import run_cv_refit_bundle_router as run_cv_refit_bundle
 from .methods_lane import HOST_CALLBACK_LANE, lane_record, merge_lane_records, record_execution_lane, run_cv_refit_lane
+from .resolver import ordered_fold_children
 from .result import _frames_by_variant, _native_variant_config_map, _project_operator_sweep, _scores_to_run_result
 from .steps import _apply_model_params, _apply_plain_model_params, _assert_supported_operators, _is_split_step, _model_name, _split_pipeline, _supported_body_steps
+
+_operator_is_stateless = TransformerMixinController._is_stateless
 
 
 class DuplicationBranchMergeTransformer:
@@ -1317,10 +1322,15 @@ def _build_fold_local_prefix_views(
     feature_views: dict[str, tuple[Any, dict[int, int], set[int]]] = {}
     replay_stages: list[Any] = []
     base_spectro = copy.deepcopy(spectro)
+    shared_children = {int(child): int(origin) for child, origin in zip(
+        spectro.index_column("sample", {}), spectro.index_column("origin", {}), strict=True,
+    ) if child != origin}
     for fold_label, fold_train in passes:
         fold_ds = copy.deepcopy(base_spectro)
         fold_ds._indexer.update_by_filter({"partition": "train"}, {"partition": "hold"})  # noqa: SLF001
-        fold_ds._indexer.update_by_indices(list(fold_train), {"partition": "train"})  # noqa: SLF001
+        training = set(fold_train)
+        shared = [child for child, parent in shared_children.items() if parent in training]
+        fold_ds._indexer.update_by_indices([*fold_train, *shared], {"partition": "train"})
         fold_ds._invalidate_content_hash()  # noqa: SLF001
         before = {int(sample) for sample in fold_ds.index_column("sample", {})}
         stages = _materialize_augmentation_prefix(
@@ -1347,6 +1357,9 @@ def _build_fold_local_prefix_views(
             roots.append(root)
         local_ids: dict[int, int] = {}
         by_origin: dict[int, list[int]] = {}
+        for child in shared:
+            local_ids[child] = child
+            by_origin.setdefault(shared_children[child], []).append(child)
         if new_samples:
             # Master rows are identity/target placeholders only; all feature requests for this
             # regime are served from the selected fold copy by MaterializationResolver.
@@ -1562,89 +1575,6 @@ def _augmentation_label(aug_step: dict[str, Any]) -> str:
     return "+".join(type(transformer).__name__ for transformer in transformers) or "sample_augmentation"
 
 
-def _augmentation_transformers(aug_step: dict[str, Any]) -> list[Any]:
-    """The deserialized transformer instances of an augmentation step (mirrors the controller).
-
-    A transformer may be given bare or wrapped in a ``{"transformer": op, ...}`` dict (per-transformer
-    variation_scope); both forms resolve to the instance via ``deserialize_component``, exactly as
-    :meth:`SampleAugmentationController.execute` parses them.
-    """
-    from nirs4all.controllers.transforms.transformer import TransformerMixinController
-    from nirs4all.pipeline.config.component_serialization import deserialize_component
-
-    raw = aug_step["sample_augmentation"].get("transformers", [])
-    transformers = [deserialize_component(t["transformer"] if isinstance(t, dict) and "transformer" in t else t) for t in raw]
-    # Refuse X-only mixup before statelessness probing or row materialization.
-    for transformer in transformers:
-        TransformerMixinController.validate_target_preserving_operator(transformer)
-    return transformers
-
-
-def _operator_is_stateless(operator: Any) -> bool:
-    """Whether an augmentation transformer learns NO data-dependent state in ``fit``.
-
-    The first augmentation slice augments ONCE globally (before folds exist), so a transformer that
-    fits on the whole train partition would see future fold-validation rows. That is leakage-free ONLY
-    for STATELESS per-sample augmenters (Gaussian/multiplicative noise, scatter, baseline, spline,
-    wavelength warps — ``fit`` only seeds an RNG); a STATEFUL/SUPERVISED one (mixup storing neighbors,
-    a global-mean reference, a supervised transform) leaks. There is no declared marker on these
-    operators, so the signal is twofold and conservative:
-
-    * **supervised** — a ``requires_y`` tag (``_more_tags()``/``_tags``) means ``fit`` consumes y; reject.
-    * **fit-learned data state** — fit the transformer on two differently-distributed dummy datasets and
-      compare its post-fit attributes (sklearn fitted attrs ``*_`` + any ndarray, excluding the seeded
-      RNG). A transformer whose state varies with the fit data carries learned state (``X_fit_``,
-      ``global_mean_``, …) → stateful → reject. A clone is fit each time so no instance state is shared;
-      any error during the probe is treated as NOT stateless (fail closed).
-    """
-    from nirs4all.controllers.transforms.transformer import TransformerMixinController
-
-    if TransformerMixinController._requires_y(operator):  # noqa: SLF001 - reuse the supervised-tag check
-        return False
-    try:
-        from sklearn.base import clone
-
-        rng = np.random.default_rng(0)
-        probe_a = rng.normal(size=(24, 32))
-        probe_b = rng.normal(loc=8.0, scale=4.0, size=(24, 32))
-
-        def _fit_state(data: np.ndarray) -> dict[str, Any]:
-            fitted = clone(operator).fit(data)
-            return {name: value for name, value in vars(fitted).items() if (name.endswith("_") or isinstance(value, np.ndarray)) and not name.startswith("_")}
-
-        state_a, state_b = _fit_state(probe_a), _fit_state(probe_b)
-        for name in set(state_a) | set(state_b):
-            left, right = state_a.get(name), state_b.get(name)
-            if isinstance(left, np.ndarray) or isinstance(right, np.ndarray):
-                if not (left is not None and right is not None and np.array_equal(np.asarray(left), np.asarray(right))):
-                    return False
-            elif left != right:
-                return False
-    except Exception:  # noqa: BLE001 - any probe failure ⇒ cannot prove stateless ⇒ fail closed
-        return False
-    return True
-
-
-def _augmentation_is_leakage_free(aug_step: dict[str, Any]) -> bool:
-    """Whether a ``sample_augmentation`` step is safe to run as ONE GLOBAL pre-fold augmentation.
-
-    True (→ the GLOBAL path, #8) ONLY when neither leakage vector applies to global augmentation:
-
-    * the **balanced/supervised mode** (a ``balance`` key) is NOT used — it fits class/bin targets on
-      the whole train y, so the synthetic counts depend on the (future-fold-val-inclusive) label set;
-    * EVERY transformer is stateless (:func:`_operator_is_stateless`).
-
-    False (→ the FOLD-LOCAL path, #32) for a stateful/supervised/balanced augmentation: it is fit inside
-    each fold's train only (and a full-train refit pass), so it never sees a fold's validation rows. Both
-    paths are leakage-safe; this only routes which one :func:`_run_augmentation` uses.
-    """
-    config = aug_step["sample_augmentation"]
-    if "balance" in config:
-        return False
-    transformers = _augmentation_transformers(aug_step)
-    return bool(transformers) and all(_operator_is_stateless(transformer) for transformer in transformers)
-
-
 def _materialize_augmentation_prefix(
     prefix: list[Any], spectro: Any, context: Any | None = None,
     chart_snapshots: list[Any] | None = None,
@@ -1654,7 +1584,7 @@ def _materialize_augmentation_prefix(
     """Execute transforms and augmentation in public order, capturing prediction replay."""
     replay_stages: list[Any] = []
     pending: list[Any] = []
-    augmentation_index = 0
+    augmentation_index = len(chart_snapshots or [])
     transform_index = transform_offset
 
     def capture_transform(_step: Any, dataset: Any) -> None:
@@ -2016,8 +1946,21 @@ def _run_augmentation(pipeline: list[Any], spectro: Any, dataset_arg: str, cli: 
     aug_indices = [index for index, step in enumerate(pipeline) if _is_augmentation_step(step)]
     interleaved = aug_indices != list(range(aug_indices[0], aug_indices[-1] + 1))
     aug_steps = [pipeline[index] for index in aug_indices]
-    fold_local = not all(_augmentation_is_leakage_free(step) for step in aug_steps)
+    from nirs4all.pipeline.execution.preprocessing import feature_step
+
+    def learns(step: Any) -> bool:
+        if isinstance(step, dict) and isinstance(step.get("branch"), list):
+            return feature_step(step["branch"])[1]
+        return feature_step(step)[1]
+
+    # A learned prefix and its children belong to the same fold. The owner
+    # supplies a separate ordered feature view for every fit and final replay.
     aug_index, after_aug = aug_indices[0], aug_indices[-1] + 1
+    late_exclusion_length = _post_augmentation_exclusion_prefix_length(pipeline[after_aug:])
+    prefix_end = after_aug + late_exclusion_length
+    first_learned = next((i for i, step in enumerate(pipeline[:prefix_end]) if learns(step)), prefix_end)
+    fold_local = first_learned < prefix_end
+    learned_prefix = fold_local and (first_learned != aug_index or interleaved or late_exclusion_length > 0)
     from .detect import _is_exclude_step
 
     pre_aug_steps = pipeline[:aug_index]
@@ -2034,12 +1977,23 @@ def _run_augmentation(pipeline: list[Any], spectro: Any, dataset_arg: str, cli: 
         for step in pre_aug_steps
     )
     y_prefix_steps = [step for step in pre_aug_steps if isinstance(step, dict) and "y_processing" in step]
-    late_exclusion_length = _post_augmentation_exclusion_prefix_length(pipeline[after_aug:])
-    post_aug_steps = pipeline[after_aug + late_exclusion_length:]
+    post_aug_steps = pipeline[prefix_end:]
     materialized_early = bool((interleaved or late_exclusion_length) and not fold_local)
     if checkpoint_steps and materialized_early:
         raise DagMlUnsupported("sequential model checkpoints with ordered exclusion need distinct native fit views")
-    if materialized_early:
+    if learned_prefix:
+        # Stateless children preceding a learned step retain the same seeded
+        # spectra in every view. Scope all later materialization to the fold.
+        prefix_context, replay_stages = None, []
+        chart_transform_offset = 0
+        if first_learned > aug_index:
+            replay_stages = _materialize_augmentation_prefix(
+                pipeline[:first_learned], spectro, chart_snapshots=chart_snapshots, chart_transform_snapshots=chart_transform_snapshots,
+            )
+            chart_transform_offset = len(chart_transform_snapshots or {})
+        else:
+            first_learned = 0
+    elif materialized_early:
         replay_stages = _materialize_augmentation_prefix(
             pipeline[:after_aug + late_exclusion_length], spectro,
             chart_snapshots=chart_snapshots, chart_transform_snapshots=chart_transform_snapshots,
@@ -2111,12 +2065,19 @@ def _run_augmentation(pipeline: list[Any], spectro: Any, dataset_arg: str, cli: 
     # stateful case. `fold_children` keys the per-fold expansion; it is pickled for the adapter's resolver.
     fold_children: dict[str, dict[int, list[int]]] | None = None
     fold_feature_views: dict[str, tuple[Any, dict[int, int], set[int]]] | None = None
-    if fold_local and (interleaved or late_exclusion_length):
+    if learned_prefix:
         fold_children, augmentation_by_sample_int, fold_feature_views, fold_replay = _build_fold_local_prefix_views(
-            pipeline[aug_index:after_aug + late_exclusion_length], spectro, base_folds, base_train,
+            pipeline[first_learned:prefix_end], spectro, base_folds, base_train,
             prefix_context, chart_snapshots, chart_transform_snapshots, chart_transform_offset,
         )
         replay_stages.extend(fold_replay)
+        if first_learned > aug_index:
+            shared_label = "+".join(_augmentation_label(step) for step in pipeline[:first_learned] if _is_augmentation_step(step))
+            augmentation_by_sample_int.update({child: shared_label for child in fold_feature_views["refit"][1] if child not in augmentation_by_sample_int})
+        if any(view[2] for view in fold_feature_views.values()):
+            base_folds = FoldLocalFolds(
+                ([row for row in train if row not in fold_feature_views[f"fold{i}"][2]], val) for i, (train, val) in enumerate(base_folds)
+            )
     elif fold_local:
         fold_children, augmentation_by_sample_int = _build_fold_local_children(aug_steps, spectro, base_folds, base_train, prefix_context, chart_snapshots)
     elif interleaved and not materialized_early:
@@ -2201,8 +2162,7 @@ def _run_augmentation(pipeline: list[Any], spectro: Any, dataset_arg: str, cli: 
         else:
             excluded = (fold_feature_views[fold_label][2]
                         if fold_feature_views is not None and fold_label in fold_feature_views else set())
-            children = [sample for child_ids in fold_children.get(fold_label, {}).values()
-                        for sample in child_ids if origin_by_sample[sample] in train_set and sample not in excluded]
+            children = [sample for sample in ordered_fold_children(fold_children.get(fold_label, {})) if origin_by_sample[sample] in train_set and sample not in excluded]
         augmented_train_by_fold[fold_label] = [identity.to_wire(sample) for sample in children]
     for binding in dsl["data_bindings"][len(checkpoint_steps):]:
         binding.setdefault("view_policy", {}).update({
