@@ -169,3 +169,16 @@ def test_dipls_fold_replay_keeps_primary_source() -> None:
     target = n4m_fit_inputs(roles.DIPLS(), data, train, context)
     roles.DIPLS().fit(X, data.y({})[train].ravel(), **target)
     assert X.shape == target["X_target"].shape == (16, 3)
+
+
+def test_axis_density_round_trip() -> None:
+    data = SpectroDataset("axis")
+    data.add_samples(np.array([[1., 2., 3.]]), {"partition": "train"}, headers=["900", "1000", "1100"], header_unit="nm")
+    context = ExecutionContext().with_partition(None).with_processing([["raw"]])
+    for src, dst in [("nm", "cm-1"), ("cm-1", "nm")]:
+        op = roles.AxisUnitConversion(source_unit=src, target_unit=dst, spectral_density=True)
+        reference = op.fit(data.x({}), axis=data.float_headers(0)).fit_result_
+        context, _ = TransformerMixinController().execute(StepParser().parse(op), data, context, RuntimeContext(), mode="train")
+        assert data.header_unit(0) == dst
+        np.testing.assert_array_equal(data.float_headers(0), reference["axis"].ravel())
+    np.testing.assert_allclose(data.x({}), [[1, 2, 3]], rtol=1e-6)

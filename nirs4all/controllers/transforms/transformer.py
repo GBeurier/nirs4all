@@ -468,6 +468,7 @@ class TransformerMixinController(OperatorController):
         )
 
         fitted_transformers = []
+        output_axes: dict[int, tuple[list[str] | None, str | None]] = {}
         transformed_features_list: list[list[np.ndarray]] = []
         new_processing_names: list[list[str]] = []
         processing_names: list[list[str]] = []
@@ -630,6 +631,24 @@ class TransformerMixinController(OperatorController):
                 transformed_2d = transformer.transform(all_2d, wavelengths=wavelengths) if needs_wavelengths else transformer.transform(all_2d)
                 transformed_2d = normalize_transform_output(transformed_2d, operator_name)
 
+                if callable(role_inputs):
+                    result = getattr(transformer, "fit_result_", None)
+                    if result and {"axis", "axis_unit", "source_columns"}.intersection(result):
+                        headers = dataset.headers(sd_idx)
+                        unit = dataset.header_unit(sd_idx) if dataset.header_unit_recorded(sd_idx) else None
+                        # Methods already permuted X. Its output axis is in that order.
+                        if "axis" in result:
+                            headers = [str(x) for x in np.ravel(result["axis"])]
+                        elif "source_columns" in result and headers is not None:
+                            headers = [headers[i] for i in np.ravel(result["source_columns"])]
+                        if "axis_unit" in result:
+                            unit = str(np.ravel(result["axis_unit"])[0])
+                        if headers is not None and len(headers) != transformed_2d.shape[1]:
+                            raise ValueError("Methods output axis does not match the transformed width")
+                        if sd_idx in output_axes and output_axes[sd_idx] != (headers, unit):
+                            raise ValueError("Processings of the same source must share one spectral axis")
+                        output_axes[sd_idx] = (headers, unit)
+
                 # --- Post-transform NaN detection ---
                 if not had_nan_before and np.any(np.isnan(transformed_2d)):
                     n_new_nan = int(np.isnan(transformed_2d).sum())
@@ -673,9 +692,15 @@ class TransformerMixinController(OperatorController):
             new_processing_names.append(source_new_processing_names)
             processing_names.append(source_processing_names)
 
+        for source, (headers, unit) in output_axes.items():
+            if context.metadata.add_feature or len(processing_names[source]) != len(dataset.features_processings(source)):
+                if headers != dataset.headers(source) or unit != dataset.header_unit(source):
+                    raise ValueError("Changing the spectral axis requires replacing all processings of a source")
         context = self._apply_transformed_features(
             dataset, context, transformed_features_list, new_processing_names, processing_names
         )
+        for source, (headers, unit) in output_axes.items():
+            dataset._features.sources[source].set_headers(headers, unit)
 
         # print(dataset)
         return context, fitted_transformers
