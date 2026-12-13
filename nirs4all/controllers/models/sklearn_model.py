@@ -23,7 +23,7 @@ from nirs4all.controllers.registry import register_controller
 from nirs4all.core.logging import get_logger
 from nirs4all.pipeline.storage.artifacts.artifact_persistence import ArtifactMeta
 
-from ..models.base_model import BaseModelController
+from ..models.base_model import BaseModelController, n4m_fit_inputs
 from .factory import ModelFactory
 from .pipeline_cv import PrecomputedFoldSplitter, apply_pipeline_folds_to_aom_estimator
 from .utilities import ModelControllerUtils as ModelUtils
@@ -299,6 +299,7 @@ class SklearnModelController(BaseModelController):
         # task_type is injected by launch_training and conflicts with CatBoost's task_type (CPU/GPU)
         task_type = train_params.pop('task_type', None)
         sample_weight = train_params.pop('_sample_weight', None)
+        methods_fit = train_params.pop('_methods_fit', None)
         pipeline_fold_splitter: PrecomputedFoldSplitter | None = train_params.pop('_pipeline_fold_splitter_for_aom', None)
         pipeline_fold_policy = train_params.pop('_pipeline_fold_policy_for_aom', 'auto')
         pipeline_fold_unavailable_reason = train_params.pop('_pipeline_fold_unavailable_reason_for_aom', None)
@@ -331,7 +332,8 @@ class SklearnModelController(BaseModelController):
         )
 
         # Fit the model
-        self._fit_sklearn_model(trained_model, X_train, y_train, X_val, y_val, sample_weight=sample_weight)
+        fit_inputs = n4m_fit_inputs(trained_model, *methods_fit) if methods_fit is not None else None
+        self._fit_sklearn_model(trained_model, X_train, y_train, X_val, y_val, sample_weight=sample_weight, fit_inputs=fit_inputs)
 
         # Reset GPU memory AFTER training as well to free model's training buffers
         if reset_gpu:
@@ -346,6 +348,9 @@ class SklearnModelController(BaseModelController):
 
     def _supports_fit_sample_weight(self, model: Any) -> bool:
         """Return whether the estimator's fit signature accepts sample_weight."""
+        requirements = getattr(model, "fit_input_requirements", None)
+        if callable(requirements):
+            return requirements().get("sample_weight") in {"required", "optional"}
         with contextlib.suppress(TypeError, ValueError):
             return "sample_weight" in inspect.signature(model.fit).parameters
         return False
@@ -384,6 +389,7 @@ class SklearnModelController(BaseModelController):
         y_val: np.ndarray | None,
         *,
         sample_weight: np.ndarray | None = None,
+        fit_inputs: dict[str, Any] | None = None,
     ) -> None:
         """Fit the model, passing validation data to estimators that accept it.
 
@@ -401,6 +407,7 @@ class SklearnModelController(BaseModelController):
                 the estimator accepts them).
             y_val (Optional[np.ndarray]): Validation targets.
             sample_weight (Optional[np.ndarray]): Per-row training weights.
+            fit_inputs: Extra inputs resolved from the Methods fit manifest.
 
         Raises:
             ValueError: Re-raised (annotated when hyperparameter-related).
@@ -411,7 +418,7 @@ class SklearnModelController(BaseModelController):
         try:
             # Pass validation data to models that accept it (e.g. AOMPLSRegressor)
             fit_params = inspect.signature(trained_model.fit).parameters
-            fit_kwargs: dict[str, Any] = {}
+            fit_kwargs = dict(fit_inputs or {})
             if sample_weight is not None and 'sample_weight' in fit_params:
                 fit_kwargs["sample_weight"] = sample_weight
             if 'X_val' in fit_params and 'y_val' in fit_params and X_val is not None and y_val is not None:

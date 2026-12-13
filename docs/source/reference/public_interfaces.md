@@ -400,6 +400,27 @@ Use the exact Methods IDs `n4m:preprocessing.scatter.vsn` and
 transforms. The `n4m.VSN` alias selects the correlation-weighted role when
 given `eps`, and the Rabatel VSN role when given `compat`.
 
+### Methods fit inputs in Python controllers
+
+The Python transformer and model controllers read declared Methods fit inputs
+from the current fit rows. They use numeric feature headers for `axis`, source
+widths for `blocks`, dataset group IDs for `groups`, and fit-influence
+weights for `sample_weight`. The bridge restricts validation fold IDs to the
+fit rows and preserves their original fold numbers.
+
+A step can declare `fit_inputs` beside `model` or `preprocessing`. For example,
+`{"fit_inputs": {"external_parameter": "temperature"}}` reads that metadata
+column in fit-row order. A `groups` declaration can name a different metadata
+column. Use `{"fit_inputs": {"feature_groups": [0, 0, 1, 1]}}` for a static
+feature partition. A feature-group column can also hold the same list on every
+fit row.
+
+With two aligned sources the controller can provide the other source as
+`X_target`. Set `target_source` to select a reference source by zero-based index
+or `target_partition` to select an independent reference partition. Independent
+references must be disjoint from the fit rows and held-out test partition.
+An unavailable required input raises an error before fitting.
+
 ### Native Methods lane of the general profile
 
 Under the general DAG profile, a campaign whose steps are all generic n4m role

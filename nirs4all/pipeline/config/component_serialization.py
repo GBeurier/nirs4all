@@ -23,7 +23,7 @@ class _Scope(Enum):
     BRANCHES = "branches"
 
 
-_DESCRIPTIVE_KEYS = frozenset({"name", "description", "metadata", "_metadata_", "_tags_"})
+_DESCRIPTIVE_KEYS = frozenset({"name", "description", "metadata", "_metadata_", "_tags_", "fit_inputs"})
 _ARGUMENT_KEYS = frozenset({"params", "args", "_grid_", "_zip_"})
 _COMPONENT_KEYS = ("class", "function", "instance")
 _SEPARATION_KEYS = frozenset({"by_tag", "by_metadata", "by_filter", "by_source"})

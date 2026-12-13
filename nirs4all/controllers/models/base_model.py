@@ -15,7 +15,7 @@ Key features:
 import copy
 import multiprocessing
 from abc import ABC, abstractmethod
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from typing import TYPE_CHECKING, Any, Optional, Union, cast
 
 import numpy as np
@@ -29,7 +29,7 @@ from nirs4all.core.task_type import TaskType
 from nirs4all.data.ensemble_utils import EnsembleUtils
 from nirs4all.data.fit_influence import FitInfluencePolicy, FitInfluenceResolution, resolve_fit_influence
 from nirs4all.data.predictions import Predictions
-from nirs4all.pipeline.config.context import ExecutionPhase
+from nirs4all.pipeline.config.context import ExecutionContext, ExecutionPhase
 from nirs4all.pipeline.storage.artifacts.artifact_persistence import ArtifactMeta
 
 from ...optimization.optuna import FinetuneResult, OptunaManager
@@ -46,9 +46,131 @@ from .pipeline_cv import is_aom_estimator, make_pipeline_fold_splitter
 if TYPE_CHECKING:
     from nirs4all.data.dataset import SpectroDataset
     from nirs4all.data.types import Layout
-    from nirs4all.pipeline.config.context import ExecutionContext, RuntimeContext
+    from nirs4all.pipeline.config.context import RuntimeContext
     from nirs4all.pipeline.runner import PipelineRunner
     from nirs4all.pipeline.steps.parser import ParsedStep
+
+
+def n4m_fit_inputs(
+    operator: Any,
+    dataset: 'SpectroDataset',
+    fit_ids: Sequence[int] | np.ndarray,
+    context: ExecutionContext,
+) -> dict[str, Any]:
+    """Resolve Methods fit inputs in the order of the stored sample IDs in X.
+
+    The controllers pass step-level `fit_inputs` and the current source,
+    processing, or fit-influence weights through the local execution context.
+    """
+    requirements = operator.fit_input_requirements()
+    declared = context.custom.get("fit_inputs", {})
+    if not isinstance(declared, Mapping):
+        raise ValueError("Methods fit_inputs must be a mapping")
+    source = context.custom.get("_current_source_idx")
+    processing = context.custom.get("_methods_processing")
+    selected_sources = range(dataset.n_sources) if source is None else (source,)
+    ids = [int(sample) for sample in fit_ids]
+    method = getattr(operator, "_method_id", type(operator).__name__)
+    result: dict[str, Any] = {}
+    validation_fold = getattr(operator, "validation_fold", None)
+    if validation_fold is not None and requirements.get("fold_ids") == "optional":
+        requirements["fold_ids"] = "required" if validation_fold >= 0 else "none"
+
+    for name, need in requirements.items():
+        if need == "none" or name in {"y", "labels"}:
+            continue
+        value: Any = None
+        if name == "axis":
+            axes = []
+            for idx in selected_sources:
+                try:
+                    headers = dataset.float_headers(idx)
+                except ValueError:
+                    break
+                if headers.size == 0 or not np.isfinite(headers).all():
+                    break
+                repeats = len(dataset.features_processings(idx)) if processing is None else 1
+                axes.append(np.repeat(headers, repeats) if context.selector.layout == "2d_interleaved" else np.tile(headers, repeats))
+            if axes and len(axes) == len(selected_sources):
+                value = np.concatenate(axes)
+        elif name == "blocks":
+            widths = dataset.num_features
+            value = declared.get("blocks")
+            if value is None and source is None and isinstance(widths, list):
+                value = [width * len(dataset.features_processings(idx)) for idx, width in enumerate(widths)]
+        elif name in {"groups", "external_parameter", "feature_groups"}:
+            value = declared.get(name)
+            if isinstance(value, str):
+                if value not in dataset.metadata_columns:
+                    raise ValueError(f"{method} fit input {name!r} refers to missing metadata column {value!r}")
+                origins = dataset._indexer.get_origins_for_samples(ids)
+                value = dataset._metadata.get_column(value, np.asarray(origins, dtype=int))
+                if name == "feature_groups":
+                    if not len(value) or np.ndim(value[0]) != 1 or any(not np.array_equal(row, value[0]) for row in value):
+                        raise ValueError(f"{method} needs the same per-feature group IDs on each fit row")
+                    value = value[0]
+            elif name == "groups" and value is None:
+                selector = {"sample": ids}
+                indexed_groups = dict(zip(
+                    dataset.index_column("sample", selector), dataset.index_column("group", selector), strict=True,
+                ))
+                value = [indexed_groups.get(sample) for sample in ids]
+                if any(group is None for group in value):
+                    value = None
+            if name in {"groups", "external_parameter"} and value is not None and np.shape(value) != (len(ids),):
+                raise ValueError(f"{method} fit input {name!r} needs one value per fit row")
+            if name == "groups" and value is not None:
+                labels = {group: code for code, group in enumerate(dict.fromkeys(value))}
+                value = np.asarray([labels[group] for group in value], dtype=np.int32)
+        elif name == "fold_ids":
+            folds = getattr(dataset, "_nirs4all_aom_pipeline_folds", None) or dataset.folds
+            origins = dataset._indexer.get_origins_for_samples(ids) if folds else []
+            active = set(ids) | set(origins)
+            by_row: dict[int | None, int] = {}
+            for fold, (_, validation) in enumerate(folds):
+                for sample in active.intersection(validation):
+                    by_row[sample] = fold if sample not in by_row else -1
+            assignment = [by_row.get(sample, by_row.get(origin, -1)) for sample, origin in zip(ids, origins, strict=False)]
+            partitions = set(assignment)
+            if len(partitions) >= 2 and -1 not in partitions and (validation_fold is None or validation_fold in partitions):
+                value = np.asarray(assignment, dtype=np.int32)
+        elif name == "sample_weight":
+            value = context.custom.get("_methods_sample_weight")
+        elif name == "X_target":
+            target_partition = declared.get("target_partition")
+            target_source = declared.get("target_source")
+            if target_partition is not None:
+                if target_partition in {"train", "test", "all"}:
+                    raise ValueError(f"{method} needs a separate target reference partition")
+                target_ids = dataset._indexer.x_indices({"partition": target_partition}, include_augmented=False).tolist()
+                if set(target_ids).intersection(dataset._indexer.get_origins_for_samples(ids)):
+                    raise ValueError(f"{method} target reference partition overlaps the fit rows")
+            else:
+                target_ids = ids
+                if target_source is None and dataset.n_sources == 2:
+                    target_source = 1 - (source or 0)
+                if target_source is not None and target_source == (source or 0):
+                    raise ValueError(f"{method} needs a different source for paired X_target")
+            if target_source is not None and (type(target_source) is not int or not 0 <= target_source < dataset.n_sources):
+                raise ValueError(f"{method} target_source must identify an available source")
+            if target_ids and (target_partition is not None or target_source is not None):
+                chosen_source = target_source if target_source is not None else source
+                layout = "3d" if processing is not None else context.selector.layout
+                value = dataset.x_rows(target_ids, layout=cast('Layout', layout), concat_source=chosen_source is None)
+                if isinstance(value, list):
+                    value = value[chosen_source or 0]
+                if processing is not None:
+                    value = value[:, processing, :]
+                elif value.ndim > 2:
+                    value = value.reshape(len(value), -1)
+        else:
+            value = declared.get(name)
+        if value is not None:
+            result[name] = value
+        elif need == "required":
+            raise ValueError(f"{method} requires Methods fit input {name!r}, but it is unavailable for the fit rows")
+    return result
+
 
 class BaseModelController(OperatorController, ABC):
     """Abstract base controller for machine learning model training and prediction.
@@ -701,6 +823,19 @@ class BaseModelController(OperatorController, ABC):
             task_type_str = runtime_context.target_model.get('task_type', 'regression')
             dataset.set_task_type(task_type_str)
 
+        # A paired target source supplies fit metadata. The predictor uses the primary source.
+        original_context = context
+        requirements = getattr(operator, "fit_input_requirements", None)
+        if callable(requirements) and requirements().get("X_target") in {"required", "optional"}:
+            inputs = model_config.get("fit_inputs", {})
+            if not isinstance(inputs, Mapping):
+                raise ValueError("Methods fit_inputs must be a mapping")
+            if (context.custom.get("_current_source_idx") is None
+                    and not inputs.get("target_partition")
+                    and (dataset.n_sources == 2 or inputs.get("target_source") is not None)):
+                context = context.copy()
+                context.custom["_current_source_idx"] = 0
+
         X_train, y_train, X_test, y_test, y_train_unscaled, y_test_unscaled = self.get_xy(dataset, context)
 
         # --- NA guard for model inputs --- (may replace NaNs in X per na_policy)
@@ -721,12 +856,15 @@ class BaseModelController(OperatorController, ABC):
         if self.verbose > 0:
             logger.debug(f"Model config: {model_config}")
 
-        return self._dispatch_execution(
+        updated_context, artifacts = self._dispatch_execution(
             dataset, model_config, context, runtime_context, prediction_store,
             X_train, y_train, X_test, y_test, y_train_unscaled, y_test_unscaled, folds,
             loaded_binaries, mode,
             train_sample_ids=train_sample_ids, test_sample_ids=test_sample_ids
         )
+        if context is not original_context:
+            updated_context.custom.pop("_current_source_idx", None)
+        return updated_context, artifacts
 
     def _check_na_inputs(
         self,
@@ -1470,7 +1608,7 @@ class BaseModelController(OperatorController, ABC):
             trained_model = self._build_and_train_model(
                 dataset, model_config, context, runtime_context, identifiers,
                 fit_train, y_train, fit_val, y_val, fit_test, best_params, train_indices,
-                pipeline_folds=pipeline_folds,
+                pipeline_folds=pipeline_folds, train_sample_ids=train_sample_ids,
             )
             if replay is not None:
                 trained_model = FoldPreprocessedModel(trained_model, replay)
@@ -1549,7 +1687,7 @@ class BaseModelController(OperatorController, ABC):
     def _build_and_train_model(
         self, dataset, model_config, context, runtime_context, identifiers,
         X_train, y_train, X_val, y_val, X_test, best_params, train_indices,
-        pipeline_folds=None,
+        pipeline_folds=None, train_sample_ids=None,
     ):
         """Build a fresh model, optionally warm-start it (refit), and train it.
 
@@ -1610,7 +1748,8 @@ class BaseModelController(OperatorController, ABC):
         train_params.pop('fit_influence', None)
         train_params['task_type'] = dataset.task_type
         pipeline_cv_policy = train_params.pop('use_pipeline_folds_for_aom', 'auto')
-        use_pipeline_cv_for_aom = is_aom_estimator(model)
+        methods_role = callable(getattr(model, "fit_input_requirements", None))
+        use_pipeline_cv_for_aom = not methods_role and is_aom_estimator(model)
         if use_pipeline_cv_for_aom:
             train_params['_pipeline_fold_policy_for_aom'] = pipeline_cv_policy
         fit_influence_manifest = None
@@ -1654,6 +1793,23 @@ class BaseModelController(OperatorController, ABC):
                 )
         if use_pipeline_cv_for_aom:
             train_params['_pipeline_fold_unavailable_reason_for_aom'] = pipeline_cv_unavailable_reason
+
+        if methods_role:
+            if train_sample_ids is None:
+                train_sample_ids, _ = self._get_partition_sample_indices(dataset, context, "train", include_augmented=True)
+            fit_ids = np.asarray(train_sample_ids)
+            if train_indices is not None:
+                fit_ids = fit_ids[train_indices]
+            if fit_influence is not None and resolution.resample_indices is not None:
+                fit_ids = fit_ids[resolution.resample_indices]
+            if len(fit_ids) != len(X_train_prep):
+                raise ValueError("Methods fit row IDs do not align with the training matrix")
+            fit_context = ExecutionContext(selector=context.selector, custom={
+                **context.custom,
+                "fit_inputs": model_config.get("fit_inputs", {}),
+                "_methods_sample_weight": train_params.pop("_sample_weight", None),
+            })
+            train_params["_methods_fit"] = (dataset, fit_ids, fit_context)
 
         trained_model = self._train_model(
             model, X_train_prep, y_train_prep, X_val_prep, y_val_prep,

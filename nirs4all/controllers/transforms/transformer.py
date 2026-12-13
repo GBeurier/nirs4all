@@ -3,6 +3,7 @@ from typing import TYPE_CHECKING, Any, Optional
 from sklearn.base import TransformerMixin
 
 from nirs4all.controllers.controller import OperatorController
+from nirs4all.controllers.models.base_model import n4m_fit_inputs
 from nirs4all.controllers.registry import register_controller
 from nirs4all.core.exceptions import NAError
 from nirs4all.operators.base import SpectraTransformerMixin
@@ -109,6 +110,11 @@ class TransformerMixinController(OperatorController):
         Some selectors permit unsupervised callbacks, so their own tags do not
         require y even when the chosen scorer or nested model needs it.
         """
+        requirements = getattr(operator, "fit_input_requirements", None)
+        if callable(requirements):
+            needs = requirements()
+            if needs.get("y") == "required" or needs.get("labels") == "required":
+                return True
         if TransformerMixinController._requires_y(operator):
             return True
         estimator = getattr(operator, "estimator", None)
@@ -344,6 +350,18 @@ class TransformerMixinController(OperatorController):
         return np.asarray(y_fit.ravel())
 
     @staticmethod
+    def _methods_transform_inputs(
+        operator: Any, dataset: 'SpectroDataset', fit_ids: np.ndarray,
+        declared_inputs: Any, source: int, processing: int,
+    ) -> dict[str, Any]:
+        fit_context = ExecutionContext(custom={
+            "fit_inputs": declared_inputs,
+            "_current_source_idx": source,
+            "_methods_processing": processing,
+        })
+        return n4m_fit_inputs(operator, dataset, fit_ids, fit_context)
+
+    @staticmethod
     def _apply_transformed_features(
         dataset: 'SpectroDataset',
         context: ExecutionContext,
@@ -369,6 +387,8 @@ class TransformerMixinController(OperatorController):
             The updated execution context.
         """
         for sd_idx, (source_features, src_new_processing_names) in enumerate(zip(transformed_features_list, new_processing_names, strict=False)):
+            if not source_features:
+                continue
             if context.metadata.add_feature:
                 dataset.add_features(source_features, src_new_processing_names, source=sd_idx)
                 # Update processing in context (requires creating new list)
@@ -418,12 +438,14 @@ class TransformerMixinController(OperatorController):
 
         # Extract step-level options from step configuration
         fit_on_all, na_policy, fill_value = self._resolve_transform_options(step_info)
+        declared_inputs = step_info.original_step.get("fit_inputs", {}) if isinstance(step_info.original_step, dict) else {}
+        role_inputs = getattr(op, "fit_input_requirements", None)
 
         # Check if we're in sample augmentation mode
         if context.metadata.augment_sample and mode not in ["predict", "explain"]:
             return self._execute_for_sample_augmentation(
                 op, dataset, context, runtime_context, mode, loaded_binaries, prediction_store,
-                fit_on_all=fit_on_all
+                fit_on_all=fit_on_all, declared_inputs=declared_inputs,
             )
 
         # Normal or feature augmentation execution (existing code)
@@ -440,9 +462,9 @@ class TransformerMixinController(OperatorController):
         )
 
         fitted_transformers = []
-        transformed_features_list = []
-        new_processing_names = []
-        processing_names = []
+        transformed_features_list: list[list[np.ndarray]] = []
+        new_processing_names: list[list[str]] = []
+        processing_names: list[list[str]] = []
 
         # Note: We use runtime_context.next_processing_index() to track processing counter
         # across all sources for unique artifact IDs. This ensures each (source, processing)
@@ -457,9 +479,22 @@ class TransformerMixinController(OperatorController):
         if requires_y:
             # Get target values for fitting
             y_fit = self._compute_y_fit(dataset, context, fit_on_all)
+        fit_selector = context.selector if fit_on_all else context.selector.with_partition("train")
+        fit_ids = dataset._indexer.x_indices(fit_selector) if callable(role_inputs) and mode not in {"predict", "explain"} else None
+        reference_source = None
+        if callable(role_inputs) and role_inputs().get("X_target") in {"required", "optional"}:
+            if not isinstance(declared_inputs, dict):
+                raise ValueError("Methods fit_inputs must be a mapping")
+            if "target_partition" not in declared_inputs:
+                reference_source = declared_inputs.get("target_source")
 
         # Loop through each data source
         for sd_idx, (fit_x, all_x) in enumerate(zip(fit_data, all_data, strict=False)):
+            if sd_idx == reference_source:
+                transformed_features_list.append([])
+                new_processing_names.append([])
+                processing_names.append([])
+                continue
             # print(f"Processing source {sd_idx}: fit shape {fit_x.shape}, all shape {all_x.shape}")
 
             # Extract wavelengths for this source if needed
@@ -563,6 +598,10 @@ class TransformerMixinController(OperatorController):
                 else:
                     new_operator_name = f"{operator_name}_{runtime_context.next_op()}"
 
+                    fit_kwargs: dict[str, Any] = {}
+                    if fit_ids is not None:
+                        fit_kwargs = self._methods_transform_inputs(op, dataset, fit_ids, declared_inputs, sd_idx, processing_idx)
+
                     # --- Check-before-fit: reuse cached fitted transformer ---
                     cached_transformer = self._try_cache_lookup(
                         runtime_context=runtime_context,
@@ -572,19 +611,15 @@ class TransformerMixinController(OperatorController):
                         source_index=sd_idx,
                         operator=op,
                         fit_on_all=fit_on_all,
+                        fit_inputs=fit_kwargs if fit_ids is not None else None,
                     )
                     if cached_transformer is not None:
                         transformer = cached_transformer
                     else:
                         transformer = clone(op)
-                        if needs_wavelengths and requires_y:
-                            transformer.fit(fit_2d, y_fit, wavelengths=wavelengths)
-                        elif needs_wavelengths:
-                            transformer.fit(fit_2d, wavelengths=wavelengths)
-                        elif requires_y:
-                            transformer.fit(fit_2d, y_fit)
-                        else:
-                            transformer.fit(fit_2d)
+                        if needs_wavelengths:
+                            fit_kwargs["wavelengths"] = wavelengths
+                        transformer.fit(fit_2d, *((y_fit,) if requires_y else ()), **fit_kwargs)
 
                 transformed_2d = transformer.transform(all_2d, wavelengths=wavelengths) if needs_wavelengths else transformer.transform(all_2d)
                 transformed_2d = normalize_transform_output(transformed_2d, operator_name)
@@ -614,7 +649,7 @@ class TransformerMixinController(OperatorController):
                     if cached_transformer is not None:
                         input_data_hash = None
                     else:
-                        input_data_hash = self._fit_cache_hash(op, dataset, context, fit_on_all)
+                        input_data_hash = self._fit_cache_hash(op, dataset, context, fit_on_all, fit_kwargs if fit_ids is not None else None)
                     artifact = self._persist_transformer(
                         runtime_context=runtime_context,
                         transformer=transformer,
@@ -704,6 +739,8 @@ class TransformerMixinController(OperatorController):
         wavelengths_cache: dict,
         fitted_transformers_cache: dict,
         fitted_transformers: list,
+        fit_ids: np.ndarray | None = None,
+        declared_inputs: Any = None,
     ) -> None:
         """Pre-fit one transformer per (source, processing) and persist on train.
 
@@ -728,6 +765,8 @@ class TransformerMixinController(OperatorController):
             wavelengths_cache: Per-source wavelength cache (mutated).
             fitted_transformers_cache: Per-(source, processing) transformer cache (mutated).
             fitted_transformers: Accumulator of persisted artifacts (mutated).
+            fit_ids: Fit row identities when the operator declares Methods inputs.
+            declared_inputs: Fit input declarations from the step.
         """
         for source_idx in range(n_sources):
             # Extract wavelengths for this source if needed
@@ -743,14 +782,12 @@ class TransformerMixinController(OperatorController):
                 cache_key = (source_idx, proc_idx)
                 transformer = clone(operator)
                 fit_proc_data = fit_data[source_idx][:, proc_idx, :]
-                if needs_wavelengths and requires_y:
-                    transformer.fit(fit_proc_data, y_fit, wavelengths=wavelengths)
-                elif needs_wavelengths:
-                    transformer.fit(fit_proc_data, wavelengths=wavelengths)
-                elif requires_y:
-                    transformer.fit(fit_proc_data, y_fit)
-                else:
-                    transformer.fit(fit_proc_data)
+                fit_kwargs = self._methods_transform_inputs(
+                    transformer, dataset, fit_ids, declared_inputs, source_idx, proc_idx,
+                ) if fit_ids is not None else {}
+                if needs_wavelengths:
+                    fit_kwargs["wavelengths"] = wavelengths
+                transformer.fit(fit_proc_data, *((y_fit,) if requires_y else ()), **fit_kwargs)
                 fitted_transformers_cache[cache_key] = transformer
 
                 # Save a single transformer binary per source/processing (not per sample)
@@ -915,7 +952,8 @@ class TransformerMixinController(OperatorController):
         mode: str,
         loaded_binaries: list[tuple[str, Any]] | None,
         prediction_store: Any | None,
-        fit_on_all: bool = False
+        fit_on_all: bool = False,
+        declared_inputs: Any = None,
     ) -> tuple[ExecutionContext, list]:
         """
         Apply transformer to origin samples and add augmented samples.
@@ -935,6 +973,7 @@ class TransformerMixinController(OperatorController):
             loaded_binaries: Pre-loaded binaries for predict/explain mode
             prediction_store: Not used
             fit_on_all: If True, fit transformer on all data instead of train only
+            declared_inputs: Fit input declarations from the step.
         """
         target_sample_ids = context.metadata.target_samples
         if not target_sample_ids:
@@ -975,11 +1014,13 @@ class TransformerMixinController(OperatorController):
             # This can happen if some target_sample_ids don't exist or are filtered out
             return self._execute_for_sample_augmentation_sequential(
                 operator, dataset, context, runtime_context, mode, loaded_binaries, prediction_store,
-                fit_on_all=fit_on_all
+                fit_on_all=fit_on_all, declared_inputs=declared_inputs,
             )
 
         # Pre-fit and cache transformers for each source/processing combination (once!)
         if mode not in ["predict", "explain"] and fit_data:
+            fit_selector = context.selector if fit_on_all else context.selector.with_partition("train")
+            fit_ids = dataset._indexer.x_indices(fit_selector, include_augmented=False) if callable(getattr(operator, "fit_input_requirements", None)) else None
             self._prefit_sample_aug_transformers(
                 operator=operator,
                 dataset=dataset,
@@ -996,6 +1037,8 @@ class TransformerMixinController(OperatorController):
                 wavelengths_cache=wavelengths_cache,
                 fitted_transformers_cache=fitted_transformers_cache,
                 fitted_transformers=fitted_transformers,
+                fit_ids=fit_ids,
+                declared_inputs=declared_inputs,
             )
 
         # Batch transform all samples per source/processing
@@ -1030,7 +1073,8 @@ class TransformerMixinController(OperatorController):
         mode: str,
         loaded_binaries: list[tuple[str, Any]] | None,
         prediction_store: Any | None,
-        fit_on_all: bool = False
+        fit_on_all: bool = False,
+        declared_inputs: Any = None,
     ) -> tuple[ExecutionContext, list]:
         """
         Fallback sequential implementation for sample augmentation.
@@ -1045,6 +1089,7 @@ class TransformerMixinController(OperatorController):
             loaded_binaries: Pre-loaded binaries for predict/explain mode
             prediction_store: Not used
             fit_on_all: If True, fit transformer on all data instead of train only
+            declared_inputs: Fit input declarations from the step.
         """
         target_sample_ids = context.metadata.target_samples
         if not target_sample_ids:
@@ -1064,6 +1109,7 @@ class TransformerMixinController(OperatorController):
         # Get data for fitting (if not in predict/explain mode)
         fit_data = None
         y_fit = None
+        fit_ids = None
         if mode not in ["predict", "explain"]:
             if fit_on_all:
                 # Fit on all data (unsupervised preprocessing)
@@ -1073,6 +1119,8 @@ class TransformerMixinController(OperatorController):
                 train_context = context.with_partition("train")
                 fit_selector = train_context.selector.with_augmented(False)
             fit_data = dataset.x(fit_selector, "3d", concat_source=False)
+            if callable(getattr(operator, "fit_input_requirements", None)):
+                fit_ids = dataset._indexer.x_indices(fit_selector, include_augmented=False)
             if not isinstance(fit_data, list):
                 fit_data = [fit_data]
 
@@ -1143,14 +1191,12 @@ class TransformerMixinController(OperatorController):
                         transformer = clone(operator)
                         if fit_data:
                             fit_proc_data = fit_data[source_idx][:, proc_idx, :]
-                            if needs_wavelengths and requires_y:
-                                transformer.fit(fit_proc_data, y_fit, wavelengths=wavelengths)
-                            elif needs_wavelengths:
-                                transformer.fit(fit_proc_data, wavelengths=wavelengths)
-                            elif requires_y:
-                                transformer.fit(fit_proc_data, y_fit)
-                            else:
-                                transformer.fit(fit_proc_data)
+                            fit_kwargs = self._methods_transform_inputs(
+                                transformer, dataset, fit_ids, declared_inputs, source_idx, proc_idx,
+                            ) if fit_ids is not None else {}
+                            if needs_wavelengths:
+                                fit_kwargs["wavelengths"] = wavelengths
+                            transformer.fit(fit_proc_data, *((y_fit,) if requires_y else ()), **fit_kwargs)
                         fitted_transformers_cache[cache_key] = transformer
 
                         # Save transformer binary once
@@ -1222,13 +1268,18 @@ class TransformerMixinController(OperatorController):
         canonical = ";".join(f"{k}={repr(v)}" for k, v in sorted(params.items()))
         return hashlib.sha256(canonical.encode()).hexdigest()[:16]
 
-    def _fit_cache_hash(self, operator: Any, dataset: 'SpectroDataset', context: ExecutionContext, fit_on_all: bool = False) -> str:
+    def _fit_cache_hash(
+        self, operator: Any, dataset: 'SpectroDataset', context: ExecutionContext, fit_on_all: bool = False,
+        fit_inputs: dict[str, Any] | None = None,
+    ) -> str:
         """Identify the operator parameters, data and fitting cohort used by a cached fit."""
         if operator is None:
             return str(dataset.content_hash())
+        from joblib import hash as joblib_hash
+        if fit_inputs is not None:
+            return str(joblib_hash((self._fit_cache_hash(operator, dataset, context, fit_on_all), fit_inputs)))
         if self._is_stateless(operator):
             return self._compute_operator_params_hash(operator)
-        from joblib import hash as joblib_hash
         return str(joblib_hash((
             operator.get_params(deep=True), dataset.content_hash(), fit_on_all,
             context.custom.get("sample_partition"), context.custom.get("cv_fit_indices"),
@@ -1243,6 +1294,7 @@ class TransformerMixinController(OperatorController):
         source_index: int,
         operator: Any = None,
         fit_on_all: bool = False,
+        fit_inputs: dict[str, Any] | None = None,
     ) -> Any | None:
         """Check the artifact registry for a previously fitted transformer with the same chain and data.
 
@@ -1302,7 +1354,7 @@ class TransformerMixinController(OperatorController):
 
         # For stateless operators, use params hash instead of data hash
         stateless = operator is not None and self._is_stateless(operator)
-        lookup_hash = self._fit_cache_hash(operator, dataset, context, fit_on_all)
+        lookup_hash = self._fit_cache_hash(operator, dataset, context, fit_on_all, fit_inputs)
 
         # Lookup
         record = registry.get_by_chain_and_data(chain_path, lookup_hash)
