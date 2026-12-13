@@ -41,7 +41,7 @@ import contextlib
 from nirs4all.pipeline.storage.artifacts.types import ArtifactType
 
 from .components import IndexNormalizer, ModelIdentifierGenerator, PartitionScores, PredictionDataAssembler, PredictionTransformer, ScoreCalculator
-from .pipeline_cv import is_aom_estimator, make_pipeline_fold_splitter
+from .pipeline_cv import is_aom_estimator, make_pipeline_fold_splitter, pipeline_cv_policy_enabled, pipeline_cv_policy_required
 
 if TYPE_CHECKING:
     from nirs4all.data.dataset import SpectroDataset
@@ -72,10 +72,6 @@ def n4m_fit_inputs(
     ids = [int(sample) for sample in fit_ids]
     method = getattr(operator, "_method_id", type(operator).__name__)
     result: dict[str, Any] = {}
-    validation_fold = getattr(operator, "validation_fold", None)
-    if validation_fold is not None and requirements.get("fold_ids") == "optional":
-        requirements["fold_ids"] = "required" if validation_fold >= 0 else "none"
-
     for name, need in requirements.items():
         if need == "none" or name in {"y", "labels"}:
             continue
@@ -94,6 +90,9 @@ def n4m_fit_inputs(
             if axes and len(axes) == len(selected_sources):
                 value = np.concatenate(axes)
         elif name == "blocks":
+            layout = context.selector.layout
+            if source is None and dataset.n_sources > 1 and (layout == "3d_transpose" or (layout == "3d" and len(dataset.features_processings(0)) > 1)):
+                raise ValueError(f"{method} blocks require a source-contiguous layout")
             widths = dataset.num_features
             value = declared.get("blocks")
             if value is None and source is None and isinstance(widths, list):
@@ -123,17 +122,35 @@ def n4m_fit_inputs(
                 labels = {group: code for code, group in enumerate(dict.fromkeys(value))}
                 value = np.asarray([labels[group] for group in value], dtype=np.int32)
         elif name == "fold_ids":
+            aom = is_aom_estimator(operator)
+            policy = context.custom.get("use_pipeline_folds_for_aom", "auto")
+            if aom and not pipeline_cv_policy_enabled(policy):
+                if need == "required":
+                    raise ValueError(f"{method} requires fold_ids but pipeline folds are disabled")
+                continue
+            if not aom and need == "optional" and declared.get(name) != "pipeline":
+                continue
             folds = getattr(dataset, "_nirs4all_aom_pipeline_folds", None) or dataset.folds
-            origins = dataset._indexer.get_origins_for_samples(ids) if folds else []
-            active = set(ids) | set(origins)
-            by_row: dict[int | None, int] = {}
-            for fold, (_, validation) in enumerate(folds):
-                for sample in active.intersection(validation):
-                    by_row[sample] = fold if sample not in by_row else -1
-            assignment = [by_row.get(sample, by_row.get(origin, -1)) for sample, origin in zip(ids, origins, strict=False)]
-            partitions = set(assignment)
-            if len(partitions) >= 2 and -1 not in partitions and (validation_fold is None or validation_fold in partitions):
-                value = np.asarray(assignment, dtype=np.int32)
+            origins = np.asarray(dataset._indexer.get_origins_for_samples(ids), dtype=int)
+            if aom:
+                # A child or resampled row belongs to its parent's validation fold.
+                parents, inverse = np.unique(origins, return_inverse=True)
+                splitter = make_pipeline_fold_splitter(folds, n_samples=len(parents), train_indices=parents.tolist())
+                if splitter is not None:
+                    value = splitter.fold_ids[inverse]
+                elif pipeline_cv_policy_required(policy):
+                    raise ValueError(f"Pipeline folds are required for {method} but unavailable for the fit rows")
+            else:
+                by_row: dict[int, int] = {}
+                active = set(origins)
+                for fold, (_, validation) in enumerate(folds):
+                    for sample in active.intersection(validation):
+                        by_row[sample] = fold if sample not in by_row else -1
+                assignment = [by_row.get(origin, -1) for origin in origins]
+                if len(set(assignment)) >= 2 and -1 not in assignment:
+                    value = np.asarray(assignment, dtype=np.int32)
+                elif declared.get(name) == "pipeline":
+                    raise ValueError(f"{method} requested pipeline fold_ids but they are unavailable for the fit rows")
         elif name == "sample_weight":
             value = context.custom.get("_methods_sample_weight")
         elif name == "X_target":
@@ -1807,6 +1824,7 @@ class BaseModelController(OperatorController, ABC):
             fit_context = ExecutionContext(selector=context.selector, custom={
                 **context.custom,
                 "fit_inputs": model_config.get("fit_inputs", {}),
+                "use_pipeline_folds_for_aom": pipeline_cv_policy,
                 "_methods_sample_weight": train_params.pop("_sample_weight", None),
             })
             train_params["_methods_fit"] = (dataset, fit_ids, fit_context)

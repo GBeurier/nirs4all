@@ -65,7 +65,8 @@ def test_groups_follow_fit_order(dataset: SpectroDataset) -> None:
 
 
 def test_fold_ids_keep_pipeline_numbers(dataset: SpectroDataset) -> None:
-    inputs = n4m_fit_inputs(roles.SPA(validation_fold=2), dataset, [4, 2, 5, 3], ExecutionContext())
+    context = ExecutionContext(custom={"fit_inputs": {"fold_ids": "pipeline"}})
+    inputs = n4m_fit_inputs(roles.SPA(validation_fold=2), dataset, [4, 2, 5, 3], context)
     np.testing.assert_array_equal(inputs["fold_ids"], [2, 1, 2, 1])
     assert n4m_fit_inputs(roles.SPA(), dataset, [4, 2, 5, 3], ExecutionContext()) == {}
 
@@ -182,3 +183,69 @@ def test_axis_density_round_trip() -> None:
         assert data.header_unit(0) == dst
         np.testing.assert_array_equal(data.float_headers(0), reference["axis"].ravel())
     np.testing.assert_allclose(data.x({}), [[1, 2, 3]], rtol=1e-6)
+
+
+def _fold_data():
+    rng = np.random.default_rng(42)
+    X = rng.normal(size=(24, 16))
+    data = SpectroDataset("folds")
+    data.add_samples(X, {"partition": "train", "group": np.repeat(np.arange(12), 2).tolist()})
+    data.add_targets(X[:, 0] + X[:, 1])
+    data.set_folds(_paired_dataset().folds)
+    return data
+
+
+@pytest.mark.parametrize("role", [roles.AOMPLS, roles.AOMSweep, roles.AOMRidgePLSSuperblock])
+def test_aom_outer_folds(role) -> None:
+    data = _fold_data()
+    for train, _ in data.folds:
+        inputs = n4m_fit_inputs(role(), data, train, ExecutionContext())
+        role().fit(data.x_rows(train), data.y({})[train].ravel(), **inputs)
+        np.testing.assert_array_equal(inputs["fold_ids"], np.repeat([0, 1], 8))
+
+
+@pytest.mark.parametrize("policy", [False, "required"])
+def test_aom_fold_policy(policy, monkeypatch) -> None:
+    data = _fold_data()
+    if policy == "required":
+        data.set_folds([])
+    seen = []
+    fit = roles.AOMPLS.fit
+
+    def capture(self, *args, **kwargs):
+        seen.append(kwargs)
+        return fit(self, *args, **kwargs)
+
+    monkeypatch.setattr(roles.AOMPLS, "fit", capture)
+    config = {"model_instance": roles.AOMPLS(), "train_params": {"use_pipeline_folds_for_aom": policy}}
+
+    def train():
+        controller = SklearnModelController()
+        controller.verbose = 0
+        controller._build_and_train_model(
+            data, config, ExecutionContext(), RuntimeContext(), SimpleNamespace(name="AOMPLS"),
+            data.x({}), data.y({}), None, None, data.x({}), None, None, pipeline_folds=data.folds, train_sample_ids=list(range(24)),
+        )
+
+    if policy == "required":
+        with pytest.raises(ValueError, match="fold_ids|folds are required"):
+            train()
+    else:
+        train()
+        assert len(seen) == 1 and "fold_ids" not in seen[0]
+
+
+def test_uve_optional_folds_are_opt_in() -> None:
+    data = _fold_data()
+    op = roles.UVE(profile="plsvarsel", noise_seed=7)
+    inputs = n4m_fit_inputs(op, data, range(24), ExecutionContext())
+    op.fit(data.x({}), data.y({}).ravel(), **inputs)
+    assert "fold_ids" not in inputs
+
+
+def test_rosa_requires_contiguous_blocks(dataset) -> None:
+    with pytest.raises(ValueError, match="blocks require a source-contiguous layout"):
+        n4m_fit_inputs(roles.ROSA(), dataset, range(6), ExecutionContext().with_layout("3d_transpose"))
+    inputs = n4m_fit_inputs(roles.ROSA(), dataset, range(6), ExecutionContext())
+    assert inputs["blocks"] == [3, 3]
+    roles.ROSA().fit(dataset.x_rows(range(6)), dataset.y({})[:6].ravel(), **inputs)
