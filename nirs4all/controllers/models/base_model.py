@@ -70,7 +70,7 @@ def n4m_fit_inputs(
     processing = context.custom.get("_methods_processing")
     selected_sources = range(dataset.n_sources) if source is None else (source,)
     ids = [int(sample) for sample in fit_ids]
-    method = getattr(operator, "_method_id", type(operator).__name__)
+    method = type(operator).__name__
     result: dict[str, Any] = {}
     for name, need in requirements.items():
         if need == "none" or name in {"y", "labels"}:
