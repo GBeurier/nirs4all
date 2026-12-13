@@ -521,7 +521,7 @@ class PortableN4MTrainedPipeline:
 
     @staticmethod
     def _validate_generic_selector_state(node: dict[str, Any], state: Any, width: int) -> list[int]:
-        from n4m.feature_selection import Selector
+        from nirs4all.pipeline.config.component_serialization import deserialize_component
 
         params = node.get("params")
         if (set(node) != {"class", "params"} or not isinstance(params, dict)
@@ -530,9 +530,8 @@ class PortableN4MTrainedPipeline:
                 or not isinstance(state, dict) or set(state) != {"kind", "selected_indices"}
                 or state["kind"] != "selector"):
             raise ValueError("invalid fitted generic selector state or recipe")
-        # The same native argument contract validates omitted defaults, required
-        # seeds, method vocabulary and widths, without fitting on prediction rows.
-        Selector(**params)._arguments(width)
+        # Resolve the same public role as a fresh fit without using prediction rows.
+        deserialize_component(node, strict_imports=True)
         selected = state["selected_indices"]
         if (not isinstance(selected, list) or not 1 <= len(selected) <= width
                 or any(type(index) is not int or index < 0 or index >= width for index in selected)

@@ -65,7 +65,7 @@ def test_affine_v5_predict_roundtrip_and_refit(name: str, params: dict) -> None:
 @pytest.mark.parametrize("preprocessing", [
     [{"class": "n4m.MSC"}],
     [{"class": "n4m.SPA", "params": {"m_min": 5, "m_max": 5, "elimination": False}}],
-    [{"class": "n4m.Selector", "params": {"method": "wvc_select", "n_components": 2,
+    [{"class": "n4m.Selector", "params": {"method": "selection.wvc", "n_components": 2,
                                             "method_params": {"top_k": 5, "normalize": False}}}],
     [{"branch": {"msc": [{"class": "n4m.MSC"}], "snv": [{"class": "n4m.SNV"}]}},
      {"merge": "features"}],

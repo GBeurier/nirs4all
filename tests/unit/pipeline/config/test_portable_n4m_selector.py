@@ -18,8 +18,8 @@ pytest.importorskip("n4m.feature_selection")
 @pytest.mark.parametrize(
     "method,method_params",
     [
-        ("spa_select", {"m_min": 5, "m_max": 5, "elimination": False}),
-        ("random_frog_select", {"top_k": 5, "n_iterations": 8, "initial_size": 6, "seed": 7}),
+        ("selection.spa", {"m_min": 5, "m_max": 5, "elimination": False}),
+        ("selection.random_frog", {"top_k": 5, "n_iterations": 8, "initial_size": 6, "seed": 7}),
     ],
 )
 def test_selector_recipe_files_fit_training_only(
@@ -28,7 +28,7 @@ def test_selector_recipe_files_fit_training_only(
     method: str,
     method_params: dict[str, int],
 ) -> None:
-    from n4m.feature_selection import Selector
+    from n4m.roles import method_class
 
     rows = np.arange(1, 38, dtype=np.float64)[:, None]
     bands = np.arange(1, 13, dtype=np.float64)[None, :]
@@ -52,24 +52,24 @@ def test_selector_recipe_files_fit_training_only(
         path.write_text(yaml.safe_dump(recipe), encoding="utf-8")
     config = PipelineConfigs(str(path))
     resolved = StepParser().parse(config.steps[0][0]).operator
-    assert isinstance(resolved, Selector)
+    assert isinstance(resolved, method_class(method))
     assert TransformerMixinController._uses_y(resolved)
     resolved.fit(X[:28], y[:28])
-    direct = Selector(method, 2, method_params).fit(X[:28], y[:28])
+    direct = method_class(method)(n_components=2, **method_params).fit(X[:28], y[:28])
     np.testing.assert_array_equal(resolved.selected_indices_, direct.selected_indices_)
     np.testing.assert_allclose(resolved.transform(X[28:]), X[28:, np.sort(direct.selected_indices_)], rtol=0, atol=0)
-    if method == "spa_select":
-        leaked = Selector(method, 2, method_params).fit(X, y)
+    if method == "selection.spa":
+        leaked = method_class(method)(n_components=2, **method_params).fit(X, y)
         assert not np.array_equal(leaked.selected_indices_, resolved.selected_indices_)
 
 
 def test_selector_recipe_resolves_inside_feature_branch() -> None:
-    from n4m.feature_selection import Selector
+    from n4m.roles import method_class
 
     node = {
         "class": "n4m.Selector",
         "params": {
-            "method": "wvc_select",
+            "method": "selection.wvc",
             "n_components": 2,
             "method_params": {"top_k": 5, "normalize": False},
         },
@@ -88,14 +88,14 @@ def test_selector_recipe_resolves_inside_feature_branch() -> None:
         }
     )
     branch = config.steps[0][0]["branch"]["selected"][0]
-    assert isinstance(StepParser().parse(branch).operator, Selector)
+    assert isinstance(StepParser().parse(branch).operator, method_class("selection.wvc"))
 
 
 def test_selector_empty_method_params_remains_json_object() -> None:
     node = {
         "class": "n4m.Selector",
         "params": {
-            "method": "cars_select",
+            "method": "selection.cars",
             "n_components": 2,
             "method_params": {},
         },
@@ -103,3 +103,9 @@ def test_selector_empty_method_params_remains_json_object() -> None:
     config = PipelineConfigs({"pipeline": [node]})
     assert config.steps[0][0] == node
     assert json.loads(json.dumps(config.steps[0][0]))["params"]["method_params"] == {}
+
+
+@pytest.mark.parametrize("method", ["spa_select", "random_frog_select", "wvc_select", "cars_select", "iriv_select"])
+def test_selector_refuses_unknown_operator(method) -> None:
+    with pytest.raises(ValueError, match="unknown operator"):
+        StepParser().parse({"class": "n4m.Selector", "params": {"method": method}})

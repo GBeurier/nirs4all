@@ -4,7 +4,7 @@ import inspect
 import json
 import sys
 from enum import Enum
-from functools import partial
+from functools import cache, partial
 from typing import Annotated, Any, Union, get_args, get_origin, get_type_hints
 
 from .portable_method_specs import PORTABLE_METHOD_SPECS, PORTABLE_ROLE_ALIASES
@@ -94,7 +94,6 @@ build_aliases: dict[str, str] = {
     "n4m.Detrend": "n4m.transform.baseline.Detrend",
     "n4m.MSC": "n4m.transform.scatter.MSC",
     "n4m.EMSC": "n4m.transform.scatter.EMSC",
-    "n4m.Selector": "n4m.feature_selection.Selector",
     "n4m.PLS": "pls4all.sklearn.PLSRegression",
     "n4m.PLSRegression": "pls4all.sklearn.PLSRegression",
     "n4m.SparsePLSDA": "pls4all.sklearn.SparsePLSDAClassifier",
@@ -121,13 +120,34 @@ build_aliases.update({name: spec.class_path for name, spec in PORTABLE_METHOD_SP
 N4M_ROLE_PREFIX = "n4m:"
 
 
+@cache
+def _role_ids() -> dict[type, str]:
+    from n4m.roles import manifest, method_class
+
+    return {method_class(entry["method_id"]): entry["method_id"] for entry in manifest()["methods"]}
+
+
 def _n4m_role_method_id(obj: Any) -> str | None:
-    """Catalog method id of an ``n4m.roles`` instance, else None."""
-    # A role instance implies n4m.roles is loaded; nothing to import otherwise.
-    roles = sys.modules.get("n4m.roles")
-    if roles is not None and isinstance(obj, roles.NativeMethod):
-        return str(obj._method_id)
+    """Resolve native roles lazily through the public Methods catalog."""
+    if type(obj).__module__.startswith("n4m.roles"):
+        return _role_ids().get(type(obj))
     return None
+
+
+def _selector_role(method: str, n_components: int | None = None, method_params: dict[str, Any] | None = None) -> Any:
+    """Lower the portable selector envelope directly to a catalog role."""
+    from n4m.roles import NativeSelector, method_class
+
+    try:
+        cls = method_class(method)
+    except ValueError as exc:
+        raise ValueError(f"unknown operator {method!r} in n4m.Selector") from exc
+    if not issubclass(cls, NativeSelector):
+        raise ValueError(f"{method!r} is not a Methods selector")
+    params = {} if method_params is None else method_params.copy()
+    if n_components is not None:
+        params.setdefault("n_components", n_components)
+    return cls(**params)
 
 
 def _n4m_role_class(method_id: str) -> Any:
@@ -529,6 +549,8 @@ def _deserialize(blob: Any, infer_type: Any, strict_imports: bool, scope: _Scope
             assert isinstance(portable_name, str)
             if key == "class":
                 raw_params = blob.get("params", {})
+                if portable_name in {"n4m.Selector", "n4m.feature_selection.Selector", "n4m.feature_selection.generic.Selector"}:
+                    return _selector_role(**raw_params)
                 if method_id := _portable_role(portable_name, raw_params):
                     return _n4m_role_class(method_id)(**_deserialize(raw_params, None, False, _Scope.ARGUMENT))
                 if portable_name == "n4m.ContinuumRegression" and "root_stop" in raw_params:
