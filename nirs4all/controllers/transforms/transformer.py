@@ -687,9 +687,9 @@ class TransformerMixinController(OperatorController):
             processing_names.append(source_processing_names)
 
         for source, (headers, unit) in output_axes.items():
-            if context.metadata.add_feature or len(processing_names[source]) != len(dataset.features_processings(source)):
-                if headers != dataset.headers(source) or unit != dataset.header_unit(source):
-                    raise ValueError("Changing the spectral axis requires replacing all processings of a source")
+            partial = context.metadata.add_feature or len(processing_names[source]) != len(dataset.features_processings(source))
+            if partial and (headers != dataset.headers(source) or unit != dataset.header_unit(source)):
+                raise ValueError("Changing the spectral axis requires replacing all processings of a source")
         context = self._apply_transformed_features(
             dataset, context, transformed_features_list, new_processing_names, processing_names
         )
