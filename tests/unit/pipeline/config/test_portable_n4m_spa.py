@@ -34,6 +34,7 @@ def test_spa_recipe_files_fit_training_rows_and_replay_selected_columns(tmp_path
 
     expected_python_indices = np.array([2, 4, 6, 8, 10])
     np.testing.assert_array_equal(selector.selected_indices_, expected_python_indices)
+    np.testing.assert_array_equal(selector.selected_indices_ + 1, [3, 5, 7, 9, 11])
     np.testing.assert_array_equal(selector.get_support(indices=True), np.sort(expected_python_indices))
     np.testing.assert_allclose(selector.transform(X[28:]), X[28:, np.sort(expected_python_indices)])
 

@@ -335,9 +335,7 @@ def test_generic_selector_v4_uses_catalog_selectors() -> None:
         assert issubclass(method_class(method), NativeSelector)
 
 
-@pytest.mark.methods
-@pytest.mark.parametrize(("method", "method_params"), _GENERIC_SELECTOR_CASES.items(), ids=list(_GENERIC_SELECTOR_CASES))
-def test_generic_selector_v4_replays_native_selector_family(method: str, method_params: dict) -> None:
+def _selector_case(method, method_params):
     rows = np.arange(1, 38, dtype=np.float64)[:, None]
     bands = np.arange(1, 13, dtype=np.float64)[None, :]
     X = np.sin(rows * bands / 11) + np.cos(rows / 3 + bands / 7) + rows * bands / 170
@@ -349,6 +347,22 @@ def test_generic_selector_v4_replays_native_selector_family(method: str, method_
         }},
         {"model": {"class": "n4m.PLS", "params": {"n_components": 1}}},
     ]}
+    return recipe, X, y
+
+
+@pytest.mark.methods
+def test_iriv_seed_seven_refuses_four_variable_round() -> None:
+    from n4m import N4MError
+
+    recipe, X, y = _selector_case("selection.iriv", {"seed": 7})
+    with pytest.raises(N4MError, match="IRIV round with 4 retained variables"):
+        PortableN4MTrainedPipeline.fit_recipe(recipe, X[:28], y[:28])
+
+
+@pytest.mark.methods
+@pytest.mark.parametrize(("method", "method_params"), _GENERIC_SELECTOR_CASES.items(), ids=list(_GENERIC_SELECTOR_CASES))
+def test_generic_selector_v4_replays_native_selector_family(method: str, method_params: dict) -> None:
+    recipe, X, y = _selector_case(method, method_params)
     with PortableN4MTrainedPipeline.fit_recipe(recipe, X[:28], y[:28]) as fitted:
         if method == "selection.random_frog":
             manifest = json.loads(json.loads(fitted.to_json())["manifest_json"])
