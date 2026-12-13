@@ -427,3 +427,24 @@ def test_aom_refit_keeps_shuffled_folds(role, policy) -> None:
     actual = role().fit(X, y, **inputs).predict(X)
     np.testing.assert_array_equal(actual, role().fit(X, y, fold_ids=expected).predict(X))
     np.testing.assert_array_equal(inputs["fold_ids"], expected)
+
+
+@pytest.mark.parametrize("role", [roles.AOMRobustHPO, roles.POPPLS])
+def test_required_aom_cannot_fall_back(role) -> None:
+    data = _fold_data()
+    data.set_folds([])
+    controller = SklearnModelController()
+    controller.verbose = 0
+    with pytest.raises(ValueError, match="fold_ids|folds are required"):
+        controller._build_and_train_model(
+            data, {"model_instance": role(), "train_params": {"use_pipeline_folds_for_aom": "required"}},
+            ExecutionContext(), RuntimeContext(), SimpleNamespace(name=role.__name__),
+            data.x({}), data.y({}), None, None, data.x({}), None, None, train_sample_ids=list(range(24)),
+        )
+
+
+def test_explicit_aom_fold_request_requires_folds() -> None:
+    data = _fold_data()
+    data.set_folds([])
+    with pytest.raises(ValueError, match="fold_ids"):
+        n4m_fit_inputs(roles.AOMPLS(), data, range(24), ExecutionContext(custom={"fit_inputs": {"fold_ids": "pipeline"}}))

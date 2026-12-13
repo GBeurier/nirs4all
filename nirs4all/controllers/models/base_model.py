@@ -73,6 +73,8 @@ def n4m_fit_inputs(
     The controllers pass step-level `fit_inputs` and the current source,
     processing, or fit-influence weights through the local execution context.
     """
+    from nirs4all.pipeline.config.component_serialization import _n4m_role_method_id
+
     requirements = _methods_fit_requirements(operator)
     declared = context.custom.get("fit_inputs", {})
     if not isinstance(declared, Mapping):
@@ -82,6 +84,13 @@ def n4m_fit_inputs(
     selected_sources = range(dataset.n_sources) if source is None else (source,)
     ids = [int(sample) for sample in fit_ids]
     method = type(operator).__name__
+
+    aom = (_n4m_role_method_id(operator) or "").startswith("aom_pop.")
+    policy = context.custom.get("use_pipeline_folds_for_aom", "auto")
+    if declared.get("fold_ids") == "pipeline" or (aom and pipeline_cv_policy_required(policy)):
+        if requirements.get("fold_ids", "none") == "none":
+            raise ValueError(f"{method} cannot accept the requested pipeline fold_ids")
+        requirements = {**requirements, "fold_ids": "required"}
     result: dict[str, Any] = {}
     for name, need in requirements.items():
         if need == "none" or name in {"y", "labels"}:
@@ -134,13 +143,11 @@ def n4m_fit_inputs(
                 labels = {group: code for code, group in enumerate(dict.fromkeys(value))}
                 value = np.asarray([labels[group] for group in value], dtype=np.int32)
         elif name == "fold_ids":
-            aom = is_aom_estimator(operator)
-            policy = context.custom.get("use_pipeline_folds_for_aom", "auto")
             if aom and not pipeline_cv_policy_enabled(policy):
                 if need == "required":
                     raise ValueError(f"{method} requires fold_ids but pipeline folds are disabled")
                 continue
-            if not aom and need == "optional" and declared.get(name) != "pipeline":
+            if not aom and need == "optional":
                 continue
             folds = getattr(dataset, "_nirs4all_aom_pipeline_folds", None) or dataset.folds
             fold_origins = np.asarray(dataset._indexer.get_origins_for_samples(ids), dtype=int)
@@ -150,8 +157,6 @@ def n4m_fit_inputs(
                 splitter = make_pipeline_fold_splitter(folds, n_samples=len(parents), train_indices=parents.tolist())
                 if splitter is not None:
                     value = splitter.fold_ids[inverse]
-                elif pipeline_cv_policy_required(policy):
-                    raise ValueError(f"Pipeline folds are required for {method} but unavailable for the fit rows")
             else:
                 by_row: dict[int, int] = {}
                 active = set(fold_origins)
@@ -161,8 +166,6 @@ def n4m_fit_inputs(
                 assignment = [by_row.get(origin, -1) for origin in fold_origins]
                 if len(set(assignment)) >= 2 and -1 not in assignment:
                     value = np.asarray(assignment, dtype=np.int32)
-                elif declared.get(name) == "pipeline":
-                    raise ValueError(f"{method} requested pipeline fold_ids but they are unavailable for the fit rows")
         elif name == "sample_weight":
             value = context.custom.get("_methods_sample_weight")
         elif name == "X_target":
