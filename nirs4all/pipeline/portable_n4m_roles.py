@@ -9,7 +9,7 @@ numerics stay in Methods.
 
 The implementation is ``nirs4all_core.N4mRolePipeline``, a wrapper over the
 native Methods role pipeline: recipe validation (sample filters, transformers
-and selectors, then one regressor or classifier), multi-target routing, the
+and selectors, with an optional terminal regressor or classifier), multi-target routing, the
 column-name check and the recipe/state consistency check are native. This
 module keeps nirs4all's public names.
 """

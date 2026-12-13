@@ -15,6 +15,7 @@ if TYPE_CHECKING:
     from nirs4all.spectra.spectra_dataset import SpectroDataset
 
 import inspect
+import sys
 import warnings
 
 import numpy as np
@@ -115,6 +116,11 @@ class TransformerMixinController(OperatorController):
             needs = requirements()
             if needs.get("y") == "required" or needs.get("labels") == "required":
                 return True
+        selectors = sys.modules.get("n4m.feature_selection.generic")
+        if selectors is not None and isinstance(operator, selectors.Selector) and isinstance(operator.method, str):
+            entry = selectors.LEGACY_SELECTORS.get(operator.method)
+            method_id = operator.method if entry is None else entry[0]
+            return bool(selectors._catalog_selector(method_id).input_requirements()["y"] == "required")
         if TransformerMixinController._requires_y(operator):
             return True
         estimator = getattr(operator, "estimator", None)

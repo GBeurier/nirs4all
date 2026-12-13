@@ -18,8 +18,8 @@ pytest.importorskip("n4m.feature_selection")
 @pytest.mark.parametrize(
     "method,method_params",
     [
-        ("spa_select", {"top_k": 5}),
-        ("random_frog_select", {"top_k": 5, "n_iterations": 8, "initial_size": 6, "min_size": 2, "max_size": 10, "seed": 7}),
+        ("spa_select", {"m_min": 5, "m_max": 5, "elimination": False}),
+        ("random_frog_select", {"top_k": 5, "n_iterations": 8, "initial_size": 6, "seed": 7}),
     ],
 )
 def test_selector_recipe_files_fit_training_only(

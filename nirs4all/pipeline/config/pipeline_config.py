@@ -5,7 +5,7 @@ PipelineConfigs.py
 import json
 import logging
 from pathlib import Path
-from typing import Any, Optional, Union
+from typing import Any, Optional, TypeGuard, Union
 
 import yaml
 
@@ -366,7 +366,7 @@ class PipelineConfigs:
         return PipelineConfigs._load_steps(pipeline_definition, strict_wrapper=strict_wrapper)
 
     @staticmethod
-    def is_serialized_steps(value: Any) -> bool:
+    def is_serialized_steps(value: Any) -> TypeGuard[list[Any]]:
         """Return whether ``value`` is a JSON-native step list without live operators.
 
         A list containing live objects keeps the existing native input behavior;

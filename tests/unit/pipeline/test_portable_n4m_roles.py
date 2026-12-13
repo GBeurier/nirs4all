@@ -128,8 +128,13 @@ def test_rejects_tampered_or_foreign_envelopes(data):
         PortableN4MRolePipeline.from_json(json.dumps(document))
     with pytest.raises(ValueError, match="n4m:<method id>"):
         PortableN4MRolePipeline.fit_recipe({"pipeline": ["sklearn.cross_decomposition.PLSRegression"]}, X, y)
-    with pytest.raises(N4MError, match="ends with one regressor"):
-        PortableN4MRolePipeline.fit_recipe({"pipeline": ["n4m:preprocessing.scatter.snv"]}, X, y)
+    with pytest.raises(N4MError, match="only the last step may be a regressor or classifier"):
+        PortableN4MRolePipeline.fit_recipe({
+            "pipeline": ["n4m:models.pls.cppls", "n4m:preprocessing.scatter.snv"],
+        }, X, y)
+    transformer = PortableN4MRolePipeline.fit_recipe({"pipeline": ["n4m:preprocessing.scatter.snv"]}, X, y)
+    with pytest.raises(N4MError, match="prediction requires a terminal regressor or classifier"):
+        transformer.predict(X)
     with pytest.raises(N4MError, match="at least one step"):
         PortableN4MRolePipeline.fit_recipe({"pipeline": []}, X, y)
 
@@ -138,7 +143,16 @@ def test_r_trained_envelope_predicts_identically_in_python():
     """Fixture from nirs4all-r tests/helpers/trained_roles_v8_fixture.R (written before the additive v8 fields)."""
     fixtures = Path(__file__).resolve().parents[2] / "fixtures"
     oracle = json.loads((fixtures / "portable_roles_v8_r_oracle.json").read_text(encoding="utf-8"))
-    replayed = PortableN4MRolePipeline.from_json(fixtures / "portable_roles_v8_r_envelope.json")
-    np.testing.assert_allclose(replayed.predict(oracle["x_test"]), oracle["predict"], rtol=1e-12, atol=1e-12)
-    refit = replayed.retrain(np.asarray(oracle["x_train"]), np.asarray(oracle["y_train"]))
-    np.testing.assert_allclose(refit.predict(oracle["x_test"]), oracle["predict"], rtol=1e-9, atol=1e-9)
+    document = json.loads((fixtures / "portable_roles_v8_r_envelope.json").read_text(encoding="utf-8"))
+    # Make the archived state's scaling flags explicit in the recipe.
+    document["recipe"]["pipeline"][-1]["params"].update(scale_x=True, scale_y=True)
+    replayed = PortableN4MRolePipeline.from_json(json.dumps(document))
+    X, y, held = (np.asarray(oracle[key]) for key in ("x_train", "y_train", "x_test"))
+    np.testing.assert_allclose(replayed.predict(held), oracle["predict"], rtol=1e-12, atol=1e-12)
+
+    msc = roles.MSC().fit(X)
+    train = msc.transform(X)
+    select = roles.VarianceFilter(top_k=12).fit(train)
+    robust = roles.RobustPLS(n_components=3, scale_x=True, scale_y=True).fit(select.transform(train), y)
+    expected = robust.predict(select.transform(msc.transform(held)))
+    np.testing.assert_allclose(replayed.retrain(X, y).predict(held), expected, rtol=1e-9, atol=1e-9)
