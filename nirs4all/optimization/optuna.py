@@ -542,6 +542,8 @@ class OptunaManager:
         # Resolve metric and direction
         finetune_params = self._resolve_metric_direction(finetune_params, dataset)
         X_train, context = finetune_inputs(dataset, context, controller, X_train)
+        if callable(getattr(model_config.get("model_instance"), "fit_input_requirements", None)) and "finetune_sample_ids" in context.custom:
+            context.custom["methods_fold_data"] = {}
 
         # Extract configuration
         strategy = finetune_params.get("approach", "grouped")
@@ -622,7 +624,14 @@ class OptunaManager:
             callable(getattr(model, "fit_input_requirements", None)) or "physical_sample_id" in dataset.metadata_columns
         ):
             config = {**model_config, "train_params": {**model_config.get("train_params", {}), **params}}
-            return controller._fit_training_slice(dataset, config, context, model, X_train, y_train, X_val, y_val, train_indices)
+            ids = context.custom.get("finetune_sample_ids")
+            local = None
+            if "methods_fold_data" in context.custom:
+                local = context.custom["methods_fold_data"][tuple(ids[train_indices])]
+            return controller._fit_training_slice(
+                dataset, config, context, model, X_train, y_train, X_val, y_val, train_indices,
+                train_sample_ids=ids, methods_dataset=local,
+            )
         return controller._train_model(model, X_train, y_train, X_val, y_val, **params)
 
     def _optimize_individual_folds(

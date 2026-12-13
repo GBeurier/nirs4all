@@ -115,6 +115,10 @@ class FoldPreprocessing:
         return np.asarray(self.dataset._feature_accessor.x_rows(list(ids), cast(Layout, layout)))
 
     def prepare_fold(self, dataset: SpectroDataset, model_context: ExecutionContext, train_ids: Any) -> PreprocessingReplay:
+        return self.fit_fold(dataset, model_context, train_ids)[0]
+
+    def fit_fold(self, dataset: SpectroDataset, model_context: ExecutionContext, train_ids: Any) -> tuple[PreprocessingReplay, SpectroDataset]:
+        """Return the fitted replay and the transient fold data for Methods fit inputs."""
         from nirs4all.pipeline.execution.executor import PipelineExecutor, _StepArtifactValue
         from nirs4all.pipeline.storage.artifacts.artifact_registry import ArtifactRegistry
 
@@ -125,7 +129,9 @@ class FoldPreprocessing:
         local._target_accessor._block = local._targets
         local._target_accessor._indexer = local._indexer
         keep = {int(i) for i in train_ids}
-        local._indexer.mark_excluded([i for i in range(local.num_samples) if i not in keep],
+        local.set_folds(dataset.folds)
+        training = local._indexer.x_indices({"partition": "train"})
+        local._indexer.mark_excluded([int(i) for i in training if i not in keep],
                                     reason="cv_validation", cascade_to_augmented=False)
         replay = deepcopy(self.replay)
         replay.context.selector.layout = model_context.selector.layout
@@ -159,7 +165,7 @@ class FoldPreprocessing:
                     key = (index, record.source_index or 0)
                     replay.source_artifacts.setdefault(key, []).append(value)
                 replay.artifacts[index] = values
-        return replay
+        return replay, local
 
 
 @dataclass

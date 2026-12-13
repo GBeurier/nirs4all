@@ -109,12 +109,12 @@ def n4m_fit_inputs(
                         raise ValueError(f"{method} needs the same per-feature group IDs on each fit row")
                     value = value[0]
             elif name == "groups" and value is None:
-                origins = dataset._indexer.get_origins_for_samples(ids)
-                selector = {"sample": origins}
+                group_origins = np.asarray(dataset._indexer.get_origins_for_samples(ids), dtype=int).tolist()
+                selector = {"sample": group_origins}
                 indexed_groups = dict(zip(
                     dataset.index_column("sample", selector), dataset.index_column("group", selector), strict=True,
                 ))
-                value = [indexed_groups.get(origin) for origin in origins]
+                value = [indexed_groups.get(origin) for origin in group_origins]
                 if any(group is None for group in value):
                     value = None
             if name in {"groups", "external_parameter"} and value is not None and np.shape(value) != (len(ids),):
@@ -132,10 +132,10 @@ def n4m_fit_inputs(
             if not aom and need == "optional" and declared.get(name) != "pipeline":
                 continue
             folds = getattr(dataset, "_nirs4all_aom_pipeline_folds", None) or dataset.folds
-            origins = np.asarray(dataset._indexer.get_origins_for_samples(ids), dtype=int)
+            fold_origins = np.asarray(dataset._indexer.get_origins_for_samples(ids), dtype=int)
             if aom:
                 # A child or resampled row belongs to its parent's validation fold.
-                parents, inverse = np.unique(origins, return_inverse=True)
+                parents, inverse = np.unique(fold_origins, return_inverse=True)
                 splitter = make_pipeline_fold_splitter(folds, n_samples=len(parents), train_indices=parents.tolist())
                 if splitter is not None:
                     value = splitter.fold_ids[inverse]
@@ -143,11 +143,11 @@ def n4m_fit_inputs(
                     raise ValueError(f"Pipeline folds are required for {method} but unavailable for the fit rows")
             else:
                 by_row: dict[int, int] = {}
-                active = set(origins)
+                active = set(fold_origins)
                 for fold, (_, validation) in enumerate(folds):
                     for sample in active.intersection(validation):
                         by_row[sample] = fold if sample not in by_row else -1
-                assignment = [by_row.get(origin, -1) for origin in origins]
+                assignment = [by_row.get(origin, -1) for origin in fold_origins]
                 if len(set(assignment)) >= 2 and -1 not in assignment:
                     value = np.asarray(assignment, dtype=np.int32)
                 elif declared.get(name) == "pipeline":
@@ -1613,20 +1613,21 @@ class BaseModelController(OperatorController, ABC):
         else:
             plan = None if context.custom.get("meta_operator") is not None else context.custom.get("cv_preprocessing")
             replay = None
+            methods_dataset = dataset
             fit_train, fit_val, fit_test = X_train, X_val, X_test
             if plan is not None and plan.active:
                 from nirs4all.pipeline.execution.preprocessing import FoldPreprocessedModel
 
                 ids = np.asarray(train_sample_ids)
                 fold_ids = ids[train_indices] if train_indices is not None else ids
-                replay = plan.prepare_fold(dataset, context, fold_ids)
+                replay, methods_dataset = plan.fit_fold(dataset, context, fold_ids)
                 fit_train = replay.transform(X_train)
                 fit_val = replay.transform(X_val)
                 fit_test = replay.transform(X_test)
             trained_model = self._build_and_train_model(
                 dataset, model_config, context, runtime_context, identifiers,
                 fit_train, y_train, fit_val, y_val, fit_test, best_params, train_indices,
-                pipeline_folds=pipeline_folds, train_sample_ids=train_sample_ids,
+                pipeline_folds=pipeline_folds, train_sample_ids=train_sample_ids, methods_dataset=methods_dataset,
             )
             if replay is not None:
                 trained_model = FoldPreprocessedModel(trained_model, replay)
@@ -1705,7 +1706,7 @@ class BaseModelController(OperatorController, ABC):
     def _build_and_train_model(
         self, dataset, model_config, context, runtime_context, identifiers,
         X_train, y_train, X_val, y_val, X_test, best_params, train_indices,
-        pipeline_folds=None, train_sample_ids=None,
+        pipeline_folds=None, train_sample_ids=None, methods_dataset=None,
     ):
         """Build a fresh model, optionally warm-start it (refit), and train it.
 
@@ -1763,12 +1764,12 @@ class BaseModelController(OperatorController, ABC):
 
         return self._fit_training_slice(
             dataset, model_config, context, model, X_train_prep, y_train_prep, X_val_prep, y_val_prep,
-            train_indices, train_sample_ids=train_sample_ids, pipeline_folds=pipeline_folds, name=identifiers.name,
+            train_indices, train_sample_ids=train_sample_ids, pipeline_folds=pipeline_folds, name=identifiers.name, methods_dataset=methods_dataset,
         )
 
     def _fit_training_slice(
         self, dataset, model_config, context, model, X_train_prep, y_train_prep, X_val_prep, y_val_prep,
-        train_indices, *, train_sample_ids=None, pipeline_folds=None, name="trial",
+        train_indices, *, train_sample_ids=None, pipeline_folds=None, name="trial", methods_dataset=None,
     ):
         """Apply the same row selection, weights and declared inputs in trials and final fits."""
         train_params = model_config.get('train_params', {}).copy()
@@ -1838,7 +1839,7 @@ class BaseModelController(OperatorController, ABC):
                 "use_pipeline_folds_for_aom": pipeline_cv_policy,
                 "_methods_sample_weight": train_params.pop("_sample_weight", None),
             })
-            train_params["_methods_fit"] = (dataset, fit_ids, fit_context)
+            train_params["_methods_fit"] = (methods_dataset if methods_dataset is not None else dataset, fit_ids, fit_context)
 
         trained_model = self._train_model(
             model, X_train_prep, y_train_prep, X_val_prep, y_val_prep,

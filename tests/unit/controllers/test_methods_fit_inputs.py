@@ -330,3 +330,34 @@ def test_optuna_weights_follow_trial_rows(monkeypatch) -> None:
         np.testing.assert_array_equal(X, data.x_rows(train))
         groups = np.asarray(train) // 3
         np.testing.assert_allclose(weights, 1 / np.bincount(groups)[groups])
+
+
+def test_trial_reference_uses_fold_fitted_preprocessing(monkeypatch) -> None:
+    from sklearn.preprocessing import StandardScaler
+
+    from nirs4all.pipeline.execution.preprocessing import FoldPreprocessing
+
+    data = _paired_dataset()
+    context = ExecutionContext(custom={"_current_source_idx": 0}).with_partition(None).with_processing([["raw"], ["raw"]])
+    plan = FoldPreprocessing.capture(data, context)
+    plan.replay.steps = [(1, StandardScaler())]
+    plan.active = True
+    context.custom["cv_preprocessing"] = plan
+    targets = []
+    fit = roles.DIPLS.fit
+
+    def capture(self, X, y, **kwargs):
+        targets.append(kwargs["X_target"])
+        return fit(self, X, y, **kwargs)
+
+    monkeypatch.setattr(roles.DIPLS, "fit", capture)
+    controller = SklearnModelController()
+    controller.verbose = 0
+    result = controller.optuna_manager.finetune(
+        data, {"model_instance": roles.DIPLS()}, data.x({}, concat_source=False)[0], data.y({}), None, None, data.folds,
+        {"approach": "grouped", "n_trials": 1, "model_params": {"n_components": [1]}}, context, controller,
+    )
+    assert np.isfinite(result.best_value)
+    for target, (train, _) in zip(targets, data.folds, strict=True):
+        expected = StandardScaler().fit_transform(data.x_rows(train, concat_source=False)[1])
+        np.testing.assert_allclose(target, expected, atol=1e-6)

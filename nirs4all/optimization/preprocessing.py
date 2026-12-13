@@ -33,6 +33,9 @@ def finetune_fold(dataset: Any, context: Any, X: Any, train_indices: Any, val_in
     key = tuple(int(i) for i in ids)
     cache = custom["finetune_preprocessing_cache"]
     if key not in cache:
-        cache[key] = plan.prepare_fold(dataset, context, ids)
+        replay, local = plan.fit_fold(dataset, context, ids)
+        cache[key] = replay
+        if "methods_fold_data" in custom:
+            custom["methods_fold_data"][key] = local
     replay = cache[key]
     return replay.transform(X_train), replay.transform(X_val)
