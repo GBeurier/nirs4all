@@ -25,10 +25,19 @@ def main() -> None:
         if isinstance(node, ast.Assign)
         and any(isinstance(target, ast.Name) and target.id == "__version__" for target in node.targets)
     )
-    distributions = {name: version(name) for name in ("nirs4all", "dag-ml", "dag-ml-data", "nirs4all-core", "nirs4all-methods", "nirs4all-io")}
+    series = {
+        "dag-ml": ("0.10", "0.11"),
+        "dag-ml-data": ("0.3", "0.4"),
+        "nirs4all-core": ("0.8", "0.9"),
+        "nirs4all-io": ("0.5", "0.6"),
+        "nirs4all-formats": ("0.4", "0.5"),
+        "nirs4all-methods": ("1.7", "1.8"),
+        "pls4all": ("1.7", "1.8"),
+    }
+    distributions = {name: version(name) for name in ("nirs4all", *series)}
     assert distributions["nirs4all"] == expected, distributions
-    assert Version("0.5.0") <= Version(distributions["dag-ml"]) < Version("0.6"), distributions
-    assert Version("0.6.0") <= Version(distributions["nirs4all-core"]) < Version("0.7"), distributions
+    for package, (lower, upper) in series.items():
+        assert Version(lower) <= Version(distributions[package]) < Version(upper), distributions
     origins = {}
     for name in ("nirs4all", "dag_ml", "nirs4all_core", "n4m"):
         module = importlib.import_module(name)
@@ -40,7 +49,7 @@ def main() -> None:
     assert callable(sdk.run)
     assert importlib.import_module("dag_ml").version() == distributions["dag-ml"]
     methods = importlib.import_module("n4m")
-    assert methods.abi_version()[:2] == (2, 24)
+    assert methods.abi_version()[:2] == (2, 29)
     assert methods.version().split("+abi.")[0] == distributions["nirs4all-methods"]
     library = Path(methods.library_path()).resolve()
     assert library.is_file() and not library.is_relative_to(source)

@@ -90,5 +90,5 @@ def test_image_delivery_can_retry_after_registry_publication_and_qualifies_befor
     assert names.index("Verify built image before publication") < names.index("Publish the independently qualified image")
     health = next(step for step in image["steps"] if step.get("name") == "Verify built image before publication")
     assert "docker run --pull never" in health["run"]
-    assert "abi_version() == (2, 24, 0)" in health["run"]
+    assert "abi_version() == (2, 29, 0)" in health["run"]
     assert "-m pip check" in health["run"]

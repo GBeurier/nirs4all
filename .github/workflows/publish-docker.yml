@@ -132,14 +132,14 @@ jobs:
 
         expected = {
             "nirs4all": os.environ["EXPECTED_SDK_VERSION"],
-            "dag-ml": "0.5.0", "dag-ml-data": "0.2.17",
-            "nirs4all-core": "0.6.1", "nirs4all-io": "0.3.8",
-            "nirs4all-formats": "0.2.19",
-            "nirs4all-methods": "1.5.1", "pls4all": "1.5.1",
+            "dag-ml": "0.10.0", "dag-ml-data": "0.3.1",
+            "nirs4all-core": "0.8.0", "nirs4all-io": "0.5.0",
+            "nirs4all-formats": "0.4.2",
+            "nirs4all-methods": "1.7.0", "pls4all": "1.7.0",
         }
         actual = {name: metadata.version(name) for name in expected}
         assert actual == expected, actual
-        assert n4m.abi_version() == (2, 24, 0)
+        assert n4m.abi_version() == (2, 29, 0)
         assert n4m.version().split("+abi.")[0] == actual["nirs4all-methods"]
         with Context():
             pass

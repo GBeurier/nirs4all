@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.7.0] — 2026-12-13
+
+### Changed
+
+- Adopt Methods 1.7 (ABI 2.29), DAG-ML 0.10, DAG-ML Data 0.3, Core 0.8,
+  IO 0.5 and Formats 0.4.
+
 ## [1.6.1] — 2026-11-20
 
 ### Fixed
