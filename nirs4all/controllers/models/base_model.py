@@ -51,6 +51,17 @@ if TYPE_CHECKING:
     from nirs4all.pipeline.steps.parser import ParsedStep
 
 
+def _methods_fit_requirements(operator: Any) -> dict[str, str]:
+    """Read the public role contract, including generic selector envelopes."""
+    from nirs4all.pipeline.config.component_serialization import _selector_role
+
+    requirements = getattr(operator, "fit_input_requirements", None)
+    if callable(requirements):
+        return dict(requirements())
+    role = _selector_role(operator)
+    return dict(role.input_requirements()) if role is not None else {}
+
+
 def n4m_fit_inputs(
     operator: Any,
     dataset: 'SpectroDataset',
@@ -62,7 +73,7 @@ def n4m_fit_inputs(
     The controllers pass step-level `fit_inputs` and the current source,
     processing, or fit-influence weights through the local execution context.
     """
-    requirements = operator.fit_input_requirements()
+    requirements = _methods_fit_requirements(operator)
     declared = context.custom.get("fit_inputs", {})
     if not isinstance(declared, Mapping):
         raise ValueError("Methods fit_inputs must be a mapping")

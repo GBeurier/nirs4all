@@ -226,11 +226,11 @@ def feature_step(step: Any) -> tuple[bool, bool]:
     is_feature = not is_model and parsed.keyword not in ("model", "meta_model", "y_processing") and hasattr(op, "transform") and hasattr(op, "fit")
     if not is_feature:
         return False, False
-    requirements = getattr(op, "fit_input_requirements", None)
-    if callable(requirements):
-        inputs = requirements()
-        if any(inputs.get(name) in {"required", "optional"} for name in ("X_target", "groups", "fold_ids", "sample_weight", "external_parameter", "feature_groups")):
-            return True, True
+    from nirs4all.controllers.models.base_model import _methods_fit_requirements
+
+    inputs = _methods_fit_requirements(op)
+    if any(inputs.get(name) in {"required", "optional"} for name in ("X_target", "groups", "fold_ids", "sample_weight", "external_parameter", "feature_groups")):
+        return True, True
     return True, TransformerMixinController._uses_y(op) or controller.__class__.__name__ == "FeatureSelectionController"
 
 

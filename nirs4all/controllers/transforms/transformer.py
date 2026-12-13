@@ -3,7 +3,7 @@ from typing import TYPE_CHECKING, Any, Optional
 from sklearn.base import TransformerMixin
 
 from nirs4all.controllers.controller import OperatorController
-from nirs4all.controllers.models.base_model import n4m_fit_inputs
+from nirs4all.controllers.models.base_model import _methods_fit_requirements, n4m_fit_inputs
 from nirs4all.controllers.registry import register_controller
 from nirs4all.core.exceptions import NAError
 from nirs4all.operators.base import SpectraTransformerMixin
@@ -110,11 +110,9 @@ class TransformerMixinController(OperatorController):
         Some selectors permit unsupervised callbacks, so their own tags do not
         require y even when the chosen scorer or nested model needs it.
         """
-        requirements = getattr(operator, "fit_input_requirements", None)
-        if callable(requirements):
-            needs = requirements()
-            if needs.get("y") == "required" or needs.get("labels") == "required":
-                return True
+        needs = _methods_fit_requirements(operator)
+        if needs.get("y") == "required" or needs.get("labels") == "required":
+            return True
         if TransformerMixinController._requires_y(operator):
             return True
         estimator = getattr(operator, "estimator", None)
@@ -443,7 +441,7 @@ class TransformerMixinController(OperatorController):
         if getattr(runtime_context, "_cv_fitting", False):
             fit_on_all = False
         declared_inputs = step_info.original_step.get("fit_inputs", {}) if isinstance(step_info.original_step, dict) else {}
-        role_inputs = getattr(op, "fit_input_requirements", None)
+        role_inputs = _methods_fit_requirements(op)
 
         # Check if we're in sample augmentation mode
         if context.metadata.augment_sample and mode not in ["predict", "explain"]:
@@ -485,9 +483,9 @@ class TransformerMixinController(OperatorController):
             # Get target values for fitting
             y_fit = self._compute_y_fit(dataset, context, fit_on_all)
         fit_selector = context.selector if fit_on_all else context.selector.with_partition("train")
-        fit_ids = dataset._indexer.x_indices(fit_selector) if callable(role_inputs) and mode not in {"predict", "explain"} else None
+        fit_ids = dataset._indexer.x_indices(fit_selector) if role_inputs and mode not in {"predict", "explain"} else None
         reference_source = None
-        if callable(role_inputs) and role_inputs().get("X_target") in {"required", "optional"}:
+        if role_inputs.get("X_target") in {"required", "optional"}:
             if not isinstance(declared_inputs, dict):
                 raise ValueError("Methods fit_inputs must be a mapping")
             if "target_partition" not in declared_inputs:
@@ -629,7 +627,7 @@ class TransformerMixinController(OperatorController):
                 transformed_2d = transformer.transform(all_2d, wavelengths=wavelengths) if needs_wavelengths else transformer.transform(all_2d)
                 transformed_2d = normalize_transform_output(transformed_2d, operator_name)
 
-                if callable(role_inputs):
+                if role_inputs:
                     result = getattr(transformer, "fit_result_", None)
                     if result and {"axis", "axis_unit", "source_columns"}.intersection(result):
                         headers = dataset.headers(sd_idx)
@@ -720,7 +718,7 @@ class TransformerMixinController(OperatorController):
         if not isinstance(fit_data, list):
             fit_data = [fit_data]
         fit_ids = None
-        if callable(getattr(operator, "fit_input_requirements", None)):
+        if _methods_fit_requirements(operator):
             fit_ids = dataset._indexer.x_indices(selector, include_augmented=True)
         y_fit = TransformerMixinController._compute_y_fit(dataset, context, fit_on_all) if requires_y else None
         return fit_data, y_fit, fit_ids

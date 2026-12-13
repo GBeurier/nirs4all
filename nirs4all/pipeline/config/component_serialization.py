@@ -134,31 +134,28 @@ def _n4m_role_method_id(obj: Any) -> str | None:
     return None
 
 
-def _resolve_selector_instance(operator: Any) -> Any:
-    if type(operator).__module__.startswith("n4m.feature_selection"):
-        from n4m.feature_selection import Selector
-
-        if isinstance(operator, Selector):
-            return _selector_role(**operator.get_params(deep=False))
-    return operator
-
-
-def _selector_role(method: str, n_components: int | None = None, method_params: dict[str, Any] | None = None) -> Any:
-    """Lower the portable selector envelope directly to a catalog role."""
+def _selector_role(operator: Any) -> Any:
+    """Check catalog membership without interpreting generic selector parameters."""
+    if not type(operator).__module__.startswith("n4m.feature_selection"):
+        return None
+    from n4m.feature_selection import Selector
     from n4m.roles import NativeSelector, method_class
 
+    if not isinstance(operator, Selector):
+        return None
     try:
-        cls = method_class(method)
+        cls = method_class(operator.method)
     except ValueError as exc:
-        raise ValueError(f"unknown operator {method!r} in n4m.Selector") from exc
+        raise ValueError(f"unknown operator {operator.method!r} in n4m.Selector") from exc
     if not issubclass(cls, NativeSelector):
-        raise ValueError(f"{method!r} is not a Methods selector")
-    if method_params is not None and not isinstance(method_params, dict):
-        raise ValueError("method_params must be a mapping")
-    params = {} if method_params is None else method_params.copy()
-    if n_components is not None:
-        params.setdefault("n_components", n_components)
-    return cls(**params)
+        raise ValueError(f"{operator.method!r} is not a Methods selector")
+    return cls
+
+
+def _resolve_selector_instance(operator: Any) -> Any:
+    # Methods' public Selector.fit owns component dispatch and validation.
+    _selector_role(operator)
+    return operator
 
 
 def _n4m_role_class(method_id: str) -> Any:
@@ -401,7 +398,8 @@ def _serialize(obj: Any, scope: _Scope) -> Any:
         except (AttributeError, TypeError):
             pass
 
-    obj = _resolve_selector_instance(obj)
+    if _selector_role(obj) is not None:
+        return {"class": "n4m.Selector", "params": _serialize(obj.get_params(deep=False), _Scope.ARGUMENT)}
     params = _changed_kwargs(obj)
 
     method_id = _n4m_role_method_id(obj)
@@ -562,7 +560,9 @@ def _deserialize(blob: Any, infer_type: Any, strict_imports: bool, scope: _Scope
             if key == "class":
                 raw_params = blob.get("params", {})
                 if portable_name == "n4m.Selector":
-                    return _selector_role(**raw_params)
+                    from n4m.feature_selection import Selector
+
+                    return _resolve_selector_instance(Selector(**raw_params))
                 if method_id := _portable_role(portable_name, raw_params):
                     return _n4m_role_class(method_id)(**_deserialize(raw_params, None, False, _Scope.ARGUMENT))
                 if portable_name == "n4m.ContinuumRegression" and "root_stop" in raw_params:

@@ -297,6 +297,11 @@ def test_generic_selector_v4_refuses_old_schema_and_malformed_state() -> None:
 
 
 _GENERIC_SELECTOR_CASES = {
+    "filters.correlation": {"top_k": 5},
+    "filters.variance": {"top_k": 5},
+    "selection.enpls_fs": {"top_k": 5, "n_runs": 8, "max_components": 2},
+    "selection.swpa_pls": {"n_runs": 50, "window_size": 3},
+    "selection.variable_select": {"top_k": 5},
     "selection.spa": {"m_min": 5, "m_max": 5, "elimination": False},
     "selection.cars": {"n_runs": 8},
     "selection.interval_select": {"interval_width": 3},
@@ -329,10 +334,11 @@ _GENERIC_SELECTOR_CASES = {
 
 @pytest.mark.methods
 def test_generic_selector_v4_uses_catalog_selectors() -> None:
-    from n4m.roles import NativeSelector, method_class
+    from n4m.roles import NativeSelector, manifest, method_class
 
-    for method in _GENERIC_SELECTOR_CASES:
-        assert issubclass(method_class(method), NativeSelector)
+    assert set(_GENERIC_SELECTOR_CASES) == {
+        entry["method_id"] for entry in manifest()["methods"] if issubclass(method_class(entry["method_id"]), NativeSelector)
+    }
 
 
 def _selector_case(method, method_params):
@@ -342,7 +348,7 @@ def _selector_case(method, method_params):
     y = 0.9 + 0.6 * X[:, 2] - 0.4 * X[:, 8]
     recipe = {"pipeline": [
         {"class": "n4m.Selector", "params": {
-            "method": method, "n_components": None if method == "selection.ga" else 2,
+            "method": method, "n_components": 2,
             "method_params": method_params,
         }},
         {"model": {"class": "n4m.PLS", "params": {"n_components": 1}}},
