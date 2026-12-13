@@ -29,7 +29,7 @@ _AFFINE_CASES = [
     ("n4m.CPPLS", {"n_components": 2, "gamma": 0.5}),
     ("n4m.SparseSIMPLS", {"n_components": 2, "sparsity_lambda": 0.05}),
     ("n4m.ECR", {"n_components": 2, "alpha": 0.5}),
-    ("n4m.ContinuumRegression", {"n_components": 2, "tau": 0.5}),
+    ("n4m.ContinuumRegression", {"n_components": 2, "alpha": 0.5}),
     ("n4m.MIRPLS", {"n_components": 2}),
     ("n4m.FusedSparsePLS", {"n_components": 2, "l1_lambda": 0.05, "fusion_lambda": 0.05}),
     ("n4m.BaggingPLS", {"n_components": 2, "n_estimators": 7, "seed": 13}),
@@ -64,7 +64,7 @@ def test_affine_v5_predict_roundtrip_and_refit(name: str, params: dict) -> None:
 @pytest.mark.methods
 @pytest.mark.parametrize("preprocessing", [
     [{"class": "n4m.MSC"}],
-    [{"class": "n4m.SPA", "params": {"top_k": 5, "n_components": 2}}],
+    [{"class": "n4m.SPA", "params": {"m_min": 5, "m_max": 5, "elimination": False}}],
     [{"class": "n4m.Selector", "params": {"method": "wvc_select", "n_components": 2,
                                             "method_params": {"top_k": 5, "normalize": False}}}],
     [{"branch": {"msc": [{"class": "n4m.MSC"}], "snv": [{"class": "n4m.SNV"}]}},

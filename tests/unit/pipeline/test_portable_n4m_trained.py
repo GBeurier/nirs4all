@@ -120,12 +120,12 @@ def test_sparse_plsda_trained_envelope_roundtrip(
 
 @pytest.mark.methods
 @pytest.mark.parametrize("preprocessing", [
-    [{"class": "n4m.SPA", "params": {"top_k": 5, "n_components": 2}}],
+    [{"class": "n4m.SPA", "params": {"m_min": 5, "m_max": 5, "elimination": False}}],
     [{"class": "n4m.SNV"},
-     {"class": "n4m.SPA", "params": {"top_k": 5, "n_components": 2}},
+     {"class": "n4m.SPA", "params": {"m_min": 5, "m_max": 5, "elimination": False}},
      {"class": "n4m.MSC"}],
     [{"branch": {
-        "selected": [{"class": "n4m.SPA", "params": {"top_k": 5, "n_components": 2}}],
+        "selected": [{"class": "n4m.SPA", "params": {"m_min": 5, "m_max": 5, "elimination": False}}],
         "original": [{"class": "n4m.MSC"}],
     }}, {"merge": "features"}],
 ])
@@ -171,7 +171,7 @@ def test_spa_trained_envelope_refuses_invalid_selector_state_and_old_schema() ->
     X = np.sin(samples * bands / 11) + np.cos(samples / 3 + bands / 7) + samples * bands / 170
     y = 0.9 + 0.6 * X[:, 2] - 0.4 * X[:, 8]
     recipe = {"pipeline": [
-        {"class": "n4m.SPA", "params": {"top_k": 5, "n_components": 2}},
+        {"class": "n4m.SPA", "params": {"m_min": 5, "m_max": 5, "elimination": False}},
         {"model": {"class": "n4m.PLS", "params": {"n_components": 2}}},
     ]}
     with PortableN4MTrainedPipeline.fit_recipe(recipe, X[:28], y[:28]) as fitted:
@@ -199,7 +199,7 @@ def test_spa_trained_envelope_refuses_malformed_branch_before_config_resolution(
     y = 0.9 + 0.6 * X[:, 2] - 0.4 * X[:, 8]
     recipe = {"pipeline": [
         {"branch": {
-            "selected": [{"class": "n4m.SPA", "params": {"top_k": 5, "n_components": 2}}],
+            "selected": [{"class": "n4m.SPA", "params": {"m_min": 5, "m_max": 5, "elimination": False}}],
             "original": [{"class": "n4m.MSC"}],
         }},
         {"merge": "features"},

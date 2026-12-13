@@ -378,6 +378,21 @@ winner, OOF identities/predictions, validation scores, and split evidence with
 a temporary `engine="legacy"` oracle under the packaged compatibility ledger.
 It never enables `allow_fallback` and does not expose the legacy workspace.
 
+### Methods 1.7 recipe parameters
+
+The `n4m.GroupSparsePLS` recipe takes one `group_assignment` ID per feature.
+`keep_groups` accepts a count or a list of counts by component, with zero
+retaining all groups. The defaults are `n_components=2`, `keep_groups=0`,
+`mode="regression"`, `scale=True`, `max_iter=500`, and `tol=1e-6`.
+
+The `n4m.SPA` recipe takes `m_min=1`, `m_max=0`, `autoscaling=False`, and
+`elimination=True` by default. A zero maximum lets Methods choose the upper
+bound from the fit data. For exactly five features, use `m_min=5`, `m_max=5`,
+and `elimination=False`.
+
+`n4m.ContinuumRegression` takes `alpha` in `[0, 1)`. Zero gives OLS, the
+default of 0.5 gives PLS, and values approaching one approach PCR.
+
 ### Native Methods lane of the general profile
 
 Under the general DAG profile, a campaign whose steps are all generic n4m role

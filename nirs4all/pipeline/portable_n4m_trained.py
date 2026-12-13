@@ -16,6 +16,8 @@ from typing import Any
 
 import numpy as np
 
+from nirs4all.pipeline.config.portable_method_specs import PORTABLE_METHOD_SPECS
+
 _STATELESS = {
     "n4m.SNV", "n4m.SavitzkyGolay", "n4m.LSNV", "n4m.RNV",
     "n4m.AreaNormalization", "n4m.Detrend",
@@ -32,7 +34,7 @@ _AFFINE_MODEL_PARAMS: dict[str, frozenset[str]] = {
     "n4m.CPPLS": frozenset({"gamma"}),
     "n4m.SparseSIMPLS": frozenset({"sparsity_lambda"}),
     "n4m.ECR": frozenset({"alpha"}),
-    "n4m.ContinuumRegression": frozenset({"tau"}),
+    "n4m.ContinuumRegression": frozenset({"alpha"}),
     "n4m.MIRPLS": frozenset(),
     "n4m.FusedSparsePLS": frozenset({"l1_lambda", "fusion_lambda"}),
     "n4m.BaggingPLS": frozenset({"n_estimators", "seed"}),
@@ -40,7 +42,7 @@ _AFFINE_MODEL_PARAMS: dict[str, frozenset[str]] = {
     "n4m.RandomSubspacePLS": frozenset({"n_estimators", "features_per_subspace", "seed"}),
     "n4m.NPLS": frozenset({"mode_j", "mode_k"}),
     "n4m.MBPLS": frozenset({"block_sizes"}),
-    "n4m.GroupSparsePLS": frozenset({"group_assignment", "group_lambda"}),
+    "n4m.GroupSparsePLS": frozenset({"group_assignment", "keep_groups", "mode", "scale", "max_iter", "tol"}),
 }
 
 
@@ -369,27 +371,28 @@ class PortableN4MTrainedPipeline:
                        for size in params["block_sizes"])
             ):
                 raise ValueError("MBPLS block sizes must be positive bounded integers")
-            if name == "n4m.GroupSparsePLS" and (
-                not isinstance(params.get("group_assignment"), list)
-                or len(params["group_assignment"]) < 2
-                or any(type(group) is not int or not 0 <= group <= 2**31 - 1
-                       for group in params["group_assignment"])
-                or "group_lambda" not in params
-            ):
-                raise ValueError("GroupSparsePLS requires explicit nonnegative per-feature group IDs and lambda")
+            spec = PORTABLE_METHOD_SPECS.get(name)
+            if spec is not None and spec.validate is not None:
+                spec.validate({**spec.defaults, **params})
+                if type(params.get("scale", True)) is not bool:
+                    raise ValueError("Trained GroupSparsePLS scale must be a bool")
+            if name == "n4m.ContinuumRegression":
+                alpha = params.get("alpha", 0.5)
+                if type(alpha) not in (int, float) or not 0 <= alpha < 1:
+                    raise ValueError("Trained ContinuumRegression alpha must be in [0, 1)")
             for key, value in params.items():
-                if key in {"n_components", "block_sizes", "group_assignment"}:
+                if key in {"n_components", "block_sizes", "group_assignment", "keep_groups", "mode", "scale"}:
                     continue
                 if type(value) not in (int, float) or not np.isfinite(value):
                     raise ValueError("affine recipe parameters must be finite numbers")
-                if key in {"max_irls_iter", "n_estimators", "features_per_subspace", "seed"}:
+                if key in {"max_iter", "max_irls_iter", "n_estimators", "features_per_subspace", "seed"}:
                     minimum = 0 if key == "seed" else 1
                     if type(value) is not int or not minimum <= value <= 2**31 - 1:
                         raise ValueError(f"{key} must be a bounded integer")
                 elif key == "learning_rate" and not 0 < value <= 1:
                     raise ValueError("learning_rate must be in (0, 1]")
                 elif key in {"alpha", "ridge_lambda", "sparsity_lambda",
-                             "l1_lambda", "fusion_lambda", "group_lambda"} and value < 0:
+                             "l1_lambda", "fusion_lambda", "tol"} and value < 0:
                     raise ValueError(f"{key} must be non-negative")
             return
         expected_class = "n4m.SparsePLSDA" if classification else "n4m.PLS"
@@ -494,16 +497,21 @@ class PortableN4MTrainedPipeline:
 
     @staticmethod
     def _validate_selector_state(node: dict[str, Any], state: Any, width: int) -> list[int]:
-        params = node.get("params")
-        if (set(node) != {"class", "params"} or not isinstance(params, dict)
-                or set(params) != {"top_k", "n_components"}
-                or type(params["top_k"]) is not int or not 1 <= params["top_k"] <= width
-                or type(params["n_components"]) is not int or params["n_components"] < 1
+        params = node.get("params", {})
+        if (not isinstance(params, dict)
+                or not params.keys() <= {"m_min", "m_max", "autoscaling", "elimination"}
+                or type(params.get("autoscaling", False)) is not bool
+                or type(params.get("elimination", True)) is not bool
                 or not isinstance(state, dict) or set(state) != {"kind", "selected_indices"}
                 or state["kind"] != "selector"):
             raise ValueError("invalid fitted SPA state or recipe")
+        minimum, maximum = params.get("m_min", 1), params.get("m_max", 0)
+        if (type(minimum) is not int or not 1 <= minimum <= width
+                or type(maximum) is not int or not 0 <= maximum <= 2**31 - 1
+                or (maximum and maximum < minimum)):
+            raise ValueError("invalid fitted SPA size bounds")
         selected = state["selected_indices"]
-        if (not isinstance(selected, list) or len(selected) != params["top_k"]
+        if (not isinstance(selected, list) or not minimum <= len(selected) <= min(maximum or width, width)
                 or any(type(index) is not int or index < 0 or index >= width for index in selected)
                 or len(set(selected)) != len(selected)):
             raise ValueError("invalid fitted SPA selected_indices")

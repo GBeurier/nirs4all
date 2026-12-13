@@ -130,7 +130,7 @@ def test_v6_group_sparse_preserves_interleaved_group_ids() -> None:
     recipe = {"pipeline": [
         {"class": "n4m.SNV"},
         {"model": {"class": "n4m.GroupSparsePLS", "params": {
-            "n_components": 2, "group_assignment": groups, "group_lambda": 0.05,
+            "n_components": 2, "group_assignment": groups, "keep_groups": 1,
         }}},
     ]}
     with PortableN4MTrainedPipeline.fit_recipe(

@@ -79,7 +79,11 @@ def test_group_sparse_alias_resolves_with_explicit_groups() -> None:
         "n_components": 2, "group_assignment": [0, 0, 1, 1]}}}).operator
     assert type(operator).__name__ == "GroupSparsePLS"
     np.testing.assert_array_equal(operator.group_assignment, [0, 0, 1, 1])
-    assert operator.group_lambda == 0.05
+    assert operator.keep_groups == 0
+    assert operator.mode == "regression"
+    assert operator.scale is True
+    assert operator.max_iter == 500
+    assert operator.tol == 1e-6
 
 
 def test_group_sparse_string_alias_requires_groups() -> None:
@@ -90,11 +94,11 @@ def test_group_sparse_string_alias_requires_groups() -> None:
 @pytest.mark.parametrize("extension", ["json", "yaml"])
 @pytest.mark.parametrize(("groups", "expected"), [
     ([0] * 4 + [1] * 4 + [2] * 4,
-     [1.2560303930849952, 1.8411427818857744, 0.8454051444648407]),
+     [1.108783208705676, 2.2083403112500473, 0.5477059626992258]),
     ([0, 1, 2] * 4,
-     [1.3302312403142085, 1.9038372601712736, 0.8103946779875588]),
+     [1.510347550008371, 2.0966962707207273, 0.3054490590053399]),
 ])
-def test_group_sparse_recipe_matches_r_native_heldout(
+def test_group_sparse_recipe_matches_held_out_reference(
         tmp_path, extension: str, groups: list[int], expected: list[float]) -> None:
     samples = np.arange(1, 22, dtype=np.float64)[:, None]
     bands = np.arange(1, 13, dtype=np.float64)[None, :]
@@ -102,7 +106,7 @@ def test_group_sparse_recipe_matches_r_native_heldout(
     y = 1.3 + 0.7 * X[:, 1] - 0.4 * X[:, 5]
     X_test = X[[1, 7, 16], :] + 0.031
     recipe = {"pipeline": [{"model": {"class": "n4m.GroupSparsePLS", "params": {
-        "n_components": 2, "group_assignment": groups, "group_lambda": 0.05}}}]}
+        "n_components": 2, "group_assignment": groups, "keep_groups": 1}}}]}
     path = tmp_path / f"group_sparse.{extension}"
     if extension == "json":
         path.write_text(json.dumps(recipe), encoding="utf-8")
@@ -110,7 +114,7 @@ def test_group_sparse_recipe_matches_r_native_heldout(
         path.write_text("pipeline:\n  - model:\n      class: n4m.GroupSparsePLS\n"
                         "      params:\n        n_components: 2\n"
                         f"        group_assignment: {groups}\n"
-                        "        group_lambda: 0.05\n", encoding="utf-8")
+                        "        keep_groups: 1\n", encoding="utf-8")
     operator = StepParser().parse(PipelineConfigs(str(path)).steps[0][0]).operator
     np.testing.assert_array_equal(operator.group_assignment, groups)
     np.testing.assert_allclose(operator.fit(X, y).predict(X_test),
@@ -119,7 +123,7 @@ def test_group_sparse_recipe_matches_r_native_heldout(
 
 def test_group_sparse_recipe_rejects_feature_width_mismatch() -> None:
     operator = StepParser().parse({"model": {"class": "n4m.GroupSparsePLS", "params": {
-        "n_components": 2, "group_assignment": [0, 0, 1], "group_lambda": 0.05}}}).operator
+        "n_components": 2, "group_assignment": [0, 0, 1], "keep_groups": 1}}}).operator
     with pytest.raises(ValueError, match="group_assignment|feature"):
         operator.fit(np.ones((6, 4)), np.arange(6, dtype=float))
 
@@ -211,11 +215,11 @@ def test_group_sparse_recipe_rejects_invalid_groups(bad: dict) -> None:
         StepParser().parse({"model": {"class": "n4m.GroupSparsePLS", "params": bad}})
 
 
-@pytest.mark.parametrize("bad", [-0.01, float("nan"), float("inf"), 10**1000, True, "0.05"])
-def test_group_sparse_recipe_rejects_invalid_lambda(bad: object) -> None:
-    with pytest.raises(ValueError, match="group_lambda"):
+@pytest.mark.parametrize("bad", [-1, 1.0, 2**31, True, "1", []])
+def test_group_sparse_recipe_rejects_invalid_keep_groups(bad: object) -> None:
+    with pytest.raises(ValueError, match="keep_groups"):
         StepParser().parse({"model": {"class": "n4m.GroupSparsePLS", "params": {
-            "group_assignment": [0, 1], "group_lambda": bad}}})
+            "group_assignment": [0, 1], "keep_groups": bad}}})
 
 
 @pytest.mark.parametrize("bad", [0, -1, 2**31, 2.0, True])
