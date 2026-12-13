@@ -133,14 +133,10 @@ class FoldPreprocessing:
         from nirs4all.pipeline.execution.executor import PipelineExecutor, _StepArtifactValue
         from nirs4all.pipeline.storage.artifacts.artifact_registry import ArtifactRegistry
 
-        local = deepcopy(self.dataset)
-        # Targets may have acquired a y-processing after the feature snapshot.
-        local._targets = deepcopy(dataset._targets)
-        local._target_accessor = deepcopy(dataset._target_accessor)
-        local._target_accessor._block = local._targets
-        local._target_accessor._indexer = local._indexer
+        # Only the features rewind. Keep the execution index, targets, metadata
+        # and splitter state together, including the original folds during refit.
+        local = deepcopy(dataset, {id(dataset._features): deepcopy(self.dataset._features)})
         keep = {int(i) for i in train_ids}
-        local.set_folds(dataset.folds)
         training = local._indexer.x_indices({"partition": "train"})
         local._indexer.mark_excluded([int(i) for i in training if i not in keep],
                                     reason="cv_validation", cascade_to_augmented=False)
@@ -162,8 +158,6 @@ class FoldPreprocessing:
                 runtime.step_number = index
                 runtime.reset_processing_counter()
                 context = context.with_step_number(index)
-                if isinstance(step, dict) and "fit_on_all" in step:
-                    step = dict(step, fit_on_all=False)
                 result = runner.execute(step, local, context, runtime)
                 context = result.updated_context
                 executor._process_step_artifacts(result.artifacts, runtime_context=runtime, context=context)

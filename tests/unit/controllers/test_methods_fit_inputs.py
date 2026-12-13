@@ -363,3 +363,67 @@ def test_trial_reference_uses_fold_fitted_preprocessing(monkeypatch) -> None:
     for target, (train, _) in zip(targets, data.folds, strict=True):
         expected = StandardScaler().fit_transform(data.x_rows(train, concat_source=False)[1])
         np.testing.assert_allclose(target, expected, atol=1e-6)
+
+
+def test_nested_ds_fit_excludes_test_references(monkeypatch) -> None:
+    from sklearn.feature_selection import SelectKBest, f_regression
+
+    from nirs4all.pipeline.execution.preprocessing import observe_feature_step
+
+    seen = []
+    fit = roles.DS.fit
+
+    def capture(self, X, **kwargs):
+        seen.append((len(X), len(kwargs["X_target"])))
+        return fit(self, X, **kwargs)
+
+    monkeypatch.setattr(roles.DS, "fit", capture)
+
+    def transformed(delta):
+        data = _paired_dataset()
+        test = np.random.default_rng(7).normal(size=(6, 3))
+        data.add_samples([test, test + delta], {"partition": "test"})
+        data.add_targets(test[:, 0] + test[:, 1])
+        context = ExecutionContext().with_partition(None).with_processing([["raw"], ["raw"]])
+        ds = {"preprocessing": roles.DS(), "fit_inputs": {"target_source": 1}, "fit_on_all": True}
+        for step in ({"feature_augmentation": [ds]}, SelectKBest(f_regression, k=2)):
+            observe_feature_step(step, data, context, RuntimeContext())
+        train = data.folds[0][0]
+        plan = context.custom["cv_preprocessing"]
+        _, local = plan.fit_fold(data, context, train)
+        return local.x_rows(train, concat_source=False)[0]
+
+    baseline, perturbed = transformed(0), transformed(10)
+    assert seen == [(16, 16), (16, 16)]
+    np.testing.assert_array_equal(baseline, perturbed)
+
+
+@pytest.mark.parametrize("role", [roles.AOMPLS, roles.AOMSweep, roles.AOMRidgeGlobal])
+@pytest.mark.parametrize("policy", ["auto", "required"])
+def test_aom_refit_keeps_shuffled_folds(role, policy) -> None:
+    from sklearn.feature_selection import SelectKBest, f_regression
+    from sklearn.model_selection import KFold
+
+    from nirs4all.controllers.splitters.split import CrossValidatorController
+    from nirs4all.pipeline.execution.preprocessing import FoldPreprocessing
+    from nirs4all.pipeline.execution.refit.executor import _make_full_train_fold_step
+
+    data = _fold_data()
+    data.set_folds([])
+    context = ExecutionContext(custom={"use_pipeline_folds_for_aom": policy}).with_partition(None).with_processing([["raw"]])
+    plan = FoldPreprocessing.capture(data, context)
+    plan.replay.steps = [(1, SelectKBest(f_regression, k=14))]
+    splitter = KFold(3, shuffle=True, random_state=42)
+    step = _make_full_train_fold_step(data, {"split": splitter})
+    CrossValidatorController().execute(StepParser().parse(step), data, context, RuntimeContext(), mode="train")
+    assert len(data.folds) == 1
+    train, _ = data.folds[0]
+    _, local = plan.fit_fold(data, context, train)
+    X, y = local.x_rows(train), data.y({})[train].ravel()
+    expected = np.empty(len(train), dtype=int)
+    for index, (_, val) in enumerate(splitter.split(X)):
+        expected[val] = index
+    inputs = n4m_fit_inputs(role(), local, train, context)
+    actual = role().fit(X, y, **inputs).predict(X)
+    np.testing.assert_array_equal(actual, role().fit(X, y, fold_ids=expected).predict(X))
+    np.testing.assert_array_equal(inputs["fold_ids"], expected)

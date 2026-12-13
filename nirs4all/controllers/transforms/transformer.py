@@ -438,6 +438,10 @@ class TransformerMixinController(OperatorController):
 
         # Extract step-level options from step configuration
         fit_on_all, na_policy, fill_value = self._resolve_transform_options(step_info)
+        # Nested steps share this runtime. Only the fold's training partition
+        # can fit a transform, even when the recipe requests all partitions.
+        if getattr(runtime_context, "_cv_fitting", False):
+            fit_on_all = False
         declared_inputs = step_info.original_step.get("fit_inputs", {}) if isinstance(step_info.original_step, dict) else {}
         role_inputs = getattr(op, "fit_input_requirements", None)
 
