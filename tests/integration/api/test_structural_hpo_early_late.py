@@ -363,9 +363,9 @@ def test_resume_rejects_complete_input_or_topology_mutations_before_model_callba
     assert {path: path.read_bytes() for path in before} == before
 
 
-def test_native_pca_preflight_refuses_invalid_inner_training_bound_without_callbacks(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+def test_native_pca_refuses_invalid_inner_training_bound_at_fit_entry(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     from dag_ml import DagMlRuntimeError
-    from nirs4all_core.methods.topology import MethodsTopologyController
+    from n4m import MultimodalPipeline
 
     cohort, pipeline = example.make_dataset(), example.make_pipeline()
     train = np.flatnonzero(np.asarray(cohort.partitions) == "train")
@@ -373,10 +373,17 @@ def test_native_pca_preflight_refuses_invalid_inner_training_bound_without_callb
     inner_sizes = [len(inner_train) for fit, _ in outer for inner_train, _ in GroupKFold(INNER_SPLITS).split(np.zeros((len(fit), 1)), groups=np.asarray(cohort.groups)[train[fit]])]
     components = min(inner_sizes) + 1
     assert components <= min(len(fit) for fit, _ in outer)
-    pipeline[1]["_or_"][1][0]["branch"]["image"][0]["model"].transformers["image"].n_components = components
-    monkeypatch.setattr(MethodsTopologyController, "operator", lambda *a, **k: pytest.fail("invalid PCA reached FIT"))
+    # Put the image branch first so that the invalid inner fit must be refused
+    # before any numerical model can run.
+    late = pipeline[1]["_or_"][2]
+    late[0]["branch"]["image"][0]["model"].transformers["image"].n_components = components
+    tuning = {**example.make_tuning(tmp_path / "study"), "n_trials": 1}
+    catalogue = _prepare_structure(pipeline, cohort, tuning, {})["catalogue"]
+    entry = next(item for item in catalogue["entries"] if _sequence_for_entry(item, pipeline) is late)
+    chains._enqueue_recipes(monkeypatch, catalogue, [entry])
+    monkeypatch.setattr(MultimodalPipeline, "fit", lambda *a, **k: pytest.fail("invalid PCA reached FIT"))
     with pytest.raises(DagMlRuntimeError, match="PCA components exceed raw width or native training scope"):
-        _prepare_structure(pipeline, cohort, example.make_tuning(tmp_path / "study"), {})
+        _run(pipeline, cohort, tmp_path / "workspace", tuning)
 
 
 def test_stop_resume_matches_continuous_native_conditional_history(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:

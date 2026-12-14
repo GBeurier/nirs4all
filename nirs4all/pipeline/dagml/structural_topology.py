@@ -218,8 +218,8 @@ def prepare_topology_structure(steps: list[Any], splitter: Any, dataset: Any, sp
     dsl["data_bindings"] = data_bindings_for_nodes(raw_ids, envelope)
     for binding in dsl["data_bindings"]:
         binding["view_policy"] = {"include_augmented_train": False, "include_refit_test_view": True}
-    # V2 native preflight validates PCA against actual grouped inner training
-    # scopes for outer CV and full REFIT before any optimizer/model callback.
+    # DAG-ML plans grouped inner folds. The Core controller checks PCA capacity
+    # against each actual training view before fitting the candidate.
     catalogue = native.prepare_host_hpo_topology_catalogue(dsl, envelope, manifests, bindings, sinks)
     descriptor = spec.to_dict()
     if parallel_execution is not None:
