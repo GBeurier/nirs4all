@@ -120,6 +120,7 @@ def test_sparse_plsda_trained_envelope_roundtrip(
 
 @pytest.mark.methods
 @pytest.mark.parametrize("preprocessing", [
+    [{"class": "n4m.SPA", "params": {"preset": "auswahl_0_9", "top_k": 5, "n_components": 2}}],
     [{"class": "n4m.SPA", "params": {"m_min": 5, "m_max": 5, "elimination": False}}],
     [{"class": "n4m.SNV"},
      {"class": "n4m.SPA", "params": {"m_min": 5, "m_max": 5, "elimination": False}},
@@ -184,6 +185,12 @@ def test_spa_trained_envelope_refuses_invalid_selector_state_and_old_schema() ->
         document["manifest_sha256"] = hashlib.sha256(document["manifest_json"].encode()).hexdigest()
         with pytest.raises(ValueError, match="SPA selected_indices"):
             PortableN4MTrainedPipeline(document)
+    for params in ({"preset": "auswahl_0_9", "top_k": 4}, {"preset": "auswahl_0_9", "top_k": 5, "m_min": 2}):
+        manifest = json.loads(baseline["manifest_json"])
+        manifest["recipe"]["pipeline"][0]["params"] = params
+        text = json.dumps(manifest, separators=(",", ":"))
+        with pytest.raises(ValueError, match="SPA"):
+            PortableN4MTrainedPipeline({**baseline, "manifest_json": text, "manifest_sha256": hashlib.sha256(text.encode()).hexdigest()})
     baseline["schema"] = "nirs4all.n4m.trained_pipeline.v1"
     with pytest.raises(ValueError, match="v3 envelope"):
         PortableN4MTrainedPipeline(baseline)
@@ -217,6 +224,9 @@ def test_spa_trained_envelope_refuses_malformed_branch_before_config_resolution(
 
 @pytest.mark.methods
 @pytest.mark.parametrize("preprocessing", [
+    [{"class": "n4m.Selector", "params": {
+        "method": "selection.wvc", "method_params": {"top_k": 5, "n_components": 2},
+    }}],
     [{"class": "n4m.Selector", "params": {
         "method": "selection.wvc", "n_components": 2,
         "method_params": {"top_k": 5, "normalize": False},

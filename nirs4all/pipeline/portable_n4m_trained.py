@@ -499,44 +499,56 @@ class PortableN4MTrainedPipeline:
 
     @staticmethod
     def _validate_selector_state(node: dict[str, Any], state: Any, width: int) -> list[int]:
+        """Validate the portable projection once, before applying it to any rows."""
+        from n4m import N4MError
+        from n4m.roles import RolePipeline
+
+        from nirs4all.pipeline.config.component_serialization import _methods_descriptor, deserialize_component
+
+        generic = node["class"] == _GENERIC_SELECTOR
+        label = "generic" if generic else "SPA"
         params = node.get("params", {})
-        if (not isinstance(params, dict)
-                or not params.keys() <= {"m_min", "m_max", "autoscaling", "elimination"}
-                or type(params.get("autoscaling", False)) is not bool
-                or type(params.get("elimination", True)) is not bool
-                or not isinstance(state, dict) or set(state) != {"kind", "selected_indices"}
-                or state["kind"] != "selector"):
-            raise ValueError("invalid fitted SPA state or recipe")
-        minimum, maximum = params.get("m_min", 1), params.get("m_max", 0)
-        if (type(minimum) is not int or not 1 <= minimum <= width
-                or type(maximum) is not int or not 0 <= maximum <= 2**31 - 1
-                or (maximum and maximum < minimum)):
-            raise ValueError("invalid fitted SPA size bounds")
+        if (not isinstance(params, dict) or not isinstance(state, dict)
+                or set(state) != {"kind", "selected_indices"} or state["kind"] != "selector"):
+            raise ValueError(f"invalid fitted {label} selector state or recipe")
+        components = None
+        if generic:
+            if (not {"method", "method_params"} <= params.keys() <= {"method", "method_params", "n_components"}
+                    or not isinstance(params["method"], str) or not isinstance(params["method_params"], dict)):
+                raise ValueError("invalid fitted generic selector recipe")
+            components = params.get("n_components")
+            if components is not None and (type(components) is not int or components < 1):
+                raise ValueError("invalid selector n_components")
+            params = dict(params["method_params"])
+
+        try:
+            descriptor = _methods_descriptor(deserialize_component(node, strict_imports=True))
+            if not descriptor or "selector" not in descriptor["roles"]:
+                raise ValueError("expected a Methods selector")
+            kinds = {field["name"]: field["type"] for field in descriptor["params"]}
+            if components is not None and "n_components" in kinds:
+                params.setdefault("n_components", components)
+            for key, value in params.items():
+                if (kinds.get(key) == "int" and type(value) is not int) or (kinds.get(key) == "bool" and type(value) is not bool):
+                    raise ValueError(f"invalid selector parameter {key}")
+            # Native validation resolves presets, inactive parameters and defaults without fitting.
+            RolePipeline.from_steps([(descriptor["method_id"], params)])
+        except (N4MError, TypeError, OverflowError) as exc:
+            raise ValueError(f"invalid fitted {label} selector recipe: {exc}") from exc
+
+        minimum, maximum = 1, width
+        if not generic:
+            minimum = params.get("m_min", 1)
+            maximum = min(params.get("m_max") or width, width)
+            if params.get("top_k"):
+                minimum = maximum = params["top_k"]
+            if not 1 <= minimum <= maximum <= width or params.get("m_max", 0) > 2**31 - 1:
+                raise ValueError("invalid fitted SPA size bounds")
         selected = state["selected_indices"]
-        if (not isinstance(selected, list) or not minimum <= len(selected) <= min(maximum or width, width)
+        if (not isinstance(selected, list) or not minimum <= len(selected) <= maximum
                 or any(type(index) is not int or index < 0 or index >= width for index in selected)
                 or len(set(selected)) != len(selected)):
-            raise ValueError("invalid fitted SPA selected_indices")
-        return selected
-
-    @staticmethod
-    def _validate_generic_selector_state(node: dict[str, Any], state: Any, width: int) -> list[int]:
-        from nirs4all.pipeline.config.component_serialization import deserialize_component
-
-        params = node.get("params")
-        if (set(node) != {"class", "params"} or not isinstance(params, dict)
-                or set(params) != {"method", "n_components", "method_params"}
-                or not isinstance(params["method_params"], dict)
-                or not isinstance(state, dict) or set(state) != {"kind", "selected_indices"}
-                or state["kind"] != "selector"):
-            raise ValueError("invalid fitted generic selector state or recipe")
-        # Resolve the same public role as a fresh fit without using prediction rows.
-        deserialize_component(node, strict_imports=True)
-        selected = state["selected_indices"]
-        if (not isinstance(selected, list) or not 1 <= len(selected) <= width
-                or any(type(index) is not int or index < 0 or index >= width for index in selected)
-                or len(set(selected)) != len(selected)):
-            raise ValueError("invalid fitted generic selected_indices")
+            raise ValueError(f"invalid fitted {label} selected_indices")
         return selected
 
     @classmethod
@@ -580,10 +592,8 @@ class PortableN4MTrainedPipeline:
                             or state["kind"] != name.removeprefix("n4m.").upper()):
                         raise ValueError("missing fitted native reference")
                     cls._reference(state["reference"], width)
-                elif name == _SELECTOR and allow_selector:
+                elif (name == _SELECTOR and allow_selector) or (name == _GENERIC_SELECTOR and allow_generic_selector):
                     width = len(cls._validate_selector_state(node, state, width))
-                elif name == _GENERIC_SELECTOR and allow_generic_selector:
-                    width = len(cls._validate_generic_selector_state(node, state, width))
                 elif name in _STATELESS:
                     if state is not None:
                         raise ValueError("stateless preprocessing has fitted state")
@@ -890,10 +900,6 @@ class PortableN4MTrainedPipeline:
                     operator.fit(X, y)
                     selected = np.asarray(operator.selected_indices_).tolist()
                     state = {"kind": "selector", "selected_indices": selected}
-                    if name == _SELECTOR:
-                        cls._validate_selector_state(node, state, X.shape[1])
-                    else:
-                        cls._validate_generic_selector_state(node, state, X.shape[1])
                     states.append(state)
                 else:
                     operator.fit(X)
@@ -937,10 +943,7 @@ class PortableN4MTrainedPipeline:
                 index += 2
             else:
                 if node["class"] in {_SELECTOR, _GENERIC_SELECTOR}:
-                    selected = (self._validate_selector_state(node, state, values.shape[1])
-                                if node["class"] == _SELECTOR else
-                                self._validate_generic_selector_state(node, state, values.shape[1]))
-                    values = values[:, sorted(selected)]
+                    values = values[:, sorted(state["selected_indices"])]
                     index += 1
                     state_index += 1
                     continue
