@@ -90,6 +90,19 @@ def test_fold_set_declares_fold_local_train_lists():
     assert "train_exclusion" not in build_fold_set(identity, folds)
 
 
+def test_resampling_keeps_filter_only_rows_in_the_refit_universe():
+    dataset = _dataset(_targets())
+    identity = mint_identity(dataset)
+    _, pool, excluded = _resolve_exclude([{"exclude": YOutlierFilter(threshold=0.5), "keep_in_oof": True}], dataset)
+    train, validation = pool[:-5], pool[-5:]
+    trimmed = excluded.apply(dataset, [(train, validation)])
+    wire = build_fold_set(identity, trimmed)
+    assert len(trimmed[0][0]) < len(train)
+    assert wire["sample_ids"] == [identity.to_wire(i) for i in pool]
+    assert wire["folds"][0]["train_sample_ids"] == [identity.to_wire(i) for i in trimmed[0][0]]
+    assert wire["folds"][0]["validation_sample_ids"] == [identity.to_wire(i) for i in validation]
+
+
 class _Refuses(SampleFilter):
     def fit(self, X, y=None):  # noqa: ANN001, ANN201
         raise ValueError("insufficient data")

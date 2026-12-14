@@ -1,0 +1,107 @@
+"""Transport SpectroDataset columns and declarations to Core before scheduling."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from typing import Any
+
+import numpy as np
+
+
+def dataset_operands(dataset: Any, identity: Any, sample_ids: list[str], width: int, roles: list[Any], declarations: list[dict[str, Any]]) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    """Bind source observations once. Core projects them onto each fitted view."""
+    from nirs4all.controllers.models.base_model import _methods_fit_requirements, methods_metadata_column
+
+    ids = [identity.to_int(key) for key in sample_ids]
+    columns = [f"x{i}" for i in range(width)]
+    metadata: dict[str, Any] = {}
+    data: dict[str, Any] = {"feature_ids": columns, "metadata": metadata}
+    bindings = []
+    for role, declared in zip(roles, declarations, strict=True):
+        if not isinstance(declared, Mapping):
+            raise ValueError("Methods fit_inputs must be a mapping")
+        spec = dict(declared)
+        bindings.append(spec)
+        if role is None:
+            continue
+        needs = _methods_fit_requirements(role)
+        if needs.get("axis", "none") != "none" and "axis" not in spec and dataset.n_sources == 1 and dataset.headers(0):
+            unit = dataset.header_unit(0)
+            if unit in ("nm", "cm-1"):
+                data["axis"] = {"unit": unit, "coordinates": dict(zip(columns, dataset.float_headers(0).tolist(), strict=True))}
+                spec["axis"] = {"source": True}
+        if needs.get("blocks", "none") != "none" and "blocks" not in spec and dataset.n_sources > 1:
+            spec["blocks"] = [count * len(dataset.features_processings(i)) for i, count in enumerate(dataset.num_features)]
+        for name, value in list(spec.items()):
+            if name in {"y", "labels"} and isinstance(value, str):
+                spec[name] = {"target": value}
+            if name in {"groups", "external_parameter", "sample_weight", "fold_ids", "feature_groups"}:
+                if isinstance(value, str) and value == "pipeline" and name == "fold_ids":
+                    raise ValueError("Use identified inner_cv or folds for fold-local pipeline fold_ids")
+                if isinstance(value, str):
+                    value = {"metadata": value}
+                    spec[name] = value
+                if isinstance(value, Mapping) and "metadata" in value:
+                    key = value["metadata"]
+                    values = methods_metadata_column(dataset, ids, name, key)
+                    if name == "feature_groups":
+                        if values.ndim != 2 or not np.all(values == values[0]):
+                            raise ValueError("feature_groups need one shared feature assignment")
+                        spec[name] = {"features": dict(zip(columns, values[0].tolist(), strict=True))}
+                    else:
+                        metadata[key] = dict(zip(sample_ids, values.tolist(), strict=True))
+                elif isinstance(value, (list, np.ndarray)):
+                    if name == "feature_groups":
+                        spec[name] = {"features": dict(zip(columns, list(value), strict=True))}
+                    else:
+                        raise ValueError(f"Declare {name} by sample identity or metadata column")
+    return data, bindings
+
+
+def plan_split(role: Any, x: np.ndarray, y: np.ndarray, ids: list[str], groups: Any) -> list[tuple[Any, Any]]:
+    """Submit the identified physical population to Core's PLAN controller."""
+    from nirs4all_io import Dataset, MultimodalDataset, TensorSource
+
+    from nirs4all.api.catalog import CatalogSession
+
+    from .methods_lane import native_params
+
+    source = TensorSource(x, ids, representation_id="signal_1d", axes=["sample", "wavelength"])
+    dataset = MultimodalDataset({"spectra": source}, sample_ids=ids, y=y if y.size else None, groups=groups, partitions=["train"] * len(ids))
+    step: dict[str, Any] = {"role": "splitter", "method_id": role._method_id, "params": native_params(role)}
+    if groups is not None:
+        step["fit_inputs"] = {"groups": {"relations": True}}
+    session = CatalogSession({"steps": [step], "candidates": [{}]})
+    record = session.run(Dataset(dataset).to_dict()).record
+    index = {key: i for i, key in enumerate(ids)}
+    return [([index[key] for key in fold["train_sample_ids"]], [index[key] for key in fold["validation_sample_ids"]]) for fold in record["split"]["fold_set"]["folds"]]
+
+
+def augment_rows(role: Any, x: np.ndarray, wavelengths: Any) -> np.ndarray:
+    """Apply a seeded draw to the rows selected by the sample augmentation controller."""
+    from nirs4all_io import Dataset, MultimodalDataset, TensorSource
+
+    from nirs4all.api.catalog import CatalogSession
+
+    from .methods_lane import native_params
+
+    # These are transient row keys for a single call, preserving the input order
+    # even when the owner sorts its training population by identity.
+    ids = [f"row-{i:0{len(str(len(x)))}d}" for i in range(len(x))]
+    step: dict[str, Any] = {
+        "role": "augmenter",
+        "method_id": role._method_id,
+        "params": native_params(role),
+        "augmentation_policy": {"sample_scope": "none", "feature_scope": "train_only"},
+    }
+    axes: dict[str, Any] = {}
+    if wavelengths is not None:
+        axes = {"axis_coordinates": {"wavelength": wavelengths}, "axis_units": {"wavelength": "nm"}}
+        step["fit_inputs"] = {"axis": {"source": True, "unit": "nm"}}
+    source = TensorSource(x, ids, representation_id="signal_1d", axes=["sample", "wavelength"], **axes)
+    dataset = MultimodalDataset({"spectra": source}, sample_ids=ids, partitions=["train"] * len(ids))
+    session = CatalogSession({"steps": [step], "candidates": [{}]})
+    (block,) = session.run(Dataset(dataset).to_dict()).record["blocks"]
+    if block["sample_ids"] != ids:
+        raise ValueError("Methods augmentation changed the input population")
+    return np.asarray(block["values"], dtype=np.float64)

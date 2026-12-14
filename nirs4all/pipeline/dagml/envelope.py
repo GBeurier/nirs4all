@@ -646,7 +646,12 @@ def build_fold_set(identity: IdentityMap, folds: list[tuple[list[int], list[int]
     Samples the run holds out for a missing target (``identity.target_missing``) are declared in
     ``target_missing_sample_ids``: outside the CV universe, never trained, validated or scored.
     """
-    seen: set[int] = set()
+    from .folds import FoldLocalFolds
+
+    # A resampled split can omit a filtered row from every validation set.
+    # Preserve its identity for the independent refit decision without adding
+    # it to any training or validation view.
+    seen: set[int] = set(folds.dropped) if isinstance(folds, FoldLocalFolds) else set()
     validation_counts: dict[int, int] = {}
     for train_ints, validation_ints in folds:
         for sample_int in (*train_ints, *validation_ints):
@@ -676,8 +681,6 @@ def build_fold_set(identity: IdentityMap, folds: list[tuple[list[int], list[int]
     }
     if not is_oof_partition:
         fold_set["partition_mode"] = "resampled"
-    from .folds import FoldLocalFolds
-
     if isinstance(folds, FoldLocalFolds):
         fold_set["train_exclusion"] = "fold_local"
     if identity.target_missing:

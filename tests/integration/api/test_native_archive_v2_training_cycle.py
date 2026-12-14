@@ -304,6 +304,7 @@ def test_real_native_verbosity_is_honored(verbose: int, capsys: pytest.CaptureFi
     assert library and Path(library).is_file(), f"{_LIBRARY_ENV} must identify the exact release runtime"
     with nirs4all.run(_pipeline(), _dataset(), verbose=verbose, methods_library_path=library) as result:
         assert result.execution_engine == "native"
+        assert result.execution_lane == "native_methods"
         assert np.isfinite(result.cv_best_score)
     output = capsys.readouterr().out
     assert ("Native Methods training complete" in output) == (verbose > 0)

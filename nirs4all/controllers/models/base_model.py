@@ -12,11 +12,10 @@ Key features:
 - Framework-specific models (sklearn, tensorflow) handle their own details
 """
 
-import copy
 import multiprocessing
 from abc import ABC, abstractmethod
 from collections.abc import Mapping, Sequence
-from typing import TYPE_CHECKING, Any, Optional, Union, cast
+from typing import TYPE_CHECKING, Any, Optional, cast
 
 import numpy as np
 from joblib import Parallel, delayed
@@ -41,14 +40,13 @@ import contextlib
 
 from nirs4all.pipeline.storage.artifacts.types import ArtifactType
 
-from .components import IndexNormalizer, ModelIdentifierGenerator, PartitionScores, PredictionDataAssembler, PredictionTransformer, ScoreCalculator
+from .components import IndexNormalizer, ModelIdentifierGenerator, PredictionDataAssembler, PredictionTransformer, ScoreCalculator
 from .pipeline_cv import is_aom_estimator, make_pipeline_fold_splitter, methods_fold_ids, pipeline_cv_policy_enabled, pipeline_cv_policy_required
 
 if TYPE_CHECKING:
     from nirs4all.data.dataset import SpectroDataset
     from nirs4all.data.types import Layout
     from nirs4all.pipeline.config.context import RuntimeContext
-    from nirs4all.pipeline.runner import PipelineRunner
     from nirs4all.pipeline.steps.parser import ParsedStep
 
 
@@ -61,6 +59,14 @@ def _methods_fit_requirements(operator: Any) -> dict[str, str]:
         return dict(requirements())
     role = _selector_role(operator)
     return dict(role.input_requirements()) if role is not None else {}
+
+
+def methods_metadata_column(dataset: "SpectroDataset", ids: Sequence[int], name: str, column: str) -> np.ndarray:
+    """Transport a named metadata column in observation order through origin identity."""
+    if column not in dataset.metadata_columns:
+        raise ValueError(f"Methods fit input {name!r} refers to missing metadata column {column!r}")
+    origins = dataset._indexer.get_origins_for_samples(list(ids))
+    return np.asarray(dataset._metadata.get_column(column, np.asarray(origins, dtype=int)))
 
 
 def n4m_fit_inputs(
@@ -121,10 +127,7 @@ def n4m_fit_inputs(
         elif name in {"groups", "external_parameter", "feature_groups"}:
             value = declared.get(name)
             if isinstance(value, str):
-                if value not in dataset.metadata_columns:
-                    raise ValueError(f"{method} fit input {name!r} refers to missing metadata column {value!r}")
-                origins = dataset._indexer.get_origins_for_samples(ids)
-                value = dataset._metadata.get_column(value, np.asarray(origins, dtype=int))
+                value = methods_metadata_column(dataset, ids, name, value)
                 if name == "feature_groups":
                     if not len(value) or np.ndim(value[0]) != 1 or any(not np.array_equal(row, value[0]) for row in value):
                         raise ValueError(f"{method} needs the same per-feature group IDs on each fit row")

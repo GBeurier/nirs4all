@@ -40,11 +40,7 @@ _N4MPLS, _N4MPLS_IMPORT_ERROR = _load_optional_class(
 METHODS_AVAILABLE = _N4MSNV is not None and _N4MPLS is not None
 
 _MISSING_MSG = "nirs4all-methods (the `n4m` binding) is not installed or not loadable."
-_MISSING_MITIGATION = (
-    "Install a compatible `nirs4all-methods` wheel exposing `n4m.transform.scatter.SNV` "
-    "and `n4m.estimators.regression.latent.PLS`; until then, use the existing Python/sklearn "
-    "operators and keep `N4A_DAGML_METHODS_SNV` unset."
-)
+_MISSING_MITIGATION = "Install a compatible `nirs4all-methods` wheel exposing `n4m.transform.scatter.SNV` and `n4m.estimators.regression.latent.PLS`; until then, use the existing Python/sklearn operators."
 
 
 def _error_text(exc: BaseException | None) -> str | None:

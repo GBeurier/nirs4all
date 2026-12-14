@@ -69,8 +69,9 @@ class NativeRoleAugmenter(SpectraTransformerMixin):
             self.seeds_.append(base + self._calls)
         self._calls += 1
         axis = wavelengths if self._requires_wavelengths else None
-        out: np.ndarray = role.augment(np.asarray(X, dtype=np.float64), axis=axis)
-        return out
+        from nirs4all.pipeline.dagml.methods_operands import augment_rows
+
+        return augment_rows(role, np.asarray(X, dtype=np.float64), axis)
 
 
 def as_augmenter(obj: Any) -> Any:

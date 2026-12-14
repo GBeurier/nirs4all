@@ -101,23 +101,26 @@ _MODEL_DATA_REQUIREMENTS: dict[str, Any] = {
 # goes to ``params``; a natively-lowerable param-level generator dict (``_range_``/``_log_range_``)
 # lowers to a native dag-ml ``generators`` entry so the compiler expands variants and dag-ml selects
 # natively (``_grid_``/dict-form/modifier sweeps stay on the Python expand path).
-_RESERVED_MODEL_KEYS = frozenset({
-    "model",
-    "model_params",
-    "params",
-    "metadata",
-    "model_input",
-    "steps",
-    "name",
-    "finetune_params",
-    "train_params",
-    "refit_params",
-    "fit_on_all",
-    "force_layout",
-    "na_policy",
-    "fill_value",
-    "y_processing",
-})
+_RESERVED_MODEL_KEYS = frozenset(
+    {
+        "fit_inputs",
+        "model",
+        "model_params",
+        "params",
+        "metadata",
+        "model_input",
+        "steps",
+        "name",
+        "finetune_params",
+        "train_params",
+        "refit_params",
+        "fit_on_all",
+        "force_layout",
+        "na_policy",
+        "fill_value",
+        "y_processing",
+    }
+)
 
 
 def _qualname(obj: Any) -> str:
@@ -745,6 +748,16 @@ def operator_sequence_variant_label(operators: list[Any], downstream_steps: list
         for index, operator in enumerate(operators)
     ]
     steps = [*transform_steps, *(_label_step_from_raw(step, index) for index, step in enumerate(downstream_steps))]
+    # Label the actual controller declarations, including typed Methods
+    # parameters. DAG fingerprints the same steps before pruning candidates.
+    from nirs4all.pipeline.dagml.methods_lane import _role, native_params
+
+    for raw, lowered in zip([*operators, *downstream_steps], steps, strict=True):
+        role = _role(raw)
+        if role is not None:
+            ref = f"n4m:{role._method_id}"
+            lowered["operator"] = ref if lowered["kind"] == "model" else {"ref": ref}
+            lowered["params"] = {"method_id": role._method_id, **native_params(role)}
     try:
         # allow_nan=False is belt-and-braces: _strict_json_safe already rejected non-finite numbers, so a NaN
         # never reaches here; this guarantees the host never silently emits `NaN` text the helper would reject.
@@ -1107,6 +1120,9 @@ def _step_to_dsl(step: Any) -> dict[str, Any]:
             if generators:
                 dsl_step["generators"] = generators
             return dsl_step
+        if set(step) == {"preprocessing", "fit_inputs"}:
+            op = step["preprocessing"]
+            return {"class": _qualname(op), "params": _json_safe_params(op)}
         if "preprocessing" in step and set(step) == {"preprocessing", "fit_on_all"} and step["fit_on_all"] is True:
             op = step["preprocessing"]
             return {

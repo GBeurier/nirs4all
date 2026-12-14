@@ -18,7 +18,8 @@ import numpy as np
 from sklearn.base import BaseEstimator, RegressorMixin, TransformerMixin
 
 from nirs4all.api.result import RunResult
-from nirs4all.controllers.data.sample_augmentation import _augmentation_is_leakage_free, _augmentation_transformers
+from nirs4all.controllers.data.sample_augmentation import _augmentation_is_leakage_free as _augmentation_is_leakage_free
+from nirs4all.controllers.data.sample_augmentation import _augmentation_transformers
 from nirs4all.controllers.transforms.transformer import TransformerMixinController
 from nirs4all.core.metrics import eval_list, get_default_metrics, is_higher_better
 from nirs4all.data.ensemble_utils import EnsembleUtils
@@ -26,11 +27,11 @@ from nirs4all.data.predictions import Predictions
 from nirs4all.pipeline.dagml_bridge import controller_manifests
 
 from .cli_runner import assemble_constrained_cv_refit_dsl, assemble_cv_refit_dsl
-from .detect import _generation_kind, _is_augmentation_step, _is_constrained_operator_generator, _is_rep_fusion_step, _is_unconstrained_operator_generator
+from .detect import _is_augmentation_step, _is_constrained_operator_generator, _is_rep_fusion_step, _is_unconstrained_operator_generator
 from .envelope import build_envelope, build_fold_set
 from .errors import DagMlUnsupported, _raise_run_failure, _reject_multi_model
 from .exclude import FoldLocalExclusion
-from .folds import FoldLocalFolds, _build_folds, _build_group_folds, _is_repetition_dataset, _repetition_grain, _split_base_samples, _split_group_grain, _split_pool
+from .folds import FoldLocalFolds, _build_folds, _build_group_folds, _is_repetition_dataset, _repetition_grain, _split_base_samples, _split_group_grain
 from .identity import mint_identity
 from .in_process_runner import run_cv_refit_bundle_router as run_cv_refit_bundle
 from .methods_lane import HOST_CALLBACK_LANE, lane_record, merge_lane_records, record_execution_lane, run_cv_refit_lane
@@ -54,6 +55,7 @@ class DuplicationBranchMergeTransformer:
     def __init__(self, branches: list[dict[str, Any]], merge_mode: str = "features") -> None:
         self.branches = branches
         self.merge_mode = merge_mode
+        self.authoring_steps: list[list[Any]] = []
 
     def get_params(self, deep: bool = True) -> dict[str, Any]:  # noqa: ARG002 - sklearn signature
         return {"branches": self.branches, "merge_mode": self.merge_mode}
@@ -274,6 +276,7 @@ def _run_native_generation(
             dsl=dsl, envelope=envelope, graph=graph, dataset_path=dataset_arg, workdir=run_dir, dagml_cli=cli, venv_python=venv_python, selection_metric=metric, dataset_pickle=dataset_pickle, dataset=spectro, random_state=random_state, refit=refit, refit_top_k=refit_top_k
         )
 
+    dsl["root_seed"] = random_state if random_state is not None else 0
     outcome = run_cv_refit_lane(
         steps=steps, dsl=dsl, envelope=envelope, spectro=spectro, identity=identity, excluded=excluded,
         selection_metric=metric, refit=refit, refit_top_k=refit_top_k, run_callback=run_callback,
@@ -426,12 +429,38 @@ def _run_native_operator_generation(
     # The union graph compiles ONE model node per `_or_` choice (Mechanism B namespacing), so bind EVERY
     # model node — a single binding on the first node would leave the other choices' model nodes with empty
     # data_views (the separation-branch fan-out path solves the same multi-model-node binding the same way).
-    graph = dag_ml.compile_pipeline_dsl_artifact_with_controllers(dsl, controller_manifests()).graph.to_dict()
-    model_ids = [node["id"] for node in graph["nodes"] if node["kind"] == "model"]
-    dsl["data_bindings"] = data_bindings_for_nodes(model_ids, envelope)
+    def run_callback() -> dict[str, Any]:
+        graph = dag_ml.compile_pipeline_dsl_artifact_with_controllers(dsl, controller_manifests()).graph.to_dict()
+        model_ids = [node["id"] for node in graph["nodes"] if node["kind"] == "model"]
+        dsl["data_bindings"] = data_bindings_for_nodes(model_ids, envelope)
 
-    outcome = run_cv_refit_bundle(
-        dsl=dsl, envelope=envelope, graph=graph, dataset_path=dataset_arg, workdir=run_dir, dagml_cli=cli, venv_python=venv_python, selection_metric=metric, dataset_pickle=dataset_pickle, dataset=spectro, random_state=random_state, refit=refit, refit_top_k=refit_top_k
+        return run_cv_refit_bundle(
+            dsl=dsl,
+            envelope=envelope,
+            graph=graph,
+            dataset_path=dataset_arg,
+            workdir=run_dir,
+            dagml_cli=cli,
+            venv_python=venv_python,
+            selection_metric=metric,
+            dataset_pickle=dataset_pickle,
+            dataset=spectro,
+            random_state=random_state,
+            refit=refit,
+            refit_top_k=refit_top_k,
+        )
+
+    outcome = run_cv_refit_lane(
+        steps=steps,
+        dsl=dsl,
+        envelope=envelope,
+        spectro=spectro,
+        identity=identity,
+        excluded=excluded,
+        selection_metric=metric,
+        refit=refit,
+        refit_top_k=refit_top_k,
+        run_callback=run_callback,
     )
     if outcome["returncode"] != 0:
         _raise_run_failure(outcome, "dag-ml operator-generation run failed")
@@ -463,6 +492,7 @@ def _run_native_operator_generation(
     )
     if refit_top_k > 1:
         result.per_dataset[spectro.name]["selected_refit_variant_ids"] = outcome.get("selected_refit_variant_ids", [])
+    record_execution_lane(result, outcome["execution_lane"])
     return result
 
 
@@ -522,7 +552,6 @@ def _run_concrete_scores(
     def run_callback() -> dict[str, Any]:
         import dag_ml
 
-        from nirs4all.pipeline.dagml_bridge import named_model_input_spec
 
         _bind_experimental_unit_design(dsl, spectro, identity, pool)
         manifests = controller_manifests(dsl)
@@ -532,6 +561,7 @@ def _run_concrete_scores(
             dsl=dsl, envelope=envelope, graph=graph, dataset_path=dataset_arg, workdir=run_dir, dagml_cli=cli, venv_python=venv_python, selection_metric=metric, dataset_pickle=dataset_pickle, dataset=spectro, random_state=random_state, refit=refit
         )
 
+    dsl["root_seed"] = random_state if random_state is not None else 0
     outcome = run_cv_refit_lane(
         steps=steps, dsl=dsl, envelope=envelope, spectro=spectro, identity=identity, excluded=excluded,
         selection_metric=metric, refit=refit, refit_top_k=1, run_callback=run_callback,
@@ -1956,7 +1986,14 @@ def _run_augmentation(pipeline: list[Any], spectro: Any, dataset_arg: str, cli: 
     # A learned prefix and its children belong to the same fold. The owner
     # supplies a separate ordered feature view for every fit and final replay.
     aug_index, after_aug = aug_indices[0], aug_indices[-1] + 1
-    late_exclusion_length = _post_augmentation_exclusion_prefix_length(pipeline[after_aug:])
+    from .methods_lane import _role
+
+    # Leave downstream transforms in the same graph as the Methods nodes.
+    # A late exclusion still needs its ordered feature prefix.
+    tail = pipeline[after_aug:]
+    late_exclusion_length = _post_augmentation_exclusion_prefix_length(tail)
+    if any(_role(step) is not None for step in tail) and not any(_is_exclude_step(step) for step in tail):
+        late_exclusion_length = 0
     prefix_end = after_aug + late_exclusion_length
     first_learned = next((i for i, step in enumerate(pipeline[:prefix_end]) if learns(step)), prefix_end)
     fold_local = first_learned < prefix_end
@@ -2075,9 +2112,14 @@ def _run_augmentation(pipeline: list[Any], spectro: Any, dataset_arg: str, cli: 
             shared_label = "+".join(_augmentation_label(step) for step in pipeline[:first_learned] if _is_augmentation_step(step))
             augmentation_by_sample_int.update({child: shared_label for child in fold_feature_views["refit"][1] if child not in augmentation_by_sample_int})
         if any(view[2] for view in fold_feature_views.values()):
-            base_folds = FoldLocalFolds(
-                ([row for row in train if row not in fold_feature_views[f"fold{i}"][2]], val) for i, (train, val) in enumerate(base_folds)
-            )
+            trimmed = FoldLocalFolds()
+            if isinstance(base_folds, FoldLocalFolds):
+                trimmed.dropped.update(base_folds.dropped)
+            for i, (train, val) in enumerate(base_folds):
+                removed = fold_feature_views[f"fold{i}"][2]
+                trimmed.dropped.update(removed.intersection(train))
+                trimmed.append(([row for row in train if row not in removed], val))
+            base_folds = trimmed
     elif fold_local:
         fold_children, augmentation_by_sample_int = _build_fold_local_children(aug_steps, spectro, base_folds, base_train, prefix_context, chart_snapshots)
     elif interleaved and not materialized_early:
@@ -2176,8 +2218,37 @@ def _run_augmentation(pipeline: list[Any], spectro: Any, dataset_arg: str, cli: 
     # global path pickles the bare dataset (the resolver discovers dataset-global children from identity).
     pickle_path.write_bytes(pickle.dumps({"dataset": spectro, "fold_children": fold_children, "fold_feature_views": fold_feature_views} if fold_local else spectro))
 
-    outcome = run_cv_refit_bundle(
-        dsl=dsl, envelope=envelope, graph=graph, dataset_path=dataset_arg, workdir=run_dir, dagml_cli=cli, venv_python=venv_python, selection_metric=metric, dataset_pickle=str(pickle_path), dataset=spectro, fold_children=fold_children, fold_feature_views=fold_feature_views, random_state=random_state, refit=refit
+    def run_callback() -> dict[str, Any]:
+        return run_cv_refit_bundle(
+            dsl=dsl,
+            envelope=envelope,
+            graph=graph,
+            dataset_path=dataset_arg,
+            workdir=run_dir,
+            dagml_cli=cli,
+            venv_python=venv_python,
+            selection_metric=metric,
+            dataset_pickle=str(pickle_path),
+            dataset=spectro,
+            fold_children=fold_children,
+            fold_feature_views=fold_feature_views,
+            random_state=random_state,
+            refit=refit,
+        )
+
+    if fold_local and any(_role(step) is not None for step in steps):
+        raise DagMlUnsupported("Core Methods requires a binding for the distinct per-fold host feature tables")
+    outcome = run_cv_refit_lane(
+        steps=steps,
+        dsl=dsl,
+        envelope=envelope,
+        spectro=spectro,
+        identity=identity,
+        excluded=None,
+        selection_metric=metric,
+        refit=refit,
+        refit_top_k=1,
+        run_callback=run_callback,
     )
     if outcome["returncode"] != 0:
         _raise_run_failure(outcome, "dag-ml augmentation run failed")
@@ -2223,6 +2294,7 @@ def _run_augmentation(pipeline: list[Any], spectro: Any, dataset_arg: str, cli: 
             identity=identity,
             refit_artifacts=outcome["refit_artifacts"],
         )
+    record_execution_lane(result, outcome["execution_lane"])
     result = _attach_pre_augmentation_replay(result, replay_stages)
     result._dagml_chart_aug_snapshots = chart_snapshots  # type: ignore[attr-defined]
     result._dagml_chart_transform_snapshots = chart_transform_snapshots  # type: ignore[attr-defined]
@@ -2614,9 +2686,10 @@ def _branch_merge_transformer_step(branches: list[list[Any]], merge_mode: str) -
         raise DagMlUnsupported("engine='dag-ml' supports duplication branch merge only for merge='features' or merge='all' in this slice")
 
     lowered_branches: list[dict[str, Any]] = []
-    for branch in branches:
+    chains = [_supported_body_steps([part for part in branch if not _is_split_step(part)]) for branch in branches]
+    for chain in chains:
         lowered_steps: list[dict[str, Any]] = []
-        for step in _supported_body_steps([part for part in branch if not _is_split_step(part)]):
+        for step in chain:
             if isinstance(step, dict) and "model" in step:
                 if merge_mode != "all":
                     raise DagMlUnsupported(
@@ -2630,12 +2703,14 @@ def _branch_merge_transformer_step(branches: list[list[Any]], merge_mode: str) -
                     "engine='dag-ml' supports duplication feature/all merges only for plain branch transform steps "
                     "and merge='all' branch-local model steps; "
                     "structured branch step dictionaries "
-                    f"such as {sorted(step)} stay on the legacy path."
+                    f"such as {sorted(step)} are not supported."
                 )
             else:
                 lowered_steps.append({"kind": "transform", "class": _qualname(step), "params": _json_safe_params(step)})
         lowered_branches.append({"steps": lowered_steps})
-    return DuplicationBranchMergeTransformer(branches=lowered_branches, merge_mode=merge_mode)
+    transformer = DuplicationBranchMergeTransformer(branches=lowered_branches, merge_mode=merge_mode)
+    transformer.authoring_steps = chains
+    return transformer
 
 
 def _branch_fusion_model_step(branches: list[list[Any]], aggregate: str, task_type: str) -> dict[str, Any]:

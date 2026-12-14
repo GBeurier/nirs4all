@@ -49,6 +49,7 @@ class FoldLocalExclusion(set[int]):
         trimmed = FoldLocalFolds()
         for train, validation in folds:
             dropped = _sequential_exclusion(list(self.steps), spectro, list(train), self.cascade_to_augmented, self.children_by_origin)
+            trimmed.dropped.update(dropped)
             trimmed.append(([sample for sample in train if sample not in dropped], list(validation)))
         return trimmed
 
@@ -221,6 +222,18 @@ def _resolve_exclude(pipeline: list[Any], spectro: Any) -> tuple[list[Any], list
     its origin, and an excluded origin never keeps a child in the pool.
     """
     train_ints = [int(sample_int) for sample_int in spectro.index_column("sample", {"partition": "train"})]
+    # Single catalog filters are learning nodes. Keep them in the compiled
+    # graph so Core fits them independently on each training population.
+    from nirs4all.operators.filters.native import NativeRoleFilter, as_sample_filter
+
+    def lift(step: Any) -> Any:
+        if _is_exclude_step(step) and set(step) <= {"exclude", "keep_in_oof"}:
+            operator = as_sample_filter(step["exclude"])
+            if isinstance(operator, NativeRoleFilter):
+                return operator.role
+        return step
+
+    pipeline = [lift(step) for step in pipeline]
     exclude_steps = [step for step in pipeline if _is_exclude_step(step)]
     if not exclude_steps:
         return pipeline, train_ints, set()

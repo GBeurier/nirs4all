@@ -1,11 +1,4 @@
-"""Native Methods lane versus the host-callback lane under ``engine="dag-ml"``.
-
-Pipelines of n4m role steps run through DAG-ML's callback-free Methods
-estimator controllers. The host-callback lane (forced with
-``N4A_DAGML_NATIVE_METHODS=0``) runs the same campaign with the same libn4m
-through the n4m Python binding, so every CV score, OOF/train/refit prediction,
-selected variant and exported model must agree.
-"""
+"""Compare Core campaigns to the historical Python binding in a private oracle."""
 
 from __future__ import annotations
 
@@ -15,7 +8,6 @@ from typing import Any
 import numpy as np
 import pytest
 from sklearn.model_selection import KFold, ShuffleSplit
-from sklearn.preprocessing import MinMaxScaler
 
 roles = pytest.importorskip("n4m.roles")
 methods = pytest.importorskip("nirs4all_core.methods")
@@ -42,16 +34,33 @@ def spectra():
 
 
 def run(pipeline, dataset, monkeypatch, *, native_lane: bool, **options):
-    monkeypatch.setenv("N4A_DAGML_NATIVE_METHODS", "1" if native_lane else "0")
     options.setdefault("save_artifacts", False)
-    return nirs4all.run(pipeline=pipeline, dataset=dataset, verbose=0, save_charts=False, engine="dag-ml", **options)
+
+    def execute():
+        return nirs4all.run(pipeline=pipeline, dataset=dataset, verbose=0, save_charts=False, engine="dag-ml", **options)
+
+    if native_lane:
+        return execute()
+    # Private oracle for the original callback implementation. No environment
+    # switch or production selector exposes this path.
+    from nirs4all.pipeline.dagml import methods_lane, operator_routing
+
+    route = operator_routing.route_operator
+
+    def direct(kind, ref, params=None, *, variant_overrides=None):
+        if ref.startswith("n4m.roles."):
+            cls = getattr(roles, ref.rsplit(".", 1)[-1])
+            return cls(**{**(params or {}), **(variant_overrides or {})})
+        return route(kind, ref, params, variant_overrides=variant_overrides)
+
+    with monkeypatch.context() as oracle:
+        oracle.setattr(methods_lane, "_role", lambda step: None)
+        oracle.setattr(operator_routing, "route_operator", direct)
+        return execute()
 
 
 def rows(result) -> dict[tuple[Any, ...], dict[str, Any]]:
-    return {
-        (row.get("partition"), str(row.get("fold_id")), row.get("config_name"), row.get("model_name")): row
-        for row in result.predictions.filter_predictions(load_arrays=True)
-    }
+    return {(row.get("partition"), str(row.get("fold_id")), row.get("config_name"), row.get("model_name")): row for row in result.predictions.filter_predictions(load_arrays=True)}
 
 
 def assert_lanes_agree(native_result, callback_result, *, expected_lane="native_methods") -> None:
@@ -96,7 +105,9 @@ def _report_key(report: dict[str, Any]) -> tuple[Any, ...]:
         pytest.param(lambda: [roles.SNV(), KFold(3), {"model": roles.CPPLS(n_components=3)}], "y", {}, id="snv-cppls"),
         pytest.param(
             lambda: [roles.SNV(), roles.VarianceFilter(top_k=20), ShuffleSplit(n_splits=3, test_size=0.25, random_state=1), {"model": roles.PLSRegression(n_components=4)}],
-            "y", {}, id="selector-shufflesplit",
+            "y",
+            {},
+            id="selector-shufflesplit",
         ),
         pytest.param(lambda: [roles.SNV(), KFold(3), {"model": roles.PLSRegression(n_components=3)}], "multi", {}, id="multi-target"),
         pytest.param(lambda: [roles.SNV(), KFold(3), {"model": roles.BaggingPLS(n_estimators=5)}], "y", {}, id="seeded-default"),
@@ -115,19 +126,33 @@ def test_native_lane_matches_host_callback_lane(spectra, monkeypatch, pipeline, 
     assert_lanes_agree(native_result, callback_result)
 
 
-def test_learned_exclusion_retains_validation_and_requires_fold_local_callback(spectra, monkeypatch):
+def materialized_xy(x, y):
+    """Match the SDK's storage precision before comparing the two bindings."""
+    from nirs4all.pipeline.dagml.dataset import _materialize_dataset
+    from nirs4all.pipeline.dagml.folds import _pool_features, _pool_targets
+
+    spectro = _materialize_dataset((x, y))
+    ids = list(range(len(x)))
+    return _pool_features(spectro, ids).astype(float), _pool_targets(spectro, ids).astype(float)
+
+
+def test_learned_exclusion_retains_validation_and_fits_only_training_rows(spectra, monkeypatch):
     X, y, *_ = spectra
 
     def pipeline():
         return [{"exclude": roles.YOutlierFilter(threshold=1.0)}, roles.SNV(), KFold(3), {"model": roles.CPPLS(n_components=3)}]
 
     selected = run(pipeline(), (X, y), monkeypatch, native_lane=True)
-    callback = run(pipeline(), (X, y), monkeypatch, native_lane=False)
-    assert_lanes_agree(selected, callback, expected_lane="host_callback")
-    assert "excluded samples" in selected.per_dataset["array_dataset"]["execution_lane_reason"]
-    for fold, (_, validation) in enumerate(KFold(3).split(X)):
+    assert selected.execution_lane == "native_methods"
+    X, y = materialized_xy(X, y)
+    for fold, (train, validation) in enumerate(KFold(3).split(X)):
         row = next(r for r in rows(selected).values() if r["partition"] == "val" and str(r["fold_id"]) == str(fold))
         np.testing.assert_array_equal(row["sample_indices"], validation)
+        keep = roles.YOutlierFilter(threshold=1.0).fit(X[train], y[train]).get_mask(X[train], y[train])
+        from sklearn.pipeline import make_pipeline
+
+        reference = make_pipeline(roles.SNV(), roles.CPPLS(n_components=3)).fit(X[train][keep], y[train][keep])
+        np.testing.assert_allclose(np.ravel(row["y_pred"]), reference.predict(X[validation]).ravel(), rtol=TOLERANCE, atol=TOLERANCE)
 
 
 def test_native_lane_runs_no_python_operator(spectra, monkeypatch):
@@ -147,11 +172,45 @@ def test_native_lane_runs_no_python_operator(spectra, monkeypatch):
     assert [type(step).__name__ for _, step in artifact["estimator"].steps] == ["SNV", "CPPLS"]
 
 
-def test_ineligible_pipeline_records_why_it_kept_the_callback_lane(spectra, monkeypatch):
-    X, y, _multi, _classes = spectra
-    result = run([roles.SNV(), KFold(3), {"y_processing": MinMaxScaler()}, {"model": roles.CPPLS(n_components=3)}], (X, y), monkeypatch, native_lane=True)
-    assert result.execution_lane == "host_callback"
-    assert "is not an n4m transformer or selector" in result.per_dataset["array_dataset"]["execution_lane_reason"]
+@pytest.mark.parametrize("native_model", [False, True])
+def test_mixed_edges_fit_and_replay_once_per_controller(spectra, monkeypatch, tmp_path, native_model):
+    from sklearn.linear_model import Ridge
+    from sklearn.pipeline import make_pipeline
+    from sklearn.preprocessing import StandardScaler
+
+    from nirs4all.pipeline import PipelineRunner
+    from nirs4all.pipeline.dagml import in_process_runner
+
+    callback = in_process_runner.run_node
+    calls = []
+
+    def count(task, *args, **kwargs):
+        calls.append((task["phase"], task["node_plan"]["kind"]))
+        return callback(task, *args, **kwargs)
+
+    monkeypatch.setattr(in_process_runner, "run_node", count)
+    monkeypatch.setattr(PipelineRunner, "__init__", lambda *_a, **_k: pytest.fail("legacy runner"))
+    X, y, *_ = spectra
+
+    def operations():
+        return [roles.SNV(), StandardScaler(), roles.VarianceFilter(top_k=20), roles.CPPLS(n_components=3) if native_model else Ridge()]
+
+    *transforms, model = operations()
+    result = run([*transforms, KFold(3), {"model": model}], (X[:50], y[:50]), monkeypatch, native_lane=True, save_artifacts=True, workspace_path=tmp_path / "store")
+    assert result.execution_lane == "mixed"
+    for phase, count_expected in (("FIT_CV", 3), ("REFIT", 1)):
+        assert calls.count((phase, "transform")) == count_expected
+        assert calls.count((phase, "model")) == (0 if native_model else count_expected)
+    assert len(calls) == (4 if native_model else 8)
+    test_x = X[50:].astype(np.float32).astype(float)
+    X, y = materialized_xy(X[:50], y[:50])
+    for fold, (train, validation) in enumerate(KFold(3).split(X[:50])):
+        row = next(r for r in rows(result).values() if r["partition"] == "val" and str(r["fold_id"]) == str(fold))
+        reference = make_pipeline(*operations()).fit(X[train], y[train])
+        np.testing.assert_allclose(np.ravel(row["y_pred"]), reference.predict(X[validation]).ravel(), rtol=TOLERANCE, atol=TOLERANCE)
+    archive = result.export(tmp_path / "mixed.n4a")
+    reference = make_pipeline(*operations()).fit(X[:50], y[:50])
+    np.testing.assert_allclose(np.ravel(nirs4all.predict(archive, test_x).y_pred), reference.predict(test_x).ravel(), rtol=TOLERANCE, atol=TOLERANCE)
 
 
 def test_exported_native_model_replays_like_the_callback_export(spectra, monkeypatch, tmp_path):
@@ -168,3 +227,188 @@ def test_exported_native_model_replays_like_the_callback_export(spectra, monkeyp
             summary = store.get_run(result.per_dataset["array_dataset"]["run_id"])["summary"]
         assert summary["execution_lane"] == ("native_methods" if native_lane else "host_callback")
     np.testing.assert_allclose(predictions[True], predictions[False], rtol=TOLERANCE, atol=TOLERANCE)
+
+
+def test_mixed_torch_model_receives_selected_columns(spectra, monkeypatch):
+    torch = pytest.importorskip("torch")
+    from sklearn.preprocessing import StandardScaler
+
+    from nirs4all.pipeline import PipelineRunner
+    from nirs4all.pipeline.dagml import in_process_runner
+
+    callback = in_process_runner.run_node
+    calls = []
+
+    def count(task, *args, **kwargs):
+        calls.append(task["node_plan"]["kind"])
+        return callback(task, *args, **kwargs)
+
+    monkeypatch.setattr(in_process_runner, "run_node", count)
+    monkeypatch.setattr(PipelineRunner, "__init__", lambda *_a, **_k: pytest.fail("legacy runner"))
+    X, y, *_ = spectra
+    model = torch.nn.Sequential(torch.nn.Linear(8, 1))
+    result = run(
+        [roles.SNV(), StandardScaler(), roles.VarianceFilter(top_k=8), KFold(2), {"model": model, "train_params": {"epochs": 1, "batch_size": 8, "device": "cpu"}}], (X, y), monkeypatch, native_lane=True, random_state=42
+    )
+    assert result.execution_lane == "mixed"
+    assert sorted(calls) == ["model"] * 3 + ["transform"] * 3
+    assert np.isfinite(result.cv_best_score)
+
+
+def test_methods_metadata_projects_onto_each_fold(spectra, monkeypatch):
+    from sklearn.linear_model import Ridge
+    from sklearn.pipeline import make_pipeline
+
+    from nirs4all.data.dataset import SpectroDataset
+
+    X, y, *_ = spectra
+    temperature = np.arange(len(X), dtype=float) ** 2 % 17
+    dataset = SpectroDataset("temperatures")
+    dataset.add_samples(X, {"partition": "train"})
+    dataset.add_targets(y)
+    dataset.add_metadata(temperature[:, None], ["temperature"])
+    result = run([{"preprocessing": roles.EPO(), "fit_inputs": {"external_parameter": "temperature"}}, KFold(3), {"model": Ridge()}], dataset, monkeypatch, native_lane=True)
+    X, y = materialized_xy(X, y)
+    for fold, (train, validation) in enumerate(KFold(3).split(X)):
+        row = next(r for r in rows(result).values() if r["partition"] == "val" and str(r["fold_id"]) == str(fold))
+        reference = make_pipeline(roles.EPO(), Ridge()).fit(X[train], y[train], epo__external_parameter=temperature[train])
+        np.testing.assert_allclose(np.ravel(row["y_pred"]), reference.predict(X[validation]).ravel(), rtol=TOLERANCE, atol=TOLERANCE)
+
+
+def test_catalog_session_public_prediction_and_fresh_fit(spectra, monkeypatch):
+    from nirs4all_io import Dataset, MultimodalDataset, TensorSource
+
+    from nirs4all.pipeline import PipelineRunner
+    from nirs4all.pipeline.dagml import in_process_runner, node_runner
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("pure Methods operation entered Python execution")
+
+    monkeypatch.setattr(PipelineRunner, "__init__", forbidden)
+    for module in (node_runner, in_process_runner):
+        monkeypatch.setattr(module, "run_node", forbidden)
+    x, y, *_ = spectra
+    ids = [f"row-{i}" for i in range(len(x))]
+
+    def package(values):
+        source = TensorSource(x, ids, representation_id="signal_1d", axes=["sample", "wavelength"])
+        return Dataset(MultimodalDataset({"spectra": source}, sample_ids=ids, y=values, task_type="regression", target_names=["y"], partitions=["train"] * len(ids))).to_dict()
+
+    recipe = {"steps": [{"role": "regressor", "method_id": "models.pls.cppls", "params": {"n_components": 3}}], "candidates": [{}]}
+    with nirs4all.session(pipeline=recipe) as session:
+        parent = session.run(package(y))
+        baseline = nirs4all.predict(session=session, data=x, sample_ids=ids)
+        child = nirs4all.retrain(parent, package(-y))
+        for fitted, target in ((parent, y), (child, -y)):
+            replay = nirs4all.predict(fitted, x, sample_ids=ids)
+            # The Core physical training view is sorted by identity. Prediction keeps caller order.
+            order = np.argsort(ids)
+            expected = roles.CPPLS(n_components=3).fit(x[order], target[order]).predict(x)
+            assert replay.metadata["sample_ids"] == ids
+            np.testing.assert_array_equal(replay.y_pred.ravel(), expected.ravel())
+        np.testing.assert_array_equal(nirs4all.predict(parent, x, sample_ids=ids).y_pred, baseline.y_pred)
+
+
+@pytest.mark.parametrize("mixed", [False, True])
+@pytest.mark.parametrize("concat", [False, True])
+def test_feature_join_replays_declared_column_order(spectra, monkeypatch, tmp_path, mixed, concat):
+    from sklearn.pipeline import make_pipeline, make_union
+    from sklearn.preprocessing import StandardScaler
+
+    from nirs4all.pipeline.dagml import in_process_runner
+
+    x, y, *_ = spectra
+    calls = []
+    callback = in_process_runner.run_node
+
+    def counted(task, *args, **kwargs):
+        calls.append(task["node_plan"]["kind"])
+        return callback(task, *args, **kwargs)
+
+    monkeypatch.setattr(in_process_runner, "run_node", counted)
+
+    def second():
+        return StandardScaler() if mixed else roles.MSC()
+
+    branches = [[roles.SNV()], [second()]]
+    join = [{"concat_transform": branches}] if concat else [{"branch": branches}, {"merge": "concat"}]
+    pipeline = [*join, KFold(3), {"model": roles.CPPLS(n_components=3)}]
+    result = run(pipeline, (x, y), monkeypatch, native_lane=True)
+    assert result.execution_lane == ("mixed" if mixed else "native_methods")
+    assert calls == ["transform"] * (4 if mixed else 0)
+    x, y = materialized_xy(x, y)
+    reference = make_pipeline(make_union(roles.SNV(), second()), roles.CPPLS(n_components=3)).fit(x, y)
+    np.testing.assert_allclose(result._dagml_refit_artifacts[0]["estimator"].predict(x).ravel(), reference.predict(x).ravel(), rtol=TOLERANCE, atol=TOLERANCE)
+    # The public prediction path materializes the probe via SpectroDataset.
+    expected = reference.predict(x.astype(np.float32))
+    archive = result.export(tmp_path / "joined.n4a")
+    np.testing.assert_allclose(np.ravel(nirs4all.predict(archive, x).y_pred), expected.ravel(), rtol=TOLERANCE, atol=TOLERANCE)
+
+
+@pytest.mark.parametrize("split", [False, True])
+@pytest.mark.parametrize("host_model", [False, True])
+def test_retained_population_never_enters_a_fit(spectra, monkeypatch, split, host_model):
+    from sklearn.linear_model import Ridge
+
+    x, y, *_ = spectra
+
+    def train(shift):
+        data = {"train_x": x[:45], "train_y": y[:45], "test_x": x[45:] + shift, "test_y": y[45:] - shift}
+        model = Ridge() if host_model else roles.CPPLS(n_components=3)
+        return run([roles.SNV(), *([KFold(3)] if split else []), {"model": model}], data, monkeypatch, native_lane=True)
+
+    original, shifted = train(0.0), train(100.0)
+    assert original.execution_lane == ("mixed" if host_model else "native_methods")
+    assert original.best_rmse != shifted.best_rmse
+    if split:
+        assert original.cv_best_score == shifted.cv_best_score
+    else:
+        assert np.isnan(original.cv_best_score)
+    probe = x[:9]
+    np.testing.assert_array_equal(original._dagml_refit_artifacts[0]["estimator"].predict(probe), shifted._dagml_refit_artifacts[0]["estimator"].predict(probe))
+
+
+def test_operator_candidates_share_the_native_schedule(spectra, monkeypatch):
+    from sklearn.preprocessing import StandardScaler
+
+    x, y, *_ = spectra
+    candidates = [roles.SNV(), StandardScaler()]
+
+    def train(op):
+        return run([op, KFold(3), {"model": roles.CPPLS(n_components=3)}], (x, y), monkeypatch, native_lane=True)
+
+    selected = train({"_or_": candidates})
+    assert selected.execution_lane == "mixed"
+    scores = [train(op).cv_best_score for op in candidates]
+    assert selected.cv_best_score == pytest.approx(min(scores), abs=TOLERANCE)
+    assert len({row.get("config_name") for row in rows(selected).values() if row["partition"] == "val"}) == 2
+
+
+def test_target_processing_is_never_dropped_from_a_methods_graph(spectra, monkeypatch):
+    from sklearn.preprocessing import StandardScaler
+
+    x, y, *_ = spectra
+    pipeline = [roles.SNV(), {"y_processing": StandardScaler()}, KFold(3), {"model": roles.CPPLS(n_components=3)}]
+    with pytest.raises(ValueError, match="target transformation"):
+        run(pipeline, (x, y), monkeypatch, native_lane=True)
+
+
+@pytest.mark.parametrize("host", [False, True])
+def test_host_tuning_cannot_bypass_inner_methods_fits(spectra, monkeypatch, host):
+    from sklearn.linear_model import Ridge
+
+    x, y, *_ = spectra
+    parameters = {"alpha": ("float", 0.1, 2.0)} if host else {"n_components": ("int", 1, 3)}
+    tuning = {"sampler": "tpe", "n_trials": 2, "seed": 42, "approach": "single", "model_params": parameters}
+    pipeline = [roles.MSC(), KFold(3), {"model": Ridge() if host else roles.CPPLS(), "finetune_params": tuning}]
+    with pytest.raises(ValueError, match="native nested training"):
+        run(pipeline, (x, y), monkeypatch, native_lane=True)
+
+
+def test_methods_constructor_overrides_reach_the_controller(spectra, monkeypatch):
+    x, y, *_ = spectra
+    model = roles.CPPLS(n_components=1)
+    result = run([KFold(3), {"model": model, "model_params": {"n_components": 3}}], (x, y), monkeypatch, native_lane=True)
+    reference = run([KFold(3), {"model": roles.CPPLS(n_components=3)}], (x, y), monkeypatch, native_lane=True)
+    assert result.cv_best_score == reference.cv_best_score
+    assert model.n_components == 1

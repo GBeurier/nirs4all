@@ -56,7 +56,7 @@ class NativeMethodsRunResult(RunResult):
             raise TypeError("native Methods results require an internal live execution witness")
         super().__init__(
             predictions=projected.predictions,
-            per_dataset={dataset_name: {**info, "engine": "native"} for dataset_name, info in projected.per_dataset.items()},
+            per_dataset={dataset_name: {**info, "engine": "native", "execution_lane": "native_methods"} for dataset_name, info in projected.per_dataset.items()},
         )
         self._dagml_score_set = projected._dagml_score_set  # noqa: SLF001
         self._dagml_node_results = projected._dagml_node_results  # noqa: SLF001

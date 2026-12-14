@@ -216,6 +216,41 @@ def run_full_train(
         )
     else:
         message = "No splitter or test set provided: fitting all training rows once; scores are training resubstitution only, not independent validation."
+    from .methods_lane import _role, _run_native_methods, bind_branches, record_execution_lane
+
+    steps, dsl = bind_branches(steps, dsl)
+    roles = [_role(step) for step in steps]
+    if any(role is not None for role in roles):
+        if base_fit_model_count or named_inputs is not None:
+            raise DagMlUnsupported("full Methods refit requires one identified feature chain")
+        dsl["root_seed"] = random_state if random_state is not None else 0
+        warnings.warn(message, NoSplitEvaluationWarning, stacklevel=2)
+        native = _run_native_methods(
+            steps=roles,
+            declarations=[step.get("fit_inputs", {}) if isinstance(step, dict) else {} for step in steps],
+            dsl=dsl,
+            envelope=envelope,
+            spectro=spectro,
+            identity=identity,
+            selection_metric=metric,
+            refit=True,
+            refit_top_k=1,
+            training_sample_ids=[identity.to_wire(sample) for sample in train],
+        )
+        result = _project_full_train(
+            {"node_results": native["results"], "scores": native["scores"]},
+            identity,
+            dataset_name=spectro.name,
+            model_id=native["model_ids"][0],
+            model_name=projection_names,
+            metric=metric,
+            task_type=task_type,
+            config_name=config_name,
+            artifacts=native["refit_artifacts"],
+            grouping_key=(dsl.get("aggregation_policy") or {}).get("grouping_key"),
+        )
+        record_execution_lane(result, native["execution_lane"])
+        return result
     if execute is None:
         if cli is None or venv_python is None or dataset_path is None or workdir is None:
             raise DagMlUnavailable("CLI full training requires a DAG-ML CLI, Python adapter, and reloadable dataset")

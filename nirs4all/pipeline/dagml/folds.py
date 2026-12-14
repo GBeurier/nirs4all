@@ -7,6 +7,7 @@ folds — including group-aware folds for repetition datasets and the exclude-aw
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from typing import Any
 
 import numpy as np
@@ -174,6 +175,14 @@ def _split_pool(splitter: Any, spectro: Any, pool: list[int]) -> list[tuple[Any,
         targets = _pool_targets(spectro, pool)
         if targets.size:
             kwargs["y"] = targets
+    from nirs4all.pipeline.config.component_serialization import _methods_descriptor
+
+    if _methods_descriptor(op) is not None:
+        from .identity import mint_identity
+        from .methods_operands import plan_split
+
+        identity = mint_identity(spectro)
+        return plan_split(op, features, _pool_targets(spectro, pool), [identity.to_wire(i) for i in pool], kwargs.get("groups"))
     return list(op.split(features, **kwargs))
 
 
@@ -348,6 +357,10 @@ class FoldLocalFolds(list[tuple[list[int], list[int]]]):
     ``train_exclusion: "fold_local"`` so DAG-ML trains each fold on its host train list instead of
     also removing the envelope's (full-train) excluded samples.
     """
+
+    def __init__(self, folds: Iterable[tuple[list[int], list[int]]] = ()) -> None:
+        super().__init__(folds)
+        self.dropped: set[int] = set()
 
 
 def _build_folds(splitter: Any, spectro: Any, pool: list[int], excluded: set[int]) -> list[tuple[list[int], list[int]]]:

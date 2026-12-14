@@ -178,12 +178,16 @@ def _check_x_operator(operator: Any) -> None:
     """
     if operator is None:
         return
+    from nirs4all.pipeline.config.component_serialization import _methods_descriptor
+
+    if _methods_descriptor(operator) is not None:
+        return
     if not _is_routable_transform(operator):
         raise DagMlUnsupported(
             f"engine='dag-ml' cannot route {type(operator).__name__} — it is not a reconstructible "
             "sklearn-contract transform (needs fit/transform/get_params, an importable class, and "
             "JSON-serializable params) and requires a custom controller the dag-ml path does not "
-            "implement. Use the legacy engine."
+            "implement."
         )
 
 
@@ -371,7 +375,26 @@ def _taggers_from_step(step: Any) -> list[tuple[str, Any]] | None:
 
 
 # Keys on a step dict that are NOT model hyperparameters (mirrors StepParser.RESERVED_KEYWORDS).
-_RESERVED_STEP_KEYS = frozenset({"model", "model_input", "model_params", "params", "metadata", "steps", "name", "finetune_params", "train_params", "refit_params", "fit_on_all", "force_layout", "na_policy", "fill_value", "y_processing"})
+_RESERVED_STEP_KEYS = frozenset(
+    {
+        "fit_inputs",
+        "model",
+        "model_input",
+        "model_params",
+        "params",
+        "metadata",
+        "steps",
+        "name",
+        "finetune_params",
+        "train_params",
+        "refit_params",
+        "fit_on_all",
+        "force_layout",
+        "na_policy",
+        "fill_value",
+        "y_processing",
+    }
+)
 
 
 def _apply_framework_factory_params(step: dict[str, Any], params: dict[str, Any]) -> dict[str, Any] | None:

@@ -247,10 +247,7 @@ class CanonicalN4aRunResult(RunResult):
     ) -> None:
         super().__init__(
             predictions=projected.predictions,
-            per_dataset={
-                dataset_name: {**info, "engine": "native", "native_profile": CANONICAL_N4A_NATIVE_PROFILE}
-                for dataset_name, info in projected.per_dataset.items()
-            },
+            per_dataset={dataset_name: {**info, "engine": "native", "execution_lane": "native_methods", "native_profile": CANONICAL_N4A_NATIVE_PROFILE} for dataset_name, info in projected.per_dataset.items()},
         )
         self._archive_bytes = archive_bytes
         self._canonical_view = dict(view)

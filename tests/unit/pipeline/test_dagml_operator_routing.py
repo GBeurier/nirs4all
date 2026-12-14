@@ -91,11 +91,12 @@ def _install_fake_nirs4all(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, call
     return StandardNormalVariate
 
 
-def test_standard_snv_defaults_to_python_route(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+@pytest.mark.parametrize("switch", ["0","1"])
+def test_standard_snv_defaults_to_python_route(switch,monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     calls: list[dict[str, object]] = []
     standard_snv = _install_fake_nirs4all(monkeypatch, tmp_path, calls)
     routing = _load_operator_routing()
-    monkeypatch.delenv("N4A_DAGML_METHODS_SNV", raising=False)
+    monkeypatch.setenv("N4A_DAGML_METHODS_SNV",switch)
 
     transform = routing.route_graph_node(
         {
@@ -109,49 +110,10 @@ def test_standard_snv_defaults_to_python_route(monkeypatch: pytest.MonkeyPatch, 
     assert calls == []
 
 
-def test_standard_snv_opt_in_routes_to_methods_and_invokes_backend(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    calls: list[dict[str, object]] = []
-    _install_fake_nirs4all(monkeypatch, tmp_path, calls)
+def test_callback_refuses_methods_operators():
     routing = _load_operator_routing()
-    monkeypatch.setenv("N4A_DAGML_METHODS_SNV", "1")
-
-    transform = routing.route_graph_node(
-        {
-            "kind": "transform",
-            "operator": {"class": "nirs4all.operators.transforms.scalers.StandardNormalVariate"},
-            "params": {"axis": 1, "with_mean": False, "with_std": True, "ddof": 1, "copy": True},
-        }
-    )
-
-    assert type(transform).__name__ == "MethodsSNV"
-    np.testing.assert_allclose(transform.fit_transform(np.asarray([[1.0, 2.0, 3.0]])), [[8.0, 9.0, 10.0]])
-    assert calls == [{"with_mean": False, "with_std": True, "ddof": 1}]
-
-
-def test_standard_snv_opt_in_refuses_unsafe_or_unavailable(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    calls: list[dict[str, object]] = []
-    _install_fake_nirs4all(monkeypatch, tmp_path, calls)
-    routing = _load_operator_routing()
-    monkeypatch.setenv("N4A_DAGML_METHODS_SNV", "1")
-
-    with pytest.raises(ValueError, match="axis=1"):
-        routing.route_graph_node(
-            {
-                "kind": "transform",
-                "operator": {"class": "nirs4all.operators.transforms.scalers.StandardNormalVariate"},
-                "params": {"axis": 0, "with_mean": True, "with_std": True, "ddof": 0, "copy": True},
-            }
-        )
-
-    sys.modules["nirs4all.operators.methods.n4m_ops"]._N4MSNV = None  # type: ignore[attr-defined]
-    with pytest.raises(ImportError, match="SNV binding"):
-        routing.route_graph_node(
-            {
-                "kind": "transform",
-                "operator": {"class": "nirs4all.operators.transforms.scalers.StandardNormalVariate"},
-                "params": {"axis": 1, "with_mean": True, "with_std": True, "ddof": 0, "copy": True},
-            }
-        )
+    with pytest.raises(ValueError, match="Core Methods controller"):
+        routing.route_operator("transform","n4m.roles.SNV")
 
 
 def test_pls_short_alias_stays_sklearn_until_methods_route_has_pipeline_parity(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:

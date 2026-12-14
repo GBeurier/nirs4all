@@ -329,6 +329,49 @@ def _load_subprocess_refit_artifacts(node_results: list[dict[str, Any]], directo
     return captured
 
 
+def attach_test_cohort(dataset: Any, graph: dict[str, Any], envelope: dict[str, Any]) -> None:
+    """Bind a retained cohort independently of the training fold universe."""
+    # A held-out test cohort is a separate native authority. FIT_CV may read it
+    # through a non-fit companion view, but the ordinary training envelope and
+    # fold relations must continue to describe only the CV universe.
+    test = list(dataset.index_column("sample", {"partition": "test"})) if dataset is not None else []
+    if dataset is not None and test:
+        import dag_ml
+
+        from nirs4all.data.multimodal import MultimodalSpectroDataset
+
+        from .envelope import build_envelope, target_names
+        from .raw_training_lowerer import _array_content_fingerprint
+
+        source_metadata = None
+        if graph.get("metadata", {}).get("prediction_availability") is not None:
+            from .source_missing import prediction_source_presence_metadata
+
+            source_metadata = prediction_source_presence_metadata(dataset, [int(row) for row in test])
+        test_envelope = build_envelope(dataset, mint_identity(dataset), sample_ints=test, metadata_by_sample=source_metadata)
+        cohort_builder = getattr(dag_ml, "attach_predict_cohort_to_envelope", None)
+        if not callable(cohort_builder):
+            raise RuntimeError("the installed DAG-ML runtime lacks the native test-cohort constructor")
+        if isinstance(dataset, MultimodalSpectroDataset):
+            # Raw source blocks cannot be concatenated into a numeric matrix.
+            # Bind the external cohort to its typed, source-aware buffers.
+            data_content_fingerprint = dataset.content_hash(sample_rows=test)
+        else:
+            data_content_fingerprint = _array_content_fingerprint("X", dataset.x({"partition": "test"}, layout="2d"))
+        envelope.update(
+            cohort_builder(
+                envelope,
+                {
+                    "role": "external_test",
+                    "relations": test_envelope["coordinator_relations"],
+                    "target_names": target_names(dataset),
+                    "data_content_fingerprint": data_content_fingerprint,
+                    "target_content_fingerprint": _array_content_fingerprint("y", dataset.y({"partition": "test"})),
+                },
+            ).to_dict()
+        )
+
+
 def run_cv_refit_bundle_router(
     *,
     dsl: dict[str, Any],
@@ -381,39 +424,7 @@ def run_cv_refit_bundle_router(
     and passes the same seed to DAG-ML's control RNG. Generated views never use
     the static CLI because it has no callback or receipt transport.
     """
-    # A held-out test cohort is a separate native authority. FIT_CV may read it
-    # through a non-fit companion view, but the ordinary training envelope and
-    # fold relations must continue to describe only the CV universe.
-    test = list(dataset.index_column("sample", {"partition": "test"})) if dataset is not None else []
-    if dataset is not None and test:
-        import dag_ml
-
-        from nirs4all.data.multimodal import MultimodalSpectroDataset
-
-        from .envelope import build_envelope, target_names
-        from .raw_training_lowerer import _array_content_fingerprint
-
-        source_metadata = None
-        if graph.get("metadata", {}).get("prediction_availability") is not None:
-            from .source_missing import prediction_source_presence_metadata
-
-            source_metadata = prediction_source_presence_metadata(dataset, [int(row) for row in test])
-        test_envelope = build_envelope(dataset, mint_identity(dataset), sample_ints=test, metadata_by_sample=source_metadata)
-        cohort_builder = getattr(dag_ml, "attach_predict_cohort_to_envelope", None)
-        if not callable(cohort_builder):
-            raise RuntimeError("the installed DAG-ML runtime lacks the native test-cohort constructor")
-        if isinstance(dataset, MultimodalSpectroDataset):
-            # Raw source blocks cannot be concatenated into a numeric matrix.
-            # Bind the external cohort to its typed, source-aware buffers.
-            data_content_fingerprint = dataset.content_hash(sample_rows=test)
-        else:
-            data_content_fingerprint = _array_content_fingerprint("X", dataset.x({"partition": "test"}, layout="2d"))
-        envelope.update(cohort_builder(envelope, {
-            "role": "external_test", "relations": test_envelope["coordinator_relations"],
-            "target_names": target_names(dataset),
-            "data_content_fingerprint": data_content_fingerprint,
-            "target_content_fingerprint": _array_content_fingerprint("y", dataset.y({"partition": "test"})),
-        }).to_dict())
+    attach_test_cohort(dataset, graph, envelope)
     fold_set = (dsl.get("split_invocation") or {}).get("fold_set")
     if isinstance(fold_set, dict):
         for node in graph.get("nodes", []):

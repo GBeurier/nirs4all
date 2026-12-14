@@ -75,7 +75,7 @@ class NativeMethodsArchiveRunResult(RunResult):
     ) -> None:
         super().__init__(
             predictions=projected.predictions,
-            per_dataset={dataset_name: {**info, "engine": "native"} for dataset_name, info in projected.per_dataset.items()},
+            per_dataset={dataset_name: {**info, "engine": "native", "execution_lane": "native_methods"} for dataset_name, info in projected.per_dataset.items()},
         )
         self._dagml_score_set = dict(outcome["score_set"])
         self._native_dag_ml = dag_ml

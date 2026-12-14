@@ -1,26 +1,10 @@
-"""Callback-free DAG-ML lane for pipelines of generic n4m role steps.
-
-A generator-free or model-parameter-sweep pipeline whose steps are all
-``n4m.roles`` estimators runs through Core's native Methods estimator
-controllers (``nirs4all_core.methods.run_cv_refit_methods_in_process``). DAG-ML
-compiles and schedules exactly the campaign of the host-callback lane — same
-fold set, envelope views, variant SELECT, FIT_CV, REFIT and scoring — while
-every node fits, transforms and predicts inside libn4m. Python only lowers the
-steps to ``n4m:<method_id>`` nodes, supplies the identity-keyed numeric rows
-once, and rebuilds the captured REFIT pipeline from the N4ME states for the
-existing joblib artifact contract.
-
-:func:`native_methods_refusal` is the complete eligibility rule. A pipeline
-it refuses keeps the host-callback lane unchanged; the chosen lane is recorded
-on the result as ``per_dataset[...]["execution_lane"]``.
-"""
+"""Bind Methods and Python operators to their controllers in one DAG campaign."""
 
 from __future__ import annotations
 
 import copy
 import json
 import math
-import os
 from collections.abc import Callable, Mapping
 from typing import Any
 
@@ -29,146 +13,28 @@ import numpy as np
 NATIVE_METHODS_LANE = "native_methods"
 HOST_CALLBACK_LANE = "host_callback"
 MIXED_LANES = "mixed"
-NATIVE_METHODS_ENV_VAR = "N4A_DAGML_NATIVE_METHODS"
+
 
 _METHOD_OPERATOR_PREFIX = "n4m:"
 _METHOD_PARAM = "method_id"
 _OPERATOR_KEYS = frozenset({"class", "function", "ref", "type", "model"})
-# ``n4m_fit_input_t`` order (n4m/estimator.h): y, labels, then inputs a DAG
-# node cannot supply from its single data binding.
-_UNSUPPLIED_FIT_INPUTS = ("sample_weight", "groups", "feature_groups", "blocks", "axis", "X_target", "fold_ids")
-_REQUIRED = 2
-_CAP_RETAINS_TRAINING_ROWS = 1 << 9
-_MODEL_STEP_KEYS = frozenset({"model", "name"})
 
 
-def native_methods_refusal(steps: list[Any], spectro: Any, *, identity: Any, excluded: set[int] | None = None) -> str | None:
-    """Return why ``steps`` cannot run on the native Methods lane, or ``None``.
+def _role(step: Any) -> Any:
+    from nirs4all.pipeline.config.component_serialization import _methods_descriptor, _selector_role
 
-    ``steps`` are the splitter-free, model-parameter-applied steps of one DAG
-    campaign. The native lane takes them when:
-
-    * ``N4A_DAGML_NATIVE_METHODS`` does not disable it, the in-process
-      DAG-ML mechanism is selected and the installed extension exposes the
-      native Methods CV/REFIT lane;
-    * the dataset is one single-source 2D block with no augmented rows, no
-      repetition grouping, no held-out test partition and no sample excluded
-      in the OOF universe;
-    * every step before the model is an ``n4m.roles`` transformer or selector
-      and the last step is ``{"model": <n4m.roles regressor or classifier>}``
-      (optionally with ``name``) — a classifier exactly for a classification
-      task, which then has one integral class column;
-    * no method requires a fit input a DAG node cannot supply (sample weights,
-      groups, feature groups, blocks, spectral axis, target domain, fold ids)
-      or retains training rows in its fitted state;
-    * every parameter has an exact native value (integral ``int``, finite
-      ``double``), and a parameter sweep only produces exact native values: a
-      ``_range_`` over an ``int`` parameter has integral bounds and step, and a
-      ``_log_range_`` sweeps a ``double`` parameter.
-
-    Anything else keeps the host-callback lane.
-    """
-
-    if os.environ.get(NATIVE_METHODS_ENV_VAR, "").strip().lower() in {"0", "false", "off"}:
-        return f"{NATIVE_METHODS_ENV_VAR} disables the native Methods lane"
-    import importlib
-
-    from .in_process_runner import in_process_enabled
-
-    if not in_process_enabled():
-        return "N4A_DAGML_INPROCESS selects the subprocess mechanism"
-    try:
-        methods = importlib.import_module("nirs4all_core.methods")
-        execute = getattr(methods, "run_cv_refit_methods_in_process", None)
-    except ImportError:
-        return "the nirs4all_core extension is not importable"
-    if not callable(execute):
-        return "the installed nirs4all-core lacks the native Methods CV/REFIT lane"
-    if not steps:
-        return "the pipeline has no model"
-    try:
-        from n4m import roles
-    except ImportError:
-        return "the n4m roles binding is not importable"
-
-    *transforms, model_step = steps
-    if not isinstance(model_step, dict) or "model" not in model_step:
-        return "the last step is not a model step"
-    model = model_step["model"]
-    if not isinstance(model, (roles.NativeRegressor, roles.NativeClassifier)):
-        return "the model is not an n4m regressor or classifier"
-    for index, step in enumerate(transforms):
-        if not isinstance(step, (roles.NativeTransformer, roles.NativeSelector)):
-            described = f"{{{', '.join(map(repr, step))}}} " if isinstance(step, dict) else ""
-            return f"step {index} {described}is not an n4m transformer or selector"
-    for key, value in model_step.items():
-        if key not in _MODEL_STEP_KEYS and (reason := _sweep_refusal(model, key, value)) is not None:
-            return reason
-    for estimator in [*transforms, model]:
-        if (reason := _method_refusal(estimator)) is not None:
-            return reason
-
-    if (reason := _dataset_refusal(spectro, identity, excluded)) is not None:
-        return reason
-    from .envelope import num_targets
-
-    classifier = isinstance(model, roles.NativeClassifier)
-    if classifier != bool(spectro.is_classification):
-        return "the model role does not match the dataset task type"
-    if classifier and num_targets(spectro) != 1:
-        return "an n4m classifier needs exactly one class column"
-    return None
-
-
-def _method_refusal(estimator: Any) -> str | None:
-    from n4m import roles
-
-    info = roles.method_info(estimator._method_id)
-    method_id = estimator._method_id
-    # Class labels come from the target column of a classifier only.
-    if info.inputs[1] == _REQUIRED and not isinstance(estimator, roles.NativeClassifier):
-        return f"n4m method {method_id!r} requires class labels outside a classifier model"
-    if any(info.inputs[2 + offset] == _REQUIRED for offset in range(len(_UNSUPPLIED_FIT_INPUTS))):
-        return f"n4m method {method_id!r} requires a fit input a DAG node cannot supply"
-    if info.capabilities & _CAP_RETAINS_TRAINING_ROWS:
-        return f"n4m method {method_id!r} retains training rows in its fitted state"
-    try:
-        native_params(estimator)
-    except ValueError as error:
-        return str(error)
-    return None
-
-
-def _sweep_refusal(model: Any, key: str, value: Any) -> str | None:
-    from nirs4all.pipeline.dagml_bridge import is_param_generator_spec
-
-    if not is_param_generator_spec(value):
-        return f"model step key {key!r} is not a native parameter sweep"
-    kind = type(model)._param_types.get(key)
-    exact = kind == "double" or (
-        kind == "int" and "_range_" in value and all(float(bound).is_integer() for bound in value["_range_"])
-    )
-    if not exact:
-        return f"parameter sweep {value!r} over {key!r} does not produce exact native {kind} values"
-    return None
-
-
-def _dataset_refusal(spectro: Any, identity: Any, excluded: set[int] | None) -> str | None:
-    from nirs4all.data.multimodal import MultimodalSpectroDataset
-
-    from .folds import _is_repetition_dataset
-
-    if isinstance(spectro, MultimodalSpectroDataset) or spectro.features_sources() != 1:
-        return "the dataset is not one single-source feature block"
-    if any(sample.augmented for sample in identity.identities):
-        return "the dataset holds augmented rows"
-    if _is_repetition_dataset(spectro):
-        return "the dataset groups repeated measurements"
-    if len(spectro.index_column("sample", {"partition": "test"})):
-        return "the dataset has a held-out test partition"
-    if excluded:
-        return "excluded samples are kept in the OOF universe"
-    return None
+    operator = step.get("model", step.get("preprocessing")) if isinstance(step, dict) else step
+    if operator is None or _methods_descriptor(operator) is None:
+        return None
+    if isinstance(step, dict) and "model" in step and step.get("model_params"):
+        operator = type(operator)(**{**operator.get_params(deep=False), **step["model_params"]})
+    selector = _selector_role(operator)
+    if selector is not None:
+        params = dict(operator.method_params or {})
+        if operator.n_components is not None and "n_components" in selector._param_types:
+            params.setdefault("n_components", operator.n_components)
+        return selector(**params)
+    return operator
 
 
 def native_params(estimator: Any) -> dict[str, Any]:
@@ -252,10 +118,59 @@ def result_lane_record(result: Any) -> dict[str, Any]:
     host-callback run.
     """
 
-    return merge_lane_records([
-        lane_record(metadata.get("execution_lane", HOST_CALLBACK_LANE), metadata.get("execution_lane_reason"))
-        for metadata in result.per_dataset.values()
-    ])
+    return merge_lane_records([lane_record(metadata.get("execution_lane", HOST_CALLBACK_LANE), metadata.get("execution_lane_reason")) for metadata in result.per_dataset.values()])
+
+
+def bind_branches(steps: list[Any], dsl: dict[str, Any]) -> tuple[list[Any], dict[str, Any]]:
+    """Expose each feature branch as a DAG chain instead of fitting a nested Methods role inside a host transformer."""
+    from .run_paths import DuplicationBranchMergeTransformer, _branch_merge_transformer_step
+    from .steps import _flatten_nested_operations, _nested_x_operators
+
+    for index, step in enumerate(steps):
+        if not isinstance(step, dict) or not {"concat_transform", "feature_augmentation"}.intersection(step):
+            continue
+        if not any(_role(item) is not None for item in _nested_x_operators(step)):
+            continue
+        if index or "concat_transform" not in step:
+            raise ValueError("Nested Methods transforms require an explicit feature join with no raw bypass")
+        config = step["concat_transform"]
+        operations = config["operations"] if isinstance(config, dict) else config
+        branches = [_flatten_nested_operations([op]) for op in operations]
+        steps = [_branch_merge_transformer_step(branches, "features"), *steps[1:]]
+    if not steps or not isinstance(steps[0], DuplicationBranchMergeTransformer):
+        return steps, dsl
+    chains = steps[0].authoring_steps
+    flat = [item for chain in chains for item in chain]
+    if not any(_role(item) is not None for item in [*flat, *steps[1:]]):
+        return steps, dsl
+    if steps[0].merge_mode != "features" or len(steps) != 2 or not all(chains):
+        raise ValueError("Methods feature joins require nonempty transform branches and a single downstream model")
+    branches = []
+    for index, branch in enumerate(steps[0].branches):
+        body = [{"id": f"branch{index}:step{i}", "operator": {"class": item["class"]}, "params": item["params"]} for i, item in enumerate(branch["steps"])]
+        branches.append({"id": f"branch{index}", "steps": body})
+    native = dict(dsl)
+    _, model = native.pop("pipeline")
+    if model.get("generators") or model.get("metadata"):
+        raise ValueError("Methods feature joins require a fixed model without training controls")
+    native["steps"] = [
+        {"id": "join", "kind": "concat_transform", "branches": branches},
+        {"id": "model:main", "kind": "model", "operator": model["model"], "params": model["params"]},
+    ]
+    return [*flat, steps[1]], native
+
+
+def _leaves(steps: list[Any]) -> list[Any]:
+    """Visit concrete operators in the same order as the DAG generator declaration."""
+    result = []
+    for step in steps:
+        if isinstance(step, dict) and "_or_" in step and isinstance(step["_or_"], list):
+            result.extend(_leaves(step["_or_"]))
+        elif isinstance(step, list):
+            result.extend(_leaves(step))
+        else:
+            result.append(step)
+    return result
 
 
 def run_cv_refit_lane(
@@ -271,17 +186,16 @@ def run_cv_refit_lane(
     refit_top_k: int,
     run_callback: Callable[[], dict[str, Any]],
 ) -> dict[str, Any]:
-    """Run one CV+REFIT campaign on the native Methods lane when eligible.
-
-    ``run_callback`` runs the unchanged host-callback campaign. Both lanes
-    return the same outcome shape plus an ``execution_lane`` record; neither
-    retries the other.
-    """
-
-    reason = native_methods_refusal(steps, spectro, identity=identity, excluded=excluded)
-    if reason is not None:
+    """Bind each operator once. Host-only campaigns keep the DAG host registry."""
+    steps, dsl = bind_branches(steps, dsl)
+    steps = _leaves(steps)
+    roles = [_role(step) for step in steps]
+    declarations = [step.get("fit_inputs", {}) if isinstance(step, dict) else {} for step in steps]
+    if any(values and role is None for values, role in zip(declarations, roles, strict=True)):
+        raise ValueError("fit_inputs requires a Methods node")
+    if all(role is None for role in roles):
         outcome = run_callback()
-        outcome["execution_lane"] = lane_record(HOST_CALLBACK_LANE, reason)
+        outcome["execution_lane"] = lane_record(HOST_CALLBACK_LANE)
         return outcome
     from .progress import execution_progress
 
@@ -289,10 +203,16 @@ def run_cv_refit_lane(
     if observer is not None:
         observer.emit(f"{spectro.name}: Native Methods cross-validation and refit are running")
     outcome = _run_native_methods(
-        steps=steps, dsl=dsl, envelope=envelope, spectro=spectro, identity=identity,
-        selection_metric=selection_metric, refit=refit, refit_top_k=refit_top_k,
+        steps=roles,
+        declarations=declarations,
+        dsl=dsl,
+        envelope=envelope,
+        spectro=spectro,
+        identity=identity,
+        selection_metric=selection_metric,
+        refit=refit,
+        refit_top_k=refit_top_k,
     )
-    outcome["execution_lane"] = lane_record(NATIVE_METHODS_LANE)
     if observer is not None:
         observer.emit(f"{spectro.name}: Native Methods computation completed; publishing predictions")
     return outcome
@@ -300,6 +220,7 @@ def run_cv_refit_lane(
 
 def _run_native_methods(
     *,
+    declarations: list[dict[str, Any]],
     steps: list[Any],
     dsl: dict[str, Any],
     envelope: dict[str, Any],
@@ -308,16 +229,23 @@ def _run_native_methods(
     selection_metric: str,
     refit: bool,
     refit_top_k: int,
+    training_sample_ids: list[str] | None = None,
 ) -> dict[str, Any]:
     import importlib
+
+    from nirs4all.pipeline.dagml_bridge import controller_manifests
 
     from .methods_runtime import resolve_methods_library_path
     from .resolver import MaterializationResolver
     from .resources import current_execution_resources
 
-    native_dsl, graph, head = _native_dsl(dsl, steps, envelope)
+    hosts = controller_manifests(dsl) if any(role is None for role in steps) else []
+    if "steps" in dsl:
+        hosts = [m for m in hosts if m["controller_id"] != "controller:nirs4all.feature_join"]
+    from .methods_operands import dataset_operands
+
     resolver = MaterializationResolver(spectro, identity)
-    sample_ids = list(dict.fromkeys(record["sample_id"] for record in envelope["coordinator_relations"]["records"]))
+    sample_ids = list(dict.fromkeys(record["observation_id"] for record in envelope["coordinator_relations"]["records"]))
     x = np.asarray(resolver.resolve_features(sample_ids)["values"], dtype=np.float64)
     target_block = resolver.resolve_targets(resolver.target_sample_ids(sample_ids))
     y = np.asarray(target_block["values"], dtype=np.float64).reshape(len(sample_ids), -1)
@@ -331,8 +259,27 @@ def _run_native_methods(
         "data_content_fingerprint": _array_content_fingerprint("X", x),
         "target_content_fingerprint": _array_content_fingerprint("y", y),
     }
-    inputs = {f"{head}.x": {"sample_ids": sample_ids, "x": x.tolist(), "y": y.tolist(), "target_names": list(names)}}
+    operands, bindings = dataset_operands(spectro, identity, sample_ids, x.shape[1], steps, declarations)
+    native_dsl, graph, heads = _native_dsl(dsl, steps, envelope, hosts, bindings)
+    test_ids = resolver.partition_wire_ids("test")
+    if test_ids:
+        from .in_process_runner import attach_test_cohort
+
+        if not native_envelope.get("predict_cohort"):
+            attach_test_cohort(spectro, graph, native_envelope)
+        for binding in native_dsl["data_bindings"]:
+            binding.setdefault("view_policy", {})["include_refit_test_view"] = True
+        test_x = np.asarray(resolver.resolve_features(test_ids, include_augmented=False)["values"], dtype=np.float64)
+        test_y = np.asarray(resolver.resolve_targets(test_ids)["values"], dtype=np.float64).reshape(len(test_ids), -1)
+        sample_ids.extend(test_ids)
+        x = np.concatenate((x, test_x))
+        y = np.concatenate((y, test_y))
+    raw = {"operands": operands, "sample_ids": sample_ids, "x": x.tolist(), "y": y.tolist(), "target_names": list(names)}
+    inputs = {f"{head}.x": raw for head in heads}
     methods = importlib.import_module("nirs4all_core.methods")
+    from .mixed import HostOperators
+
+    host = HostOperators(graph, resolver) if hosts else None
     payload_json, payloads = methods.run_cv_refit_methods_in_process(
         json.dumps(native_dsl),
         json.dumps(native_envelope),
@@ -342,6 +289,9 @@ def _run_native_methods(
         json.dumps(current_execution_resources().to_contract()),
         refit,
         refit_top_k,
+        json.dumps(hosts) if hosts else None,
+        host,
+        **({"training_sample_ids": training_sample_ids} if training_sample_ids is not None else {}),
     )
     payload = json.loads(payload_json)
     node_results = payload.get("node_results", [])
@@ -349,16 +299,18 @@ def _run_native_methods(
         "returncode": 0,
         "stdout": "",
         "results": node_results,
+        "model_ids": [node["id"] for node in graph["nodes"] if node["kind"] == "model"],
         "scores": payload.get("scores"),
         "residual_gates": payload.get("residual_gates", []),
         "variant_catalog": payload.get("variant_catalog", []),
         "selected_refit_variant_ids": payload.get("selected_refit_variant_ids", []),
-        "classification_evidence": [],
-        "refit_artifacts": _host_refit_artifacts(node_results, payloads, graph, resolver),
+        "classification_evidence": host.evidence() if host else [],
+        "execution_lane": lane_record(MIXED_LANES if host and host.calls else NATIVE_METHODS_LANE),
+        "refit_artifacts": _host_refit_artifacts(node_results, payloads, graph, resolver, host),
     }
 
 
-def _native_dsl(dsl: dict[str, Any], steps: list[Any], envelope: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any], str]:
+def _native_dsl(dsl: dict[str, Any], steps: list[Any], envelope: dict[str, Any], hosts: list[dict[str, Any]], bindings: list[dict[str, Any]]) -> tuple[dict[str, Any], dict[str, Any], list[str]]:
     """Lower the host DSL's steps to ``n4m:<method_id>`` nodes bound at the chain head.
 
     Returns the native DSL, its compiled graph and the chain head node id.
@@ -369,53 +321,87 @@ def _native_dsl(dsl: dict[str, Any], steps: list[Any], envelope: dict[str, Any])
     import dag_ml
     from n4m import roles
 
-    from .cli_runner import data_bindings_for
+    from .cli_runner import data_bindings_for_nodes
 
     native = copy.deepcopy(dsl)
-    pipeline = native["pipeline"]
+    if "steps" in native:
+        join, model = native["steps"]
+        pipeline = [item for branch in join["branches"] for item in branch["steps"]] + [model]
+    else:
+        pipeline = _leaves(native["pipeline"])
     if len(pipeline) != len(steps):
         raise ValueError("native Methods lowering requires one DSL step per pipeline step")
-    for position, step in enumerate(steps):
-        estimator = step["model"] if isinstance(step, dict) else step
+    for position, estimator in enumerate(steps):
         declared = pipeline[position]
+        controls = declared.get("metadata", {}) if isinstance(declared, dict) else {}
+        if "nirs4all_finetune_params" in controls:
+            # Host HPO would see an outer-fold projection instead of refitting
+            # the Methods chain on each inner training population.
+            raise ValueError("Adaptive tuning with Methods nodes requires a native nested training profile")
+        if estimator is None:
+            continue
+        if "nirs4all_train_params" in controls or "nirs4all_refit_params" in controls:
+            raise ValueError("Methods controllers do not accept Python training controls")
         # The operator is a `ref` so the manifest-derived `n4m:<method_id>`
         # selectors resolve it; every other declared key is preserved.
         lowered = {key: value for key, value in (declared.items() if isinstance(declared, dict) else ()) if key not in _OPERATOR_KEYS}
         reference = f"{_METHOD_OPERATOR_PREFIX}{estimator._method_id}"
-        if isinstance(step, dict):
+        if "operator" in declared:
+            lowered["operator"] = {"ref": reference}
+        elif isinstance(declared, dict) and "model" in declared:
             lowered["model"] = reference
         else:
             lowered["ref"] = reference
         lowered["params"] = {_METHOD_PARAM: estimator._method_id, **native_params(estimator)}
-        pipeline[position] = lowered
+        if bindings[position]:
+            lowered["params"]["fit_inputs_v1"] = bindings[position]
+        declared.clear()
+        declared.update(lowered)
     native.pop("data_bindings", None)
     methods = importlib.import_module("nirs4all_core.methods")
     manifests = dag_ml.derive_controller_manifests(methods.n4m_host_controller_specs(roles.manifest())).to_dict()
-    graph = dag_ml.compile_pipeline_dsl_artifact_with_controllers(native, manifests).graph.to_dict()
-    head = _head_node_id(graph)
-    native["data_bindings"] = data_bindings_for(head, envelope)
-    return native, graph, head
+    graph = dag_ml.compile_pipeline_dsl_artifact_with_controllers(native, [*manifests, *hosts]).graph.to_dict()
+    # Training-only operators have no state to apply to prediction rows.
+    filters = {f"n4m:{role._method_id}" for role in steps if isinstance(role, roles.NativeSampleFilter)}
+    for node in graph["nodes"]:
+        if isinstance(node["operator"], dict) and node["operator"].get("ref") in filters:
+            node["training_only"] = True
+    heads = _head_node_ids(graph)
+    native["data_bindings"] = data_bindings_for_nodes(heads, envelope)
+    for binding in dsl.get("data_bindings", []):
+        policy = binding.get("view_policy", {})
+        if policy.get("include_augmented_cv_train_predictions"):
+            native["data_bindings"][0]["view_policy"] = {**policy, "include_augmented_train": True}
+    return native, graph, heads
 
 
-def _head_node_id(graph: Mapping[str, Any]) -> str:
+def _head_node_ids(graph: Mapping[str, Any]) -> list[str]:
     targets = {edge["target"]["node_id"] for edge in graph.get("edges", [])}
     heads = [node["id"] for node in graph["nodes"] if node["id"] not in targets]
-    if len(heads) != 1:
-        raise ValueError("native Methods lowering requires one linear chain")
-    return str(heads[0])
+    if any(node["kind"] == "y_transform" for node in graph["nodes"]):
+        raise ValueError("a Methods graph requires a supported target transformation contract")
+    return heads
 
 
-def _x_chain(graph: Mapping[str, Any], node_id: str) -> list[str]:
-    """Upstream node ids of ``node_id``, furthest first."""
+def _x_chain(graph: Mapping[str, Any], node_id: str, variant: str, states: Mapping[tuple[str, str], Any]) -> list[Any]:
+    """Recover fitted transforms in declared edge and input-port order."""
+    from sklearn.pipeline import FeatureUnion, make_pipeline
 
-    source_of = {edge["target"]["node_id"]: edge["source"]["node_id"] for edge in graph.get("edges", [])}
-    chain: list[str] = []
-    current = source_of.get(node_id)
-    while current is not None:
-        chain.append(current)
-        current = source_of.get(current)
-    chain.reverse()
-    return chain
+    nodes = {node["id"]: node for node in graph["nodes"]}
+    edges = {(edge["target"]["node_id"], edge["target"]["port_name"]): edge["source"]["node_id"] for edge in graph.get("edges", [])}
+
+    def chain(current: str) -> list[Any]:
+        node = nodes[current]
+        if node["kind"] == "feature_join":
+            branches = [(port["name"], make_pipeline(*chain(edges[current, port["name"]]))) for port in node["ports"]["inputs"]]
+            return [FeatureUnion(branches)]
+        source = edges.get((current, "x"))
+        prefix = chain(source) if source is not None else []
+        if current == node_id or node.get("training_only"):
+            return prefix
+        return [*prefix, states[current, variant]]
+
+    return chain(node_id)
 
 
 def _host_refit_artifacts(
@@ -423,6 +409,7 @@ def _host_refit_artifacts(
     payloads: Mapping[str, bytes],
     graph: Mapping[str, Any],
     resolver: Any,
+    host: Any,
 ) -> list[dict[str, Any]]:
     """Rebuild each REFIT model as the host lane's captured ``Pipeline``.
 
@@ -437,7 +424,7 @@ def _host_refit_artifacts(
     from .node_runner import _artifact_id
     from .target_capture import captured_target_transform
 
-    states: dict[tuple[str, str], Any] = {}
+    states: dict[tuple[str, str], Any] = dict(host.transforms) if host else {}
     models: list[tuple[str, str, str]] = []
     for frame in node_results:
         lineage = frame.get("lineage") or {}
@@ -445,33 +432,41 @@ def _host_refit_artifacts(
             continue
         variant = lineage.get("variant_id") or "base"
         for artifact in frame.get("artifacts", []):
+            if artifact["id"] not in payloads:
+                continue
             states[(frame["node_id"], variant)] = NativeEstimator.from_n4me(payloads[artifact["id"]])
             if frame.get("predictions"):
                 models.append((frame["node_id"], variant, artifact["controller_id"]))
     captured = []
     for node_id, variant, controller_id in models:
-        chain = [states[(upstream, variant)] for upstream in _x_chain(graph, node_id)]
+        chain = _x_chain(graph, node_id, variant, states)
         model = states[(node_id, variant)]
         estimator = make_pipeline(*chain, model) if chain else model
-        captured.append({
-            "artifact_id": _artifact_id(node_id, variant),
-            "estimator": estimator,
-            "y_transform": captured_target_transform(None, resolver.target_decoder(), estimator),
-            "kind": "sklearn_estimator",
-            "controller_id": controller_id,
-            "backend": "joblib",
-        })
+        captured.append(
+            {
+                "artifact_id": _artifact_id(node_id, variant),
+                "estimator": estimator,
+                "y_transform": captured_target_transform(None, resolver.target_decoder(), estimator),
+                "kind": "sklearn_estimator",
+                "controller_id": controller_id,
+                "backend": "joblib",
+            }
+        )
+    if host:
+        for node_id, variant, bundle in host.refits:
+            chain = _x_chain(graph, node_id, variant, states)
+            if chain:
+                bundle["estimator"] = make_pipeline(*chain, bundle["estimator"])
+            captured.append(bundle)
     return captured
 
 
 __all__ = [
     "HOST_CALLBACK_LANE",
     "MIXED_LANES",
-    "NATIVE_METHODS_ENV_VAR",
     "NATIVE_METHODS_LANE",
     "lane_record",
     "merge_lane_records",
-    "native_methods_refusal",
     "native_params",
     "record_execution_lane",
     "result_lane_record",
