@@ -2,7 +2,7 @@
 
 Bundles the four-stage pipeline:
 
-  1. Build a small bank of nonlinear bases (``RawBase``, ``SNVBase``, ...).
+  1. Build a small bank of nonlinear bases (``RawBase``, SNV, ...).
   2. Build a primitive operator bank and enumerate linear chains up
      to depth 4 under the FastAOM grammar.
   3. Run fast covariance screening on the centred bases (truncated SVD)

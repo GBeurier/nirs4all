@@ -144,6 +144,19 @@ Import generated classes from n4m.roles. Replace inverse_transform with the reve
 | `KubelkaMunk` | `preprocessing.signal_conversion.kubelka_munk` | Set is_percent for percentage reflectance instead of source_type. Keep epsilon. Use the native clipping convention near pure white. Use preprocessing.signal_conversion.from_kubelka_munk for the inverse. |
 | `SignalTypeConverter` | `preprocessing.signal_conversion.{to_absorbance,from_absorbance,kubelka_munk,percent_to_fraction,fraction_to_percent}` | Choose the corresponding role from source_type and target_type, omit identical units. Pass epsilon for log or Kubelka–Munk and is_percent for percent R/T. |
 
+### Breaking changes to private AOM preprocessing
+
+AOM fits each branch on its own training rows with Core `N4mRolePipeline`. Refit all saved AOM branches.
+
+| Removed private class | Methods ID | Parameter migration |
+| --- | --- | --- |
+| `StandardNormalVariate`, `SNVBase` | `preprocessing.scatter.snv` | No arguments. |
+| `MultiplicativeScatterCorrection`, `MSCBase` | `preprocessing.scatter.msc` | No arguments. |
+| `OrthogonalSignalCorrection`, `OSCBase` | `preprocessing.orthogonalization.osc` | Keep n_components (2 by default in AOM). Methods scales inputs and restores the fitted mean after sequential orthogonal deflation. |
+| `SNVOSCBase` | `preprocessing.scatter.snv` then `preprocessing.orthogonalization.osc` | Pass n_components to OSC. |
+| `ASLSBaseline`, `ASLSBase` | `preprocessing.baselines.asls` | Keep lam, p, max_iter and tol. FastAOM retains its grid and 20 iterations. |
+| `LocalSNV` | `preprocessing.scatter.piecewise_snv` | Rename window to window_size (51). This branch uses disjoint windows. |
+
 ### Changed
 
 - Fresh SAPS, mixed-effects, WVC and continuum regression results may

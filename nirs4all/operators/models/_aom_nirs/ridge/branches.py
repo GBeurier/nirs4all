@@ -26,15 +26,7 @@ from __future__ import annotations
 
 import numpy as np
 
-# Import the existing standalone preprocessors from aompls.
-from nirs4all.operators.models._aom_nirs.pls.preprocessing import (
-    ASLSBaseline,
-    ExtendedMSC,
-    MultiplicativeScatterCorrection,
-    OrthogonalSignalCorrection,
-    PreprocessingPipeline,
-    StandardNormalVariate,
-)
+from nirs4all.operators.models._aom_nirs.pls.preprocessing import ExtendedMSC, PreprocessingPipeline
 
 BRANCH_NONE = "none"
 BRANCH_SNV = "snv"
@@ -93,41 +85,25 @@ def make_branch_preproc(branch: str):
     """
     if branch == BRANCH_NONE:
         return None
-    if branch == BRANCH_SNV:
-        return StandardNormalVariate()
-    if branch == BRANCH_MSC:
-        return MultiplicativeScatterCorrection()
-    if branch in (BRANCH_OSC, BRANCH_OSC2):
-        return OrthogonalSignalCorrection(n_components=2)
-    if branch == BRANCH_OSC1:
-        return OrthogonalSignalCorrection(n_components=1)
-    if branch == BRANCH_OSC3:
-        return OrthogonalSignalCorrection(n_components=3)
-    if branch == BRANCH_EMSC1:
-        return ExtendedMSC(degree=1)
-    if branch == BRANCH_EMSC2:
-        return ExtendedMSC(degree=2)
-    if branch == BRANCH_ASLS:
-        return ASLSBaseline()
-    if branch == BRANCH_ASLS_SOFT:
-        return ASLSBaseline(lam=1e4)
-    if branch == BRANCH_ASLS_MEDIUM:
-        return ASLSBaseline(lam=1e6)
-    if branch == BRANCH_ASLS_HARD:
-        return ASLSBaseline(lam=1e8)
-    if branch == BRANCH_SNV_OSC:
-        return PreprocessingPipeline(
-            [StandardNormalVariate(), OrthogonalSignalCorrection(n_components=2)]
-        )
-    if branch == BRANCH_MSC_OSC:
-        return PreprocessingPipeline(
-            [MultiplicativeScatterCorrection(), OrthogonalSignalCorrection(n_components=2)]
-        )
-    if branch == BRANCH_SNV_ASLS:
-        return PreprocessingPipeline([StandardNormalVariate(), ASLSBaseline()])
-    if branch == BRANCH_MSC_ASLS:
-        return PreprocessingPipeline([MultiplicativeScatterCorrection(), ASLSBaseline()])
-    raise ValueError(f"unknown branch {branch!r}; expected one of {VALID_BRANCHES}")
+    if branch in (BRANCH_EMSC1, BRANCH_EMSC2):
+        return ExtendedMSC(degree=1 if branch == BRANCH_EMSC1 else 2)
+    if branch not in VALID_BRANCHES:
+        raise ValueError(f"unknown branch {branch!r}, expected one of {VALID_BRANCHES}")
+
+    snv = "n4m:preprocessing.scatter.snv"
+    msc = "n4m:preprocessing.scatter.msc"
+    osc = {"class": "n4m:preprocessing.orthogonalization.osc", "params": {"n_components": {BRANCH_OSC1: 1, BRANCH_OSC3: 3}.get(branch, 2)}}
+    asls = {"class": "n4m:preprocessing.baselines.asls", "params": {"lam": {BRANCH_ASLS_SOFT: 1e4, BRANCH_ASLS_HARD: 1e8}.get(branch, 1e6)}}
+    if branch in (BRANCH_OSC, BRANCH_OSC1, BRANCH_OSC2, BRANCH_OSC3):
+        return PreprocessingPipeline(branch, osc)
+    if branch in (BRANCH_ASLS, BRANCH_ASLS_SOFT, BRANCH_ASLS_MEDIUM, BRANCH_ASLS_HARD):
+        return PreprocessingPipeline(branch, asls)
+    steps = {
+        BRANCH_SNV: [snv], BRANCH_MSC: [msc],
+        BRANCH_SNV_OSC: [snv, osc], BRANCH_MSC_OSC: [msc, osc],
+        BRANCH_SNV_ASLS: [snv, asls], BRANCH_MSC_ASLS: [msc, asls],
+    }
+    return PreprocessingPipeline(branch, *steps[branch])
 
 
 def is_stateless(branch: str) -> bool:
@@ -141,26 +117,9 @@ def is_stateless(branch: str) -> bool:
 
 
 def fit_transform_branch(preproc, X: np.ndarray, y: np.ndarray | None = None) -> np.ndarray:
-    """Call ``preproc.fit_transform(X[, y])``, falling back to ``fit_transform(X)``.
-
-    Supervised branches such as ``OrthogonalSignalCorrection`` require ``y``
-    at fit time; unsupervised ones (SNV, MSC, EMSC, ASLS) ignore ``y``. The
-    aompls ``PreprocessingPipeline`` tries both signatures internally, but
-    direct estimators raise ``TypeError`` if called with an unexpected ``y``.
-    This helper centralises the dual-signature handling.
-    """
-    if preproc is None:
-        return np.asarray(X, dtype=float)
+    """Fit on branch training rows, forwarding the supervised target."""
     Xa = np.asarray(X, dtype=float)
-    if y is None:
-        try:
-            return np.asarray(preproc.fit_transform(Xa), dtype=float)
-        except TypeError:
-            return np.asarray(preproc.fit_transform(Xa, None), dtype=float)
-    try:
-        return np.asarray(preproc.fit_transform(Xa, y), dtype=float)
-    except TypeError:
-        return np.asarray(preproc.fit_transform(Xa), dtype=float)
+    return Xa if preproc is None else np.asarray(preproc.fit_transform(Xa, y), dtype=float)
 
 
 def apply_branch_train(

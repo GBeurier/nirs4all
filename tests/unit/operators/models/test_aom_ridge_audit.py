@@ -182,3 +182,31 @@ def test_tabpfn_wrapper_pickle_retains_predictions_without_network():
     model = RidgeCandidate(max_features=4, max_samples=20).fit(X, y)
     restored = pickle.loads(pickle.dumps(model))
     np.testing.assert_allclose(restored.predict(X), model.predict(X))
+
+
+@pytest.mark.parametrize("name", ["snv", "msc", "asls", "osc", "snv_osc"])
+def test_aom_methods_branches_replay_training_state(name):
+    from n4m import roles
+    from sklearn.pipeline import make_pipeline
+
+    from nirs4all.operators.models._aom_nirs.fast.bases import build_base_bank
+    from nirs4all.operators.models._aom_nirs.ridge.branches import make_branch_preproc
+
+    x = 0.4 + 0.2 * np.sin(np.linspace(950, 2450, 128) / 100) + 0.04 * np.random.default_rng(42).normal(size=(20, 128))
+    y = x[:, 0].copy()
+    y[0] = 10
+    operators = {
+        "snv": roles.SNV(), "msc": roles.MSC(), "asls": roles.AsLS(),
+        "osc": roles.OSC(n_components=2), "snv_osc": make_pipeline(roles.SNV(), roles.OSC(n_components=2)),
+    }
+    reference = operators[name].fit(x[:16], y[:16])
+    branch = make_branch_preproc(name).fit(x[:16], y[:16])
+    replay = pickle.loads(pickle.dumps(branch))
+    np.testing.assert_allclose(replay.transform(x[16:]), reference.transform(x[16:]), atol=1e-12)
+    fast = build_base_bank(use_raw=False, use_absorbance=False, asls_grid=[(1e5, 0.01)], osc_components=[2], use_snv_osc=True)
+    by_name = {base.signature: base for base in fast}
+    signature = {"osc": "osc_n2", "snv_osc": "snv_osc_n2", "asls": "asls_l100000_p0.01"}.get(name, name)
+    if name == "asls":
+        reference = roles.AsLS(lam=1e5, max_iter=20).fit(x[:16], y[:16])
+    fitted = by_name[signature].fit(x[:16], y[:16])
+    np.testing.assert_allclose(fitted.transform(x[16:]), reference.transform(x[16:]), atol=1e-12)

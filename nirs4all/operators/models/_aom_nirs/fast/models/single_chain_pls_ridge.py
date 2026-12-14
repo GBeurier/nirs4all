@@ -78,7 +78,7 @@ class SingleChainPLSRidge(BaseEstimator, RegressorMixin):
 
     def _transform(self, X: np.ndarray, fit: bool, y: Optional[np.ndarray] = None) -> np.ndarray:
         if fit:
-            # Supervised bases (OSCBase, SNVOSCBase) require ``y`` at fit
+            # Supervised bases (OSC and SNV followed by OSC) require ``y`` at fit
             # time. The base.fit_transform contract accepts ``y=None`` for
             # unsupervised bases (raw, SNV, MSC), so always pass it through.
             Xb = self.base.fit_transform(X, y=y)

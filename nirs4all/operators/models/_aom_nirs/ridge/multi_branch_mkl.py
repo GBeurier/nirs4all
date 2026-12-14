@@ -75,21 +75,10 @@ def _make_branch_transformer(name: str) -> BranchTransformer | None:
     name = name.lower()
     if name == "none":
         return None
-    from nirs4all.operators.models._aom_nirs.pls.preprocessing import (
-        ASLSBaseline,
-        ExtendedMSC,
-        MultiplicativeScatterCorrection,
-        StandardNormalVariate,
-    )
+    from .branches import make_branch_preproc
 
-    if name == "snv":
-        return StandardNormalVariate()
-    if name == "msc":
-        return MultiplicativeScatterCorrection()
-    if name == "asls":
-        return ASLSBaseline()
-    if name in ("emsc2", "emsc"):
-        return ExtendedMSC(degree=2)
+    if name in ("snv", "msc", "asls", "emsc2", "emsc"):
+        return make_branch_preproc("emsc2" if name == "emsc" else name)
     raise ValueError(f"unknown branch: {name!r}")
 
 

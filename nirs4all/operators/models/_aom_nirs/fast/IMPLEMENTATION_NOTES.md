@@ -13,7 +13,7 @@ To avoid duplication, FastAOM reuses the parent `aompls` infrastructure:
 | `ComposedOperator` (N-deep chains, `apply_cov` / `adjoint_vec` / `matrix`) | `operator_chain.OperatorChain` wraps it |
 | `operator_generation.canonicalize / chain_signature / family_signature / grammar_allows` | `operator_chain.simplify`, `grammar.is_extension_valid` |
 | `banks.compact_bank / default_bank / extended_bank / deep_bank` | `chain_generator.generate_chains` (bank source) |
-| `preprocessing.StandardNormalVariate / MultiplicativeScatterCorrection` | `bases.SNVBase`, `bases.MSCBase` |
+| SNV and MSC branches | Core `N4mRolePipeline` |
 | `metrics.rmse / mae / r2 / balanced_accuracy / macro_f1` | `benchmarks/run_fast_aom_benchmark.py` |
 
 What's new (not reused):
