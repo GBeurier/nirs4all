@@ -1249,6 +1249,8 @@ class _DagmlNativeStackingModel:
                 raise ValueError(f"native stacking base predictions have incompatible row counts: expected {expected_rows}, got {rows}")
             base_blocks.append(pred.reshape(rows, -1))
         if self.reduction_groups is None:
+            for chain in getattr(self.meta_member.estimator, "_nirs4all_mixed_branches", ()):
+                base_blocks.append(chain.transform(X))
             return np.column_stack(base_blocks)
         selected_blocks: list[np.ndarray] = []
         for group in self.reduction_groups:

@@ -1727,6 +1727,9 @@ def controller_manifests(context: Any = None) -> list[dict[str, Any]]:
         derived = _fallback_controller_manifests()
         model_manifest = next(manifest for manifest in derived if manifest["controller_id"] == "controller:nirs4all.model")
         derived += [{**copy.deepcopy(model_manifest), **{key: value for key, value in spec.items() if key != "added_capabilities"}} for spec in named_specs]
+    if isinstance(context, dict) and any(step.get("merge_mode") == "mixed" for step in context.get("steps", []) if isinstance(step, dict)):
+        join = next(manifest for manifest in derived if manifest["controller_id"] == _PREDICTION_FEATURE_CONTROLLER_ID)
+        derived.append({**join, "controller_id": "controller:nirs4all.mixed_join", "operator_kind": "mixed_join"})
     recipe_manifest = _source_recipe_manifest(context, derived)
     if recipe_manifest is not None:
         derived.append(recipe_manifest)

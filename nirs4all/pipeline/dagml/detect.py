@@ -1503,7 +1503,7 @@ def _is_default_except_level(config: Any, *, allow_fold_aggregation: bool = Fals
     return normalized == StackingConfig()
 
 
-def _meta_learner(model_step: dict[str, Any], *, allow_proba: bool = False, allow_source_models: bool = False, allow_fold_aggregation: bool = False, allow_selector: bool = False, allowed_branch_scope: Any = None, allow_drop_incomplete: bool = False, allow_complete_imputation_policy: bool = False, allow_max_level: bool = False, allow_base_only: bool = False, allow_relation_profile: bool = False, allow_no_cv_with_split: bool = False) -> Any | None:
+def _meta_learner(model_step: dict[str, Any], *, allow_finetune: bool = False, allow_proba: bool = False, allow_source_models: bool = False, allow_fold_aggregation: bool = False, allow_selector: bool = False, allowed_branch_scope: Any = None, allow_drop_incomplete: bool = False, allow_complete_imputation_policy: bool = False, allow_max_level: bool = False, allow_base_only: bool = False, allow_relation_profile: bool = False, allow_no_cv_with_split: bool = False) -> Any | None:
     """The sklearn meta-learner estimator from a downstream ``{"model": …}`` stacking step, else ``None``.
 
     Two equivalent nirs4all spellings (per ``MergeController``'s own docstring): a ``MetaModel`` wrapper
@@ -1513,7 +1513,7 @@ def _meta_learner(model_step: dict[str, Any], *, allow_proba: bool = False, allo
 
     Returns ``None`` (→ fail loud, never run wrong) for any MetaModel option this slice does not honor:
     a non-default ``source_models`` list, ``use_proba`` unless explicitly allowed by the caller,
-    a ``selector`` outside the sequential producer-selection lane, a ``finetune_space``, a
+    a ``selector`` outside the sequential producer-selection lane, a
     non-AUTO/non-1 stacking ``level``, OR any OTHER unsupported ``stacking_config`` field
     (``coverage_strategy``, … — silently ignored by the lowering; see
     :func:`_is_default_except_level`).
@@ -1534,10 +1534,10 @@ def _meta_learner(model_step: dict[str, Any], *, allow_proba: bool = False, allo
     if isinstance(model, MetaModel):
         config = model.stacking_config
         if (
-            (model.source_models != "all" and not allow_source_models)
+            (model.finetune_space is not None and not allow_finetune)
+            or (model.source_models != "all" and not allow_source_models)
             or (model.use_proba and not allow_proba)
             or (model.selector is not None and not allow_selector)
-            or model.finetune_space is not None
             or config.level not in (StackingLevel.AUTO, StackingLevel.LEVEL_1)
             or config.max_level < 1
             or not _is_default_except_level(config, allow_fold_aggregation=allow_fold_aggregation,
@@ -1567,7 +1567,7 @@ def _detect_sequential_metamodel(pipeline: list[Any]) -> tuple[list[list[Any]], 
     wrapper = steps[-1].get("model")
     if not isinstance(wrapper, MetaModel):
         return None
-    learner = _meta_learner(steps[-1], allow_proba=True, allow_source_models=True, allow_fold_aggregation=True,
+    learner = _meta_learner(steps[-1], allow_finetune=True, allow_proba=True, allow_source_models=True, allow_fold_aggregation=True,
                             allow_selector=True, allowed_branch_scope=BranchScope.SPECIFIED,
                             allow_drop_incomplete=True, allow_complete_imputation_policy=True, allow_max_level=True,
                             allow_base_only=True, allow_relation_profile=True, allow_no_cv_with_split=True)
@@ -1890,7 +1890,7 @@ def _detect_stacking_branch(pipeline: list[Any]) -> tuple[list[list[Any]], Any] 
         return None
     if not all(any(isinstance(sub, dict) and "model" in sub for sub in branch) for branch in branches):
         return None
-    meta_learner = _meta_learner(model_step)
+    meta_learner = _meta_learner(model_step, allow_finetune=True)
     if meta_learner is None:
         return None
     if shared_transforms:

@@ -12,7 +12,7 @@ This tutorial covers:
 * Dict-format parameter specs (most flexible)
 * Nested parameter tuning (TabPFN-style dicts)
 * PyTorch model tuning with train_params (customizable_nicon)
-* Stacking ensemble tuning with MetaModel and RidgeCV
+* Stacking ensemble tuning with MetaModel and finetune_space
 * Combined complex pipeline with diverse model types
 
 Prerequisites
@@ -29,7 +29,7 @@ import argparse
 # Third-party imports
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.ensemble import GradientBoostingRegressor, RandomForestRegressor
-from sklearn.linear_model import ElasticNet, Ridge, RidgeCV
+from sklearn.linear_model import ElasticNet, Ridge
 from sklearn.model_selection import KFold, ShuffleSplit
 from sklearn.preprocessing import MinMaxScaler
 
@@ -404,10 +404,10 @@ print("Section 8: Stacking with MetaModel Finetuning")
 print("-" * 60)
 
 print("""
-DAG-ML builds out-of-fold predictions from the base models inside each
-outer training fold. RidgeCV chooses its regularization strength from
-these training features. The outer validation fold measures the stack.
-The historical MetaModel finetune_space option is unsupported here.
+Each Optuna trial evaluates the entire stack inside the training fold.
+DAG-ML rebuilds out-of-fold base predictions for each trial split.
+Only inner validation scores select alpha. The final refit repeats the
+search on the training partition and fits the complete stack.
 """)
 
 pipeline_stacking = [
@@ -417,7 +417,10 @@ pipeline_stacking = [
         [MinMaxScaler(), StandardNormalVariate(), {"model": RandomForestRegressor(n_estimators=50, random_state=42)}],
     ]},
     {"merge": "predictions"},
-    {"model": MetaModel(model=RidgeCV(alphas=[0.001, 1.0, 100.0]))},
+    {"model": MetaModel(model=Ridge(), finetune_space={
+        "model__alpha": ("float_log", 1e-3, 1e2),
+        "n_trials": 3, "sampler": "tpe", "seed": 42, "metric": "rmse",
+    }), "name": "Meta-Ridge-Tuned"},
 ]
 
 result_stacking = nirs4all.run(
@@ -425,6 +428,7 @@ result_stacking = nirs4all.run(
     pipeline=pipeline_stacking,
     dataset="sample_data/regression",
     name="StackingTuning",
+    refit=True,
     verbose=1,
 )
 
@@ -562,8 +566,8 @@ Advanced Finetuning Features:
         "train_params": {"epochs": ('int', 5, 50), "device": "cpu"},
     }
 
-  STACKING (MetaModel + RidgeCV)
-    MetaModel(model=RidgeCV(alphas=[0.001, 1.0, 100.0]))
+  STACKING (MetaModel + finetune_space)
+    MetaModel(model=Ridge(), finetune_space={"model__alpha": [0.001, 1.0, 100.0], "n_trials": 3})
 
 Previous: U02_hyperparameter_tuning.py - Basic tuning
 """)

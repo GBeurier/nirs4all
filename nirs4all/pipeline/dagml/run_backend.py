@@ -1392,7 +1392,9 @@ def _dispatch_run(
     if refit is False and (
         detected_separation_preproc_concat is not None
         or (detected_duplication is not None and detected_duplication[1] != "features")
-        or detected_stacking is not None
+        or (detected_stacking is not None and not any(
+            isinstance(step, dict) and getattr(step.get("model"), "finetune_space", None) is not None for step in pipeline
+        ))
         or detected_proba_stacking is not None
         or detected_named_metamodel_stack is not None
         or detected_by_source is not None
@@ -1469,6 +1471,14 @@ def _dispatch_run(
             )
         return _run_repetition(
             list(pipeline), spectro, dataset_arg, cli, venv_python or sys.executable, base_dir / "repetition", metric, task_type, dataset_pickle=host_pickle, config_name=config_name, random_state=random_state, refit=refit
+        )
+
+    if any(isinstance(step, dict) and isinstance(step.get("merge"), dict) and {"features", "predictions"} <= step["merge"].keys() for step in pipeline):
+        from .mixed_merge import run_mixed_merge
+
+        return run_mixed_merge(
+            list(pipeline), spectro, dataset_arg, cli, venv_python or sys.executable, base_dir / "mixed_merge",
+            dataset_pickle=host_pickle, metric=metric, task_type=task_type, config_name=config_name, random_state=random_state, refit=refit,
         )
 
     # by_metadata stateless preprocessing + concat feature reassembly + downstream model.
@@ -1682,7 +1692,7 @@ def _dispatch_run(
             task_type,
             dataset_pickle=host_pickle,
             config_name=config_name,
-            random_state=random_state,
+            random_state=random_state, refit=refit,
         )
     if detected_all_branches_metamodel is not None:
         branches, meta_learner = detected_all_branches_metamodel

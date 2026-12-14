@@ -198,6 +198,23 @@ def validate_host_finetune(config: dict[str, Any], *, internal: bool = False) ->
     return params
 
 
+def meta_search_params(space: dict[str, Any], model: Any) -> dict[str, Any]:
+    """Bind the public wrapper namespace to the bare merge estimator."""
+    if not isinstance(space, dict):
+        raise TypeError("MetaModel finetune_space must be a mapping")
+    controls: dict[str, Any] = {"engine": "optuna", "eval_mode": "mean"}
+    parameters = {}
+    available = model.get_params(deep=True)
+    for key, value in space.items():
+        if key in {"n_trials", "sampler", "seed", "metric"}:
+            controls[key] = value
+        elif isinstance(key, str) and key.startswith("model__") and key[7:] in available:
+            parameters[key[7:]] = value
+        else:
+            raise ValueError(f"Unknown MetaModel finetune_space key {key!r}, expected model__<parameter> or an Optuna control")
+    return validate_host_finetune({**controls, "model_params": parameters})
+
+
 def attach_host_finetune_splitter(pipeline: list[Any]) -> list[Any]:
     """Carry the original split policy into fingerprinted host model metadata.
 
@@ -264,6 +281,7 @@ def run_scoped_finetune(
     y_transform: Any = None, inner_cv: dict[str, Any] | None = None,
     training_controls: dict[str, Any] | None = None,
     scoped_dataset: Any = None, source_index: int | None = None,
+    stack_steps: list[dict[str, Any]] | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """Tune raw rows from one outer-training scope; no external targets enter.
 
@@ -323,20 +341,41 @@ def run_scoped_finetune(
     envelope["target_content_fingerprint"] = _content_fingerprint(y)
     native_sources = source_ids(dataset)
     binding_source = native_sources[source_index] if source_index is not None else native_sources[0]
-    dsl = pipeline_to_dsl(pipeline, "nirs4all-host-hpo")
-    # The declared upstream role is authoritative: an encoder may live in a
-    # models namespace, where a bare compat alias would infer the wrong kind.
-    # Keep the public model/y-processing lowering and its training metadata.
-    for index in range(len(upstream)):
-        dsl["pipeline"][index] = _canonical_branch_step(dsl["pipeline"][index], f"inner_transform{index}")
-    dsl["split_invocation"] = split_invocation_for(identity, folds, n_splits=len(folds))
-    if source_index is not None:
-        for step in dsl["pipeline"]:
-            step.setdefault("metadata", {})["source_index"] = source_index
-    graph = json.loads(dag_ml.compile_pipeline_dsl_graph_json(json.dumps(dsl)))
+    dsl: dict[str, Any]
+    if stack_steps is not None:
+        from .cli_runner import data_bindings_for_nodes
+        from .run_paths import _stacking_inner_cv
+
+        if inner_cv is None:
+            raise ValueError("MetaModel tuning requires a splitter for whole-stack CV")
+        groups = inner_cv["group_by_sample"]
+        target = stack_steps[-1]["id"]
+        split = split_invocation_for(identity, folds, n_splits=len(folds))
+        if groups:
+            split["fold_set"]["sample_groups"] = {identity.to_wire(sample): group for sample, group in groups.items()}
+        dsl = {
+            "id": "stack-search", "steps": stack_steps, "split_invocation": split,
+            "inner_cv": _stacking_inner_cv("classification" if "classif" in str(task_type).lower() else "regression",
+                                           dataset, pool, folds, identity, seed, groups),
+        }
+        graph = dag_ml.compile_pipeline_dsl_artifact_with_controllers(dsl, controller_manifests(dsl)).graph.to_dict()
+        bases = [node["id"] for node in graph["nodes"] if node["kind"] == "model" and node["id"] != target]
+        dsl["data_bindings"] = data_bindings_for_nodes(bases, envelope)
+    else:
+        dsl = pipeline_to_dsl(pipeline, "nirs4all-host-hpo")
+        # The declared upstream role is authoritative: an encoder may live in a
+        # models namespace, where a bare compat alias would infer the wrong kind.
+        # Keep the public model/y-processing lowering and its training metadata.
+        for index in range(len(upstream)):
+            dsl["pipeline"][index] = _canonical_branch_step(dsl["pipeline"][index], f"inner_transform{index}")
+        dsl["split_invocation"] = split_invocation_for(identity, folds, n_splits=len(folds))
+        if source_index is not None:
+            for step in dsl["pipeline"]:
+                step.setdefault("metadata", {})["source_index"] = source_index
+        graph = json.loads(dag_ml.compile_pipeline_dsl_graph_json(json.dumps(dsl)))
+        target = next(node["id"] for node in graph["nodes"] if node["kind"] == "model")
+        dsl["data_bindings"] = data_bindings_for_fitted_x_chain(graph, target, envelope, source_id=binding_source, force=bool(upstream))
     nodes = {node["id"]: node for node in graph["nodes"]}
-    target = next(node["id"] for node in graph["nodes"] if node["kind"] == "model")
-    dsl["data_bindings"] = data_bindings_for_fitted_x_chain(graph, target, envelope, source_id=binding_source, force=bool(upstream))
     target_transform = next((node for node in graph["nodes"] if node["kind"] == "y_transform"), None)
     resolver = MaterializationResolver(dataset, identity)
     store: dict[Any, Any] = {}
@@ -517,6 +556,8 @@ def run_scoped_finetune(
         optimizer_descriptor["n_jobs"] = 1
     request = {"target_node": target, "trial_budget": sum(phase["n_trials"] for phase in phases) if phases else params["n_trials"], "metric": metric,
                "direction": direction, "optimizer_descriptor": optimizer_descriptor}
+    if stack_steps is not None:
+        request["parameter_bindings"] = {key: {"node_id": target, "param_path": key} for key in params["model_params"]}
     if phases:
         request["phase_trial_budgets"] = [phase["n_trials"] for phase in phases]
     if engine == "optuna" and params.get("approach", "grouped") == "grouped" and params.get("pruner", "none") != "none":

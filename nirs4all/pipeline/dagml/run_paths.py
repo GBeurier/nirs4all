@@ -4987,10 +4987,32 @@ def _assemble_stacking_dsl(
                         step["metadata"]["source_name"] = source_layout["sources"][index]["source_name"]
         canonical_dsl["steps"][1]["metadata"]["nirs4all_source_stacking"] = source_layout
 
+    if meta_wrapper is not None and meta_wrapper.finetune_space is not None:
+        from nirs4all.pipeline.dagml_bridge import _step_to_dsl
+
+        from .host_finetune import attach_host_finetune_splitter, meta_search_params
+
+        if source_layout is not None or getattr(spectro, "independent_unit_ids", None) is not None:
+            raise DagMlUnsupported("MetaModel finetune_space requires a single training source without experimental-unit weights")
+        controls = meta_search_params(meta_wrapper.finetune_space, meta_learner)
+        _, splitter = _split_pipeline(pipeline)
+        configured = attach_host_finetune_splitter([splitter, {"model": meta_learner, "finetune_params": controls}])[-1]
+        # Capture the unfitted declarations before adding the search itself.
+        # Each candidate compiles this stack on the current training cohort.
+        canonical_dsl.setdefault("metadata", {})["nirs4all_refit_test_only"] = True
+        inner_steps = copy.deepcopy(canonical_dsl["steps"])
+        canonical_dsl["steps"][1]["metadata"].update(
+            _step_to_dsl(configured)["metadata"], nirs4all_stack_search_steps=inner_steps,
+        )
+
     _bind_experimental_unit_design(canonical_dsl, spectro, identity, pool)
     manifests = controller_manifests(canonical_dsl)
     canonical_dsl["root_seed"] = random_state if random_state is not None else 0
     graph = dag_ml.compile_pipeline_dsl_artifact_with_controllers(canonical_dsl, manifests).graph.to_dict()
+    if meta_wrapper is not None and meta_wrapper.finetune_space is not None and any(
+        node.get("metadata", {}).get("nirs4all_fit_on_all") for node in graph["nodes"]
+    ):
+        raise DagMlUnsupported("MetaModel tuning requires training-only transforms")
     model_ids = [node["id"] for node in graph["nodes"] if node["kind"] == "model"]
     base_model_ids = [model_id for model_id in model_ids if model_id != _META_NODE_ID]
     if not base_model_ids:

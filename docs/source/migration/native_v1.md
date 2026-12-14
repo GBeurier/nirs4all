@@ -186,10 +186,32 @@ global candidate parameters; it never uses an outer fitted transform to
 select local parameters. Direct source blocks and branch source bindings stay
 typed and identity-aligned. Overlapping global/local parameter owners refuse
 before opening an optimizer, and global checkpoints bind the local search
-configuration and graph recipe. Meta-model local HPO remains refused: selecting
-parameters from a precomputed OOF matrix would leak inner selection targets.
+configuration and graph recipe. Local meta-model HPO inside that global
+multimodal search remains unsupported.
 This development feature does not expand the closed portable native profiles
 or enable CV-weight warm starts.
+
+For a single-source stack, put the optimizer controls and prefixed estimator
+parameters on the wrapper, for example
+`MetaModel(model=Ridge(), finetune_space={"model__alpha": [0.01, 1.0], "n_trials": 2, "sampler": "grid", "seed": 42, "metric": "rmse"})`.
+Each trial rebuilds the stack, including its base OOF inputs, inside the
+current training scope. The mean inner validation score selects the merge
+estimator parameters. REFIT repeats the search on the training partition.
+See `U05_advanced_finetuning.py`, section 8.
+
+For mixed regression, follow duplication branches and an optional branch-local
+`MetaModel` with a merge and a downstream estimator. For example,
+`{"merge": {"predictions": [{"branch": 0, "select": "best", "metric": "rmse"}], "features": [1], "on_missing": "error", "output_as": "features"}}`
+places one ranked prediction before the processed features from branch 1.
+Use `{"top_k": 2}` for two slots. The winners are local to each outer training
+fold. The deployment order is frozen at CV completion from the inner scores.
+The exported stack carries those producers and the fitted feature transforms.
+The default `error` policy requires complete metric evidence. The `warn`
+policy can omit candidates with missing scores only when enough remain.
+Neither permits missing OOF rows. For variable-rank transforms, declare
+`feature_widths` in feature-branch order. Each width reserves that many
+columns **per source**. Shorter blocks are zero-padded on the right and
+oversized blocks fail. See `R03_all_keywords.py` for a variance-threshold PCA.
 
 Trial counts, seeds, the installed optimizer's sampler grammar and verbosity
 are honored. Its historical Grid-to-TPE conversion for noncategorical ranges

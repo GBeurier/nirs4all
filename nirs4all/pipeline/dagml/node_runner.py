@@ -401,10 +401,31 @@ class _DuplicatedXChain:
         return np.hstack(blocks)
 
 
+class _FixedWidthBranch:
+    """Reserve component slots separately for each source at a mixed feature port."""
+
+    def __init__(self, chain: _FittedXChain, width: int) -> None:
+        self.chain = chain
+        self.width = width
+
+    def transform(self, X: Any) -> np.ndarray:
+        if self.chain.source_steps is None:
+            blocks = [self.chain.transform(X)]
+        else:
+            widths = self.chain.source_widths
+            if widths is None or X.shape[1] != sum(widths):
+                raise ValueError("Mixed feature branch requires its fitted source layout")
+            blocks = self.chain.transform_blocks(list(np.split(X, np.cumsum(widths)[:-1], axis=1)))
+        if any(block.shape[1] > self.width for block in blocks):
+            raise ValueError("Mixed feature branch exceeds its declared per-source width")
+        return np.hstack([np.pad(block, ((0, 0), (0, self.width - block.shape[1]))) for block in blocks])
+
+
 class _PredictionFeatureChain:
     """Opaque data-edge payload for a native, identity-keyed prediction matrix."""
 
     def __init__(self, primary: dict[str, Any], off_fold: dict[str, Any] | None = None) -> None:
+        self.branches: list[_FittedXChain | _FixedWidthBranch] = []
         self.columns = tuple(primary["columns"])
         self.rows: dict[str, np.ndarray] = {}
         for matrix in (primary, off_fold):
@@ -427,7 +448,8 @@ class _PredictionFeatureChain:
         if len(X) != len(sample_ids) or len(set(sample_ids)) != len(sample_ids):
             raise ValueError("prediction feature join requires unique aligned sample IDs")
         try:
-            return np.stack([self.rows[sample_id] for sample_id in sample_ids])
+            predictions = np.stack([self.rows[sample_id] for sample_id in sample_ids])
+            return np.hstack([predictions, *(chain.transform(X) for chain in self.branches)]) if self.branches else predictions
         except KeyError as error:
             raise ValueError(f"prediction feature join has no attested row for {error.args[0]!r}") from error
 
@@ -1097,12 +1119,25 @@ def _run_feature_join_node(
     return result
 
 
-def _run_prediction_feature_join_node(task: dict[str, Any], model_store: MutableMapping[Any, Any]) -> dict[str, Any]:
-    """Materialize only the native matrix; row selection is owned by DAG-ML."""
+def _run_prediction_feature_join_node(
+    task: dict[str, Any], model_store: MutableMapping[Any, Any], metadata: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Bind the native prediction matrix and any processed feature ports by sample ID."""
+    metadata = metadata or {}
+    if task["node_plan"]["kind"] == "mixed_join" and not metadata.get("branch_data_inputs"):
+        raise ValueError("Mixed join requires at least one processed feature port")
     primary = task.get("prediction_feature_matrix")
     if not isinstance(primary, dict):
         raise ValueError("prediction feature join is missing its native sample-keyed matrix")
     joined = _PredictionFeatureChain(primary, task.get("prediction_feature_off_fold_matrix"))
+    for port in metadata.get("branch_data_inputs", []):
+        name = port["input_name"]
+        reference = task["input_handles"].get(f"data:{name}")
+        chain = _fitted_payload(reference["handle"], model_store) if reference else None
+        if not isinstance(chain, _FittedXChain):
+            raise ValueError(f"Mixed join is missing its fitted feature branch {name!r}")
+        widths = metadata.get("nirs4all_feature_widths")
+        joined.branches.append(_FixedWidthBranch(chain, widths[len(joined.branches)]) if widths else chain)
     result = _build_result(task, [], [], {})
     handle = result["outputs"]["x_out"]["handle"]
     model_store[handle] = joined
@@ -1110,11 +1145,31 @@ def _run_prediction_feature_join_node(task: dict[str, Any], model_store: Mutable
     return result
 
 
+def _mixed_training_ids(ids: list[str], resolver: MaterializationResolver, metadata: dict[str, Any] | None,
+                        store: MutableMapping[Any, Any]) -> list[str]:
+    """Apply the shared training filter once per native training population."""
+    declarations = (metadata or {}).get("nirs4all_mixed_exclusions")
+    if not declarations:
+        return ids
+    from nirs4all.pipeline.config.component_serialization import deserialize_component
+
+    from .exclude import _sequential_exclusion
+
+    key = ("mixed_exclusions", frozenset(ids))
+    if key not in store:
+        steps = [{"exclude": deserialize_component(item)} for item in declarations]
+        pool = [resolver._identity.to_int(sample) for sample in ids]
+        dropped = _sequential_exclusion(steps, resolver._dataset, pool, False, {})
+        store[key] = {resolver._identity.to_wire(sample) for sample in dropped}
+    return [sample for sample in ids if sample not in store[key]]
+
+
 def _run_fitted_transform_node(
     task: dict[str, Any], resolver: MaterializationResolver,
     node_lookup: Callable[[str], dict[str, Any]], model_store: MutableMapping[Any, Any],
     sample_metadata: dict[str, dict[str, Any]] | None = None,
     generated_views: GeneratedTaskViews | None = None,
+    graph_metadata: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Fit one X operator on the scope chosen by its native data view."""
     if task["phase"] not in ("FIT_CV", "REFIT"):
@@ -1155,6 +1210,7 @@ def _run_fitted_transform_node(
             for target in task["data_views"].values():
                 if target.get("partition") == "predict":
                     ids.extend(_sample_ids(target))
+    ids = _mixed_training_ids(ids, resolver, graph_metadata, model_store)
     if not ids:
         raise ValueError("fitted transform node received an empty fit cohort")
     if generated_views is not None and resolver.expand_with_augmented_children(ids, task.get("fold_id") or "refit") != ids:
@@ -1314,6 +1370,18 @@ def _ordered_finetune_params(metadata: dict[str, Any]) -> dict[str, Any]:
     return finetune_params
 
 
+def _attach_search_evidence(estimator: Any, store: MutableMapping[Any, Any], node_id: str, variant: str, task: dict[str, Any]) -> None:
+    prefix = ("host_hpo_evidence", node_id, variant)
+    key = (*prefix, task["phase"], task.get("fold_id"))
+    if key in store:
+        estimator._nirs4all_host_hpo = store[key]
+        if task["phase"] == "REFIT":
+            estimator._nirs4all_host_hpo_history = [
+                evidence for scope, evidence in store.items()
+                if isinstance(scope, tuple) and len(scope) == 5 and scope[:3] == prefix
+            ]
+
+
 def _resolve_finetune_best_params(
     *,
     graph_node: dict[str, Any],
@@ -1441,6 +1509,7 @@ def _resolve_finetune_best_params(
         task_type=resolver._dataset.task_type,  # noqa: SLF001 -- host resolver owns this dataset
         y_transform=route_graph_node(y_transform_node, variant_overrides=_variant_overrides(task, y_transform_node["id"])) if y_transform_node is not None else None,
         inner_cv=scoped_inner_cv(finetune_params, resolver, train_ids),
+        stack_steps=metadata.get("nirs4all_stack_search_steps"),
         training_controls={
             key: value
             for key, value in effective_training_controls(metadata, task["phase"]).items()
@@ -1668,6 +1737,8 @@ def run_model_node(
     fold_label = task.get("fold_id") or "nofold"
 
     train_ids, predict_ids = _train_predict_ids(task, sample_metadata)
+    if phase != "PREDICT":
+        train_ids = _mixed_training_ids(train_ids, resolver, graph_metadata, model_store)
     artifact_id = _artifact_id(node_id, variant_label)
     artifact_handle = _stable_handle(artifact_id)
 
@@ -2148,14 +2219,7 @@ def run_model_node(
         if training_controls is not None:
             estimator._nirs4all_training_controls = training_controls
             report_model_training_controls(training_controls, model, len(fit_ids))
-        evidence_key = ("host_hpo_evidence", node_id, variant_label, phase, task.get("fold_id"))
-        if evidence_key in model_store:
-            estimator._nirs4all_host_hpo = model_store[evidence_key]
-            if phase == "REFIT":
-                estimator._nirs4all_host_hpo_history = [
-                    evidence for key, evidence in model_store.items()
-                    if isinstance(key, tuple) and len(key) == 5 and key[:3] == ("host_hpo_evidence", node_id, variant_label)
-                ]
+        _attach_search_evidence(estimator, model_store, node_id, variant_label, task)
 
     def _features(ids: list[str], include_augmented: bool, view_partition: str) -> tuple[Any, dict[str, Any]]:
         # Predict X at the dataset's NATIVE storage dtype too (same parity reason as the fit X above):
@@ -2300,7 +2364,7 @@ def run_model_node(
         train_pool_ids = list(dict.fromkeys([*train_ids, *predict_ids]))
         if generated_views is None and named_input is None:
             specs.append((train_pool_ids, "train_pool", task.get("fold_id"), True))
-    if phase in ("FIT_CV", "REFIT"):
+    if phase == "REFIT" or (phase == "FIT_CV" and not (graph_metadata or {}).get("nirs4all_refit_test_only")):
         if phase == "FIT_CV":
             test_view = _view_by_partition(task, "predict")
             test_ids = _sample_ids(test_view) if test_view is not None else []
@@ -2470,6 +2534,11 @@ def run_model_node(
         capture_vote_evidence(task, resolver, estimator, predictions, train_ids, _features, _predict, model_store,
                               target_transform=y_transform if isinstance(y_transform, CategoricalTargetTransform) else None)
     result = _build_result(task, predictions, artifacts, artifact_handles, regression_targets, classification_probabilities)
+    if isinstance(joined_chain, _PredictionFeatureChain) and joined_chain.branches and phase in ("FIT_CV", "REFIT"):
+        result["lineage"]["metrics"]["n_features"] = float(x_train.shape[1])
+        if phase == "REFIT":
+            estimator._nirs4all_mixed_columns = joined_chain.columns
+            estimator._nirs4all_mixed_branches = joined_chain.branches
     if target_domain is not None:
         result["lineage"]["target_domain"] = copy.deepcopy(target_domain)
     if generated_views is not None:
@@ -2754,6 +2823,11 @@ def run_meta_model_node(
     if not oof_specs:
         raise ValueError(f"meta-model node {node_id!r} received no Validation OOF inputs to fit on")
     sample_ids, x_meta = feature_matrix(oof_specs)
+    retained = _mixed_training_ids(sample_ids, resolver, graph_metadata, model_store)
+    if len(retained) != len(sample_ids):
+        index = {sample: row for row, sample in enumerate(sample_ids)}
+        x_meta = x_meta[[index[sample] for sample in retained]]
+        sample_ids = retained
     train_target = resolver.resolve_targets(sample_ids)
     if "validity_masks" in train_target and not (partial_profile and target_policy == "per_target"):
         raise ValueError("late fusion partial targets require the signed per_target profile")
@@ -2778,6 +2852,12 @@ def run_meta_model_node(
     fit_estimator: Any = route_graph_node(node_lookup(node_id), variant_overrides=_variant_overrides(task, node_id))
     from .training_controls import apply_model_training_controls, report_model_training_controls
 
+    if metadata.get("nirs4all_stack_search_steps"):
+        selected = _resolve_finetune_best_params(
+            graph_node=node_lookup(node_id), node_id=node_id, variant_label=variant_label, model=fit_estimator,
+            resolver=resolver, model_store=model_store, task=task, train_ids=sample_ids, node_lookup=node_lookup,
+        )
+        fit_estimator.set_params(**selected)
     training_controls = (
         apply_model_training_controls(fit_estimator, metadata, phase)
         if any(key in metadata for key in ("nirs4all_train_params", "nirs4all_refit_params")) else None
@@ -2853,6 +2933,7 @@ def run_meta_model_node(
     artifacts: list[dict[str, Any]] = []
     artifact_handles: dict[str, Any] = {}
     if phase == "REFIT":
+        _attach_search_evidence(fit_estimator, model_store, node_id, variant_label, task)
         model_store[artifact_handle] = {"estimator": fit_estimator, "y_transform": None, "target_decoder": resolver.target_decoder()}
         if metadata.get("nirs4all_stack_fold_capture"):
             model_store[artifact_handle]["fold_estimators"] = {
@@ -3001,11 +3082,13 @@ def _run_node(
     if kind == "transform" and task.get("data_views"):
         if (node_lookup(node_plan["node_id"]).get("metadata") or {}).get("nirs4all_source_recipe") is not None:
             raise ValueError("source preprocessing recipe cannot perform an independent FIT")
-        return _run_fitted_transform_node(task, resolver, node_lookup, model_store, sample_metadata, generated_views)
+        return _run_fitted_transform_node(task, resolver, node_lookup, model_store, sample_metadata, generated_views, graph_metadata)
     if kind == "feature_join" and (node_lookup(node_plan["node_id"]).get("metadata") or {}).get("merge_mode") == "concat":
         return _run_feature_join_node(task, model_store, node_lookup, edges)
-    if kind == "prediction_join" and (node_lookup(node_plan["node_id"]).get("metadata") or {}).get("prediction_feature_execution") == "native_oof_v1":
-        return _run_prediction_feature_join_node(task, model_store)
+    if kind in ("prediction_join", "mixed_join"):
+        metadata = node_lookup(node_plan["node_id"]).get("metadata") or {}
+        if metadata.get("prediction_feature_execution") == "native_oof_v1":
+            return _run_prediction_feature_join_node(task, model_store, metadata)
     if kind in ("model", "tuner"):
         if node_plan["controller_id"] == _META_MODEL_CONTROLLER_ID:
             return run_meta_model_node(task, resolver, node_lookup, model_store, graph_metadata=graph_metadata)
