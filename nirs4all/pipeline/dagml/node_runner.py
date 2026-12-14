@@ -1952,6 +1952,9 @@ def run_model_node(
         source_concat = (
             source_chains is not None
             or (_source_concat_x_chain(graph_node) and resolver.is_multi_source())
+            or (resolver.is_multi_source() and source_index is None and any(
+                getattr(step, "_requires_source_blocks", False) for step in upstream
+            ))
             or (resolver.is_multi_source() and any(_needs_wavelength_injection(step) for step in upstream))
         )
         from nirs4all.operators.models.multimodal import MultimodalClassifier, MultimodalRegressor

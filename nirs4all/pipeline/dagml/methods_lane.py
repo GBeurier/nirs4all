@@ -171,6 +171,12 @@ def bind_branches(steps: list[Any], dsl: dict[str, Any]) -> tuple[list[Any], dic
     from .steps import _nested_x_operators
 
     channels = [step for step in steps if isinstance(step, dict) and {"concat_transform", "feature_augmentation"}.intersection(step)]
+    # Feature blocks need independent per-source processing before
+    # concatenation. FeatureConcat owns the channel layout in this profile.
+    if channels and any(binding["output_representation"] == "feature_block_set" for binding in dsl.get("data_bindings", [])):
+        if any(_role(step) is not None for step in steps):
+            raise ValueError("Source-local channel transforms require a host model and explicit source branches")
+        return steps, dsl
     if channels and (any(_role(step) is not None for step in steps) or any(
         _role(item) is not None for step in channels for item in _nested_x_operators(step)
     )):

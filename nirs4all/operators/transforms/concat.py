@@ -25,10 +25,9 @@ ones — this is the ``feature_augmentation`` raw layer (``[raw, op1(raw), op2(r
 lowered as ``FeatureConcat([None, op1, op2, …])``. The raw channel maps to
 ``sklearn``'s native ``"passthrough"`` ``FeatureUnion`` member (raw columns first, in spec order).
 
-Scope (host-only, single-source 2D model): the multi-processing 3D ``signal_with_processings``
-delivered as parallel channels to a 3D/CNN model, multi-source feature_augmentation, and the nested
-(concat-of-concat) shapes are NOT covered here — those need the 3D data-plane / a DL operator
-(backlog #29/#31).
+The multi-source host applies channels with Methods transforms separately to each
+source before flattening the result. Three-dimensional CNN inputs and nested
+concatenations require a different layout.
 """
 
 from __future__ import annotations
@@ -94,7 +93,7 @@ def _build_operation(operation: Any, coordinates: tuple[str, ...] | None = None)
     from nirs4all.pipeline.dagml.methods_operands import bind_branch_transform
     from nirs4all.pipeline.dagml.steps import _needs_wavelength_injection
 
-    transformer = bind_branch_transform(_instantiate_operation(operation))
+    transformer = bind_branch_transform(_instantiate_operation(operation), feature_union=True)
     if _needs_wavelength_injection(transformer):
         if coordinates is None:
             raise ValueError("wavelength-aware feature augmentation requires feature-axis coordinates")
@@ -160,6 +159,15 @@ class FeatureConcat(BaseEstimator, TransformerMixin):
     @property
     def _requires_wavelengths(self) -> bool:
         return any(_operation_needs_coordinates(operation) for operation in self.operations or [])
+
+    @property
+    def _requires_source_blocks(self) -> bool:
+        """Avoid applying a spectral kernel across source boundaries."""
+        return any(
+            spec is not None and spec["class"].startswith("n4m.roles.")
+            for operation in self.operations or []
+            for spec in (operation if isinstance(operation, list) else [operation])
+        )
 
     def _make_union(self, coordinates: tuple[str, ...] | None = None) -> FeatureUnion:
         if not self.operations:

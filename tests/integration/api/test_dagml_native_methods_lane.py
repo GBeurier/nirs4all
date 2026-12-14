@@ -496,3 +496,28 @@ def test_nested_oof_branch_preserves_core_derivative_and_host_fit(spectra, monke
     reference = make_pipeline(MinMaxScaler(), roles.FirstDerivative(), Ridge()).fit(x.astype(np.float32), y)
     np.testing.assert_allclose(branch.predict(x).ravel(), reference.predict(x).ravel(), rtol=TOLERANCE, atol=TOLERANCE)
     assert any("merge:stack" in a["artifact_id"] for a in result._dagml_refit_artifacts)
+
+
+def test_source_channels_apply_methods_before_concatenation(spectra, monkeypatch, tmp_path):
+    from sklearn.linear_model import Ridge
+
+    from nirs4all.data import SpectroDataset
+
+    x, y, *_ = spectra
+    sources = [x[:, :16], x[:, 16:]]
+    dataset = SpectroDataset("source_channels")
+    dataset.add_samples([s[:48] for s in sources], {"partition": "train"})
+    dataset.add_samples([s[48:] for s in sources], {"partition": "test"})
+    dataset.add_targets(y)
+    steps = [{"feature_augmentation": [roles.Gaussian(), roles.Haar()]}, KFold(3), Ridge()]
+    result = run(steps, dataset, monkeypatch, native_lane=True)
+    archive = result.export(tmp_path / "source_channels.n4a")
+    replay = nirs4all.predict(archive, x[48:])
+
+    def channels(source):
+        source = source.astype(np.float32).astype(float)
+        return np.hstack([source, roles.Gaussian().fit_transform(source), roles.Haar().fit_transform(source)])
+
+    features = np.hstack([channels(source) for source in sources])
+    expected = Ridge().fit(features[:48], y[:48]).predict(features[48:])
+    np.testing.assert_allclose(np.asarray(replay.y_pred).ravel(), expected, atol=1e-6)

@@ -167,7 +167,7 @@ class PreprocessingPipeline(TransformerMixin, BaseEstimator):
         return np.asarray(self.fitted_.transform(X), dtype=float)
 
 
-def bind_branch_transform(step: Any) -> Any:
+def bind_branch_transform(step: Any, *, feature_union: bool = False) -> Any:
     """Bind fixed Methods recipes embedded in a host branch or feature union.
 
     DAG owns the enclosing task and its training view. Core owns the native
@@ -182,7 +182,7 @@ def bind_branch_transform(step: Any) -> Any:
         return step
     descriptor = _methods_descriptor(role)
     if (not descriptor or descriptor["state_format"] != "width" or descriptor["roles"] != ["transformer"]
-            or "column_aligned" not in descriptor["capabilities"]):
+            or (not feature_union and "column_aligned" not in descriptor["capabilities"])):
         raise ValueError("Nested feature branches require fixed column-aligned Methods transforms")
     recipe = [{"class": f"n4m:{role._method_id}", "params": native_params(role)}]
     return PreprocessingPipeline(role._method_id, recipe)
