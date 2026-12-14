@@ -102,34 +102,28 @@ Many string aliases are supported for convenience:
 Convert between signal types using sklearn-compatible transformers:
 
 ```python
-from nirs4all.operators.transforms.signal_conversion import (
-    ToAbsorbance,
-    FromAbsorbance,
-    KubelkaMunk,
-    SignalTypeConverter
-)
+from n4m import roles
 from sklearn.preprocessing import StandardScaler
 from sklearn.cross_decomposition import PLSRegression
 
 # Pipeline 1: Convert reflectance to absorbance
 pipeline_abs = [
-    ToAbsorbance(source_type="reflectance"),
+    roles.ToAbsorbance(),
     StandardScaler(),
     {"model": PLSRegression(n_components=10)}
 ]
 
 # Pipeline 2: Convert to Kubelka-Munk (for powders)
 pipeline_km = [
-    KubelkaMunk(source_type="reflectance"),
+    roles.KubelkaMunk(),
     StandardScaler(),
     {"model": PLSRegression(n_components=10)}
 ]
 
-# Pipeline 3: General converter
-from nirs4all.operators.transforms.signal_conversion import SignalTypeConverter
+# Pipeline 3: Percent reflectance to absorbance
 
 pipeline_general = [
-    SignalTypeConverter(source_type="reflectance%", target_type="absorbance"),
+    roles.ToAbsorbance(is_percent=True),
     StandardScaler(),
     {"model": PLSRegression(n_components=10)}
 ]
@@ -140,45 +134,45 @@ pipeline_general = [
 #### Reflectance to Absorbance
 
 ```python
-from nirs4all.operators.transforms.signal_conversion import ToAbsorbance
+from n4m import roles
 import numpy as np
 
 # Reflectance data (0-1 range)
 R = np.array([[0.5, 0.4, 0.3], [0.6, 0.5, 0.4]])
 
 # Convert to absorbance
-converter = ToAbsorbance(source_type="reflectance")
+converter = roles.ToAbsorbance()
 A = converter.fit_transform(R)
 # A ≈ [[0.301, 0.398, 0.523], [0.222, 0.301, 0.398]]
 
 # Round-trip (verify conversion)
-R_back = converter.inverse_transform(A)
+R_back = roles.FromAbsorbance().fit_transform(A)
 print(f"Round-trip error: {np.abs(R - R_back).max():.2e}")
 ```
 
 #### Absorbance to Reflectance
 
 ```python
-from nirs4all.operators.transforms.signal_conversion import FromAbsorbance
+from n4m import roles
 
 # Absorbance data
 A = np.array([[0.3, 0.4, 0.5], [0.2, 0.3, 0.4]])
 
 # Convert to reflectance
-converter = FromAbsorbance(target_type="reflectance")
+converter = roles.FromAbsorbance()
 R = converter.fit_transform(A)
 ```
 
 #### Percent to Fraction
 
 ```python
-from nirs4all.operators.transforms.signal_conversion import PercentToFraction
+from n4m import roles
 
 # Reflectance percent (0-100 range)
 R_pct = np.array([[50, 40, 30], [60, 50, 40]])
 
 # Convert to fraction (0-1 range)
-converter = PercentToFraction()
+converter = roles.PercentToFraction()
 R_frac = converter.fit_transform(R_pct)
 # R_frac ≈ [[0.5, 0.4, 0.3], [0.6, 0.5, 0.4]]
 ```
@@ -186,17 +180,17 @@ R_frac = converter.fit_transform(R_pct)
 #### Kubelka-Munk Transformation
 
 ```python
-from nirs4all.operators.transforms.signal_conversion import KubelkaMunk
+from n4m import roles
 
 # Reflectance data for diffuse reflectance (powders, granules)
 R = np.array([[0.5, 0.4, 0.3], [0.6, 0.5, 0.4]])
 
 # Apply Kubelka-Munk transformation: F(R) = (1-R)² / (2R)
-converter = KubelkaMunk(source_type="reflectance")
+converter = roles.KubelkaMunk()
 F_R = converter.fit_transform(R)
 
 # Inverse transform
-R_back = converter.inverse_transform(F_R)
+R_back = roles.FromKubelkaMunk().fit_transform(F_R)
 ```
 
 ### When to Use Each Conversion
@@ -253,7 +247,7 @@ Here's a complete workflow demonstrating signal type detection and conversion:
 import nirs4all
 import numpy as np
 from nirs4all.data.signal_type import detect_signal_type, SignalType
-from nirs4all.operators.transforms.signal_conversion import ToAbsorbance
+from n4m import roles
 from sklearn.preprocessing import StandardScaler
 from sklearn.cross_decomposition import PLSRegression
 
@@ -276,7 +270,7 @@ result_r = nirs4all.run(pipeline=[
     {"model": PLSRegression(n_components=10)}
 ], dataset=(R, y), name="Reflectance", verbose=0)
 result_a = nirs4all.run(pipeline=[
-    ToAbsorbance(source_type="reflectance"),
+    roles.ToAbsorbance(),
     StandardScaler(),
     {"model": PLSRegression(n_components=10)}
 ], dataset=(R, y), name="Absorbance", verbose=0)
@@ -308,31 +302,15 @@ print(f"Absorbance:   RMSE = {result_a.best_rmse:.4f}")
 
 ### Signal Converters
 
-All converters follow the sklearn `TransformerMixin` pattern with `fit()`, `transform()`, and `inverse_transform()` methods:
+Import `roles` from `n4m`. Use the reverse role to undo a conversion.
+Supply fractional values by default, or set `is_percent=True` for percent inputs
+(forward direction) or outputs (reverse direction).
 
-- `ToAbsorbance(source_type="reflectance", epsilon=1e-10, clip_negative=True)`
-
-  Convert reflectance/transmittance to absorbance: A = -log₁₀(X)
-
-- `FromAbsorbance(target_type="reflectance")`
-
-  Convert absorbance to reflectance/transmittance: X = 10^(-A)
-
-- `KubelkaMunk(source_type="reflectance", epsilon=1e-10)`
-
-  Apply Kubelka-Munk transformation: F(R) = (1-R)² / (2R)
-
-- `PercentToFraction()`
-
-  Convert percentage (0-100) to fraction (0-1)
-
-- `FractionToPercent()`
-
-  Convert fraction (0-1) to percentage (0-100)
-
-- `SignalTypeConverter(source_type, target_type)`
-
-  General-purpose converter that automatically determines the conversion path
+| Forward role | Reverse role |
+| --- | --- |
+| `roles.ToAbsorbance()` | `roles.FromAbsorbance()` |
+| `roles.KubelkaMunk()` | `roles.FromKubelkaMunk()` |
+| `roles.PercentToFraction()` | `roles.FractionToPercent()` |
 
 ### Utility Functions
 

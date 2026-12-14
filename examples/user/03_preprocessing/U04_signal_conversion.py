@@ -29,6 +29,7 @@ import argparse
 
 # Third-party imports
 import numpy as np
+from n4m import roles
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.model_selection import ShuffleSplit
 from sklearn.preprocessing import StandardScaler
@@ -36,13 +37,6 @@ from sklearn.preprocessing import StandardScaler
 # NIRS4All imports
 import nirs4all
 from nirs4all.data.signal_type import detect_signal_type
-from nirs4all.operators.transforms.signal_conversion import (
-    FromAbsorbance,
-    KubelkaMunk,
-    PercentToFraction,
-    SignalTypeConverter,
-    ToAbsorbance,
-)
 
 # Parse command-line arguments
 parser = argparse.ArgumentParser(description='U04 Signal Conversion Example')
@@ -152,7 +146,7 @@ print("-" * 60)
 
 # Reflectance to Absorbance
 print("\n📐 Reflectance → Absorbance:")
-to_abs = ToAbsorbance(source_type="reflectance")
+to_abs = roles.ToAbsorbance()
 A_converted = to_abs.fit_transform(R)
 print(f"   Input R:  [{R.min():.4f}, {R.max():.4f}]")
 print(f"   Output A: [{A_converted.min():.4f}, {A_converted.max():.4f}]")
@@ -164,7 +158,7 @@ print(f"   Verification: error = {error:.2e} ✓")
 
 # Absorbance to Reflectance
 print("\n📐 Absorbance → Reflectance:")
-from_abs = FromAbsorbance(target_type="reflectance")
+from_abs = roles.FromAbsorbance()
 R_recovered = from_abs.fit_transform(A_converted)
 print(f"   Input A:  [{A_converted.min():.4f}, {A_converted.max():.4f}]")
 print(f"   Output R: [{R_recovered.min():.4f}, {R_recovered.max():.4f}]")
@@ -176,7 +170,7 @@ print(f"   Round-trip diff = {roundtrip_error:.2e} ✓")
 # Percent conversion
 print("\n📐 Reflectance % → Reflectance fraction:")
 R_percent = R * 100
-pct_to_frac = PercentToFraction()
+pct_to_frac = roles.PercentToFraction()
 R_fraction = pct_to_frac.fit_transform(R_percent)
 print(f"   Input %R:  [{R_percent.min():.1f}, {R_percent.max():.1f}]")
 print(f"   Output R:  [{R_fraction.min():.4f}, {R_fraction.max():.4f}]")
@@ -193,7 +187,7 @@ Kubelka-Munk is used for diffuse reflectance of scattering media.
 Formula: F(R) = (1-R)² / (2R)
 """)
 
-km = KubelkaMunk(source_type="reflectance")
+km = roles.KubelkaMunk()
 F_R = km.fit_transform(R)
 
 print("\nReflectance → Kubelka-Munk:")
@@ -206,32 +200,29 @@ km_error = np.abs(F_R - F_R_expected).max()
 print(f"   Formula verification: error = {km_error:.2e} ✓")
 
 # Inverse transform
-R_from_km = km.inverse_transform(F_R)
+R_from_km = roles.FromKubelkaMunk().fit_transform(F_R)
 km_roundtrip = np.abs(R_from_km - R).max()
 print(f"   Round-trip diff = {km_roundtrip:.2e} ✓")
 
 # =============================================================================
-# Section 6: General-Purpose SignalTypeConverter
+# Section 6: Selecting a conversion
 # =============================================================================
 print("\n" + "-" * 60)
-print("Section 6: SignalTypeConverter")
+print("Section 6: Selecting a conversion")
 print("-" * 60)
 
 print("""
-SignalTypeConverter automatically determines the conversion path.
-Useful when you want to specify source and target types explicitly.
+Select the role from the input and output units. Omit an identity conversion.
 """)
 
 conversions = [
-    ("reflectance", "absorbance"),
-    ("reflectance%", "absorbance"),
-    ("absorbance", "reflectance"),
-    ("reflectance", "kubelka_munk"),
+    ("reflectance", "absorbance", roles.ToAbsorbance()),
+    ("reflectance%", "absorbance", roles.ToAbsorbance(is_percent=True)),
+    ("absorbance", "reflectance", roles.FromAbsorbance()),
+    ("reflectance", "kubelka_munk", roles.KubelkaMunk()),
 ]
 
-for src, tgt in conversions:
-    converter = SignalTypeConverter(source_type=src, target_type=tgt)
-
+for src, tgt, converter in conversions:
     # Prepare input
     if src == "reflectance":
         X_in = R
@@ -278,7 +269,7 @@ result_r = nirs4all.run(
 result_a = nirs4all.run(
     engine="dag-ml",
     pipeline=[
-        ToAbsorbance(source_type="reflectance"),
+        roles.ToAbsorbance(),
         StandardScaler(),
         ShuffleSplit(n_splits=2, random_state=42),
         {"model": PLSRegression(n_components=5)},
@@ -291,7 +282,7 @@ result_a = nirs4all.run(
 result_km = nirs4all.run(
     engine="dag-ml",
     pipeline=[
-        KubelkaMunk(source_type="reflectance"),
+        roles.KubelkaMunk(),
         StandardScaler(),
         ShuffleSplit(n_splits=2, random_state=42),
         {"model": PLSRegression(n_components=5)},
@@ -343,16 +334,16 @@ print("""
 Signal Conversion Operators:
 
   Basic Converters:
-    ToAbsorbance(source_type="reflectance")  # R → A
-    FromAbsorbance(target_type="reflectance") # A → R
-    KubelkaMunk(source_type="reflectance")   # R → F(R)
+    roles.ToAbsorbance()  # R → A
+    roles.FromAbsorbance() # A → R
+    roles.KubelkaMunk()   # R → F(R)
 
   Percent/Fraction:
-    PercentToFraction()  # 0-100 → 0-1
-    FractionToPercent()  # 0-1 → 0-100
+    roles.PercentToFraction()  # 0-100 → 0-1
+    roles.FractionToPercent()  # 0-1 → 0-100
 
   General Converter:
-    SignalTypeConverter(source_type="reflectance%", target_type="absorbance")
+    roles.ToAbsorbance(is_percent=True)
 
   Signal Type Detection:
     from nirs4all.data.signal_type import detect_signal_type
@@ -363,7 +354,7 @@ Common Use Cases:
   • Apply Kubelka-Munk for powder/granule samples
   • Standardize data from mixed instrument sources
 
-All converters are sklearn-compatible TransformerMixin.
+Use the inverse role for the reverse direction.
 
 Next: See 04_models/U01_multi_model.py - Comparing multiple models
 """)

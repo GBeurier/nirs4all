@@ -62,7 +62,7 @@ The JSON and YAML recipes refer to Python classes. The Python tab creates the sa
 | Noisy neighboring wavelengths | `SavitzkyGolay(deriv=0)`, `roles.Gaussian`, `WaveletDenoise` | Noise reduction and preservation of narrow peaks |
 | Broad background | `Detrend`, `roles.AsLS`, `roles.AirPLS`, `roles.ArPLS`, `SNIP`, `roles.RollingBall` | Background subtraction and weak-band survival |
 | Overlapping bands | `roles.FirstDerivative`, `roles.SecondDerivative`, `roles.NorrisWilliams`, `SavitzkyGolay` | Slopes/curvature, noise amplification and boundary effects |
-| Reflectance to absorbance | `ToAbsorbance`, `ReflectanceToAbsorbance`, `SignalTypeConverter` | Fractional reflectance 0.1 becomes absorbance 1 |
+| Reflectance to absorbance | `ToAbsorbance`, `roles.ToAbsorbance` | Fractional reflectance 0.1 becomes absorbance 1 |
 | Too many channels | `FlexiblePCA`, `FlexibleSVD`, `CARS`, `MCUVE` | Component count or selected wavelengths |
 | Different grids | `Resampler`, `roles.ResampleTransformer`, `CropTransformer` | Coordinate units, overlap and new feature count |
 

@@ -348,16 +348,11 @@ recipe in {doc}`/user_guide/augmentation/augmentations`.
 ### Common Conversions
 
 ```python
-from nirs4all.operators.transforms import (
-    AbsorbanceToReflectance,
-    ReflectanceToAbsorbance,
-    Log1p,
-    Log10
-)
+from n4m import roles
 
 # Convert representations
 pipeline = [
-    ReflectanceToAbsorbance(),  # If your data is in reflectance
+    roles.ToAbsorbance(),  # If your data is in reflectance
     SNV(),                       # Preprocessing expects absorbance
     PLSRegression(n_components=10)
 ]
@@ -458,7 +453,7 @@ WaveletDenoise(
 # Recommended order:
 pipeline = [
     # 1. Signal conversion (if needed)
-    ReflectanceToAbsorbance(),
+    roles.ToAbsorbance(),
 
     # 2. Scatter correction
     StandardNormalVariate(),

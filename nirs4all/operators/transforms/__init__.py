@@ -11,7 +11,6 @@ from .nirs import (
     ExtendedMultiplicativeScatterCorrection,
     MultiplicativeScatterCorrection,
     PyBaselineCorrection,
-    ReflectanceToAbsorbance,
     SavitzkyGolay,
     Wavelet,
     WaveletFeatures,
@@ -19,7 +18,6 @@ from .nirs import (
     WaveletSVD,
     msc,
     pybaseline_correction,
-    reflectance_to_absorbance,
     savgol,
     wavelet_transform,
 )
@@ -55,14 +53,7 @@ RNV = RobustStandardNormalVariate
 MSC = MultiplicativeScatterCorrection
 EMSC = ExtendedMultiplicativeScatterCorrection
 from .signal import Detrend, detrend
-from .signal_conversion import (
-    FractionToPercent,
-    FromAbsorbance,
-    KubelkaMunk,
-    PercentToFraction,
-    SignalTypeConverter,
-    ToAbsorbance,
-)
+from .signal_conversion import ToAbsorbance
 from .targets import IntegerKBinsDiscretizer, RangeDiscretizer
 from .wavelet_denoise import WaveletDenoise, wavelet_denoise
 
@@ -104,8 +95,6 @@ __all__ = [
     "savgol",
     "msc",
     "wavelet_transform",
-    "ReflectanceToAbsorbance",
-    "reflectance_to_absorbance",
     # Baseline correction (pybaselines wrapper)
     "PYBASELINES_METHODS",
     "pybaseline_correction",
@@ -123,11 +112,6 @@ __all__ = [
 
     # Signal type conversion
     "ToAbsorbance",
-    "FromAbsorbance",
-    "PercentToFraction",
-    "FractionToPercent",
-    "KubelkaMunk",
-    "SignalTypeConverter",
 
     # Features
     "CropTransformer",

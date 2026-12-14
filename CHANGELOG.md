@@ -131,6 +131,19 @@ Use the generated ResampleTransformer in n4m.roles for interpolation on a normal
 | --- | --- | --- |
 | `ResampleTransformer` | `preprocessing.resampling.resample_transformer` | Pass num_samples explicitly. Use -1 for the former None (identity). |
 
+### Breaking changes to signal
+
+Import generated classes from n4m.roles. Replace inverse_transform with the reverse role.
+
+| Removed SDK class | Methods ID | Parameter migration |
+| --- | --- | --- |
+| `ReflectanceToAbsorbance` | `preprocessing.signal_conversion.to_absorbance` | Replace percent with is_percent and min_value with epsilon (default now 1e-10 instead of 1e-8). Drop copy and use fit_transform instead of reflectance_to_absorbance. |
+| `FromAbsorbance` | `preprocessing.signal_conversion.from_absorbance` | Set is_percent for percentage targets in place of target_type. Both R and T use the same exponential. |
+| `PercentToFraction` | `preprocessing.signal_conversion.percent_to_fraction` | Keep the named parameters. |
+| `FractionToPercent` | `preprocessing.signal_conversion.fraction_to_percent` | Keep the named parameters. |
+| `KubelkaMunk` | `preprocessing.signal_conversion.kubelka_munk` | Set is_percent for percentage reflectance instead of source_type. Keep epsilon. Use the native clipping convention near pure white. Use preprocessing.signal_conversion.from_kubelka_munk for the inverse. |
+| `SignalTypeConverter` | `preprocessing.signal_conversion.{to_absorbance,from_absorbance,kubelka_munk,percent_to_fraction,fraction_to_percent}` | Choose the corresponding role from source_type and target_type, omit identical units. Pass epsilon for log or Kubelka–Munk and is_percent for percent R/T. |
+
 ### Changed
 
 - Fresh SAPS, mixed-effects, WVC and continuum regression results may

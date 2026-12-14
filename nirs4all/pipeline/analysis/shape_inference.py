@@ -81,7 +81,6 @@ _SHAPE_RULES: dict[str, _ShapeRule] = {
     "ArPLS": _identity,
     "SNIP": _identity,
     "Gaussian": _identity,
-    "ReflectanceToAbsorbance": _identity,
     "ToAbsorbance": _identity,
     "FromAbsorbance": _identity,
     "FirstDerivative": _identity,

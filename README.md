@@ -325,9 +325,9 @@ pipeline = [
 | Transform | Description |
 |-----------|-------------|
 | `Baseline` | Baseline correction (ALS, AirPLS, ArPLS, IModPoly, SNIP, etc.) |
-| `ReflectanceToAbsorbance` | Convert R to A using Beer-Lambert |
-| `ToAbsorbance` / `FromAbsorbance` | Signal type conversion |
-| `KubelkaMunk` | Kubelka-Munk transform |
+| `n4m.roles.ToAbsorbance` | Convert R to A using Beer-Lambert |
+| `ToAbsorbance` / `n4m.roles.FromAbsorbance` | Signal type conversion |
+| `n4m.roles.KubelkaMunk` | Kubelka-Munk transform |
 | `Resampler` | Wavelength interpolation |
 | `CARS` / `MCUVE` | Feature selection methods |
 

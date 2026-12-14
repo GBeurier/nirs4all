@@ -133,14 +133,13 @@ For the previous pybaselines profiles, pass the explicit settings below to the g
 
 | Class | Key Parameters | Description |
 |-------|---------------|-------------|
-| `ReflectanceToAbsorbance` | `min_value=1e-8`, `percent=False` | Converts reflectance to absorbance via Beer-Lambert law: A = -log10(R) |
+| `roles.ToAbsorbance` | `epsilon=1e-10`, `is_percent=False` | Converts reflectance to absorbance via Beer-Lambert law: A = -log10(R) |
 | `ToAbsorbance` | `source_type="reflectance"`, `epsilon=1e-10`, `clip_negative=True` | Converts reflectance or transmittance to absorbance; supports percent inputs |
-| `FromAbsorbance` | `target_type="reflectance"` | Converts absorbance back to reflectance or transmittance via 10^(-A) |
-| `SignalTypeConverter` | `source_type="reflectance"`, `target_type="absorbance"`, `epsilon=1e-10` | General-purpose converter that auto-determines the conversion path |
-| `KubelkaMunk` | `source_type="reflectance"`, `epsilon=1e-10` | Kubelka-Munk transformation for diffuse reflectance: F(R) = (1-R)^2 / (2R) |
+| `roles.FromAbsorbance` | `is_percent=False` | Converts absorbance back to reflectance or transmittance via 10^(-A) |
+| `roles.KubelkaMunk` | `is_percent=False`, `epsilon=1e-10` | Kubelka-Munk transformation for diffuse reflectance: F(R) = (1-R)^2 / (2R) |
 | `roles.LogTransform` | `base=0 (natural log)`, `offset=0.0`, `auto_offset=True`, `min_value=1e-8` | Elementwise logarithm with automatic handling of zeros/negatives |
-| `PercentToFraction` | *(none)* | Divides by 100 to convert percentage values to fractional [0, 1] range |
-| `FractionToPercent` | *(none)* | Multiplies by 100 to convert fractional values to percentage range |
+| `roles.PercentToFraction` | *(none)* | Divides by 100 to convert percentage values to fractional [0, 1] range |
+| `roles.FractionToPercent` | *(none)* | Multiplies by 100 to convert fractional values to percentage range |
 
 ---
 
@@ -246,10 +245,8 @@ binding in a full workflow.
 
 **Physical conversions.** Reflectance-to-absorbance computes `-log10(R)` for
 fractional reflectance; percent reflectance requires dividing by 100 first
-or declaring the appropriate source type. `FromAbsorbance` applies the
-inverse exponential. `SignalTypeConverter` selects the conversion from its
-declared source and target types; it does not establish those types from
-chemistry. Kubelka–Munk computes `(1-R)^2/(2R)` for diffuse reflectance.
+or declaring the appropriate source type. `roles.FromAbsorbance` applies the
+inverse exponential. Choose the role and units from the measured signal. Kubelka–Munk computes `(1-R)^2/(2R)` for diffuse reflectance.
 LogTransform is a general numerical logarithm with offset rules, which need
 not have a physical absorbance interpretation. Keep units and signal type
 with the source schema, especially across language boundaries.
