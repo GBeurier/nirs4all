@@ -347,6 +347,36 @@ def test_every_scope_budget_extension_matches_uninterrupted_search(library: str)
         np.testing.assert_array_equal(_oof(continued, dataset), _oof(full, dataset))
 
 
+def test_fold_evidence_readers_refuse_foreign_owner_controls(library: str) -> None:
+    import dag_ml
+
+    with _run(_pipeline(trials=2), _dataset(), library) as result:
+        package = deepcopy(result.tuning_resume_package)
+        assert package is not None
+    state = methods.native_fold_hpo_state_from_package(package).to_dict()
+    methods.validate_native_fold_hpo_state_json(json.dumps(state))
+    for mutation in ("format", "profile", "target", "winner"):
+        candidate = deepcopy(state)
+        scope = candidate["outer_scopes"][0]
+        if mutation == "format":
+            checkpoint = scope["resume_state"]["checkpoint"]
+            checkpoint["format"] = "OTHER"
+            assert hashlib.sha256(bytes(checkpoint["opaque_payload"])).hexdigest() == checkpoint["payload_sha256"]
+        elif mutation == "profile":
+            candidate["base_plan"]["campaign"]["metadata"]["native_hpo_operation"]["native_profile"] = "other"
+        elif mutation == "target":
+            candidate["target_node_id"] = "model:other"
+        else:
+            scope["winner_params"]["scale"] = "invalid"
+        with pytest.raises(dag_ml.DagMlError, match="checkpoint schema, kind, or format" if mutation == "format" else None):
+            methods.validate_native_fold_hpo_state_json(json.dumps(candidate))
+        package["execution_bundle"]["native_fold_hpo_state"] = candidate
+        package["training_outcome"]["execution_bundle_fingerprint"] = tcv1_sha256(package["execution_bundle"])
+        package["package_fingerprint"] = tcv1_sha256({key: value for key, value in package.items() if key != "package_fingerprint"})
+        with pytest.raises(dag_ml.DagMlError, match="checkpoint schema, kind, or format" if mutation == "format" else None):
+            methods.native_fold_hpo_state_from_package(package)
+
+
 @pytest.mark.parametrize("change", ["data", "targets", "folds", "train", "refit", "scope_swap"])
 def test_complete_checkpoint_rejects_changed_or_swapped_scope_authority(library: str, change: str) -> None:
     import dag_ml
