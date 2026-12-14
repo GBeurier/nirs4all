@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from contextvars import ContextVar
 from typing import Any
 
 import numpy as np
@@ -58,11 +59,25 @@ def dataset_operands(dataset: Any, identity: Any, sample_ids: list[str], width: 
     return data, bindings
 
 
-def plan_split(role: Any, x: np.ndarray, y: np.ndarray, ids: list[str], groups: Any) -> list[tuple[Any, Any]]:
-    """Submit the identified physical population to Core's PLAN controller."""
-    from nirs4all_io import Dataset, MultimodalDataset, TensorSource
+# PLAN, filter and augmentation controllers can run outside the model
+# graph. Track actual participation within the enclosing DAG run.
+USED_METHODS_STEP = ContextVar("used_methods_step", default=False)
+
+
+def _run_step(step: dict[str, Any], dataset: Any) -> Any:
+    from nirs4all_io import Dataset
 
     from nirs4all.api.catalog import CatalogSession
+
+    session = CatalogSession({"steps": [step], "candidates": [{}]})
+    record = session.run(Dataset(dataset).to_dict()).record
+    USED_METHODS_STEP.set(True)
+    return record
+
+
+def plan_split(role: Any, x: np.ndarray, y: np.ndarray, ids: list[str], groups: Any) -> list[tuple[Any, Any]]:
+    """Submit the identified physical population to Core's PLAN controller."""
+    from nirs4all_io import MultimodalDataset, TensorSource
 
     from .methods_lane import native_params
 
@@ -79,17 +94,14 @@ def plan_split(role: Any, x: np.ndarray, y: np.ndarray, ids: list[str], groups: 
     step: dict[str, Any] = {"role": "splitter", "method_id": role._method_id, "params": native_params(role)}
     if groups is not None:
         step["fit_inputs"] = {"groups": {"relations": True}}
-    session = CatalogSession({"steps": [step], "candidates": [{}]})
-    record = session.run(Dataset(dataset).to_dict()).record
+    record = _run_step(step, dataset)
     index = {key: i for i, key in enumerate(ids)}
     return [([index[key] for key in fold["train_sample_ids"]], [index[key] for key in fold["validation_sample_ids"]]) for fold in record["split"]["fold_set"]["folds"]]
 
 
 def augment_rows(role: Any, x: np.ndarray, wavelengths: Any) -> np.ndarray:
     """Apply a seeded draw to the rows selected by the sample augmentation controller."""
-    from nirs4all_io import Dataset, MultimodalDataset, TensorSource
-
-    from nirs4all.api.catalog import CatalogSession
+    from nirs4all_io import MultimodalDataset, TensorSource
 
     from .methods_lane import native_params
 
@@ -108,8 +120,7 @@ def augment_rows(role: Any, x: np.ndarray, wavelengths: Any) -> np.ndarray:
         step["fit_inputs"] = {"axis": {"source": True, "unit": "nm"}}
     source = TensorSource(x, ids, representation_id="signal_1d", axes=["sample", "wavelength"], **axes)
     dataset = MultimodalDataset({"spectra": source}, sample_ids=ids, partitions=["train"] * len(ids))
-    session = CatalogSession({"steps": [step], "candidates": [{}]})
-    (block,) = session.run(Dataset(dataset).to_dict()).record["blocks"]
+    (block,) = _run_step(step, dataset)["blocks"]
     if block["sample_ids"] != ids:
         raise ValueError("Methods augmentation changed the input population")
     return np.asarray(block["values"], dtype=np.float64)
@@ -117,9 +128,7 @@ def augment_rows(role: Any, x: np.ndarray, wavelengths: Any) -> np.ndarray:
 
 def filter_mask(role: Any, x: np.ndarray, y: np.ndarray | None, pool: list[int]) -> np.ndarray:
     """Compute a training mask for metadata tags or combined filter policies."""
-    from nirs4all_io import Dataset, MultimodalDataset, TensorSource
-
-    from nirs4all.api.catalog import CatalogSession
+    from nirs4all_io import MultimodalDataset, TensorSource
 
     from .methods_lane import native_params
 
@@ -127,8 +136,7 @@ def filter_mask(role: Any, x: np.ndarray, y: np.ndarray | None, pool: list[int])
     source = TensorSource(x, ids, representation_id="signal_1d", axes=["sample", "wavelength"])
     dataset = MultimodalDataset({"spectra": source}, sample_ids=ids, y=y, partitions=["train"] * len(ids))
     step = {"role": "sample_filter", "method_id": role._method_id, "params": native_params(role)}
-    session = CatalogSession({"steps": [step], "candidates": [{}]})
-    blocks = session.run(Dataset(dataset).to_dict()).record["blocks"]
+    blocks = _run_step(step, dataset)["blocks"]
     (block,) = (row for row in blocks if row["phase"] == "REFIT")
     mask = block["mask"]
     keep = dict(zip(mask["sample_ids"], mask["keep"], strict=True))

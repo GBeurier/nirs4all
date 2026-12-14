@@ -46,6 +46,8 @@ def test_methods_splitter_preserves_compound_groups(
         save_artifacts=False, save_charts=False, verbose=0,
     )
     try:
+        if engine == "dag-ml":
+            assert result.execution_lane == "mixed"  # Core PLAN and host Ridge
         validated = []
         for fold_id, (expected_train, expected_val) in enumerate(expected):
             train_row, = result.predictions.filter_predictions(partition="train", fold_id=str(fold_id), load_arrays=True)

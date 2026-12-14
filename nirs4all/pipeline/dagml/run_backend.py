@@ -75,7 +75,8 @@ from .finetune_lowering import (
     reject_native_training_param_overrides,
 )
 from .folds import _build_folds, _build_group_folds, _is_repetition_dataset, _repetition_groups_for_pool, lower_fold_file_holdout
-from .methods_lane import merge_lane_records, record_execution_lane, result_lane_record
+from .methods_lane import NATIVE_METHODS_LANE, lane_record, merge_lane_records, record_execution_lane, result_lane_record
+from .methods_operands import USED_METHODS_STEP
 from .native_results import native_results_enabled, write_native_results
 from .result import _project_operator_sweep, _scores_to_run_result, _variant_cv_score
 from .run_paths import (
@@ -569,6 +570,7 @@ def run_via_dagml(
     cancellation_token = SHOULD_STOP.set(should_stop)
     resource_token = bind_execution_resources(execution_resources)
     transport_token = _DATASET_TRANSPORT_PREPARED.set(transport_prepared)
+    methods_token = USED_METHODS_STEP.set(False)
     try:
         with isolate_target_missing(spectro, target_missing):
             result = _dispatch_run(
@@ -609,7 +611,10 @@ def run_via_dagml(
         if refit is False:
             for metadata in result.per_dataset.values():
                 metadata["refit_enabled"] = False
-        record_execution_lane(result, result_lane_record(result))
+        lane = result_lane_record(result)
+        if USED_METHODS_STEP.get():
+            lane = merge_lane_records([lane, lane_record(NATIVE_METHODS_LANE)])
+        record_execution_lane(result, lane)
         from .envelope import target_names
         from .public_batch import DagMLBatchResult
 
@@ -674,6 +679,7 @@ def run_via_dagml(
             logger.info("DAG-ML completed: %s=%s", metric_names["cv_score"], result.cv_best_score)
         return result
     finally:
+        USED_METHODS_STEP.reset(methods_token)
         _DATASET_TRANSPORT_PREPARED.reset(transport_token)
         if generated_view_store is not None:
             if getattr(dataset, "_generated_view_store", None) is generated_view_store:
