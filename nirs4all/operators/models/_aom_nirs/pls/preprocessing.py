@@ -7,26 +7,6 @@ from sklearn.base import BaseEstimator, TransformerMixin
 from sklearn.utils.validation import check_array, check_is_fitted
 
 
-class PreprocessingPipeline:
-    """Bind a named AOM branch to Core's reusable Methods pipeline."""
-
-    def __init__(self, name: str, *steps: str | dict) -> None:
-        self.name = self.signature = name
-        self.steps = list(steps)
-
-    def fit(self, X: np.ndarray, y=None) -> PreprocessingPipeline:
-        from nirs4all_core import N4mRolePipeline
-
-        self.fitted_ = N4mRolePipeline.fit_recipe({"pipeline": self.steps}, X, y)
-        return self
-
-    def transform(self, X: np.ndarray) -> np.ndarray:
-        return np.asarray(self.fitted_.transform(X), dtype=float)
-
-    def fit_transform(self, X: np.ndarray, y=None) -> np.ndarray:
-        return self.fit(X, y).transform(X)
-
-
 class ExtendedMSC(TransformerMixin, BaseEstimator):
     """Extended Multiplicative Scatter Correction (EMSC).
 

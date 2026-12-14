@@ -127,7 +127,7 @@ def _bind_channels(steps: list[Any], dsl: dict[str, Any]) -> tuple[list[Any], di
     """Expose the bridge's ordered channel chains as native branch nodes."""
     from sklearn.preprocessing import FunctionTransformer
 
-    from nirs4all.operators.transforms.concat import FeatureConcat, _build_operation
+    from nirs4all.operators.transforms.concat import FeatureConcat, _instantiate_operation
     from nirs4all.pipeline.dagml_bridge import _canonical_branch_step, _qualname, _step_to_dsl
 
     native = dict(dsl)
@@ -146,7 +146,7 @@ def _bind_channels(steps: list[Any], dsl: dict[str, Any]) -> tuple[list[Any], di
             if "model" in declared or "y_processing" in declared:
                 bound.append(next(originals))
             else:
-                bound.append(_build_operation(declared))
+                bound.append(_instantiate_operation(declared))
             continue
         branches = []
         for number, operation in enumerate(declared["params"]["operations"]):
@@ -158,7 +158,7 @@ def _bind_channels(steps: list[Any], dsl: dict[str, Any]) -> tuple[list[Any], di
                 if "shared_fit_id" in spec:
                     raise ValueError("Methods feature joins require a shared selector fit across processing channels")
                 body.append(_canonical_branch_step(spec, f"{branch}:step{part}"))
-                bound.append(_build_operation(spec))
+                bound.append(_instantiate_operation(spec))
             branches.append({"id": branch, "steps": body})
         canonical.append({"id": name, "kind": "concat_transform", "branches": branches})
     native["steps"] = canonical

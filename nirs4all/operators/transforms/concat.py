@@ -91,13 +91,10 @@ def _build_operation(operation: Any, coordinates: tuple[str, ...] | None = None)
     if isinstance(operation, list):
         # Chain [A, B, C] → C(B(A(X))), applied sequentially before concatenation.
         return _Chain([_build_operation(item, coordinates) for item in operation])
-    cls = _import_class(operation["class"])
-    from nirs4all.pipeline.dagml.operator_parameters import decode_constructor_value
-    from nirs4all.pipeline.dagml.operator_routing import _coerce_json_params
-
-    transformer = cls(**_coerce_json_params(cls, decode_constructor_value(operation.get("params", {}))))
+    from nirs4all.pipeline.dagml.methods_operands import bind_branch_transform
     from nirs4all.pipeline.dagml.steps import _needs_wavelength_injection
 
+    transformer = bind_branch_transform(_instantiate_operation(operation))
     if _needs_wavelength_injection(transformer):
         if coordinates is None:
             raise ValueError("wavelength-aware feature augmentation requires feature-axis coordinates")
@@ -107,18 +104,24 @@ def _build_operation(operation: Any, coordinates: tuple[str, ...] | None = None)
     return transformer
 
 
+def _instantiate_operation(operation: dict[str, Any]) -> Any:
+    """Decode a single operation before choosing its execution owner."""
+    cls = _import_class(operation["class"])
+    from nirs4all.pipeline.dagml.operator_parameters import decode_constructor_value
+    from nirs4all.pipeline.dagml.operator_routing import _coerce_json_params
+
+    return cls(**_coerce_json_params(cls, decode_constructor_value(operation.get("params", {}))))
+
+
 def _operation_needs_coordinates(operation: Any) -> bool:
     """Detect strict wavelength requirements inside serialized feature channels."""
     if operation is None:
         return False
     if isinstance(operation, list):
         return any(_operation_needs_coordinates(item) for item in operation)
-    from nirs4all.pipeline.dagml.operator_parameters import decode_constructor_value
-    from nirs4all.pipeline.dagml.operator_routing import _coerce_json_params
     from nirs4all.pipeline.dagml.steps import _needs_wavelength_injection
 
-    cls = _import_class(operation["class"])
-    instance = cls(**_coerce_json_params(cls, decode_constructor_value(operation.get("params", {}))))
+    instance = _instantiate_operation(operation)
     return _needs_wavelength_injection(instance)
 
 

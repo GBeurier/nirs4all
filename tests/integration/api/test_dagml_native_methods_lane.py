@@ -475,3 +475,24 @@ def test_captured_pipeline_retrains_without_fitting_methods_in_python(spectra, m
     actual = refit._dagml_refit_artifacts[0]["estimator"].predict(x)
     expected = fresh._dagml_refit_artifacts[0]["estimator"].predict(x)
     np.testing.assert_array_equal(actual, expected)
+
+
+def test_nested_oof_branch_preserves_core_derivative_and_host_fit(spectra, monkeypatch):
+    from sklearn.linear_model import Ridge
+    from sklearn.pipeline import make_pipeline
+    from sklearn.preprocessing import MinMaxScaler
+
+    x, y, *_ = spectra
+    pipeline = [
+        MinMaxScaler(), KFold(3),
+        {"branch": {"derivative": [roles.FirstDerivative(), Ridge()], "level": [Ridge(alpha=2.0)]}},
+        {"merge": "predictions"}, Ridge(alpha=0.1),
+    ]
+    result = run(pipeline, (x, y), monkeypatch, native_lane=True)
+    assert result.execution_lane == "mixed"
+    x, y = materialized_xy(x, y)
+    branch = next(a["estimator"] for a in result._dagml_refit_artifacts if "branch:0." in a["artifact_id"])
+    # The host feature store supplies float32 spectra to the first scaler.
+    reference = make_pipeline(MinMaxScaler(), roles.FirstDerivative(), Ridge()).fit(x.astype(np.float32), y)
+    np.testing.assert_allclose(branch.predict(x).ravel(), reference.predict(x).ravel(), rtol=TOLERANCE, atol=TOLERANCE)
+    assert any("merge:stack" in a["artifact_id"] for a in result._dagml_refit_artifacts)

@@ -7,6 +7,7 @@ from contextvars import ContextVar
 from typing import Any
 
 import numpy as np
+from sklearn.base import BaseEstimator, TransformerMixin
 
 
 def dataset_operands(dataset: Any, identity: Any, sample_ids: list[str], width: int, roles: list[Any], declarations: list[dict[str, Any]]) -> tuple[dict[str, Any], list[dict[str, Any]]]:
@@ -141,3 +142,47 @@ def filter_mask(role: Any, x: np.ndarray, y: np.ndarray | None, pool: list[int])
     mask = block["mask"]
     keep = dict(zip(mask["sample_ids"], mask["keep"], strict=True))
     return np.asarray([keep[key] for key in ids], dtype=bool)
+
+
+class PreprocessingPipeline(TransformerMixin, BaseEstimator):
+    """Bind a named host branch to Core's reusable Methods pipeline."""
+
+    def __init__(self, name: str, steps: list[Any]) -> None:
+        self.name = name
+        self.steps = steps
+
+    @property
+    def signature(self) -> str:
+        """Stable AOM branch identity."""
+        return self.name
+
+    def fit(self, X: np.ndarray, y=None) -> PreprocessingPipeline:
+        from nirs4all_core import N4mRolePipeline
+
+        self.fitted_ = N4mRolePipeline.fit_recipe({"pipeline": self.steps}, X, y)
+        USED_METHODS_STEP.set(True)
+        return self
+
+    def transform(self, X: np.ndarray) -> np.ndarray:
+        return np.asarray(self.fitted_.transform(X), dtype=float)
+
+
+def bind_branch_transform(step: Any) -> Any:
+    """Bind fixed Methods recipes embedded in a host branch or feature union.
+
+    DAG owns the enclosing task and its training view. Core owns the native
+    recipe and replay. Stateful roles need a dedicated Methods data edge.
+    """
+    from nirs4all.pipeline.config.component_serialization import _methods_descriptor
+
+    from .methods_lane import _role, native_params
+
+    role = _role(step)
+    if role is None:
+        return step
+    descriptor = _methods_descriptor(role)
+    if (not descriptor or descriptor["state_format"] != "width" or descriptor["roles"] != ["transformer"]
+            or "column_aligned" not in descriptor["capabilities"]):
+        raise ValueError("Nested feature branches require fixed column-aligned Methods transforms")
+    recipe = [{"class": f"n4m:{role._method_id}", "params": native_params(role)}]
+    return PreprocessingPipeline(role._method_id, recipe)

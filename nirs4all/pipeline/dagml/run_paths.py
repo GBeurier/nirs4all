@@ -2517,6 +2517,13 @@ def _canonical_branch_step(step: Any, node_id: str) -> dict[str, Any]:
             **({"metadata": compat["metadata"]} if "metadata" in compat else {}),
             **({"shape": compat["shape"]} if "shape" in compat else {}),
         }
+    # Nested OOF and fusion tasks consume separate source blocks. Keep
+    # their fixed, column-aligned preprocessing as a Core role recipe.
+    from .methods_operands import bind_branch_transform
+
+    component = bind_branch_transform(step)
+    if component is not step:
+        compat = _step_to_dsl(component)
     # Bare transform: compat is {"class": FQN, "params": {...}}.
     return {"kind": "transform", "id": node_id, "operator": {"class": compat["class"]}, "params": compat.get("params", {})}
 

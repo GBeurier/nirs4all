@@ -21,12 +21,11 @@ baseline parameters) on the *training fold* only.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
 from typing import List, Optional, Sequence, Tuple
 
 import numpy as np
-from nirs4all.operators.models._aom_nirs.pls.preprocessing import PreprocessingPipeline
 
+from nirs4all.pipeline.dagml.methods_operands import PreprocessingPipeline
 
 # ---------------------------------------------------------------------------
 # Base protocol
@@ -255,25 +254,25 @@ def build_base_bank(
     if use_absorbance:
         bank.append(AbsorbanceBase())
     if use_snv:
-        bank.append(PreprocessingPipeline("snv", "n4m:preprocessing.scatter.snv"))
+        bank.append(PreprocessingPipeline("snv", ["n4m:preprocessing.scatter.snv"]))
     if use_msc:
-        bank.append(PreprocessingPipeline("msc", "n4m:preprocessing.scatter.msc"))
+        bank.append(PreprocessingPipeline("msc", ["n4m:preprocessing.scatter.msc"]))
     if use_emsc:
         bank.append(EMSCBase(degree=2))
     if asls_grid:
         for lam, p in asls_grid:
-            bank.append(PreprocessingPipeline(f"asls_l{lam:g}_p{p:g}", {
+            bank.append(PreprocessingPipeline(f"asls_l{lam:g}_p{p:g}", [{
                 "class": "n4m:preprocessing.baselines.asls", "params": {"lam": lam, "p": p, "max_iter": 20},
-            }))
+            }]))
     if osc_components:
         for n in osc_components:
-            bank.append(PreprocessingPipeline(f"osc_n{n}", {
+            bank.append(PreprocessingPipeline(f"osc_n{n}", [{
                 "class": "n4m:preprocessing.orthogonalization.osc", "params": {"n_components": int(n)},
-            }))
+            }]))
     if use_snv_osc:
-        bank.append(PreprocessingPipeline("snv_osc_n2", "n4m:preprocessing.scatter.snv", {
+        bank.append(PreprocessingPipeline("snv_osc_n2", ["n4m:preprocessing.scatter.snv", {
             "class": "n4m:preprocessing.orthogonalization.osc", "params": {"n_components": 2},
-        }))
+        }]))
     if use_whittaker_baseline:
         for lam in use_whittaker_baseline:
             bank.append(WhittakerBaseLine(lam=float(lam)))

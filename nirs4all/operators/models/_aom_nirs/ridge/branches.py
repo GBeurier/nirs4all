@@ -26,7 +26,8 @@ from __future__ import annotations
 
 import numpy as np
 
-from nirs4all.operators.models._aom_nirs.pls.preprocessing import ExtendedMSC, PreprocessingPipeline
+from nirs4all.operators.models._aom_nirs.pls.preprocessing import ExtendedMSC
+from nirs4all.pipeline.dagml.methods_operands import PreprocessingPipeline
 
 BRANCH_NONE = "none"
 BRANCH_SNV = "snv"
@@ -95,15 +96,15 @@ def make_branch_preproc(branch: str):
     osc = {"class": "n4m:preprocessing.orthogonalization.osc", "params": {"n_components": {BRANCH_OSC1: 1, BRANCH_OSC3: 3}.get(branch, 2)}}
     asls = {"class": "n4m:preprocessing.baselines.asls", "params": {"lam": {BRANCH_ASLS_SOFT: 1e4, BRANCH_ASLS_HARD: 1e8}.get(branch, 1e6)}}
     if branch in (BRANCH_OSC, BRANCH_OSC1, BRANCH_OSC2, BRANCH_OSC3):
-        return PreprocessingPipeline(branch, osc)
+        return PreprocessingPipeline(branch, [osc])
     if branch in (BRANCH_ASLS, BRANCH_ASLS_SOFT, BRANCH_ASLS_MEDIUM, BRANCH_ASLS_HARD):
-        return PreprocessingPipeline(branch, asls)
+        return PreprocessingPipeline(branch, [asls])
     steps = {
         BRANCH_SNV: [snv], BRANCH_MSC: [msc],
         BRANCH_SNV_OSC: [snv, osc], BRANCH_MSC_OSC: [msc, osc],
         BRANCH_SNV_ASLS: [snv, asls], BRANCH_MSC_ASLS: [msc, asls],
     }
-    return PreprocessingPipeline(branch, *steps[branch])
+    return PreprocessingPipeline(branch, steps[branch])
 
 
 def is_stateless(branch: str) -> bool:
