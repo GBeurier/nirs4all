@@ -289,19 +289,13 @@ if (run.status !== 0) process.exit(run.status);
 
 | Engine | Meaning |
 | --- | --- |
-| `None` | Use the package default, `native`, resolved by `resolve_engine(...)`. |
-| `"legacy"` | Explicitly use the in-process Python compatibility orchestrator outside Studio during the ADR-24 rollback window. |
-| `"dag-ml"` | Request the dag-ml backend for covered shapes. Unsupported or unavailable native execution fails closed by default. |
-| `"native"` | Produce a portable Methods Archive V2 for the strict supported training subset; install `nirs4all[native]` and unsupported shapes fail closed without legacy fallback. |
-| `"dual"` | Run the bounded native-first parity oracle for exact array/KFold/PLS regression; unsupported shapes fail before execution and the temporary legacy workspace is removed. |
+| `None` | Respect `N4A_ENGINE` when set. Otherwise choose a profile from the input contract before training. |
+| `"dag-ml"` | Run a general pipeline with native or Python host controllers. |
+| `"native"` | Run a Core catalog recipe with an IO package, or request a supported portable training profile. |
 
-The pipeline language is broader than current dag-ml native coverage. Requesting
-`engine="dag-ml"` is fail-closed by default: unsupported shapes and unavailable
-native dependencies raise structured errors. Direct Python callers may opt into
-the ADR-24 rollback path only with `engine="legacy"` explicitly.
-`allow_fallback=True` is no longer an execution route and is refused for native
-selectors; genuine native runtime or operator failures always propagate.
-Studio cannot select the compatibility route.
+Explicit and environment-selected `legacy` and `dual` requests raise
+`ExecutionProfileError`. The same applies to `allow_fallback=True`.
+Missing bindings and operator errors propagate to the caller.
 
 For `engine="dag-ml"`, a concrete scikit-learn classifier or regressor determines
 its pipeline's task. The same continuous dataset can therefore feed separate
@@ -372,11 +366,6 @@ resolution state; legacy raw format 1 and embedded format 2 remain readable. Bot
 and multi-target regression are supported when target names are explicit.
 Anything outside this profile is refused before execution, with no legacy,
 pickle, plugin, or Python preprocessing fallback.
-
-The explicit dual oracle returns the native `RunResult` after comparing its
-winner, OOF identities/predictions, validation scores, and split evidence with
-a temporary `engine="legacy"` oracle under the packaged compatibility ledger.
-It never enables `allow_fallback` and does not expose the legacy workspace.
 
 ### Methods 1.7 recipe parameters
 
@@ -465,43 +454,46 @@ including held-out repetitions. The names
 `train`, `val`, `validation`, `test` and `all` cannot designate a reference.
 An unavailable required input raises an error before fitting.
 
-### Native Methods lane of the general profile
+### Methods controllers and catalog recipes
 
-Under the general DAG profile, a campaign whose steps are all generic n4m role
-estimators (`n4m.roles` instances or `n4m:<method_id>` tokens) runs on DAG-ML's
-callback-free Methods lane: every node fits, transforms and predicts inside
-libn4m through DAG-ML's native estimator controllers, while the fold set,
-envelope views, variant selection and scoring are those of the host-callback
-lane. A campaign takes this lane when:
+The general DAG profile resolves each operator separately. Core handles
+`n4m.roles` estimators and serialized `n4m:<method_id>` references. A mixed
+chain can put a scikit-learn scaler between a Methods transformer and a
+Methods selector, then train a PyTorch model. All four nodes share one DAG
+schedule. Each learned operator fits on the training identities for its
+fold. The validation and retained test rows stay outside the fit.
 
-- `N4A_DAGML_NATIVE_METHODS` is not `0`/`false`/`off`, the in-process DAG-ML
-  mechanism is selected and the installed `dag-ml` exposes the lane;
-- the dataset is one single-source 2D block without augmented rows, repetition
-  grouping, held-out test partition, or samples excluded inside the OOF
-  universe (`exclude` steps resolved before the split are supported);
-- the steps are n4m transformers or selectors followed by one
-  `{"model": <n4m regressor or classifier>}` (optionally named), the model role
-  matching the task (a classifier has one integral class column), after any
-  splitter;
-- no method requires a fit input a DAG node cannot supply or retains training
-  rows in its fitted state, and every parameter and model `_range_`/
-  `_log_range_` sweep produces exact native values.
+`result.execution_lane` reports `"native_methods"` for a callback-free
+Methods graph, `"host_callback"` for Python operators and `"mixed"` for
+a combination. Exported mixed predictors retain Python host dependencies.
+An unsupported operation raises an error before a different implementation
+could be selected. For instance, an adaptive host search cannot reuse an
+outer-fold Methods projection as its inner-fold training input.
 
-Any other campaign keeps the host-callback lane. `result.execution_lane`
-reports `"native_methods"`, `"host_callback"` or `"mixed"`, and a callback
-campaign records its reason in `per_dataset[...]["execution_lane_reason"]`.
-Both lanes produce the same scores, predictions, selected variant and captured
-joblib model, so exported archives are unchanged.
+To run a Core catalog recipe, pass the IO dataset package returned by
+`Dataset.to_dict()`. This example uses a source called `spectra` and returns
+Core's operation blocks, including the sample identities.
 
-Every explicit `engine="legacy"` or `engine="dual"` request emits a
-`LegacyEngineUsageWarning`. Its message is stable compact JSON with
-`schema_version`, `code`, `engine`, and `operation` fields. Support counting is
-separate and opt-in: set `N4A_LEGACY_USAGE_COUNTER=1`, then read the current
-process snapshot with
-`nirs4all.pipeline.engine.get_legacy_engine_usage_counts()`. The snapshot has
-`legacy`, `dual`, and `total` counts only; it performs no network access, writes
-nothing persistently, and records no paths, request inputs, or scientific data.
-Counts exist only for the lifetime of the current Python process.
+```python
+import nirs4all
+
+recipe = {
+    "steps": [{"method_id": "preprocessing.scatter.snv", "role": "transformer"}],
+    "candidates": [{}],
+}
+result = nirs4all.run(recipe, package, engine="native")
+blocks = result.record["blocks"]
+```
+
+Use `with nirs4all.session(pipeline=recipe, engine="native") as session`
+to keep the recipe and call `session.run(package)`. A fitted predictor
+accepts `session.predict(X, sample_ids=ids)`. Supply fresh row-bound
+operands to `session.retrain(new_package, operands=operands)`.
+For a typed analytical procedure, use
+`from nirs4all.api.catalog import analyze` and call
+`analyze(source, operation)` with the Core chart source and operation.
+
+A general DAG request can also load a serialized pipeline.
 
 ```python
 result = nirs4all.run(
@@ -696,15 +688,13 @@ Studio owns HTTP, jobs, WebSocket events, persistence, scheduling, and terminal
 state in Rust. CPython is a bounded, explicit stdio library/plugin host for the
 scientific call only. The Studio contract cannot request `engine="legacy"` or
 `allow_fallback=True`: native refusal is returned to Rust, with no product
-fallback. This keeps the ADR-24 legacy rollback surface available to direct
-Python callers without making it reachable from Studio.
+fallback. Direct Python calls enforce the same retirement of legacy execution.
 
 Environment switches:
 
 | Variable | Effect |
 | --- | --- |
 | `N4A_ENGINE=native` or `dag-ml` | Select a native engine for calls that do not pass `engine=` explicitly. The package default is `native`; ambient `legacy` and `dual` are refused. |
-| `N4A_LEGACY_USAGE_COUNTER=1` | Opt into the data-free, process-local explicit legacy/dual support counter. |
 
 See {doc}`native_capability_preflight` for the limitation-to-preflight matrix.
 | `N4A_NATIVE_RESULTS=/path/to/results` | For dag-ml runs, request native result output. |

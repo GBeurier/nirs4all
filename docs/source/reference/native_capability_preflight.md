@@ -5,10 +5,8 @@ candidate. It does not announce a published package or installer. Release
 availability and exact artifact digests remain controlled by the signed release
 manifest.
 
-The default Python engine is `native`. Unsupported work fails closed; no native
-failure is redirected to the historical Python orchestrator. The only rollback
-route is an explicit direct-Python call with `engine="legacy"`. That route is not
-reachable from Studio's strict product boundary.
+The general API selects a profile before fitting. Unsupported operations
+fail closed. Direct calls and Studio both refuse legacy execution.
 
 ## Check capabilities before execution
 
@@ -45,15 +43,14 @@ still checked at the `run()` boundary before the affected scientific operation.
 
 | Public limitation | Preflight | Refusal/remediation |
 | --- | --- | --- |
-| An omitted `engine` selects `native`. Ambient `N4A_ENGINE=legacy` or `dual` is forbidden. | Resolve the requested profile with `nirs4all.pipeline.engine.resolve_engine(...)`. | `ExecutionProfileError` identifies the forbidden profile. Pass `engine="legacy"` explicitly only for direct-Python rollback. |
-| `allow_fallback=True` is not an execution route. | Call `resolve_engine(engine, allow_fallback=True)` before preparing data. | Native selectors refuse it. Select `engine="legacy"` explicitly when rollback is intended. |
-| Archive V2 native training accepts raw PLS or exact row-wise SNV (`ddof=0`) -> Savitzky-Golay (`mode="interp"`, `deriv=0`, `delta=1`) -> PLS, with KFold and explicit target names for multi-target data. | Use the keyword registry for static syntax, then call `run(..., engine="native")`; its compiler validates the complete shape before fitting. | `NativeArchiveTrainingError` describes the unsupported shape. Simplify the pipeline, select another native engine deliberately, or use explicit legacy rollback. |
+| Explicit and ambient `legacy` and `dual` requests are forbidden. | Resolve the requested profile with `nirs4all.pipeline.engine.resolve_engine(...)`. | `ExecutionProfileError` identifies the forbidden profile. |
+| `allow_fallback=True` is not an execution route. | Call `resolve_engine(engine, allow_fallback=True)` before preparing data. | Both selectors refuse it. |
+| Archive V2 native training accepts raw PLS or exact row-wise SNV (`ddof=0`) -> Savitzky-Golay (`mode="interp"`, `deriv=0`, `delta=1`) -> PLS, with KFold and explicit target names for multi-target data. | Use the keyword registry for static syntax, then call `run(..., engine="native")`; its compiler validates the complete shape before fitting. | `NativeArchiveTrainingError` describes the unsupported shape. Simplify the pipeline or select a supported DAG-ML profile. |
 | `dag-ml` covers more of the pipeline language but not every operator shape. | Inspect the keyword registry, then use `run(..., engine="dag-ml")`; runtime validation occurs before the unsupported effect executes. | A structured `RtError` reports the missing capability and mitigation. There is no fallback. |
-| A legacy Archive V1 loaded into a default-native `Session` is not silently replayed. | Inspect/convert it with `nirs4all-tools` before prediction, or deliberately test the explicit legacy lane. | Native prediction reports `legacy_archive_conversion_required`. Convert to the portable contract or pass `engine="legacy"` explicitly outside Studio. |
+| A legacy Archive V1 loaded into a default-native `Session` is not silently replayed. | Inspect/convert it with `nirs4all-tools` before prediction. | Native prediction reports `legacy_archive_conversion_required`. Convert to a supported portable contract. |
 | Retrain support depends on mode, engine, plugin selector, session state, and bundle contents. | `retrain_preflight(...).to_dict()` is side-effect-free; native full retrain then validates exactly one bounded `train_pipeline.json` member. | Full retrain uses native DAG-ML. Transfer uses the explicit built-in `plugin="nirs4all-python-library"` adapter. Finetune and unknown plugins refuse before inputs are touched. |
-| Explain and synthetic generation remain Python-host features during this window. | `explain_preflight(...)` and `generate_preflight(...)`. | Native selection is refused; direct Python callers may select `engine="legacy"` explicitly. Studio cannot. |
+| Explain and synthetic generation remain Python-host features during this window. | `explain_preflight(...)` and `generate_preflight(...)`. | Use `engine="dag-ml"` for the supported Python library plugin. |
 | Studio accepts only its bounded JSON scientific-job contract. It does not expose arbitrary Python objects, paths, workspaces, schedulers, HTTP, or persistence to CPython. | Validate through `studio_scientific_job_v1`; it checks the strict profile and complete request before constructing a runner. | `StudioScientificJobError` returns a stable code to the Rust control plane. No Python HTTP service or product fallback is started. |
-| Legacy/dual usage telemetry is local and opt-in. | Set `N4A_LEGACY_USAGE_COUNTER=1`, then read `get_legacy_engine_usage_counts()`. | The snapshot is process-only and data-free; it is not release telemetry and performs no network or persistent write. |
 
 Conversion tooling has a separate deterministic result contract: exit `0` means
 success, `10` means unsupported input, and `20` means corrupt or structurally

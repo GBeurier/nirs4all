@@ -9,15 +9,14 @@ subset alone does not establish general Python or Studio feature parity.
 
 ## Runtime boundary
 
-The R3/R4 product architecture is unchanged:
+The current execution boundary is shared by direct callers and product hosts.
 
 - the general Python `run()` API chooses a DAG-ML execution profile before
   execution: portable requests use `native`; other requests use `dag-ml`;
 - an explicit `engine=` or `N4A_ENGINE` selector is respected unchanged;
 - the explicit `engine="native"` portable profile fails closed; no execution
   failure is retried through another engine;
-- `engine="legacy"` remains available only when a direct Python caller selects
-  the rollback profile explicitly, through the end of R4;
+- public operations refuse `legacy`, `dual` and `allow_fallback=True`.
 - Studio owns HTTP, WebSocket, store, jobs and scheduling in Rust;
 - Studio may package CPython only as a bounded JSON-stdio host for an explicit
   library or plugin after capability preflight. CPython owns no listener,
@@ -58,7 +57,7 @@ report showing preserved predictions must not be read as proof that prediction
 without retraining is available for that source profile.
 Passing the converted workspace directory to `nirs4all.predict(model=..., ...)`
 now returns an explicit `converted_workspace_has_no_fitted_model` capability
-error for both the default DAG-ML engine and explicit legacy engine. Provide a
+error on the DAG-ML engine. Provide a
 separately qualified fitted `.n4a` archive, or retrain before predicting new
 samples. This refusal is qualified on the synthetic legacy save fixture; opaque
 preserved bundles need their own qualification.
@@ -78,7 +77,7 @@ workspace/project/cache integration and broader host operators are separate
 general-profile capabilities, not portable archive guarantees.
 
 An omitted `save_charts` uses the selected profile's default (false for
-portable, true for general DAG-ML/explicit legacy). Explicit options are never
+portable, true for general DAG-ML). Explicit options are never
 silently discarded. Both profiles accept `verbose=0..3`.
 
 The general profile restores concrete pipelines without a splitter through a
@@ -265,8 +264,7 @@ The same lane accepts `explainer_backend="methods"`, which computes the
 attributions with the nirs4all-methods `n4m.explain` kernels over the same
 captured predictor (or, for linear and tree SHAP, over verified exports of its
 terminal estimator) and refuses installations without that binding. Both
-backends record a `nirs4all.explanation.v1` envelope (`explanation_v1.json`);
-`engine="legacy"` refuses the Methods backend.
+backends record a `nirs4all.explanation.v1` envelope (`explanation_v1.json`).
 
 For a qualified request:
 
@@ -281,18 +279,7 @@ with nirs4all.session() as session:
     second = nirs4all.run(pipeline=other_pipeline, dataset=dataset, session=session)
 ```
 
-Unsupported native shapes are rejected during preflight; they are not retried
-through legacy. The rollback path is deliberately different and visible:
-
-```python
-rollback_result = nirs4all.run(
-    pipeline=pipeline,
-    dataset=dataset,
-    engine="legacy",
-)
-```
-
-Do not put that selector in Studio or Web configuration. See the
+Unsupported native shapes fail during preflight. See the
 {doc}`native capability preflight </reference/native_capability_preflight>` and
 {doc}`public interfaces </reference/public_interfaces>` references for the
 operation-by-operation capability contract.
@@ -345,7 +332,6 @@ are the lower-level authorities. This guide does not redefine them.
 | Transfer | DAG-ML for captured trainable host winners; the explicit historical Python-library plugin retains its separate preflight. |
 | Model-local `finetune_params`, `train_params`, `refit_params` | Public DAG-ML execution supports deterministic generation and scoped Optuna/n4m host search, with training/refit controls. The closed Archive V2 native profile has narrower capabilities; unsupported requests refuse before execution. See [pipeline keywords](../reference/pipeline_keywords.md#model-local-hpo-finetune-params). |
 | Continuing from trained weights, unavailable explain/generate shapes | Explicit refusal for unsupported requests; no implicit legacy execution. |
-| Existing Python workflow during rollback | Direct Python call with explicit `engine="legacy"`; never Studio/Web. |
 
 ## FAQ
 
@@ -357,8 +343,7 @@ library/plugin call over bounded stdio.
 
 ### Can Studio fall back to the old backend?
 
-No. An unavailable native or plugin capability returns a typed refusal. The
-explicit legacy rollback profile is a direct Python-library feature only.
+No. An unavailable native or plugin capability returns a typed refusal.
 
 ### Can I open an old workspace in place?
 

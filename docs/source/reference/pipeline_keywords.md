@@ -173,7 +173,7 @@ This model-local API is separate from the full multimodal `tuning` API.
 
 The same token has two independent scopes:
 
-- `run(engine="legacy" | "dag-ml" | "native" | "dual")` selects the **pipeline execution backend**;
+- `run(engine="dag-ml" | "native")` selects the **pipeline execution backend**;
 - `finetune_params["engine"]` selects the **model-local HPO/generation
   driver**:
   - `"optuna"` or `"n4m"` request adaptive optimization;
@@ -184,12 +184,8 @@ The full-DAG `tuning["engine"]` also selects an HPO driver. It must never be
 used as an alias for `run.engine`. Likewise, `finetune_params["engine"] =
 "dag-ml"` does not switch the whole run to DAG-ML; it only declares that the
 model-local search space is deterministic and can be represented as native
-DAG-ML generators when the execution backend is already DAG-ML. The accepted
-value `run(engine="dual")` selects only the bounded native-first parity oracle:
-exact floating NumPy `(X, y)` regression, `KFold(shuffle=False)`, and one
-`PLSRegression` model. It validates capability and native OOF evidence before
-starting the temporary explicit legacy oracle, never falls back, and is marked
-partial because every broader shape remains fail-closed.
+DAG-ML generators when the execution backend is already DAG-ML. Explicit and
+ambient `legacy` and `dual` requests are refused.
 
 (canonical-aliases)=
 ### Canonical aliases
@@ -271,7 +267,7 @@ requires:
 - `tuning.score_data` with an explicit score cohort, as a mapping or tuple/list.
 
 All broader forms still fail closed with `DagMLTuningNotImplementedError` or a
-specific validation error. In particular, `engine="legacy"` with `tuning`,
+specific validation error. In particular,
 splitters, branches, dataset loaders, model aliases, non-linear preprocessing
 graphs, and calibration forms that supply their own `calibration_data` inside
 `run()` are not public yet.
@@ -2325,7 +2321,7 @@ Branches receive disjoint subsets of samples.
 **Notes:**
 - Duplication branches are typically followed by `{"merge": "predictions"}` for stacking.
 - Separation branches are typically followed by `{"merge": "concat"}` to reassemble samples.
-- A DAG-ML `by_metadata` model branch followed by `{"merge": "concat"}` can be exported as a `.n4a` bundle. Replaying it requires the same metadata column for every input row, for example `nirs4all.predict(bundle, {"X": X, "metadata": {"site": sites}}, engine="legacy")`; unseen partition values raise an error.
+- A DAG-ML `by_metadata` model branch followed by `{"merge": "concat"}` can be exported as a `.n4a` bundle. Replaying it requires the same metadata column for every input row, for example `nirs4all.predict(bundle, {"X": X, "metadata": {"site": sites}}, engine="dag-ml")`; unseen partition values raise an error.
 - A named duplication branch can also end the pipeline without a merge. With `engine="dag-ml"`, each branch model is trained and scored independently; prediction rows retain their `branch_name`.
 - For a multi-source dataset, `by_source` model branches can end with `{"merge": "auto"}`. DAG-ML trains each source-local model on that source's features and reports its predictions separately. Source names in `steps` must match the dataset's source names.
 
