@@ -11,6 +11,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Public operations and sessions reject `legacy`, `dual` and fallback requests,
+  including ambient engine settings. Remove those settings and use a supported
+  native or DAG profile. Mixed pipelines share one DAG schedule. Their Python
+  controllers and fitted host objects still require Python.
+- Pass IO packages and catalog recipes to `run` or `session`. Use a `stack`
+  recipe for nested OOF stacking and `nirs4all.api.catalog.analyze_numerical`
+  for structured procedures. Trained V3 and V5 SPA recipes accept the active
+  Methods preset. V4 selectors can carry `n_components` in `method_params`.
+  Replay uses the fitted column indices. Retraining fits a new selector.
+
 - In `nirs4all.fit_native_pipeline`, replace the removed keyword
   `methods_hpo_operation=` with `native_hpo_operation=`.
 - Load native training, multimodal controllers and replay through

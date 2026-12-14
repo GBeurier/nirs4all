@@ -2,6 +2,8 @@
 
 Thanks for your interest in contributing!
 
+See [Coding agent instructions](AGENT_OPERATIONS.md) for the owner and test workflow.
+
 ## Getting Started
 
 1. Fork the repository

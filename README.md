@@ -21,7 +21,8 @@
 [Installation](#installation) •
 [Quick Start](#quick-start) •
 [Examples](examples/) •
-[Contributing](CONTRIBUTING.md)
+[Contributing](CONTRIBUTING.md) •
+[Coding agent instructions](AGENT_OPERATIONS.md)
 
 </div>
 

@@ -1,5 +1,7 @@
 # nirs4all: from data to deployed predictions
 
+[Coding agent instructions](https://github.com/GBeurier/nirs4all/blob/main/AGENT_OPERATIONS.md)
+
 <div align="center" style="margin-bottom: 20px;">
 <img src="_static/nirs4all_logo.png" width="300" alt="NIRS4ALL Logo">
 </div>
