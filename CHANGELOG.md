@@ -11,6 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- In `nirs4all.fit_native_pipeline`, replace the removed keyword
+  `methods_hpo_operation=` with `native_hpo_operation=`.
 - Load native training, multimodal controllers and replay through
   `nirs4all_core.methods`. The public `native_methods_hpo_resume_state`
   property reads `native_hpo_resume_state`. Fold evidence uses
