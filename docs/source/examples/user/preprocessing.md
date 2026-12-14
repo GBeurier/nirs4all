@@ -113,7 +113,8 @@ SavitzkyGolay(window_length=11, polyorder=2, deriv=0)
 Multi-resolution analysis and noise reduction:
 
 ```python
-from nirs4all.operators.transforms import Haar, WaveletDenoise
+from n4m.roles import Haar
+from nirs4all.operators.transforms import WaveletDenoise
 
 Haar()  # Haar wavelet transform
 

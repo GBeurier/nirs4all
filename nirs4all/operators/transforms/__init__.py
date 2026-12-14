@@ -9,7 +9,6 @@ from .nirs import (
     PYBASELINES_METHODS,
     SNIP,
     ExtendedMultiplicativeScatterCorrection,
-    Haar,
     MultiplicativeScatterCorrection,
     PyBaselineCorrection,
     ReflectanceToAbsorbance,
@@ -95,7 +94,6 @@ __all__ = [
 
     # NIRS transformations
     "SavitzkyGolay",
-    "Haar",
     "MultiplicativeScatterCorrection",
     "Wavelet",
     "WaveletDenoise",

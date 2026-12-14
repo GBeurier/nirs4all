@@ -156,7 +156,7 @@ CLASS_PATHS: dict[str, str] = {
     "first_derivative": "n4m:preprocessing.derivatives.first_derivative",
     "second_derivative": "n4m:preprocessing.derivatives.second_derivative",
     "derivate_samples": "nirs4all.operators.transforms.scalers.Derivate",
-    "haar_wavelet": "nirs4all.operators.transforms.nirs.Haar",
+    "haar_wavelet": "n4m:preprocessing.wavelets.haar",
     "log_transform": "n4m:preprocessing.scaling.log_transform",
     "normalize_rows": "n4m:preprocessing.scaling.normalize",
     "simple_scale": "n4m:preprocessing.scaling.simple_scale",

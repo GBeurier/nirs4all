@@ -115,6 +115,14 @@ Use generated roles without copy. Replace first_derivative, second_derivative, g
 | `NorrisWilliams` | `preprocessing.derivatives.norris_williams` | Keep gap, segment and delta. Rename deriv to derivative_order. The default centered_gap stencil changes endpoint behavior. Specify formulation="smooth_then_difference" for the previous operation. |
 | `Gaussian` | `preprocessing.smoothing.gaussian` | Keep sigma and order. The default order changes from 2 to 0 (smoothing). |
 
+### Breaking changes to features
+
+The generated role uses the native discrete wavelet layout. Refit downstream models and discard wavelength labels on coefficient axes.
+
+| Removed SDK class | Methods ID | Parameter migration |
+| --- | --- | --- |
+| `Haar` | `preprocessing.wavelets.haar` | Drop copy. Methods returns approximation followed by detail coefficients. The former resampled detail-only output is gone. |
+
 ### Changed
 
 - Fresh SAPS, mixed-effects, WVC and continuum regression results may

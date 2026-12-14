@@ -15312,19 +15312,10 @@
       "description": "Haar wavelet decomposition (Haar)",
       "nodeType": "regular",
       "allowedChildren": [],
-      "defaultParams": {
-        "copy": true
-      },
-      "editableParams": [
-        {
-          "name": "copy",
-          "type": "boolean",
-          "description": "",
-          "default": true
-        }
-      ],
+      "defaultParams": {},
+      "editableParams": [],
       "generationMode": "in-place",
-      "classPath": "nirs4all.operators.transforms.nirs.Haar"
+      "classPath": "n4m:preprocessing.wavelets.haar"
     },
     {
       "id": "log_transform",

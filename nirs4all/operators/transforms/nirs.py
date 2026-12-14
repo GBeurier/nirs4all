@@ -112,19 +112,6 @@ class Wavelet(TransformerMixin, BaseEstimator):
     def _more_tags(self):
         return {"allow_nan": False}
 
-class Haar(Wavelet):
-    """
-    Shortcut to the Wavelet haar transform.
-    """
-
-    _webapp_meta = {
-        "category": "spectral-transforms",
-        "tier": "standard",
-        "tags": ["wavelet", "haar", "frequency-domain"],
-    }
-
-    def __init__(self, *, copy: bool = True):
-        super().__init__("haar", "periodization", copy=copy)
 
 def savgol(
     spectra: np.ndarray,

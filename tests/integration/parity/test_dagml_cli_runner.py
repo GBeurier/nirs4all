@@ -4436,12 +4436,12 @@ def test_multiple_models_fails_loud() -> None:
     Asserts on the dag-ml backend (`run_via_dagml`) directly: the public `nirs4all.run(engine="dag-ml")`
     now wraps it in the cutover fallback (catchable NotImplementedError → legacy), so the loud rejection
     is observable at the backend, not through the fallback-wrapped public `run`."""
-    from n4m.roles import FirstDerivative, Gaussian
+    from n4m.roles import FirstDerivative, Gaussian, Haar
     from sklearn.linear_model import Ridge
     from sklearn.model_selection import ShuffleSplit
     from sklearn.preprocessing import MinMaxScaler
 
-    from nirs4all.operators.transforms import Detrend, Haar, SavitzkyGolay, StandardNormalVariate
+    from nirs4all.operators.transforms import Detrend, SavitzkyGolay, StandardNormalVariate
     from nirs4all.pipeline.dagml.run_backend import run_via_dagml
 
     plain = [

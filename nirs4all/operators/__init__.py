@@ -11,7 +11,6 @@ from .transforms import (
     CropTransformer,
     Derivate,
     Detrend,
-    Haar,
     IdentityTransformer,
     MultiplicativeScatterCorrection,
     ResampleTransformer,
@@ -45,7 +44,6 @@ __all__ = [
     "YOutlierFilter",
 
     # NIRS transformations
-    "Haar",
     "MultiplicativeScatterCorrection",
     "SavitzkyGolay",
     "Wavelet",

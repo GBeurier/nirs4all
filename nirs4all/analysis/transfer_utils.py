@@ -16,9 +16,9 @@ from typing import Any
 
 import numpy as np
 from n4m import roles
-from n4m.roles import FirstDerivative, Gaussian, SecondDerivative
+from n4m.roles import FirstDerivative, Gaussian, Haar, SecondDerivative
 
-from nirs4all.operators.transforms import Detrend, Haar, IdentityTransformer, MultiplicativeScatterCorrection, RobustStandardNormalVariate, SavitzkyGolay, StandardNormalVariate, Wavelet
+from nirs4all.operators.transforms import Detrend, IdentityTransformer, MultiplicativeScatterCorrection, RobustStandardNormalVariate, SavitzkyGolay, StandardNormalVariate, Wavelet
 from nirs4all.operators.transforms.nirs import (
     ExtendedMultiplicativeScatterCorrection as EMSC,
 )

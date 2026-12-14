@@ -149,7 +149,7 @@ For the previous pybaselines profiles, pass the explicit settings below to the g
 | Class | Key Parameters | Description |
 |-------|---------------|-------------|
 | `Wavelet` | `wavelet="haar"`, `mode="periodization"` | Single-level Discrete Wavelet Transform |
-| `Haar` | *(none)* | Shortcut for `Wavelet(wavelet="haar")` |
+| `roles.Haar` | *(none)* | Approximation followed by detail coefficients. Odd lengths repeat the final value. |
 | `WaveletFeatures` | `wavelet="db4"`, `max_level=5`, `n_coeffs_per_level=10` | Extracts statistical features from wavelet decomposition at multiple scales |
 | `WaveletPCA` | `wavelet="db4"`, `max_level=4`, `n_components_per_level=3`, `whiten=True` | Multi-scale PCA on wavelet coefficients for compact multi-resolution representation |
 | `WaveletSVD` | `wavelet="db4"`, `max_level=4`, `n_components_per_level=3` | Multi-scale SVD on wavelet coefficients (no centering, works for sparse data) |

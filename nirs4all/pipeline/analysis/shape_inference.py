@@ -98,7 +98,7 @@ _SHAPE_RULES: dict[str, _ShapeRule] = {
     "CropTransformer": _crop,
     # Wavelets
     "Wavelet": _wavelet,
-    "Haar": _wavelet,
+    "Haar": lambda samples, features, params: (samples, features + features % 2),
 }
 
 

@@ -40,10 +40,10 @@ except ImportError:
     HAS_XGBOOST = False
 
 # NIRS4All imports
-from n4m.roles import FirstDerivative
+from n4m.roles import FirstDerivative, Haar
 
 import nirs4all
-from nirs4all.operators.transforms import Haar, MultiplicativeScatterCorrection, StandardNormalVariate
+from nirs4all.operators.transforms import MultiplicativeScatterCorrection, StandardNormalVariate
 from nirs4all.visualization.predictions import PredictionAnalyzer
 
 # Parse command-line arguments

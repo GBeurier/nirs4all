@@ -30,7 +30,7 @@ import matplotlib.pyplot as plt
 
 # Third-party imports
 import numpy as np
-from n4m.roles import Gaussian
+from n4m.roles import Gaussian, Haar
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.model_selection import ShuffleSplit
 from sklearn.preprocessing import MinMaxScaler
@@ -39,7 +39,7 @@ from sklearn.preprocessing import MinMaxScaler
 import nirs4all
 from nirs4all.data import DatasetConfigs
 from nirs4all.data.predictions import Predictions
-from nirs4all.operators.transforms import Haar, SavitzkyGolay, StandardNormalVariate
+from nirs4all.operators.transforms import SavitzkyGolay, StandardNormalVariate
 from nirs4all.visualization.predictions import PredictionAnalyzer
 from nirs4all.workspace import get_active_workspace
 

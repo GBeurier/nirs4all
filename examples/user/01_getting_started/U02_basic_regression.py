@@ -27,7 +27,7 @@ Difficulty: ★★☆☆☆
 import argparse
 
 import matplotlib.pyplot as plt
-from n4m.roles import FirstDerivative, Gaussian
+from n4m.roles import FirstDerivative, Gaussian, Haar
 
 # Third-party imports
 from sklearn.cross_decomposition import PLSRegression
@@ -36,7 +36,7 @@ from sklearn.preprocessing import MinMaxScaler
 
 # NIRS4All imports
 import nirs4all
-from nirs4all.operators.transforms import Detrend, Haar, SavitzkyGolay
+from nirs4all.operators.transforms import Detrend, SavitzkyGolay
 from nirs4all.visualization.predictions import PredictionAnalyzer
 
 # Parse command-line arguments

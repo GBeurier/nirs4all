@@ -35,7 +35,8 @@ class TestInferOutputShape:
 
     def test_wavelet_halves_per_level(self):
         assert infer_output_shape("Wavelet", {"level": 2}, 10, 512) == (10, 128)
-        assert infer_output_shape("Haar", {}, 10, 512) == (10, 256)
+        assert infer_output_shape("Haar", {}, 10, 512) == (10, 512)
+        assert infer_output_shape("Haar", {}, 10, 511) == (10, 512)
 
     def test_unknown_operator_returns_none(self):
         assert infer_output_shape("SomeFutureOperator", {}, 10, 500) is None
