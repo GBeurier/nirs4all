@@ -2,6 +2,7 @@
 
 import numpy as np
 import pytest
+from n4m import roles
 
 
 @pytest.fixture
@@ -95,31 +96,26 @@ class TestNormalize:
     """Tests for Normalize (l-norm and min-max) transform."""
 
     def test_output_shape(self, spectra):
-        from nirs4all.operators.transforms.scalers import Normalize
-        norm = Normalize()
+        norm = roles.Normalize()
         Xt = norm.fit_transform(spectra)
         assert Xt.shape == spectra.shape
 
     def test_user_defined_range(self, spectra):
-        from nirs4all.operators.transforms.scalers import Normalize
-        norm = Normalize(feature_range=(0.0, 1.0))
+        norm = roles.Normalize(feature_min=0.0, feature_max=1.0)
         Xt = norm.fit_transform(spectra)
         # Each feature should be in [0, 1]
         assert np.all(Xt >= -1e-10)
         assert np.all(Xt <= 1.0 + 1e-10)
 
     def test_output_is_finite(self, spectra):
-        from nirs4all.operators.transforms.scalers import Normalize
-        norm = Normalize()
+        norm = roles.Normalize()
         Xt = norm.fit_transform(spectra)
         assert np.all(np.isfinite(Xt))
 
-    def test_inverse_transform_roundtrip(self, spectra):
-        from nirs4all.operators.transforms.scalers import Normalize
-        norm = Normalize(feature_range=(0.0, 1.0))
+    def test_range_matches_column_extrema(self, spectra):
+        norm = roles.Normalize(feature_min=0.0, feature_max=1.0)
         Xt = norm.fit_transform(spectra)
-        X_back = norm.inverse_transform(Xt)
-        np.testing.assert_allclose(X_back, spectra, atol=1e-10)
+        np.testing.assert_allclose(Xt, (spectra - spectra.min(axis=0)) / np.ptp(spectra, axis=0), atol=1e-10)
 
 class TestDerivate:
     """Tests for Derivate (nth-order gradient derivative) transform."""
@@ -153,22 +149,19 @@ class TestSimpleScale:
     """Tests for SimpleScale (min-max per-sample) transform."""
 
     def test_output_shape(self, spectra):
-        from nirs4all.operators.transforms.scalers import SimpleScale
-        ss = SimpleScale()
+        ss = roles.SimpleScale()
         Xt = ss.fit_transform(spectra)
         assert Xt.shape == spectra.shape
 
     def test_output_is_finite(self, spectra):
-        from nirs4all.operators.transforms.scalers import SimpleScale
-        ss = SimpleScale()
+        ss = roles.SimpleScale()
         Xt = ss.fit_transform(spectra)
         assert np.all(np.isfinite(Xt))
 
     def test_fit_then_transform_consistent(self, spectra):
-        from nirs4all.operators.transforms.scalers import SimpleScale
-        ss = SimpleScale()
+        ss = roles.SimpleScale()
         Xt1 = ss.fit_transform(spectra)
-        ss2 = SimpleScale()
+        ss2 = roles.SimpleScale()
         ss2.fit(spectra)
         Xt2 = ss2.transform(spectra)
         np.testing.assert_array_equal(Xt1, Xt2)

@@ -68,6 +68,19 @@ Use `from n4m import roles` and pass the generated roles to `sample_augmentation
 | `TruncatedPeakAugmenter` | `augmentation.edge_artifacts.truncated_peak` | Split amplitude_range and width_range into amplitude_min, amplitude_max and width_min, width_max. Default peak_probability is 0.5. |
 | `EdgeArtifactsAugmenter` | `augmentation.edge_artifacts.edge_artifacts` | Keep the named parameters. |
 
+### Breaking changes to scaling
+
+Drop copy for all Methods roles. Use fit_transform on the matching role in place of baseline, spl_norml, norml or log_transform. For matrix-wide norml bounds other than (-1, 1), reshape the matrix into one column before scaling and restore its shape afterwards. Native roles expose forward processing only. Inverse transforms and partial_fit are unavailable. Fit on training data before applying to held-out rows.
+
+| Removed SDK class | Methods ID | Parameter migration |
+| --- | --- | --- |
+| `LocalStandardNormalVariate` | `preprocessing.scatter.local_snv` | Rename constant_values to constant_value. Keep window and pad_mode. |
+| `AreaNormalization` | `preprocessing.scatter.area_normalization` | Keep method. |
+| `Baseline` | `preprocessing.scaling.baseline` | No parameters. |
+| `Normalize` | `preprocessing.scaling.normalize` | Split feature_range into feature_min and feature_max. The default pair selects column L2. |
+| `SimpleScale` | `preprocessing.scaling.simple_scale` | No parameters. |
+| `LogTransform` | `preprocessing.scaling.log_transform` | Use numeric base (0 for natural log), offset, auto_offset and min_value. |
+
 ### Changed
 
 - Fresh SAPS, mixed-effects, WVC and continuum regression results may

@@ -56,7 +56,7 @@ All NIRS4ALL transformers follow the sklearn TransformerMixin pattern and can be
 | `SNV` (StandardNormalVariate) | Row-wise normalization: subtract mean, divide by std | General scatter correction |
 | `MSC` (MultiplicativeScatterCorrection) | Reference-based correction for multiplicative effects | When reference spectrum available |
 | `RSNV` (RobustStandardNormalVariate) | Outlier-resistant SNV variant | Noisy/heterogeneous samples |
-| `LSNV` (LocalStandardNormalVariate) | Window-based local SNV | Heterogeneous materials |
+| `roles.LSNV` | Window-based local SNV | Heterogeneous materials |
 
 #### Derivatives
 
@@ -82,10 +82,10 @@ All NIRS4ALL transformers follow the sklearn TransformerMixin pattern and can be
 | Operator | Description | Typical Use |
 |----------|-------------|-------------|
 | `Detrend` | Remove linear/polynomial baseline | Baseline slope removal |
-| `Baseline` | Subtract per-feature mean | Simple offset removal |
-| `Normalize` | Scale to range or L2 norm | Intensity standardization |
-| `SimpleScale` | Min-max scaling per feature | Bounded [0,1] range |
-| `LogTransform` | Logarithmic transformation | Convert reflectance to pseudo-absorbance |
+| `roles.BaselineCenter` | Subtract per-feature mean | Simple offset removal |
+| `roles.Normalize` | Scale to range or L2 norm | Intensity standardization |
+| `roles.SimpleScale` | Min-max scaling per feature | Bounded [0,1] range |
+| `roles.LogTransform` | Logarithmic transformation | Convert reflectance to pseudo-absorbance |
 
 #### Wavelets & Advanced
 

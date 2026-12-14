@@ -2,10 +2,11 @@
 
 import numpy as np
 import pytest
+from n4m import roles
 from sklearn.preprocessing import MinMaxScaler
 
 from nirs4all.operators.transforms.feature_selection import CARS
-from nirs4all.operators.transforms.scalers import Derivate, Normalize, RobustStandardNormalVariate, SimpleScale, StandardNormalVariate, derivate, norml, spl_norml
+from nirs4all.operators.transforms.scalers import Derivate, RobustStandardNormalVariate, StandardNormalVariate, derivate
 from nirs4all.operators.transforms.signal_conversion import ToAbsorbance
 
 
@@ -49,39 +50,34 @@ def test_functional_normalize_maps_matrix_extrema_to_requested_bounds(bounds):
     """OPO-12: preserve the matrix-wide functional range contract."""
     X = np.array([[2., 4.], [8., 10.]])
     expected = bounds[0] + (bounds[1] - bounds[0]) * (X - 2) / 8
-    np.testing.assert_allclose(norml(X, feature_range=bounds), expected)
+    op = roles.Normalize(feature_min=bounds[0], feature_max=bounds[1])
+    np.testing.assert_allclose(op.fit_transform(X.reshape(-1, 1)).reshape(X.shape), expected)
 
 
 def test_normalize_set_params_refits_using_current_range():
-    """OPO-13: constructor-derived state cannot defeat sklearn tuning."""
     X = np.array([[2., 0., 4.], [8., 0., 4.], [10., 0., 4.]])
-    operator = Normalize().set_params(feature_range=(0, 1))
-    assert operator.user_defined
+    operator = roles.Normalize().set_params(feature_min=0, feature_max=1)
     np.testing.assert_allclose(operator.fit_transform(X), MinMaxScaler().fit_transform(X))
-    operator.set_params(feature_range=(-1, 1))
-    assert not operator.user_defined
+    operator.set_params(feature_min=-1, feature_max=1)
     norms = np.linalg.norm(X, axis=0)
     np.testing.assert_allclose(operator.fit_transform(X), X / np.where(norms == 0, 1., norms))
 
 
-@pytest.mark.parametrize("transformer", [Normalize, SimpleScale, lambda: Normalize((0, 1))])
-def test_constant_columns_are_finite_and_inverse_roundtrips_held_out(transformer):
-    """OPO-14: columns that were constant during calibration stay usable."""
+@pytest.mark.parametrize("operator", [roles.SimpleScale(), roles.Normalize(feature_min=0, feature_max=1)])
+def test_constant_columns_are_finite_on_held_out_data(operator):
     training = np.array([[2., 0., 4.], [8., 0., 4.], [10., 0., 4.]])
-    operator = transformer().fit(training)
-    corrected = operator.transform(training)
-    assert np.isfinite(corrected).all()
     held_out = np.array([[3., 1., 5.]])
-    np.testing.assert_allclose(operator.inverse_transform(operator.transform(held_out)), held_out)
-    if isinstance(operator, SimpleScale) or operator.user_defined:
-        np.testing.assert_allclose(corrected, MinMaxScaler().fit_transform(training))
+    reference = MinMaxScaler().fit(training)
+    np.testing.assert_allclose(operator.fit_transform(training), reference.transform(training))
+    np.testing.assert_allclose(operator.transform(held_out), reference.transform(held_out))
 
 
-def test_functional_normalizers_handle_constant_and_zero_columns():
-    X = np.array([[2., 0., 4.], [8., 0., 4.]])
-    assert np.isfinite(norml(X)).all()
-    np.testing.assert_allclose(spl_norml(X), MinMaxScaler().fit_transform(X))
-    np.testing.assert_array_equal(norml(np.ones((3, 2)), feature_range=(2, 4)), np.full((3, 2), 2.))
+def test_scatter_and_baseline_references():
+    x = np.random.default_rng(42).uniform(size=(20, 128))
+    np.testing.assert_allclose(roles.BaselineCenter().fit(x[:16]).transform(x[16:]), x[16:] - x[:16].mean(axis=0))
+    np.testing.assert_allclose(roles.AreaNormalization().fit_transform(x), x / x.sum(axis=1, keepdims=True))
+    windows = np.lib.stride_tricks.sliding_window_view(np.pad(x, ((0, 0), (5, 5)), mode="reflect"), 11, axis=1)
+    np.testing.assert_allclose(roles.LSNV().fit_transform(x), (x - windows.mean(axis=2)) / windows.std(axis=2), atol=1e-11)
 
 
 @pytest.mark.parametrize("target_scale", [1e-3, 1e-5, 1e-9])

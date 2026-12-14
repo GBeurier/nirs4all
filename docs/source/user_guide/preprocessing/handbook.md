@@ -171,10 +171,10 @@ scaler = MinMaxScaler(feature_range=(0, 1))
 Already handled by SNV, but can also use:
 
 ```python
-from nirs4all.operators.transforms import Normalize
+from n4m import roles
 
 # Vector normalization (L2 norm)
-norm = Normalize(feature_range=(-1, 1))
+norm = roles.Normalize()
 ```
 
 ## Preprocessing Order

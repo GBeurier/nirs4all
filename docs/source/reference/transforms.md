@@ -50,18 +50,20 @@ Use these operators with the nirs4all Python library. For recipes based on metho
 
 ---
 
+Generated roles use `from n4m import roles`. Pass instances directly to your pipeline.
+
 ## Scatter Correction and Normalization
 
 | Class | Key Parameters | Description |
 |-------|---------------|-------------|
 | `StandardNormalVariate` (alias: `SNV`) | `axis=1`, `with_mean=True`, `with_std=True`, `ddof=0` | Row-wise centering and scaling to remove scatter effects |
-| `LocalStandardNormalVariate` | `window=11`, `pad_mode="reflect"` | Per-sample local normalization with a sliding window along features |
+| `roles.LSNV` | `window=11`, `pad_mode="reflect"` | Per-sample local normalization with a sliding window along features |
 | `RobustStandardNormalVariate` (alias: `RNV`) | `axis=1`, `with_center=True`, `with_scale=True`, `k=1.4826` | Robust centering (median) and scaling (MAD) per sample |
 | `MultiplicativeScatterCorrection` (alias: `MSC`) | `scale=True` | Corrects scatter by regressing each spectrum against the mean reference |
 | `ExtendedMultiplicativeScatterCorrection` (alias: `EMSC`) | `degree=2`, `scale=True` | MSC extended with polynomial terms to model chemical and physical scatter |
-| `AreaNormalization` | `method="sum"` | Normalizes each spectrum by its total area; method: `"sum"`, `"abs_sum"`, `"trapz"` |
-| `Normalize` | `feature_range=(-1, 1)` | Range normalization or linalg normalization when range is `(-1, 1)` |
-| `SimpleScale` | *(none)* | Column-wise min-max scaling to [0, 1] |
+| `roles.AreaNormalization` | `method="sum"` | Normalizes each spectrum by its total area; method: `"sum"`, `"abs_sum"`, `"trapz"` |
+| `roles.Normalize` | `feature_min=-1, feature_max=1` | Range normalization or linalg normalization when range is `(-1, 1)` |
+| `roles.SimpleScale` | *(none)* | Column-wise min-max scaling to [0, 1] |
 
 ---
 
@@ -92,7 +94,7 @@ Use these operators with the nirs4all Python library. For recipes based on metho
 
 | Class | Key Parameters | Description |
 |-------|---------------|-------------|
-| `Baseline` | *(none)* | Removes the column-wise mean baseline from each spectrum |
+| `roles.BaselineCenter` | *(none)* | Removes the column-wise mean baseline from each spectrum |
 | `Detrend` | `bp=0` | Removes linear trend using `scipy.signal.detrend`; `bp` sets breakpoints |
 
 ### pybaselines Wrappers
@@ -136,7 +138,7 @@ All baseline correction classes below wrap the [pybaselines](https://pybaselines
 | `FromAbsorbance` | `target_type="reflectance"` | Converts absorbance back to reflectance or transmittance via 10^(-A) |
 | `SignalTypeConverter` | `source_type="reflectance"`, `target_type="absorbance"`, `epsilon=1e-10` | General-purpose converter that auto-determines the conversion path |
 | `KubelkaMunk` | `source_type="reflectance"`, `epsilon=1e-10` | Kubelka-Munk transformation for diffuse reflectance: F(R) = (1-R)^2 / (2R) |
-| `LogTransform` | `base=e`, `offset=0.0`, `auto_offset=True`, `min_value=1e-8` | Elementwise logarithm with automatic handling of zeros/negatives |
+| `roles.LogTransform` | `base=0 (natural log)`, `offset=0.0`, `auto_offset=True`, `min_value=1e-8` | Elementwise logarithm with automatic handling of zeros/negatives |
 | `PercentToFraction` | *(none)* | Divides by 100 to convert percentage values to fractional [0, 1] range |
 | `FractionToPercent` | *(none)* | Multiplies by 100 to convert fractional values to percentage range |
 
@@ -202,7 +204,7 @@ Educational SNV example: `[1, 2, 3]` and `[3, 5, 7]` both become approximately
 
 **Scatter correction.** `StandardNormalVariate` uses each row's mean and
 standard deviation; it does not estimate the population mean spectrum.
-`LocalStandardNormalVariate` uses local windows and can alter peak contrast
+`roles.LSNV` uses local windows and can alter peak contrast
 at window boundaries. `RobustStandardNormalVariate` substitutes median and
 MAD, reducing the influence of spikes on normalization. MSC learns the mean
 training spectrum and corrects each row using a fitted offset and slope.

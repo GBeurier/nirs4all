@@ -15,6 +15,7 @@ from itertools import combinations, permutations
 from typing import Any
 
 import numpy as np
+from n4m import roles
 
 from nirs4all.operators.transforms import (
     Detrend,
@@ -28,9 +29,6 @@ from nirs4all.operators.transforms import (
     SecondDerivative,
     StandardNormalVariate,
     Wavelet,
-)
-from nirs4all.operators.transforms.nirs import (
-    AreaNormalization,
 )
 from nirs4all.operators.transforms.nirs import (
     ExtendedMultiplicativeScatterCorrection as EMSC,
@@ -218,7 +216,7 @@ def get_base_preprocessings() -> dict[str, Any]:
         "gaussian": Gaussian(order=1, sigma=2),
         "gaussian2": Gaussian(order=2, sigma=2),
         "emsc": EMSC(),
-        "area_norm": AreaNormalization(),
+        "area_norm": roles.AreaNormalization(),
         "wav_sym5": Wavelet("sym5"),
         "wav_coif3": Wavelet("coif3"),
         "identity": IdentityTransformer(),

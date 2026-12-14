@@ -8,35 +8,23 @@ from .filters import (
     YOutlierFilter,
 )
 from .transforms import (
-    # Signal processing
-    Baseline,
-    # Features
     CropTransformer,
-    # Scalers
     Derivate,
     Detrend,
     Gaussian,
-    # NIRS transformations
     Haar,
-    # Sklearn aliases
     IdentityTransformer,
-    LocalStandardNormalVariate,
     MultiplicativeScatterCorrection,
-    Normalize,
     ResampleTransformer,
     RobustStandardNormalVariate,
     SavitzkyGolay,
-    SimpleScale,
     StandardNormalVariate,
     Wavelet,
-    baseline,
     derivate,
     detrend,
     gaussian,
     msc,
-    norml,
     savgol,
-    spl_norml,
     wavelet_transform,
 )
 
@@ -69,17 +57,11 @@ __all__ = [
 
     # Scalers
     "Derivate",
-    "Normalize",
-    "SimpleScale",
     "derivate",
-    "norml",
-    "spl_norml",
 
     # Signal processing
-    "Baseline",
     "Detrend",
     "Gaussian",
-    "baseline",
     "detrend",
     "gaussian",
 
@@ -91,5 +73,4 @@ __all__ = [
     "IdentityTransformer",
     "StandardNormalVariate",
     "RobustStandardNormalVariate",
-    "LocalStandardNormalVariate"
 ]

@@ -348,19 +348,10 @@
       "description": "Polynomial baseline correction (Baseline)",
       "nodeType": "regular",
       "allowedChildren": [],
-      "defaultParams": {
-        "copy": true
-      },
-      "editableParams": [
-        {
-          "name": "copy",
-          "type": "boolean",
-          "description": "",
-          "default": true
-        }
-      ],
+      "defaultParams": {},
+      "editableParams": [],
       "generationMode": "in-place",
-      "classPath": "nirs4all.operators.transforms.signal.Baseline"
+      "classPath": "n4m:preprocessing.scaling.baseline"
     },
     {
       "id": "detrend",
@@ -605,60 +596,45 @@
     },
     {
       "id": "normalize_rows",
-      "label": "Normalize Rows",
+      "label": "Normalize Columns",
       "shortName": "Normalize",
       "subcategoryId": "nirs_scalers",
-      "description": "Row-wise normalization across wavelengths",
+      "description": "Column L2 normalization or per-feature range scaling",
       "nodeType": "regular",
       "allowedChildren": [],
       "defaultParams": {
-        "feature_range": [
-          -1,
-          1
-        ],
-        "copy": true
+        "feature_min": -1,
+        "feature_max": 1
       },
       "editableParams": [
         {
-          "name": "feature_range",
-          "type": "array",
+          "name": "feature_min",
+          "type": "integer",
           "description": "",
-          "default": [
-            -1,
-            1
-          ]
+          "default": -1
         },
         {
-          "name": "copy",
-          "type": "boolean",
+          "name": "feature_max",
+          "type": "integer",
           "description": "",
-          "default": true
+          "default": 1
         }
       ],
       "generationMode": "in-place",
-      "classPath": "nirs4all.operators.transforms.scalers.Normalize"
+      "classPath": "n4m:preprocessing.scaling.normalize"
     },
     {
       "id": "simple_scale",
       "label": "Simple Scale",
       "shortName": "SimpleScale",
       "subcategoryId": "nirs_scalers",
-      "description": "Scale by constant factors (SimpleScale)",
+      "description": "Scale columns to the unit interval",
       "nodeType": "regular",
       "allowedChildren": [],
-      "defaultParams": {
-        "copy": true
-      },
-      "editableParams": [
-        {
-          "name": "copy",
-          "type": "boolean",
-          "description": "",
-          "default": true
-        }
-      ],
+      "defaultParams": {},
+      "editableParams": [],
       "generationMode": "in-place",
-      "classPath": "nirs4all.operators.transforms.scalers.SimpleScale"
+      "classPath": "n4m:preprocessing.scaling.simple_scale"
     },
     {
       "id": "batch_prediction",
@@ -15359,24 +15335,23 @@
       "nodeType": "regular",
       "allowedChildren": [],
       "defaultParams": {
-        "base": 2.718281828459045,
-        "offset": 0.0,
+        "base": 0,
+        "offset": 0,
         "auto_offset": true,
-        "min_value": 1e-08,
-        "copy": true
+        "min_value": 1e-08
       },
       "editableParams": [
         {
           "name": "base",
-          "type": "number",
+          "type": "integer",
           "description": "",
-          "default": 2.718281828459045
+          "default": 0
         },
         {
           "name": "offset",
-          "type": "number",
+          "type": "integer",
           "description": "",
-          "default": 0.0
+          "default": 0
         },
         {
           "name": "auto_offset",
@@ -15389,16 +15364,10 @@
           "type": "number",
           "description": "",
           "default": 1e-08
-        },
-        {
-          "name": "copy",
-          "type": "boolean",
-          "description": "",
-          "default": true
         }
       ],
       "generationMode": "in-place",
-      "classPath": "nirs4all.operators.transforms.nirs.LogTransform"
+      "classPath": "n4m:preprocessing.scaling.log_transform"
     },
     {
       "id": "wavelet_transform",

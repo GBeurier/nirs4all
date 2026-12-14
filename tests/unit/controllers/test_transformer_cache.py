@@ -10,6 +10,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import MagicMock
 
 import numpy as np
+from n4m import roles
 from sklearn.base import BaseEstimator, TransformerMixin
 from sklearn.preprocessing import MinMaxScaler, StandardScaler
 
@@ -967,8 +968,7 @@ class TestStatelessDetection:
 
     def test_is_stateless_true_for_lsnv(self):
         """LSNV (LocalStandardNormalVariate) is stateless."""
-        from nirs4all.operators.transforms.scalers import LocalStandardNormalVariate
-        op = LocalStandardNormalVariate()
+        op = roles.LSNV()
         assert TransformerMixinController._is_stateless(op)
 
     def test_is_stateless_true_for_rsnv(self):

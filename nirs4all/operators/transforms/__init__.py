@@ -8,18 +8,15 @@ from .features import CropTransformer, FlattenPreprocessing, ResampleTransformer
 from .nirs import (
     BEADS,
     IASLS,
-    # Baseline correction
     PYBASELINES_METHODS,
     SNIP,
     AirPLS,
-    AreaNormalization,
     ArPLS,
     ASLSBaseline,
     ExtendedMultiplicativeScatterCorrection,
     FirstDerivative,
     Haar,
     IModPoly,
-    LogTransform,
     ModPoly,
     MultiplicativeScatterCorrection,
     PyBaselineCorrection,
@@ -32,7 +29,6 @@ from .nirs import (
     WaveletPCA,
     WaveletSVD,
     first_derivative,
-    log_transform,
     msc,
     pybaseline_correction,
     reflectance_to_absorbance,
@@ -64,18 +60,7 @@ from .resampler import Resampler
 
 # Import scalers (including local aliases such as IdentityTransformer and
 # RobustNormalVariate which are defined in the scalers module)
-from .scalers import (
-    Derivate,
-    IdentityTransformer,
-    LocalStandardNormalVariate,
-    Normalize,
-    RobustStandardNormalVariate,
-    SimpleScale,
-    StandardNormalVariate,
-    derivate,
-    norml,
-    spl_norml,
-)
+from .scalers import Derivate, IdentityTransformer, RobustStandardNormalVariate, StandardNormalVariate, derivate
 from .sequence import SequenceSummary
 
 # Common shorthand aliases used throughout docs, examples, and README
@@ -83,7 +68,7 @@ SNV = StandardNormalVariate
 RNV = RobustStandardNormalVariate
 MSC = MultiplicativeScatterCorrection
 EMSC = ExtendedMultiplicativeScatterCorrection
-from .signal import Baseline, Detrend, Gaussian, baseline, detrend, gaussian
+from .signal import Detrend, Gaussian, detrend, gaussian
 from .signal_conversion import (
     FractionToPercent,
     FromAbsorbance,
@@ -116,7 +101,6 @@ __all__ = [
     "IdentityTransformer",  # sklearn.preprocessing.FunctionTransformer alias
     "StandardNormalVariate",
     "SNV",
-    "LocalStandardNormalVariate",
     "RobustStandardNormalVariate",
     "RNV",
     "MSC",
@@ -135,10 +119,8 @@ __all__ = [
     "savgol",
     "msc",
     "wavelet_transform",
-    "LogTransform",
     "FirstDerivative",
     "SecondDerivative",
-    "log_transform",
     "first_derivative",
     "second_derivative",
     "ReflectanceToAbsorbance",
@@ -156,22 +138,15 @@ __all__ = [
     "RollingBall",
     "IASLS",
     "BEADS",
-    "AreaNormalization",
     "ExtendedMultiplicativeScatterCorrection",
 
     # Scalers
-    "Normalize",
     "Derivate",
-    "SimpleScale",
-    "norml",
     "derivate",
-    "spl_norml",
 
     # Signal processing
-    "Baseline",
     "Detrend",
     "Gaussian",
-    "baseline",
     "detrend",
     "gaussian",
 
