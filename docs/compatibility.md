@@ -47,7 +47,7 @@ the `kernel_pls` band, not the cross-engine default.
 | PLS rmse / r2 (pipeline score) | ~`7e-6` | `_conformance_helpers.py:57-60` |
 | PLS per-sample y_pred | ~`1.1e-4` | `_conformance_helpers.py:62-65` |
 | y_processing-inverse per-sample y_pred | ~`6e-4` | `_conformance_helpers.py:62-65` |
-| FirstDerivative-amplified PLS y_pred | ~`3.45e-3` | `test_conformance_dual_engine.py:217-218` |
+| FirstDerivative-amplified PLS y_pred | ~`3.508e-3` | `test_conformance_dual_engine.py::test_dual_engine_conformance` |
 | n4m kernel PLS vs sklearn (same language) | <`1e-9` | `tests/unit/operators/methods/test_n4m_ops.py:169` |
 | n4m kernel SNV vs sklearn (same language) | `1e-12` | `test_n4m_ops.py:120,130` |
 
@@ -61,7 +61,7 @@ the `kernel_pls` band, not the cross-engine default.
 | `per_case_tight` | cross-impl pipeline | score | **1e-3** | ~7e-6 | case `metric_tolerances` (`baseline_vertical_slice`: rmse **and** r2), bound live by `_authority._validate_per_case_tight_band` |
 | `cross_impl_score` | cross-impl pipeline | score (rmse/r2/acc) | **1e-3** | ~7e-6 | `_conformance_helpers.py:60` |
 | `cross_impl_ypred` | cross-impl pipeline | prediction (per-sample) | **1e-3** | ~6e-4 | `_conformance_helpers.py:65` |
-| `cross_impl_ypred_firstderiv` | cross-impl pipeline | prediction (per-sample) | **5e-3** (guarded) | ~3.45e-3 | `test_conformance_dual_engine.py:244-251`, under `assert_same_winner` |
+| `cross_impl_ypred_firstderiv` | cross-impl pipeline | prediction (per-sample) | **5e-3** (guarded) | ~3.508e-3 | `test_conformance_dual_engine.py::test_dual_engine_conformance`, under `assert_same_winner` |
 | `classification_label` | any | class_label | **0 / exact** | exact | `parity_oracle.v1.json:21-27` |
 | `n/a_semantic` | — | — | — | — | Tier-2/3 permanent divergence; never compared by tolerance |
 | `n/a_rng` | — | — | — | — | Tier-3 RNG nondeterministic; **never** masked by tolerance |
@@ -88,12 +88,11 @@ the `kernel_pls` band, not the cross-engine default.
   noise, not a correctness gap, so `1e-9` here would spuriously fail every PLS
   case. `cross_impl_score` (`:60`) governs scores; `cross_impl_ypred` (`:65`)
   governs per-sample y_pred.
-- **`5e-3` (`cross_impl_ypred_firstderiv`)** is a *guarded* relaxation for 6
-  cases (§C.3) whose winning pipeline carries FirstDerivative preprocessing that
-  amplifies the same PLS Rust-vs-sklearn noise to ~`3.45e-3`. It is only valid
-  **under `assert_same_winner`** — the engines must pick the identical winning
-  variant first (`test_conformance_dual_engine.py:457-462`), so the relaxation can
-  never mask a selection divergence.
+- **`5e-3` (`cross_impl_ypred_firstderiv`)** applies only after
+  `assert_same_winner` checks the selected recipe. With SNV followed by
+  FirstDerivative and PLS, storing intermediate channels at float32 versus
+  float64 changes predictions by up to `3.508e-3` on the regression fixture.
+  Section C.3 describes the direct reference checks.
 - **`0` / exact** governs classification class labels (`classification_label`).
 - **`n/a_*`** marks the paths that are **never** tolerance-compared: Tier-2/3
   permanent semantic divergences (`n/a_semantic`) and RNG-nondeterministic cases
@@ -232,23 +231,36 @@ Closed on 2026-07-02:
 | `aggregation_classification_vote` | moved to the repeated multiclass `classification` fixture and aggregates by `Sample_ID` |
 | `refit_params_use_all_partitions` | remains a separate step-level parity gap; it is not registered as an `EXPECTED_REFUSAL` conformance case |
 
-### C.3 `Y_PRED_TOL_OVERRIDES` (6) — band `cross_impl_ypred_firstderiv` (5e-3, guarded)
+### C.3 FirstDerivative prediction checks
 
-**Not divergences.** Same-winner FirstDerivative-amplified PLS Rust-vs-sklearn
-per-sample noise relaxed to `5e-3`, valid **only** under `assert_same_winner`
-(score parity still holds at the default `1e-3`). Source:
-`test_conformance_dual_engine.py:244-251`.
+`Y_PRED_TOL_OVERRIDES` lists five cases that use the `5e-3` prediction band
+after `assert_same_winner`. They are `generator_or_with_pick`,
+`generator_cartesian_stages`, `generator_cartesian_with_param_range`,
+`generator_or_pick_requires` and `generator_or_pick_mutex3`.
 
-`generator_or_with_pick`, `generator_cartesian_stages`,
-`generator_cartesian_with_param_range`, `generator_or_pick_requires`,
-`generator_cartesian_pick`, `generator_or_pick_mutex3`.
+In the generated cases listed in `test_dual_engine_conformance`, a winning
+`SNV>1stDer` or `SNV>1stDer>Detr` chain also requires the same winner and
+the same score tolerance. Before applying the derivative band, the test
+compares every prediction against a direct fit at each engine's storage
+precision. The absolute bound is `1e-8`, except for the float32 chain ending
+in batch-sensitive SciPy detrending, where it is `1e-4`.
 
-### C.4 `SAME_WINNER_CASES` (~22) — selection-agreement guard
+In `baseline_detrend_firstderiv_gbr` the two precisions change tree splits.
+The test checks both refits by sample against separate gradient boosting
+references and replays the mixed Core archive.
 
-Multi-variant generator/constraint cases that must select the **identical**
-winning variant (by `config_name`) on both engines — the engine-level companion
-to the DSL-level survivor-set lock in `test_generators_conformance_extra.py`. Not
-a divergence axis. Source: `test_conformance_dual_engine.py:265-300`.
+### C.4 Selection checks
+
+`SAME_WINNER_CASES` in `test_conformance_dual_engine.py` locks the winning
+`config_name` across engines. The survivor sets are checked separately in
+`test_generators_conformance_extra.py`.
+
+For `generator_cartesian_pick`, the historical oracle pools 39 validation
+predictions. DAG-ML averages repeated predictions for each of the 38 physical
+samples before scoring. The two criteria select different chains on this
+fixture. `_assert_cartesian_selection` reconstructs all six validation scores
+from training data, checks the selected refit and compares its held-out
+predictions by sample against a direct fit.
 
 ### C.5 `NUM_PREDICTIONS_DIVERGENCE` (2)
 

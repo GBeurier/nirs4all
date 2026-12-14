@@ -150,9 +150,10 @@
       "metric_class": "prediction",
       "abs_tol": 0.005,
       "rel_tol": 0.0,
-      "measured_ceiling": 0.00345,
+      "measured_ceiling": 0.003508,
       "guard": "assert_same_winner",
-      "enforced_at": "tests/integration/parity/test_conformance_dual_engine.py:Y_PRED_TOL_OVERRIDES"
+      "enforced_at": "tests/integration/parity/test_conformance_dual_engine.py:Y_PRED_TOL_OVERRIDES",
+      "note": "Selected SNV and FirstDerivative chains in test_dual_engine_conformance also use this band after checking direct predictions at each storage precision. The cartesian pair case uses independent OOF scores and refit predictions instead."
     },
     {
       "band_id": "classification_label",
@@ -315,12 +316,6 @@
       "guard": "assert_same_winner"
     },
     {
-      "case": "generator_cartesian_pick",
-      "band": "cross_impl_ypred_firstderiv",
-      "abs_tol": 0.005,
-      "guard": "assert_same_winner"
-    },
-    {
       "case": "generator_or_pick_mutex3",
       "band": "cross_impl_ypred_firstderiv",
       "abs_tol": 0.005,
@@ -338,7 +333,6 @@
     "generator_cartesian_stages",
     "generator_or_then_pick",
     "generator_or_then_arrange",
-    "generator_cartesian_pick",
     "generator_cartesian_count_seed",
     "generator_or_count_seed",
     "generator_or_weights_count_seed",
