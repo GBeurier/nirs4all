@@ -378,7 +378,7 @@ def _native_dsl(dsl: dict[str, Any], steps: list[Any], envelope: dict[str, Any],
 
     native = copy.deepcopy(dsl)
     if "steps" in native:
-        pipeline = []
+        pipeline: list[Any] = []
         for node in native["steps"]:
             if node["kind"] == "concat_transform":
                 pipeline.extend(item for branch in node["branches"] for item in branch["steps"])
