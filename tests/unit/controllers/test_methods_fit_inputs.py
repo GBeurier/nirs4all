@@ -238,7 +238,7 @@ def test_aom_fold_policy(policy, monkeypatch) -> None:
 
 def test_uve_optional_folds_are_opt_in() -> None:
     data = _fold_data()
-    op = roles.UVE(profile="plsvarsel", noise_seed=7)
+    op = roles.UVE(preset="plsvarsel", noise_seed=7)
     inputs = n4m_fit_inputs(op, data, range(24), ExecutionContext())
     op.fit(data.x({}), data.y({}).ravel(), **inputs)
     assert "fold_ids" not in inputs
