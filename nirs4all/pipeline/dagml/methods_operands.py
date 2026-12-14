@@ -66,6 +66,14 @@ def plan_split(role: Any, x: np.ndarray, y: np.ndarray, ids: list[str], groups: 
 
     from .methods_lane import native_params
 
+    # Core canonicalizes both IDs and group labels lexically. Preserve the
+    # splitter input order (including s2 before s10) and the ordinal order
+    # of integer group codes. These keys are private to the PLAN request.
+    width = len(str(len(ids)))
+    ids = [f"{i:0{width}d}.{key}" for i, key in enumerate(ids)]
+    if groups is not None:
+        _, codes = np.unique(groups, return_inverse=True)
+        groups = [f"g{code:0{width}d}" for code in codes]
     source = TensorSource(x, ids, representation_id="signal_1d", axes=["sample", "wavelength"])
     dataset = MultimodalDataset({"spectra": source}, sample_ids=ids, y=y if y.size else None, groups=groups, partitions=["train"] * len(ids))
     step: dict[str, Any] = {"role": "splitter", "method_id": role._method_id, "params": native_params(role)}
