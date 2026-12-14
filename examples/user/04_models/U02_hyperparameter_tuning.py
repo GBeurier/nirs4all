@@ -27,7 +27,7 @@ Difficulty: ★★★☆☆
 import argparse
 
 import matplotlib.pyplot as plt
-from n4m.roles import FirstDerivative
+from n4m.roles import SNV, FirstDerivative
 
 # Third-party imports
 from sklearn.cross_decomposition import PLSRegression
@@ -145,7 +145,8 @@ More efficient than grid search for larger spaces.
 result_tpe = nirs4all.run(
     engine="dag-ml",
     pipeline=[
-        StandardNormalVariate(),
+        # Both transforms are row-wise and learn no population statistics.
+        SNV(),
         FirstDerivative(),
     
         ShuffleSplit(n_splits=3, random_state=42),

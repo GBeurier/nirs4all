@@ -386,9 +386,14 @@ def _native_dsl(dsl: dict[str, Any], steps: list[Any], envelope: dict[str, Any],
         declared = pipeline[position]
         controls = declared.get("metadata", {}) if isinstance(declared, dict) else {}
         if "nirs4all_finetune_params" in controls:
-            # Host HPO would see an outer-fold projection instead of refitting
-            # the Methods chain on each inner training population.
-            raise ValueError("Adaptive tuning with Methods nodes requires a native nested training profile")
+            from nirs4all.pipeline.config.component_serialization import _methods_descriptor
+
+            # Only a fixed, row-wise prefix whose entire fitted state is
+            # input width can be shared across the host's inner training folds.
+            prefix = [_methods_descriptor(role) for role in steps[:position]]
+            if (estimator is not None or position != len(steps) - 1 or "steps" in native
+                    or any(not item or item["state_format"] != "width" or item["roles"] != ["transformer"] for item in prefix)):
+                raise ValueError("Adaptive tuning with Methods nodes requires a native nested training profile")
         if estimator is None:
             continue
         if "nirs4all_train_params" in controls or "nirs4all_refit_params" in controls:

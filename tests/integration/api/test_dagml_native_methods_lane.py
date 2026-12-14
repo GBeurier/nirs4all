@@ -414,6 +414,21 @@ def test_target_processing_is_never_dropped_from_a_methods_graph(spectra, monkey
         run(pipeline, (x, y), monkeypatch, native_lane=True)
 
 
+def test_host_tuning_after_fixed_row_transforms(spectra, monkeypatch):
+    from sklearn.linear_model import Ridge
+    from sklearn.preprocessing import StandardScaler
+
+    x, y, *_ = spectra
+    tuning = {"sampler": "grid", "n_trials": 2, "seed": 42, "approach": "single", "model_params": {"alpha": [0.1, 0.3]}}
+    model = {"model": Ridge(), "finetune_params": tuning}
+    steps = [roles.SNV(), roles.FirstDerivative(), KFold(3), model]
+    result = run(steps, (x, y), monkeypatch, native_lane=True)
+    assert result.execution_lane == "mixed"
+    assert np.isfinite(result.cv_best_score)
+    with pytest.raises(ValueError, match="native nested training"):
+        run([StandardScaler(), *steps[1:]], (x, y), monkeypatch, native_lane=True)
+
+
 @pytest.mark.parametrize("host", [False, True])
 def test_host_tuning_cannot_bypass_inner_methods_fits(spectra, monkeypatch, host):
     from sklearn.linear_model import Ridge
