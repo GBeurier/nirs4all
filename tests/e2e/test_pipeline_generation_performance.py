@@ -14,6 +14,7 @@ import numpy as np
 
 import nirs4all
 from nirs4all.data import DatasetConfigs
+from tests import _legacy_oracle
 from tests.integration.parity import cases_generators  # noqa: F401 - registers generator cases
 from tests.integration.parity._datasets import dataset_path
 from tests.integration.parity._registry import get as get_case
@@ -301,7 +302,7 @@ def _run_timed(engine: str, artifacts_dir: Path, pipeline: list[Any], dataset_ke
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
         start = time.perf_counter()
-        result = nirs4all.run(pipeline, dataset_path(dataset_key), **kwargs)
+        result = (_legacy_oracle.run if engine == "legacy" else nirs4all.run)(pipeline, dataset_path(dataset_key), **kwargs)
         elapsed = time.perf_counter() - start
     warning_messages = [str(warning.message) for warning in caught]
     if engine == "dag-ml":

@@ -15,6 +15,7 @@ import nirs4all
 from nirs4all.data.config import DatasetConfigs
 from nirs4all.operators.transforms import StandardNormalVariate
 from nirs4all.sklearn import NIRSPipeline
+from tests import _legacy_oracle
 from tests.integration.parity._datasets import dataset_path
 
 PIPELINE_DESCRIPTOR = {
@@ -180,7 +181,7 @@ def _run_reopened(engine: str, saved_pipeline: Path, artifacts_dir: Path) -> tup
 
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
-        result = nirs4all.run(_load_saved_pipeline(saved_pipeline), dataset_path("regression"), **kwargs)
+        result = (_legacy_oracle.run if engine == "legacy" else nirs4all.run)(_load_saved_pipeline(saved_pipeline), dataset_path("regression"), **kwargs)
     warning_messages = [str(warning.message) for warning in caught]
     native_results_dir = None
     if engine == "dag-ml":
