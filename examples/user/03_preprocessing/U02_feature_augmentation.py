@@ -106,7 +106,7 @@ print(f"Best Score (MSE): {result_extend.best_score:.4f}")
 
 # Show top results with display_metrics
 print("\nTop preprocessing variants:")
-for pred in result_extend.top(3, display_metrics=['rmse']):
+for pred in result_extend.top(3, display_partition="val", display_metrics=['rmse']):
     print(f"   {pred.get('preprocessings', 'N/A')}: RMSE={pred.get('rmse', 0):.4f}")
 
 # =============================================================================
@@ -143,7 +143,7 @@ result_add = nirs4all.run(
 print(f"\nNumber of variants: {result_add.num_predictions}")
 print("Variants include: SNV alone, SNV + FirstDerivative")
 
-for pred in result_add.top(5, display_metrics=['rmse']):
+for pred in result_add.top(5, display_partition="val", display_metrics=['rmse']):
     print(f"   {pred.get('preprocessings', 'N/A')}: RMSE={pred.get('rmse', 0):.4f}")
 
 # =============================================================================
@@ -183,7 +183,7 @@ result_replace = nirs4all.run(
 print(f"\nNumber of variants: {result_replace.num_predictions}")
 print("Both variants end with: _FirstDerivative_SNV")
 
-for pred in result_replace.top(5, display_metrics=['rmse']):
+for pred in result_replace.top(5, display_partition="val", display_metrics=['rmse']):
     print(f"   {pred.get('preprocessings', 'N/A')}: RMSE={pred.get('rmse', 0):.4f}")
 
 # =============================================================================
@@ -228,7 +228,7 @@ print(f"Best Score (MSE): {result_search.best_score:.4f}")
 
 # Show all results ranked
 print("\nAll preprocessing variants (ranked by RMSE):")
-for i, pred in enumerate(result_search.top(20, display_metrics=['rmse']), 1):
+for i, pred in enumerate(result_search.top(20, display_partition="val", display_metrics=['rmse']), 1):
     print(f"   {i}. {pred.get('preprocessings', 'N/A')}: RMSE={pred.get('rmse', 0):.4f}")
 
 # =============================================================================
@@ -260,7 +260,7 @@ print(f"   • Val:   {best.get('val_score', float('nan')):.6f}")
 print(f"   • Test:  {best.get('test_score', float('nan')):.6f}")
 
 # Get additional metrics using display_metrics
-top_with_metrics = result_search.top(n=1, display_metrics=['rmse', 'r2', 'mae'])
+top_with_metrics = result_search.top(n=1, display_partition="val", display_metrics=['rmse', 'r2', 'mae'])
 if top_with_metrics:
     best_with_metrics = top_with_metrics[0]
     print("\n   Additional metrics:")
@@ -276,7 +276,7 @@ print(f"   • Task type: {best.get('task_type', 'N/A')}")
 
 # Compare top 3 preprocessing chains
 print("\n🔍 Top 3 Preprocessing Chains Comparison:")
-for i, pred in enumerate(result_search.top(n=3, display_metrics=['rmse', 'r2']), 1):
+for i, pred in enumerate(result_search.top(n=3, display_partition="val", display_metrics=['rmse', 'r2']), 1):
     preproc = pred.get('preprocessings', 'N/A')
     rmse = pred.get('rmse', float('nan'))
     r2 = pred.get('r2', float('nan'))
@@ -360,7 +360,7 @@ Accessing Best Preprocessing Chain:
   print(f"RMSE: {best.get('test_score')}")
 
   # Get top N with specific metrics
-  for pred in result.top(n=5, display_metrics=['rmse', 'r2']):
+  for pred in result.top(n=5, display_partition="val", display_metrics=['rmse', 'r2']):
       print(f"{pred['preprocessings']}: RMSE={pred['rmse']:.4f}")
 
 Prediction Entry Fields:

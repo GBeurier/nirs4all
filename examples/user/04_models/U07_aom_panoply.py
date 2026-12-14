@@ -174,7 +174,7 @@ result = nirs4all.run(
 validate_result(result, "U07_AOM_Panoply", min_predictions=5)
 
 print("\nTop AOM panoply results:")
-top_rows = result.top(n=10, display_metrics=["rmse", "r2"])
+top_rows = result.top(n=10, display_partition="val", display_metrics=["rmse", "r2"])
 for rank, pred in enumerate(top_rows, 1):
     model_name = str(pred.get("model_name", "Unknown"))
     rmse = pred.get("rmse", float("nan"))

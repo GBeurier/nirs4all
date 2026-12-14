@@ -149,7 +149,7 @@ predictions = result.predictions
 
 # Display top models with classification metrics
 # Use display_metrics to include accuracy and balanced_recall in results
-top_models = predictions.top(5, rank_metric='balanced_accuracy', display_metrics=['balanced_accuracy', 'balanced_recall'])
+top_models = predictions.top(5, rank_metric='balanced_accuracy', display_partition="val", display_metrics=['balanced_accuracy', 'balanced_recall'])
 assert isinstance(top_models, list)
 for i, pred in enumerate(top_models, 1):
     model_name = pred.get('model_name', 'unknown')

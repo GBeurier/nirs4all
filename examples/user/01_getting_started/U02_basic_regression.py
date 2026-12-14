@@ -139,7 +139,7 @@ print("Top 5 Models")
 print("-" * 60)
 
 # Use display_metrics to get RMSE and R² values
-for i, pred in enumerate(result.top(n=5, display_metrics=['rmse', 'r2']), 1):
+for i, pred in enumerate(result.top(n=5, display_partition="val", display_metrics=['rmse', 'r2']), 1):
     model_name = pred.get('model_name', 'unknown')
     preproc = pred.get('preprocessings', 'N/A')
     rmse = pred.get('rmse', 0)

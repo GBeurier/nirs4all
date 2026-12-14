@@ -119,7 +119,7 @@ print(f"Best RMSE: {result.best_score:.4f}")
 
 # Show all results
 print("\nAll results (ranked by RMSE):")
-for i, pred in enumerate(result.top(10, display_metrics=['rmse', 'r2']), 1):
+for i, pred in enumerate(result.top(10, display_partition="val", display_metrics=['rmse', 'r2']), 1):
     model_name = pred.get('model_name', 'Unknown')
     print(f"   {i}. {model_name}: RMSE={pred.get('rmse', 0):.4f}")
 
@@ -163,7 +163,7 @@ result_or = nirs4all.run(
 print(f"\nVariants generated: {result_or.num_predictions}")
 print(f"Best RMSE: {result_or.best_score:.4f}")
 
-for pred in result_or.top(5, display_metrics=['rmse', 'r2']):
+for pred in result_or.top(5, display_partition="val", display_metrics=['rmse', 'r2']):
     print(f"   {pred.get('model_name', 'Unknown')}: RMSE={pred.get('rmse', 0):.4f}")
 
 # =============================================================================
@@ -222,7 +222,7 @@ print(f"Best RMSE: {result_comp.best_score:.4f}")
 
 # Show top 10
 print("\nTop 10 configurations:")
-for i, pred in enumerate(result_comp.top(10, display_metrics=['rmse', 'r2']), 1):
+for i, pred in enumerate(result_comp.top(10, display_partition="val", display_metrics=['rmse', 'r2']), 1):
     model_name = pred.get('model_name', 'Unknown')
     print(f"   {i}. {model_name}: RMSE={pred.get('rmse', 0):.4f}")
 
@@ -274,7 +274,7 @@ print(f"Best RMSE: {result_combined.best_score:.4f}")
 
 # Show top results with preprocessing info
 print("\nTop 10 configurations (preprocessing + model):")
-for i, pred in enumerate(result_combined.top(10, display_metrics=['rmse', 'r2']), 1):
+for i, pred in enumerate(result_combined.top(10, display_partition="val", display_metrics=['rmse', 'r2']), 1):
     preproc = pred.get('preprocessings', 'N/A')
     model = pred.get('model_name', 'Unknown')
     print(f"   {i}. {preproc} + {model}: RMSE={pred.get('rmse', 0):.4f}")
@@ -316,7 +316,7 @@ result_classif = nirs4all.run(
 )
 
 print("\nClassification results:")
-for i, pred in enumerate(result_classif.top(5, task_type="classification", display_metrics=['accuracy', 'balanced_accuracy']), 1):
+for i, pred in enumerate(result_classif.top(5, task_type="classification", display_partition="val", display_metrics=['accuracy', 'balanced_accuracy']), 1):
     model_name = pred.get('model_name', 'Unknown')
     accuracy = pred.get('accuracy', 0) * 100
     bal_acc = pred.get('balanced_accuracy', 0) * 100

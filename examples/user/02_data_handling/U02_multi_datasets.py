@@ -142,7 +142,7 @@ for dataset_name, dataset_info in per_dataset.items():
 
     if dataset_predictions:
         # Get top 3 models for this dataset with display_metrics
-        top_models = dataset_predictions.top(n=3, rank_metric='rmse', display_metrics=['rmse', 'r2'])
+        top_models = dataset_predictions.top(n=3, rank_metric='rmse', display_partition="val", display_metrics=['rmse', 'r2'])
         print("   Top 3 models:")
         for idx, model in enumerate(top_models, 1):
             rmse = model.get('rmse', 0)
@@ -199,7 +199,7 @@ print("Best Model Selection")
 print("-" * 60)
 
 # Overall best model - use top() with display_metrics
-best_list = predictions.top(n=1, rank_metric='rmse', display_metrics=['rmse', 'r2'])
+best_list = predictions.top(n=1, rank_metric='rmse', display_partition="val", display_metrics=['rmse', 'r2'])
 assert isinstance(best_list, list)
 if best_list:
     best = best_list[0]
@@ -214,7 +214,7 @@ print("\n🏆 Best Model Per Dataset:")
 for dataset_name, dataset_info in per_dataset.items():
     dataset_preds = dataset_info.get('run_predictions')
     if dataset_preds:
-        best_for_ds_list = dataset_preds.top(n=1, rank_metric='rmse', display_metrics=['rmse'])
+        best_for_ds_list = dataset_preds.top(n=1, rank_metric='rmse', display_partition="val", display_metrics=['rmse'])
         if best_for_ds_list:
             best_for_ds = best_for_ds_list[0]
             rmse = best_for_ds.get('rmse', 0)

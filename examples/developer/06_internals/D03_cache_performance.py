@@ -54,8 +54,8 @@ def _measure_run(pipeline, dataset_path, label, verbose=0):
     return elapsed, rss_delta, result
 
 def _extract_sorted_scores(result):
-    """Extract all prediction test scores sorted for deterministic comparison."""
-    return sorted(p["test_score"] for p in result.predictions.to_dicts() if p.get("test_score") is not None)
+    """Extract all prediction validation scores sorted for deterministic comparison."""
+    return sorted(p["val_score"] for p in result.predictions.to_dicts() if p.get("val_score") is not None)
 
 # ---------------------------------------------------------------------------
 # Main
@@ -65,20 +65,25 @@ def main(dataset_path: str, verbose: int = 0):
     # Import sklearn components
     from n4m.roles import Gaussian
     from sklearn.cross_decomposition import PLSRegression
+    from sklearn.model_selection import ShuffleSplit
 
     from nirs4all.operators.transforms import Detrend, SavitzkyGolay, StandardNormalVariate
     from nirs4all.operators.transforms import (
         ExtendedMultiplicativeScatterCorrection as EMSC,
     )
 
+    # For multiple instruments, filter each source before joining the blocks.
+    gaussian = Gaussian(order=1, sigma=2)
+    filtering = {"concat_transform": [gaussian]} if Path(dataset_path).name == "multi" else gaussian
     # Cross the two preprocessing choices with the PLS component grid.
     pipeline = [
         {"_cartesian_": [
             # Stage 1: Scatter correction
             {"_or_": [None, StandardNormalVariate(), EMSC(), Detrend()]},
             # Stage 2: Smoothing/filtering
-            {"_or_": [None, EMSC(), SavitzkyGolay(window_length=15), Gaussian(order=1, sigma=2)]},
+            {"_or_": [None, EMSC(), SavitzkyGolay(window_length=15), filtering]},
         ]},
+        ShuffleSplit(n_splits=1, test_size=0.25, random_state=42),
         {"_range_": [5, 20, 5], "param": "n_components", "model": PLSRegression},
     ]
 
@@ -94,9 +99,9 @@ def main(dataset_path: str, verbose: int = 0):
     _, _, initial = _measure_run(pipeline, dataset_path, "Initial execution", verbose)
     _, _, repeat = _measure_run(pipeline, dataset_path, "Repeat execution", verbose)
     scores = _extract_sorted_scores(initial)
-    assert scores, "No retained test scores"
+    assert scores, "No validation scores"
     np.testing.assert_allclose(scores, _extract_sorted_scores(repeat), rtol=0, atol=1e-10)
-    print(f"All {len(scores)} retained test scores agree")
+    print(f"All {len(scores)} validation scores agree")
     return True
 
 if __name__ == "__main__":

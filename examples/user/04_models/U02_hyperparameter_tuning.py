@@ -126,7 +126,7 @@ result_grid = nirs4all.run(
 
 print(f"\nBest RMSE: {result_grid.best_score:.4f}")
 print("Top configurations:")
-for pred in result_grid.top(3, display_metrics=['rmse', 'r2']):
+for pred in result_grid.top(3, display_partition="val", display_metrics=['rmse', 'r2']):
     print(f"   {pred.get('model_name', 'Unknown')}: RMSE={pred.get('rmse', 0):.4f}")
 
 # =============================================================================
@@ -424,7 +424,7 @@ print(f"Best RMSE: {result_combined.best_score:.4f}")
 
 # Show top results
 print("\nTop 5 configurations:")
-for i, pred in enumerate(result_combined.top(5, display_metrics=['rmse', 'r2']), 1):
+for i, pred in enumerate(result_combined.top(5, display_partition="val", display_metrics=['rmse', 'r2']), 1):
     preproc = pred.get('preprocessings', 'N/A')
     model = pred.get('model_name', 'Unknown')
     print(f"   {i}. {preproc} + {model}: RMSE={pred.get('rmse', 0):.4f}")
