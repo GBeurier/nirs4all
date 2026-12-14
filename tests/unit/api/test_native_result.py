@@ -104,7 +104,8 @@ def test_native_methods_result_projects_native_scores_and_exports_archive_v2(tmp
         model_name="PLSRegression",
     )
 
-    assert result.per_dataset == {"native": {"engine": "native"}}
+    assert result.per_dataset == {"native": {"engine": "native", "execution_lane": "native_methods"}}
+    assert result.execution_lane == "native_methods"
     assert result.cv_best_score == pytest.approx(0.5)
     assert result.native_estimator is estimator
 
