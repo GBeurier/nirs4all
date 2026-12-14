@@ -11,6 +11,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Load native training, multimodal controllers and replay through
+  `nirs4all_core.methods`. The public `native_methods_hpo_resume_state`
+  property reads `native_hpo_resume_state`. Fold evidence uses
+  `native_fold_hpo_state`, campaigns use `native_hpo_operation`, and study
+  metadata uses `backend_abi`. Parallel profiles declare `build` and
+  `sequential_cpu_v1`. Recreate studies that use retired keys or earlier
+  parallel checkpoints.
+
 - Adopt Methods 1.7 (ABI 2.29), DAG-ML 0.10, DAG-ML Data 0.3, Core 0.8,
   IO 0.5 and Formats 0.4.
 - Portable GroupSparsePLS, ContinuumRegression and SPA recipes use the
