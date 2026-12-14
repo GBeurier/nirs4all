@@ -280,7 +280,13 @@ python_version = "3.11"
 warn_return_any = true
 warn_unused_ignores = true
 ignore_missing_imports = true
-exclude = ["bench", "build", "\\.venv", "docs/_build", "nirs4all/operators/models/_aom_nirs/"]  # vendored AOM paper code pending replacement (debt audit 2026-06-04)
+# Give each SDK's assemble_evidence.py its own module name.
+explicit_package_bases = true
+exclude = [
+    "bench", "build", "\\.venv", "docs/_build",
+    "nirs4all/operators/models/_aom_nirs/",
+    "^qualification/[^/]+/originals/",  # Frozen command captures repeated across platforms.
+]
 
 # Vendored AOM paper code pending replacement — not type-checked to library standard (debt audit 2026-06-04).
 # `exclude` alone is insufficient because non-aom modules import from it; ignore_errors stops mypy following those imports into aom.
