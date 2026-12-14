@@ -493,6 +493,28 @@ For a typed analytical procedure, use
 `from nirs4all.api.catalog import analyze` and call
 `analyze(source, operation)` with the Core chart source and operation.
 
+For structured analyses, supply an ordered subset of the source identities.
+The following example returns predictions in the order `a`, `b`, with values
+-8 and 2. A missing sample fails before evaluation.
+
+```python
+from nirs4all.api.catalog import analyze_numerical
+
+result = analyze_numerical(
+    {"sample_ids": ["b", "a"], "cols": 2, "x": [2, 1, 3, 5]},
+    {"method_id": "diagnostics.explain.linear_shap",
+     "model": {"kind": "affine", "coefficients": [2, -3],
+               "intercept": [1], "reference": [0, 0]}},
+    sample_ids=["a", "b"],
+)
+```
+
+For a [Core stack recipe](https://github.com/GBeurier/nirs4all-core/blob/main/tests/parity/catalog/README.md#structured-procedures-and-stacks),
+pass `pipeline={"stack": stack}` and `operands=operands` to the native run.
+Inner training folds produce held-out features for the final learner.
+The fitted package can predict using only the feature matrix and sample IDs.
+The two AOM campaign regressors use ordinary native regressor steps.
+
 A general DAG request can also load a serialized pipeline.
 
 ```python
