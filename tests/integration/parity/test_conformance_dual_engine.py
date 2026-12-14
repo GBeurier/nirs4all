@@ -103,7 +103,8 @@ KNOWN_DIVERGENCES: dict[str, str] = {
     # build_fold_set ordered the REFIT full-train pool by fold-first-seen, not storage
     # order, so the fixed-seed bootstrap drew different rows than legacy's storage-order
     # refit. Pinning the host to the dataset's native dtype + ordering the refit pool by
-    # storage order converged both engines. These are LIVE parity assertions now.
+    # storage order converged both engines. P2.13 now tests the mixed Core
+    # derivative case against a separate float64 reference below.
     # NOTE: generator_log_range_alpha was REMOVED from this dict — it reaches parity now
     # (Δrmse 2.3e-3 → 1.3e-7). It was the ill-conditioned Ridge (rcond≈2e-8) case whose
     # ONLY divergence was the engine AMPLIFYING the host's float32→float64 widening noise;
@@ -646,6 +647,39 @@ def test_dual_engine_conformance(case: PipelineCase, tmp_path: Path) -> None:
         _assert_stacking_semantic_contract(
             legacy, dagml, case, STACKING_SEMANTIC_DIVERGENCE[case.name], dataset, tmp_path
         )
+        return
+
+    if case.name == "baseline_detrend_firstderiv_gbr":
+        # The mixed Core graph materializes raw spectra in float64 before
+        # SciPy detrending. The private oracle detrends float32 storage.
+        # A 1.41e-7 change in derivative values changes tree splits. Check
+        # both refits by sample against their respective precision profiles.
+        import nirs4all
+
+        data = dataset.get_dataset_at(0)
+        train, test = {"partition": "train"}, {"partition": "test"}
+        x, xt = data.x(train, layout="2d"), data.x(test, layout="2d")
+        y, yt = data.y(train).ravel(), data.y(test).ravel()
+        ids = data.index_column("sample", test)
+        H.assert_native_score_evidence(dagml)
+        assert dagml.execution_lane == "mixed"
+        assert legacy.get_models() == dagml.get_models()
+        assert legacy.get_datasets() == dagml.get_datasets()
+        for result, dtype in ((legacy, np.float32), (dagml, np.float64)):
+            detrend, derivative, _, step = case.pipeline
+            train_x = derivative.fit_transform(detrend.fit_transform(x.astype(dtype)))
+            test_x = derivative.transform(detrend.transform(xt.astype(dtype)))
+            expected = step["model"].fit(train_x, y).predict(test_x)
+            observed = H._final_test_pred_by_sample(result)
+            assert set(observed) == set(ids)
+            np.testing.assert_allclose([observed[i].item() for i in ids], expected, atol=1e-10, rtol=0)
+            assert result.best["metric"] == "rmse"
+            assert result.best_rmse == pytest.approx(np.sqrt(np.mean((yt - expected) ** 2)), abs=1e-10)
+            assert result.best_score == pytest.approx(result.best_rmse, abs=1e-10)
+            if result is dagml:
+                archive = result.export(tmp_path / "derivative-gbr.n4a")
+                predicted = nirs4all.predict(archive, xt, verbose=0)
+                np.testing.assert_allclose(np.asarray(predicted.y_pred).ravel(), expected, atol=1e-10, rtol=0)
         return
 
     if case.name == "concat_transform_pca_svd_plsr":
