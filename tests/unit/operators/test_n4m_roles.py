@@ -3,7 +3,7 @@
 Transformers, selectors, regressors and splitters are scikit-learn objects and
 run as they are; sample filters and augmenters reach the exclude / tag /
 branch and ``sample_augmentation`` steps through small adapters. Every role
-runs on the default and the legacy engine.
+runs on the public engine and under a private historical oracle.
 """
 
 from __future__ import annotations
@@ -201,7 +201,7 @@ def test_filters_resolve_from_every_representation(make):
 
 
 @pytest.mark.parametrize("engine", [None, "legacy"])
-def test_default_filter_runs_in_by_filter_branch(data, engine):
+def test_default_filter_runs_in_by_filter_branch(data, engine, monkeypatch):
     # Default parameters make the filter serialize to "n4m:filters.high_leverage".
     pipeline = [
         {"branch": {"by_filter": roles.HighLeverageFilter(), "steps": [roles.SNV()]}},
@@ -209,7 +209,18 @@ def test_default_filter_runs_in_by_filter_branch(data, engine):
         KFold(3),
         {"model": PLSRegression(n_components=2)},
     ]
-    assert np.isfinite(run(pipeline, data, engine).cv_best_score)
+    if engine is None:
+        def forbidden(*args, **kwargs):
+            pytest.fail("Methods role was fitted in Python")
+
+        monkeypatch.setattr(roles.SNV, "fit", forbidden)
+        monkeypatch.setattr(roles.HighLeverageFilter, "fit", forbidden)
+    result = run(pipeline, data, engine)
+    assert np.isfinite(result.cv_best_score)
+    if engine is None:
+        assert result.execution_lane == "mixed"
+        shared = run([roles.SNV(), KFold(3), {"model": PLSRegression(n_components=2)}], data, engine)
+        assert result.cv_best_score == shared.cv_best_score
 
 
 def test_dagml_branch_filter_resolves_default_role_token():

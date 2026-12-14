@@ -105,3 +105,23 @@ def augment_rows(role: Any, x: np.ndarray, wavelengths: Any) -> np.ndarray:
     if block["sample_ids"] != ids:
         raise ValueError("Methods augmentation changed the input population")
     return np.asarray(block["values"], dtype=np.float64)
+
+
+def filter_mask(role: Any, x: np.ndarray, y: np.ndarray | None, pool: list[int]) -> np.ndarray:
+    """Compute a training mask for metadata tags or combined filter policies."""
+    from nirs4all_io import Dataset, MultimodalDataset, TensorSource
+
+    from nirs4all.api.catalog import CatalogSession
+
+    from .methods_lane import native_params
+
+    ids = [str(key) for key in pool]
+    source = TensorSource(x, ids, representation_id="signal_1d", axes=["sample", "wavelength"])
+    dataset = MultimodalDataset({"spectra": source}, sample_ids=ids, y=y, partitions=["train"] * len(ids))
+    step = {"role": "sample_filter", "method_id": role._method_id, "params": native_params(role)}
+    session = CatalogSession({"steps": [step], "candidates": [{}]})
+    blocks = session.run(Dataset(dataset).to_dict()).record["blocks"]
+    (block,) = (row for row in blocks if row["phase"] == "REFIT")
+    mask = block["mask"]
+    keep = dict(zip(mask["sample_ids"], mask["keep"], strict=True))
+    return np.asarray([keep[key] for key in ids], dtype=bool)

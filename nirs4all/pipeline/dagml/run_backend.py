@@ -1291,6 +1291,25 @@ def _dispatch_run(
     # unsupported combination BEFORE any non-group dispatch path (branch/augmentation/exclude) runs.
     detected = _detect_separation_branch(list(pipeline))
     detected_separation_preproc_concat = _detect_separation_preproc_concat(list(pipeline))
+    if detected_separation_preproc_concat is not None:
+        branch, body, downstream = detected_separation_preproc_concat
+        criterion = branch["branch"]
+        if "by_filter" in criterion:
+            from nirs4all.operators.filters.native import NativeRoleFilter, resolve_sample_filter
+
+            predicate = resolve_sample_filter(criterion["by_filter"])
+            if isinstance(predicate, NativeRoleFilter):
+                # With a shared chain both arms fit on the same fold training
+                # population. Concat restores all identities. Keep the predicate
+                # as a tag and schedule the common chain once in the graph.
+                if not isinstance(body, list):
+                    raise DagMlUnsupported("Distinct filter branches require an inference routing mask")
+                names = criterion.get("names", ["passing", "failing"])
+                if not isinstance(names, list | tuple) or len(names) != 2:
+                    raise DagMlUnsupported("by_filter preprocessing concat requires exactly two branch names")
+                splitters = [step for step in pipeline if _is_split_step(step)]
+                pipeline = [{"tag": predicate}, *body, *splitters, *downstream]
+                detected_separation_preproc_concat = None
     detected_duplication = _detect_duplication_branch(list(pipeline))
     detected_stacking = _detect_stacking_branch(list(pipeline))
     detected_all_branches_metamodel = _detect_all_branches_metamodel(list(pipeline))

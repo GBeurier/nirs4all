@@ -90,7 +90,14 @@ def _filter_data_for_pool(spectro: Any, base_ints: list[int]) -> tuple[np.ndarra
 
 
 def _filter_mask_for_pool(filter_obj: Any, spectro: Any, pool: list[int], X: np.ndarray, y: np.ndarray | None) -> np.ndarray:
-    """Apply a filter with metadata in the same requested row order as X/y."""
+    """Fit on this population only and return its identity-aligned mask."""
+    from nirs4all.operators.filters.native import NativeRoleFilter
+
+    if isinstance(filter_obj, NativeRoleFilter):
+        from .methods_operands import filter_mask
+
+        return filter_mask(filter_obj.role, X, y, pool)
+    filter_obj.fit(X, y)
     if isinstance(filter_obj, MetadataFilter):
         selector = {"sample": list(pool)}
         metadata = spectro.metadata(selector, include_augmented=False)
@@ -143,7 +150,6 @@ def _excluded_from_pool(exclude_step: dict[str, Any], spectro: Any, pool_ints: l
     masks: list[np.ndarray] = []
     for filter_obj in filters:
         try:
-            filter_obj.fit(x_pool, y_pool)
             masks.append(_filter_mask_for_pool(filter_obj, spectro, base_ints, x_pool, y_pool))
         except ValueError as error:
             raise ValueError(f"{filter_obj.__class__.__name__} could not be applied: {error}") from error
@@ -290,7 +296,6 @@ def _resolve_tags(pipeline: list[Any], spectro: Any, pool: list[int]) -> tuple[l
     for _, taggers in parsed_steps:
         for tag_name, filter_obj in taggers:
             try:
-                filter_obj.fit(x_pool, y_pool)
                 mask = np.asarray(_filter_mask_for_pool(filter_obj, spectro, pool, x_pool, y_pool), dtype=bool)
             except ValueError as error:
                 raise ValueError(f"{filter_obj.__class__.__name__} could not be applied: {error}") from error

@@ -135,8 +135,8 @@ def bind_branches(steps: list[Any], dsl: dict[str, Any]) -> tuple[list[Any], dic
             raise ValueError("Nested Methods transforms require an explicit feature join with no raw bypass")
         config = step["concat_transform"]
         operations = config["operations"] if isinstance(config, dict) else config
-        branches = [_flatten_nested_operations([op]) for op in operations]
-        steps = [_branch_merge_transformer_step(branches, "features"), *steps[1:]]
+        operations_by_branch = [_flatten_nested_operations([op]) for op in operations]
+        steps = [_branch_merge_transformer_step(operations_by_branch, "features"), *steps[1:]]
     if not steps or not isinstance(steps[0], DuplicationBranchMergeTransformer):
         return steps, dsl
     chains = steps[0].authoring_steps
