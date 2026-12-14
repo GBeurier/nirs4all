@@ -92,6 +92,9 @@ class StandardNormalVariate(TransformerMixin, BaseEstimator):
         if self.axis not in [0, 1]:
             raise ValueError(f"axis must be 0 or 1, got {self.axis}")
 
+        # A fitted sklearn pipeline slice checks its last transformer even
+        # when normalization itself stores no training statistics.
+        self.n_features_in_ = X.shape[1]
         return self
 
     def transform(self, X):

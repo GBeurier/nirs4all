@@ -78,6 +78,18 @@ class TestNIRSPipelineIntegration:
 
         return result
 
+    def test_preprocessing_slice_ends_in_stateless_transform(self, sample_data):
+        x, y = sample_data
+        result = nirs4all.run(
+            [MinMaxScaler(), StandardNormalVariate(), ShuffleSplit(2, random_state=42), {"model": PLSRegression(n_components=3)}],
+            (x, y), engine="dag-ml", verbose=0, save_charts=False,
+        )
+        wrapped = NIRSPipeline.from_result(result)
+        scaler = result._dagml_refit_artifacts[0]["estimator"].steps[0][1]
+        expected = StandardNormalVariate().transform(scaler.transform(x))
+        np.testing.assert_allclose(wrapped.transform(x), expected, atol=1e-12, rtol=1e-12)
+        result.close()
+
     def test_from_result_basic(self, trained_result):
         """Test basic from_result() workflow."""
         pipe = NIRSPipeline.from_result(trained_result)
