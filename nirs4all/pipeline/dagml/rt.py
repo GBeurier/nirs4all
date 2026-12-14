@@ -48,13 +48,8 @@ RT_VERBS: frozenset[str] = frozenset({"inspect", "validate", "plan", "run", "pre
 class RtError(Exception):
     """One unified runtime error envelope (RT-003) — raisable AND serializable.
 
-    Converges the three divergent failure shapes (Python ``DagMl*`` warn+fallback, Studio preflight
-    ``issues[]`` / driver ``metadata.reason``, Web silent catch) onto a single wire shape
-    ``{ verb, cause, message, mitigation, unsupported_capability?, portable_level? }``. A subclass of
-    ``Exception`` (NOT of :class:`~nirs4all.pipeline.dagml.errors.DagMlUnsupported` /
-    ``NotImplementedError``) so raising it at the RT boundary (``run(..., allow_fallback=False)``) is NOT
-    re-caught by the legacy-fallback ``except`` — it propagates to the caller as the explicit "no silent
-    fallback" signal ``B-018`` asks for.
+    Public operations propagate this exception to the caller. The wire shape
+    is ``{verb, cause, message, mitigation, unsupported_capability?, portable_level?}``.
 
     The ``cause`` vocabulary and ``mitigation`` text are **referenced** from ``CAP-004`` (RT-003 owns only
     this envelope, not the vocabulary). ``unsupported_capability`` carries the finer CAP capability token
@@ -157,14 +152,14 @@ class RtError(Exception):
                 verb,
                 "unavailable_backend",
                 f"the dag-ml backend is not available: {exc}",
-                mitigation="install the dag-ml native backend (the in-process extension or the dag-ml-cli binary), or run engine='legacy'.",
+                mitigation="Install the DAG-ML backend required by this profile.",
             )
         # DagMlUnsupported is a NotImplementedError subclass; both land here as an unsupported SHAPE.
         return cls(
             verb,
             "unsupported_shape",
             f"engine='dag-ml' does not support this pipeline shape: {exc}",
-            mitigation="run this shape on engine='legacy', or rewrite it into a dag-ml-covered shape (see the dag-ml coverage matrix).",
+            mitigation="Rewrite the pipeline using supported DAG-ML operators and check the coverage matrix.",
         )
 
 
