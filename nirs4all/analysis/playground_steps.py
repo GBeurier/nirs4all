@@ -53,15 +53,15 @@ def _fit_kwargs(operator: Any, batch: PreviewBatch) -> dict[str, Any]:
 
 
 def _output_axis(operator: Any, batch: PreviewBatch, width: int) -> tuple[np.ndarray, str, str | None]:
-    from nirs4all.operators.transforms.features import CropTransformer, ResampleTransformer
+    from n4m.roles import ResampleTransformer
+
+    from nirs4all.operators.transforms.features import CropTransformer
     from nirs4all.operators.transforms.resampler import Resampler
 
     if isinstance(operator, Resampler):
         # get_feature_names_out rounds to two decimals; fitted owner grid is exact.
         return np.asarray(operator.interpolator_params_["target_wavelengths"], dtype=float), batch.axis_kind, batch.header_unit
-    if isinstance(operator, CropTransformer):
-        return np.asarray(operator.transform(batch.wavelengths[None])[0]), batch.axis_kind, batch.header_unit
-    if isinstance(operator, ResampleTransformer):
+    if isinstance(operator, (CropTransformer, ResampleTransformer)):
         return np.asarray(operator.transform(batch.wavelengths[None])[0]), batch.axis_kind, batch.header_unit
     if callable(getattr(operator, "get_support", None)):
         return batch.wavelengths[operator.get_support(indices=True)], batch.axis_kind, batch.header_unit
@@ -84,7 +84,7 @@ def transform_batch(batch: PreviewBatch, operator: Any, *, limits: PreviewLimits
     parameters = operator.get_params(deep=False)
     requested = parameters.get("target_wavelengths")
     width = len(requested) if requested is not None else parameters.get("num_samples")
-    if width is not None:
+    if width not in (None, -1):
         budget.admit(len(batch.x), positive_count(width, "output features"))
     fitted = clone(operator)
     transformed = fitted.fit_transform(batch.x.copy(), **_fit_kwargs(fitted, batch))

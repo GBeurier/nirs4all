@@ -123,6 +123,14 @@ The generated role uses the native discrete wavelet layout. Refit downstream mod
 | --- | --- | --- |
 | `Haar` | `preprocessing.wavelets.haar` | Drop copy. Methods returns approximation followed by detail coefficients. The former resampled detail-only output is gone. |
 
+### Breaking changes to sampling
+
+Use the generated ResampleTransformer in n4m.roles for interpolation on a normalized grid.
+
+| Removed SDK class | Methods ID | Parameter migration |
+| --- | --- | --- |
+| `ResampleTransformer` | `preprocessing.resampling.resample_transformer` | Pass num_samples explicitly. Use -1 for the former None (identity). |
+
 ### Changed
 
 - Fresh SAPS, mixed-effects, WVC and continuum regression results may

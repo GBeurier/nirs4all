@@ -4,7 +4,7 @@ from ..augmentation.splines import Spline_X_Perturbations
 from ..augmentation.synthesis import BatchEffectAugmenter, HeteroscedasticNoiseAugmenter, PathLengthAugmenter
 from .fck_static import FCKStaticTransformer
 from .feature_selection import CARS, MCUVE, FlexiblePCA, FlexibleSVD
-from .features import CropTransformer, FlattenPreprocessing, ResampleTransformer
+from .features import CropTransformer, FlattenPreprocessing
 from .nirs import (
     PYBASELINES_METHODS,
     SNIP,
@@ -131,7 +131,6 @@ __all__ = [
 
     # Features
     "CropTransformer",
-    "ResampleTransformer",
     "FlattenPreprocessing",
 
     # Wavelength resampling

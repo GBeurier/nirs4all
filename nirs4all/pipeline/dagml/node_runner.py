@@ -251,7 +251,9 @@ def _coordinate_chain(steps: list[Any], axes: list[tuple[str, ...] | None] | Non
 
 
 def _axis_after_step(step: Any, current: tuple[str, ...] | None, source_index: int) -> tuple[str, ...] | None:
-    from nirs4all.operators.transforms.features import CropTransformer, ResampleTransformer
+    from n4m.roles import ResampleTransformer
+
+    from nirs4all.operators.transforms.features import CropTransformer
     from nirs4all.operators.transforms.resampler import Resampler
 
     # These width-changing transforms do not provide an output wavelength
@@ -261,7 +263,7 @@ def _axis_after_step(step: Any, current: tuple[str, ...] | None, source_index: i
         end = len(current) if step.end is None else min(step.end, len(current))
         if step.start != 0 or end != len(current):
             return None
-    if current is not None and isinstance(step, ResampleTransformer) and step.num_samples is not None and step.num_samples != len(current):
+    if current is not None and isinstance(step, ResampleTransformer) and step.num_samples not in (-1, len(current)):
         return None
 
     if isinstance(step, Resampler) and step.target_wavelengths is not None:

@@ -173,7 +173,7 @@ For the previous pybaselines profiles, pass the explicit settings below to the g
 |-------|---------------|-------------|
 | `Resampler` | `target_wavelengths`, `method="linear"`, `crop_range=None`, `fill_value=0.0` | Resamples spectral data to a new wavelength grid using scipy interpolation |
 | `CropTransformer` | `start=0`, `end=None` | Crops features by index range [start:end] |
-| `ResampleTransformer` | `num_samples` | Resamples each spectrum to a fixed number of points via linear interpolation |
+| `roles.ResampleTransformer` | `num_samples` | Resamples each spectrum to a fixed number of points via linear interpolation |
 | `FlattenPreprocessing` | `sources="all"` | Flattens 3D (samples, preprocessings, features) to 2D by concatenating preprocessing views |
 
 ---

@@ -1,7 +1,5 @@
-from typing import Optional, Union
 
 import numpy as np
-from scipy.interpolate import interp1d
 from sklearn.base import BaseEstimator, TransformerMixin
 
 
@@ -28,41 +26,6 @@ class CropTransformer(BaseEstimator, TransformerMixin):
         end = X.shape[1] if self.end is None or self.end > X.shape[1] else self.end
         return X[:, self.start:end]
 
-class ResampleTransformer(BaseEstimator, TransformerMixin):
-
-    _webapp_meta = {
-        "category": "feature-engineering",
-        "tier": "standard",
-        "tags": ["resampling", "interpolation", "wavelength-grid"],
-    }
-
-    _stateless = True
-
-    def __init__(self, num_samples: int | None = None):
-        self.num_samples = num_samples
-
-    def fit(self, X, y=None):
-        return self
-
-    def transform(self, X):
-        if not isinstance(X, np.ndarray):
-            raise ValueError("Input must be a numpy array")
-        if X.ndim != 2:
-            raise ValueError("Input must be a 2D numpy array")
-
-        # Identity when no target length configured
-        if self.num_samples is None:
-            return X
-
-        resampled = []
-        for x in X:
-            if len(x) == self.num_samples:
-                resampled.append(x)
-            else:
-                f = interp1d(np.linspace(0, 1, len(x)), x, kind='linear')
-                resampled.append(f(np.linspace(0, 1, self.num_samples)))
-
-        return np.array(resampled)
 
 class FlattenPreprocessing(BaseEstimator, TransformerMixin):
     """Flatten the preprocessing dimension of a 3D feature array.
@@ -163,23 +126,3 @@ class FlattenPreprocessing(BaseEstimator, TransformerMixin):
         if isinstance(self.sources, list):
             return source_idx in self.sources
         return True
-
-# # Example usage:
-# if __name__ == "__main__":
-#     X = np.array([
-#         [1.0, 2.0, 3.0, 4.0, 5.0],
-#         [6.0, 7.0, 8.0, 9.0, 10.0]
-#     ])
-
-#     crop_transformer = CropTransformer(start=1, end=4)
-#     resample_transformer = ResampleTransformer(num_samples=3)
-
-#     X_cropped = crop_transformer.transform(X)
-#     X_resampled = resample_transformer.transform(X)
-
-#     print("Original X:")
-#     print(X)
-#     print("Cropped X:")
-#     print(X_cropped)
-#     print("Resampled X:")
-#     print(X_resampled)

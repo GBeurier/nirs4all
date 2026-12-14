@@ -49,7 +49,7 @@ def _components(default: int) -> _ShapeRule:
 
 def _resample(samples: int, features: int, params: Mapping[str, Any]) -> tuple[int, int]:
     count = params.get("num_samples", params.get("n_features", params.get("target_points", features)))
-    return samples, features if count is None else int(count)
+    return samples, features if count in (-1, None) else int(count)
 
 
 def _crop(samples: int, features: int, params: Mapping[str, Any]) -> tuple[int, int]:

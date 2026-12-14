@@ -764,7 +764,7 @@
         }
       ],
       "generationMode": "in-place",
-      "classPath": "nirs4all.operators.transforms.features.ResampleTransformer"
+      "classPath": "n4m:preprocessing.resampling.resample_transformer"
     },
     {
       "id": "multiplicative_scatter_correction",

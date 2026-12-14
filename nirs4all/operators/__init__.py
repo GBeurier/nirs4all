@@ -13,7 +13,6 @@ from .transforms import (
     Detrend,
     IdentityTransformer,
     MultiplicativeScatterCorrection,
-    ResampleTransformer,
     RobustStandardNormalVariate,
     SavitzkyGolay,
     StandardNormalVariate,
@@ -61,7 +60,6 @@ __all__ = [
 
     # Features
     "CropTransformer",
-    "ResampleTransformer",
 
     # Sklearn aliases
     "IdentityTransformer",

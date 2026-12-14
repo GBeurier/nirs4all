@@ -161,7 +161,7 @@ CLASS_PATHS: dict[str, str] = {
     "normalize_rows": "n4m:preprocessing.scaling.normalize",
     "simple_scale": "n4m:preprocessing.scaling.simple_scale",
     "crop_transformer": "nirs4all.operators.transforms.features.CropTransformer",
-    "resample_transformer": "nirs4all.operators.transforms.features.ResampleTransformer",
+    "resample_transformer": "n4m:preprocessing.resampling.resample_transformer",
     "resampler": "nirs4all.operators.transforms.resampler.Resampler",
 
     # Splitters

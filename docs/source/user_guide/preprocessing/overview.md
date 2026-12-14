@@ -94,7 +94,7 @@ All NIRS4ALL transformers follow the sklearn TransformerMixin pattern and can be
 | `Wavelet` | Discrete wavelet transform | Denoising, multi-resolution features |
 | `roles.Haar` | Haar wavelet (shortcut) | Quick wavelet denoising |
 | `CropTransformer` | Select wavelength range | Region selection |
-| `ResampleTransformer` | Resample to fixed size | Standardize different instruments |
+| `roles.ResampleTransformer` | Resample to fixed size | Standardize different instruments |
 
 ### Sklearn-Compatible Transformers
 
@@ -236,7 +236,7 @@ These SciPy functions are used internally by NIRS4ALL transformers:
 | `scipy.signal.savgol_filter` | Smoothing + derivatives | `SavitzkyGolay` |
 | `scipy.signal.detrend` | Linear trend removal | `Detrend` |
 | `scipy.ndimage.gaussian_filter1d` | Gaussian smoothing | `roles.Gaussian` |
-| `scipy.interpolate.interp1d` | 1D interpolation | `ResampleTransformer` |
+| `scipy.interpolate.interp1d` | 1D interpolation | `roles.ResampleTransformer` |
 | `scipy.interpolate.UnivariateSpline` | Spline smoothing | Spline augmenters |
 
 ## Best Practices

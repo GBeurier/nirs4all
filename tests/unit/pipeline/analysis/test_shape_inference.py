@@ -61,4 +61,5 @@ def test_crop_shape_uses_real_python_slice_bounds():
 
 
 def test_resample_operator_parameter_controls_shape():
+    assert infer_output_shape("ResampleTransformer", {"num_samples": -1}, 100, 10) == (100, 10)
     assert infer_output_shape("ResampleTransformer", {"num_samples": 4}, 100, 10) == (100, 4)

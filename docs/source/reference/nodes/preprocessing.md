@@ -64,7 +64,7 @@ The JSON and YAML recipes refer to Python classes. The Python tab creates the sa
 | Overlapping bands | `roles.FirstDerivative`, `roles.SecondDerivative`, `roles.NorrisWilliams`, `SavitzkyGolay` | Slopes/curvature, noise amplification and boundary effects |
 | Reflectance to absorbance | `ToAbsorbance`, `ReflectanceToAbsorbance`, `SignalTypeConverter` | Fractional reflectance 0.1 becomes absorbance 1 |
 | Too many channels | `FlexiblePCA`, `FlexibleSVD`, `CARS`, `MCUVE` | Component count or selected wavelengths |
-| Different grids | `Resampler`, `ResampleTransformer`, `CropTransformer` | Coordinate units, overlap and new feature count |
+| Different grids | `Resampler`, `roles.ResampleTransformer`, `CropTransformer` | Coordinate units, overlap and new feature count |
 
 | Form/parameter | Meaning |
 |---|---|
