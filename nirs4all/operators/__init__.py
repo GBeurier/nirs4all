@@ -11,7 +11,6 @@ from .transforms import (
     CropTransformer,
     Derivate,
     Detrend,
-    Gaussian,
     Haar,
     IdentityTransformer,
     MultiplicativeScatterCorrection,
@@ -22,7 +21,6 @@ from .transforms import (
     Wavelet,
     derivate,
     detrend,
-    gaussian,
     msc,
     savgol,
     wavelet_transform,
@@ -61,9 +59,7 @@ __all__ = [
 
     # Signal processing
     "Detrend",
-    "Gaussian",
     "detrend",
-    "gaussian",
 
     # Features
     "CropTransformer",

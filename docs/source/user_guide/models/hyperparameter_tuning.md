@@ -310,7 +310,8 @@ The `stack_params()` helper automatically namespaces final estimator parameters 
 Combine `feature_augmentation` with hyperparameter tuning to find the best preprocessing + hyperparameter combination:
 
 ```python
-from nirs4all.operators.transforms import StandardNormalVariate, Detrend, FirstDerivative
+from n4m.roles import FirstDerivative
+from nirs4all.operators.transforms import StandardNormalVariate, Detrend
 
 result = nirs4all.run(pipeline=[
     # Generate preprocessing variants

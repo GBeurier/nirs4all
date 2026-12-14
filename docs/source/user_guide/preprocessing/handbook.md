@@ -93,7 +93,7 @@ For derivatives, use longer windows to reduce noise amplification:
 #### Gaussian Smoothing
 
 ```python
-from nirs4all.operators.transforms import Gaussian
+from n4m.roles import Gaussian
 
 gauss = Gaussian(sigma=2, order=0)
 X_smooth = gauss.fit_transform(X)
@@ -125,7 +125,7 @@ Derivatives inherently remove baseline components:
 - **2nd derivative**: Removes linear and quadratic baselines
 
 ```python
-from nirs4all.operators.transforms import FirstDerivative, SecondDerivative
+from n4m.roles import FirstDerivative, SecondDerivative
 
 d1 = FirstDerivative(delta=1.0, edge_order=2)
 d2 = SecondDerivative(delta=1.0, edge_order=2)

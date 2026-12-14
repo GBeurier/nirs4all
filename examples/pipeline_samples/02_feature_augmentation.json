@@ -15,11 +15,11 @@
         "_or_": [
           {"class": "nirs4all.operators.transforms.StandardNormalVariate"},
           {"class": "nirs4all.operators.transforms.MultiplicativeScatterCorrection"},
-          {"class": "nirs4all.operators.transforms.FirstDerivative"},
-          {"class": "nirs4all.operators.transforms.SecondDerivative"},
+          {"class": "n4m:preprocessing.derivatives.first_derivative"},
+          {"class": "n4m:preprocessing.derivatives.second_derivative"},
           {"class": "nirs4all.operators.transforms.Detrend"},
           {"class": "nirs4all.operators.transforms.SavitzkyGolay", "params": {"window_length": 11, "polyorder": 2}},
-          {"class": "nirs4all.operators.transforms.Gaussian", "params": {"sigma": 1.5}}
+          {"class": "n4m:preprocessing.smoothing.gaussian", "params": {"sigma": 1.5}}
         ],
         "pick": [1, 2],
         "count": 5

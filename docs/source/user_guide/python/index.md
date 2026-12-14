@@ -43,21 +43,8 @@ result = nirs4all.run(
 ## Typical Operator Imports
 
 ```python
-from nirs4all.operators.transforms import (
-    SNV,
-    RNV,
-    MSC,
-    EMSC,
-    SavitzkyGolay,
-    FirstDerivative,
-    SecondDerivative,
-    NorrisWilliams,
-    Detrend,
-    ToAbsorbance,
-    Resampler,
-    CARS,
-    MCUVE,
-)
+from n4m.roles import FirstDerivative, SecondDerivative, NorrisWilliams
+from nirs4all.operators.transforms import SNV, RNV, MSC, EMSC, SavitzkyGolay, Detrend, ToAbsorbance, Resampler, CARS, MCUVE
 
 from n4m import roles
 from nirs4all.operators.augmentation import (

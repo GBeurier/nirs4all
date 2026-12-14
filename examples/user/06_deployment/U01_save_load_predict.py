@@ -28,14 +28,14 @@ import argparse
 
 # Third-party imports
 import numpy as np
+from n4m.roles import FirstDerivative
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.model_selection import ShuffleSplit
 from sklearn.preprocessing import MinMaxScaler
 
 # NIRS4All imports
-import nirs4all
 from nirs4all.data import DatasetConfigs
-from nirs4all.operators.transforms import FirstDerivative, StandardNormalVariate
+from nirs4all.operators.transforms import StandardNormalVariate
 from nirs4all.pipeline import PipelineConfigs, PipelineRunner
 
 # Parse command-line arguments

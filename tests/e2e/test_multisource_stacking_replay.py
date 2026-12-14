@@ -10,6 +10,7 @@ from typing import Any
 
 import numpy as np
 import polars as pl
+from n4m.roles import FirstDerivative
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.linear_model import Ridge
 from sklearn.metrics import mean_squared_error
@@ -17,7 +18,6 @@ from sklearn.model_selection import KFold
 
 import nirs4all
 from nirs4all.data.config import DatasetConfigs
-from nirs4all.operators.transforms import FirstDerivative
 from nirs4all.operators.transforms import MultiplicativeScatterCorrection as MSC
 from nirs4all.operators.transforms import StandardNormalVariate as SNV
 from nirs4all.pipeline.dagml.identity import mint_identity
@@ -91,7 +91,7 @@ def _pipeline_contract() -> dict[str, Any]:
                 "branch": [
                     [{"class": "nirs4all.operators.transforms.StandardNormalVariate"}, {"model": {"class": "sklearn.cross_decomposition.PLSRegression", "params": {"n_components": 8}}}],
                     [{"class": "nirs4all.operators.transforms.MultiplicativeScatterCorrection"}, {"model": {"class": "sklearn.cross_decomposition.PLSRegression", "params": {"n_components": 8}}}],
-                    [{"class": "nirs4all.operators.transforms.FirstDerivative"}, {"model": {"class": "sklearn.cross_decomposition.PLSRegression", "params": {"n_components": 8}}}],
+                    [{"class": "n4m:preprocessing.derivatives.first_derivative"}, {"model": {"class": "sklearn.cross_decomposition.PLSRegression", "params": {"n_components": 8}}}],
                 ]
             },
             {"merge": "predictions"},
@@ -108,12 +108,12 @@ def _branch_specs(pipeline_contract: dict[str, Any]) -> list[dict[str, Any]]:
     transform_factories: dict[str, Callable[[], Any]] = {
         "nirs4all.operators.transforms.StandardNormalVariate": SNV,
         "nirs4all.operators.transforms.MultiplicativeScatterCorrection": MSC,
-        "nirs4all.operators.transforms.FirstDerivative": FirstDerivative,
+        "n4m:preprocessing.derivatives.first_derivative": FirstDerivative,
     }
     short_names = {
         "nirs4all.operators.transforms.StandardNormalVariate": "SNV",
         "nirs4all.operators.transforms.MultiplicativeScatterCorrection": "MSC",
-        "nirs4all.operators.transforms.FirstDerivative": "FirstDerivative",
+        "n4m:preprocessing.derivatives.first_derivative": "FirstDerivative",
     }
     specs: list[dict[str, Any]] = []
     for branch in pipeline_contract["pipeline"][1]["branch"]:

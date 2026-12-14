@@ -104,6 +104,17 @@ Fit the generated `roles.PCR` regressor inside the pipeline. PCA and regression 
 | --- | --- | --- |
 | `PCR` | `models.pls.pcr` | Keep n_components. The default becomes 2 with scale_x=True. Use n_components=10 and scale_x=False for the former centered-only profile. |
 
+### Breaking changes to derivatives
+
+Use generated roles without copy. Replace first_derivative, second_derivative, gaussian and norris_williams with fit_transform on the corresponding role.
+
+| Removed SDK class | Methods ID | Parameter migration |
+| --- | --- | --- |
+| `FirstDerivative` | `preprocessing.derivatives.first_derivative` | Keep delta and edge_order. |
+| `SecondDerivative` | `preprocessing.derivatives.second_derivative` | Keep delta and edge_order. |
+| `NorrisWilliams` | `preprocessing.derivatives.norris_williams` | Keep gap, segment and delta. Rename deriv to derivative_order. The default centered_gap stencil changes endpoint behavior. Specify formulation="smooth_then_difference" for the previous operation. |
+| `Gaussian` | `preprocessing.smoothing.gaussian` | Keep sigma and order. The default order changes from 2 to 0 (smoothing). |
+
 ### Changed
 
 - Fresh SAPS, mixed-effects, WVC and continuum regression results may

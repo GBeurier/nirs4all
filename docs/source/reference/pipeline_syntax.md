@@ -1231,8 +1231,8 @@ pipeline:
   - feature_augmentation:
       _or_:
         - class: nirs4all.operators.transforms.Detrend
-        - class: nirs4all.operators.transforms.FirstDerivative
-        - class: nirs4all.operators.transforms.Gaussian
+        - class: n4m:preprocessing.derivatives.first_derivative
+        - class: n4m:preprocessing.smoothing.gaussian
       pick: [1, 2]
       count: 5
 
@@ -1634,7 +1634,8 @@ pipeline = [
 ### Example 5: Preprocessing Exploration
 
 ```python
-from nirs4all.operators.transforms import Detrend, FirstDerivative, Gaussian
+from n4m.roles import FirstDerivative, Gaussian
+from nirs4all.operators.transforms import Detrend
 
 pipeline = [
     MinMaxScaler(),
@@ -1671,9 +1672,8 @@ pipeline = [
 ### Example 7: Complex Generator
 
 ```python
-from nirs4all.operators.transforms import (
-    Detrend, FirstDerivative, Gaussian, StandardNormalVariate
-)
+from n4m.roles import FirstDerivative, Gaussian
+from nirs4all.operators.transforms import Detrend, StandardNormalVariate
 
 pipeline = [
     MinMaxScaler(),

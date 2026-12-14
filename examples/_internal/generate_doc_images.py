@@ -28,6 +28,7 @@ import matplotlib
 
 matplotlib.use('Agg')  # Non-interactive backend for saving
 import matplotlib.pyplot as plt
+from n4m.roles import FirstDerivative
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.ensemble import RandomForestClassifier, RandomForestRegressor
 from sklearn.model_selection import KFold, ShuffleSplit, StratifiedKFold
@@ -35,7 +36,7 @@ from sklearn.model_selection import KFold, ShuffleSplit, StratifiedKFold
 # NIRS4All imports
 from nirs4all.data import DatasetConfigs
 from nirs4all.operators.filters import XOutlierFilter
-from nirs4all.operators.transforms import FirstDerivative, GaussianAdditiveNoise, LinearBaselineDrift, SavitzkyGolay, StandardNormalVariate
+from nirs4all.operators.transforms import GaussianAdditiveNoise, LinearBaselineDrift, SavitzkyGolay, StandardNormalVariate
 from nirs4all.pipeline import PipelineConfigs, PipelineRunner
 from nirs4all.visualization.pipeline_diagram import PipelineDiagram
 from nirs4all.visualization.predictions import PredictionAnalyzer

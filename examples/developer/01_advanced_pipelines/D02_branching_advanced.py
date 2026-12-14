@@ -28,6 +28,8 @@ Difficulty: ★★★★☆
 import argparse
 from pathlib import Path
 
+from n4m.roles import FirstDerivative
+
 # Third-party imports
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.model_selection import ShuffleSplit
@@ -35,8 +37,8 @@ from sklearn.preprocessing import MinMaxScaler
 
 # NIRS4All imports
 import nirs4all
-from nirs4all.operators.transforms import FirstDerivative, SavitzkyGolay
 from nirs4all.operators.transforms import MultiplicativeScatterCorrection as MSC
+from nirs4all.operators.transforms import SavitzkyGolay
 from nirs4all.operators.transforms import StandardNormalVariate as SNV
 from nirs4all.visualization.analysis.branch import BranchAnalyzer
 from nirs4all.visualization.predictions import PredictionAnalyzer

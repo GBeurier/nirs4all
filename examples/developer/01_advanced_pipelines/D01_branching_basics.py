@@ -35,6 +35,8 @@ Difficulty: ★★★☆☆
 # Standard library imports
 import argparse
 
+from n4m.roles import FirstDerivative, SecondDerivative
+
 # Third-party imports
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.model_selection import ShuffleSplit
@@ -42,8 +44,8 @@ from sklearn.preprocessing import MinMaxScaler, StandardScaler
 
 # NIRS4All imports
 import nirs4all
-from nirs4all.operators.transforms import FirstDerivative, SavitzkyGolay, SecondDerivative
 from nirs4all.operators.transforms import MultiplicativeScatterCorrection as MSC
+from nirs4all.operators.transforms import SavitzkyGolay
 from nirs4all.operators.transforms import StandardNormalVariate as SNV
 from nirs4all.visualization.predictions import PredictionAnalyzer
 

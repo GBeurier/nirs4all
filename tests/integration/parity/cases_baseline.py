@@ -16,6 +16,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from n4m.roles import FirstDerivative
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.ensemble import GradientBoostingRegressor, RandomForestClassifier, RandomForestRegressor
 from sklearn.linear_model import Ridge
@@ -23,11 +24,7 @@ from sklearn.model_selection import KFold, ShuffleSplit, StratifiedKFold
 from sklearn.preprocessing import MinMaxScaler, StandardScaler
 
 from nirs4all.operators.splitters import KennardStoneSplitter, SPXYSplitter
-from nirs4all.operators.transforms import (
-    Detrend,
-    FirstDerivative,
-    SavitzkyGolay,
-)
+from nirs4all.operators.transforms import Detrend, SavitzkyGolay
 from nirs4all.operators.transforms import MultiplicativeScatterCorrection as MSC
 from nirs4all.operators.transforms import StandardNormalVariate as SNV
 

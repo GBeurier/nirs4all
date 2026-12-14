@@ -65,7 +65,7 @@ pipeline:
 
       ridge_branch:
         # Ridge regression with PCA
-        - class: nirs4all.operators.transforms.FirstDerivative
+        - class: n4m:preprocessing.derivatives.first_derivative
         - class: sklearn.decomposition.PCA
           params:
             n_components: 20

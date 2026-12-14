@@ -15,18 +15,17 @@ import json
 import shutil
 import tempfile
 from pathlib import Path
-from typing import Any
 
 import pytest
 import yaml
+from n4m.roles import FirstDerivative, Gaussian
 from sklearn.cross_decomposition import PLSRegression
-from sklearn.linear_model import Ridge
 from sklearn.model_selection import ShuffleSplit
 
 # Import all necessary components
 from sklearn.preprocessing import MinMaxScaler, StandardScaler
 
-from nirs4all.operators.transforms import Detrend, FirstDerivative, Gaussian, Haar, MultiplicativeScatterCorrection, SavitzkyGolay, SecondDerivative, StandardNormalVariate
+from nirs4all.operators.transforms import Detrend, StandardNormalVariate
 
 # Try to import TF models, skip tests if not available
 try:

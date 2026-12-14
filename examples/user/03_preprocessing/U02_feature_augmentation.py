@@ -26,6 +26,8 @@ Difficulty: ★★★☆☆
 # Standard library imports
 import argparse
 
+from n4m.roles import FirstDerivative, Gaussian, SecondDerivative
+
 # Third-party imports
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.model_selection import ShuffleSplit
@@ -33,15 +35,7 @@ from sklearn.preprocessing import MinMaxScaler
 
 # NIRS4All imports
 import nirs4all
-from nirs4all.operators.transforms import (
-    Detrend,
-    FirstDerivative,
-    Gaussian,
-    MultiplicativeScatterCorrection,
-    SavitzkyGolay,
-    SecondDerivative,
-    StandardNormalVariate,
-)
+from nirs4all.operators.transforms import Detrend, MultiplicativeScatterCorrection, SavitzkyGolay, StandardNormalVariate
 
 # Parse command-line arguments
 parser = argparse.ArgumentParser(description='U02 Feature Augmentation Example')

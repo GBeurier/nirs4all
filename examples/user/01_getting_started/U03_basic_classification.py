@@ -32,7 +32,6 @@ import matplotlib.pyplot as plt
 from sklearn.discriminant_analysis import StandardScaler
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.model_selection import ShuffleSplit
-from sklearn.preprocessing import MinMaxScaler
 
 try:
     from xgboost import XGBClassifier
@@ -41,8 +40,10 @@ except ImportError:
     HAS_XGBOOST = False
 
 # NIRS4All imports
+from n4m.roles import FirstDerivative
+
 import nirs4all
-from nirs4all.operators.transforms import FirstDerivative, Haar, MultiplicativeScatterCorrection, StandardNormalVariate
+from nirs4all.operators.transforms import Haar, MultiplicativeScatterCorrection, StandardNormalVariate
 from nirs4all.visualization.predictions import PredictionAnalyzer
 
 # Parse command-line arguments

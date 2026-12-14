@@ -16,12 +16,12 @@ from typing import Any
 import numpy as np
 import pandas as pd
 import pytest
+from n4m.roles import FirstDerivative as DerivativeTransform
 from sklearn.cross_decomposition import PLSRegression
-from sklearn.discriminant_analysis import LinearDiscriminantAnalysis
-from sklearn.ensemble import RandomForestClassifier, RandomForestRegressor
-from sklearn.linear_model import LogisticRegression, Ridge
+from sklearn.ensemble import RandomForestRegressor
+from sklearn.linear_model import Ridge
 from sklearn.model_selection import GroupKFold, KFold
-from sklearn.preprocessing import MinMaxScaler, StandardScaler
+from sklearn.preprocessing import MinMaxScaler
 
 from nirs4all.data.config import DatasetConfigs
 from nirs4all.operators.models import (
@@ -31,7 +31,6 @@ from nirs4all.operators.models import (
     StackingConfig,
     TestAggregation,
 )
-from nirs4all.operators.transforms import FirstDerivative as DerivativeTransform
 from nirs4all.pipeline import PipelineConfigs, PipelineRunner
 
 # =============================================================================
@@ -397,7 +396,6 @@ class TestMixedFrameworkStacking:
     def test_stacking_multiple_estimator_types(self, regression_dataset, temp_workspace):
         """Test stacking with diverse estimator types."""
         from sklearn.neighbors import KNeighborsRegressor
-        from sklearn.svm import SVR
 
         pipeline = [
             MinMaxScaler(),

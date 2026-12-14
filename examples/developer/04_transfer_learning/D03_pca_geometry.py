@@ -30,12 +30,11 @@ import argparse
 
 # Third-party imports
 import numpy as np
+from n4m.roles import FirstDerivative
 from sklearn.decomposition import PCA
-from sklearn.preprocessing import MinMaxScaler, StandardScaler
 
 # NIRS4All imports
-import nirs4all
-from nirs4all.operators.transforms import Detrend, FirstDerivative, SavitzkyGolay, SecondDerivative
+from nirs4all.operators.transforms import Detrend, SavitzkyGolay
 from nirs4all.operators.transforms import MultiplicativeScatterCorrection as MSC
 from nirs4all.operators.transforms import StandardNormalVariate as SNV
 

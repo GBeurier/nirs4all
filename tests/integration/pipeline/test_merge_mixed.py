@@ -15,20 +15,15 @@ import warnings
 
 import numpy as np
 import pytest
+from n4m.roles import FirstDerivative
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.decomposition import PCA
-from sklearn.ensemble import RandomForestRegressor
-from sklearn.linear_model import Lasso, LinearRegression, Ridge
+from sklearn.linear_model import LinearRegression, Ridge
 from sklearn.model_selection import KFold, ShuffleSplit
-from sklearn.preprocessing import MaxAbsScaler, MinMaxScaler, StandardScaler
+from sklearn.preprocessing import MinMaxScaler, StandardScaler
 
 from nirs4all.data.dataset import SpectroDataset
-from nirs4all.operators.transforms import (
-    FirstDerivative,
-    MultiplicativeScatterCorrection,
-    SavitzkyGolay,
-    StandardNormalVariate,
-)
+from nirs4all.operators.transforms import MultiplicativeScatterCorrection, SavitzkyGolay, StandardNormalVariate
 from nirs4all.pipeline.config.pipeline_config import PipelineConfigs
 from nirs4all.pipeline.runner import PipelineRunner
 

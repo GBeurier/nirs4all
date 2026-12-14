@@ -27,14 +27,15 @@ Difficulty: ★★☆☆☆
 # Standard library imports
 import argparse
 
+from n4m.roles import Gaussian
+
 # Third-party imports
 from sklearn.cross_decomposition import PLSRegression
-from sklearn.model_selection import RepeatedKFold
 from sklearn.preprocessing import MinMaxScaler
 
 # NIRS4All imports
 from nirs4all.data import DatasetConfigs
-from nirs4all.operators.transforms import Gaussian, SavitzkyGolay, StandardNormalVariate
+from nirs4all.operators.transforms import SavitzkyGolay, StandardNormalVariate
 from nirs4all.pipeline import PipelineConfigs, PipelineRunner
 
 # Parse command-line arguments

@@ -4105,7 +4105,8 @@ def test_by_source_branch_detection() -> None:
     return None. The aggregate is RETURNED (not dropped) so the runner rejects proba_mean fail-loud (the
     H-P0-1 fix); a proba_mean merge is DETECTED here (it is a valid fusion shape) but rejected at run.
     No CLI (pure host-side)."""
-    from nirs4all.operators.transforms import FirstDerivative
+    from n4m.roles import FirstDerivative
+
     from nirs4all.operators.transforms import MultiplicativeScatterCorrection as MSC
     from nirs4all.operators.transforms.scalers import StandardNormalVariate
     from nirs4all.pipeline.dagml.run_backend import _detect_by_source_branch, _detect_by_source_distinct_preproc_concat
@@ -4435,11 +4436,12 @@ def test_multiple_models_fails_loud() -> None:
     Asserts on the dag-ml backend (`run_via_dagml`) directly: the public `nirs4all.run(engine="dag-ml")`
     now wraps it in the cutover fallback (catchable NotImplementedError → legacy), so the loud rejection
     is observable at the backend, not through the fallback-wrapped public `run`."""
+    from n4m.roles import FirstDerivative, Gaussian
     from sklearn.linear_model import Ridge
     from sklearn.model_selection import ShuffleSplit
     from sklearn.preprocessing import MinMaxScaler
 
-    from nirs4all.operators.transforms import Detrend, FirstDerivative, Gaussian, Haar, SavitzkyGolay, StandardNormalVariate
+    from nirs4all.operators.transforms import Detrend, Haar, SavitzkyGolay, StandardNormalVariate
     from nirs4all.pipeline.dagml.run_backend import run_via_dagml
 
     plain = [
@@ -5042,10 +5044,11 @@ def test_public_run_engine_dagml_generator_cartesian_stages() -> None:
     The best-OOF-concat stage combination's final-test RMSE must match dag-ml's."""
     from itertools import product
 
+    from n4m.roles import FirstDerivative
     from sklearn.cross_decomposition import PLSRegression as _PLS
 
     import nirs4all
-    from nirs4all.operators.transforms import Detrend, FirstDerivative
+    from nirs4all.operators.transforms import Detrend
     from nirs4all.operators.transforms import MultiplicativeScatterCorrection as _MSC
     from nirs4all.operators.transforms import StandardNormalVariate as _SNV
 
@@ -5072,10 +5075,11 @@ def test_public_run_engine_dagml_generator_or_with_pick() -> None:
     best by OOF-concat CV; that pair's final-test RMSE must match the direct-sklearn baseline."""
     from itertools import combinations
 
+    from n4m.roles import FirstDerivative
     from sklearn.cross_decomposition import PLSRegression as _PLS
 
     import nirs4all
-    from nirs4all.operators.transforms import Detrend, FirstDerivative
+    from nirs4all.operators.transforms import Detrend
     from nirs4all.operators.transforms import MultiplicativeScatterCorrection as _MSC
     from nirs4all.operators.transforms import StandardNormalVariate as _SNV
 

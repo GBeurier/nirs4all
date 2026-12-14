@@ -450,7 +450,8 @@ result = nirs4all.run(
 import nirs4all
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.model_selection import ShuffleSplit
-from nirs4all.operators.transforms import StandardNormalVariate, FirstDerivative
+from n4m.roles import FirstDerivative
+from nirs4all.operators.transforms import StandardNormalVariate
 from nirs4all.operators.filters import XOutlierFilter
 from nirs4all.operators.transforms import GaussianAdditiveNoise
 

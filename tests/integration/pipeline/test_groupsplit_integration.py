@@ -166,9 +166,8 @@ class TestGroupSplitIntegration:
         """Test GroupKFold with preprocessing steps."""
         dataset_folder = str(test_data_with_groups.get_temp_directory() / "classification")
 
+        from n4m.roles import Gaussian
         from sklearn.preprocessing import StandardScaler
-
-        from nirs4all.operators.transforms import Gaussian
 
         pipeline = [
             StandardScaler(),

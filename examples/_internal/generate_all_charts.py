@@ -26,6 +26,7 @@ from n4m import roles
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 # Third-party imports
+from n4m.roles import FirstDerivative
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.model_selection import ShuffleSplit, StratifiedKFold
@@ -33,7 +34,7 @@ from sklearn.model_selection import ShuffleSplit, StratifiedKFold
 # NIRS4All imports
 from nirs4all.data import DatasetConfigs
 from nirs4all.operators.filters import XOutlierFilter
-from nirs4all.operators.transforms import Detrend, FirstDerivative, GaussianAdditiveNoise, StandardNormalVariate
+from nirs4all.operators.transforms import Detrend, GaussianAdditiveNoise, StandardNormalVariate
 from nirs4all.pipeline import PipelineConfigs, PipelineRunner
 
 # Configuration

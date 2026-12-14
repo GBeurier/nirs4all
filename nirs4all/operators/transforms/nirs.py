@@ -1,4 +1,3 @@
-from typing import Literal
 
 import numpy as np
 import pywt
@@ -437,87 +436,6 @@ class ExtendedMultiplicativeScatterCorrection(TransformerMixin, BaseEstimator):
     def _more_tags(self):
         return {"allow_nan": False}
 
-
-def first_derivative(
-    spectra: np.ndarray,
-    delta: float = 1.0,
-    edge_order: Literal[1, 2] = 2,
-) -> np.ndarray:
-    """
-    First numerical derivative along feature axis using central differences.
-
-    Args:
-        spectra (numpy.ndarray): NIRS data matrix (n_samples, n_features).
-        delta (float): Sampling step along the feature axis.
-        edge_order (int): 1 or 2, order of accuracy at the boundaries.
-
-    Returns:
-        numpy.ndarray: First derivative dX/dλ with same shape as input.
-    """
-    return np.asarray(np.gradient(spectra, delta, axis=1, edge_order=edge_order))
-
-class FirstDerivative(TransformerMixin, BaseEstimator):
-    """
-    First numerical derivative using numpy.gradient.
-
-    Parameters
-    ----------
-    delta : float, default=1.0
-        Sampling step along the feature axis.
-    edge_order : int, default=2
-        1 or 2, order of accuracy at the boundaries.
-    copy : bool, default=True
-        Whether to copy input.
-    """
-
-    _webapp_meta = {
-        "category": "derivatives",
-        "tier": "core",
-        "tags": ["derivative", "first-derivative", "gradient", "spectral-math"],
-    }
-
-    _stateless = True
-
-    def __init__(self, delta: float = 1.0, edge_order: Literal[1, 2] = 2, *, copy: bool = True):
-        self.copy = copy
-        self.delta = delta
-        self.edge_order = edge_order
-
-    def _reset(self):
-        pass
-
-    def fit(self, X, y=None):
-        if scipy.sparse.issparse(X):
-            raise ValueError("FirstDerivative does not support scipy.sparse input")
-        return self
-
-    def transform(self, X, copy=None):
-        if scipy.sparse.issparse(X):
-            raise ValueError('Sparse matrices not supported!"')
-        # X = self._validate_data(X, reset=False, copy=self.copy, dtype=FLOAT_DTYPES, estimator=self)
-        return first_derivative(X, delta=self.delta, edge_order=self.edge_order)
-
-    def _more_tags(self):
-        return {"allow_nan": False}
-
-def second_derivative(
-    spectra: np.ndarray,
-    delta: float = 1.0,
-    edge_order: Literal[1, 2] = 2,
-) -> np.ndarray:
-    """
-    Second numerical derivative along feature axis.
-
-    Args:
-        spectra (numpy.ndarray): NIRS data matrix (n_samples, n_features).
-        delta (float): Sampling step along the feature axis.
-        edge_order (int): 1 or 2, order of accuracy at the boundaries.
-
-    Returns:
-        numpy.ndarray: Second derivative d²X/dλ² with same shape as input.
-    """
-    d1 = np.gradient(spectra, delta, axis=1, edge_order=edge_order)
-    return np.asarray(np.gradient(d1, delta, axis=1, edge_order=edge_order))
 
 def _compute_entropy(x: np.ndarray, n_bins: int = 10) -> float:
     """Compute entropy of a 1D array."""
@@ -1058,49 +976,6 @@ class WaveletSVD(TransformerMixin, BaseEstimator):
     def _more_tags(self):
         return {"allow_nan": False}
 
-class SecondDerivative(TransformerMixin, BaseEstimator):
-    """
-    Second numerical derivative using numpy.gradient.
-
-    Parameters
-    ----------
-    delta : float, default=1.0
-        Sampling step along the feature axis.
-    edge_order : int, default=2
-        1 or 2, order of accuracy at the boundaries.
-    copy : bool, default=True
-        Whether to copy input.
-    """
-
-    _webapp_meta = {
-        "category": "derivatives",
-        "tier": "core",
-        "tags": ["derivative", "second-derivative", "curvature", "spectral-math"],
-    }
-
-    _stateless = True
-
-    def __init__(self, delta: float = 1.0, edge_order: Literal[1, 2] = 2, *, copy: bool = True):
-        self.copy = copy
-        self.delta = delta
-        self.edge_order = edge_order
-
-    def _reset(self):
-        pass
-
-    def fit(self, X, y=None):
-        if scipy.sparse.issparse(X):
-            raise ValueError("SecondDerivative does not support scipy.sparse input")
-        return self
-
-    def transform(self, X, copy=None):
-        if scipy.sparse.issparse(X):
-            raise ValueError('Sparse matrices not supported!"')
-        # X = self._validate_data(X, reset=False, copy=self.copy, dtype=FLOAT_DTYPES, estimator=self)
-        return second_derivative(X, delta=self.delta, edge_order=self.edge_order)
-
-    def _more_tags(self):
-        return {"allow_nan": False}
 
 def reflectance_to_absorbance(
     spectra: np.ndarray,

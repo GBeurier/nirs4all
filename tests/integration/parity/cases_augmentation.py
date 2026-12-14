@@ -11,13 +11,14 @@ from __future__ import annotations
 from typing import Any
 
 from n4m import roles
+from n4m.roles import FirstDerivative
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.decomposition import PCA, TruncatedSVD
 from sklearn.linear_model import Ridge
 from sklearn.model_selection import KFold, ShuffleSplit
 
 from nirs4all.operators.augmentation import GaussianAdditiveNoise, MultiplicativeNoise
-from nirs4all.operators.transforms import Detrend, FirstDerivative, SavitzkyGolay
+from nirs4all.operators.transforms import Detrend, SavitzkyGolay
 from nirs4all.operators.transforms import StandardNormalVariate as SNV
 
 from ._registry import PipelineCase, register

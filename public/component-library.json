@@ -467,32 +467,25 @@
       "nodeType": "regular",
       "allowedChildren": [],
       "defaultParams": {
-        "delta": 1.0,
-        "edge_order": 2,
-        "copy": true
+        "delta": 1,
+        "edge_order": 2
       },
       "editableParams": [
         {
           "name": "delta",
-          "type": "number",
+          "type": "integer",
           "description": "",
-          "default": 1.0
+          "default": 1
         },
         {
           "name": "edge_order",
           "type": "integer",
           "description": "",
           "default": 2
-        },
-        {
-          "name": "copy",
-          "type": "boolean",
-          "description": "",
-          "default": true
         }
       ],
       "generationMode": "in-place",
-      "classPath": "nirs4all.operators.transforms.nirs.FirstDerivative"
+      "classPath": "n4m:preprocessing.derivatives.first_derivative"
     },
     {
       "id": "derivate_samples",
@@ -539,32 +532,25 @@
       "nodeType": "regular",
       "allowedChildren": [],
       "defaultParams": {
-        "delta": 1.0,
-        "edge_order": 2,
-        "copy": true
+        "delta": 1,
+        "edge_order": 2
       },
       "editableParams": [
         {
           "name": "delta",
-          "type": "number",
+          "type": "integer",
           "description": "",
-          "default": 1.0
+          "default": 1
         },
         {
           "name": "edge_order",
           "type": "integer",
           "description": "",
           "default": 2
-        },
-        {
-          "name": "copy",
-          "type": "boolean",
-          "description": "",
-          "default": true
         }
       ],
       "generationMode": "in-place",
-      "classPath": "nirs4all.operators.transforms.nirs.SecondDerivative"
+      "classPath": "n4m:preprocessing.derivatives.second_derivative"
     },
     {
       "id": "_or_",
@@ -14942,17 +14928,13 @@
       "nodeType": "regular",
       "allowedChildren": [],
       "defaultParams": {
-        "order": 2,
         "sigma": 1,
-        "copy": true
+        "order": 0,
+        "mode": "reflect",
+        "cval": 0,
+        "truncate": 4
       },
       "editableParams": [
-        {
-          "name": "order",
-          "type": "integer",
-          "description": "",
-          "default": 2
-        },
         {
           "name": "sigma",
           "type": "integer",
@@ -14960,14 +14942,32 @@
           "default": 1
         },
         {
-          "name": "copy",
-          "type": "boolean",
+          "name": "order",
+          "type": "integer",
           "description": "",
-          "default": true
+          "default": 0
+        },
+        {
+          "name": "mode",
+          "type": "string",
+          "description": "",
+          "default": "reflect"
+        },
+        {
+          "name": "cval",
+          "type": "integer",
+          "description": "",
+          "default": 0
+        },
+        {
+          "name": "truncate",
+          "type": "integer",
+          "description": "",
+          "default": 4
         }
       ],
       "generationMode": "in-place",
-      "classPath": "nirs4all.operators.transforms.signal.Gaussian"
+      "classPath": "n4m:preprocessing.smoothing.gaussian"
     },
     {
       "id": "savitzky_golay",

@@ -76,11 +76,8 @@ Detrend()  # Default: linear detrending
 Enhance peaks and remove baselines:
 
 ```python
-from nirs4all.operators.transforms import (
-    FirstDerivative,
-    SecondDerivative,
-    SavitzkyGolay
-)
+from n4m.roles import FirstDerivative, SecondDerivative
+from nirs4all.operators.transforms import SavitzkyGolay
 
 # Simple derivatives
 FirstDerivative()   # Removes constant baseline
@@ -101,7 +98,8 @@ SavitzkyGolay(window_length=11, polyorder=2, deriv=1)
 Reduce noise while preserving spectral features:
 
 ```python
-from nirs4all.operators.transforms import Gaussian, SavitzkyGolay
+from n4m.roles import Gaussian
+from nirs4all.operators.transforms import SavitzkyGolay
 
 # Gaussian convolution
 Gaussian(sigma=2)
@@ -142,10 +140,10 @@ EPO(n_components=3)
 Noise-robust derivatives via segment smoothing:
 
 ```python
-from nirs4all.operators.transforms import NorrisWilliams
+from n4m.roles import NorrisWilliams
 
 # Norris-Williams gap derivative
-NorrisWilliams(gap=5, segment=5, deriv=1)
+NorrisWilliams(gap=5, segment=5, derivative_order=1)
 ```
 
 ### Combining Preprocessing Steps

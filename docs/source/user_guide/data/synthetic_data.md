@@ -810,7 +810,8 @@ print(f"Best RMSE: {result.best_rmse:.4f}")
 
 ```python
 from sklearn.preprocessing import MinMaxScaler, StandardScaler
-from nirs4all.operators.transforms import SNV, MSC, FirstDerivative
+from n4m.roles import FirstDerivative
+from nirs4all.operators.transforms import SNV, MSC
 
 # Generate consistent dataset
 dataset = nirs4all.generate(n_samples=500, complexity="realistic", random_state=42)

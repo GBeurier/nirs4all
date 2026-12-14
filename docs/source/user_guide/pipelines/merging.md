@@ -472,7 +472,8 @@ Combine multiple preprocessing strategies:
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.model_selection import KFold
 from sklearn.preprocessing import MinMaxScaler
-from nirs4all.operators.transforms import SNV, MSC, FirstDerivative
+from n4m.roles import FirstDerivative
+from nirs4all.operators.transforms import SNV, MSC
 import nirs4all
 
 pipeline = [

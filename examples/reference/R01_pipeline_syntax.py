@@ -31,6 +31,7 @@ Difficulty: Reference material
 from typing import Any
 
 from n4m import roles
+from n4m.roles import FirstDerivative, Gaussian, SecondDerivative
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.decomposition import PCA, TruncatedSVD
 from sklearn.ensemble import RandomForestRegressor
@@ -39,7 +40,7 @@ from sklearn.model_selection import GroupKFold, KFold, ShuffleSplit
 from sklearn.preprocessing import MinMaxScaler, StandardScaler
 
 from nirs4all.operators.filters import XOutlierFilter, YOutlierFilter
-from nirs4all.operators.transforms import Detrend, FirstDerivative, Gaussian, SecondDerivative
+from nirs4all.operators.transforms import Detrend
 from nirs4all.operators.transforms import MultiplicativeScatterCorrection as MSC
 from nirs4all.operators.transforms import StandardNormalVariate as SNV
 

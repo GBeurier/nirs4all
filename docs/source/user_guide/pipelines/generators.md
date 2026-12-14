@@ -115,7 +115,8 @@ pipeline = [
 **Use case**: Generate all combinations of sequential preprocessing stages, then optionally select a subset.
 
 ```python
-from nirs4all.operators.transforms import SNV, MSC, EMSC, FirstDerivative, Detrend
+from n4m.roles import FirstDerivative
+from nirs4all.operators.transforms import SNV, MSC, EMSC, Detrend
 
 # Generate all 3×2×2 = 12 complete preprocessing pipelines
 pipeline = [
@@ -491,7 +492,8 @@ resolved_pipeline = resolve_presets_recursive(pipeline)
 
 ```python
 import nirs4all
-from nirs4all.operators.transforms import SNV, MSC, FirstDerivative
+from n4m.roles import FirstDerivative
+from nirs4all.operators.transforms import SNV, MSC
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.model_selection import KFold
 

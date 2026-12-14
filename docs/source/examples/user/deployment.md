@@ -40,7 +40,8 @@ import nirs4all
 from sklearn.preprocessing import MinMaxScaler
 from sklearn.model_selection import ShuffleSplit
 from sklearn.cross_decomposition import PLSRegression
-from nirs4all.operators.transforms import SNV, FirstDerivative
+from n4m.roles import FirstDerivative
+from nirs4all.operators.transforms import SNV
 
 # Define pipeline
 

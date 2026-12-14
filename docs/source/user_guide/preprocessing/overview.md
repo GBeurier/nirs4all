@@ -62,12 +62,12 @@ All NIRS4ALL transformers follow the sklearn TransformerMixin pattern and can be
 
 | Operator | Description | Typical Use |
 |----------|-------------|-------------|
-| `FirstDerivative` | Numerical 1st derivative along wavelengths | Remove baseline offset |
-| `SecondDerivative` | Numerical 2nd derivative along wavelengths | Resolve overlapping peaks |
+| `roles.FirstDerivative` | Numerical 1st derivative along wavelengths | Remove baseline offset |
+| `roles.SecondDerivative` | Numerical 2nd derivative along wavelengths | Resolve overlapping peaks |
 | `SavitzkyGolay` | Smoothing + optional derivative | Most common derivative method |
 
 :::{warning}
-**Axis convention**: `FirstDerivative` and `SecondDerivative` operate along **axis=1** (wavelengths), which is correct for NIRS. The legacy `Derivate` class uses axis=0 (samples) and should be avoided.
+**Axis convention**: `roles.FirstDerivative` and `roles.SecondDerivative` operate along **axis=1** (wavelengths), which is correct for NIRS. The legacy `Derivate` class uses axis=0 (samples) and should be avoided.
 :::
 
 #### Smoothing
@@ -75,7 +75,7 @@ All NIRS4ALL transformers follow the sklearn TransformerMixin pattern and can be
 | Operator | Description | Parameters |
 |----------|-------------|------------|
 | `SavitzkyGolay` | Polynomial smoothing filter | `window_length=11, polyorder=3, deriv=0` |
-| `Gaussian` | Gaussian filter | `sigma=1, order=2` |
+| `roles.Gaussian` | Gaussian filter | `sigma=1, order=2` |
 
 #### Baseline & Normalization
 
@@ -235,7 +235,7 @@ These SciPy functions are used internally by NIRS4ALL transformers:
 |----------|---------|---------|
 | `scipy.signal.savgol_filter` | Smoothing + derivatives | `SavitzkyGolay` |
 | `scipy.signal.detrend` | Linear trend removal | `Detrend` |
-| `scipy.ndimage.gaussian_filter1d` | Gaussian smoothing | `Gaussian` |
+| `scipy.ndimage.gaussian_filter1d` | Gaussian smoothing | `roles.Gaussian` |
 | `scipy.interpolate.interp1d` | 1D interpolation | `ResampleTransformer` |
 | `scipy.interpolate.UnivariateSpline` | Spline smoothing | Spline augmenters |
 

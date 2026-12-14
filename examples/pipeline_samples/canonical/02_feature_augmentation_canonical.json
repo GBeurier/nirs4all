@@ -13,7 +13,7 @@
     {
       "feature_augmentation": [
         {
-          "class": "nirs4all.operators.transforms.nirs.FirstDerivative"
+          "class": "n4m:preprocessing.derivatives.first_derivative"
         },
         {
           "class": "nirs4all.operators.transforms.nirs.SavitzkyGolay",

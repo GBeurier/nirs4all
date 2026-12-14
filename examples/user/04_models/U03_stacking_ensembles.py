@@ -28,6 +28,7 @@ import argparse
 import os
 
 import matplotlib.pyplot as plt
+from n4m.roles import FirstDerivative
 
 # Third-party imports
 from sklearn.cross_decomposition import PLSRegression
@@ -48,10 +49,7 @@ from sklearn.preprocessing import MinMaxScaler, StandardScaler
 
 # NIRS4All imports
 import nirs4all
-from nirs4all.operators.transforms import (
-    FirstDerivative,
-    StandardNormalVariate,
-)
+from nirs4all.operators.transforms import StandardNormalVariate
 from nirs4all.visualization.predictions import PredictionAnalyzer
 
 # Parse command-line arguments

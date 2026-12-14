@@ -26,6 +26,8 @@ Difficulty: ★★☆☆☆
 # Standard library imports
 import argparse
 
+from n4m.roles import FirstDerivative
+
 # Third-party imports
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.ensemble import (
@@ -41,7 +43,7 @@ from sklearn.svm import SVR
 
 # NIRS4All imports
 import nirs4all
-from nirs4all.operators.transforms import FirstDerivative, StandardNormalVariate
+from nirs4all.operators.transforms import StandardNormalVariate
 
 # Parse command-line arguments
 parser = argparse.ArgumentParser(description='U01 Multi-Model Example')

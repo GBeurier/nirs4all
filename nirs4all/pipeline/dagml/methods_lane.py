@@ -24,6 +24,8 @@ def _role(step: Any) -> Any:
     from nirs4all.pipeline.config.component_serialization import _methods_descriptor, _selector_role
 
     operator = step.get("model", step.get("preprocessing")) if isinstance(step, dict) else step
+    if isinstance(operator, type) and operator.__module__.startswith("n4m.roles"):
+        operator = operator()
     if operator is None or _methods_descriptor(operator) is None:
         return None
     if isinstance(step, dict) and "model" in step and step.get("model_params"):
@@ -166,6 +168,15 @@ def _leaves(steps: list[Any]) -> list[Any]:
     for step in steps:
         if isinstance(step, dict) and "_or_" in step and isinstance(step["_or_"], list):
             result.extend(_leaves(step["_or_"]))
+        elif isinstance(step, dict) and "_cartesian_" in step:
+            result.extend(_leaves(step["_cartesian_"]))
+        elif isinstance(step, dict) and step.get("kind") == "generator":
+            # The canonical DAG form nests alternatives in stages and moves
+            # downstream steps into one tail. Bind declarations, never survivors.
+            for stage in step.get("stages", [step]):
+                for branch in stage["branches"]:
+                    result.extend(_leaves(branch["steps"]))
+            result.extend(_leaves(step.get("tail", [])))
         elif isinstance(step, list):
             result.extend(_leaves(step))
         else:
@@ -347,7 +358,7 @@ def _native_dsl(dsl: dict[str, Any], steps: list[Any], envelope: dict[str, Any],
         lowered = {key: value for key, value in (declared.items() if isinstance(declared, dict) else ()) if key not in _OPERATOR_KEYS}
         reference = f"{_METHOD_OPERATOR_PREFIX}{estimator._method_id}"
         if "operator" in declared:
-            lowered["operator"] = {"ref": reference}
+            lowered["operator"] = reference if declared.get("kind") == "model" else {"ref": reference}
         elif isinstance(declared, dict) and "model" in declared:
             lowered["model"] = reference
         else:

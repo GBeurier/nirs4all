@@ -28,6 +28,7 @@ Difficulty: ★★★★☆
 import argparse
 
 import matplotlib.pyplot as plt
+from n4m.roles import FirstDerivative
 
 # Third-party imports
 from sklearn.cross_decomposition import PLSRegression
@@ -49,7 +50,7 @@ from nirs4all.operators.models.sklearn import (
 from nirs4all.operators.models.sklearn.ipls import IntervalPLS
 from nirs4all.operators.models.sklearn.nlpls import KernelPLS
 from nirs4all.operators.models.sklearn.robust_pls import RobustPLS
-from nirs4all.operators.transforms import FirstDerivative, StandardNormalVariate
+from nirs4all.operators.transforms import StandardNormalVariate
 from nirs4all.utils.backend import IKPLS_AVAILABLE
 from nirs4all.visualization.predictions import PredictionAnalyzer
 

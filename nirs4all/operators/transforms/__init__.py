@@ -9,26 +9,21 @@ from .nirs import (
     PYBASELINES_METHODS,
     SNIP,
     ExtendedMultiplicativeScatterCorrection,
-    FirstDerivative,
     Haar,
     MultiplicativeScatterCorrection,
     PyBaselineCorrection,
     ReflectanceToAbsorbance,
     SavitzkyGolay,
-    SecondDerivative,
     Wavelet,
     WaveletFeatures,
     WaveletPCA,
     WaveletSVD,
-    first_derivative,
     msc,
     pybaseline_correction,
     reflectance_to_absorbance,
     savgol,
-    second_derivative,
     wavelet_transform,
 )
-from .norris_williams import NorrisWilliams, norris_williams
 from .orthogonalization import EPO, OSC
 from .presets import (
     decon_set,
@@ -60,7 +55,7 @@ SNV = StandardNormalVariate
 RNV = RobustStandardNormalVariate
 MSC = MultiplicativeScatterCorrection
 EMSC = ExtendedMultiplicativeScatterCorrection
-from .signal import Detrend, Gaussian, detrend, gaussian
+from .signal import Detrend, detrend
 from .signal_conversion import (
     FractionToPercent,
     FromAbsorbance,
@@ -111,10 +106,6 @@ __all__ = [
     "savgol",
     "msc",
     "wavelet_transform",
-    "FirstDerivative",
-    "SecondDerivative",
-    "first_derivative",
-    "second_derivative",
     "ReflectanceToAbsorbance",
     "reflectance_to_absorbance",
     # Baseline correction (pybaselines wrapper)
@@ -130,9 +121,7 @@ __all__ = [
 
     # Signal processing
     "Detrend",
-    "Gaussian",
     "detrend",
-    "gaussian",
 
     # Signal type conversion
     "ToAbsorbance",
@@ -162,8 +151,6 @@ __all__ = [
     "FlexibleSVD",
 
     # Norris-Williams gap derivative
-    "NorrisWilliams",
-    "norris_williams",
 
     # Orthogonalization
     "OSC",

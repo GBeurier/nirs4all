@@ -28,8 +28,9 @@ from __future__ import annotations
 import inspect
 
 import pytest
+from n4m.roles import FirstDerivative
 
-from nirs4all.operators.transforms import Detrend, FirstDerivative
+from nirs4all.operators.transforms import Detrend
 from nirs4all.operators.transforms import MultiplicativeScatterCorrection as MSC
 from nirs4all.operators.transforms import StandardNormalVariate as SNV
 from nirs4all.pipeline.config._generator.constraints import (

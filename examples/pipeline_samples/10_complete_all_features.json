@@ -128,7 +128,7 @@
           }
         ],
         "generator_path": [
-          {"class": "nirs4all.operators.transforms.FirstDerivative"},
+          {"class": "n4m:preprocessing.derivatives.first_derivative"},
           {
             "model": {
               "class": "sklearn.linear_model.Ridge"

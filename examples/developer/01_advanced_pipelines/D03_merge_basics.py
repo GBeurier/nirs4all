@@ -33,6 +33,8 @@ Difficulty: ★★★★☆
 # Standard library imports
 import argparse
 
+from n4m.roles import FirstDerivative
+
 # Third-party imports
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.ensemble import RandomForestRegressor, StackingRegressor
@@ -43,8 +45,8 @@ from sklearn.preprocessing import FunctionTransformer, MinMaxScaler
 
 # NIRS4All imports
 import nirs4all
-from nirs4all.operators.transforms import FirstDerivative, SavitzkyGolay
 from nirs4all.operators.transforms import MultiplicativeScatterCorrection as MSC
+from nirs4all.operators.transforms import SavitzkyGolay
 from nirs4all.operators.transforms import StandardNormalVariate as SNV
 
 # Parse command-line arguments

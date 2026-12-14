@@ -28,13 +28,14 @@ from typing import Any
 
 import numpy as np
 import pytest
+from n4m.roles import FirstDerivative
 from sklearn.base import BaseEstimator, TransformerMixin
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.model_selection import KFold
 
 import nirs4all
 from nirs4all.data import DatasetConfigs
-from nirs4all.operators.transforms import Detrend, FirstDerivative, Resampler
+from nirs4all.operators.transforms import Detrend, Resampler
 from nirs4all.operators.transforms import MultiplicativeScatterCorrection as MSC
 from nirs4all.operators.transforms import StandardNormalVariate as SNV
 from nirs4all.pipeline.dagml.rt import RtError

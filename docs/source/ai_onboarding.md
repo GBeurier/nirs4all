@@ -26,7 +26,7 @@ Use this as the default pattern:
 ```python
 import nirs4all
 from nirs4all.operators.transforms import StandardNormalVariate as SNV
-from nirs4all.operators.transforms import FirstDerivative
+from n4m.roles import FirstDerivative
 from nirs4all.visualization.predictions import PredictionAnalyzer
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.model_selection import ShuffleSplit

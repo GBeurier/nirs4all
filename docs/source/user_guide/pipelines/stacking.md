@@ -185,7 +185,7 @@ pipeline = [
 Stack models from preprocessing branches:
 
 ```python
-from nirs4all.operators.transforms import FirstDerivative, SecondDerivative
+from n4m.roles import FirstDerivative, SecondDerivative
 from nirs4all.operators.models import MetaModel, StackingConfig, BranchScope
 
 pipeline = [

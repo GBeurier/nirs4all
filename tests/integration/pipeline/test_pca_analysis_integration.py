@@ -5,12 +5,12 @@ Tests PCA-based preprocessing evaluation and cross-dataset metrics.
 Based on Q9_acp_spread.py example.
 """
 
-import numpy as np
 import pytest
+from n4m.roles import FirstDerivative, Gaussian, SecondDerivative
 from sklearn.preprocessing import MinMaxScaler
 
 from nirs4all.data import DatasetConfigs
-from nirs4all.operators.transforms import Detrend, FirstDerivative, Gaussian, Haar, MultiplicativeScatterCorrection, SavitzkyGolay, SecondDerivative, StandardNormalVariate
+from nirs4all.operators.transforms import Detrend, Haar, MultiplicativeScatterCorrection, SavitzkyGolay, StandardNormalVariate
 from nirs4all.pipeline import PipelineConfigs, PipelineRunner
 from nirs4all.visualization.analysis.transfer import PreprocPCAEvaluator
 from tests.fixtures.data_generators import TestDataManager

@@ -238,7 +238,8 @@ ds     = nirs4all.generate(n_samples=500, complexity="realistic")
 NIRS4ALL uses a declarative syntax for defining pipelines:
 
 ```python
-from nirs4all.operators.transforms import SNV, SavitzkyGolay, FirstDerivative
+from n4m.roles import FirstDerivative
+from nirs4all.operators.transforms import SNV, SavitzkyGolay
 
 pipeline = [
     # Preprocessing

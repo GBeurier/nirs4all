@@ -7,6 +7,7 @@ ranked OOF predictions and the processed derivative features of branch 2.
 import argparse
 
 import numpy as np
+from n4m.roles import FirstDerivative
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.decomposition import PCA, TruncatedSVD
 from sklearn.ensemble import GradientBoostingRegressor, RandomForestRegressor
@@ -19,7 +20,6 @@ from nirs4all.data.config import DatasetConfigs
 from nirs4all.operators.filters import YOutlierFilter
 from nirs4all.operators.models import MetaModel
 from nirs4all.operators.models.meta import CoverageStrategy, StackingConfig
-from nirs4all.operators.transforms import FirstDerivative
 from nirs4all.operators.transforms import MultiplicativeScatterCorrection as MSC
 from nirs4all.operators.transforms import StandardNormalVariate as SNV
 

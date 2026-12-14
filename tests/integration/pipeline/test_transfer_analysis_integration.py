@@ -27,23 +27,11 @@ from sklearn.preprocessing import MinMaxScaler
 
 from nirs4all.analysis import (
     PRESETS,
-    TransferMetricsComputer,
     TransferPreprocessingSelector,
-    TransferResult,
     TransferSelectionResults,
-    apply_augmentation,
-    apply_pipeline,
-    apply_stacked_pipeline,
     get_base_preprocessings,
-    list_presets,
 )
 from nirs4all.data import DatasetConfigs
-from nirs4all.operators.transforms import (
-    FirstDerivative,
-    MultiplicativeScatterCorrection,
-    SavitzkyGolay,
-    StandardNormalVariate,
-)
 from nirs4all.pipeline import PipelineConfigs, PipelineRunner
 from tests.fixtures.data_generators import SyntheticNIRSDataGenerator, TestDataManager
 

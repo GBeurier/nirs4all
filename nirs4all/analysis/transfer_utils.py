@@ -16,20 +16,9 @@ from typing import Any
 
 import numpy as np
 from n4m import roles
+from n4m.roles import FirstDerivative, Gaussian, SecondDerivative
 
-from nirs4all.operators.transforms import (
-    Detrend,
-    FirstDerivative,
-    Gaussian,
-    Haar,
-    IdentityTransformer,
-    MultiplicativeScatterCorrection,
-    RobustStandardNormalVariate,
-    SavitzkyGolay,
-    SecondDerivative,
-    StandardNormalVariate,
-    Wavelet,
-)
+from nirs4all.operators.transforms import Detrend, Haar, IdentityTransformer, MultiplicativeScatterCorrection, RobustStandardNormalVariate, SavitzkyGolay, StandardNormalVariate, Wavelet
 from nirs4all.operators.transforms.nirs import (
     ExtendedMultiplicativeScatterCorrection as EMSC,
 )
@@ -234,7 +223,8 @@ def apply_pipeline(X: np.ndarray, transforms: list[Any]) -> np.ndarray:
         Transformed data matrix.
 
     Example:
-        >>> from nirs4all.operators.transforms import StandardNormalVariate, FirstDerivative
+        >>> from n4m.roles import FirstDerivative
+        >>> from nirs4all.operators.transforms import StandardNormalVariate
         >>> transforms = [StandardNormalVariate(), FirstDerivative()]
         >>> X_transformed = apply_pipeline(X, transforms)
     """
@@ -263,7 +253,8 @@ def apply_preprocessing_objects(
         Transformed data matrix.
 
     Example:
-        >>> from nirs4all.operators.transforms import StandardNormalVariate, FirstDerivative
+        >>> from n4m.roles import FirstDerivative
+        >>> from nirs4all.operators.transforms import StandardNormalVariate
         >>> X_t = apply_preprocessing_objects(X, [StandardNormalVariate(), FirstDerivative()])
         >>> X_t = apply_preprocessing_objects(X, StandardNormalVariate())  # single
     """

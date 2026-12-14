@@ -72,7 +72,7 @@ Generated roles use `from n4m import roles`. Pass instances directly to your pip
 | Class | Key Parameters | Description |
 |-------|---------------|-------------|
 | `SavitzkyGolay` | `window_length=11`, `polyorder=3`, `deriv=0`, `delta=1.0` | Savitzky-Golay polynomial smoothing and optional derivative computation |
-| `Gaussian` | `order=2`, `sigma=1` | 1D Gaussian filter using `scipy.ndimage.gaussian_filter1d` |
+| `roles.Gaussian` | `order=0`, `sigma=1` | Gaussian smoothing. Set order=2 for the former second derivative. |
 | `WaveletDenoise` | `wavelet="db4"`, `level=5`, `mode="periodization"`, `threshold_mode="soft"`, `noise_estimator="median"` | Multi-level wavelet decomposition with thresholding for denoising |
 
 ---
@@ -81,9 +81,9 @@ Generated roles use `from n4m import roles`. Pass instances directly to your pip
 
 | Class | Key Parameters | Description |
 |-------|---------------|-------------|
-| `FirstDerivative` | `delta=1.0`, `edge_order=2` | First numerical derivative using `numpy.gradient` along the feature axis |
-| `SecondDerivative` | `delta=1.0`, `edge_order=2` | Second numerical derivative using `numpy.gradient` applied twice |
-| `NorrisWilliams` | `gap=5`, `segment=5`, `deriv=1`, `delta=1.0` | Gap derivative with segment smoothing (Norris-Williams method) |
+| `roles.FirstDerivative` | `delta=1.0`, `edge_order=2` | First numerical derivative along the feature axis |
+| `roles.SecondDerivative` | `delta=1.0`, `edge_order=2` | Second numerical derivative along the feature axis |
+| `roles.NorrisWilliams` | `gap=5`, `segment=5`, `derivative_order=1`, `delta=1.0` | Gap derivative with segment smoothing (Norris-Williams method) |
 | `Derivate` | `order=1`, `delta=1`, `axis=1` | Nth-order wavelength derivative; `axis=0` explicitly differentiates along samples |
 
 ---

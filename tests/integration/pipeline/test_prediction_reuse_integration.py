@@ -5,17 +5,17 @@ Tests model persistence, prediction with entry, and prediction with model ID.
 Based on Q5_predict.py and Q5_predict_NN.py examples.
 """
 
-from pathlib import Path
 
 import numpy as np
 import pytest
+from n4m.roles import Gaussian
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.ensemble import GradientBoostingRegressor
 from sklearn.model_selection import RepeatedKFold, ShuffleSplit
 from sklearn.preprocessing import MinMaxScaler
 
 from nirs4all.data import DatasetConfigs
-from nirs4all.operators.transforms import Gaussian, StandardNormalVariate
+from nirs4all.operators.transforms import StandardNormalVariate
 from nirs4all.pipeline import PipelineConfigs, PipelineRunner
 from tests.fixtures.data_generators import TestDataManager
 

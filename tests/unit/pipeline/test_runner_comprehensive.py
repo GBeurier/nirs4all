@@ -21,27 +21,23 @@ Test Coverage:
 14. Integration Tests
 """
 
-import json
 import shutil
 import tempfile
 from pathlib import Path
-from typing import Any
-from unittest.mock import MagicMock, Mock, patch
 
 import numpy as np
 import pytest
+from n4m.roles import Gaussian
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.ensemble import RandomForestClassifier, RandomForestRegressor
-from sklearn.linear_model import LinearRegression, LogisticRegression
-from sklearn.model_selection import KFold, ShuffleSplit
+from sklearn.linear_model import LinearRegression
+from sklearn.model_selection import ShuffleSplit
 from sklearn.preprocessing import MinMaxScaler, StandardScaler
 
 from nirs4all.core.logging import reset_logging
 from nirs4all.data.config import DatasetConfigs
-from nirs4all.data.dataset import SpectroDataset
 from nirs4all.data.predictions import Predictions
-from nirs4all.operators.transforms import Detrend, FirstDerivative, Gaussian, StandardNormalVariate
-from nirs4all.pipeline.config.pipeline_config import PipelineConfigs
+from nirs4all.operators.transforms import Detrend
 from nirs4all.pipeline.runner import PipelineRunner
 from tests.fixtures.data_generators import TestDataManager
 

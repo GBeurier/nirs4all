@@ -63,14 +63,10 @@ def _extract_sorted_scores(result):
 
 def main(dataset_path: str, verbose: int = 0):
     # Import sklearn components
+    from n4m.roles import Gaussian
     from sklearn.cross_decomposition import PLSRegression
 
-    from nirs4all.operators.transforms import (
-        Detrend,
-        Gaussian,
-        SavitzkyGolay,
-        StandardNormalVariate,
-    )
+    from nirs4all.operators.transforms import Detrend, SavitzkyGolay, StandardNormalVariate
     from nirs4all.operators.transforms import (
         ExtendedMultiplicativeScatterCorrection as EMSC,
     )

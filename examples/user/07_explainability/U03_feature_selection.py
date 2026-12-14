@@ -22,6 +22,8 @@ Difficulty: ★★★☆☆
 # Standard library imports
 import argparse
 
+from n4m.roles import FirstDerivative
+
 # Third-party imports
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.model_selection import ShuffleSplit
@@ -29,9 +31,8 @@ from sklearn.preprocessing import MinMaxScaler
 
 # NIRS4All imports
 from nirs4all.data import DatasetConfigs
-from nirs4all.operators.transforms import CARS, MCUVE, FirstDerivative, StandardNormalVariate
+from nirs4all.operators.transforms import CARS, MCUVE, StandardNormalVariate
 from nirs4all.pipeline import PipelineConfigs, PipelineRunner
-from nirs4all.visualization.predictions import PredictionAnalyzer
 
 # Parse command-line arguments
 parser = argparse.ArgumentParser(description='U03 Feature Selection Example')

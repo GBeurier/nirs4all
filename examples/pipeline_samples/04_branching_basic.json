@@ -52,7 +52,7 @@
           }
         ],
         "derivative_ridge": [
-          {"class": "nirs4all.operators.transforms.FirstDerivative"},
+          {"class": "n4m:preprocessing.derivatives.first_derivative"},
           {
             "class": "sklearn.decomposition.PCA",
             "params": {"n_components": 30}

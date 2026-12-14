@@ -39,7 +39,7 @@ pipeline:
             n_components: 15
 
       # Branch 4: Derivative-based features
-      - - class: nirs4all.operators.transforms.FirstDerivative
+      - - class: n4m:preprocessing.derivatives.first_derivative
         - class: sklearn.decomposition.PCA
           params:
             n_components: 10

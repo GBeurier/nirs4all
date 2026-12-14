@@ -1,6 +1,7 @@
 """Unequal-source witness for the declared DAG early-fusion contract."""
 
 import numpy as np
+from n4m.roles import FirstDerivative
 from sklearn.ensemble import RandomForestRegressor
 from sklearn.linear_model import Ridge
 from sklearn.metrics import root_mean_squared_error
@@ -9,7 +10,7 @@ from sklearn.pipeline import make_pipeline
 
 import nirs4all
 from nirs4all.data import SpectroDataset
-from nirs4all.operators.transforms import FirstDerivative, MultiplicativeScatterCorrection
+from nirs4all.operators.transforms import MultiplicativeScatterCorrection
 from nirs4all.operators.transforms.scalers import StandardNormalVariate
 from tests import _legacy_oracle
 
@@ -152,7 +153,8 @@ def test_distinct_source_final_captures_upstream_prefix_and_cold_replay(tmp_path
 import pathlib,sys,numpy as np
 from sklearn.linear_model import Ridge
 from sklearn.preprocessing import MinMaxScaler
-from nirs4all.operators.transforms import StandardNormalVariate,MultiplicativeScatterCorrection,FirstDerivative
+from n4m.roles import FirstDerivative
+from nirs4all.operators.transforms import StandardNormalVariate, MultiplicativeScatterCorrection
 from nirs4all.pipeline.storage import WorkspaceStore
 from nirs4all.pipeline.bundle import BundleLoader
 blocked=pathlib.Path(sys.argv[1]).resolve()

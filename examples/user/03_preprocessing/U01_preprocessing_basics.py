@@ -28,30 +28,15 @@ Difficulty: ★★☆☆☆
 import argparse
 
 import matplotlib.pyplot as plt
+from n4m.roles import FirstDerivative, Gaussian, SecondDerivative
 
 # Third-party imports
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.model_selection import ShuffleSplit
-from sklearn.preprocessing import MinMaxScaler
 
 # NIRS4All imports
 import nirs4all
-from nirs4all.operators.transforms import (
-    # Baseline correction
-    Detrend,
-    # Derivatives
-    FirstDerivative,
-    # Smoothing
-    Gaussian,
-    # Wavelet
-    Haar,
-    MultiplicativeScatterCorrection,
-    SavitzkyGolay,
-    SecondDerivative,
-    # Scatter correction
-    StandardNormalVariate,
-)
-from nirs4all.visualization.predictions import PredictionAnalyzer
+from nirs4all.operators.transforms import Detrend, MultiplicativeScatterCorrection, SavitzkyGolay, StandardNormalVariate
 
 # Parse command-line arguments
 parser = argparse.ArgumentParser(description='U01 Preprocessing Basics Example')

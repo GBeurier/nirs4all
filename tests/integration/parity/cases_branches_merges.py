@@ -18,6 +18,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from n4m.roles import FirstDerivative
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.decomposition import PCA, TruncatedSVD
 from sklearn.ensemble import GradientBoostingRegressor, RandomForestRegressor
@@ -27,7 +28,6 @@ from sklearn.model_selection import KFold, ShuffleSplit
 from nirs4all.operators.filters import YOutlierFilter
 from nirs4all.operators.models import MetaModel
 from nirs4all.operators.models.meta import CoverageStrategy, StackingConfig
-from nirs4all.operators.transforms import Detrend, FirstDerivative
 from nirs4all.operators.transforms import MultiplicativeScatterCorrection as MSC
 from nirs4all.operators.transforms import StandardNormalVariate as SNV
 

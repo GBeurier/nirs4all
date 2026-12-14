@@ -182,7 +182,8 @@ from sklearn.cross_decomposition import PLSRegression
 from sklearn.model_selection import KFold
 from sklearn.preprocessing import StandardScaler
 from sklearn.feature_selection import VarianceThreshold
-from nirs4all.operators.transforms import SNV, FirstDerivative
+from n4m.roles import FirstDerivative
+from nirs4all.operators.transforms import SNV
 from nirs4all.data import DatasetConfigs
 import nirs4all
 
