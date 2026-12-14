@@ -67,18 +67,7 @@ def run_regression_charts():
         "spectral_distribution",             # Envelope (after preprocessing)
 
         # ============================================
-        # SECTION 3: Outlier Exclusion
-        # ============================================
-        {"sample_filter": {
-            "filters": [XOutlierFilter(method='isolation_forest', contamination=0.05)],
-        }},
-        {"exclusion_chart": {                # Exclusion visualization
-            "color_by": "status",
-            "n_components": 2,
-        }},
-
-        # ============================================
-        # SECTION 4: Augmentation
+        # SECTION 3: Augmentation
         # ============================================
         {"sample_augmentation": {
             "transformers": [
@@ -91,7 +80,7 @@ def run_regression_charts():
         "augment_details_chart",             # Detailed grid view
 
         # ============================================
-        # SECTION 5: Cross-Validation
+        # SECTION 4: Cross-Validation
         # ============================================
         ShuffleSplit(n_splits=5, test_size=0.2, random_state=42),
         "fold_chart",                        # Fold distribution (y-colored)
@@ -99,7 +88,7 @@ def run_regression_charts():
         "spectral_distribution",             # Envelope per fold
 
         # ============================================
-        # SECTION 6: Model
+        # SECTION 5: Model
         # ============================================
         {"model": PLSRegression(n_components=10)},
     ]
@@ -161,6 +150,17 @@ def run_classification_charts():
     print(f"Classification charts saved to: {OUTPUT_DIR / 'classification'}")
     return predictions
 
+def run_exclusion_charts():
+    """Visualize training exclusions separately from fold-local model fitting."""
+    for color, fraction in [("status", 0.05), ("y", 0.1)]:
+        pipeline = [
+            StandardNormalVariate(),
+            {"exclude": XOutlierFilter(method="isolation_forest", contamination=fraction, random_state=42)},
+            {"exclusion_chart": {"color_by": color, "n_components": 2}},
+        ]
+        runner = PipelineRunner(plots_visible=False, save_artifacts=True, workspace_path=str(OUTPUT_DIR / "exclusions"))
+        runner.run(PipelineConfigs(pipeline, "ExclusionCharts"), DatasetConfigs(str(REGRESSION_DATA)))
+
 def run_chart_options_demo():
     """Demonstrate chart options (dict syntax)."""
     print("\n" + "=" * 60)
@@ -178,12 +178,6 @@ def run_chart_options_demo():
         {"chart_2d": {
             "include_excluded": False,
         }},
-
-        # Exclusion with different color modes
-        {"sample_filter": {
-            "filters": [XOutlierFilter(method='isolation_forest', contamination=0.1)],
-        }},
-        {"exclusion_chart": {"color_by": "y", "n_components": 2}},
 
         # Cross-validation
         ShuffleSplit(n_splits=3, test_size=0.2, random_state=42),
@@ -222,6 +216,7 @@ def main():
     run_regression_charts()
     run_classification_charts()
     run_chart_options_demo()
+    run_exclusion_charts()
 
     print("\n" + "=" * 60)
     print("COMPLETE!")

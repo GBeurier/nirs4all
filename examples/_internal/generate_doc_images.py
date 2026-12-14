@@ -63,20 +63,10 @@ def save_figure(fig, name: str, dpi: int = 150):
     plt.close(fig)
     print(f"  ✓ Saved: {output_path.name}")
 
-def copy_chart_from_artifacts(artifacts_dir: Path, chart_keyword: str, dest_name: str) -> bool:
-    """Copy chart from artifacts directory to assets."""
-    if not artifacts_dir.exists():
-        return False
-
-    for run_dir in artifacts_dir.iterdir():
-        if run_dir.is_dir():
-            for img_file in run_dir.glob("*.png"):
-                if chart_keyword.lower() in img_file.stem.lower():
-                    dest_path = ASSETS_DIR / f"{dest_name}.png"
-                    shutil.copy(img_file, dest_path)
-                    print(f"  ✓ Copied: {dest_name}.png")
-                    return True
-    return False
+def copy_chart(workspace: str, output: str, name: str) -> None:
+    """Copy an in-pipeline PNG from the runner's output directory."""
+    shutil.copy(WORKSPACE_DIR / workspace / "outputs" / f"{output}.png", ASSETS_DIR / f"{name}.png")
+    print(f"  ✓ Copied: {name}.png")
 
 # =============================================================================
 # SECTION 1: In-Pipeline Charts - Basic (with proper wavelengths)
@@ -110,29 +100,11 @@ def generate_basic_charts():
         DatasetConfigs(str(DATA_WITH_WAVELENGTHS)),
     )
 
-    # Copy charts from artifacts
-    artifacts_dir = WORKSPACE_DIR / "basic" / "runs" / "regression_2"
-    if artifacts_dir.exists():
-        for run_dir in sorted(artifacts_dir.iterdir(), reverse=True):
-            if run_dir.is_dir():
-                for img_file in run_dir.glob("*.png"):
-                    name = img_file.stem.lower()
-                    if "2d_chart" in name or "2d chart" in name.lower():
-                        shutil.copy(img_file, ASSETS_DIR / "chart_2d.png")
-                        print("  ✓ Copied: chart_2d.png")
-                    elif "3d_chart" in name or "3d chart" in name.lower():
-                        shutil.copy(img_file, ASSETS_DIR / "chart_3d.png")
-                        print("  ✓ Copied: chart_3d.png")
-                    elif "spectral_distribution" in name:
-                        shutil.copy(img_file, ASSETS_DIR / "spectral_distribution.png")
-                        print("  ✓ Copied: spectral_distribution.png")
-                    elif "y_distribution" in name and "fold" not in name:
-                        shutil.copy(img_file, ASSETS_DIR / "y_chart.png")
-                        print("  ✓ Copied: y_chart.png")
-                    elif "fold" in name:
-                        shutil.copy(img_file, ASSETS_DIR / "fold_chart.png")
-                        print("  ✓ Copied: fold_chart.png")
-                break
+    copy_chart("basic", "2D_Chart", "chart_2d")
+    copy_chart("basic", "3D_Chart", "chart_3d")
+    copy_chart("basic", "spectral_distribution_train_test", "spectral_distribution")
+    copy_chart("basic", "Y_distribution_train_test", "y_chart")
+    copy_chart("basic", "fold_visualization_3folds_train", "fold_chart")
 
     return predictions
 
@@ -174,17 +146,7 @@ def generate_multiple_preprocessing_chart():
         DatasetConfigs(str(DATA_WITH_WAVELENGTHS)),
     )
 
-    # Copy the chart
-    artifacts_dir = WORKSPACE_DIR / "multi_preproc" / "runs" / "regression_2"
-    if artifacts_dir.exists():
-        for run_dir in sorted(artifacts_dir.iterdir(), reverse=True):
-            if run_dir.is_dir() and not run_dir.name.startswith("_"):
-                for img_file in run_dir.glob("*.png"):
-                    if "2d" in img_file.stem.lower():
-                        shutil.copy(img_file, ASSETS_DIR / "chart_2d_preprocessed.png")
-                        print("  ✓ Copied: chart_2d_preprocessed.png")
-                        break
-                break
+    copy_chart("multi_preproc", "2D_Chart", "chart_2d_preprocessed")
 
 # =============================================================================
 # SECTION 3: Augmentation Charts (single and multiple)
@@ -224,20 +186,8 @@ def generate_augmentation_charts():
         DatasetConfigs(str(DATA_WITH_WAVELENGTHS)),
     )
 
-    # Copy single augmentation charts
-    artifacts_dir = WORKSPACE_DIR / "augment_single" / "runs" / "regression_2"
-    if artifacts_dir.exists():
-        for run_dir in sorted(artifacts_dir.iterdir(), reverse=True):
-            if run_dir.is_dir() and not run_dir.name.startswith("_"):
-                for img_file in run_dir.glob("*.png"):
-                    name = img_file.stem.lower()
-                    if "details" in name:
-                        shutil.copy(img_file, ASSETS_DIR / "augment_details_chart.png")
-                        print("  ✓ Copied: augment_details_chart.png")
-                    elif "augmentation" in name:
-                        shutil.copy(img_file, ASSETS_DIR / "augment_chart.png")
-                        print("  ✓ Copied: augment_chart.png")
-                break
+    copy_chart("augment_single", "Augmentation_Chart", "augment_chart")
+    copy_chart("augment_single", "Augmentation_Details_Chart", "augment_details_chart")
 
     # Multiple augmentations with VISIBLE differences
     pipeline_multi = [
@@ -268,20 +218,8 @@ def generate_augmentation_charts():
         DatasetConfigs(str(DATA_WITH_WAVELENGTHS)),
     )
 
-    # Copy multi augmentation charts
-    artifacts_dir = WORKSPACE_DIR / "augment_multi" / "runs" / "regression_2"
-    if artifacts_dir.exists():
-        for run_dir in sorted(artifacts_dir.iterdir(), reverse=True):
-            if run_dir.is_dir() and not run_dir.name.startswith("_"):
-                for img_file in run_dir.glob("*.png"):
-                    name = img_file.stem.lower()
-                    if "details" in name:
-                        shutil.copy(img_file, ASSETS_DIR / "augment_multi_details_chart.png")
-                        print("  ✓ Copied: augment_multi_details_chart.png")
-                    elif "augmentation" in name:
-                        shutil.copy(img_file, ASSETS_DIR / "augment_multi_chart.png")
-                        print("  ✓ Copied: augment_multi_chart.png")
-                break
+    copy_chart("augment_multi", "Augmentation_Chart", "augment_multi_chart")
+    copy_chart("augment_multi", "Augmentation_Details_Chart", "augment_multi_details_chart")
 
 # =============================================================================
 # SECTION 4: Exclusion Charts (with chart_2d style)
@@ -292,17 +230,12 @@ def generate_exclusion_charts():
     print("GENERATING EXCLUSION CHARTS (with visible exclusions)")
     print("=" * 60)
 
-    # Use higher contamination (20%) to make exclusions more visible
+    # Inspect the training partition alone. During CV the filter is deferred to each fold.
     pipeline = [
         StandardNormalVariate(),
-        "chart_2d",  # Before exclusion
-        {"sample_filter": {
-            "filters": [XOutlierFilter(method='isolation_forest', contamination=0.2)],  # 20% exclusion
-        }},
+        {"exclude": XOutlierFilter(method='isolation_forest', contamination=0.2, random_state=42)},
         "exclusion_chart",
-        "chart_2d",  # After exclusion - shows filtered data
-        ShuffleSplit(n_splits=3, test_size=0.2, random_state=42),
-        {"model": PLSRegression(n_components=10)},
+        "chart_2d",
     ]
 
     runner = PipelineRunner(
@@ -317,35 +250,8 @@ def generate_exclusion_charts():
         DatasetConfigs(str(DATA_WITH_WAVELENGTHS)),
     )
 
-    # Copy charts - we need to get the right order
-    # First chart_2d is before exclusion, second is after
-    artifacts_dir = WORKSPACE_DIR / "exclusion" / "runs" / "regression_2"
-    if artifacts_dir.exists():
-        for run_dir in sorted(artifacts_dir.iterdir(), reverse=True):
-            if run_dir.is_dir() and not run_dir.name.startswith("_"):
-                chart_2d_files = []
-                exclusion_file = None
-
-                for img_file in sorted(run_dir.glob("*.png")):
-                    name = img_file.stem.lower()
-                    if "exclusion" in name:
-                        exclusion_file = img_file
-                    elif "2d" in name:
-                        chart_2d_files.append(img_file)
-
-                # Copy exclusion chart
-                if exclusion_file:
-                    shutil.copy(exclusion_file, ASSETS_DIR / "exclusion_chart.png")
-                    print("  ✓ Copied: exclusion_chart.png")
-
-                # Copy the second chart_2d (after exclusion) for the "with exclusion" view
-                if len(chart_2d_files) >= 2:
-                    shutil.copy(chart_2d_files[1], ASSETS_DIR / "chart_2d_with_exclusion.png")
-                    print("  ✓ Copied: chart_2d_with_exclusion.png")
-                elif chart_2d_files:
-                    shutil.copy(chart_2d_files[0], ASSETS_DIR / "chart_2d_with_exclusion.png")
-                    print("  ✓ Copied: chart_2d_with_exclusion.png (single)")
-                break
+    copy_chart("exclusion", "exclusion_chart_train_status", "exclusion_chart")
+    copy_chart("exclusion", "2D_Chart", "chart_2d_with_exclusion")
 
 # =============================================================================
 # SECTION 5: Pipeline Diagram with Branching
@@ -359,12 +265,12 @@ def generate_pipeline_diagram():
     # Complex pipeline with branching
     pipeline = [
         StandardNormalVariate(),
+        KFold(n_splits=3, shuffle=True, random_state=42),
         {"branch": [
             [FirstDerivative(), PLSRegression(n_components=10)],
             [SavitzkyGolay(), PLSRegression(n_components=15)],
         ]},
         {"merge": "predictions"},
-        KFold(n_splits=3, shuffle=True, random_state=42),
         {"model": RandomForestRegressor(n_estimators=10, random_state=42)},
     ]
 
@@ -503,6 +409,7 @@ def generate_shap_charts():
     # Train a model for SHAP
     pipeline = [
         StandardNormalVariate(),
+        KFold(n_splits=3, shuffle=True, random_state=42),
         {"model": PLSRegression(n_components=10)},
     ]
 
@@ -519,7 +426,7 @@ def generate_shap_charts():
     )
 
     # Get best prediction
-    best_prediction = predictions.top(n=1, rank_metric='rmse', rank_partition="test")[0]
+    best_prediction = predictions.top(n=1, rank_metric='rmse', rank_partition="val")[0]
 
     # Run SHAP analysis
     print("  Running SHAP analysis...")
