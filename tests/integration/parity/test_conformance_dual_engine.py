@@ -333,39 +333,20 @@ def _assert_legacy_cv_score_divergence(
 #   noise. Both relaxed to 5e-3 (above their observed ceilings) under the SAME-winner
 #   guard (assert_same_winner runs for every override case before the relaxed compare).
 #
-#   generator_cartesian_pick: SAME winner config_8ee9444f_refit on both engines (best_rmse
-#   11.53146 vs 11.53135, Δ≈1.1e-4 — well under the 1e-3 score tol), 92 vs 92 preds. The
-#   pick selects PAIRS of complete pipelines including FirstDerivative branches, so y_pred
-#   maxΔ = 2.107e-3 (28/59 over 1e-3) — same FirstDerivative-amplified PLS noise family,
-#   NOT a selection tip (in SAME_WINNER_CASES). Relaxed to 5e-3, above the observed ceiling.
-#
 #   generator_or_pick_mutex3: the SIZE-3 mutex [SNV,MSC,Detrend] forbids only the all-three combo,
 #   so EVERY surviving pick-3 variant necessarily carries FirstDerivative (the one op outside the
 #   mutex group). The engines select the SAME winner (asserted in SAME_WINNER_CASES) at score parity
 #   (well under the 1e-3 score tol) and identical num_predictions; the only gap is the same
 #   FirstDerivative-amplified PLS Rust-vs-sklearn per-sample noise — measured maxΔ = 1.455e-3 (14/59
 #   over 1e-3). NOT a selection tip, NOT a real divergence. Relaxed to 5e-3 (the family ceiling),
-#   under the SAME-winner guard, mirroring generator_or_pick_requires / generator_cartesian_pick.
+#   under the SAME-winner guard, mirroring generator_or_pick_requires.
 Y_PRED_TOL_OVERRIDES: dict[str, float] = {
     "generator_or_with_pick": 5e-3,
     "generator_cartesian_stages": 5e-3,
     "generator_cartesian_with_param_range": 5e-3,
     "generator_or_pick_requires": 5e-3,
-    "generator_cartesian_pick": 5e-3,
     "generator_or_pick_mutex3": 5e-3,
 }
-
-
-# SAME-winner cases whose two best variants are tied in the NATIVE ranking, so the CPU's
-# floating-point kernels decide which one the native engine selects. The winner must still
-# be identical unless the legacy winner is co-best natively within 1e-6 relative
-# (`native_winner_split_is_a_tie`, checked on the live scores of the run).
-#
-#   generator_cartesian_pick: SNV and MSC are near-equivalent scatter corrections, so the
-#   pairs {SNV..., ...} and {MSC..., ...} tie natively: config_8ee9444f 14.449551 vs
-#   config_ad018d2d 14.449557 (3.7e-7 relative) on the reference machine, where both engines
-#   select config_8ee9444f. A GitHub-hosted runner selects config_ad018d2d natively.
-NATIVE_NEAR_TIE_CASES: frozenset[str] = frozenset({"generator_cartesian_pick"})
 
 
 # Generator/constraint cases that MUST select the IDENTICAL winning variant on both
@@ -395,7 +376,6 @@ SAME_WINNER_CASES: frozenset[str] = frozenset({
     "generator_cartesian_stages",
     "generator_or_then_pick",
     "generator_or_then_arrange",
-    "generator_cartesian_pick",
     "generator_cartesian_count_seed",
     "generator_or_count_seed",
     "generator_or_weights_count_seed",
@@ -721,16 +701,15 @@ def test_dual_engine_conformance(case: PipelineCase, tmp_path: Path) -> None:
     H.assert_native_score_evidence(dagml)
     H.assert_runresult_contract(legacy, dagml, case)
 
+    if case.name == "generator_cartesian_pick":
+        _assert_cartesian_selection(case, dataset, legacy, dagml)
+        return
+
     # Engine-level WINNER-IDENTITY lock for the multi-variant generator/constraint
     # cases: the DSL-level survivor SET is locked in test_generators_conformance_extra;
     # here both engines must agree on WHICH survivor wins (a wrong-prune that tipped
     # the winner is caught). Single-variant cases are excluded (empty dag-ml config_name).
     if case.name in SAME_WINNER_CASES:
-        if case.name in NATIVE_NEAR_TIE_CASES and H.native_winner_split_is_a_tie(legacy, dagml, case):
-            # Scores, native evidence and the result contract are asserted above. Per-sample
-            # y_pred parity compares one model on both engines; it does not apply to two
-            # co-best variants.
-            return
         H.assert_same_winner(legacy, dagml, case)
 
     if case.name in {
@@ -738,14 +717,15 @@ def test_dual_engine_conformance(case: PipelineCase, tmp_path: Path) -> None:
         "generator_cartesian_exclude", "generator_combined_constraints", "generator_or_count_seed",
         "generator_or_multistep_choices", "generator_chain_multistep_configs",
         "generator_or_with_pick", "generator_cartesian_stages",
-    } and legacy.best.get("preprocessings") == "SNV>1stDer":
+        "generator_or_multistep_pick",
+    } and legacy.best.get("preprocessings") in {"SNV>1stDer", "SNV>1stDer>Detr"}:
         # The private oracle stores each intermediate channel as float32.
         # Core keeps float64 across this chain. On these spectra PLS amplifies
         # that rounding to 0.003508, within the derivative family's 0.005.
         # Require the same CV winner and independently reproduce every value.
         from n4m.roles import FirstDerivative
 
-        from nirs4all.operators.transforms import StandardNormalVariate
+        from nirs4all.operators.transforms import Detrend, StandardNormalVariate
 
         H.assert_same_winner(legacy, dagml, case)
         data = dataset.get_dataset_at(0)
@@ -755,13 +735,18 @@ def test_dual_engine_conformance(case: PipelineCase, tmp_path: Path) -> None:
         for result, dtype in ((legacy, np.float32), (dagml, np.float64)):
             x = data.x(train, layout="2d").astype(dtype)
             xt = data.x(test, layout="2d").astype(dtype)
-            for transform in (StandardNormalVariate(), FirstDerivative()):
+            transforms = [StandardNormalVariate(), FirstDerivative()]
+            if case.name == "generator_or_multistep_pick":
+                transforms.append(Detrend())
+            for transform in transforms:
                 x = transform.fit_transform(x).astype(dtype)
                 xt = transform.transform(xt).astype(dtype)
             expected = case.pipeline[-1]["model"].fit(x, y).predict(xt).ravel()
             observed = H._final_test_pred_by_sample(result)
             assert set(observed) == set(ids)
-            np.testing.assert_allclose([observed[i].item() for i in ids], expected, atol=1e-8, rtol=0)
+            # SciPy's float32 detrending depends on matrix batch size.
+            tolerance = 1e-4 if result is legacy and len(transforms) == 3 else 1e-8
+            np.testing.assert_allclose([observed[i].item() for i in ids], expected, atol=tolerance, rtol=0)
         H.assert_y_pred_parity(legacy, dagml, case, tol=5e-3)
         return
 
@@ -771,3 +756,48 @@ def test_dual_engine_conformance(case: PipelineCase, tmp_path: Path) -> None:
         # winning variant — make that claim LOAD-BEARING, not a comment.
         H.assert_same_winner(legacy, dagml, case)
     H.assert_y_pred_parity(legacy, dagml, case, tol=y_pred_tol)
+
+
+def _assert_cartesian_selection(case: PipelineCase, dataset: Any, legacy: Any, dagml: Any) -> None:
+    """Check all six candidate scores on unique OOF samples and replay the winning refit."""
+    from itertools import combinations, product
+
+    from sklearn.pipeline import make_pipeline
+
+    # ShuffleSplit repeats sample 69. The historical oracle pools all 39
+    # predictions. DAG averages repeats before scoring the 38 physical samples.
+    # After the derivative migration these two policies can select different
+    # chains. Recompute the native criterion without consulting test targets.
+    generator, splitter, model = case.pipeline
+    stages = [stage["_or_"] for stage in generator["_cartesian_"]]
+    data = dataset.get_dataset_at(0)
+    x = data.x({"partition": "train"}, layout="2d").astype(float)
+    y = data.y({"partition": "train"}).ravel()
+    aliases = {"StandardNormalVariate": "SNV", "MultiplicativeScatterCorrection": "MSC", "Detrend": "Detr", "FirstDerivative": "1stDer"}
+    names = {row["preprocessings"]: row["config_name"] for row in legacy.predictions.filter_predictions(partition="val", fold_id="avg")}
+    scores = {row["config_name"]: row["val_score"] for row in dagml.predictions.filter_predictions(partition="val", fold_id="avg")}
+    assert len(names) == len(scores) == 6
+    candidates = {}
+    for first, second in combinations(product(*stages), 2):
+        classes = first + second
+        name = names[">".join(aliases[cls.__name__] for cls in classes)]
+        estimator = make_pipeline(*(cls() for cls in classes), model["model"])
+        predictions: dict[int, list[float]] = {}
+        for train, validation in splitter.split(x):
+            predicted = estimator.fit(x[train], y[train]).predict(x[validation]).ravel()
+            for index, value in zip(validation, predicted, strict=True):
+                predictions.setdefault(index, []).append(value)
+        assert len(predictions) == 38 and len(predictions[69]) == 2
+        score = np.sqrt(np.mean([(y[i] - np.mean(values)) ** 2 for i, values in predictions.items()]))
+        assert scores[name] == pytest.approx(score, abs=1e-5)
+        candidates[name] = (score, estimator)
+    winner = min(candidates, key=lambda key: candidates[key][0])
+    assert dagml.best["config_name"] == winner + "_refit"
+    assert dagml.cv_best_score == pytest.approx(candidates[winner][0], abs=1e-8)
+    test = {"partition": "test"}
+    refit = candidates[winner][1].fit(x, y)
+    expected = refit.predict(data.x(test, layout="2d").astype(float)).ravel()
+    ids = data.index_column("sample", test)
+    observed = H._final_test_pred_by_sample(dagml)
+    assert set(observed) == set(ids)
+    np.testing.assert_allclose([observed[i].item() for i in ids], expected, atol=1e-8, rtol=0)

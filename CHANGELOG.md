@@ -108,6 +108,8 @@ Fit the generated `roles.PCR` regressor inside the pipeline. PCA and regression 
 
 A mixed Core pipeline materializes the spectra in float64 before the first host transform. For Detrend followed by FirstDerivative, this changes the precision of detrending on float32 inputs. On the seeded regression example with gradient boosting, a maximum derivative change of 1.41e-7 changed tree splits and held-out RMSE from 22.155 to 21.888. For SNV followed by FirstDerivative and ten-component PLS on the same spectra, keeping float64 between steps changed individual predictions by up to 0.003508 with the same selected recipe. Refit downstream estimators.
 
+The generated derivative also routes affected variant searches through Core. With overlapping validation folds, DAG averages repeated predictions for each sample before scoring. On the seeded six-pair preprocessing search this selects MSC → Detrend → MSC → FirstDerivative with validation RMSE 14.449551. The historical oracle counted 39 validation occurrences for 38 samples and selected SNV → Detrend → MSC → FirstDerivative. This comparison uses validation only.
+
 Use generated roles without copy. Replace first_derivative, second_derivative, gaussian and norris_williams with fit_transform on the corresponding role.
 
 | Removed SDK class | Methods ID | Parameter migration |
