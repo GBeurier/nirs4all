@@ -16,8 +16,8 @@ from sklearn.cross_decomposition import PLSRegression
 from sklearn.preprocessing import MinMaxScaler, StandardScaler
 
 roles = pytest.importorskip("n4m.roles")
-native = pytest.importorskip("nirs4all_core._native")
-if not hasattr(native, "run_cv_refit_methods_in_process"):
+methods = pytest.importorskip("nirs4all_core.methods")
+if not hasattr(methods, "run_cv_refit_methods_in_process"):
     pytest.skip("the installed nirs4all-core lacks the native Methods CV/REFIT lane", allow_module_level=True)
 
 from nirs4all.pipeline.dagml.dataset import _materialize_dataset  # noqa: E402
@@ -110,7 +110,7 @@ def test_runtime_clauses(regression, monkeypatch):
     monkeypatch.setenv("N4A_DAGML_INPROCESS", "0")
     assert "subprocess" in refusal(steps, regression)
     monkeypatch.delenv("N4A_DAGML_INPROCESS")
-    monkeypatch.delattr(native, "run_cv_refit_methods_in_process")
+    monkeypatch.setattr(methods, "run_cv_refit_methods_in_process", None)
     assert "lacks the native Methods CV/REFIT lane" in refusal(steps, regression)
 
 

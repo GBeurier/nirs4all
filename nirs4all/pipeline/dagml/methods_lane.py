@@ -1,8 +1,8 @@
 """Callback-free DAG-ML lane for pipelines of generic n4m role steps.
 
 A generator-free or model-parameter-sweep pipeline whose steps are all
-``n4m.roles`` estimators runs through DAG-ML's native Methods estimator
-controllers (``nirs4all_core._native.run_cv_refit_methods_in_process``). DAG-ML
+``n4m.roles`` estimators runs through Core's native Methods estimator
+controllers (``nirs4all_core.methods.run_cv_refit_methods_in_process``). DAG-ML
 compiles and schedules exactly the campaign of the host-callback lane — same
 fold set, envelope views, variant SELECT, FIT_CV, REFIT and scoring — while
 every node fits, transforms and predicts inside libn4m. Python only lowers the
@@ -78,10 +78,11 @@ def native_methods_refusal(steps: list[Any], spectro: Any, *, identity: Any, exc
     if not in_process_enabled():
         return "N4A_DAGML_INPROCESS selects the subprocess mechanism"
     try:
-        native = importlib.import_module("nirs4all_core._native")
+        methods = importlib.import_module("nirs4all_core.methods")
+        execute = getattr(methods, "run_cv_refit_methods_in_process", None)
     except ImportError:
         return "the nirs4all_core extension is not importable"
-    if not callable(getattr(native, "run_cv_refit_methods_in_process", None)):
+    if not callable(execute):
         return "the installed nirs4all-core lacks the native Methods CV/REFIT lane"
     if not steps:
         return "the pipeline has no model"
@@ -331,8 +332,8 @@ def _run_native_methods(
         "target_content_fingerprint": _array_content_fingerprint("y", y),
     }
     inputs = {f"{head}.x": {"sample_ids": sample_ids, "x": x.tolist(), "y": y.tolist(), "target_names": list(names)}}
-    native = importlib.import_module("nirs4all_core._native")
-    payload_json, payloads = native.run_cv_refit_methods_in_process(
+    methods = importlib.import_module("nirs4all_core.methods")
+    payload_json, payloads = methods.run_cv_refit_methods_in_process(
         json.dumps(native_dsl),
         json.dumps(native_envelope),
         json.dumps(inputs),
