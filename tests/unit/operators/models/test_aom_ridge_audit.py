@@ -189,8 +189,8 @@ def test_aom_methods_branches_replay_training_state(name):
     from n4m import roles
     from sklearn.pipeline import make_pipeline
 
-    from nirs4all.operators.models._aom_nirs.fast.bases import build_base_bank
     from nirs4all.operators.models._aom_nirs.ridge.branches import make_branch_preproc
+    from nirs4all.operators.models.sklearn.aom_fast import build_base_bank
 
     x = 0.4 + 0.2 * np.sin(np.linspace(950, 2450, 128) / 100) + 0.04 * np.random.default_rng(42).normal(size=(20, 128))
     y = x[:, 0].copy()

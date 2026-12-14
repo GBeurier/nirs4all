@@ -148,11 +148,11 @@ Import generated classes from n4m.roles. Replace inverse_transform with the reve
 | `KubelkaMunk` | `preprocessing.signal_conversion.kubelka_munk` | Set is_percent for percentage reflectance instead of source_type. Keep epsilon. Use the native clipping convention near pure white. Use preprocessing.signal_conversion.from_kubelka_munk for the inverse. |
 | `SignalTypeConverter` | `preprocessing.signal_conversion.{to_absorbance,from_absorbance,kubelka_munk,percent_to_fraction,fraction_to_percent}` | Choose the corresponding role from source_type and target_type, omit identical units. Pass epsilon for log or Kubelka–Munk and is_percent for percent R/T. |
 
-### Breaking changes to private AOM preprocessing
+### Breaking changes to AOM preprocessing
 
-AOM fits each branch on its own training rows with Core `N4mRolePipeline`. Refit all saved AOM branches.
+AOM fits each branch on its own training rows with Core `N4mRolePipeline`. The former FastAOM bases are also removed from the public aom_fast module. Use build_base_bank to configure these branches. Refit all saved AOM branches.
 
-| Removed private class | Methods ID | Parameter migration |
+| Removed AOM class | Methods ID | Parameter migration |
 | --- | --- | --- |
 | `StandardNormalVariate`, `SNVBase` | `preprocessing.scatter.snv` | No arguments. |
 | `MultiplicativeScatterCorrection`, `MSCBase` | `preprocessing.scatter.msc` | No arguments. |
