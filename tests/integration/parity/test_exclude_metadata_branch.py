@@ -13,6 +13,7 @@ from sklearn.model_selection import KFold
 import nirs4all
 from nirs4all.data.dataset import SpectroDataset
 from nirs4all.operators.filters.y_outlier import YOutlierFilter
+from tests import _legacy_oracle
 
 from ._dagml_cli import dagml_cli_path
 
@@ -96,7 +97,7 @@ def test_exclude_then_metadata_branch_matches_per_group_oracle(
         # group-local row rather than scoring the reassembled OOF universe.
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
-            legacy = nirs4all.run(_pipeline(keep_in_oof=False), _case()[0], engine="legacy", save_artifacts=False, verbose=0)
+            legacy = _legacy_oracle.run(_pipeline(keep_in_oof=False), _case()[0], engine="legacy", save_artifacts=False, verbose=0)
         assert legacy.num_predictions > 0
         legacy_averages = [
             row for row in legacy.predictions.filter_predictions(load_arrays=True)

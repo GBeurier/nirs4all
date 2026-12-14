@@ -19,6 +19,7 @@ from nirs4all.pipeline.config.context import MapArtifactProvider
 from nirs4all.pipeline.dagml.host_container import BUNDLE_MANIFEST_MEMBER, open_n4a_source
 from nirs4all.pipeline.resolver import ResolvedPrediction
 from nirs4all.pipeline.storage.workspace_store import WorkspaceStore
+from tests import _legacy_oracle
 
 
 def _cohort():
@@ -51,7 +52,7 @@ def test_final_meta_refit_artifact_survives_close_and_incomplete_export_refuses(
     meta = Ridge(alpha=.1).fit(features, y)
     expected = meta.predict(heldout_features)
     workspace = tmp_path / "workspace"
-    with nirs4all.run([KFold(3, shuffle=True, random_state=42), *steps], dataset, engine="legacy",
+    with _legacy_oracle.run([KFold(3, shuffle=True, random_state=42), *steps], dataset, engine="legacy",
                       refit=True, workspace_path=workspace, save_charts=False, verbose=0) as result:
         rows = result.predictions.filter_predictions(load_arrays=True)
         selected = [row for row in rows if str(row.get("fold_id")) == "final" and (
@@ -159,7 +160,7 @@ def test_plain_base_cv_and_refit_exports_remain_replayable(tmp_path):
     expected_cv = np.mean([Ridge(alpha=2.).fit(x[train], y[train]).predict(xt) for train, _ in splitter.split(x)], axis=0)
     expected_final = Ridge(alpha=2.).fit(x, y).predict(xt)
     for refit, expected in ((False, expected_cv), (True, expected_final)):
-        with nirs4all.run([KFold(3, shuffle=True, random_state=42), Ridge(alpha=2.)], dataset, engine="legacy",
+        with _legacy_oracle.run([KFold(3, shuffle=True, random_state=42), Ridge(alpha=2.)], dataset, engine="legacy",
                           refit=refit, workspace_path=tmp_path / f"base-{refit}", save_charts=False, verbose=0) as result:
             rows = result.predictions.filter_predictions(partition="test", load_arrays=True)
             source = next(row for row in rows if str(row["fold_id"]) == ("final" if refit else "avg"))
@@ -198,7 +199,7 @@ def test_cv_meta_equal_raw_width_refuses_incomplete_export_and_replay(tmp_path):
                          "b": [StandardScaler(), {"model": Ridge(alpha=2.), "name": "BASE_B"}]}},
              {"merge": "predictions"}, {"model": Ridge(alpha=.1), "name": "META"}]
     workspace = tmp_path / "workspace"
-    with nirs4all.run(steps, data, engine="legacy", refit=False, workspace_path=workspace,
+    with _legacy_oracle.run(steps, data, engine="legacy", refit=False, workspace_path=workspace,
                       save_charts=False, save_artifacts=True, verbose=0) as result:
         rows = list(result.predictions.iter_entries())
         selected = next(row for row in rows if row["model_name"] == "META" and row["partition"] == "test" and str(row["fold_id"]) == "0")
@@ -221,7 +222,7 @@ def test_cv_meta_equal_raw_width_refuses_incomplete_export_and_replay(tmp_path):
         with pytest.raises(NotImplementedError, match="raw-input dependency closure was not captured"):
             store.replay_chain(chain_id, x[32:])
         with pytest.raises(NotImplementedError, match="raw-input dependency closure was not captured"):
-            nirs4all.predict(chain_id=chain_id, data=x[32:], workspace_path=workspace, engine="legacy", verbose=0)
+            _legacy_oracle.predict(chain_id=chain_id, data=x[32:], workspace_path=workspace, engine="legacy", verbose=0)
         # Reconstruct an old producer's incomplete archive from the genuine
         # fitted CV artifacts. Admission is bypassed only while building this
         # deliberately incomplete historical fixture; no numerical operation,
@@ -233,11 +234,11 @@ def test_cv_meta_equal_raw_width_refuses_incomplete_export_and_replay(tmp_path):
         with pytest.raises(NotImplementedError, match="raw-input dependency closure was not captured"):
             BundleLoader(old_archive)
         with pytest.raises(NotImplementedError, match="raw-input dependency closure was not captured"):
-            nirs4all.predict(old_archive, x[32:], engine="legacy", verbose=0)
-        with nirs4all.session(workspace_path=workspace, verbose=0) as session:
+            _legacy_oracle.predict(old_archive, x[32:], engine="legacy", verbose=0)
+        with _legacy_oracle.session(workspace_path=workspace, verbose=0) as session:
             for model_source in (selected, old_archive):
                 with pytest.raises(NotImplementedError, match="raw-input dependency closure was not captured"):
-                    nirs4all.explain(model_source, data, session=session, engine="legacy", verbose=0)
+                    _legacy_oracle.explain(model_source, data, session=session, engine="legacy", verbose=0)
         # A selected base branch remains a valid model; a later merge does not
         # retroactively turn it into a meta-model.
         base = next(row for row in rows if row["model_name"] == "BASE_A" and row["partition"] == "test" and str(row["fold_id"]) == "0")

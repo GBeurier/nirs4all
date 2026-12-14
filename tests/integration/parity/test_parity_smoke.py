@@ -25,6 +25,7 @@ import pytest
 import nirs4all
 from nirs4all.data import DatasetConfigs
 from nirs4all.pipeline.dagml.rt import RtError
+from tests import _legacy_oracle
 
 from ._datasets import dataset_path
 from ._registry import PipelineCase, all_cases, by_tag
@@ -52,28 +53,14 @@ def _case_params(cases: Iterable[PipelineCase]) -> list[object]:
 
 
 def _export_bundle_for_smoke(result: object, bundle_path) -> None:
-    """Export for legacy bundle/retrain smoke while preserving V1 dag-ml refusal visibility."""
-    try:
-        result.export(str(bundle_path))  # type: ignore[attr-defined]
-        return
-    except RtError as exc:
-        is_dagml = bool(result._is_dagml_engine())  # type: ignore[attr-defined]  # noqa: SLF001
-        if not is_dagml:
-            raise
-        payload = exc.to_dict()
-        assert payload["cause"] == "unsupported_capability"
-        assert payload["unsupported_capability"] == "dagml_native_export"
-        assert "compatibility='legacy-refit'" in payload["mitigation"]
-        assert not bundle_path.exists(), "default dag-ml export refusal must not leave a partial bundle"
-
-    result.export(str(bundle_path), compatibility="legacy-refit")  # type: ignore[attr-defined]
+    result.export(str(bundle_path))  # type: ignore[attr-defined]
 
 
 @pytest.mark.parametrize("case", _case_params(all_cases()))
 def test_pipeline_runs_end_to_end(case: PipelineCase, tmp_path) -> None:
     """Each non-skipped case runs to completion and reports predictions."""
     dataset = _make_dataset(case)
-    result = nirs4all.run(
+    result = _legacy_oracle.run(
         pipeline=case.pipeline,
         dataset=dataset,
         verbose=0,
@@ -90,7 +77,7 @@ def test_pipeline_runs_end_to_end(case: PipelineCase, tmp_path) -> None:
 def test_round_trip_bundle_export_load_predict(case: PipelineCase, tmp_path) -> None:
     """Cases tagged `round_trip` must train → export `.n4a` → reload → `nirs4all.predict()`."""
     dataset = _make_dataset(case)
-    result = nirs4all.run(
+    result = _legacy_oracle.run(
         pipeline=case.pipeline,
         dataset=dataset,
         verbose=0,
@@ -100,7 +87,7 @@ def test_round_trip_bundle_export_load_predict(case: PipelineCase, tmp_path) -> 
     _export_bundle_for_smoke(result, bundle_path)
     assert bundle_path.exists(), f"{case.name}: bundle was not exported"
 
-    preds = nirs4all.predict(str(bundle_path), dataset, engine="legacy")
+    preds = _legacy_oracle.predict(str(bundle_path), dataset, engine="legacy")
     assert preds is not None, f"{case.name}: predict returned None"
 
 
@@ -111,7 +98,7 @@ def test_explain_path(case: PipelineCase, tmp_path) -> None:
     pytest.importorskip("shap")
 
     dataset = _make_dataset(case)
-    result = nirs4all.run(
+    result = _legacy_oracle.run(
         pipeline=case.pipeline,
         dataset=dataset,
         verbose=0,
@@ -120,7 +107,7 @@ def test_explain_path(case: PipelineCase, tmp_path) -> None:
     bundle_path = tmp_path / f"{case.name}.n4a"
     _export_bundle_for_smoke(result, bundle_path)
 
-    explanation = nirs4all.explain(str(bundle_path), dataset, engine="legacy")
+    explanation = _legacy_oracle.explain(str(bundle_path), dataset, engine="legacy")
     assert explanation is not None
 
 
@@ -128,7 +115,7 @@ def test_explain_path(case: PipelineCase, tmp_path) -> None:
 def test_retrain_path(case: PipelineCase, tmp_path) -> None:
     """Cases tagged `retrain` must complete `nirs4all.retrain()` on a fresh dataset."""
     dataset = _make_dataset(case)
-    result = nirs4all.run(
+    result = _legacy_oracle.run(
         pipeline=case.pipeline,
         dataset=dataset,
         verbose=0,
@@ -139,7 +126,7 @@ def test_retrain_path(case: PipelineCase, tmp_path) -> None:
 
     # This helper intentionally exported a legacy compatibility bundle above;
     # keep its retrainer on the explicit ADR-24 rollback profile as well.
-    retrained = nirs4all.retrain(str(bundle_path), dataset, engine="legacy")
+    retrained = _legacy_oracle.retrain(str(bundle_path), dataset)
     assert retrained is not None
 
 
@@ -151,5 +138,5 @@ def test_session_api(case: PipelineCase, tmp_path) -> None:
         pipeline=case.pipeline,
         name=case.name,
     ) as sess:
-        result = sess.run(dataset, engine="legacy")
+        result = sess.run(dataset, engine="dag-ml")
         assert result is not None

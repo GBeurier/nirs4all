@@ -8,6 +8,7 @@ from sklearn.model_selection import KFold
 import nirs4all
 from nirs4all.data import SpectroDataset
 from nirs4all.operators.transforms import Resampler
+from tests import _legacy_oracle
 
 from ._dagml_cli import dagml_cli_path
 
@@ -39,7 +40,7 @@ def test_resampler_matches_legacy_and_archive(tmp_path, monkeypatch, in_process)
         KFold(2),
         {"model": Ridge()},
     ]
-    legacy = nirs4all.run(pipeline, dataset, engine="legacy", save_artifacts=False, verbose=0)
+    legacy = _legacy_oracle.run(pipeline, dataset, engine="legacy", save_artifacts=False, verbose=0)
     native = nirs4all.run(pipeline, dataset, engine="dag-ml", save_artifacts=False, verbose=0)
     assert legacy.cv_best_score == pytest.approx(3.382102416, abs=1e-6)
     assert legacy.best_rmse == pytest.approx(1.209796885, abs=1e-6)
@@ -94,7 +95,7 @@ def test_resampler_keeps_distinct_source_axes(tmp_path, monkeypatch, in_process)
         KFold(2),
         {"model": Ridge()},
     ]
-    legacy = nirs4all.run(pipeline, dataset, engine="legacy", save_artifacts=False, verbose=0)
+    legacy = _legacy_oracle.run(pipeline, dataset, engine="legacy", save_artifacts=False, verbose=0)
     native = nirs4all.run(pipeline, dataset, engine="dag-ml", save_artifacts=False, verbose=0)
     assert native.cv_best_score == pytest.approx(legacy.cv_best_score, abs=1e-6)
     assert native.best_rmse == pytest.approx(legacy.best_rmse, abs=1e-6)
@@ -118,7 +119,7 @@ def test_chained_resamplers_match_legacy(tmp_path, monkeypatch, in_process):
         KFold(2),
         {"model": Ridge()},
     ]
-    legacy = nirs4all.run(pipeline, dataset, engine="legacy", save_artifacts=False, verbose=0)
+    legacy = _legacy_oracle.run(pipeline, dataset, engine="legacy", save_artifacts=False, verbose=0)
     native = nirs4all.run(pipeline, dataset, engine="dag-ml", save_artifacts=False, verbose=0)
     assert native.cv_best_score == pytest.approx(legacy.cv_best_score, abs=1e-6)
     assert native.best_rmse == pytest.approx(legacy.best_rmse, abs=1e-6)
@@ -142,7 +143,7 @@ def test_resampler_converts_nm_headers_like_legacy(tmp_path, monkeypatch, in_pro
     dataset.add_samples(x[14:], {"partition": "test"}, headers=headers, header_unit="nm")
     dataset.add_targets(y)
     pipeline = [Resampler(target_wavelengths=[np.linspace(1010, 1190, 8)]), KFold(2), {"model": Ridge()}]
-    legacy = nirs4all.run(pipeline, dataset, engine="legacy", save_artifacts=False, verbose=0)
+    legacy = _legacy_oracle.run(pipeline, dataset, engine="legacy", save_artifacts=False, verbose=0)
     native = nirs4all.run(pipeline, dataset, engine="dag-ml", save_artifacts=False, verbose=0)
     assert native.cv_best_score == pytest.approx(legacy.cv_best_score, abs=1e-6)
     assert native.best_rmse == pytest.approx(legacy.best_rmse, abs=1e-6)
@@ -167,7 +168,7 @@ def test_resampler_interpolation_methods_match_legacy_and_replay(tmp_path, monke
         KFold(2),
         {"model": Ridge()},
     ]
-    legacy = nirs4all.run(pipeline, dataset, engine="legacy", save_artifacts=False, verbose=0)
+    legacy = _legacy_oracle.run(pipeline, dataset, engine="legacy", save_artifacts=False, verbose=0)
     native = nirs4all.run(pipeline, dataset, engine="dag-ml", save_artifacts=False, verbose=0)
     assert native.cv_best_score == pytest.approx(legacy.cv_best_score, abs=1e-6)
     assert native.best_rmse == pytest.approx(legacy.best_rmse, abs=1e-6)
@@ -190,7 +191,7 @@ def test_resampler_outside_fill_matches_legacy(tmp_path, monkeypatch, in_process
         KFold(2),
         {"model": Ridge()},
     ]
-    legacy = nirs4all.run(pipeline, dataset, engine="legacy", save_artifacts=False, verbose=0)
+    legacy = _legacy_oracle.run(pipeline, dataset, engine="legacy", save_artifacts=False, verbose=0)
     native = nirs4all.run(pipeline, dataset, engine="dag-ml", save_artifacts=False, verbose=0)
     assert native.cv_best_score == pytest.approx(legacy.cv_best_score, abs=1e-6)
     assert native.best_rmse == pytest.approx(legacy.best_rmse, abs=1e-6)

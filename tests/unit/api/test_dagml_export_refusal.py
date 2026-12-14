@@ -25,7 +25,7 @@ def test_default_dagml_bundle_export_refuses_without_materializing_legacy(tmp_pa
     def _unexpected_delegate() -> object:
         raise AssertionError("default export must not retrain through the legacy engine")
 
-    monkeypatch.setattr(result, "_dagml_export_delegate", _unexpected_delegate)
+    monkeypatch.setattr("nirs4all.pipeline.runner.PipelineRunner.__init__", _unexpected_delegate)
 
     with pytest.raises(RtError, match="captured native artifacts") as caught:
         result.export(tmp_path / "model.n4a")
@@ -40,7 +40,7 @@ def test_default_dagml_model_export_refuses_without_materializing_legacy(tmp_pat
     def _unexpected_delegate() -> object:
         raise AssertionError("default export_model must not retrain through the legacy engine")
 
-    monkeypatch.setattr(result, "_dagml_export_delegate", _unexpected_delegate)
+    monkeypatch.setattr("nirs4all.pipeline.runner.PipelineRunner.__init__", _unexpected_delegate)
 
     with pytest.raises(RtError, match="single replayable native joblib model") as caught:
         result.export_model(tmp_path / "model.joblib")
@@ -49,25 +49,15 @@ def test_default_dagml_model_export_refuses_without_materializing_legacy(tmp_pat
     assert result._dagml_legacy_result is None  # noqa: SLF001
 
 
-def test_legacy_refit_requires_the_named_compatibility_opt_in(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_legacy_refit_rejects_the_retired_opt_in(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     result = _native_result()
     bundle = tmp_path / "compat.n4a"
     model = tmp_path / "compat.joblib"
 
-    class _Delegate:
-        def export(self, output_path: Path, *, format: str) -> Path:
-            assert format == "n4a"
-            return output_path
-
-        def export_model(self, output_path: Path, *, format: str | None, fold: int | None) -> Path:
-            assert format == "joblib"
-            assert fold == 2
-            return output_path
-
-    monkeypatch.setattr(result, "_dagml_export_delegate", lambda: _Delegate())
-
-    assert result.export(bundle, compatibility="legacy-refit") == bundle
-    assert result.export_model(model, format="joblib", fold=2, compatibility="legacy-refit") == model
+    with pytest.raises(ValueError, match="unsupported dag-ml export compatibility"):
+        result.export(tmp_path / "compat.n4a", compatibility="legacy-refit")
+    with pytest.raises(ValueError, match="unsupported dag-ml export compatibility"):
+        result.export_model(tmp_path / "compat.joblib", format="joblib", fold=2, compatibility="legacy-refit")
 
 
 def test_invalid_compatibility_is_rejected_before_any_export(tmp_path: Path) -> None:

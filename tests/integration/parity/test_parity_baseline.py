@@ -22,8 +22,8 @@ from pathlib import Path
 
 import pytest
 
-import nirs4all
 from nirs4all.data import DatasetConfigs
+from tests import _legacy_oracle
 
 from . import _oracle
 from ._datasets import dataset_path
@@ -65,7 +65,7 @@ def test_legacy_gold_baseline(case: PipelineCase, request: pytest.FixtureRequest
         # (also pinned below) compare dag-ml↔dag-ml and silently hide any legacy↔dag-ml
         # divergence. The dual-engine conformance suite owns the legacy↔dag-ml
         # comparison; this layer is the legacy non-regression alarm.
-        result = nirs4all.run(pipeline=pipeline, dataset=dataset, verbose=0, engine="legacy")
+        result = _legacy_oracle.run(pipeline=pipeline, dataset=dataset, verbose=0, engine="legacy")
         path = _oracle.save_baseline(case.name, fingerprint, _oracle.observe(result, case.task))
         pytest.skip(f"captured legacy baseline -> {path.name}")
 
@@ -86,7 +86,7 @@ def test_legacy_gold_baseline(case: PipelineCase, request: pytest.FixtureRequest
     # cannot compare dag-ml↔dag-ml and vacuously pass for every shape where the two
     # engines diverge. The legacy↔dag-ml comparison is owned by
     # test_conformance_dual_engine; this is the legacy-only alarm.
-    result = nirs4all.run(pipeline=pipeline, dataset=dataset, verbose=0, engine="legacy")
+    result = _legacy_oracle.run(pipeline=pipeline, dataset=dataset, verbose=0, engine="legacy")
     observed = _oracle.observe(result, case.task)
     if case.name in {"branch_dup_named_with_metamodel", "branch_dup_three_way_merge_predictions"}:
         from ._legacy_final_profile import assert_final_replay, observe_cv

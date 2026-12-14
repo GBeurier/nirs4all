@@ -10,7 +10,6 @@ Tests the new simplified API functions:
 """
 
 import gc
-import os
 import sys
 import tempfile
 import time
@@ -297,7 +296,7 @@ class TestSessionContextManager:
                 pipeline=pipeline,
                 dataset=sample_regression_data_path,
                 session=s,
-                engine="legacy",
+                engine="dag-ml",
             )
 
             assert result.num_predictions > 0
@@ -319,36 +318,28 @@ class TestSessionContextManager:
         ]
 
         with nirs4all.session(verbose=0, save_artifacts=False) as s:
-            result1 = nirs4all.run(pipeline1, sample_regression_data_path, session=s, engine="legacy")
-            result2 = nirs4all.run(pipeline2, sample_regression_data_path, session=s, engine="legacy")
+            result1 = nirs4all.run(pipeline1, sample_regression_data_path, session=s, engine="dag-ml")
+            result2 = nirs4all.run(pipeline2, sample_regression_data_path, session=s, engine="dag-ml")
 
             assert result1.num_predictions > 0
             assert result2.num_predictions > 0
 
-    def test_session_lazy_runner_creation(self):
-        """Test that session creates runner lazily."""
+    def test_session_never_creates_a_runner(self):
         import nirs4all
 
-        with nirs4all.session(verbose=0) as s:
-            # Runner not created yet
-            assert s._runner is None
-
-            # Access runner property triggers creation
-            runner = s.runner
-            assert runner is not None
-            assert s._runner is not None
+        with nirs4all.session(verbose=0) as session:
+            with pytest.raises(RuntimeError, match="retired"):
+                _ = session.runner
+            assert session._runner is None
 
     def test_session_cleanup_on_exit(self):
-        """Test session cleanup on context exit."""
         import nirs4all
 
-        session_obj = None
-        with nirs4all.session(verbose=0) as s:
-            session_obj = s
-            _ = s.runner  # Trigger runner creation
+        with nirs4all.session(verbose=0) as session:
+            assert session.status == "initialized"
+        assert session.status == "closed"
+        assert session._runner is None
 
-        # After exit, runner should be cleaned up
-        assert session_obj._runner is None
 
 class TestResultClasses:
     """Tests for result classes."""
@@ -487,7 +478,7 @@ class TestPackageExports:
 
     def test_api_module_imports(self):
         """Test that all API functions are importable from nirs4all.api."""
-        from nirs4all.api import ExplainResult, PredictResult, RunResult, Session, explain, predict, retrain, run, session
+        from nirs4all.api import explain, predict, retrain, run, session
 
         assert callable(run)
         assert callable(predict)

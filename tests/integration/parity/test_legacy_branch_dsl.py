@@ -11,6 +11,7 @@ import nirs4all
 from nirs4all.operators.filters import YOutlierFilter
 from nirs4all.operators.transforms import StandardNormalVariate as SNV
 from nirs4all.pipeline.dagml.detect import _detect_separation_preproc_concat
+from tests import _legacy_oracle
 
 from . import cases_branches_merges  # noqa: F401 - registers branch cases
 from ._conformance_helpers import make_dataset
@@ -74,7 +75,7 @@ def test_legacy_engine_runs_separation_branch_dsl(case_name: str) -> None:
     """The legacy engine remains the Python oracle for these branch DSL shapes."""
     case = get(case_name)
 
-    result = nirs4all.run(
+    result = _legacy_oracle.run(
         pipeline=case.pipeline,
         dataset=make_dataset(case),
         verbose=0,

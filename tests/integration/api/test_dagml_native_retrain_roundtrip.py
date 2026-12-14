@@ -36,6 +36,7 @@ from sklearn.preprocessing import MinMaxScaler
 import nirs4all
 import nirs4all.pipeline as pipeline_module
 from nirs4all.pipeline.bundle import BundleLoader
+from tests import _legacy_oracle
 
 
 @pytest.fixture
@@ -74,7 +75,7 @@ def test_native_results_run_export_predict_retrain_roundtrip(regression_xy, tmp_
     assert steps[2]["model"]["class"].endswith("PLSRegression")
     assert steps[2]["model"]["params"] == {"n_components": 3}
 
-    pred = nirs4all.predict(model=str(bundle_path), data=x[:10], engine="legacy", verbose=0)
+    pred = _legacy_oracle.predict(model=str(bundle_path), data=x[:10], engine="legacy", verbose=0)
     assert len(pred.y_pred) == 10
     assert np.all(np.isfinite(pred.y_pred))
 
@@ -97,7 +98,7 @@ def test_native_results_run_export_predict_retrain_roundtrip(regression_xy, tmp_
 
     monkeypatch.setattr(shap_module, "ShapAnalyzer", _FakeShapAnalyzer)
 
-    explanation = nirs4all.explain(
+    explanation = _legacy_oracle.explain(
         model=str(bundle_path),
         data=x[:8],
         engine="legacy",
@@ -156,7 +157,7 @@ def test_native_results_run_export_predict_retrain_roundtrip(regression_xy, tmp_
     retrained.export(retrained_bundle)
     loaded_retrained = BundleLoader(retrained_bundle)
     assert loaded_retrained.metadata.retrain_lineage == lineage
-    retrained_prediction = nirs4all.predict(retrained_bundle, x[:5], engine="legacy", verbose=0)
+    retrained_prediction = _legacy_oracle.predict(retrained_bundle, x[:5], engine="legacy", verbose=0)
     assert np.all(np.isfinite(retrained_prediction.y_pred))
 
     validation = retrained.validate(raise_on_failure=False)
@@ -180,7 +181,7 @@ def test_generator_bundle_retrains_only_the_captured_winner(regression_xy, tmp_p
     with zipfile.ZipFile(bundle_path) as zf:
         assert "train_pipeline.json" not in zf.namelist()
 
-    pred = nirs4all.predict(model=str(bundle_path), data=x[:5], engine="legacy", verbose=0)
+    pred = _legacy_oracle.predict(model=str(bundle_path), data=x[:5], engine="legacy", verbose=0)
     assert np.all(np.isfinite(pred.y_pred))
 
     with nirs4all.retrain(bundle_path, (x, y), verbose=0, save_charts=False, save_artifacts=False) as retrained:

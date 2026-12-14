@@ -1,6 +1,5 @@
 """Python model replay works on both DAG mechanisms without claiming portable Raw."""
 
-import json
 
 import numpy as np
 import pytest
@@ -11,6 +10,7 @@ from nirs4all.data.dataset import SpectroDataset
 from nirs4all.pipeline.bundle.loader import BundleLoader
 from nirs4all.pipeline.dagml.host_container import open_n4a_source
 from nirs4all.pipeline.dagml.rt import RtError
+from tests import _legacy_oracle
 
 from ._dagml_cli import dagml_cli_path
 
@@ -37,7 +37,7 @@ def test_sklearn_host_archive_replays_on_python_but_does_not_claim_raw_portabili
         return result
 
     expected = Ridge(alpha=1).fit(features[:16], targets[:16]).predict(features[16:])
-    legacy = nirs4all.run([Ridge(alpha=1)], dataset(), engine="legacy",
+    legacy = _legacy_oracle.run([Ridge(alpha=1)], dataset(), engine="legacy",
                           workspace_path=tmp_path / "legacy", save_charts=False, verbose=0)
     try:
         archive = legacy.export(tmp_path / "legacy.n4a")

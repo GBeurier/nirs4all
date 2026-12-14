@@ -21,6 +21,7 @@ from nirs4all.pipeline.dagml.detect import (
     _detect_proba_mean_stacking_branch,
     _detect_sequential_metamodel,
 )
+from tests import _legacy_oracle
 
 from ._datasets import dataset_path
 
@@ -82,7 +83,7 @@ def test_legacy_all_previous_selector_fails_during_set_serialization():
     ]
     assert _detect_sequential_metamodel(pipeline) is None
     with pytest.raises(AttributeError, match="__dict__"):
-        nirs4all.run(pipeline, _data(), engine="legacy", refit=False,
+        _legacy_oracle.run(pipeline, _data(), engine="legacy", refit=False,
                      save_artifacts=False, save_charts=False, verbose=0)
 
 
@@ -108,7 +109,7 @@ def test_legacy_meta_finetune_trials_are_infinite_for_nested_model_param(monkeyp
         })},
     ]
     data = make_regression(n_samples=40, n_features=5, noise=0.1, random_state=42)
-    legacy = nirs4all.run(pipeline, data, engine="legacy", refit=False,
+    legacy = _legacy_oracle.run(pipeline, data, engine="legacy", refit=False,
                           save_artifacts=False, save_charts=False, verbose=0)
     assert np.isfinite(legacy.cv_best_score)
     assert len(studies) == 1
@@ -144,7 +145,7 @@ def test_sequential_metamodel_selects_named_source(tmp_path):
         detected = _detect_sequential_metamodel(pipeline)
         assert detected is not None
         assert detected[2] == [{"model": "branch:0.node:0"}]
-        legacy = nirs4all.run(pipeline, _data(), engine="legacy", refit=False,
+        legacy = _legacy_oracle.run(pipeline, _data(), engine="legacy", refit=False,
                              save_artifacts=False, save_charts=False, verbose=0)
         assert np.isfinite(legacy.cv_best_score)
         native = nirs4all.run(pipeline, _data(), engine="dag-ml", refit=False,
@@ -189,7 +190,7 @@ def test_public_meta_selector_uses_native_producer_and_archive(tmp_path, monkeyp
     assert detected is not None
     assert detected[2] == [{"model": "branch:0.node:0"}]
     path = dataset_path("regression")
-    legacy = nirs4all.run(pipeline, path, engine="legacy", refit=False,
+    legacy = _legacy_oracle.run(pipeline, path, engine="legacy", refit=False,
                           save_artifacts=False, save_charts=False, verbose=0)
     assert np.isfinite(legacy.cv_best_score)
     native = nirs4all.run(pipeline, path, engine="dag-ml", allow_fallback=False,
@@ -232,7 +233,7 @@ def test_public_top_k_meta_selector_ranks_fold_candidates_natively(tmp_path, mon
     assert detected is not None
     assert detected[2] == [{"select": {"fold_candidates_top_k": 2}, "metric": "val_score"}]
     path = dataset_path("regression")
-    legacy = nirs4all.run(pipeline, path, engine="legacy", refit=False,
+    legacy = _legacy_oracle.run(pipeline, path, engine="legacy", refit=False,
                           save_artifacts=False, save_charts=False, verbose=0)
     assert np.isfinite(legacy.cv_best_score)
     native = nirs4all.run(pipeline, path, engine="dag-ml", allow_fallback=False,
@@ -284,7 +285,7 @@ def test_public_diversity_meta_selector_uses_native_classes_and_archive(tmp_path
     }
     assert detected[2] == [{"select": {"diverse_fold_candidates": expected}, "metric": "val_score"}]
     path = dataset_path("regression")
-    legacy = nirs4all.run(pipeline, path, engine="legacy", refit=False,
+    legacy = _legacy_oracle.run(pipeline, path, engine="legacy", refit=False,
                           save_artifacts=False, save_charts=False, verbose=0)
     assert np.isfinite(legacy.cv_best_score)
     native = nirs4all.run(pipeline, path, engine="dag-ml", allow_fallback=False,
@@ -358,7 +359,7 @@ def test_sequential_fold_test_features_and_archive_replay(tmp_path, monkeypatch,
         ))},
     ]
     path = dataset_path("regression")
-    legacy = nirs4all.run(pipeline, path, engine="legacy", refit=False,
+    legacy = _legacy_oracle.run(pipeline, path, engine="legacy", refit=False,
                           save_artifacts=False, save_charts=False, verbose=0)
     assert np.isfinite(legacy.cv_best_score)
     native = nirs4all.run(pipeline, path, engine="dag-ml", allow_fallback=False,
@@ -402,7 +403,7 @@ def test_legacy_weighted_test_aggregation_uses_inverse_rmse_average():
             test_aggregation=FoldAggregation.WEIGHTED_MEAN,
         ))},
     ]
-    legacy = nirs4all.run(pipeline, dataset_path("regression"), engine="legacy", refit=False,
+    legacy = _legacy_oracle.run(pipeline, dataset_path("regression"), engine="legacy", refit=False,
                           save_artifacts=False, save_charts=False, verbose=0)
     try:
         rows = [row for row in legacy.predictions._buffer
@@ -438,7 +439,7 @@ def test_branch_numeric_prediction_aggregation(tmp_path):
         detected = _detect_proba_mean_stacking_branch(pipeline)
         assert detected is not None
         assert [selector["aggregate"] for selector in detected[2]] == [aggregate, aggregate]
-        legacy = nirs4all.run(pipeline, _data(), engine="legacy", refit=False,
+        legacy = _legacy_oracle.run(pipeline, _data(), engine="legacy", refit=False,
                              save_artifacts=False, save_charts=False, verbose=0)
         assert np.isfinite(legacy.cv_best_score)
         from nirs4all.pipeline.dagml.rt import RtError
@@ -496,7 +497,7 @@ def test_branch_model_selection_feeds_native_stacking(tmp_path, selection):
     detected = _detect_proba_mean_stacking_branch(pipeline)
     assert detected is not None
     assert [selector["select"] for selector in detected[2]] == [selection, selection]
-    legacy = nirs4all.run(
+    legacy = _legacy_oracle.run(
         pipeline, _data(), engine="legacy", refit=False,
         save_artifacts=False, save_charts=False, verbose=0,
     )
@@ -631,7 +632,7 @@ def test_explicit_branch_model_names_and_archive_replay(tmp_path, monkeypatch, m
     assert detected is not None
     assert [selector["select"] for selector in detected[2]] == [["PLSRegression"], ["DecisionTreeRegressor"]]
     path = dataset_path("regression")
-    legacy = nirs4all.run(pipeline, path, engine="legacy", refit=False,
+    legacy = _legacy_oracle.run(pipeline, path, engine="legacy", refit=False,
                           save_artifacts=False, save_charts=False, verbose=0)
     assert np.isfinite(legacy.cv_best_score)
     native = nirs4all.run(pipeline, path, engine="dag-ml", allow_fallback=False,
@@ -677,7 +678,7 @@ def test_explicit_merge_model_order_survives_native_fit_and_archive(tmp_path, mo
         {"model": Ridge(alpha=0.1)},
     ]
     path = dataset_path("regression")
-    legacy = nirs4all.run(pipeline, path, engine="legacy", refit=False,
+    legacy = _legacy_oracle.run(pipeline, path, engine="legacy", refit=False,
                           save_artifacts=False, save_charts=False, verbose=0)
     assert np.isfinite(legacy.cv_best_score)
     native = nirs4all.run(pipeline, path, engine="dag-ml", allow_fallback=False,

@@ -6,6 +6,8 @@ import numpy as np
 import pytest
 from sklearn.model_selection import KFold
 
+from tests import _legacy_oracle
+
 pytest.importorskip("dag_ml")
 torch = pytest.importorskip("torch")
 
@@ -14,7 +16,6 @@ torch = pytest.importorskip("torch")
 @pytest.mark.parity
 def test_legacy_torch_optimizer_mapping_is_stable_across_cv_folds(tmp_path, monkeypatch) -> None:
     """The configured optimizer remains the same on every legacy CV fold."""
-    import nirs4all
     from nirs4all.operators.models.pytorch.nicon import customizable_decon
 
     original_sgd = torch.optim.SGD
@@ -36,7 +37,7 @@ def test_legacy_torch_optimizer_mapping_is_stable_across_cv_folds(tmp_path, monk
         }},
     ]
 
-    result = nirs4all.run(
+    result = _legacy_oracle.run(
         pipeline, (x, y), engine="legacy", workspace_path=tmp_path / "legacy-sgd",
         save_charts=False, save_artifacts=False, verbose=0,
     )
@@ -71,7 +72,7 @@ def test_builtin_customizable_decon_run_export_replay(tmp_path, monkeypatch, mec
         {"model": customizable_decon, "model_params": {"output_units": 2}, "train_params": {"epochs": 1, "batch_size": 4}},
     ]
 
-    legacy = nirs4all.run(pipeline, (x, y), engine="legacy", workspace_path=tmp_path / f"legacy-{mechanism}", save_charts=False, save_artifacts=False, verbose=0)
+    legacy = _legacy_oracle.run(pipeline, (x, y), engine="legacy", workspace_path=tmp_path / f"legacy-{mechanism}", save_charts=False, save_artifacts=False, verbose=0)
     assert np.isfinite(legacy.cv_best_score)
     legacy.close()
 
@@ -117,7 +118,7 @@ def test_builtin_customizable_decon_multiclass_logits_replay(tmp_path, monkeypat
         },
     ]
 
-    legacy = nirs4all.run(pipeline, (x, y), engine="legacy", workspace_path=tmp_path / f"legacy-class-{mechanism}", save_charts=False, save_artifacts=False, verbose=0)
+    legacy = _legacy_oracle.run(pipeline, (x, y), engine="legacy", workspace_path=tmp_path / f"legacy-class-{mechanism}", save_charts=False, save_artifacts=False, verbose=0)
     assert np.isfinite(legacy.cv_best_score)
     legacy.close()
 

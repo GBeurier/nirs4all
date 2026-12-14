@@ -10,6 +10,7 @@ from sklearn.model_selection import KFold
 import nirs4all
 from nirs4all.operators.models import MetaModel
 from nirs4all.pipeline.dagml.native_results import read_native_results
+from tests import _legacy_oracle
 
 from ._dagml_cli import dagml_cli_path
 
@@ -35,7 +36,7 @@ def test_named_metamodel_reuses_base_prediction_at_second_level(
         {"model": MetaModel(Ridge(), source_models=["PLSRegression", "Ridge"], name="first")},
         {"model": MetaModel(Lasso(alpha=0.1), source_models=second_sources, name="second")},
     ]
-    legacy = nirs4all.run(pipeline, (features, targets), engine="legacy", allow_fallback=False,
+    legacy = _legacy_oracle.run(pipeline, (features, targets), engine="legacy", allow_fallback=False,
                           refit=False, workspace_path=tmp_path / "legacy", save_artifacts=False,
                           save_charts=False, verbose=0)
     native = nirs4all.run(pipeline, (features, targets), engine="dag-ml", allow_fallback=False,

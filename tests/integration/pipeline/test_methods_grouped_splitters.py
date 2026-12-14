@@ -9,6 +9,7 @@ from sklearn.linear_model import Ridge
 
 import nirs4all
 from nirs4all.data import SpectroDataset
+from tests import _legacy_oracle
 
 pytestmark = pytest.mark.methods
 
@@ -40,7 +41,7 @@ def test_methods_splitter_preserves_compound_groups(
 
     expected = list(splitter.split(spectra[:train_size].astype(np.float32), targets[:train_size], groups=group_ids[:train_size]))
     pipeline = [{"split": splitter, "group_by": ["batch", "site"]}, {"model": Ridge()}]
-    result = nirs4all.run(
+    result = (_legacy_oracle.run if engine == "legacy" else nirs4all.run)(
         pipeline, dataset, engine=engine, refit=False, workspace_path=tmp_path,
         save_artifacts=False, save_charts=False, verbose=0,
     )

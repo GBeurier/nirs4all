@@ -42,6 +42,7 @@ import pytest
 
 import nirs4all
 from nirs4all.data import DatasetConfigs
+from tests import _legacy_oracle
 
 from . import _conformance_helpers as H
 from ._datasets import dataset_path
@@ -83,7 +84,7 @@ def _bundle_predict(bundle_path: Path, x_test: np.ndarray) -> np.ndarray:
     rollback surface for these legacy-format bundles. The bundle embeds
     preprocessing, so it predicts on RAW test X in test-sample order.
     """
-    result = nirs4all.predict(model=str(bundle_path), data=x_test, engine="legacy")
+    result = _legacy_oracle.predict(model=str(bundle_path), data=x_test, engine="legacy")
     return np.asarray(result.y_pred, dtype=float).ravel()
 
 
@@ -100,7 +101,7 @@ def test_n4a_bundle_cross_engine_round_trip(case_name: str, tmp_path: Path) -> N
     # engine EXPLICIT on both legs: resolve_engine honors $N4A_ENGINE, so an
     # engine=None dag-ml leg under N4A_ENGINE=legacy would silently run legacy
     # and make this a fake legacy-vs-legacy pass.
-    legacy = nirs4all.run(pipeline=case.pipeline, dataset=H.make_dataset(case), verbose=0, engine="legacy")
+    legacy = _legacy_oracle.run(pipeline=case.pipeline, dataset=H.make_dataset(case), verbose=0, engine="legacy")
     dagml = nirs4all.run(
         pipeline=case.pipeline, dataset=H.make_dataset(case), verbose=0, engine="dag-ml",
         results_path=str(tmp_path / "res"),

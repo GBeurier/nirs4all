@@ -2,8 +2,7 @@
 Module-level explain() function for nirs4all.
 
 This module provides a simple interface for generating SHAP explanations
-for trained nirs4all models. General execution explains a captured predictor;
-the explicitly selected legacy lane retains PipelineRunner.explain().
+for trained nirs4all models. General execution explains a captured predictor.
 
 Example:
     >>> import nirs4all
@@ -22,7 +21,6 @@ import numpy as np
 
 from nirs4all.data import DatasetConfigs
 from nirs4all.data.dataset import SpectroDataset
-from nirs4all.pipeline import PipelineRunner
 
 from .advanced_capabilities import AdvancedApiCapabilityDecision, preflight_advanced_api
 from .result import ExplainResult, RunResult
@@ -119,7 +117,6 @@ def explain(
             ``plugin``, and ``allow_fallback`` without changing this frozen
             signature. General execution selects the installed scientific SHAP
             adapter and explains the frozen REFIT predictor in raw input space.
-            ``engine="legacy"`` explicitly selects the older runner.
             Common options:
             - feature_names: List of feature names
             - background_samples: Number of background samples
@@ -213,91 +210,7 @@ def explain(
             plots_visible=plots_visible, n_samples=n_samples,
             explainer_type=explainer_type, options=full_shap_params,
         )
-    from .methods_explain import METHODS_OPTIONS
-
-    # The legacy runner uses the shap package only; Methods options would be ignored there.
-    legacy_backend = full_shap_params.pop("explainer_backend", "shap")
-    if legacy_backend != "shap" or set(full_shap_params) & METHODS_OPTIONS:
-        raise ValueError(
-            "explainer_backend='methods' and its options "
-            f"{sorted(set(full_shap_params) & METHODS_OPTIONS)} are available only on the general explain lane; engine='legacy' uses the shap package"
-        )
-    if isinstance(session, Session):
-        session._prepare_legacy_access("explain")
-
-    # The legacy lane is explicitly selected and accepted before any model or
-    # dataset path is normalized and before PipelineRunner is constructed.
-    if n_samples is not None:
-        full_shap_params["n_samples"] = n_samples
-    if explainer_type != "auto":
-        full_shap_params["explainer_type"] = explainer_type
-
-    # Use session runner if provided, otherwise create new
-    runner = session.runner if session is not None else PipelineRunner(mode="explain", verbose=verbose, plots_visible=plots_visible)
-
-    # Convert Path to str for compatibility with type hints
-    if isinstance(model, RunResult):
-        model = model.best
-    model_arg = str(model) if isinstance(model, Path) else model
-    data_arg = str(data) if isinstance(data, Path) else data
-
-    # Call the runner's explain method
-    shap_results, output_dir = runner.explain(
-        prediction_obj=model_arg,
-        dataset=data_arg,
-        dataset_name=name,
-        shap_params=full_shap_params if full_shap_params else None,
-        verbose=verbose,
-        plots_visible=plots_visible
-    )
-
-    # Extract SHAP values from results
-    shap_values = shap_results.get("shap_values")
-    feature_names = shap_results.get("feature_names")
-    base_value = shap_results.get("expected_value")
-    if base_value is None:
-        base_value = shap_results.get("base_value")
-
-    # Build visualizations dict from output directory
-    visualizations = {}
-    if output_dir:
-        output_path = Path(output_dir)
-        if output_path.exists():
-            for f in output_path.glob("*.png"):
-                visualizations[f.stem] = f
-            for f in output_path.glob("*.html"):
-                visualizations[f.stem] = f
-
-    # Determine explainer type from results
-    actual_explainer = shap_results.get("explainer_type", explainer_type)
-
-    # Get model name
-    model_name = ""
-    if isinstance(model, dict):
-        model_name = model.get("model_name", "")
-
-    # Count samples
-    n_explained = 0
-    if shap_values is not None:
-        if hasattr(shap_values, 'values'):
-            n_explained = len(shap_values.values)
-        elif isinstance(shap_values, np.ndarray):
-            n_explained = len(shap_values)
-
-    return ExplainResult(
-        shap_values=shap_values,
-        feature_names=feature_names,
-        base_value=base_value,
-        visualizations=visualizations,
-        explainer_type=actual_explainer,
-        model_name=model_name,
-        n_samples=n_explained,
-        explanation_level=shap_results.get("explanation_level"),
-        feature_lineage=shap_results.get("feature_lineage") or {},
-        lineage_warning=shap_results.get("lineage_warning"),
-    )
+    raise AssertionError(f"unhandled explanation lane {decision.lane!r}")
 
 
-# Additive discovery surface; assigning an attribute does not change the
-# frozen call signature validated by ``test_public_api_contract.py``.
 explain.preflight = explain_preflight  # type: ignore[attr-defined]

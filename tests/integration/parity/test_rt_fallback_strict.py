@@ -61,7 +61,7 @@ def test_allow_fallback_false_raises_rterror(monkeypatch: pytest.MonkeyPatch) ->
 @pytest.mark.skipif(not _DAGML_CLI.exists(), reason=f"dag-ml-cli binary not built at {_DAGML_CLI}")
 def test_allow_fallback_true_is_rejected() -> None:
     """``allow_fallback=True`` cannot silently select the legacy engine."""
-    with pytest.raises(ExecutionProfileError, match="engine='legacy' explicitly"):
+    with pytest.raises(ExecutionProfileError, match="allow_fallback=True is forbidden"):
         nirs4all.run(
             pipeline=_unsupported_pipeline(),
             dataset=dataset_path("regression"),

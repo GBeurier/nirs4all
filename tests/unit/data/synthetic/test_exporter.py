@@ -5,7 +5,6 @@ Tests export functionality for synthetic NIRS datasets to various
 file formats and folder structures.
 """
 
-from pathlib import Path
 
 import numpy as np
 import pytest
@@ -456,7 +455,7 @@ class TestGenerateExportFunctions:
             n_samples=50,
             random_state=42,
             complexity="simple",
-            engine="legacy",
+            engine="dag-ml",
         )
 
         assert path.exists()
@@ -471,7 +470,7 @@ class TestGenerateExportFunctions:
             n_samples=50,
             random_state=42,
             complexity="simple",
-            engine="legacy",
+            engine="dag-ml",
         )
 
         assert path.exists()

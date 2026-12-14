@@ -486,7 +486,7 @@ def test_canonical_predict_validates_via_core_and_refuses_corruption_without_fal
     assert len(bridge.predict_calls) == 1  # the refused container was never replayed
 
     bridge.refuse_inspect = False
-    with pytest.raises(CoreArchiveReplayError):
+    with pytest.raises(ValueError,match="retired"):
         nirs4all.predict(model=canonical, data=data, engine="legacy", methods_library_path=str(library))
     with pytest.raises(NotImplementedError):
         nirs4all.predict(model=canonical, data=data, engine="native", coverage=0.9, methods_library_path=str(library))
@@ -911,7 +911,7 @@ def test_canonical_retrain_never_reaches_bundle_v3_runner_or_legacy_lanes(
     [
         ({"engine": None}, CoreArchiveReplayError),  # the omitted selector means DAG-ML, never canonical Core
         ({"engine": "dag-ml"}, CoreArchiveReplayError),
-        ({"engine": "legacy"}, CoreArchiveReplayError),
+        ({"engine": "legacy"}, ValueError),
         ({"engine": None, "mode": "transfer", "plugin": "nirs4all-python-library"}, CoreArchiveReplayError),
         ({"mode": "transfer"}, RtError),
         ({"mode": "finetune"}, RtError),

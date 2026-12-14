@@ -21,6 +21,7 @@ from nirs4all.operators.models.sklearn.mbpls import MBPLS
 from nirs4all.operators.transforms.scalers import StandardNormalVariate
 from nirs4all.pipeline.dagml.full_train import NoSplitEvaluationWarning
 from nirs4all.pipeline.dagml.run_paths import _apply_sample_augmentation
+from tests import _legacy_oracle
 
 from ._datasets import PARSER_FIXTURES, dataset_path
 
@@ -38,7 +39,7 @@ def test_public_preprocessing_fit_scope_matches_legacy_and_replays(tmp_path, fit
         pipeline.append(KFold(n_splits=2, shuffle=True, random_state=42))
     pipeline.append({"model": Ridge(alpha=1.0)})
 
-    legacy = nirs4all.run(pipeline, path, engine="legacy", save_artifacts=False, verbose=0)
+    legacy = _legacy_oracle.run(pipeline, path, engine="legacy", save_artifacts=False, verbose=0)
     if with_splitter:
         native = nirs4all.run(pipeline, path, engine="dag-ml", save_artifacts=False, verbose=0)
     else:
@@ -87,7 +88,7 @@ def test_public_mixed_preprocessing_fit_scopes_preserve_each_node(tmp_path, all_
     pipeline = [all_step, local_step] if all_first else [local_step, all_step]
     pipeline += [KFold(n_splits=2, shuffle=True, random_state=42), {"model": Ridge(alpha=1.0)}]
 
-    legacy = nirs4all.run(pipeline, path, engine="legacy", save_artifacts=False, verbose=0)
+    legacy = _legacy_oracle.run(pipeline, path, engine="legacy", save_artifacts=False, verbose=0)
     native = nirs4all.run(pipeline, path, engine="dag-ml", save_artifacts=False, verbose=0)
     dataset = DatasetConfigs(path).get_dataset_at(0)
     x_train = np.asarray(dataset.x({"partition": "train"}, layout="2d"))
@@ -122,7 +123,7 @@ def test_public_multisource_fit_on_all_fits_each_source_and_replays(tmp_path, wi
         pipeline.append(KFold(n_splits=2, shuffle=True, random_state=42))
     pipeline.append({"model": Ridge(alpha=1.0)})
 
-    legacy = nirs4all.run(pipeline, path, engine="legacy", save_artifacts=False, verbose=0)
+    legacy = _legacy_oracle.run(pipeline, path, engine="legacy", save_artifacts=False, verbose=0)
     if with_splitter:
         native = nirs4all.run(pipeline, path, engine="dag-ml", save_artifacts=False, verbose=0)
     else:
@@ -161,7 +162,7 @@ def test_public_multiblock_fit_on_all_keeps_fitted_source_chains(tmp_path) -> No
         KFold(n_splits=2, shuffle=True, random_state=42),
         {"model": MBPLS(n_components=2)},
     ]
-    legacy = nirs4all.run(pipeline, path, engine="legacy", save_artifacts=False, verbose=0)
+    legacy = _legacy_oracle.run(pipeline, path, engine="legacy", save_artifacts=False, verbose=0)
     native = nirs4all.run(pipeline, path, engine="dag-ml", save_artifacts=False, verbose=0)
     assert native.best_rmse == pytest.approx(legacy.best_rmse, abs=1e-8)
     assert native.cv_best_score == pytest.approx(legacy.cv_best_score, abs=1e-8)
@@ -187,7 +188,7 @@ def test_public_fit_on_all_after_sample_augmentation_includes_children(tmp_path)
         KFold(n_splits=2, shuffle=True, random_state=42),
         {"model": Ridge(alpha=1.0)},
     ]
-    legacy = nirs4all.run(pipeline, path, engine="legacy", save_artifacts=False, verbose=0)
+    legacy = _legacy_oracle.run(pipeline, path, engine="legacy", save_artifacts=False, verbose=0)
     native = nirs4all.run(pipeline, path, engine="dag-ml", save_artifacts=False, verbose=0)
 
     dataset = DatasetConfigs(path).get_dataset_at(0)
@@ -222,7 +223,7 @@ def test_public_fit_on_all_after_fold_local_augmentation_refits_original_pool(tm
         KFold(n_splits=3, shuffle=True, random_state=42),
         {"model": PLSRegression(n_components=3)},
     ]
-    legacy = nirs4all.run(pipeline, path, engine="legacy", save_artifacts=False, verbose=0)
+    legacy = _legacy_oracle.run(pipeline, path, engine="legacy", save_artifacts=False, verbose=0)
     native = nirs4all.run(pipeline, path, engine="dag-ml", save_artifacts=False, verbose=0)
     assert native.best_rmse == pytest.approx(legacy.best_rmse, abs=1e-8)
     assert np.isfinite(native.cv_best_score)
@@ -340,7 +341,7 @@ def test_public_augmentation_operator_generator_matches_legacy_and_replays(
         pipeline.append(KFold(n_splits=3, shuffle=True, random_state=42))
     pipeline.append({"model": PLSRegression(n_components=3)})
 
-    legacy = nirs4all.run(pipeline, path, engine="legacy", save_artifacts=False, verbose=0)
+    legacy = _legacy_oracle.run(pipeline, path, engine="legacy", save_artifacts=False, verbose=0)
     if with_splitter:
         native = nirs4all.run(pipeline, path, engine="dag-ml", save_artifacts=False, verbose=0)
         assert native.cv_best_score == pytest.approx(legacy.cv_best_score, abs=1e-9)
@@ -386,7 +387,7 @@ def test_public_generator_before_augmentation_matches_legacy_and_replays(
     prefix = [choice, augmentation] if placement == "before" else [augmentation, choice, augmentation]
     pipeline = [*prefix, KFold(n_splits=3, shuffle=True, random_state=42), {"model": PLSRegression(n_components=3)}]
     path = dataset_path("regression")
-    legacy = nirs4all.run(pipeline, path, engine="legacy", save_artifacts=False, verbose=0)
+    legacy = _legacy_oracle.run(pipeline, path, engine="legacy", save_artifacts=False, verbose=0)
     native = nirs4all.run(pipeline, path, engine="dag-ml", save_artifacts=False, verbose=0)
 
     assert native.execution_engine == "dag-ml"
@@ -431,7 +432,7 @@ def test_public_augmented_cv_without_refit_matches_legacy(
         prefix.append(choice)
     pipeline = [*prefix, KFold(n_splits=3, shuffle=True, random_state=42), {"model": PLSRegression(n_components=3)}]
     path = dataset_path("regression")
-    legacy = nirs4all.run(pipeline, path, engine="legacy", refit=False, save_artifacts=False, verbose=0)
+    legacy = _legacy_oracle.run(pipeline, path, engine="legacy", refit=False, save_artifacts=False, verbose=0)
     native = nirs4all.run(pipeline, path, engine="dag-ml", refit=False, save_artifacts=False, verbose=0)
 
     assert native.execution_engine == "dag-ml"
@@ -474,7 +475,7 @@ def test_public_feature_branch_cv_without_refit_matches_legacy(
         {"model": PLSRegression(n_components=3)},
     ])
     path = dataset_path("regression")
-    legacy = nirs4all.run(pipeline, path, engine="legacy", refit=False, save_artifacts=False, verbose=0)
+    legacy = _legacy_oracle.run(pipeline, path, engine="legacy", refit=False, save_artifacts=False, verbose=0)
     native = nirs4all.run(pipeline, path, engine="dag-ml", refit=False, save_artifacts=False, verbose=0)
 
     assert native.cv_best_score == pytest.approx(legacy.cv_best_score, rel=1e-6)
@@ -503,7 +504,7 @@ def test_legacy_prefix_before_sample_augmentation_runs_and_replays(tmp_path, pre
         pipeline.append(KFold(n_splits=2, shuffle=True, random_state=42))
     pipeline.append({"model": PLSRegression(n_components=2)})
 
-    legacy = nirs4all.run(pipeline, path, engine="legacy", save_artifacts=False, verbose=0)
+    legacy = _legacy_oracle.run(pipeline, path, engine="legacy", save_artifacts=False, verbose=0)
     if with_splitter:
         native = nirs4all.run(pipeline, path, engine="dag-ml", save_artifacts=False, verbose=0)
     else:
@@ -530,7 +531,7 @@ def test_splitter_before_sample_augmentation_matches_legacy_and_replays(tmp_path
     }}
     model = {"model": PLSRegression(n_components=2)}
     pipeline = [splitter, augmentation, model]
-    legacy = nirs4all.run(pipeline, path, engine="legacy", save_artifacts=False, verbose=0)
+    legacy = _legacy_oracle.run(pipeline, path, engine="legacy", save_artifacts=False, verbose=0)
     native = nirs4all.run(pipeline, path, engine="dag-ml", save_artifacts=False, verbose=0)
     canonical = nirs4all.run([augmentation, splitter, model], path, engine="dag-ml", save_artifacts=False, verbose=0)
     assert native.execution_engine == "dag-ml"
@@ -626,7 +627,7 @@ def test_public_exclusion_and_augmentation_compose(exclude_first: bool, with_spl
         pipeline.append(KFold(n_splits=3, shuffle=True, random_state=42))
     pipeline.append({"model": PLSRegression(n_components=3)})
 
-    legacy = nirs4all.run(pipeline, path, engine="legacy", save_artifacts=False, verbose=0)
+    legacy = _legacy_oracle.run(pipeline, path, engine="legacy", save_artifacts=False, verbose=0)
     if with_splitter:
         result = nirs4all.run(pipeline, path, engine="dag-ml", save_artifacts=False)
     else:
@@ -694,7 +695,7 @@ def test_repetition_exclusion_without_augmentation_matches_legacy() -> None:
         KFold(n_splits=3, shuffle=True, random_state=42),
         {"model": PLSRegression(n_components=2)},
     ]
-    legacy = nirs4all.run(pipeline, configs, engine="legacy", save_artifacts=False, verbose=0)
+    legacy = _legacy_oracle.run(pipeline, configs, engine="legacy", save_artifacts=False, verbose=0)
     native = nirs4all.run(pipeline, configs, engine="dag-ml", save_artifacts=False, verbose=0)
     assert native.execution_engine == "dag-ml"
     assert native.best_rmse == pytest.approx(legacy.best_rmse, abs=1e-9)
@@ -878,17 +879,17 @@ def test_augmentation_with_by_metadata_separation_matches_group_oracle(tmp_path,
     result.export(archive)
     test_features = np.asarray(dataset.x({"partition": "test"}, layout="2d"))
     test_groups = np.asarray([group_of[sample] for sample in test])
-    replayed = nirs4all.predict(archive, {"X": test_features, "metadata": {"group": test_groups}}, engine="legacy")
+    replayed = _legacy_oracle.predict(archive, {"X": test_features, "metadata": {"group": test_groups}}, engine="legacy")
     replay_rmse = root_mean_squared_error(np.asarray(dataset.y({"partition": "test"})), np.asarray(replayed.y_pred))
     assert replay_rmse == pytest.approx(direct_rmse, rel=1e-6, abs=1e-6)
     with pytest.raises(ValueError, match="unknown 'group' partition"):
-        nirs4all.predict(
+        _legacy_oracle.predict(
             archive,
             {"X": test_features, "metadata": {"group": np.full(len(test), "not-a-trained-group")}},
             engine="legacy",
         )
     with pytest.raises(ValueError, match="metadata.*group"):
-        nirs4all.predict(archive, test_features, engine="legacy")
+        _legacy_oracle.predict(archive, test_features, engine="legacy")
 
 
 @pytest.mark.parametrize("transform", [StandardNormalVariate(), StandardScaler(), PCA(n_components=8)])
@@ -907,7 +908,7 @@ def test_fold_local_augmentation_interleaved_with_transform_replays(tmp_path, tr
                 KFold(n_splits=3, shuffle=True, random_state=42),
                 {"model": PLSRegression(n_components=3)}]
     result = nirs4all.run(pipeline, configs, engine="dag-ml", save_artifacts=False)
-    legacy = nirs4all.run(pipeline, configs, engine="legacy", save_artifacts=False)
+    legacy = _legacy_oracle.run(pipeline, configs, engine="legacy", save_artifacts=False)
     archive = tmp_path / "fold_local_interleaved.n4a"
     result.export(archive)
     dataset = configs.get_dataset_at(0)
@@ -971,7 +972,7 @@ def test_fold_local_exclusion_uses_each_fold_and_replays(tmp_path, monkeypatch, 
     prefix = [balanced, exclusion, standard] if placement == "between" else [balanced, StandardScaler(), exclusion]
     pipeline = [*prefix, KFold(n_splits=3, shuffle=True, random_state=42), {"model": PLSRegression(n_components=3)}]
     result = nirs4all.run(pipeline, path, engine="dag-ml", save_artifacts=False)
-    legacy = nirs4all.run(pipeline, path, engine="legacy", save_artifacts=False)
+    legacy = _legacy_oracle.run(pipeline, path, engine="legacy", save_artifacts=False)
     archive = tmp_path / "excluded_fold_local.n4a"
     result.export(archive)
     dataset = DatasetConfigs(path).get_dataset_at(0)

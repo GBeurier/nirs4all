@@ -16,6 +16,7 @@ from sklearn.model_selection import KFold
 import nirs4all
 from nirs4all.operators.augmentation.native import NativeRoleAugmenter, as_augmenter
 from nirs4all.operators.filters.native import NativeRoleFilter, as_sample_filter
+from tests import _legacy_oracle
 
 roles = pytest.importorskip("n4m.roles")
 
@@ -33,7 +34,7 @@ def data():
 
 
 def run(pipeline, data, engine):
-    return nirs4all.run(
+    return (_legacy_oracle.run if engine == "legacy" else nirs4all.run)(
         pipeline=pipeline,
         dataset=data,
         verbose=0,

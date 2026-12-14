@@ -13,7 +13,6 @@ import json
 import os
 import sys
 from hashlib import sha256
-from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -28,6 +27,7 @@ from nirs4all.pipeline.dagml.host_container import (
     open_n4a_source,
     write_host_container,
 )
+from tests import _legacy_oracle
 from tests.unit.pipeline.dagml.host_container_helpers import reseal_host_member
 
 pytest.importorskip("dag_ml")
@@ -120,7 +120,7 @@ class TabularPredictor:
     else:
         model_step["framework"] = "autogluon"
     pipeline = [KFold(n_splits=2, shuffle=True, random_state=4), model_step]
-    legacy = nirs4all.run(pipeline, (x, y), engine="legacy", workspace_path=tmp_path / "legacy", save_charts=False, save_artifacts=False, verbose=0)
+    legacy = _legacy_oracle.run(pipeline, (x, y), engine="legacy", workspace_path=tmp_path / "legacy", save_charts=False, save_artifacts=False, verbose=0)
     assert np.isfinite(legacy.cv_best_score)
     from autogluon.tabular import TabularPredictor
 
@@ -281,7 +281,7 @@ class TabularPredictor:
         StratifiedKFold(n_splits=2, shuffle=True, random_state=4),
         {"model": {"framework": "autogluon"}},
     ]
-    legacy = nirs4all.run(
+    legacy = _legacy_oracle.run(
         pipeline, (x, y), engine="legacy", refit=False,
         workspace_path=tmp_path / "legacy", save_charts=False, save_artifacts=False, verbose=0,
     )

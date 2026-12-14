@@ -11,6 +11,7 @@ import nirs4all
 from nirs4all.data import SpectroDataset
 from nirs4all.operators.models import MetaModel
 from nirs4all.pipeline.dagml.native_results import read_native_results
+from tests import _legacy_oracle
 
 from ._dagml_cli import dagml_cli_path
 
@@ -41,7 +42,7 @@ def test_independent_named_metamodels_keep_both_scores_and_archives(
         {"model": MetaModel(Ridge(alpha=1), source_models=["PLSRegression"], name="A")},
         {"model": MetaModel(Ridge(alpha=2), source_models=["Ridge"], name="B")},
     ]
-    legacy = nirs4all.run(
+    legacy = _legacy_oracle.run(
         pipeline, dataset, engine="legacy", allow_fallback=False, refit=False,
         workspace_path=tmp_path / "legacy", save_artifacts=False, save_charts=False, verbose=0,
     )

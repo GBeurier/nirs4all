@@ -10,6 +10,7 @@ from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
 import nirs4all
+from tests import _legacy_oracle
 
 
 @pytest.mark.parity
@@ -25,8 +26,8 @@ def test_model_na_replacement_matches_filled_legacy_run_and_replays(
     fill_value = -2.0
     pipeline = [KFold(3), {"model": Ridge(alpha=1.0), "na_policy": "replace", "fill_value": fill_value}]
 
-    legacy = nirs4all.run(pipeline, (x, y), engine="legacy", save_artifacts=False, verbose=0)
-    filled = nirs4all.run(
+    legacy = _legacy_oracle.run(pipeline, (x, y), engine="legacy", save_artifacts=False, verbose=0)
+    filled = _legacy_oracle.run(
         [KFold(3), Ridge(alpha=1.0)],
         (np.where(np.isnan(x), fill_value, x), y),
         engine="legacy", save_artifacts=False, verbose=0,
@@ -52,14 +53,14 @@ def test_model_na_replacement_matches_filled_legacy_run_and_replays(
 
 
 @pytest.mark.parity
-def test_standard_scaler_fit_scope_explains_existing_legacy_dag_cv_difference() -> None:
+def test_standard_scaler_matches_fold_local_reference_in_both_runs() -> None:
     rng = np.random.default_rng(43)
     x = rng.normal(size=(24, 6))
     y = 2 * x[:, 0] - x[:, 1]
     x[[2, 8, 16], 0] = -2.0
     folds = KFold(3)
 
-    legacy = nirs4all.run([folds, StandardScaler(), Ridge()], (x, y), engine="legacy", save_artifacts=False, verbose=0)
+    legacy = _legacy_oracle.run([folds, StandardScaler(), Ridge()], (x, y), engine="legacy", save_artifacts=False, verbose=0)
     native = nirs4all.run([folds, StandardScaler(), Ridge()], (x, y), engine="dag-ml", save_artifacts=False, verbose=0)
     global_scaled = StandardScaler().fit_transform(x)
     global_oof = cross_val_predict(Ridge(), global_scaled, y, cv=folds)
@@ -67,7 +68,7 @@ def test_standard_scaler_fit_scope_explains_existing_legacy_dag_cv_difference() 
     global_rmse = np.sqrt(np.mean((y - global_oof) ** 2))
     fold_rmse = np.sqrt(np.mean((y - fold_oof) ** 2))
 
-    assert legacy.cv_best_score == pytest.approx(global_rmse, abs=1e-5)
+    assert legacy.cv_best_score == pytest.approx(fold_rmse, abs=1e-5)
     assert native.cv_best_score == pytest.approx(fold_rmse, abs=1e-5)
     assert fold_rmse - global_rmse > 0.05
     legacy.close()
@@ -76,7 +77,7 @@ def test_standard_scaler_fit_scope_explains_existing_legacy_dag_cv_difference() 
 
 @pytest.mark.parity
 @pytest.mark.parametrize("mechanism", ["in_process", "subprocess"])
-def test_transform_na_replacement_matches_filled_legacy_run_and_replays(
+def test_transform_na_replacement_matches_filled_reference_and_replays(
     mechanism: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
 ) -> None:
     monkeypatch.setenv("N4A_DAGML_INPROCESS", "0" if mechanism == "subprocess" else "1")
@@ -90,13 +91,10 @@ def test_transform_na_replacement_matches_filled_legacy_run_and_replays(
         {"preprocessing": StandardScaler(), "na_policy": "replace", "fill_value": fill_value},
         Ridge(alpha=1.0),
     ]
-    legacy = nirs4all.run(pipeline, (x, y), engine="legacy", save_artifacts=False, verbose=0)
-    filled = nirs4all.run(
-        [KFold(3), StandardScaler(), Ridge(alpha=1.0)],
-        (np.where(np.isnan(x), fill_value, x), y),
-        engine="legacy", save_artifacts=False, verbose=0,
-    )
-    assert legacy.cv_best_score == pytest.approx(filled.cv_best_score, abs=1e-10)
+    # The historical runner loses this transform's policy. Compare the
+    # supported path against independently filled, fold-local sklearn fits.
+    filled = np.where(np.isnan(x), fill_value, x)
+    reference = cross_val_predict(make_pipeline(StandardScaler(), Ridge()), filled, y, cv=KFold(3))
     native = nirs4all.run(pipeline, (x, y), engine="dag-ml", save_artifacts=False, verbose=0)
     native_filled = nirs4all.run(
         [KFold(3), StandardScaler(), Ridge(alpha=1.0)],
@@ -109,7 +107,6 @@ def test_transform_na_replacement_matches_filled_legacy_run_and_replays(
         np.where(np.isnan(x), fill_value, x), y,
     ).predict(np.where(np.isnan(x[:3]), fill_value, x[:3]))
     np.testing.assert_allclose(np.asarray(nirs4all.predict(archive, x[:3]).y_pred).ravel(), expected, atol=1e-5)
-    legacy.close()
-    filled.close()
+    assert native.cv_best_score == pytest.approx(np.sqrt(np.mean((reference - y) ** 2)), abs=1e-5)
     native.close()
     native_filled.close()

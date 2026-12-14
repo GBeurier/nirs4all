@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import importlib
-import json
 import warnings
 from typing import Any
 
@@ -12,7 +11,6 @@ import pytest
 from nirs4all.api.session import Session
 from nirs4all.pipeline.engine import (
     LEGACY_USAGE_COUNTER_ENV_VAR,
-    DualRunUnsupported,
     ExecutionProfileError,
     LegacyEngineUsageWarning,
     get_legacy_engine_usage_counts,
@@ -37,59 +35,23 @@ def _legacy_warnings(caught: list[warnings.WarningMessage]) -> list[LegacyEngine
     return [warning.message for warning in caught if isinstance(warning.message, LegacyEngineUsageWarning)]
 
 
-def test_explicit_legacy_and_dual_requests_warn_and_increment_opt_in_counter(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setenv(LEGACY_USAGE_COUNTER_ENV_VAR, "1")
+@pytest.mark.parametrize("engine", ["legacy", "dual"])
+@pytest.mark.parametrize("count", ["0", "1"])
+def test_retired_selectors_never_start_or_count(monkeypatch, engine, count):
+    from nirs4all.pipeline import PipelineRunner
+
+    monkeypatch.setenv(LEGACY_USAGE_COUNTER_ENV_VAR, count)
+    monkeypatch.setattr(PipelineRunner, "__init__", lambda *a, **k: pytest.fail("runner constructed"))
     baseline = get_legacy_engine_usage_counts()
-    monkeypatch.setattr(
-        run_api,
-        "PipelineRunner",
-        lambda **_kwargs: (_ for _ in ()).throw(_StoppedBeforeExecution()),
-    )
-
-    with warnings.catch_warnings(record=True) as caught:
-        warnings.simplefilter("always")
-        with pytest.raises(_StoppedBeforeExecution):
-            run_api.run(object(), object(), engine="legacy")
-        with pytest.raises(DualRunUnsupported):
-            run_api.run(object(), object(), engine="dual")
-        with pytest.raises(ValueError, match="No pipeline defined"):
-            Session().run(object(), engine="legacy")
-        with pytest.raises(ValueError, match="must be trained"):
-            Session().predict(object(), engine="legacy")
-        with pytest.raises(ValueError, match="either 'model' or 'chain_id'"):
-            predict_api.predict(engine="legacy")
-
-    diagnostics = [warning.diagnostic for warning in _legacy_warnings(caught)]
-    assert diagnostics == [
-        {"schema_version": 1, "code": "nirs4all.explicit_legacy_engine", "engine": "legacy", "operation": "run"},
-        {"schema_version": 1, "code": "nirs4all.explicit_legacy_engine", "engine": "dual", "operation": "run"},
-        {"schema_version": 1, "code": "nirs4all.explicit_legacy_engine", "engine": "legacy", "operation": "Session.run"},
-        {"schema_version": 1, "code": "nirs4all.explicit_legacy_engine", "engine": "legacy", "operation": "Session.predict"},
-        {"schema_version": 1, "code": "nirs4all.explicit_legacy_engine", "engine": "legacy", "operation": "predict"},
-    ]
-    assert [json.loads(str(warning)) for warning in _legacy_warnings(caught)] == diagnostics
-
-    counts = get_legacy_engine_usage_counts()
-    assert counts["legacy"] - baseline["legacy"] == 4
-    assert counts["dual"] - baseline["dual"] == 1
-    assert counts["total"] - baseline["total"] == 5
-
-
-def test_counter_is_disabled_without_opt_in(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.delenv(LEGACY_USAGE_COUNTER_ENV_VAR, raising=False)
-    baseline = get_legacy_engine_usage_counts()
-    monkeypatch.setattr(
-        run_api,
-        "PipelineRunner",
-        lambda **_kwargs: (_ for _ in ()).throw(_StoppedBeforeExecution()),
-    )
-
-    with pytest.warns(LegacyEngineUsageWarning):
-        with pytest.raises(_StoppedBeforeExecution):
-            run_api.run(object(), object(), engine="legacy")
-
+    for call in (
+        lambda: run_api.run([], object(), engine=engine),
+        lambda: Session(engine=engine),
+        lambda: Session().run(object(), engine=engine),
+        lambda: Session().predict(object(), engine=engine),
+        lambda: predict_api.predict(engine=engine),
+    ):
+        with pytest.raises(ExecutionProfileError):
+            call()
     assert get_legacy_engine_usage_counts() == baseline
 
 

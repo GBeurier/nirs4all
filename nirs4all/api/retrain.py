@@ -3,8 +3,7 @@ Module-level retrain() function for nirs4all.
 
 This module provides a simple interface for retraining nirs4all pipelines
 on new data.  Full retrain of a concrete DAG-ML bundle replays its native
-training contract; the historical PipelineRunner path requires an explicit
-``engine="legacy"`` selection. A canonical Core ``.n4a`` container (or the
+training contract. A canonical Core ``.n4a`` container (or the
 :class:`~nirs4all.api.native_n4a.CanonicalN4aRunResult` that produced it) is
 retrained only with ``engine="native"``: Core re-runs cross-validation, selection
 and refit from the recipe stored in the container on a new IO record.
@@ -24,6 +23,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 from collections.abc import Mapping
 from contextlib import nullcontext
 from pathlib import Path
@@ -39,7 +39,6 @@ from nirs4all.pipeline.dagml.rt import RtError
 
 from .result import RunResult
 from .retrain_capabilities import (
-    PYTHON_LIBRARY_RETRAIN_PLUGIN,
     RetrainCapabilityDecision,
     preflight_retrain,
     require_dagml_retrain_backend,
@@ -108,10 +107,7 @@ def _native_retrain_request_error(
         message,
         verb="run",
         unsupported_capability=capability,
-        mitigation=(
-            "provide a concrete DAG-ML .n4a bundle containing exactly one "
-            "train_pipeline.json specification, or select engine='legacy' explicitly"
-        ),
+        mitigation=("provide a concrete DAG-ML .n4a bundle containing exactly one train_pipeline.json specification"),
     )
 
 
@@ -316,8 +312,7 @@ def retrain(
         **kwargs: Additional retraining parameters and the frozen API-004
             controls ``engine``, ``plugin``, and ``allow_fallback``. Transfer
             through the bounded Python-library adapter requires
-            ``plugin="nirs4all-python-library"`` explicitly. Historical
-            rollback execution requires ``engine="legacy"`` explicitly.
+            ``plugin="nirs4all-python-library"`` explicitly.
             - learning_rate: Learning rate for fine-tuning
             - freeze_layers: List of layers to freeze during fine-tuning
             - step_modes: Per-step mode overrides (advanced)
@@ -370,7 +365,7 @@ def retrain(
         ...     mode="finetune",
         ...     epochs=10,
         ...     learning_rate=0.0001,
-        ...     engine="legacy"
+        ...     engine="dag-ml"
         ... )
 
         Retrain a canonical Core ``.n4a`` on a new IO record (fresh full
@@ -398,6 +393,8 @@ def retrain(
         - :func:`nirs4all.predict`: Make predictions
         - :class:`nirs4all.pipeline.RetrainMode`: Retrain mode enum
     """
+    from .catalog import CatalogResult
+
     options = dict(kwargs)
     requested_engine = options.pop("engine", None)
     requested_plugin = options.pop("plugin", None)
@@ -408,6 +405,8 @@ def retrain(
     if isinstance(source, HeldBundleLoader):
         held_source = source._source
         source = source.bundle_path
+    if isinstance(source, CatalogResult) and requested_engine is None and not os.environ.get("N4A_ENGINE"):
+        requested_engine = "native"
     decision = retrain_preflight(
         mode,
         engine=requested_engine,
@@ -415,6 +414,13 @@ def retrain(
         allow_fallback=allow_fallback,
         session_present=session is not None,
     ).require()
+
+    if isinstance(source, CatalogResult):
+        if decision.lane != "native" or mode != "full" or new_model is not None or epochs is not None or not save_artifacts or set(options) - {"operands"}:
+            raise ValueError("Catalog retrain requires native full execution with a new IO dataset package")
+        if not isinstance(data, Mapping):
+            raise TypeError("Catalog retrain requires an IO dataset package")
+        return cast(RunResult, source.retrain(data, name=name, operands=options.get("operands")))
 
     if held_source is not None:
         source_context: Any = nullcontext(held_source)
@@ -442,20 +448,10 @@ def retrain(
                 ),
             )
 
-        if (
-            opened_source is not None
-            and decision.lane in ("legacy", "plugin")
-            and (
-                opened_source.kind == "native"
-                or (opened_source.kind == "none" and opened_source.path.is_file() and opened_source.path.suffix.lower() == ".n4a")
-            )
-        ):
+        if opened_source is not None and decision.lane == "plugin" and (opened_source.kind == "native" or (opened_source.kind == "none" and opened_source.path.is_file() and opened_source.path.suffix.lower() == ".n4a")):
             raise ValueError("host retrain requires a current host container; re-export old SDK ZIP bundles with current nirs4all")
 
-        if decision.lane == "legacy" and isinstance(session, Session):
-            session._prepare_legacy_access("run")
-
-        if decision.lane == "dag-ml":
+        if decision.lane in ("dag-ml", "plugin"):
             if (mode == "full" and new_model is not None) or epochs is not None:
                 raise _native_retrain_request_error(
                     "full retrain does not accept new_model; full/transfer retrain do not accept epochs",
@@ -505,53 +501,7 @@ def retrain(
             # a separate runtime result type exposed through the same entry point.
             return cast(RunResult, result)
 
-        # PipelineRunner is reachable only through the explicit Python-library
-        # transfer plugin or the explicitly selected ADR-24 rollback lane.
-        if decision.lane not in ("legacy", "plugin"):
-            raise AssertionError(f"unexpected executable retrain lane: {decision.lane}")
-        if decision.lane == "plugin":
-            if decision.plugin != PYTHON_LIBRARY_RETRAIN_PLUGIN or mode != "transfer":
-                raise AssertionError(f"unexpected retrain plugin decision: {decision!r}")
-            if session is not None:
-                raise AssertionError("plugin retrain preflight accepted a Session")
-            from nirs4all.pipeline import PipelineRunner
-
-            runner = PipelineRunner(verbose=verbose, save_artifacts=save_artifacts)
-        elif session is not None:
-            runner = session.runner
-        else:
-            from nirs4all.pipeline import PipelineRunner
-
-            runner = PipelineRunner(verbose=verbose, save_artifacts=save_artifacts)
-
-        # Convert Path to str for compatibility with type hints
-        source_arg: dict[str, Any] | str | BundleLoader = str(source) if isinstance(source, Path) else source
-        if opened_source is not None and opened_source.kind == "host":
-            from nirs4all.pipeline.bundle import BundleLoader
-
-            assert isinstance(source, (str, Path))
-            source_arg = BundleLoader(source, source=opened_source)
-        data_arg = str(data) if isinstance(data, Path) else data
-
-        # Call the runner's retrain method
-        predictions, per_dataset = runner.retrain(
-            source=source_arg,
-            dataset=data_arg,
-            mode=mode,
-            dataset_name=name,
-            new_model=new_model,
-            epochs=epochs,
-            verbose=verbose,
-            **options
-        )
-
-        return RunResult(
-            predictions=predictions,
-            per_dataset=per_dataset,
-            _runner=runner,
-            _owns_runner=session is None,
-        )
+        raise AssertionError(f"unhandled retrain decision {decision.lane!r}")
 
 
-# Additive discovery surface without changing the frozen public signature.
 retrain.preflight = retrain_preflight  # type: ignore[attr-defined]

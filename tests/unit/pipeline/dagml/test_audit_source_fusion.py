@@ -11,6 +11,7 @@ import nirs4all
 from nirs4all.data import SpectroDataset
 from nirs4all.operators.transforms import FirstDerivative, MultiplicativeScatterCorrection
 from nirs4all.operators.transforms.scalers import StandardNormalVariate
+from tests import _legacy_oracle
 
 
 def test_plain_dag_preprocessing_uses_concatenated_unequal_sources():
@@ -126,7 +127,7 @@ def test_distinct_source_final_captures_upstream_prefix_and_cold_replay(tmp_path
     dataset.add_targets(targets)
     operators = [StandardNormalVariate(), MultiplicativeScatterCorrection(), FirstDerivative()]
     prefix = MinMaxScaler(feature_range=(1, 2))
-    result = nirs4all.run(
+    result = _legacy_oracle.run(
         [prefix, KFold(2, shuffle=True, random_state=17),
          {"branch": {"by_source": True, "steps": {f"source_{index}": [operator] for index, operator in enumerate(operators)}}},
          {"merge": "concat"}, {"model": Ridge(5.0)}],
@@ -198,7 +199,7 @@ def test_historical_source_concat_requires_its_raw_input_closure(tmp_path):
     # fitted objects and predictions are untouched; only capture/admission is
     # bypassed while constructing the deliberately incomplete historical file.
     with patch("nirs4all.pipeline.execution.fitted.prepare_sequential_fitted_capture", return_value=False):
-        result = nirs4all.run(
+        result = _legacy_oracle.run(
             [KFold(2), {"branch": {"by_source": True, "steps": [StandardNormalVariate()]}}, {"merge": "concat"}, {"model": Ridge(.2)}],
             dataset, engine="legacy", workspace_path=tmp_path / "historical", save_charts=False, verbose=0,
         )
@@ -236,7 +237,7 @@ def test_source_concat_before_model_branches_refuses_partial_cv_and_final(tmp_pa
     steps = [KFold(2), {"branch": {"by_source": True, "steps": {
         "source_0": [StandardNormalVariate()], "source_1": [MultiplicativeScatterCorrection()],
     }}}, {"merge": "concat"}, {"branch": [[Ridge(.2)], [Ridge(3.0)]]}]
-    with nirs4all.run(steps, dataset, engine="legacy", workspace_path=tmp_path / "workspace", save_charts=False, verbose=0) as result:
+    with _legacy_oracle.run(steps, dataset, engine="legacy", workspace_path=tmp_path / "workspace", save_charts=False, verbose=0) as result:
         selected = [row for row in result.predictions.iter_entries()
                     if row["partition"] == "test" and str(row["fold_id"]) in {"0", "final"}]
         assert {(row["branch_id"], str(row["fold_id"])) for row in selected} == {(0, "0"), (1, "0"), (0, "final"), (1, "final")}

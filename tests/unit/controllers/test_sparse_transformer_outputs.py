@@ -11,6 +11,7 @@ from sklearn.preprocessing import OneHotEncoder
 from sklearn.random_projection import SparseRandomProjection
 
 from nirs4all.utils.transform_output import normalize_transform_output
+from tests import _legacy_oracle
 
 
 @pytest.mark.parametrize("operator", [
@@ -19,11 +20,10 @@ from nirs4all.utils.transform_output import normalize_transform_output
     SparseRandomProjection(n_components=3, random_state=4), TfidfTransformer(),
 ])
 def test_real_sparse_transformer_pipeline_preserves_numeric_features(tmp_path, operator):
-    import nirs4all
 
     X = np.random.default_rng(45).integers(1, 5, size=(32, 4)).astype(np.float32)
     y = X[:, 0] - X[:, 1] + X[:, 2] * .1
-    with nirs4all.run([operator, Ridge()], (X, y), engine="legacy", workspace_path=tmp_path,
+    with _legacy_oracle.run([operator, Ridge()], (X, y), engine="legacy", workspace_path=tmp_path,
                      verbose=0, save_charts=False, refit=False) as result:
         predictions = result.predictions.filter_predictions(partition="train", load_arrays=True)
         assert predictions and len(predictions[0]["y_pred"]) == len(X)
@@ -49,12 +49,11 @@ def test_sparse_training_and_replay_share_the_same_dense_boundary(tmp_path):
     from sklearn.pipeline import make_pipeline
     from sklearn.preprocessing import StandardScaler
 
-    import nirs4all
     from nirs4all.pipeline.storage import WorkspaceStore
 
     X = np.random.default_rng(46).integers(1, 5, size=(32, 4)).astype(np.float32)
     y = X[:, 0] - X[:, 1] + np.linspace(0, .1, len(X), dtype=np.float32)
-    with nirs4all.run([OneHotEncoder(), StandardScaler(), Ridge()], (X, y), engine="legacy",
+    with _legacy_oracle.run([OneHotEncoder(), StandardScaler(), Ridge()], (X, y), engine="legacy",
                      workspace_path=tmp_path, verbose=0, save_charts=False, refit=False) as result:
         row = result.predictions.filter_predictions(partition="train", load_arrays=True)[0]
         chain_id = row["chain_id"]
@@ -63,5 +62,5 @@ def test_sparse_training_and_replay_share_the_same_dense_boundary(tmp_path):
         actual = store.replay_chain(chain_id, X)
         np.testing.assert_allclose(actual, expected, atol=1e-5)
         archive = store.export_chain(chain_id, tmp_path / "sparse.n4a")
-    predicted = nirs4all.predict(model=archive, data=X, engine="legacy").y_pred
+    predicted = _legacy_oracle.predict(model=archive, data=X, engine="legacy").y_pred
     np.testing.assert_allclose(np.asarray(predicted).ravel(), expected, atol=1e-5)

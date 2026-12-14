@@ -11,6 +11,7 @@ import nirs4all
 from nirs4all.data import DatasetConfigs
 from nirs4all.operators.models.residual import ResidualModel
 from nirs4all.operators.transforms import StandardNormalVariate
+from tests import _legacy_oracle
 
 from ._datasets import dataset_path
 
@@ -60,7 +61,7 @@ def test_residual_after_by_source_concat_refit_and_replay(tmp_path, monkeypatch,
         {"merge": "concat"},
         {"model": ResidualModel(base=PLSRegression(n_components=2), learner=Ridge(), gate=False)},
     ]
-    legacy = nirs4all.run(
+    legacy = _legacy_oracle.run(
         pipeline, source, engine="legacy", refit=False,
         workspace_path=tmp_path / "legacy", save_artifacts=False, save_charts=False, verbose=0,
     )
@@ -118,7 +119,7 @@ def test_named_by_source_residual_learner_search_replays(tmp_path, monkeypatch, 
         {"merge": "concat"},
         {"model": operator},
     ]
-    legacy = nirs4all.run(
+    legacy = _legacy_oracle.run(
         pipeline, source, engine="legacy", refit=False,
         workspace_path=tmp_path / "legacy", save_artifacts=False, save_charts=False, verbose=0,
     )

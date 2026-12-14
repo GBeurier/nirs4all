@@ -204,62 +204,12 @@ def test_missing_training_spec_refuses_before_run_data_or_legacy_loader(
     assert caught.value.unsupported_capability == "dagml_full_retrain_training_spec"
 
 
-def test_explicit_legacy_preserves_pipeline_runner_rollback_lane(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """The frozen rollback selector preserves the historical retrainer contract."""
-    observed: dict[str, Any] = {}
-
-    class _FakeRunner:
-        def __init__(self, **kwargs: Any) -> None:
-            observed["constructor"] = kwargs
-
-        def retrain(self, **kwargs: Any) -> tuple[object, dict[str, Any]]:
-            observed["retrain"] = kwargs
-            return object(), {"legacy": {"engine": "legacy"}}
-
-    data = object()
-    monkeypatch.setattr(pipeline_module, "PipelineRunner", _FakeRunner)
-    result = retrain(
-        {"model_name": "PLS"},
-        data,
-        mode="transfer",
-        engine="legacy",
-        new_model="new-estimator",
-        verbose=0,
-        save_artifacts=False,
-        learning_rate=0.1,
-    )
-
-    assert result.per_dataset == {"legacy": {"engine": "legacy"}}
-    assert observed["constructor"] == {"verbose": 0, "save_artifacts": False}
-    assert observed["retrain"]["dataset"] is data
-    assert observed["retrain"]["new_model"] == "new-estimator"
-    assert observed["retrain"]["learning_rate"] == 0.1
-    assert "engine" not in observed["retrain"]
-
-
-def test_legacy_retrain_keeps_noncontainer_sources_supported(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """A pipeline directory is not a container: the rollback lane still hands it to the runner as before."""
-    observed: dict[str, Any] = {}
-
-    class _FakeRunner:
-        def __init__(self, **kwargs: Any) -> None:
-            pass
-
-        def retrain(self, **kwargs: Any) -> tuple[object, dict[str, Any]]:
-            observed["retrain"] = kwargs
-            return object(), {"legacy": {"engine": "legacy"}}
-
-    directory = tmp_path / "pipeline_dir"
-    directory.mkdir()
-    monkeypatch.setattr(pipeline_module, "PipelineRunner", _FakeRunner)
-    monkeypatch.setattr(importlib.import_module("nirs4all.pipeline.bundle"), "BundleLoader", _never_runner)
-
-    result = retrain(directory, object(), engine="legacy", verbose=0)
-
-    assert result.per_dataset == {"legacy": {"engine": "legacy"}}
-    assert observed["retrain"]["source"] == str(directory)
+@pytest.mark.parametrize("engine",["legacy","dual"])
+def test_retired_retrain_selector_never_constructs_runner(engine,monkeypatch,tmp_path):
+    monkeypatch.setattr(pipeline_module,"PipelineRunner",_never_runner)
+    for source in ({"model_name":"PLS"},tmp_path):
+        with pytest.raises(ValueError,match="retired"):
+            retrain(source,object(),engine=engine)
 
 
 @pytest.mark.parametrize(
@@ -274,61 +224,31 @@ def test_legacy_and_plugin_retrain_refuse_only_old_or_native_n4a_sources(
     source = tmp_path / name
     source.write_bytes(b"not a Core V1 container")
     monkeypatch.setattr(retrain_module, "open_n4a_source", lambda path: N4aSource(Path(path), kind, None))  # type: ignore[arg-type]
-    constructed: list[dict[str, Any]] = []
-
-    class _FakeRunner:
-        def __init__(self, **kwargs: Any) -> None:
-            constructed.append(kwargs)
-
-        def retrain(self, **kwargs: Any) -> tuple[object, dict[str, Any]]:
-            return object(), {"legacy": {}}
-
-    monkeypatch.setattr(pipeline_module, "PipelineRunner", _FakeRunner)
-    for options in ({"engine": "legacy"}, {"mode": "transfer", "plugin": "nirs4all-python-library"}):
-        constructed.clear()
-        if refused:
-            with pytest.raises(ValueError, match="host retrain requires a current host container"):
-                retrain(source, object(), **options)
-            assert constructed == []
-        else:
-            assert retrain(source, object(), verbose=0, **options).per_dataset == {"legacy": {}}
-            assert len(constructed) == 1
+    monkeypatch.setattr(pipeline_module,"PipelineRunner",_never_runner)
+    calls=[]
+    monkeypatch.setattr(retrain_module,"_native_full_retrain",lambda *args,**kwargs:calls.append(args))
+    options={"mode":"transfer","plugin":"nirs4all-python-library"}
+    if refused:
+        with pytest.raises(ValueError, match="host retrain requires a current host container"):
+            retrain(source,object(),**options)
+        assert not calls
+    else:
+        retrain(source,object(),**options)
+        assert calls[0][0]==source
 
 
-def test_transfer_executes_only_through_explicit_python_library_plugin(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """The CAP-001 transfer plugin disposition is a callable bounded route."""
-    observed: dict[str, Any] = {}
-
-    class _FakeRunner:
-        def __init__(self, **kwargs: Any) -> None:
-            observed["constructor"] = kwargs
-
-        def retrain(self, **kwargs: Any) -> tuple[object, dict[str, Any]]:
-            observed["retrain"] = kwargs
-            return object(), {"plugin": {"id": "nirs4all-python-library"}}
-
-    monkeypatch.setattr(pipeline_module, "PipelineRunner", _FakeRunner)
-    source = {"model_name": "PLS"}
-    data = object()
-    result = retrain(
-        source,
-        data,
-        mode="transfer",
-        plugin="nirs4all-python-library",
-        new_model="new-estimator",
-        verbose=0,
-        save_artifacts=False,
-    )
-
-    assert result.per_dataset == {"plugin": {"id": "nirs4all-python-library"}}
-    assert observed["constructor"] == {"verbose": 0, "save_artifacts": False}
-    assert observed["retrain"]["source"] is source
-    assert observed["retrain"]["dataset"] is data
-    assert observed["retrain"]["mode"] == "transfer"
-    assert observed["retrain"]["new_model"] == "new-estimator"
-    assert "plugin" not in observed["retrain"]
+def test_transfer_plugin_uses_captured_dag_preprocessing(monkeypatch):
+    from unittest.mock import Mock
+    monkeypatch.setattr(pipeline_module,"PipelineRunner",_never_runner)
+    transfer=Mock()
+    monkeypatch.setattr(importlib.import_module("nirs4all.api.retrain"),"_native_full_retrain",transfer)
+    source,data=object(),object()
+    result=retrain(source,data,mode="transfer",plugin="nirs4all-python-library",new_model="new-estimator",verbose=0,save_artifacts=False)
+    assert result is transfer.return_value
+    assert transfer.call_args.args==(source,data)
+    assert transfer.call_args.kwargs["mode"]=="transfer"
+    assert transfer.call_args.kwargs["new_model"]=="new-estimator"
+    assert transfer.call_args.kwargs["options"]=={}
 
 
 def test_preflight_and_capability_ledger_are_honest_and_detached() -> None:
@@ -437,5 +357,5 @@ def test_canonical_container_is_routed_by_schema_and_never_to_bundle_or_runner_l
     monkeypatch.setattr(retrain_module, "_bundle_training_spec", lambda source: pytest.fail("canonical container read as a bundle"))
     monkeypatch.setattr(retrain_module, "_native_full_retrain", lambda *args, **options: pytest.fail("canonical container entered DAG-ML"))
 
-    with pytest.raises(CoreArchiveReplayError, match="engine='native'"):
+    with pytest.raises(ValueError if engine=="legacy" else CoreArchiveReplayError, match="retired|engine='native'"):
         retrain(canonical, _MustNotBeTouched(), engine=engine)

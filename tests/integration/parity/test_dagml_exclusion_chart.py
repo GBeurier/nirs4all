@@ -12,6 +12,7 @@ from sklearn.linear_model import Ridge
 import nirs4all
 from nirs4all.data.dataset import SpectroDataset
 from nirs4all.operators.filters.y_outlier import YOutlierFilter
+from tests import _legacy_oracle
 
 from ._dagml_cli import dagml_cli_path
 
@@ -50,7 +51,7 @@ def test_exclusion_chart_after_filter_matches_legacy_membership(
     def pipeline() -> list[object]:
         return [{"exclude": YOutlierFilter(method="iqr", threshold=1.0)}, chart_step, {"model": Ridge()}]
 
-    legacy = nirs4all.run(
+    legacy = _legacy_oracle.run(
         pipeline(), dataset(), engine="legacy", save_charts=True, save_artifacts=False,
         workspace_path=tmp_path / f"legacy-{mechanism}", verbose=0,
     )
@@ -149,7 +150,7 @@ def test_exclusion_chart_all_partition_exports_exact_observed_samples(
         {"exclusion_chart": {"partition": None, "color_by": "reason", "title": "All observed spectra"}},
         {"model": Ridge()},
     ]
-    legacy = nirs4all.run(pipeline, dataset(), engine="legacy", save_charts=True, save_artifacts=False,
+    legacy = _legacy_oracle.run(pipeline, dataset(), engine="legacy", save_charts=True, save_artifacts=False,
                           workspace_path=tmp_path / "legacy", verbose=0)
     assert list((tmp_path / "legacy").rglob("exclusion_chart_*_reason.png"))
     native = nirs4all.run(pipeline, dataset(), engine="dag-ml", save_charts=True, save_artifacts=False,

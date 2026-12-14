@@ -4,10 +4,10 @@ from pathlib import Path
 
 import numpy as np
 
-import nirs4all
 from nirs4all.data.config import DatasetConfigs
 from nirs4all.pipeline.bundle import BundleGenerator
 from nirs4all.pipeline.storage.workspace_store import WorkspaceStore
+from tests import _legacy_oracle
 from tests.integration.parity.cases_branches_merges import _factory_dup_named_with_metamodel
 
 from ._cold_replay import run_cold_replay
@@ -18,7 +18,7 @@ def test_named_final_concat_replays_cold_across_batch_sizes(tmp_path):
     dataset = DatasetConfigs(str(data_path))
     raw = dataset.get_dataset_at(0).x({"processing": [["raw"]]}, layout="2d")
     workspace = tmp_path / "workspace"
-    with nirs4all.run(_factory_dup_named_with_metamodel(), dataset, engine="legacy", workspace_path=workspace,
+    with _legacy_oracle.run(_factory_dup_named_with_metamodel(), dataset, engine="legacy", workspace_path=workspace,
                       save_artifacts=True, save_charts=False, verbose=0) as result:
         rows = result.predictions.filter_predictions(load_arrays=True)
         final = [row for row in rows if str(row["fold_id"]) == "final" and row["partition"] == "test"]

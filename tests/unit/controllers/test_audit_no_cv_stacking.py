@@ -4,12 +4,12 @@ import numpy as np
 import pytest
 from sklearn.linear_model import Ridge
 
-import nirs4all
 from nirs4all.controllers.models.stacking import TrainingSetReconstructor
 from nirs4all.data.dataset import SpectroDataset
 from nirs4all.data.predictions import Predictions
 from nirs4all.operators.models.meta import CoverageStrategy, MetaModel, StackingConfig
 from nirs4all.pipeline.config.context import ExecutionContext
+from tests import _legacy_oracle
 
 
 def _cohort():
@@ -120,7 +120,7 @@ def test_public_legacy_no_cv_meta_fit_matches_independent_in_sample_oracle(tmp_p
         allow_no_cv=True, coverage_strategy=strategy, min_coverage_ratio=1.,
     ))}]
     with pytest.warns(UserWarning, match="in-sample training predictions"):
-        result = nirs4all.run(pipeline, dataset, engine="legacy", refit=False, workspace_path=tmp_path,
+        result = _legacy_oracle.run(pipeline, dataset, engine="legacy", refit=False, workspace_path=tmp_path,
                               save_artifacts=False, save_charts=False, verbose=0)
     try:
         assert len(_ObservedRidge.fits) == 1

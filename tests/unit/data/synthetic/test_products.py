@@ -543,7 +543,7 @@ class TestGenerateAPIIntegration:
             n_samples=50,
             target="lipid",
             random_state=42,
-            engine="legacy",
+            engine="dag-ml",
         )
 
         assert dataset is not None
@@ -559,7 +559,7 @@ class TestGenerateAPIIntegration:
             target="protein",
             target_range=(0, 100),
             random_state=42,
-            engine="legacy",
+            engine="dag-ml",
         )
 
         y = dataset.y({})
@@ -575,7 +575,7 @@ class TestGenerateAPIIntegration:
             n_samples=100,
             target="lipid",
             random_state=42,
-            engine="legacy",
+            engine="dag-ml",
         )
 
         assert dataset is not None

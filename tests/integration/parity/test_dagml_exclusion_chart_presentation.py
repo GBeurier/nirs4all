@@ -13,6 +13,7 @@ import nirs4all
 import nirs4all.controllers.charts.exclusion as exclusion_module
 from nirs4all.data.dataset import SpectroDataset
 from nirs4all.operators.filters.y_outlier import YOutlierFilter
+from tests import _legacy_oracle
 
 from ._dagml_cli import dagml_cli_path
 
@@ -60,7 +61,7 @@ def test_custom_exclusion_title_legend_and_all_partition_match_legacy(
         return original_keep(figure, **kwargs)
 
     monkeypatch.setattr(exclusion_module, "keep_or_close_figures", observe)
-    legacy = nirs4all.run(pipeline, dataset(), engine="legacy", workspace_path=tmp_path / "legacy",
+    legacy = _legacy_oracle.run(pipeline, dataset(), engine="legacy", workspace_path=tmp_path / "legacy",
                           save_charts=True, save_artifacts=False, verbose=0)
     assert list((tmp_path / "legacy").rglob("exclusion_chart_None_reason.png"))
     assert presentation == [("All observed exclusions", True, "3d")]

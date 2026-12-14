@@ -183,9 +183,10 @@ def test_integration() -> bool:
         from sklearn.model_selection import ShuffleSplit
         from sklearn.preprocessing import MinMaxScaler
 
+        from nirs4all import run
         from nirs4all.data import DatasetConfigs
         from nirs4all.operators.transforms import StandardNormalVariate
-        from nirs4all.pipeline import PipelineConfigs, PipelineRunner
+        from nirs4all.pipeline import PipelineConfigs
 
         logger.success("Successfully imported NIRS4ALL modules")
 
@@ -299,8 +300,7 @@ def test_integration() -> bool:
             pipeline_config = PipelineConfigs(pipeline, "sklearn_test")
             dataset_config = DatasetConfigs(temp_dir)
 
-            runner = PipelineRunner(save_artifacts=False, save_charts=False, verbose=0)
-            predictions, _ = runner.run(pipeline_config, dataset_config)
+            predictions = run(pipeline_config, dataset_config, save_artifacts=False, save_charts=False, verbose=0).predictions
 
             # Verify results
             assert predictions is not None, "No predictions returned"
@@ -350,8 +350,7 @@ def test_integration() -> bool:
             pipeline_config = PipelineConfigs(pipeline, "tensorflow_test")
             dataset_config = DatasetConfigs(temp_dir)
 
-            runner = PipelineRunner(save_artifacts=False, save_charts=False, verbose=0)
-            predictions, _ = runner.run(pipeline_config, dataset_config)
+            predictions = run(pipeline_config, dataset_config, save_artifacts=False, save_charts=False, verbose=0).predictions
 
             # Verify results
             assert predictions is not None, "No predictions returned"
@@ -413,8 +412,7 @@ def test_integration() -> bool:
             pipeline_config = PipelineConfigs(pipeline, "optuna_test")
             dataset_config = DatasetConfigs(temp_dir)
 
-            runner = PipelineRunner(save_artifacts=False, save_charts=False, verbose=0)
-            predictions, _ = runner.run(pipeline_config, dataset_config)
+            predictions = run(pipeline_config, dataset_config, save_artifacts=False, save_charts=False, verbose=0).predictions
 
             # Verify results
             assert predictions is not None, "No predictions returned"

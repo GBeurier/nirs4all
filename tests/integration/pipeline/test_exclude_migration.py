@@ -16,11 +16,11 @@ import numpy as np
 import pytest
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.model_selection import KFold
-from sklearn.preprocessing import StandardScaler
 
 import nirs4all
 from nirs4all.data.dataset import SpectroDataset
-from nirs4all.operators.filters import XOutlierFilter, YOutlierFilter
+from nirs4all.operators.filters import YOutlierFilter
+from tests import _legacy_oracle
 
 
 class TestExcludeBasicFunctionality:
@@ -394,7 +394,7 @@ class TestExcludeSyntaxComparison:
         # The old keyword should not have a controller and cause an error
         # or be silently ignored. Let's verify it doesn't exclude samples
         # by checking the pipeline completes but sample_filter is unrecognized
-        result = nirs4all.run(
+        result = _legacy_oracle.run(
             pipeline=old_pipeline,
             dataset=simple_dataset,
             engine="legacy",

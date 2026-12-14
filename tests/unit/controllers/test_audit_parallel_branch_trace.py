@@ -14,7 +14,6 @@ from sklearn.model_selection import KFold
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import MinMaxScaler, StandardScaler
 
-import nirs4all
 from nirs4all.config.cache_config import CacheConfig
 from nirs4all.controllers.data.branch import BranchController
 from nirs4all.data.dataset import SpectroDataset
@@ -23,6 +22,7 @@ from nirs4all.pipeline.execution.executor import PipelineExecutor
 from nirs4all.pipeline.steps.step_runner import StepRunner
 from nirs4all.pipeline.storage.artifacts.artifact_registry import ArtifactRegistry
 from nirs4all.pipeline.trace.recorder import TraceRecorder
+from tests import _legacy_oracle
 
 
 def _dataset():
@@ -148,7 +148,7 @@ def test_parallel_supervised_models_match_fold_oracles_and_archive(tmp_path, par
     folds = KFold(2, shuffle=True, random_state=17)
     definitions = [(3, StandardScaler(), 1.), (4, MinMaxScaler(), 2.), (5, PCA(2), 3.)]
     branches = [[SelectKBest(f_regression, k=k), clone(transform), Ridge(alpha=alpha)] for k, transform, alpha in definitions]
-    with nirs4all.run([folds, {"branch": branches, "parallel": parallel, "n_jobs": 2 if parallel else 1}], dataset,
+    with _legacy_oracle.run([folds, {"branch": branches, "parallel": parallel, "n_jobs": 2 if parallel else 1}], dataset,
                       engine="legacy", refit=refit, workspace_path=tmp_path / "workspace", save_charts=False, verbose=0) as result:
         rows = result.predictions.filter_predictions(load_arrays=True)
         cv_scores = []
@@ -174,7 +174,7 @@ def test_parallel_supervised_models_match_fold_oracles_and_archive(tmp_path, par
             for train, _ in folds.split(X[:24])
         ], axis=0)
         archive = result.export(tmp_path / "parallel.n4a")
-        replay = nirs4all.predict(archive, X[24:], engine="legacy", verbose=0)
+        replay = _legacy_oracle.predict(archive, X[24:], engine="legacy", verbose=0)
         np.testing.assert_allclose(np.asarray(replay.y_pred).ravel(), expected, rtol=1e-5, atol=1e-6)
         from nirs4all.pipeline.storage.workspace_store import WorkspaceStore
 
@@ -225,7 +225,7 @@ def test_physical_branch_substeps_replay_workspace_and_archive(tmp_path, paralle
         expected_final.append(Ridge(alpha=branch_id + 1).fit(current[:24], y[:24]).predict(current[24:]))
         scores.append(np.mean(fold_scores))
     branches = [steps + [Ridge(alpha=i + 1)] for i, steps in enumerate(specifications)]
-    with nirs4all.run([StandardScaler(), folds, {"branch": branches, "parallel": parallel, "n_jobs": 2 if parallel else 1}], dataset,
+    with _legacy_oracle.run([StandardScaler(), folds, {"branch": branches, "parallel": parallel, "n_jobs": 2 if parallel else 1}], dataset,
                       engine="legacy", refit=refit, workspace_path=tmp_path / "workspace", save_charts=False, verbose=0) as result:
         rows = result.predictions.filter_predictions(partition="test", fold_id="avg", load_arrays=True)
         assert len(rows) == 3
@@ -233,8 +233,8 @@ def test_physical_branch_substeps_replay_workspace_and_archive(tmp_path, paralle
             np.testing.assert_allclose(np.asarray(row["y_pred"]).ravel(), expected_tests[row["branch_id"]], rtol=1e-5, atol=1e-6)
         winner = int(np.argmin(scores))
         expected = expected_final[winner] if refit else expected_tests[winner]
-        before = nirs4all.predict(result.best, X[24:], engine="legacy", workspace_path=tmp_path / "workspace", verbose=0)
+        before = _legacy_oracle.predict(result.best, X[24:], engine="legacy", workspace_path=tmp_path / "workspace", verbose=0)
         np.testing.assert_allclose(np.asarray(before.y_pred).ravel(), expected, rtol=1e-5, atol=1e-6)
         archive = result.export(tmp_path / "physical_substeps.n4a")
-        after = nirs4all.predict(archive, X[24:], engine="legacy", verbose=0)
+        after = _legacy_oracle.predict(archive, X[24:], engine="legacy", verbose=0)
         np.testing.assert_allclose(np.asarray(after.y_pred).ravel(), expected, rtol=1e-5, atol=1e-6)

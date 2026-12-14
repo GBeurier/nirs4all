@@ -16,7 +16,7 @@ from nirs4all.pipeline.dagml.rt import RtError
 from nirs4all.pipeline.engine import ENGINE_ENV_VAR, resolve_engine
 
 AdvancedApiVerb = Literal["explain", "generate"]
-AdvancedApiLane = Literal["native", "plugin", "legacy", "refused"]
+AdvancedApiLane = Literal["native", "plugin", "refused"]
 
 _PLUGIN_ENV_VARS: dict[AdvancedApiVerb, str] = {
     "explain": "N4A_EXPLAIN_PLUGIN",
@@ -44,11 +44,6 @@ ADVANCED_API_CAPABILITIES_V1: dict[str, dict[str, dict[str, Any]]] = {
             "contract": "nirs4all.python.shap.v1",
             "capability": "explain_plugin",
         },
-        "legacy": {
-            "executable": True,
-            "contract": "nirs4all.python.pipeline_runner.shap",
-            "capability": "legacy_explain",
-        },
     },
     "generate": {
         "native": {
@@ -60,11 +55,6 @@ ADVANCED_API_CAPABILITIES_V1: dict[str, dict[str, dict[str, Any]]] = {
             "executable": True,
             "contract": "nirs4all.python.synthesis.v1",
             "capability": "generate_plugin",
-        },
-        "legacy": {
-            "executable": True,
-            "contract": "nirs4all.python.synthesis",
-            "capability": "legacy_generate",
         },
     },
 }
@@ -117,7 +107,7 @@ def preflight_advanced_api(
 
     Only a named built-in adapter is executable. With no selector, general
     synthesis and explanation choose their installed adapters before touching inputs.
-    Explicit native/legacy selectors remain unchanged; errors never retry.
+    Explicit engine selectors remain unchanged; errors never retry.
     """
     if verb not in ("explain", "generate"):
         raise ValueError(f"unknown advanced API verb {verb!r}")
@@ -144,7 +134,7 @@ def preflight_advanced_api(
             plugin=plugin_name,
             unsupported_capability="implicit_legacy_fallback",
             reason=f"{verb} does not permit allow_fallback=True; fallback must never select Python implicitly",
-            mitigation="select engine='legacy' explicitly during the V1 rollback window",
+            mitigation="use an available controller without fallback",
         )
 
     if plugin_name is None and engine is None and not os.environ.get(ENGINE_ENV_VAR, "").strip():
@@ -182,24 +172,10 @@ def preflight_advanced_api(
             plugin=plugin_name,
             unsupported_capability=str(capability),
             reason=f"the explicitly selected {verb} plugin {plugin_name!r} has no callable V1 adapter",
-            mitigation="install and wire a plugin implementing the published V1 contract, or select engine='legacy' explicitly",
+            mitigation="install and wire a plugin implementing the published V1 contract",
         )
 
     selected_engine = resolve_engine(engine)
-    if selected_engine == "legacy":
-        record = ADVANCED_API_CAPABILITIES_V1[verb]["legacy"]
-        return AdvancedApiCapabilityDecision(
-            verb=verb,
-            requested_engine=selected_engine,
-            lane="legacy",
-            executable=True,
-            contract=str(record["contract"]),
-            plugin=None,
-            unsupported_capability=None,
-            reason=None,
-            mitigation=None,
-        )
-
     if selected_engine == "dag-ml":
         builtin = _BUILTIN_LIBRARY_PLUGINS[verb]
         return AdvancedApiCapabilityDecision(
@@ -224,7 +200,7 @@ def preflight_advanced_api(
         plugin=None,
         unsupported_capability=str(record["capability"]),
         reason=(f"engine={selected_engine!r} has no callable {verb} contract in the installed nirs4all Core/DAG-ML adapter"),
-        mitigation=f"select a supported {verb} plugin when one is installed, or select engine='legacy' explicitly",
+        mitigation=f"select a supported {verb} plugin when one is installed",
     )
 
 

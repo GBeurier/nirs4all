@@ -17,6 +17,7 @@ from nirs4all.api.result import PredictResult
 from nirs4all.data.dataset import SpectroDataset
 from nirs4all.pipeline.dagml.conformal_contracts import CalibratedRunResult
 from nirs4all.pipeline.dagml.host_container import BUNDLE_MANIFEST_MEMBER, JSON_CONTENT_TYPE, HostMember, open_n4a_source
+from tests import _legacy_oracle
 from tests.unit.pipeline.dagml.host_container_helpers import reseal_host_member, write_host_bundle
 
 
@@ -2003,9 +2004,9 @@ def test_public_predict_routes_attached_conformal_model_bundle(tmp_path, monkeyp
         )
 
     predict_module = importlib.import_module("nirs4all.api.predict")
-    monkeypatch.setattr(predict_module, "_predict_from_model", fake_predict_from_model)
+    monkeypatch.setattr(_legacy_oracle, "_predict_from_model", fake_predict_from_model)
 
-    result = nirs4all.predict(
+    result = _legacy_oracle.predict(
         model=str(attached),
         data={"X": np.ones((2, 3)), "sample_ids": ["p1", "p2"]},
         coverage=0.8,
@@ -2037,7 +2038,7 @@ def test_public_predict_attached_conformal_model_bundle_rejects_invalid_sidecar(
     extended = reseal_host_member(attached, tmp_path / "model.extra-sidecar.n4a", "conformal/extra.json", b"{}", kind="result", content_type=JSON_CONTENT_TYPE)
 
     with pytest.raises(ValueError, match="unexpected conformal sidecar members"):
-        nirs4all.predict(
+        _legacy_oracle.predict(
             model=str(extended),
             data={"X": np.ones((1, 3)), "sample_ids": ["p1"]},
             coverage=0.8,
@@ -2068,10 +2069,10 @@ def test_public_predict_attached_conformal_model_bundle_rejects_missing_predicti
         raise AssertionError("invalid conformal sidecar must fail before model prediction")
 
     predict_module = importlib.import_module("nirs4all.api.predict")
-    monkeypatch.setattr(predict_module, "_predict_from_model", fail_if_model_prediction_runs)
+    monkeypatch.setattr(_legacy_oracle, "_predict_from_model", fail_if_model_prediction_runs)
 
     with pytest.raises(ValueError, match="sample_ids are required"):
-        nirs4all.predict(
+        _legacy_oracle.predict(
             model=str(corrupted),
             data={"X": np.ones((1, 3)), "sample_ids": ["p1"]},
             coverage=0.8,
@@ -2083,7 +2084,7 @@ def test_public_predict_attached_conformal_model_bundle_rejects_incomplete_sidec
     model_bundle = write_host_bundle(tmp_path / "model.n4a", [HostMember("conformal/manifest.json", b"{}", "result", JSON_CONTENT_TYPE)])
 
     with pytest.raises(ValueError, match="does not contain a complete conformal sidecar"):
-        nirs4all.predict(
+        _legacy_oracle.predict(
             model=str(model_bundle),
             data={"X": np.ones((1, 3)), "sample_ids": ["p1"]},
             coverage=0.8,
@@ -2110,10 +2111,10 @@ def test_public_predict_attached_conformal_model_bundle_rejects_duplicate_sideca
     joblib = importlib.import_module("joblib")
     monkeypatch.setattr(joblib, "load", lambda *args, **kwargs: pytest.fail("a refused container was deserialized"))
     predict_module = importlib.import_module("nirs4all.api.predict")
-    monkeypatch.setattr(predict_module, "_predict_from_model", lambda **_kwargs: pytest.fail("a refused container reached model prediction"))
+    monkeypatch.setattr(_legacy_oracle, "_predict_from_model", lambda **_kwargs: pytest.fail("a refused container reached model prediction"))
 
     with pytest.raises(ValueError, match=r"n4a (physical|integrity|manifest) refusal:"):
-        nirs4all.predict(
+        _legacy_oracle.predict(
             model=str(attached),
             data={"X": np.ones((1, 3)), "sample_ids": ["p1"]},
             coverage=0.8,
@@ -2125,7 +2126,7 @@ def test_public_predict_model_bundle_without_conformal_sidecar_stays_outside_cov
     model_bundle = write_host_bundle(tmp_path / "model.n4a")
 
     with pytest.raises(NotImplementedError, match="attached conformal sidecar"):
-        nirs4all.predict(
+        _legacy_oracle.predict(
             model=str(model_bundle),
             data={"X": np.ones((1, 3)), "sample_ids": ["p1"]},
             coverage=0.8,
@@ -2150,10 +2151,10 @@ def test_public_predict_attached_conformal_model_bundle_rejects_unmaterialized_c
         return PredictResult(y_pred=np.array([30.0]), metadata={}, model_name="bundle_model")
 
     predict_module = importlib.import_module("nirs4all.api.predict")
-    monkeypatch.setattr(predict_module, "_predict_from_model", fake_predict_from_model)
+    monkeypatch.setattr(_legacy_oracle, "_predict_from_model", fake_predict_from_model)
 
     with pytest.raises(ValueError, match=r"coverage 0\.9 was not materialized; available coverages: 0\.5, 0\.8"):
-        nirs4all.predict(
+        _legacy_oracle.predict(
             model=str(attached),
             data={"X": np.ones((1, 3)), "sample_ids": ["p1"]},
             coverage=0.9,
@@ -2175,7 +2176,7 @@ def test_public_predict_attached_conformal_model_bundle_rejects_all_predictions(
     attached = nirs4all.attach_calibrated_result_to_bundle(str(model_bundle), calibrated)
 
     with pytest.raises(NotImplementedError, match="all_predictions=False"):
-        nirs4all.predict(
+        _legacy_oracle.predict(
             model=str(attached),
             data={"X": np.ones((2, 3)), "sample_ids": ["p1", "p2"]},
             coverage=0.8,

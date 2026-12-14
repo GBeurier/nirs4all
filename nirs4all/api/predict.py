@@ -2,7 +2,7 @@
 Module-level predict() function for nirs4all.
 
 This module provides a simple interface for making predictions with trained
-nirs4all models. It wraps PipelineRunner.predict() with ergonomic defaults.
+nirs4all models. Replay dispatch follows the fitted result or archive schema.
 
 Prediction paths supported by the public API:
 
@@ -34,7 +34,7 @@ from __future__ import annotations
 
 import os
 from collections.abc import Mapping
-from contextlib import ExitStack, nullcontext
+from contextlib import nullcontext
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, TypeAlias, Union
 
@@ -42,10 +42,10 @@ import numpy as np
 
 from nirs4all.data import DatasetConfigs
 from nirs4all.data.dataset import SpectroDataset
-from nirs4all.pipeline import PipelineRunner
+from nirs4all.pipeline import PipelineRunner as PipelineRunner
 from nirs4all.pipeline.dagml.host_container import N4aSource, open_n4a_source
 from nirs4all.pipeline.dagml.rt import RtError
-from nirs4all.pipeline.engine import report_explicit_legacy_engine, resolve_engine
+from nirs4all.pipeline.engine import resolve_engine
 
 from .native_refit_result import NativeMethodsRefitResult
 from .native_result import NativeMethodsRunResult
@@ -56,7 +56,6 @@ from .session import NativeArchiveSession, Session
 if TYPE_CHECKING:
     from nirs4all_io import MultimodalDataset
 
-    from nirs4all.pipeline.bundle import BundleLoader
 
 # Type aliases for clarity
 ModelSpec: TypeAlias = (
@@ -176,12 +175,12 @@ def predict(
             ``result.metadata`` when publishing the workspace prediction row.
 
         session: Optional Session for resource reuse.
-            If provided, uses the session's runner.
+            If provided, uses the fitted session.
 
         verbose: Verbosity level (0=quiet, 1=info, 2=debug).
             Default: 0
 
-        **runner_kwargs: Additional PipelineRunner parameters.
+        **runner_kwargs: Additional replay options.
             Common options: plots_visible
 
     Returns:
@@ -224,30 +223,21 @@ def predict(
         - :func:`nirs4all.explain`: Generate SHAP explanations
         - :class:`nirs4all.api.result.PredictResult`: Result class
     """
+    from .catalog import CatalogResult, CatalogSession
+
     requested_engine = runner_kwargs.pop("engine", None)
-    native_source = isinstance(session, (NativeArchiveSession, NativeMethodsSession)) or isinstance(
-        model, (NativeMethodsRunResult, NativeMethodsRefitResult)
-    )
-    engine = (
-        "native"
-        if native_source and requested_engine is None
-        else resolve_engine(
-            requested_engine,
-            allow_fallback=bool(runner_kwargs.pop("allow_fallback", False)),
-        )
-    )
+    native_source = isinstance(session, (NativeArchiveSession, NativeMethodsSession, CatalogSession)) or isinstance(model, (NativeMethodsRunResult, NativeMethodsRefitResult, CatalogResult))
+    engine = resolve_engine(requested_engine, allow_fallback=bool(runner_kwargs.pop("allow_fallback", False)))
+    if native_source and requested_engine is None:
+        engine = "native"
     if native_source and engine != "native":
         raise ValueError(
             "a native Methods result or session selects native prediction; an explicit non-native engine is refused"
         )
-    report_explicit_legacy_engine(requested_engine, engine, operation="predict")
-    if engine == "legacy" and isinstance(session, Session):
-        session._prepare_legacy_access("predict")
-
     # ---- Validate mutually exclusive arguments ----
     if model is not None and chain_id is not None:
         raise ValueError("Provide either 'model' or 'chain_id', not both.")
-    if model is None and chain_id is None and not isinstance(session, (NativeArchiveSession, NativeMethodsSession)):
+    if model is None and chain_id is None and not isinstance(session, (NativeArchiveSession, NativeMethodsSession, CatalogSession)):
         raise ValueError("Provide either 'model' or 'chain_id'.")
     if data is None:
         raise ValueError("'data' is required.")
@@ -282,8 +272,8 @@ def predict(
         else:
             data = {"X": data, "sample_ids": explicit_sample_ids}
 
-    published_native_object = isinstance(model, (NativeMethodsRunResult, NativeMethodsRefitResult))
-    published_native_session = isinstance(session, (NativeArchiveSession, NativeMethodsSession))
+    published_native_object = isinstance(model, (NativeMethodsRunResult, NativeMethodsRefitResult, CatalogResult))
+    published_native_session = isinstance(session, (NativeArchiveSession, NativeMethodsSession, CatalogSession))
     if published_native_object or published_native_session:
         if engine != "native":
             raise ValueError("native Methods results and sessions require engine='native'")
@@ -294,6 +284,15 @@ def predict(
         if all_predictions or coverage is not None:
             raise NotImplementedError(
                 "in-memory native Methods prediction exposes one selected point output without interval selection"
+            )
+        catalog = model if isinstance(model, CatalogResult) else session
+        if isinstance(catalog, (CatalogResult, CatalogSession)):
+            if runner_kwargs or set(data) != {"X", "sample_ids"} or save_to_workspace or output is not None or (session is not None and model is not None):
+                raise ValueError("Catalog replay accepts one fitted source, X and explicit sample_ids")
+            replay = catalog.predict(data["X"], sample_ids=data["sample_ids"])
+            (prediction,) = replay["outputs"][0]["predictions"]
+            return PredictResult(
+                y_pred=np.asarray(prediction["values"]), model_name="Methods", metadata={"engine": "native", "sample_ids": prediction["sample_ids"], "target_names": prediction["target_names"]}, preprocessing_steps=[]
             )
         if published_native_session:
             assert isinstance(session, (NativeArchiveSession, NativeMethodsSession))
@@ -341,7 +340,7 @@ def predict(
             or general_manifest.get("dagml_native_export_shape") != "independent_by_source_multi"
         ):
             raise ValueError("output= is supported only by a named multi-output DAG host archive")
-        if general_manifest is not None and engine != "legacy":
+        if general_manifest is not None:
             if requested_engine is None and not os.environ.get("N4A_ENGINE"):
                 engine = "dag-ml"
             if engine != "dag-ml":
@@ -476,38 +475,14 @@ def predict(
             )
 
         if coverage is not None and _is_conformal_attached_bundle_request(model, source=source):
-            if engine != "legacy":
-                raise RtError(
-                    "predict",
-                    "unsupported_capability",
-                    "this legacy .n4a model requires conversion to a portable Core Archive V2",
-                    mitigation="convert the archive explicitly, or pass engine='legacy' for the rollback lane",
-                    unsupported_capability="legacy_archive_conversion_required",
-                    portable_level="legacy",
-                )
-            result = _predict_from_conformal_attached_model_bundle(
-                model=model,
-                data=data,
-                name=name,
-                all_predictions=all_predictions,
-                session=session,
-                verbose=verbose,
-                workspace_path=workspace_path,
-                coverage=coverage,
-                source=source,
-                **runner_kwargs,
+            raise RtError(
+                "predict",
+                "unsupported_capability",
+                "this legacy .n4a model requires conversion to a portable Core Archive V2",
+                mitigation="convert the archive explicitly",
+                unsupported_capability="legacy_archive_conversion_required",
+                portable_level="legacy",
             )
-            return _maybe_publish_predict_result(
-                result,
-                data=data,
-                name=name,
-                save_to_workspace=save_to_workspace,
-                workspace_path=workspace_path,
-                session=session,
-                workspace_metadata=workspace_metadata,
-                workspace_result_metadata=workspace_result_metadata,
-            )
-
         if coverage is not None:
             raise NotImplementedError(
                 "predict(..., coverage=...) currently requires a calibrated replayed-array result/store/bundle "
@@ -515,84 +490,15 @@ def predict(
                 "conformal sidecar and data={'X': ..., 'sample_ids': ...}."
             )
 
-        if engine != "legacy":
-            legacy_archive = isinstance(model, (str, Path)) and Path(model).suffix.lower() == ".n4a"
-            raise RtError(
-                "predict",
-                "unsupported_capability",
-                (
-                    "this legacy .n4a model requires conversion to a portable Core Archive V2"
-                    if legacy_archive
-                    else "native prediction does not support this non-portable model or workspace chain"
-                ),
-                mitigation=(
-                    "convert the archive explicitly, or pass engine='legacy' for the rollback lane"
-                    if legacy_archive
-                    else "use a portable Core Archive V2, or pass engine='legacy' explicitly"
-                ),
-                unsupported_capability=(
-                    "legacy_archive_conversion_required"
-                    if legacy_archive
-                    else "native_model_replay_unavailable"
-                ),
-                portable_level="legacy" if legacy_archive else None,
-            )
-
-        import nirs4all_io
-
-        if isinstance(data, getattr(nirs4all_io, "MultimodalDataset", ())):
-            raise TypeError("raw multimodal prediction requires a captured DAG-ML artifact")
-
-        # ---- Store-based path (chain_id) ----
-        if chain_id is not None:
-            result = _predict_from_chain(
-                chain_id=chain_id,
-                data=data,
-                workspace_path=workspace_path,
-                session=session,
-                verbose=verbose,
-                **runner_kwargs,
-            )
-            return _maybe_publish_predict_result(
-                result,
-                data=data,
-                name=name,
-                save_to_workspace=save_to_workspace,
-                workspace_path=workspace_path,
-                session=session,
-                workspace_metadata=workspace_metadata,
-                workspace_result_metadata=workspace_result_metadata,
-                chain_id=chain_id,
-            )
-
-        # ---- Model-based path ----
-        assert model is not None
-        result = _predict_from_model(
-            model=model,
-            data=data,
-            name=name,
-            all_predictions=all_predictions,
-            session=session,
-            verbose=verbose,
-            workspace_path=workspace_path,
-            source=source,
-            **runner_kwargs,
+        legacy_archive = isinstance(model, (str, Path)) and Path(model).suffix.lower() == ".n4a"
+        raise RtError(
+            "predict",
+            "unsupported_capability",
+            ("this legacy .n4a model requires conversion to a portable Core Archive V2" if legacy_archive else "native prediction does not support this non-portable model or workspace chain"),
+            mitigation=("convert the archive explicitly" if legacy_archive else "use a portable Core Archive V2"),
+            unsupported_capability=("legacy_archive_conversion_required" if legacy_archive else "native_model_replay_unavailable"),
+            portable_level="legacy" if legacy_archive else None,
         )
-        return _maybe_publish_predict_result(
-            result,
-            data=data,
-            name=name,
-            save_to_workspace=save_to_workspace,
-            workspace_path=workspace_path,
-            session=session,
-            workspace_metadata=workspace_metadata,
-            workspace_result_metadata=workspace_result_metadata,
-        )
-
-
-# -----------------------------------------------------------------
-# Private helpers
-# -----------------------------------------------------------------
 
 
 def _maybe_publish_predict_result(
@@ -741,63 +647,6 @@ def _predict_from_calibrated_replayed_arrays(
     return result
 
 
-def _predict_from_conformal_attached_model_bundle(
-    *,
-    model: ModelSpec | None,
-    data: DataSpec,
-    name: str,
-    all_predictions: bool,
-    session: Session | None,
-    verbose: int,
-    workspace_path: str | Path | None,
-    coverage: float | list[float] | tuple[float, ...],
-    source: N4aSource | None = None,
-    **runner_kwargs: Any,
-) -> PredictResult:
-    """Run a model bundle prediction and apply its attached conformal sidecar."""
-
-    if not isinstance(model, (str, Path)):
-        raise TypeError("conformal attached bundle prediction requires a model .n4a path")
-    if all_predictions:
-        raise NotImplementedError("conformal interval application currently requires all_predictions=False")
-
-    from nirs4all.api.calibrate import predict_calibrated
-    from nirs4all.pipeline.dagml.conformal_store import load_conformal_result_archive
-
-    calibrated = load_conformal_result_archive(model, source=source)
-    raw_result = _predict_from_model(
-        model=model,
-        data=data,
-        name=name,
-        all_predictions=all_predictions,
-        session=session,
-        verbose=verbose,
-        workspace_path=workspace_path,
-        source=source,
-        **runner_kwargs,
-    )
-    result = predict_calibrated(
-        calibrated,
-        y_pred=np.asarray(raw_result.y_pred).reshape(-1),
-        prediction_sample_ids=_extract_prediction_sample_ids(data),
-        result_metadata={
-            **dict(raw_result.metadata),
-            "conformal_source_bundle": str(model),
-            "point_prediction_model_name": raw_result.model_name,
-        },
-        as_predict_result=True,
-    )
-    assert isinstance(result, PredictResult)
-    result.preprocessing_steps = list(raw_result.preprocessing_steps)
-
-    selected_coverages = _normalize_requested_coverages(coverage)
-    assert selected_coverages is not None
-    result.intervals = _select_materialized_intervals(result, selected_coverages)
-    result.metadata["selected_interval_coverages"] = list(selected_coverages)
-    _record_selected_conformal_coverages(result.metadata, selected_coverages)
-    return result
-
-
 def _select_materialized_intervals(result: PredictResult, selected_coverages: tuple[float, ...]) -> dict[float, Any]:
     intervals: dict[float, Any] = {}
     for selected in selected_coverages:
@@ -890,130 +739,6 @@ def _predict_from_chain(
         model_name=model_name,
         preprocessing_steps=[],
     )
-
-
-def _predict_from_model(
-    model: ModelSpec,
-    data: DataSpec,
-    name: str,
-    all_predictions: bool,
-    session: Session | None,
-    verbose: int,
-    workspace_path: str | Path | None = None,
-    source: N4aSource | None = None,
-    **runner_kwargs: Any,
-) -> PredictResult:
-    """Predict via the model/resolver path."""
-    with ExitStack() as stack:
-        if source is None and isinstance(model, (str, Path)):
-            source = stack.enter_context(open_n4a_source(Path(model)))
-        if source is not None and source.kind in ("canonical", "native"):
-            raise ValueError("Core archives require their public native replay route")
-        if source is not None and source.kind == "none" and isinstance(model, (str, Path)) and Path(model).suffix.lower() == ".n4a":
-            raise ValueError("unsupported .n4a source; re-export old SDK ZIP bundles with current nirs4all")
-        # Use session runner if provided, otherwise create new
-        owns_runner = session is None
-        if session is not None:
-            runner = session.runner
-        else:
-            all_kwargs: dict[str, Any] = {
-                "mode": "predict",
-                "verbose": verbose,
-                **runner_kwargs,
-            }
-            if workspace_path is not None:
-                all_kwargs["workspace_path"] = workspace_path
-            runner = PipelineRunner(**all_kwargs)
-
-        try:
-            # Convert Path to str for compatibility with type hints
-            model_arg: dict[str, Any] | str | BundleLoader = str(model) if isinstance(model, Path) else model
-            if source is not None and source.kind == "host":
-                from nirs4all.pipeline.bundle import BundleLoader
-
-                assert isinstance(model, (str, Path))
-                model_arg = stack.enter_context(BundleLoader(model, source=source))
-            from nirs4all_io import MultimodalDataset
-
-            if isinstance(data, MultimodalDataset):
-                raise TypeError("raw multimodal prediction requires a captured DAG-ML artifact")
-            data_arg = str(data) if isinstance(data, Path) else data
-
-            # Call the runner's predict method
-            y_pred, predictions = runner.predict(
-                prediction_obj=model_arg,
-                dataset=data_arg,
-                dataset_name=name,
-                all_predictions=all_predictions,
-                verbose=verbose,
-            )
-
-            # Extract model info for the result
-            model_name = ""
-            preprocessing_steps: list[str] = []
-
-            if isinstance(model, dict):
-                model_name = model.get("model_name", "")
-                raw_pp = model.get("preprocessings", [])
-                preprocessing_steps = [raw_pp] if isinstance(raw_pp, str) else list(raw_pp)
-
-            # Handle array output
-            if isinstance(y_pred, dict):
-                first_key = next(iter(y_pred.keys()), None)
-                y_array = y_pred[first_key] if first_key and isinstance(y_pred[first_key], np.ndarray) else np.array([])
-                metadata: dict[str, Any] = {"all_folds": y_pred}
-            else:
-                y_array = y_pred if isinstance(y_pred, np.ndarray) else np.asarray(y_pred)
-                metadata = {}
-
-            metadata.update(_relation_metadata_from_predictions(predictions))
-            metadata.update(_relation_metadata_from_runner(runner))
-
-            return PredictResult(
-                y_pred=y_array,
-                metadata=metadata,
-                model_name=model_name,
-                preprocessing_steps=preprocessing_steps,
-            )
-        finally:
-            if owns_runner:
-                runner.close()
-
-
-def _relation_metadata_from_predictions(predictions: Any) -> dict[str, Any]:
-    """Extract relation provenance attached to prediction-row metadata."""
-    metadata: dict[str, Any] = {}
-    if not hasattr(predictions, "filter_predictions"):
-        return metadata
-    try:
-        rows = predictions.filter_predictions(load_arrays=False)
-    except Exception:
-        return metadata
-    for row in rows:
-        row_meta = row.get("metadata") if isinstance(row, Mapping) else None
-        if not isinstance(row_meta, Mapping):
-            continue
-        for key in ("relation_replay_manifest", "relation_materialization_manifest", "feature_lineage", "lineage_warning", "explanation_level"):
-            value = row_meta.get(key)
-            if isinstance(value, Mapping):
-                metadata.setdefault(key, dict(value))
-            elif value is not None:
-                metadata.setdefault(key, value)
-    return metadata
-
-
-def _relation_metadata_from_runner(runner: PipelineRunner) -> dict[str, Any]:
-    """Extract relation replay metadata from the predictor's resolved source."""
-    predictor = getattr(runner, "predictor", None)
-    resolved = getattr(predictor, "_resolved", None)
-    manifest = getattr(resolved, "manifest", None)
-    if not isinstance(manifest, Mapping):
-        return {}
-
-    relation = manifest.get("relation_replay_manifest")
-    if isinstance(relation, Mapping):
-        return {"relation_replay_manifest": dict(relation)}
-    return {}
 
 
 def _extract_X(data: DataSpec) -> np.ndarray:

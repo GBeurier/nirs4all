@@ -10,6 +10,7 @@ import pytest
 from sklearn.linear_model import Ridge
 
 from nirs4all.controllers.registry import CONTROLLER_REGISTRY
+from tests import _legacy_oracle
 
 
 def test_coverage_manifest_tracks_every_registered_legacy_controller() -> None:
@@ -56,7 +57,7 @@ def test_fold_file_loader_imports_sample_ids_into_native_foldset(tmp_path, monke
     ]), encoding="utf-8")
     pipeline = [{"split": str(fold_file)}, {"model": Ridge(alpha=1.0)}]
 
-    legacy = nirs4all.run(
+    legacy = _legacy_oracle.run(
         pipeline, dataset, engine="legacy", refit=False,
         workspace_path=tmp_path / "legacy", save_artifacts=False, save_charts=False, verbose=0,
     )
@@ -102,7 +103,7 @@ def test_single_fold_file_becomes_test_holdout_with_native_replay(tmp_path, monk
     fold_file.write_text(json.dumps([{"train": train_ids, "val": test_ids}]), encoding="utf-8")
     pipeline = [{"split": str(fold_file)}, {"model": Ridge(alpha=1.0)}]
 
-    legacy = nirs4all.run(
+    legacy = _legacy_oracle.run(
         pipeline, dataset, engine="legacy", refit=False,
         workspace_path=tmp_path / "legacy", save_artifacts=False, save_charts=False, verbose=0,
     )
@@ -152,7 +153,7 @@ def test_residual_model_native_graph_fits_oof_targets_and_fuses_predictions(tmp_
         *([StandardScaler()] if preprocessing else []),
         {"model": ResidualModel(base=PLSRegression(n_components=2), learner=Ridge(alpha=1.0), gate=gate)},
     ]
-    legacy = nirs4all.run(
+    legacy = _legacy_oracle.run(
         pipeline, dataset_path("regression"), engine="legacy", refit=False,
         workspace_path=tmp_path / f"legacy-residual-{gate}-{preprocessing}", save_artifacts=False, save_charts=False, verbose=0,
     )
@@ -212,7 +213,7 @@ def test_residual_learner_finetune_search_uses_native_train_scope(tmp_path) -> N
     pipeline = [KFold(2, shuffle=True, random_state=1), {
         "model": ResidualModel(base=PLSRegression(n_components=2), learner=Ridge(), gate=False, finetune_space=search),
     }]
-    legacy = nirs4all.run(
+    legacy = _legacy_oracle.run(
         pipeline, dataset_path("regression"), engine="legacy", refit=False,
         workspace_path=tmp_path / "legacy-residual-search", save_artifacts=False, save_charts=False, verbose=0,
     )
@@ -266,7 +267,7 @@ def test_residual_auto_gate_calibrates_on_nested_oof_and_replays(tmp_path, monke
     pipeline = [KFold(2, shuffle=True, random_state=1), *([StandardScaler()] if preprocessing else []), {
         "model": ResidualModel(base=PLSRegression(n_components=2), learner=Ridge(), gate="auto"),
     }]
-    legacy = nirs4all.run(
+    legacy = _legacy_oracle.run(
         pipeline, dataset_path("regression"), engine="legacy", refit=False,
         workspace_path=tmp_path / "legacy-auto", save_artifacts=False, save_charts=False, verbose=0,
     )
@@ -321,7 +322,7 @@ def test_residual_without_splitter_uses_training_only_oof_and_holdout(tmp_path, 
         monkeypatch.setenv("N4A_DAGML_CLI", str(cli))
     monkeypatch.setenv("N4A_DAGML_INPROCESS", "0" if mechanism == "subprocess" else "1")
     pipeline = [{"model": ResidualModel(base=PLSRegression(n_components=2), learner=Ridge(), gate=gate)}]
-    legacy = nirs4all.run(
+    legacy = _legacy_oracle.run(
         pipeline, dataset_path("regression"), engine="legacy", refit=False,
         workspace_path=tmp_path / "legacy-nosplit", save_artifacts=False, save_charts=False, verbose=0,
     )
@@ -376,7 +377,7 @@ def test_residual_nested_operator_choices_select_cv_winner_and_replay(tmp_path, 
         else {"model": ResidualModel(base=base, learner=learner, gate=False)}
     )
     pipeline = [KFold(2, shuffle=True, random_state=1), residual]
-    legacy = nirs4all.run(
+    legacy = _legacy_oracle.run(
         pipeline, dataset_path("regression"), engine="legacy", name="choices", refit=False,
         workspace_path=tmp_path / "legacy-choices", save_artifacts=False, save_charts=False, verbose=0,
     )

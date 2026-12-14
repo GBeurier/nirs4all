@@ -7,7 +7,6 @@ resolve to the correct merge strategy and complete full pipeline runs.
 import numpy as np
 import pytest
 from sklearn.cross_decomposition import PLSRegression
-from sklearn.linear_model import Ridge
 from sklearn.model_selection import ShuffleSplit
 from sklearn.preprocessing import MinMaxScaler, StandardScaler
 
@@ -26,7 +25,7 @@ class TestAutoMergeDuplicationBranch:
 
     @pytest.fixture
     def dataset(self):
-        return nirs4all.generate.regression(n_samples=50, random_state=42, engine="legacy")
+        return nirs4all.generate.regression(n_samples=50, random_state=42, engine="dag-ml")
 
     def test_merge_auto_string(self, dataset):
         """{"merge": "auto"} resolves to feature merge for duplication."""

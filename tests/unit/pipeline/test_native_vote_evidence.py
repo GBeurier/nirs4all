@@ -7,6 +7,7 @@ import pytest
 from sklearn.base import BaseEstimator, ClassifierMixin
 
 from nirs4all.pipeline.dagml.native_vote import _ensemble_record, capture_vote_evidence, collect_vote_evidence, project_vote_evidence
+from tests import _legacy_oracle
 
 
 class FittedClassifier(ClassifierMixin, BaseEstimator):
@@ -153,7 +154,6 @@ def test_real_native_vote_preserves_all_fold_and_final_arrays_without_extra_fits
 
     from sklearn.neighbors import KNeighborsClassifier
 
-    import nirs4all
     from nirs4all.pipeline.dagml import run_paths
     from nirs4all.pipeline.dagml.run_paths import _run_repetition_concrete
     from tests.integration.parity import cases_aggregation_reps  # noqa: F401 - register the immutable corpus cases
@@ -162,7 +162,7 @@ def test_real_native_vote_preserves_all_fold_and_final_arrays_without_extra_fits
 
     case = next(case for case in all_cases() if case.name == "aggregation_classification_vote")
     configs = make_dataset(case)
-    legacy = nirs4all.run(case.pipeline, configs, engine="legacy", verbose=0, save_charts=False, workspace_path=tmp_path / "oracle")
+    legacy = _legacy_oracle.run(case.pipeline, configs, engine="legacy", verbose=0, save_charts=False, workspace_path=tmp_path / "oracle")
     native_fits = []
     original_fit = KNeighborsClassifier.fit
     original_run = run_paths.run_cv_refit_bundle

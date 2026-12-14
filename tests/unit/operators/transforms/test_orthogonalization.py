@@ -7,6 +7,7 @@ from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import StandardScaler
 
 from nirs4all.operators.transforms import EPO, OSC
+from tests import _legacy_oracle
 
 
 class TestOSC:
@@ -468,7 +469,6 @@ class TestOSCDataLeakage:
         """
         from sklearn.model_selection import KFold
 
-        import nirs4all
         from nirs4all.data.dataset import SpectroDataset
 
         np.random.seed(42)
@@ -484,7 +484,7 @@ class TestOSCDataLeakage:
         dataset.add_targets(np.concatenate([y_train, y_test]))
 
         pipeline = [OSC(n_components=1), KFold(n_splits=3), PLSRegression(n_components=5)]
-        result = nirs4all.run(pipeline=pipeline, dataset=dataset, verbose=0, refit=False, engine="legacy")
+        result = _legacy_oracle.run(pipeline=pipeline, dataset=dataset, verbose=0, refit=False, engine="legacy")
 
         assert result is not None
         # cv_best_score is the validation-fold score (val_score), not the
@@ -504,12 +504,12 @@ class TestOSCEPOIntegration:
         import nirs4all
 
         # Generate synthetic dataset
-        dataset = nirs4all.generate.regression(n_samples=100, engine="legacy")
+        dataset = nirs4all.generate.regression(n_samples=100, engine="dag-ml")
 
         # Pipeline with OSC - should work with TransformerMixinController
         pipeline = [OSC(n_components=2), PLSRegression(n_components=5)]
 
-        result = nirs4all.run(pipeline=pipeline, dataset=dataset, verbose=0, engine="legacy")
+        result = _legacy_oracle.run(pipeline=pipeline, dataset=dataset, verbose=0, engine="legacy")
 
         # Verify the pipeline completed successfully
         assert result is not None

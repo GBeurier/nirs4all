@@ -8,12 +8,10 @@ Covers:
 
 from __future__ import annotations
 
-import copy
 from typing import Any
 from unittest.mock import MagicMock, patch
 
 import numpy as np
-import pytest
 
 from nirs4all.core.metrics import infer_ascending as _infer_ascending_for_metric
 from nirs4all.data.predictions import Predictions
@@ -29,7 +27,7 @@ from nirs4all.pipeline.execution.refit.stacking_refit import (
     execute_separation_refit,
     execute_stacking_refit,
 )
-from nirs4all.pipeline.storage.store_schema import REFIT_CONTEXT_STACKING
+from tests import _legacy_oracle
 
 # =========================================================================
 # Helpers
@@ -676,7 +674,6 @@ class TestCompetingBranchesRefit:
         from sklearn.cross_decomposition import PLSRegression
         from sklearn.model_selection import KFold
 
-        import nirs4all
         from nirs4all.synthesis.builder import SyntheticDatasetBuilder
 
         dataset = (
@@ -696,7 +693,7 @@ class TestCompetingBranchesRefit:
             ]},
         ]
 
-        result = nirs4all.run(
+        result = _legacy_oracle.run(
             pipeline=pipeline,
             dataset=dataset,
             engine="legacy",

@@ -9,6 +9,7 @@ import pytest
 
 from nirs4all.api.advanced_capabilities import advanced_api_capability_ledger
 from nirs4all.pipeline.dagml.rt import RtError
+from tests import _legacy_oracle
 
 
 @pytest.mark.parametrize("explicit_axis", [False, True])
@@ -27,7 +28,7 @@ def test_path_template_retains_physical_axis_and_caller_override(tmp_path, expli
                                                                               "header_unit": "nm"}}))
     requested = axis + 5 if explicit_axis else None
     generated = nirs4all.generate.from_template(str(config), n_samples=8, wavelengths=requested,
-                                                random_state=15, engine="legacy")
+                                                random_state=15, engine="dag-ml")
     np.testing.assert_allclose(generated.wavelengths_nm(), axis if requested is None else requested, atol=0.6)
 
 
@@ -47,12 +48,12 @@ class TestGenerateFunction:
 
         monkeypatch.setattr(nirs4all.synthesis, "SyntheticDatasetBuilder", lambda **_kwargs: pytest.fail("builder constructed"))
         with pytest.raises(TypeError, match=option):
-            nirs4all.generate(n_samples=30, engine="legacy", **{option: 10})
+            nirs4all.generate(n_samples=30, engine="dag-ml", **{option: 10})
 
     def test_documented_default_axis_and_supported_options(self) -> None:
         import nirs4all
 
-        dataset = nirs4all.generate(n_samples=30, random_state=0, engine="legacy", distribution="uniform", batch_effects=False)
+        dataset = nirs4all.generate(n_samples=30, random_state=0, engine="dag-ml", distribution="uniform", batch_effects=False)
         np.testing.assert_array_equal(dataset.wavelengths_nm(), np.arange(350, 2501, 2))
         assert dataset.num_samples == 30
 
@@ -60,7 +61,7 @@ class TestGenerateFunction:
         """Test basic dataset generation."""
         import nirs4all
 
-        dataset = nirs4all.generate(n_samples=100, random_state=42, engine="legacy")
+        dataset = nirs4all.generate(n_samples=100, random_state=42, engine="dag-ml")
 
         from nirs4all.data import SpectroDataset
         assert isinstance(dataset, SpectroDataset)
@@ -78,7 +79,7 @@ class TestGenerateFunction:
             lambda *_args, **_kwargs: (_ for _ in ()).throw(AssertionError("generator was constructed")),
         )
 
-        with pytest.raises(RtError, match=f"engine='{engine}'"):
+        with pytest.raises(ValueError if engine=="dual" else RtError, match=f"engine='{engine}'"):
             nirs4all.generate(n_samples=1, engine=engine)
 
     def test_dagml_engine_uses_the_built_in_generator(self):
@@ -156,7 +157,7 @@ class TestGenerateFunction:
         """Test generation returning arrays."""
         import nirs4all
 
-        X, y = nirs4all.generate(n_samples=100, as_dataset=False, random_state=42, engine="legacy")
+        X, y = nirs4all.generate(n_samples=100, as_dataset=False, random_state=42, engine="dag-ml")
 
         assert isinstance(X, np.ndarray)
         assert isinstance(y, np.ndarray)
@@ -166,8 +167,8 @@ class TestGenerateFunction:
         """Test reproducibility with random_state."""
         import nirs4all
 
-        X1, y1 = nirs4all.generate(n_samples=50, as_dataset=False, random_state=42, engine="legacy")
-        X2, y2 = nirs4all.generate(n_samples=50, as_dataset=False, random_state=42, engine="legacy")
+        X1, y1 = nirs4all.generate(n_samples=50, as_dataset=False, random_state=42, engine="dag-ml")
+        X2, y2 = nirs4all.generate(n_samples=50, as_dataset=False, random_state=42, engine="dag-ml")
 
         np.testing.assert_allclose(X1, X2)
         np.testing.assert_allclose(y1, y2)
@@ -181,7 +182,7 @@ class TestGenerateFunction:
             complexity="simple",
             as_dataset=False,
             random_state=42,
-            engine="legacy",
+            engine="dag-ml",
         )
 
         assert np.all(np.isfinite(X))
@@ -196,7 +197,7 @@ class TestGenerateFunction:
             complexity="realistic",
             as_dataset=False,
             random_state=42,
-            engine="legacy",
+            engine="dag-ml",
         )
 
         assert np.all(np.isfinite(X))
@@ -210,7 +211,7 @@ class TestGenerateFunction:
             complexity="complex",
             as_dataset=False,
             random_state=42,
-            engine="legacy",
+            engine="dag-ml",
         )
 
         assert np.all(np.isfinite(X))
@@ -224,7 +225,7 @@ class TestGenerateFunction:
             wavelength_range=(1200, 2000),
             as_dataset=False,
             random_state=42,
-            engine="legacy",
+            engine="dag-ml",
         )
 
         # Fewer wavelengths in narrower range
@@ -239,7 +240,7 @@ class TestGenerateFunction:
             components=["water", "protein"],
             as_dataset=False,
             random_state=42,
-            engine="legacy",
+            engine="dag-ml",
         )
 
         # Should have 2 targets (one per component)
@@ -254,7 +255,7 @@ class TestGenerateFunction:
             target_range=(0, 100),
             as_dataset=False,
             random_state=42,
-            engine="legacy",
+            engine="dag-ml",
         )
 
         assert y.min() >= 0
@@ -268,7 +269,7 @@ class TestGenerateFunction:
             n_samples=100,
             train_ratio=0.7,
             random_state=42,
-            engine="legacy",
+            engine="dag-ml",
         )
 
         partition_values = dataset._indexer.get_column_values("partition")
@@ -286,7 +287,7 @@ class TestGenerateFunction:
             n_samples=50,
             name="my_synthetic_data",
             random_state=42,
-            engine="legacy",
+            engine="dag-ml",
         )
 
         assert dataset.name == "my_synthetic_data"
@@ -298,7 +299,7 @@ class TestGenerateRegression:
         """Test basic regression dataset generation."""
         import nirs4all
 
-        dataset = nirs4all.generate.regression(n_samples=100, random_state=42, engine="legacy")
+        dataset = nirs4all.generate.regression(n_samples=100, random_state=42, engine="dag-ml")
 
         from nirs4all.data import SpectroDataset
         assert isinstance(dataset, SpectroDataset)
@@ -312,7 +313,7 @@ class TestGenerateRegression:
             n_samples=100,
             as_dataset=False,
             random_state=42,
-            engine="legacy",
+            engine="dag-ml",
         )
 
         assert isinstance(X, np.ndarray)
@@ -327,7 +328,7 @@ class TestGenerateRegression:
             target_range=(0, 100),
             as_dataset=False,
             random_state=42,
-            engine="legacy",
+            engine="dag-ml",
         )
 
         assert y.min() >= 0
@@ -342,7 +343,7 @@ class TestGenerateRegression:
             target_component=0,
             as_dataset=False,
             random_state=42,
-            engine="legacy",
+            engine="dag-ml",
         )
 
         # Single target should be 1D
@@ -357,7 +358,7 @@ class TestGenerateRegression:
             distribution="lognormal",
             as_dataset=False,
             random_state=42,
-            engine="legacy",
+            engine="dag-ml",
         )
 
         assert np.all(np.isfinite(y))
@@ -369,7 +370,7 @@ class TestGenerateClassification:
         """Test basic classification dataset generation."""
         import nirs4all
 
-        dataset = nirs4all.generate.classification(n_samples=100, random_state=42, engine="legacy")
+        dataset = nirs4all.generate.classification(n_samples=100, random_state=42, engine="dag-ml")
 
         from nirs4all.data import SpectroDataset
         assert isinstance(dataset, SpectroDataset)
@@ -384,7 +385,7 @@ class TestGenerateClassification:
             n_classes=2,
             as_dataset=False,
             random_state=42,
-            engine="legacy",
+            engine="dag-ml",
         )
 
         assert set(np.unique(y)) == {0, 1}
@@ -398,7 +399,7 @@ class TestGenerateClassification:
             n_classes=4,
             as_dataset=False,
             random_state=42,
-            engine="legacy",
+            engine="dag-ml",
         )
 
         assert len(np.unique(y)) == 4
@@ -413,7 +414,7 @@ class TestGenerateClassification:
             class_weights=[0.6, 0.3, 0.1],
             as_dataset=False,
             random_state=42,
-            engine="legacy",
+            engine="dag-ml",
         )
 
         counts = np.bincount(y.astype(int))
@@ -430,7 +431,7 @@ class TestGenerateClassification:
             class_separation=2.0,
             as_dataset=False,
             random_state=42,
-            engine="legacy",
+            engine="dag-ml",
         )
 
         assert X.shape[0] == 100
@@ -444,7 +445,7 @@ class TestGenerateBuilder:
         import nirs4all
         from nirs4all.synthesis import SyntheticDatasetBuilder
 
-        builder = nirs4all.generate.builder(n_samples=100, random_state=42, engine="legacy")
+        builder = nirs4all.generate.builder(n_samples=100, random_state=42, engine="dag-ml")
 
         assert isinstance(builder, SyntheticDatasetBuilder)
 
@@ -453,7 +454,7 @@ class TestGenerateBuilder:
         import nirs4all
 
         dataset = (
-            nirs4all.generate.builder(n_samples=100, random_state=42, engine="legacy")
+            nirs4all.generate.builder(n_samples=100, random_state=42, engine="dag-ml")
             .with_features(complexity="realistic")
             .with_targets(distribution="lognormal")
             .with_partitions(train_ratio=0.8)
@@ -469,7 +470,7 @@ class TestGenerateBuilder:
         import nirs4all
 
         dataset = (
-            nirs4all.generate.builder(n_samples=200, random_state=42, engine="legacy")
+            nirs4all.generate.builder(n_samples=200, random_state=42, engine="dag-ml")
             .with_features(
                 wavelength_range=(1100, 2400),
                 complexity="realistic",
@@ -494,7 +495,7 @@ class TestGenerateNamespace:
         import nirs4all
 
         # Should not raise - generate should be callable
-        dataset = nirs4all.generate(n_samples=50, random_state=42, engine="legacy")
+        dataset = nirs4all.generate(n_samples=50, random_state=42, engine="dag-ml")
         assert dataset is not None
 
     def test_generate_has_methods(self):
@@ -540,11 +541,11 @@ class TestIntegrationWithPipeline:
             target_component=0,  # Single target for regression
             complexity="simple",
             random_state=42,
-            engine="legacy",
+            engine="dag-ml",
         )
 
         # Run a simple pipeline with cross-validation
-        result = nirs4all.run(
+        result = _legacy_oracle.run(
             pipeline=[MinMaxScaler(), ShuffleSplit(n_splits=2, test_size=0.2, random_state=42), PLSRegression(n_components=3)],
             dataset=dataset,
             engine="legacy",
@@ -567,11 +568,11 @@ class TestIntegrationWithPipeline:
             n_classes=2,
             complexity="simple",
             random_state=42,
-            engine="legacy",
+            engine="dag-ml",
         )
 
         # Run classification pipeline with cross-validation
-        result = nirs4all.run(
+        result = _legacy_oracle.run(
             pipeline=[StandardScaler(), ShuffleSplit(n_splits=2, test_size=0.2, random_state=42), KNeighborsClassifier(n_neighbors=3)],
             dataset=dataset,
             engine="legacy",
@@ -587,7 +588,7 @@ class TestEdgeCases:
         """Test with very small sample count."""
         import nirs4all
 
-        X, y = nirs4all.generate(n_samples=10, as_dataset=False, random_state=42, engine="legacy")
+        X, y = nirs4all.generate(n_samples=10, as_dataset=False, random_state=42, engine="dag-ml")
 
         assert X.shape[0] == 10
 
@@ -595,7 +596,7 @@ class TestEdgeCases:
         """Test with larger sample count."""
         import nirs4all
 
-        X, y = nirs4all.generate(n_samples=1000, as_dataset=False, random_state=42, engine="legacy")
+        X, y = nirs4all.generate(n_samples=1000, as_dataset=False, random_state=42, engine="dag-ml")
 
         assert X.shape[0] == 1000
         assert np.all(np.isfinite(X))
@@ -608,7 +609,7 @@ class TestEdgeCases:
             n_samples=100,
             train_ratio=1.0,
             random_state=42,
-            engine="legacy",
+            engine="dag-ml",
         )
 
         partition_values = dataset._indexer.get_column_values("partition")
@@ -685,7 +686,7 @@ class TestGenerateApi005Boundary:
         assert plugin_error.value.unsupported_capability == "generate_plugin"
 
         with pytest.raises(RtError) as fallback_error:
-            nirs4all.generate(n_samples=1, engine="legacy", allow_fallback=True)
+            nirs4all.generate(n_samples=1, engine="dag-ml", allow_fallback=True)
         assert fallback_error.value.unsupported_capability == "implicit_legacy_fallback"
 
     def test_explicit_legacy_main_selector_is_consumed_before_synthesis(self) -> None:
@@ -696,7 +697,7 @@ class TestGenerateApi005Boundary:
             n_samples=4,
             as_dataset=False,
             random_state=7,
-            engine="legacy",
+            engine="dag-ml",
         )
         assert X.shape[0] == y.shape[0] == 4
 
@@ -709,9 +710,9 @@ class TestGenerateApi005Boundary:
         assert native.contract is None
         assert native.unsupported_capability == "native_generate"
 
-        legacy = nirs4all.generate.preflight(engine="legacy")
+        legacy = nirs4all.generate.preflight(engine="dag-ml")
         assert legacy.executable is True
-        assert legacy.contract == "nirs4all.python.synthesis"
+        assert legacy.contract == "nirs4all.python.synthesis.v1"
 
         ledger = advanced_api_capability_ledger()
         assert ledger["explain"]["native"]["executable"] is False

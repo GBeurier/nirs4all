@@ -211,9 +211,9 @@ def test_generated_views_fit_each_native_fold_and_persist_manifest(tmp_path: Pat
         assert result._dagml_refit_artifacts == []
         assert result.to_rt_result().manifest["capabilities"]["has_model_artifacts"] is False
         for compatibility in (None, "legacy-refit"):
-            with pytest.raises(Exception, match="generated data views have no qualified model replay contract"):
+            with pytest.raises(Exception, match="unsupported dag-ml export compatibility" if compatibility else "generated data views have no qualified model replay contract"):
                 result.export(tmp_path / "generated.n4a", compatibility=compatibility)
-            with pytest.raises(Exception, match="generated data views have no replay contract"):
+            with pytest.raises(Exception, match="unsupported dag-ml export compatibility" if compatibility else "generated data views have no replay contract"):
                 result.export_model(tmp_path / "generated.joblib", compatibility=compatibility)
         assert not (tmp_path / "generated.n4a").exists()
         assert not (tmp_path / "generated.joblib").exists()
@@ -267,7 +267,7 @@ def test_generated_multimodal_archive_predicts_without_provider_or_fit(tmp_path:
     header_path.write_text(clean_header)
     with pytest.raises(Exception, match="generated data views have no replay contract"):
         result.export_model(tmp_path / "generated.joblib")
-    with pytest.raises(Exception, match="generated data views have no qualified model replay contract"):
+    with pytest.raises(ValueError, match="unsupported dag-ml export compatibility"):
         result.export(tmp_path / "generated-legacy.n4a", compatibility="legacy-refit")
     archive = result.export(tmp_path / "generated-multimodal.n4a")
     with open_n4a_source(archive) as source:
@@ -1726,7 +1726,7 @@ def test_unsupported_engine_refuses_before_provider_execution(engine: str, tmp_p
     def forbidden(**kwargs: Any) -> Any:
         pytest.fail("Unsupported engine executed the provider")
 
-    with pytest.raises(ValueError, match="DataProvider requires"):
+    with pytest.raises(ValueError, match="DataProvider requires" if engine=="native" else "retired"):
         _run(DataProvider(forbidden, provider_id="qualification.refused"), tmp_path, engine=engine)
 
 

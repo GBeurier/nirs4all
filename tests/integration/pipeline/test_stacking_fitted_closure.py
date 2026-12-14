@@ -9,10 +9,10 @@ from sklearn.linear_model import Ridge
 from sklearn.model_selection import KFold
 from sklearn.preprocessing import StandardScaler
 
-import nirs4all
 from nirs4all.operators.models import MetaModel
 from nirs4all.pipeline.bundle import BundleGenerator, BundleLoader
 from nirs4all.pipeline.storage.workspace_store import WorkspaceStore
+from tests import _legacy_oracle
 
 from ._cold_replay import run_cold_replay
 
@@ -48,7 +48,7 @@ def test_final_closure_reopens_and_predicts_cold_without_workspace_or_fit(tmp_pa
         steps.append({"model": MetaModel(Ridge(alpha=.3)), "name": "BranchMeta"})
     steps += [{"merge": merge}, {"model": Ridge(alpha=.1), "name": "FINAL"}]
     workspace = tmp_path / "workspace"
-    with nirs4all.run(steps, data, engine="legacy", refit=True, workspace_path=workspace,
+    with _legacy_oracle.run(steps, data, engine="legacy", refit=True, workspace_path=workspace,
                       save_charts=False, save_artifacts=True, verbose=0) as result:
         rows = [row for row in result.predictions.iter_entries()
                 if str(row["fold_id"]) == "final" and row["model_name"] == "FINAL"]
@@ -75,11 +75,11 @@ def test_final_closure_reopens_and_predicts_cold_without_workspace_or_fit(tmp_pa
             BundleGenerator(workspace, store=store).export(wrong_identity, destination)
         assert destination.read_bytes() == b"previous valid destination"
     with pytest.raises(ValueError, match="does not match the FINAL raw-input closure"):
-        nirs4all.predict(wrong_identity, raw_x, engine="legacy", workspace_path=workspace, verbose=0)
+        _legacy_oracle.predict(wrong_identity, raw_x, engine="legacy", workspace_path=workspace, verbose=0)
     for source in (train, bundle, via_dict):
-        predicted = nirs4all.predict(model=source, data=raw_x, engine="legacy", workspace_path=workspace, verbose=0)
+        predicted = _legacy_oracle.predict(model=source, data=raw_x, engine="legacy", workspace_path=workspace, verbose=0)
         np.testing.assert_allclose(np.asarray(predicted.y_pred).ravel(), expected, rtol=1e-5, atol=1e-5)
-    predicted = nirs4all.predict(chain_id=chain_id, data=raw_x, workspace_path=workspace, engine="legacy", verbose=0)
+    predicted = _legacy_oracle.predict(chain_id=chain_id, data=raw_x, workspace_path=workspace, engine="legacy", verbose=0)
     np.testing.assert_allclose(np.asarray(predicted.y_pred).ravel(), expected, rtol=1e-5, atol=1e-5)
     with BundleLoader(bundle) as loader:
         np.testing.assert_allclose(loader.predict(raw_x), expected, rtol=1e-5, atol=1e-5)
@@ -87,9 +87,9 @@ def test_final_closure_reopens_and_predicts_cold_without_workspace_or_fit(tmp_pa
         assert any("branch" in step for step in loader.train_pipeline_config["steps"] if isinstance(step, dict))
     if mixed and not branch_meta and not scaled_targets:
         # Real Kernel SHAP must explain the complete raw-input function.
-        with nirs4all.session(engine="legacy", workspace_path=workspace, verbose=0) as session:
+        with _legacy_oracle.session(workspace_path=workspace,verbose=0) as session:
             for source in (train, bundle):
-                explanation = nirs4all.explain(source, raw_x[:4], session=session, engine="legacy", verbose=0,
+                explanation = _legacy_oracle.explain(source, raw_x[:4], session=session, engine="legacy", verbose=0,
                                                plots_visible=False, explainer_type="kernel", n_samples=4, visualizations=[])
                 assert explanation.values.shape == (4, raw_x.shape[1])
                 np.testing.assert_allclose(explanation.values.sum(axis=1) + explanation.base_value, expected[:4], rtol=1e-5, atol=1e-5)

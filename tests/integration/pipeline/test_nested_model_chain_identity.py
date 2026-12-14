@@ -11,13 +11,13 @@ from sklearn.linear_model import Ridge
 from sklearn.model_selection import KFold
 from sklearn.preprocessing import StandardScaler
 
-import nirs4all
 from nirs4all.controllers.models.sklearn_model import SklearnModelController
 from nirs4all.data.dataset import SpectroDataset
 from nirs4all.operators.models.residual import ResidualModel
 from nirs4all.pipeline.bundle import BundleGenerator
 from nirs4all.pipeline.config.context import ExecutionContext
 from nirs4all.pipeline.storage.workspace_store import WorkspaceStore
+from tests import _legacy_oracle
 
 
 @pytest.mark.parametrize("mode", ["train", "predict"])
@@ -54,7 +54,7 @@ def test_by_source_fitted_chains_keep_source_prefixes_and_sample_identity(tmp_pa
     dataset.add_targets(y)
     steps = [KFold(2), {"branch": {"by_source": True, "steps": [StandardScaler(), {"model": Ridge(alpha=.5)}]}}, {"merge": "auto"}]
     workspace = tmp_path / "workspace"
-    with nirs4all.run(steps, dataset, engine="legacy", refit=False, workspace_path=workspace,
+    with _legacy_oracle.run(steps, dataset, engine="legacy", refit=False, workspace_path=workspace,
                       save_artifacts=True, save_charts=False, verbose=0) as result:
         rows = [row for row in result.predictions.iter_entries() if row.get("model_artifact_id")]
         assert {row["branch_id"] for row in rows} == {0, 1}
@@ -145,7 +145,7 @@ def test_residual_submodels_keep_distinct_fitted_chains_and_shared_prefix(tmp_pa
     data = {"train_x": x[:20], "train_y": y[:20], "test_x": x[20:], "test_y": y[20:]}
     steps = [StandardScaler(), KFold(2), {"model": ResidualModel(base=PLSRegression(n_components=2), learner=Ridge(alpha=.5), gate=False)}]
     workspace = tmp_path / "workspace"
-    with nirs4all.run(steps, data, engine="legacy", refit=False, workspace_path=workspace,
+    with _legacy_oracle.run(steps, data, engine="legacy", refit=False, workspace_path=workspace,
                       save_artifacts=True, save_charts=False, verbose=0) as result:
         rows = [row for row in result.predictions.iter_entries() if row.get("model_artifact_id")]
         assert {row["model_classname"] for row in rows} == {"PLSRegression", "Ridge"}

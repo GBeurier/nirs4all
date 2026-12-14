@@ -84,9 +84,8 @@ def test_public_session_constructor_selects_native_or_refuses_before_legacy_runn
     assert native.pipeline is pipeline
     assert native.random_state == 7
 
-    legacy = Session(pipeline, engine="legacy")
-    assert isinstance(legacy, Session)
-    assert "engine" not in legacy._runner_kwargs  # noqa: SLF001
+    with pytest.raises(ValueError, match="retired"):
+        Session(pipeline, engine="legacy")
 
     dagml = Session(pipeline, engine="dag-ml")
     assert isinstance(dagml, Session)
@@ -284,7 +283,7 @@ def test_native_session_never_falls_back_to_another_run_engine(engine: str) -> N
     pipeline = [{"split": "stub"}, {"model": "stub"}]
     native = NativeMethodsSession(pipeline)
 
-    with pytest.raises(ValueError, match="requires engine='native'"):
+    with pytest.raises(ValueError, match="requires engine='native'|retired"):
         nirs4all.run(
             pipeline,
             {"X": [[1.0]], "y": [1.0], "sample_ids": ["s1"]},

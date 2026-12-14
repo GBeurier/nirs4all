@@ -17,6 +17,8 @@ import numpy as np
 import pytest
 from sklearn.model_selection import KFold, StratifiedKFold
 
+from tests import _legacy_oracle
+
 
 @pytest.mark.parity
 @pytest.mark.slow
@@ -64,7 +66,7 @@ def test_real_autogluon_cv_refit_and_portable_archive(tmp_path: Path, monkeypatc
         model_step["framework"] = "autogluon"
     pipeline = [splitter, model_step]
     if mechanism == "in_process" and syntax == "model":
-        legacy = nirs4all.run(
+        legacy = _legacy_oracle.run(
             pipeline, (x, y), engine="legacy", workspace_path=tmp_path / "legacy",
             save_charts=False, verbose=0,
         )

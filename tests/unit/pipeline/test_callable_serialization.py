@@ -12,6 +12,7 @@ from sklearn.model_selection import KFold
 from sklearn.pipeline import Pipeline
 
 from nirs4all.pipeline.config.component_serialization import deserialize_component, serialize_component
+from tests import _legacy_oracle
 
 
 def roundtrip(component):
@@ -74,13 +75,12 @@ def test_callback_and_scorer_survive_nested_multiple_estimators():
 
 
 def test_select_fdr_regression_callback_executes_and_replays_two_models(tmp_path):
-    import nirs4all
     from nirs4all.pipeline.storage import WorkspaceStore
 
     X = np.random.default_rng(117).normal(size=(48, 6)).astype("float32")
     y = 4 * X[:, 0] - 2 * X[:, 1] + .01 * X[:, 2]
     workspace = tmp_path / "workspace"
-    nirs4all.run([SelectFdr(score_func=f_regression, alpha=.2), KFold(2),
+    _legacy_oracle.run([SelectFdr(score_func=f_regression, alpha=.2), KFold(2),
                   Ridge(), LinearRegression()], (X, y), workspace_path=workspace,
                  engine="legacy", verbose=0)
     with WorkspaceStore(workspace) as store:
@@ -89,5 +89,5 @@ def test_select_fdr_regression_callback_executes_and_replays_two_models(tmp_path
         for chain_id in {row["chain_id"] for row in rows}:
             direct = np.asarray(store.replay_chain(chain_id, X[:8])).ravel()
             archive = store.export_chain(chain_id, tmp_path / f"{chain_id}.n4a")
-            replay = nirs4all.predict(archive, X[:8], engine="legacy", verbose=0)
+            replay = _legacy_oracle.predict(archive, X[:8], engine="legacy", verbose=0)
             np.testing.assert_allclose(np.asarray(replay.y_pred).ravel(), direct, atol=1e-5)

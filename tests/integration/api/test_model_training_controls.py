@@ -13,6 +13,7 @@ from sklearn.preprocessing import StandardScaler
 
 from nirs4all.data import SpectroDataset
 from nirs4all.pipeline.dagml import training_controls as controls
+from tests import _legacy_oracle
 
 
 def test_controls_merge_only_for_refit_without_mutating_graph():
@@ -102,7 +103,6 @@ def test_legacy_public_refit_warm_start_has_no_cv_artifact_to_transfer(tmp_path,
     This is an oracle for the existing behavior, not a warm-start contract: the
     legacy training context has no artifact provider during CV or refit.
     """
-    import nirs4all
 
     rng = np.random.default_rng(42)
     X = rng.normal(size=(30, 4))
@@ -125,7 +125,7 @@ def test_legacy_public_refit_warm_start_has_no_cv_artifact_to_transfer(tmp_path,
             "refit_params": {"warm_start": True, "warm_start_fold": "fold_1", "n_estimators": 6},
         },
     ]
-    result = nirs4all.run(
+    result = _legacy_oracle.run(
         pipeline, (X, y), engine="legacy", workspace_path=tmp_path,
         save_artifacts=True, save_charts=False, verbose=0,
     )

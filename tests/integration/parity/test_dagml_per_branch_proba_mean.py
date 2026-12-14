@@ -9,6 +9,7 @@ from sklearn.model_selection import StratifiedKFold
 import nirs4all
 from nirs4all.pipeline.dagml.detect import _detect_proba_mean_stacking_branch
 from nirs4all.pipeline.dagml.rt import RtError
+from tests import _legacy_oracle
 
 
 def _pipeline() -> list:
@@ -46,7 +47,7 @@ def test_legacy_and_dag_support_per_branch_probability_mean(tmp_path, monkeypatc
     assert detected is not None
     assert [entry["branch"] for entry in detected[2]] == ["branch_0", "branch_1"]
 
-    legacy = nirs4all.run(
+    legacy = _legacy_oracle.run(
         pipeline, (features, labels), engine="legacy", refit=False,
         save_artifacts=False, save_charts=False, verbose=0,
     )
@@ -123,7 +124,7 @@ def test_legacy_merge_selection_metrics_complete_native_stacking(tmp_path, monke
     labels = (features[:, 0] + 0.5 * features[:, 1] > 0).astype(int)
     pipeline = _pipeline()
     pipeline[2]["merge"]["predictions"][0].update({"select": "best", "metric": metric})
-    legacy = nirs4all.run(pipeline, (features, labels), engine="legacy", refit=False,
+    legacy = _legacy_oracle.run(pipeline, (features, labels), engine="legacy", refit=False,
                           save_artifacts=False, save_charts=False, verbose=0)
     assert np.isfinite(legacy.cv_best_score)
     native = nirs4all.run(pipeline, (features, labels), engine="dag-ml", refit=True,

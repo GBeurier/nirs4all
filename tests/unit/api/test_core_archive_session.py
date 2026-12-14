@@ -275,7 +275,7 @@ def test_load_v2_session_validates_core_and_predicts_without_runner(
         sort_keys=True,
         separators=(",", ":"),
     ) == cached_package_json
-    with pytest.raises(core_archive_replay.CoreArchiveReplayError, match="cannot use the legacy"):
+    with pytest.raises(ValueError,match="retired"):
         session.predict(object(), engine="legacy")
     with pytest.raises(RtError) as run_caught:
         session.run(object())
@@ -470,25 +470,21 @@ def test_native_session_refuses_runner_and_all_explicit_legacy_top_level_paths()
         lambda: nirs4all.retrain(object(), object(), engine="legacy", session=session),  # type: ignore[arg-type]
         lambda: nirs4all.explain(object(), object(), engine="legacy", session=session),  # type: ignore[arg-type]
     ]
-    for legacy_call in legacy_calls:
-        with pytest.raises(RtError, match="native Archive V2 Session cannot enter engine='legacy'") as caught:
+    with pytest.raises(RuntimeError, match="retired"):
+        legacy_calls[0]()
+    for legacy_call in legacy_calls[1:]:
+        with pytest.raises(ValueError, match="retired"):
             legacy_call()
-        assert caught.value.cause == "unsupported_capability"
-        assert caught.value.unsupported_capability == "native_session_legacy_engine"
-
     assert session._runner is None
 
 
-def test_explicit_legacy_remains_available_for_fresh_and_legacy_sessions() -> None:
-    fresh = Session()
-    existing_runner = object()
-    legacy = Session()
-    legacy._runner = existing_runner  # type: ignore[assignment]
-    legacy._last_result = object()  # type: ignore[assignment]
-
-    fresh._prepare_legacy_access("run")
-    legacy._prepare_legacy_access("run")
-    assert legacy.runner is existing_runner
+def test_retired_session_does_not_expose_a_cached_runner() -> None:
+    with pytest.raises(ValueError,match="retired"):
+        Session(engine="legacy")
+    session=Session()
+    session._runner=object()
+    with pytest.raises(RuntimeError,match="retired"):
+        _=session.runner
 
 
 def test_session_close_detaches_an_owned_native_result_once() -> None:
@@ -739,7 +735,7 @@ def test_top_level_native_run_refuses_loaded_legacy_session_before_options_or_ru
         "_require_archive_runtime",
         lambda: pytest.fail("mixed Session authority must fail before native runtime access"),
     )
-    session = Session(pipeline=["legacy-step"], name="legacy", engine="legacy")
+    session = Session(pipeline=["legacy-step"], name="legacy", engine="dag-ml")
     session._status = "trained"
     session._bundle_path = path
     snapshot = dict(vars(session))

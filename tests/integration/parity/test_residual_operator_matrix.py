@@ -10,6 +10,7 @@ from sklearn.model_selection import KFold
 import nirs4all
 from nirs4all.data import DatasetConfigs
 from nirs4all.operators.models.residual import ResidualModel
+from tests import _legacy_oracle
 
 from ._dagml_cli import dagml_cli_path
 from ._datasets import dataset_path
@@ -42,7 +43,7 @@ def test_residual_public_operator_pair_cv_refit_archive(tmp_path, monkeypatch, b
     source = dataset_path("regression")
     model = ResidualModel(base=_operator(base), learner=_operator(learner), lam=0.5, gate=False)
     pipeline = [KFold(2, shuffle=True, random_state=1), {"model": model}]
-    legacy = nirs4all.run(pipeline, source, engine="legacy", allow_fallback=False, refit=False,
+    legacy = _legacy_oracle.run(pipeline, source, engine="legacy", allow_fallback=False, refit=False,
                           workspace_path=tmp_path / "legacy", save_artifacts=False, save_charts=False, verbose=0)
     try:
         assert np.isfinite(legacy.cv_best_score)

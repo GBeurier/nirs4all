@@ -329,8 +329,7 @@ def test_core_v2_cross_link_refusal_never_falls_back_to_pipeline_runner(
     monkeypatch.setattr(core_archive_replay.importlib, "import_module", fake_import)
     monkeypatch.setattr(predict_module, "PipelineRunner", _never_runner)
     monkeypatch.setattr(
-        predict_module,
-        "_predict_from_model",
+        "nirs4all.pipeline.PipelineRunner.__init__",
         lambda *args, **kwargs: pytest.fail("legacy model replay must not run"),
     )
 
@@ -363,8 +362,7 @@ def test_recognized_v2_missing_core_wheel_fails_without_legacy_fallback(
     monkeypatch.setattr(core_archive_replay.importlib, "import_module", missing_core)
     monkeypatch.setattr(predict_module, "PipelineRunner", _never_runner)
     monkeypatch.setattr(
-        predict_module,
-        "_predict_from_model",
+        "nirs4all.pipeline.PipelineRunner.__init__",
         lambda *args, **kwargs: pytest.fail("legacy model replay must not run"),
     )
 

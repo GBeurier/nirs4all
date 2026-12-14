@@ -44,7 +44,11 @@ def test_nonportable_options_select_general_dag_profile(option):
 
 @pytest.mark.parametrize("engine", ["native", "dag-ml", "legacy", "dual"])
 def test_explicit_engine_never_changes(engine):
-    assert select_run_engine(engine, [], "data/folder") == engine
+    if engine in ("legacy", "dual"):
+        with pytest.raises(ValueError, match="retired"):
+            select_run_engine(engine, [], "data/folder")
+    else:
+        assert select_run_engine(engine, [], "data/folder") == engine
 
 
 def test_environment_selector_is_respected(monkeypatch):
@@ -66,7 +70,8 @@ def test_existing_session_owner_is_not_changed_by_request_shape(owner):
 
     session = Mock(execution_engine=owner)
     assert select_run_engine(None, [], "general-data", session=session) == owner
-    assert select_run_engine("legacy", [], "general-data", session=session) == "legacy"
+    with pytest.raises(ValueError, match="retired"):
+        select_run_engine("legacy", [], "general-data", session=session)
 
 
 def test_session_run_selects_general_profile_before_delegating(monkeypatch):

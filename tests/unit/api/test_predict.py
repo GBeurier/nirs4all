@@ -10,12 +10,13 @@ import pytest
 import nirs4all
 from nirs4all.api.result import PredictResult
 from nirs4all.pipeline.storage.workspace_store import WorkspaceStore
+from tests import _legacy_oracle
 
 
 def test_public_predict_can_publish_workspace_prediction_evidence(monkeypatch, tmp_path) -> None:
     """``predict(..., save_to_workspace=True)`` writes reloadable replay evidence."""
 
-    predict_module = importlib.import_module("nirs4all.api.predict")
+    predict_module = importlib.import_module("tests._legacy_oracle")
     X = np.asarray([[1.0, 2.0], [3.0, 4.0]], dtype=float)
 
     def _fake_predict_from_model(**_kwargs):
@@ -28,7 +29,7 @@ def test_public_predict_can_publish_workspace_prediction_evidence(monkeypatch, t
 
     monkeypatch.setattr(predict_module, "_predict_from_model", _fake_predict_from_model)
 
-    result = nirs4all.predict(
+    result = _legacy_oracle.predict(
         model={"model_name": "PLSRegression"},
         data={"X": X},
         name="wheat",
@@ -55,7 +56,7 @@ def test_public_predict_can_publish_workspace_prediction_evidence(monkeypatch, t
 def test_public_predict_workspace_metadata_is_strict_json_native(monkeypatch, tmp_path) -> None:
     """``predict(..., save_to_workspace=True)`` rejects non-JSON-native metadata."""
 
-    predict_module = importlib.import_module("nirs4all.api.predict")
+    predict_module = importlib.import_module("tests._legacy_oracle")
 
     def _fake_predict_from_model(**_kwargs):
         return PredictResult(
@@ -68,7 +69,7 @@ def test_public_predict_workspace_metadata_is_strict_json_native(monkeypatch, tm
 
     for payload in ({" bad": 1}, {"bad": object()}, {"bad": float("nan")}, {"bad": (1, 2)}):
         with pytest.raises(ValueError, match=r"save_workspace_predict_result.metadata"):
-            nirs4all.predict(
+            _legacy_oracle.predict(
                 model={"model_name": "PLSRegression"},
                 data={"X": np.asarray([[1.0], [2.0]], dtype=float)},
                 workspace_path=tmp_path / "workspace",
@@ -77,7 +78,7 @@ def test_public_predict_workspace_metadata_is_strict_json_native(monkeypatch, tm
                 engine="legacy",
             )
         with pytest.raises(ValueError, match=r"save_workspace_predict_result.result_metadata"):
-            nirs4all.predict(
+            _legacy_oracle.predict(
                 model={"model_name": "PLSRegression"},
                 data={"X": np.asarray([[1.0], [2.0]], dtype=float)},
                 workspace_path=tmp_path / "workspace",
@@ -90,7 +91,7 @@ def test_public_predict_workspace_metadata_is_strict_json_native(monkeypatch, tm
 def test_public_predict_publish_with_chain_id_uses_existing_pipeline(monkeypatch, tmp_path) -> None:
     """Publishing a chain replay prediction keeps the owning chain/pipeline."""
 
-    predict_module = importlib.import_module("nirs4all.api.predict")
+    predict_module = importlib.import_module("tests._legacy_oracle")
     workspace = tmp_path / "workspace"
     store = WorkspaceStore(workspace)
     try:
@@ -126,7 +127,7 @@ def test_public_predict_publish_with_chain_id_uses_existing_pipeline(monkeypatch
 
     monkeypatch.setattr(predict_module, "_predict_from_chain", _fake_predict_from_chain)
 
-    result = nirs4all.predict(
+    result = _legacy_oracle.predict(
         chain_id=chain_id,
         data=np.asarray([[1.0, 2.0], [3.0, 4.0]], dtype=float),
         workspace_path=workspace,

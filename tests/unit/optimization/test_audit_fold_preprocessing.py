@@ -6,9 +6,9 @@ from sklearn.feature_selection import SelectKBest, f_regression
 from sklearn.linear_model import Ridge
 from sklearn.model_selection import KFold
 
-import nirs4all
 from nirs4all.controllers.models.sklearn_model import SklearnModelController
 from nirs4all.optimization.preprocessing import finetune_fold, finetune_inputs
+from tests import _legacy_oracle
 
 
 @pytest.mark.parametrize("engine,approach,phases", [
@@ -37,7 +37,7 @@ def test_finetuning_feature_selection_matches_independent_training_only_fit(tmp_
     tuning = {"engine": engine, "approach": approach, "n_trials": 1, "model_params": {"alpha": [1.0]}, "metric": "rmse"}
     if phases:
         tuning["phases"] = [{"n_trials": 1, "sampler": "random"}, {"n_trials": 1, "sampler": "random"}]
-    result = nirs4all.run([KFold(3), SelectKBest(f_regression, k=2), {"model": Ridge(), "finetune_params": tuning}],
+    result = _legacy_oracle.run([KFold(3), SelectKBest(f_regression, k=2), {"model": Ridge(), "finetune_params": tuning}],
                          (X, y), engine="legacy", refit=False, verbose=0, save_charts=False,
                          workspace_path=tmp_path / "workspace")
     assert result.predictions.num_predictions > 0

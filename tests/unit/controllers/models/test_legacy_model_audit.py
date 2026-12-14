@@ -10,7 +10,6 @@ import pytest
 from sklearn.linear_model import Ridge
 from sklearn.model_selection import KFold
 
-import nirs4all
 from nirs4all.controllers.models.meta_model import MetaModelController
 from nirs4all.controllers.models.stacking.exceptions import MaxStackingLevelExceededError
 from nirs4all.controllers.models.stacking.reconstructor import TrainingSetReconstructor
@@ -20,6 +19,7 @@ from nirs4all.operators.filters.metadata import MetadataFilter
 from nirs4all.operators.models.meta import CoverageStrategy, MetaModel, StackingConfig
 from nirs4all.operators.models.meta import TestAggregation as Aggregation
 from nirs4all.pipeline.config.context import ExecutionContext
+from tests import _legacy_oracle
 
 
 def _dataset():
@@ -39,7 +39,7 @@ def test_excluded_sample_predictions_keep_actual_ids_and_oof_targets(with_meta, 
     pipeline = [{"exclude": MetadataFilter("batch", values_to_exclude=["bad"])}, KFold(3), Ridge()]
     if with_meta:
         pipeline.append(MetaModel(Ridge(alpha=0.1)))
-    result = nirs4all.run(pipeline, dataset, engine="legacy", workspace_path=tmp_path,
+    result = _legacy_oracle.run(pipeline, dataset, engine="legacy", workspace_path=tmp_path,
                           save_charts=False, save_artifacts=False, verbose=0, refit=False)
     try:
         rows = result.predictions.filter_predictions(load_arrays=True)
@@ -59,7 +59,7 @@ def test_excluded_sample_predictions_keep_actual_ids_and_oof_targets(with_meta, 
 def test_default_meta_refit_produces_nonconstant_final_predictions(coverage, tmp_path):
     dataset, X, y = _dataset()
     pipeline = [KFold(3), Ridge(), MetaModel(Ridge(alpha=0.1), stacking_config=StackingConfig(coverage_strategy=coverage))]
-    result = nirs4all.run(pipeline, dataset, engine="legacy", workspace_path=tmp_path,
+    result = _legacy_oracle.run(pipeline, dataset, engine="legacy", workspace_path=tmp_path,
                           save_charts=False, save_artifacts=False, verbose=0)
     try:
         rows = result.predictions.filter_predictions(partition="test", load_arrays=True)
@@ -138,11 +138,11 @@ def test_fold_file_public_prediction_replays_saved_cv_model(tmp_path):
     dataset, X, _ = _dataset()
     fold_path = tmp_path / "folds.json"
     fold_path.write_text(json.dumps([{"train": train.tolist(), "val": val.tolist()} for train, val in KFold(3).split(X[:36])]))
-    result = nirs4all.run([{"split": str(fold_path)}, Ridge()], dataset, engine="legacy", workspace_path=tmp_path / "workspace",
+    result = _legacy_oracle.run([{"split": str(fold_path)}, Ridge()], dataset, engine="legacy", workspace_path=tmp_path / "workspace",
                           save_charts=False, verbose=0, refit=False)
     try:
         fold_path.unlink()
-        prediction = nirs4all.predict(result.best, X[36:], engine="legacy", verbose=0, workspace_path=tmp_path / "workspace")
+        prediction = _legacy_oracle.predict(result.best, X[36:], engine="legacy", verbose=0, workspace_path=tmp_path / "workspace")
         assert len(prediction.y_pred) == 6
         assert np.isfinite(prediction.y_pred).all()
     finally:
@@ -164,7 +164,7 @@ def test_augmented_predictions_keep_child_ids_and_origin_metadata(with_folds, tm
     dataset, X, y = _dataset()
     dataset.augment_samples(X[:36] + 0.01, processings=["raw"], augmentation_id="shift", selector={"partition": "train"})
     pipeline = ([KFold(3)] if with_folds else []) + [Ridge()]
-    result = nirs4all.run(pipeline, dataset, engine="legacy", workspace_path=tmp_path,
+    result = _legacy_oracle.run(pipeline, dataset, engine="legacy", workspace_path=tmp_path,
                           save_charts=False, save_artifacts=False, verbose=0, refit=False)
     try:
         rows = result.predictions.filter_predictions(load_arrays=True)

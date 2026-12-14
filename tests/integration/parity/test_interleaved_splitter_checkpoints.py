@@ -8,6 +8,7 @@ from sklearn.model_selection import KFold
 
 import nirs4all
 from nirs4all.data.dataset import SpectroDataset
+from tests import _legacy_oracle
 
 from ._dagml_cli import dagml_cli_path
 
@@ -41,7 +42,7 @@ def test_new_splitter_uses_independent_native_fold_sets_and_refits(
         KFold(2, shuffle=True, random_state=second_seed), {"model": Ridge(alpha=0.3)},
     ]
     legacy_data, _ = _dataset()
-    legacy = nirs4all.run(pipeline, legacy_data, engine="legacy", allow_fallback=False,
+    legacy = _legacy_oracle.run(pipeline, legacy_data, engine="legacy", allow_fallback=False,
                           workspace_path=tmp_path / "legacy", save_artifacts=False, save_charts=False, verbose=0)
     native_data, x_test = _dataset()
     native = nirs4all.run(pipeline, native_data, engine="dag-ml", allow_fallback=False,

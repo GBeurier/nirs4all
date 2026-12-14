@@ -27,7 +27,7 @@ from nirs4all.pipeline.dagml.envelope import build_envelope
 from nirs4all.pipeline.dagml.folds import FoldLocalFolds
 from nirs4all.pipeline.dagml.identity import mint_identity
 from nirs4all.pipeline.dagml.in_process_runner import in_process_enabled
-from nirs4all.pipeline.dagml.rt import RtError
+from tests import _legacy_oracle
 
 from ._datasets import PARSER_FIXTURES, dataset_path
 
@@ -1115,13 +1115,12 @@ def test_public_run_engine_dagml_classification_cv_score_balanced_accuracy_legac
     exercised."""
     from sklearn.linear_model import LogisticRegression
 
-    import nirs4all
     from nirs4all.pipeline.dagml.run_backend import run_via_dagml
 
     monkeypatch.setenv("N4A_DAGML_INPROCESS", inprocess)
 
     pipeline = [KFold(n_splits=_N_SPLITS, shuffle=True, random_state=42), {"model": LogisticRegression(max_iter=500)}]
-    legacy = nirs4all.run(pipeline, dataset_path("classification"), engine="legacy")
+    legacy = _legacy_oracle.run(pipeline, dataset_path("classification"), engine="legacy")
     dagml = run_via_dagml(pipeline, dataset_path("classification"), workdir=tmp_path, dagml_cli=str(_DAGML_CLI), venv_python=sys.executable)
     assert any(d.get("engine") == "dag-ml" for d in dagml.per_dataset.values()), "the run must have executed on the dag-ml engine"
 
@@ -1153,7 +1152,6 @@ def test_public_run_engine_dagml_classification_sweep_selects_balanced_accuracy_
     from sklearn.dummy import DummyClassifier
     from sklearn.metrics import accuracy_score, balanced_accuracy_score
 
-    import nirs4all
     from nirs4all.pipeline.dagml.run_backend import run_via_dagml
 
     monkeypatch.setenv("N4A_DAGML_INPROCESS", inprocess)
@@ -1176,7 +1174,7 @@ def test_public_run_engine_dagml_classification_sweep_selects_balanced_accuracy_
     assert dummy_acc > lda_acc and lda_bal > dummy_bal, (dummy_acc, lda_acc, dummy_bal, lda_bal)
 
     pipeline = [KFold(n_splits=_N_SPLITS, shuffle=True, random_state=42), {"model": {"_or_": [DummyClassifier(strategy="most_frequent"), LinearDiscriminantAnalysis()]}}]
-    legacy = nirs4all.run(pipeline, dataset_path("classification"), engine="legacy")
+    legacy = _legacy_oracle.run(pipeline, dataset_path("classification"), engine="legacy")
     dagml = run_via_dagml(pipeline, dataset_path("classification"), workdir=tmp_path, dagml_cli=str(_DAGML_CLI), venv_python=sys.executable)
     assert any(d.get("engine") == "dag-ml" for d in dagml.per_dataset.values()), "the run must have executed on the dag-ml engine"
 
@@ -1283,7 +1281,7 @@ def test_public_run_engine_dagml_exclude_default_legacy_parity() -> None:
         KFold(n_splits=_N_SPLITS, shuffle=True, random_state=42),
         {"model": PLSRegression(n_components=n_comp)},
     ]
-    legacy = nirs4all.run(pipeline(), dataset_path("regression"), engine="legacy")
+    legacy = _legacy_oracle.run(pipeline(), dataset_path("regression"), engine="legacy")
     dagml = nirs4all.run(pipeline(), dataset_path("regression"), engine="dag-ml")
 
     # Training exclusions must preserve full validation coverage.
@@ -1422,7 +1420,7 @@ def test_public_run_engine_dagml_exclude_keep_in_oof(tmp_path) -> None:
     optin = nirs4all.run(pipeline(True), dataset_path("regression"), engine="dag-ml")
 
     # (b) A learned filter preserves validation coverage under either spelling.
-    assert optin.cv_best_score == pytest.approx(default.cv_best_score, abs=1e-12, rel=0)
+    assert optin.cv_best_score == default.cv_best_score
 
     dataset = DatasetConfigs(dataset_path("regression")).get_dataset_at(0)
     identity = mint_identity(dataset)
@@ -1504,7 +1502,7 @@ def test_public_run_engine_dagml_exclude_sequential() -> None:
             {"model": PLSRegression(n_components=5)},
         ]
 
-    legacy = nirs4all.run(pipeline(), dataset_path("regression"), engine="legacy")
+    legacy = _legacy_oracle.run(pipeline(), dataset_path("regression"), engine="legacy")
     dagml = nirs4all.run(pipeline(), dataset_path("regression"), engine="dag-ml")
     assert abs(dagml.cv_best_score - legacy.cv_best_score) < 1e-3, (dagml.cv_best_score, legacy.cv_best_score)
 
@@ -2637,7 +2635,7 @@ def test_feature_augmentation_then_concat_transform_matches_legacy_and_replays(t
     ]
     path = dataset_path("regression")
     native = nirs4all.run(pipeline, path, engine="dag-ml", save_artifacts=False, verbose=0)
-    legacy = nirs4all.run(pipeline, path, engine="legacy", save_artifacts=False, verbose=0)
+    legacy = _legacy_oracle.run(pipeline, path, engine="legacy", save_artifacts=False, verbose=0)
     assert native.execution_engine == "dag-ml"
     assert native.cv_best_score == pytest.approx(legacy.cv_best_score, abs=1e-5)
     assert native.best_rmse == pytest.approx(legacy.best_rmse, abs=1e-5)
@@ -3355,7 +3353,7 @@ def test_public_run_engine_dagml_named_dict_stacking_preserves_views_with_nested
     ]
 
     native = nirs4all.run(pipeline, dataset_path("regression"), engine="dag-ml", verbose=0)
-    legacy = nirs4all.run(pipeline, dataset_path("regression"), engine="legacy", verbose=0)
+    legacy = _legacy_oracle.run(pipeline, dataset_path("regression"), engine="legacy", verbose=0)
 
     assert native._is_dagml_engine()  # noqa: SLF001
     assert not legacy._is_dagml_engine()  # noqa: SLF001

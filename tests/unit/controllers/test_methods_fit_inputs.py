@@ -11,6 +11,7 @@ from nirs4all.controllers.transforms.transformer import TransformerMixinControll
 from nirs4all.data.dataset import SpectroDataset
 from nirs4all.pipeline.config.context import DataSelector, ExecutionContext, RuntimeContext
 from nirs4all.pipeline.steps.parser import StepParser
+from tests import _legacy_oracle
 
 roles = pytest.importorskip("n4m.roles")
 pytestmark = pytest.mark.methods
@@ -453,7 +454,6 @@ def test_forced_layout_fold_predictions_and_export(tmp_path, transfer) -> None:
     from sklearn.linear_model import Ridge
     from sklearn.model_selection import KFold
 
-    import nirs4all
 
     data = _paired_dataset()
     test = np.random.default_rng(7).normal(size=(6, 3))
@@ -475,16 +475,16 @@ def test_forced_layout_fold_predictions_and_export(tmp_path, transfer) -> None:
             features = primary
             model = roles.DIPLS().fit(features[train], y[train], X_target=reference[train])
         expected.append(model.predict(features[24:]).ravel())
-    with nirs4all.run(stages, data, engine="legacy", workspace_path=tmp_path / "ws", save_charts=False, verbose=0, refit=False) as result:
+    with _legacy_oracle.run(stages, data, engine="legacy", workspace_path=tmp_path / "ws", save_charts=False, verbose=0, refit=False) as result:
         archive = result.export(tmp_path / "forced.n4a")
         for record in result.predictions.filter_predictions(partition="test", load_arrays=True):
             if record["fold_id"] not in ("avg", "w_avg"):
                 np.testing.assert_allclose(record["y_pred"].ravel(), expected[int(record["fold_id"])], rtol=1e-5, atol=1e-6)
         raw = np.column_stack([primary[24:], reference[24:]])
         for matrix in ([raw, primary[24:]] if transfer == "DIPLS" else [raw]):
-            actual = nirs4all.predict(archive, matrix, engine="legacy", verbose=0)
+            actual = _legacy_oracle.predict(archive, matrix, engine="legacy", verbose=0)
             np.testing.assert_allclose(actual.y_pred.ravel(), np.mean(expected, axis=0), rtol=1e-5, atol=1e-6)
-            replay = nirs4all.predict(result.best, matrix, engine="legacy", workspace_path=tmp_path / "ws", verbose=0)
+            replay = _legacy_oracle.predict(result.best, matrix, engine="legacy", workspace_path=tmp_path / "ws", verbose=0)
             np.testing.assert_allclose(replay.y_pred.ravel(), np.mean(expected, axis=0), rtol=1e-5, atol=1e-6)
 
 

@@ -2,7 +2,7 @@
 
 These assert the public API resolves the engine before execution. Automatic selection chooses the strict
 Archive V2/Methods ``native`` path only for its portable subset and otherwise chooses the general
-``dag-ml`` profile. The legacy orchestrator remains available only through explicit ``engine="legacy"``.
+``dag-ml`` profile. Retired engines are rejected.
 Unsupported or unavailable selected paths fail closed: ``allow_fallback=True`` never runs legacy.
 """
 
@@ -37,12 +37,13 @@ def _case(name: str) -> PipelineCase:
 
 
 def test_resolve_engine_default_is_native(monkeypatch: pytest.MonkeyPatch) -> None:
-    # V1 default is native; legacy is now an explicit compatibility selection.
+    # V1 default is native.
     monkeypatch.delenv("N4A_ENGINE", raising=False)
     assert resolve_engine(None) == "native"
     assert resolve_engine("  DAG-ML  ") == "dag-ml"
     assert resolve_engine("dag-ml") == "dag-ml"
-    assert resolve_engine("legacy") == "legacy"
+    with pytest.raises(ExecutionProfileError, match="retired"):
+        resolve_engine("legacy")
 
 
 def test_runtime_dagml_cli_discovery_matches_parity_helper(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:

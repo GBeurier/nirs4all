@@ -1,28 +1,4 @@
-"""Execution-engine selector for the nirs4all core (V1 native cutover posture).
-
-Seam for the **nirs4all-core → native** migration. The default strict/product profile is
-**native**. The general :func:`nirs4all.run` API additionally performs declaration-only
-capability selection when no selector is supplied: portable requests use native,
-other requests use DAG-ML. It never retries execution on another engine. The in-process
-*legacy* orchestrator (:class:`~nirs4all.pipeline.PipelineRunner`) remains available as an explicit
-compatibility path via the public ``engine="legacy"`` selector only.
-The explicit ``engine="native"`` lane is the fail-closed Archive V2/N4MM producer for the
-portable Methods subset; it never falls back to :class:`~nirs4all.pipeline.PipelineRunner`.
-
-The side-by-side comparison mode (``"dual"``) is intentionally limited to the strict
-:func:`nirs4all.run` oracle subset; other public operations remain unavailable.
-
-Selection precedence: explicit argument > ``$N4A_ENGINE`` env var > :data:`DEFAULT_ENGINE`
-(``native``). Ambient legacy/dual selection is rejected: pass ``engine="legacy"`` explicitly for
-compatibility runs. See
-``dag-ml/docs/migration-nirs4all/``.
-
-Product-owned internal boundaries resolve with ``execution_profile="strict"``.  That profile is
-deliberately not ambient-configurable: it rejects both direct and environment-selected legacy
-execution, the dual legacy oracle, and opt-in legacy fallback.  The default
-``"rollback-capable"`` profile keeps the frozen public Python ``run`` contract and explicit
-compatibility lane available until the R4 removal decision.
-"""
+"""Resolve public execution selectors before opening data or starting a controller."""
 
 from __future__ import annotations
 
@@ -40,7 +16,7 @@ DEFAULT_ENGINE: Engine = "native"
 DEFAULT_EXECUTION_PROFILE: ExecutionProfile = "rollback-capable"
 ENGINE_ENV_VAR = "N4A_ENGINE"
 LEGACY_USAGE_COUNTER_ENV_VAR = "N4A_LEGACY_USAGE_COUNTER"
-ENGINES: tuple[Engine, ...] = ("legacy", "dag-ml", "native", "dual")
+ENGINES: tuple[Engine, ...] = ("dag-ml", "native")
 EXECUTION_PROFILES: tuple[ExecutionProfile, ...] = ("rollback-capable", "strict")
 _LEGACY_USAGE_COUNTER_TRUE_VALUES = frozenset({"1", "true", "yes", "on"})
 _LEGACY_USAGE_COUNTS: dict[str, int] = {"legacy": 0, "dual": 0}
@@ -58,8 +34,7 @@ class ExecutionProfileError(ValueError):
 class DualRunUnsupported(NotImplementedError):
     """The strict side-by-side oracle cannot prove support for a requested run.
 
-    The dual engine never falls back to legacy. Callers must select
-    ``engine="legacy"`` explicitly when they need the temporary rollback lane.
+    Only the private regression oracle performs dual runs.
     """
 
 
@@ -136,27 +111,7 @@ def resolve_engine(
     execution_profile: str = DEFAULT_EXECUTION_PROFILE,
     allow_fallback: bool = False,
 ) -> Engine:
-    """Resolve the requested execution engine, defaulting to ``native``.
-
-    The V1 default is the fail-closed portable Methods Archive V2 producer. The pure-Python legacy
-    orchestrator remains available only when selected explicitly via ``engine="legacy"``.
-
-    Args:
-        engine: Explicit engine name. When ``None``, falls back to the
-            ``$N4A_ENGINE`` environment variable, then :data:`DEFAULT_ENGINE`.
-        execution_profile: ``"rollback-capable"`` preserves explicit public Python compatibility.
-            Product paths must pass ``"strict"`` explicitly; no environment variable can weaken it.
-        allow_fallback: Whether the caller requested dag-ml to legacy fallback.  Strict execution
-            rejects this before dataset access or meaningful computation.
-
-    Returns:
-        The validated engine name. ``"native"`` (the default), ``"dag-ml"``, ``"legacy"``, and
-        the narrow ``"dual"`` oracle are dispatched by :func:`nirs4all.run`.
-
-    Raises:
-        ValueError: If the name is not one of :data:`ENGINES`.
-        ExecutionProfileError: If the profile is unknown or a strict request could reach legacy.
-    """
+    """Resolve native and general DAG profiles. Retired selectors always fail closed."""
     if not isinstance(execution_profile, str):
         raise ExecutionProfileError(
             "profile_invalid_type",
@@ -170,48 +125,14 @@ def resolve_engine(
         )
     requested = engine if engine is not None else os.environ.get(ENGINE_ENV_VAR, DEFAULT_ENGINE)
     name = requested.strip().lower()
+    if name in {"legacy", "dual"}:
+        ambient = engine is None and normalized_profile != "strict"
+        raise ExecutionProfileError(
+            "ambient_legacy_execution_forbidden" if ambient else "legacy_execution_forbidden",
+            f"engine={name!r} is retired. Use 'dag-ml' or 'native'.",
+        )
+    if allow_fallback:
+        raise ExecutionProfileError("legacy_fallback_forbidden", "allow_fallback=True is forbidden")
     if name not in ENGINES:
         raise ValueError(f"unknown nirs4all engine {name!r}; valid engines: {list(ENGINES)}")
-    if normalized_profile == "strict":
-        if name in {"legacy", "dual"}:
-            raise ExecutionProfileError(
-                "legacy_execution_forbidden",
-                f"execution_profile='strict' forbids engine={name!r}; use a native product engine",
-            )
-        if allow_fallback:
-            raise ExecutionProfileError(
-                "legacy_fallback_forbidden",
-                "execution_profile='strict' forbids allow_fallback=True",
-            )
-    if engine is None and name in {"legacy", "dual"}:
-        raise ExecutionProfileError(
-            "ambient_legacy_execution_forbidden",
-            f"ambient {ENGINE_ENV_VAR}={name!r} cannot select a legacy execution path; "
-            "pass engine='legacy' explicitly for the rollback-capable compatibility lane",
-        )
-    if allow_fallback and name != "legacy":
-        raise ExecutionProfileError(
-            "legacy_fallback_forbidden",
-            "allow_fallback=True is no longer an execution path; pass engine='legacy' explicitly",
-        )
     return cast(Engine, name)
-
-
-def require_legacy_engine(operation: str, engine: str | None = None) -> Engine:
-    """Resolve ``engine`` and require the explicit compatibility lane.
-
-    This helper preserves the published transition API without weakening the
-    V1 native default or introducing any implicit fallback.
-    """
-
-    selected = resolve_engine(engine)
-    if selected == "legacy":
-        return selected
-    if selected == "dual":
-        raise DualRunUnsupported(
-            f"nirs4all.{operation} does not support engine='dual'; select engine='legacy' explicitly"
-        )
-    raise NotImplementedError(
-        f"nirs4all.{operation} does not have an execution path for engine={selected!r}; "
-        "select engine='legacy' explicitly for the compatibility implementation"
-    )

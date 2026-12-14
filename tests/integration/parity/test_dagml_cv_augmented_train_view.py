@@ -10,6 +10,7 @@ from sklearn.model_selection import KFold
 import nirs4all
 from nirs4all.operators.augmentation import GaussianAdditiveNoise
 from nirs4all.operators.filters import YOutlierFilter
+from tests import _legacy_oracle
 
 from ._dagml_cli import dagml_cli_path
 from ._datasets import dataset_path
@@ -36,7 +37,7 @@ def test_cv_train_predictions_include_only_fitted_augmentation_children(mechanis
         {"model": PLSRegression(n_components=3)},
     ]
     path = dataset_path("regression")
-    legacy = nirs4all.run(pipeline, path, engine="legacy", save_artifacts=False, verbose=0)
+    legacy = _legacy_oracle.run(pipeline, path, engine="legacy", save_artifacts=False, verbose=0)
     native = nirs4all.run(pipeline, path, engine="dag-ml", save_artifacts=False, verbose=0)
     assert native.execution_engine == "dag-ml"
     assert native.cv_best_score == pytest.approx(legacy.cv_best_score, abs=1e-8)

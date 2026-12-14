@@ -9,6 +9,7 @@ import nirs4all
 from nirs4all.data.config import DatasetConfigs
 from nirs4all.operators.models.meta import MetaModel, StackingConfig
 from nirs4all.pipeline.dagml.detect import _detect_sequential_metamodel
+from tests import _legacy_oracle
 
 from ._datasets import dataset_path
 
@@ -29,7 +30,7 @@ def test_base_stacking_options_preserve_legacy_and_replay(tmp_path, monkeypatch,
     pipeline = [KFold(2, shuffle=True, random_state=42), Ridge(), {"model": MetaModel(Ridge(), stacking_config=config)}]
     assert _detect_sequential_metamodel(pipeline) is not None
     path = dataset_path("regression")
-    legacy = nirs4all.run(pipeline, path, engine="legacy", refit=False,
+    legacy = _legacy_oracle.run(pipeline, path, engine="legacy", refit=False,
                           workspace_path=tmp_path / "legacy", save_artifacts=False, save_charts=False, verbose=0)
     native = nirs4all.run(pipeline, path, engine="dag-ml", allow_fallback=False, refit=True,
                           workspace_path=tmp_path / "native", save_artifacts=True, save_charts=False, verbose=0)

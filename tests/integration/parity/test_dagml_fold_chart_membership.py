@@ -9,6 +9,8 @@ import pytest
 from sklearn.linear_model import Ridge
 from sklearn.model_selection import KFold
 
+from tests import _legacy_oracle
+
 pytest.importorskip("dag_ml")
 
 
@@ -31,7 +33,7 @@ def test_fold_chart_uses_all_legacy_matching_scored_folds(tmp_path, monkeypatch,
     x = rng.normal(size=(18, 8)).astype(np.float32)
     y = (x[:, 0] + x[:, 1]).astype(np.float32)
     pipeline = [KFold(3), "fold_chart", {"model": Ridge()}]
-    legacy = nirs4all.run(pipeline, (x, y), engine="legacy", workspace_path=tmp_path / "legacy", save_charts=False, verbose=0)
+    legacy = _legacy_oracle.run(pipeline, (x, y), engine="legacy", workspace_path=tmp_path / "legacy", save_charts=False, verbose=0)
     expected = [[train.tolist(), val.tolist()] for train, val in KFold(3).split(x)]
     legacy_folds: dict[str, dict[str, list[int]]] = {}
     for row in legacy.predictions.filter_predictions(load_arrays=True):

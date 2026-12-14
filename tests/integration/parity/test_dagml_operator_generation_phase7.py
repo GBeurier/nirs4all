@@ -39,6 +39,7 @@ from nirs4all.operators.transforms import MultiplicativeScatterCorrection as MSC
 from nirs4all.operators.transforms import StandardNormalVariate as SNV
 from nirs4all.pipeline.dagml.rt import RtError
 from nirs4all.pipeline.engine import ExecutionProfileError
+from tests import _legacy_oracle
 
 from ._conformance_helpers import assert_native_score_evidence
 from ._datasets import dataset_path
@@ -464,7 +465,7 @@ def test_constrained_bare_or_edge_a_demotes_and_matches_legacy() -> None:
     model = {"model": PLSRegression(n_components=5)}
     assert _is_constrained_operator_generator([node, model]) is False
     pipe = [node, ShuffleSplit(n_splits=3, random_state=42), model]
-    legacy = nirs4all.run(pipeline=pipe, dataset=_dataset(), verbose=0, engine="legacy")
+    legacy = _legacy_oracle.run(pipeline=pipe, dataset=_dataset(), verbose=0, engine="legacy")
     dagml, native = _run_dagml(pipe)
     assert native is True, "the dag-ml engine runs the demoted bare-_or_ via Python-expand (no legacy fallback)"
     assert dagml.best_score == pytest.approx(legacy.best_score, abs=1e-3, rel=1e-3)
@@ -487,7 +488,7 @@ def test_constrained_mutex_repeated_ref_demotes_and_matches_legacy() -> None:
     model = {"model": PLSRegression(n_components=5)}
     assert _is_constrained_operator_generator([node, model]) is False
     pipe = [node, ShuffleSplit(n_splits=3, random_state=42), model]
-    legacy = nirs4all.run(pipeline=pipe, dataset=_dataset(), verbose=0, engine="legacy")
+    legacy = _legacy_oracle.run(pipeline=pipe, dataset=_dataset(), verbose=0, engine="legacy")
     dagml, native = _run_dagml(pipe)
     assert native is True, "the dag-ml engine runs the demoted repeated-ref mutex via Python-expand (no crash, no legacy fallback)"
     assert dagml.best_score == pytest.approx(legacy.best_score, abs=1e-3, rel=1e-3)
@@ -516,13 +517,13 @@ def test_constrained_prefix_runs_native_and_applies_prefix() -> None:
     def prefix_free() -> list[Any]:
         return [_constrained_node(), ShuffleSplit(n_splits=3, random_state=42), {"model": PLSRegression(n_components=5)}]
 
-    legacy = nirs4all.run(pipeline=prefixed(), dataset=_dataset(), verbose=0, engine="legacy")
+    legacy = _legacy_oracle.run(pipeline=prefixed(), dataset=_dataset(), verbose=0, engine="legacy")
     dagml, native = _run_dagml(prefixed())
     assert native is True, "prefixed constrained generator must route NATIVE, not fall back"
     # The prefix is applied: native matches legacy on the SAME (prefixed) pipeline within score tolerance.
     assert dagml.best_score == pytest.approx(legacy.best_score, abs=1e-3, rel=1e-3)
     # And the prefix is load-bearing: dropping it changes the score, so a silent drop would NOT have matched.
-    no_prefix = nirs4all.run(pipeline=prefix_free(), dataset=_dataset(), verbose=0, engine="legacy")
+    no_prefix = _legacy_oracle.run(pipeline=prefix_free(), dataset=_dataset(), verbose=0, engine="legacy")
     assert dagml.best_score != pytest.approx(no_prefix.best_score, abs=1e-6)
 
 
@@ -582,7 +583,7 @@ def test_constrained_divergent_edge_demotes_and_matches_legacy(node: dict[str, A
     assert _is_constrained_operator_generator([node, model]) is False
 
     pipe = [node, ShuffleSplit(n_splits=3, random_state=42), model]
-    legacy = nirs4all.run(pipeline=pipe, dataset=_dataset(), verbose=0, engine="legacy")
+    legacy = _legacy_oracle.run(pipeline=pipe, dataset=_dataset(), verbose=0, engine="legacy")
     dagml, native = _run_dagml(pipe)
     # Python-expand on dag-ml (no legacy fallback) reproduces the legacy best score exactly.
     assert native is True, "the dag-ml engine runs the demoted generator via Python-expand (no legacy fallback)"
@@ -703,7 +704,7 @@ def test_runtime_dagml_unsupported_from_outcome_is_not_swallowed_by_inner_fallba
     assert payload["cause"] == "unsupported_shape"
     assert "simulated runtime unsupported shape" in payload["message"]
 
-    with pytest.raises(ExecutionProfileError, match="engine='legacy' explicitly"):
+    with pytest.raises(ExecutionProfileError, match="allow_fallback=True is forbidden"):
         nirs4all.run(
             pipeline=pipeline,
             dataset=_dataset(),
@@ -844,7 +845,7 @@ def test_unconstrained_runs_native_at_full_parity(factory: Any) -> None:
     dag-ml's ordered-permutation enumeration agrees with legacy `itertools.permutations` (the survivor labels
     are content-keyed, so ordered survivors align by content) — arrange reaches parity, it does NOT demote.
     """
-    legacy = nirs4all.run(pipeline=factory(), dataset=_dataset(), verbose=0, engine="legacy")
+    legacy = _legacy_oracle.run(pipeline=factory(), dataset=_dataset(), verbose=0, engine="legacy")
     dagml, native = _run_dagml(factory())
     assert native is True, "an admitted unconstrained generator must route NATIVE, not fall back"
     assert_native_score_evidence(dagml)
@@ -872,7 +873,7 @@ def test_unconstrained_demoted_shape_matches_legacy_via_python_expand(factory: A
     (count/_seed_/_weights_ shapes are covered by the registry parity cases; this routing test keeps them
     out because native direct lowering would truncate instead of running Python-expand sampling.)
     """
-    legacy = nirs4all.run(pipeline=factory(), dataset=_dataset(), verbose=0, engine="legacy")
+    legacy = _legacy_oracle.run(pipeline=factory(), dataset=_dataset(), verbose=0, engine="legacy")
     dagml, native = _run_dagml(factory())
     assert native is True, "the dag-ml engine runs the demoted generator via Python-expand (no legacy fallback)"
     assert_native_score_evidence(dagml)
@@ -977,7 +978,7 @@ def test_multistep_or_runs_native_at_full_parity(factory: Any) -> None:
     recombination), so the survivor set is member-exact and the content-keyed `variant_label` aligns the
     winner — `num_predictions` + `best_score` parity confirm same-winner + same-set.
     """
-    legacy = nirs4all.run(pipeline=factory(), dataset=_dataset(), verbose=0, engine="legacy")
+    legacy = _legacy_oracle.run(pipeline=factory(), dataset=_dataset(), verbose=0, engine="legacy")
     dagml, native = _run_dagml(factory())
     assert native is True, "an admitted multi-step `_or_` must route NATIVE, not fall back"
     assert_native_score_evidence(dagml)
@@ -1001,7 +1002,7 @@ def test_multistep_nested_demoted_shape_matches_legacy_via_python_expand(factory
     engine (NOT a legacy fallback), reproducing the legacy best score — the demote is a routing guard, not
     feature loss. The nested case proves legacy's FLATTEN (`{_or_: [SNV,MSC]}` → SNV, MSC) is reproduced.
     """
-    legacy = nirs4all.run(pipeline=factory(), dataset=_dataset(), verbose=0, engine="legacy")
+    legacy = _legacy_oracle.run(pipeline=factory(), dataset=_dataset(), verbose=0, engine="legacy")
     dagml, native = _run_dagml(factory())
     assert native is True, "the dag-ml engine runs the demoted slice-D generator via Python-expand (no legacy fallback)"
     assert_native_score_evidence(dagml)
@@ -1064,7 +1065,7 @@ def test_zip_chain_run_native_via_expand_at_full_parity(factory: Any) -> None:
     distinct model classes — the winner-only-refit num_predictions divergence — is covered separately by
     the conformance oracle's `generator_chain_model_configs` parity-note.)
     """
-    legacy = nirs4all.run(pipeline=factory(), dataset=_dataset(), verbose=0, engine="legacy")
+    legacy = _legacy_oracle.run(pipeline=factory(), dataset=_dataset(), verbose=0, engine="legacy")
     dagml, native = _run_dagml(factory())
     assert native is True, "an admitted `_zip_`/`_chain_` shape runs NATIVE-via-expand on dag-ml (no legacy fallback)"
     assert_native_score_evidence(dagml)

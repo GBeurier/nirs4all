@@ -19,6 +19,7 @@ from nirs4all.data import DatasetConfigs
 from nirs4all.operators.augmentation import GaussianAdditiveNoise
 from nirs4all.pipeline.dagml.folds import _build_folds
 from nirs4all.pipeline.dagml.run_paths import _reshape_for_rep_fusion
+from tests import _legacy_oracle
 from tests.integration.pipeline.test_separation_branch_generators import create_dataset_with_metadata
 
 from ._datasets import dataset_path
@@ -45,7 +46,7 @@ def test_by_source_auto_cv_exports_only_explicit_source(tmp_path, monkeypatch, m
             name: [{"model": Ridge(alpha=1.0)}] for name in names
         }},
     }, {"merge": "auto"}]
-    legacy = nirs4all.run(
+    legacy = _legacy_oracle.run(
         pipeline, dataset_path("multi"), engine="legacy", refit=False,
         workspace_path=tmp_path / "legacy", save_artifacts=False, save_charts=False, verbose=0,
     )
@@ -95,7 +96,7 @@ def test_metadata_branch_cv_without_refit_matches_legacy(monkeypatch: pytest.Mon
         ShuffleSplit(n_splits=2, random_state=42),
         {"branch": {"by_metadata": "site", "steps": [{"model": Ridge(alpha=1.0)}]}},
     ]
-    legacy = nirs4all.run(pipeline, create_dataset_with_metadata(), engine="legacy", refit=False, save_artifacts=False, verbose=0)
+    legacy = _legacy_oracle.run(pipeline, create_dataset_with_metadata(), engine="legacy", refit=False, save_artifacts=False, verbose=0)
     native = nirs4all.run(pipeline, create_dataset_with_metadata(), engine="dag-ml", refit=False, save_artifacts=False, verbose=0)
     assert native.cv_best_score == pytest.approx(legacy.cv_best_score, rel=1e-6)
     assert native._dagml_refit_artifacts == []
@@ -126,7 +127,7 @@ def test_augmented_metadata_branch_cv_without_refit(monkeypatch: pytest.MonkeyPa
         ShuffleSplit(n_splits=2, random_state=42),
         {"branch": {"by_metadata": "site", "steps": [{"model": Ridge(alpha=1.0)}]}},
     ]
-    legacy = nirs4all.run(pipeline, create_dataset_with_metadata(), engine="legacy", refit=False, save_artifacts=False, verbose=0)
+    legacy = _legacy_oracle.run(pipeline, create_dataset_with_metadata(), engine="legacy", refit=False, save_artifacts=False, verbose=0)
     native = nirs4all.run(pipeline, create_dataset_with_metadata(), engine="dag-ml", refit=False, save_artifacts=False, verbose=0)
     assert legacy.num_predictions > 0
     assert np.isfinite(native.cv_best_score)
@@ -156,7 +157,7 @@ def test_by_source_auto_cv_without_refit_matches_direct_oracle(monkeypatch: pyte
         }}},
         {"merge": {"sources": "concat"}},
     ]
-    legacy = nirs4all.run(pipeline, _two_source_distinct_dataset(), engine="legacy", refit=False, save_artifacts=False, verbose=0)
+    legacy = _legacy_oracle.run(pipeline, _two_source_distinct_dataset(), engine="legacy", refit=False, save_artifacts=False, verbose=0)
     dataset = _two_source_distinct_dataset()
     native = nirs4all.run(pipeline, dataset, engine="dag-ml", refit=False, save_artifacts=False, verbose=0)
     assert legacy.num_predictions > 0
@@ -191,7 +192,7 @@ def test_metadata_model_branches_without_merge_keep_partition_predictions() -> N
         ShuffleSplit(n_splits=2, random_state=42),
         {"branch": {"by_metadata": "site", "steps": [{"model": Ridge(alpha=1.0)}]}},
     ]
-    legacy = nirs4all.run(pipeline, create_dataset_with_metadata(), engine="legacy", save_artifacts=False, verbose=0)
+    legacy = _legacy_oracle.run(pipeline, create_dataset_with_metadata(), engine="legacy", save_artifacts=False, verbose=0)
     dataset = create_dataset_with_metadata()
     native = nirs4all.run(pipeline, dataset, engine="dag-ml", save_artifacts=False, verbose=0)
     assert legacy.num_predictions > 0
@@ -211,7 +212,7 @@ def test_metadata_operator_product_select_archive_replays_fitted_chains(tmp_path
             "steps": [{"_or_": [StandardScaler(), MinMaxScaler()]}, Ridge(alpha=1.0)],
         }},
     ]
-    legacy = nirs4all.run(pipeline, create_dataset_with_metadata(), engine="legacy", save_artifacts=False, verbose=0)
+    legacy = _legacy_oracle.run(pipeline, create_dataset_with_metadata(), engine="legacy", save_artifacts=False, verbose=0)
     dataset = create_dataset_with_metadata()
     native = nirs4all.run(pipeline, dataset, engine="dag-ml", save_artifacts=False, verbose=0)
     assert legacy.num_predictions > 0
@@ -230,8 +231,8 @@ def test_metadata_operator_product_select_archive_replays_fitted_chains(tmp_path
     x = np.asarray(dataset.x({"partition": "train"}, layout="2d"))
     groups = dataset.metadata_column("site", {"partition": "train"})
     with pytest.raises(ValueError, match="metadata.*site"):
-        nirs4all.predict(archive, x, engine="legacy")
-    replayed = nirs4all.predict(archive, {"X": x, "metadata": {"site": groups}}, engine="legacy")
+        _legacy_oracle.predict(archive, x, engine="legacy")
+    replayed = _legacy_oracle.predict(archive, {"X": x, "metadata": {"site": groups}}, engine="legacy")
     final_rows = [
         row for row in native.predictions.filter_predictions(load_arrays=True)
         if row["partition"] == "train" and row["fold_id"] == "final"
@@ -262,7 +263,7 @@ def test_branch_only_archive_replays_native_selected_refit(tmp_path) -> None:
     features = np.asarray(dataset.x({"partition": "test"}, layout="2d"))
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        replayed = nirs4all.predict(archive, features, engine="legacy")
+        replayed = _legacy_oracle.predict(archive, features, engine="legacy")
     np.testing.assert_allclose(np.asarray(replayed.y_pred).ravel(), np.asarray(scored[0]["y_pred"]).ravel(), atol=1e-6)
 
 
@@ -274,7 +275,7 @@ def test_stacking_meta_sibling_param_matches_explicit_estimator() -> None:
     ]
     sibling = [*prefix, {"model": Ridge(), "alpha": 0.2}]
     explicit = [*prefix, {"model": Ridge(alpha=0.2)}]
-    legacy = nirs4all.run(sibling, dataset_path("regression"), engine="legacy", save_artifacts=False, verbose=0)
+    legacy = _legacy_oracle.run(sibling, dataset_path("regression"), engine="legacy", save_artifacts=False, verbose=0)
     native = nirs4all.run(sibling, dataset_path("regression"), engine="dag-ml", save_artifacts=False, verbose=0)
     direct = nirs4all.run(explicit, dataset_path("regression"), engine="dag-ml", save_artifacts=False, verbose=0)
     assert legacy.num_predictions > 0
@@ -289,7 +290,7 @@ def test_rep_to_sources_by_source_matches_per_source_oracle() -> None:
         {"branch": {"by_source": True, "steps": [{"model": PLSRegression(n_components=3)}]}},
         {"merge": {"sources": "concat"}},
     ]
-    legacy = nirs4all.run(pipeline, _equal_rep_dataset(), engine="legacy", save_artifacts=False, verbose=0)
+    legacy = _legacy_oracle.run(pipeline, _equal_rep_dataset(), engine="legacy", save_artifacts=False, verbose=0)
     native = nirs4all.run(pipeline, _equal_rep_dataset(), engine="dag-ml", save_artifacts=False, verbose=0)
     assert legacy.num_predictions > 0
     reshaped = _equal_rep_dataset()
@@ -331,7 +332,7 @@ def test_by_source_operator_generator_matches_per_source_oracle(generate_second_
         }}},
         {"merge": {"sources": "concat"}},
     ]
-    legacy = nirs4all.run(pipeline, _two_source_distinct_dataset(), engine="legacy", save_artifacts=False, verbose=0)
+    legacy = _legacy_oracle.run(pipeline, _two_source_distinct_dataset(), engine="legacy", save_artifacts=False, verbose=0)
     native = nirs4all.run(pipeline, dataset, engine="dag-ml", save_artifacts=False, verbose=0)
     assert legacy.num_predictions > 0
 
@@ -413,7 +414,7 @@ def test_by_source_operator_product_refits_two_ranked_variants(monkeypatch: pyte
         }}},
         {"merge": {"sources": "concat"}},
     ]
-    legacy = nirs4all.run(pipeline, _two_source_distinct_dataset(), engine="legacy", refit={"top_k": 2}, save_artifacts=False, verbose=0)
+    legacy = _legacy_oracle.run(pipeline, _two_source_distinct_dataset(), engine="legacy", refit={"top_k": 2}, save_artifacts=False, verbose=0)
     legacy_configs = {row["config_name"] for row in legacy.predictions.filter_predictions() if row["fold_id"] == "final"}
     assert len(legacy_configs) == 2
     legacy.close()

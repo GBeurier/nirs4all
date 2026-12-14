@@ -21,7 +21,7 @@ from nirs4all.pipeline.dagml.rt import RtError
 from nirs4all.pipeline.engine import resolve_engine
 
 RetrainModeName = Literal["full", "transfer", "finetune"]
-RetrainLane = Literal["dag-ml", "native", "plugin", "legacy", "refused"]
+RetrainLane = Literal["dag-ml", "native", "plugin", "refused"]
 PYTHON_LIBRARY_RETRAIN_PLUGIN = "nirs4all-python-library"
 
 RETRAIN_CAPABILITIES_V1: dict[str, dict[str, dict[str, Any]]] = {
@@ -41,11 +41,6 @@ RETRAIN_CAPABILITIES_V1: dict[str, dict[str, dict[str, Any]]] = {
             "contract": None,
             "capability": "retrain_plugin",
         },
-        "legacy": {
-            "executable": True,
-            "contract": "nirs4all.python.pipeline_runner.retrain",
-            "capability": "legacy_retrain",
-        },
     },
     "transfer": {
         "dag-ml": {
@@ -63,11 +58,6 @@ RETRAIN_CAPABILITIES_V1: dict[str, dict[str, dict[str, Any]]] = {
             "contract": "nirs4all.python-library.retrain-transfer.v1",
             "capability": "retrain_plugin",
         },
-        "legacy": {
-            "executable": True,
-            "contract": "nirs4all.python.pipeline_runner.retrain",
-            "capability": "legacy_retrain",
-        },
     },
     "finetune": {
         "dag-ml": {
@@ -84,11 +74,6 @@ RETRAIN_CAPABILITIES_V1: dict[str, dict[str, dict[str, Any]]] = {
             "executable": False,
             "contract": None,
             "capability": "retrain_plugin",
-        },
-        "legacy": {
-            "executable": True,
-            "contract": "nirs4all.python.pipeline_runner.retrain",
-            "capability": "legacy_retrain",
         },
     },
 }
@@ -174,10 +159,11 @@ def preflight_retrain(
             plugin=plugin_name,
             unsupported_capability="implicit_legacy_fallback",
             reason="retrain does not permit allow_fallback=True",
-            mitigation="select engine='legacy' explicitly during the ADR-24 rollback window",
+            mitigation="use an available controller without fallback",
         )
 
     if plugin_name is not None:
+        resolve_engine(engine)
         if engine is not None:
             return RetrainCapabilityDecision(
                 mode=mode_name,
@@ -227,10 +213,7 @@ def preflight_retrain(
             plugin=plugin_name,
             unsupported_capability="retrain_plugin",
             reason=f"the explicitly selected retrain plugin {plugin_name!r} cannot execute retrain(mode={mode_name!r})",
-            mitigation=(
-                f"select plugin={PYTHON_LIBRARY_RETRAIN_PLUGIN!r} for transfer, "
-                "or select engine='legacy' explicitly during the rollback window"
-            ),
+            mitigation=(f"select plugin={PYTHON_LIBRARY_RETRAIN_PLUGIN!r} for transfer, or use an available controller without fallback"),
         )
 
     selected_engine = resolve_engine(engine)
@@ -240,20 +223,6 @@ def preflight_retrain(
     # while an omitted selector selects the qualified DAG-ML implementation.
     if engine is None and selected_engine == "native" and "N4A_ENGINE" not in os.environ:
         selected_engine = "dag-ml"
-    if selected_engine == "legacy":
-        record = RETRAIN_CAPABILITIES_V1[mode_name]["legacy"]
-        return RetrainCapabilityDecision(
-            mode=mode_name,
-            requested_engine=selected_engine,
-            lane="legacy",
-            executable=True,
-            contract=str(record["contract"]),
-            plugin=None,
-            unsupported_capability=None,
-            reason=None,
-            mitigation=None,
-        )
-
     lane: RetrainLane = "dag-ml" if selected_engine == "dag-ml" else "native"
     record = RETRAIN_CAPABILITIES_V1[mode_name][lane]
     if bool(record["executable"]) and session_present:
@@ -266,7 +235,7 @@ def preflight_retrain(
             plugin=None,
             unsupported_capability="native_retrain_session",
             reason="native retrain cannot share a legacy PipelineRunner Session",
-            mitigation="omit session for the native bundle replay, or select engine='legacy' explicitly",
+            mitigation="omit session for the native bundle replay",
         )
     if bool(record["executable"]):
         return RetrainCapabilityDecision(
@@ -296,7 +265,7 @@ def preflight_retrain(
         plugin=None,
         unsupported_capability=str(record["capability"]),
         reason=f"engine={selected_engine!r} cannot execute retrain(mode={mode_name!r}): {detail}",
-        mitigation="select a callable retrain plugin when available, or select engine='legacy' explicitly",
+        mitigation="select a callable retrain plugin when available",
     )
 
 

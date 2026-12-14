@@ -9,8 +9,8 @@ from sklearn.cross_decomposition import PLSRegression
 from sklearn.model_selection import ShuffleSplit
 from sklearn.preprocessing import MinMaxScaler
 
-import nirs4all
 from nirs4all.operators.transforms import StandardNormalVariate
+from tests import _legacy_oracle
 
 # Get path to sample data relative to project root
 SAMPLE_DATA_PATH = Path(__file__).parent.parent.parent.parent / "examples" / "sample_data" / "regression"
@@ -36,7 +36,7 @@ def test_binary_sampler_basic():
         },
     ]
 
-    result = nirs4all.run(
+    result = _legacy_oracle.run(
         pipeline=pipeline,
         dataset=str(SAMPLE_DATA_PATH),
         engine="legacy",
@@ -68,8 +68,8 @@ def test_binary_sampler_with_seed():
         },
     ]
 
-    result1 = nirs4all.run(pipeline=pipeline, dataset=str(SAMPLE_DATA_PATH), engine="legacy", verbose=0)
-    result2 = nirs4all.run(pipeline=pipeline, dataset=str(SAMPLE_DATA_PATH), engine="legacy", verbose=0)
+    result1 = _legacy_oracle.run(pipeline=pipeline, dataset=str(SAMPLE_DATA_PATH), engine="legacy", verbose=0)
+    result2 = _legacy_oracle.run(pipeline=pipeline, dataset=str(SAMPLE_DATA_PATH), engine="legacy", verbose=0)
 
     # Results should be similar (not necessarily identical due to sklearn randomness)
     assert abs(result1.best_score - result2.best_score) < 0.1
@@ -96,7 +96,7 @@ def test_binary_sampler_multiphase():
         },
     ]
 
-    result = nirs4all.run(
+    result = _legacy_oracle.run(
         pipeline=pipeline,
         dataset=str(SAMPLE_DATA_PATH),
         engine="legacy",
@@ -127,7 +127,7 @@ def test_binary_sampler_grouped_approach():
         },
     ]
 
-    result = nirs4all.run(
+    result = _legacy_oracle.run(
         pipeline=pipeline,
         dataset=str(SAMPLE_DATA_PATH),
         engine="legacy",
@@ -159,7 +159,7 @@ def test_binary_sampler_with_categorical():
         },
     ]
 
-    result = nirs4all.run(
+    result = _legacy_oracle.run(
         pipeline=pipeline,
         dataset=str(SAMPLE_DATA_PATH),
         engine="legacy",

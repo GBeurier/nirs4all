@@ -30,6 +30,7 @@ from nirs4all.pipeline.bundle.loader import BundleLoader
 from nirs4all.pipeline.config.context import ExecutionPhase
 from nirs4all.pipeline.dagml.auto_transfer import DagMLAutoTransferPreprocessor, transfer_selection_metadata
 from nirs4all.pipeline.dagml.host_container import open_n4a_source
+from tests import _legacy_oracle
 
 from ._dagml_cli import dagml_cli_path
 
@@ -183,7 +184,7 @@ def test_production_run_refuses_incomplete_selection_before_model_fit(transfer_v
     dataset.add_samples(target, {"partition": "test"})
     dataset.add_targets(np.arange(len(source) + len(target), dtype=float).reshape(-1, 1))
     with pytest.raises(Exception, match=message):  # noqa: PT011 -- engine envelopes preserve the original candidate failure
-        nirs4all.run(
+        (_legacy_oracle.run if engine=="legacy" else nirs4all.run)(
             [{"auto_transfer_preproc": {"preset": "fast", "verbose": 0}}, PLSRegression(3)],
             dataset, engine=engine, allow_fallback=False, workspace_path=tmp_path / engine,
             save_artifacts=False, save_charts=False, verbose=0,
@@ -318,7 +319,7 @@ def test_parallel_variants_propagate_real_candidate_failure_with_records(transfe
     """The real loky boundary must retain an error whose text names n_components."""
     pipeline = [{"_or_": [_invalid_pca_selection(), {"auto_transfer_preproc": {"preset": "fast", "verbose": 0}}]}, PLSRegression(3)]
     with pytest.raises(TransferSelectionError, match="n_components") as error:
-        nirs4all.run(
+        _legacy_oracle.run(
             pipeline, _candidate_failure_dataset(transfer_views), engine="legacy", n_jobs=2,
             refit=False, workspace_path=tmp_path, save_artifacts=False, save_charts=False, verbose=0,
         )
@@ -337,7 +338,7 @@ def test_continue_on_error_cannot_publish_partial_pipeline_after_candidate_failu
 
     monkeypatch.setattr(PLSRegression, "fit", forbidden_fit)
     with pytest.raises(TransferSelectionError, match="n_components") as error:
-        nirs4all.run(
+        _legacy_oracle.run(
             [{"_or_": [_invalid_pca_selection()]}, PLSRegression(3)], _candidate_failure_dataset(transfer_views),
             engine="legacy", continue_on_error=True, workspace_path=tmp_path,
             save_artifacts=False, save_charts=False, verbose=0,
@@ -393,7 +394,7 @@ def test_refit_candidate_failure_cannot_return_successful_cv_result(transfer_vie
     else:
         pipeline.append(PLSRegression(3))
     with pytest.raises(TransferSelectionError, match=_SG_FAILURE) as error:
-        nirs4all.run(
+        _legacy_oracle.run(
             pipeline,
             _candidate_failure_dataset(transfer_views), engine="legacy", refit=True,
             workspace_path=tmp_path, save_charts=False, verbose=0,
@@ -412,7 +413,7 @@ def test_declared_generation_failure_cannot_be_skipped_with_continue_on_error(tr
     monkeypatch.setattr(PLSRegression, "fit", forbidden_fit)
     config = {"preset": "balanced", "verbose": 0, "preprocessing_spec": {"_or_": [StandardScaler(), PCA(n_components=3)]}}
     with pytest.raises(TransferSelectionError) as error:
-        nirs4all.run(
+        _legacy_oracle.run(
             [{"auto_transfer_preproc": config}, PLSRegression(3)], _candidate_failure_dataset(transfer_views),
             engine="legacy", continue_on_error=True, workspace_path=tmp_path,
             save_artifacts=False, save_charts=False, verbose=0,
@@ -445,7 +446,7 @@ def test_invalid_serialized_candidate_cannot_be_skipped(transfer_views, tmp_path
     # selector exists. Legacy also reaches its guarded step-parser boundary.
     expected_error = TransferSelectionError if engine == "legacy" else ValueError
     with pytest.raises(expected_error, match="bogus") as error:
-        nirs4all.run(pipeline, dataset, engine=engine, continue_on_error=True, workspace_path=tmp_path / engine, verbose=0)
+        (_legacy_oracle.run if engine=="legacy" else nirs4all.run)(pipeline, dataset, engine=engine, continue_on_error=True, workspace_path=tmp_path / engine, verbose=0)
     assert not fitted
     if engine == "legacy":
         assert error.value.candidate_records[0].stage == "specification"
@@ -537,7 +538,7 @@ def test_real_generated_selection_pipeline_and_archive_preserve_recipes(transfer
     dataset = _candidate_failure_dataset(transfer_views)
     config = {"preset": "fast", "top_k": top_k, "use_augmentation": use_augmentation, "verbose": 0,
               "preprocessing_spec": {"_or_": [StandardScaler(with_mean=False), StandardScaler(with_std=False)]}}
-    with nirs4all.run(
+    with (_legacy_oracle.run if engine=="legacy" else nirs4all.run)(
         [{"auto_transfer_preproc": config}, PLSRegression(3)], dataset, engine=engine,
         workspace_path=tmp_path / "workspace", save_artifacts=True, save_charts=False, refit=False, verbose=0,
     ) as result:
@@ -552,7 +553,7 @@ def test_real_generated_selection_pipeline_and_archive_preserve_recipes(transfer
 
     monkeypatch.setattr(TransferPreprocessingSelector, "fit", forbidden_fit)
     monkeypatch.setattr(StandardScaler, "fit", forbidden_fit)
-    replay = nirs4all.predict(archive, dataset.x({"partition": "test"}), engine=engine, verbose=0)
+    replay = (_legacy_oracle.predict if engine=="legacy" else nirs4all.predict)(archive, dataset.x({"partition": "test"}), engine=engine, verbose=0)
     np.testing.assert_allclose(np.asarray(replay.y_pred).ravel(), expected, rtol=1e-5, atol=1e-8)
 
 
@@ -659,7 +660,7 @@ def test_real_inplace_augmentation_selects_trains_and_replays_without_mutation(t
         train_parts.append(scaler.transform(raw_train.copy()))
         test_parts.append(scaler.transform(raw_test.copy()))
     expected = Ridge(alpha=1.7).fit(np.hstack(train_parts), y_train).predict(np.hstack(test_parts)).ravel()
-    with nirs4all.run(
+    with (_legacy_oracle.run if engine=="legacy" else nirs4all.run)(
         [{"auto_transfer_preproc": config}, Ridge(alpha=1.7)], dataset, engine=engine,
         workspace_path=tmp_path / "workspace", save_artifacts=True, save_charts=False, refit=False, verbose=0,
     ) as result:
@@ -674,7 +675,7 @@ def test_real_inplace_augmentation_selects_trains_and_replays_without_mutation(t
     monkeypatch.setattr(TransferPreprocessingSelector, "fit", forbidden_fit)
     monkeypatch.setattr(StandardScaler, "fit", forbidden_fit)
     heldout = raw_test.copy()
-    actual = np.asarray(nirs4all.predict(archive, heldout, engine=engine, verbose=0).y_pred).ravel()
+    actual = np.asarray((_legacy_oracle.predict if engine=="legacy" else nirs4all.predict)(archive, heldout, engine=engine, verbose=0).y_pred).ravel()
     np.testing.assert_allclose(actual, expected, rtol=1e-5, atol=1e-8)
     np.testing.assert_array_equal(heldout, raw_test)
 

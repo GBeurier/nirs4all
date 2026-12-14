@@ -16,10 +16,11 @@ import pytest
 from nirs4all.api.predict import predict
 from nirs4all.api.result import PredictResult
 from nirs4all.api.retrain import retrain
-from nirs4all.api.session import Session, SessionClosedError, load_session
+from nirs4all.api.session import Session, load_session
 from nirs4all.pipeline.bundle.loader import BundleLoader as RealBundleLoader
 from nirs4all.pipeline.dagml import host_container as host
 from nirs4all.pipeline.dagml.rt import RtError
+from tests import _legacy_oracle
 
 
 class RecordingFile:
@@ -174,44 +175,21 @@ def test_legacy_predict_passes_loader_and_releases_source_after_runner(storage, 
             calls.append("runner closed")
 
     monkeypatch.setattr("nirs4all.pipeline.bundle.BundleLoader", BorrowedLoader)
-    module = importlib.import_module("nirs4all.api.predict")
-    monkeypatch.setattr(module, "PipelineRunner", Runner)
+    monkeypatch.setattr(_legacy_oracle, "PipelineRunner", Runner)
     if fail:
         with pytest.raises(ValueError, match="prediction refusal"):
-            predict(path, [[1.0]], engine="legacy")
+            _legacy_oracle.predict(path, [[1.0]], engine="legacy")
     else:
-        assert predict(path, [[1.0]], engine="legacy").y_pred.tolist() == [3.0]
+        assert _legacy_oracle.predict(path, [[1.0]], engine="legacy").y_pred.tolist() == [3.0]
     assert calls[-1] == "runner closed" and calls[0].close_calls == 1
     assert len(opened) == 1 and opened[0].close_calls == 1
 
 
-def test_legacy_session_retains_the_same_loader_through_prediction_and_close(storage, monkeypatch):
-    path, state, opened = storage
-    state["manifest"] = {"bundle_format_version": "1.0"}
-    monkeypatch.setattr("nirs4all.pipeline.bundle.BundleLoader", BorrowedLoader)
-    session = load_session(path, engine="legacy")
-    loader = session._bundle_loader
-    assert isinstance(loader, BorrowedLoader) and not opened[0].closed
-    seen: list[Any] = []
-
-    class Runner:
-        def predict(self, *, prediction_obj, **kwargs):
-            seen.append(prediction_obj)
-            assert prediction_obj is loader and not opened[0].closed
-            return np.array([4.0]), SimpleNamespace()
-
-        def close(self):
-            assert not opened[0].closed
-
-    session._runner = Runner()
-    session.predict([[1.0]], engine="legacy")
-    session.predict([[2.0]], engine="legacy")
-    assert seen == [loader, loader] and len(opened) == 1
-    session.close()
-    session.close()
-    assert loader.close_calls == 1 and opened[0].close_calls == 1
-    with pytest.raises(SessionClosedError):
-        session.predict([[3.0]])
+def test_retired_session_refuses_before_opening_a_source(storage):
+    path, _, opened = storage
+    with pytest.raises(ValueError, match="retired"):
+        load_session(path, engine="legacy")
+    assert not opened
 
 
 @pytest.mark.parametrize("fail", [False, True])
@@ -350,10 +328,10 @@ def test_attached_conformal_recursion_reuses_the_same_source(storage, monkeypatc
             assert not opened[0].closed
 
     monkeypatch.setattr("nirs4all.pipeline.bundle.BundleLoader", BorrowedLoader)
-    monkeypatch.setattr(importlib.import_module("nirs4all.api.predict"), "PipelineRunner", Runner)
+    monkeypatch.setattr(_legacy_oracle,"PipelineRunner",Runner)
     monkeypatch.setattr("nirs4all.pipeline.dagml.conformal_store.load_conformal_result_archive", load)
     monkeypatch.setattr(importlib.import_module("nirs4all.api.calibrate"), "predict_calibrated", apply)
-    result = predict(path, {"X": [[1.0]], "sample_ids": ["sample.one"]}, engine="legacy", coverage=0.9)
+    result = _legacy_oracle.predict(path, {"X": [[1.0]], "sample_ids": ["sample.one"]}, engine="legacy", coverage=0.9)
     assert result.interval_coverages == (0.9,)
     assert len(opened) == 1 and opened[0].close_calls == 1
 

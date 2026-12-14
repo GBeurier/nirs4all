@@ -10,11 +10,11 @@ from sklearn.linear_model import LogisticRegression
 from sklearn.model_selection import StratifiedKFold
 from sklearn.preprocessing import StandardScaler
 
-import nirs4all
 from nirs4all.data.dataset import SpectroDataset
 from nirs4all.operators.models import MetaModel
 from nirs4all.pipeline.bundle import BundleLoader
 from nirs4all.pipeline.storage.workspace_store import WorkspaceStore
+from tests import _legacy_oracle
 
 
 @pytest.mark.parametrize("n_classes", [2, 3])
@@ -44,7 +44,7 @@ def test_probability_stacking_final_cold_labels_probabilities_and_vocabulary(tmp
     merge = {"predictions": {"branches": [0, 1], "proba": True}} if mode == "global" else {"predictions": selections}
     steps += [{"merge": merge}, {"model": LogisticRegression(C=.3), "name": "FINAL"}]
     workspace = tmp_path / "workspace"
-    with nirs4all.run(steps, dataset, engine="legacy", refit=True, workspace_path=workspace,
+    with _legacy_oracle.run(steps, dataset, engine="legacy", refit=True, workspace_path=workspace,
                       save_charts=False, save_artifacts=True, verbose=0) as result:
         final = next(row for row in result.predictions.filter_predictions(load_arrays=True)
                      if row["model_name"] == "FINAL" and str(row["fold_id"]) == "final" and row["partition"] == "test")

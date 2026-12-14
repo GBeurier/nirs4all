@@ -11,6 +11,8 @@ from sklearn.model_selection import KFold
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
+from tests import _legacy_oracle
+
 from ._datasets import dataset_path
 
 
@@ -36,7 +38,7 @@ def test_single_fold_file_with_existing_test_keeps_validation_and_test(
     fold_file = tmp_path / "one_fold.json"
     fold_file.write_text(json.dumps([{"train": list(range(12, 24)), "val": list(range(12))}]), encoding="utf-8")
     pipeline = [{"split": str(fold_file)}, Ridge()]
-    legacy = nirs4all.run(pipeline, (x, y, {"train": 24}), engine="legacy", refit=False,
+    legacy = _legacy_oracle.run(pipeline, (x, y, {"train": 24}), engine="legacy", refit=False,
                           workspace_path=tmp_path / "legacy", save_artifacts=False, save_charts=False, verbose=0)
     native = nirs4all.run(pipeline, (x, y, {"train": 24}), engine="dag-ml", allow_fallback=False, refit=False,
                           workspace_path=tmp_path / mechanism, save_artifacts=False, save_charts=False, verbose=0)
@@ -85,7 +87,7 @@ def test_fold_file_formats_keep_native_cv_and_test_rows(tmp_path, monkeypatch, m
         contents = "\n".join(",".join(map(str, rows)) for rows in (second, first, first, second)) + "\n"
     fold_file.write_text(contents, encoding="utf-8")
     pipeline = [{"split": str(fold_file)}, Ridge(alpha=0.5)]
-    legacy = nirs4all.run(pipeline, (X, y, {"train": 24}), engine="legacy", refit=False,
+    legacy = _legacy_oracle.run(pipeline, (X, y, {"train": 24}), engine="legacy", refit=False,
                           save_artifacts=False, save_charts=False, verbose=0, workspace_path=tmp_path / "legacy")
     native = nirs4all.run(pipeline, (X, y, {"train": 24}), engine="dag-ml", allow_fallback=False,
                           refit=False, save_artifacts=False, save_charts=False, verbose=0,
@@ -128,7 +130,7 @@ def test_fold_file_filters_a_small_number_of_unknown_sample_ids(tmp_path, monkey
     fold_file = tmp_path / "folds.json"
     fold_file.write_text(json.dumps(folds), encoding="utf-8")
     pipeline = [{"split": str(fold_file)}, Ridge()]
-    legacy = nirs4all.run(
+    legacy = _legacy_oracle.run(
         pipeline, (x, y), engine="legacy", refit=False,
         workspace_path=tmp_path / "legacy", save_artifacts=False, save_charts=False, verbose=0,
     )
@@ -193,7 +195,7 @@ def test_single_fold_file_augments_only_its_training_partition(tmp_path, monkeyp
                                   "count": 1, "selection": "all", "random_state": 42}},
         {"split": str(fold_file)}, Ridge(alpha=0.5),
     ]
-    legacy = nirs4all.run(pipeline, (X, y), engine="legacy", refit=False,
+    legacy = _legacy_oracle.run(pipeline, (X, y), engine="legacy", refit=False,
                           save_artifacts=False, save_charts=False, verbose=0, workspace_path=tmp_path / "legacy")
     native = nirs4all.run(pipeline, (X, y), engine="dag-ml", allow_fallback=False, refit=False,
                           save_artifacts=False, save_charts=False, verbose=0, workspace_path=tmp_path / "native")
@@ -231,7 +233,7 @@ def test_cv_test_fold_and_ensemble_parity(tmp_path, monkeypatch, mechanism: str,
     monkeypatch.setenv("N4A_DAGML_INPROCESS", "0" if mechanism == "subprocess" else "1")
     pipeline = [KFold(2, shuffle=True, random_state=0), Ridge(alpha=0.5)]
     source = dataset_path("regression")
-    legacy = nirs4all.run(pipeline, source, engine="legacy", refit=refit, save_artifacts=False,
+    legacy = _legacy_oracle.run(pipeline, source, engine="legacy", refit=refit, save_artifacts=False,
                           save_charts=False, verbose=0, workspace_path=tmp_path / "legacy")
     native = nirs4all.run(pipeline, source, engine="dag-ml", refit=refit, save_artifacts=False,
                           save_charts=False, verbose=0, workspace_path=tmp_path / "native")
@@ -277,7 +279,7 @@ def test_fold_file_with_existing_test_keeps_fold_estimator_test_scores(tmp_path,
         {"train": ids[:midpoint], "val": ids[midpoint:]},
     ]), encoding="utf-8")
     pipeline = [{"split": str(fold_file)}, *([StandardScaler()] if preprocessing else []), Ridge(alpha=0.5)]
-    legacy = nirs4all.run(pipeline, dataset, engine="legacy", refit=False, save_artifacts=False,
+    legacy = _legacy_oracle.run(pipeline, dataset, engine="legacy", refit=False, save_artifacts=False,
                           save_charts=False, verbose=0, workspace_path=tmp_path / "legacy")
     native = nirs4all.run(pipeline, dataset, engine="dag-ml", refit=False, save_artifacts=False,
                           save_charts=False, verbose=0, workspace_path=tmp_path / "native")

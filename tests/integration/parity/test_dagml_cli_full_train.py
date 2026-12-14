@@ -20,6 +20,7 @@ from nirs4all.data.config import DatasetConfigs
 from nirs4all.pipeline.dagml.full_train import NoSplitEvaluationWarning
 from nirs4all.pipeline.dagml.host_container import BUNDLE_MANIFEST_MEMBER, open_n4a_source
 from nirs4all.pipeline.dagml.rt import RtError
+from tests import _legacy_oracle
 from tests.unit.pipeline.dagml.host_container_helpers import reseal_host_member
 
 from ._datasets import dataset_path
@@ -111,7 +112,7 @@ def test_no_splitter_cli_by_source_auto_matches_independent_source_models(tmp_pa
         }}},
         {"merge": "auto"},
     ]
-    legacy = nirs4all.run(pipeline, path, engine="legacy", save_artifacts=False, verbose=0)
+    legacy = _legacy_oracle.run(pipeline, path, engine="legacy", save_artifacts=False, verbose=0)
     assert legacy.num_predictions > 0
     results = []
     for mode in ("1", "0"):
@@ -242,7 +243,7 @@ def test_no_splitter_cli_by_source_auto_matches_independent_source_models(tmp_pa
             atol=1e-4,
         )
         assert public_selected.metadata["selected_output"] == output_ids[1]
-        with pytest.raises(RtError, match="independent source predictions"):
+        with pytest.raises(ValueError, match="unsupported dag-ml export compatibility"):
             result.export(tmp_path / f"legacy_refit_{mode}.n4a", compatibility="legacy-refit")
         selected = next(row for row in rows if row["branch_name"] == source_names[1])
         selected_archive = tmp_path / f"by_source_selected_{mode}.n4a"
@@ -269,7 +270,6 @@ def test_no_splitter_cli_by_source_auto_matches_independent_source_models(tmp_pa
 @pytest.mark.parametrize("with_preprocessing", [False, True])
 def test_legacy_by_source_auto_exports_selected_fitted_model_cold(tmp_path, with_preprocessing: bool) -> None:
     """Default-best and explicit-source exports retain real source-local fitted state."""
-    import nirs4all
     from nirs4all.pipeline.storage.workspace_store import WorkspaceStore
 
     from .test_dagml_cli_runner import _two_source_distinct_dataset
@@ -286,7 +286,7 @@ def test_legacy_by_source_auto_exports_selected_fitted_model_cold(tmp_path, with
         }}},
         {"merge": "auto"},
     ]
-    legacy = nirs4all.run(
+    legacy = _legacy_oracle.run(
         pipeline, dataset, engine="legacy", workspace_path=tmp_path / "workspace",
         save_charts=False, verbose=0,
     )
@@ -357,7 +357,7 @@ def test_no_splitter_cli_by_metadata_concat_matches_legacy_and_archive(tmp_path,
         {"branch": {"by_metadata": "group", "steps": [{"model": Ridge(alpha=1.0)}]}},
         {"merge": "concat"},
     ]
-    legacy = nirs4all.run(pipeline, path, engine="legacy", save_artifacts=False, verbose=0)
+    legacy = _legacy_oracle.run(pipeline, path, engine="legacy", save_artifacts=False, verbose=0)
     results = []
     for mode in ("1", "0"):
         monkeypatch.setenv("N4A_DAGML_INPROCESS", mode)
@@ -388,5 +388,5 @@ def test_no_splitter_cli_by_metadata_concat_matches_legacy_and_archive(tmp_path,
         native_train = next(row for row in result.predictions.filter_predictions(load_arrays=True) if row["partition"] == "train")
         np.testing.assert_allclose(np.asarray(native_train["y_pred"]).ravel(), expected_train, atol=1e-6)
     archive = results[-1].export(tmp_path / "cli_by_metadata_full_train.n4a")
-    replay = nirs4all.predict(archive, {"X": x_test, "metadata": {"group": test_groups}}, engine="legacy")
+    replay = _legacy_oracle.predict(archive, {"X": x_test, "metadata": {"group": test_groups}}, engine="legacy")
     np.testing.assert_allclose(np.asarray(replay.y_pred).ravel(), expected, atol=1e-6)

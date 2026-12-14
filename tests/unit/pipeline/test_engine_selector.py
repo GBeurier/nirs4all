@@ -28,8 +28,10 @@ def test_defaults_to_native(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_explicit_legacy_case_insensitive() -> None:
-    assert resolve_engine("legacy") == "legacy"
-    assert resolve_engine("  LEGACY  ") == "legacy"
+    with pytest.raises(ExecutionProfileError):
+        resolve_engine("legacy")
+    with pytest.raises(ExecutionProfileError):
+        resolve_engine("  LEGACY  ")
 
 
 def test_env_var_is_read(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -39,7 +41,8 @@ def test_env_var_is_read(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def test_explicit_arg_beats_env(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv(ENGINE_ENV_VAR, "dag-ml")
-    assert resolve_engine("legacy") == "legacy"
+    with pytest.raises(ExecutionProfileError):
+        resolve_engine("legacy")
 
 
 def test_dagml_engine_resolves() -> None:
@@ -49,8 +52,10 @@ def test_dagml_engine_resolves() -> None:
 
 
 def test_dual_engine_resolves_for_strict_run_dispatch() -> None:
-    assert resolve_engine("dual") == "dual"
-    assert resolve_engine("  DUAL  ") == "dual"
+    with pytest.raises(ExecutionProfileError):
+        resolve_engine("dual")
+    with pytest.raises(ExecutionProfileError):
+        resolve_engine("  DUAL  ")
 
 
 def test_unknown_engine_rejected() -> None:
@@ -91,7 +96,8 @@ def test_strict_profile_refuses_legacy_fallback() -> None:
 
 
 def test_rollback_profile_retains_only_explicit_legacy() -> None:
-    assert resolve_engine("legacy") == "legacy"
+    with pytest.raises(ExecutionProfileError):
+        resolve_engine("legacy")
     with pytest.raises(ExecutionProfileError) as caught:
         resolve_engine("native", allow_fallback=True)
     assert caught.value.code == "legacy_fallback_forbidden"
@@ -180,12 +186,10 @@ def test_predict_defaults_to_core_v2_and_legacy_archive_refuses_without_runner(
     assert caught.value.unsupported_capability == "legacy_archive_conversion_required"
 
 
-def test_predict_explicit_legacy_remains_available(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_predict_explicit_legacy_is_retired() -> None:
     predict_module = importlib.import_module("nirs4all.api.predict")
-    sentinel = object()
-    monkeypatch.setattr(predict_module, "_predict_from_model", lambda **_kwargs: sentinel)
-
-    assert predict_module.predict(model={"model": "legacy"}, data=object(), engine="legacy") is sentinel
+    with pytest.raises(ExecutionProfileError):
+        predict_module.predict(model={"model": "legacy"}, data=object(), engine="legacy")
 
 
 def test_legacy_session_prediction_requires_explicit_selector_before_runner(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -58,7 +58,7 @@ def test_general_lane_validates_backend_before_loading_model(monkeypatch):
 
 @pytest.mark.parametrize("options", [{"explainer_backend": "methods"}, {"group_ranges": [(0, 2)]}])
 def test_legacy_lane_refuses_methods_backend(options):
-    with pytest.raises(ValueError, match="only on the general explain lane"):
+    with pytest.raises(ValueError, match="retired"):
         explain({"model_name": "PLS"}, np.zeros((2, 2)), engine="legacy", plots_visible=False, **options)
 
 

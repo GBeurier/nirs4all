@@ -7,6 +7,7 @@ import pytest
 
 from nirs4all.controllers.data.resampler import ResamplerController
 from nirs4all.operators.transforms import Resampler
+from tests import _legacy_oracle
 
 
 @pytest.mark.parametrize("n_sources", [1, 2])
@@ -20,7 +21,6 @@ def test_audit_local_minor_resampling_never_dumps_matrices(tmp_path, n_sources, 
     from sklearn.linear_model import Ridge
     from sklearn.model_selection import KFold
 
-    import nirs4all
     from nirs4all.data import SpectroDataset
 
     wavelengths = np.array([1000., 1250., 1500., 1750., 2000.])
@@ -39,7 +39,7 @@ def test_audit_local_minor_resampling_never_dumps_matrices(tmp_path, n_sources, 
         csv_paths[0].parent.mkdir(parents=True)
         for path in csv_paths:
             path.write_bytes(previous)
-    with nirs4all.run([Resampler(target_wavelengths=target, method="linear"), KFold(2), Ridge()],
+    with _legacy_oracle.run([Resampler(target_wavelengths=target, method="linear"), KFold(2), Ridge()],
                      dataset, engine="legacy", workspace_path=workspace,
                      save_artifacts=save_artifacts, save_charts=False, verbose=0) as result:
         assert result.predictions.num_predictions > 0

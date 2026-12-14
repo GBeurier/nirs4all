@@ -9,6 +9,7 @@ from sklearn.neighbors import NeighborhoodComponentsAnalysis
 from sklearn.preprocessing import StandardScaler, TargetEncoder
 
 from nirs4all.controllers.transforms.transformer import TransformerMixinController
+from tests import _legacy_oracle
 
 
 @pytest.mark.parametrize("operator", [
@@ -43,12 +44,11 @@ def test_opaque_score_callback_still_receives_targets():
 
 @pytest.mark.parametrize("selector", [{"class": "sklearn.feature_selection.SelectFdr"}, SequentialFeatureSelector(Ridge(), n_features_to_select=2, cv=2)])
 def test_real_pipeline_passes_training_targets_to_selector(tmp_path, selector):
-    import nirs4all
 
     rng = np.random.default_rng(88)
     X = rng.normal(size=(40, 5))
     y = (X[:, 0] > 0).astype(int)
-    with nirs4all.run([selector, RidgeClassifier()], (X, y, {"train": 32}), engine="legacy",
+    with _legacy_oracle.run([selector, RidgeClassifier()], (X, y, {"train": 32}), engine="legacy",
                      workspace_path=tmp_path, verbose=0, save_charts=False, refit=False) as result:
         predictions = result.predictions.filter_predictions(partition="test", load_arrays=True)
         assert predictions

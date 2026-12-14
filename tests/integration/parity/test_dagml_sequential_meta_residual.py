@@ -8,6 +8,7 @@ from sklearn.model_selection import KFold
 import nirs4all
 from nirs4all.operators.models import MetaModel
 from nirs4all.operators.models.residual import ResidualModel
+from tests import _legacy_oracle
 
 
 @pytest.mark.parity
@@ -23,7 +24,7 @@ def test_legacy_residual_checkpoint_is_independent_of_preceding_meta(tmp_path) -
             {"model": MetaModel(model=Ridge(alpha=alpha))},
             {"model": ResidualModel(base=Ridge(), learner=Ridge(), gate=False)},
         ]
-        result = nirs4all.run(
+        result = _legacy_oracle.run(
             pipeline, (features, targets), engine="legacy", refit=False,
             workspace_path=tmp_path / f"legacy_{alpha}", save_artifacts=False,
             save_charts=False, verbose=0,
@@ -55,7 +56,7 @@ def test_legacy_residual_cannot_supply_a_named_meta_source(tmp_path) -> None:
         {"model": MetaModel(model=Ridge(), source_models=["Residual_Ridge+Ridge"], name="second")},
     ]
     with pytest.raises(RuntimeError, match="missing source model dependencies"):
-        nirs4all.run(
+        _legacy_oracle.run(
             pipeline, (features, targets), engine="legacy", refit=False,
             workspace_path=tmp_path / "legacy", save_artifacts=False,
             save_charts=False, verbose=0,
@@ -84,7 +85,7 @@ def test_sequential_meta_then_residual_runs_with_native_nested_oof(tmp_path, mon
         {"model": MetaModel(model=Ridge())},
         {"residual" if residual_keyword else "model": ResidualModel(base=Ridge(), learner=Ridge(), gate=False)},
     ]
-    legacy = nirs4all.run(
+    legacy = _legacy_oracle.run(
         pipeline, (features, targets), engine="legacy", refit=False,
         workspace_path=tmp_path / "legacy", save_artifacts=False, save_charts=False, verbose=0,
     )

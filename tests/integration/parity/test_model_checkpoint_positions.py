@@ -10,6 +10,7 @@ from sklearn.preprocessing import MinMaxScaler, StandardScaler
 import nirs4all
 from nirs4all.data.dataset import SpectroDataset
 from nirs4all.operators.filters.y_outlier import YOutlierFilter
+from tests import _legacy_oracle
 
 from ._dagml_cli import dagml_cli_path
 
@@ -77,7 +78,7 @@ def test_two_model_checkpoints_preserve_final_predictions_and_archive(tmp_path, 
     """Both model identities survive; each final prediction agrees with legacy."""
     _transport(mechanism, monkeypatch)
     legacy_data, x_test, _ = _dataset()
-    legacy = nirs4all.run(_pipeline(stage), legacy_data, engine="legacy", allow_fallback=False,
+    legacy = _legacy_oracle.run(_pipeline(stage), legacy_data, engine="legacy", allow_fallback=False,
                           workspace_path=tmp_path / "legacy", save_artifacts=False, save_charts=False, verbose=0)
     native_data, _, _ = _dataset()
     native = nirs4all.run(_pipeline(stage), native_data, engine="dag-ml", allow_fallback=False,
@@ -115,7 +116,7 @@ def test_exclusion_between_model_checkpoints_preserves_original_folds_and_refits
     """The first model uses all rows; the second retains its original fold sides after exclusion."""
     _transport(mechanism, monkeypatch)
     legacy_data, x_test, _ = _dataset(outlier=True)
-    legacy = nirs4all.run(_pipeline("exclude"), legacy_data, engine="legacy", allow_fallback=False,
+    legacy = _legacy_oracle.run(_pipeline("exclude"), legacy_data, engine="legacy", allow_fallback=False,
                           workspace_path=tmp_path / "legacy", save_artifacts=False, save_charts=False, verbose=0)
     native_data, _, _ = _dataset(outlier=True)
     native = nirs4all.run(_pipeline("exclude"), native_data, engine="dag-ml", allow_fallback=False,
@@ -153,7 +154,7 @@ def test_model_checkpoint_before_duplication_branch_replays_selected_native_prod
     """One DAG retains a pre-branch model and both branch models through REFIT and archive."""
     _transport(mechanism, monkeypatch)
     legacy_data, x_test, _ = _dataset()
-    legacy = nirs4all.run(_pipeline("branch"), legacy_data, engine="legacy", allow_fallback=False,
+    legacy = _legacy_oracle.run(_pipeline("branch"), legacy_data, engine="legacy", allow_fallback=False,
                           workspace_path=tmp_path / "legacy", save_artifacts=False, save_charts=False, verbose=0)
     native_data, _, _ = _dataset()
     native = nirs4all.run(_pipeline("branch"), native_data, engine="dag-ml", allow_fallback=False,
@@ -199,7 +200,7 @@ def test_model_checkpoint_inside_duplication_feature_merge_preserves_legacy_refi
     """Branch-local model refits and selected archive agree across the native transports."""
     _transport(mechanism, monkeypatch)
     legacy_data, x_test, _ = _dataset()
-    legacy = nirs4all.run(_pipeline("merge"), legacy_data, engine="legacy", allow_fallback=False,
+    legacy = _legacy_oracle.run(_pipeline("merge"), legacy_data, engine="legacy", allow_fallback=False,
                           workspace_path=tmp_path / "legacy", save_artifacts=False, save_charts=False, verbose=0)
     native_data, _, _ = _dataset()
     native = nirs4all.run(_pipeline("merge"), native_data, engine="dag-ml", allow_fallback=False,

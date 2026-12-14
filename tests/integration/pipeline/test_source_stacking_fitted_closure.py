@@ -10,9 +10,9 @@ from sklearn.linear_model import Ridge
 from sklearn.model_selection import KFold
 from sklearn.preprocessing import StandardScaler
 
-import nirs4all
 from nirs4all.data.dataset import SpectroDataset
 from nirs4all.pipeline.storage.workspace_store import WorkspaceStore
+from tests import _legacy_oracle
 
 
 def test_source_stacking_final_keeps_source_axes_prefixes_and_cold_predictions(tmp_path):
@@ -31,7 +31,7 @@ def test_source_stacking_final_keeps_source_axes_prefixes_and_cold_predictions(t
         "source_1": [PCA(n_components=2), {"model": Ridge(alpha=.8), "name": "B"}],
     }}}, {"merge": "predictions"}, {"model": Ridge(alpha=.1), "name": "META"}]
     workspace = tmp_path / "workspace"
-    with nirs4all.run(steps, dataset, engine="legacy", refit=True, workspace_path=workspace,
+    with _legacy_oracle.run(steps, dataset, engine="legacy", refit=True, workspace_path=workspace,
                       save_artifacts=True, save_charts=False, verbose=0) as result:
         rows = list(result.predictions.iter_entries())
         finals = [row for row in rows if str(row["fold_id"]) == "final"]

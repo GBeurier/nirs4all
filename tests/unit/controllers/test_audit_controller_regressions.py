@@ -10,7 +10,6 @@ from sklearn.linear_model import Ridge
 from sklearn.model_selection import KFold
 from sklearn.preprocessing import StandardScaler
 
-import nirs4all
 from nirs4all.controllers.data.branch import BranchController
 from nirs4all.controllers.data.merge import MergeController, detect_disjoint_branches
 from nirs4all.controllers.transforms.transformer import TransformerMixinController
@@ -21,6 +20,7 @@ from nirs4all.pipeline.config.context import ExecutionContext, RuntimeContext
 from nirs4all.pipeline.execution.executor import PipelineExecutor
 from nirs4all.pipeline.steps.step_runner import StepRunner
 from nirs4all.pipeline.storage.artifacts.artifact_registry import ArtifactRegistry
+from tests import _legacy_oracle
 
 
 def _context():
@@ -216,14 +216,14 @@ def test_tuple_preprocessing_artifacts_predict_and_export(tmp_path, preprocessin
     prediction_data = SpectroDataset("prediction")
     prediction_data.add_samples(X_test, {"partition": "test"}, headers=dataset.headers(0), header_unit=dataset.header_unit(0))
     prediction_data.add_targets(np.linspace(0.13, 0.83, len(X_test)))
-    with nirs4all.run([step, KFold(3), Ridge()], dataset, engine="legacy", workspace_path=tmp_path / "workspace",
+    with _legacy_oracle.run([step, KFold(3), Ridge()], dataset, engine="legacy", workspace_path=tmp_path / "workspace",
                       verbose=0, save_charts=False, refit=False) as result:
         best = result.best
         expected = result.predictions.filter_predictions(model_name=best["model_name"], partition="test", fold_id="avg", load_arrays=True)[0]["y_pred"]
-        predicted = nirs4all.predict(best, prediction_data, engine="legacy", workspace_path=tmp_path / "workspace", verbose=0)
+        predicted = _legacy_oracle.predict(best, prediction_data, engine="legacy", workspace_path=tmp_path / "workspace", verbose=0)
         np.testing.assert_allclose(predicted.y_pred.ravel(), expected.ravel(), rtol=1e-5, atol=1e-6)
         archive = result.export(tmp_path / "model.n4a")
-        replayed = nirs4all.predict(archive, prediction_data, engine="legacy", verbose=0)
+        replayed = _legacy_oracle.predict(archive, prediction_data, engine="legacy", verbose=0)
         np.testing.assert_allclose(replayed.y_pred.ravel(), expected.ravel(), rtol=1e-5, atol=1e-6)
 
 
@@ -254,7 +254,7 @@ def test_supervised_cv_is_fold_local_and_replays(tmp_path, refit, selector_kind,
         model = make_pipeline(StandardScaler(), clone(selector), StandardScaler(), Ridge()).fit(X[train], y[train])
         expected_oof[val] = model.predict(X[val])
         expected_test.append(model.predict(X[36:]))
-    with nirs4all.run(steps, dataset, engine="legacy", workspace_path=tmp_path / "workspace", verbose=0,
+    with _legacy_oracle.run(steps, dataset, engine="legacy", workspace_path=tmp_path / "workspace", verbose=0,
                       save_charts=False, refit=refit) as result:
         vals = result.predictions.filter_predictions(partition="val", load_arrays=True)
         for record in vals:
@@ -263,7 +263,7 @@ def test_supervised_cv_is_fold_local_and_replays(tmp_path, refit, selector_kind,
         archive = result.export(tmp_path / "supervised.n4a")
         expected = (make_pipeline(StandardScaler(), clone(selector), StandardScaler(), Ridge()).fit(X[:36], y[:36]).predict(X[36:])
                     if refit else np.mean(expected_test, axis=0))
-        predicted = nirs4all.predict(archive, X[36:], engine="legacy", verbose=0)
+        predicted = _legacy_oracle.predict(archive, X[36:], engine="legacy", verbose=0)
         np.testing.assert_allclose(predicted.y_pred.ravel(), expected, rtol=1e-5, atol=1e-6)
         # Exercise a trace-bearing bundle as well as index-based export replay.
         from types import SimpleNamespace
@@ -278,7 +278,7 @@ def test_supervised_cv_is_fold_local_and_replays(tmp_path, refit, selector_kind,
         loader.trace = SimpleNamespace(get_steps_up_to_model=lambda: trace_steps)
         np.testing.assert_allclose(loader.predict(X[36:]).ravel(), expected, rtol=1e-5, atol=1e-6)
         if not refit:
-            predicted = nirs4all.predict(result.best, X[36:], engine="legacy", workspace_path=tmp_path / "workspace", verbose=0)
+            predicted = _legacy_oracle.predict(result.best, X[36:], engine="legacy", workspace_path=tmp_path / "workspace", verbose=0)
             np.testing.assert_allclose(predicted.y_pred.ravel(), expected, rtol=1e-5, atol=1e-6)
 
 
@@ -286,7 +286,7 @@ def test_supervised_cv_without_test_partition(tmp_path):
     from sklearn.feature_selection import SelectKBest, f_regression
 
     dataset = _dataset(n_train=24, n_test=0, n_features=12)
-    with nirs4all.run([SelectKBest(f_regression, k=3), KFold(3), Ridge()], dataset, engine="legacy",
+    with _legacy_oracle.run([SelectKBest(f_regression, k=3), KFold(3), Ridge()], dataset, engine="legacy",
                       workspace_path=tmp_path, refit=False, verbose=0, save_charts=False) as result:
         rows = result.predictions.filter_predictions(partition="val", fold_id="avg", load_arrays=True)
         assert len(rows) == 1 and len(rows[0]["y_pred"]) == 24
@@ -298,7 +298,7 @@ def test_supervised_cv_meta_model_preserves_oof_features(tmp_path):
     from nirs4all.operators.models.meta import MetaModel
 
     dataset = _dataset(n_train=36, n_test=6, n_features=12)
-    with nirs4all.run([SelectKBest(f_regression, k=3), KFold(3), Ridge(), MetaModel(Ridge())], dataset,
+    with _legacy_oracle.run([SelectKBest(f_regression, k=3), KFold(3), Ridge(), MetaModel(Ridge())], dataset,
                       engine="legacy", workspace_path=tmp_path, refit=False, verbose=0, save_charts=False) as result:
         base = result.predictions.filter_predictions(model_name="Ridge", partition="val", fold_id="avg", load_arrays=True)[0]
         meta = result.predictions.filter_predictions(partition="val", load_arrays=True)

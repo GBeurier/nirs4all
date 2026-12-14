@@ -41,7 +41,8 @@ class _FakeSession:
 
 def test_explain_preserves_relation_lineage_from_runner(tmp_path: Path) -> None:
     """The public API forwards relation explanation metadata into ExplainResult."""
-    result = explain(
+    from tests import _legacy_oracle
+    result = _legacy_oracle.explain(
         {"model_name": "PLS"},
         np.array([[1.0, 2.0]]),
         session=_FakeSession(tmp_path),
@@ -71,7 +72,7 @@ def test_explain_explicit_native_refuses_before_runner_or_session_access(monkeyp
         def runner(self):
             raise AssertionError("native explain refusal read Session.runner")
 
-    monkeypatch.setattr(explain_module, "PipelineRunner", _RunnerMustNotBeConstructed)
+    monkeypatch.setattr("nirs4all.pipeline.PipelineRunner", _RunnerMustNotBeConstructed)
 
     with pytest.raises(RtError) as caught:
         explain(
@@ -86,7 +87,7 @@ def test_explain_explicit_native_refuses_before_runner_or_session_access(monkeyp
         "verb": "explain",
         "cause": "unsupported_capability",
         "message": "engine='native' has no callable explain contract in the installed nirs4all Core/DAG-ML adapter",
-        "mitigation": "select a supported explain plugin when one is installed, or select engine='legacy' explicitly",
+        "mitigation": "select a supported explain plugin when one is installed",
         "unsupported_capability": "native_explain",
     }
 
@@ -117,7 +118,6 @@ def test_explain_preflight_is_side_effect_free_and_reports_legacy_contract() -> 
     assert native.lane == "native"
     assert native.contract is None
 
-    legacy = explain_preflight(engine="legacy")
-    assert legacy.executable is True
-    assert legacy.lane == "legacy"
-    assert legacy.contract == "nirs4all.python.pipeline_runner.shap"
+    with pytest.raises(ValueError,match="retired"):
+        explain_preflight(engine="legacy")
+    assert explain_preflight(engine="dag-ml").contract == "nirs4all.python.shap.v1"

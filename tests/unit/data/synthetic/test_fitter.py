@@ -4,8 +4,6 @@ Unit tests for RealDataFitter and FittedParameters.
 Tests real data fitting and parameter estimation for synthetic generation.
 """
 
-import json
-from pathlib import Path
 
 import numpy as np
 import pytest
@@ -404,7 +402,7 @@ class TestGenerateFromTemplate:
             n_samples=100,
             wavelengths=wavelengths,
             random_state=42,
-            engine="legacy",
+            engine="dag-ml",
         )
 
         # Should return a SpectroDataset
@@ -423,7 +421,7 @@ class TestGenerateFromTemplate:
             wavelengths=wavelengths,
             random_state=42,
             as_dataset=False,
-            engine="legacy",
+            engine="dag-ml",
         )
 
         assert isinstance(X, np.ndarray)
@@ -772,7 +770,7 @@ class TestPreprocessingInference:
 
     def test_detect_snv(self):
         """Test detection of SNV-corrected data."""
-        from nirs4all.synthesis import PreprocessingType, RealDataFitter
+        from nirs4all.synthesis import RealDataFitter
 
         np.random.seed(42)
         n_samples, n_wl = 100, 200

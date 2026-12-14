@@ -7,8 +7,8 @@ import pytest
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.model_selection import KFold
 
-from nirs4all.api.run import run
 from nirs4all.pipeline.execution.orchestrator import RunCancelledError
+from tests._legacy_oracle import run
 
 
 @pytest.fixture()

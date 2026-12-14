@@ -20,7 +20,7 @@ Example:
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, Literal, Optional, Union, cast, overload
+from typing import TYPE_CHECKING, Any, Literal, cast, overload
 
 import numpy as np
 
@@ -119,9 +119,7 @@ def generate(
             ``batch_effects`` enables batch effects. Other generation options
             raise TypeError; use ``generate.builder`` for advanced controls. The
             stable catch-all also accepts the API-005 control keys ``engine``,
-            ``plugin``, and ``allow_fallback``.  The in-package Python
-            synthesizer requires ``engine="legacy"`` explicitly during the V1
-            rollback window.
+            ``plugin``, and ``allow_fallback``.  The default selects the built-in Python synthesizer.
 
     Returns:
         If as_dataset=True: SpectroDataset ready for pipeline use.
@@ -895,7 +893,7 @@ def from_template(
     """
     generate_preflight(engine=engine).require()
 
-    from nirs4all.synthesis import RealDataFitter, SyntheticDatasetBuilder
+    from nirs4all.synthesis import SyntheticDatasetBuilder
 
     builder = SyntheticDatasetBuilder(
         n_samples=n_samples,
@@ -1013,7 +1011,7 @@ class _GenerateNamespace:
             "  generate.to_folder(...) - Generate and export to folder\n"
             "  generate.to_csv(...) - Generate and export to CSV file\n"
             "  generate.from_template(...) - Generate mimicking real data"
-            "\n  generate.preflight(...) - Inspect native/plugin/legacy availability"
+            "\n  generate.preflight(...) - Inspect native and plugin availability"
         )
 
 # Create the singleton namespace instance

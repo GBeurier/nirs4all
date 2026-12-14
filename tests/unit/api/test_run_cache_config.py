@@ -15,6 +15,7 @@ from nirs4all.config.cache_config import CacheConfig
 from nirs4all.data.dataset import SpectroDataset
 from nirs4all.data.predictions import Predictions
 from nirs4all.pipeline.dagml.tuning_contracts import DagMLTuningNotImplementedError
+from tests import _legacy_oracle
 
 
 class _DummyRunner:
@@ -251,12 +252,12 @@ def _write_run_tuning_dataset_config(
 
 def test_run_sets_default_cache_config_when_cache_none(monkeypatch):
     """run(cache=None) should still initialize a default CacheConfig."""
-    run_module = importlib.import_module("nirs4all.api.run")
+    run_module = _legacy_oracle
 
     _DummyRunner.instances.clear()
     monkeypatch.setattr(run_module, "PipelineRunner", _DummyRunner)
 
-    run_module.run(
+    _legacy_oracle.run(
         pipeline=[{"model": "DummyModel"}],
         dataset="dummy_dataset",
         cache=None,
@@ -272,13 +273,13 @@ def test_run_sets_default_cache_config_when_cache_none(monkeypatch):
 
 def test_run_uses_explicit_cache_config(monkeypatch):
     """run(cache=...) should preserve the caller-provided CacheConfig."""
-    run_module = importlib.import_module("nirs4all.api.run")
+    run_module = _legacy_oracle
 
     _DummyRunner.instances.clear()
     monkeypatch.setattr(run_module, "PipelineRunner", _DummyRunner)
     explicit_cache = CacheConfig(step_cache_enabled=True, use_cow_snapshots=False)
 
-    run_module.run(
+    _legacy_oracle.run(
         pipeline=[{"model": "DummyModel"}],
         dataset="dummy_dataset",
         cache=explicit_cache,
@@ -292,7 +293,7 @@ def test_run_uses_explicit_cache_config(monkeypatch):
 
 def test_run_keeps_nested_list_pipeline_as_single_pipeline(monkeypatch):
     """Nested list steps should not be reinterpreted as a batch of pipelines."""
-    run_module = importlib.import_module("nirs4all.api.run")
+    run_module = _legacy_oracle
 
     _DummyRunner.instances.clear()
     monkeypatch.setattr(run_module, "PipelineRunner", _DummyRunner)
@@ -302,7 +303,7 @@ def test_run_keeps_nested_list_pipeline_as_single_pipeline(monkeypatch):
         {"model": {"class": "sklearn.linear_model.Ridge"}},
     ]
 
-    run_module.run(
+    _legacy_oracle.run(
         pipeline=nested_pipeline,
         dataset="dummy_dataset",
         engine="legacy",  # legacy PipelineRunner pipeline-normalization (pinned explicitly: the dag-ml path builds no runner)
@@ -324,9 +325,9 @@ def test_run_tuning_keyword_is_reserved_and_fail_closed(monkeypatch):
     with pytest.raises(DagMLTuningNotImplementedError, match=r"run\(tuning=\.\.\.\)") as excinfo:
         run_module.run(
             pipeline=[{"model": "DummyModel"}],
-            dataset="dummy_dataset",
-            tuning={"engine": "n4m", "space": {"model.n_components": [2, 3]}},
-            engine="legacy",
+            dataset=(np.ones((4,2)),np.arange(4.0)),
+            tuning={"engine": "n4m", "space": {"model.n_components": [2, 3]}, "score_data":{"X":np.ones((2,2)),"y":np.arange(2.0)}},
+            engine="dag-ml",
             verbose=0,
         )
 

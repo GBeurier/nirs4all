@@ -17,7 +17,7 @@ def test_general_generation_matches_existing_scientific_builder(method):
 
     function = getattr(nirs4all.generate, method)
     X, y = function(n_samples=18, as_dataset=False, random_state=17)
-    expected_X, expected_y = function(n_samples=18, as_dataset=False, random_state=17, engine="legacy")
+    expected_X, expected_y = function(n_samples=18, as_dataset=False, random_state=17, engine="dag-ml")
     np.testing.assert_array_equal(X, expected_X)
     np.testing.assert_array_equal(y, expected_y)
     assert np.isfinite(X).all()

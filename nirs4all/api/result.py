@@ -564,14 +564,12 @@ def _lineage_by_feature(feature_lineage: Mapping[str, Any], feature: str | int) 
 # backend: a ``.joblib`` (or any UNRECOGNIZED extension, whose ``format_map.get(ext, 'joblib')`` default is
 # joblib). The non-joblib extensions (``.pkl``/``.pickle`` → cloudpickle, ``.h5``/``.hdf5`` → keras_h5,
 # ``.keras`` → tensorflow_keras, ``.pt``/``.pth`` → pytorch_state_dict) are the ones the joblib-only native
-# helper must decline; the default dag-ml path then refuses unless explicit legacy-refit compatibility was
-# requested before the helper is attempted.
+# helper must decline.
 _NON_JOBLIB_EXTENSIONS = frozenset({".pkl", ".pickle", ".h5", ".hdf5", ".keras", ".pt", ".pth"})
 _DAGML_FUSION_PRODUCER_NODE = "merge:fusion"
 _DAGML_STACKING_PRODUCER_NODE = "merge:stack"
 _DAGML_BRANCH_ARTIFACT_PREFIX = "artifact:branch:"
 _DAGML_BY_SOURCE_MODEL_PREFIX = "by_source_"
-_DAGML_LEGACY_REFIT_COMPATIBILITY = "legacy-refit"
 _DAGML_EXPORT_UNSUPPORTED_CAPABILITY = "dagml_native_export"
 
 
@@ -582,8 +580,7 @@ def _request_is_joblib(output_path: str | Path, format: str | None) -> bool:
     (joblib only when it is the literal ``"joblib"``); with ``format=None`` the extension decides (a
     ``.joblib`` or any unrecognized extension defaults to joblib via ``format_map.get(ext, 'joblib')``, while
     the framework extensions in :data:`_NON_JOBLIB_EXTENSIONS` resolve to cloudpickle / keras / torch). Any
-    non-joblib request returns ``False`` so :meth:`RunResult._dagml_native_export_model` refuses unless the
-    caller explicitly opts into legacy-refit compatibility (no silent joblib-under-foreign-extension).
+    non-joblib request returns ``False`` so :meth:`RunResult._dagml_native_export_model` refuses.
     """
     if format is not None:
         return format == "joblib"
@@ -1906,33 +1903,9 @@ class RunResult:
     _refit_artifact_registry: Any = field(default=None, repr=False)
     _refit_executor: Any = field(default=None, repr=False)
 
-    # dag-ml legacy-refit compatibility inputs: the dag-ml backend returns scores in memory with NO legacy
-    # workspace, so the default V1 export path must use captured native artifacts or refuse. This spec
-    # FREEZES the run inputs (a deepcopy of the pipeline + the dataset deepcopied for in-memory forms / kept
-    # as a stable path/config ref otherwise, plus name/random_state) at dag-ml run time solely for the
-    # explicit ``compatibility="legacy-refit"`` opt-in. That opt-in re-runs the SAME frozen pipeline through
-    # the LEGACY engine (save_artifacts=True), producing the workspace + chain + artifacts the legacy export
-    # path needs. ``_dagml_legacy_result`` caches that materialized legacy RunResult (kept alive so its
-    # workspace store stays open for the export, closed on close()).
-    #
-    # PARITY SCOPE (explicit compatibility): for a FULLY-SEEDED deterministic run the legacy refit can
-    # reproduce the dag-ml-scored model (engine numerical parity); otherwise the export is BEST-EFFORT. A
-    # per-run WARNING fires on the two ``_dagml_export_stochastic`` signals — (a) CERTAIN: a
-    # sample_augmentation step (re-augmentation is non-reproducible across processes and the augmenter's
-    # own RNG is not covered by run(random_state)); (b) CONSERVATIVE: run(random_state) is None (nothing
-    # globally seeded — this may over-warn a fully-deterministic pipeline, the safe direction for a "may
-    # differ" caveat). A per-estimator "unseeded-stochastic?" probe is NOT attempted: random_state use is
-    # solver/config-conditional (Ridge() / PCA(svd_solver="full") carry a DORMANT random_state=None yet are
-    # deterministic → false alarm; MLPRegressor(shuffle=False) is stochastic via weight init; wrapped
-    # estimators hide theirs), so any static heuristic both over- and under-warns. The uncertain middle (a
-    # seeded run whose individual component left random_state=None) is documented in the export()/
-    # export_model() docstrings (general caveat), not warned. P3 (native fitted-model capture) removes the
-    # limitation by exporting the actual scored artifacts. Reloadable on-disk-PATH datasets must be
-    # unchanged at explicit compatibility export time (only non-reloadable / in-memory dataset forms are
-    # snapshotted; a path/file config is replayed from disk).
+    # Frozen authoring inputs used for export metadata. Exports never fit a new model.
     _dagml_export_spec: dict[str, Any] | None = field(default=None, repr=False)
     _dagml_legacy_result: RunResult | None = field(default=None, repr=False)
-    _dagml_export_stochastic: bool = field(default=False, repr=False)
 
     # The RAW native dag-ml ScoreSet (the canonical object the projection consumed), captured at
     # projection time so the native-results writer (P3 Slice 2b-i, OFF by default) can persist it
@@ -1969,8 +1942,7 @@ class RunResult:
     # ``artifacts/`` model tree. P3 Slice 2c-ii uses it for native exports: a dag-ml run with EXACTLY ONE
     # concrete model artifact exports that captured (verify-then-load) estimator DIRECTLY, and `.n4a`
     # additionally supports narrow multi-artifact branch mean-fusion wrappers, including by_source fusion
-    # when branch/source order is recoverable. Other unsupported shapes refuse on the default V1 path unless
-    # the caller explicitly requests ``compatibility="legacy-refit"``.
+    # when branch/source order is recoverable. Other unsupported shapes refuse export.
     _dagml_results_dir: Path | None = field(default=None, repr=False)
     _dagml_export_directory: TemporaryDirectory[str] | None = field(default=None, repr=False)
 
@@ -2038,15 +2010,13 @@ class RunResult:
 
     @property
     def execution_lane(self) -> str | None:
-        """How a ``dag-ml`` run executed its operators, from execution provenance.
+        """How the run executed its operators, from execution provenance.
 
         ``"native_methods"`` when every node ran inside the native Methods
         estimator controllers with no Python callback, ``"host_callback"``
         when the host executed the operators, ``"mixed"`` when a result
         combines both, and ``None`` for results without lane provenance
-        (other engines and historical results). A host-callback run also
-        records why its campaign was not lowered in
-        ``per_dataset[name]["execution_lane_reason"]``.
+        (other engines and historical results).
         """
         lanes = {info["execution_lane"] for info in self.per_dataset.values() if isinstance(info, dict) and isinstance(info.get("execution_lane"), str)}
         return next(iter(lanes)) if len(lanes) == 1 else "mixed" if lanes else None
@@ -2682,80 +2652,10 @@ class RunResult:
         return RtError(
             "export",
             "unsupported_capability",
-            f"engine='dag-ml' {operation} requires captured native artifacts; {reason}. "
-            "The default V1 export path does not rerun the pipeline with engine='legacy'.",
-            mitigation=(
-                "Use nirs4all-tools to convert existing legacy workspaces/artifacts, or pass "
-                f"compatibility='{_DAGML_LEGACY_REFIT_COMPATIBILITY}' to explicitly rerun the frozen "
-                "pipeline with engine='legacy'."
-            ),
+            f"engine='dag-ml' {operation} requires captured native artifacts; {reason}. The default V1 export path does not rerun the pipeline with engine='legacy'.",
+            mitigation="Use nirs4all-tools to convert existing legacy workspaces. compatibility='legacy-refit' is retired.",
             unsupported_capability=_DAGML_EXPORT_UNSUPPORTED_CAPABILITY,
         )
-
-    def _legacy_refit_compatibility_requested(self, compatibility: str | None) -> bool:
-        """Validate the explicit dag-ml export compatibility opt-in."""
-        if compatibility is None:
-            return False
-        if compatibility == _DAGML_LEGACY_REFIT_COMPATIBILITY:
-            return True
-        raise ValueError(
-            "unsupported dag-ml export compatibility opt-in "
-            f"{compatibility!r}; expected {_DAGML_LEGACY_REFIT_COMPATIBILITY!r}"
-        )
-
-    def _dagml_export_delegate(self) -> RunResult | None:
-        """Materialize (once) the explicit legacy-refit compatibility RunResult; ``None`` if unavailable.
-
-        The default V1 dag-ml export path never calls this method. It is used only after the caller passes
-        ``compatibility="legacy-refit"`` to request the old compatibility behavior deliberately. The method
-        re-runs the SAME FROZEN pipeline (the deepcopy captured at run time) through the legacy engine with
-        ``save_artifacts=True``; that legacy run owns a real workspace + chain + artifacts the existing
-        export path consumes. The legacy result is cached and kept alive (its store stays open for the export
-        and is closed by :meth:`close`), so repeated explicit compatibility exports do not refit.
-
-        PARITY (compatibility): this re-fit is EXACT for a fully-seeded deterministic run (the dag-ml and
-        legacy engines are at numerical parity, so the exported model's ``predict()`` may match the dag-ml
-        run within tolerance), but only BEST-EFFORT otherwise — see the export()/export_model() docstrings for
-        the general caveat. A per-run WARNING fires on the two ``_dagml_export_stochastic`` signals — a
-        ``sample_augmentation`` step (CERTAIN), or ``run(random_state) is None`` (CONSERVATIVE — may
-        over-warn a fully-deterministic pipeline, the safe direction); the uncertain middle (a seeded run
-        whose individual component left ``random_state=None``) is documented, not warned. P3 captures the
-        real fitted artifacts natively.
-        """
-        if self._dagml_export_spec is None:
-            return None
-        if self._dagml_legacy_result is None:
-            from nirs4all.api.run import run as _run
-
-            spec = self._dagml_export_spec
-            if self._dagml_export_stochastic:
-                import warnings
-
-                warnings.warn(
-                    "engine='dag-ml' export re-fits this pipeline on the legacy engine, and this run may be "
-                    "nondeterministic (sample_augmentation, or run(random_state) is None), so the dag-ml-scored "
-                    "model and the on-export legacy refit may differ. For an EXACT export set "
-                    "run(random_state=...) AND seed every stochastic component's random_state; P3 will "
-                    "capture the fitted model natively.",
-                    stacklevel=3,
-                )
-            # Re-run the export-bound pipeline on the legacy engine: save_artifacts=True persists the
-            # workspace + chain the export path needs; the same name/random_state keep the refit aligned
-            # with the dag-ml run. verbose=0 keeps the on-demand refit quiet (export is not a training call).
-            self._dagml_legacy_result = cast(
-                RunResult,
-                _run(
-                    spec["pipeline"],
-                    spec["dataset"],
-                    name=spec.get("name", ""),
-                    random_state=spec.get("random_state"),
-                    save_artifacts=True,
-                    save_charts=False,
-                    verbose=0,
-                    engine="legacy",
-                ),
-            )
-        return self._dagml_legacy_result
 
     def _open_store_for_export(self):
         """Open a temporary WorkspaceStore for export operations.
@@ -2821,10 +2721,7 @@ class RunResult:
 
         **dag-ml refusal / compatibility:** without replayable native artifacts, for unsupported native
         shapes, or for the ``n4a.py`` portable-script format, the default V1 path raises a structured
-        ``RtError`` that points to ``nirs4all-tools`` conversion or the explicit compatibility opt-in. It
-        never re-runs the pipeline through ``engine="legacy"`` implicitly. To deliberately request the old
-        refit bridge, pass ``compatibility="legacy-refit"``; this re-runs the frozen pipeline through the
-        legacy engine and is best-effort for stochastic pipelines. Independent ``by_source`` outputs
+        ``RtError``. Independent ``by_source`` outputs
         can instead export one explicitly selected final prediction row with ``source=``.
         ``chain_id`` is not supported for a dag-ml run.
 
@@ -2836,9 +2733,7 @@ class RunResult:
             chain_id: Chain identifier for store-based export.
                 When provided, ``source`` is ignored and the chain is
                 exported directly from the workspace store.
-            compatibility: Optional dag-ml compatibility opt-in. The only supported value is
-                ``"legacy-refit"``, which explicitly reruns the frozen dag-ml pipeline on
-                ``engine="legacy"`` for export. The default is ``None``.
+            compatibility: Must be None. The legacy refit bridge is retired.
 
         Returns:
             Path to the exported bundle file.
@@ -2848,14 +2743,11 @@ class RunResult:
             ValueError: If no predictions available and source not provided.
             NotImplementedError: For a dag-ml run, if ``source``/``chain_id`` is given.
         """
-        legacy_refit_compatibility = self._legacy_refit_compatibility_requested(compatibility)
-
-        # dag-ml exports use captured native artifacts by default. The legacy refit bridge is available
-        # only through the explicit compatibility opt-in above.
+        if compatibility is not None:
+            raise ValueError(f"unsupported dag-ml export compatibility {compatibility!r}. Exports cannot retrain a pipeline.")
         if self._is_dagml_engine():
             if self._dagml_generated_view_manifest is not None:
-                if (not legacy_refit_compatibility and source is None and chain_id is None and format == "n4a"
-                        and self._dagml_generated_prediction_contract is not None):
+                if source is None and chain_id is None and format == "n4a" and self._dagml_generated_prediction_contract is not None:
                     native = self._dagml_native_export_bundle(output_path, format)
                     if native is not None:
                         return native
@@ -2865,14 +2757,13 @@ class RunResult:
                 for dataset in self.per_dataset.values()
             )
             if independent_sources:
-                if chain_id is not None or legacy_refit_compatibility:
+                if chain_id is not None:
                     from nirs4all.pipeline.dagml.rt import RtError
 
                     raise RtError(
                         "export",
                         "unsupported_capability",
-                        "engine='dag-ml' by_source merge:auto has independent source predictions; "
-                        "chain_id and legacy-refit cannot identify a named output.",
+                        "engine='dag-ml' by_source merge:auto has independent source predictions; chain_id cannot identify a named output.",
                         mitigation="Export all named outputs, or pass one final prediction row as source=.",
                         unsupported_capability=_DAGML_EXPORT_UNSUPPORTED_CAPABILITY,
                     )
@@ -2899,14 +2790,6 @@ class RunResult:
                     "the dag-ml run's non-existent workspace); export the run's best model with "
                     "result.export(path) (no source/chain_id)."
                 )
-            if legacy_refit_compatibility:
-                delegate = self._dagml_export_delegate()
-                if delegate is None:
-                    raise self._dagml_export_refusal(
-                        "export",
-                        "legacy-refit compatibility was requested, but no frozen pipeline/dataset inputs were captured",
-                    )
-                return delegate.export(output_path, format=format)
             # NATIVE export (P3): when this dag-ml run captured a replayable native artifact shape in its
             # native results dir AND the request is the default ``n4a`` ZIP bundle, build the ``.n4a``
             # DIRECTLY from those captured (verify-then-load) REFIT artifacts — no legacy refit, no
@@ -2920,8 +2803,6 @@ class RunResult:
                 "no replayable native .n4a bundle artifacts were available for this result and requested format",
             )
 
-        if legacy_refit_compatibility:
-            raise ValueError("compatibility='legacy-refit' is only valid for engine='dag-ml' export results")
 
         # Store-based export path
         if chain_id is not None:
@@ -2979,8 +2860,7 @@ class RunResult:
         ``predict`` reproduces the dag-ml run's scored REFIT model EXACTLY (it IS that model).
 
         Returns the written path on success, or ``None`` to signal that the native export is not applicable.
-        The default caller raises a structured refusal; only ``compatibility="legacy-refit"`` can choose the
-        legacy bridge before this helper is attempted. For an independent
+        The caller raises a structured refusal. For an independent
         ``by_source`` result, ``source=`` must name one final prediction row;
         its captured source model is exported without selecting or combining
         the other outputs.
@@ -3150,8 +3030,7 @@ class RunResult:
         and feeds the captured meta REFIT model.
 
         Returns the written path on success, or ``None`` to signal that the native bundle is not applicable.
-        The default caller raises a structured refusal; only ``compatibility="legacy-refit"`` can choose the
-        legacy bridge before this helper is attempted. For an independent
+        The caller raises a structured refusal. For an independent
         ``by_source`` result, ``source=`` must name one final prediction row;
         its captured source model is exported without selecting or combining
         the other outputs.
@@ -3662,10 +3541,7 @@ class RunResult:
 
         **dag-ml refusal / compatibility:** without a replayable native single-artifact model, for non-joblib
         formats, or when ``fold`` is given, the default V1 path raises a structured ``RtError`` that points
-        to ``nirs4all-tools`` conversion or the explicit compatibility opt-in. It never re-runs the pipeline
-        through ``engine="legacy"`` implicitly. To deliberately request the old refit bridge, pass
-        ``compatibility="legacy-refit"``; this re-runs the frozen pipeline through the legacy engine and is
-        best-effort for stochastic pipelines. ``source`` is not supported for a dag-ml run (it references its
+        to ``nirs4all-tools`` conversion. ``source`` is not supported for a dag-ml run (it references its
         non-existent workspace).
 
         Args:
@@ -3673,9 +3549,7 @@ class RunResult:
             source: Prediction dict to export. If None, exports best model.
             format: Model format (inferred from extension if None).
             fold: Fold index to export (default: fold 0).
-            compatibility: Optional dag-ml compatibility opt-in. The only supported value is
-                ``"legacy-refit"``, which explicitly reruns the frozen dag-ml pipeline on
-                ``engine="legacy"`` for export. The default is ``None``.
+            compatibility: Must be None. The legacy refit bridge is retired.
 
         Returns:
             Path to the exported model file.
@@ -3683,10 +3557,8 @@ class RunResult:
         Raises:
             RuntimeError: If no workspace path available.
         """
-        legacy_refit_compatibility = self._legacy_refit_compatibility_requested(compatibility)
-
-        # dag-ml exports use captured native artifacts by default. The legacy refit bridge is available
-        # only through the explicit compatibility opt-in above.
+        if compatibility is not None:
+            raise ValueError(f"unsupported dag-ml export compatibility {compatibility!r}. Exports cannot retrain a pipeline.")
         if self._is_dagml_engine():
             if self._dagml_generated_view_manifest is not None:
                 raise self._dagml_export_refusal(
@@ -3698,14 +3570,6 @@ class RunResult:
                     "dag-ml run's non-existent workspace); export the run's best model with "
                     "result.export_model(path[, fold=...]) (no source)."
                 )
-            if legacy_refit_compatibility:
-                delegate = self._dagml_export_delegate()
-                if delegate is None:
-                    raise self._dagml_export_refusal(
-                        "export_model",
-                        "legacy-refit compatibility was requested, but no frozen pipeline/dataset inputs were captured",
-                    )
-                return delegate.export_model(output_path, format=format, fold=fold)
             # NATIVE export (P3 Slice 2c-ii): when this dag-ml run captured EXACTLY ONE concrete model
             # artifact in its native results dir AND the request is joblib-compatible, export that captured
             # (verify-then-load) REFIT model DIRECTLY — no legacy refit, no stochastic warning. ``fold`` is
@@ -3722,8 +3586,6 @@ class RunResult:
                 "no single replayable native joblib model artifact was available for this result, requested format, and fold selector",
             )
 
-        if legacy_refit_compatibility:
-            raise ValueError("compatibility='legacy-refit' is only valid for engine='dag-ml' export results")
 
         if source is None:
             source = self.best

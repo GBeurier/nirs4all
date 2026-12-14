@@ -11,6 +11,7 @@ from sklearn.tree import DecisionTreeRegressor
 import nirs4all
 from nirs4all.data.dataset import SpectroDataset
 from nirs4all.operators.models.residual import ResidualModel
+from tests import _legacy_oracle
 
 from ._dagml_cli import dagml_cli_path
 
@@ -49,7 +50,7 @@ def test_residual_prediction_join_pls_capacity_refit_and_replay(tmp_path, monkey
             {"model": ResidualModel(base=PLSRegression(n_components=2), learner=Ridge(), gate="auto")},
         ]
 
-    legacy = nirs4all.run(pipeline(), dataset(), engine="legacy", refit=False,
+    legacy = _legacy_oracle.run(pipeline(), dataset(), engine="legacy", refit=False,
                           workspace_path=tmp_path / "legacy", save_artifacts=False, save_charts=False, verbose=0)
     assert np.isfinite(legacy.cv_best_score)
     legacy.close()

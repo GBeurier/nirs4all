@@ -10,6 +10,7 @@ from nirs4all.data.config import DatasetConfigs
 from nirs4all.operators.models import MetaModel
 from nirs4all.operators.models.meta import StackingConfig
 from nirs4all.operators.models.meta import TestAggregation as FoldAggregation
+from tests import _legacy_oracle
 
 from ._datasets import dataset_path
 
@@ -36,7 +37,7 @@ def test_sequential_classification_metamodel_uses_native_oof(use_proba, mechanis
         LogisticRegression(max_iter=300),
         {"model": MetaModel(model=LogisticRegression(max_iter=300), use_proba=use_proba)},
     ]
-    legacy = nirs4all.run(pipeline, (features, targets), engine="legacy", refit=False,
+    legacy = _legacy_oracle.run(pipeline, (features, targets), engine="legacy", refit=False,
                           save_artifacts=False, save_charts=False, verbose=0)
     assert legacy.cv_best_score == pytest.approx(0.9333333333333333)
 
@@ -95,7 +96,7 @@ def test_named_probability_source_metamodel_uses_native_oof(mechanism, monkeypat
             source_models=["LogisticRegression"],
         )},
     ]
-    legacy = nirs4all.run(
+    legacy = _legacy_oracle.run(
         pipeline, (features, targets), engine="legacy", refit=False,
         save_artifacts=False, save_charts=False, verbose=0,
     )
@@ -134,7 +135,7 @@ def test_multiple_probability_sources_feed_native_metamodel(mechanism, source_mo
             source_models=source_models,
         )},
     ]
-    legacy = nirs4all.run(
+    legacy = _legacy_oracle.run(
         pipeline, (features, targets), engine="legacy", refit=False,
         save_artifacts=False, save_charts=False, verbose=0,
     )
@@ -225,7 +226,7 @@ def test_third_named_meta_fold_aggregation_replays_paired_stacks(
                              stacking_config=StackingConfig(test_aggregation=third_aggregation))},
     ]
     path = dataset_path("regression")
-    legacy = nirs4all.run(pipeline, path, engine="legacy", refit=False,
+    legacy = _legacy_oracle.run(pipeline, path, engine="legacy", refit=False,
                           workspace_path=tmp_path / "legacy", save_artifacts=False,
                           save_charts=False, verbose=0)
     try:
@@ -283,7 +284,7 @@ def test_named_classifier_meta_probability_chain_replays_selected_class(tmp_path
         {"model": MetaModel(LogisticRegression(max_iter=300), source_models=first_sources, use_proba=True, name="first")},
         {"model": MetaModel(LogisticRegression(max_iter=300), source_models=["first"], use_proba=True, name="second")},
     ]
-    legacy = nirs4all.run(
+    legacy = _legacy_oracle.run(
         pipeline, (features, targets), engine="legacy", refit=False,
         workspace_path=tmp_path / "legacy", save_artifacts=False, save_charts=False, verbose=0,
     )
@@ -371,7 +372,7 @@ def test_second_named_meta_fold_aggregation_replays_paired_cv_stacks(tmp_path, m
                              stacking_config=StackingConfig(test_aggregation=test_aggregation))},
     ]
     path = dataset_path("regression")
-    legacy = nirs4all.run(pipeline, path, engine="legacy", refit=False,
+    legacy = _legacy_oracle.run(pipeline, path, engine="legacy", refit=False,
                           workspace_path=tmp_path / "legacy", save_artifacts=False,
                           save_charts=False, verbose=0)
     try:
@@ -440,7 +441,7 @@ def test_second_named_classifier_probability_fold_aggregation_replays_paired_sta
                              use_proba=True, stacking_config=StackingConfig(test_aggregation=test_aggregation))},
     ]
     path = dataset_path("binary")
-    legacy = nirs4all.run(pipeline, path, engine="legacy", refit=False,
+    legacy = _legacy_oracle.run(pipeline, path, engine="legacy", refit=False,
                           workspace_path=tmp_path / "legacy", save_artifacts=False,
                           save_charts=False, verbose=0)
     try:
@@ -518,7 +519,7 @@ def test_multiclass_named_probability_fold_aggregation_scores_and_replays(tmp_pa
         {"model": MetaModel(LogisticRegression(max_iter=300), name="second", source_models=["first"],
                              use_proba=True, stacking_config=StackingConfig(test_aggregation=test_aggregation))},
     ]
-    legacy = nirs4all.run(pipeline, dataset, engine="legacy", refit=False,
+    legacy = _legacy_oracle.run(pipeline, dataset, engine="legacy", refit=False,
                           workspace_path=tmp_path / "legacy", save_artifacts=False,
                           save_charts=False, verbose=0)
     try:
@@ -611,7 +612,7 @@ def test_named_metamodel_chain_uses_native_nested_oof_and_archive(tmp_path, mech
     ]
     if level_count == 3:
         pipeline.append({"model": MetaModel(Ridge(alpha=2), source_models=["second"], name="third")})
-    legacy = nirs4all.run(
+    legacy = _legacy_oracle.run(
         pipeline, (features, targets), engine="legacy", refit=False,
         workspace_path=tmp_path / "legacy", save_artifacts=False, save_charts=False, verbose=0,
     )

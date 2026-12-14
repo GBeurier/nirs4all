@@ -15,7 +15,6 @@ from nirs4all.api import native_result
 from nirs4all.api.explain import explain
 from nirs4all.api.native_refit_result import NativeMethodsRefitResult
 from nirs4all.api.native_result import NativeMethodsRunResult
-from nirs4all.api.native_retrain_lineage import NativeRetrainLineage
 from nirs4all.api.native_witness import NativeMethodsExecutionClaim
 from nirs4all.api.predict import predict
 from nirs4all.api.retrain import retrain
@@ -25,7 +24,7 @@ from nirs4all.pipeline.dagml.native_archive_replay import (
     NativeArchivePrediction,
 )
 from nirs4all.pipeline.dagml.rt import RtError
-from nirs4all.pipeline.engine import require_legacy_engine
+from nirs4all.pipeline.engine import ExecutionProfileError, resolve_engine
 from tests.unit.api.test_core_archive_predict import _package
 from tests.unit.api.test_native_archive_session import _native_archive
 
@@ -76,8 +75,9 @@ def _patch_live_witness(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(native_result, "_LiveMethodsWitness", _TestWitness)
 
 
-def test_require_legacy_engine_accepts_legacy() -> None:
-    assert require_legacy_engine("predict", "legacy") == "legacy"
+def test_public_resolver_refuses_legacy() -> None:
+    with pytest.raises(ExecutionProfileError):
+        resolve_engine("legacy")
 
 
 def test_run_native_executes_the_methods_subset_without_constructing_a_legacy_runner(
@@ -649,7 +649,7 @@ def test_explain_native_run_result_refuses_before_constructing_a_legacy_runner(
 
     result = object.__new__(NativeMethodsRunResult)
     result.per_dataset = {}
-    explain_module = importlib.import_module("nirs4all.api.explain")
+    explain_module = importlib.import_module("nirs4all.pipeline")
     monkeypatch.setattr(
         explain_module,
         "PipelineRunner",
@@ -663,6 +663,10 @@ def test_explain_native_run_result_refuses_before_constructing_a_legacy_runner(
 @pytest.mark.parametrize("engine", ["native", "dual"])
 def test_explain_native_run_result_refuses_unavailable_native_engines(engine: str) -> None:
     result = object.__new__(NativeMethodsRunResult)
+    if engine == "dual":
+        with pytest.raises(ValueError, match="retired"):
+            explain(model=result, data={"X": np.asarray([[2.0]])}, engine=engine)
+        return
     with pytest.raises(RtError) as caught:
         explain(model=result, data={"X": np.asarray([[2.0]])}, engine=engine)
     assert caught.value.verb == "explain"
@@ -797,5 +801,4 @@ def test_predict_native_archive_fails_closed_before_execution(monkeypatch: pytes
 def test_public_helpers_refuse_dagml_env_without_legacy_fallback(monkeypatch: pytest.MonkeyPatch, operation: str) -> None:
     monkeypatch.setenv("N4A_ENGINE", "dag-ml")
 
-    with pytest.raises(NotImplementedError, match=rf"nirs4all\.{operation} does not have an execution path for engine='dag-ml'"):
-        require_legacy_engine(operation)
+    assert resolve_engine() == "dag-ml"

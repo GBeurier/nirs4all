@@ -41,6 +41,7 @@ from nirs4all.pipeline.dagml.native_results import (
     write_native_results,
 )
 from nirs4all.pipeline.dagml.run_backend import run_via_dagml
+from tests import _legacy_oracle
 
 pytestmark = [pytest.mark.parity]
 
@@ -293,7 +294,7 @@ def test_legacy_engine_ignores_results_path(monkeypatch: pytest.MonkeyPatch, tmp
     """engine="legacy" never writes native results, even with results_path set (additive, dag-ml-only)."""
     monkeypatch.delenv("N4A_NATIVE_RESULTS", raising=False)
     results_root = tmp_path / "results"
-    result = nirs4all.run(
+    result = _legacy_oracle.run(
         [SNV(), KFold(n_splits=_N_SPLITS), {"model": PLSRegression(n_components=5)}],
         dataset_path("regression"),
         engine="legacy",

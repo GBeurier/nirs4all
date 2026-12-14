@@ -5,6 +5,7 @@ from sklearn.linear_model import Ridge
 from sklearn.preprocessing import StandardScaler
 
 from nirs4all.controllers.transforms.transformer import TransformerMixinController
+from tests import _legacy_oracle
 
 
 def test_modern_nan_tags_are_respected():
@@ -21,7 +22,6 @@ def test_modern_nan_tags_are_respected():
 
 
 def test_missing_indicator_sees_actual_nan_values_and_replays(tmp_path):
-    import nirs4all
     from nirs4all.pipeline.storage import WorkspaceStore
 
     X = np.arange(80, dtype=np.float32).reshape(20, 4)
@@ -30,7 +30,7 @@ def test_missing_indicator_sees_actual_nan_values_and_replays(tmp_path):
     y = np.isnan(X[:, 0]).astype(float) + 2 * np.isnan(X[:, 2]) + np.linspace(0, .1, 20)
     data = {"train_x": X, "train_y": y, "na_policy": "ignore"}
     workspace = tmp_path / "workspace"
-    nirs4all.run([MissingIndicator(), Ridge()], data, workspace_path=workspace,
+    _legacy_oracle.run([MissingIndicator(), Ridge()], data, workspace_path=workspace,
                  engine="legacy", verbose=0)
     expected = Ridge().fit(MissingIndicator().fit_transform(X), y).predict(MissingIndicator().fit_transform(X))
     with WorkspaceStore(workspace) as store:

@@ -51,6 +51,7 @@ import pytest
 import nirs4all
 from nirs4all.data import DatasetConfigs
 from nirs4all.pipeline.bundle import BundleLoader
+from tests import _legacy_oracle
 
 from . import _conformance_helpers as H
 from ._datasets import dataset_path
@@ -121,7 +122,7 @@ def test_n4a_bundle_roundtrip_cross_engine_parity(case_name: str, tmp_path: Path
     case: PipelineCase = get(case_name)
     dataset = H.make_dataset(case)
 
-    legacy = nirs4all.run(pipeline=case.pipeline, dataset=dataset, verbose=0, engine="legacy")
+    legacy = _legacy_oracle.run(pipeline=case.pipeline, dataset=dataset, verbose=0, engine="legacy")
     dagml = nirs4all.run(
         pipeline=case.pipeline,
         dataset=dataset,

@@ -2,7 +2,7 @@
 Module-level run() function for nirs4all.
 
 This module provides the primary entry point for training ML pipelines on NIRS data.
-It wraps PipelineRunner.run() with a simpler, more ergonomic interface.
+Select a Core or general DAG campaign at the public boundary.
 
 Example:
     >>> import nirs4all
@@ -14,28 +14,18 @@ Example:
     >>> print(f"Best RMSE: {result.best_rmse:.4f}")
 """
 
-import copy
-import importlib.resources
 import inspect
-import json
-import math
-import tempfile
-import time
 from collections.abc import Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, TypeAlias, Union, cast
 
 import numpy as np
 
-from nirs4all.config.cache_config import CacheConfig
 from nirs4all.data import DatasetConfigs
 from nirs4all.data.dataset import SpectroDataset
-from nirs4all.data.predictions import Predictions
-from nirs4all.pipeline import PipelineConfigs, PipelineRunner
+from nirs4all.pipeline import PipelineConfigs
+from nirs4all.pipeline import PipelineRunner as PipelineRunner
 from nirs4all.pipeline.engine import (
-    DualRunMismatchError,
-    DualRunUnsupported,
-    report_explicit_legacy_engine,
     resolve_engine,
 )
 
@@ -100,484 +90,6 @@ PipelineSpec: TypeAlias = (
 DatasetSpec: TypeAlias = (
     SingleDatasetSpec | list[SingleDatasetSpec]  # List of datasets for batch execution
 )
-
-_DUAL_COMPATIBILITY_LEDGER_RESOURCE = "compatibility_ledger.json"
-_DUAL_MAX_LEDGER_BYTES = 256 * 1024
-_DUAL_MAX_TOLERANCE_BANDS = 128
-_DUAL_MAX_SAMPLES = 4_096
-_DUAL_MAX_FEATURES = 2_048
-_DUAL_MAX_FOLDS = 20
-_DUAL_MAX_COMPONENTS = 64
-_DUAL_MAX_ITERATIONS = 1_000
-_DUAL_MAX_MISMATCHES = 256
-
-
-def _resolve_dual_tolerances() -> dict[str, dict[str, Any]]:
-    """Load the default cross-implementation tolerances from the compatibility ledger.
-
-    The public dual subset has no per-case override vocabulary.  It therefore
-    uses only the ledger rows enforced by the parity harness' ``_DEFAULT_*``
-    constants, never a case-specific or guarded relaxation.  Missing or
-    ambiguous ledger evidence is a capability failure, rather than an excuse
-    to select a tolerance locally.
-    """
-
-    try:
-        ledger_bytes = importlib.resources.files("nirs4all").joinpath(_DUAL_COMPATIBILITY_LEDGER_RESOURCE).read_bytes()
-        if len(ledger_bytes) > _DUAL_MAX_LEDGER_BYTES:
-            raise DualRunUnsupported(
-                f"engine='dual' refuses a compatibility ledger larger than {_DUAL_MAX_LEDGER_BYTES} bytes"
-            )
-        ledger = json.loads(ledger_bytes.decode("utf-8"))
-    except (FileNotFoundError, ModuleNotFoundError, OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
-        raise DualRunUnsupported("engine='dual' requires the packaged compatibility ledger") from error
-    if not isinstance(ledger, dict) or not isinstance(ledger.get("tolerance_bands"), list):
-        raise DualRunUnsupported("engine='dual' requires a valid compatibility-ledger tolerance_bands list")
-    if len(ledger["tolerance_bands"]) > _DUAL_MAX_TOLERANCE_BANDS:
-        raise DualRunUnsupported(
-            f"engine='dual' refuses more than {_DUAL_MAX_TOLERANCE_BANDS} compatibility-ledger tolerance bands"
-        )
-
-    resolved: dict[str, dict[str, Any]] = {}
-    for metric_class, enforcement_suffix in (("score", "_DEFAULT_SCORE_TOL"), ("prediction", "_DEFAULT_YPRED_TOL")):
-        matches = [
-            band
-            for band in ledger["tolerance_bands"]
-            if isinstance(band, dict)
-            and band.get("numeric_path") == "cross_impl_pipeline"
-            and band.get("metric_class") == metric_class
-            and isinstance(band.get("enforced_at"), str)
-            and band["enforced_at"].endswith(enforcement_suffix)
-        ]
-        if len(matches) != 1:
-            raise DualRunUnsupported(
-                f"engine='dual' could not resolve one default cross_impl_pipeline/{metric_class} tolerance from the compatibility ledger"
-            )
-        band = matches[0]
-        abs_tol = band.get("abs_tol")
-        rel_tol = band.get("rel_tol")
-        if (
-            not isinstance(band.get("band_id"), str)
-            or type(abs_tol) not in (int, float)
-            or type(rel_tol) not in (int, float)
-        ):
-            raise DualRunUnsupported(
-                f"engine='dual' found an invalid cross_impl_pipeline/{metric_class} tolerance in the compatibility ledger"
-            )
-        absolute = cast(int | float, abs_tol)
-        relative = cast(int | float, rel_tol)
-        try:
-            absolute_float = float(absolute)
-            relative_float = float(relative)
-        except (OverflowError, ValueError) as error:
-            raise DualRunUnsupported(
-                f"engine='dual' found an invalid cross_impl_pipeline/{metric_class} tolerance in the compatibility ledger"
-            ) from error
-        if not math.isfinite(absolute_float) or not math.isfinite(relative_float) or absolute_float < 0 or relative_float < 0:
-            raise DualRunUnsupported(
-                f"engine='dual' found an invalid cross_impl_pipeline/{metric_class} tolerance in the compatibility ledger"
-            )
-        resolved[metric_class] = {
-            "band_id": band["band_id"],
-            "numeric_path": band["numeric_path"],
-            "metric_class": band["metric_class"],
-            "absolute": absolute_float,
-            "relative": relative_float,
-        }
-    return resolved
-
-
-def _dual_semantic_observation(
-    result: RunResult,
-    *,
-    leg: str,
-    expected_folds: int | None,
-    expected_sample_count: int | None,
-) -> dict[str, Any]:
-    """Extract concrete winner, OOF predictions, and validation splits for one leg.
-
-    The dual oracle intentionally does not compare inferred or synthesized
-    values. Each validation row must carry stable sample positions, a
-    row-aligned prediction, and two concrete finite validation scores; the
-    winning configuration and cross-fold score must also be explicit.
-    """
-
-    best = result.best
-    if not isinstance(best, Mapping) or not isinstance(best.get("config_name"), str) or not best["config_name"]:
-        raise DualRunUnsupported(f"engine='dual' {leg} leg did not expose a concrete winning configuration")
-
-    try:
-        validation_rows = result.predictions.filter_predictions(partition="val")
-    except (AttributeError, TypeError) as error:
-        raise DualRunUnsupported(f"engine='dual' {leg} leg did not expose validation prediction evidence") from error
-
-    splits: dict[str, tuple[int, ...]] = {}
-    y_pred_by_sample: dict[int, float] = {}
-    fold_metrics: dict[str, dict[str, float]] = {}
-    for row in validation_rows:
-        fold_id = row.get("fold_id")
-        if fold_id in (None, "", "avg", "w_avg", "final"):
-            continue
-        fold_key = str(fold_id)
-        sample_indices = row.get("sample_indices")
-        if not isinstance(sample_indices, (list, tuple, np.ndarray)) or len(sample_indices) == 0:
-            raise DualRunUnsupported(f"engine='dual' {leg} leg has no concrete sample IDs for validation fold {fold_key!r}")
-        if any(not isinstance(sample_id, (int, np.integer)) or isinstance(sample_id, bool) for sample_id in sample_indices):
-            raise DualRunUnsupported(f"engine='dual' {leg} leg has non-integer sample IDs for validation fold {fold_key!r}")
-        sample_ids = tuple(int(sample_id) for sample_id in sample_indices)
-        if len(set(sample_ids)) != len(sample_ids) or fold_key in splits:
-            raise DualRunUnsupported(f"engine='dual' {leg} leg has ambiguous validation split evidence for fold {fold_key!r}")
-        try:
-            y_pred = np.asarray(row.get("y_pred"), dtype=float).reshape(-1)
-        except (TypeError, ValueError) as error:
-            raise DualRunUnsupported(f"engine='dual' {leg} leg has non-numeric y_pred for validation fold {fold_key!r}") from error
-        if y_pred.size != len(sample_ids) or not np.all(np.isfinite(y_pred)):
-            raise DualRunUnsupported(f"engine='dual' {leg} leg has incomplete or non-finite y_pred for validation fold {fold_key!r}")
-        if any(sample_id in y_pred_by_sample for sample_id in sample_ids):
-            raise DualRunUnsupported(f"engine='dual' {leg} leg does not expose exactly-once OOF sample predictions")
-        scores = row.get("scores")
-        if not isinstance(scores, Mapping):
-            raise DualRunUnsupported(f"engine='dual' {leg} leg has no scores mapping for validation fold {fold_key!r}")
-        validation_scores = scores.get("val")
-        if isinstance(validation_scores, Mapping):
-            # The current legacy/native projections expose the selected RMSE as
-            # a partition metric block. This is a declared row field, not an
-            # inferred score; the narrow PLS regression subset has RMSE as its
-            # fixed validation objective.
-            validation_scores = validation_scores.get("rmse")
-        splits[fold_key] = sample_ids
-        fold_metrics[fold_key] = {
-            "val_score": _require_finite_dual_metric(row.get("val_score"), leg=leg, field=f"validation fold {fold_key!r} val_score"),
-            "scores.val": _require_finite_dual_metric(validation_scores, leg=leg, field=f"validation fold {fold_key!r} scores['val']"),
-        }
-        y_pred_by_sample.update(zip(sample_ids, (float(value) for value in y_pred), strict=True))
-
-    if not splits or not y_pred_by_sample:
-        raise DualRunUnsupported(f"engine='dual' {leg} leg did not expose concrete OOF predictions and validation splits")
-    if expected_folds is not None and len(splits) != expected_folds:
-        raise DualRunUnsupported(
-            f"engine='dual' {leg} leg exposed {len(splits)} validation splits, expected {expected_folds} from the declared KFold"
-        )
-    if expected_sample_count is not None and set(y_pred_by_sample) != set(range(expected_sample_count)):
-        raise DualRunUnsupported(
-            f"engine='dual' {leg} leg OOF sample IDs do not exactly cover 0..{expected_sample_count - 1}"
-        )
-    return {
-        "winner": best["config_name"],
-        "splits": splits,
-        "y_pred_by_sample": y_pred_by_sample,
-        "fold_metrics": fold_metrics,
-        "cv_best_score": _require_finite_dual_metric(getattr(result, "cv_best_score", None), leg=leg, field="cv_best_score"),
-    }
-
-
-def _require_finite_dual_metric(value: Any, *, leg: str, field: str) -> float:
-    """Return one declared R1 metric or refuse missing/non-finite evidence."""
-
-    if isinstance(value, bool) or not isinstance(value, (int, float, np.integer, np.floating)):
-        raise DualRunUnsupported(f"engine='dual' {leg} leg has missing or non-numeric required metric {field}")
-    metric = float(value)
-    if not math.isfinite(metric):
-        raise DualRunUnsupported(f"engine='dual' {leg} leg has non-finite required metric {field}")
-    return metric
-
-
-def _require_dual_supported_request(
-    pipeline: Any,
-    dataset: Any,
-    *,
-    random_state: int | None,
-    refit: bool | dict[str, Any] | list[dict[str, Any]] | None,
-    save_artifacts: bool,
-    save_charts: bool,
-    plots_visible: bool,
-    project: str | None,
-    session: Session | None,
-    cache: Any | None,
-    results_path: str | Path | None,
-    allow_fallback: bool,
-    runner_kwargs: Mapping[str, Any],
-) -> None:
-    """Fail closed unless this is the deliberately small R1 dual-oracle subset."""
-
-    from sklearn.cross_decomposition import PLSRegression
-    from sklearn.model_selection import KFold
-    from sklearn.utils.multiclass import type_of_target
-
-    if type(dataset) is not tuple or len(dataset) != 2 or any(type(value) is not np.ndarray for value in dataset):
-        raise DualRunUnsupported("engine='dual' supports only an explicit (np.ndarray X, np.ndarray y) dataset")
-    X, y = dataset
-    if X.ndim != 2 or y.ndim != 1 or X.shape[0] != y.shape[0] or X.shape[0] == 0 or X.shape[1] == 0:
-        raise DualRunUnsupported("engine='dual' requires a non-empty X.shape == (n_samples, n_features) and y.shape == (n_samples,)")
-    if X.shape[0] > _DUAL_MAX_SAMPLES or X.shape[1] > _DUAL_MAX_FEATURES:
-        raise DualRunUnsupported(
-            f"engine='dual' bounds its oracle to at most {_DUAL_MAX_SAMPLES} samples and {_DUAL_MAX_FEATURES} features"
-        )
-    if (
-        not np.issubdtype(X.dtype, np.floating)
-        or not np.issubdtype(y.dtype, np.floating)
-        or not np.all(np.isfinite(X))
-        or not np.all(np.isfinite(y))
-    ):
-        raise DualRunUnsupported("engine='dual' requires finite floating-point X and y for its regression-only oracle")
-    if type_of_target(y) != "continuous":
-        raise DualRunUnsupported("engine='dual' requires a continuous regression target, not classification labels")
-    if type(pipeline) is not list or len(pipeline) != 2:
-        raise DualRunUnsupported("engine='dual' supports exactly [KFold(shuffle=False), {'model': PLSRegression(...)}]")
-    splitter, model_step = pipeline
-    if type(splitter) is not KFold or splitter.shuffle:
-        raise DualRunUnsupported("engine='dual' supports only KFold(shuffle=False) as its splitter")
-    if type(model_step) is not dict or set(model_step) != {"model"} or type(model_step["model"]) is not PLSRegression:
-        raise DualRunUnsupported("engine='dual' supports only a single {'model': PLSRegression(...)} step")
-    n_splits = splitter.get_n_splits()
-    if type(n_splits) is not int or not 2 <= n_splits <= min(_DUAL_MAX_FOLDS, X.shape[0]):
-        raise DualRunUnsupported(
-            f"engine='dual' requires 2..{min(_DUAL_MAX_FOLDS, X.shape[0])} concrete KFold splits"
-        )
-    model = model_step["model"]
-    if type(model.n_components) is not int or not 1 <= model.n_components <= min(_DUAL_MAX_COMPONENTS, X.shape[1]):
-        raise DualRunUnsupported(
-            f"engine='dual' requires 1..{min(_DUAL_MAX_COMPONENTS, X.shape[1])} PLS components"
-        )
-    if type(model.max_iter) is not int or not 1 <= model.max_iter <= _DUAL_MAX_ITERATIONS:
-        raise DualRunUnsupported(
-            f"engine='dual' bounds PLS max_iter to 1..{_DUAL_MAX_ITERATIONS}"
-        )
-    if type(random_state) is not int:
-        raise DualRunUnsupported("engine='dual' requires an explicit integer random_state for reproducible comparison")
-    if refit is not True or save_artifacts or save_charts or plots_visible:
-        raise DualRunUnsupported("engine='dual' requires refit=True and save_artifacts=False, save_charts=False, plots_visible=False")
-    if project is not None or session is not None or cache is not None or results_path is not None or allow_fallback or runner_kwargs:
-        raise DualRunUnsupported("engine='dual' does not support project, session, cache, results_path, allow_fallback, or runner kwargs")
-    from nirs4all.pipeline.dagml.native_results import native_results_enabled
-
-    if native_results_enabled(None):
-        raise DualRunUnsupported("engine='dual' refuses N4A_NATIVE_RESULTS because the oracle must not write native result artifacts")
-
-
-def _dual_comparison_report(
-    legacy_result: RunResult,
-    native_result: RunResult,
-    *,
-    legacy_seconds: float,
-    native_seconds: float,
-    expected_folds: int | None = None,
-    expected_sample_count: int | None = None,
-    tolerances: Mapping[str, Mapping[str, Any]] | None = None,
-) -> dict[str, Any]:
-    """Compare the R1 dual semantic projection and retain non-blocking timings."""
-
-    resolved_tolerances = _resolve_dual_tolerances() if tolerances is None else tolerances
-    score_tolerance = resolved_tolerances.get("score")
-    prediction_tolerance = resolved_tolerances.get("prediction")
-    if not isinstance(score_tolerance, Mapping) or not isinstance(prediction_tolerance, Mapping):
-        raise DualRunUnsupported("engine='dual' has no resolved score and prediction tolerances")
-    tolerance_values = [
-        tolerance.get(key)
-        for tolerance in (score_tolerance, prediction_tolerance)
-        for key in ("absolute", "relative")
-    ]
-    for value in tolerance_values:
-        if type(value) not in (int, float):
-            raise DualRunUnsupported("engine='dual' has invalid resolved numeric tolerances")
-        numeric_value = float(cast(int | float, value))
-        if not math.isfinite(numeric_value) or numeric_value < 0:
-            raise DualRunUnsupported("engine='dual' has invalid resolved numeric tolerances")
-
-    legacy_observation = _dual_semantic_observation(
-        legacy_result,
-        leg="legacy",
-        expected_folds=expected_folds,
-        expected_sample_count=expected_sample_count,
-    )
-    native_observation = _dual_semantic_observation(
-        native_result,
-        leg="native",
-        expected_folds=expected_folds,
-        expected_sample_count=expected_sample_count,
-    )
-    mismatches: list[dict[str, Any]] = []
-    semantics: dict[str, Any] = {
-        "num_predictions": {
-            "legacy": legacy_result.num_predictions,
-            "native": native_result.num_predictions,
-        },
-        "metrics": {
-            "cv_best_score": {
-                "legacy": legacy_observation["cv_best_score"],
-                "native": native_observation["cv_best_score"],
-            }
-        },
-        "winner": {"legacy": legacy_observation["winner"], "native": native_observation["winner"]},
-        "validation_splits": {
-            "legacy": {fold: list(sample_ids) for fold, sample_ids in legacy_observation["splits"].items()},
-            "native": {fold: list(sample_ids) for fold, sample_ids in native_observation["splits"].items()},
-        },
-        "y_pred": {
-            "legacy_sample_ids": sorted(legacy_observation["y_pred_by_sample"]),
-            "native_sample_ids": sorted(native_observation["y_pred_by_sample"]),
-        },
-        "validation_metrics": {
-            "legacy": legacy_observation["fold_metrics"],
-            "native": native_observation["fold_metrics"],
-        },
-    }
-    # Stored row counts include engine-specific train/refit summaries. Keep
-    # them observable, but compare the concrete validation partitions below:
-    # identical folds, sample IDs, prediction values and scores are required.
-    # Equal storage layout is not evidence of equal scientific results.
-
-    _append_dual_score_mismatch(
-        mismatches,
-        field="cv_best_score",
-        legacy_value=legacy_observation["cv_best_score"],
-        native_value=native_observation["cv_best_score"],
-        score_tolerance=score_tolerance,
-    )
-
-    if legacy_observation["winner"] != native_observation["winner"]:
-        _append_dual_mismatch(
-            mismatches,
-            {
-                "field": "winner",
-                "legacy": legacy_observation["winner"],
-                "native": native_observation["winner"],
-                "reason": "exact_value_mismatch",
-            }
-        )
-    if legacy_observation["splits"] != native_observation["splits"]:
-        _append_dual_mismatch(
-            mismatches,
-            {
-                "field": "validation_splits",
-                "legacy": semantics["validation_splits"]["legacy"],
-                "native": semantics["validation_splits"]["native"],
-                "reason": "exact_value_mismatch",
-            }
-        )
-
-    legacy_fold_metrics = legacy_observation["fold_metrics"]
-    native_fold_metrics = native_observation["fold_metrics"]
-    if legacy_fold_metrics.keys() != native_fold_metrics.keys():
-        _append_dual_mismatch(
-            mismatches,
-            {
-                "field": "validation_metrics.folds",
-                "legacy": sorted(legacy_fold_metrics),
-                "native": sorted(native_fold_metrics),
-                "reason": "exact_value_mismatch",
-            }
-        )
-    for fold_key in sorted(legacy_fold_metrics.keys() & native_fold_metrics.keys()):
-        for metric_name in ("val_score", "scores.val"):
-            _append_dual_score_mismatch(
-                mismatches,
-                field=f"validation_metrics.{fold_key}.{metric_name}",
-                legacy_value=legacy_fold_metrics[fold_key][metric_name],
-                native_value=native_fold_metrics[fold_key][metric_name],
-                score_tolerance=score_tolerance,
-            )
-
-    legacy_predictions = legacy_observation["y_pred_by_sample"]
-    native_predictions = native_observation["y_pred_by_sample"]
-    if legacy_predictions.keys() != native_predictions.keys():
-        _append_dual_mismatch(
-            mismatches,
-            {
-                "field": "y_pred.sample_ids",
-                "legacy": sorted(legacy_predictions),
-                "native": sorted(native_predictions),
-                "reason": "exact_value_mismatch",
-            }
-        )
-    else:
-        for sample_id in sorted(legacy_predictions):
-            legacy_value = legacy_predictions[sample_id]
-            native_value = native_predictions[sample_id]
-            if not math.isclose(
-                legacy_value,
-                native_value,
-                rel_tol=float(prediction_tolerance["relative"]),
-                abs_tol=float(prediction_tolerance["absolute"]),
-            ):
-                _append_dual_mismatch(
-                    mismatches,
-                    {
-                        "field": "y_pred",
-                        "sample_id": sample_id,
-                        "legacy": legacy_value,
-                        "native": native_value,
-                        "absolute_error": abs(legacy_value - native_value),
-                        "reason": "outside_tolerance",
-                    }
-                )
-
-    return {
-        "schema_version": 3,
-        "engine": "dual",
-        "capability": {
-            "native_leg": "orchestration_parity_only",
-            "model_runtime": "python_sklearn_pls",
-            "methods_native_execution": False,
-        },
-        "semantics": semantics,
-        "tolerances": {"score": dict(score_tolerance), "prediction": dict(prediction_tolerance)},
-        "non_finite_policy": {
-            "required_metrics": "cv_best_score and every validation-fold val_score/scores['val'] must be numeric and finite",
-            "global_summary_metrics": "best_score and best_rmse are omitted because this no-test-set subset may legitimately report NaN",
-        },
-        "performance": {
-            "legacy_wall_seconds": legacy_seconds,
-            "native_wall_seconds": native_seconds,
-            "legacy_to_native_speedup": legacy_seconds / native_seconds if native_seconds else None,
-            "enforced": False,
-        },
-        "mismatches": mismatches,
-    }
-
-
-def _append_dual_mismatch(mismatches: list[dict[str, Any]], mismatch: dict[str, Any]) -> None:
-    """Retain a bounded mismatch ledger while preserving truncation evidence."""
-
-    if len(mismatches) < _DUAL_MAX_MISMATCHES:
-        mismatches.append(mismatch)
-    elif len(mismatches) == _DUAL_MAX_MISMATCHES:
-        mismatches.append(
-            {
-                "field": "mismatches",
-                "reason": "truncated",
-                "retained": _DUAL_MAX_MISMATCHES,
-            }
-        )
-
-
-def _append_dual_score_mismatch(
-    mismatches: list[dict[str, Any]],
-    *,
-    field: str,
-    legacy_value: float,
-    native_value: float,
-    score_tolerance: Mapping[str, Any],
-) -> None:
-    """Append one finite, ledger-governed score mismatch when necessary."""
-
-    if not math.isclose(
-        legacy_value,
-        native_value,
-        rel_tol=float(score_tolerance["relative"]),
-        abs_tol=float(score_tolerance["absolute"]),
-    ):
-        _append_dual_mismatch(
-            mismatches,
-            {
-                "field": field,
-                "legacy": legacy_value,
-                "native": native_value,
-                "absolute_error": abs(legacy_value - native_value),
-                "reason": "outside_tolerance",
-            }
-        )
-
 
 def _is_pipeline_wrapper_dict(obj: Any) -> bool:
     """Return True for dicts that wrap a full pipeline definition."""
@@ -820,7 +332,7 @@ def run(
 
         save_charts: Whether to save charts and visual outputs. When omitted,
             defaults to False for portable native execution and True for the
-            general DAG-ML and explicit legacy execution paths.
+            general DAG-ML execution path.
 
         plots_visible: Whether to display plots interactively.
             Default: False
@@ -856,14 +368,10 @@ def run(
             capabilities are checked before execution: portable Methods Archive V2 requests use
             ``"native"``; general Python requests use ``"dag-ml"``. An explicit ``"native"`` is
             strict and never retries through another engine. ``result.execution_engine`` reports
-            the actual backend. Explicit ``"legacy"`` runs the pure-Python orchestrator as a
-            compatibility path. Explicit ``"dual"`` runs a bounded, native-first parity oracle for
-            exact NumPy ``(X, y)`` regression, ``KFold(shuffle=False)``, and one
-            ``PLSRegression`` model. It validates native OOF evidence before invoking the temporary
-            legacy oracle, compares ledger-governed scores/predictions, removes the legacy workspace,
-            and returns the native result. Every other dual shape fails closed before execution.
-            Native engine overrides remain available through ``$N4A_ENGINE``; legacy rollback always
-            requires the explicit public ``engine="legacy"`` selector.
+            the actual backend. Retired selectors and fallback requests are refused
+            before training. Core catalog recipes use ``steps`` and ``candidates`` with a
+            ``nirs4all.dataset.v1`` package. Their result exposes the Core record and
+            identified prediction replay through ``predict(X, sample_ids=...)``.
 
         native_profile: Explicit closed native profile. ``"n4m.pls_role_pipeline.v1"``
             supports PLS ``scale`` and ``n_components`` controls for train/REFIT,
@@ -892,7 +400,7 @@ def run(
             currently supported native tuning subset. This is equivalent to
             ``tuning["calibration"]`` and requires ``run(tuning=..., engine="dag-ml")``.
             Calibration evidence is derived from ``tuning["winner"]``; arbitrary
-            legacy runs and payloads that supply their own ``calibration_data`` remain
+            payloads that supply their own ``calibration_data`` remain
             fail-closed.
 
         results_path: Native results output root (dag-ml engine only, P3 Slice 2b-i; OFF by default).
@@ -902,14 +410,12 @@ def run(
             ``./nirs4all_results/<run_id>/``. ``None`` + unset env → nothing is written and the run is
             behaviorally identical to today. The legacy SQLite+Parquet+joblib workspace is untouched;
             an explicit ``results_path`` is threaded as a named ``run()`` parameter (not a runner_kwarg),
-            so it bypasses the dag-ml runner_kwarg allowlist. It has no effect on ``engine="legacy"``.
+            so it bypasses the dag-ml runner_kwarg allowlist.
 
         allow_fallback: Frozen compatibility parameter. ``False`` is required for native engines;
-            ``True`` is rejected before input inspection. Select ``engine="legacy"`` explicitly to use
-            the rollback lane (where this parameter has no effect).
+            ``True`` is rejected before input inspection.
 
-        **runner_kwargs: Additional PipelineRunner parameters. See
-            PipelineRunner.__init__ for full list. Common options:
+        **runner_kwargs: Additional options accepted by the selected controller:
             - workspace_path: Workspace root directory
             - continue_on_error: Whether to continue on step failures
             - show_spinner: Whether to show progress spinners
@@ -937,10 +443,6 @@ def run(
     Raises:
         ValueError: If pipeline or dataset format is invalid.
         FileNotFoundError: If pipeline config or dataset path doesn't exist.
-        DualRunUnsupported: If the explicit dual request, native capability, packaged ledger, or
-            concrete OOF evidence is outside the bounded oracle contract.
-        DualRunMismatchError: If the native and explicit temporary legacy legs differ outside the
-            ledger tolerances.
 
     Examples:
         Simple usage with list of steps:
@@ -1013,17 +515,21 @@ def run(
         - :func:`nirs4all.predict`: Make predictions with a trained model
         - :func:`nirs4all.explain`: Generate SHAP explanations
         - :func:`nirs4all.session`: Create execution session for resource reuse
-        - :class:`nirs4all.PipelineRunner`: Direct runner access for advanced use
     """
 
     from .run_selection import select_run_engine
 
+    catalog_request = native_profile is None and isinstance(pipeline, Mapping) and "steps" in pipeline and "candidates" in pipeline
+    if catalog_request or native_profile is not None:
+        resolve_engine(engine, allow_fallback=allow_fallback)
+
     # A serialized native recipe is loaded strictly: root parameters and generators are refused, never dropped.
     # The canonical .n4a profile hands its recipe to Core unchanged, and a native session owns its exact pipeline.
-    if engine == "native" and native_profile != "nirs4all.n4a.container.v1" and (
-        isinstance(pipeline, (str, Path))
-        or (isinstance(pipeline, Mapping) and not {"pipeline", "steps"}.isdisjoint(pipeline))
-        or PipelineConfigs.is_serialized_steps(pipeline)
+    if (
+        not catalog_request
+        and engine == "native"
+        and native_profile != "nirs4all.n4a.container.v1"
+        and (isinstance(pipeline, (str, Path)) or (isinstance(pipeline, Mapping) and not {"pipeline", "steps"}.isdisjoint(pipeline)) or PipelineConfigs.is_serialized_steps(pipeline))
     ):
         from .native_session import NativeMethodsSession
 
@@ -1044,6 +550,25 @@ def run(
     if isinstance(session, Session):
         public_keys = {"verbose", "save_artifacts", "save_charts", "plots_visible", "random_state", "refit", "cache", "project", "report_naming", "engine", "tuning", "calibration", "results_path"}
         runner_kwargs = {**{key: value for key, value in session._runner_kwargs.items() if key not in public_keys}, **runner_kwargs}
+
+    if catalog_request:
+        from .catalog import CatalogSession
+
+        if resolve_engine(engine) != "native":
+            raise ValueError("Core catalog recipes require the native engine")
+        if not isinstance(dataset, Mapping):
+            raise TypeError("Core catalog recipes require an IO dataset package")
+        if (
+            any(value is not None for value in (tuning, calibration, terminal_predict, results_path, session, cache, project, random_state))
+            or refit is not True
+            or save_charts
+            or plots_visible
+            or report_naming != "nirs"
+            or save_artifacts is not True
+        ):
+            raise ValueError("Declare the training, split and output policy in the Core catalog recipe")
+        catalog = CatalogSession(cast(Mapping[str, Any], pipeline), name=name, source_id=runner_kwargs.pop("source_id", "spectra"), methods_library_path=runner_kwargs.pop("methods_library_path", None))
+        return cast(RunResult, catalog.run(dataset, **runner_kwargs))
 
     if native_profile is not None:
         from .native_n4a import CANONICAL_N4A_NATIVE_PROFILE
@@ -1098,9 +623,6 @@ def run(
         save_charts = selected_engine != "native"
     elif not isinstance(save_charts, bool):
         raise TypeError("save_charts must be a bool or None")
-    report_explicit_legacy_engine(engine, selected_engine, operation="run")
-    if selected_engine == "legacy" and isinstance(session, Session):
-        session._prepare_legacy_access("run")
     if selected_engine == "native" and isinstance(session, Session):
         session._prepare_native_run()
     if terminal_predict is not None and selected_engine != "native":
@@ -1173,8 +695,6 @@ def run(
         )
     if native_methods_session:
         raise ValueError("NativeMethodsSession requires engine='native'; it never falls back to another engine")
-    if selected_engine == "dual" and (tuning is not None or calibration is not None):
-        raise DualRunUnsupported("engine='dual' does not support tuning or calibration; use the strict run() oracle subset")
     if selected_engine == "native" and (tuning is not None or calibration is not None):
         raise NotImplementedError(
             "engine='native' currently supports the strict Archive V2 Methods training subset only"
@@ -1266,241 +786,6 @@ def run(
             ),
         )
 
-    def _run_legacy(
-        *,
-        pipeline_input: Any = pipeline,
-        dataset_input: Any = dataset,
-        local_runner_kwargs: Mapping[str, Any] | None = None,
-    ) -> RunResult:
-        """Run the in-process legacy orchestrator path (the engine='legacy' behaviour).
-
-        This closure is reached only by explicit legacy selection or the explicit
-        bounded dual oracle, never by automatic selection or backend failure.
-        """
-        # Normalize pipelines and datasets to lists
-        pipelines = _normalize_to_list(pipeline_input, _is_single_pipeline)
-        datasets = _normalize_to_list(dataset_input, _is_single_dataset)
-
-        # Extract store_run_id before passing runner_kwargs to PipelineRunner
-        effective_runner_kwargs = dict(runner_kwargs if local_runner_kwargs is None else local_runner_kwargs)
-        caller_store_run_id: str | None = effective_runner_kwargs.pop("store_run_id", None)
-
-        # If session provided, use its runner
-        if session is not None:
-            runner = session.runner
-            # Update runner settings if explicitly provided
-            if verbose != 1:  # Not the default
-                runner.verbose = verbose
-        else:
-            # Build runner kwargs from explicit params + extras
-            all_kwargs = {"verbose": verbose, "save_artifacts": save_artifacts, "save_charts": save_charts, "plots_visible": plots_visible, "report_naming": report_naming, **effective_runner_kwargs}
-            if random_state is not None:
-                all_kwargs["random_state"] = random_state
-
-            runner = PipelineRunner(**all_kwargs)
-
-        # Set cache config on runner (flows to orchestrator -> runtime_context).
-        # Default path keeps step cache disabled while enabling CoW snapshots.
-        runner.cache_config = cache if cache is not None else CacheConfig()
-
-        # Execute the cartesian product: each pipeline × each dataset
-        all_predictions = Predictions()
-        all_per_dataset: dict[str, Any] = {}
-        total_combos = len(pipelines) * len(datasets)
-
-        # When multiple combos or caller provided a store_run_id, group all
-        # pipeline×dataset executions under a single store run.
-        shared_run_id: str | None = caller_store_run_id
-        caller_owns_run = caller_store_run_id is not None  # Caller manages lifecycle
-        multi_run = total_combos > 1 or shared_run_id is not None
-
-        if multi_run and shared_run_id is None:
-            # Pre-create a single store run for the whole batch
-            store = getattr(runner, "orchestrator", runner).store if hasattr(runner, "orchestrator") else None
-            if store is None:
-                store = getattr(getattr(runner, "orchestrator", None), "store", None)
-            if store is not None and hasattr(store, "begin_run"):
-                dataset_meta = []
-                for ds in datasets:
-                    if isinstance(ds, str):
-                        dataset_meta.append({"name": Path(ds).stem})
-                    elif hasattr(ds, "name"):
-                        dataset_meta.append({"name": ds.name})
-                    else:
-                        dataset_meta.append({"name": "dataset"})
-                shared_run_id = store.begin_run(
-                    name=name or "run",
-                    config={"n_pipelines": len(pipelines), "n_datasets": len(datasets)},
-                    datasets=dataset_meta,
-                )
-
-        try:
-            for pipeline_idx, single_pipeline in enumerate(pipelines):
-                for _dataset_idx, single_dataset in enumerate(datasets):
-                    # Generate name with index if multiple pipelines
-                    pipeline_name = f"{name}_p{pipeline_idx}" if name else f"pipeline_{pipeline_idx}" if len(pipelines) > 1 else name
-
-                    # Convert Path to str for compatibility with type hints
-                    pipeline_arg = str(single_pipeline) if isinstance(single_pipeline, Path) else single_pipeline
-                    dataset_arg = str(single_dataset) if isinstance(single_dataset, Path) else single_dataset
-
-                    predictions, per_dataset = runner.run(
-                        pipeline=pipeline_arg,
-                        dataset=dataset_arg,
-                        pipeline_name=pipeline_name,
-                        refit=refit,
-                        store_run_id=shared_run_id,
-                        manage_store_run=not multi_run,
-                    )
-
-                    # Merge predictions from this run
-                    all_predictions.merge_predictions(predictions)
-
-                    # Merge per_dataset info (datasets with same name will be combined)
-                    for ds_name, ds_info in per_dataset.items():
-                        if ds_name not in all_per_dataset:
-                            all_per_dataset[ds_name] = ds_info
-                        else:
-                            # Merge run_predictions from multiple runs on same dataset
-                            existing_run_preds = all_per_dataset[ds_name].get("run_predictions")
-                            new_run_preds = ds_info.get("run_predictions")
-                            if existing_run_preds is not None and new_run_preds is not None:
-                                existing_run_preds.merge_predictions(new_run_preds)
-
-            # Complete the shared store run (only if we created it, not if caller owns it)
-            if multi_run and shared_run_id is not None and not caller_owns_run:
-                store = getattr(getattr(runner, "orchestrator", None), "store", None)
-                if store is not None and hasattr(store, "complete_run"):
-                    summary: dict[str, Any] = {"total_pipelines": total_combos}
-                    if all_predictions.num_predictions > 0:
-                        best = all_predictions.get_best(ascending=None, score_scope="all")
-                        if best:
-                            summary["best_score"] = best.get("test_score")
-                            summary["best_metric"] = best.get("metric")
-                    store.complete_run(shared_run_id, summary)
-
-        except Exception as e:
-            # Fail the shared store run (only if we created it)
-            if multi_run and shared_run_id is not None and not caller_owns_run:
-                store = getattr(getattr(runner, "orchestrator", None), "store", None)
-                if store is not None and hasattr(store, "fail_run"):
-                    store.fail_run(shared_run_id, str(e))
-            raise
-
-        # Extract per-model selections from the orchestrator (if available)
-        orchestrator = getattr(runner, "orchestrator", None)
-        per_model_selections = getattr(orchestrator, "_per_model_selections", None) if orchestrator else None
-
-        # Tag the run with a project if requested
-        if project is not None and orchestrator is not None:
-            run_id = shared_run_id or getattr(orchestrator, "last_run_id", None)
-            store = getattr(orchestrator, "store", None)
-            if run_id and store and hasattr(store, "get_or_create_project"):
-                project_id = store.get_or_create_project(project)
-                store.set_run_project(run_id, project_id)
-
-        result = RunResult(
-            predictions=all_predictions,
-            per_dataset=all_per_dataset,
-            _runner=runner,
-            _owns_runner=session is None,
-            _workspace_path=runner.workspace_path,
-            _per_model_selections=per_model_selections,
-        )
-
-        # For non-session runs, detach from the runner immediately to release
-        # the DB connection.  Export operations will re-open the store on demand.
-        if session is None:
-            result.detach()
-
-        return result
-
-    if selected_engine == "dual":
-        _require_dual_supported_request(
-            pipeline,
-            dataset,
-            random_state=random_state,
-            refit=refit,
-            save_artifacts=save_artifacts,
-            save_charts=save_charts,
-            plots_visible=plots_visible,
-            project=project,
-            session=session,
-            cache=cache,
-            results_path=results_path,
-            allow_fallback=allow_fallback,
-            runner_kwargs=runner_kwargs,
-        )
-        tolerances = _resolve_dual_tolerances()
-        expected_folds = pipeline[0].get_n_splits()  # type: ignore[index,union-attr]
-        expected_sample_count = cast(tuple[np.ndarray, np.ndarray], dataset)[0].shape[0]
-        try:
-            native_pipeline = copy.deepcopy(pipeline)
-            native_dataset = copy.deepcopy(dataset)
-            legacy_pipeline = copy.deepcopy(pipeline)
-            legacy_dataset = copy.deepcopy(dataset)
-        except Exception as error:
-            raise DualRunUnsupported("engine='dual' could not isolate inputs for independent native/legacy execution") from error
-
-        from nirs4all.pipeline.dagml.errors import DagMlUnavailable, DagMlUnsupported
-        from nirs4all.pipeline.dagml.run_backend import run_via_dagml
-
-        native_started = time.perf_counter()
-        try:
-            native_result = run_via_dagml(
-                native_pipeline,
-                native_dataset,
-                name=name,
-                random_state=random_state,
-                refit=True,
-                project=None,
-                session=None,
-                cache=None,
-                runner_kwargs={},
-                save_charts=False,
-                plots_visible=False,
-                results_path=None,
-            )
-        except (DagMlUnavailable, DagMlUnsupported, NotImplementedError) as error:
-            raise DualRunUnsupported(
-                "engine='dual' requires a supported native DAG-ML counterpart; no legacy fallback was run and no legacy oracle was invoked"
-            ) from error
-        native_seconds = time.perf_counter() - native_started
-
-        # Refuse incomplete native evidence before allocating the temporary
-        # legacy workspace or invoking the rollback implementation.
-        _dual_semantic_observation(
-            native_result,
-            leg="native",
-            expected_folds=expected_folds,
-            expected_sample_count=expected_sample_count,
-        )
-
-        with tempfile.TemporaryDirectory(prefix="nirs4all-dual-legacy-") as legacy_workspace:
-            legacy_started = time.perf_counter()
-            legacy_result = _run_legacy(
-                pipeline_input=legacy_pipeline,
-                dataset_input=legacy_dataset,
-                local_runner_kwargs={"workspace_path": legacy_workspace},
-            )
-            legacy_seconds = time.perf_counter() - legacy_started
-            report = _dual_comparison_report(
-                legacy_result,
-                native_result,
-                legacy_seconds=legacy_seconds,
-                native_seconds=native_seconds,
-                expected_folds=expected_folds,
-                expected_sample_count=expected_sample_count,
-                tolerances=tolerances,
-            )
-            if report["mismatches"]:
-                raise DualRunMismatchError(report)
-
-        # The native result remains the product output. The explicit legacy
-        # leg is comparison-only and its workspace has already been removed.
-        setattr(native_result, "_dual_run_report", report)  # noqa: B010 - private diagnostic seam
-        return native_result
-
     # The general DAG profile was selected before execution. Capability and
     # availability errors become typed errors; ordinary operator failures
     # propagate untouched. Neither case reruns work on the legacy engine.
@@ -1541,8 +826,7 @@ def run(
         except (DagMlUnsupported, NotImplementedError) as e:
             return _native_error(e)
 
-    assert selected_engine == "legacy"
-    return _run_legacy()
+    raise AssertionError(f"unhandled execution engine {selected_engine!r}")
 
 
 # Keep the frozen introspection contract while using omission sentinels inside

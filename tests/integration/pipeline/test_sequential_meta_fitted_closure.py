@@ -12,6 +12,7 @@ from nirs4all.data.dataset import SpectroDataset
 from nirs4all.operators.models import MetaModel, StackingConfig, TestAggregation
 from nirs4all.pipeline.bundle import BundleGenerator, BundleLoader
 from nirs4all.pipeline.storage.workspace_store import WorkspaceStore
+from tests import _legacy_oracle
 
 from ._cold_replay import run_cold_replay
 
@@ -43,7 +44,7 @@ def test_sequential_meta_cv_and_final_cold_exact_heldout_function(tmp_path, prof
     steps = [MinMaxScaler(), splitter, {"model": base, "name": "BASE"},
              {"model": MetaModel(meta, use_proba=classification, stacking_config=StackingConfig(test_aggregation=aggregation)), "name": "META"}]
     workspace = tmp_path / "workspace"
-    with nirs4all.run(steps, dataset, engine="legacy", refit=True, workspace_path=workspace,
+    with _legacy_oracle.run(steps, dataset, engine="legacy", refit=True, workspace_path=workspace,
                       save_artifacts=True, save_charts=False, verbose=0) as result:
         rows = result.predictions.filter_predictions(load_arrays=True)
         selected = [next(row for row in rows if row["model_name"] == "META" and row["partition"] == "test"
@@ -142,6 +143,6 @@ with BundleLoader(sys.argv[2]) as loader:
 def test_sequential_meta_without_saved_artifacts_remains_valid_training(tmp_path):
     x = np.arange(120., dtype=np.float32).reshape(30, 4)
     y = x[:, 0] + np.sin(x[:, 1])
-    with nirs4all.run([KFold(2), Ridge(), {"model": MetaModel(Ridge())}], (x, y), engine="legacy", refit=True,
+    with _legacy_oracle.run([KFold(2), Ridge(), {"model": MetaModel(Ridge())}], (x, y), engine="legacy", refit=True,
                       workspace_path=tmp_path / "workspace", save_artifacts=False, save_charts=False, verbose=0) as result:
         assert result.predictions.num_predictions > 0

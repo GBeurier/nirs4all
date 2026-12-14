@@ -10,6 +10,7 @@ from sklearn.model_selection import KFold
 import nirs4all
 from nirs4all.data import DatasetConfigs
 from nirs4all.operators.models.residual import ResidualModel
+from tests import _legacy_oracle
 
 from ._datasets import dataset_path
 
@@ -34,7 +35,7 @@ def test_residual_lambda_and_rli_threshold_match_refit_and_replay(tmp_path, monk
         lam=0.6, gate=gate, rli_threshold=threshold,
     )
     pipeline = [KFold(2, shuffle=True, random_state=1), {"model": operator}]
-    legacy = nirs4all.run(
+    legacy = _legacy_oracle.run(
         pipeline, source, engine="legacy", refit=False,
         workspace_path=tmp_path / "legacy", save_artifacts=False, save_charts=False, verbose=0,
     )
@@ -88,7 +89,7 @@ def test_residual_zero_and_negative_lambda_replay(tmp_path, monkeypatch, mechani
         KFold(2, shuffle=True, random_state=1),
         {"model": operator},
     ]
-    legacy = nirs4all.run(
+    legacy = _legacy_oracle.run(
         pipeline, source, engine="legacy", refit=False,
         workspace_path=tmp_path / "legacy", save_artifacts=False, save_charts=False, verbose=0,
     )
@@ -138,7 +139,7 @@ def test_residual_nonlinear_base_and_custom_name_replay(tmp_path, monkeypatch, m
     )
     assert operator.name == "named_residual_rf"
     pipeline = [KFold(2, shuffle=True, random_state=1), {"model": operator}]
-    legacy = nirs4all.run(
+    legacy = _legacy_oracle.run(
         pipeline, source, engine="legacy", refit=False,
         workspace_path=tmp_path / "legacy", save_artifacts=False, save_charts=False, verbose=0,
     )
@@ -185,7 +186,7 @@ def test_residual_nonlinear_learner_signed_gate_replays(tmp_path, monkeypatch, m
         lam=-0.5, gate=0.4, name="named_rf_learner",
     )
     pipeline = [KFold(2, shuffle=True, random_state=11), {"model": operator}]
-    with nirs4all.run(pipeline, source, engine="legacy", refit=False,
+    with _legacy_oracle.run(pipeline, source, engine="legacy", refit=False,
                       workspace_path=tmp_path / "legacy", save_artifacts=False, save_charts=False, verbose=0) as legacy:
         assert np.isfinite(legacy.cv_best_score)
         rows = [row for row in legacy.predictions.filter_predictions(model_name=operator.name, load_arrays=True)

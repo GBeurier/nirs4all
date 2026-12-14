@@ -33,6 +33,7 @@ import nirs4all
 from nirs4all.data import DatasetConfigs
 from nirs4all.pipeline.dagml.errors import DagMlUnavailable, DagMlUnsupported, _reject_multi_model
 from nirs4all.pipeline.dagml.rt import RT_ERROR_CAUSES, RtError
+from tests import _legacy_oracle
 
 from ._datasets import dataset_path
 
@@ -65,7 +66,7 @@ def test_invalid_pipeline_refused_by_both_engines() -> None:
     is asserted on both legs independently.
     """
     with pytest.raises(Exception) as legacy_exc:  # noqa: PT011 - cross-engine: type differs per engine
-        nirs4all.run(
+        _legacy_oracle.run(
             pipeline=_invalid_hyperparam_pipeline(),
             dataset=DatasetConfigs(dataset_path("regression")),
             verbose=0,
@@ -148,7 +149,7 @@ def test_invalid_dataset_spec_maps_to_invalid_request_on_both_engines(monkeypatc
     malformed_dataset = (np.zeros((5, 2)), np.arange(5, dtype=float), {"train": "bad"})
     for engine in ("legacy", "dag-ml"):
         with pytest.raises(Exception) as excinfo:  # noqa: PT011 - exact parser/load exception differs by engine path
-            nirs4all.run(pipeline=_valid_pipeline(), dataset=malformed_dataset, verbose=0, engine=engine)
+            (_legacy_oracle.run if engine=="legacy" else nirs4all.run)(pipeline=_valid_pipeline(), dataset=malformed_dataset, verbose=0, engine=engine)
 
         assert not isinstance(excinfo.value, (DagMlUnsupported, DagMlUnavailable))
         error = RtError.invalid_request(excinfo.value, verb="run")

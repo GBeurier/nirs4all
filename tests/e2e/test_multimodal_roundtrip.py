@@ -8,12 +8,11 @@ from typing import Any
 
 import numpy as np
 import pandas as pd
-import pytest
 from sklearn.cross_decomposition import PLSRegression
 
-import nirs4all
 from nirs4all.data import SpectroDataset
 from nirs4all.operators.splitters import KennardStoneSplitter
+from tests import _legacy_oracle
 
 SCENARIO_ID = "e2e-multimodal-python-r-wasm-roundtrip"
 PIPELINE_NAME = "multimodal_portable_roundtrip"
@@ -374,7 +373,7 @@ def test_generate_oracle(artifacts_dir: Path) -> None:
     _write_json(predictions_json_path, {"rows": predictions.to_dict(orient="records")})
 
     run_summary: dict[str, Any] = {"status": "not_run"}
-    result = nirs4all.run(
+    result = _legacy_oracle.run(
         pipeline,
         _spectro_dataset(dataset),
         engine="legacy",

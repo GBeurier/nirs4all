@@ -10,6 +10,7 @@ from sklearn.model_selection import KFold, ShuffleSplit
 import nirs4all
 from nirs4all.api.result import RunResult
 from nirs4all.data.predictions import Predictions
+from tests import _legacy_oracle
 
 
 def _row(**changes):
@@ -87,7 +88,7 @@ def test_identity_alias_conflict_refused():
 
 def test_real_legacy_refit_overlap_and_reopened_store(tmp_path):
     x = np.array([[31.], [30.1], [33.], [35.], [36.], [37.]])
-    result = nirs4all.run(
+    result = _legacy_oracle.run(
         [ShuffleSplit(n_splits=1, test_size=.5, random_state=42), {"model": PLSRegression(n_components=1), "name": "PLSRegression"}],
         (x, x.ravel()), name="final-identity-regression", engine="legacy", verbose=0,
         save_artifacts=False, save_charts=False, random_state=42, refit=True, workspace_path=tmp_path)

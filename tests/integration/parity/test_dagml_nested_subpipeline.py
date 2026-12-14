@@ -10,6 +10,7 @@ from sklearn.model_selection import KFold
 from sklearn.preprocessing import MinMaxScaler, StandardScaler
 
 import nirs4all
+from tests import _legacy_oracle
 
 from ._dagml_cli import dagml_cli_path
 
@@ -42,7 +43,7 @@ def test_nested_transform_chain_runs_and_replays_like_flat_chain(tmp_path, monke
     dag_scores = []
     predictions = []
     for shape, pipeline in (("nested", nested), ("flat", flat)):
-        legacy = nirs4all.run(
+        legacy = _legacy_oracle.run(
             pipeline, (x, y), engine="legacy", allow_fallback=False,
             workspace_path=tmp_path / f"legacy-{shape}", save_charts=False, verbose=0,
         )
@@ -89,7 +90,7 @@ def test_nested_model_choices_preserve_selection_and_replay(tmp_path, monkeypatc
     dag_scores = []
     predictions = []
     for shape, pipeline in (("nested", nested), ("flat", flat)):
-        legacy = nirs4all.run(
+        legacy = _legacy_oracle.run(
             pipeline, (x, y), engine="legacy", allow_fallback=False,
             workspace_path=tmp_path / f"legacy-{shape}", save_charts=False, verbose=0,
         )
@@ -134,7 +135,7 @@ def test_nested_model_training_controls_stay_on_selected_model(tmp_path, monkeyp
     legacy_scores = []
     dag_scores = []
     for shape, pipeline in (("grouped", grouped), ("flat", flat)):
-        legacy = nirs4all.run(
+        legacy = _legacy_oracle.run(
             pipeline, (x, y), engine="legacy", allow_fallback=False,
             workspace_path=tmp_path / f"legacy-{shape}", save_charts=False, verbose=0,
         )

@@ -5,6 +5,7 @@ from sklearn.base import clone
 
 from nirs4all.controllers.data.resampler import ResamplerController
 from nirs4all.operators.transforms import Resampler
+from tests import _legacy_oracle
 
 
 @pytest.mark.parametrize("method", ["linear", "nearest", "cubic", "quadratic", "slinear", "zero"])
@@ -41,7 +42,6 @@ def test_invalid_point_count_is_rejected(n_points):
 def test_resampling_runs_through_pipeline_controller_and_persists_predictions(tmp_path, operator):
     from sklearn.linear_model import Ridge
 
-    import nirs4all
     from nirs4all.data.dataset import SpectroDataset
 
     rng = np.random.default_rng(55)
@@ -51,7 +51,7 @@ def test_resampling_runs_through_pipeline_controller_and_persists_predictions(tm
     dataset.add_samples(spectra, {"partition": "train"},
                         headers=[str(value) for value in np.linspace(1000, 2500, 30)], header_unit="cm-1")
     dataset.add_targets(targets)
-    with nirs4all.run([operator, Ridge()], dataset, workspace_path=tmp_path, engine="legacy",
+    with _legacy_oracle.run([operator, Ridge()], dataset, workspace_path=tmp_path, engine="legacy",
                      verbose=0, save_charts=False, refit=False) as result:
         rows = result.predictions.filter_predictions(partition="train", load_arrays=True)
         assert rows and np.isfinite(rows[0]["y_pred"]).all()

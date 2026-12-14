@@ -10,6 +10,7 @@ import nirs4all
 from nirs4all.data.config import DatasetConfigs
 from nirs4all.operators.models.meta import BranchScope, MetaModel, StackingConfig
 from nirs4all.pipeline.dagml.detect import _detect_sequential_metamodel
+from tests import _legacy_oracle
 
 from ._datasets import dataset_path
 
@@ -46,7 +47,7 @@ def test_all_branches_metamodel_keeps_branch_views_and_replays_archive(tmp_path,
     ]
     path = dataset_path("regression")
     # Legacy evaluates this shape but its refit cannot reconstruct OOF rows.
-    legacy = nirs4all.run(pipeline, path, engine="legacy", refit=False,
+    legacy = _legacy_oracle.run(pipeline, path, engine="legacy", refit=False,
                           workspace_path=tmp_path / "legacy", save_artifacts=False, save_charts=False, verbose=0)
     native = nirs4all.run(pipeline, path, engine="dag-ml", allow_fallback=False,
                           workspace_path=tmp_path / "native", save_artifacts=False, save_charts=False, verbose=0)
@@ -87,7 +88,7 @@ def test_specified_scope_selects_named_sequential_source_and_replays_archive(tmp
     detected = _detect_sequential_metamodel(pipeline)
     assert detected is not None and detected[2] == [{"model": "branch:0.node:0"}]
     path = dataset_path("regression")
-    legacy = nirs4all.run(pipeline, path, engine="legacy", refit=False,
+    legacy = _legacy_oracle.run(pipeline, path, engine="legacy", refit=False,
                           workspace_path=tmp_path / "legacy", save_artifacts=False, save_charts=False, verbose=0)
     native = nirs4all.run(pipeline, path, engine="dag-ml", allow_fallback=False,
                           workspace_path=tmp_path / "native", save_artifacts=False, save_charts=False, verbose=0)

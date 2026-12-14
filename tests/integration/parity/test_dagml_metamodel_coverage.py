@@ -9,6 +9,7 @@ from sklearn.model_selection import ShuffleSplit
 import nirs4all
 from nirs4all.data.config import DatasetConfigs
 from nirs4all.operators.models.meta import CoverageStrategy, MetaModel, StackingConfig
+from tests import _legacy_oracle
 
 from ._datasets import dataset_path
 
@@ -41,7 +42,7 @@ def test_imputation_policy_uses_complete_inner_oof_and_replays_with_partial_oute
     pipeline = _pipeline(0.3)
     pipeline[-1]["model"].stacking_config.coverage_strategy = coverage_strategy
     path = dataset_path("regression")
-    legacy = nirs4all.run(pipeline, path, engine="legacy", refit=False,
+    legacy = _legacy_oracle.run(pipeline, path, engine="legacy", refit=False,
                           workspace_path=tmp_path / "legacy", save_artifacts=False, save_charts=False, verbose=0)
     native = nirs4all.run(pipeline, path, engine="dag-ml", allow_fallback=False, refit=True,
                           workspace_path=tmp_path / "native", save_artifacts=True, save_charts=False, verbose=0)
@@ -86,7 +87,7 @@ def test_partial_oof_coverage_ratio_matches_legacy_gate_and_replays_archive(tmp_
     covered = {int(index) for _, validation in splitter.split(range(n_train)) for index in validation}
     assert 0.3 < len(covered) / n_train < 0.8
 
-    legacy = nirs4all.run(_pipeline(0.3), path, engine="legacy", refit=False,
+    legacy = _legacy_oracle.run(_pipeline(0.3), path, engine="legacy", refit=False,
                           workspace_path=tmp_path / "legacy", save_artifacts=False, save_charts=False, verbose=0)
     native = nirs4all.run(_pipeline(0.3), path, engine="dag-ml", allow_fallback=False,
                           workspace_path=tmp_path / "native", save_artifacts=False, save_charts=False, verbose=0)
@@ -113,7 +114,7 @@ def test_partial_oof_coverage_ratio_matches_legacy_gate_and_replays_archive(tmp_
         native.close()
 
     with pytest.raises(Exception, match="Coverage ratio .* below minimum required 80.0%"):
-        nirs4all.run(_pipeline(0.8), path, engine="legacy", refit=False,
+        _legacy_oracle.run(_pipeline(0.8), path, engine="legacy", refit=False,
                      workspace_path=tmp_path / "legacy_rejected", save_artifacts=False, save_charts=False, verbose=0)
     with pytest.raises(Exception) as rejected:
         nirs4all.run(_pipeline(0.8), path, engine="dag-ml", allow_fallback=False,
@@ -142,7 +143,7 @@ def test_no_split_opt_in_uses_training_only_native_oof_and_replays(tmp_path, mon
             allow_no_cv=True, coverage_strategy=coverage_strategy, min_coverage_ratio=0.3,
         ))},
     ]
-    with nirs4all.run(pipeline, source, engine="legacy", refit=False,
+    with _legacy_oracle.run(pipeline, source, engine="legacy", refit=False,
                       workspace_path=tmp_path / "legacy", save_artifacts=False, save_charts=False, verbose=0) as legacy:
         assert np.isfinite(legacy.cv_best_score)
 

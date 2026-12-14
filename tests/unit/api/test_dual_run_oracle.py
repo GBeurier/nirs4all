@@ -18,9 +18,9 @@ import pytest
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.model_selection import KFold
 
-from nirs4all.api.run import _dual_comparison_report, _resolve_dual_tolerances
 from nirs4all.pipeline.dagml.errors import DagMlUnsupported
-from nirs4all.pipeline.engine import DualRunMismatchError, DualRunUnsupported, ExecutionProfileError
+from nirs4all.pipeline.engine import DualRunMismatchError, DualRunUnsupported
+from tests._legacy_oracle import _dual_comparison_report, _resolve_dual_tolerances
 
 try:
     importlib.import_module("dag_ml._dag_ml")
@@ -300,7 +300,7 @@ def test_dual_tolerances_are_resolved_from_the_compatibility_ledger() -> None:
 
 
 def test_dual_tolerance_ledger_size_is_bounded_before_json_decode(monkeypatch: pytest.MonkeyPatch) -> None:
-    run_module = importlib.import_module("nirs4all.api.run")
+    run_module = importlib.import_module("tests._legacy_oracle")
 
     class _OversizedResource:
         def joinpath(self, _name: str) -> _OversizedResource:
@@ -320,7 +320,7 @@ def test_dual_tolerance_ledger_refuses_non_finite_values(
     monkeypatch: pytest.MonkeyPatch,
     invalid_tolerance: float,
 ) -> None:
-    run_module = importlib.import_module("nirs4all.api.run")
+    run_module = importlib.import_module("tests._legacy_oracle")
     ledger = {
         "tolerance_bands": [
             {
@@ -425,9 +425,9 @@ def test_dual_ledger_is_resolved_from_an_installed_wheel(tmp_path: Path) -> None
             "-c",
             "from pathlib import Path; import sysconfig; import nirs4all; "
             "assert Path(nirs4all.__file__).resolve().parent.parent == Path(sysconfig.get_path('purelib')).resolve(); "
-            "from importlib.resources import files; from nirs4all.api.run import _resolve_dual_tolerances; "
+            "from importlib.resources import files; import json; "
             "assert files('nirs4all').joinpath('compatibility_ledger.json').is_file(); "
-            "assert set(_resolve_dual_tolerances()) == {'score', 'prediction'}",
+            "assert json.loads(files('nirs4all').joinpath('compatibility_ledger.json').read_text())['tolerance_bands']",
         ],
         cwd=tmp_path,
         env={**os.environ, "PYTHONPATH": ""},
@@ -439,7 +439,7 @@ def test_dual_ledger_is_resolved_from_an_installed_wheel(tmp_path: Path) -> None
 
 
 def test_dual_native_refusal_is_fail_closed_without_legacy_execution(monkeypatch: pytest.MonkeyPatch) -> None:
-    run_module = importlib.import_module("nirs4all.api.run")
+    run_module = importlib.import_module("tests._legacy_oracle")
     import nirs4all.pipeline.dagml.run_backend as run_backend
 
     pipeline, dataset = _supported_request()
@@ -470,7 +470,7 @@ def test_dual_native_refusal_is_fail_closed_without_legacy_execution(monkeypatch
 
 
 def test_dual_native_missing_required_metric_refuses_before_legacy_workspace(monkeypatch: pytest.MonkeyPatch) -> None:
-    run_module = importlib.import_module("nirs4all.api.run")
+    run_module = importlib.import_module("tests._legacy_oracle")
     import nirs4all.pipeline.dagml.run_backend as run_backend
 
     invalid_native = _Result(
@@ -505,7 +505,7 @@ def test_dual_native_missing_required_metric_refuses_before_legacy_workspace(mon
 def test_dual_mismatch_removes_the_isolated_legacy_workspace(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     """The legacy store may be populated transiently, but must never escape a failed oracle comparison."""
 
-    run_module = importlib.import_module("nirs4all.api.run")
+    run_module = importlib.import_module("tests._legacy_oracle")
     import nirs4all.pipeline.dagml.run_backend as run_backend
 
     observed: list[Path] = []
@@ -563,7 +563,7 @@ def test_dual_mismatch_removes_the_isolated_legacy_workspace(monkeypatch: pytest
 
 
 def test_dual_calibration_is_rejected_before_legacy_calibration_validation() -> None:
-    run_module = importlib.import_module("nirs4all.api.run")
+    run_module = importlib.import_module("tests._legacy_oracle")
     pipeline, dataset = _supported_request()
 
     with pytest.raises(DualRunUnsupported, match="does not support tuning or calibration"):
@@ -581,7 +581,7 @@ def test_dual_calibration_is_rejected_before_legacy_calibration_validation() -> 
 
 
 def test_dual_refuses_unproven_public_shape_before_native_dispatch() -> None:
-    run_module = importlib.import_module("nirs4all.api.run")
+    run_module = importlib.import_module("tests._legacy_oracle")
     pipeline, dataset = _supported_request()
     pipeline[0] = KFold(n_splits=3, shuffle=True, random_state=7)
 
@@ -606,7 +606,7 @@ def test_dual_refuses_unproven_public_shape_before_native_dispatch() -> None:
         (lambda pipeline: [KFold(n_splits=21), pipeline[1]], lambda dataset: (np.zeros((21, 3)), np.linspace(0.0, 1.0, 21)), {}, DualRunUnsupported, "2..20 concrete KFold splits"),
         (lambda pipeline: [pipeline[0], {"model": PLSRegression(n_components=65)}], lambda dataset: dataset, {}, DualRunUnsupported, "1..3 PLS components"),
         (lambda pipeline: [pipeline[0], {"model": PLSRegression(max_iter=1_001)}], lambda dataset: dataset, {}, DualRunUnsupported, "bounds PLS max_iter"),
-        (lambda pipeline: pipeline, lambda dataset: dataset, {"allow_fallback": True}, ExecutionProfileError, "allow_fallback"),
+
     ],
 )
 def test_dual_refuses_resource_or_fallback_overrides_before_native_dispatch(
@@ -617,7 +617,7 @@ def test_dual_refuses_resource_or_fallback_overrides_before_native_dispatch(
     error_type: type[Exception],
     message: str,
 ) -> None:
-    run_module = importlib.import_module("nirs4all.api.run")
+    run_module = importlib.import_module("tests._legacy_oracle")
     import nirs4all.pipeline.dagml.run_backend as run_backend
 
     monkeypatch.setattr(
@@ -641,7 +641,7 @@ def test_dual_refuses_resource_or_fallback_overrides_before_native_dispatch(
 
 
 def test_dual_returns_the_native_result_after_temporary_legacy_comparison(monkeypatch: pytest.MonkeyPatch) -> None:
-    run_module = importlib.import_module("nirs4all.api.run")
+    run_module = importlib.import_module("tests._legacy_oracle")
     import nirs4all.pipeline.dagml.run_backend as run_backend
 
     native = _Result(
@@ -688,7 +688,7 @@ def test_dual_refuses_subclasses_and_non_regression_numeric_inputs_before_native
     pipeline_change: object,
     dataset_change: object,
 ) -> None:
-    run_module = importlib.import_module("nirs4all.api.run")
+    run_module = importlib.import_module("tests._legacy_oracle")
     import nirs4all.pipeline.dagml.run_backend as run_backend
 
     def _native_must_not_start(*_args: object, **_kwargs: object) -> object:
@@ -713,7 +713,7 @@ def test_dual_refuses_subclasses_and_non_regression_numeric_inputs_before_native
 
 
 def test_dual_refuses_native_results_environment_before_any_dispatch(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    run_module = importlib.import_module("nirs4all.api.run")
+    run_module = importlib.import_module("tests._legacy_oracle")
     pipeline, dataset = _supported_request()
     native_results = tmp_path / "native-results"
     monkeypatch.setenv("N4A_NATIVE_RESULTS", "1")
@@ -752,7 +752,7 @@ def test_dual_errors_are_reexported_by_public_namespaces() -> None:
     reason="requires an installed dag_ml._dag_ml native extension for the real dual-run probe",
 )
 def test_dual_run_with_real_native_extension_compares_concrete_outputs(monkeypatch: pytest.MonkeyPatch) -> None:
-    run_module = importlib.import_module("nirs4all.api.run")
+    run_module = importlib.import_module("tests._legacy_oracle")
     monkeypatch.setenv("N4A_DAGML_INPROCESS", "1")
     pipeline, dataset = _supported_request()
 

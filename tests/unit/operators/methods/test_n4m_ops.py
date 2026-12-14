@@ -27,6 +27,7 @@ import numpy as np
 import pytest
 
 from nirs4all.operators import methods
+from tests import _legacy_oracle
 
 _REQUIRE_N4M = os.environ.get("NIRS4ALL_REQUIRE_N4M") == "1"
 
@@ -297,14 +298,23 @@ class TestDualEngine:
 
         # Single-target corpus: the native engine is PLS1 (single-output).
         monkeypatch.setenv("N4A_ENGINE", "legacy")
-        dataset = nirs4all.generate.regression(n_samples=80, random_state=0, target_component=0, engine="legacy")
-        result = nirs4all.run(
-            pipeline=self._pipeline(),
+        dataset = nirs4all.generate.regression(n_samples=80, random_state=0, target_component=0, engine="dag-ml")
+        from n4m import roles
+        from sklearn.model_selection import ShuffleSplit
+
+        # The old wrappers own an internal CV search. Keep those semantics
+        # only in the oracle and exercise generated roles on the public path.
+        pipeline = self._pipeline() if engine == "legacy" else [
+            roles.SNV(), ShuffleSplit(n_splits=2, random_state=0), {"model": roles.PLSRegression(n_components=5)},
+        ]
+        result = (_legacy_oracle.run if engine == "legacy" else nirs4all.run)(
+            pipeline=pipeline,
             dataset=dataset,
             engine=engine,
             verbose=0,
         )
         assert result is not None
         assert hasattr(result, "best_rmse")
-        assert np.isfinite(result.best_rmse)
-        assert result.best_rmse > 0
+        # No external test set is supplied. Inspect the validation score.
+        assert np.isfinite(result.cv_best_score)
+        assert result.cv_best_score > 0

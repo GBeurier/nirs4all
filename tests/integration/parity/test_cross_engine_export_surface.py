@@ -143,7 +143,7 @@ def test_dagml_export_model_rejects_source_before_legacy_refit(tmp_path: Path, m
     def _unexpected_delegate() -> object:
         raise AssertionError("dag-ml export_model delegate must not materialize for an explicit source= selector")
 
-    monkeypatch.setattr(result, "_dagml_export_delegate", _unexpected_delegate)
+    monkeypatch.setattr("nirs4all.pipeline.runner.PipelineRunner.__init__", _unexpected_delegate)
 
     with pytest.raises(NotImplementedError, match="export_model does not support an explicit source") as excinfo:
         result.export_model(tmp_path / "model.joblib", source={"prediction_id": "p0"})
@@ -152,27 +152,12 @@ def test_dagml_export_model_rejects_source_before_legacy_refit(tmp_path: Path, m
     assert RtError.invalid_request(excinfo.value, verb="export").to_dict()["cause"] == "invalid_request"
 
 
-def test_dagml_export_legacy_refit_requires_named_compatibility(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """The legacy refit bridge is reachable only through ``compatibility="legacy-refit"``."""
+def test_dagml_export_legacy_refit_is_retired(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The legacy refit bridge refuses ``compatibility="legacy-refit"``."""
     result = _result(engine="dag-ml", export_spec={"pipeline": [], "dataset": object()})
     calls: list[tuple[str, Path, str | None, int | None]] = []
 
-    class _Delegate:
-        def export(self, output_path: str | Path, *, format: str = "n4a") -> Path:
-            calls.append(("export", Path(output_path), format, None))
-            return Path(output_path)
-
-        def export_model(self, output_path: str | Path, *, format: str | None = None, fold: int | None = None) -> Path:
-            calls.append(("export_model", Path(output_path), format, fold))
-            return Path(output_path)
-
-    monkeypatch.setattr(result, "_dagml_export_delegate", lambda: _Delegate())
-
-    out = tmp_path / "compat.n4a"
-    assert result.export(out, compatibility="legacy-refit") == out
-    model_out = tmp_path / "compat.joblib"
-    assert result.export_model(model_out, format="joblib", fold=2, compatibility="legacy-refit") == model_out
-    assert calls == [
-        ("export", out, "n4a", None),
-        ("export_model", model_out, "joblib", 2),
-    ]
+    with pytest.raises(ValueError, match="unsupported dag-ml export compatibility"):
+        result.export(tmp_path / "compat.n4a", compatibility="legacy-refit")
+    with pytest.raises(ValueError, match="unsupported dag-ml export compatibility"):
+        result.export_model(tmp_path / "compat.joblib", format="joblib", fold=2, compatibility="legacy-refit")

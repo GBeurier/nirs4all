@@ -12,6 +12,8 @@ from sklearn.cross_decomposition import PLSRegression
 from sklearn.model_selection import ShuffleSplit
 from sklearn.preprocessing import MinMaxScaler, StandardScaler
 
+from tests import _legacy_oracle
+
 
 def _make_dataset():
     """Build a small synthetic regression dataset for testing."""
@@ -34,7 +36,6 @@ class TestParallelExecution:
         This is a regression test for the loky PicklingError caused by
         unpicklable threading.RLock objects in WorkspaceStore and Explainer.
         """
-        import nirs4all
         from nirs4all.config.cache_config import CacheConfig
 
         dataset = _make_dataset()
@@ -46,7 +47,7 @@ class TestParallelExecution:
             {"model": PLSRegression(n_components=3)},
         ]
 
-        result = nirs4all.run(
+        result = _legacy_oracle.run(
             pipeline=pipeline,
             dataset=dataset,
             engine="legacy",
@@ -61,7 +62,6 @@ class TestParallelExecution:
 
     def test_parallel_vs_sequential_results_consistent(self, tmp_path):
         """Parallel and sequential execution should produce equivalent results."""
-        import nirs4all
 
         dataset = _make_dataset()
 
@@ -72,7 +72,7 @@ class TestParallelExecution:
             {"model": PLSRegression(n_components=5)},
         ]
 
-        result_seq = nirs4all.run(
+        result_seq = _legacy_oracle.run(
             pipeline=pipeline,
             dataset=dataset,
             engine="legacy",
@@ -82,7 +82,7 @@ class TestParallelExecution:
             random_state=42,
         )
 
-        result_par = nirs4all.run(
+        result_par = _legacy_oracle.run(
             pipeline=pipeline,
             dataset=dataset,
             engine="legacy",
@@ -98,7 +98,6 @@ class TestParallelExecution:
 
     def test_parallel_multiple_variants(self, tmp_path):
         """Parallel execution with multiple pipeline variants produces results for each."""
-        import nirs4all
 
         dataset = _make_dataset()
 
@@ -109,7 +108,7 @@ class TestParallelExecution:
             {"model": PLSRegression(n_components=3)},
         ]
 
-        result = nirs4all.run(
+        result = _legacy_oracle.run(
             pipeline=pipeline,
             dataset=dataset,
             engine="legacy",
@@ -129,7 +128,6 @@ class TestParallelExecution:
         the original authoring template, not just the expanded executed variant,
         across the full execution path for both sequential and parallel runs.
         """
-        import nirs4all
         from nirs4all.pipeline.config.pipeline_config import PipelineConfigs
         from nirs4all.pipeline.storage.workspace_store import WorkspaceStore
 
@@ -143,7 +141,7 @@ class TestParallelExecution:
         ]
         authoring_template = PipelineConfigs(pipeline).original_template
 
-        result = nirs4all.run(
+        result = _legacy_oracle.run(
             pipeline=pipeline,
             dataset=dataset,
             engine="legacy",
@@ -183,7 +181,6 @@ class TestParallelExecution:
         PipelineOrchestrator: best_val must match the avg-fold CV entry,
         not the best individual fold selected by get_best(score_scope="folds").
         """
-        import nirs4all
         from nirs4all.pipeline.storage.workspace_store import WorkspaceStore
 
         dataset = _make_dataset()
@@ -195,7 +192,7 @@ class TestParallelExecution:
             {"model": PLSRegression(n_components=4)},
         ]
 
-        result = nirs4all.run(
+        result = _legacy_oracle.run(
             pipeline=pipeline,
             dataset=dataset,
             engine="legacy",

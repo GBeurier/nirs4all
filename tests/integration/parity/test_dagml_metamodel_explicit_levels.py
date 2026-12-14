@@ -11,6 +11,7 @@ from nirs4all.data.config import DatasetConfigs
 from nirs4all.operators.models.meta import MetaModel, StackingConfig, StackingLevel
 from nirs4all.pipeline.dagml.detect import _detect_named_multi_level_metamodel
 from nirs4all.pipeline.dagml.native_results import read_native_results
+from tests import _legacy_oracle
 
 from ._datasets import dataset_path
 
@@ -41,7 +42,7 @@ def test_explicit_levels_with_raised_depth_limit_run_and_replay(tmp_path, monkey
     assert _detect_named_multi_level_metamodel(pipeline) is not None
     assert _detect_named_multi_level_metamodel(_pipeline(second_limit=1)) is None
     path = dataset_path("regression")
-    legacy = nirs4all.run(pipeline, path, engine="legacy", refit=False,
+    legacy = _legacy_oracle.run(pipeline, path, engine="legacy", refit=False,
                           workspace_path=tmp_path / "legacy", save_artifacts=False, save_charts=False, verbose=0)
     native = nirs4all.run(pipeline, path, engine="dag-ml", allow_fallback=False, refit=True,
                           workspace_path=tmp_path / "native", save_artifacts=True, save_charts=False, verbose=0)
@@ -89,7 +90,7 @@ def test_four_automatic_meta_levels_with_raised_limit_replay(tmp_path, monkeypat
         previous = name
 
     assert _detect_named_multi_level_metamodel(pipeline) is not None
-    legacy = nirs4all.run(pipeline, (features, targets), engine="legacy", allow_fallback=False,
+    legacy = _legacy_oracle.run(pipeline, (features, targets), engine="legacy", allow_fallback=False,
                           refit=False, workspace_path=tmp_path / "legacy", save_artifacts=False,
                           save_charts=False, verbose=0)
     native = nirs4all.run(pipeline, (features, targets), engine="dag-ml", allow_fallback=False,
@@ -126,7 +127,7 @@ def test_ten_levels_need_more_rows_for_native_nested_oof(tmp_path, monkeypatch):
         previous = name
 
     assert _detect_named_multi_level_metamodel(pipeline) is not None
-    legacy = nirs4all.run(pipeline, (features, targets), engine="legacy", allow_fallback=False,
+    legacy = _legacy_oracle.run(pipeline, (features, targets), engine="legacy", allow_fallback=False,
                           refit=False, workspace_path=tmp_path / "legacy", save_artifacts=False,
                           save_charts=False, verbose=0)
 
@@ -151,7 +152,7 @@ def test_ten_levels_need_more_rows_for_native_nested_oof(tmp_path, monkeypatch):
     validation_rows = next(KFold(2, shuffle=True, random_state=9).split(features))[1]
     perturbed_targets = targets.copy()
     perturbed_targets[validation_rows[0]] += 1000
-    perturbed = nirs4all.run(pipeline, (features, perturbed_targets), engine="legacy", allow_fallback=False,
+    perturbed = _legacy_oracle.run(pipeline, (features, perturbed_targets), engine="legacy", allow_fallback=False,
                             refit=False, workspace_path=tmp_path / "perturbed", save_artifacts=False,
                             save_charts=False, verbose=0)
     try:

@@ -13,6 +13,7 @@ from sklearn.linear_model import Ridge
 import nirs4all
 from nirs4all.controllers.charts.folds import FoldChartController
 from nirs4all.operators.augmentation import GaussianAdditiveNoise
+from tests import _legacy_oracle
 
 from ._dagml_cli import dagml_cli_path
 
@@ -47,7 +48,7 @@ def test_fold_charts_on_both_sides_of_file_holdout_keep_legacy_partitions(
         return original_execute(self, step_info, dataset, context, runtime_context, **kwargs)
 
     monkeypatch.setattr(FoldChartController, "execute", observe)
-    legacy = nirs4all.run(pipeline, (x, y), engine="legacy", refit=False,
+    legacy = _legacy_oracle.run(pipeline, (x, y), engine="legacy", refit=False,
                           workspace_path=tmp_path / "legacy", save_charts=True, save_artifacts=False, verbose=0)
     assert observed == [(20, 0), (10, 10)]
     observed.clear()
@@ -95,7 +96,7 @@ def test_augmented_chart_discloses_early_holdout_training_scope(
         return original_execute(self, step_info, dataset, context, runtime_context, **kwargs)
 
     monkeypatch.setattr(FoldChartController, "execute", observe)
-    legacy = nirs4all.run(pipeline, (x, y), engine="legacy", refit=False,
+    legacy = _legacy_oracle.run(pipeline, (x, y), engine="legacy", refit=False,
                           workspace_path=tmp_path / "legacy", save_charts=True, save_artifacts=False, verbose=0)
     assert observed == [40]
     observed.clear()
@@ -146,7 +147,7 @@ def test_augmentation_and_two_file_folds_keep_ordered_chart_stages(
         return original_execute(self, step_info, dataset, context, runtime_context, **kwargs)
 
     monkeypatch.setattr(FoldChartController, "execute", observe)
-    legacy = nirs4all.run(pipeline, (x, y), engine="legacy", refit=False,
+    legacy = _legacy_oracle.run(pipeline, (x, y), engine="legacy", refit=False,
                           workspace_path=tmp_path / "legacy", save_charts=True, save_artifacts=False, verbose=0)
     assert observed == [(40, 0), (40, 2)]
     observed.clear()

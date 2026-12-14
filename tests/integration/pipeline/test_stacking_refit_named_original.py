@@ -6,8 +6,8 @@ from sklearn.linear_model import Ridge
 from sklearn.model_selection import KFold
 from sklearn.preprocessing import StandardScaler
 
-import nirs4all
 from nirs4all.pipeline.storage.workspace_store import WorkspaceStore
+from tests import _legacy_oracle
 
 
 class _RecordedRidge(Ridge):
@@ -37,7 +37,7 @@ def test_stacking_refit_preserves_names_order_parameters_and_original_features(t
              {"merge": {"predictions": [0, 1], "include_original": include_original}},
              Ridge(alpha=.1) if direct_models else {"model": Ridge(alpha=.1), "name": "META"}]
     workspace = tmp_path / "workspace"
-    with nirs4all.run(steps, data, engine="legacy", refit=True, workspace_path=workspace,
+    with _legacy_oracle.run(steps, data, engine="legacy", refit=True, workspace_path=workspace,
                       save_charts=False, save_artifacts=True, verbose=0) as result:
         rows = list(result.predictions.iter_entries())
         final = [row for row in rows if str(row["fold_id"]) == "final"]
@@ -82,7 +82,7 @@ def test_direct_unfitted_forest_branch_refits_without_truth_value_inspection(tmp
              {"branch": {"forest": [RandomForestRegressor(n_estimators=5, random_state=42)],
                          "ridge": [Ridge(alpha=2.)]}},
              {"merge": "predictions"}, Ridge(alpha=.1)]
-    with nirs4all.run(steps, {"train_x": x[:28], "train_y": y[:28], "test_x": x[28:], "test_y": y[28:]},
+    with _legacy_oracle.run(steps, {"train_x": x[:28], "train_y": y[:28], "test_x": x[28:], "test_y": y[28:]},
                       engine="legacy", refit=True, workspace_path=tmp_path / "workspace", save_charts=False, verbose=0) as result:
         final = [row for row in result.predictions.iter_entries() if str(row["fold_id"]) == "final"]
         assert any((row.get("metadata") or {}).get("stacking_role") == "meta_model" for row in final)
@@ -101,11 +101,11 @@ def test_stacking_refit_preserves_declared_selection_order(tmp_path, refs):
     data = {"train_x": x[:18], "train_y": y[:18], "test_x": x[18:], "test_y": y[18:]}
     if refs == ["right"]:
         with pytest.raises(RuntimeError, match="Prediction branch indices must be integers"):
-            nirs4all.run(steps, data, engine="legacy", refit=True, workspace_path=workspace, save_charts=False, verbose=0)
+            _legacy_oracle.run(steps, data, engine="legacy", refit=True, workspace_path=workspace, save_charts=False, verbose=0)
         with WorkspaceStore(workspace) as store:
             assert store.query_predictions(fold_id="final").is_empty()
         return
-    with nirs4all.run(steps, data, engine="legacy", refit=True, workspace_path=workspace, save_charts=False, verbose=0) as result:
+    with _legacy_oracle.run(steps, data, engine="legacy", refit=True, workspace_path=workspace, save_charts=False, verbose=0) as result:
         rows = [row for row in result.predictions.iter_entries() if str(row["fold_id"]) == "final" and row.get("branch_id") is None]
         assert rows and {row["n_features"] for row in rows} == {len(refs)}
         train_x = x[:18].astype(np.float32)
@@ -158,7 +158,7 @@ def test_mixed_selected_refit_preserves_cv_choice_feature_paths_and_training_sco
     for run_index, test_target_shift in enumerate((0., 100000.)):
         workspace = tmp_path / f"run-{run_index}"
         data = {"train_x": x[:36], "train_y": y[:36], "test_x": x[36:], "test_y": y[36:] + test_target_shift}
-        with nirs4all.run(steps, data, engine="legacy", refit=True, workspace_path=workspace,
+        with _legacy_oracle.run(steps, data, engine="legacy", refit=True, workspace_path=workspace,
                           save_charts=False, save_artifacts=True, verbose=0) as result:
             rows = list(result.predictions.iter_entries())
             cv = [row for row in rows if row.get("partition") == "val" and str(row["fold_id"]) not in ("final", "avg", "w_avg")]

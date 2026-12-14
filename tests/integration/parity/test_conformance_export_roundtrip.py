@@ -38,6 +38,7 @@ from nirs4all.data import DatasetConfigs
 from nirs4all.data.predictions import Predictions
 from nirs4all.pipeline.dagml.rt import RtError
 from nirs4all.pipeline.dagml.target_capture import CapturedTargetTransform
+from tests import _legacy_oracle
 
 from . import _conformance_helpers as H
 from ._datasets import dataset_path
@@ -110,7 +111,7 @@ def test_dagml_n4a_export_rejects_workspace_selectors_before_legacy_refit(
     def _unexpected_delegate() -> object:
         raise AssertionError("dag-ml export delegate must not materialize for explicit workspace selectors")
 
-    monkeypatch.setattr(result, "_dagml_export_delegate", _unexpected_delegate)
+    monkeypatch.setattr("nirs4all.pipeline.runner.PipelineRunner.__init__", _unexpected_delegate)
 
     with pytest.raises(NotImplementedError, match=expected_fragment):
         result.export(tmp_path / "model.n4a", **kwargs)
@@ -182,7 +183,7 @@ def test_branch_merge_export_model_uses_native_or_refuses_without_legacy_refit(t
     case: PipelineCase = get(_BRANCH_MERGE)
     dataset = H.make_dataset(case)
 
-    legacy = nirs4all.run(pipeline=case.pipeline, dataset=dataset, verbose=0, engine="legacy")
+    legacy = _legacy_oracle.run(pipeline=case.pipeline, dataset=dataset, verbose=0, engine="legacy")
     legacy_out = tmp_path / "model_legacy.joblib"
     legacy_path = legacy.export_model(legacy_out)
     assert Path(legacy_path).exists(), f"{_BRANCH_MERGE} (engine='legacy'): export_model wrote no file"

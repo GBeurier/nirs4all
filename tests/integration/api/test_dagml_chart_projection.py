@@ -10,6 +10,7 @@ from sklearn.model_selection import KFold
 from sklearn.preprocessing import StandardScaler
 
 from nirs4all.operators.augmentation import GaussianAdditiveNoise
+from tests import _legacy_oracle
 
 
 @pytest.mark.parametrize("save_charts", [False, True, None])
@@ -116,7 +117,7 @@ def test_charts_on_both_sides_of_augmentation_use_their_own_sample_universe(tmp_
         "count": 1, "selection": "all", "random_state": 42,
     }}
     pipeline = ["chart_2d", augmentation, "chart_2d", KFold(2), Ridge()]
-    legacy = nirs4all.run(pipeline, (X, y), engine="legacy", workspace_path=tmp_path / "legacy", save_artifacts=False, verbose=0)
+    legacy = _legacy_oracle.run(pipeline, (X, y), engine="legacy", workspace_path=tmp_path / "legacy", save_artifacts=False, verbose=0)
     native = nirs4all.run(pipeline, (X, y), engine="dag-ml", workspace_path=tmp_path / "dag", save_artifacts=False, verbose=0)
     assert native.cv_best_score == pytest.approx(legacy.cv_best_score, abs=1e-4)
 
@@ -145,7 +146,7 @@ def test_repeated_global_augmentation_charts_use_stage_scoped_samples(tmp_path):
         "count": 1, "selection": "all", "random_state": 42,
     }}
     pipeline = ["chart_2d", augmentation, "chart_2d", augmentation, "chart_2d", KFold(2), Ridge()]
-    legacy = nirs4all.run(pipeline, (X, y), engine="legacy", workspace_path=tmp_path / "legacy", save_artifacts=False, verbose=0)
+    legacy = _legacy_oracle.run(pipeline, (X, y), engine="legacy", workspace_path=tmp_path / "legacy", save_artifacts=False, verbose=0)
     native = nirs4all.run(pipeline, (X, y), engine="dag-ml", workspace_path=tmp_path / "dag", save_artifacts=False, verbose=0)
     assert np.isfinite(legacy.cv_best_score)
     assert np.isfinite(native.cv_best_score)
@@ -171,7 +172,7 @@ def test_chart_between_augmentations_uses_materialized_transform_stage(tmp_path)
         "count": 1, "selection": "all", "random_state": 42,
     }}
     pipeline = [augmentation, StandardScaler(), "chart_2d", augmentation, KFold(2), Ridge()]
-    legacy = nirs4all.run(pipeline, (X, y), engine="legacy", workspace_path=tmp_path / "legacy", save_artifacts=False, verbose=0)
+    legacy = _legacy_oracle.run(pipeline, (X, y), engine="legacy", workspace_path=tmp_path / "legacy", save_artifacts=False, verbose=0)
     native = nirs4all.run(pipeline, (X, y), engine="dag-ml", workspace_path=tmp_path / "dag", save_artifacts=False, verbose=0)
     assert np.isfinite(legacy.cv_best_score)
     assert np.isfinite(native.cv_best_score)
@@ -196,7 +197,7 @@ def test_fold_local_augmentation_chart_uses_only_full_train_refit_children(tmp_p
         "balance": "y", "max_factor": 1.2, "random_state": 42,
     }}
     pipeline = [augmentation, "chart_2d", KFold(2), Ridge()]
-    legacy = nirs4all.run(pipeline, (X, y), engine="legacy", workspace_path=tmp_path / "legacy", save_artifacts=False, verbose=0)
+    legacy = _legacy_oracle.run(pipeline, (X, y), engine="legacy", workspace_path=tmp_path / "legacy", save_artifacts=False, verbose=0)
     assert np.isfinite(legacy.cv_best_score)
     native = nirs4all.run(pipeline, (X, y), engine="dag-ml", workspace_path=tmp_path / "dag", save_artifacts=False, verbose=0)
     assert np.isfinite(native.cv_best_score)
@@ -231,7 +232,7 @@ def test_interleaved_fold_local_augmentation_charts_capture_each_refit_stage(tmp
         "count": 1, "selection": "all", "random_state": 42,
     }}
     pipeline = [balanced, "chart_2d", StandardScaler(), "chart_2d", standard, "chart_2d", KFold(3), PLSRegression(n_components=3)]
-    legacy = nirs4all.run(pipeline, configs, engine="legacy", workspace_path=tmp_path / "legacy", save_artifacts=False, verbose=0)
+    legacy = _legacy_oracle.run(pipeline, configs, engine="legacy", workspace_path=tmp_path / "legacy", save_artifacts=False, verbose=0)
     native = nirs4all.run(pipeline, configs, engine="dag-ml", workspace_path=tmp_path / "dag", save_artifacts=False, verbose=0)
     assert np.isfinite(legacy.cv_best_score)
     assert np.isfinite(native.cv_best_score)

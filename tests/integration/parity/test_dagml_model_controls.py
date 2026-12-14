@@ -9,6 +9,8 @@ from sklearn.model_selection import KFold
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import MinMaxScaler, RobustScaler, StandardScaler
 
+from tests import _legacy_oracle
+
 pytest.importorskip("dag_ml")
 try:
     import torch
@@ -47,7 +49,7 @@ def test_torch_force_layout_2d_matches_legacy_and_replays(tmp_path, monkeypatch,
     y = rng.normal(size=(10, 1)).astype(np.float32)
     pipeline = [KFold(2), {"model": FlatOnlyModule(), "force_layout": "2d", "train_params": {"epochs": 1, "batch_size": 4}}]
 
-    legacy = nirs4all.run(pipeline, (x, y), engine="legacy", save_charts=False)
+    legacy = _legacy_oracle.run(pipeline, (x, y), engine="legacy", save_charts=False)
     assert np.isfinite(legacy.cv_best_score)
     legacy.close()
 
@@ -116,7 +118,7 @@ def test_tensorflow_nested_compile_fit_controls_match_legacy_and_replay(tmp_path
         KFold(2),
         {"model": customizable_decon, "train_params": {"compile": {"loss": "mae"}, "fit": {"epochs": 1, "batch_size": 4, "verbose": 0}}},
     ]
-    legacy = nirs4all.run(pipeline, (x, y), engine="legacy", save_charts=False)
+    legacy = _legacy_oracle.run(pipeline, (x, y), engine="legacy", save_charts=False)
     assert np.isfinite(legacy.cv_best_score)
     legacy.close()
 
@@ -172,7 +174,7 @@ def test_tensorflow_json_callback_controls_match_legacy_and_replay(tmp_path, mon
             "best_model_memory": False,
         }},
     ]
-    legacy = nirs4all.run(pipeline, (x, y), engine="legacy", workspace_path=tmp_path / f"legacy-{mechanism}", save_charts=False, verbose=0)
+    legacy = _legacy_oracle.run(pipeline, (x, y), engine="legacy", workspace_path=tmp_path / f"legacy-{mechanism}", save_charts=False, verbose=0)
     assert np.isfinite(legacy.cv_best_score)
     assert [type(callback) for callback in made] == [tf.keras.callbacks.EarlyStopping, tf.keras.callbacks.ReduceLROnPlateau] * 3
     assert float(made[-1].model.optimizer.learning_rate.numpy()) == pytest.approx(0.0005)
@@ -216,7 +218,7 @@ def test_tensorflow_custom_callbacks_are_not_a_working_legacy_run_contract(tmp_p
         }},
     ]
     with pytest.raises(RuntimeError, match="'str' object has no attribute 'set_model'"):
-        nirs4all.run(pipeline, (x, y), engine="legacy", workspace_path=tmp_path / "legacy", save_charts=False, verbose=0)
+        _legacy_oracle.run(pipeline, (x, y), engine="legacy", workspace_path=tmp_path / "legacy", save_charts=False, verbose=0)
     with pytest.raises(RtError, match="not JSON serializable"):
         nirs4all.run(pipeline, (x, y), engine="dag-ml", workspace_path=tmp_path / "dagml", save_charts=False, verbose=0)
 
@@ -253,7 +255,7 @@ def test_tensorflow_cyclic_lr_legacy_callback_runs_but_cannot_assign_keras3_lr(t
             "cyclic_lr": True, "cyclic_lr_params": {"base_lr": 0.0001, "max_lr": 0.001, "step_size": 1},
         }},
     ]
-    result = nirs4all.run(pipeline, (x, y), engine="legacy", workspace_path=tmp_path / "legacy", save_charts=False, verbose=0)
+    result = _legacy_oracle.run(pipeline, (x, y), engine="legacy", workspace_path=tmp_path / "legacy", save_charts=False, verbose=0)
     assert np.isfinite(result.cv_best_score)
     assert [callback.clr_iterations for callback in made] == [2, 2, 4]
     assert [float(callback.model.optimizer.learning_rate.numpy()) for callback in made] == pytest.approx([0.001] * 3)
@@ -271,7 +273,7 @@ def test_cv_without_refit_uses_native_scores_and_no_refit_artifact(monkeypatch, 
     x = rng.normal(size=(12, 8))
     y = 0.7 * x[:, 0] - 0.2 * x[:, 1] + 0.05
     pipeline = [KFold(2), Ridge(alpha=1.0)]
-    legacy = nirs4all.run(pipeline, (x, y), engine="legacy", refit=False, save_charts=False)
+    legacy = _legacy_oracle.run(pipeline, (x, y), engine="legacy", refit=False, save_charts=False)
     assert np.isfinite(legacy.cv_best_score)
     legacy.close()
 
@@ -303,7 +305,7 @@ def test_model_parameter_sweep_without_refit_keeps_all_cv_variants(monkeypatch, 
     x = rng.normal(size=(16, 8))
     y = rng.normal(size=16)
     pipeline = [KFold(2), {"model": Ridge, "_grid_": {"alpha": [0.01, 1000.0]}}]
-    legacy = nirs4all.run(pipeline, (x, y), engine="legacy", refit=False, save_charts=False)
+    legacy = _legacy_oracle.run(pipeline, (x, y), engine="legacy", refit=False, save_charts=False)
     legacy_cv = {
         row["config_name"]: row["val_score"]
         for row in legacy.predictions.filter_predictions()
@@ -370,7 +372,7 @@ def test_operator_sweep_without_refit_keeps_all_cv_variants(monkeypatch, mechani
     x = rng.normal(size=(16, 8))
     y = 0.3 * x[:, 0] - 0.5 * x[:, 2] + rng.normal(size=16) * 0.1
     pipeline = [{"_or_": [StandardScaler(), MinMaxScaler()]}, KFold(2), Ridge(alpha=0.5)]
-    legacy = nirs4all.run(pipeline, (x, y), engine="legacy", refit=False, save_charts=False)
+    legacy = _legacy_oracle.run(pipeline, (x, y), engine="legacy", refit=False, save_charts=False)
     legacy_best = legacy.cv_best_score
     legacy_names = {row["config_name"] for row in legacy.predictions.filter_predictions()}
     legacy.close()
@@ -409,7 +411,7 @@ def test_legacy_equivalent_refit_spellings_use_native_on_off(refit_option, enabl
     x = rng.normal(size=(12, 6))
     y = 0.3 * x[:, 0] + rng.normal(size=12) * 0.01
     pipeline = [KFold(2), Ridge(alpha=0.5)]
-    legacy = nirs4all.run(pipeline, (x, y), engine="legacy", refit=refit_option, save_charts=False)
+    legacy = _legacy_oracle.run(pipeline, (x, y), engine="legacy", refit=refit_option, save_charts=False)
     legacy_final = sum(row["fold_id"] == "final" for row in legacy.predictions.filter_predictions())
     legacy.close()
 
@@ -430,7 +432,7 @@ def test_top_two_parameter_variants_refit_natively(tmp_path, monkeypatch, mechan
     x = rng.normal(size=(16, 8))
     y = rng.normal(size=16)
     pipeline = [KFold(2), {"model": Ridge, "_grid_": {"alpha": [0.01, 1.0, 1000.0]}}]
-    legacy = nirs4all.run(pipeline, (x, y), engine="legacy", refit={"top_k": 2}, save_charts=False)
+    legacy = _legacy_oracle.run(pipeline, (x, y), engine="legacy", refit={"top_k": 2}, save_charts=False)
     legacy_final = {row["config_name"] for row in legacy.predictions.filter_predictions() if row["fold_id"] == "final"}
     legacy_cv = legacy.cv_best_score
     assert len(legacy_final) == 2
@@ -473,7 +475,7 @@ def test_top_two_operator_variants_refit_on_pruned_plans(tmp_path, monkeypatch, 
     x = rng.normal(size=(16, 8))
     y = 0.3 * x[:, 0] - 0.5 * x[:, 2]
     pipeline = [{"_or_": [StandardScaler(), MinMaxScaler(), RobustScaler()]}, KFold(2), Ridge(alpha=0.5)]
-    legacy = nirs4all.run(pipeline, (x, y), engine="legacy", refit={"top_k": 2}, save_charts=False)
+    legacy = _legacy_oracle.run(pipeline, (x, y), engine="legacy", refit={"top_k": 2}, save_charts=False)
     legacy_final = {row["config_name"] for row in legacy.predictions.filter_predictions() if row["fold_id"] == "final"}
     assert len(legacy_final) == 2
     legacy.close()

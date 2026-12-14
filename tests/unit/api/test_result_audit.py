@@ -9,9 +9,9 @@ from sklearn.linear_model import Ridge
 from sklearn.model_selection import KFold
 from sklearn.preprocessing import StandardScaler
 
-import nirs4all
 from nirs4all.api.result import RunResult
 from nirs4all.data.predictions import Predictions
+from tests import _legacy_oracle
 
 
 @pytest.mark.parametrize("per_dataset", [True, False])
@@ -56,7 +56,7 @@ def test_legacy_multimodel_export_replays_selected_refit(tmp_path):
     rng = np.random.default_rng(37)
     X = rng.normal(size=(48, 5))
     y = X[:, 0] * 4 + X[:, 1] * 2
-    result = nirs4all.run(
+    result = _legacy_oracle.run(
         [StandardScaler(), KFold(3), {"model": {"_or_": [DummyRegressor(), Ridge(alpha=0.01)]}}],
         {"train_x": X[:36], "train_y": y[:36], "test_x": X[36:], "test_y": y[36:]},
         engine="legacy", workspace_path=tmp_path / "workspace", save_artifacts=True, save_charts=False, verbose=0,
@@ -67,7 +67,7 @@ def test_legacy_multimodel_export_replays_selected_refit(tmp_path):
     for name, model in result.models.items():
         assert model.cv_entry["model_name"] == name
     bundle = result.export(tmp_path / "selected.n4a")
-    replay = nirs4all.predict(bundle, X[36:], engine="legacy", verbose=0)
+    replay = _legacy_oracle.predict(bundle, X[36:], engine="legacy", verbose=0)
     np.testing.assert_allclose(replay.y_pred.ravel(), result.final["y_pred"].ravel(), atol=1e-8)
     assert np.std(replay.y_pred) > 1.0
     result.close()

@@ -162,8 +162,7 @@ def _forbid_legacy_replay(monkeypatch: pytest.MonkeyPatch) -> None:
     # ``nirs4all.api.predict`` as an attribute is the exported function, so resolve the module explicitly.
     predict_module = importlib.import_module("nirs4all.api.predict")
     monkeypatch.setattr(
-        predict_module,
-        "_predict_from_model",
+        "nirs4all.pipeline.PipelineRunner.__init__",
         lambda **_kwargs: pytest.fail("an archive was reinterpreted by the legacy bundle lane"),
     )
 
@@ -303,7 +302,7 @@ def test_predict_native_session_refuses_explicit_non_native_engine(
         "nirs4all.pipeline.dagml.native_archive_replay.validate_methods_archive_v2",
         lambda path, *, source: None,
     )
-    with pytest.raises(ValueError, match="explicit non-native engine"):
+    with pytest.raises(ValueError, match="retired"):
         predict(
             data={"X": np.asarray([[1.0]]), "sample_ids": ["p1"]},
             session=load_native_archive_session(archive),
@@ -326,5 +325,5 @@ def test_load_session_rejects_non_native_nonlegacy_engines_before_bundle_loading
 
     monkeypatch.setattr("nirs4all.pipeline.bundle.BundleLoader", UnexpectedBundleLoader)
 
-    with pytest.raises((NotImplementedError, ValueError), match="load_session|unknown nirs4all engine"):
+    with pytest.raises((NotImplementedError, ValueError), match="load_session|unknown nirs4all engine|retired"):
         load_session(bundle, engine=engine)

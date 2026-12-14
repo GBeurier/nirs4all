@@ -6,10 +6,10 @@ import pytest
 from sklearn.linear_model import Ridge
 from sklearn.model_selection import KFold
 
-import nirs4all
 from nirs4all.data.dataset import SpectroDataset
 from nirs4all.operators.models.residual import ResidualModel
 from nirs4all.pipeline.storage.workspace_store import WorkspaceStore
+from tests import _legacy_oracle
 
 from ._datasets import dataset_path
 
@@ -21,7 +21,7 @@ def test_legacy_residual_classification_has_no_continuous_prediction_metric(tmp_
         {"model": ResidualModel(base=Ridge(), learner=Ridge(), gate=False)},
     ]
     with pytest.raises(RuntimeError, match="Classification metrics can't handle a mix of multiclass and continuous targets"):
-        nirs4all.run(
+        _legacy_oracle.run(
             pipeline, dataset_path("classification"), engine="legacy", refit=False,
             workspace_path=tmp_path / "classification", save_artifacts=False,
             save_charts=False, verbose=0,
@@ -47,7 +47,7 @@ def test_legacy_residual_multi_target_flattens_residual_rows(tmp_path):
         {"model": ResidualModel(base=Ridge(), learner=Ridge(), gate=False)},
     ]
     with pytest.raises(RuntimeError, match="Target data has 100 samples, expected 50"):
-        nirs4all.run(
+        _legacy_oracle.run(
             pipeline, source, engine="legacy", refit=False,
             workspace_path=tmp_path / "multi_target_workspace", save_artifacts=False,
             save_charts=False, verbose=0,
@@ -76,7 +76,7 @@ def test_legacy_nested_residual_base_has_no_finite_outer_predictions(tmp_path):
         r"Cannot persist fitted prediction 'Ridge': artifact '.+' "
         r"must identify exactly one chain at its producing step/branch; found 2\."
     )) as failure:
-        nirs4all.run(
+        _legacy_oracle.run(
             [KFold(2, shuffle=True, random_state=1), {"model": outer}],
             dataset, engine="legacy", refit=True,
             workspace_path=workspace, save_artifacts=False,

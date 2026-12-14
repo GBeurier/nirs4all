@@ -10,6 +10,7 @@ from sklearn.preprocessing import MinMaxScaler, StandardScaler
 import nirs4all
 from nirs4all.data import DatasetConfigs
 from nirs4all.operators.models.residual import ResidualModel
+from tests import _legacy_oracle
 
 from ._datasets import dataset_path
 
@@ -34,7 +35,7 @@ def test_residual_target_preprocessing_refit_and_replay(tmp_path, monkeypatch, m
         {"model": ResidualModel(base=PLSRegression(n_components=2), learner=Ridge(), gate=False)},
     ]
     source = dataset_path("regression")
-    legacy = nirs4all.run(
+    legacy = _legacy_oracle.run(
         pipeline, source, engine="legacy", refit=False,
         workspace_path=tmp_path / "legacy", save_artifacts=False, save_charts=False, verbose=0,
     )
@@ -69,7 +70,7 @@ def test_residual_learner_train_params_reach_native_fit(tmp_path, monkeypatch) -
             train_params={"alpha": 4.0},
         )},
     ]
-    legacy = nirs4all.run(
+    legacy = _legacy_oracle.run(
         pipeline, dataset_path("regression"), engine="legacy", refit=False,
         workspace_path=tmp_path / "legacy-params", save_artifacts=False, save_charts=False, verbose=0,
     )
@@ -131,7 +132,7 @@ def test_residual_framework_learner_train_params_refit_and_replay(
             gate=False, train_params={"epochs": 1, "batch_size": 4},
         )},
     ]
-    legacy = nirs4all.run(pipeline, str(dataset), engine="legacy", refit=False,
+    legacy = _legacy_oracle.run(pipeline, str(dataset), engine="legacy", refit=False,
                           workspace_path=tmp_path / "legacy", save_artifacts=False,
                           save_charts=False, verbose=0)
     assert np.isfinite(legacy.cv_best_score)
@@ -183,7 +184,7 @@ def test_residual_after_duplication_feature_merge_refit_and_replay(tmp_path, mon
         {"model": ResidualModel(base=PLSRegression(n_components=2), learner=Ridge(), gate=False)},
     ]
     source = dataset_path("regression")
-    legacy = nirs4all.run(
+    legacy = _legacy_oracle.run(
         pipeline, source, engine="legacy", refit=False,
         workspace_path=tmp_path / "legacy-branch", save_artifacts=False, save_charts=False, verbose=0,
     )

@@ -17,6 +17,7 @@ from nirs4all.operators.augmentation import GaussianAdditiveNoise
 from nirs4all.operators.filters import YOutlierFilter
 from nirs4all.operators.transforms.scalers import StandardNormalVariate
 from nirs4all.pipeline.dagml.full_train import NoSplitEvaluationWarning
+from tests import _legacy_oracle
 
 from ._dagml_cli import dagml_cli_path
 from ._datasets import dataset_path
@@ -50,7 +51,7 @@ def test_feature_branch_before_sample_augmentation_matches_legacy_and_replays(
         pipeline.append(KFold(n_splits=2, shuffle=True, random_state=42))
     pipeline.append({"model": PLSRegression(n_components=3)})
 
-    legacy = nirs4all.run(pipeline, path, engine="legacy", allow_fallback=False,
+    legacy = _legacy_oracle.run(pipeline, path, engine="legacy", allow_fallback=False,
                           workspace_path=tmp_path / "legacy", save_artifacts=False, save_charts=False, verbose=0)
     if with_splitter:
         native = nirs4all.run(pipeline, path, engine="dag-ml", allow_fallback=False,
@@ -98,7 +99,7 @@ def test_model_checkpoint_before_augmentation_keeps_both_legacy_models(
         {"model": Ridge()},
     ]
     path = dataset_path("regression")
-    legacy = nirs4all.run(pipeline, path, engine="legacy", allow_fallback=False,
+    legacy = _legacy_oracle.run(pipeline, path, engine="legacy", allow_fallback=False,
                           workspace_path=tmp_path / "legacy", save_artifacts=False, save_charts=False, verbose=0)
     native = nirs4all.run(pipeline, path, engine="dag-ml", allow_fallback=False,
                           workspace_path=tmp_path / "native", save_artifacts=False, save_charts=False, verbose=0)
@@ -150,7 +151,7 @@ def test_multiple_model_checkpoints_across_augmentation_match_legacy(
         *({"model": model} for model in models_after),
     ]
     path = dataset_path("regression")
-    legacy = nirs4all.run(pipeline, path, engine="legacy", allow_fallback=False,
+    legacy = _legacy_oracle.run(pipeline, path, engine="legacy", allow_fallback=False,
                           workspace_path=tmp_path / "legacy", save_artifacts=False, save_charts=False, verbose=0)
     native = nirs4all.run(pipeline, path, engine="dag-ml", allow_fallback=False,
                           workspace_path=tmp_path / "native", save_artifacts=False, save_charts=False, verbose=0)
@@ -204,7 +205,7 @@ def test_full_train_checkpoints_across_augmentation_match_legacy(
         *({"model": model} for model in models_after),
     ]
     path = dataset_path("regression")
-    legacy = nirs4all.run(pipeline, path, engine="legacy", allow_fallback=False,
+    legacy = _legacy_oracle.run(pipeline, path, engine="legacy", allow_fallback=False,
                           workspace_path=tmp_path / "legacy", save_artifacts=False, save_charts=False, verbose=0)
     with pytest.warns(NoSplitEvaluationWarning):
         native = nirs4all.run(pipeline, path, engine="dag-ml", allow_fallback=False,
@@ -270,7 +271,7 @@ def test_interleaved_augmentation_checkpoints_match_legacy(
         {"model": PLSRegression(n_components=3)}, *middle, {"model": Ridge()},
     ]
     path = dataset_path("regression")
-    legacy = nirs4all.run(pipeline, path, engine="legacy", allow_fallback=False,
+    legacy = _legacy_oracle.run(pipeline, path, engine="legacy", allow_fallback=False,
                           workspace_path=tmp_path / "legacy", save_artifacts=False, save_charts=False, verbose=0)
     native = nirs4all.run(pipeline, path, engine="dag-ml", allow_fallback=False,
                           workspace_path=tmp_path / "native", save_artifacts=False, save_charts=False, verbose=0)
@@ -355,7 +356,7 @@ def test_unsplit_interleaved_augmentation_checkpoints_match_legacy(
     }[interleaving]
     pipeline = [{"model": PLSRegression(n_components=3)}, *middle, {"model": Ridge()}]
     path = dataset_path("regression")
-    legacy = nirs4all.run(pipeline, path, engine="legacy", allow_fallback=False,
+    legacy = _legacy_oracle.run(pipeline, path, engine="legacy", allow_fallback=False,
                           workspace_path=tmp_path / "legacy", save_artifacts=False, save_charts=False, verbose=0)
     with pytest.warns(NoSplitEvaluationWarning):
         native = nirs4all.run(pipeline, path, engine="dag-ml", allow_fallback=False,

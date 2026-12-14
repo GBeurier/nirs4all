@@ -9,10 +9,10 @@ from pathlib import Path
 
 import pytest
 
-from nirs4all.api.run import run
 from nirs4all.data.predictions import Predictions
 from nirs4all.pipeline.storage.workspace_store import WorkspaceStore
 from nirs4all.workspace.compat import ConversionRequired, inspect_workspace_format
+from tests._legacy_oracle import run
 
 
 def _snapshot(root: Path) -> tuple[dict[str, tuple[int, str]], set[str]]:

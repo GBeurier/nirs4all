@@ -12,6 +12,7 @@ from sklearn.model_selection import KFold
 from sklearn.multioutput import ClassifierChain, MultiOutputClassifier
 
 from nirs4all.data.ensemble_utils import EnsembleUtils
+from tests import _legacy_oracle
 
 
 def test_hard_voting_keeps_independent_outputs_and_weights():
@@ -30,14 +31,13 @@ def test_hard_voting_keeps_independent_outputs_and_weights():
 @pytest.mark.parametrize("estimator_class", [ClassifierChain, MultiOutputClassifier])
 @pytest.mark.parametrize("with_test", [False, True])
 def test_multioutput_classification_preserves_target_axes(tmp_path, estimator_class, with_test):
-    import nirs4all
     from nirs4all.pipeline.storage import WorkspaceStore
 
     X = np.random.default_rng(719).normal(size=(64, 6)).astype("float32")
     y = np.column_stack([X[:, 0] > 0, X[:, 1] > 0]).astype(int)
     dataset = {"train_x": X[:48], "train_y": y[:48], "test_x": X[48:], "test_y": y[48:]} if with_test else (X, y)
     workspace = tmp_path / "workspace"
-    nirs4all.run([KFold(2), estimator_class(LogisticRegression())], dataset,
+    _legacy_oracle.run([KFold(2), estimator_class(LogisticRegression())], dataset,
                  workspace_path=workspace, engine="legacy", verbose=0)
     with WorkspaceStore(workspace) as store:
         rows = store.query_predictions().to_dicts()
@@ -62,7 +62,7 @@ def test_multioutput_classification_preserves_target_axes(tmp_path, estimator_cl
             assert direct.shape == (8, 2)
             np.testing.assert_array_equal(direct, expected)
             archive = store.export_chain(chain_id, tmp_path / f"{chain_id}.n4a")
-            replay = nirs4all.predict(archive, X[:8], engine="legacy", verbose=0)
+            replay = _legacy_oracle.predict(archive, X[:8], engine="legacy", verbose=0)
             assert np.asarray(replay.y_pred).shape == (8, 2)
             np.testing.assert_array_equal(replay.y_pred, expected)
 
@@ -70,13 +70,12 @@ def test_multioutput_classification_preserves_target_axes(tmp_path, estimator_cl
 def test_multioutput_regression_preserves_axes_and_macro_rmse(tmp_path):
     from sklearn.linear_model import MultiTaskElasticNet
 
-    import nirs4all
     from nirs4all.pipeline.storage import WorkspaceStore
 
     X = np.random.default_rng(221).normal(size=(48, 6)).astype("float32")
     y = np.column_stack([3 * X[:, 0] - X[:, 2], 2 * X[:, 1] + X[:, 3]])
     workspace = tmp_path / "workspace"
-    nirs4all.run([KFold(2), MultiTaskElasticNet(alpha=.01)], (X, y),
+    _legacy_oracle.run([KFold(2), MultiTaskElasticNet(alpha=.01)], (X, y),
                  workspace_path=workspace, engine="legacy", verbose=0)
     with WorkspaceStore(workspace) as store:
         rows = store.query_predictions().to_dicts()
@@ -92,6 +91,6 @@ def test_multioutput_regression_preserves_axes_and_macro_rmse(tmp_path):
             direct = store.replay_chain(chain_id, X[:8])
             assert direct.shape == (8, 2)
             archive = store.export_chain(chain_id, tmp_path / f"{chain_id}.n4a")
-            replay = nirs4all.predict(archive, X[:8], engine="legacy", verbose=0)
+            replay = _legacy_oracle.predict(archive, X[:8], engine="legacy", verbose=0)
             assert np.asarray(replay.y_pred).shape == (8, 2)
             np.testing.assert_allclose(replay.y_pred, direct, atol=1e-6)

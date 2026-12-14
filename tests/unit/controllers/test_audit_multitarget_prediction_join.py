@@ -7,7 +7,6 @@ import pytest
 from sklearn.linear_model import Ridge
 from sklearn.model_selection import KFold
 
-import nirs4all
 from nirs4all.controllers.data.merge import MergeController
 from nirs4all.controllers.models.meta_model import MetaModelController
 from nirs4all.controllers.models.stacking.classification import (
@@ -21,6 +20,7 @@ from nirs4all.data.predictions import Predictions
 from nirs4all.operators.models import MetaModel
 from nirs4all.pipeline.config.context import ExecutionContext, RuntimeContext
 from nirs4all.pipeline.steps.parser import StepParser
+from tests import _legacy_oracle
 
 
 def _dataset(n_targets):
@@ -70,7 +70,7 @@ def test_real_legacy_cv_branch_merge_refuses_multitarget(tmp_path, n_targets):
     dataset = _dataset(n_targets)
     pipeline = [KFold(3), {"branch": [[Ridge(alpha=1)], [Ridge(alpha=2)]]}, {"merge": "predictions"}]
     with pytest.raises(RuntimeError, match="Multi-target predictions cannot be flattened or truncated"):
-        nirs4all.run(pipeline, dataset, engine="legacy", refit=False, save_charts=False,
+        _legacy_oracle.run(pipeline, dataset, engine="legacy", refit=False, save_charts=False,
                      workspace_path=tmp_path, verbose=0)
 
 

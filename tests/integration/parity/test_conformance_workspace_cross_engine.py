@@ -48,6 +48,7 @@ import pytest
 import nirs4all
 from nirs4all.pipeline.dagml.native_results import read_native_results
 from nirs4all.pipeline.dagml.rt import RtResult
+from tests import _legacy_oracle
 
 from . import _conformance_helpers as H
 from ._registry import PipelineCase, get
@@ -109,7 +110,7 @@ def test_native_results_triple_round_trips_and_agrees_cross_engine(case_name: st
     """
     case: PipelineCase = get(case_name)
 
-    legacy = nirs4all.run(pipeline=case.pipeline, dataset=H.make_dataset(case), verbose=0, engine="legacy")
+    legacy = _legacy_oracle.run(pipeline=case.pipeline, dataset=H.make_dataset(case), verbose=0, engine="legacy")
     dagml = nirs4all.run(
         pipeline=case.pipeline, dataset=H.make_dataset(case), verbose=0, engine="dag-ml",
         results_path=str(tmp_path / "res"),

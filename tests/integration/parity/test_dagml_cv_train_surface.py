@@ -7,6 +7,7 @@ from sklearn.linear_model import LogisticRegression, Ridge
 from sklearn.model_selection import KFold, StratifiedKFold
 
 import nirs4all
+from tests import _legacy_oracle
 
 
 @pytest.mark.parametrize("mechanism", ["in_process", "subprocess"])
@@ -22,7 +23,7 @@ def test_cv_train_predictions_match_legacy_fold_and_ensemble_surface(monkeypatch
     x, y = make_regression(n_samples=36, n_features=6, noise=0.1, random_state=42)
     pipeline = [KFold(3, shuffle=True, random_state=42), {"model": Ridge(alpha=1)}]
     common = {"refit": False, "save_artifacts": False, "save_charts": False, "verbose": 0}
-    legacy = nirs4all.run(pipeline, (x, y), engine="legacy", **common)
+    legacy = _legacy_oracle.run(pipeline, (x, y), engine="legacy", **common)
     native = nirs4all.run(pipeline, (x, y), engine="dag-ml", allow_fallback=False, **common)
     try:
         assert native.execution_engine == "dag-ml"
@@ -72,7 +73,7 @@ def test_cv_classification_train_ensemble_uses_class_votes(monkeypatch, mechanis
     x, y = make_classification(n_samples=36, n_features=6, n_informative=3, n_redundant=0, random_state=42)
     pipeline = [StratifiedKFold(3, shuffle=True, random_state=42), {"model": LogisticRegression(max_iter=200)}]
     common = {"refit": False, "save_artifacts": False, "save_charts": False, "verbose": 0}
-    legacy = nirs4all.run(pipeline, (x, y), engine="legacy", **common)
+    legacy = _legacy_oracle.run(pipeline, (x, y), engine="legacy", **common)
     native = nirs4all.run(pipeline, (x, y), engine="dag-ml", allow_fallback=False, **common)
     try:
         assert native.cv_best_score == pytest.approx(legacy.cv_best_score)

@@ -14,6 +14,7 @@ from nirs4all.data.dataset import SpectroDataset
 from nirs4all.operators.transforms.scalers import StandardNormalVariate
 from nirs4all.pipeline.dagml.full_train import NoSplitEvaluationWarning
 from nirs4all.pipeline.dagml.identity import mint_identity
+from tests import _legacy_oracle
 
 from ._dagml_cli import dagml_cli_path
 from ._datasets import dataset_path
@@ -109,7 +110,7 @@ def test_auto_transfer_preproc_no_cv_matches_legacy_direct_model_and_archive(
         }},
         PLSRegression(3),
     ]
-    legacy = nirs4all.run(pipeline, path, engine="legacy", save_artifacts=False, verbose=0)
+    legacy = _legacy_oracle.run(pipeline, path, engine="legacy", save_artifacts=False, verbose=0)
     legacy_pred = _test_prediction(legacy)
     direct, test_ids = _direct_transfer_oracles(dataset, apply_recommendation=apply_recommendation)
     np.testing.assert_allclose(legacy_pred, direct["legacy"], atol=1e-6)
@@ -142,7 +143,7 @@ def test_auto_transfer_preproc_cv_matches_legacy_inprocess_and_cli(tmp_path, mon
         KFold(2),
         PLSRegression(3),
     ]
-    legacy = nirs4all.run(pipeline, path, engine="legacy", save_artifacts=False, verbose=0)
+    legacy = _legacy_oracle.run(pipeline, path, engine="legacy", save_artifacts=False, verbose=0)
     for mode in ("1", "0"):
         monkeypatch.setenv("N4A_DAGML_INPROCESS", mode)
         monkeypatch.setenv("N4A_DAGML_CLI", str(cli))
@@ -168,7 +169,7 @@ def test_auto_transfer_top_k_replays_legacy_selection_and_archive(tmp_path, monk
         }},
         PLSRegression(3),
     ]
-    legacy = nirs4all.run(pipeline, path, engine="legacy", save_artifacts=False, verbose=0)
+    legacy = _legacy_oracle.run(pipeline, path, engine="legacy", save_artifacts=False, verbose=0)
     monkeypatch.setenv("N4A_DAGML_INPROCESS", "0")
     monkeypatch.setenv("N4A_DAGML_CLI", str(cli))
     with pytest.warns(NoSplitEvaluationWarning, match="No splitter"):
@@ -199,7 +200,7 @@ def test_auto_transfer_multi_source_selects_jointly_and_replays_source_local_tra
         {"auto_transfer_preproc": {"preset": "fast", "apply_recommendation": True, "verbose": 0}},
         PLSRegression(3),
     ]
-    legacy = nirs4all.run(pipeline, path, engine="legacy", save_artifacts=False, verbose=0)
+    legacy = _legacy_oracle.run(pipeline, path, engine="legacy", save_artifacts=False, verbose=0)
     monkeypatch.setenv("N4A_DAGML_INPROCESS", "0")
     monkeypatch.setenv("N4A_DAGML_CLI", str(cli))
     with pytest.warns(NoSplitEvaluationWarning, match="No splitter"):
@@ -225,7 +226,7 @@ def test_feature_augmentation_before_auto_transfer_preserves_processing_lanes(tm
         }},
         PLSRegression(3),
     ]
-    legacy = nirs4all.run(pipeline, path, engine="legacy", save_artifacts=False, verbose=0)
+    legacy = _legacy_oracle.run(pipeline, path, engine="legacy", save_artifacts=False, verbose=0)
     test_x = DatasetConfigs(path).get_dataset_at(0).x({"partition": "test"}, layout="2d")
     for mode in ("1", "0"):
         monkeypatch.setenv("N4A_DAGML_INPROCESS", mode)

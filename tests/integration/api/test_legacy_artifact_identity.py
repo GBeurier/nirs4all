@@ -6,10 +6,11 @@ from sklearn.model_selection import KFold
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
+from tests import _legacy_oracle
+
 
 @pytest.mark.parametrize("second_features", [5, 9])
 def test_repeated_named_runs_preserve_both_models_and_export_provenance(tmp_path, second_features):
-    import nirs4all
     from nirs4all.pipeline.storage import WorkspaceStore
 
     rng = np.random.default_rng(909)
@@ -18,7 +19,7 @@ def test_repeated_named_runs_preserve_both_models_and_export_provenance(tmp_path
         X = rng.normal(size=(40, features)) + index * 12
         y = X[:, 0] * (index + 1) + rng.normal(scale=.05, size=40)
         expected = make_pipeline(StandardScaler(), Ridge()).fit(X[:32], y[:32]).predict(X[32:])
-        with nirs4all.run(
+        with _legacy_oracle.run(
             [StandardScaler(), KFold(n_splits=2), Ridge()], (X, y, {"train": 32}),
             name="Repeated pipeline", engine="legacy", workspace_path=tmp_path / "workspace",
             verbose=0, save_charts=False,
@@ -46,9 +47,9 @@ def test_repeated_named_runs_preserve_both_models_and_export_provenance(tmp_path
             identities.append(model_ids)
             new_export = store.export_chain(chain_id, tmp_path / f"reopened-{index}.n4a")
             for model in (archive, new_export):
-                predicted = nirs4all.predict(model=model, data=X, engine="legacy").y_pred
+                predicted = _legacy_oracle.predict(model=model, data=X, engine="legacy").y_pred
                 np.testing.assert_allclose(np.asarray(predicted).ravel(), expected, atol=1e-5)
-            predicted = nirs4all.predict(chain_id=chain_id, workspace_path=tmp_path / "workspace", data=X, engine="legacy").y_pred
+            predicted = _legacy_oracle.predict(chain_id=chain_id, workspace_path=tmp_path / "workspace", data=X, engine="legacy").y_pred
             np.testing.assert_allclose(np.asarray(predicted).ravel(), expected, atol=1e-5)
         assert identities[0].isdisjoint(identities[1])
 
@@ -70,7 +71,6 @@ def test_existing_artifact_identity_refuses_changed_content(tmp_path):
 def test_store_export_replays_target_scaling(tmp_path):
     from sklearn.compose import TransformedTargetRegressor
 
-    import nirs4all
     from nirs4all.pipeline.storage import WorkspaceStore
 
     rng = np.random.default_rng(910)
@@ -79,7 +79,7 @@ def test_store_export_replays_target_scaling(tmp_path):
     expected = TransformedTargetRegressor(
         regressor=make_pipeline(StandardScaler(), Ridge()), transformer=StandardScaler(),
     ).fit(X[:32], y[:32]).predict(X[32:])
-    with nirs4all.run(
+    with _legacy_oracle.run(
         [StandardScaler(), {"y_processing": StandardScaler()}, KFold(n_splits=2), Ridge()],
         (X, y, {"train": 32}), engine="legacy", workspace_path=tmp_path / "workspace",
         verbose=0, save_charts=False,
@@ -90,9 +90,9 @@ def test_store_export_replays_target_scaling(tmp_path):
         chain_id = row["chain_id"]
     with WorkspaceStore.open_readonly(tmp_path / "workspace") as store:
         archive = store.export_chain(chain_id, tmp_path / "scaled.n4a")
-    predicted = nirs4all.predict(model=archive, data=X[32:], engine="legacy").y_pred
+    predicted = _legacy_oracle.predict(model=archive, data=X[32:], engine="legacy").y_pred
     np.testing.assert_allclose(np.asarray(predicted).ravel(), expected, rtol=1e-6, atol=1e-5)
-    predicted = nirs4all.predict(
+    predicted = _legacy_oracle.predict(
         chain_id=chain_id, workspace_path=tmp_path / "workspace", data=X[32:], engine="legacy",
     ).y_pred
     np.testing.assert_allclose(np.asarray(predicted).ravel(), expected, rtol=1e-6, atol=1e-5)
@@ -102,7 +102,6 @@ def test_train_only_sequential_models_have_independent_replayable_chains(tmp_pat
     """A model without folds must not become preprocessing of the next model."""
     from sklearn.cross_decomposition import PLSRegression
 
-    import nirs4all
     from nirs4all.pipeline.storage import WorkspaceStore
 
     rng = np.random.default_rng(222)
@@ -114,7 +113,7 @@ def test_train_only_sequential_models_have_independent_replayable_chains(tmp_pat
         for model in models
     }
     workspace = tmp_path / "train-only"
-    with nirs4all.run(
+    with _legacy_oracle.run(
         [StandardScaler(), *models], (X, y), engine="legacy", workspace_path=workspace,
         verbose=0, save_charts=False, plots_visible=False,
     ) as result:
@@ -141,5 +140,5 @@ def test_train_only_sequential_models_have_independent_replayable_chains(tmp_pat
             # Both direct replay and exported replay must use this model's fitted state.
             np.testing.assert_allclose(store.replay_chain(chain_id, X[:6]).ravel(), expected[name], atol=1e-6)
             archive = store.export_chain(chain_id, tmp_path / f"{name}.n4a")
-            actual = nirs4all.predict(model=archive, data=X[:6], engine="legacy", verbose=0).y_pred
+            actual = _legacy_oracle.predict(model=archive, data=X[:6], engine="legacy", verbose=0).y_pred
             np.testing.assert_allclose(np.asarray(actual).ravel(), expected[name], atol=1e-6)
