@@ -374,6 +374,9 @@ def run_scoped_finetune(
             study_scope = {key: scope[key] for key in ("node_id", "variant_id", "phase", "fold_id", "training_sample_ids") if key in scope}
             scope_key = sha256(json.dumps(study_scope, sort_keys=True).encode()).hexdigest()[:16]
             study_params["study_name"] = f"{params['study_name']}:scope:{scope_key}"
+        # Enqueue a forced baseline only after distinguishing a new study
+        # from a resume. A WAITING trial has no DAG checkpoint yet.
+        forced = study_params.pop("force_params", None)
         study = manager._create_study(study_params)  # noqa: SLF001 -- reuse optimizer-owned sampler grammar
         saved_checkpoint = study.user_attrs.get(_NATIVE_CHECKPOINT_ATTR)
         if study.trials:
@@ -390,6 +393,8 @@ def run_scoped_finetune(
                 for index, (observed, native) in enumerate(zip(study.trials, terminal, strict=True))
             ):
                 raise RuntimeError("Optuna study and native DAG trial checkpoint terminal states disagree")
+        elif forced:
+            study.enqueue_trial(forced)
     pending: dict[int, Any] = {}
     stopped = False
 

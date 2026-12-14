@@ -7,6 +7,8 @@ from sklearn.model_selection import KFold, ShuffleSplit
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
+from tests import _legacy_oracle
+
 
 def _data():
     rng = np.random.default_rng(234)
@@ -232,7 +234,7 @@ def test_n4m_finetune_params_use_native_scoped_search_and_export(tmp_path, monke
         "engine": "n4m", "sampler": "random", "seed": 7, "n_trials": 2, "approach": approach,
         "model_params": {"n_components": [1, 2]},
     }}]
-    legacy = nirs4all.run(pipeline, (X, y), engine="legacy", save_charts=False)
+    legacy = _legacy_oracle.run(pipeline, (X, y), engine="legacy", save_charts=False)
     assert np.isfinite(legacy.cv_best_score)
     legacy.close()
 
@@ -271,9 +273,11 @@ def test_optuna_storage_keeps_outer_training_scopes_separate(tmp_path, monkeypat
     storage = f"sqlite:///{tmp_path / 'scoped_optuna.sqlite3'}"
     base = {"engine": "optuna", "approach": "grouped", "sampler": "random", "seed": 7,
             "n_trials": 2, "model_params": {"n_components": [1, 2]}, "storage": storage}
-    legacy = nirs4all.run(
+    legacy = _legacy_oracle.run(
         [KFold(2), {"model": PLSRegression(), "finetune_params": {**base, "study_name": "legacy"}}],
-        (X, y), engine="legacy", save_charts=False,
+        (X, y),
+        engine="legacy",
+        save_charts=False,
     )
     assert np.isfinite(legacy.cv_best_score)
     legacy.close()
@@ -344,7 +348,7 @@ def test_optuna_phases_follow_native_budgets_and_replay(tmp_path, monkeypatch, m
                                           {"n_trials": 2, "sampler": "tpe"}],
                 "model_params": {"n_components": ["int", 1, 3]}}
     pipeline = [KFold(2), {"model": PLSRegression(), "finetune_params": settings}]
-    legacy = nirs4all.run(pipeline, (X, y), engine="legacy", save_charts=False)
+    legacy = _legacy_oracle.run(pipeline, (X, y), engine="legacy", save_charts=False)
     assert np.isfinite(legacy.cv_best_score)
     legacy.close()
 
@@ -388,9 +392,11 @@ def test_optuna_pruner_receives_native_fold_scores(tmp_path, monkeypatch, mechan
     settings = {"engine": "optuna", "approach": "grouped", "sampler": "random", "seed": 7,
                 "n_trials": 3, "pruner": "median", "eval_mode": "mean", "storage": storage,
                 "model_params": {"n_components": ["int", 1, 3]}}
-    legacy = nirs4all.run(
+    legacy = _legacy_oracle.run(
         [KFold(2), {"model": PLSRegression(), "finetune_params": {**settings, "study_name": "legacy-pruning"}}],
-        (X, y), engine="legacy", save_charts=False,
+        (X, y),
+        engine="legacy",
+        save_charts=False,
     )
     assert np.isfinite(legacy.cv_best_score)
     legacy.close()
@@ -463,7 +469,7 @@ def test_n4m_pruner_uses_native_fold_feedback_and_replay(tmp_path, monkeypatch, 
         "n_trials": 3, "pruner": "asha", "reduction_factor": 2, "n_startup_trials": 0,
         "model_params": {"n_components": ["int", 1, 3]},
     }}]
-    legacy = nirs4all.run(pipeline, (X, y), engine="legacy", save_charts=False)
+    legacy = _legacy_oracle.run(pipeline, (X, y), engine="legacy", save_charts=False)
     legacy_score = legacy.cv_best_score
     legacy.close()
 
@@ -499,7 +505,7 @@ def test_optuna_parallel_trials_legacy_oracle_and_native_window(tmp_path, monkey
         "engine": "optuna", "approach": "grouped", "sampler": "random", "seed": 7,
         "n_trials": 2, "n_jobs": 2, "model_params": {"n_components": ["int", 1, 3]},
     }}]
-    legacy = nirs4all.run(pipeline, (X, y), engine="legacy", save_charts=False)
+    legacy = _legacy_oracle.run(pipeline, (X, y), engine="legacy", save_charts=False)
     assert np.isfinite(legacy.cv_best_score)
     legacy.close()
     if mechanism == "subprocess":
@@ -540,9 +546,11 @@ def test_optuna_parallel_pruner_uses_native_fold_feedback(tmp_path, monkeypatch,
     settings = {"engine": "optuna", "approach": "grouped", "sampler": "random", "seed": 7,
                 "n_trials": 3, "n_jobs": 2, "pruner": "median", "eval_mode": "mean",
                 "model_params": {"n_components": ["int", 1, 3]}}
-    legacy = nirs4all.run(
+    legacy = _legacy_oracle.run(
         [KFold(2), {"model": PLSRegression(), "finetune_params": settings}],
-        (X, y), engine="legacy", save_charts=False,
+        (X, y),
+        engine="legacy",
+        save_charts=False,
     )
     assert np.isfinite(legacy.cv_best_score)
     legacy.close()
@@ -582,8 +590,8 @@ def test_optuna_parallel_storage_and_clean_resume(tmp_path, monkeypatch, mechani
                 "study_name": "parallel-resume", "model_params": {"n_components": ["int", 1, 3]}}
     def pipeline(config):
         return [KFold(2), {"model": PLSRegression(), "finetune_params": config}]
-    legacy = nirs4all.run(pipeline({**settings, "study_name": "legacy-parallel"}), (X, y),
-                           engine="legacy", save_charts=False)
+
+    legacy = _legacy_oracle.run(pipeline({**settings, "study_name": "legacy-parallel"}), (X, y), engine="legacy", save_charts=False)
     assert np.isfinite(legacy.cv_best_score)
     legacy.close()
     first = nirs4all.run(pipeline(settings), (X, y), engine="dag-ml", save_charts=False,
@@ -656,7 +664,7 @@ def test_n4m_n_jobs_matches_legacy_sequential_contract(tmp_path):
         "engine": "n4m", "approach": "grouped", "sampler": "random", "seed": 7,
         "n_trials": 2, "n_jobs": 2, "model_params": {"n_components": ["int", 1, 3]},
     }}]
-    legacy = nirs4all.run(pipeline, (X, y), engine="legacy", save_charts=False)
+    legacy = _legacy_oracle.run(pipeline, (X, y), engine="legacy", save_charts=False)
     legacy_score = legacy.cv_best_score
     legacy.close()
     dag = nirs4all.run(pipeline, (X, y), engine="dag-ml", save_charts=False, workspace_path=tmp_path)
@@ -683,11 +691,41 @@ def test_legacy_n4m_engine_aliases_route_to_native_host_search(tmp_path, monkeyp
         "engine": engine, "approach": "grouped", "sampler": "random", "seed": 7,
         "n_trials": 1, "model_params": {"n_components": [1, 2]},
     }}]
-    legacy = nirs4all.run(pipeline, (X, y), engine="legacy", save_charts=False)
+    legacy = _legacy_oracle.run(pipeline, (X, y), engine="legacy", save_charts=False)
     expected = legacy.cv_best_score
     legacy.close()
     result = nirs4all.run(pipeline, (X, y), engine="dag-ml", save_charts=False, workspace_path=tmp_path)
     assert result.cv_best_score == pytest.approx(expected)
     history = result._dagml_refit_artifacts[0]["estimator"]._nirs4all_host_hpo_history  # noqa: SLF001
     assert all(search["optimizer"]["name"] == "n4m" for search in history)
+    result.close()
+
+
+def test_forced_first_trial_is_not_a_resume(tmp_path):
+    import nirs4all
+
+    result = nirs4all.run(
+        [
+            KFold(2),
+            {
+                "model": PLSRegression(),
+                "finetune_params": {
+                    "sampler": "tpe",
+                    "n_trials": 2,
+                    "seed": 42,
+                    "approach": "single",
+                    "model_params": {"n_components": ("int", 1, 3)},
+                    "force_params": {"n_components": 3},
+                },
+            },
+        ],
+        _data(),
+        workspace_path=tmp_path,
+        save_artifacts=False,
+        save_charts=False,
+        verbose=0,
+    )
+    trials = result._dagml_refit_artifacts[0]["estimator"]._nirs4all_host_hpo["trials"]
+    assert len(trials) == 2
+    assert trials[0]["params"] == {"n_components": 3}
     result.close()
