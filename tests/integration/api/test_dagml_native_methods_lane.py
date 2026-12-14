@@ -384,6 +384,27 @@ def test_operator_candidates_share_the_native_schedule(spectra, monkeypatch):
     assert len({row.get("config_name") for row in rows(selected).values() if row["partition"] == "val"}) == 2
 
 
+@pytest.mark.parametrize("channels", [True, False])
+def test_mixed_target_scaling_and_channel_order(spectra, monkeypatch, channels):
+    from sklearn.compose import TransformedTargetRegressor
+    from sklearn.linear_model import Ridge
+    from sklearn.pipeline import make_pipeline, make_union
+    from sklearn.preprocessing import FunctionTransformer, StandardScaler
+
+    x, y, *_ = spectra
+    step = {"feature_augmentation": [roles.FirstDerivative(), StandardScaler()]} if channels else roles.FirstDerivative()
+    pipeline = [StandardScaler(), {"y_processing": StandardScaler()}, step, KFold(3), {"model": Ridge()}]
+    native = run(pipeline, (x, y), monkeypatch, native_lane=True)
+    assert native.execution_lane == "mixed"
+    x, y = materialized_xy(x, y)
+    for fold, (train, validation) in enumerate(KFold(3).split(x)):
+        row = next(r for r in rows(native).values() if r["partition"] == "val" and str(r["fold_id"]) == str(fold))
+        features = make_union(FunctionTransformer(), roles.FirstDerivative(), StandardScaler()) if channels else roles.FirstDerivative()
+        model = TransformedTargetRegressor(regressor=Ridge(), transformer=StandardScaler())
+        reference = make_pipeline(StandardScaler(), features, model).fit(x[train], y[train])
+        np.testing.assert_allclose(np.ravel(row["y_pred"]), reference.predict(x[validation]).ravel(), rtol=TOLERANCE, atol=TOLERANCE)
+
+
 def test_target_processing_is_never_dropped_from_a_methods_graph(spectra, monkeypatch):
     from sklearn.preprocessing import StandardScaler
 

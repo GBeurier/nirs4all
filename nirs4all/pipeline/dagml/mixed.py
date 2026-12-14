@@ -60,7 +60,8 @@ class HostOperators:
                     key = next(iter(axes))
                     view["extra"]["feature_axes"] = {key: [axes[key][int(c[1:])] for c in columns]}
         resolver = _EdgeResolver(self.resolver, [fit, prediction] if prediction else [fit])
-        result = run_node(task, resolver, self.nodes.__getitem__, self.store, [])
+        target = self.nodes[node_id].get("metadata", {}).get("nirs4all_target_transform")
+        result = run_node(task, resolver, self.nodes.__getitem__, self.store, [], target)
         if task["phase"] == "REFIT":
             for bundle in _capture_refit_artifacts([result], self.store):
                 self.refits.append((node_id, variant, bundle))

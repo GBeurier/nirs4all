@@ -123,22 +123,58 @@ def result_lane_record(result: Any) -> dict[str, Any]:
     return merge_lane_records([lane_record(metadata.get("execution_lane", HOST_CALLBACK_LANE), metadata.get("execution_lane_reason")) for metadata in result.per_dataset.values()])
 
 
+def _bind_channels(steps: list[Any], dsl: dict[str, Any]) -> tuple[list[Any], dict[str, Any]]:
+    """Expose the bridge's ordered channel chains as native branch nodes."""
+    from sklearn.preprocessing import FunctionTransformer
+
+    from nirs4all.operators.transforms.concat import FeatureConcat, _build_operation
+    from nirs4all.pipeline.dagml_bridge import _canonical_branch_step, _qualname, _step_to_dsl
+
+    native = dict(dsl)
+    bound: list[Any] = []
+    canonical = []
+    originals = iter(step for step in steps if isinstance(step, dict) and ("model" in step or "y_processing" in step))
+    for index, declared in enumerate(native.pop("pipeline")):
+        name = f"step{index}"
+        if declared.get("class") != _qualname(FeatureConcat):
+            if declared.get("generators"):
+                raise ValueError("Methods feature joins require fixed downstream parameters")
+            node = _canonical_branch_step(declared, name)
+            if "metadata" in declared:
+                node["metadata"] = declared["metadata"]
+            canonical.append(node)
+            if "model" in declared or "y_processing" in declared:
+                bound.append(next(originals))
+            else:
+                bound.append(_build_operation(declared))
+            continue
+        branches = []
+        for number, operation in enumerate(declared["params"]["operations"]):
+            branch = f"{name}:branch{number}"
+            body = []
+            for part, spec in enumerate(operation if isinstance(operation, list) else [operation]):
+                if spec is None:
+                    spec = _step_to_dsl(FunctionTransformer())
+                if "shared_fit_id" in spec:
+                    raise ValueError("Methods feature joins require a shared selector fit across processing channels")
+                body.append(_canonical_branch_step(spec, f"{branch}:step{part}"))
+                bound.append(_build_operation(spec))
+            branches.append({"id": branch, "steps": body})
+        canonical.append({"id": name, "kind": "concat_transform", "branches": branches})
+    native["steps"] = canonical
+    return bound, native
+
+
 def bind_branches(steps: list[Any], dsl: dict[str, Any]) -> tuple[list[Any], dict[str, Any]]:
     """Expose each feature branch as a DAG chain instead of fitting a nested Methods role inside a host transformer."""
-    from .run_paths import DuplicationBranchMergeTransformer, _branch_merge_transformer_step
-    from .steps import _flatten_nested_operations, _nested_x_operators
+    from .run_paths import DuplicationBranchMergeTransformer
+    from .steps import _nested_x_operators
 
-    for index, step in enumerate(steps):
-        if not isinstance(step, dict) or not {"concat_transform", "feature_augmentation"}.intersection(step):
-            continue
-        if not any(_role(item) is not None for item in _nested_x_operators(step)):
-            continue
-        if index or "concat_transform" not in step:
-            raise ValueError("Nested Methods transforms require an explicit feature join with no raw bypass")
-        config = step["concat_transform"]
-        operations = config["operations"] if isinstance(config, dict) else config
-        operations_by_branch = [_flatten_nested_operations([op]) for op in operations]
-        steps = [_branch_merge_transformer_step(operations_by_branch, "features"), *steps[1:]]
+    channels = [step for step in steps if isinstance(step, dict) and {"concat_transform", "feature_augmentation"}.intersection(step)]
+    if channels and (any(_role(step) is not None for step in steps) or any(
+        _role(item) is not None for step in channels for item in _nested_x_operators(step)
+    )):
+        return _bind_channels(steps, dsl)
     if not steps or not isinstance(steps[0], DuplicationBranchMergeTransformer):
         return steps, dsl
     chains = steps[0].authoring_steps
@@ -336,8 +372,12 @@ def _native_dsl(dsl: dict[str, Any], steps: list[Any], envelope: dict[str, Any],
 
     native = copy.deepcopy(dsl)
     if "steps" in native:
-        join, model = native["steps"]
-        pipeline = [item for branch in join["branches"] for item in branch["steps"]] + [model]
+        pipeline = []
+        for node in native["steps"]:
+            if node["kind"] == "concat_transform":
+                pipeline.extend(item for branch in node["branches"] for item in branch["steps"])
+            else:
+                pipeline.append(node)
     else:
         pipeline = _leaves(native["pipeline"])
     if len(pipeline) != len(steps):
@@ -368,6 +408,22 @@ def _native_dsl(dsl: dict[str, Any], steps: list[Any], envelope: dict[str, Any],
             lowered["params"]["fit_inputs_v1"] = bindings[position]
         declared.clear()
         declared.update(lowered)
+    # A y_transform is a floating declaration owned by the host model
+    # callback. Preserve it in the model recipe, never bind it to an X port.
+    body = native["steps"] if "steps" in native else native["pipeline"]
+    targets = [step for step in body if "y_processing" in step or step.get("kind") == "y_transform"]
+    if targets:
+        models = [step for step in body if "model" in step or step.get("kind") == "model"]
+        if len(targets) != 1 or not models or any(
+            str(step.get("model", step.get("operator"))).startswith(_METHOD_OPERATOR_PREFIX) for step in models
+        ):
+            raise ValueError("a Methods graph requires a supported target transformation contract")
+        target = targets[0]
+        body.remove(target)
+        for model in models:
+            model.setdefault("metadata", {})["nirs4all_target_transform"] = {
+                "kind": "y_transform", "id": "target", "operator": target.get("y_processing", target.get("operator")),
+            }
     native.pop("data_bindings", None)
     methods = importlib.import_module("nirs4all_core.methods")
     manifests = dag_ml.derive_controller_manifests(methods.n4m_host_controller_specs(roles.manifest())).to_dict()
@@ -377,6 +433,8 @@ def _native_dsl(dsl: dict[str, Any], steps: list[Any], envelope: dict[str, Any],
     for node in graph["nodes"]:
         if isinstance(node["operator"], dict) and node["operator"].get("ref") in filters:
             node["training_only"] = True
+    if any(node["kind"] == "y_transform" for node in graph["nodes"]):
+        raise ValueError("a Methods graph requires a supported target transformation contract")
     heads = _head_node_ids(graph)
     native["data_bindings"] = data_bindings_for_nodes(heads, envelope)
     for binding in dsl.get("data_bindings", []):
@@ -389,8 +447,6 @@ def _native_dsl(dsl: dict[str, Any], steps: list[Any], envelope: dict[str, Any],
 def _head_node_ids(graph: Mapping[str, Any]) -> list[str]:
     targets = {edge["target"]["node_id"] for edge in graph.get("edges", [])}
     heads = [node["id"] for node in graph["nodes"] if node["id"] not in targets]
-    if any(node["kind"] == "y_transform" for node in graph["nodes"]):
-        raise ValueError("a Methods graph requires a supported target transformation contract")
     return heads
 
 
