@@ -97,22 +97,22 @@ Generated roles use `from n4m import roles`. Pass instances directly to your pip
 | `roles.BaselineCenter` | *(none)* | Removes the column-wise mean baseline from each spectrum |
 | `Detrend` | `bp=0` | Removes linear trend using `scipy.signal.detrend`; `bp` sets breakpoints |
 
-### pybaselines Wrappers
+### Baseline estimators
 
-All baseline correction classes below wrap the [pybaselines](https://pybaselines.readthedocs.io/) library. They share a common interface via `PyBaselineCorrection`.
+For the previous pybaselines profiles, pass the explicit settings below to the generated roles. Bare constructors use Methods defaults. The open-ended `PyBaselineCorrection` and the SNIP preset still use pybaselines.
 
 | Class | Key Parameters | Description |
 |-------|---------------|-------------|
 | `PyBaselineCorrection` | `method="asls"`, `**method_params` | General wrapper for any pybaselines method |
-| `ASLSBaseline` | `lam=1e6`, `p=0.01`, `max_iter=50`, `tol=1e-3` | Asymmetric Least Squares baseline correction |
-| `AirPLS` | `lam=1e6`, `max_iter=50`, `tol=1e-3` | Adaptive Iteratively Reweighted Penalized Least Squares |
-| `ArPLS` | `lam=1e6`, `max_iter=50`, `tol=1e-3` | Asymmetrically Reweighted Penalized Least Squares |
-| `IModPoly` | `poly_order=5`, `max_iter=250`, `tol=1e-3` | Improved Modified Polynomial baseline correction |
-| `ModPoly` | `poly_order=5`, `max_iter=250`, `tol=1e-3` | Modified Polynomial baseline correction |
+| `roles.AsLS` | `lam=1e6`, `p=0.01`, `max_iter=50`, `tol=1e-3` | Asymmetric Least Squares baseline correction |
+| `roles.AirPLS` | `edge_fraction=0, edge_weight=0`, `lam=1e6`, `max_iter=50`, `tol=1e-3` | Adaptive Iteratively Reweighted Penalized Least Squares |
+| `roles.ArPLS` | `lam=1e6`, `max_iter=50`, `tol=1e-3` | Asymmetrically Reweighted Penalized Least Squares |
+| `roles.IModPoly` | `deviation_points="all"`, `polyorder=5`, `max_iter=250`, `tol=1e-3` | Improved Modified Polynomial baseline correction |
+| `roles.ModPoly` | `reference_spectrum="previous", stop_rule="baseline_change"`, `polyorder=5`, `max_iter=250`, `tol=1e-3` | Modified Polynomial baseline correction |
 | `SNIP` | `max_half_window=40`, `decreasing=True`, `smooth_half_window=None` | Statistics-sensitive Non-linear Iterative Peak-clipping |
-| `RollingBall` | `half_window=50`, `smooth_half_window=None` | Morphological rolling ball baseline estimation |
-| `IASLS` | `lam=1e6`, `p=0.01`, `lam_1=1e-4`, `max_iter=50`, `tol=1e-3` | Improved Asymmetric Least Squares |
-| `BEADS` | `lam_0=1.0`, `lam_1=1.0`, `lam_2=1.0`, `max_iter=50`, `tol=1e-2` | Baseline Estimation And Denoising with Sparsity |
+| `roles.RollingBall` | `half_window=50, smooth_half_window=50, edge_mode="linear_extrapolate"` | Morphological rolling ball baseline estimation |
+| `roles.IAsLS` | `lam=1e6`, `p=0.01`, `lam_1=1e-4`, `max_iter=50`, `tol=1e-3` | Improved Asymmetric Least Squares |
+| `roles.BEADS` | `lam_0=1.0`, `lam_1=1.0`, `lam_2=1.0`, `max_iter=50`, `tol=1e-2` | Baseline Estimation And Denoising with Sparsity |
 
 ---
 

@@ -81,6 +81,21 @@ Drop copy for all Methods roles. Use fit_transform on the matching role in place
 | `SimpleScale` | `preprocessing.scaling.simple_scale` | No parameters. |
 | `LogTransform` | `preprocessing.scaling.log_transform` | Use numeric base (0 for natural log), offset, auto_offset and min_value. |
 
+### Breaking changes to baselines
+
+These settings select the previous pybaselines profiles. Drop copy and rename poly_order to polyorder. For RollingBall, replace a missing smooth_half_window with the chosen half_window. Small solver differences can affect convergence, especially at high penalties.
+
+| Removed SDK class | Methods ID | Parameter migration |
+| --- | --- | --- |
+| `AirPLS` | `preprocessing.baselines.airpls` | Keep the remaining parameters and set `edge_fraction=0.0`, `edge_weight=0.0`. |
+| `ArPLS` | `preprocessing.baselines.arpls` | Keep the remaining parameters and set `lam=1000000.0`. |
+| `ASLSBaseline` | `preprocessing.baselines.asls` | Keep the named parameters. |
+| `BEADS` | `preprocessing.baselines.beads` | Keep the remaining parameters and set `lam_0=1.0`, `lam_1=1.0`, `lam_2=1.0`, `tol=0.01`. |
+| `IASLS` | `preprocessing.baselines.iasls` | Keep the named parameters. |
+| `IModPoly` | `preprocessing.baselines.imodpoly` | Keep the remaining parameters and set `polyorder=5`, `deviation_points='all'`, `tol=0.001`. |
+| `ModPoly` | `preprocessing.baselines.modpoly` | Keep the remaining parameters and set `polyorder=5`, `reference_spectrum='previous'`, `stop_rule='baseline_change'`. |
+| `RollingBall` | `preprocessing.baselines.rolling_ball` | Keep the remaining parameters and set `half_window=50`, `smooth_half_window=50`, `edge_mode='linear_extrapolate'`. |
+
 ### Changed
 
 - Fresh SAPS, mixed-effects, WVC and continuum regression results may

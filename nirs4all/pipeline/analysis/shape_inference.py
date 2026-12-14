@@ -76,7 +76,7 @@ _SHAPE_RULES: dict[str, _ShapeRule] = {
     "LogTransform": _identity,
     "Detrend": _identity,
     "BaselineCenter": _identity,
-    "ASLSBaseline": _identity,
+    "AsLS": _identity,
     "AirPLS": _identity,
     "ArPLS": _identity,
     "SNIP": _identity,

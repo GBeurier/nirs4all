@@ -53,7 +53,6 @@ from nirs4all.operators.transforms import (
     SecondDerivative,
     NorrisWilliams,
     Detrend,
-    ASLSBaseline,
     ToAbsorbance,
     Resampler,
     CARS,

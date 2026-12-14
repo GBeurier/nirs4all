@@ -6,22 +6,14 @@ from .fck_static import FCKStaticTransformer
 from .feature_selection import CARS, MCUVE, FlexiblePCA, FlexibleSVD
 from .features import CropTransformer, FlattenPreprocessing, ResampleTransformer
 from .nirs import (
-    BEADS,
-    IASLS,
     PYBASELINES_METHODS,
     SNIP,
-    AirPLS,
-    ArPLS,
-    ASLSBaseline,
     ExtendedMultiplicativeScatterCorrection,
     FirstDerivative,
     Haar,
-    IModPoly,
-    ModPoly,
     MultiplicativeScatterCorrection,
     PyBaselineCorrection,
     ReflectanceToAbsorbance,
-    RollingBall,
     SavitzkyGolay,
     SecondDerivative,
     Wavelet,
@@ -129,15 +121,7 @@ __all__ = [
     "PYBASELINES_METHODS",
     "pybaseline_correction",
     "PyBaselineCorrection",
-    "ASLSBaseline",
-    "AirPLS",
-    "ArPLS",
-    "IModPoly",
-    "ModPoly",
     "SNIP",
-    "RollingBall",
-    "IASLS",
-    "BEADS",
     "ExtendedMultiplicativeScatterCorrection",
 
     # Scalers
