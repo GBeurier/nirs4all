@@ -80,20 +80,31 @@ Use these operators with the nirs4all Python library. For recipes based on metho
 
 ## NIRS-Specific Splitters
 
-All splitters below are imported from `nirs4all.operators.splitters`.
+Import named SDK classes from `nirs4all.operators.splitters`. For entries
+beginning with `splitters.`, use a Methods role in the pipeline.
+
+```python
+from n4m import roles
+
+splitter = roles.method_class("splitters.systematic_circular")(test_size=0.25, seed=12)
+```
+
+Core plans these splits on the training pool of a dataset with a numeric
+target. Systematic sampling uses that target to order samples. Twinning
+uses the features and accepts non-reciprocal fractions such as 0.3.
 
 ### Single-Split Methods
 
 These produce a single train/test split.
 
-| Class | Key Parameters | Description |
+| Class or method ID | Key Parameters | Description |
 |-------|---------------|-------------|
 | `KennardStoneSplitter` | `test_size`, `pca_components=None`, `metric="euclidean"` | Kennard-Stone algorithm: selects maximally diverse training samples using max-min distance criterion |
 | `SPXYSplitter` | `test_size`, `pca_components=None`, `metric="euclidean"` | SPXY (Sample set Partitioning based on joint X and Y distances): Kennard-Stone extended to include target information |
 | `KMeansSplitter` | `test_size`, `pca_components=None`, `metric="euclidean"` | K-Means clustering-based split: clusters samples and assigns cluster centers to training |
 | `KBinsStratifiedSplitter` | `test_size`, `n_bins=10`, `strategy="uniform"`, `encode="ordinal"` | Stratified sampling using KBins discretization of continuous targets |
-| `SystematicCircularSplitter` | `test_size` | Systematic circular sampling: orders by y-value, then selects at regular intervals |
-| `SPlitSplitter` | `test_size` | Data twinning algorithm (Vakayil & Joseph 2022): selects a statistically representative subset |
+| `splitters.systematic_circular` | `test_size=0.25`, `seed` | Systematic circular sampling: orders by y-value, then selects at regular intervals |
+| `splitters.split_splitter` | `test_size=0.25`, `seed` | Data twinning algorithm (Vakayil & Joseph 2022): selects a statistically representative subset |
 
 ### K-Fold Methods
 
@@ -213,7 +224,7 @@ rows. Group them by the appropriate origin before assigning folds.
 | SPXY/SPXYFold/SPXYGFold | Represent joint X/y space, optionally respecting groups | Prospective selection without labels for future samples |
 | KMeansSplitter | Representative calibration based on cluster structure | A guarantee of coverage for small rare subgroups |
 | KBinsStratified/SystematicCircular | Spread target ranges across partitions | A deployment drift test |
-| SPlitSplitter | Representative subset through data twinning | Independence if repeated origins were not grouped |
+| splitters.split_splitter | Representative subset through data twinning | Independence if repeated origins were not grouped |
 | TimeSeriesSplit | Respect temporal ordering in ordered observations | Protection against overlap when one origin spans dates |
 | LeaveOneOut | Train on nearly all available independent samples | Low variance of the estimated score or freedom from selection bias |
 

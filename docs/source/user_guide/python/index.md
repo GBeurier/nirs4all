@@ -60,11 +60,10 @@ from nirs4all.operators.transforms import (
     MCUVE,
 )
 
+from n4m import roles
 from nirs4all.operators.augmentation import (
     GaussianAdditiveNoise,
     WavelengthShift,
-    BandMasking,
-    MixupAugmenter,
     PathLengthAugmenter,
 )
 
@@ -90,6 +89,8 @@ from nirs4all.operators.models import (
     DiPLS,
     TabPFNNIRSRegressor,
 )
+
+mask = roles.BandMask(mode="interp", bw_hi=20, seed=5)
 ```
 
 `AOMPLSRegressor` and `POPPLSRegressor` are the native n4m estimators. Their

@@ -15,7 +15,7 @@ from .augmentation.scattering import (
     EMSCDistortionAugmenter,
     ParticleSizeAugmenter,
 )
-from .augmentation.splines import Spline_Curve_Simplification, Spline_Smoothing, Spline_X_Perturbations, Spline_X_Simplification, Spline_Y_Perturbations
+from .augmentation.splines import Spline_Smoothing, Spline_X_Perturbations, Spline_Y_Perturbations
 from .augmentation.synthesis import (
     BatchEffectAugmenter,
     DeadBandAugmenter,
@@ -68,8 +68,6 @@ __all__ = [
     # Data augmentation
     "Random_X_Operation",
     "Rotate_Translate",
-    "Spline_Curve_Simplification",
-    "Spline_X_Simplification",
     "Spline_Y_Perturbations",
     "Spline_X_Perturbations",
     "Spline_Smoothing",

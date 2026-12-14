@@ -94,13 +94,13 @@ The JSON and YAML recipes refer to Python classes. The Python tab creates the sa
 | Future observations | `TimeSeriesSplit` | Train earlier, validate later |
 | Diverse calibration spectra | `KennardStoneSplitter`, `KMeansSplitter` | Select by feature-space coverage |
 | Diverse spectra and targets | `SPXYSplitter`, `SPXYFold`, `SPXYGFold` | Use both features and known targets |
-| Representative subsets | `SPlitSplitter`, `SystematicCircularSplitter` | Different sampling objectives |
+| Representative subsets | `splitters.split_splitter`, `splitters.systematic_circular` | Twinning or systematic sampling by target |
 
 | Control/form | Meaning |
 |---|---|
 | `n_splits` | Number of cohorts/repetitions, depending on the splitter |
 | `shuffle` | Enable randomization where supported |
-| `random_state` | Reproduce randomization; does not turn it on |
+| `random_state` or Methods `seed` | Reproduce a randomized split |
 | `test_size` | Held-out size in a holdout splitter |
 | `group` beside `split` | Metadata column defining independent units |
 | `split: folds.csv` | Load existing assignments by stable sample identity |

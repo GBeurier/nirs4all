@@ -1930,7 +1930,7 @@ def _run_augmentation(pipeline: list[Any], spectro: Any, dataset_arg: str, cli: 
       (plus a full-train refit pass) separately, so each fold has its own children fit only on that
       fold's train. A ``fold_children`` map keys the resolver's per-fold expansion; it is pickled with
       the dataset so the adapter expands the right children per fold (#32). This is what makes the
-      stateful case (mixup neighbors, global-mean scatter, class balancing) leakage-safe.
+      stateful case (global-mean scatter, class balancing) leakage-safe.
 
     Ordered transforms/exclusions around augmentation are materialized before the native phase;
     duplicate feature/fusion branches and by-metadata separation use their native model paths.

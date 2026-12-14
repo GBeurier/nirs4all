@@ -8,8 +8,6 @@ from typing import Any
 
 from sklearn.utils import all_estimators
 
-from nirs4all.operators.models import cirad_tf, generic_tf
-
 try:
     import numpy as np
 except ImportError:  # pragma: no cover - numpy is optional for metadata extraction
@@ -145,8 +143,8 @@ CLASS_PATHS: dict[str, str] = {
     "spline_smoothing": "nirs4all.operators.augmentation.splines.Spline_Smoothing",
     "spline_x_perturbations": "nirs4all.operators.augmentation.splines.Spline_X_Perturbations",
     "spline_y_perturbations": "nirs4all.operators.augmentation.splines.Spline_Y_Perturbations",
-    "spline_x_simplification": "nirs4all.operators.augmentation.splines.Spline_X_Simplification",
-    "spline_curve_simplification": "nirs4all.operators.augmentation.splines.Spline_Curve_Simplification",
+    "spline_x_simplification": "n4m:augmentation.splines.spline_x_simplification",
+    "spline_curve_simplification": "n4m:augmentation.splines.spline_curve_simplification",
     # Baseline / preprocessing
     "baseline": "nirs4all.operators.transforms.signal.Baseline",
     "detrend": "nirs4all.operators.transforms.signal.Detrend",
@@ -181,8 +179,8 @@ CLASS_PATHS: dict[str, str] = {
     "kennard_stone": "nirs4all.operators.splitters.splitters.KennardStoneSplitter",
     "spxy_splitter": "nirs4all.operators.splitters.splitters.SPXYSplitter",
     "kmeans_splitter": "nirs4all.operators.splitters.splitters.KMeansSplitter",
-    "split_splitter": "nirs4all.operators.splitters.splitters.SPlitSplitter",
-    "systematic_circular": "nirs4all.operators.splitters.splitters.SystematicCircularSplitter",
+    "split_splitter": "n4m:splitters.split_splitter",
+    "systematic_circular": "n4m:splitters.systematic_circular",
     "kbins_stratified": "nirs4all.operators.splitters.splitters.KBinsStratifiedSplitter",
 
     # Target transforms
@@ -320,6 +318,10 @@ def scikit_models() -> list[dict]:
     return comps
 
 def safe_import_attr(path: str):
+    if path.startswith("n4m:"):
+        from n4m.roles import method_class
+
+        return method_class(path.removeprefix("n4m:"))
     module_name, attr_name = path.rsplit('.', 1)
     module = importlib.import_module(module_name)
     return getattr(module, attr_name)
@@ -364,7 +366,7 @@ def build_editable_params(defaults: dict[str, object]) -> list[dict]:
     for name, default in defaults.items():
         editable.append({
             "name": name,
-            "type": infer_param_type(default),
+            "type": "integer" if name == "seed" and default is None else infer_param_type(default),
             "description": "",
             "default": default,
         })
@@ -444,8 +446,9 @@ def populate_defaults(components: list[dict]) -> None:
 
 def tensorflow_models() -> list[dict]:
     funcs: dict[str, str] = {}
-    for module in (generic_tf, cirad_tf):
-        for name, obj in inspect.getmembers(module, inspect.isfunction):
+    for module_name in ("generic", "nicon"):
+        tf_module = importlib.import_module(f"nirs4all.operators.models.tensorflow.{module_name}")
+        for name, obj in inspect.getmembers(tf_module, inspect.isfunction):
             if getattr(obj, "framework", None) == "tensorflow":
                 funcs[name] = obj.__module__
     comps: list[dict] = []

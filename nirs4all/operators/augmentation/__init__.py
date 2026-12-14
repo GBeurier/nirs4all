@@ -16,28 +16,20 @@ Baseline Effects:
 Wavelength Distortions:
     - WavelengthShift: Shift spectra along wavelength axis
     - WavelengthStretch: Stretch/compress wavelength axis
-    - LocalWavelengthWarp: Local wavelength distortions via spline control points
-    - SmoothMagnitudeWarp: Smooth multiplicative warping
 
 Spectral Distortions:
     - BandPerturbation: Perturb random wavelength bands
     - GaussianSmoothingJitter: Random Gaussian kernel broadening
     - UnsharpSpectralMask: High-pass spectral enhancement
-    - BandMasking: Multiplicative masking of random bands
     - ChannelDropout: Random channel zeroing
-    - LocalClipping: Local spectrum clipping
 
 Mixing:
-    - MixupAugmenter: Blend samples with KNN neighbors
-    - LocalMixupAugmenter: Band-local mixup with KNN neighbors
     - ScatterSimulationMSC: Simple MSC-style scatter
 
 Spline-based:
     - Spline_Smoothing: Smoothing spline augmentation
     - Spline_X_Perturbations: Wavelength axis perturbations via B-spline
     - Spline_Y_Perturbations: Intensity axis perturbations via B-spline
-    - Spline_X_Simplification: Spectrum simplification on x-axis
-    - Spline_Curve_Simplification: Spectrum simplification along curve length
 
 Environmental Effects (require wavelengths):
     - TemperatureAugmenter: Simulate temperature-induced spectral changes
@@ -84,30 +76,22 @@ from .scattering import (
     ParticleSizeAugmenter,
 )
 from .spectral import (
-    BandMasking,
     BandPerturbation,
     ChannelDropout,
     GaussianAdditiveNoise,
     GaussianSmoothingJitter,
     LinearBaselineDrift,
-    LocalClipping,
-    LocalMixupAugmenter,
-    LocalWavelengthWarp,
-    MixupAugmenter,
     MultiplicativeNoise,
     PolynomialBaselineDrift,
     ScatterSimulationMSC,
-    SmoothMagnitudeWarp,
     SpikeNoise,
     UnsharpSpectralMask,
     WavelengthShift,
     WavelengthStretch,
 )
 from .splines import (
-    Spline_Curve_Simplification,
     Spline_Smoothing,
     Spline_X_Perturbations,
-    Spline_X_Simplification,
     Spline_Y_Perturbations,
 )
 from .synthesis import (
@@ -129,25 +113,17 @@ __all__ = [
     # Wavelength distortions
     "WavelengthShift",
     "WavelengthStretch",
-    "LocalWavelengthWarp",
-    "SmoothMagnitudeWarp",
     # Spectral distortions
     "BandPerturbation",
     "GaussianSmoothingJitter",
     "UnsharpSpectralMask",
-    "BandMasking",
     "ChannelDropout",
-    "LocalClipping",
     # Mixing
-    "MixupAugmenter",
-    "LocalMixupAugmenter",
     "ScatterSimulationMSC",
     # Random augmentations
     "Random_X_Operation",
     "Rotate_Translate",
     # Spline-based augmentations
-    "Spline_Curve_Simplification",
-    "Spline_X_Simplification",
     "Spline_Y_Perturbations",
     "Spline_X_Perturbations",
     "Spline_Smoothing",

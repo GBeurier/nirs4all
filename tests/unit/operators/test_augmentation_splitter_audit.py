@@ -3,6 +3,7 @@ import random
 
 import numpy as np
 import pytest
+from n4m import roles
 from scipy.spatial.distance import cdist
 from scipy.stats import chi2
 from sklearn.base import clone
@@ -18,10 +19,9 @@ from nirs4all.operators.filters.x_outlier import XOutlierFilter
 from nirs4all.operators.splitters.splitters import (
     KBinsStratifiedSplitter,
     KMeansSplitter,
-    SPlitSplitter,
     SPXYSplitter,
-    SystematicCircularSplitter,
 )
+from nirs4all.pipeline.dagml.methods_operands import plan_split
 
 
 @pytest.mark.parametrize('factory', [WavelengthShift, WavelengthStretch, TemperatureAugmenter,
@@ -63,12 +63,14 @@ def test_kmeans_exact_disjoint_exhaustive_split(X):
     np.testing.assert_array_equal(train, expected)
 
 
-@pytest.mark.parametrize('fraction', [.5, .25, 1/3])
+@pytest.mark.parametrize('fraction', [.5, .25, 1/3, .3, .4, .15])
 def test_split_seed_ratio_and_global_rng(fraction):
     X = np.random.default_rng(8).normal(size=(40, 5))
+    role = roles.method_class("splitters.split_splitter")(test_size=fraction, seed=9)
+    ids = [str(i) for i in range(len(X))]
     state = np.random.get_state()
-    first = next(SPlitSplitter(fraction, random_state=9).split(X))
-    second = next(SPlitSplitter(fraction, random_state=9).split(X))
+    first = plan_split(role, X, X[:, 0], ids, None)[0]
+    second = plan_split(role, X, X[:, 0], ids, None)[0]
     np.testing.assert_array_equal(first[1], second[1])
     assert len(first[1]) == int(np.ceil(40 * fraction))
     np.testing.assert_array_equal(np.sort(np.r_[first[0], first[1]]), np.arange(40))
@@ -78,10 +80,12 @@ def test_split_seed_ratio_and_global_rng(fraction):
     assert state[2:] == after[2:]
 
 
-@pytest.mark.parametrize('fraction', [.3, .4, .15, .6, 0, np.nan])
+@pytest.mark.parametrize('fraction', [.6, 0, np.nan])
 def test_split_refuses_unsupported_ratios(fraction):
-    with pytest.raises(ValueError, match='test_size must be 1/r'):
-        next(SPlitSplitter(fraction).split(np.arange(100).reshape(20, 5)))
+    X = np.arange(100).reshape(20, 5)
+    role = roles.method_class("splitters.split_splitter")(test_size=fraction)
+    with pytest.raises(ValueError, match="splitters.split_splitter"):
+        plan_split(role, X, X[:, 0], [str(i) for i in range(len(X))], None)
 
 
 def test_spxy_pca_uses_original_target_distance():
@@ -103,10 +107,12 @@ def test_spxy_pca_uses_original_target_distance():
 
 def test_circular_split_does_not_modify_python_global_rng():
     X = np.arange(100).reshape(20, 5)
+    role = roles.SystematicCircular(seed=12)
+    ids = [str(i) for i in range(len(X))]
     state = random.getstate()
-    train, test = next(SystematicCircularSplitter(random_state=12).split(X, np.arange(20)))
+    train, test = plan_split(role, X, np.arange(20), ids, None)[0]
     assert random.getstate() == state
-    repeated = next(SystematicCircularSplitter(random_state=12).split(X, np.arange(20)))
+    repeated = plan_split(role, X, np.arange(20), ids, None)[0]
     np.testing.assert_array_equal(train, repeated[0])
     np.testing.assert_array_equal(np.sort(np.r_[train, test]), np.arange(20))
 

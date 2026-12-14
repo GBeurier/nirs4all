@@ -9,11 +9,9 @@ from .splitters import (
     KBinsStratifiedSplitter,
     KennardStoneSplitter,
     KMeansSplitter,
-    SPlitSplitter,
     SPXYFold,
     SPXYGFold,
     SPXYSplitter,
-    SystematicCircularSplitter,
 )
 
 __all__ = [
@@ -22,8 +20,6 @@ __all__ = [
     "SPXYFold",
     "SPXYGFold",
     "KMeansSplitter",
-    "SPlitSplitter",
-    "SystematicCircularSplitter",
     "KBinsStratifiedSplitter",
     "BinnedStratifiedGroupKFold",
     "GroupedSplitterWrapper",

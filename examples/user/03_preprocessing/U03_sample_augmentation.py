@@ -28,6 +28,7 @@ import argparse
 
 # Third-party imports
 import numpy as np
+from n4m import roles
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.model_selection import GroupKFold, ShuffleSplit
@@ -40,7 +41,6 @@ from nirs4all.operators.transforms import (
     LinearBaselineDrift,
     MultiplicativeNoise,
     Rotate_Translate,
-    SmoothMagnitudeWarp,
     Spline_Y_Perturbations,
     # Wavelength augmenters
     WavelengthShift,
@@ -86,13 +86,13 @@ Available Augmenters:
 
   🔧 SPLINE
      Spline_Y_Perturbations  - Smooth Y-axis perturbations
-     Spline_X_Simplification - Reduce spectral resolution
+     roles.SplineXSimplification - Reduce spectral resolution
 
   🎲 SCATTER
      ScatterSimulationMSC   - Simulate scatter effects
 
-MixupAugmenter is refused in controller pipelines: joint X/y mixing and
-multiple-parent sample identities are required before it can preserve labels.
+Use augmentation.mixup.mixup in a train-only catalog sample step.
+It mixes spectra and targets together and records both parents.
 """)
 
 # =============================================================================
@@ -344,7 +344,7 @@ result_comprehensive = nirs4all.run(
                 # Geometric transforms
                 Rotate_Translate(p_range=2, y_factor=3),
                 WavelengthShift(),
-                SmoothMagnitudeWarp(),
+                roles.MagnitudeWarp(),
     
                 # Noise
                 GaussianAdditiveNoise(sigma=0.005),
@@ -415,7 +415,7 @@ Visualization Charts:
 Available Augmenters:
   Rotate_Translate, GaussianAdditiveNoise, MultiplicativeNoise,
   LinearBaselineDrift, PolynomialBaselineDrift, WavelengthShift,
-  WavelengthStretch, SmoothMagnitudeWarp, Spline_Y_Perturbations,
+  WavelengthStretch, roles.MagnitudeWarp, Spline_Y_Perturbations,
   Spline_X_Perturbations, ScatterSimulationMSC, ...
 
 Next: U04_signal_conversion.py - Absorbance/Reflectance handling

@@ -11,9 +11,7 @@ from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import FunctionTransformer, StandardScaler
 
 import nirs4all
-from nirs4all.controllers.transforms.transformer import TransformerMixinController
 from nirs4all.data.dataset import SpectroDataset
-from nirs4all.operators.augmentation import LocalMixupAugmenter, MixupAugmenter
 from nirs4all.operators.augmentation.native import NativeRoleAugmenter
 from nirs4all.pipeline.config.context import ExecutionContext, RuntimeContext
 from nirs4all.pipeline.execution.preprocessing import FoldPreprocessing
@@ -33,18 +31,16 @@ def _dataset(sources=1):
     return dataset, X, y
 
 
-@pytest.mark.parametrize("kind", ["python", "local_python", "native", "local_native", "wrapped_native", "pipeline"])
+@pytest.mark.parametrize("kind", ["native", "local_native", "wrapped_native", "pipeline"])
 @pytest.mark.parametrize("balanced", [False, True])
 def test_mixup_refuses_before_mutating_labels_or_samples(kind, balanced):
     from n4m import roles
 
     operators = {
-        "python": MixupAugmenter(random_state=3),
-        "local_python": LocalMixupAugmenter(random_state=3),
         "native": roles.Mixup(seed=3),
         "local_native": roles.LocalMixup(seed=3),
         "wrapped_native": NativeRoleAugmenter(roles.Mixup(seed=3)),
-        "pipeline": make_pipeline(StandardScaler(), MixupAugmenter(random_state=3)),
+        "pipeline": make_pipeline(StandardScaler(), NativeRoleAugmenter(roles.Mixup(seed=3))),
     }
     dataset, _, _ = _dataset()
     before = deepcopy(dataset)
@@ -58,22 +54,48 @@ def test_mixup_refuses_before_mutating_labels_or_samples(kind, balanced):
     assert dataset._indexer.df.equals(before._indexer.df)
 
 
-@pytest.mark.parametrize("operator", [MixupAugmenter(random_state=3), LocalMixupAugmenter(random_state=3)])
-def test_bare_mixup_pipeline_refuses_but_direct_x_only_api_remains(operator):
-    dataset, X, _ = _dataset()
-    with pytest.raises(ValueError, match="unmixed labels"):
-        TransformerMixinController.validate_target_preserving_operator(operator)
-    assert operator.fit_transform(X[0]).shape == X[0].shape
-    np.testing.assert_allclose(dataset.x({}), X[0], rtol=1e-6, atol=1e-7)
+@pytest.mark.parametrize("method", ["mixup", "local_mixup"])
+def test_catalog_mixup_uses_training_parents_for_both_spectra_and_targets(method):
+    from nirs4all_io import Dataset, MultimodalDataset, TensorSource
+
+    ids = ["a", "b", "c", "d"]
+    # Duplicate spectra with different targets expose self-selection by rank.
+    X = np.array([[0., 0.], [0., 0.], [1., 2.], [1., 2.]])
+    y = np.arange(4, dtype=float)
+    source = TensorSource(X, ids, representation_id="signal_1d", axes=["sample", "wavelength"])
+    dataset = Dataset(MultimodalDataset({"spectra": source}, sample_ids=ids, y=y, partitions=["train"] * 4))
+    params = {"seed": 3, "alpha": 2.0}
+    if method == "local_mixup":
+        params["k_neighbors"] = 1
+    step = {
+        "role": "augmenter", "method_id": f"augmentation.mixup.{method}", "params": params,
+        "augmentation_policy": {"sample_scope": "train_only", "feature_scope": "none"},
+    }
+    result = nirs4all.run({"steps": [step], "candidates": [{}]}, dataset.to_dict(), engine="native")
+    blocks = result.record["blocks"]
+    assert [b["phase"] for b in blocks] == ["FIT_CV", "FIT_CV", "REFIT"]
+    for block in blocks:
+        parents = block["parents"]
+        assert set(parents) == set(ids) - set(block.get("validation", {}).get("sample_ids", []))
+        assert len(block["sample_ids"]) == 2 * len(parents)
+        for row, (parent, mix) in enumerate(zip(parents, block["mixing"], strict=True), start=len(parents)):
+            assert mix["partner"] in parents
+            i, j = ids.index(parent), ids.index(mix["partner"])
+            if method == "local_mixup":
+                assert i != j
+                if block["phase"] == "REFIT":
+                    np.testing.assert_array_equal(X[i], X[j])
+            w = mix["primary_weight"]
+            np.testing.assert_allclose(block["values"][row], w * X[i] + (1 - w) * X[j])
+            assert block["targets"][row][0] == pytest.approx(w * y[i] + (1 - w) * y[j])
 
 
 @pytest.mark.parametrize("engine", ["legacy", "dag-ml"])
-@pytest.mark.parametrize("kind", ["python", "local_python", "native", "local_native"])
+@pytest.mark.parametrize("kind", ["native", "local_native"])
 def test_public_sample_augmentation_refuses_unmixed_targets(tmp_path, engine, kind):
     from n4m import roles
 
     operator = {
-        "python": MixupAugmenter(random_state=3), "local_python": LocalMixupAugmenter(random_state=3),
         "native": roles.Mixup(seed=3), "local_native": roles.LocalMixup(seed=3),
     }[kind]
     dataset, _, _ = _dataset()

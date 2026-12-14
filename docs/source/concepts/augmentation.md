@@ -58,7 +58,9 @@ pipeline = [
 ```
 
 Each base sample produces one or more augmented copies. The augmented copies
-share the same target value (y) as the original.
+share the same target value (y) as the original. For mixup, use a catalog
+step with training-only sample scope so the same weight combines both
+spectra and targets. Entries beginning with `augmentation.` are Methods IDs.
 
 ### Augmentation families
 
@@ -69,9 +71,9 @@ by the type of variation they simulate:
 |----------------|------------------------------------------------|------------------------------|
 | **Noise**      | GaussianAdditiveNoise, MultiplicativeNoise, SpikeNoise | Instrument noise          |
 | **Baseline**   | LinearBaselineDrift, PolynomialBaselineDrift    | Baseline shifts              |
-| **Wavelength** | WavelengthShift, WavelengthStretch, LocalWavelengthWarp | Wavelength calibration drift |
-| **Spectral**   | SmoothMagnitudeWarp, BandPerturbation, BandMasking | Spectral shape variation   |
-| **Mixup**      | MixupAugmenter, LocalMixupAugmenter            | Weighted sample blending     |
+| **Wavelength** | WavelengthShift, WavelengthStretch, augmentation.wavelength.local_warp | Wavelength calibration drift |
+| **Spectral**   | augmentation.spectral.magnitude_warp, BandPerturbation, augmentation.spectral.band_mask | Spectral shape variation   |
+| **Mixup**      | augmentation.mixup.mixup, augmentation.mixup.local_mixup            | Weighted sample blending     |
 | **Physical**   | PathLengthAugmenter, BatchEffectAugmenter       | Physical measurement effects |
 | **Scatter**    | ScatterSimulationMSC                            | Scatter variation            |
 

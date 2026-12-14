@@ -15158,46 +15158,32 @@
       "nodeType": "regular",
       "allowedChildren": [],
       "defaultParams": {
-        "apply_on": "samples",
-        "random_state": null,
-        "copy": true,
-        "spline_points": null,
-        "uniform": false
+        "spline_points": -1,
+        "uniform": false,
+        "seed": null
       },
       "editableParams": [
         {
-          "name": "apply_on",
-          "type": "string",
-          "description": "",
-          "default": "samples"
-        },
-        {
-          "name": "random_state",
-          "type": "string",
-          "description": "",
-          "default": null
-        },
-        {
-          "name": "copy",
-          "type": "boolean",
-          "description": "",
-          "default": true
-        },
-        {
           "name": "spline_points",
-          "type": "string",
+          "type": "integer",
           "description": "",
-          "default": null
+          "default": -1
         },
         {
           "name": "uniform",
           "type": "boolean",
           "description": "",
           "default": false
+        },
+        {
+          "name": "seed",
+          "type": "integer",
+          "description": "",
+          "default": null
         }
       ],
       "generationMode": "in-place",
-      "classPath": "nirs4all.operators.augmentation.splines.Spline_Curve_Simplification"
+      "classPath": "n4m:augmentation.splines.spline_curve_simplification"
     },
     {
       "id": "spline_smoothing",
@@ -15307,46 +15293,32 @@
       "nodeType": "regular",
       "allowedChildren": [],
       "defaultParams": {
-        "apply_on": "samples",
-        "random_state": null,
-        "copy": true,
-        "spline_points": null,
-        "uniform": false
+        "spline_points": -1,
+        "uniform": false,
+        "seed": null
       },
       "editableParams": [
         {
-          "name": "apply_on",
-          "type": "string",
-          "description": "",
-          "default": "samples"
-        },
-        {
-          "name": "random_state",
-          "type": "string",
-          "description": "",
-          "default": null
-        },
-        {
-          "name": "copy",
-          "type": "boolean",
-          "description": "",
-          "default": true
-        },
-        {
           "name": "spline_points",
-          "type": "string",
+          "type": "integer",
           "description": "",
-          "default": null
+          "default": -1
         },
         {
           "name": "uniform",
           "type": "boolean",
           "description": "",
           "default": false
+        },
+        {
+          "name": "seed",
+          "type": "integer",
+          "description": "",
+          "default": null
         }
       ],
       "generationMode": "in-place",
-      "classPath": "nirs4all.operators.augmentation.splines.Spline_X_Simplification"
+      "classPath": "n4m:augmentation.splines.spline_x_simplification"
     },
     {
       "id": "spline_y_perturbations",
@@ -15892,25 +15864,25 @@
       "nodeType": "regular",
       "allowedChildren": [],
       "defaultParams": {
-        "test_size": null,
-        "random_state": null
+        "test_size": 0.25,
+        "seed": null
       },
       "editableParams": [
         {
           "name": "test_size",
-          "type": "string",
+          "type": "number",
           "description": "",
-          "default": null
+          "default": 0.25
         },
         {
-          "name": "random_state",
-          "type": "string",
+          "name": "seed",
+          "type": "integer",
           "description": "",
           "default": null
         }
       ],
       "generationMode": "in-place",
-      "classPath": "nirs4all.operators.splitters.splitters.SPlitSplitter"
+      "classPath": "n4m:splitters.split_splitter"
     },
     {
       "id": "spxy_splitter",
@@ -16037,25 +16009,25 @@
       "nodeType": "regular",
       "allowedChildren": [],
       "defaultParams": {
-        "test_size": null,
-        "random_state": null
+        "test_size": 0.25,
+        "seed": null
       },
       "editableParams": [
         {
           "name": "test_size",
-          "type": "string",
+          "type": "number",
           "description": "",
-          "default": null
+          "default": 0.25
         },
         {
-          "name": "random_state",
-          "type": "string",
+          "name": "seed",
+          "type": "integer",
           "description": "",
           "default": null
         }
       ],
       "generationMode": "in-place",
-      "classPath": "nirs4all.operators.splitters.splitters.SystematicCircularSplitter"
+      "classPath": "n4m:splitters.systematic_circular"
     },
     {
       "id": "time_series_split",

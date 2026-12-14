@@ -308,16 +308,20 @@ pipeline = [
 While feature augmentation creates different preprocessing pipelines, **sample augmentation** creates synthetic training samples.
 
 ```python
-{
+from n4m import roles
+from nirs4all.operators.augmentation import GaussianAdditiveNoise
+
+step = {
     "sample_augmentation": {
-        "noise_injection": 0.01,      # Add Gaussian noise (1% std)
-        "shift": 2,                    # Shift spectra by ±2 wavelengths
-        "scale": 0.05,                 # Scale intensity by ±5%
-        "mixup_alpha": 0.2,           # Mixup with alpha=0.2
-        "augmentation_factor": 3       # Triple training set size
+        "transformers": [GaussianAdditiveNoise(sigma=0.01), roles.MagnitudeWarp()],
+        "count": 2,
+        "random_state": 42,
     }
 }
 ```
+
+For joint mixing of spectra and targets use the training-only catalog
+recipe in {doc}`/user_guide/augmentation/augmentations`.
 
 ### When to Use Sample Augmentation
 

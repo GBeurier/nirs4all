@@ -9,6 +9,40 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [1.7.0] — 2026-12-13
 
+### Breaking changes to augmentation and splitting
+
+The following Python classes and their re-exports have been removed.
+Replace each import with `from n4m import roles` and construct
+`roles.method_class(method_id)(**params)`. Serialized class references use
+`n4m:<method_id>`. Catalog steps use the bare ID and role.
+
+| Removed SDK class | Methods ID | Parameter migration |
+| --- | --- | --- |
+| `MixupAugmenter` | `augmentation.mixup.mixup` | Keep `alpha`. Use a training-only sample step with targets. |
+| `LocalMixupAugmenter` | `augmentation.mixup.local_mixup` | Keep `alpha` and `k_neighbors`. Supply targets as for global mixup. |
+| `SmoothMagnitudeWarp` | `augmentation.spectral.magnitude_warp` | Split `gain_range` into `gain_lo` and `gain_hi`. Keep `n_control_points`. |
+| `LocalWavelengthWarp` | `augmentation.wavelength.local_warp` | Keep `max_shift` and `n_control_points`. |
+| `Spline_X_Simplification` | `augmentation.splines.spline_x_simplification` | Keep `uniform`. Omit `spline_points` for automatic selection. |
+| `Spline_Curve_Simplification` | `augmentation.splines.spline_curve_simplification` | Keep `uniform`. Omit `spline_points` for automatic selection. |
+| `BandMasking` | `augmentation.spectral.band_mask` | Use `n_bands_lo`, `n_bands_hi`, `bw_lo`, `bw_hi`. Set `mode="interp"` and `bw_hi=20` for the previous settings. |
+| `LocalClipping` | `augmentation.spectral.local_clip` | Keep `n_regions`. Replace `width_range` with `width_lo` and `width_hi`. Set `width_hi=20` for the previous range. |
+| `SystematicCircularSplitter` | `splitters.systematic_circular` | Keep the fractional `test_size` and supply the numeric target. |
+| `SPlitSplitter` | `splitters.split_splitter` | Keep the fractional `test_size`. The catalog PLAN route requires a dataset with a numeric target. |
+
+Use `seed` in place of the operator's `random_state`. Recheck seeded runs
+and saved split assignments. Methods owns the draws, interpolation and
+twinning rules. Warps use linear interpolation between control points.
+The wavelength-aware sample adapter orders columns by physical wavelength
+and restores the input order. This also corrects the native wavelength shift
+and stretch on descending axes. For raw catalog recipes supply an increasing axis.
+Band masking now defaults to zero fill. Masking and clipping use an upper
+width bound of 15 by default.
+
+Mixup appends rows with jointly mixed spectra and targets and records both
+parents. Local mixup excludes the query by identity even for identical spectra.
+Use the [catalog example](docs/source/user_guide/augmentation/augmentations.md#28-mixing-training-samples)
+for these operations. The target-preserving transformer path refuses them.
+
 ### Changed
 
 - Fresh SAPS, mixed-effects, WVC and continuum regression results may

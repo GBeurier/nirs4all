@@ -384,7 +384,7 @@ class FeatureAccessor:
         Create augmented versions of existing samples.
 
         Augmentation creates new synthetic samples based on existing ones
-        (e.g., noise addition, spectral shifts, mixup). Augmented samples
+        (e.g., noise addition or spectral shifts). Augmented samples
         are tracked and can be excluded during CV splitting.
 
         Args:

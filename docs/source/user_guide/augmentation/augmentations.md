@@ -2,7 +2,9 @@
 Developer guidelines (no-learning augmentations)
 
 This document describes how to implement and integrate **purely algorithmic** NIRS augmentations into `nirs4all`.
-All operators are designed as **sklearn-style transformers** and must be safe to use in NIRS pipelines (no model training inside the transform).
+The transformer conventions below apply to host operators. For Methods
+operations, pass a generated role to the SDK or use a catalog recipe.
+The native role takes a `seed` and runs through Core.
 
 ---
 
@@ -38,14 +40,14 @@ class MyAugmenter(TransformerMixin, BaseEstimator):
         return X_transformed
 ```
 
-All augmenters should:
+Host perturbations should:
 
 * Use a local RNG:
 
   ```python
   self._rng = np.random.default_rng(self.random_state)
   ```
-* Be **stateless** w.r.t. the data (no data-dependent fit, except for mixup where we just cache `n_samples`).
+* Fit any data-dependent state on the current training rows only.
 
 ### 1.3 Training-only behavior
 
@@ -233,59 +235,29 @@ class WavelengthStretch(SpectraTransformerMixin):
 
 #### 2.3.3 Local Nonlinear Warp
 
-**Class name:** `LocalWavelengthWarp`
-
-**Effect:**
-Apply a smooth monotone warp using random control points.
+Methods interpolates random shifts between control points. The sample
+adapter pairs columns with wavelengths and restores their original order.
+For a raw catalog step, supply spectra in increasing wavelength order.
 
 ```python
-class LocalWavelengthWarp(SpectraTransformerMixin):
-    _requires_wavelengths = "optional"
+from n4m import roles
 
-    def __init__(
-        self,
-        n_control_points: int = 5,
-        max_shift_nm: float = 1.0,
-        random_state: Optional[int | np.random.Generator] = None,
-    ):
-        ...
+warp = roles.LocalWarp(n_control_points=5, max_shift=1.0, seed=5)
+step = {"sample_augmentation": {"transformers": [warp], "count": 1}}
 ```
-
-**Implementation idea:**
-
-* Define control points on λ-axis.
-* Sample small shifts for each control point in `[-max_shift_nm, max_shift_nm]`.
-* Fit a monotone spline and apply warp per sample.
-
----
 
 ### 2.4 Magnitude warping
 
 #### 2.4.1 Smooth Gain Function
 
-**Class name:** `SmoothMagnitudeWarp`
-
-**Effect:**
-Multiply by a smooth gain curve `f(λ)` with `f(λ) ≈ 1`.
+Methods multiplies each spectrum by a gain curve interpolated linearly
+between random control values.
 
 ```python
-class SmoothMagnitudeWarp(SpectraTransformerMixin):
-    _requires_wavelengths = "optional"
+from n4m import roles
 
-    def __init__(
-        self,
-        n_control_points: int = 5,
-        gain_range: tuple[float, float] = (0.95, 1.05),
-        random_state: Optional[int | np.random.Generator] = None,
-    ):
-        ...
+gain = roles.MagnitudeWarp(n_control_points=5, gain_lo=0.95, gain_hi=1.05, seed=5)
 ```
-
-**Implementation idea:**
-
-* Sample gain values at control points uniformly in `gain_range`.
-* Interpolate by spline or linear interpolation across λ.
-* `X_aug = X * f(λ)`.
 
 #### 2.4.2 Band-Specific Perturbation
 
@@ -363,27 +335,14 @@ class UnsharpSpectralMask(TransformerMixin, BaseEstimator):
 
 #### 2.6.1 Band Masking
 
-**Class name:** `BandMasking`
-
-**Effect:**
-Randomly mask short contiguous bands (set to 0 or interpolate).
+Mask contiguous bands. The default fills them with zeros. Set
+`mode="interp"` to interpolate between band boundaries.
 
 ```python
-class BandMasking(TransformerMixin, BaseEstimator):
-    def __init__(
-        self,
-        max_mask_width: int = 10,
-        n_bands_range: tuple[int, int] = (0, 2),
-        mode: str = "zero",  # or "interp"
-        random_state: Optional[int | np.random.Generator] = None,
-    ):
-        ...
+from n4m import roles
+
+mask = roles.BandMask(n_bands_lo=1, n_bands_hi=3, bw_lo=5, bw_hi=20, mode="interp", seed=5)
 ```
-
-**Notes:**
-
-* Draw `k` bands per sample in `n_bands_range`.
-* For `mode="interp"`, linearly interpolate between boundaries of each band.
 
 #### 2.6.2 Channel Dropout
 
@@ -433,75 +392,39 @@ class SpikeNoise(TransformerMixin, BaseEstimator):
 
 #### 2.7.2 Local Saturation / Clipping
 
-**Class name:** `LocalClipping`
-
-**Effect:**
-Clip segments locally to mimic saturation.
+Clip local segments to mimic saturation.
 
 ```python
-class LocalClipping(TransformerMixin, BaseEstimator):
-    def __init__(
-        self,
-        clip_prob: float = 0.1,
-        n_segments_range: tuple[int, int] = (0, 2),
-        segment_width_range: tuple[int, int] = (1, 5),
-        clip_mode: str = "max",  # "max", "min", or "both"
-        random_state: Optional[int | np.random.Generator] = None,
-    ):
-        ...
+from n4m import roles
+
+clip = roles.LocalClip(n_regions=1, width_lo=5, width_hi=20, seed=5)
 ```
 
----
+### 2.8 Mixing training samples
 
-### 2.8 Sample combinations (mixup-style, no learning)
-
-#### 2.8.1 Global Mixup
-
-**Class name:** `MixupAugmenter`
-
-**Effect:**
-Combine pairs of samples `(x_i, y_i)` and `(x_j, y_j)`:
-
-* `x_aug = λ_mix * x_i + (1 - λ_mix) * x_j`
-* `y_aug = λ_mix * y_i + (1 - λ_mix) * y_j` (regression)
+For regression with a physically meaningful linear mixing law, use an IO
+dataset package with numeric targets. Methods applies the same beta weight
+to the pair of spectra and the pair of targets. The catalog operation appends
+children only to the current training population.
 
 ```python
-class MixupAugmenter(BaseEstimator, TransformerMixin):
-    def __init__(
-        self,
-        alpha: float = 0.2,
-        random_state: Optional[int | np.random.Generator] = None,
-    ):
-        ...
+import nirs4all
+
+step = {
+    "role": "augmenter",
+    "method_id": "augmentation.mixup.local_mixup",
+    "params": {"alpha": 0.2, "k_neighbors": 1, "seed": 3},
+    "augmentation_policy": {"sample_scope": "train_only", "feature_scope": "none"},
+}
+result = nirs4all.run({"steps": [step], "candidates": [{}]}, dataset.to_dict(), engine="native")
+for block in result.record["blocks"]:
+    print(block["parents"], block["mixing"], block["targets"])
 ```
 
-**Notes:**
-
-* Use Beta(α, α) to sample `λ_mix`.
-* This transformer modifies **both X and y**; `transform` must return `(X_aug, y_aug)` or use `fit_resample`-style API if you already have one.
-
-#### 2.8.2 Local Mixup (nearest-neighbor)
-
-**Class name:** `LocalMixupAugmenter`
-
-Same as `MixupAugmenter` but restricts pairs to neighbors in spectral space.
-
-```python
-class LocalMixupAugmenter(MixupAugmenter):
-    def __init__(
-        self,
-        alpha: float = 0.2,
-        n_neighbors: int = 10,
-        distance_metric: str = "euclidean",
-        random_state: Optional[int | np.random.Generator] = None,
-    ):
-        ...
-```
-
-**Implementation note:**
-Precompute nearest neighbors in `fit`, then sample j among neighbors of i in `transform`.
-
----
+Local mixup excludes the query row even if another spectrum is identical.
+Each training fold needs at least one other row. For global mixing use
+`augmentation.mixup.mixup` and omit `k_neighbors`. The ordinary
+`sample_augmentation` transformer path preserves labels and refuses both methods.
 
 ### 2.9 Scattering-based simulation
 

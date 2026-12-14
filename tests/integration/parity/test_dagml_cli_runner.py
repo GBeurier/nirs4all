@@ -1800,12 +1800,11 @@ def test_stateful_augmentation_routes_fold_local() -> None:
     No CLI needed — these are pure predicate checks.
     """
     from nirs4all.operators.augmentation import GaussianAdditiveNoise
-    from nirs4all.operators.augmentation.spectral import LocalMixupAugmenter, ScatterSimulationMSC
+    from nirs4all.operators.augmentation.spectral import ScatterSimulationMSC
     from nirs4all.pipeline.dagml.run_backend import _augmentation_is_leakage_free, _operator_is_stateless
 
     # Operator-level signal: stateless augmenters pass, stateful ones (learn data state in fit) are flagged.
     assert _operator_is_stateless(GaussianAdditiveNoise(sigma=0.01))
-    assert not _operator_is_stateless(LocalMixupAugmenter())  # stores X_fit_ neighbors
     assert not _operator_is_stateless(ScatterSimulationMSC(reference_mode="global_mean"))  # stores global_mean_
 
     # Step-level routing: stateless count-mode → global; balanced/supervised + any stateful → fold-local.
@@ -1813,7 +1812,9 @@ def test_stateful_augmentation_routes_fold_local() -> None:
     assert not _augmentation_is_leakage_free({"sample_augmentation": {"transformers": [GaussianAdditiveNoise(sigma=0.01)], "balance": "y", "max_factor": 2}})
     assert not _augmentation_is_leakage_free({"sample_augmentation": {"transformers": [ScatterSimulationMSC(reference_mode="global_mean")], "count": 1}})
     assert not _augmentation_is_leakage_free({"sample_augmentation": {"transformers": [GaussianAdditiveNoise(sigma=0.01), ScatterSimulationMSC(reference_mode="global_mean")], "count": 1}})
-    for transformers in ([LocalMixupAugmenter()], [GaussianAdditiveNoise(sigma=0.01), LocalMixupAugmenter()]):
+    from n4m import roles
+
+    for transformers in ([roles.LocalMixup()], [GaussianAdditiveNoise(sigma=0.01), roles.LocalMixup()]):
         with pytest.raises(ValueError, match="joint X/y mixing and multiple-parent sample identities"):
             _augmentation_is_leakage_free({"sample_augmentation": {"transformers": transformers, "count": 1}})
 

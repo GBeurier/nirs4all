@@ -71,7 +71,17 @@ class NativeRoleAugmenter(SpectraTransformerMixin):
         axis = wavelengths if self._requires_wavelengths else None
         from nirs4all.pipeline.dagml.methods_operands import augment_rows
 
-        return augment_rows(role, np.asarray(X, dtype=np.float64), axis)
+        values = np.asarray(X, dtype=np.float64)
+        if axis is None:
+            return augment_rows(role, values, None)
+
+        # Bind columns to increasing physical coordinates for IO and Methods.
+        # Return the generated spectra in the caller's original feature order.
+        from .spectral import _ordered_warp_inputs
+
+        values, axis, inverse = _ordered_warp_inputs(values, axis)
+        generated = augment_rows(role, values, axis)
+        return generated if inverse is None else generated[:, inverse]
 
 
 def as_augmenter(obj: Any) -> Any:

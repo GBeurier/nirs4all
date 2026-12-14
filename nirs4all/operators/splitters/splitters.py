@@ -1,5 +1,3 @@
-import importlib
-import random as rd
 from abc import ABC, abstractmethod
 from math import ceil, floor
 
@@ -10,79 +8,6 @@ from sklearn.decomposition import PCA
 from sklearn.model_selection import BaseCrossValidator, StratifiedGroupKFold, StratifiedShuffleSplit
 from sklearn.preprocessing import KBinsDiscretizer
 from sklearn.utils.validation import _num_samples
-
-
-def _twin(data: np.ndarray, r: int, u1: int | None = None) -> np.ndarray:
-    """Pure NumPy reimplementation of the data twinning algorithm (Vakayil & Joseph 2022).
-
-    Selects a subset of indices (size ceil(N/r)) that is statistically representative
-    of the full dataset, using greedy nearest-neighbor traversal with energy-distance
-    minimization.
-
-    Before twinning, constant columns are removed and remaining columns are scaled
-    to zero mean and unit standard deviation (population std, ddof=0).
-
-    Args:
-        data: 2D array (n_samples, n_features). Must not contain NaN/Inf.
-        r: Inverse of split ratio (e.g., r=5 for 80/20 split). Must satisfy 2 <= r <= N/2.
-        u1: Starting point index. If None, chosen randomly via np.random.randint.
-
-    Returns:
-        1D uint64 array of indices into the original data for the smaller twin.
-    """
-    N = data.shape[0]
-
-    if u1 is None:
-        u1 = np.random.randint(N)
-
-    # Preprocess: remove constant columns, z-score normalize (population std)
-    const_mask = np.all(data == data[0, :], axis=0)
-    data = data[:, ~const_mask].astype(np.float64)
-    col_mean = data.mean(axis=0)
-    col_std = data.std(axis=0)
-    data = (data - col_mean) / col_std
-    if not data.flags["C_CONTIGUOUS"]:
-        data = np.ascontiguousarray(data)
-
-    n_twin = ceil(N / r)
-    twin_idx = np.empty(n_twin, dtype=np.uint64)
-    count = 0
-
-    active = np.ones(N, dtype=bool)
-    current = u1
-
-    while active.sum() >= r:
-        # Distances from current point to all active points
-        active_idx = np.flatnonzero(active)
-        diffs = data[active_idx] - data[current]
-        sq_dists = np.einsum("ij,ij->i", diffs, diffs)
-
-        # Find r nearest neighbors among active points, sorted by distance
-        r_local = np.argpartition(sq_dists, r - 1)[:r]
-        r_local = r_local[np.argsort(sq_dists[r_local])]
-        neighbors = active_idx[r_local]
-
-        # Closest neighbor is the representative for the smaller twin
-        twin_idx[count] = neighbors[0]
-        count += 1
-
-        # Deactivate all r neighbors
-        active[neighbors] = False
-
-        # Next starting position: 1-NN of the farthest removed neighbor
-        if active.any():
-            farthest = neighbors[-1]
-            active_idx = np.flatnonzero(active)
-            diffs = data[active_idx] - data[farthest]
-            sq_dists = np.einsum("ij,ij->i", diffs, diffs)
-            current = active_idx[np.argmin(sq_dists)]
-
-    # Handle remaining points (when N is not divisible by r)
-    if count < n_twin:
-        twin_idx[count] = current
-        count += 1
-
-    return twin_idx[:count]
 
 
 def _validate_shuffle_split(n_samples, test_size, train_size, default_test_size=None):
@@ -184,47 +109,6 @@ class CustomSplitter(BaseCrossValidator, ABC):
     @abstractmethod
     def get_n_splits(self, X=None, y=None, groups=None):
         pass
-
-class SystematicCircularSplitter(CustomSplitter):
-    """
-    Implements the systematic circular sampling method.
-    """
-
-    _webapp_meta = {
-        "category": "nirs",
-        "tier": "standard",
-        "tags": ["splitter", "circular", "systematic", "sampling"],
-    }
-
-    def __init__(self, test_size: float = 0.25, random_state=None):
-        super().__init__()
-        self.test_size = test_size
-        self.random_state = random_state
-        self.n_splits = 1  # Since it's a single split
-
-    def split(self, X, y=None, groups=None):
-        if y is None:
-            raise ValueError("Y data are required to use systematic circular sampling")
-
-        rng = rd.Random(self.random_state)
-
-        y = np.asarray(y).reshape(-1)
-
-        n_samples = _num_samples(X)
-        n_train, n_test = _validate_shuffle_split(n_samples, self.test_size, None)
-
-        ordered_idx = np.argsort(y, axis=0)
-        rotated_idx = np.roll(ordered_idx, rng.randint(0, n_samples))
-
-        step = n_samples / n_train
-        indices = [round(step * i) for i in range(n_train)]
-
-        index_train = rotated_idx[indices]
-        index_test = np.delete(rotated_idx, indices)
-        yield index_train, index_test
-
-    def get_n_splits(self, X=None, y=None, groups=None):
-        return self.n_splits
 
 class KBinsStratifiedSplitter(CustomSplitter):
     """
@@ -632,42 +516,6 @@ class SPXYSplitter(CustomSplitter):
             index_test = np.delete(index_test, next_point)
 
         return index_train, index_test
-
-    def get_n_splits(self, X=None, y=None, groups=None):
-        return self.n_splits
-
-class SPlitSplitter(CustomSplitter):
-    """
-    Implements SPlit sampling for reciprocal integer test fractions.
-
-    test_size must be 1/r for an integer r >= 2. The held-out set has
-    ceil(n_samples / r) rows. random_state chooses the initial twin locally.
-    """
-
-    _webapp_meta = {
-        "category": "nirs",
-        "tier": "standard",
-        "tags": ["splitter", "split", "twinning", "sampling"],
-    }
-
-    def __init__(self, test_size: float = 0.25, random_state=None):
-        super().__init__()
-        self.test_size = test_size
-        self.random_state = random_state
-        self.n_splits = 1  # Single split
-
-    def split(self, X, y=None, groups=None):
-        n_samples = X.shape[0]
-        if not np.isfinite(self.test_size) or not 0 < self.test_size <= 0.5:
-            raise ValueError("test_size must be 1/r for an integer r >= 2")
-        ratio = 1 / self.test_size
-        r = round(ratio)
-        if not np.isclose(ratio, r) or r > n_samples / 2:
-            raise ValueError("test_size must be 1/r with 2 <= r <= n_samples/2")
-        rng = np.random.default_rng(self.random_state)
-        index_test = _twin(X, r, u1=int(rng.integers(n_samples)))
-        index_train = np.delete(np.arange(n_samples), index_test)
-        yield index_train, index_test
 
     def get_n_splits(self, X=None, y=None, groups=None):
         return self.n_splits

@@ -15,6 +15,7 @@ if TYPE_CHECKING:
     from nirs4all.spectra.spectra_dataset import SpectroDataset
 
 import inspect
+import sys
 import warnings
 
 import numpy as np
@@ -223,20 +224,18 @@ class TransformerMixinController(OperatorController):
     def validate_target_preserving_operator(operator: Any) -> None:
         """Refuse sample mixing without a joint target and parent-ID contract."""
         from nirs4all.operators.augmentation.native import NativeRoleAugmenter
-        from nirs4all.operators.augmentation.spectral import LocalMixupAugmenter, MixupAugmenter
 
+        roles = sys.modules.get("n4m.roles")
         components = [operator]
         if hasattr(operator, "get_params"):
             components.extend(operator.get_params(deep=True).values())
         for component in components:
             role = component.role if isinstance(component, NativeRoleAugmenter) else component
-            if isinstance(component, (MixupAugmenter, LocalMixupAugmenter)) or (
-                type(role).__module__.startswith("n4m.roles") and type(role).__name__ in ("Mixup", "LocalMixup")
-            ):
+            if roles is not None and isinstance(role, roles.NativeAugmenter) and role.input_requirements()["y"] == "required":
                 raise ValueError(
                     "Controller mixup is unsupported: joint X/y mixing and multiple-parent sample identities "
                     "are required. X-only mixing would silently retain unmixed labels. "
-                    "Direct augmenter.transform(X) remains available for intentional X-only use."
+                    "Use a catalog augmenter with train-only sample scope."
                 )
 
     @staticmethod
