@@ -130,7 +130,7 @@ NIRS4ALL includes specialized models optimized for spectroscopy:
 | **PLSDA** | PLS Discriminant Analysis |
 | **OPLS** / **OPLSDA** | Orthogonal PLS / OPLS-DA |
 | **MBPLS** | Multi-Block PLS |
-| **DiPLS** | Domain-Invariant PLS |
+| **DiPLS** | Dynamic PLS with time-lagged variables |
 | **IKPLS** | Improved Kernel PLS |
 | **FCKPLS** | Fractional Convolution Kernel PLS |
 | **LWPLS** | Locally Weighted PLS |

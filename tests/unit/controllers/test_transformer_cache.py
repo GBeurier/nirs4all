@@ -967,7 +967,7 @@ class TestStatelessDetection:
         assert TransformerMixinController._is_stateless(op)
 
     def test_is_stateless_true_for_lsnv(self):
-        """LSNV (LocalStandardNormalVariate) is stateless."""
+        """The generated LSNV role is stateless."""
         op = roles.LSNV()
         assert TransformerMixinController._is_stateless(op)
 

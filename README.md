@@ -311,20 +311,21 @@ pipeline = [
 | `RNV` / `RobustStandardNormalVariate` | Robust Normal Variate (outlier-resistant) |
 | `MSC` / `MultiplicativeScatterCorrection` | Multiplicative Scatter Correction |
 | `SavitzkyGolay` | Smoothing and derivative computation |
-| `FirstDerivative` / `SecondDerivative` | Spectral derivatives |
-| `NorrisWilliams` | Gap derivative with segment smoothing |
+| `n4m.roles.FirstDerivative` / `n4m.roles.SecondDerivative` | Spectral derivatives |
+| `n4m.roles.NorrisWilliams` | Gap derivative with segment smoothing |
 | `WaveletDenoise` | Multi-level wavelet denoising with thresholding |
 | `OSC` | Orthogonal Signal Correction (DOSC) |
 | `EPO` | External Parameter Orthogonalization |
 | `Detrend` | Remove linear/polynomial trends |
-| `Gaussian` | Gaussian smoothing |
-| `Haar` | Haar wavelet decomposition |
+| `n4m.roles.Gaussian` | Gaussian smoothing |
+| `n4m.roles.Haar` | Haar approximation and detail coefficients |
 
 ### Signal Processing
 
 | Transform | Description |
 |-----------|-------------|
-| `Baseline` | Baseline correction (ALS, AirPLS, ArPLS, IModPoly, SNIP, etc.) |
+| `n4m.roles.BaselineCenter` | Subtract training column means |
+| `n4m.roles.AsLS` / `n4m.roles.AirPLS` | Estimate and remove a spectral baseline |
 | `n4m.roles.ToAbsorbance` | Convert R to A using Beer-Lambert |
 | `ToAbsorbance` / `n4m.roles.FromAbsorbance` | Signal type conversion |
 | `n4m.roles.KubelkaMunk` | Kubelka-Munk transform |
@@ -340,7 +341,7 @@ pipeline = [
 | `PLSDA` | PLS Discriminant Analysis |
 | `OPLS` / `OPLSDA` | Orthogonal PLS |
 | `MBPLS` | Multi-Block PLS |
-| `DiPLS` | Domain-Invariant PLS |
+| `DiPLS` | Dynamic PLS with time-lagged variables |
 | `IKPLS` | Improved Kernel PLS |
 | `FCKPLS` | Fractional Convolution Kernel PLS |
 

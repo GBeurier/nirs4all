@@ -211,12 +211,12 @@ See {doc}`../user_guide/models/aom_models` for the full user guide.
 
 ---
 
-## Multi-Block and Domain-Invariant
+## Multi-Block and Dynamic PLS
 
 | Class | Key Parameters | Description |
 |-------|---------------|-------------|
 | `MBPLS` | `n_components=5`, `method="NIPALS"`, `standardize=True`, `max_tol=1e-14`, `backend="numpy"` | Multi-Block PLS -- fuses multiple X blocks (sensors, preprocessing variants) into one model |
-| `DiPLS` | `n_components=5`, `lags=1` | Domain-Invariant PLS -- handles dynamic systems with time-lagged variables (via trendfitter) |
+| `DiPLS` | `n_components=5`, `lags=1` | Dynamic PLS with time-lagged variables (trendfitter). For domain-invariant PLS see `models.transfer.di_pls` in Methods. |
 
 ---
 

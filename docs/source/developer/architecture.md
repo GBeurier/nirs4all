@@ -213,8 +213,8 @@ nirs4all/
 │   ├── dataset.py               # SpectroDataset
 │   └── predictions.py           # Predictions facade (SQLite metadata + Parquet arrays)
 └── operators/                   # Pipeline operators
-    ├── transforms/              # NIRS-specific transformers (SNV, MSC, SG, NorrisWilliams, OSC, EPO, WaveletDenoise, ...)
-    ├── augmentation/            # Data augmentation (20+ spectral augmenters)
+    ├── transforms/              # NIRS-specific transformers (SNV, MSC, SG, OSC, EPO, WaveletDenoise, ...)
+    ├── augmentation/            # Sample augmentation and the Methods role interface
     ├── models/                  # Pre-built models (AOM-PLS, POP-PLS, 15+ PLS variants, DL models)
     ├── splitters/               # Splitting algorithms (KS, SPXY, SPXYFold, KMeans, ...)
     └── filters/                 # Outlier filters (Y, X, metadata, spectral quality)

@@ -2393,6 +2393,9 @@ Creates multiple preprocessing views of the same data. Supports three action mod
 
 **Syntax:**
 ```python
+from n4m.roles import Gaussian
+from nirs4all.operators.transforms import SNV, SavitzkyGolay
+
 # Extend mode (default) - add new views alongside existing
 {"feature_augmentation": [SNV(), SavitzkyGolay(deriv=1)]}
 
