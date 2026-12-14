@@ -15,8 +15,6 @@ from itertools import combinations, permutations
 from typing import Any
 
 import numpy as np
-from n4m import roles
-from n4m.roles import FirstDerivative, Gaussian, Haar, SecondDerivative
 
 from nirs4all.operators.transforms import Detrend, IdentityTransformer, MultiplicativeScatterCorrection, RobustStandardNormalVariate, SavitzkyGolay, StandardNormalVariate, Wavelet
 from nirs4all.operators.transforms.nirs import (
@@ -189,21 +187,23 @@ def get_base_preprocessings() -> dict[str, Any]:
         >>> snv = preprocessings["snv"]
         >>> X_transformed = snv.fit_transform(X)
     """
+    from n4m import roles
+
     return {
         "snv": StandardNormalVariate(),
         "rsnv": RobustStandardNormalVariate(),
         "msc": MultiplicativeScatterCorrection(scale=False),
         "savgol": SavitzkyGolay(window_length=11, polyorder=3),
         "savgol_15": SavitzkyGolay(window_length=15, polyorder=3),
-        "d1": FirstDerivative(),
-        "d2": SecondDerivative(),
+        "d1": roles.FirstDerivative(),
+        "d2": roles.SecondDerivative(),
         "savgol_d1": SavitzkyGolay(window_length=11, polyorder=3, deriv=1),
         "savgol_d2": SavitzkyGolay(window_length=11, polyorder=3, deriv=2),
         "savgol15_d1": SavitzkyGolay(window_length=15, polyorder=3, deriv=1),
-        "haar": Haar(),
+        "haar": roles.Haar(),
         "detrend": Detrend(),
-        "gaussian": Gaussian(order=1, sigma=2),
-        "gaussian2": Gaussian(order=2, sigma=2),
+        "gaussian": roles.Gaussian(order=1, sigma=2),
+        "gaussian2": roles.Gaussian(order=2, sigma=2),
         "emsc": EMSC(),
         "area_norm": roles.AreaNormalization(),
         "wav_sym5": Wavelet("sym5"),

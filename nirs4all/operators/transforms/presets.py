@@ -1,4 +1,3 @@
-from n4m import roles
 from sklearn.pipeline import Pipeline
 
 import nirs4all.operators.transforms as pp
@@ -14,6 +13,8 @@ def haar_only():
     return pp.Wavelet("haar")
 
 def nicon_set():
+    from n4m import roles
+
     return [
         pp.IdentityTransformer(),
         pp.SavitzkyGolay(window_length=17, polyorder=2, deriv=2),
@@ -30,6 +31,8 @@ def nicon_set():
     ]
 
 def decon_set():
+    from n4m import roles
+
     return [
         pp.IdentityTransformer(),
         pp.Detrend(),
@@ -56,6 +59,8 @@ def decon_set():
     ]
 
 def senseen_set():
+    from n4m import roles
+
     return [
         pp.StandardNormalVariate(),
         pp.MultiplicativeScatterCorrection(scale=False),
@@ -76,6 +81,8 @@ def senseen_set():
     ]
 
 def transf_set():
+    from n4m import roles
+
     return [
         pp.StandardNormalVariate(),
         pp.SavitzkyGolay(),
@@ -91,6 +98,8 @@ def transf_set():
     ]
 
 def special_set():
+    from n4m import roles
+
     return [
         pp.SavitzkyGolay(),
         pp.MultiplicativeScatterCorrection(scale=False),
@@ -110,6 +119,8 @@ def small_set():
     ]
 
 def dumb_set():
+    from n4m import roles
+
     pp_list = [
         ("baseline", pp.StandardNormalVariate()),
         ("savgol", pp.SavitzkyGolay()),
@@ -134,6 +145,8 @@ def dumb_set():
     return preprocessings
 
 def dumb_and_dumber_set():
+    from n4m import roles
+
     pp_list = [
         ("baseline", pp.StandardNormalVariate()),
         ("savgol", pp.SavitzkyGolay()),
@@ -160,6 +173,8 @@ def dumb_and_dumber_set():
     return preprocessings
 
 def dumb_set_2D():
+    from n4m import roles
+
     pp_list = [
         ("baseline", pp.StandardNormalVariate()),
         ("savgol", pp.SavitzkyGolay()),

@@ -28,7 +28,6 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any, Literal
 
 import numpy as np
-from n4m import roles
 from scipy.signal import savgol_filter
 
 from nirs4all.operators.augmentation.native import NativeRoleAugmenter, as_augmenter
@@ -407,6 +406,8 @@ class SyntheticNIRSGenerator:
         Creates TemperatureAugmenter and roles.Moisture based on the
         environmental_config settings.
         """
+        from n4m import roles
+
         from nirs4all.operators.augmentation import TemperatureAugmenter
 
         assert self.environmental_config is not None
@@ -451,6 +452,8 @@ class SyntheticNIRSGenerator:
         the scattering_effects_config settings.
         """
 
+        from n4m import roles
+
         assert self.scattering_effects_config is not None
 
         # Initialize particle size operator
@@ -492,6 +495,8 @@ class SyntheticNIRSGenerator:
         Creates roles.DetectorRolloff, roles.StrayLight, roles.EdgeCurvature,
         and roles.TruncatedPeak based on edge_artifacts_config settings.
         """
+
+        from n4m import roles
 
         assert self.edge_artifacts_config is not None
         config = self.edge_artifacts_config
@@ -555,6 +560,8 @@ class SyntheticNIRSGenerator:
         Each operator gets a deterministic seed derived from the generator's
         random_state, ensuring reproducible results.
         """
+        from n4m import roles
+
         params = self.params
 
         # Path length variation operator
