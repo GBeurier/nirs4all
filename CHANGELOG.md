@@ -11,6 +11,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Fresh SAPS, mixed-effects, WVC and continuum regression results may
+  change with the final Methods 1.7 candidate. WVC centers the response.
+  Supply the new HDBSCAN, ECR, diPLS, icoshift and airPLS options through
+  the catalog step's `params` or the procedure's `params`.
 - Public operations and sessions reject `legacy`, `dual` and fallback requests,
   including ambient engine settings. Remove those settings and use a supported
   native or DAG profile. Mixed pipelines share one DAG schedule. Their Python
