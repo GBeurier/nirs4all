@@ -733,6 +733,38 @@ def test_dual_engine_conformance(case: PipelineCase, tmp_path: Path) -> None:
             return
         H.assert_same_winner(legacy, dagml, case)
 
+    if case.name in {
+        "generator_or_multistep_branch", "generator_or_pick_mutex", "generator_or_pick_exclude",
+        "generator_cartesian_exclude", "generator_combined_constraints", "generator_or_count_seed",
+        "generator_or_multistep_choices", "generator_chain_multistep_configs",
+        "generator_or_with_pick", "generator_cartesian_stages",
+    } and legacy.best.get("preprocessings") == "SNV>1stDer":
+        # The private oracle stores each intermediate channel as float32.
+        # Core keeps float64 across this chain. On these spectra PLS amplifies
+        # that rounding to 0.003508, within the derivative family's 0.005.
+        # Require the same CV winner and independently reproduce every value.
+        from n4m.roles import FirstDerivative
+
+        from nirs4all.operators.transforms import StandardNormalVariate
+
+        H.assert_same_winner(legacy, dagml, case)
+        data = dataset.get_dataset_at(0)
+        train, test = {"partition": "train"}, {"partition": "test"}
+        y = data.y(train).ravel()
+        ids = data.index_column("sample", test)
+        for result, dtype in ((legacy, np.float32), (dagml, np.float64)):
+            x = data.x(train, layout="2d").astype(dtype)
+            xt = data.x(test, layout="2d").astype(dtype)
+            for transform in (StandardNormalVariate(), FirstDerivative()):
+                x = transform.fit_transform(x).astype(dtype)
+                xt = transform.transform(xt).astype(dtype)
+            expected = case.pipeline[-1]["model"].fit(x, y).predict(xt).ravel()
+            observed = H._final_test_pred_by_sample(result)
+            assert set(observed) == set(ids)
+            np.testing.assert_allclose([observed[i].item() for i in ids], expected, atol=1e-8, rtol=0)
+        H.assert_y_pred_parity(legacy, dagml, case, tol=5e-3)
+        return
+
     y_pred_tol = Y_PRED_TOL_OVERRIDES.get(case.name, H._DEFAULT_YPRED_TOL)  # noqa: SLF001
     if case.name in Y_PRED_TOL_OVERRIDES:
         # A relaxed y_pred tolerance is only valid when the engines picked the SAME
