@@ -125,8 +125,8 @@ def _sequence_for_entry(entry: dict[str, Any], pipeline: list[Any]) -> list[Any]
 
 
 def _observe(monkeypatch: pytest.MonkeyPatch) -> list[Any]:
-    from dag_ml.multimodal_methods import MethodsMultimodalController
-    from dag_ml.multimodal_topology import MethodsTopologyController
+    from nirs4all_core.methods.multimodal import MethodsMultimodalController
+    from nirs4all_core.methods.topology import MethodsTopologyController
 
     observed = []
     for cls in (MethodsMultimodalController, MethodsTopologyController):
@@ -313,8 +313,8 @@ def test_train_only_late_refit_captures_artifacts_without_fabricating_terminal_r
 @pytest.mark.parametrize("mutation", ["alternative_order", "branch_order", "branch_source", "meta_alpha", "weight", "schema", "excluded_train", "excluded_test", "targets", "groups", "axis"])
 def test_resume_rejects_complete_input_or_topology_mutations_before_model_callbacks(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, mutation: str) -> None:
     from dag_ml import DagMlRuntimeError
-    from dag_ml.multimodal_methods import MethodsMultimodalController
-    from dag_ml.multimodal_topology import MethodsTopologyController
+    from nirs4all_core.methods.multimodal import MethodsMultimodalController
+    from nirs4all_core.methods.topology import MethodsTopologyController
     from nirs4all_io import MultimodalDataset
 
     cohort, pipeline = example.make_dataset(), example.make_pipeline()
@@ -365,7 +365,7 @@ def test_resume_rejects_complete_input_or_topology_mutations_before_model_callba
 
 def test_native_pca_preflight_refuses_invalid_inner_training_bound_without_callbacks(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     from dag_ml import DagMlRuntimeError
-    from dag_ml.multimodal_topology import MethodsTopologyController
+    from nirs4all_core.methods.topology import MethodsTopologyController
 
     cohort, pipeline = example.make_dataset(), example.make_pipeline()
     train = np.flatnonzero(np.asarray(cohort.partitions) == "train")

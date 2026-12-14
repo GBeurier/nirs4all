@@ -47,22 +47,23 @@ def _require_installed_runtime() -> tuple[Any, Any]:
     try:
         import dag_ml
         import n4m
+        from nirs4all_core import methods
     except Exception as error:  # pragma: no cover - exact loader failures depend on the host wheel
         message = f"installed Methods witness runtime is unavailable: {error}"
         if _REQUIRE_N4M:
             pytest.fail(message, pytrace=True)
         pytest.skip(message)
-    if not callable(getattr(dag_ml, "execute_methods_training", None)) or not isinstance(
+    if not callable(getattr(methods, "execute_methods_training", None)) or not isinstance(
         getattr(dag_ml, "TrainingResult", None), type
     ):
-        message = "installed dag-ml wheel does not expose the strict Methods TrainingResult surface"
+        message = "installed Core wheel does not expose the strict Methods TrainingResult surface"
         if _REQUIRE_N4M:
             pytest.fail(message, pytrace=True)
         pytest.skip(message)
     try:
-        dag_ml.configure_methods_runtime(n4m.library_path())
+        methods.configure_methods_runtime(n4m.library_path())
     except Exception as error:
-        message = f"installed dag-ml binding lacks usable Methods runtime support: {error}"
+        message = f"installed Core binding lacks usable Methods runtime support: {error}"
         if _REQUIRE_N4M:
             pytest.fail(message, pytrace=True)
         pytest.skip(message)
@@ -129,12 +130,14 @@ def test_installed_terminal_predict_is_callback_free_and_archives_without_a_rece
     for name, requirement in requirements.items():
         assert version(name) in requirement.specifier
     assert Version(dag_ml.version()) == Version(version("dag-ml"))
-    methods_abi = tuple(n4m.abi_version())
-    assert methods_abi[0] == 2
-    assert methods_abi >= (2, 6, 0)
-    assert callable(getattr(dag_ml, "execute_methods_cv_refit_terminal_predict", None))
-    assert isinstance(getattr(dag_ml, "MethodsTerminalPredictionResult", None), type)
-    assert isinstance(getattr(dag_ml, "MethodsTerminalPredictionReceipt", None), type)
+    from nirs4all_core import methods
+
+    backend_abi = tuple(n4m.abi_version())
+    assert backend_abi[0] == 2
+    assert backend_abi >= (2, 6, 0)
+    assert callable(getattr(methods, "execute_methods_cv_refit_terminal_predict", None))
+    assert isinstance(getattr(methods, "MethodsTerminalPredictionResult", None), type)
+    assert isinstance(getattr(methods, "MethodsTerminalPredictionReceipt", None), type)
 
     import nirs4all
     from nirs4all.api import native_training
@@ -185,7 +188,7 @@ def test_installed_terminal_predict_is_callback_free_and_archives_without_a_rece
         raise AssertionError("strict terminal prediction selected generic Methods training")
 
     terminal_calls: list[tuple[tuple[object, ...], dict[str, object]]] = []
-    native_terminal_predict = dag_ml.execute_methods_cv_refit_terminal_predict
+    native_terminal_predict = methods.execute_methods_cv_refit_terminal_predict
 
     def observe_terminal_predict(*args: object, **kwargs: object) -> object:
         terminal_calls.append((args, kwargs))
@@ -200,8 +203,8 @@ def test_installed_terminal_predict_is_callback_free_and_archives_without_a_rece
         "execute_methods_training",
         generic_methods_training_reached,
     )
-    monkeypatch.setattr(dag_ml, "execute_methods_training", generic_methods_training_reached)
-    monkeypatch.setattr(dag_ml, "execute_methods_cv_refit_terminal_predict", observe_terminal_predict)
+    monkeypatch.setattr(methods, "execute_methods_training", generic_methods_training_reached)
+    monkeypatch.setattr(methods, "execute_methods_cv_refit_terminal_predict", observe_terminal_predict)
     result = nirs4all.run(
         pipeline,
         training,
@@ -222,10 +225,10 @@ def test_installed_terminal_predict_is_callback_free_and_archives_without_a_rece
         witness = result._live_witness  # noqa: SLF001 - assert the opaque native authority remains exact.
         raw_terminal_result = witness._terminal_result  # noqa: SLF001 - public result intentionally keeps it private.
         receipt = result.terminal_receipt
-        assert type(raw_terminal_result) is dag_ml.MethodsTerminalPredictionResult
-        assert type(receipt) is dag_ml.MethodsTerminalPredictionReceipt
+        assert type(raw_terminal_result) is methods.MethodsTerminalPredictionResult
+        assert type(receipt) is methods.MethodsTerminalPredictionReceipt
         assert raw_terminal_result.terminal_receipt is receipt
-        for native_type in (dag_ml.MethodsTerminalPredictionResult, dag_ml.MethodsTerminalPredictionReceipt):
+        for native_type in (methods.MethodsTerminalPredictionResult, methods.MethodsTerminalPredictionReceipt):
             with pytest.raises(TypeError):
                 native_type()
             with pytest.raises(TypeError):
@@ -238,7 +241,7 @@ def test_installed_terminal_predict_is_callback_free_and_archives_without_a_rece
         values_by_sample_id = dict(zip(terminal_prediction["sample_ids"], terminal_prediction["values"], strict=True))
         assert values_by_sample_id["predict-a"][0] < values_by_sample_id["predict-z"][0]
         claim = result.native_execution_claim
-        assert claim.execution_entrypoint == "dag_ml.execute_methods_cv_refit_terminal_predict"
+        assert claim.execution_entrypoint == "nirs4all_core.methods.execute_methods_cv_refit_terminal_predict"
         assert claim.terminal_run_id == f"{execution.run_id}:methods-terminal-predict"
         assert claim.receipt_fingerprint == receipt.receipt_fingerprint
 

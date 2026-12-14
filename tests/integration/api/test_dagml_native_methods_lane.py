@@ -18,9 +18,9 @@ from sklearn.model_selection import KFold, ShuffleSplit
 from sklearn.preprocessing import MinMaxScaler
 
 roles = pytest.importorskip("n4m.roles")
-native = pytest.importorskip("dag_ml._dag_ml")
+native = pytest.importorskip("nirs4all_core._native")
 if not hasattr(native, "run_cv_refit_methods_in_process"):
-    pytest.skip("the installed dag-ml lacks the native Methods CV/REFIT lane", allow_module_level=True)
+    pytest.skip("the installed nirs4all-core lacks the native Methods CV/REFIT lane", allow_module_level=True)
 
 import nirs4all  # noqa: E402
 

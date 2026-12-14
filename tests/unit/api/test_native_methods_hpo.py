@@ -56,7 +56,7 @@ def _resume_package() -> dict[str, Any]:
     return {
         "schema_version": 2,
         "execution_bundle": {
-            "methods_hpo_resume_state": {
+            "native_hpo_resume_state": {
                 "schema_version": 1,
                 "checkpoint": {"format": "N4MOPT"},
             }
@@ -276,13 +276,13 @@ def test_attaches_one_signed_scheduler_operation_and_tuner_controller() -> None:
 
     assert request["request_fingerprint"] != "0" * 64
     assert request["graph"]["nodes"][0]["operator"] == "pls"
-    operation = request["campaign"]["metadata"]["methods_hpo_operation"]
+    operation = request["campaign"]["metadata"]["native_hpo_operation"]
     assert operation == {
         "operation_id": "hpo:nirs4all.native.methods",
         "study": {
             "controller_id": "controller:tuner.methods",
             "study_id": "study:nirs4all.native.methods",
-            "methods_abi": "n4m-abi-2.4",
+            "backend_abi": "n4m-abi-2.4",
             "search_space": {
                 "parameters": [
                     {
@@ -335,7 +335,7 @@ def test_attaches_native_tpe_median_and_complete_package_v2_resume() -> None:
     assert hpo is not None
 
     request = _attach_portable_methods_hpo(_contracts(), hpo).to_prepared().request
-    operation = request["campaign"]["metadata"]["methods_hpo_operation"]
+    operation = request["campaign"]["metadata"]["native_hpo_operation"]
 
     assert operation["study"]["optimizer"] == {
         "sampler": "tpe",
@@ -356,7 +356,7 @@ def test_attaches_native_tpe_median_and_complete_package_v2_resume() -> None:
         "checkpoint.n4mopt",
         {},
         {"execution_bundle": {}},
-        {"execution_bundle": {"methods_hpo_resume_state": {"score": float("nan")}}},
+        {"execution_bundle": {"native_hpo_resume_state": {"score": float("nan")}}},
     ],
 )
 def test_refuses_non_package_or_non_finite_resume_state_before_native_runtime(
@@ -381,7 +381,7 @@ def test_refuses_non_package_or_non_finite_resume_state_before_native_runtime(
 def test_projects_only_the_scheduler_checked_native_incumbent() -> None:
     result = object.__new__(NativeMethodsArchiveRunResult)
     result._native_outcome = {
-        "methods_hpo_resume_state": {
+        "native_hpo_resume_state": {
             "incumbent": {"trial_id": 2, "score": 0.125},
             "terminal_trials": [
                 {

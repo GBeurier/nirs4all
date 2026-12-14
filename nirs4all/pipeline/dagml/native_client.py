@@ -31,7 +31,7 @@ class DagMLNativeCoverageError(DagMlUnsupported):
 
 
 class _DagMLFacade(Protocol):
-    """Runtime subset of the ``dag_ml`` facade consumed by this client."""
+    """Runtime operations of the DAG-ML and Core facades consumed by this client."""
 
     def contract_manifest_json(self) -> str: ...
 
@@ -279,7 +279,7 @@ class DagMLNativeClient:
         silently turn a supposedly portable model into a host sidecar.
         """
 
-        facade = self._require_callable("execute_methods_training")
+        facade = self._require_methods_callable("execute_methods_training")
         return facade.execute_methods_training(
             request,
             data_envelopes,
@@ -322,7 +322,7 @@ class DagMLNativeClient:
         artifact and returns the native frozen result/receipt pair.
         """
 
-        facade = self._require_callable("execute_methods_cv_refit_terminal_predict")
+        facade = self._require_methods_callable("execute_methods_cv_refit_terminal_predict")
         return facade.execute_methods_cv_refit_terminal_predict(
             request,
             data_envelopes,
@@ -397,7 +397,7 @@ class DagMLNativeClient:
     ) -> Any:
         """Replay a native Methods package without callback or sidecar adapters."""
 
-        facade = self._require_callable("replay_loaded_methods_predictor_package")
+        facade = self._require_methods_callable("replay_loaded_methods_predictor_package")
         return facade.replay_loaded_methods_predictor_package(
             package,
             request,
@@ -428,7 +428,7 @@ class DagMLNativeClient:
     ) -> Any:
         """Execute one fresh Methods REFIT and return its V3 child."""
 
-        facade = self._require_callable("execute_methods_portable_full_refit")
+        facade = self._require_methods_callable("execute_methods_portable_full_refit")
         return facade.execute_methods_portable_full_refit(
             source_package,
             target_request,
@@ -459,7 +459,7 @@ class DagMLNativeClient:
     ) -> Any:
         """Replay one detached Package V3 child without a sidecar callback."""
 
-        facade = self._require_callable("replay_loaded_methods_portable_refit_package_v3")
+        facade = self._require_methods_callable("replay_loaded_methods_portable_refit_package_v3")
         return facade.replay_loaded_methods_portable_refit_package_v3(
             package,
             request,
@@ -481,6 +481,16 @@ class DagMLNativeClient:
             raise DagMlUnavailable(f"native DAG-ML Python facade '{self._module_name}' is not importable") from error
         self._facade = cast(_DagMLFacade, module)
         return self._facade
+
+    @staticmethod
+    def _require_methods_callable(name: str) -> _DagMLFacade:
+        try:
+            methods = importlib.import_module("nirs4all_core.methods")
+        except ImportError as error:
+            raise DagMlUnavailable("nirs4all_core.methods is not importable") from error
+        if not callable(getattr(methods, name, None)):
+            raise DagMLNativeCoverageError(f"nirs4all_core.methods does not expose {name}()")
+        return cast(_DagMLFacade, methods)
 
     def _require_callable(self, name: str) -> _DagMLFacade:
         facade = self._load_facade()

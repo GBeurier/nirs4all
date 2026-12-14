@@ -198,10 +198,10 @@ def test_native_winner_projects_typed_bool_with_optional_components(scale: bool,
     result = object.__new__(NativeMethodsArchiveRunResult)
     result._native_outcome = {
         "selected_variant_id": "variant:dag-winner",
-        "effective_plan": {"campaign": {"metadata": {"methods_hpo_operation": {
+        "effective_plan": {"campaign": {"metadata": {"native_hpo_operation": {
             "schema_version": 2, "native_profile": PROFILE, "parameter_paths": {name: name for name in parameters},
         }}}},
-        "methods_hpo_resume_state": {"incumbent": {"trial_id": 6}, "terminal_trials": [
+        "native_hpo_resume_state": {"incumbent": {"trial_id": 6}, "terminal_trials": [
             {"variant_id": "variant:native-incumbent", "trial": {"id": 6, "parameters": {"scale": {"category_index": int(not scale)}}}},
             {"variant_id": "variant:dag-winner", "trial": {"id": 7, "parameters": parameters}},
         ]},

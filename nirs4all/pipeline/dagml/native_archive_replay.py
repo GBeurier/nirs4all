@@ -289,7 +289,10 @@ def predict_methods_archive_v2_raw_result(
             None, X, mode="predict", identity_frame=identity
         )
         try:
-            outcome = dag_ml.replay_loaded_methods_predictor_package(
+            import importlib
+
+            methods = importlib.import_module("nirs4all_core.methods")
+            outcome = methods.replay_loaded_methods_predictor_package(
                 package,
                 replay.request,
                 replay.data_envelopes,
@@ -377,7 +380,10 @@ def project_methods_archive_v2_conformal_presentation(
             None, X, mode="predict", identity_frame=identity
         )
         try:
-            outcome = dag_ml.replay_loaded_methods_predictor_package(
+            import importlib
+
+            methods = importlib.import_module("nirs4all_core.methods")
+            outcome = methods.replay_loaded_methods_predictor_package(
                 package,
                 replay.request,
                 replay.data_envelopes,

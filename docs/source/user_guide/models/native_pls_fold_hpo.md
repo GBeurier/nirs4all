@@ -114,8 +114,8 @@ Phase JSON is `FIT_CV` or `REFIT`; scope ID suffixes retain lowercase
 attests group/origin/exclusion identity without carrying X/y buffers.
 
 For metadata inspection through DAG-ML, use
-`dag_ml.methods_hpo_fold_state_from_package(resume_package)`. It returns a
-native-validated `MethodsFoldHpoState` whose `to_dict()` snapshots are
+`nirs4all_core.methods.native_fold_hpo_state_from_package(resume_package)`. It returns a
+native-validated `NativeFoldHpoState` whose `to_dict()` snapshots are
 independent. The reader validates the containing package without FIT or HPO.
 
 To continue all studies from two trials to four, retain the complete

@@ -104,13 +104,14 @@ def _strict_terminal_native_types() -> tuple[type[Any], type[Any], type[Any]]:
 
     try:
         dag_ml = importlib.import_module("dag_ml")
+        methods = importlib.import_module("nirs4all_core.methods")
     except ImportError as error:  # pragma: no cover - dependency failure is environment-specific
-        raise DagMLNativeCoverageError("strict terminal Methods witness cannot import the standard dag_ml facade") from error
+        raise DagMLNativeCoverageError("strict terminal Methods witness cannot import the standard DAG-ML and Core facades") from error
     training_type = getattr(dag_ml, "TrainingResult", None)
-    terminal_type = getattr(dag_ml, "MethodsTerminalPredictionResult", None)
-    receipt_type = getattr(dag_ml, "MethodsTerminalPredictionReceipt", None)
+    terminal_type = getattr(methods, "MethodsTerminalPredictionResult", None)
+    receipt_type = getattr(methods, "MethodsTerminalPredictionReceipt", None)
     if not isinstance(training_type, type) or not isinstance(terminal_type, type) or not isinstance(receipt_type, type):
-        raise DagMLNativeCoverageError("configured DAG-ML facade lacks the strict terminal native result types")
+        raise DagMLNativeCoverageError("configured Core facade lacks the strict terminal native result types")
     return training_type, terminal_type, receipt_type
 
 
@@ -229,7 +230,7 @@ class _LiveMethodsWitness:
 
         dagml_module = getattr(estimator, "dagml_module", "dag_ml")
         if dagml_module != "dag_ml" or getattr(estimator, "native_client", None) is not None:
-            raise DagMLNativeCoverageError("a live Methods witness requires the standard dag_ml facade and default Dag-ML client")
+            raise DagMLNativeCoverageError("a live Methods witness requires the standard DAG-ML and Core facades and default Dag-ML client")
         try:
             dag_ml = importlib.import_module(dagml_module)
         except ImportError as error:  # pragma: no cover - dependency failure is environment-specific
@@ -266,7 +267,7 @@ class _LiveMethodsWitness:
             training_result,
             NativeMethodsExecutionClaim(
                 schema_version=1,
-                execution_entrypoint="dag_ml.execute_methods_training",
+                execution_entrypoint="nirs4all_core.methods.execute_methods_training",
                 execution_mode="methods_callback_free",
                 outcome_fingerprint=outcome_fingerprint,
                 methods_library_mode="explicit_absolute",
@@ -425,7 +426,7 @@ class _LiveMethodsTerminalWitness:
         dagml_module = getattr(estimator, "dagml_module", "dag_ml")
         if dagml_module != "dag_ml" or getattr(estimator, "native_client", None) is not None:
             raise DagMLNativeCoverageError(
-                "a live terminal Methods witness requires the standard dag_ml facade and default Dag-ML client"
+                "a live terminal Methods witness requires the standard DAG-ML and Core facades and default Dag-ML client"
             )
         if type(components) is not _TerminalNativeResultComponents:
             raise TypeError("live terminal Methods witnesses require verified native terminal components")
@@ -465,7 +466,7 @@ class _LiveMethodsTerminalWitness:
             terminal_receipt,
             NativeMethodsTerminalExecutionClaim(
                 schema_version=1,
-                execution_entrypoint="dag_ml.execute_methods_cv_refit_terminal_predict",
+                execution_entrypoint="nirs4all_core.methods.execute_methods_cv_refit_terminal_predict",
                 execution_mode="methods_cv_refit_terminal_predict_callback_free",
                 outcome_fingerprint=outcome_fingerprint,
                 terminal_run_id=terminal_run_id,

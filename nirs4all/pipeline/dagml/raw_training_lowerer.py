@@ -103,7 +103,7 @@ class RawArrayDagMLTrainingCompiler:
     training_losses: tuple[Mapping[str, Any], ...] = ()
     local_implementations: Any = None
     methods_library_path: str | None = None
-    methods_hpo_operation: Mapping[str, Any] | None = None
+    native_hpo_operation: Mapping[str, Any] | None = None
     additional_diagnostics: Mapping[str, Any] = field(default_factory=dict)
 
     def compile_fit(
@@ -137,7 +137,7 @@ class RawArrayDagMLTrainingCompiler:
             training_losses=self.training_losses,
             local_implementations=self.local_implementations,
             methods_library_path=self.methods_library_path,
-            methods_hpo_operation=self.methods_hpo_operation,
+            native_hpo_operation=self.native_hpo_operation,
         )
         compiler = DagMLTrainingRequestCompiler(
             contracts,
@@ -176,7 +176,7 @@ def lower_raw_array_training_contracts(
     training_losses: tuple[Mapping[str, Any], ...] = (),
     local_implementations: Any = None,
     methods_library_path: str | None = None,
-    methods_hpo_operation: Mapping[str, Any] | None = None,
+    native_hpo_operation: Mapping[str, Any] | None = None,
     portable_methods: bool | None = None,
     target_names: Sequence[str] | None = None,
     native_role_profile: Mapping[str, Any] | None = None,
@@ -230,9 +230,11 @@ def lower_raw_array_training_contracts(
             _lower_portable_methods_pls_dsl(dsl, portable_methods_pls_params)
             manifests = [_portable_methods_pls_manifest()]
             if native_role_profile is not None:
-                helper = getattr(dag_ml, "methods_pls_role_pipeline_contract", None)
+                from nirs4all_core import methods
+
+                helper = getattr(methods, "methods_pls_role_pipeline_contract", None)
                 if not callable(helper):
-                    raise RuntimeError("installed dag-ml lacks the native PLS phase controller contract")
+                    raise RuntimeError("installed nirs4all-core lacks the native PLS phase controller contract")
                 native_contract = helper(dict(native_role_profile))
                 dsl["pipeline"][0].update(
                     model="N4mRolePipeline", params=copy.deepcopy(dict(native_role_profile)),
@@ -259,13 +261,13 @@ def lower_raw_array_training_contracts(
             target_names=target_names,
         )
     ]
-    if methods_hpo_operation is not None:
+    if native_hpo_operation is not None:
         if not use_portable_methods:
             raise ValueError("Methods HPO requires the portable Methods execution lane")
         if portable_methods_stacking is not None:
             raise ValueError("Methods HPO does not yet tune a portable PLS-to-Ridge stacking topology")
-        campaign.setdefault("metadata", {})["methods_hpo_operation"] = _bind_methods_hpo_target(
-            methods_hpo_operation,
+        campaign.setdefault("metadata", {})["native_hpo_operation"] = _bind_methods_hpo_target(
+            native_hpo_operation,
             output_requests[0]["node_id"],
         )
     if campaign.get("root_seed") is None:
@@ -769,10 +771,10 @@ def _bind_methods_hpo_target(operation: Mapping[str, Any], target_node_id: str) 
     """
 
     if not isinstance(operation, Mapping):
-        raise TypeError("methods_hpo_operation must be a mapping")
+        raise TypeError("native_hpo_operation must be a mapping")
     bound = copy.deepcopy(dict(operation))
     if "target_node_id" in bound:
-        raise ValueError("methods_hpo_operation must not supply target_node_id")
+        raise ValueError("native_hpo_operation must not supply target_node_id")
     bound["target_node_id"] = target_node_id
     return bound
 

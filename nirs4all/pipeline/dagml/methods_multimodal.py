@@ -269,7 +269,7 @@ def fit_declared_methods_model(model: MultimodalRegressor, blocks: list[Any], y:
 
 def bind_methods_dsl(dsl: dict[str, Any], model: MultimodalRegressor, cohort: Any) -> dict[str, Any]:
     """Replace a single host declaration with the independently attested native operator."""
-    from dag_ml.multimodal_methods import MethodsMultimodalController
+    from nirs4all_core.methods.multimodal import MethodsMultimodalController
 
     recipe = recipe_from_estimator(model)
     schemas = source_schemas_from_cohort(cohort)
@@ -334,7 +334,7 @@ def _controller_id_for_node(node: Mapping[str, Any], *, allow_fit: bool, binding
 def controller_for_graph(graph: Mapping[str, Any], cohort: Any, *, allow_fit: bool, node_params: Any = None,
                          binding_source_ids: Any = None, binding_controller_id: str | None = None) -> Any:
     """Create the installed DAG controller, with explicit native binding source IDs."""
-    from dag_ml.multimodal_methods import MethodsMultimodalController
+    from nirs4all_core.methods.multimodal import MethodsMultimodalController
 
     from nirs4all.data.multimodal import MultimodalSpectroDataset
 
@@ -347,7 +347,7 @@ def controller_for_graph(graph: Mapping[str, Any], cohort: Any, *, allow_fit: bo
         return classifier_controller_for_graph(graph, cohort, allow_fit=allow_fit, node_params=node_params,
             binding_source_ids=binding_source_ids, binding_controller_id=binding_controller_id)
     if any(node["operator"].get("type") == "N4mRolePipeline" for node in models):
-        from dag_ml.multimodal_topology import MethodsTopologyController
+        from nirs4all_core.methods.topology import MethodsTopologyController
 
         schemas = source_schemas_from_cohort(cohort)
         current_source_ids = tuple(source_ids(MultimodalSpectroDataset(cohort)))
@@ -501,6 +501,10 @@ def execute_methods_training(*, spectro: Any, identity: Any, envelope: dict[str,
 
     native = importlib.import_module("dag_ml")
     graph = request["graph"]
+    if any((node.get("operator") or {}).get("classification") is not None for node in graph["nodes"]):
+        methods = importlib.import_module("nirs4all_core.methods")
+
+        methods.validate_plan(native.project_training_request(request).to_dict()["plan"])
     cohort = spectro.cohort
     controller = controller_for_graph(graph, cohort, allow_fit=True,
                                       binding_source_ids=binding_source_ids)

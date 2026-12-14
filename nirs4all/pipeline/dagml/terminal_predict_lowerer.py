@@ -51,7 +51,7 @@ class StrictMethodsTerminalPredictionExecution:
 
     There is deliberately no ``op_callback`` field.  The executor transports
     only the returned contract bundle to
-    ``dag_ml.execute_methods_cv_refit_terminal_predict``.
+    ``nirs4all_core.methods.execute_methods_cv_refit_terminal_predict``.
 
     The identity frames record the canonical input-row order for presentation
     by explicit sample id.  They are local ordering data only: neither they

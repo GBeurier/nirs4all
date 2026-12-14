@@ -387,6 +387,7 @@ def test_raw_archive_predict_composes_core_dagml_and_methods_without_legacy(
     runtime.PortablePredictorPackage = _Package
     runtime.replay_loaded_methods_predictor_package = replay
     monkeypatch.setitem(sys.modules, "dag_ml", runtime)
+    monkeypatch.setitem(sys.modules, "nirs4all_core.methods", runtime)
     monkeypatch.setitem(
         sys.modules,
         "nirs4all_core",
@@ -457,6 +458,7 @@ def test_raw_archive_predict_resolves_the_bundled_methods_library(
         ]
     }
     monkeypatch.setitem(sys.modules, "dag_ml", runtime)
+    monkeypatch.setitem(sys.modules, "nirs4all_core.methods", runtime)
     monkeypatch.setitem(
         sys.modules,
         "nirs4all_core",
@@ -538,6 +540,7 @@ def test_raw_archive_predict_projects_exact_native_conformal_intervals(
     runtime.PortablePredictorPackage = _Package
     runtime.replay_loaded_methods_predictor_package = replay
     monkeypatch.setitem(sys.modules, "dag_ml", runtime)
+    monkeypatch.setitem(sys.modules, "nirs4all_core.methods", runtime)
     monkeypatch.setitem(
         sys.modules,
         "nirs4all_core",
@@ -673,6 +676,7 @@ def test_raw_archive_projects_dagml_owned_scalar_conformal_presentation(
     runtime.replay_loaded_methods_predictor_package = lambda *_args, **_kwargs: outcome
     runtime.build_conformal_presentation_v1 = project
     monkeypatch.setitem(sys.modules, "dag_ml", runtime)
+    monkeypatch.setitem(sys.modules, "nirs4all_core.methods", runtime)
     monkeypatch.setitem(
         sys.modules,
         "nirs4all_core",

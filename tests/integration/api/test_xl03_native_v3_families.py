@@ -112,7 +112,9 @@ root = pathlib.Path(nirs4all.__file__).parent
 hashes = {name: hashlib.sha256((root/name).read_bytes()).hexdigest() for name in input['sdk_hashes']}
 assert hashes == input['sdk_hashes'], 'installed SDK source bytes differ'
 def forbidden(*args, **kwargs): raise AssertionError('cold replay attempted FIT/HPO/legacy execution')
-for name in ('execute_training','execute_methods_training','execute_methods_portable_full_refit','run_host_hpo_search_in_process'):
+nirs4all_core.methods.execute_methods_training = forbidden
+nirs4all_core.methods.execute_methods_portable_full_refit = forbidden
+for name in ('execute_training','run_host_hpo_search_in_process'):
     if hasattr(dag_ml,name): setattr(dag_ml,name,forbidden)
 for name in ('RolePipeline','Estimator','MultimodalPipeline','MultimodalClassifierPipeline'):
     cls = getattr(n4m,name,None)
@@ -208,7 +210,7 @@ def test_xl03_public_role_pipeline_parent_run_fresh_full_refit_and_cold_archive_
         assert parent_package["effective_plan"]["campaign"]["root_seed"] == root_seed
         parent_snapshot = json.dumps(parent_package, sort_keys=True)
         if mode == "hpo":
-            trials = parent._native_outcome["methods_hpo_resume_state"]["terminal_trials"]
+            trials = parent._native_outcome["native_hpo_resume_state"]["terminal_trials"]
             assert len(trials) == 2 and all(entry["trial"]["status"] == "completed" for entry in trials)
         target_X, target_y = X * 0.8 + 0.25, 1.5 * y - 0.4
         child = nirs4all.retrain(parent, {"X": target_X, "y": target_y, "sample_ids": [f"target.{i}" for i in range(30)]}, engine="native", mode="full", verbose=0)

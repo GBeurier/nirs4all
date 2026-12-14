@@ -274,7 +274,7 @@ nirs4all.run({"pipeline": steps, "random_state": 0}, dataset, engine="native")  
 
 Before a strict native result is closed, `result.native_execution_claim` gives
 an immutable, audit-only description of the local callback-free
-`dag_ml.execute_methods_training` call and
+`nirs4all_core.methods.execute_methods_training` call and
 `result.native_execution_is_live` reports whether its exact DAG-ML facade is
 still attached. This is deliberately process-local rather than a portable
 receipt: `result.close()`, `result.detach()`, or closing the owning native

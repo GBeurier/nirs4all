@@ -154,6 +154,7 @@ def _install_dagml_facade(monkeypatch: pytest.MonkeyPatch) -> None:
 def _install_terminal_dagml_facade(monkeypatch: pytest.MonkeyPatch) -> None:
     facade = ModuleType("dag_ml")
     facade.TrainingResult = _TrainingResult
+    monkeypatch.setitem(sys.modules, "nirs4all_core.methods", facade)
     facade.MethodsTerminalPredictionResult = _TerminalResult
     facade.MethodsTerminalPredictionReceipt = _TerminalReceipt
     monkeypatch.setitem(sys.modules, "dag_ml", facade)
@@ -218,7 +219,7 @@ def test_live_witness_is_exact_redacted_nonserializable_and_invalidates_after_de
 
     assert claim.to_dict() == {
         "schema_version": 1,
-        "execution_entrypoint": "dag_ml.execute_methods_training",
+        "execution_entrypoint": "nirs4all_core.methods.execute_methods_training",
         "execution_mode": "methods_callback_free",
         "outcome_fingerprint": "a" * 64,
         "methods_library_mode": "explicit_absolute",
@@ -342,11 +343,11 @@ def test_terminal_result_cannot_attest_a_forged_python_receipt_field(
 
 
 def test_published_terminal_pytypes_reject_public_construction_when_available() -> None:
-    dag_ml = pytest.importorskip("dag_ml")
-    terminal_type = getattr(dag_ml, "MethodsTerminalPredictionResult", None)
-    receipt_type = getattr(dag_ml, "MethodsTerminalPredictionReceipt", None)
+    methods = pytest.importorskip("nirs4all_core.methods")
+    terminal_type = getattr(methods, "MethodsTerminalPredictionResult", None)
+    receipt_type = getattr(methods, "MethodsTerminalPredictionReceipt", None)
     if not isinstance(terminal_type, type) or not isinstance(receipt_type, type):
-        pytest.skip("installed dag-ml predates the strict terminal PyO3 facade")
+        pytest.skip("installed Core predates the strict terminal PyO3 facade")
 
     for native_type in (terminal_type, receipt_type):
         with pytest.raises(TypeError):

@@ -54,7 +54,7 @@ def _audit(result: Any, expected_indices: list[int]) -> None:
             assert any(event["operation"] == "dispose" for event in owner["events"])
     signed = result.structural_tuning_search_request["request"]["optimizer_descriptor"]["parallel_execution"]
     assert signed["cpu_threads"] == 1 and signed["gpu_devices"] == []
-    assert signed["methods_build"] == {"schema_version": 1, "blas": False, "openmp": False, "cuda": False}
+    assert signed["build"] == {"schema_version": 1, "blas": False, "openmp": False, "cuda": False}
 
 
 def _expanded_overlap_fixture() -> Any:
@@ -246,9 +246,9 @@ def test_cancellation_joins_admitted_siblings_and_resume_retains_terminal_histor
 
 @pytest.mark.parametrize("mutation", ["workers", "threads", "cuda_build"])
 def test_resume_resource_or_profile_change_refused_before_model_callbacks(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, mutation: str) -> None:
-    from dag_ml.multimodal_methods import MethodsMultimodalController
-    from dag_ml.multimodal_topology import MethodsTopologyController
     from n4m import BuildCapabilities
+    from nirs4all_core.methods.multimodal import MethodsMultimodalController
+    from nirs4all_core.methods.topology import MethodsTopologyController
 
     from nirs4all.pipeline.dagml import typed_parallel
 
@@ -272,7 +272,7 @@ def test_resume_resource_or_profile_change_refused_before_model_callbacks(monkey
 
 
 def test_failed_worker_retains_successful_sibling_and_closes_every_owner(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    from dag_ml.multimodal_methods import MethodsMultimodalController
+    from nirs4all_core.methods.multimodal import MethodsMultimodalController
 
     controllers = late._observe(monkeypatch)
     original = MethodsMultimodalController.operator

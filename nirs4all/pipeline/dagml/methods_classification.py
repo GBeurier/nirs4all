@@ -144,7 +144,7 @@ def classifier_controller_for_graph(graph: Mapping[str, Any], cohort: Any, *, al
                                     node_params: Any = None, binding_source_ids: Any = None,
                                     binding_controller_id: str | None = None) -> Any:
     """Transport encoded identities to native owners with the signed graph edges."""
-    from dag_ml.multimodal_classification import ClassificationTopologyController
+    from nirs4all_core.methods.classification import ClassificationTopologyController
 
     from nirs4all.data.multimodal import MultimodalSpectroDataset
 

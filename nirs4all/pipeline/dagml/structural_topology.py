@@ -160,7 +160,7 @@ def _typed_models(alternatives: list[list[Any]]) -> list[Any]:
 
 def prepare_topology_structure(steps: list[Any], splitter: Any, dataset: Any, spec: DagMLTuningSpec, run_options: dict[str, Any], native: Any) -> dict[str, Any]:
     """Bind complete raw identity and ask native DAG-ML to validate every scope."""
-    from dag_ml.multimodal_topology import MethodsTopologyController
+    from nirs4all_core.methods.topology import MethodsTopologyController
 
     if not isinstance(dataset, MultimodalSpectroDataset):
         raise TypeError("early/late structural tuning requires a complete typed MultimodalDataset")

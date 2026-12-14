@@ -48,7 +48,7 @@ def _without_host_fits(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def _observe(monkeypatch: pytest.MonkeyPatch) -> list[Any]:
-    from dag_ml.multimodal_classification import ClassificationTopologyController
+    from nirs4all_core.methods.classification import ClassificationTopologyController
 
     controllers = []
     original, operation = ClassificationTopologyController.__init__, ClassificationTopologyController.operator
@@ -172,8 +172,8 @@ def test_every_topology_matches_independent_train_only_grouped_probability_oracl
 @pytest.mark.parametrize("fixed", [False, True])
 def test_missing_class_scope_is_refused_before_fit_and_optimizer(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, fixed: bool) -> None:
     from dag_ml import DagMlRuntimeError
-    from dag_ml.multimodal_classification import ClassificationTopologyController
     from n4m.model_selection.optimizer import Optimizer
+    from nirs4all_core.methods.classification import ClassificationTopologyController
 
     source = example.make_dataset()
     labels = np.asarray(["rare" if group == source.groups[0] else "common" for group in source.groups])
@@ -224,7 +224,7 @@ def test_forced_late_archive_preserves_test_scope_or_artifact_only_refit(monkeyp
 @pytest.mark.parametrize("mutation", ["labels", "order", "excluded"])
 def test_resume_drift_refuses_before_callbacks_and_preserves_checkpoint_bytes(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, mutation: str) -> None:
     from dag_ml import DagMlRuntimeError
-    from dag_ml.multimodal_classification import ClassificationTopologyController
+    from nirs4all_core.methods.classification import ClassificationTopologyController
 
     from tests.integration.api.test_methods_multimodal_u07 import _replace
 

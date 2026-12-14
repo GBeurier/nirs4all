@@ -35,10 +35,10 @@ def read_native_pls_phase_archive(
     package = read_portable_predictor_archive_v2(path, source=source)
     document = _package_document(package)
     _require_native_methods_package(document, native_profile=NATIVE_PLS_PHASE_PROFILE)
-    dag_ml = importlib.import_module("dag_ml")
-    inspect = getattr(dag_ml, "inspect_methods_role_pipeline_params", None)
+    methods = importlib.import_module("nirs4all_core.methods")
+    inspect = getattr(methods, "inspect_methods_role_pipeline_params", None)
     if not callable(inspect):
-        raise ImportError("native PLS archive inspection requires matching DAG-ML native state inspection")
+        raise ImportError("native PLS archive inspection requires matching Core native state inspection")
     bundle = document["execution_bundle"]
     models = []
     for record in bundle["refit_artifacts"]:
@@ -73,10 +73,10 @@ def predict_native_pls_phase_archive(
         package, native_profile=NATIVE_PLS_PHASE_PROFILE, methods_library_path=methods_library_path,
         outcome_id=outcome_id, run_id=run_id,
     ).compile_replay(None, X, mode="predict", identity_frame=identity)
-    dag_ml = importlib.import_module("dag_ml")
-    execute = getattr(dag_ml, "replay_loaded_methods_predictor_package", None)
+    methods = importlib.import_module("nirs4all_core.methods")
+    execute = getattr(methods, "replay_loaded_methods_predictor_package", None)
     if not callable(execute):
-        raise ImportError("native PLS archive replay requires matching DAG-ML native Methods replay")
+        raise ImportError("native PLS archive replay requires matching Core native Methods replay")
     outcome = execute(
         package, compiled.request, compiled.data_envelopes, compiled.methods_inputs,
         methods_library_path=methods_library_path, outcome_id=outcome_id, run_id=run_id,

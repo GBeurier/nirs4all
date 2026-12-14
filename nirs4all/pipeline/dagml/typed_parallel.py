@@ -52,11 +52,11 @@ def typed_parallel_execution(spec: DagMLTuningSpec, run_options: dict[str, Any])
         raise RuntimeError("parallel typed structural tuning requires an actual sequential CPU Methods build")
     return {
         "schema_version": 1,
-        "profile": "methods_sequential_cpu_v1",
+        "profile": "sequential_cpu_v1",
         "workers": spec.n_jobs,
         "cpu_threads": 1,
         "gpu_devices": [],
-        "methods_build": {"schema_version": 1, "blas": evidence.blas, "openmp": evidence.openmp, "cuda": evidence.cuda},
+        "build": {"schema_version": 1, "blas": evidence.blas, "openmp": evidence.openmp, "cuda": evidence.cuda},
     }
 
 

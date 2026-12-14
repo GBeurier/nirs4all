@@ -258,7 +258,7 @@ class NativeMethodsRunResult(RunResult):
         """
 
         outcome = _outcome_document(self._native_estimator)
-        state = outcome.get("methods_hpo_resume_state")
+        state = outcome.get("native_hpo_resume_state")
         if state is None:
             return None
         if not isinstance(state, Mapping):

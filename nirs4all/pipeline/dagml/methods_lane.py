@@ -2,7 +2,7 @@
 
 A generator-free or model-parameter-sweep pipeline whose steps are all
 ``n4m.roles`` estimators runs through DAG-ML's native Methods estimator
-controllers (``dag_ml._dag_ml.run_cv_refit_methods_in_process``). DAG-ML
+controllers (``nirs4all_core._native.run_cv_refit_methods_in_process``). DAG-ML
 compiles and schedules exactly the campaign of the host-callback lane — same
 fold set, envelope views, variant SELECT, FIT_CV, REFIT and scoring — while
 every node fits, transforms and predicts inside libn4m. Python only lowers the
@@ -78,11 +78,11 @@ def native_methods_refusal(steps: list[Any], spectro: Any, *, identity: Any, exc
     if not in_process_enabled():
         return "N4A_DAGML_INPROCESS selects the subprocess mechanism"
     try:
-        native = importlib.import_module("dag_ml._dag_ml")
+        native = importlib.import_module("nirs4all_core._native")
     except ImportError:
-        return "the dag_ml extension is not importable"
+        return "the nirs4all_core extension is not importable"
     if not callable(getattr(native, "run_cv_refit_methods_in_process", None)):
-        return "the installed dag-ml lacks the native Methods CV/REFIT lane"
+        return "the installed nirs4all-core lacks the native Methods CV/REFIT lane"
     if not steps:
         return "the pipeline has no model"
     try:
@@ -331,7 +331,7 @@ def _run_native_methods(
         "target_content_fingerprint": _array_content_fingerprint("y", y),
     }
     inputs = {f"{head}.x": {"sample_ids": sample_ids, "x": x.tolist(), "y": y.tolist(), "target_names": list(names)}}
-    native = importlib.import_module("dag_ml._dag_ml")
+    native = importlib.import_module("nirs4all_core._native")
     payload_json, payloads = native.run_cv_refit_methods_in_process(
         json.dumps(native_dsl),
         json.dumps(native_envelope),
@@ -363,6 +363,8 @@ def _native_dsl(dsl: dict[str, Any], steps: list[Any], envelope: dict[str, Any])
     Returns the native DSL, its compiled graph and the chain head node id.
     """
 
+    import importlib
+
     import dag_ml
     from n4m import roles
 
@@ -386,7 +388,8 @@ def _native_dsl(dsl: dict[str, Any], steps: list[Any], envelope: dict[str, Any])
         lowered["params"] = {_METHOD_PARAM: estimator._method_id, **native_params(estimator)}
         pipeline[position] = lowered
     native.pop("data_bindings", None)
-    manifests = dag_ml.derive_controller_manifests(dag_ml.n4m_host_controller_specs(roles.manifest())).to_dict()
+    methods = importlib.import_module("nirs4all_core.methods")
+    manifests = dag_ml.derive_controller_manifests(methods.n4m_host_controller_specs(roles.manifest())).to_dict()
     graph = dag_ml.compile_pipeline_dsl_artifact_with_controllers(native, manifests).graph.to_dict()
     head = _head_node_id(graph)
     native["data_bindings"] = data_bindings_for(head, envelope)

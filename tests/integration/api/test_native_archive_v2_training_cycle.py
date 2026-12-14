@@ -234,14 +234,16 @@ def test_native_archive_training_adopts_the_result_without_pipeline_runner(
         (),
         {
             "sign_training_request": staticmethod(lambda request: request),
-            "execute_methods_training": staticmethod(lambda *_args, **_kwargs: training_result),
         },
     )()
+    from types import SimpleNamespace
+
+    core = SimpleNamespace(methods=SimpleNamespace(execute_methods_training=lambda *_args, **_kwargs: training_result))
     sentinel = object()
     adopted: list[tuple[object, object]] = []
     session = Session()
     monkeypatch.setattr(run_module, "PipelineRunner", LegacyPathReached)
-    monkeypatch.setattr(native_module, "_require_archive_runtime", lambda: (dag_ml, object()))
+    monkeypatch.setattr(native_module, "_require_archive_runtime", lambda: (dag_ml, core))
     monkeypatch.setattr(native_module, "_resolve_methods_library_path", lambda _: "/opt/lib/libn4m.so")
     monkeypatch.setattr(native_module, "lower_raw_array_training_contracts", lambda *_args, **_kwargs: contracts)
     monkeypatch.setattr(native_module, "_scores_to_run_result", lambda *_args, **_kwargs: object())

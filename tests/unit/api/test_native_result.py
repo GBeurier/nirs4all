@@ -20,7 +20,7 @@ class _TestWitness:
         self._live = True
         self._claim = NativeMethodsExecutionClaim(
             schema_version=1,
-            execution_entrypoint="dag_ml.execute_methods_training",
+            execution_entrypoint="nirs4all_core.methods.execute_methods_training",
             execution_mode="methods_callback_free",
             outcome_fingerprint="a" * 64,
             methods_library_mode="explicit_absolute",

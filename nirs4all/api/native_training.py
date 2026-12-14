@@ -72,7 +72,7 @@ def fit_native_pipeline(
     training_losses: tuple[Mapping[str, Any], ...] = (),
     local_implementations: Any = None,
     methods_library_path: str | None = None,
-    methods_hpo_operation: Mapping[str, Any] | None = None,
+    native_hpo_operation: Mapping[str, Any] | None = None,
     seed: int = 12345,
     retrain_lineage: NativeRetrainLineage | None = None,
 ) -> DagMLPipelineEstimator:
@@ -142,7 +142,7 @@ def fit_native_pipeline(
             training_losses=training_losses,
             local_implementations=local_implementations,
             methods_library_path=resolved_methods_library_path,
-            methods_hpo_operation=methods_hpo_operation,
+            native_hpo_operation=native_hpo_operation,
             seed=seed,
             additional_diagnostics=diagnostics,
         ),
@@ -472,7 +472,7 @@ def run_native_methods(
         raise TypeError("engine='native' random_state must be an integer or None")
     if retrain_lineage is not None and not isinstance(retrain_lineage, NativeRetrainLineage):
         raise TypeError("engine='native' retrain lineage must be internally attested")
-    methods_hpo_operation = _native_methods_hpo_operation(
+    native_hpo_operation = _native_hpo_operation(
         tuning,
         seed=12345 if random_state is None else random_state,
     )
@@ -484,8 +484,8 @@ def run_native_methods(
         "metadata": dataset.get("metadata"),
         "seed": 12345 if random_state is None else random_state,
     }
-    if methods_hpo_operation is not None:
-        fit_kwargs["methods_hpo_operation"] = methods_hpo_operation
+    if native_hpo_operation is not None:
+        fit_kwargs["native_hpo_operation"] = native_hpo_operation
     if retrain_lineage is not None:
         fit_kwargs["retrain_lineage"] = retrain_lineage
     estimator = fit_native_pipeline(pipeline, dataset["X"], dataset["y"], **fit_kwargs)
@@ -835,7 +835,7 @@ def _portable_package_id(package: Any) -> str:
     return package_id
 
 
-def _native_methods_hpo_operation(tuning: Any, *, seed: int) -> dict[str, Any] | None:
+def _native_hpo_operation(tuning: Any, *, seed: int) -> dict[str, Any] | None:
     """Parse the public, deliberately narrow Methods scheduler operation.
 
     This parser does not accept generic nirs4all tuning settings such as
@@ -881,7 +881,7 @@ def _native_methods_hpo_operation(tuning: Any, *, seed: int) -> dict[str, Any] |
         "study": {
             "controller_id": "controller:methods.hpo",
             "study_id": "study:nirs4all.native.pls",
-            "methods_abi": "n4m-abi-2.2",
+            "backend_abi": "n4m-abi-2.2",
             "search_space": {
                 "parameters": [
                     {

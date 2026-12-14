@@ -107,7 +107,7 @@ def lower_typed_choices(steps: list[Any], schemas: dict[str, Any]) -> dict[str, 
 
 def prepare_typed_structure(steps: list[Any], splitter: Any, dataset: Any, spec: DagMLTuningSpec, run_options: dict[str, Any], native: Any) -> dict[str, Any]:
     """Seal full raw contracts before catalogue preparation or optimizer FIT."""
-    from dag_ml.multimodal_methods import MethodsMultimodalController
+    from nirs4all_core.methods.multimodal import MethodsMultimodalController
 
     if not isinstance(dataset, MultimodalSpectroDataset):
         raise TypeError("typed structural tuning requires an IO MultimodalDataset with the complete U07 raw input contract")

@@ -21,7 +21,6 @@ def native_v3_library(monkeypatch: pytest.MonkeyPatch) -> str:
 
     required = os.environ.get("NIRS4ALL_REQUIRE_XL03_INSTALLED") == "1"
     try:
-        import dag_ml
         import n4m  # noqa: F401
         import nirs4all_core  # noqa: F401
 
@@ -34,7 +33,7 @@ def native_v3_library(monkeypatch: pytest.MonkeyPatch) -> str:
             "execute_methods_portable_full_refit",
             "replay_loaded_methods_portable_refit_package_v3",
         ):
-            assert callable(getattr(dag_ml, name, None)), name
+            assert callable(getattr(nirs4all_core.methods, name, None)), name
         assert callable(getattr(nirs4all_core, "write_native_refit_package", None))
     except (ImportError, RuntimeError, ValueError, AssertionError) as error:
         if required:

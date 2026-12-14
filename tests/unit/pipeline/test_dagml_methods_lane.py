@@ -16,9 +16,9 @@ from sklearn.cross_decomposition import PLSRegression
 from sklearn.preprocessing import MinMaxScaler, StandardScaler
 
 roles = pytest.importorskip("n4m.roles")
-native = pytest.importorskip("dag_ml._dag_ml")
+native = pytest.importorskip("nirs4all_core._native")
 if not hasattr(native, "run_cv_refit_methods_in_process"):
-    pytest.skip("the installed dag-ml lacks the native Methods CV/REFIT lane", allow_module_level=True)
+    pytest.skip("the installed nirs4all-core lacks the native Methods CV/REFIT lane", allow_module_level=True)
 
 from nirs4all.pipeline.dagml.dataset import _materialize_dataset  # noqa: E402
 from nirs4all.pipeline.dagml.identity import mint_identity  # noqa: E402

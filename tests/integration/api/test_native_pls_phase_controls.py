@@ -110,7 +110,7 @@ def _oracle(dataset: dict[str, Any], library: str, tmp_path: Path, *, train: dic
     result = json.loads(completed.stdout)
     assert result["library"] == library
     # Qualified public Methods wheels retain their exact native version and ABI.
-    assert result["version"] in {"1.2.1+abi.2.14.0", "1.2.1+abi.2.15.0", "1.2.1+abi.2.16.0", "1.2.1+abi.2.17.0", "1.3.2+abi.2.17.0", "1.3.4+abi.2.17.0", "1.5.1+abi.2.24.0"}
+    assert result["version"] in {"1.2.1+abi.2.14.0", "1.2.1+abi.2.15.0", "1.2.1+abi.2.16.0", "1.2.1+abi.2.17.0", "1.3.2+abi.2.17.0", "1.3.4+abi.2.17.0", "1.5.1+abi.2.24.0", "1.7.0+abi.2.29.0"}
     return result
 
 
@@ -173,8 +173,9 @@ archive, library = sys.argv[1:3]
 data = json.loads(sys.stdin.read())
 def forbidden(*args, **kwargs):
     raise AssertionError("detached prediction attempted FIT, HPO or legacy execution")
-for name in ("execute_methods_training", "execute_training"):
-    if hasattr(dag_ml, name): setattr(dag_ml, name, forbidden)
+import nirs4all_core.methods
+nirs4all_core.methods.execute_methods_training = forbidden
+dag_ml.execute_training = forbidden
 training = importlib.import_module("nirs4all.api.native_archive_training")
 training.run_native_methods_archive = forbidden
 run = importlib.import_module("nirs4all.api.run")
@@ -287,7 +288,7 @@ def test_trial_params_are_executed_and_explicit_refit_wins(
         oracle = _oracle(dataset, library, tmp_path, train=train, refit=refit, heldout=heldout)
         np.testing.assert_allclose(_oof(result, dataset), oracle["oof"], atol=1.0e-11, rtol=1.0e-11)
         assert result.tuning_best_value == pytest.approx(np.sqrt(np.mean((np.asarray(oracle["oof"]) - dataset["y"]) ** 2)), abs=1.0e-11)
-        state = result._native_outcome["methods_hpo_resume_state"]
+        state = result._native_outcome["native_hpo_resume_state"]
         assert state["trial_history_len"] == 3
         assert all(entry["trial"]["status"] == "completed" for entry in state["terminal_trials"])
         archive = Path(result.export(tmp_path / "trial-refit.n4a"))
@@ -318,8 +319,8 @@ def test_checkpoint_budget_extension_matches_uninterrupted_campaign(library: str
             assert continued.tuning_best_params == uninterrupted.tuning_best_params
             assert continued.tuning_best_value == uninterrupted.tuning_best_value
             np.testing.assert_array_equal(_oof(continued, dataset), _oof(uninterrupted, dataset))
-            resumed_trials = continued._native_outcome["methods_hpo_resume_state"]["terminal_trials"]
-            full_trials = uninterrupted._native_outcome["methods_hpo_resume_state"]["terminal_trials"]
+            resumed_trials = continued._native_outcome["native_hpo_resume_state"]["terminal_trials"]
+            full_trials = uninterrupted._native_outcome["native_hpo_resume_state"]["terminal_trials"]
             assert len(resumed_trials) == len(full_trials) == 4
             assert [(entry["trial"]["parameters"], entry["trial"]["status"]) for entry in resumed_trials] == [
                 (entry["trial"]["parameters"], entry["trial"]["status"]) for entry in full_trials

@@ -45,8 +45,8 @@ def _run(pipeline: Any, cohort: Any, directory: Path, tuning: dict[str, Any]) ->
 
 
 def _observe_native(monkeypatch: pytest.MonkeyPatch) -> tuple[list[Any], list[Any]]:
-    from dag_ml.multimodal_methods import MethodsMultimodalController
     from n4m import MultimodalPipeline
+    from nirs4all_core.methods.multimodal import MethodsMultimodalController
 
     controllers, fitted = [], []
     original_init, original_fit = MethodsMultimodalController.__init__, MultimodalPipeline.fit
@@ -130,7 +130,7 @@ def test_zero_weight_is_not_a_modality_exclusion(monkeypatch: pytest.MonkeyPatch
 @pytest.mark.parametrize("mutation", ["selection", "order", "weight", "schema", "excluded_train", "excluded_test"])
 def test_resume_rejects_changed_recipe_or_complete_raw_input_before_callbacks(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, mutation: str) -> None:
     from dag_ml import DagMlRuntimeError
-    from dag_ml.multimodal_methods import MethodsMultimodalController
+    from nirs4all_core.methods.multimodal import MethodsMultimodalController
 
     cohort, pipeline = example.make_dataset(), example.make_pipeline()
     tuning = {**example.make_tuning(tmp_path / "study"), "n_trials": 4}

@@ -68,7 +68,7 @@ def test_native_methods_hpo_exports_a_fresh_process_replayable_winner(
     )
     resume_package = interrupted.tuning_resume_package
     assert resume_package is not None
-    assert interrupted._native_outcome["methods_hpo_resume_state"]["trial_history_len"] == 2
+    assert interrupted._native_outcome["native_hpo_resume_state"]["trial_history_len"] == 2
     interrupted.close()
 
     result = nirs4all.run(
@@ -90,7 +90,7 @@ def test_native_methods_hpo_exports_a_fresh_process_replayable_winner(
     assert result.tuning_best_value == pytest.approx(0.19554099093131777)
     assert result.tuning_best_params == uninterrupted.tuning_best_params
     assert result.tuning_best_value == uninterrupted.tuning_best_value
-    state = result._native_outcome["methods_hpo_resume_state"]
+    state = result._native_outcome["native_hpo_resume_state"]
     assert state["trial_history_len"] == 4
     assert [entry["trial"]["status"] for entry in state["terminal_trials"]] == [
         "completed",

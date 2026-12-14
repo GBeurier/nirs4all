@@ -154,12 +154,12 @@ def normalize_native_pls_phase_controls(pipeline: Any, *, seed: int) -> NativePl
     )
 
 
-def attach_native_pls_phase_controls(contracts: Any, profile: NativePlsPhaseControls, dag_ml: Any, *, fold_plan: Any = None) -> Any:
+def attach_native_pls_phase_controls(contracts: Any, profile: NativePlsPhaseControls, methods: Any, *, fold_plan: Any = None) -> Any:
     """Bind the closed profile and phase patches before native request signing."""
 
-    helper = getattr(dag_ml, "methods_pls_role_pipeline_contract", None)
+    helper = getattr(methods, "methods_pls_role_pipeline_contract", None)
     if not callable(helper):
-        raise RuntimeError("installed dag-ml lacks the n4m.pls_role_pipeline.v1 native controller contract")
+        raise RuntimeError("installed nirs4all-core lacks the n4m.pls_role_pipeline.v1 native controller contract")
     native_contract = helper(copy.deepcopy(profile.base_params))
     if not isinstance(native_contract, Mapping) or not isinstance(native_contract.get("manifest"), Mapping):
         raise RuntimeError("native PLS controller returned an invalid contract")
@@ -191,7 +191,7 @@ def attach_native_pls_phase_controls(contracts: Any, profile: NativePlsPhaseCont
             "operation_id": "hpo:nirs4all.native.pls_phase",
             "study": {
                 "controller_id": "controller:tuner.methods", "study_id": "study:nirs4all.native.pls_phase",
-                "methods_abi": "n4m-abi-2.14", "search_space": {"parameters": copy.deepcopy(list(profile.search_axes))},
+                "backend_abi": "n4m-abi-2.14", "search_space": {"parameters": copy.deepcopy(list(profile.search_axes))},
                 "optimizer": {
                     "sampler": hpo.sampler, "pruner": hpo.pruner, "direction": "minimize", "metric": "rmse",
                     "seed": hpo.seed, "n_startup_trials": hpo.n_startup_trials, "max_resource": 0, "reduction_factor": 0,
@@ -215,7 +215,7 @@ def attach_native_pls_phase_controls(contracts: Any, profile: NativePlsPhaseCont
             operation["study"]["study_id"] = "study:nirs4all.native.pls_fold"
         if hpo.resume_package_json is not None:
             operation["resume_package_json"] = hpo.resume_package_json
-        campaign.setdefault("metadata", {})["methods_hpo_operation"] = operation
+        campaign.setdefault("metadata", {})["native_hpo_operation"] = operation
     return replace(
         contracts,
         request_spec=replace(

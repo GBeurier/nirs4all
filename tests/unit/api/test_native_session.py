@@ -110,7 +110,7 @@ def test_native_environment_selects_the_public_session_paths(
         assert isinstance(contextual, NativeMethodsSession)
 
 
-def test_native_session_binds_the_strict_methods_hpo_operation_once(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_native_session_binds_the_strict_native_hpo_operation_once(monkeypatch: pytest.MonkeyPatch) -> None:
     """Stateful native training forwards only the explicit HPO request."""
 
     result = _Result()

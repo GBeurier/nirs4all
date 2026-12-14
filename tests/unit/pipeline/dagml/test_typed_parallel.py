@@ -50,11 +50,11 @@ def test_parallel_profile_uses_actual_flags_and_exact_resources(monkeypatch: pyt
     spec = replace(spec, n_jobs=workers)
     assert typed_parallel.typed_parallel_execution(spec, {"cpu_threads": 1, "gpu_devices": []}) == {
         "schema_version": 1,
-        "profile": "methods_sequential_cpu_v1",
+        "profile": "sequential_cpu_v1",
         "workers": workers,
         "cpu_threads": 1,
         "gpu_devices": [],
-        "methods_build": {"schema_version": 1, "blas": False, "openmp": False, "cuda": False},
+        "build": {"schema_version": 1, "blas": False, "openmp": False, "cuda": False},
     }
     assert calls == ["actual-build"]
 

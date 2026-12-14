@@ -148,7 +148,7 @@ def test_execute_training_forwards_to_facade_without_contract_reimplementation(
 def test_execute_methods_training_forwards_without_a_python_operator_callback(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    module_name = "_n4a_fake_dag_ml_methods_training"
+    module_name = "nirs4all_core.methods"
     calls: list[tuple[tuple[Any, ...], dict[str, Any]]] = []
     sentinel = object()
 
@@ -162,7 +162,7 @@ def test_execute_methods_training_forwards_without_a_python_operator_callback(
         _fake_module(module_name, execute_methods_training=execute_methods_training),
     )
 
-    result = DagMLNativeClient(module_name).execute_methods_training(
+    result = DagMLNativeClient().execute_methods_training(
         {"request": True},
         {"model:base.x": {"envelope": True}},
         {"relations": True},
@@ -199,7 +199,7 @@ def test_execute_methods_training_forwards_without_a_python_operator_callback(
 def test_execute_methods_terminal_predict_forwards_without_a_callback_or_generic_training(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    module_name = "_n4a_fake_dag_ml_methods_terminal"
+    module_name = "nirs4all_core.methods"
     calls: list[tuple[tuple[Any, ...], dict[str, Any]]] = []
     sentinel = object()
 
@@ -219,7 +219,7 @@ def test_execute_methods_terminal_predict_forwards_without_a_callback_or_generic
         ),
     )
 
-    result = DagMLNativeClient(module_name).execute_methods_cv_refit_terminal_predict(
+    result = DagMLNativeClient().execute_methods_cv_refit_terminal_predict(
         {"request": "strict"},
         {"model:terminal.x": {"envelope": "fit"}},
         {"records": []},
@@ -266,7 +266,7 @@ def test_execute_methods_terminal_predict_forwards_without_a_callback_or_generic
 def test_portable_full_refit_and_v3_replay_forward_without_python_sidecars(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    module_name = "_n4a_fake_dag_ml_methods_v3"
+    module_name = "nirs4all_core.methods"
     calls: list[tuple[str, tuple[Any, ...], dict[str, Any]]] = []
     package = {"schema_version": 2}
     child = {"schema_version": 3}
@@ -288,8 +288,8 @@ def test_portable_full_refit_and_v3_replay_forward_without_python_sidecars(
             replay_loaded_methods_portable_refit_package_v3=replay,
         ),
     )
-    client = DagMLNativeClient(module_name)
-    assert client.module_name == module_name
+    client = DagMLNativeClient()
+    assert client.module_name == "dag_ml"
     assert client.execute_methods_portable_full_refit(
         package,
         {"request": "target"},

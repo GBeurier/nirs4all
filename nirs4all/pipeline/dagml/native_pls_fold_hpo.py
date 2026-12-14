@@ -44,8 +44,8 @@ def normalize_fold_resume_package(value: Any) -> str | None:
     bundle = value.get("execution_bundle")
     if (
         not isinstance(bundle, Mapping)
-        or not isinstance(bundle.get("methods_hpo_fold_state"), Mapping)
-        or bundle.get("methods_hpo_resume_state") is not None
+        or not isinstance(bundle.get("native_fold_hpo_state"), Mapping)
+        or bundle.get("native_hpo_resume_state") is not None
     ):
         raise ValueError("native fold HPO resume_package requires the complete Package V2 fold study ledger")
     try:

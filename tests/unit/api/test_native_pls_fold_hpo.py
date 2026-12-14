@@ -101,7 +101,7 @@ def _result() -> NativeMethodsArchiveRunResult:
         "schema_version": 1,
         "selected_variant_id": "variant:refit.winner",
         "relations": {"records": [{"observation_id": "obs:1", "sample_id": "sample:1", "origin_sample_id": "sample:1"}]},
-        "base_plan": {"campaign": {"metadata": {"methods_hpo_operation": {
+        "base_plan": {"campaign": {"metadata": {"native_hpo_operation": {
             "schema_version": 3, "scope": "fold", "native_profile": PROFILE,
             "parameter_paths": {"n_components": "n_components", "scale": "scale"},
         }}}},
@@ -112,8 +112,8 @@ def _result() -> NativeMethodsArchiveRunResult:
             "resume_state": {"incumbent": {"score": 0.125}},
         },
     }
-    result._native_outcome = {"methods_hpo_fold_state": state, "selected_variant_id": "variant:refit.winner"}
-    result._native_package = {"schema_version": 2, "execution_bundle": {"methods_hpo_fold_state": copy.deepcopy(state)}}
+    result._native_outcome = {"native_fold_hpo_state": state, "selected_variant_id": "variant:refit.winner"}
+    result._native_package = {"schema_version": 2, "execution_bundle": {"native_fold_hpo_state": copy.deepcopy(state)}}
     result._native_package_json = json.dumps(result._native_package)
     return result
 
@@ -138,7 +138,7 @@ def test_public_summary_uses_refit_winner_and_is_an_independent_snapshot() -> No
 @pytest.mark.parametrize("params", [{"n_components": True}, {"n_components": 0}, {"n_components": 1.5}, {"scale": 1}, {"scale": "false"}, {"epochs": 1}])
 def test_fold_winner_projection_cannot_coerce_invalid_public_types(params: dict[str, Any]) -> None:
     result = _result()
-    result._native_outcome["methods_hpo_fold_state"]["refit_scope"]["winner_params"].update(params)
+    result._native_outcome["native_fold_hpo_state"]["refit_scope"]["winner_params"].update(params)
     with pytest.raises(NativeArchiveTrainingError):
         _ = result.tuning_best_params
 
@@ -146,8 +146,8 @@ def test_fold_winner_projection_cannot_coerce_invalid_public_types(params: dict[
 @pytest.mark.parametrize("mutation", ["owner", "scope", "version", "foreign_path", "global_ledger", "selected_variant"])
 def test_fold_projection_rejects_foreign_authority_and_mixed_campaign_ledger(mutation: str) -> None:
     result = _result()
-    state = result._native_outcome["methods_hpo_fold_state"]
-    operation = state["base_plan"]["campaign"]["metadata"]["methods_hpo_operation"]
+    state = result._native_outcome["native_fold_hpo_state"]
+    operation = state["base_plan"]["campaign"]["metadata"]["native_hpo_operation"]
     if mutation == "owner":
         operation["native_profile"] = "foreign.profile.v1"
     elif mutation == "scope":
@@ -157,7 +157,7 @@ def test_fold_projection_rejects_foreign_authority_and_mixed_campaign_ledger(mut
     elif mutation == "foreign_path":
         operation["parameter_paths"]["scale"] = "foreign.scale"
     elif mutation == "global_ledger":
-        result._native_outcome["methods_hpo_resume_state"] = {"incumbent": {"score": 0.0}}
+        result._native_outcome["native_hpo_resume_state"] = {"incumbent": {"score": 0.0}}
     else:
         result._native_outcome["selected_variant_id"] = "variant:outer.winner"
     with pytest.raises(NativeArchiveTrainingError):

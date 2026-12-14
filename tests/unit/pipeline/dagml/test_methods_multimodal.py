@@ -44,7 +44,7 @@ def test_backend_default_clone_serialization_need_no_native_import(monkeypatch: 
     original_import = importlib.import_module
 
     def guard(name: str, *args: Any, **kwargs: Any) -> Any:
-        if name in {"n4m", "nirs4all_core", "dag_ml.multimodal_methods"}:
+        if name in {"n4m", "nirs4all_core", "nirs4all_core.methods.multimodal"}:
             raise AssertionError("declaration loaded an optional native runtime")
         return original_import(name, *args, **kwargs)
 

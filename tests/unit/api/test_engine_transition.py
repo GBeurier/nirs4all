@@ -43,7 +43,7 @@ class _TestWitness:
         self._estimator = estimator
         self._claim = NativeMethodsExecutionClaim(
             schema_version=1,
-            execution_entrypoint="dag_ml.execute_methods_training",
+            execution_entrypoint="nirs4all_core.methods.execute_methods_training",
             execution_mode="methods_callback_free",
             outcome_fingerprint=outcome_fingerprint,
             methods_library_mode="explicit_absolute",
@@ -288,7 +288,7 @@ def test_run_native_routes_strict_methods_hpo_through_the_native_compiler(
         training_outcome_ = {
             "outcome_fingerprint": "b" * 64,
             "selected_variant_id": "hpo:trial:0",
-            "methods_hpo_resume_state": {"schema_version": 1, "checkpoint": {"format": "N4MOPT"}},
+            "native_hpo_resume_state": {"schema_version": 1, "checkpoint": {"format": "N4MOPT"}},
             "score_set": {
                 "schema_version": 2,
                 "selection_metric": "rmse",
@@ -330,13 +330,13 @@ def test_run_native_routes_strict_methods_hpo_through_the_native_compiler(
     assert result.native_selected_variant_id == "hpo:trial:0"
     assert result.native_methods_hpo_resume_state == {"schema_version": 1, "checkpoint": {"format": "N4MOPT"}}
     assert result.hpo_resume_package_json() == '{"schema_version":2,"package_id":"hpo-resume"}'
-    operation = observed["methods_hpo_operation"]
+    operation = observed["native_hpo_operation"]
     assert operation == {
         "operation_id": "hpo:methods",
         "study": {
             "controller_id": "controller:methods.hpo",
             "study_id": "study:nirs4all.native.pls",
-            "methods_abi": "n4m-abi-2.2",
+            "backend_abi": "n4m-abi-2.2",
             "search_space": {
                 "parameters": [
                     {
@@ -368,10 +368,10 @@ def test_run_native_routes_strict_methods_hpo_through_the_native_compiler(
 def test_native_methods_hpo_resume_only_forwards_a_complete_package() -> None:
     """Python carries one signed package; DAG-ML owns all resume validation."""
 
-    from nirs4all.api.native_training import _native_methods_hpo_operation
+    from nirs4all.api.native_training import _native_hpo_operation
 
     package_json = '{"schema_version":2,"package_id":"resume"}'
-    operation = _native_methods_hpo_operation(
+    operation = _native_hpo_operation(
         {
             "engine": "methods-hpo",
             "trials": 4,
@@ -397,10 +397,10 @@ def test_native_methods_hpo_resume_only_forwards_a_complete_package() -> None:
 def test_native_methods_hpo_refuses_free_or_empty_resume_state(
     resume_package_json: object,
 ) -> None:
-    from nirs4all.api.native_training import _native_methods_hpo_operation
+    from nirs4all.api.native_training import _native_hpo_operation
 
     with pytest.raises(TypeError, match="resume_package_json"):
-        _native_methods_hpo_operation(
+        _native_hpo_operation(
             {
                 "engine": "methods-hpo",
                 "trials": 4,
@@ -442,9 +442,9 @@ def test_run_native_refuses_generic_or_partial_tuning_before_execution(
 def test_native_tpe_median_hpo_descriptor_is_closed_and_attested() -> None:
     """TPE/Median is native scheduler configuration, never a Python objective."""
 
-    from nirs4all.api.native_training import _native_methods_hpo_operation
+    from nirs4all.api.native_training import _native_hpo_operation
 
-    operation = _native_methods_hpo_operation(
+    operation = _native_hpo_operation(
         {"engine": "methods-hpo", "trials": 4, "sampler": "tpe", "pruner": "median"},
         seed=51,
     )

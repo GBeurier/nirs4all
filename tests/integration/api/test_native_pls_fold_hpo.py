@@ -13,9 +13,9 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
-import dag_ml
 import numpy as np
 import pytest
+from nirs4all_core import methods
 from sklearn.model_selection import GroupKFold, KFold
 
 import nirs4all
@@ -61,16 +61,16 @@ def _pipeline(*, trials: int = 4, scope: str | None = "fold", splitter: Any = No
 
 
 def _scopes(result: Any) -> list[dict[str, Any]]:
-    state = result._native_outcome["methods_hpo_fold_state"]
-    public_state = dag_ml.methods_hpo_fold_state_from_package(result.tuning_resume_package)
-    assert isinstance(public_state, dag_ml.MethodsFoldHpoState)
+    state = result._native_outcome["native_fold_hpo_state"]
+    public_state = methods.native_fold_hpo_state_from_package(result.tuning_resume_package)
+    assert isinstance(public_state, methods.NativeFoldHpoState)
     assert public_state.to_dict() == state
     snapshot = public_state.to_dict()
     snapshot["outer_scopes"].clear()
     assert public_state.to_dict() == state
-    assert state == result._native_package["execution_bundle"]["methods_hpo_fold_state"]
-    assert not result._native_outcome.get("methods_hpo_resume_state")
-    assert not result._native_package["execution_bundle"].get("methods_hpo_resume_state")
+    assert state == result._native_package["execution_bundle"]["native_fold_hpo_state"]
+    assert not result._native_outcome.get("native_hpo_resume_state")
+    assert not result._native_package["execution_bundle"].get("native_hpo_resume_state")
     summary = result.tuning_scope_results
     assert summary == {"outer_scopes": state["outer_scopes"], "refit_scope": state["refit_scope"]}
     return [*summary["outer_scopes"], summary["refit_scope"]]
@@ -165,7 +165,7 @@ from n4m.roles import RolePipeline
 data = json.loads(sys.stdin.read())
 assert pathlib.Path(lib._name).resolve() == pathlib.Path(sys.argv[1]).resolve()
 # Qualified public Methods wheels retain their exact native version and ABI.
-assert n4m.version() in {"1.2.1+abi.2.14.0", "1.2.1+abi.2.15.0", "1.2.1+abi.2.16.0", "1.2.1+abi.2.17.0", "1.3.2+abi.2.17.0", "1.3.4+abi.2.17.0", "1.5.1+abi.2.24.0"}, "this gate qualifies the selected public ABI 2.14/2.15/2.16/2.17/2.24 runtime"
+assert n4m.version() in {"1.2.1+abi.2.14.0", "1.2.1+abi.2.15.0", "1.2.1+abi.2.16.0", "1.2.1+abi.2.17.0", "1.3.2+abi.2.17.0", "1.3.4+abi.2.17.0", "1.5.1+abi.2.24.0", "1.7.0+abi.2.29.0"}, "this gate qualifies the selected public ABI 2.14/2.15/2.16/2.17/2.24/2.29 runtime"
 X, y = np.asarray(data["X"]), np.asarray(data["y"])
 row_of = {identifier: row for row, identifier in enumerate(data["sample_ids"])}
 def positions(ids): return [row_of[identifier] for identifier in ids]
@@ -285,7 +285,7 @@ def test_exact_inner_folds_scores_outer_oof_and_saved_refit_match_methods_oracle
         assert result._native_outcome["selected_variant_id"] == refit_scope["winner_variant_id"]
         lineage = result._native_outcome["lineage"]
         for scope in scopes:
-            records = [record for record in lineage if record["node_id"] == result._native_outcome["methods_hpo_fold_state"]["target_node_id"]
+            records = [record for record in lineage if record["node_id"] == result._native_outcome["native_fold_hpo_state"]["target_node_id"]
                        and record["phase"] == ("REFIT" if scope["phase"] == "REFIT" else "FIT_CV") and record["fold_id"] == scope["outer_fold_id"]]
             assert records and all(record["params_fingerprint"] == scope["params_fingerprint"] for record in records)
     assert result.native_execution_is_live is False
@@ -367,7 +367,7 @@ def test_complete_checkpoint_rejects_changed_or_swapped_scope_authority(library:
     elif change == "refit":
         options["refit"] = {"scale": True}
     else:
-        scopes = resume["execution_bundle"]["methods_hpo_fold_state"]["outer_scopes"]
+        scopes = resume["execution_bundle"]["native_fold_hpo_state"]["outer_scopes"]
         scopes[0]["resume_state"], scopes[1]["resume_state"] = scopes[1]["resume_state"], scopes[0]["resume_state"]
         # Re-sign only the containing package: scope provenance must still refuse it.
         resume["package_fingerprint"] = tcv1_sha256({key: value for key, value in resume.items() if key != "package_fingerprint"})
@@ -387,7 +387,7 @@ def test_group_grain_is_never_silently_discarded(library: str, change: str, monk
         dataset["groups"] = dataset["groups"][:-1]
     elif change == "kfold_with_groups":
         splitter = KFold(3)
-    monkeypatch.setattr(dag_ml, "execute_methods_training", lambda *_args, **_kwargs: pytest.fail("invalid group contract reached FIT/HPO"))
+    monkeypatch.setattr(methods, "execute_methods_training", lambda *_args, **_kwargs: pytest.fail("invalid group contract reached FIT/HPO"))
     with pytest.raises((ValueError, TypeError), match="group|GroupKFold"):
         _run(_pipeline(splitter=splitter), dataset, library)
 
@@ -395,10 +395,10 @@ def test_group_grain_is_never_silently_discarded(library: str, change: str, monk
 def test_default_campaign_descriptor_history_and_predictions_remain_unchanged(library: str) -> None:
     dataset = _dataset()
     with _run(_pipeline(scope=None), dataset, library) as default, _run(_pipeline(scope="campaign"), dataset, library) as explicit:
-        assert not default._native_outcome.get("methods_hpo_fold_state")
-        assert not explicit._native_outcome.get("methods_hpo_fold_state")
-        assert _resume_state_semantics(default._native_outcome["methods_hpo_resume_state"], library) == _resume_state_semantics(explicit._native_outcome["methods_hpo_resume_state"], library)
-        operation = default._native_outcome["effective_plan"]["campaign"]["metadata"]["methods_hpo_operation"]
+        assert not default._native_outcome.get("native_fold_hpo_state")
+        assert not explicit._native_outcome.get("native_fold_hpo_state")
+        assert _resume_state_semantics(default._native_outcome["native_hpo_resume_state"], library) == _resume_state_semantics(explicit._native_outcome["native_hpo_resume_state"], library)
+        operation = default._native_outcome["effective_plan"]["campaign"]["metadata"]["native_hpo_operation"]
         assert operation["schema_version"] == 2 and "inner_fold_sets" not in operation
         assert default.tuning_best_params == explicit.tuning_best_params
         assert default.tuning_best_value == explicit.tuning_best_value

@@ -170,7 +170,7 @@ def validate_count_space(declaration: Any) -> None:
 def prepare_classification_structure(steps: list[Any], splitter: Any, dataset: Any, spec: DagMLTuningSpec,
                                      run_options: dict[str, Any], native: Any, *, require_space: bool = True) -> dict[str, Any]:
     """Sign Train-only label identities; native validates every actual train scope."""
-    from dag_ml.multimodal_classification import ClassificationTopologyController
+    from nirs4all_core.methods.classification import ClassificationTopologyController
 
     if not isinstance(dataset, MultimodalSpectroDataset):
         raise TypeError("native classification requires the complete typed MultimodalDataset")

@@ -113,7 +113,7 @@ class NativeMethodsArchiveRunResult(RunResult):
         fold_state = self._fold_hpo_state()
         if fold_state is not None:
             winner = fold_state["refit_scope"].get("winner_params")
-            operation = fold_state.get("base_plan", {}).get("campaign", {}).get("metadata", {}).get("methods_hpo_operation", {})
+            operation = fold_state.get("base_plan", {}).get("campaign", {}).get("metadata", {}).get("native_hpo_operation", {})
             paths = operation.get("parameter_paths")
             if (
                 not isinstance(winner, Mapping) or not isinstance(paths, Mapping) or not winner or set(winner) != set(paths)
@@ -124,7 +124,7 @@ class NativeMethodsArchiveRunResult(RunResult):
             ):
                 raise NativeArchiveTrainingError("native fold HPO outcome omitted typed REFIT winner parameters")
             return {f"model.{name}": value for name, value in winner.items()}
-        state = self._native_outcome.get("methods_hpo_resume_state")
+        state = self._native_outcome.get("native_hpo_resume_state")
         if not isinstance(state, Mapping):
             fallback: dict[str, Any] = super().tuning_best_params
             return fallback
@@ -136,7 +136,7 @@ class NativeMethodsArchiveRunResult(RunResult):
         plan = self._native_outcome.get("effective_plan", {})
         campaign = plan.get("campaign", {}) if isinstance(plan, Mapping) else {}
         metadata = campaign.get("metadata", {}) if isinstance(campaign, Mapping) else {}
-        operation = metadata.get("methods_hpo_operation", {}) if isinstance(metadata, Mapping) else {}
+        operation = metadata.get("native_hpo_operation", {}) if isinstance(metadata, Mapping) else {}
         phase_search = isinstance(operation, Mapping) and operation.get("schema_version") == 2
         selected_variant = self._native_outcome.get("selected_variant_id")
         for terminal in terminals:
@@ -194,7 +194,7 @@ class NativeMethodsArchiveRunResult(RunResult):
         """Return native HPO's best score; fold mode reports REFIT inner OOF."""
 
         fold_state = self._fold_hpo_state()
-        state = fold_state["refit_scope"].get("resume_state") if fold_state is not None else self._native_outcome.get("methods_hpo_resume_state")
+        state = fold_state["refit_scope"].get("resume_state") if fold_state is not None else self._native_outcome.get("native_hpo_resume_state")
         if not isinstance(state, Mapping):
             fallback: float | None = super().tuning_best_value
             return fallback
@@ -209,18 +209,18 @@ class NativeMethodsArchiveRunResult(RunResult):
 
         from nirs4all.pipeline.dagml.native_pls_phase_controls import NATIVE_PLS_PHASE_PROFILE
 
-        state = self._native_outcome.get("methods_hpo_fold_state")
+        state = self._native_outcome.get("native_fold_hpo_state")
         if state is None:
             return None
         base = state.get("base_plan") if isinstance(state, Mapping) else None
         campaign = base.get("campaign") if isinstance(base, Mapping) else None
         metadata = campaign.get("metadata") if isinstance(campaign, Mapping) else None
-        operation = metadata.get("methods_hpo_operation") if isinstance(metadata, Mapping) else None
+        operation = metadata.get("native_hpo_operation") if isinstance(metadata, Mapping) else None
         if (
             not isinstance(state, Mapping) or state.get("schema_version") != 1
             or not isinstance(state.get("refit_scope"), Mapping)
             or not isinstance(state.get("outer_scopes"), list) or not state["outer_scopes"]
-            or self._native_outcome.get("methods_hpo_resume_state") is not None
+            or self._native_outcome.get("native_hpo_resume_state") is not None
             or state.get("selected_variant_id") != self._native_outcome.get("selected_variant_id")
             or not isinstance(state["refit_scope"].get("resume_state"), Mapping)
             or not isinstance(operation, Mapping) or operation.get("schema_version") != 3 or operation.get("scope") != "fold"
@@ -248,7 +248,7 @@ class NativeMethodsArchiveRunResult(RunResult):
 
         execution_bundle = self._native_package.get("execution_bundle")
         if not isinstance(execution_bundle, Mapping) or not any(
-            isinstance(execution_bundle.get(name), Mapping) for name in ("methods_hpo_resume_state", "methods_hpo_fold_state")
+            isinstance(execution_bundle.get(name), Mapping) for name in ("native_hpo_resume_state", "native_fold_hpo_state")
         ):
             return None
         package = json.loads(self._native_package_json)
@@ -429,7 +429,7 @@ def run_native_methods_archive(
     if phase_profile is not None:
         from nirs4all.pipeline.dagml.native_pls_phase_controls import attach_native_pls_phase_controls
 
-        contracts = attach_native_pls_phase_controls(contracts, phase_profile, dag_ml, fold_plan=fold_plan)
+        contracts = attach_native_pls_phase_controls(contracts, phase_profile, core.methods, fold_plan=fold_plan)
     elif hpo is not None:
         contracts = _attach_portable_methods_hpo(contracts, hpo)
     prepared = contracts.to_prepared()
@@ -454,7 +454,7 @@ def run_native_methods_archive(
     logger.debug("Native runtime: %s; seed: %d; HPO: %s", methods_library_path, seed, hpo is not None)
     training_result: Any | None = None
     try:
-        training_result = dag_ml.execute_methods_training(
+        training_result = core.methods.execute_methods_training(
             request,
             prepared.data_envelopes,
             prepared.relations,
@@ -523,11 +523,12 @@ def _require_archive_runtime() -> tuple[Any, Any]:
     required_dagml = (
         "compile_pipeline_dsl_artifact_with_controllers",
         "sign_training_request",
-        "execute_methods_training",
     )
     missing = [name for name in required_dagml if not callable(getattr(dag_ml, name, None))]
     if missing:
         raise NativeArchiveTrainingError("installed dag-ml lacks native Archive V2 producer capabilities: " + ", ".join(missing))
+    if not callable(getattr(getattr(core, "methods", None), "execute_methods_training", None)):
+        raise NativeArchiveTrainingError("installed nirs4all-core lacks native Methods training")
     if not callable(getattr(core, "write_native_predictor_package", None)):
         raise NativeArchiveTrainingError("installed nirs4all-core lacks the native Package V2 writer")
     return dag_ml, core
@@ -635,10 +636,10 @@ def _normalize_resume_package_json(value: Any) -> str | None:
         raise TypeError("native Methods HPO resume_package must be a Package V2 mapping")
     execution_bundle = value.get("execution_bundle")
     if not isinstance(execution_bundle, Mapping) or not isinstance(
-        execution_bundle.get("methods_hpo_resume_state"), Mapping
+        execution_bundle.get("native_hpo_resume_state"), Mapping
     ):
         raise NativeMethodsHpoCapabilityError(
-            "native Methods HPO resume_package must be a complete Package V2 with typed methods_hpo_resume_state"
+            "native Methods HPO resume_package must be a complete Package V2 with typed native_hpo_resume_state"
         )
     try:
         return json.dumps(value, allow_nan=False, separators=(",", ":"), sort_keys=True)
@@ -709,14 +710,14 @@ def _attach_portable_methods_hpo(contracts: Any, hpo: _PortableMethodsHpo) -> An
     if not isinstance(generation, dict) or generation.get("dimensions"):
         raise NativeArchiveTrainingError("native Methods HPO requires one unexpanded base variant")
     metadata = campaign.setdefault("metadata", {})
-    if not isinstance(metadata, dict) or "methods_hpo_operation" in metadata:
+    if not isinstance(metadata, dict) or "native_hpo_operation" in metadata:
         raise NativeArchiveTrainingError("native Methods HPO campaign metadata is ambiguous")
-    metadata["methods_hpo_operation"] = {
+    metadata["native_hpo_operation"] = {
         "operation_id": "hpo:nirs4all.native.methods",
         "study": {
             "controller_id": "controller:tuner.methods",
             "study_id": "study:nirs4all.native.methods",
-            "methods_abi": "n4m-abi-2.4",
+            "backend_abi": "n4m-abi-2.4",
             "search_space": {
                 "parameters": [
                     {
@@ -745,7 +746,7 @@ def _attach_portable_methods_hpo(contracts: Any, hpo: _PortableMethodsHpo) -> An
         "parameter_paths": {"n_components": "n_components"},
     }
     if hpo.resume_package_json is not None:
-        metadata["methods_hpo_operation"]["resume_package_json"] = hpo.resume_package_json
+        metadata["native_hpo_operation"]["resume_package_json"] = hpo.resume_package_json
     return replace(
         contracts,
         request_spec=replace(
