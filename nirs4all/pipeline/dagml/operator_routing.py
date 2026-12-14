@@ -94,6 +94,12 @@ def route_operator(
         return cls(**constructor)
     nested = {key: value for key, value in merged.items() if "__" in key} if callable(getattr(cls, "set_params", None)) else {}
     constructor = {key: value for key, value in merged.items() if key not in nested}
+    # A named sklearn Pipeline step is a set_params path even without a
+    # double underscore. Install it before applying its nested parameters.
+    if fqn == "sklearn.pipeline.Pipeline":
+        for name, _ in constructor["steps"]:
+            if name in constructor:
+                nested[name] = constructor.pop(name)
     instance = cls(**_coerce_json_params(cls, constructor))
     if nested:
         defaults = instance.get_params(deep=True)

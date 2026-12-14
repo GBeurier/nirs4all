@@ -729,3 +729,35 @@ def test_forced_first_trial_is_not_a_resume(tmp_path):
     assert len(trials) == 2
     assert trials[0]["params"] == {"n_components": 3}
     result.close()
+
+
+def test_operator_choices_keep_their_own_conditional_parameters(tmp_path):
+    from sklearn.linear_model import Ridge
+    from sklearn.pipeline import Pipeline
+
+    import nirs4all
+    from nirs4all.pipeline.dagml.operator_parameters import decode_constructor_value
+
+    estimator = Pipeline([("est", PLSRegression())])
+    options = {"pls": PLSRegression(), "ridge": Ridge()}
+    params = {
+        "est": {"type": "categorical", "options": options},
+        "est__n_components": {"type": "int", "min": 1, "max": 3, "when": {"est": "pls"}},
+        "est__alpha": {"type": "float_log", "min": 0.1, "max": 3.0, "when": {"est": "ridge"}},
+    }
+    tuning = {"engine": "n4m", "sampler": "tpe", "n_trials": 4, "seed": 42, "approach": "single", "model_params": params}
+    result = nirs4all.run(
+        [KFold(2), {"model": estimator, "finetune_params": tuning}],
+        _data(), workspace_path=tmp_path, save_artifacts=False, save_charts=False, verbose=0,
+    )
+    fitted = result._dagml_refit_artifacts[0]["estimator"]
+    selected = fitted._nirs4all_host_hpo["selected_params"]
+    x, y = _data()
+    train, val = next(ShuffleSplit(1, test_size=0.2, random_state=42).split(x))
+    for trial in fitted._nirs4all_host_hpo["trials"]:
+        candidate = Pipeline([("est", PLSRegression())]).set_params(**decode_constructor_value(trial["params"]))
+        predicted = candidate.fit(x[train], y[train].astype(float)).predict(x[val]).ravel()
+        assert trial["score"] == pytest.approx(np.sqrt(np.mean((predicted - y[val]) ** 2)), rel=1e-6)
+    key = "alpha" if isinstance(fitted.named_steps["est"], Ridge) else "n_components"
+    assert fitted.get_params()[f"est__{key}"] == selected[f"est__{key}"]
+    result.close()

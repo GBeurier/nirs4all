@@ -100,6 +100,11 @@ def _estimator_proposal(model: Any, values: dict[str, Any]) -> dict[str, Any]:
     if not hasattr(model, "get_params"):
         return values
     available = model.get_params(deep=True)
+    # A proposal may replace a pipeline step and configure that new
+    # estimator in the same trial. Resolve paths against the proposed step.
+    for key, candidate in values.items():
+        if key in available and callable(getattr(candidate, "get_params", None)):
+            available.update({f"{key}__{name}": val for name, val in candidate.get_params(deep=True).items()})
     result: dict[str, Any] = {}
 
     def visit(path: str, value: Any) -> None:
@@ -277,6 +282,7 @@ def run_scoped_finetune(
     from .envelope import build_envelope, source_ids
     from .identity import mint_identity
     from .node_runner import run_node
+    from .operator_parameters import decode_constructor_value, encode_constructor_value
     from .resolver import MaterializationResolver
 
     params = validate_host_finetune(config, internal=True)
@@ -472,7 +478,7 @@ def run_scoped_finetune(
                 }
             # Canonical JSON restoration preserves tuple/type-token grammars in
             # configuration; concrete proposed parameters are ordinary JSON.
-            values = cast(dict[str, Any], json.loads(json.dumps(values)))
+            values = cast(dict[str, Any], encode_constructor_value(values))
             if study is not None and params.get("storage") and params.get("n_jobs", 1) != 1:
                 journal = dict(study.user_attrs.get(_NATIVE_PENDING_ATTR) or {})
                 journal[str(index)] = values
@@ -504,7 +510,7 @@ def run_scoped_finetune(
 
     # The source facade is additive; installed dependency stubs may predate it.
     native = importlib.import_module("dag_ml")
-    optimizer_descriptor = json.loads(json.dumps(params))
+    optimizer_descriptor = encode_constructor_value(params)
     if engine == "n4m":
         # The legacy N4M manager accepts n_jobs but evaluates its native
         # ask/tell optimizer serially. Preserve that observable contract.
@@ -581,4 +587,4 @@ def run_scoped_finetune(
         evidence["optimizer"]["study_name"] = study.study_name
     if evidence["selected_trial_index"] != best_trial_number:
         raise RuntimeError("Native selection and optimizer incumbent disagree")
-    return dict(evidence["selected_params"]), evidence
+    return dict(decode_constructor_value(evidence["selected_params"])), evidence

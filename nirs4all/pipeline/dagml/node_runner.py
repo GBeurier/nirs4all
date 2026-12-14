@@ -1430,7 +1430,7 @@ def _resolve_finetune_best_params(
              "training_sample_ids": train_ids, "recipe_fingerprint": recipe_fingerprint,
              "source_names": names, "data_content_fingerprint": data_fingerprint,
              "target_content_fingerprint": _content_fingerprint(y_train),
-             "optimizer_fingerprint": hashlib.sha256(json.dumps(finetune_params, sort_keys=True).encode()).hexdigest()}
+             "optimizer_fingerprint": hashlib.sha256(json.dumps(metadata["nirs4all_finetune_params"], sort_keys=True).encode()).hexdigest()}
     cache_key = ("nirs4all_finetune_best_params", hashlib.sha256(json.dumps(scope, sort_keys=True).encode()).hexdigest())
     cached = model_store.get(cache_key)
     if cached is not None:
