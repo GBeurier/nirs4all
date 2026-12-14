@@ -96,6 +96,14 @@ These settings select the previous pybaselines profiles. Drop copy and rename po
 | `ModPoly` | `preprocessing.baselines.modpoly` | Keep the remaining parameters and set `polyorder=5`, `reference_spectrum='previous'`, `stop_rule='baseline_change'`. |
 | `RollingBall` | `preprocessing.baselines.rolling_ball` | Keep the remaining parameters and set `half_window=50`, `smooth_half_window=50`, `edge_mode='linear_extrapolate'`. |
 
+### Breaking changes to models
+
+Fit the generated `roles.PCR` regressor inside the pipeline. PCA and regression share the same training scope.
+
+| Removed SDK class | Methods ID | Parameter migration |
+| --- | --- | --- |
+| `PCR` | `models.pls.pcr` | Keep n_components. The default becomes 2 with scale_x=True. Use n_components=10 and scale_x=False for the former centered-only profile. |
+
 ### Changed
 
 - Fresh SAPS, mixed-effects, WVC and continuum regression results may

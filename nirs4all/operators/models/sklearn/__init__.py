@@ -17,7 +17,6 @@ from .nlpls import KPLS, NLPLS, KernelPLS
 from .oklmpls import OKLMPLS, IdentityFeaturizer, PolynomialFeaturizer, RBFFeaturizer
 from .opls import OPLS
 from .oplsda import OPLSDA
-from .pcr import PCR
 from .plsda import PLSDA
 from .recursive_pls import RecursivePLS
 from .robust_pls import RobustPLS
@@ -92,7 +91,6 @@ __all__ = [
     "IKPLS",
     "OPLS",
     "OPLSDA",
-    "PCR",
     "MBPLS",
     "DiPLS",
     "SparsePLS",

@@ -548,8 +548,10 @@ workflow from choosing `fusion="intermediate"` on this estimator.
 
 ## Principal component regression
 
-`PCR(n_components=10)` fits PCA on X and ordinary least squares on the
+`roles.PCR()` from `n4m` uses two components and scales X. Use
+`roles.PCR(n_components=10, scale_x=False)` for the previous centered-only profile.
+The estimator fits PCA on X and ordinary least squares on the
 retained scores. It is a useful unsupervised-representation baseline against
 PLS: directions of largest X variance may not be the directions most useful
 for predicting y. Fit both PCA and regression inside each training fold,
-search component count using validation, and retain both fitted objects.
+search component count using validation, and retain the fitted Methods estimator.
