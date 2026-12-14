@@ -23,10 +23,9 @@ Difficulty: ★★★★★
 
 # Standard library imports
 import argparse
-from typing import Any, Optional
 
 # Third-party imports
-import numpy as np
+from sklearn.base import BaseEstimator, TransformerMixin
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.model_selection import ShuffleSplit
 from sklearn.preprocessing import MinMaxScaler
@@ -120,11 +119,22 @@ Create a custom controller by inheriting OperatorController:
             return dataset
 """)
 
-class PrintDatasetInfo:
+class PrintDatasetInfo(TransformerMixin, BaseEstimator):
     """Custom operator that prints dataset information."""
 
     def __init__(self, message: str = "Dataset Info"):
         self.message = message
+
+    def fit(self, X, y=None):
+        """Report the training scope without changing the data."""
+        self.n_features_in_ = X.shape[1]
+        print(f"  [{self.message}] fit X: {X.shape}, y: {None if y is None else y.shape}")
+        return self
+
+    def transform(self, X):
+        """Leave both training and prediction features unchanged."""
+        return X
+
 
 @register_controller
 class PrintDatasetInfoController(OperatorController):
@@ -180,7 +190,11 @@ print("Example 3: Using Custom Controllers")
 print("-" * 60)
 
 print("""
-Use custom operators in pipelines:
+The controller above illustrates the historical registry. Public DAG
+execution requires a reconstructible operator. Here PrintDatasetInfo
+also implements the sklearn transformer interface. This is the interface
+that performs the logging in the public run. For replay in another process,
+put the class in an importable module.
 
     pipeline = [
         PrintDatasetInfo("Before scaling"),
@@ -192,9 +206,9 @@ Use custom operators in pipelines:
 
 # Demonstrate a simple pipeline with custom controller
 
-print("\nRunning pipeline with custom controller:")
+print("\nRunning pipeline with a custom host transformer:")
 result = nirs4all.run(
-    engine="legacy",
+    engine="dag-ml",
     pipeline=[
         PrintDatasetInfo("Data info"),
         MinMaxScaler(),
@@ -509,7 +523,7 @@ class DebugLogController(OperatorController):
         return True
 
 print("DebugLogController registered")
-print("\nUsage in pipeline:")
+print("\nHistorical registry syntax:")
 print('  [DebugLog("After preprocessing"), MinMaxScaler(), ...]')
 
 # =============================================================================

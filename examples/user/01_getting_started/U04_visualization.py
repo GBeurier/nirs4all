@@ -31,7 +31,6 @@ import matplotlib.pyplot as plt
 
 # Third-party imports
 from sklearn.cross_decomposition import PLSRegression
-from sklearn.ensemble import GradientBoostingRegressor, RandomForestRegressor
 from sklearn.linear_model import ElasticNet, Ridge
 from sklearn.model_selection import ShuffleSplit
 from sklearn.preprocessing import MinMaxScaler
@@ -83,7 +82,7 @@ print("\n📋 Training pipeline with 5 models on 2 datasets...")
 
 # Train on multiple datasets for more visualization options
 result = nirs4all.run(
-    engine="legacy",
+    engine="dag-ml",
     pipeline=pipeline,
     dataset=['sample_data/regression', 'sample_data/regression_2'],
     name="VisualizationDemo",

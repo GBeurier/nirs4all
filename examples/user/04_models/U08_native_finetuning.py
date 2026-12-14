@@ -21,10 +21,9 @@ Why use it
 Optuna stays the default engine; nothing here removes it. Drop ``"engine"``
 (or set it to ``"optuna"``) to go back.
 
-The outer ``nirs4all.run(..., engine="legacy")`` selector is explicit because
-adaptive optimizer callbacks currently execute in the direct Python lane. The
-inner ``finetune_params["engine"] = "n4m"`` still delegates every search
-decision to the portable native optimizer.
+The outer ``nirs4all.run`` call selects DAG-ML execution. The inner
+``finetune_params["engine"] = "n4m"`` delegates search decisions to the
+portable native optimizer.
 
 Prerequisites
 -------------
@@ -101,7 +100,7 @@ result_tpe = nirs4all.run(
         },
     ],
     dataset="sample_data/regression",
-    engine="legacy",
+    engine="dag-ml",
     name="n4m-TPE",
     verbose=1,
 )
@@ -141,7 +140,7 @@ result_cmaes = nirs4all.run(
         },
     ],
     dataset="sample_data/regression",
-    engine="legacy",
+    engine="dag-ml",
     name="n4m-CMAES",
     verbose=1,
 )
@@ -181,7 +180,7 @@ result_pruned = nirs4all.run(
         },
     ],
     dataset="sample_data/regression",
-    engine="legacy",
+    engine="dag-ml",
     name="n4m-Pruned",
     verbose=1,
 )
@@ -232,7 +231,7 @@ result_cond = nirs4all.run(
         },
     ],
     dataset="sample_data/regression",
-    engine="legacy",
+    engine="dag-ml",
     name="n4m-Conditional",
     verbose=1,
 )
@@ -284,7 +283,7 @@ result_ops = nirs4all.run(
         },
     ],
     dataset="sample_data/regression",
-    engine="legacy",
+    engine="dag-ml",
     name="OperatorSearch",
     verbose=1,
 )
@@ -317,8 +316,7 @@ Native finetuning = the Optuna DSL + one key:
 
 Same seed + same data -> identical trial sequence in Python, R, MATLAB and WASM.
 Drop "engine" (or set "optuna") to use the Optuna engine instead.
-The surrounding nirs4all run uses engine="legacy" until adaptive callback
-search is supported by the DAG-ML execution lane.
+DAG-ML evaluates each proposal inside its own training scope.
 """)
 
 if __name__ == "__main__":

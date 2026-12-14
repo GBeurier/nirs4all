@@ -40,12 +40,6 @@ from sklearn.preprocessing import MinMaxScaler
 # NIRS4All imports
 import nirs4all
 from nirs4all.operators.transforms import (
-    FirstDerivative,
-)
-from nirs4all.operators.transforms import (
-    MultiplicativeScatterCorrection as MSC,
-)
-from nirs4all.operators.transforms import (
     StandardNormalVariate as SNV,
 )
 from nirs4all.pipeline.config.generator import (
@@ -311,7 +305,7 @@ The generator API works directly with nirs4all.run():
 
 
 result = nirs4all.run(
-    engine="legacy",
+    engine="dag-ml",
     pipeline=[
         MinMaxScaler(),
         ShuffleSplit(n_splits=3, test_size=0.2, random_state=42),

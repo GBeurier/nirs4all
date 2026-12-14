@@ -35,9 +35,8 @@ from sklearn.preprocessing import StandardScaler
 
 # NIRS4All imports
 import nirs4all
-from nirs4all.data.signal_type import SignalType, detect_signal_type
+from nirs4all.data.signal_type import detect_signal_type
 from nirs4all.operators.transforms.signal_conversion import (
-    FractionToPercent,
     FromAbsorbance,
     KubelkaMunk,
     PercentToFraction,
@@ -265,7 +264,7 @@ Signal converters are sklearn-compatible and work in nirs4all pipelines.
 
 # Run with synthetic data
 result_r = nirs4all.run(
-    engine="legacy",
+    engine="dag-ml",
     pipeline=[
         StandardScaler(),
         ShuffleSplit(n_splits=2, random_state=42),
@@ -277,7 +276,7 @@ result_r = nirs4all.run(
 )
 
 result_a = nirs4all.run(
-    engine="legacy",
+    engine="dag-ml",
     pipeline=[
         ToAbsorbance(source_type="reflectance"),
         StandardScaler(),
@@ -290,7 +289,7 @@ result_a = nirs4all.run(
 )
 
 result_km = nirs4all.run(
-    engine="legacy",
+    engine="dag-ml",
     pipeline=[
         KubelkaMunk(source_type="reflectance"),
         StandardScaler(),
@@ -321,7 +320,6 @@ print("""
 Various string aliases are supported for specifying signal types:
 """)
 
-from nirs4all.data.signal_type import normalize_signal_type
 
 aliases = {
     'Absorbance': ['a', 'abs', 'absorbance', 'A'],

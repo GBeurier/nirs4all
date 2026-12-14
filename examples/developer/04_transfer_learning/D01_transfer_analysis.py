@@ -37,7 +37,7 @@ from sklearn.preprocessing import MinMaxScaler, StandardScaler
 
 # NIRS4All imports
 import nirs4all
-from nirs4all.operators.transforms import Detrend, FirstDerivative, SavitzkyGolay, SecondDerivative
+from nirs4all.operators.transforms import Detrend, FirstDerivative
 from nirs4all.operators.transforms import MultiplicativeScatterCorrection as MSC
 from nirs4all.operators.transforms import StandardNormalVariate as SNV
 
@@ -234,7 +234,7 @@ pipeline_transfer = [
 ]
 
 result = nirs4all.run(
-    engine="legacy",
+    engine="dag-ml",
     pipeline=pipeline_transfer,
     dataset="sample_data/regression",
     name="TransferEvaluation",

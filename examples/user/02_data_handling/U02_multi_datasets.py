@@ -37,7 +37,6 @@ from sklearn.preprocessing import MinMaxScaler
 
 # NIRS4All imports
 import nirs4all
-from nirs4all.data.predictions import Predictions
 from nirs4all.operators.transforms import Gaussian, Haar, MultiplicativeScatterCorrection, SavitzkyGolay, StandardNormalVariate
 from nirs4all.visualization.predictions import PredictionAnalyzer
 
@@ -111,7 +110,7 @@ print("Training Pipeline on All Datasets")
 print("-" * 60)
 
 result = nirs4all.run(
-    engine="legacy",
+    engine="dag-ml",
     pipeline=pipeline,
     dataset=data_paths,
     name="MultiDataset",

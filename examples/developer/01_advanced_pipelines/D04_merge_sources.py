@@ -33,7 +33,6 @@ Difficulty: ★★★★☆
 import argparse
 
 # Third-party imports
-import numpy as np
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.feature_selection import VarianceThreshold
 from sklearn.model_selection import ShuffleSplit
@@ -91,7 +90,7 @@ a structured directory format. Each source has its own feature matrix.
 
 # Single source (baseline)
 result_single = nirs4all.run(
-    engine="legacy",
+    engine="dag-ml",
     pipeline=[
         MinMaxScaler(),
         ShuffleSplit(n_splits=3, test_size=0.2, random_state=42),

@@ -32,15 +32,11 @@ import json
 
 # Third-party imports
 from sklearn.cross_decomposition import PLSRegression
-from sklearn.linear_model import ElasticNet, Ridge
 from sklearn.model_selection import ShuffleSplit
 from sklearn.preprocessing import MinMaxScaler
 
 # NIRS4All imports
 import nirs4all
-from nirs4all.operators.transforms import (
-    FirstDerivative,
-)
 from nirs4all.operators.transforms import (
     MultiplicativeScatterCorrection as MSC,
 )
@@ -356,7 +352,7 @@ pipeline = [
 print("Pipeline has: 2 preprocessing × 2 n_components = 4 variants")
 
 result = nirs4all.run(
-    engine="legacy",
+    engine="dag-ml",
     pipeline=pipeline,
     dataset="sample_data/regression",
     name="AdvancedGenerator",

@@ -39,17 +39,11 @@ from nirs4all.operators.transforms import (
     # Baseline augmenters
     LinearBaselineDrift,
     MultiplicativeNoise,
-    PolynomialBaselineDrift,
-    # Basic augmenters
     Rotate_Translate,
-    ScatterSimulationMSC,
     SmoothMagnitudeWarp,
-    Spline_X_Simplification,
-    # Spline-based
     Spline_Y_Perturbations,
     # Wavelength augmenters
     WavelengthShift,
-    WavelengthStretch,
 )
 
 # Parse command-line arguments
@@ -115,7 +109,7 @@ Each original sample generates 'count' augmented samples.
 
 
 result_basic = nirs4all.run(
-    engine="legacy",
+    engine="dag-ml",
     pipeline=[
         # Show original data
         "fold_chart",
@@ -162,7 +156,7 @@ Use special chart keywords to visualize augmentation:
 
 
 result_visual = nirs4all.run(
-    engine="legacy",
+    engine="dag-ml",
     pipeline=[
         {"sample_augmentation": {
             "transformers": [
@@ -210,7 +204,7 @@ split_step = {"split": GroupKFold(n_splits=2), "group": "Sample_ID"}
 
 
 result_balanced = nirs4all.run(
-    engine="legacy",
+    engine="dag-ml",
     pipeline=[
         "fold_chart",
     
@@ -251,10 +245,10 @@ Control augmentation intensity with:
 # Option 1: Fixed target size
 
 result_fixed = nirs4all.run(
-    engine="legacy",
+    engine="dag-ml",
     pipeline=[
         {"sample_augmentation": {
-            "transformers": [Rotate_Translate],
+            "transformers": [Rotate_Translate()],
             "balance": "y",
             "target_size": 30,  # Each class gets exactly 30 samples
             "random_state": 42,
@@ -272,10 +266,10 @@ print(f"   target_size=30 → Result: Accuracy = {100*accuracy_fixed:.1f}%" if n
 # Option 2: Max factor
 
 result_maxfactor = nirs4all.run(
-    engine="legacy",
+    engine="dag-ml",
     pipeline=[
         {"sample_augmentation": {
-            "transformers": [Rotate_Translate],
+            "transformers": [Rotate_Translate()],
             "balance": "y",
             "max_factor": 2.0,  # Max 2x augmentation
             "random_state": 42,
@@ -305,7 +299,7 @@ For regression, use bins to create pseudo-classes for balancing.
 
 
 result_reg_balanced = nirs4all.run(
-    engine="legacy",
+    engine="dag-ml",
     pipeline=[
         "fold_chart",
     
@@ -343,7 +337,7 @@ print("-" * 60)
 
 
 result_comprehensive = nirs4all.run(
-    engine="legacy",
+    engine="dag-ml",
     pipeline=[
         {"sample_augmentation": {
             "transformers": [
@@ -391,7 +385,7 @@ Sample Augmentation Configuration:
 
   Basic Usage:
     {"sample_augmentation": {
-        "transformers": [Rotate_Translate, GaussianAdditiveNoise(sigma=0.01)],
+        "transformers": [Rotate_Translate(), GaussianAdditiveNoise(sigma=0.01)],
         "count": 2,              # Augmented samples per original
         "selection": "random",   # 'random' or 'all'
         "random_state": 42,
@@ -399,7 +393,7 @@ Sample Augmentation Configuration:
 
   Balanced Augmentation:
     {"sample_augmentation": {
-        "transformers": [Rotate_Translate],
+        "transformers": [Rotate_Translate()],
         "balance": "y",           # Balance by target
         "ref_percentage": 1.0,    # Match majority class
         # or: "target_size": 50   # Fixed count per class

@@ -30,17 +30,18 @@ import argparse
 
 # Third-party imports
 from sklearn.cross_decomposition import PLSRegression
-from sklearn.ensemble import GradientBoostingRegressor, RandomForestRegressor
+from sklearn.ensemble import GradientBoostingRegressor, RandomForestRegressor, StackingRegressor
 from sklearn.linear_model import ElasticNet, Ridge
 from sklearn.model_selection import KFold, ShuffleSplit
-from sklearn.preprocessing import MinMaxScaler, StandardScaler
+from sklearn.pipeline import make_pipeline
+from sklearn.preprocessing import MinMaxScaler
 
 # NIRS4All imports
 import nirs4all
-from nirs4all.operators.models import BranchScope, CoverageStrategy, MetaModel, StackingConfig, StackingLevel
-from nirs4all.operators.transforms import FirstDerivative, SavitzkyGolay
+from nirs4all.operators.transforms import FirstDerivative
 from nirs4all.operators.transforms import MultiplicativeScatterCorrection as MSC
 from nirs4all.operators.transforms import StandardNormalVariate as SNV
+from nirs4all.sklearn import NIRSPipeline
 
 # Parse command-line arguments
 parser = argparse.ArgumentParser(description='D05 Meta Stacking Example')
@@ -106,7 +107,7 @@ pipeline_basic = [
 ]
 
 result_basic = nirs4all.run(
-    engine="legacy",
+    engine="dag-ml",
     pipeline=pipeline_basic,
     dataset="sample_data/regression",
     name="MetaModelBasic",
@@ -200,7 +201,7 @@ pipeline_cross = [
 ]
 
 result_cross = nirs4all.run(
-    engine="legacy",
+    engine="dag-ml",
     pipeline=pipeline_cross,
     dataset="sample_data/regression",
     name="CrossBranchStacking",
@@ -244,7 +245,7 @@ pipeline_coverage = [
 ]
 
 result_coverage = nirs4all.run(
-    engine="legacy",
+    engine="dag-ml",
     pipeline=pipeline_coverage,
     dataset="sample_data/regression",
     name="CoverageStrategy",
@@ -289,7 +290,7 @@ pipeline_3level = [
 ]
 
 result_3level = nirs4all.run(
-    engine="legacy",
+    engine="dag-ml",
     pipeline=pipeline_3level,
     dataset="sample_data/regression",
     name="ThreeLevelStacking",
@@ -308,25 +309,25 @@ print("Example 6: Stacking with Feature Augmentation")
 print("-" * 60)
 
 print("""
-Combine original features with stacked predictions:
-
-    {"merge": {"predictions": [0, 1], "include_original": True}}
-
-The meta-model sees both base predictions AND original features.
+Use a sklearn StackingRegressor with passthrough=True for the
+original features plus OOF predictions. Each base learner fits its
+preprocessing on its own training rows. DAG-ML owns the outer folds.
 """)
 
 pipeline_augmented_stacking = [
-    MinMaxScaler(),
     KFold(n_splits=3, shuffle=True, random_state=42),
-    {"branch": {
-        "pls": [SNV(), PLSRegression(n_components=5)],
-        "rf": [RandomForestRegressor(n_estimators=50, random_state=42)],
-    }},
-    {"merge": {"predictions": [0, 1], "include_original": True}},
-    {"model": Ridge(alpha=0.1), "name": "AugmentedMeta"},
+    {"model": StackingRegressor(
+        estimators=[
+            ("pls", make_pipeline(MinMaxScaler(), SNV(), PLSRegression(n_components=5))),
+            ("rf", RandomForestRegressor(n_estimators=50, random_state=42)),
+        ],
+        final_estimator=Ridge(alpha=0.1),
+        cv=3,
+        passthrough=True,
+    ), "name": "AugmentedMeta"},
 ]
 result_augmented = nirs4all.run(
-    engine="legacy",
+    engine="dag-ml",
     pipeline=pipeline_augmented_stacking,
     dataset="sample_data/regression",
     name="OriginalFeaturesStacking",
@@ -334,14 +335,12 @@ result_augmented = nirs4all.run(
     save_charts=args.plots or args.show,
     plots_visible=args.show,
 )
-augmented_meta = [entry for entry in result_augmented.predictions.iter_entries()
-                  if entry.get("model_name") == "AugmentedMeta"]
-assert augmented_meta
-assert any(str(entry.get("fold_id")) == "final" for entry in augmented_meta)
-assert all(entry.get("n_features") == augmented_meta[0]["n_features"] for entry in augmented_meta)
-print(f"Augmented meta-model: {augmented_meta[0]['n_features']} features; CV and final refit executed")
+fitted_stack = NIRSPipeline.from_result(result_augmented).model_
+assert fitted_stack.final_estimator_.n_features_in_ == fitted_stack.n_features_in_ + 2
+print(f"Augmented stack RMSECV: {result_augmented.cv_best_score:.4f}")
 
 # =============================================================================
+
 # Section 7: Multi-Dataset Stacking Concept
 # =============================================================================
 print("\n" + "-" * 60)
@@ -432,7 +431,7 @@ pipeline_heterogeneous = [
 ]
 
 result_heterogeneous = nirs4all.run(
-    engine="legacy",
+    engine="dag-ml",
     pipeline=pipeline_heterogeneous,
     dataset="sample_data/regression",
     name="HeterogeneousStacking",

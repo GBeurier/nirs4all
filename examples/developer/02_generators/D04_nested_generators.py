@@ -33,15 +33,12 @@ from typing import Any
 
 # Third-party imports
 from sklearn.cross_decomposition import PLSRegression
-from sklearn.ensemble import RandomForestRegressor
-from sklearn.linear_model import Ridge
 from sklearn.model_selection import ShuffleSplit
-from sklearn.preprocessing import MinMaxScaler, StandardScaler
+from sklearn.preprocessing import MinMaxScaler
 
 # NIRS4All imports
 import nirs4all
-from nirs4all.operators.transforms import Detrend, FirstDerivative, SavitzkyGolay, SecondDerivative
-from nirs4all.operators.transforms import MultiplicativeScatterCorrection as MSC
+from nirs4all.operators.transforms import FirstDerivative
 from nirs4all.operators.transforms import StandardNormalVariate as SNV
 from nirs4all.pipeline.config.generator import (
     count_combinations,
@@ -296,7 +293,7 @@ print("  Option 1: SNV only")
 print("  Option 2: SNV → FirstDerivative")
 
 result = nirs4all.run(
-    engine="legacy",
+    engine="dag-ml",
     pipeline=pipeline,
     dataset="sample_data/regression",
     name="NestedGenerator",

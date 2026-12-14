@@ -49,7 +49,6 @@ from sklearn.preprocessing import MinMaxScaler, StandardScaler
 # NIRS4All imports
 import nirs4all
 from nirs4all.operators.transforms import (
-    Detrend,
     FirstDerivative,
     StandardNormalVariate,
 )
@@ -137,7 +136,7 @@ pipeline_stacking = [
 ]
 
 result_stacking = nirs4all.run(
-    engine="legacy",
+    engine="dag-ml",
     pipeline=pipeline_stacking,
     dataset="sample_data/regression",
     name="StackingReg",
@@ -169,7 +168,7 @@ voting_regressor = VotingRegressor(
 
 
 result_voting = nirs4all.run(
-    engine="legacy",
+    engine="dag-ml",
     pipeline=[
         MinMaxScaler(),
         StandardNormalVariate(),
@@ -221,7 +220,7 @@ Stacking for classification with Logistic Regression meta-learner.
 
 
     result_stacking_clf = nirs4all.run(
-        engine="legacy",
+        engine="dag-ml",
         pipeline=[
             StandardScaler(),
             StandardNormalVariate(),
@@ -273,7 +272,7 @@ VotingClassifier supports:
 
 
     result_voting_clf = nirs4all.run(
-        engine="legacy",
+        engine="dag-ml",
         pipeline=[
             StandardScaler(),
             StandardNormalVariate(),
@@ -328,7 +327,7 @@ Customize ensemble parameters:
 
 
     result_custom = nirs4all.run(
-        engine="legacy",
+        engine="dag-ml",
         pipeline=[
             MinMaxScaler(),
             StandardNormalVariate(),

@@ -132,7 +132,7 @@ print("Training Pipeline")
 print("-" * 60)
 
 result = nirs4all.run(
-    engine="legacy",
+    engine="dag-ml",
     pipeline=pipeline,
     dataset='sample_data/multi',
     name="MultiSource",
@@ -195,42 +195,21 @@ print("\n" + "-" * 60)
 print("Model Reuse Demo")
 print("-" * 60)
 
-# Get the best model
-best_list = predictions.top(n=1, rank_partition="test")
-assert isinstance(best_list, list)
-best_prediction = best_list[0]
-model_id = best_prediction['id']
+# Replay the validation-selected model on the same held-out sources.
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
-print(f"Best model: {best_prediction['model_name']} (id: {model_id})")
-reference_predictions = best_prediction['y_pred'][:5].flatten()
-print(f"Reference predictions (first 5): {reference_predictions}")
+reference_predictions = np.asarray(result.best["y_pred"]).ravel()
+test_dataset = dataset_config.get_dataset_at(0)
+test_features = test_dataset.x({"partition": "test"}, layout="2d")
+with TemporaryDirectory() as output:
+    archive = result.export(Path(output) / "multi-source.n4a")
+    reuse_predictions = nirs4all.predict(archive, test_features, verbose=0).y_pred
 
-# Predict using saved model ID
-from nirs4all.pipeline import PipelineRunner
-
-predictor = PipelineRunner(
-    workspace_path=workspace_path,
-    save_artifacts=False,
-    save_charts=False,
-    verbose=0,
-)
-test_dataset = DatasetConfigs({
-    'X_test': [
-        'sample_data/multi/Xval_1.csv.gz',
-        'sample_data/multi/Xval_2.csv.gz',
-        'sample_data/multi/Xval_3.csv.gz'
-    ]
-})
-
-print("\nPredicting with saved model...")
-reuse_predictions, _ = predictor.predict(model_id, test_dataset, verbose=0)
-assert isinstance(reuse_predictions, np.ndarray)
-reuse_array = reuse_predictions[:5].flatten()
-print(f"Reuse predictions (first 5): {reuse_array}")
-
-# Verify match
-is_identical = np.allclose(reuse_array, reference_predictions)
-print(f"Predictions match: {'✓ YES' if is_identical else '✗ NO'}")
+reuse_array = np.asarray(reuse_predictions).ravel()
+print(f"Reference predictions (first 5): {reference_predictions[:5]}")
+print(f"Reuse predictions (first 5): {reuse_array[:5]}")
+np.testing.assert_allclose(reuse_array, reference_predictions, rtol=1e-5, atol=1e-5)
 
 # =============================================================================
 # Summary

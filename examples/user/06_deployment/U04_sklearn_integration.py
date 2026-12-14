@@ -30,14 +30,14 @@ from pathlib import Path
 # Third-party imports
 import numpy as np
 from sklearn.cross_decomposition import PLSRegression
-from sklearn.metrics import mean_squared_error, r2_score
+from sklearn.metrics import mean_squared_error
 from sklearn.model_selection import ShuffleSplit
 from sklearn.preprocessing import MinMaxScaler
 
 # NIRS4All imports
 import nirs4all
 from nirs4all.data import DatasetConfigs
-from nirs4all.operators.transforms import SavitzkyGolay, StandardNormalVariate
+from nirs4all.operators.transforms import StandardNormalVariate
 from nirs4all.sklearn import NIRSPipeline
 
 # Parse command-line arguments
@@ -87,7 +87,7 @@ Train with nirs4all.run(), wrap with NIRSPipeline.from_result().
 
 # Train
 result = nirs4all.run(
-    engine="legacy",
+    engine="dag-ml",
     pipeline=[
         MinMaxScaler(),
         StandardNormalVariate(),

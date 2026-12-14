@@ -7,7 +7,7 @@ models to new data.
 
 This tutorial covers:
 
-* Retrain modes: full, transfer, finetune
+* Full and transfer retraining, and checking finetune support
 * Practical retraining workflows
 * When to use each mode
 
@@ -57,7 +57,7 @@ nirs4all.retrain() provides different modes for model adaptation:
   ───────────┼─────────────────────────────────────────
   'full'     │ Retrain entire pipeline from scratch
   'transfer' │ Freeze preprocessing, retrain model
-  'finetune' │ Fine-tune model with lower learning rate
+  'finetune' │ Continue trained weights (unsupported)
 
 Each mode suits different scenarios.
 """)
@@ -72,7 +72,7 @@ print("-" * 60)
 
 # Train and save
 result = nirs4all.run(
-    engine="legacy",
+    engine="dag-ml",
     pipeline=[
         MinMaxScaler(),
         ShuffleSplit(n_splits=3, test_size=0.2, random_state=42),
@@ -116,7 +116,7 @@ Use when: Completely new dataset with different distribution.
 
 # Retrain on same data (demonstration)
 result_full = nirs4all.retrain(
-    engine="legacy",
+    engine="dag-ml",
     source=result.best,
     data="sample_data/regression",
     mode='full',
@@ -145,7 +145,7 @@ Use when: New instrument, similar samples.
 """)
 
 result_transfer = nirs4all.retrain(
-    engine="legacy",
+    engine="dag-ml",
     source=result.best,
     data="sample_data/regression",
     mode='transfer',
@@ -163,28 +163,16 @@ print("Example 4: Finetune Mode")
 print("-" * 60)
 
 print("""
-mode='finetune' uses trained model as starting point.
-Use when: Similar domain, want to adapt slightly.
-
-    Preprocessing   │ Model
-    ────────────────┼──────────────
-    FROZEN          │ FINE-TUNED
-    (keep learned)  │ (start from
-                    │  trained weights)
-
-For neural networks, uses lower learning rate.
+Continuing from fitted weights requires a training controller that can
+resume the fitted model. The general DAG retrainer can refit a new
+estimator, so check the requested mode before opening any data.
 """)
 
-result_finetune = nirs4all.retrain(
-    engine="legacy",
-    source=result.best,
-    data="sample_data/regression",
-    mode='finetune',
-    verbose=1
-)
+from nirs4all.api.retrain import retrain_preflight
 
-print(f"\nFinetune: RMSE = {result_finetune.best_rmse:.4f}")
-print("  Model fine-tuned from trained weights")
+decision = retrain_preflight(mode="finetune", engine="dag-ml")
+assert not decision.executable
+print(f"Finetune unavailable: {decision.reason}")
 
 # =============================================================================
 # Section 5: Retrain from Exported Bundle
@@ -207,7 +195,7 @@ This is useful for sharing models between teams.
 
 # Retrain from the exported bundle
 result_from_bundle = nirs4all.retrain(
-    engine="legacy",
+    engine="dag-ml",
     source=str(export_path),
     data="sample_data/regression",
     mode='transfer',
@@ -240,7 +228,7 @@ print("""
      Yes
       │
       ▼
-  Minor updates? ────Yes───▶ mode='finetune'
+  Need warm start? ──Yes───▶ check retrain_preflight
       │
       No
       │
@@ -273,7 +261,7 @@ Keeps preprocessing, uses different model.
 from sklearn.ensemble import RandomForestRegressor
 
 result_new_model = nirs4all.retrain(
-    engine="legacy",
+    engine="dag-ml",
     source=result.best,
     data="sample_data/regression",
     mode='transfer',
@@ -299,7 +287,7 @@ print("""
 ├────────────┼─────────────┼─────────────┼────────────────────────┤
 │ full       │ Retrain     │ Retrain     │ New domain/instrument  │
 │ transfer   │ Frozen      │ Retrain     │ Same preproc works     │
-│ finetune   │ Frozen      │ Fine-tune   │ Minor adaptation       │
+│ finetune   │ Unavailable │ Unavailable │ Check preflight        │
 └────────────┴─────────────┴─────────────┴────────────────────────┘
 """)
 
@@ -313,14 +301,14 @@ print("""
 What we learned:
 1. 'full' mode: Complete retrain from scratch
 2. 'transfer' mode: Keep preprocessing, retrain model
-3. 'finetune' mode: Start from trained weights
+3. Use preflight to detect unsupported weight continuation
 4. new_model: Replace model during retrain
 
 Key function:
     nirs4all.retrain(
         source=result.best,  # or "exports/model.n4a"
         data="new_data/",
-        mode='transfer'|'full'|'finetune',
+        mode='transfer'|'full',
         new_model=...,  # Optional model replacement
     )
 

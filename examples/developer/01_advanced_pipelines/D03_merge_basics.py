@@ -35,17 +35,17 @@ import argparse
 
 # Third-party imports
 from sklearn.cross_decomposition import PLSRegression
-from sklearn.ensemble import RandomForestRegressor
+from sklearn.ensemble import RandomForestRegressor, StackingRegressor
 from sklearn.linear_model import Ridge
 from sklearn.model_selection import ShuffleSplit
-from sklearn.preprocessing import MinMaxScaler
+from sklearn.pipeline import make_pipeline, make_union
+from sklearn.preprocessing import FunctionTransformer, MinMaxScaler
 
 # NIRS4All imports
 import nirs4all
 from nirs4all.operators.transforms import FirstDerivative, SavitzkyGolay
 from nirs4all.operators.transforms import MultiplicativeScatterCorrection as MSC
 from nirs4all.operators.transforms import StandardNormalVariate as SNV
-from nirs4all.visualization.predictions import PredictionAnalyzer
 
 # Parse command-line arguments
 parser = argparse.ArgumentParser(description='D03 Merge Basics Example')
@@ -97,19 +97,18 @@ Use case: Combine multiple preprocessing views into one feature space.
 """)
 
 pipeline_feature_merge = [
-    MinMaxScaler(),
     ShuffleSplit(n_splits=3, test_size=0.2, random_state=42),
     {"branch": {
-        "snv": [SNV()],
-        "msc": [MSC()],
-        "derivative": [FirstDerivative()],
+        "snv": [MinMaxScaler(), SNV()],
+        "msc": [MinMaxScaler(), MSC()],
+        "derivative": [MinMaxScaler(), FirstDerivative()],
     }},
-    {"merge": "features"},  # Concatenate X from all branches
-    PLSRegression(n_components=5),  # Train on merged features
+    {"merge": "features"},
+    {"model": PLSRegression(n_components=5)},
 ]
 
 result_feature = nirs4all.run(
-    engine="legacy",
+    engine="dag-ml",
     pipeline=pipeline_feature_merge,
     dataset="sample_data/regression",
     name="FeatureMerge",
@@ -158,7 +157,7 @@ pipeline_prediction_merge = [
 ]
 
 result_prediction = nirs4all.run(
-    engine="legacy",
+    engine="dag-ml",
     pipeline=pipeline_prediction_merge,
     dataset="sample_data/regression",
     name="PredictionMerge",
@@ -178,28 +177,27 @@ print("Example 3: Mixed Merging")
 print("-" * 60)
 
 print("""
-Mixed merging selects features from some branches and predictions from others:
-
-    {"merge": {"features": [0, 1], "predictions": [2]}}
-
-Branch 0-1 contribute X features, Branch 2 contributes predictions.
+The DAG profile does not admit a mixed features/predictions merge.
+Here a sklearn stack passes the original spectra to its final Ridge
+alongside the out-of-fold predictions from two spectral preprocessing
+chains. DAG-ML evaluates this host estimator on the outer folds.
 """)
 
 pipeline_mixed_merge = [
-    MinMaxScaler(),
     ShuffleSplit(n_splits=3, test_size=0.2, random_state=42),
-    {"branch": [
-        [SNV()],  # Branch 0
-        [MSC()],  # Branch 1
-        [FirstDerivative(), PLSRegression(n_components=5)],  # Branch 2
-    ]},
-    # Features from branches 0-1, predictions from branch 2
-    {"merge": {"features": [0, 1], "predictions": [2]}},
-    Ridge(alpha=0.1),
+    {"model": StackingRegressor(
+        estimators=[
+            ("snv", make_pipeline(MinMaxScaler(), SNV(), Ridge())),
+            ("msc", make_pipeline(MinMaxScaler(), MSC(), Ridge())),
+        ],
+        final_estimator=Ridge(alpha=0.1),
+        passthrough=True,
+        cv=3,
+    )},
 ]
 
 result_mixed = nirs4all.run(
-    engine="legacy",
+    engine="dag-ml",
     pipeline=pipeline_mixed_merge,
     dataset="sample_data/regression",
     name="MixedMerge",
@@ -218,29 +216,20 @@ print("Example 4: Per-Branch Selection")
 print("-" * 60)
 
 print("""
-Select specific branches by index:
-
-    {"merge": {"features": [0, 2]}}  # Select branches 0 and 2
-
-Unselected branches are discarded.
+Select the desired bodies before constructing the feature merge.
+The two selected branches retain their declared order.
 """)
 
+choices = [SNV(), MSC(), SavitzkyGolay(window_length=11, polyorder=2), FirstDerivative()]
 pipeline_selection = [
-    MinMaxScaler(),
     ShuffleSplit(n_splits=3, test_size=0.2, random_state=42),
-    {"branch": [
-        [SNV()],      # Branch 0: snv
-        [MSC()],      # Branch 1: msc
-        [SavitzkyGolay(window_length=11, polyorder=2)],  # Branch 2: savgol
-        [FirstDerivative()],  # Branch 3: derivative
-    ]},
-    # Only use branches 0 (snv) and 3 (derivative), discard msc and savgol
-    {"merge": {"features": [0, 3]}},
-    PLSRegression(n_components=5),
+    {"branch": [[MinMaxScaler(), choices[i]] for i in (0, 3)]},
+    {"merge": "features"},
+    {"model": PLSRegression(n_components=5)},
 ]
 
 result_selection = nirs4all.run(
-    engine="legacy",
+    engine="dag-ml",
     pipeline=pipeline_selection,
     dataset="sample_data/regression",
     name="BranchSelection",
@@ -259,28 +248,21 @@ print("Example 5: Aggregation Instead of Concatenation")
 print("-" * 60)
 
 print("""
-Instead of concatenating features, aggregate them:
-
-    {"merge": {"features": "all", "aggregation": "mean"}}
-
-Aggregation options: "mean", "median", "std", "min", "max"
+Mean prediction fusion fits a separate regressor for each branch
+and averages the predictions for matching sample identities.
 """)
 
 pipeline_aggregation = [
-    MinMaxScaler(),
     ShuffleSplit(n_splits=3, test_size=0.2, random_state=42),
-    {"branch": {
-        "snv": [SNV()],
-        "msc": [MSC()],
-        "derivative": [FirstDerivative()],
-    }},
-    # Average features across branches instead of concatenating
-    {"merge": {"features": "all", "aggregation": "mean"}},
-    PLSRegression(n_components=5),
+    {"branch": [
+        [MinMaxScaler(), transform, {"model": PLSRegression(n_components=5)}]
+        for transform in (SNV(), MSC(), FirstDerivative())
+    ]},
+    {"merge": "mean"},
 ]
 
 result_aggregation = nirs4all.run(
-    engine="legacy",
+    engine="dag-ml",
     pipeline=pipeline_aggregation,
     dataset="sample_data/regression",
     name="FeatureAggregation",
@@ -289,7 +271,7 @@ result_aggregation = nirs4all.run(
     plots_visible=args.show
 )
 
-print(f"\nAggregated feature merge: {result_aggregation.num_predictions}")
+print(f"\nMean prediction fusion: {result_aggregation.num_predictions}")
 
 # =============================================================================
 # Section 6: Nested Branching with Sequential Merges
@@ -299,37 +281,23 @@ print("Example 6: Nested Branching with Sequential Merges")
 print("-" * 60)
 
 print("""
-Multiple branch-merge cycles enable complex architectures:
-
-    branch → process → merge → branch → process → merge
-
-Each merge exits the current branch level.
+A sklearn FeatureUnion concatenates two transforms within each base
+model. DAG-ML assembles their out-of-fold predictions for the meta-model.
 """)
 
 pipeline_nested = [
     MinMaxScaler(),
     ShuffleSplit(n_splits=3, test_size=0.2, random_state=42),
-
-    # First branching: preprocessing exploration
     {"branch": {
-        "snv": [SNV()],
-        "msc": [MSC()],
+        "pls": [make_union(SNV(), MSC()), {"model": PLSRegression(n_components=5)}],
+        "ridge": [make_union(SNV(), MSC()), {"model": Ridge(alpha=1.0)}],
     }},
-    {"merge": "features"},  # Exit first branch level
-
-    # Second branching: model comparison
-    {"branch": {
-        "pls": [PLSRegression(n_components=5)],
-        "ridge": [Ridge(alpha=1.0)],
-    }},
-    {"merge": "predictions"},  # Stack model predictions
-
-    # Final meta-model
-    Ridge(alpha=0.1),
+    {"merge": "predictions"},
+    {"model": Ridge(alpha=0.1)},
 ]
 
 result_nested = nirs4all.run(
-    engine="legacy",
+    engine="dag-ml",
     pipeline=pipeline_nested,
     dataset="sample_data/regression",
     name="NestedBranching",
@@ -348,26 +316,23 @@ print("Example 7: Merge with Original Features")
 print("-" * 60)
 
 print("""
-Combine branch features with original (pre-branch) features:
-
-    {"merge": {"features": "all", "include_original": True}}
-
-Useful for preserving raw spectral data alongside preprocessed views.
+Keep the scaled spectrum via an explicit identity transform.
+The remaining branches compute SNV and first derivative features.
 """)
 
 pipeline_with_original = [
-    MinMaxScaler(),
     ShuffleSplit(n_splits=3, test_size=0.2, random_state=42),
     {"branch": {
-        "snv": [SNV()],
-        "derivative": [FirstDerivative()],
+        "original": [MinMaxScaler(), FunctionTransformer()],
+        "snv": [MinMaxScaler(), SNV()],
+        "derivative": [MinMaxScaler(), FirstDerivative()],
     }},
-    {"merge": {"features": "all", "include_original": True}},
-    PLSRegression(n_components=5),
+    {"merge": "features"},
+    {"model": PLSRegression(n_components=5)},
 ]
 
 result_with_original = nirs4all.run(
-    engine="legacy",
+    engine="dag-ml",
     pipeline=pipeline_with_original,
     dataset="sample_data/regression",
     name="MergeWithOriginal",
@@ -432,11 +397,11 @@ print("""
 What we learned:
 1. "features" merge: horizontal concatenation of X matrices
 2. "predictions" merge: collect OOF predictions for stacking
-3. Mixed merge: select features/predictions per branch
+3. Mix original features and OOF predictions with sklearn passthrough
 4. Per-branch selection: filter branches by name or index
-5. Aggregation: mean/median/etc. instead of concatenation
-6. Nested branching: multiple branch-merge cycles
-7. include_original: preserve pre-branch features
+5. Mean fusion of sample-aligned predictions
+6. Nested preprocessing with FeatureUnion and prediction stacking
+7. Identity branch to preserve pre-branch features
 8. "concat" merge: reassemble samples from separation branches
 
 Key concepts:

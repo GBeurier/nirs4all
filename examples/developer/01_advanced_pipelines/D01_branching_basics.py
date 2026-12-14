@@ -77,14 +77,13 @@ print("-" * 60)
 # The simplest form of branching uses a list of lists
 # Each inner list defines the steps for one branch
 pipeline_basic = [
-    MinMaxScaler(),  # Shared preprocessing - applied once
+    MinMaxScaler(),  # Fold-local preprocessing for every branch
     ShuffleSplit(n_splits=3, test_size=0.2, random_state=42),
     {"branch": [
-        [SNV()],              # Branch 0: SNV preprocessing
-        [MSC()],              # Branch 1: MSC preprocessing
-        [FirstDerivative()],  # Branch 2: First derivative
+        [SNV(), {"model": PLSRegression(n_components=5)}],              # Branch 0: SNV preprocessing
+        [MSC(), {"model": PLSRegression(n_components=5)}],              # Branch 1: MSC preprocessing
+        [FirstDerivative(), {"model": PLSRegression(n_components=5)}],  # Branch 2: First derivative
     ]},
-    PLSRegression(n_components=5),  # Executes on EACH branch
 ]
 
 print("Pipeline structure:")
@@ -94,7 +93,7 @@ print("  3. Branch: [SNV | MSC | FirstDerivative]")
 print("  4. PLSRegression (runs 3 times, once per branch)")
 
 result_basic = nirs4all.run(
-    engine="legacy",
+    engine="dag-ml",
     pipeline=pipeline_basic,
     dataset="sample_data/regression",
     name="BasicBranching",
@@ -123,16 +122,15 @@ pipeline_named = [
     MinMaxScaler(),
     ShuffleSplit(n_splits=3, test_size=0.2, random_state=42),
     {"branch": {
-        "snv": [SNV()],
-        "msc": [MSC()],
-        "savgol": [SavitzkyGolay(window_length=11, polyorder=2)],
-        "derivative": [FirstDerivative()],
+        "snv": [SNV(), {"model": PLSRegression(n_components=5)}],
+        "msc": [MSC(), {"model": PLSRegression(n_components=5)}],
+        "savgol": [SavitzkyGolay(window_length=11, polyorder=2), {"model": PLSRegression(n_components=5)}],
+        "derivative": [FirstDerivative(), {"model": PLSRegression(n_components=5)}],
     }},
-    PLSRegression(n_components=5),
 ]
 
 result_named = nirs4all.run(
-    engine="legacy",
+    engine="dag-ml",
     pipeline=pipeline_named,
     dataset="sample_data/regression",
     name="NamedBranches",
@@ -151,24 +149,19 @@ print("Example 3: Generator-Based Branching")
 print("-" * 60)
 
 print("""
-Use _or_ generators inside branches for dynamic branch creation.
+Use an _or_ generator for preprocessing candidates with a shared estimator.
 This is useful when comparing many preprocessing options.
 """)
 
 pipeline_generator = [
     MinMaxScaler(),
     ShuffleSplit(n_splits=3, test_size=0.2, random_state=42),
-    {"branch": {"_or_": [
-        SNV(),
-        MSC(),
-        FirstDerivative(),
-        SecondDerivative(),
-    ]}},
-    PLSRegression(n_components=5),
+    {"_or_": [SNV(), MSC(), FirstDerivative(), SecondDerivative()]},
+    {"model": PLSRegression(n_components=5)},
 ]
 
 result_generator = nirs4all.run(
-    engine="legacy",
+    engine="dag-ml",
     pipeline=pipeline_generator,
     dataset="sample_data/regression",
     name="GeneratorBranches",
@@ -177,7 +170,7 @@ result_generator = nirs4all.run(
     plots_visible=args.show
 )
 
-print(f"\nBranches from generator: {result_generator.predictions.get_unique_values('branch_name')}")
+print(f"\nGenerated configurations: {result_generator.predictions.get_unique_values('config_name')}")
 
 # =============================================================================
 # Section 4: Multi-Step Branches with Y Processing
@@ -197,21 +190,23 @@ pipeline_multistep = [
         "snv_scaled_y": [
             SNV(),
             {"y_processing": StandardScaler()},  # Branch-specific Y scaling
+            {"model": PLSRegression(n_components=5)},
         ],
         "msc_raw_y": [
             MSC(),
             # No Y processing - uses numeric targets directly
+            {"model": PLSRegression(n_components=5)},
         ],
         "derivative_savgol": [
             FirstDerivative(),
             SavitzkyGolay(window_length=11, polyorder=2),
+            {"model": PLSRegression(n_components=5)},
         ],
     }},
-    PLSRegression(n_components=5),
 ]
 
 result_multistep = nirs4all.run(
-    engine="legacy",
+    engine="dag-ml",
     pipeline=pipeline_multistep,
     dataset="sample_data/regression",
     name="MultiStepBranches",
@@ -246,7 +241,7 @@ pipeline_in_branch = [
 ]
 
 result_in_branch = nirs4all.run(
-    engine="legacy",
+    engine="dag-ml",
     pipeline=pipeline_in_branch,
     dataset="sample_data/regression",
     name="InBranchModels",
@@ -288,9 +283,8 @@ pipeline_separation = [
     # Each unique farm value creates a separate branch
     {"branch": {
         "by_metadata": "farm",  # Each farm gets its own branch
-        "steps": [SNV()],       # Same preprocessing for all
+        "steps": [SNV(), {"model": PLSRegression(n_components=5)}],       # Same preprocessing for all
     }},
-    PLSRegression(n_components=5),  # Trains separate model per farm
 ]
 
 print("""Pipeline structure:

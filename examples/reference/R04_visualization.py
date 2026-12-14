@@ -47,7 +47,7 @@ from sklearn.model_selection import ShuffleSplit  # noqa: E402
 from sklearn.preprocessing import MinMaxScaler  # noqa: E402
 
 result = nirs4all.run(
-    engine="legacy",
+    engine="dag-ml",
     pipeline=[
         MinMaxScaler(),
         {"y_processing": MinMaxScaler()},
@@ -59,7 +59,7 @@ result = nirs4all.run(
             {"model": ElasticNet(alpha=0.1), "name": "ElasticNet"},
         ]},
     ],
-    dataset=nirs4all.generate.regression(engine="legacy", n_samples=300, random_state=42),
+    dataset=nirs4all.generate.regression(engine="dag-ml", n_samples=300, random_state=42),
     name="R04_visualization",
     verbose=0,
     plots_visible=False,

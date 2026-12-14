@@ -28,7 +28,6 @@ import argparse
 
 # Third-party imports
 import numpy as np
-from sklearn.cross_decomposition import PLSRegression
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.model_selection import (
     GroupKFold,
@@ -93,7 +92,7 @@ All samples from the same group stay together.
 
 
 result_groupkfold = nirs4all.run(
-    engine="legacy",
+    engine="dag-ml",
     pipeline=[
         # Visualize samples by Sample_ID before split
         "fold_Sample_ID",
@@ -132,7 +131,7 @@ StratifiedGroupKFold combines:
 
 
 result_strat_group = nirs4all.run(
-    engine="legacy",
+    engine="dag-ml",
     pipeline=[
         "fold_Sample_ID",
     
@@ -173,7 +172,7 @@ How it works:
 # KFold with repetition - automatic group awareness
 
 result_auto = nirs4all.run(
-    engine="legacy",
+    engine="dag-ml",
     pipeline=[
         "fold_Sample_ID",
     
@@ -207,7 +206,7 @@ With repetition defined, nirs4all automatically makes it group-aware!
 
 
 result_shuffle_group = nirs4all.run(
-    engine="legacy",
+    engine="dag-ml",
     pipeline=[
         ShuffleSplit(n_splits=5, test_size=0.25, random_state=42),
     
@@ -238,7 +237,7 @@ Use y_aggregation to specify how to aggregate targets within groups.
 
 
 result_strat_auto = nirs4all.run(
-    engine="legacy",
+    engine="dag-ml",
     pipeline=[
         {"split": StratifiedKFold(n_splits=3, shuffle=True, random_state=42),
          "y_aggregation": "mode"},  # Use mode for classification targets
@@ -271,7 +270,7 @@ Without group splitting: often overly optimistic!
 # WITHOUT group splitting (leakage possible)
 
 result_no_group = nirs4all.run(
-    engine="legacy",
+    engine="dag-ml",
     pipeline=[
         StandardNormalVariate(),
         KFold(n_splits=3, shuffle=True, random_state=42),  # No group awareness
@@ -285,7 +284,7 @@ result_no_group = nirs4all.run(
 # WITH group splitting via repetition
 
 result_with_group = nirs4all.run(
-    engine="legacy",
+    engine="dag-ml",
     pipeline=[
         StandardNormalVariate(),
         KFold(n_splits=3, shuffle=True, random_state=42),

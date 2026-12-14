@@ -350,9 +350,7 @@ def run(
             Ranking methods: ``"rmsecv"`` (OOF concatenated val score),
             ``"mean_val"`` (mean of individual fold val scores).
 
-        cache: Optional CacheConfig for step-level caching.
-            - ``None``: Use default CacheConfig (step cache OFF, CoW snapshots ON).
-            - ``CacheConfig(step_cache_enabled=True)``: Enable step caching.
+        cache: Leave unset. DAG-ML refuses historical StepCache configurations.
 
         project: Optional project name to tag the run with.  If the project
             does not exist yet it will be created automatically.

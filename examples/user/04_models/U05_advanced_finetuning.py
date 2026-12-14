@@ -12,7 +12,7 @@ This tutorial covers:
 * Dict-format parameter specs (most flexible)
 * Nested parameter tuning (TabPFN-style dicts)
 * PyTorch model tuning with train_params (customizable_nicon)
-* Stacking ensemble tuning with MetaModel (finetune_space)
+* Stacking ensemble tuning with MetaModel and RidgeCV
 * Combined complex pipeline with diverse model types
 
 Prerequisites
@@ -29,7 +29,7 @@ import argparse
 # Third-party imports
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.ensemble import GradientBoostingRegressor, RandomForestRegressor
-from sklearn.linear_model import ElasticNet, Ridge
+from sklearn.linear_model import ElasticNet, Ridge, RidgeCV
 from sklearn.model_selection import KFold, ShuffleSplit
 from sklearn.preprocessing import MinMaxScaler
 
@@ -38,7 +38,6 @@ import nirs4all
 from nirs4all.operators.models import MetaModel
 from nirs4all.operators.transforms import (
     Detrend,
-    FirstDerivative,
     StandardNormalVariate,
 )
 
@@ -85,7 +84,7 @@ exploits promising regions (TPE with prior knowledge).
 
 
 result_multiphase = nirs4all.run(
-    engine="legacy",
+    engine="dag-ml",
     pipeline=[
         StandardNormalVariate(),
     
@@ -134,7 +133,7 @@ for a different objective:
 
 
 result_r2 = nirs4all.run(
-    engine="legacy",
+    engine="dag-ml",
     pipeline=[
         StandardNormalVariate(),
     
@@ -178,7 +177,7 @@ then improves upon it.
 
 
 result_force = nirs4all.run(
-    engine="legacy",
+    engine="dag-ml",
     pipeline=[
         StandardNormalVariate(),
     
@@ -224,7 +223,7 @@ Dict-format parameters offer the most control:
 
 
 result_dict = nirs4all.run(
-    engine="legacy",
+    engine="dag-ml",
     pipeline=[
         StandardNormalVariate(),
     
@@ -284,7 +283,7 @@ useful for models that accept nested configuration dicts
 # GBR with nested subsample_config to demonstrate the pattern
 
 result_nested = nirs4all.run(
-    engine="legacy",
+    engine="dag-ml",
     pipeline=[
         StandardNormalVariate(),
     
@@ -337,7 +336,7 @@ Neural network architecture and training can both be tuned:
   model_params  - Architecture: filters, kernel sizes, dropout
   train_params  - Training: epochs, batch_size, learning_rate
 
-  Static values in train_params (e.g., verbose=0) are passed
+  Static values in train_params (e.g., device="cpu") are passed
   through without sampling. Only tuple/list/dict specs are sampled.
 """)
 
@@ -353,7 +352,7 @@ except ImportError:
 if TORCH_AVAILABLE:
 
     result_torch = nirs4all.run(
-        engine="legacy",
+        engine="dag-ml",
         pipeline=[
             MinMaxScaler(),
     
@@ -382,7 +381,7 @@ if TORCH_AVAILABLE:
                         "batch_size": [16, 32],
                         "learning_rate": ('float_log', 1e-4, 1e-2),
                         # Static (not sampled)
-                        "verbose": 0,
+                        "device": "cpu",
                     },
                 }
             },
@@ -405,67 +404,31 @@ print("Section 8: Stacking with MetaModel Finetuning")
 print("-" * 60)
 
 print("""
-MetaModel (nirs4all's stacking operator) accepts finetune_space
-to tune the meta-learner's hyperparameters via Optuna.
-
-  MetaModel(
-      model=Ridge(),
-      source_models="all",
-      finetune_space={
-          "model__alpha": ('float_log', 1e-4, 1e2),  # model__ prefix
-          "n_trials": 20,
-          "sampler": "tpe",
-      }
-  )
-
-  The "model__" prefix maps to the inner estimator's params.
-  Control keys (n_trials, sampler, etc.) are extracted automatically.
+DAG-ML builds out-of-fold predictions from the base models inside each
+outer training fold. RidgeCV chooses its regularization strength from
+these training features. The outer validation fold measures the stack.
+The historical MetaModel finetune_space option is unsupported here.
 """)
 
 pipeline_stacking = [
-    MinMaxScaler(),
-    {"y_processing": MinMaxScaler()},
-    StandardNormalVariate(),
-
-    # KFold required for stacking (guarantees full OOF coverage)
     KFold(n_splits=3, shuffle=True, random_state=42),
-
-    # Base models (diverse ensemble)
-    {"name": "PLS-5", "model": PLSRegression(n_components=5)},
-    {"name": "RF-50", "model": RandomForestRegressor(n_estimators=50, random_state=42)},
-
-    # Meta-model with Optuna tuning of the Ridge meta-learner
-    {
-        "model": MetaModel(
-            model=Ridge(alpha=1.0),
-            source_models="all",
-            finetune_space={
-                # Meta-learner params (model__ prefix stripped before set_params)
-                "model__alpha": ('float_log', 1e-3, 1e2),
-                # Optuna control keys
-                "n_trials": 3,
-                "sampler": "tpe",
-                "seed": 42,
-                "metric": "rmse",
-            }
-        ),
-        "name": "Meta-Ridge-Tuned",
-    },
+    {"branch": [
+        [MinMaxScaler(), StandardNormalVariate(), {"model": PLSRegression(n_components=5)}],
+        [MinMaxScaler(), StandardNormalVariate(), {"model": RandomForestRegressor(n_estimators=50, random_state=42)}],
+    ]},
+    {"merge": "predictions"},
+    {"model": MetaModel(model=RidgeCV(alphas=[0.001, 1.0, 100.0]))},
 ]
 
 result_stacking = nirs4all.run(
-    engine="legacy",
+    engine="dag-ml",
     pipeline=pipeline_stacking,
     dataset="sample_data/regression",
     name="StackingTuning",
-    # This legacy MetaModel section demonstrates CV tuning only. Its automatic
-    # full-data refit cannot reconstruct OOF predictions for the meta-learner.
-    # Native deployment examples cover refit, export, and archive prediction.
-    refit=False,
-    verbose=1
+    verbose=1,
 )
 
-print(f"\nStacking tuning best RMSE: {result_stacking.best_score:.4f}")
+print(f"\nStacking RMSECV: {result_stacking.cv_best_score:.4f}")
 
 # =============================================================================
 # Section 9: Combined Complex Pipeline (All Model Types)
@@ -482,13 +445,13 @@ Each model can use its own approach, sampler, and metric.
 
 
 result_complex = nirs4all.run(
-    engine="legacy",
+    engine="dag-ml",
     pipeline=[
         # Try multiple preprocessings
         MinMaxScaler(),
         {"feature_augmentation": [
-            StandardNormalVariate,
-            Detrend,
+            StandardNormalVariate(),
+            Detrend(),
         ], "action": "extend"},
     
         ShuffleSplit(n_splits=2, random_state=42),
@@ -596,14 +559,11 @@ Advanced Finetuning Features:
     "model": customizable_nicon,
     "finetune_params": {
         "model_params": {"filters1": [8, 16], "dropout_rate": ('float', 0.1, 0.4)},
-        "train_params": {"epochs": ('int', 5, 50), "verbose": 0},
+        "train_params": {"epochs": ('int', 5, 50), "device": "cpu"},
     }
 
-  STACKING (MetaModel + finetune_space)
-    MetaModel(model=Ridge(), finetune_space={
-        "model__alpha": ('float_log', 1e-3, 1e2),
-        "n_trials": 20, "sampler": "tpe",
-    })
+  STACKING (MetaModel + RidgeCV)
+    MetaModel(model=RidgeCV(alphas=[0.001, 1.0, 100.0]))
 
 Previous: U02_hyperparameter_tuning.py - Basic tuning
 """)

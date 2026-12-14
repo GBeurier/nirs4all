@@ -33,11 +33,11 @@ import argparse
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.decomposition import PCA, TruncatedSVD
 from sklearn.model_selection import ShuffleSplit
+from sklearn.pipeline import make_union
 from sklearn.preprocessing import MinMaxScaler, StandardScaler
 
 # NIRS4All imports
 import nirs4all
-from nirs4all.operators.transforms import FirstDerivative, SavitzkyGolay
 from nirs4all.operators.transforms import StandardNormalVariate as SNV
 
 # Parse command-line arguments
@@ -98,7 +98,7 @@ pipeline_basic = [
 ]
 
 result = nirs4all.run(
-    engine="legacy",
+    engine="dag-ml",
     pipeline=pipeline_basic,
     dataset="sample_data/regression",
     name="BasicConcat",
@@ -139,7 +139,7 @@ pipeline_chained = [
 ]
 
 result_chained = nirs4all.run(
-    engine="legacy",
+    engine="dag-ml",
     pipeline=pipeline_chained,
     dataset="sample_data/regression",
     name="ChainedConcat",
@@ -180,7 +180,7 @@ pipeline_multi = [
 ]
 
 result_multi = nirs4all.run(
-    engine="legacy",
+    engine="dag-ml",
     pipeline=pipeline_multi,
     dataset="sample_data/regression",
     name="MultiConcat",
@@ -233,32 +233,19 @@ print("Example 5: concat_transform in feature_augmentation")
 print("-" * 60)
 
 print("""
-When nested inside feature_augmentation, concat_transform
-ADDS a new processing instead of replacing:
-
-    {"feature_augmentation": [
-        SNV(),
-        {"concat_transform": [PCA(30), SVD(20)]}
-    ]}
-
-Result:
-  - Original "raw" processing: 2151 features
-  - New "snv" processing: 2151 features
-  - New "concat_PCA_SVD" processing: 50 features
+The DAG profile accepts a single transformer for each added view.
+Use a sklearn FeatureUnion to concatenate the 30 PCA and 20 SVD
+components in order, within each training fold.
 """)
 
-
 result_augment = nirs4all.run(
-    engine="legacy",
+    engine="dag-ml",
     pipeline=[
         MinMaxScaler(),
         ShuffleSplit(n_splits=3, test_size=0.2, random_state=42),
         {"feature_augmentation": [
             SNV(),
-            {"concat_transform": [
-                PCA(n_components=30),
-                TruncatedSVD(n_components=20)
-            ]}
+            make_union(PCA(n_components=30), TruncatedSVD(n_components=20, random_state=42)),
         ]},
         PLSRegression(n_components=10),
     ],
