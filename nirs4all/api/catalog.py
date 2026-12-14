@@ -17,6 +17,19 @@ def _json(value: Any) -> str:
     return json.dumps(value, allow_nan=False, default=lambda item: item.tolist())
 
 
+def is_catalog_recipe(pipeline: Any) -> bool:
+    """Identify a complete Core pipeline or stack request."""
+    return isinstance(pipeline, Mapping) and (set(pipeline) == {"stack"} or {"steps", "candidates"} <= pipeline.keys())
+
+
+def analyze_numerical(source: Mapping[str, Any], operation: Mapping[str, Any], *, sample_ids: list[str], methods_library_path: str | None = None) -> dict[str, Any]:
+    """Run a structured numerical procedure on the named observations in order."""
+    resolve_engine()
+    methods = import_module("nirs4all_core.methods")
+    request = {"source": source, "operation": operation, "sample_ids": sample_ids}
+    return cast(dict[str, Any], json.loads(methods.run_numerical_procedure_json(_json(request), resolve_methods_library_path(methods_library_path))))
+
+
 def analyze(source: Mapping[str, Any], operation: Mapping[str, Any], *, methods_library_path: str | None = None) -> dict[str, Any]:
     """Run a named analytical operation and return Core's typed procedure record."""
     methods = import_module("nirs4all_core.methods")
@@ -68,7 +81,11 @@ class CatalogSession:
 
         if self.closed:
             raise ValueError("Catalog session is closed")
-        request: dict[str, Any] = {"dataset": dataset, "pipeline": self.pipeline}
+        request: dict[str, Any] = {"dataset": dataset}
+        if set(self.pipeline) == {"stack"}:
+            request.update(self.pipeline)
+        else:
+            request["pipeline"] = self.pipeline
         if operands is not None:
             request["operands"] = operands
         if prediction_names is not None:

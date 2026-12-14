@@ -224,7 +224,9 @@ class Session:
         """Select the native session implementation when requested."""
 
         requested = runner_kwargs.get("engine")
-        catalog = isinstance(pipeline, Mapping) and "steps" in pipeline and "candidates" in pipeline
+        from .catalog import is_catalog_recipe
+
+        catalog = is_catalog_recipe(pipeline)
         if not catalog and requested is None and "N4A_ENGINE" not in os.environ and not runner_kwargs.get("allow_fallback"):
             return super().__new__(cls)
         from nirs4all.pipeline.engine import resolve_engine

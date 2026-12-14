@@ -515,9 +515,10 @@ def run(
         - :func:`nirs4all.session`: Create execution session for resource reuse
     """
 
+    from .catalog import is_catalog_recipe
     from .run_selection import select_run_engine
 
-    catalog_request = native_profile is None and isinstance(pipeline, Mapping) and "steps" in pipeline and "candidates" in pipeline
+    catalog_request = native_profile is None and is_catalog_recipe(pipeline)
     if catalog_request or native_profile is not None:
         resolve_engine(engine, allow_fallback=allow_fallback)
 

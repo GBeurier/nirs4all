@@ -7,10 +7,10 @@ import ctypes
 import json
 import math
 import os
-import subprocess
-import sys
 import time
-from functools import cache
+from collections.abc import Iterator
+from contextlib import contextmanager
+from functools import cache, partial
 from pathlib import Path
 from typing import Any
 from unittest.mock import patch
@@ -21,7 +21,7 @@ from n4m import roles
 from nirs4all_core import N4mRolePipeline, methods
 
 import nirs4all
-from nirs4all.api.catalog import analyze
+from nirs4all.api.catalog import analyze, analyze_numerical
 from nirs4all.pipeline import PipelineRunner
 from nirs4all.pipeline.dagml import in_process_runner, node_runner
 
@@ -50,10 +50,93 @@ def _defaults() -> dict[str, dict[str, Any]]:
     return {entry["method_id"]: {p["name"]: p["default"] for p in entry["params"] if p["default"] is not None} for entry in roles.manifest()["methods"]}
 
 
+def _stack(stack: dict[str, Any], fit: dict[str, Any]) -> dict[str, Any]:
+    """Build the fixture's held-out features independently of the SDK graph."""
+    x, y, folds = (np.asarray(fit[key]) for key in ("x", "y", "fold_ids"))
+    ids = np.asarray(fit["train_ids"])
+    inner = []
+    held = np.empty((len(x), len(stack["bases"])))
+    full = np.empty((len(fit["probe"]), len(stack["bases"])))
+    for fold in range(stack["inner_folds"]):
+        valid = np.arange(len(ids)) % stack["inner_folds"] == fold
+        inner.append({"train": ids[~valid].tolist(), "validation": ids[valid].tolist()})
+        for i, base in enumerate(stack["bases"]):
+            model = roles.method_class(base["method_id"])(**base["params"])
+            model.fit(x[~valid], y[~valid], fold_ids=folds[~valid])
+            held[valid, i] = model.predict(x[valid]).reshape(-1)
+    for i, base in enumerate(stack["bases"]):
+        model = roles.method_class(base["method_id"])(**base["params"])
+        model.fit(x, y, fold_ids=folds)
+        full[:, i] = model.predict(fit["probe"]).reshape(-1)
+    meta = roles.method_class("models.regularized.ridge")(alpha=stack["ridge_lambda"], scale_x=True)
+    meta.fit(held, y)
+    output = {"inner": inner, "sample_ids": fit["sample_ids"], "base_oof": held.tolist(), "base_predictions": full.tolist(), "values": meta.predict(full).reshape(-1, 1).tolist()}
+    if fit["train_ids"] == fit["sample_ids"]:
+        output["meta_training_predictions"] = meta.predict(held).reshape(-1, 1).tolist()
+    return output
+
+
+def _matrix(values: Any) -> dict[str, Any]:
+    array = np.asarray(values)
+    return {"rows": array.shape[0], "cols": array.shape[1], "data": array.ravel().tolist()}
+
+
+def _numerical(op: dict[str, Any], fit: dict[str, Any]) -> dict[str, Any]:
+    """Translate direct numerical binding results to the shared fixture layout."""
+    from n4m import component_analysis, explain
+    from n4m.metrics.preflight import nearest_neighbors
+
+    x, y = fit["x"], fit["y"]
+    if "group_columns" in op:
+        fit_result = component_analysis.mixed_effects(x, y, np.asarray(fit["groups"], dtype=np.int64).reshape(len(x), -1), reml=op["reml"])
+        diagnostics = fit_result["diagnostics"]
+        diagnostics["fit_state"] = ["fitted", "fitted_boundary", "rank_deficient", "unidentifiable", "nonconverged", "numerical_refusal"].index(diagnostics["fit_state"])
+        return {key: fit_result[key] for key in ("beta", "standard_errors", "variances", "diagnostics")} | {"covariance": _matrix(fit_result["covariance"])}
+    if "validation_scores" in op:
+        options = {k: op[k] for k in ("max_depth", "min_samples_leaf", "max_features", "seed", "max_order", "max_marginal_evaluations")}
+        result = component_analysis.fanova(x, y, op["feature_types"], op["bounds"], n_trees=op["num_trees"], X_valid=BACKGROUND, y_valid=TARGET, **options)
+        diagnostics = result["diagnostics"]
+        diagnostics["mean_tree_variance"] = diagnostics.pop("total_variance_mean")
+        diagnostics["remainder_fraction"] = diagnostics.pop("remaining_fraction")
+        diagnostics.pop("validation_r2")
+        width = len(x[0])
+        pairs = [[None, None]] * (width * width)
+        for pair in result["interactions"]:
+            i, j = pair["indices"]
+            pairs[i * width + j] = pairs[j * width + i] = [pair["fraction"], pair["tree_sd"]]
+        return {"main_effects": [[v["fraction"], v["tree_sd"]] for v in result["feature_importance"]], "pair_effects": pairs, "diagnostics": diagnostics}
+    if "kernel" in op:
+        neighbors = nearest_neighbors(x, BACKGROUND, op["kernel"]["k"])
+        return {"indices": neighbors.indices.ravel().tolist(), "distances": _matrix(neighbors.distances), "reference_ids": ["b0", "b1", "b2", "b3"]}
+    if "ensemble" in op:
+        spec = dict(op["ensemble"])
+        spec["decision_type"] = int(spec.pop("strictly_less"))
+        explanation = explain.tree_shap(x, explain.TreeEnsemble(**spec))
+    elif "model" in op:
+        model = op["model"]
+        explanation = explain.linear_shap(x, model["coefficients"], intercept=model["intercept"], reference=model["reference"], feature_group=op["groups"]["codes"], n_groups=op["groups"]["count"])
+    else:
+        ridge = roles.method_class("models.regularized.ridge")().fit(BACKGROUND, TARGET)
+        options = {k: op[k] for k in ("baseline", "n_permutations", "n_coalitions", "max_batch_rows", "seed")}
+        explanation = explain.explain(ridge.predict, x, background=BACKGROUND, method=op["method"] + "_shap", **options)
+    output = {"attributions": explanation.attributions.ravel().tolist(), "n_groups": explanation.attributions.shape[1], "expected": _matrix(explanation.expected), "predictions": _matrix(explanation.predictions)}
+    if explanation.std_error is not None:
+        output["std_error"] = explanation.std_error.ravel().tolist()
+    return output
+
+
+BACKGROUND = [[0.0, 0.0], [0.0, 1.0], [1.0, 0.0], [1.0, 1.0]]
+TARGET = [0.0, 1.0, 2.0, 6.0]
+
+
 def direct(case: dict[str, Any], fit: dict[str, Any]) -> Any:
     """Apply the direct Python binding to the independent arguments supplied by Core."""
     ids, samples = fit["train_ids"], fit["sample_ids"]
     x, probe = fit["x"], fit["probe"]
+    if "stack" in case:
+        return _stack(case["stack"], fit)
+    if "numerical" in case:
+        return {"sample_ids": ids, "outputs": _numerical(case["numerical"], fit)}
     operands = {k: v for k, v in fit.items() if k not in {"train_ids", "sample_ids", "x", "probe", "y", "first_uses_y"}}
     if "target_domain" in operands:
         operands["X_target"] = operands.pop("target_domain")
@@ -95,7 +178,20 @@ def direct(case: dict[str, Any], fit: dict[str, Any]) -> Any:
     raise ValueError("empty fixture")
 
 
-def sdk(case: dict[str, Any], replay: bool) -> Any:
+def sdk(case: dict[str, Any], replay: bool, runner: Path) -> Any:
+    if "numerical" in case:
+        operation = dict(case["numerical"])
+        if "background" in operation:
+            model = N4mRolePipeline.fit_recipe({"pipeline": ["n4m:models.regularized.ridge"]}, BACKGROUND, TARGET)
+            operation["fitted"] = json.loads(model.to_json())
+        return [analyze_numerical(case["source"], operation, sample_ids=case["sample_ids"])]
+    if "stack" in case:
+        from hosts import dag_projection
+
+        data = case["dataset"]["dataset"]
+        fitted = nirs4all.run(pipeline={"stack": case["stack"]}, dataset=case["dataset"], operands=case["operands"], engine="native")
+        cold = fitted.predict(data["sources"][0]["array"]["values"], sample_ids=data["sample_ids"])
+        return dag_projection(runner, {"stack": fitted.record, "replay": cold})
     if "operation" in case:
         (result,) = analyze(case["source"], case["operation"])["procedure_results"]
         return [{"sample_ids": result["sample_ids"], "outputs": result["outputs"]}]
@@ -149,11 +245,11 @@ def cell(operation: Any) -> dict[str, Any]:
     return dict(result, elapsed_ns=time.perf_counter_ns() - start)
 
 
-def invoke(message: dict[str, Any]) -> dict[str, Any]:
+def invoke(message: dict[str, Any], runner: Path) -> dict[str, Any]:
     if message["schema_version"] != 1:
         raise ValueError("unsupported catalog fixture version")
     case = message["request"]
-    return {"schema_version": 1, "fixture": message["fixture"], "cli": cell(lambda: [direct(case, fit) for fit in message["direct"]]), "n4a": cell(lambda: sdk(case, message.get("replay", False)))}
+    return {"schema_version": 1, "fixture": message["fixture"], "cli": cell(lambda: [direct(case, fit) for fit in message["direct"]]), "n4a": cell(lambda: sdk(case, message.get("replay", False), runner))}
 
 
 def forbidden(*args: Any, **kwargs: Any) -> None:
@@ -167,59 +263,8 @@ def manifest() -> dict[str, Any]:
     return dict(roles.manifest(), build={"version": n4m.version(), "revision": revision.decode(), "info": n4m.build_info(), "linkage": "dynamic"})
 
 
-def suite(driver: Path, crosswalk: Path, output: Path) -> int:
-    """Use Core's fixtures and comparator in process to amortize SDK imports.
-
-    Usage: catalog_runner.py --suite CORE/tests/parity/catalog/run.py CROSSWALK OUTPUT
-    """
-    import importlib.util
-    from contextlib import redirect_stdout
-    from io import StringIO
-
-    sys.path.insert(0, str(driver.resolve().parent))
-    spec = importlib.util.spec_from_file_location("core_catalog", driver)
-    if spec is None or spec.loader is None:
-        raise ImportError(str(driver))
-    harness = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(harness)
-    script = Path(__file__).resolve()
-    revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=script.parent, text=True).strip()
-
-    def dispatch(_runner: Path, message: dict[str, Any]) -> dict[str, Any]:
-        reply = invoke(message)
-        if reply["fixture"] != message["fixture"] or reply["schema_version"] != 1:
-            raise ValueError("catalog response identity mismatch")
-        return reply
-
-    with patch.object(harness, "invoke", dispatch), patch.object(sys, "argv", [str(driver), str(crosswalk), str(script), str(output), "--generic"]), redirect_stdout(StringIO()):
-        code = int(harness.main())
-
-    # Core's v1 writer labels every host as Rust. Preserve all comparisons
-    # and correct only host provenance and the inventory column heading.
-    def provenance(row: dict[str, Any]) -> dict[str, Any]:
-        row.update(sdk="python", sdk_revision=revision, python=sys.version.split()[0])
-        for key in ("parity", "cli", "n4a"):
-            field = row.get(key, {})
-            if field.get("status") == "pending":
-                field["reason"] = "outside the generic role batch"
-        return row
-
-    for name in ("index", "conditional", "paired"):
-        path = output / f"{name}.json"
-        path.write_text(json.dumps(provenance(json.loads(path.read_text())), indent=2, allow_nan=False) + "\n")
-    records = output / "records.jsonl"
-    records.write_text("".join(json.dumps(provenance(json.loads(line)), allow_nan=False) + "\n" for line in records.read_text().splitlines()))
-    inventory = output / "inventory.tsv"
-    inventory.write_text(inventory.read_text().replace("rust_parity", "python_parity", 1))
-    print((output / "index.json").read_text())
-    return code
-
-
-if __name__ == "__main__":
-    if "--manifest" in sys.argv:
-        print(json.dumps(manifest()))
-    else:
-        with patch.object(PipelineRunner, "__init__", forbidden), patch.object(node_runner, "run_node", forbidden), patch.object(in_process_runner, "run_node", forbidden):
-            if sys.argv[1:2] == ["--suite"]:
-                raise SystemExit(suite(*map(Path, sys.argv[2:])))
-            print(json.dumps(invoke(json.load(sys.stdin)), allow_nan=False))
+@contextmanager
+def python_runner(runner: Path) -> Iterator[Any]:
+    """Keep the public Python API and its direct binding in the same interpreter."""
+    with patch.object(PipelineRunner, "__init__", forbidden), patch.object(node_runner, "run_node", forbidden), patch.object(in_process_runner, "run_node", forbidden):
+        yield partial(invoke, runner=runner)
