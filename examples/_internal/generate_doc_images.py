@@ -18,6 +18,8 @@ import shutil
 import sys
 from pathlib import Path
 
+from n4m import roles
+
 # Add parent directory to path for imports
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
@@ -26,29 +28,14 @@ import matplotlib
 
 matplotlib.use('Agg')  # Non-interactive backend for saving
 import matplotlib.pyplot as plt
-import numpy as np
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.ensemble import RandomForestClassifier, RandomForestRegressor
 from sklearn.model_selection import KFold, ShuffleSplit, StratifiedKFold
-from sklearn.preprocessing import MinMaxScaler
 
 # NIRS4All imports
-import nirs4all
 from nirs4all.data import DatasetConfigs
 from nirs4all.operators.filters import XOutlierFilter
-from nirs4all.operators.transforms import (
-    Detrend,
-    FirstDerivative,
-    Gaussian,
-    GaussianAdditiveNoise,
-    LinearBaselineDrift,
-    MultiplicativeScatterCorrection,
-    Rotate_Translate,
-    SavitzkyGolay,
-    SecondDerivative,
-    StandardNormalVariate,
-    WavelengthShift,
-)
+from nirs4all.operators.transforms import FirstDerivative, GaussianAdditiveNoise, LinearBaselineDrift, SavitzkyGolay, StandardNormalVariate
 from nirs4all.pipeline import PipelineConfigs, PipelineRunner
 from nirs4all.visualization.pipeline_diagram import PipelineDiagram
 from nirs4all.visualization.predictions import PredictionAnalyzer
@@ -209,12 +196,12 @@ def generate_augmentation_charts():
 
     # Import additional augmenters for more visible effects
 
-    # Single augmentation with MORE VISIBLE transform (Rotate_Translate + higher noise)
+    # Single augmentation with MORE VISIBLE transform (roles.RotateTranslate + higher noise)
     pipeline_single = [
         StandardNormalVariate(),
         {"sample_augmentation": {
             "transformers": [
-                Rotate_Translate(p_range=5, y_factor=8),  # More visible rotation/translation
+                roles.RotateTranslate(p_range=5, y_factor=8),  # More visible rotation/translation
             ],
             "count": 3,
         }},
@@ -256,7 +243,7 @@ def generate_augmentation_charts():
         StandardNormalVariate(),
         {"sample_augmentation": {
             "transformers": [
-                Rotate_Translate(p_range=5, y_factor=8),       # Visible rotation + translation
+                roles.RotateTranslate(p_range=5, y_factor=8),       # Visible rotation + translation
                 LinearBaselineDrift(offset_range=(-0.1, 0.1), slope_range=(-0.005, 0.005)),  # Visible baseline drift
                 GaussianAdditiveNoise(sigma=0.02),              # More visible noise
             ],

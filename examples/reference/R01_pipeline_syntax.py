@@ -30,6 +30,7 @@ Difficulty: Reference material
 
 from typing import Any
 
+from n4m import roles
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.decomposition import PCA, TruncatedSVD
 from sklearn.ensemble import RandomForestRegressor
@@ -38,7 +39,7 @@ from sklearn.model_selection import GroupKFold, KFold, ShuffleSplit
 from sklearn.preprocessing import MinMaxScaler, StandardScaler
 
 from nirs4all.operators.filters import XOutlierFilter, YOutlierFilter
-from nirs4all.operators.transforms import Detrend, FirstDerivative, Gaussian, Haar, SavitzkyGolay, SecondDerivative
+from nirs4all.operators.transforms import Detrend, FirstDerivative, Gaussian, SecondDerivative
 from nirs4all.operators.transforms import MultiplicativeScatterCorrection as MSC
 from nirs4all.operators.transforms import StandardNormalVariate as SNV
 
@@ -131,12 +132,12 @@ step_feature_augmentation_generator = {
 # 2.5 sample_augmentation - Data augmentation on samples
 # ------------------------------------------------------
 # Create additional training samples with perturbations.
-from nirs4all.operators.transforms import GaussianAdditiveNoise, MultiplicativeNoise, Rotate_Translate
+from nirs4all.operators.transforms import GaussianAdditiveNoise
 
 step_sample_augmentation = {
     "sample_augmentation": {
         "transformers": [
-            Rotate_Translate(p_range=1, y_factor=2),
+            roles.RotateTranslate(p_range=1, y_factor=2),
             GaussianAdditiveNoise(sigma=0.005),
         ],
         "count": 2,            # Augmented samples per original

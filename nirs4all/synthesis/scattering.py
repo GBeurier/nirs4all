@@ -6,9 +6,9 @@ spectra, including particle size effects and scattering coefficient generation.
 
 Note:
     For applying scattering effects to spectra, use the operators in
-    `nirs4all.operators.augmentation.scattering`:
-    - ParticleSizeAugmenter: Particle size-dependent scattering
-    - EMSCDistortionAugmenter: EMSC-style scatter distortions
+    `n4m.roles`:
+    - roles.ParticleSize: Particle size-dependent scattering
+    - roles.EMSCDistort: EMSC-style scatter distortions
 
 Key Features:
     - EMSC-style (Extended Multiplicative Scatter Correction) transformations
@@ -45,8 +45,7 @@ References:
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from enum import Enum, StrEnum
-from typing import Optional
+from enum import StrEnum
 
 import numpy as np
 

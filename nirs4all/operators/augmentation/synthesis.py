@@ -8,9 +8,7 @@ and physical effects that occur during NIR measurements.
 Operators:
     - PathLengthAugmenter: Optical path length variation (multiplicative scaling)
     - BatchEffectAugmenter: Batch/session measurement effects (offset + gain)
-    - InstrumentalBroadeningAugmenter: Instrumental spectral broadening (Gaussian convolution)
     - HeteroscedasticNoiseAugmenter: Signal-dependent detector noise
-    - DeadBandAugmenter: Dead spectral bands (detector saturation/failure)
 
 References:
     - Burns, D. A., & Ciurczak, E. W. (2007). Handbook of Near-Infrared Analysis.
@@ -22,11 +20,9 @@ References:
 from __future__ import annotations
 
 import numpy as np
-from scipy.ndimage import gaussian_filter1d
 from sklearn.base import BaseEstimator, TransformerMixin
 
 from ..base import SpectraTransformerMixin
-from .spectral import _ordered_warp_inputs
 
 
 class PathLengthAugmenter(TransformerMixin, BaseEstimator):
@@ -155,89 +151,6 @@ class BatchEffectAugmenter(SpectraTransformerMixin):
             offset_2d = offsets[:, np.newaxis] + slopes[:, np.newaxis] * x[np.newaxis, :]
             return X * gains[:, np.newaxis] + offset_2d
 
-class InstrumentalBroadeningAugmenter(SpectraTransformerMixin):
-    """Simulates instrumental spectral broadening.
-
-    Applies Gaussian convolution to simulate the finite spectral resolution
-    of the instrument. FWHM is converted to sigma for the Gaussian kernel.
-
-    The relationship between FWHM and Gaussian sigma is:
-        sigma = FWHM / (2 * sqrt(2 * ln(2)))
-
-    Parameters
-    ----------
-    fwhm : float, default=3.0
-        Full Width at Half Maximum in wavelength units (e.g., nm).
-    fwhm_range : tuple of (float, float) or None, default=None
-        If provided, randomly sample FWHM from this range instead
-        of using the fixed ``fwhm`` value.
-    random_state : int or None, default=None
-        Random seed for reproducibility.
-    variation_scope : str, default="sample"
-        Scope of variation when ``fwhm_range`` is used: "sample" for
-        per-sample FWHM, "batch" for a single FWHM for all samples.
-
-    Examples
-    --------
-    >>> from nirs4all.operators.augmentation.synthesis import InstrumentalBroadeningAugmenter
-    >>> aug = InstrumentalBroadeningAugmenter(fwhm=5.0)
-    >>> X_aug = aug.fit_transform(X, wavelengths=wavelengths)
-
-    >>> # Variable broadening
-    >>> aug = InstrumentalBroadeningAugmenter(fwhm_range=(2.0, 6.0))
-    >>> X_aug = aug.fit_transform(X, wavelengths=wavelengths)
-    """
-
-    _webapp_meta = {
-        "category": "synthesis",
-        "tier": "advanced",
-        "tags": ["broadening", "instrumental", "resolution", "gaussian", "augmentation"],
-    }
-
-    _requires_wavelengths = "optional"
-    _supports_variation_scope = True
-
-    def __init__(self, fwhm=3.0, fwhm_range=None, random_state=None,
-                 variation_scope="sample"):
-        self.fwhm = fwhm
-        self.fwhm_range = fwhm_range
-        self.random_state = random_state
-        self.variation_scope = variation_scope
-
-    def fit(self, X, y=None, **kwargs):
-        self._rng = np.random.default_rng(self.random_state)
-        super().fit(X, y, **kwargs)
-        return self
-
-    def _transform_impl(self, X, wavelengths):
-        rng = getattr(self, '_rng', np.random.default_rng(self.random_state))
-        n_samples = X.shape[0]
-
-        X, wl, inverse = _ordered_warp_inputs(X, wavelengths)
-        wl_step = np.median(np.diff(wl))
-
-        if self.fwhm_range is not None:
-            if self.variation_scope == "batch":
-                fwhm = rng.uniform(*self.fwhm_range)
-                sigma_pts = fwhm / (2 * np.sqrt(2 * np.log(2))) / wl_step
-                result = np.empty_like(X)
-                for i in range(n_samples):
-                    result[i] = gaussian_filter1d(X[i], sigma_pts)
-                return result[:, inverse] if inverse is not None else result
-            else:  # "sample"
-                fwhms = rng.uniform(*self.fwhm_range, size=n_samples)
-                result = np.empty_like(X)
-                for i in range(n_samples):
-                    sigma_pts = fwhms[i] / (2 * np.sqrt(2 * np.log(2))) / wl_step
-                    result[i] = gaussian_filter1d(X[i], sigma_pts)
-                return result[:, inverse] if inverse is not None else result
-        else:
-            # Fixed FWHM for all samples
-            sigma_pts = self.fwhm / (2 * np.sqrt(2 * np.log(2))) / wl_step
-            result = np.empty_like(X)
-            for i in range(n_samples):
-                result[i] = gaussian_filter1d(X[i], sigma_pts)
-            return result[:, inverse] if inverse is not None else result
 
 class HeteroscedasticNoiseAugmenter(TransformerMixin, BaseEstimator):
     """Simulates signal-dependent (heteroscedastic) detector noise.
@@ -300,86 +213,9 @@ class HeteroscedasticNoiseAugmenter(TransformerMixin, BaseEstimator):
 
         return X + noise
 
-class DeadBandAugmenter(TransformerMixin, BaseEstimator):
-    """Simulates dead spectral bands (detector saturation/failure regions).
-
-    Zeroes out random wavelength regions and adds noise, simulating
-    detector dead bands or saturation artifacts.
-
-    Parameters
-    ----------
-    n_bands : int, default=1
-        Number of dead bands to introduce per sample.
-    width_range : tuple of (int, int), default=(10, 30)
-        Range for the width (in wavelength points) of each dead band.
-    noise_std : float, default=0.05
-        Standard deviation of the noise injected into dead band regions.
-    probability : float, default=1.0
-        Probability that a dead band is applied to a given sample.
-    random_state : int or None, default=None
-        Random seed for reproducibility.
-    variation_scope : str, default="sample"
-        Scope of variation: "sample" for per-sample dead bands,
-        "batch" for the same dead bands across all samples.
-
-    Examples
-    --------
-    >>> from nirs4all.operators.augmentation.synthesis import DeadBandAugmenter
-    >>> aug = DeadBandAugmenter(n_bands=2, width_range=(15, 40))
-    >>> X_aug = aug.fit_transform(X)
-    """
-
-    _webapp_meta = {
-        "category": "synthesis",
-        "tier": "advanced",
-        "tags": ["dead-band", "detector", "saturation", "artifact", "augmentation"],
-    }
-
-    _supports_variation_scope = True
-
-    def __init__(self, n_bands=1, width_range=(10, 30), noise_std=0.05,
-                 probability=1.0, random_state=None, variation_scope="sample"):
-        self.n_bands = n_bands
-        self.width_range = width_range
-        self.noise_std = noise_std
-        self.probability = probability
-        self.random_state = random_state
-        self.variation_scope = variation_scope
-
-    def fit(self, X, y=None, **kwargs):
-        self._rng = np.random.default_rng(self.random_state)
-        return self
-
-    def transform(self, X, **kwargs):
-        rng = getattr(self, '_rng', np.random.default_rng(self.random_state))
-        result = X.copy()
-        n_samples, n_features = X.shape
-
-        if self.variation_scope == "batch":
-            # Same dead bands for all samples
-            if rng.random() < self.probability:
-                for _ in range(self.n_bands):
-                    width = rng.integers(self.width_range[0], self.width_range[1] + 1)
-                    start = rng.integers(0, max(1, n_features - width))
-                    end = min(start + width, n_features)
-                    result[:, start:end] = rng.normal(0, self.noise_std,
-                                                       size=(n_samples, end - start))
-        else:  # "sample"
-            for i in range(n_samples):
-                if rng.random() < self.probability:
-                    for _ in range(self.n_bands):
-                        width = rng.integers(self.width_range[0], self.width_range[1] + 1)
-                        start = rng.integers(0, max(1, n_features - width))
-                        end = min(start + width, n_features)
-                        result[i, start:end] = rng.normal(0, self.noise_std,
-                                                           size=end - start)
-
-        return result
 
 __all__ = [
     "PathLengthAugmenter",
     "BatchEffectAugmenter",
-    "InstrumentalBroadeningAugmenter",
     "HeteroscedasticNoiseAugmenter",
-    "DeadBandAugmenter",
 ]

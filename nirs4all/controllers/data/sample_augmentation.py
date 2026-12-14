@@ -180,7 +180,9 @@ class SampleAugmentationController(OperatorController):
         # Parse variation_scope per transformer (parallel to transformers list)
         variation_scopes = [
             self._parse_variation_scope(config, transformer_spec=raw)
-            for raw in transformers_raw
+            if "variation_scope" in config or (isinstance(raw, dict) and "variation_scope" in raw) or not isinstance(op, NativeRoleAugmenter)
+            else op.role.get_params().get("variation_scope") or "sample"
+            for raw, op in zip(transformers_raw, transformers, strict=True)
         ]
 
         # Determine mode
@@ -472,7 +474,7 @@ class SampleAugmentationController(OperatorController):
             if self._supports_internal_variation(transformer):
                 # Performance path: operator handles variation_scope internally
                 transformer_to_use = clone(transformer)
-                transformer_to_use.set_params(variation_scope=scope)
+                self._set_variation_scope(transformer_to_use, scope)
 
                 local_context = context.with_metadata(
                     augment_sample=True,
@@ -631,7 +633,7 @@ class SampleAugmentationController(OperatorController):
                 for proc_idx in range(n_processings):
                     cloned = clone(transformer)
                     if self._supports_internal_variation(transformer):
-                        cloned.set_params(variation_scope=scope)
+                        self._set_variation_scope(cloned, scope)
                     train_proc = train_data[source_idx][:, proc_idx, :]
 
                     wl = get_wavelengths(source_idx, cloned)
@@ -824,7 +826,16 @@ class SampleAugmentationController(OperatorController):
         Returns:
             True if the transformer handles variation_scope internally.
         """
+        if isinstance(transformer, NativeRoleAugmenter):
+            return "variation_scope" in transformer.role.get_params()
         return getattr(transformer, '_supports_variation_scope', False)
+
+    @staticmethod
+    def _set_variation_scope(transformer: Any, scope: str) -> None:
+        if isinstance(transformer, NativeRoleAugmenter):
+            transformer.role.set_params(variation_scope=scope)
+        else:
+            transformer.set_params(variation_scope=scope)
 
     def _cycle_transformers(
         self,

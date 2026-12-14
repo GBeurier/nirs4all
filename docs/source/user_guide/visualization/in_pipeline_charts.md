@@ -257,10 +257,11 @@ Visualize the effects of sample augmentation.
 ### Usage
 
 ```python
-from nirs4all.operators.augmentation import GaussianAdditiveNoise, WavelengthShift
+from n4m import roles
+from nirs4all.operators.augmentation import GaussianAdditiveNoise
 
 pipeline = [
-    {"sample_augmentation": [GaussianAdditiveNoise(sigma=0.01), WavelengthShift(shift_range=(-2, 2))]},
+    {"sample_augmentation": [GaussianAdditiveNoise(sigma=0.01), roles.WavelengthShift(shift_lo=-2, shift_hi=2)]},
     "augment_chart",             # Overlay view
     "augment_details_chart",     # Detailed grid view
     ShuffleSplit(n_splits=3),
@@ -301,13 +302,14 @@ Grid showing each augmentation type separately.
 When using multiple augmentation transformers, the details chart shows each method:
 
 ```python
-from nirs4all.operators.augmentation import GaussianAdditiveNoise, WavelengthShift
+from n4m import roles
+from nirs4all.operators.augmentation import GaussianAdditiveNoise
 
 pipeline = [
     {"sample_augmentation": {
         "transformers": [
             GaussianAdditiveNoise(sigma=0.003),
-            WavelengthShift(shift_range=(-2, 2)),
+            roles.WavelengthShift(shift_lo=-2, shift_hi=2),
         ],
         "count": 2,
     }},
@@ -331,7 +333,7 @@ Overlay of original spectra with multiple augmentation methods applied.
 :width: 90%
 :alt: Multiple Augmentation Details Chart
 
-Grid showing each augmentation method (GaussianAdditiveNoise and WavelengthShift) separately.
+Grid showing each augmentation method (GaussianAdditiveNoise and augmentation.wavelength.wavelength_shift) separately.
 ```
 
 ---

@@ -49,14 +49,11 @@ import matplotlib.pyplot as plt
 
 # Third-party imports
 import numpy as np
+from n4m import roles
 
 # Operators for applying effects
-from nirs4all.operators.augmentation import (
-    EMSCDistortionAugmenter,
-    MoistureAugmenter,
-    ParticleSizeAugmenter,
-    TemperatureAugmenter,
-)
+from nirs4all.operators.augmentation import TemperatureAugmenter
+from nirs4all.operators.augmentation.native import as_augmenter
 
 # NIRS4All imports
 from nirs4all.synthesis import (
@@ -74,13 +71,12 @@ from nirs4all.synthesis import (
     SpectralRegion,
     SyntheticNIRSGenerator,
     TemperatureConfig,
-    TemperatureEffectParams,
     get_temperature_effect_regions,
 )
 
 # Add examples directory to path for example_utils
 sys.path.insert(0, str(Path(__file__).parent.parent))
-from example_utils import get_examples_output_dir, print_output_location, save_array_summary
+from example_utils import get_examples_output_dir, print_output_location
 
 # Parse command-line arguments
 parser = argparse.ArgumentParser(description='R05 Environmental Effects Reference')
@@ -187,21 +183,21 @@ Water activity (aw) affects NIR spectra through:
 """)
 
 # Create moisture operator
-print("\nApplying moisture effects with MoistureAugmenter:")
+print("\nApplying moisture effects with roles.Moisture:")
 
 aw_levels = [0.3, 0.5, 0.7, 0.9]
 aw_results = {}
 
 for aw in aw_levels:
     # Create operator with water activity delta from reference (0.5)
-    moisture_op = MoistureAugmenter(
+    moisture_op = as_augmenter(roles.Moisture(
         water_activity_delta=aw - 0.5,
         reference_water_activity=0.5,
         free_water_fraction=0.3,
         moisture_content=0.12,
-        random_state=42,
-    )
-    result = moisture_op.transform(sample_spectra.copy(), wavelengths=wavelengths)
+        seed=42,
+    ))
+    result = moisture_op.fit_transform(sample_spectra.copy(), wavelengths=wavelengths)
     aw_results[aw] = result
 
     # Find difference at 1940 nm water band
@@ -238,20 +234,20 @@ print(f"   Range: {ps_distribution.min_size_um}-{ps_distribution.max_size_um} um
 print(f"   Distribution type: {ps_distribution.distribution}")
 
 # Apply particle size effects with operator
-print("\nApplying particle size effects with ParticleSizeAugmenter:")
+print("\nApplying particle size effects with roles.ParticleSize:")
 
 size_levels = [20, 50, 100, 200]  # um
 size_results = {}
 
 for size in size_levels:
-    particle_op = ParticleSizeAugmenter(
+    particle_op = as_augmenter(roles.ParticleSize(
         mean_size_um=float(size),
         size_variation_um=0.0,  # Fixed size for comparison
         reference_size_um=50.0,
         wavelength_exponent=1.5,
-        random_state=42,
-    )
-    result = particle_op.transform(sample_spectra.copy(), wavelengths=wavelengths)
+        seed=42,
+    ))
+    result = particle_op.fit_transform(sample_spectra.copy(), wavelengths=wavelengths)
     size_results[size] = result
     print(f"   {size} um: baseline increase = {(result - sample_spectra).mean():.4f}")
 
@@ -271,15 +267,15 @@ that EMSC can later correct.
 """)
 
 # Apply EMSC distortion with operator
-emsc_op = EMSCDistortionAugmenter(
-    multiplicative_range=(0.85, 1.15),  # ~15% multiplicative variation
-    additive_range=(-0.08, 0.08),       # Additive offset
+emsc_op = as_augmenter(roles.EMSCDistort(
+    mult_low=0.85, mult_high=1.15,  # ~15% multiplicative variation
+    add_low=-0.08, add_high=0.08,       # Additive offset
     polynomial_order=2,
     polynomial_strength=0.02,
-    random_state=42,
-)
+    seed=42,
+))
 
-emsc_result = emsc_op.transform(sample_spectra.copy(), wavelengths=wavelengths)
+emsc_result = emsc_op.fit_transform(sample_spectra.copy(), wavelengths=wavelengths)
 
 print("\nApplied EMSC distortion:")
 print(f"   Original mean: {sample_spectra.mean():.4f}")
@@ -549,17 +545,17 @@ Key concepts covered:
 2. Moisture/Water Activity Effects:
    - Water band intensity modulation (1450, 1940, 2500 nm)
    - Free vs bound water simulation
-   - MoistureAugmenter operator for applying effects
+   - roles.Moisture operator for applying effects
 
 3. Particle Size Effects:
    - Log-normal size distributions (realistic for powders)
    - Wavelength-dependent scattering
-   - ParticleSizeAugmenter operator for applying effects
+   - roles.ParticleSize operator for applying effects
 
 4. EMSC-Style Distortion:
    - Multiplicative and additive scatter
    - Polynomial baseline components
-   - EMSCDistortionAugmenter operator for applying effects
+   - roles.EMSCDistort operator for applying effects
 
 5. Integration with Generator:
    - environmental_config for temperature/moisture

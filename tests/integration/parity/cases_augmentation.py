@@ -10,14 +10,14 @@ from __future__ import annotations
 
 from typing import Any
 
+from n4m import roles
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.decomposition import PCA, TruncatedSVD
 from sklearn.linear_model import Ridge
 from sklearn.model_selection import KFold, ShuffleSplit
 
-from nirs4all.operators.augmentation import GaussianAdditiveNoise, MultiplicativeNoise, Rotate_Translate
+from nirs4all.operators.augmentation import GaussianAdditiveNoise, MultiplicativeNoise
 from nirs4all.operators.transforms import Detrend, FirstDerivative, SavitzkyGolay
-from nirs4all.operators.transforms import MultiplicativeScatterCorrection as MSC
 from nirs4all.operators.transforms import StandardNormalVariate as SNV
 
 from ._registry import PipelineCase, register
@@ -69,7 +69,7 @@ def _factory_sample_aug_multiplicative_then_rotate() -> list[Any]:
             "sample_augmentation": {
                 "transformers": [
                     MultiplicativeNoise(sigma_gain=0.01),
-                    Rotate_Translate(p_range=2, y_factor=3),
+                    roles.RotateTranslate(p_range=2, y_factor=3),
                 ],
                 "count": 2,
                 "selection": "random",

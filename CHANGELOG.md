@@ -43,6 +43,31 @@ parents. Local mixup excludes the query by identity even for identical spectra.
 Use the [catalog example](docs/source/user_guide/augmentation/augmentations.md#28-mixing-training-samples)
 for these operations. The target-preserving transformer path refuses them.
 
+### Breaking changes to augmentation
+
+Use `from n4m import roles` and pass the generated roles to `sample_augmentation`. Map random_state to seed and retain other parameters unless listed below. Repeated calls use successive seeds. Choose detector_model by name instead of importing DETECTOR_MODELS.
+
+| Removed SDK class | Methods ID | Parameter migration |
+| --- | --- | --- |
+| `WavelengthShift` | `augmentation.wavelength.wavelength_shift` | Use shift_lo and shift_hi instead of shift_range. Default ±1 replaces ±2. |
+| `WavelengthStretch` | `augmentation.wavelength.wavelength_stretch` | Split stretch_range into stretch_lo and stretch_hi. |
+| `GaussianSmoothingJitter` | `augmentation.spectral.gauss_jitter` | Split sigma_range into sigma_lo and sigma_hi. Keep kernel_width. Defaults are 0.5–1.5 and 9. |
+| `UnsharpSpectralMask` | `augmentation.spectral.unsharp_mask` | Split amount_range into amount_lo and amount_hi. Keep sigma and kernel_width. |
+| `ChannelDropout` | `augmentation.spectral.channel_dropout` | Keep dropout_prob and mode. Defaults are 0.05 and zero. |
+| `Spline_Smoothing` | `augmentation.splines.spline_smoothing` | Only the seed is available. |
+| `Spline_Y_Perturbations` | `augmentation.splines.spline_y_perturbations` | Keep perturbation_intensity. Omit spline_points for automatic selection. |
+| `Rotate_Translate` | `augmentation.random.rotate_translate` | Keep the named parameters. |
+| `MoistureAugmenter` | `augmentation.environmental.moisture` | Replace water_activity_range with use_aw_range=True and aw_low, aw_high. Default delta is zero. |
+| `ParticleSizeAugmenter` | `augmentation.scattering.particle_size` | Replace size_range_um with use_size_range=True and size_range_low_um, size_range_high_um. |
+| `EMSCDistortionAugmenter` | `augmentation.scattering.emsc_distort` | Split multiplicative_range and additive_range into mult_low, mult_high and add_low, add_high. |
+| `InstrumentalBroadeningAugmenter` | `augmentation.scattering.instrument_broaden` | Use use_fwhm_range=True and fwhm_low, fwhm_high for fwhm_range. Default fixed fwhm is 5. |
+| `DeadBandAugmenter` | `augmentation.scattering.dead_band` | Replace width_range with width_low and width_high. Defaults are 5–10 and probability 0. |
+| `DetectorRollOffAugmenter` | `augmentation.edge_artifacts.detector_rolloff` | Keep the named parameters. |
+| `StrayLightAugmenter` | `augmentation.edge_artifacts.stray_light` | Keep the named parameters. |
+| `EdgeCurvatureAugmenter` | `augmentation.edge_artifacts.edge_curvature` | Keep the named parameters. |
+| `TruncatedPeakAugmenter` | `augmentation.edge_artifacts.truncated_peak` | Split amplitude_range and width_range into amplitude_min, amplitude_max and width_min, width_max. Default peak_probability is 0.5. |
+| `EdgeArtifactsAugmenter` | `augmentation.edge_artifacts.edge_artifacts` | Keep the named parameters. |
+
 ### Changed
 
 - Fresh SAPS, mixed-effects, WVC and continuum regression results may

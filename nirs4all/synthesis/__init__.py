@@ -199,7 +199,7 @@ from .domains import (
 # Environmental effects (Phase 3.1, 3.4) - Configuration classes only
 # NOTE: Use nirs4all.operators.augmentation for applying effects:
 #   - TemperatureAugmenter for temperature effects
-#   - MoistureAugmenter for moisture effects
+#   - roles.Moisture for moisture effects
 from .environmental import (
     # Constants
     TEMPERATURE_EFFECT_PARAMS,
@@ -375,8 +375,8 @@ from .products import (
 
 # Scattering effects (Phase 3.2, 3.3) - Configuration classes only
 # NOTE: Use nirs4all.operators.augmentation for applying effects:
-#   - ParticleSizeAugmenter for particle size effects
-#   - EMSCDistortionAugmenter for EMSC-style distortions
+#   - roles.ParticleSize for particle size effects
+#   - roles.EMSCDistort for EMSC-style distortions
 from .scattering import (
     EMSCConfig,
     ParticleSizeConfig,

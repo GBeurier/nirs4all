@@ -25,16 +25,14 @@ References:
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, Literal, Optional, Union
+from typing import TYPE_CHECKING, Any, Literal
 
 import numpy as np
+from n4m import roles
 from scipy.signal import savgol_filter
 
-from nirs4all.operators.augmentation.synthesis import (
-    HeteroscedasticNoiseAugmenter,
-    InstrumentalBroadeningAugmenter,
-    PathLengthAugmenter,
-)
+from nirs4all.operators.augmentation.native import NativeRoleAugmenter, as_augmenter
+from nirs4all.operators.augmentation.synthesis import HeteroscedasticNoiseAugmenter, PathLengthAugmenter
 
 from ._constants import (
     COMPLEXITY_PARAMS,
@@ -51,8 +49,6 @@ from .detectors import (
 )
 from .environmental import (
     EnvironmentalEffectsConfig,
-    MoistureConfig,
-    TemperatureConfig,
 )
 from .instruments import (
     EdgeArtifactsConfig,
@@ -70,27 +66,12 @@ from .measurement_modes import (
     MeasurementModeSimulator,
 )
 from .scattering import (
-    EMSCConfig,
-    ParticleSizeConfig,
     ScatteringEffectsConfig,
 )
 
 if TYPE_CHECKING:
     from nirs4all.data.dataset import SpectroDataset
-    from nirs4all.operators.augmentation.edge_artifacts import (
-        DetectorRollOffAugmenter,
-        EdgeCurvatureAugmenter,
-        StrayLightAugmenter,
-        TruncatedPeakAugmenter,
-    )
-    from nirs4all.operators.augmentation.environmental import (
-        MoistureAugmenter,
-        TemperatureAugmenter,
-    )
-    from nirs4all.operators.augmentation.scattering import (
-        EMSCDistortionAugmenter,
-        ParticleSizeAugmenter,
-    )
+    from nirs4all.operators.augmentation.environmental import TemperatureAugmenter
 
 class SyntheticNIRSGenerator:
     """
@@ -182,9 +163,9 @@ class SyntheticNIRSGenerator:
         InstrumentArchetype: For instrument-specific simulation.
         MeasurementModeSimulator: For measurement mode physics.
         nirs4all.operators.augmentation.TemperatureAugmenter: For temperature effects.
-        nirs4all.operators.augmentation.MoistureAugmenter: For moisture effects.
-        nirs4all.operators.augmentation.ParticleSizeAugmenter: For particle size effects.
-        nirs4all.operators.augmentation.EMSCDistortionAugmenter: For EMSC-style distortions.
+        n4m:augmentation.environmental.moisture: For moisture effects.
+        n4m:augmentation.scattering.particle_size: For particle size effects.
+        n4m:augmentation.scattering.emsc_distort: For EMSC-style distortions.
     """
 
     def __init__(
@@ -237,12 +218,12 @@ class SyntheticNIRSGenerator:
             scattering_effects_config: Phase 3 configuration for scattering effects
                 (particle size and EMSC-style distortions). If provided, enables
                 simulation of particle-size-dependent scattering using nirs4all
-                operators (ParticleSizeAugmenter, EMSCDistortionAugmenter).
+                operators (roles.ParticleSize, roles.EMSCDistort).
             edge_artifacts_config: Configuration for edge artifact effects
                 (detector roll-off, stray light, truncated peaks, edge curvature).
                 If provided, enables simulation of common spectral edge artifacts
-                using nirs4all operators (DetectorRollOffAugmenter, StrayLightAugmenter,
-                EdgeCurvatureAugmenter, TruncatedPeakAugmenter).
+                using nirs4all operators (roles.DetectorRolloff, roles.StrayLight,
+                roles.EdgeCurvature, roles.TruncatedPeak).
             random_state: Random seed for reproducibility.
 
         Raises:
@@ -396,23 +377,23 @@ class SyntheticNIRSGenerator:
         # Phase 3: Environmental effects configuration (uses operators)
         self.environmental_config = environmental_config
         self._temperature_op: TemperatureAugmenter | None = None
-        self._moisture_op: MoistureAugmenter | None = None
+        self._moisture_op: NativeRoleAugmenter | None = None
         if environmental_config is not None:
             self._init_environmental_operators()
 
         # Phase 3: Scattering effects configuration (uses operators)
         self.scattering_effects_config = scattering_effects_config
-        self._particle_op: ParticleSizeAugmenter | None = None
-        self._emsc_op: EMSCDistortionAugmenter | None = None
+        self._particle_op: NativeRoleAugmenter | None = None
+        self._emsc_op: NativeRoleAugmenter | None = None
         if scattering_effects_config is not None:
             self._init_scattering_operators()
 
         # Phase 6: Edge artifacts configuration (uses operators)
         self.edge_artifacts_config = edge_artifacts_config
-        self._detector_rolloff_op: DetectorRollOffAugmenter | None = None
-        self._stray_light_op: StrayLightAugmenter | None = None
-        self._edge_curvature_op: EdgeCurvatureAugmenter | None = None
-        self._truncated_peak_op: TruncatedPeakAugmenter | None = None
+        self._detector_rolloff_op: NativeRoleAugmenter | None = None
+        self._stray_light_op: NativeRoleAugmenter | None = None
+        self._edge_curvature_op: NativeRoleAugmenter | None = None
+        self._truncated_peak_op: NativeRoleAugmenter | None = None
         if edge_artifacts_config is not None:
             self._init_edge_artifact_operators()
 
@@ -423,13 +404,10 @@ class SyntheticNIRSGenerator:
         """
         Initialize environmental effect operators (temperature, moisture).
 
-        Creates TemperatureAugmenter and MoistureAugmenter based on the
+        Creates TemperatureAugmenter and roles.Moisture based on the
         environmental_config settings.
         """
-        from nirs4all.operators.augmentation import (
-            MoistureAugmenter,
-            TemperatureAugmenter,
-        )
+        from nirs4all.operators.augmentation import TemperatureAugmenter
 
         assert self.environmental_config is not None
 
@@ -456,26 +434,22 @@ class SyntheticNIRSGenerator:
         if self.environmental_config.enable_moisture:
             moisture_config = self.environmental_config.moisture
             if moisture_config is not None:
-                self._moisture_op = MoistureAugmenter(
+                self._moisture_op = as_augmenter(roles.Moisture(
                     water_activity_delta=moisture_config.water_activity - moisture_config.reference_aw,
                     reference_water_activity=moisture_config.reference_aw,
                     free_water_fraction=moisture_config.free_water_fraction,
                     bound_water_shift=moisture_config.bound_water_shift,
                     moisture_content=moisture_config.moisture_content,
-                    random_state=self._next_seed(),
-                )
+                    seed=self._next_seed(),
+                ))
 
     def _init_scattering_operators(self) -> None:
         """
         Initialize scattering effect operators (particle size, EMSC).
 
-        Creates ParticleSizeAugmenter and EMSCDistortionAugmenter based on
+        Creates roles.ParticleSize and roles.EMSCDistort based on
         the scattering_effects_config settings.
         """
-        from nirs4all.operators.augmentation import (
-            EMSCDistortionAugmenter,
-            ParticleSizeAugmenter,
-        )
 
         assert self.scattering_effects_config is not None
 
@@ -484,7 +458,7 @@ class SyntheticNIRSGenerator:
             particle_config = self.scattering_effects_config.particle_size
             if particle_config is not None:
                 dist = particle_config.distribution
-                self._particle_op = ParticleSizeAugmenter(
+                self._particle_op = as_augmenter(roles.ParticleSize(
                     mean_size_um=dist.mean_size_um,
                     size_variation_um=dist.std_size_um,
                     reference_size_um=particle_config.reference_size_um,
@@ -492,8 +466,8 @@ class SyntheticNIRSGenerator:
                     size_effect_strength=particle_config.size_effect_strength,
                     include_path_length=particle_config.include_path_length_effect,
                     path_length_sensitivity=particle_config.path_length_sensitivity,
-                    random_state=self._next_seed(),
-                )
+                    seed=self._next_seed(),
+                ))
 
         # Initialize EMSC distortion operator
         if self.scattering_effects_config.enable_emsc:
@@ -503,45 +477,39 @@ class SyntheticNIRSGenerator:
                 mult_half_range = 2.0 * emsc_config.multiplicative_scatter_std
                 add_half_range = 2.0 * emsc_config.additive_scatter_std
 
-                self._emsc_op = EMSCDistortionAugmenter(
-                    multiplicative_range=(1.0 - mult_half_range, 1.0 + mult_half_range),
-                    additive_range=(-add_half_range, add_half_range),
+                self._emsc_op = as_augmenter(roles.EMSCDistort(
+                    mult_low=1.0 - mult_half_range, mult_high=1.0 + mult_half_range,
+                    add_low=-add_half_range, add_high=add_half_range,
                     polynomial_order=emsc_config.polynomial_order,
                     polynomial_strength=emsc_config.wavelength_coef_std,
-                    random_state=self._next_seed(),
-                )
+                    seed=self._next_seed(),
+                ))
 
     def _init_edge_artifact_operators(self) -> None:
         """
         Initialize edge artifact operators.
 
-        Creates DetectorRollOffAugmenter, StrayLightAugmenter, EdgeCurvatureAugmenter,
-        and TruncatedPeakAugmenter based on edge_artifacts_config settings.
+        Creates roles.DetectorRolloff, roles.StrayLight, roles.EdgeCurvature,
+        and roles.TruncatedPeak based on edge_artifacts_config settings.
         """
-        from nirs4all.operators.augmentation import (
-            DetectorRollOffAugmenter,
-            EdgeCurvatureAugmenter,
-            StrayLightAugmenter,
-            TruncatedPeakAugmenter,
-        )
 
         assert self.edge_artifacts_config is not None
         config = self.edge_artifacts_config
 
         # Initialize detector roll-off operator
         if config.enable_detector_rolloff:
-            self._detector_rolloff_op = DetectorRollOffAugmenter(
+            self._detector_rolloff_op = as_augmenter(roles.DetectorRolloff(
                 detector_model=config.detector_model,
                 effect_strength=config.rolloff_severity,
-                random_state=self._next_seed(),
-            )
+                seed=self._next_seed(),
+            ))
 
         # Initialize stray light operator
         if config.enable_stray_light:
-            self._stray_light_op = StrayLightAugmenter(
+            self._stray_light_op = as_augmenter(roles.StrayLight(
                 stray_light_fraction=config.stray_fraction,
-                random_state=self._next_seed(),
-            )
+                seed=self._next_seed(),
+            ))
 
         # Initialize edge curvature operator
         if config.enable_edge_curvature:
@@ -554,12 +522,12 @@ class SyntheticNIRSGenerator:
             else:
                 asymmetry = 0.0
 
-            self._edge_curvature_op = EdgeCurvatureAugmenter(
+            self._edge_curvature_op = as_augmenter(roles.EdgeCurvature(
                 curvature_type=config.curvature_type,
                 curvature_strength=avg_severity * 0.1,  # Scale to appropriate range
                 asymmetry=asymmetry,
-                random_state=self._next_seed(),
-            )
+                seed=self._next_seed(),
+            ))
 
         # Initialize truncated peak operator
         if config.enable_truncated_peaks:
@@ -569,12 +537,12 @@ class SyntheticNIRSGenerator:
             if min_amp == max_amp:
                 min_amp = max(0.01, max_amp * 0.5)
 
-            self._truncated_peak_op = TruncatedPeakAugmenter(
-                amplitude_range=(min_amp, max_amp),
+            self._truncated_peak_op = as_augmenter(roles.TruncatedPeak(
+                amplitude_min=min_amp, amplitude_max=max_amp, peak_probability=0.3,
                 left_edge=config.left_peak_amplitude > 0,
                 right_edge=config.right_peak_amplitude > 0,
-                random_state=self._next_seed(),
-            )
+                seed=self._next_seed(),
+            ))
 
     def _init_synthesis_operators(self) -> None:
         """
@@ -598,11 +566,11 @@ class SyntheticNIRSGenerator:
         )
 
         # Instrumental broadening operator (fixed FWHM, deterministic)
-        self._instrumental_broadening_op = InstrumentalBroadeningAugmenter(
+        self._instrumental_broadening_op = as_augmenter(roles.InstrumentBroaden(
             fwhm=params["instrumental_fwhm"],
-            random_state=self._next_seed(),
+            seed=self._next_seed(),
             variation_scope="sample",
-        )
+        ))
 
         # Heteroscedastic noise operator
         self._noise_op = HeteroscedasticNoiseAugmenter(
@@ -878,7 +846,7 @@ class SyntheticNIRSGenerator:
         """
         Apply instrumental broadening via Gaussian convolution.
 
-        Delegates to InstrumentalBroadeningAugmenter operator.
+        Delegates to roles.InstrumentBroaden operator.
 
         Args:
             A: Absorbance matrix (n_samples, n_wavelengths).
@@ -906,9 +874,9 @@ class SyntheticNIRSGenerator:
         """
         Add random artifacts (spikes, dead bands, saturation).
 
-        Note: The dead_band portion is NOT delegated to DeadBandAugmenter because
+        Note: The dead_band portion is NOT delegated to roles.DeadBand because
         the semantics differ: the generator adds noise to the existing signal
-        (additive), while DeadBandAugmenter replaces the signal with noise (destructive).
+        (additive), while roles.DeadBand replaces the signal with noise (destructive).
         Additionally, the artifact selection logic (spike/dead_band/saturation chosen
         per sample with probability) is tightly coupled and doesn't map to the
         independent operator model.
@@ -1486,7 +1454,7 @@ class SyntheticNIRSGenerator:
                 A = self._apply_temperature(A, temperatures)
             if self._moisture_op is not None:
                 self._moisture_op.random_state = self._next_seed()
-                A = self._moisture_op.transform(A, wavelengths=self.wavelengths)
+                A = self._moisture_op.fit_transform(A, wavelengths=self.wavelengths)
 
             metadata["environmental_config"] = {
                 "enable_temperature": self.environmental_config.enable_temperature,
@@ -1499,10 +1467,10 @@ class SyntheticNIRSGenerator:
             # Apply particle size and EMSC operators
             if self._particle_op is not None:
                 self._particle_op.random_state = self._next_seed()
-                A = self._particle_op.transform(A, wavelengths=self.wavelengths)
+                A = self._particle_op.fit_transform(A, wavelengths=self.wavelengths)
             if self._emsc_op is not None:
                 self._emsc_op.random_state = self._next_seed()
-                A = self._emsc_op.transform(A, wavelengths=self.wavelengths)
+                A = self._emsc_op.fit_transform(A, wavelengths=self.wavelengths)
 
             metadata["scattering_effects_config"] = {
                 "enable_particle_size": self.scattering_effects_config.enable_particle_size,
@@ -1514,16 +1482,16 @@ class SyntheticNIRSGenerator:
             # Apply edge artifact operators
             if self._detector_rolloff_op is not None:
                 self._detector_rolloff_op.random_state = self._next_seed()
-                A = self._detector_rolloff_op.transform(A, wavelengths=self.wavelengths)
+                A = self._detector_rolloff_op.fit_transform(A, wavelengths=self.wavelengths)
             if self._stray_light_op is not None:
                 self._stray_light_op.random_state = self._next_seed()
-                A = self._stray_light_op.transform(A, wavelengths=self.wavelengths)
+                A = self._stray_light_op.fit_transform(A, wavelengths=self.wavelengths)
             if self._edge_curvature_op is not None:
                 self._edge_curvature_op.random_state = self._next_seed()
-                A = self._edge_curvature_op.transform(A, wavelengths=self.wavelengths)
+                A = self._edge_curvature_op.fit_transform(A, wavelengths=self.wavelengths)
             if self._truncated_peak_op is not None:
                 self._truncated_peak_op.random_state = self._next_seed()
-                A = self._truncated_peak_op.transform(A, wavelengths=self.wavelengths)
+                A = self._truncated_peak_op.fit_transform(A, wavelengths=self.wavelengths)
 
             metadata["edge_artifacts_config"] = {
                 "enable_detector_rolloff": self.edge_artifacts_config.enable_detector_rolloff,
@@ -1668,7 +1636,7 @@ class SyntheticNIRSGenerator:
                 A = self._apply_temperature(A, temperatures)
             if self._moisture_op is not None:
                 self._moisture_op.random_state = self._next_seed()
-                A = self._moisture_op.transform(A, wavelengths=self.wavelengths)
+                A = self._moisture_op.fit_transform(A, wavelengths=self.wavelengths)
 
             metadata["temperatures"] = temperatures
 
@@ -1676,25 +1644,25 @@ class SyntheticNIRSGenerator:
         if include_scattering_effects and self.scattering_effects_config is not None:
             if self._particle_op is not None:
                 self._particle_op.random_state = self._next_seed()
-                A = self._particle_op.transform(A, wavelengths=self.wavelengths)
+                A = self._particle_op.fit_transform(A, wavelengths=self.wavelengths)
             if self._emsc_op is not None:
                 self._emsc_op.random_state = self._next_seed()
-                A = self._emsc_op.transform(A, wavelengths=self.wavelengths)
+                A = self._emsc_op.fit_transform(A, wavelengths=self.wavelengths)
 
         # 13. Apply edge artifacts
         if include_edge_artifacts and self.edge_artifacts_config is not None:
             if self._detector_rolloff_op is not None:
                 self._detector_rolloff_op.random_state = self._next_seed()
-                A = self._detector_rolloff_op.transform(A, wavelengths=self.wavelengths)
+                A = self._detector_rolloff_op.fit_transform(A, wavelengths=self.wavelengths)
             if self._stray_light_op is not None:
                 self._stray_light_op.random_state = self._next_seed()
-                A = self._stray_light_op.transform(A, wavelengths=self.wavelengths)
+                A = self._stray_light_op.fit_transform(A, wavelengths=self.wavelengths)
             if self._edge_curvature_op is not None:
                 self._edge_curvature_op.random_state = self._next_seed()
-                A = self._edge_curvature_op.transform(A, wavelengths=self.wavelengths)
+                A = self._edge_curvature_op.fit_transform(A, wavelengths=self.wavelengths)
             if self._truncated_peak_op is not None:
                 self._truncated_peak_op.random_state = self._next_seed()
-                A = self._truncated_peak_op.transform(A, wavelengths=self.wavelengths)
+                A = self._truncated_peak_op.fit_transform(A, wavelengths=self.wavelengths)
 
         # 14. Add artifacts
         A = self._add_artifacts(A, metadata)

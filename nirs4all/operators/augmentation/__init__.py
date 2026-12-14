@@ -13,94 +13,32 @@ Baseline Effects:
     - LinearBaselineDrift: Add linear baseline
     - PolynomialBaselineDrift: Add polynomial baseline
 
-Wavelength Distortions:
-    - WavelengthShift: Shift spectra along wavelength axis
-    - WavelengthStretch: Stretch/compress wavelength axis
 
 Spectral Distortions:
     - BandPerturbation: Perturb random wavelength bands
-    - GaussianSmoothingJitter: Random Gaussian kernel broadening
-    - UnsharpSpectralMask: High-pass spectral enhancement
-    - ChannelDropout: Random channel zeroing
 
 Mixing:
     - ScatterSimulationMSC: Simple MSC-style scatter
 
 Spline-based:
-    - Spline_Smoothing: Smoothing spline augmentation
     - Spline_X_Perturbations: Wavelength axis perturbations via B-spline
-    - Spline_Y_Perturbations: Intensity axis perturbations via B-spline
 
 Environmental Effects (require wavelengths):
     - TemperatureAugmenter: Simulate temperature-induced spectral changes
-    - MoistureAugmenter: Simulate moisture/water activity effects
-
-Scattering Effects (require wavelengths):
-    - ParticleSizeAugmenter: Simulate particle size scattering
-    - EMSCDistortionAugmenter: Apply EMSC-style distortions
-
-Edge Artifacts (require wavelengths):
-    - DetectorRollOffAugmenter: Simulate detector sensitivity roll-off at edges
-    - StrayLightAugmenter: Simulate stray light effects (peak truncation)
-    - EdgeCurvatureAugmenter: Simulate edge curvature/baseline bending
-    - TruncatedPeakAugmenter: Add truncated peaks at spectral boundaries
-    - EdgeArtifactsAugmenter: Combined edge artifacts augmenter
 
 Synthesis-derived:
     - PathLengthAugmenter: Optical path length scaling
     - BatchEffectAugmenter: Batch/session/instrument effects
-    - InstrumentalBroadeningAugmenter: Spectral resolution broadening
-    - DeadBandAugmenter: Detector saturation simulation
 
 Random/Geometric:
-    - Rotate_Translate: Rotation and translation augmentation
     - Random_X_Operation: Random multiplicative/additive operations
 """
 
-from .edge_artifacts import (
-    DETECTOR_MODELS,
-    DetectorRollOffAugmenter,
-    EdgeArtifactsAugmenter,
-    EdgeCurvatureAugmenter,
-    StrayLightAugmenter,
-    TruncatedPeakAugmenter,
-)
-from .environmental import (
-    TEMPERATURE_REGION_PARAMS,
-    MoistureAugmenter,
-    TemperatureAugmenter,
-)
-from .random import Random_X_Operation, Rotate_Translate
-from .scattering import (
-    EMSCDistortionAugmenter,
-    ParticleSizeAugmenter,
-)
-from .spectral import (
-    BandPerturbation,
-    ChannelDropout,
-    GaussianAdditiveNoise,
-    GaussianSmoothingJitter,
-    LinearBaselineDrift,
-    MultiplicativeNoise,
-    PolynomialBaselineDrift,
-    ScatterSimulationMSC,
-    SpikeNoise,
-    UnsharpSpectralMask,
-    WavelengthShift,
-    WavelengthStretch,
-)
-from .splines import (
-    Spline_Smoothing,
-    Spline_X_Perturbations,
-    Spline_Y_Perturbations,
-)
-from .synthesis import (
-    BatchEffectAugmenter,
-    DeadBandAugmenter,
-    HeteroscedasticNoiseAugmenter,
-    InstrumentalBroadeningAugmenter,
-    PathLengthAugmenter,
-)
+from .environmental import TEMPERATURE_REGION_PARAMS, TemperatureAugmenter
+from .random import Random_X_Operation
+from .spectral import BandPerturbation, GaussianAdditiveNoise, LinearBaselineDrift, MultiplicativeNoise, PolynomialBaselineDrift, ScatterSimulationMSC, SpikeNoise
+from .splines import Spline_X_Perturbations
+from .synthesis import BatchEffectAugmenter, HeteroscedasticNoiseAugmenter, PathLengthAugmenter
 
 __all__ = [
     # Spectral noise and distortion
@@ -110,41 +48,19 @@ __all__ = [
     # Baseline effects
     "LinearBaselineDrift",
     "PolynomialBaselineDrift",
-    # Wavelength distortions
-    "WavelengthShift",
-    "WavelengthStretch",
     # Spectral distortions
     "BandPerturbation",
-    "GaussianSmoothingJitter",
-    "UnsharpSpectralMask",
-    "ChannelDropout",
     # Mixing
     "ScatterSimulationMSC",
     # Random augmentations
     "Random_X_Operation",
-    "Rotate_Translate",
     # Spline-based augmentations
-    "Spline_Y_Perturbations",
     "Spline_X_Perturbations",
-    "Spline_Smoothing",
     # Environmental effects (require wavelengths)
     "TemperatureAugmenter",
-    "MoistureAugmenter",
     "TEMPERATURE_REGION_PARAMS",
-    # Scattering effects (require wavelengths)
-    "ParticleSizeAugmenter",
-    "EMSCDistortionAugmenter",
-    # Edge artifacts (require wavelengths)
-    "DetectorRollOffAugmenter",
-    "StrayLightAugmenter",
-    "EdgeCurvatureAugmenter",
-    "TruncatedPeakAugmenter",
-    "EdgeArtifactsAugmenter",
-    "DETECTOR_MODELS",
     # Synthesis-derived augmentations
     "PathLengthAugmenter",
     "BatchEffectAugmenter",
-    "InstrumentalBroadeningAugmenter",
     "HeteroscedasticNoiseAugmenter",
-    "DeadBandAugmenter",
 ]

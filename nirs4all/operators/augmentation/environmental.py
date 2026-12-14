@@ -2,8 +2,8 @@
 Environmental effects augmentation operators for spectral data.
 
 This module provides wavelength-aware augmentation operators that simulate
-environmental effects on NIR spectra, including temperature-induced changes
-and moisture/water activity effects.
+environmental effects on NIR spectra, including temperature-induced changes.
+Use n4m.roles.Moisture for water activity effects.
 
 These operators inherit from SpectraTransformerMixin and automatically receive
 wavelength information from the dataset when used in nirs4all pipelines.
@@ -20,8 +20,6 @@ References:
 """
 
 from __future__ import annotations
-
-from typing import Optional
 
 import numpy as np
 from scipy.ndimage import gaussian_filter1d
@@ -303,204 +301,8 @@ class TemperatureAugmenter(SpectraTransformerMixin):
         broadened = gaussian_filter1d(spectrum, sigma)
         return np.asarray(spectrum * (1 - weights) + broadened * weights)
 
-class MoistureAugmenter(SpectraTransformerMixin):
-    """
-    Simulate moisture-induced spectral changes for data augmentation.
-
-    Water activity and moisture content affect NIR spectra through shifts
-    in water bands between free and bound states. Higher water activity
-    leads to more free water, while lower water activity means more
-    water is hydrogen-bonded to the sample matrix.
-
-    Parameters
-    ----------
-    water_activity_delta : float, default=0.1
-        Change in water activity from reference (0-1 scale).
-    water_activity_range : tuple of (float, float), optional
-        If provided, randomly sample water_activity_delta from this range
-        for each sample.
-    reference_water_activity : float, default=0.5
-        Reference water activity for the input spectra.
-    free_water_fraction : float, default=0.3
-        Base fraction of water that is "free" vs. bound (0-1).
-    bound_water_shift : float, default=25.0
-        Wavelength shift (nm) for bound water relative to free water.
-    moisture_content : float, default=0.10
-        Base moisture content as fraction (affects intensity).
-    enable_shift : bool, default=True
-        Apply water band position shifts.
-    enable_intensity : bool, default=True
-        Apply water band intensity changes based on moisture content.
-    random_state : int, optional
-        Random seed for reproducibility.
-
-    Attributes
-    ----------
-    _requires_wavelengths : bool
-        Always True - this operator requires wavelength information.
-
-    Examples
-    --------
-    >>> from nirs4all.operators.augmentation import MoistureAugmenter
-    >>> aug = MoistureAugmenter(water_activity_delta=0.2)
-    >>> X_aug = aug.transform(X, wavelengths=wavelengths)
-
-    >>> # Random moisture variation in pipeline
-    >>> aug = MoistureAugmenter(water_activity_range=(-0.2, 0.2))
-    >>> pipeline = [aug, PLSRegression(10)]
-
-    References
-    ----------
-    - Büning-Pfaue, H. (2003). Analysis of water in food by near infrared
-      spectroscopy. Food Chemistry, 82(1), 107-115.
-    - Luck, W. A. P. (1998). The importance of cooperativity for the
-      properties of liquid water. Journal of Molecular Structure.
-    """
-
-    _webapp_meta = {
-        "category": "environmental",
-        "tier": "advanced",
-        "tags": ["moisture", "water", "environmental", "physical", "augmentation"],
-    }
-
-    _requires_wavelengths: bool = True
-
-    # Water band positions (nm)
-    FREE_WATER_PEAK_1ST = 1410
-    BOUND_WATER_PEAK_1ST = 1460
-    FREE_WATER_PEAK_COMB = 1920
-    BOUND_WATER_PEAK_COMB = 1940
-
-    def __init__(
-        self,
-        water_activity_delta: float = 0.1,
-        water_activity_range: tuple[float, float] | None = None,
-        reference_water_activity: float = 0.5,
-        free_water_fraction: float = 0.3,
-        bound_water_shift: float = 25.0,
-        moisture_content: float = 0.10,
-        enable_shift: bool = True,
-        enable_intensity: bool = True,
-        random_state: int | None = None,
-    ):
-        self.water_activity_delta = water_activity_delta
-        self.water_activity_range = water_activity_range
-        self.reference_water_activity = reference_water_activity
-        self.free_water_fraction = free_water_fraction
-        self.bound_water_shift = bound_water_shift
-        self.moisture_content = moisture_content
-        self.enable_shift = enable_shift
-        self.enable_intensity = enable_intensity
-        self.random_state = random_state
-
-    def _transform_impl(
-        self, X: np.ndarray, wavelengths: np.ndarray
-    ) -> np.ndarray:
-        """
-        Apply moisture effects to spectra.
-
-        Parameters
-        ----------
-        X : ndarray of shape (n_samples, n_features)
-            Input spectra.
-        wavelengths : ndarray of shape (n_features,)
-            Wavelength array in nm.
-
-        Returns
-        -------
-        X_transformed : ndarray of shape (n_samples, n_features)
-            Spectra with moisture effects applied.
-        """
-        rng = np.random.default_rng(self.random_state)
-        X, wavelengths, inverse = _ordered_warp_inputs(X, wavelengths)
-        n_samples = X.shape[0]
-        result = X.copy()
-
-        # Determine water activity for each sample
-        aw_deltas = np.asarray(rng.uniform(self.water_activity_range[0], self.water_activity_range[1], n_samples) if self.water_activity_range is not None else np.full(n_samples, self.water_activity_delta))
-
-        # Apply effects to each sample
-        for i in range(n_samples):
-            aw = float(np.clip(
-                self.reference_water_activity + aw_deltas[i],
-                0.0, 1.0
-            ))
-            effective_fraction = self._compute_free_water_fraction(aw)
-            result[i] = self._apply_water_state_effects(
-                result[i], wavelengths, effective_fraction
-            )
-
-        return result[:, inverse] if inverse is not None else result
-
-    def _compute_free_water_fraction(self, water_activity: float) -> float:
-        """Compute effective free water fraction based on water activity."""
-        # Sigmoid centered around a_w = 0.5
-        sigmoid_factor = 1.0 / (1.0 + np.exp(-8 * (water_activity - 0.5)))
-        return float(self.free_water_fraction * sigmoid_factor)
-
-    def _apply_water_state_effects(
-        self,
-        spectrum: np.ndarray,
-        wavelengths: np.ndarray,
-        free_fraction: float
-    ) -> np.ndarray:
-        """Apply water state (free vs bound) effects to spectrum."""
-        result = spectrum.copy()
-        bound_fraction = 1.0 - free_fraction
-
-        if self.enable_shift:
-            # Apply to 1st overtone region (1400-1500 nm)
-            result = self._shift_water_band(
-                result, wavelengths,
-                center=1435,
-                width=50,
-                shift=self.bound_water_shift * bound_fraction
-            )
-
-            # Apply to combination region (1900-2000 nm)
-            result = self._shift_water_band(
-                result, wavelengths,
-                center=1930,
-                width=40,
-                shift=self.bound_water_shift * 0.8 * bound_fraction
-            )
-
-        if self.enable_intensity:
-            # Enhance water bands based on moisture content
-            water_region_1 = self._create_gaussian_region(wavelengths, 1435, 40)
-            water_region_2 = self._create_gaussian_region(wavelengths, 1930, 35)
-
-            enhancement = self.moisture_content / 0.10 - 1.0
-            result += enhancement * 0.1 * (water_region_1 + water_region_2) * np.abs(result.mean())
-
-        return result
-
-    def _shift_water_band(
-        self,
-        spectrum: np.ndarray,
-        wavelengths: np.ndarray,
-        center: float,
-        width: float,
-        shift: float
-    ) -> np.ndarray:
-        """Apply a localized wavelength shift to a water band."""
-        if abs(shift) < 0.01:
-            return spectrum
-        weights = self._create_gaussian_region(wavelengths, center, width)
-        shifted_wl = wavelengths + shift * weights
-        return np.asarray(np.interp(wavelengths, shifted_wl, spectrum))
-
-    def _create_gaussian_region(
-        self,
-        wavelengths: np.ndarray,
-        center: float,
-        width: float
-    ) -> np.ndarray:
-        """Create Gaussian weighting for a spectral region."""
-        return np.asarray(np.exp(-0.5 * ((wavelengths - center) / width) ** 2))
 
 __all__ = [
     "TemperatureAugmenter",
-    "MoistureAugmenter",
     "TEMPERATURE_REGION_PARAMS",
 ]

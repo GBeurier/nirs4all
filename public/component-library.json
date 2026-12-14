@@ -15104,35 +15104,15 @@
       "label": "Rotate & Translate",
       "shortName": "RotateTranslate",
       "subcategoryId": "spectral_augmentation",
-      "description": "Random affine spectral augmentation (Rotate_Translate)",
+      "description": "Random affine spectral augmentation (roles.RotateTranslate)",
       "nodeType": "regular",
       "allowedChildren": [],
       "defaultParams": {
-        "apply_on": "samples",
-        "random_state": null,
-        "copy": true,
         "p_range": 2,
-        "y_factor": 3
+        "y_factor": 3,
+        "seed": null
       },
       "editableParams": [
-        {
-          "name": "apply_on",
-          "type": "string",
-          "description": "",
-          "default": "samples"
-        },
-        {
-          "name": "random_state",
-          "type": "string",
-          "description": "",
-          "default": null
-        },
-        {
-          "name": "copy",
-          "type": "boolean",
-          "description": "",
-          "default": true
-        },
         {
           "name": "p_range",
           "type": "integer",
@@ -15144,10 +15124,16 @@
           "type": "integer",
           "description": "",
           "default": 3
+        },
+        {
+          "name": "seed",
+          "type": "integer",
+          "description": "",
+          "default": null
         }
       ],
       "generationMode": "in-place",
-      "classPath": "nirs4all.operators.augmentation.random.Rotate_Translate"
+      "classPath": "n4m:augmentation.random.rotate_translate"
     },
     {
       "id": "spline_curve_simplification",
@@ -15194,32 +15180,18 @@
       "nodeType": "regular",
       "allowedChildren": [],
       "defaultParams": {
-        "apply_on": "samples",
-        "random_state": null,
-        "copy": true
+        "seed": null
       },
       "editableParams": [
         {
-          "name": "apply_on",
-          "type": "string",
-          "description": "",
-          "default": "samples"
-        },
-        {
-          "name": "random_state",
-          "type": "string",
+          "name": "seed",
+          "type": "integer",
           "description": "",
           "default": null
-        },
-        {
-          "name": "copy",
-          "type": "boolean",
-          "description": "",
-          "default": true
         }
       ],
       "generationMode": "in-place",
-      "classPath": "nirs4all.operators.augmentation.splines.Spline_Smoothing"
+      "classPath": "n4m:augmentation.splines.spline_smoothing"
     },
     {
       "id": "spline_x_perturbations",
@@ -15329,46 +15301,32 @@
       "nodeType": "regular",
       "allowedChildren": [],
       "defaultParams": {
-        "apply_on": "samples",
-        "random_state": null,
-        "copy": true,
-        "spline_points": null,
-        "perturbation_intensity": 0.005
+        "spline_points": -1,
+        "perturbation_intensity": 0.005,
+        "seed": null
       },
       "editableParams": [
         {
-          "name": "apply_on",
-          "type": "string",
-          "description": "",
-          "default": "samples"
-        },
-        {
-          "name": "random_state",
-          "type": "string",
-          "description": "",
-          "default": null
-        },
-        {
-          "name": "copy",
-          "type": "boolean",
-          "description": "",
-          "default": true
-        },
-        {
           "name": "spline_points",
-          "type": "string",
+          "type": "integer",
           "description": "",
-          "default": null
+          "default": -1
         },
         {
           "name": "perturbation_intensity",
           "type": "number",
           "description": "",
           "default": 0.005
+        },
+        {
+          "name": "seed",
+          "type": "integer",
+          "description": "",
+          "default": null
         }
       ],
       "generationMode": "in-place",
-      "classPath": "nirs4all.operators.augmentation.splines.Spline_Y_Perturbations"
+      "classPath": "n4m:augmentation.splines.spline_y_perturbations"
     },
     {
       "id": "haar_wavelet",

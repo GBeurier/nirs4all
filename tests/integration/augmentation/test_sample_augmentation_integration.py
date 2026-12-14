@@ -7,14 +7,13 @@ Based on Q12_sample_augmentation.py example.
 
 from pathlib import Path
 
-import numpy as np
 import pandas as pd
 import pytest
+from n4m import roles
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.model_selection import GroupKFold
 
 from nirs4all.data import DatasetConfigs
-from nirs4all.operators.transforms import Rotate_Translate
 from nirs4all.pipeline import PipelineConfigs, PipelineRunner
 from tests.fixtures.data_generators import TestDataManager
 
@@ -52,7 +51,7 @@ class TestSampleAugmentationIntegration:
             "fold_chart",
             {
                 "sample_augmentation": {
-                    "transformers": [Rotate_Translate(p_range=2, y_factor=3)],
+                    "transformers": [roles.RotateTranslate(p_range=2, y_factor=3)],
                     "count": 2,
                     "selection": "random",
                     "random_state": 42
@@ -79,7 +78,7 @@ class TestSampleAugmentationIntegration:
             "fold_chart",
             {
                 "sample_augmentation": {
-                    "transformers": [Rotate_Translate()],
+                    "transformers": [roles.RotateTranslate()],
                     "balance": "y",
                     "target_size": 15,
                     "bins": 5,
@@ -119,7 +118,7 @@ class TestSampleAugmentationIntegration:
         pipeline = [
             {
                 "sample_augmentation": {
-                    "transformers": [Rotate_Translate()],
+                    "transformers": [roles.RotateTranslate()],
                     "balance": "y",
                     "target_size": 20,
                     "selection": "random",
@@ -145,7 +144,7 @@ class TestSampleAugmentationIntegration:
         pipeline = [
             {
                 "sample_augmentation": {
-                    "transformers": [Rotate_Translate()],
+                    "transformers": [roles.RotateTranslate()],
                     "count": 3,
                     "random_state": 42,
                 }
@@ -170,7 +169,7 @@ class TestSampleAugmentationIntegration:
         pipeline = [
             {
                 "sample_augmentation": {
-                    "transformers": [Rotate_Translate()],
+                    "transformers": [roles.RotateTranslate()],
                     "balance": "y",
                     "target_size": 18,
                     "bins": 4,
@@ -196,7 +195,7 @@ class TestSampleAugmentationIntegration:
         pipeline = [
             {
                 "sample_augmentation": {
-                    "transformers": [Rotate_Translate()],
+                    "transformers": [roles.RotateTranslate()],
                     "balance": "y",
                     "target_size": 20,
                     "bins": 5,

@@ -20,6 +20,8 @@ Output: All charts are saved to workspace/examples_output/all_charts/
 import sys
 from pathlib import Path
 
+from n4m import roles
+
 # Add parent directory to path for imports
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
@@ -29,16 +31,9 @@ from sklearn.ensemble import RandomForestClassifier
 from sklearn.model_selection import ShuffleSplit, StratifiedKFold
 
 # NIRS4All imports
-import nirs4all
 from nirs4all.data import DatasetConfigs
 from nirs4all.operators.filters import XOutlierFilter
-from nirs4all.operators.transforms import (
-    Detrend,
-    FirstDerivative,
-    GaussianAdditiveNoise,
-    StandardNormalVariate,
-    WavelengthShift,
-)
+from nirs4all.operators.transforms import Detrend, FirstDerivative, GaussianAdditiveNoise, StandardNormalVariate
 from nirs4all.pipeline import PipelineConfigs, PipelineRunner
 
 # Configuration
@@ -87,7 +82,7 @@ def run_regression_charts():
         {"sample_augmentation": {
             "transformers": [
                 GaussianAdditiveNoise(sigma=0.005),
-                WavelengthShift(),
+                roles.WavelengthShift(),
             ],
             "count": 2,
         }},

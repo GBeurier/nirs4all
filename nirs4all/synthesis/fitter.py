@@ -43,8 +43,8 @@ from __future__ import annotations
 
 import contextlib
 from dataclasses import dataclass, field
-from enum import Enum, StrEnum
-from typing import TYPE_CHECKING, Any, Literal, Optional, Union
+from enum import StrEnum
+from typing import TYPE_CHECKING, Any, Literal
 
 import numpy as np
 from scipy import stats
@@ -2217,7 +2217,7 @@ class RealDataFitter:
         Build edge artifacts configuration from inference.
 
         Converts inferred edge artifact characteristics into configuration
-        parameters for EdgeArtifactsAugmenter or individual augmenters.
+        parameters for roles.EdgeArtifacts or individual augmenters.
 
         Args:
             edge_inf: Inferred edge artifact characteristics.
@@ -3506,7 +3506,7 @@ class OptimizedComponentFitter:
             use_nnls: Use non-negative least squares instead of OLS. This prevents
                 negative coefficients which can cause oscillations. Default False.
         """
-        from .components import available_components, get_component
+        from .components import available_components
 
         # Preprocessing configuration
         if preprocessing is not None and isinstance(preprocessing, str):
@@ -4867,7 +4867,6 @@ class ForwardModelFitter:
 
     def _build_design_matrix(self, wl_shift: float, ils_sigma: float) -> np.ndarray:
         """Build design matrix for NNLS given nonlinear params."""
-        from scipy.optimize import nnls
 
         chain = InstrumentChain(wl_shift=wl_shift, ils_sigma=ils_sigma)
 

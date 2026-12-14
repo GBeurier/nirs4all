@@ -14,7 +14,7 @@
       "sample_augmentation": {
         "transformers": [
           {
-            "class": "nirs4all.operators.augmentation.random.Rotate_Translate",
+            "class": "n4m:augmentation.random.rotate_translate",
             "params": {
               "p_range": 1.0,
               "y_factor": 2.0
@@ -46,12 +46,10 @@
             }
           },
           {
-            "class": "nirs4all.operators.augmentation.spectral.WavelengthShift",
+            "class": "n4m:augmentation.wavelength.wavelength_shift",
             "params": {
-              "shift_range": [
-                -2.0,
-                2.0
-              ]
+              "shift_lo": -2.0,
+              "shift_hi": 2.0
             }
           }
         ],

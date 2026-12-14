@@ -63,7 +63,6 @@ from nirs4all.operators.transforms import (
 from n4m import roles
 from nirs4all.operators.augmentation import (
     GaussianAdditiveNoise,
-    WavelengthShift,
     PathLengthAugmenter,
 )
 

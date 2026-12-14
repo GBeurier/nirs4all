@@ -22,7 +22,7 @@
       "sample_augmentation": {
         "transformers": [
           {
-            "class": "nirs4all.operators.augmentation.random.Rotate_Translate",
+            "class": "n4m:augmentation.random.rotate_translate",
             "params": {
               "p_range": 1.0,
               "y_factor": 2.0

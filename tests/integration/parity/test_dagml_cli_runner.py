@@ -4584,7 +4584,7 @@ def test_unsupported_op_inside_branch_and_augmentation_bodies_fail_loud_catchabl
 
     augmentation = [
         resampler(),
-        {"sample_augmentation": {"transformers": ["nirs4all.operators.augmentation.spline.Spline_Smoothing"]}},
+        {"sample_augmentation": {"transformers": ["n4m:augmentation.splines.spline_smoothing"]}},
         split,
         {"model": PLSRegression(n_components=2)},
     ]

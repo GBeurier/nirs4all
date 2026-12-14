@@ -421,8 +421,8 @@ class AugmentationChartController(OperatorController):
                 # Extract class name from augmentation ID if it contains class info
                 transformer_name = str(aug_type)
                 # Shorten common names
-                if "Rotate_Translate" in transformer_name:
-                    transformer_name = "Rotate_Translate"
+                if "RotateTranslate" in transformer_name:
+                    transformer_name = "RotateTranslate"
                 elif "Spline" in transformer_name:
                     # Extract spline type
                     if "Y_Perturbations" in transformer_name:

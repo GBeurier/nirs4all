@@ -1,7 +1,5 @@
-from typing import Optional, Union
 
 import numpy as np
-from scipy import signal
 from scipy.ndimage import convolve1d
 from sklearn.base import BaseEstimator, TransformerMixin
 
@@ -21,15 +19,6 @@ def _convolve_1d_batch(X: np.ndarray, kernel: np.ndarray) -> np.ndarray:
     """Convolves all rows of a 2D array with a kernel using reflection padding."""
     return np.asarray(convolve1d(X, kernel, axis=1, mode='reflect'))
 
-def _convolve_1d(x: np.ndarray, kernel: np.ndarray) -> np.ndarray:
-    """Convolves a 1D signal with a kernel using reflection padding."""
-    pad_size = len(kernel) // 2
-    x_padded = np.pad(x, pad_size, mode='reflect')
-    return np.asarray(signal.convolve(x_padded, kernel, mode='valid'))
-
-def _safe_interp(x_new: np.ndarray, x_old: np.ndarray, y_old: np.ndarray) -> np.ndarray:
-    """Safe 1D interpolation."""
-    return np.asarray(np.interp(x_new, x_old, y_old))
 
 def _ordered_warp_inputs(X: np.ndarray, wavelengths: np.ndarray | None) -> tuple[np.ndarray, np.ndarray, np.ndarray | None]:
     """Interpolate on increasing physical coordinates, restoring channel order later."""
@@ -230,101 +219,7 @@ class PolynomialBaselineDrift(SpectraTransformerMixin):
 
         return X + drift
 
-# --- 2.3 Wavelength Axis Distortions ---
 
-class WavelengthShift(SpectraTransformerMixin):
-    """
-    Shifts the wavelength axis.
-
-    Vectorized implementation using batch interpolation.
-    """
-
-    _webapp_meta = {
-        "category": "wavelength",
-        "tier": "core",
-        "tags": ["wavelength", "shift", "calibration", "augmentation"],
-    }
-
-    _requires_wavelengths = "optional"
-
-    def __init__(self, shift_range: tuple[float, float] = (-2.0, 2.0),
-                 random_state=None):
-        self.shift_range = shift_range
-        self.random_state = random_state
-
-    def fit(self, X, y=None, **kwargs):
-        self._rng = np.random.default_rng(self.random_state)
-        super().fit(X, y, **kwargs)
-        return self
-
-    def _transform_impl(self, X, wavelengths):
-        rng = getattr(self, '_rng', np.random.default_rng(self.random_state))
-        X, lambdas, inverse = _ordered_warp_inputs(X, wavelengths)
-        n_samples = X.shape[0]
-
-        # Generate all shifts at once
-        shifts = rng.uniform(self.shift_range[0], self.shift_range[1], size=n_samples)
-
-        # Vectorized interpolation using broadcasting
-        # Create query coordinates for all samples at once
-        # lambdas: (n_features,), shifts: (n_samples,)
-        query_lambdas = lambdas[np.newaxis, :] - shifts[:, np.newaxis]  # (n_samples, n_features)
-
-        # Batch interpolation - use np.interp in a vectorized manner
-        # For each sample, interpolate at shifted wavelengths
-        X_aug = np.empty_like(X)
-        # Use np.apply_along_axis for cleaner code, or loop with pre-allocated array
-        for i in range(n_samples):
-            X_aug[i] = np.interp(query_lambdas[i], lambdas, X[i])
-
-        return X_aug[:, inverse] if inverse is not None else X_aug
-
-class WavelengthStretch(SpectraTransformerMixin):
-    """
-    Stretches or compresses the wavelength axis.
-
-    Vectorized implementation using batch interpolation.
-    """
-
-    _webapp_meta = {
-        "category": "wavelength",
-        "tier": "standard",
-        "tags": ["wavelength", "stretch", "compression", "augmentation"],
-    }
-
-    _requires_wavelengths = "optional"
-
-    def __init__(self, stretch_range: tuple[float, float] = (0.99, 1.01),
-                 random_state=None):
-        self.stretch_range = stretch_range
-        self.random_state = random_state
-
-    def fit(self, X, y=None, **kwargs):
-        self._rng = np.random.default_rng(self.random_state)
-        super().fit(X, y, **kwargs)
-        return self
-
-    def _transform_impl(self, X, wavelengths):
-        rng = getattr(self, '_rng', np.random.default_rng(self.random_state))
-        X, lambdas, inverse = _ordered_warp_inputs(X, wavelengths)
-        n_samples = X.shape[0]
-
-        center_lambda = np.mean(lambdas)
-
-        # Generate all stretch factors at once
-        factors = rng.uniform(self.stretch_range[0], self.stretch_range[1], size=n_samples)
-
-        # Vectorized computation of query coordinates
-        # l_query = center + (lambda - center) / factor
-        lambdas_centered = lambdas - center_lambda  # (n_features,)
-        query_lambdas = center_lambda + lambdas_centered[np.newaxis, :] / factors[:, np.newaxis]  # (n_samples, n_features)
-
-        # Batch interpolation
-        X_aug = np.empty_like(X)
-        for i in range(n_samples):
-            X_aug[i] = np.interp(query_lambdas[i], lambdas, X[i])
-
-        return X_aug[:, inverse] if inverse is not None else X_aug
 
 class BandPerturbation(TransformerMixin, BaseEstimator):
     """
@@ -388,141 +283,10 @@ class BandPerturbation(TransformerMixin, BaseEstimator):
 
         return X_aug
 
-# --- 2.5 Resolution / Smoothing Jitter ---
 
-class GaussianSmoothingJitter(TransformerMixin, BaseEstimator):
-    """
-    Applies Gaussian smoothing with random sigma.
-
-    Optimized with pre-generated random parameters.
-    Note: Due to per-sample kernel requirements, this still uses a loop
-    but with pre-generated random values.
-    """
-
-    _webapp_meta = {
-        "category": "noise",
-        "tier": "advanced",
-        "tags": ["smoothing", "jitter", "gaussian", "resolution", "augmentation"],
-    }
-
-    def __init__(self, sigma_range: tuple[float, float] = (0.5, 2.0),
-                 kernel_width: int = 11, random_state=None):
-        self.sigma_range = sigma_range
-        self.kernel_width = kernel_width
-        self.random_state = random_state
-
-    def fit(self, X, y=None, **kwargs):
-        self._rng = np.random.default_rng(self.random_state)
-        return self
-
-    def transform(self, X, **kwargs):
-        rng = getattr(self, '_rng', np.random.default_rng(self.random_state))
-        n_samples, n_features = X.shape
-        X_aug = np.empty_like(X)
-
-        # Pre-generate all sigma values
-        sigmas = rng.uniform(self.sigma_range[0], self.sigma_range[1], size=n_samples)
-
-        for i in range(n_samples):
-            kernel = _get_gaussian_kernel(sigmas[i], self.kernel_width)
-            X_aug[i] = _convolve_1d(X[i], kernel)
-
-        return X_aug
-
-class UnsharpSpectralMask(TransformerMixin, BaseEstimator):
-    """
-    Applies unsharp masking (sharpening).
-    X_aug = X + k * (X - smooth(X))
-
-    Vectorized implementation using batch convolution.
-    """
-
-    _webapp_meta = {
-        "category": "noise",
-        "tier": "advanced",
-        "tags": ["sharpening", "unsharp-mask", "resolution", "augmentation"],
-    }
-
-    def __init__(self, amount_range: tuple[float, float] = (0.1, 0.5),
-                 sigma: float = 1.0, kernel_width: int = 11, random_state=None):
-        self.amount_range = amount_range
-        self.sigma = sigma
-        self.kernel_width = kernel_width
-        self.random_state = random_state
-
-    def fit(self, X, y=None, **kwargs):
-        self._rng = np.random.default_rng(self.random_state)
-        return self
-
-    def transform(self, X, **kwargs):
-        rng = getattr(self, '_rng', np.random.default_rng(self.random_state))
-        n_samples, n_features = X.shape
-
-        # Pre-compute kernel once
-        kernel = _get_gaussian_kernel(self.sigma, self.kernel_width)
-
-        # Batch smoothing using vectorized convolution
-        smoothed = _convolve_1d_batch(X, kernel)
-
-        # Generate all amounts at once
-        amounts = rng.uniform(
-            self.amount_range[0], self.amount_range[1], size=(n_samples, 1)
-        )
-
-        # Vectorized unsharp mask computation
-        X_aug = X + amounts * (X - smoothed)
-
-        return X_aug
 
 # --- 2.6 Spectral Masking and Dropout ---
 
-class ChannelDropout(TransformerMixin, BaseEstimator):
-    """
-    Drops individual wavelengths (sets to zero or interpolates).
-
-    Optimized with vectorized mask generation.
-    """
-
-    _webapp_meta = {
-        "category": "masking",
-        "tier": "standard",
-        "tags": ["masking", "channel-dropout", "wavelength", "augmentation"],
-    }
-
-    def __init__(self, dropout_prob: float = 0.01,
-                 mode: str = "interp", random_state=None):
-        self.dropout_prob = dropout_prob
-        self.mode = mode
-        self.random_state = random_state
-
-    def fit(self, X, y=None, **kwargs):
-        self._rng = np.random.default_rng(self.random_state)
-        return self
-
-    def transform(self, X, **kwargs):
-        rng = getattr(self, '_rng', np.random.default_rng(self.random_state))
-        n_samples, n_features = X.shape
-        X_aug = X.copy()
-
-        # Vectorized mask generation
-        mask = rng.random(size=X.shape) < self.dropout_prob
-
-        if self.mode == "zero":
-            X_aug[mask] = 0
-        elif self.mode == "interp":
-            # For each sample, find dropped indices and interpolate
-            for i in range(n_samples):
-                dropped_indices = np.where(mask[i])[0]
-                if len(dropped_indices) == 0:
-                    continue
-
-                kept_indices = np.where(~mask[i])[0]
-                if len(kept_indices) == 0:
-                    continue  # All dropped, can't interpolate
-
-                X_aug[i, dropped_indices] = np.interp(dropped_indices, kept_indices, X[i, kept_indices])
-
-        return X_aug
 
 # --- 2.7 Rare Structured Artefacts ---
 

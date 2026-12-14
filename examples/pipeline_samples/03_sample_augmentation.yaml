@@ -21,7 +21,7 @@ pipeline:
   - sample_augmentation:
       transformers:
         # Rotation and translation augmentation
-        - class: nirs4all.operators.transforms.Rotate_Translate
+        - class: n4m:augmentation.random.rotate_translate
           params:
             p_range: 1.0
             y_factor: 2.0
@@ -43,9 +43,10 @@ pipeline:
             slope_range: [-0.001, 0.001]
 
         # Wavelength shift simulation
-        - class: nirs4all.operators.transforms.WavelengthShift
+        - class: n4m:augmentation.wavelength.wavelength_shift
           params:
-            shift_range: [-2.0, 2.0]
+            shift_lo: -2.0
+            shift_hi: 2.0
 
       # Number of augmented samples per original
       count: 3

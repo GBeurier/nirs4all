@@ -35,16 +35,7 @@ from sklearn.model_selection import GroupKFold, ShuffleSplit
 
 # NIRS4All imports
 import nirs4all
-from nirs4all.operators.transforms import (
-    GaussianAdditiveNoise,
-    # Baseline augmenters
-    LinearBaselineDrift,
-    MultiplicativeNoise,
-    Rotate_Translate,
-    Spline_Y_Perturbations,
-    # Wavelength augmenters
-    WavelengthShift,
-)
+from nirs4all.operators.transforms import GaussianAdditiveNoise, LinearBaselineDrift, MultiplicativeNoise
 
 # Parse command-line arguments
 parser = argparse.ArgumentParser(description='U03 Sample Augmentation Example')
@@ -76,16 +67,16 @@ Available Augmenters:
      MultiplicativeNoise   - Multiplicative gain variations
 
   📈 GEOMETRY
-     Rotate_Translate      - Rotate and shift spectra
-     WavelengthShift       - Shift in wavelength axis
-     WavelengthStretch     - Stretch/compress wavelength axis
+     roles.RotateTranslate      - Rotate and shift spectra
+     roles.WavelengthShift       - Shift in wavelength axis
+     roles.WavelengthStretch     - Stretch/compress wavelength axis
 
   📉 BASELINE
      LinearBaselineDrift     - Add linear drift
      PolynomialBaselineDrift - Add polynomial drift
 
   🔧 SPLINE
-     Spline_Y_Perturbations  - Smooth Y-axis perturbations
+     roles.SplineYPerturbations  - Smooth Y-axis perturbations
      roles.SplineXSimplification - Reduce spectral resolution
 
   🎲 SCATTER
@@ -117,7 +108,7 @@ result_basic = nirs4all.run(
         # Augment: each sample generates 2 augmented versions
         {"sample_augmentation": {
             "transformers": [
-                Rotate_Translate(p_range=2, y_factor=3),
+                roles.RotateTranslate(p_range=2, y_factor=3),
                 GaussianAdditiveNoise(sigma=0.01),
             ],
             "count": 2,
@@ -160,9 +151,9 @@ result_visual = nirs4all.run(
     pipeline=[
         {"sample_augmentation": {
             "transformers": [
-                Rotate_Translate(p_range=2, y_factor=3),
+                roles.RotateTranslate(p_range=2, y_factor=3),
                 GaussianAdditiveNoise(sigma=0.01),
-                WavelengthShift(),
+                roles.WavelengthShift(),
             ],
             "count": 2,
             "selection": "random",
@@ -210,7 +201,7 @@ result_balanced = nirs4all.run(
     
         # Balanced augmentation: augment to match majority class
         {"sample_augmentation": {
-            "transformers": [Rotate_Translate(p_range=2, y_factor=3)],
+            "transformers": [roles.RotateTranslate(p_range=2, y_factor=3)],
             "balance": "y",           # Balance by target
             "ref_percentage": 1.0,    # Match 100% of majority class
             "selection": "random",
@@ -248,7 +239,7 @@ result_fixed = nirs4all.run(
     engine="dag-ml",
     pipeline=[
         {"sample_augmentation": {
-            "transformers": [Rotate_Translate()],
+            "transformers": [roles.RotateTranslate()],
             "balance": "y",
             "target_size": 30,  # Each class gets exactly 30 samples
             "random_state": 42,
@@ -269,7 +260,7 @@ result_maxfactor = nirs4all.run(
     engine="dag-ml",
     pipeline=[
         {"sample_augmentation": {
-            "transformers": [Rotate_Translate()],
+            "transformers": [roles.RotateTranslate()],
             "balance": "y",
             "max_factor": 2.0,  # Max 2x augmentation
             "random_state": 42,
@@ -305,7 +296,7 @@ result_reg_balanced = nirs4all.run(
     
         {"sample_augmentation": {
             "transformers": [
-                Rotate_Translate(p_range=2, y_factor=3),
+                roles.RotateTranslate(p_range=2, y_factor=3),
                 GaussianAdditiveNoise(sigma=0.01),
             ],
             "balance": "y",
@@ -342,8 +333,8 @@ result_comprehensive = nirs4all.run(
         {"sample_augmentation": {
             "transformers": [
                 # Geometric transforms
-                Rotate_Translate(p_range=2, y_factor=3),
-                WavelengthShift(),
+                roles.RotateTranslate(p_range=2, y_factor=3),
+                roles.WavelengthShift(),
                 roles.MagnitudeWarp(),
     
                 # Noise
@@ -354,7 +345,7 @@ result_comprehensive = nirs4all.run(
                 LinearBaselineDrift(),
     
                 # Spline
-                Spline_Y_Perturbations(perturbation_intensity=0.003),
+                roles.SplineYPerturbations(perturbation_intensity=0.003),
             ],
             "count": 4,
             "selection": "random",
@@ -385,7 +376,7 @@ Sample Augmentation Configuration:
 
   Basic Usage:
     {"sample_augmentation": {
-        "transformers": [Rotate_Translate(), GaussianAdditiveNoise(sigma=0.01)],
+        "transformers": [roles.RotateTranslate(), GaussianAdditiveNoise(sigma=0.01)],
         "count": 2,              # Augmented samples per original
         "selection": "random",   # 'random' or 'all'
         "random_state": 42,
@@ -393,7 +384,7 @@ Sample Augmentation Configuration:
 
   Balanced Augmentation:
     {"sample_augmentation": {
-        "transformers": [Rotate_Translate()],
+        "transformers": [roles.RotateTranslate()],
         "balance": "y",           # Balance by target
         "ref_percentage": 1.0,    # Match majority class
         # or: "target_size": 50   # Fixed count per class
@@ -413,9 +404,9 @@ Visualization Charts:
   "augment_details_chart" - Each transformer shown separately
 
 Available Augmenters:
-  Rotate_Translate, GaussianAdditiveNoise, MultiplicativeNoise,
-  LinearBaselineDrift, PolynomialBaselineDrift, WavelengthShift,
-  WavelengthStretch, roles.MagnitudeWarp, Spline_Y_Perturbations,
+  roles.RotateTranslate, GaussianAdditiveNoise, MultiplicativeNoise,
+  LinearBaselineDrift, PolynomialBaselineDrift, roles.WavelengthShift,
+  roles.WavelengthStretch, roles.MagnitudeWarp, roles.SplineYPerturbations,
   Spline_X_Perturbations, ScatterSimulationMSC, ...
 
 Next: U04_signal_conversion.py - Absorbance/Reflectance handling

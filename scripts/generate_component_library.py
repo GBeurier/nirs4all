@@ -75,7 +75,7 @@ SUBCATEGORIES = [
 ]
 
 MANUAL_COMPONENTS: list[dict[str, Any]] = [
-    {"subcategory":"spectral_augmentation","id":"rotate_translate","label":"Rotate & Translate","short":"RotateTranslate","description":"Random affine spectral augmentation (Rotate_Translate)"},
+    {"subcategory":"spectral_augmentation","id":"rotate_translate","label":"Rotate & Translate","short":"RotateTranslate","description":"Random affine spectral augmentation (roles.RotateTranslate)"},
     {"subcategory":"spectral_augmentation","id":"random_x_operation","label":"Random X Operation","short":"RandomX","description":"Random multiplicative/additive perturbations"},
     {"subcategory":"spectral_augmentation","id":"spline_smoothing","label":"Spline Smoothing","short":"SplineSmooth","description":"Spline-based smoothing augmentation"},
     {"subcategory":"spectral_augmentation","id":"spline_x_perturbations","label":"Spline X Perturbations","short":"SplineX","description":"Wavelength warping via splines"},
@@ -138,11 +138,11 @@ MANUAL_COMPONENTS: list[dict[str, Any]] = [
 
 CLASS_PATHS: dict[str, str] = {
     # Augmentation
-    "rotate_translate": "nirs4all.operators.augmentation.random.Rotate_Translate",
+    "rotate_translate": "n4m:augmentation.random.rotate_translate",
     "random_x_operation": "nirs4all.operators.augmentation.random.Random_X_Operation",
-    "spline_smoothing": "nirs4all.operators.augmentation.splines.Spline_Smoothing",
+    "spline_smoothing": "n4m:augmentation.splines.spline_smoothing",
     "spline_x_perturbations": "nirs4all.operators.augmentation.splines.Spline_X_Perturbations",
-    "spline_y_perturbations": "nirs4all.operators.augmentation.splines.Spline_Y_Perturbations",
+    "spline_y_perturbations": "n4m:augmentation.splines.spline_y_perturbations",
     "spline_x_simplification": "n4m:augmentation.splines.spline_x_simplification",
     "spline_curve_simplification": "n4m:augmentation.splines.spline_curve_simplification",
     # Baseline / preprocessing

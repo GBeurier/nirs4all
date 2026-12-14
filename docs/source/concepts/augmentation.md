@@ -71,7 +71,7 @@ by the type of variation they simulate:
 |----------------|------------------------------------------------|------------------------------|
 | **Noise**      | GaussianAdditiveNoise, MultiplicativeNoise, SpikeNoise | Instrument noise          |
 | **Baseline**   | LinearBaselineDrift, PolynomialBaselineDrift    | Baseline shifts              |
-| **Wavelength** | WavelengthShift, WavelengthStretch, augmentation.wavelength.local_warp | Wavelength calibration drift |
+| **Wavelength** | augmentation.wavelength.wavelength_shift, augmentation.wavelength.wavelength_stretch, augmentation.wavelength.local_warp | Wavelength calibration drift |
 | **Spectral**   | augmentation.spectral.magnitude_warp, BandPerturbation, augmentation.spectral.band_mask | Spectral shape variation   |
 | **Mixup**      | augmentation.mixup.mixup, augmentation.mixup.local_mixup            | Weighted sample blending     |
 | **Physical**   | PathLengthAugmenter, BatchEffectAugmenter       | Physical measurement effects |

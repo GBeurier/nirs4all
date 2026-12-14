@@ -9,7 +9,7 @@ Note:
     For applying environmental effects to spectra, use the operators in
     `nirs4all.operators.augmentation.environmental`:
     - TemperatureAugmenter: Temperature-induced spectral changes
-    - MoistureAugmenter: Moisture/water activity effects
+    - roles.Moisture: Moisture/water activity effects
 
 Key Features:
     - Temperature-dependent peak shifts (especially O-H bands)
@@ -35,8 +35,7 @@ References:
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from enum import Enum, StrEnum
-from typing import Optional
+from enum import StrEnum
 
 # ============================================================================
 # Temperature Effect Parameters by Spectral Region

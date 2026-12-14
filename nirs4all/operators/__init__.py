@@ -1,28 +1,7 @@
-from .augmentation.edge_artifacts import (
-    DETECTOR_MODELS,
-    DetectorRollOffAugmenter,
-    EdgeArtifactsAugmenter,
-    EdgeCurvatureAugmenter,
-    StrayLightAugmenter,
-    TruncatedPeakAugmenter,
-)
-from .augmentation.environmental import (
-    MoistureAugmenter,
-    TemperatureAugmenter,
-)
-from .augmentation.random import Random_X_Operation, Rotate_Translate
-from .augmentation.scattering import (
-    EMSCDistortionAugmenter,
-    ParticleSizeAugmenter,
-)
-from .augmentation.splines import Spline_Smoothing, Spline_X_Perturbations, Spline_Y_Perturbations
-from .augmentation.synthesis import (
-    BatchEffectAugmenter,
-    DeadBandAugmenter,
-    HeteroscedasticNoiseAugmenter,
-    InstrumentalBroadeningAugmenter,
-    PathLengthAugmenter,
-)
+from .augmentation.environmental import TemperatureAugmenter
+from .augmentation.random import Random_X_Operation
+from .augmentation.splines import Spline_X_Perturbations
+from .augmentation.synthesis import BatchEffectAugmenter, HeteroscedasticNoiseAugmenter, PathLengthAugmenter
 from .base import SpectraTransformerMixin
 from .filters import (
     SampleFilter,
@@ -67,29 +46,13 @@ __all__ = [
 
     # Data augmentation
     "Random_X_Operation",
-    "Rotate_Translate",
-    "Spline_Y_Perturbations",
     "Spline_X_Perturbations",
-    "Spline_Smoothing",
     # Environmental effects augmentation
     "TemperatureAugmenter",
-    "MoistureAugmenter",
-    # Scattering effects augmentation
-    "ParticleSizeAugmenter",
-    "EMSCDistortionAugmenter",
-    # Edge artifacts augmentation
-    "DetectorRollOffAugmenter",
-    "StrayLightAugmenter",
-    "EdgeCurvatureAugmenter",
-    "TruncatedPeakAugmenter",
-    "EdgeArtifactsAugmenter",
-    "DETECTOR_MODELS",
     # Synthesis-derived augmentations
     "PathLengthAugmenter",
     "BatchEffectAugmenter",
-    "InstrumentalBroadeningAugmenter",
     "HeteroscedasticNoiseAugmenter",
-    "DeadBandAugmenter",
 
     # Sample filtering
     "SampleFilter",

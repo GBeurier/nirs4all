@@ -1,33 +1,7 @@
-from ..augmentation.random import (
-    Random_X_Operation,
-    Rotate_Translate,
-)
-from ..augmentation.spectral import (
-    BandPerturbation,
-    ChannelDropout,
-    GaussianAdditiveNoise,
-    GaussianSmoothingJitter,
-    LinearBaselineDrift,
-    MultiplicativeNoise,
-    PolynomialBaselineDrift,
-    ScatterSimulationMSC,
-    SpikeNoise,
-    UnsharpSpectralMask,
-    WavelengthShift,
-    WavelengthStretch,
-)
-from ..augmentation.splines import (
-    Spline_Smoothing,
-    Spline_X_Perturbations,
-    Spline_Y_Perturbations,
-)
-from ..augmentation.synthesis import (
-    BatchEffectAugmenter,
-    DeadBandAugmenter,
-    HeteroscedasticNoiseAugmenter,
-    InstrumentalBroadeningAugmenter,
-    PathLengthAugmenter,
-)
+from ..augmentation.random import Random_X_Operation
+from ..augmentation.spectral import BandPerturbation, GaussianAdditiveNoise, LinearBaselineDrift, MultiplicativeNoise, PolynomialBaselineDrift, ScatterSimulationMSC, SpikeNoise
+from ..augmentation.splines import Spline_X_Perturbations
+from ..augmentation.synthesis import BatchEffectAugmenter, HeteroscedasticNoiseAugmenter, PathLengthAugmenter
 from .fck_static import FCKStaticTransformer
 from .feature_selection import CARS, MCUVE, FlexiblePCA, FlexibleSVD
 from .features import CropTransformer, FlattenPreprocessing, ResampleTransformer
@@ -124,29 +98,19 @@ from .wavelet_denoise import WaveletDenoise, wavelet_denoise
 __all__ = [
     "SequenceSummary",
     # Data augmentation
-    "Spline_Smoothing",
     "Spline_X_Perturbations",
-    "Spline_Y_Perturbations",
-    "Rotate_Translate",
     "Random_X_Operation",
     "GaussianAdditiveNoise",
     "MultiplicativeNoise",
     "LinearBaselineDrift",
     "PolynomialBaselineDrift",
-    "WavelengthShift",
-    "WavelengthStretch",
     "BandPerturbation",
-    "GaussianSmoothingJitter",
-    "UnsharpSpectralMask",
-    "ChannelDropout",
     "SpikeNoise",
     "ScatterSimulationMSC",
     # Synthesis-derived augmentations
     "PathLengthAugmenter",
     "BatchEffectAugmenter",
-    "InstrumentalBroadeningAugmenter",
     "HeteroscedasticNoiseAugmenter",
-    "DeadBandAugmenter",
 
     # Sklearn aliases
     "IdentityTransformer",  # sklearn.preprocessing.FunctionTransformer alias

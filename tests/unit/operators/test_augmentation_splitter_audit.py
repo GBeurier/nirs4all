@@ -10,10 +10,9 @@ from sklearn.base import clone
 from sklearn.cluster import KMeans
 from sklearn.decomposition import PCA
 
-from nirs4all.operators.augmentation.edge_artifacts import EdgeArtifactsAugmenter
-from nirs4all.operators.augmentation.environmental import MoistureAugmenter, TemperatureAugmenter
-from nirs4all.operators.augmentation.spectral import ScatterSimulationMSC, WavelengthShift, WavelengthStretch
-from nirs4all.operators.augmentation.synthesis import InstrumentalBroadeningAugmenter
+from nirs4all.operators.augmentation.environmental import TemperatureAugmenter
+from nirs4all.operators.augmentation.native import as_augmenter
+from nirs4all.operators.augmentation.spectral import ScatterSimulationMSC
 from nirs4all.operators.data.repetition import RepetitionConfig
 from nirs4all.operators.filters.x_outlier import XOutlierFilter
 from nirs4all.operators.splitters.splitters import (
@@ -24,16 +23,15 @@ from nirs4all.operators.splitters.splitters import (
 from nirs4all.pipeline.dagml.methods_operands import plan_split
 
 
-@pytest.mark.parametrize('factory', [WavelengthShift, WavelengthStretch, TemperatureAugmenter,
-                                    MoistureAugmenter, InstrumentalBroadeningAugmenter])
+@pytest.mark.parametrize('factory', [roles.WavelengthShift, roles.WavelengthStretch, TemperatureAugmenter, roles.Moisture, roles.InstrumentBroaden])
 @pytest.mark.parametrize('order', ['descending', 'permuted'])
 def test_wavelength_effects_are_channel_order_invariant(factory, order):
     wl = np.linspace(1100, 2500, 301)
     X = np.array([1 + np.exp(-((wl - center) / 40)**2) for center in (1440, 1930)])
     original = X.copy()
     permutation = np.arange(len(wl))[::-1] if order == 'descending' else np.random.default_rng(3).permutation(len(wl))
-    increasing = factory(random_state=7).fit_transform(X, wavelengths=wl)
-    reordered = factory(random_state=7).fit_transform(X[:, permutation], wavelengths=wl[permutation])
+    increasing = as_augmenter(factory(random_state=7) if factory is TemperatureAugmenter else factory(seed=7)).fit_transform(X, wavelengths=wl)
+    reordered = as_augmenter(factory(random_state=7) if factory is TemperatureAugmenter else factory(seed=7)).fit_transform(X[:, permutation], wavelengths=wl[permutation])
     np.testing.assert_allclose(reordered, increasing[:, permutation], atol=1e-12)
     np.testing.assert_array_equal(X, original)
     assert np.isfinite(reordered).all()
@@ -42,7 +40,7 @@ def test_wavelength_effects_are_channel_order_invariant(factory, order):
 def test_wavelength_shift_against_linear_interpolation_reference():
     wl = np.linspace(1000, 1100, 51)
     X = np.array([wl, 2 * wl])
-    result = WavelengthShift(shift_range=(4, 4)).fit_transform(X[:, ::-1], wavelengths=wl[::-1])
+    result = as_augmenter(roles.WavelengthShift(shift_lo=4, shift_hi=4)).fit_transform(X[:, ::-1], wavelengths=wl[::-1])
     expected = np.array([np.interp(wl - 4, wl, row) for row in X])
     np.testing.assert_allclose(result[:, ::-1], expected)
 
@@ -120,13 +118,13 @@ def test_circular_split_does_not_modify_python_global_rng():
 def test_edge_current_params_and_seeded_clones():
     wl = np.linspace(1000, 2500, 301)
     X = np.ones((5, len(wl)))
-    aug = EdgeArtifactsAugmenter(random_state=12)
-    aug.transform(X, wavelengths=wl)
-    aug.set_params(random_state=18, overall_strength=.4, detector_roll_off=False)
-    changed = aug.transform(X, wavelengths=wl)
-    np.testing.assert_allclose(changed, clone(aug).transform(X, wavelengths=wl))
+    aug = roles.EdgeArtifacts(seed=12)
+    as_augmenter(aug).fit_transform(X, wavelengths=wl)
+    aug.set_params(seed=18, overall_strength=.4, detector_roll_off=False)
+    changed = as_augmenter(aug).fit_transform(X, wavelengths=wl)
+    np.testing.assert_allclose(changed, as_augmenter(clone(aug)).fit_transform(X, wavelengths=wl))
     assert not hasattr(aug, '_detector_aug')
-    different = clone(aug).set_params(random_state=19).transform(X, wavelengths=wl)
+    different = as_augmenter(clone(aug).set_params(seed=19)).fit_transform(X, wavelengths=wl)
     assert not np.allclose(changed, different)
 
 

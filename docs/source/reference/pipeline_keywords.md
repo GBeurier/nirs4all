@@ -2367,13 +2367,15 @@ Applies data augmentation to training samples. Augmented samples are added to th
 
 **Syntax:**
 ```python
+from n4m import roles
+
 # Single augmenter
 {"sample_augmentation": GaussianAdditiveNoise(sigma=0.01)}
 
 # Multiple augmenters (applied sequentially)
 {"sample_augmentation": [
     GaussianAdditiveNoise(sigma=0.01),
-    WavelengthShift(shift_range=(-1.0, 1.0)),
+    roles.WavelengthShift(shift_lo=-1.0, shift_hi=1.0),
 ]}
 ```
 

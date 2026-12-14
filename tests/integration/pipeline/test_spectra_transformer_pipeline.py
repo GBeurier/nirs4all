@@ -4,10 +4,10 @@ Integration tests for SpectraTransformerMixin operators in pipelines.
 Tests end-to-end pipeline execution with wavelength-aware transformers.
 """
 
-from typing import Optional
 
 import numpy as np
 import pytest
+from n4m import roles
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.model_selection import ShuffleSplit
 from sklearn.preprocessing import StandardScaler
@@ -316,11 +316,10 @@ class TestEnvironmentalAugmentersPipeline:
         assert predictions.num_predictions > 0
 
     def test_moisture_augmenter_in_pipeline(self, dataset_config):
-        """Test MoistureAugmenter in a complete pipeline."""
-        from nirs4all.operators import MoistureAugmenter
+        """Test roles.Moisture in a complete pipeline."""
 
         pipeline = [
-            MoistureAugmenter(water_activity_range=(-0.2, 0.2), random_state=42),
+            {"sample_augmentation": {"transformers": [roles.Moisture(use_aw_range=True, aw_low=-0.2, aw_high=0.2, seed=42)], "count": 1}},
             ShuffleSplit(n_splits=2, test_size=0.25, random_state=42),
             {"model": PLSRegression(n_components=5)},
         ]
@@ -332,11 +331,10 @@ class TestEnvironmentalAugmentersPipeline:
         assert predictions.num_predictions > 0
 
     def test_particle_size_augmenter_in_pipeline(self, dataset_config):
-        """Test ParticleSizeAugmenter in a complete pipeline."""
-        from nirs4all.operators import ParticleSizeAugmenter
+        """Test roles.ParticleSize in a complete pipeline."""
 
         pipeline = [
-            ParticleSizeAugmenter(size_range_um=(20, 100), random_state=42),
+            {"sample_augmentation": {"transformers": [roles.ParticleSize(use_size_range=True, size_range_low_um=20, size_range_high_um=100, seed=42)], "count": 1}},
             ShuffleSplit(n_splits=2, test_size=0.25, random_state=42),
             {"model": PLSRegression(n_components=5)},
         ]
@@ -348,11 +346,10 @@ class TestEnvironmentalAugmentersPipeline:
         assert predictions.num_predictions > 0
 
     def test_emsc_distortion_augmenter_in_pipeline(self, dataset_config):
-        """Test EMSCDistortionAugmenter in a complete pipeline."""
-        from nirs4all.operators import EMSCDistortionAugmenter
+        """Test roles.EMSCDistort in a complete pipeline."""
 
         pipeline = [
-            EMSCDistortionAugmenter(polynomial_order=2, random_state=42),
+            {"sample_augmentation": {"transformers": [roles.EMSCDistort(polynomial_order=2, seed=42)], "count": 1}},
             ShuffleSplit(n_splits=2, test_size=0.25, random_state=42),
             {"model": PLSRegression(n_components=5)},
         ]
@@ -365,16 +362,12 @@ class TestEnvironmentalAugmentersPipeline:
 
     def test_combined_environmental_augmenters(self, dataset_config):
         """Test multiple environmental augmenters in sequence."""
-        from nirs4all.operators import (
-            MoistureAugmenter,
-            ParticleSizeAugmenter,
-            TemperatureAugmenter,
-        )
+        from nirs4all.operators import TemperatureAugmenter
 
         pipeline = [
             TemperatureAugmenter(temperature_delta=5.0, random_state=42),
-            MoistureAugmenter(water_activity_delta=0.1, random_state=43),
-            ParticleSizeAugmenter(mean_size_um=40.0, random_state=44),
+            {"sample_augmentation": {"transformers": [roles.Moisture(water_activity_delta=0.1, seed=43)], "count": 1}},
+            {"sample_augmentation": {"transformers": [roles.ParticleSize(mean_size_um=40.0, seed=44)], "count": 1}},
             ShuffleSplit(n_splits=2, test_size=0.25, random_state=42),
             {"model": PLSRegression(n_components=5)},
         ]
@@ -387,13 +380,13 @@ class TestEnvironmentalAugmentersPipeline:
 
     def test_environmental_augmenters_with_preprocessing(self, dataset_config):
         """Test environmental augmenters combined with standard preprocessing."""
-        from nirs4all.operators import EMSCDistortionAugmenter, TemperatureAugmenter
+        from nirs4all.operators import TemperatureAugmenter
         from nirs4all.operators.transforms import StandardNormalVariate
 
         pipeline = [
             # Apply environmental augmentation first
             TemperatureAugmenter(temperature_range=(-5, 10), random_state=42),
-            EMSCDistortionAugmenter(multiplicative_range=(0.9, 1.1), random_state=43),
+            {"sample_augmentation": {"transformers": [roles.EMSCDistort(mult_low=0.9, mult_high=1.1, seed=43)], "count": 1}},
             # Then preprocessing
             StandardNormalVariate(),
             ShuffleSplit(n_splits=2, test_size=0.25, random_state=42),
@@ -408,11 +401,10 @@ class TestEnvironmentalAugmentersPipeline:
 
     def test_environmental_augmenters_with_standard_scaler(self, dataset_config):
         """Test environmental augmenters with sklearn StandardScaler."""
-        from nirs4all.operators import ParticleSizeAugmenter
 
         pipeline = [
             StandardScaler(),  # Standard sklearn transformer
-            ParticleSizeAugmenter(mean_size_um=50.0, random_state=42),  # Spectra transformer
+            {"sample_augmentation": {"transformers": [roles.ParticleSize(mean_size_um=50.0, seed=42)], "count": 1}},  # Spectra transformer
             StandardScaler(),  # Another standard transformer
             ShuffleSplit(n_splits=2, test_size=0.25, random_state=42),
             {"model": PLSRegression(n_components=5)},
