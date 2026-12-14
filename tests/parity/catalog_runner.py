@@ -21,7 +21,7 @@ from n4m import roles
 from nirs4all_core import N4mRolePipeline, methods
 
 import nirs4all
-from nirs4all.api.catalog import analyze, analyze_numerical
+from nirs4all.api.catalog import CatalogResult, analyze, analyze_numerical
 from nirs4all.pipeline import PipelineRunner
 from nirs4all.pipeline.dagml import in_process_runner, node_runner
 
@@ -157,7 +157,9 @@ def direct(case: dict[str, Any], fit: dict[str, Any]) -> Any:
             mixing = None
             if y is not None:
                 mixing = [{"partner": ids[i], "primary_weight": float(w)} for i, w in zip(result["partner_indices"], result["primary_weights"].flat, strict=True)]
-            generated = json.loads(methods.generated_sample_ids_json("transform:0", json.dumps(ids), json.dumps(mixing)))
+            generate_ids = methods.generated_sample_ids_json
+            assert callable(generate_ids)
+            generated = json.loads(generate_ids("transform:0", json.dumps(ids), json.dumps(mixing)))
             return {"values": result["X"].tolist(), "targets": result.get("Y", np.asarray(fit["y"]).reshape(-1, 1)).tolist(), "parents": ids, "mixing": mixing, "generated_ids": generated}
         op.fit(x, y, **operands)
         operands = {}
@@ -190,6 +192,7 @@ def sdk(case: dict[str, Any], replay: bool, runner: Path) -> Any:
 
         data = case["dataset"]["dataset"]
         fitted = nirs4all.run(pipeline={"stack": case["stack"]}, dataset=case["dataset"], operands=case["operands"], engine="native")
+        assert isinstance(fitted, CatalogResult)
         cold = fitted.predict(data["sources"][0]["array"]["values"], sample_ids=data["sample_ids"])
         return dag_projection(runner, {"stack": fitted.record, "replay": cold})
     if "operation" in case:
@@ -200,7 +203,7 @@ def sdk(case: dict[str, Any], replay: bool, runner: Path) -> Any:
             fitted = session.run(**{k: v for k, v in case.items() if k != "pipeline"})
     else:
         fitted = nirs4all.run(engine="native", **case)
-    if fitted.execution_lane != "native_methods":
+    if not isinstance(fitted, CatalogResult) or fitted.execution_lane != "native_methods":
         raise AssertionError("unexpected execution lane")
     record = fitted.record
     data = case["dataset"]["dataset"]
@@ -260,6 +263,7 @@ def manifest() -> dict[str, Any]:
     if not Path(n4m.lib._name).samefile(os.environ["NIRS4ALL_METHODS_LIB"]):
         raise AssertionError("direct and SDK bindings must use the same Methods library")
     revision = ctypes.c_char_p(n4m.lib.n4m_get_git_revision()).value
+    assert revision is not None
     return dict(roles.manifest(), build={"version": n4m.version(), "revision": revision.decode(), "info": n4m.build_info(), "linkage": "dynamic"})
 
 

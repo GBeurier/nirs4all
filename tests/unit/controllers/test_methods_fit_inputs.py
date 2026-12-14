@@ -260,12 +260,15 @@ def test_branch_weights_use_active_sample_ids() -> None:
     controller = SklearnModelController()
     weighted = roles.method_class("models.regularized.weighted_pls")
     for model in (weighted(), roles.DIPLS()):
-        resolution, _ = controller._resolve_fit_influence_for_training(
+        influence = controller._resolve_fit_influence_for_training(
             dataset=data, context=context, model_config={}, model=model, X_train=data.x_rows([4, 5, 6]), train_indices=[0, 1, 2],
         )
+        assert influence is not None
+        resolution, _ = influence
         if isinstance(model, weighted):
             np.testing.assert_array_equal(resolution.sample_weight, [1, 0.5, 0.5])
         else:
+            assert resolution.resample_indices is not None
             np.testing.assert_array_equal(np.bincount(resolution.resample_indices), [2, 1, 1])
 
 
@@ -526,6 +529,7 @@ def test_tuning_holdout_keeps_augmented_origins(monkeypatch, engine, phases, pre
         tuning["phases"] = [{"n_trials": 1, "sampler": "random"}]
     manager = controller.optuna_manager if engine == "optuna" else N4MFinetuneManager()
     result = manager.finetune(data, config, data.x({}), data.y({}), None, None, [], tuning, context, controller)
+    assert not isinstance(result, list)
     assert np.isfinite(result.best_value)
     if preprocess:
         np.testing.assert_array_equal(seen["preprocessing"], data.x_rows(sorted(seen["ids"])))
@@ -633,6 +637,7 @@ def test_tuning_holdout_keeps_physical_samples(monkeypatch, engine) -> None:
         data, {"model_instance": roles.WeightedPLS()}, data.x({}), data.y({}), None, None, data.folds,
         {"approach": "single", "n_trials": 1, "model_params": {"n_components": [1]}}, ExecutionContext(), controller,
     )
+    assert not isinstance(result, list)
     assert np.isfinite(result.best_value)
     [(training, validation)] = seen
     assert set(map(tuple, training)).isdisjoint(map(tuple, validation))
