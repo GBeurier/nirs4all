@@ -412,3 +412,30 @@ def test_methods_constructor_overrides_reach_the_controller(spectra, monkeypatch
     reference = run([KFold(3), {"model": roles.CPPLS(n_components=3)}], (x, y), monkeypatch, native_lane=True)
     assert result.cv_best_score == reference.cv_best_score
     assert model.n_components == 1
+
+
+@pytest.mark.parametrize("host", [False, True])
+def test_captured_pipeline_retrains_without_fitting_methods_in_python(spectra, monkeypatch, tmp_path, host):
+    from sklearn.linear_model import Ridge
+    from sklearn.preprocessing import StandardScaler
+
+    from nirs4all.pipeline import PipelineRunner
+
+    x, y, *_ = spectra
+    model = Ridge() if host else roles.CPPLS(n_components=3)
+    steps = [roles.SNV(), StandardScaler(), roles.VarianceFilter(top_k=8)]
+    parent = run([*steps, KFold(3), {"model": model}], (x, y), monkeypatch, native_lane=True)
+    archive = parent.export(tmp_path / "captured.n4a")
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("captured Methods operator fitted in Python")
+
+    monkeypatch.setattr(PipelineRunner, "__init__", forbidden)
+    for cls in (roles.SNV, roles.CPPLS, roles.VarianceFilter):
+        monkeypatch.setattr(cls, "fit", forbidden)
+    refit = nirs4all.retrain(archive, (x, -y), engine="dag-ml", verbose=0, save_artifacts=False)
+    assert refit.execution_lane == "mixed"
+    fresh = run([*steps, {"model": model}], (x, -y), monkeypatch, native_lane=True)
+    actual = refit._dagml_refit_artifacts[0]["estimator"].predict(x)
+    expected = fresh._dagml_refit_artifacts[0]["estimator"].predict(x)
+    np.testing.assert_array_equal(actual, expected)
