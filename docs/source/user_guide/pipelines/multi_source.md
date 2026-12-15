@@ -39,13 +39,14 @@ Each source can have different:
 Apply source-specific preprocessing pipelines:
 
 ```python
+from n4m import roles
 pipeline = [
     ShuffleSplit(n_splits=5, random_state=42),
 
     # Different preprocessing per source
     {"source_branch": {
         "NIR": [SNV(), FirstDerivative()],
-        "Raman": [MSC(), SavitzkyGolay(window_length=11, polyorder=2)],
+        "Raman": [roles.MSC(), SavitzkyGolay(window_length=11, polyorder=2)],
         "markers": [VarianceThreshold(), StandardScaler()],
     }},
 
@@ -120,12 +121,13 @@ By default, sources are merged after `source_branch`. To keep them separate:
 Explicitly combine features from multiple sources:
 
 ```python
+from n4m import roles
 pipeline = [
     ShuffleSplit(n_splits=5, random_state=42),
 
     {"source_branch": {
         "NIR": [SNV()],
-        "Raman": [MSC()],
+        "Raman": [roles.MSC()],
     }},
 
     # Explicit merge with options
@@ -244,13 +246,14 @@ pipeline = [
 Combine source branching with regular pipeline branching:
 
 ```python
+from n4m import roles
 pipeline = [
     KFold(n_splits=3, shuffle=True, random_state=42),
 
     # Step 1: Source-level preprocessing
     {"source_branch": {
         "NIR": [SNV()],
-        "Raman": [MSC()],
+        "Raman": [roles.MSC()],
     }},
 
     # Step 2: Feature scaling (applied to merged features)

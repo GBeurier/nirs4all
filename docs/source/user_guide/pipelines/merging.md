@@ -30,12 +30,13 @@ The `merge` keyword combines outputs from branches created with `{"branch": [...
 Concatenate feature matrices (X) horizontally from all branches:
 
 ```python
+from n4m import roles
 pipeline = [
     MinMaxScaler(),
     ShuffleSplit(n_splits=5, random_state=42),
     {"branch": {
         "snv": [SNV()],
-        "msc": [MSC()],
+        "msc": [roles.MSC()],
         "derivative": [FirstDerivative()],
     }},
     {"merge": "features"},  # Concatenate X from all branches
@@ -60,12 +61,13 @@ Merged X: shape (n, 3*p)  # Horizontal concatenation
 Collect out-of-fold (OOF) predictions from branches for meta-model training:
 
 ```python
+from n4m import roles
 pipeline = [
     MinMaxScaler(),
     ShuffleSplit(n_splits=5, random_state=42),
     {"branch": {
         "pls": [SNV(), PLSRegression(n_components=5)],
-        "ridge": [MSC(), Ridge(alpha=1.0)],
+        "ridge": [roles.MSC(), Ridge(alpha=1.0)],
         "rf": [FirstDerivative(), RandomForestRegressor(n_estimators=50)],
     }},
     {"merge": "predictions"},  # Collect OOF predictions
@@ -92,12 +94,13 @@ OOF predictions prevent data leakage by using validation set predictions during 
 Select features from some branches and predictions from others:
 
 ```python
+from n4m import roles
 pipeline = [
     MinMaxScaler(),
     ShuffleSplit(n_splits=5, random_state=42),
     {"branch": [
         [SNV()],                                      # Branch 0: preprocessing only
-        [MSC()],                                      # Branch 1: preprocessing only
+        [roles.MSC()],                                      # Branch 1: preprocessing only
         [FirstDerivative(), PLSRegression(5)],       # Branch 2: has model
     ]},
     {"merge": {"features": [0, 1], "predictions": [2]}},
@@ -156,10 +159,11 @@ Select specific branches by index or name:
 Instead of concatenating, aggregate features across branches:
 
 ```python
+from n4m import roles
 pipeline = [
     {"branch": {
         "snv": [SNV()],
-        "msc": [MSC()],
+        "msc": [roles.MSC()],
         "derivative": [FirstDerivative()],
     }},
     {"merge": {"features": "all", "aggregation": "mean"}},
@@ -265,6 +269,7 @@ Use `unsafe: True` only when you understand the implications (e.g., for final mo
 Multiple branch-merge cycles enable hierarchical architectures:
 
 ```python
+from n4m import roles
 pipeline = [
     MinMaxScaler(),
     ShuffleSplit(n_splits=5, random_state=42),
@@ -272,7 +277,7 @@ pipeline = [
     # Level 1: Preprocessing exploration
     {"branch": {
         "snv": [SNV()],
-        "msc": [MSC()],
+        "msc": [roles.MSC()],
     }},
     {"merge": "features"},  # Exit first branch level
 
@@ -308,10 +313,11 @@ The `merge_sources` keyword combines features from different data sources (senso
 Horizontally concatenate all sources:
 
 ```python
+from n4m import roles
 pipeline = [
     {"source_branch": {
         "NIR": [SNV(), FirstDerivative()],
-        "Raman": [MSC(), SavitzkyGolay()],
+        "Raman": [roles.MSC(), SavitzkyGolay()],
     }},
     {"merge_sources": "concat"},
     PLSRegression(n_components=15),
@@ -412,9 +418,10 @@ Apply source-specific preprocessing pipelines. By default, sources are automatic
 ### Basic Syntax
 
 ```python
+from n4m import roles
 {"source_branch": {
     "NIR": [SNV(), FirstDerivative()],
-    "Raman": [MSC(), SavitzkyGolay()],
+    "Raman": [roles.MSC(), SavitzkyGolay()],
     "markers": [StandardScaler()],
 }}
 ```
@@ -443,9 +450,10 @@ Apply default preprocessing to unlisted sources:
 By default, sources merge after `source_branch`. Disable this:
 
 ```python
+from n4m import roles
 {"source_branch": {
     "NIR": [SNV()],
-    "Raman": [MSC()],
+    "Raman": [roles.MSC()],
     "_merge_after_": False,         # Keep sources separate
     "_merge_strategy_": "concat",   # Merge strategy if merging (default)
 }}
@@ -469,11 +477,12 @@ Reference sources by index instead of name:
 Combine multiple preprocessing strategies:
 
 ```python
+from n4m import roles
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.model_selection import KFold
 from sklearn.preprocessing import MinMaxScaler
 from n4m.roles import FirstDerivative
-from nirs4all.operators.transforms import SNV, MSC
+from nirs4all.operators.transforms import SNV
 import nirs4all
 
 pipeline = [
@@ -481,7 +490,7 @@ pipeline = [
     KFold(n_splits=5, shuffle=True, random_state=42),
     {"branch": {
         "snv": [SNV()],
-        "msc": [MSC()],
+        "msc": [roles.MSC()],
         "derivative": [FirstDerivative()],
     }},
     {"merge": "features"},
@@ -496,6 +505,7 @@ result = nirs4all.run(pipeline=pipeline, dataset="path/to/data")
 Build a meta-model from diverse base models:
 
 ```python
+from n4m import roles
 from sklearn.linear_model import Ridge
 from sklearn.ensemble import RandomForestRegressor
 
@@ -504,7 +514,7 @@ pipeline = [
     KFold(n_splits=5, shuffle=True, random_state=42),
     {"branch": {
         "pls": [SNV(), PLSRegression(n_components=10)],
-        "rf": [MSC(), RandomForestRegressor(n_estimators=100)],
+        "rf": [roles.MSC(), RandomForestRegressor(n_estimators=100)],
         "ridge": [FirstDerivative(), Ridge(alpha=1.0)],
     }},
     {"merge": "predictions"},
@@ -543,13 +553,14 @@ pipeline = [
 Combine source-level and algorithm-level branching:
 
 ```python
+from n4m import roles
 pipeline = [
     KFold(n_splits=5, shuffle=True, random_state=42),
 
     # Step 1: Per-source preprocessing
     {"source_branch": {
         "NIR": [SNV()],
-        "Raman": [MSC()],
+        "Raman": [roles.MSC()],
     }},
     {"merge_sources": "concat"},
 
@@ -569,6 +580,7 @@ pipeline = [
 Fine-grained control over stacking:
 
 ```python
+from n4m import roles
 pipeline = [
     MinMaxScaler(),
     KFold(n_splits=5, shuffle=True, random_state=42),
@@ -578,7 +590,7 @@ pipeline = [
             {"model": PLSRegression(5), "name": "PLS_5"},
             {"model": PLSRegression(10), "name": "PLS_10"},
         ],
-        "ensemble": [MSC(), RandomForestRegressor(n_estimators=100)],
+        "ensemble": [roles.MSC(), RandomForestRegressor(n_estimators=100)],
     }},
     {"merge": {
         "predictions": [

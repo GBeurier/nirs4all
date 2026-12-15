@@ -52,9 +52,10 @@ top_pp = results.to_preprocessing_list(top_k=10)
 ### Cartesian Product with None → Generates All Depths
 
 ```python
+from n4m import roles
 preprocessing_spec = {
     "_cartesian_": [
-        {"_or_": [None, SNV(), MSC()]},      # Stage 1: scatter correction
+        {"_or_": [None, SNV(), roles.MSC()]},      # Stage 1: scatter correction
         {"_or_": [None, SavitzkyGolay()]},   # Stage 2: smoothing
         {"_or_": [None, FirstDerivative()]}, # Stage 3: derivative
     ]
@@ -125,9 +126,10 @@ results = selector.fit(dataset_config)
 
 ### Pattern 2: Exhaustive with Generator
 ```python
+from n4m import roles
 GLOBAL_PP = {
     "_cartesian_": [
-        {"_or_": [None, MSC(), SNV(), EMSC()]},
+        {"_or_": [None, roles.MSC(), SNV(), roles.EMSC()]},
         {"_or_": [None, SavitzkyGolay(), Gaussian()]},
         {"_or_": [None, FirstDerivative(), SecondDerivative()]},
     ]

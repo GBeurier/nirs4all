@@ -25,11 +25,12 @@ Download `dataset.json` from {doc}`/guide/start`. Save the JSON or YAML as a rec
   "pipeline": [
     {
       "tag": {
-        "class": "nirs4all.operators.filters.YOutlierFilter",
-        "params": {
-          "method": "iqr",
-          "threshold": 1.5,
-          "tag_name": "extreme_target"
+        "extreme_target": {
+          "class": "n4m:filters.y_outlier",
+          "params": {
+            "method": "iqr",
+            "threshold": 1.5
+          }
         }
       }
     }
@@ -44,11 +45,11 @@ Download `dataset.json` from {doc}`/guide/start`. Save the JSON or YAML as a rec
 ```yaml
 pipeline:
 - tag:
-    class: nirs4all.operators.filters.YOutlierFilter
-    params:
-      method: iqr
-      threshold: 1.5
-      tag_name: extreme_target
+    extreme_target:
+      class: n4m:filters.y_outlier
+      params:
+        method: iqr
+        threshold: 1.5
 ```
 :::
 
@@ -56,11 +57,10 @@ pipeline:
 :sync: python
 
 ```python
-from nirs4all.operators.filters import YOutlierFilter
+from n4m import roles
 
-pipeline = [{"tag": YOutlierFilter(
-    method="iqr", threshold=1.5, tag_name="extreme_target",
-)}]
+pipeline = [{"tag": {"extreme_target": roles.YOutlierFilter(
+    method="iqr", threshold=1.5)}}]
 ```
 :::
 

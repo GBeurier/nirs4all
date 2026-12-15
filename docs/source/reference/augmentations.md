@@ -29,7 +29,7 @@ Read {doc}`nodes/sample_augmentation` for the worked result figure, expected dim
       "sample_augmentation": {
         "transformers": [
           {
-            "class": "nirs4all.operators.augmentation.GaussianAdditiveNoise",
+            "class": "n4m:augmentation.noise.gaussian_noise",
             "params": {
               "sigma": 0.01
             }
@@ -64,7 +64,7 @@ pipeline:
       n_splits: 3
 - sample_augmentation:
     transformers:
-    - class: nirs4all.operators.augmentation.GaussianAdditiveNoise
+    - class: n4m:augmentation.noise.gaussian_noise
       params:
         sigma: 0.01
     count: 2
@@ -81,14 +81,14 @@ pipeline:
 :sync: python
 
 ```python
+from n4m import roles
 from sklearn.model_selection import KFold
 from sklearn.cross_decomposition import PLSRegression
-from nirs4all.operators.augmentation import GaussianAdditiveNoise
 
 pipeline = [
     KFold(n_splits=3),
     {"sample_augmentation": {
-        "transformers": [GaussianAdditiveNoise(sigma=0.01)],
+        "transformers": [roles.GaussianNoise(sigma=0.01)],
         "count": 2, "selection": "random", "random_state": 42,
     }},
     {"model": PLSRegression(n_components=2)},
@@ -106,10 +106,10 @@ Use these operators with the nirs4all Python library. For recipes based on metho
 
 | Class or method ID | Key Parameters | Description |
 |-------|---------------|-------------|
-| `GaussianAdditiveNoise` | `sigma=0.01`, `smoothing_kernel_width=1`, `variation_scope="sample"` | Adds per-sample Gaussian noise scaled by sample std |
-| `MultiplicativeNoise` | `sigma_gain=0.05`, `per_wavelength=False`, `variation_scope="sample"` | Multiplies spectra by random gain factor: X * (1 + epsilon) |
-| `SpikeNoise` | `random_state=None` | Adds spike artifacts to random spectral positions |
-| `HeteroscedasticNoiseAugmenter` | `random_state=None`, `variation_scope="sample"` | Signal-dependent detector noise (noise scales with signal magnitude) |
+| `augmentation.noise.gaussian_noise` | `sigma=0.01`, `variation_scope="sample"`, `smoothing_kernel_width=0.0` | Adds per-sample Gaussian noise scaled by sample std |
+| `augmentation.noise.multiplicative_noise` | `sigma_gain=0.01`, `variation_scope="sample"`, `per_wavelength=False` | Multiplies spectra by random gain factor: X * (1 + epsilon) |
+| `augmentation.noise.spike_noise` | `n_spikes_min=1`, `n_spikes_max=3`, `amplitude_min=-0.1`, `amplitude_max=0.1`, `variation_scope="sample"` | Adds spike artifacts to random spectral positions |
+| `augmentation.noise.hetero_noise` | `noise_base=0.001`, `noise_signal_dep=0.01`, `variation_scope="sample"` | Signal-dependent detector noise (noise scales with signal magnitude) |
 
 ---
 
@@ -117,8 +117,8 @@ Use these operators with the nirs4all Python library. For recipes based on metho
 
 | Class or method ID | Key Parameters | Description |
 |-------|---------------|-------------|
-| `LinearBaselineDrift` | `offset_range=(-0.1, 0.1)`, `slope_range=(-0.001, 0.001)` | Adds a linear baseline drift: X + a + b * lambda |
-| `PolynomialBaselineDrift` | `degree=3`, `coeff_ranges=None` | Adds a polynomial baseline drift of given degree |
+| `augmentation.drift.linear_drift` | `offset_min=-0.05`, `offset_max=0.05`, `slope_min=-0.01`, `slope_max=0.01` | Adds a linear baseline drift: X + a + b * lambda |
+| `augmentation.drift.poly_drift` | `coeff_min=[-0.01, -0.01, -0.01]`, `coeff_max=[0.01, 0.01, 0.01]` | Adds a polynomial baseline drift of given degree |
 
 ---
 
@@ -142,7 +142,7 @@ Entries beginning with `augmentation.` are Methods IDs. Use
 | Class or method ID | Key Parameters | Description |
 |-------|---------------|-------------|
 | `augmentation.spectral.magnitude_warp` | `n_control_points=5, gain_lo=0.9, gain_hi=1.1` | Multiply the spectrum by a linearly interpolated gain curve |
-| `BandPerturbation` | `n_bands=3`, `bandwidth_range=(5, 20)`, `gain_range=(0.9, 1.1)`, `offset_range=(-0.01, 0.01)` | Perturbs random wavelength bands with gain and offset |
+| `augmentation.spectral.band_perturb` | `n_bands=3`, `bw_lo=5`, `bw_hi=15`, `gain_lo=0.9`, `gain_hi=1.1` | Perturbs random wavelength bands with gain and offset |
 | `augmentation.spectral.gauss_jitter` | `sigma_lo=0.5`, `sigma_hi=1.5`, `kernel_width=9`, `seed=0` | Applies Gaussian smoothing with random sigma per sample |
 | `augmentation.spectral.unsharp_mask` | `amount_lo=0.1`, `amount_hi=0.5`, `sigma=1.0`, `kernel_width=11`, `seed=0` | Spectral sharpening via unsharp masking: X + k * (X - smooth(X)) |
 | `augmentation.spectral.band_mask` | `n_bands_lo=1, n_bands_hi=3, bw_lo=5, bw_hi=15, mode="zero"` | Mask random bands with zeros or use `mode="interp"` |
@@ -161,7 +161,7 @@ See {doc}`/user_guide/augmentation/augmentations` for the two-parent result.
 |-------|---------------|-------------|
 | `augmentation.mixup.mixup` | `alpha=0.2, per_batch=False` | Blend training pairs and their numeric targets using a common weight |
 | `augmentation.mixup.local_mixup` | `alpha=0.2, k_neighbors=5` | Choose a partner among the nearest other training rows |
-| `ScatterSimulationMSC` | `random_state=None` | Simple MSC-style scatter simulation between samples |
+| `augmentation.scattering.scatter_sim_msc` | `a_low=-0.05`, `a_high=0.05`, `b_low=0.9`, `b_high=1.1`, `reference=[]` | Simple MSC-style scatter simulation between samples |
 
 ---
 
@@ -169,8 +169,8 @@ See {doc}`/user_guide/augmentation/augmentations` for the two-parent result.
 
 | Class or method ID | Key Parameters | Description |
 |-------|---------------|-------------|
-| `PathLengthAugmenter` | `path_length_std=0.05`, `min_path_length=0.5`, `variation_scope="sample"` | Simulates optical path length variation via multiplicative scaling |
-| `BatchEffectAugmenter` | `offset_std=0.02`, `slope_std=0.01`, `gain_std=0.03`, `variation_scope="sample"` | Simulates batch/session effects with wavelength-dependent offset and gain |
+| `augmentation.drift.path_length` | `path_length_std=0.05`, `min_path_length=0.1`, `variation_scope="sample"` | Simulates optical path length variation via multiplicative scaling |
+| `augmentation.scattering.batch_effect` | `offset_std=0.0`, `slope_std=0.0`, `gain_std=0.0`, `variation_scope="sample"` | Simulates batch/session effects with wavelength-dependent offset and gain |
 | `augmentation.scattering.instrument_broaden` | `fwhm=5.0`, `use_fwhm_range=False`, `fwhm_low=3.0`, `fwhm_high=8.0`, `variation_scope='sample'`, `seed=0` | Simulates spectral resolution broadening via Gaussian convolution |
 | `augmentation.scattering.dead_band` | `n_bands=1`, `width_low=5`, `width_high=10`, `noise_std=0.05`, `probability=0.0`, `variation_scope='sample'`, `seed=0` | Simulates dead spectral bands from detector saturation or failure |
 
@@ -178,11 +178,11 @@ See {doc}`/user_guide/augmentation/augmentations` for the two-parent result.
 
 ## Environmental
 
-These operators require wavelength information and inherit from `SpectraTransformerMixin`.
+The sample controller binds physical wavelengths for these roles.
 
 | Class or method ID | Key Parameters | Description |
 |-------|---------------|-------------|
-| `TemperatureAugmenter` | `temperature_delta=5.0`, `temperature_range=None`, `reference_temperature=25.0`, `enable_shift=True`, `enable_intensity=True`, `enable_broadening=True`, `region_specific=True` | Simulates temperature-induced spectral changes (peak shifts, intensity, broadening) |
+| `augmentation.environmental.temperature` | `temperature_delta=0.0`, `use_temp_range=False`, `temp_low=-5.0`, `temp_high=5.0`, `enable_shift=True` | Simulates temperature-induced spectral changes (peak shifts, intensity, broadening) |
 | `augmentation.environmental.moisture` | `water_activity_delta=0.0`, `use_aw_range=False`, `aw_low=0.0`, `aw_high=1.0`, `reference_water_activity=0.5`, `free_water_fraction=0.3`, `bound_water_shift=25.0`, `moisture_content=0.1`, `enable_shift=True`, `enable_intensity=True`, `seed=0` | Simulates moisture/water activity effects on NIR spectra |
 
 ---
@@ -224,7 +224,7 @@ Available detector models for `augmentation.edge_artifacts.detector_rolloff`:
 | Class or method ID | Key Parameters | Description |
 |-------|---------------|-------------|
 | `augmentation.splines.spline_smoothing` | `seed=0` | Applies a smoothing spline to each spectrum |
-| `Spline_X_Perturbations` | `random_state=None` | Perturbs the wavelength (x) axis via B-spline control points |
+| `augmentation.splines.spline_x_perturbations` | `spline_degree=3`, `perturbation_density=0.05`, `perturbation_range_min=-0.1`, `perturbation_range_max=0.1` | Perturbs the wavelength (x) axis via B-spline control points |
 | `augmentation.splines.spline_y_perturbations` | `spline_points=-1`, `perturbation_intensity=0.005`, `seed=0` | Perturbs the intensity (y) axis via B-spline control points |
 | `augmentation.splines.spline_x_simplification` | `spline_points=-1, uniform=False` | Reconstruct spectra from sampled control points |
 | `augmentation.splines.spline_curve_simplification` | `spline_points=-1, uniform=False` | Simplify spectra by cubic spline interpolation |
@@ -236,7 +236,7 @@ Available detector models for `augmentation.edge_artifacts.detector_rolloff`:
 | Class or method ID | Key Parameters | Description |
 |-------|---------------|-------------|
 | `augmentation.random.rotate_translate` | `p_range=2.0`, `y_factor=3.0`, `seed=0` | Rotation and translation augmentation: adds piecewise linear distortion |
-| `Random_X_Operation` | `random_state=None` | Random multiplicative/additive operations on spectra |
+| `augmentation.random.random_x_op` | `op_kind="multiply"`, `operator_range_min=0.97`, `operator_range_max=1.03`, `arithmetic="float64"` | Random multiplicative/additive operations on spectra |
 
 ---
 
@@ -256,19 +256,19 @@ and target assumptions; they do not add independent validation evidence.
 
 | Mechanism | Operators | Interpretation and important limit |
 |---|---|---|
-| Detector noise | GaussianAdditiveNoise, HeteroscedasticNoiseAugmenter | Constant-relative versus signal-dependent uncertainty; too much noise erases weak peaks |
-| Gain/scatter | MultiplicativeNoise, PathLengthAugmenter, ScatterSimulationMSC | Alters intensity without moving peaks; may conflict with a concentration target if used beyond plausible acquisition variability |
-| Baseline | LinearBaselineDrift, PolynomialBaselineDrift, BatchEffectAugmenter | Adds nuisance offset/slope/curvature; batch-wide perturbations differ from independent sample noise |
+| Detector noise | roles.GaussianNoise, roles.HeteroNoise | Constant-relative versus signal-dependent uncertainty; too much noise erases weak peaks |
+| Gain/scatter | roles.MultiplicativeNoise, roles.PathLength, roles.ScatterSimMSC | Alters intensity without moving peaks; may conflict with a concentration target if used beyond plausible acquisition variability |
+| Baseline | roles.LinearDrift, roles.PolyDrift, roles.BatchEffect | Adds nuisance offset/slope/curvature; batch-wide perturbations differ from independent sample noise |
 | Calibration drift | augmentation.wavelength.wavelength_shift, augmentation.wavelength.wavelength_stretch, augmentation.wavelength.local_warp | Moves spectral features; shift/scale/warp have different geometry and boundary behavior |
-| Local amplitude | augmentation.spectral.magnitude_warp, BandPerturbation | Alters broad envelopes or particular bands; can change the chemical meaning of a band |
+| Local amplitude | augmentation.spectral.magnitude_warp, roles.BandPerturb | Alters broad envelopes or particular bands; can change the chemical meaning of a band |
 | Resolution | augmentation.spectral.gauss_jitter, augmentation.scattering.instrument_broaden, augmentation.spectral.unsharp_mask | Blur or sharpen local detail; broadening is a more direct resolution model than arbitrary sharpening |
-| Missing/saturated channels | augmentation.spectral.band_mask, augmentation.spectral.channel_dropout, augmentation.scattering.dead_band, augmentation.spectral.local_clip, SpikeNoise | Simulates failures rather than an alternative physical sample; zero masking and interpolation produce different signatures |
+| Missing/saturated channels | augmentation.spectral.band_mask, augmentation.spectral.channel_dropout, augmentation.scattering.dead_band, augmentation.spectral.local_clip, roles.SpikeNoise | Simulates failures rather than an alternative physical sample; zero masking and interpolation produce different signatures |
 | Inter-sample mixing | augmentation.mixup.mixup, augmentation.mixup.local_mixup | Requires a meaningful mixed-target assumption; nearest-neighbor structure and source origins matter |
-| Spline perturbations | augmentation.splines.spline_smoothing, Spline_X_Perturbations, augmentation.splines.spline_y_perturbations, augmentation.splines.spline_x_simplification, augmentation.splines.spline_curve_simplification | Changes curve smoothness, axis, amplitude or representation; distinguish displacement from simplification |
-| Environmental changes | TemperatureAugmenter, augmentation.environmental.moisture | Models effects associated with temperature/water; those effects may also affect the true target |
+| Spline perturbations | augmentation.splines.spline_smoothing, roles.SplineXPerturbations, augmentation.splines.spline_y_perturbations, augmentation.splines.spline_x_simplification, augmentation.splines.spline_curve_simplification | Changes curve smoothness, axis, amplitude or representation; distinguish displacement from simplification |
+| Environmental changes | roles.Temperature, augmentation.environmental.moisture | Models effects associated with temperature/water; those effects may also affect the true target |
 | Particle scattering | augmentation.scattering.particle_size, augmentation.scattering.emsc_distort | Empirical wavelength-dependent scattering; not a complete physical scattering simulation |
 | Detector edges | augmentation.edge_artifacts.detector_rolloff, augmentation.edge_artifacts.stray_light, augmentation.edge_artifacts.edge_curvature, augmentation.edge_artifacts.truncated_peak, augmentation.edge_artifacts.edge_artifacts | Models edge sensitivity, flattening, curvature or truncated peaks; detector range and wavelength units are essential |
-| General geometry | augmentation.random.rotate_translate, Random_X_Operation | Broad numerical transformations; justify their relation to actual instrument variability |
+| General geometry | augmentation.random.rotate_translate, roles.RandomXOp | Broad numerical transformations; justify their relation to actual instrument variability |
 
 These mechanisms are hypotheses about deployment variability. Use an unchanged
 baseline and the same independent-unit folds to test each hypothesis. A visibly

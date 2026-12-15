@@ -25,11 +25,10 @@ Download `dataset.json` from {doc}`/guide/start`. Save the JSON or YAML as a rec
   "pipeline": [
     {
       "exclude": {
-        "class": "nirs4all.operators.filters.YOutlierFilter",
+        "class": "n4m:filters.y_outlier",
         "params": {
           "method": "iqr",
-          "threshold": 1.5,
-          "tag_name": "extreme_target"
+          "threshold": 1.5
         }
       }
     },
@@ -52,11 +51,10 @@ Download `dataset.json` from {doc}`/guide/start`. Save the JSON or YAML as a rec
 ```yaml
 pipeline:
 - exclude:
-    class: nirs4all.operators.filters.YOutlierFilter
+    class: n4m:filters.y_outlier
     params:
       method: iqr
       threshold: 1.5
-      tag_name: extreme_target
 - model:
     class: sklearn.cross_decomposition.PLSRegression
     params:
@@ -68,12 +66,11 @@ pipeline:
 :sync: python
 
 ```python
-from nirs4all.operators.filters import YOutlierFilter
+from n4m import roles
 from sklearn.cross_decomposition import PLSRegression
 
 pipeline = [
-    {"exclude": YOutlierFilter(method="iqr", threshold=1.5,
-                               tag_name="extreme_target")},
+    {"exclude": roles.YOutlierFilter(method="iqr", threshold=1.5)},
     {"model": PLSRegression(n_components=2)},
 ]
 ```

@@ -81,7 +81,7 @@ class GroupedSplitterWrapper(BaseCrossValidator):
     --------
     sklearn.model_selection.GroupKFold : Native group-aware K-fold splitter.
     sklearn.model_selection.GroupShuffleSplit : Native group-aware shuffle split.
-    nirs4all.operators.splitters.SPXYGFold : SPXY-based group-aware splitter.
+    n4m.roles.SPXYGroupFold : SPXY-based group-aware splitter.
     """
 
     _webapp_meta = {

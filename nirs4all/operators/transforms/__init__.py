@@ -19,8 +19,7 @@ from .presets import (
     transf_set,
 )
 
-# Import scalers (including local aliases such as IdentityTransformer and
-# RobustNormalVariate which are defined in the scalers module)
+# Import the remaining host scalers.
 from .scalers import IdentityTransformer, StandardNormalVariate
 from .sequence import RaggedSeriesEncoder
 

@@ -48,8 +48,9 @@ performers.
 The most common generator. It creates one variant per alternative:
 
 ```python
+from n4m import roles
 pipeline = [
-    {"_or_": [SNV(), MSC(), Detrend()]},
+    {"_or_": [SNV(), roles.MSC(), roles.Detrend()]},
     PLSRegression(n_components=10),
 ]
 # Expands to 3 variants: SNV+PLS, MSC+PLS, Detrend+PLS
@@ -111,8 +112,9 @@ Like `_grid_`, but operates across pipeline stages rather than parameters of a
 single step:
 
 ```python
+from n4m import roles
 {"_cartesian_": [
-    {"_or_": [SNV(), MSC()]},
+    {"_or_": [SNV(), roles.MSC()]},
     {"_or_": [PLSRegression(10), RandomForestRegressor()]},
 ]}
 # 4 variants: 2 preprocessors x 2 models
@@ -158,8 +160,9 @@ Generators compose naturally. Place multiple generators in the same pipeline,
 and nirs4all generates the Cartesian product of all of them:
 
 ```python
+from n4m import roles
 pipeline = [
-    {"_or_": [SNV(), MSC(), Detrend()]},     # 3 alternatives
+    {"_or_": [SNV(), roles.MSC(), roles.Detrend()]},     # 3 alternatives
     PLSRegression(n_components={"_range_": [5, 15, 5]}),  # 3 values
 ]
 # 3 x 3 = 9 total variants

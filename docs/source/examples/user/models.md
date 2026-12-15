@@ -357,6 +357,7 @@ When using `{"merge": "predictions"}`:
 ### Two-Level Stacking
 
 ```python
+from n4m import roles
 pipeline = [
     MinMaxScaler(),
     ShuffleSplit(n_splits=5),
@@ -364,7 +365,7 @@ pipeline = [
     # Level 0: Different preprocessing + model combinations
     {"branch": {
         "snv_pls": [SNV(), PLSRegression(n_components=10)],
-        "msc_pls": [MSC(), PLSRegression(n_components=10)],
+        "msc_pls": [roles.MSC(), PLSRegression(n_components=10)],
         "snv_rf": [SNV(), RandomForestRegressor(n_estimators=50)],
     }},
 

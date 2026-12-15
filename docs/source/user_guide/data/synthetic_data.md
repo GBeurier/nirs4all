@@ -809,15 +809,16 @@ print(f"Best RMSE: {result.best_rmse:.4f}")
 ### Comparing Preprocessing Methods
 
 ```python
+from n4m import roles
 from sklearn.preprocessing import MinMaxScaler, StandardScaler
 from n4m.roles import FirstDerivative
-from nirs4all.operators.transforms import SNV, MSC
+from nirs4all.operators.transforms import SNV
 
 # Generate consistent dataset
 dataset = nirs4all.generate(n_samples=500, complexity="realistic", random_state=42)
 
 # Test different preprocessing
-for preproc in [MinMaxScaler(), StandardScaler(), SNV(), MSC(), FirstDerivative()]:
+for preproc in [MinMaxScaler(), StandardScaler(), SNV(), roles.MSC(), FirstDerivative()]:
     result = nirs4all.run(
         pipeline=[preproc, KFold(3), PLSRegression(10)],
         dataset=dataset,

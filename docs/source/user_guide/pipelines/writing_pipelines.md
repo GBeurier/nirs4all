@@ -984,7 +984,7 @@ pipeline:
 
   - feature_augmentation:
       _or_:
-        - class: nirs4all.operators.transforms.Detrend
+        - class: n4m:preprocessing.baselines.detrend
         - class: n4m:preprocessing.derivatives.first_derivative
         - class: n4m:preprocessing.smoothing.gaussian
       pick: [1, 2]
@@ -1473,7 +1473,6 @@ pipeline = [
 
 ```python
 from n4m.roles import FirstDerivative, Gaussian
-from nirs4all.operators.transforms import Detrend
 
 pipeline = [
     MinMaxScaler(),
@@ -1511,7 +1510,7 @@ pipeline = [
 
 ```python
 from n4m.roles import FirstDerivative, Gaussian
-from nirs4all.operators.transforms import Detrend, StandardNormalVariate
+from nirs4all.operators.transforms import StandardNormalVariate
 
 pipeline = [
     MinMaxScaler(),

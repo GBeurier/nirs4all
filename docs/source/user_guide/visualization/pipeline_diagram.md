@@ -127,11 +127,12 @@ fig = diagram.render(
 The diagram automatically handles branched pipelines:
 
 ```python
+from n4m import roles
 pipeline = [
     MinMaxScaler(),
     {"branch": [
         [SNV(), PLSRegression(n_components=10)],
-        [Detrend(), PLSRegression(n_components=8)],
+        [roles.Detrend(), PLSRegression(n_components=8)],
         [FirstDerivative(), PLSRegression(n_components=12)],
     ]},
     {"merge": "predictions"},
@@ -150,10 +151,11 @@ This creates a diagram showing:
 Multi-source datasets with per-source preprocessing:
 
 ```python
+from n4m import roles
 pipeline = [
     {"source_branch": {
         "NIR": [SNV(), FirstDerivative()],
-        "Raman": [MSC(), Detrend()],
+        "Raman": [roles.MSC(), roles.Detrend()],
     }},
     {"merge_sources": "concat"},
     PLSRegression(n_components=10),

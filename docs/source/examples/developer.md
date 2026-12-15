@@ -38,22 +38,23 @@ Pipeline branching enables running multiple parallel sub-pipelines ("branches"),
 #### Key Concepts
 
 ```python
+from n4m import roles
 # List syntax: Simple parallel branches
 {"branch": [
     [SNV()],              # Branch 0
-    [MSC()],              # Branch 1
+    [roles.MSC()],              # Branch 1
     [FirstDerivative()],  # Branch 2
 ]}
 
 # Dict syntax: Named branches
 {"branch": {
     "snv": [SNV()],
-    "msc": [MSC()],
+    "msc": [roles.MSC()],
     "derivative": [FirstDerivative()],
 }}
 
 # Generator syntax: Dynamic branches
-{"branch": {"_or_": [SNV(), MSC(), FirstDerivative()]}}
+{"branch": {"_or_": [SNV(), roles.MSC(), FirstDerivative()]}}
 ```
 
 #### What Branches Share

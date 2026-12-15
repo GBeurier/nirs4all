@@ -35,7 +35,7 @@ Download `dataset.json` from {doc}`/guide/start`. Save the JSON or YAML as a rec
       "sample_augmentation": {
         "transformers": [
           {
-            "class": "nirs4all.operators.augmentation.GaussianAdditiveNoise",
+            "class": "n4m:augmentation.noise.gaussian_noise",
             "params": {
               "sigma": 0.01
             }
@@ -70,7 +70,7 @@ pipeline:
       n_splits: 3
 - sample_augmentation:
     transformers:
-    - class: nirs4all.operators.augmentation.GaussianAdditiveNoise
+    - class: n4m:augmentation.noise.gaussian_noise
       params:
         sigma: 0.01
     count: 2
@@ -87,14 +87,14 @@ pipeline:
 :sync: python
 
 ```python
+from n4m import roles
 from sklearn.model_selection import KFold
 from sklearn.cross_decomposition import PLSRegression
-from nirs4all.operators.augmentation import GaussianAdditiveNoise
 
 pipeline = [
     KFold(n_splits=3),
     {"sample_augmentation": {
-        "transformers": [GaussianAdditiveNoise(sigma=0.01)],
+        "transformers": [roles.GaussianNoise(sigma=0.01)],
         "count": 2, "selection": "random", "random_state": 42,
     }},
     {"model": PLSRegression(n_components=2)},
@@ -129,7 +129,7 @@ Run this example with the supported **DAG-ML** augmentation workflow so validati
 
 Choose one balancing size strategy. Ordinary `count` mode and balanced mode answer different questions.
 
-For `GaussianAdditiveNoise(sigma=0.01)` in sample mode, noise standard deviation is **0.01 times each spectrum's standard deviation**, not an absolute absorbance 0.01. The `smoothing_kernel_width` can correlate neighboring noise. Explicit operator seeds take priority over the step seed.
+For `roles.GaussianNoise(sigma=0.01)` in sample mode, noise standard deviation is **0.01 times each spectrum's standard deviation**, not an absolute absorbance 0.01. The `smoothing_kernel_width` can correlate neighboring noise. Explicit operator seeds take priority over the step seed.
 
 **Expected result:** more training rows with the same feature width and declared target relationship. Validation/test rows and future prediction counts do not increase. Check physical plausibility in an {doc}`charts` comparison.
 

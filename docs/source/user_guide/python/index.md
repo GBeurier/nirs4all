@@ -44,36 +44,16 @@ result = nirs4all.run(
 
 ```python
 from n4m.roles import FirstDerivative, SecondDerivative, NorrisWilliams
-from nirs4all.operators.transforms import SNV, RNV, MSC, EMSC, SavitzkyGolay, Detrend, ToAbsorbance, Resampler, CARS, MCUVE
+from nirs4all.operators.transforms import SNV, SavitzkyGolay
 
 from n4m import roles
-from nirs4all.operators.augmentation import (
-    GaussianAdditiveNoise,
-    PathLengthAugmenter,
-)
+from nirs4all.operators.filters import MetadataFilter
+from nirs4all.operators.models import AOMPLSRegressor, POPPLSRegressor, TabPFNNIRSRegressor
 
-from nirs4all.operators.filters import (
-    YOutlierFilter,
-    XOutlierFilter,
-    SpectralQualityFilter,
-    MetadataFilter,
-)
-
-from nirs4all.operators.splitters import (
-    KennardStoneSplitter,
-    SPXYSplitter,
-    SPXYFold,
-)
-
-from nirs4all.operators.models import (
-    AOMPLSRegressor,
-    POPPLSRegressor,
-    PLSDA,
-    OPLS,
-    MBPLS,
-    DiPLS,
-    TabPFNNIRSRegressor,
-)
+noise = roles.GaussianNoise(sigma=0.01, seed=5)
+holdout = roles.SPXY(test_size=0.2)
+screen = roles.SpectralQualityFilter()
+model = roles.PLSDA(n_components=3)
 
 mask = roles.BandMask(mode="interp", bw_hi=20, seed=5)
 ```
@@ -85,7 +65,8 @@ optional `fold_ids`; there is no Python/Torch backend selector.
 ## Recipe: Merge Two Sources
 
 ```python
-from nirs4all.operators.transforms import MSC, SNV
+from n4m import roles
+from nirs4all.operators.transforms import SNV
 from sklearn.cross_decomposition import PLSRegression
 
 pipeline = [
@@ -93,7 +74,7 @@ pipeline = [
         "by_source": True,
         "steps": {
             "NIR": [SNV()],
-            "MIR": [MSC()],
+            "MIR": [roles.MSC()],
         },
     }},
     {"merge": {"sources": "concat"}},
@@ -112,7 +93,7 @@ pipeline = [
     {"_cartesian_": {
         "scatter": {"_or_": [
             {"class": "nirs4all.operators.transforms.StandardNormalVariate"},
-            {"class": "nirs4all.operators.transforms.MultiplicativeScatterCorrection"},
+            {"class": "n4m:preprocessing.scatter.msc"},
             None,
         ]},
         "derivative": {"_or_": [

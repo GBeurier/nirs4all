@@ -43,6 +43,7 @@ NIRS preprocessing addresses common spectral issues:
 Corrects for variations in light scattering due to sample structure:
 
 ```python
+from n4m import roles
 from nirs4all.operators.transforms import (
     StandardNormalVariate,
     MultiplicativeScatterCorrection
@@ -52,7 +53,7 @@ from nirs4all.operators.transforms import (
 StandardNormalVariate()
 
 # MSC: Regression-based correction using reference spectrum
-MultiplicativeScatterCorrection()
+roles.MSC()
 ```
 
 | Method | How it Works | When to Use |
@@ -65,10 +66,10 @@ MultiplicativeScatterCorrection()
 Removes baseline drift from spectra:
 
 ```python
-from nirs4all.operators.transforms import Detrend
+from n4m import roles
 
 # Remove polynomial baseline drift
-Detrend()  # Default: linear detrending
+roles.Detrend()  # Default: linear detrending
 ```
 
 #### 📉 Derivatives
@@ -113,13 +114,13 @@ SavitzkyGolay(window_length=11, polyorder=2, deriv=0)
 Multi-resolution analysis and noise reduction:
 
 ```python
+from n4m import roles
 from n4m.roles import Haar
-from nirs4all.operators.transforms import WaveletDenoise
 
 Haar()  # Haar wavelet transform
 
 # Wavelet denoising with thresholding
-WaveletDenoise(wavelet='db4', level=3, threshold_mode='soft')
+roles.WaveletDenoise(family='db4', level=3, threshold_mode='soft')
 ```
 
 #### 🔄 Orthogonalization
@@ -127,13 +128,13 @@ WaveletDenoise(wavelet='db4', level=3, threshold_mode='soft')
 Remove unwanted spectral variation:
 
 ```python
-from nirs4all.operators.transforms import OSC, EPO
+from n4m import roles
 
 # Orthogonal Signal Correction
-OSC(n_components=2)
+roles.OSC(n_components=2)
 
 # External Parameter Orthogonalization
-EPO(n_components=3)
+roles.EPO(differences="design", n_components=3).fit(X_train, D_train)
 ```
 
 #### 📏 Gap Derivatives
@@ -152,6 +153,7 @@ NorrisWilliams(gap=5, segment=5, derivative_order=1)
 Common combinations for NIRS data:
 
 ```python
+from n4m import roles
 # Combination 1: Scatter + Derivative
 pipeline = [
     StandardNormalVariate(),
@@ -161,8 +163,8 @@ pipeline = [
 
 # Combination 2: Full preprocessing chain
 pipeline = [
-    Detrend(),
-    MultiplicativeScatterCorrection(),
+    roles.Detrend(),
+    roles.MSC(),
     SavitzkyGolay(window_length=11, polyorder=2, deriv=1),
     PLSRegression(n_components=10)
 ]
@@ -171,10 +173,11 @@ pipeline = [
 ### Comparing Methods
 
 ```python
+from n4m import roles
 # Run pipelines with different preprocessing
 methods = {
     'SNV': StandardNormalVariate(),
-    'MSC': MultiplicativeScatterCorrection(),
+    'MSC': roles.MSC(),
     'D1': FirstDerivative(),
     'SG': SavitzkyGolay(deriv=1),
 }
@@ -204,9 +207,10 @@ for name, method in methods.items():
 Instead of manually testing every preprocessing combination:
 
 ```python
+from n4m import roles
 # Manual approach (tedious!)
 pipeline_1 = [SNV(), FirstDerivative(), ...]
-pipeline_2 = [MSC(), FirstDerivative(), ...]
+pipeline_2 = [roles.MSC(), FirstDerivative(), ...]
 pipeline_3 = [SNV(), SavitzkyGolay(), ...]
 # ... many more
 ```
@@ -308,11 +312,10 @@ While feature augmentation creates different preprocessing pipelines, **sample a
 
 ```python
 from n4m import roles
-from nirs4all.operators.augmentation import GaussianAdditiveNoise
 
 step = {
     "sample_augmentation": {
-        "transformers": [GaussianAdditiveNoise(sigma=0.01), roles.MagnitudeWarp()],
+        "transformers": [roles.GaussianNoise(sigma=0.01), roles.MagnitudeWarp()],
         "count": 2,
         "random_state": 42,
     }
@@ -385,19 +388,17 @@ Most NIRS preprocessing methods expect **absorbance** data.
 ### Orthogonalization Methods
 
 ```python
-from nirs4all.operators.transforms import OSC, EPO
+from n4m import roles
 
 # OSC: Remove variation in X that is orthogonal to Y
 pipeline = [
-    OSC(n_components=2),
+    roles.OSC(n_components=2),
     PLSRegression(n_components=10)
 ]
 
 # EPO: Remove influence of external parameters
-pipeline = [
-    EPO(n_components=3),
-    PLSRegression(n_components=10)
-]
+epo = roles.EPO(differences="design", n_components=3).fit(X_train, D_train)
+X_corrected = epo.transform(X_validation)
 ```
 
 | Method | How it Works | When to Use |
@@ -422,14 +423,14 @@ pipeline = [
 ### Wavelet Denoising
 
 ```python
-from nirs4all.operators.transforms import WaveletDenoise
+from n4m import roles
 
 # Basic wavelet denoising
-WaveletDenoise(wavelet='db4', level=3)
+roles.WaveletDenoise(family='db4', level=3)
 
 # Fine-tuned denoising
-WaveletDenoise(
-    wavelet='sym8',           # Wavelet family
+roles.WaveletDenoise(
+    family='sym4',           # Wavelet family
     level=4,                  # Decomposition level
     threshold_mode='soft',    # 'soft' or 'hard' thresholding
     noise_estimator='median'  # 'median' (robust) or 'std'
@@ -438,7 +439,7 @@ WaveletDenoise(
 
 | Parameter | Options | Description |
 |-----------|---------|-------------|
-| `wavelet` | `'db4'`, `'sym8'`, `'coif3'`, `'haar'` | Wavelet family |
+| `family` | `'db2'`, `'db4'`, `'sym4'`, `'coif1'`, `'haar'` | Wavelet family |
 | `level` | Integer | Decomposition level (higher = lower frequencies) |
 | `threshold_mode` | `'soft'`, `'hard'` | Thresholding strategy |
 | `noise_estimator` | `'median'`, `'std'` | Noise level estimation method |
@@ -450,6 +451,7 @@ WaveletDenoise(
 ### 1. Order Matters
 
 ```python
+from n4m import roles
 # Recommended order:
 pipeline = [
     # 1. Signal conversion (if needed)
@@ -459,7 +461,7 @@ pipeline = [
     StandardNormalVariate(),
 
     # 3. Baseline correction (optional)
-    Detrend(),
+    roles.Detrend(),
 
     # 4. Derivatives
     FirstDerivative(),

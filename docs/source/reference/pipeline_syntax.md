@@ -909,22 +909,23 @@ Pipeline branching creates parallel processing paths, and merging combines their
 **Syntax**: Dict with `branch` key containing list or dict of sub-pipelines.
 
 ```python
+from n4m import roles
 # List syntax (anonymous branches)
 {"branch": [
     [SNV()],                    # Branch 0
-    [MSC()],                    # Branch 1
+    [roles.MSC()],                    # Branch 1
     [FirstDerivative()],        # Branch 2
 ]}
 
 # Dict syntax (named branches)
 {"branch": {
     "snv": [SNV()],
-    "msc": [MSC()],
+    "msc": [roles.MSC()],
     "derivative": [FirstDerivative()],
 }}
 
 # Generator syntax
-{"branch": {"_or_": [SNV(), MSC(), FirstDerivative()]}}
+{"branch": {"_or_": [SNV(), roles.MSC(), FirstDerivative()]}}
 ```
 
 **Behavior**: Creates N parallel pipeline contexts. Steps after `branch` execute on all branches.
@@ -1002,17 +1003,18 @@ syntax below describes that routing rather than an implicit default.
 **Syntax**: Dict with `source_branch` key for source-specific pipelines.
 
 ```python
+from n4m import roles
 # Named sources
 {"source_branch": {
     "NIR": [SNV(), FirstDerivative()],
-    "Raman": [MSC(), SavitzkyGolay()],
+    "Raman": [roles.MSC(), SavitzkyGolay()],
     "markers": [StandardScaler()],
 }}
 
 # Indexed sources
 {"source_branch": {
     0: [SNV()],
-    1: [MSC()],
+    1: [roles.MSC()],
 }}
 
 # Auto mode (empty pipeline per source)
@@ -1027,7 +1029,7 @@ syntax below describes that routing rather than an implicit default.
 # Control auto-merge behavior
 {"source_branch": {
     "NIR": [SNV()],
-    "Raman": [MSC()],
+    "Raman": [roles.MSC()],
     "_merge_after_": False,        # Disable auto-merge (default: True)
     "_merge_strategy_": "concat",  # Merge strategy if merging
 }}
@@ -1087,12 +1089,13 @@ syntax below describes that routing rather than an implicit default.
 
 **Example: Multi-Preprocessing Fusion**
 ```python
+from n4m import roles
 pipeline = [
     MinMaxScaler(),
     ShuffleSplit(n_splits=5, random_state=42),
     {"branch": {
         "snv": [SNV()],
-        "msc": [MSC()],
+        "msc": [roles.MSC()],
         "derivative": [FirstDerivative()],
     }},
     {"merge": "features"},
@@ -1102,12 +1105,13 @@ pipeline = [
 
 **Example: Two-Level Stacking**
 ```python
+from n4m import roles
 pipeline = [
     MinMaxScaler(),
     ShuffleSplit(n_splits=5, random_state=42),
     {"branch": {
         "pls": [SNV(), PLSRegression(5)],
-        "rf": [MSC(), RandomForestRegressor()],
+        "rf": [roles.MSC(), RandomForestRegressor()],
     }},
     {"merge": "predictions"},
     Ridge(alpha=0.1),  # Meta-model
@@ -1129,11 +1133,12 @@ pipeline = [
 
 **Example: Nested Branching**
 ```python
+from n4m import roles
 pipeline = [
     MinMaxScaler(),
     ShuffleSplit(n_splits=5, random_state=42),
     # Level 1: preprocessing
-    {"branch": {"snv": [SNV()], "msc": [MSC()]}},
+    {"branch": {"snv": [SNV()], "msc": [roles.MSC()]}},
     {"merge": "features"},
     # Level 2: models
     {"branch": {"pls": [PLSRegression(5)], "ridge": [Ridge()]}},
@@ -1230,7 +1235,7 @@ pipeline:
 
   - feature_augmentation:
       _or_:
-        - class: nirs4all.operators.transforms.Detrend
+        - class: n4m:preprocessing.baselines.detrend
         - class: n4m:preprocessing.derivatives.first_derivative
         - class: n4m:preprocessing.smoothing.gaussian
       pick: [1, 2]
@@ -1635,7 +1640,6 @@ pipeline = [
 
 ```python
 from n4m.roles import FirstDerivative, Gaussian
-from nirs4all.operators.transforms import Detrend
 
 pipeline = [
     MinMaxScaler(),
@@ -1673,7 +1677,7 @@ pipeline = [
 
 ```python
 from n4m.roles import FirstDerivative, Gaussian
-from nirs4all.operators.transforms import Detrend, StandardNormalVariate
+from nirs4all.operators.transforms import StandardNormalVariate
 
 pipeline = [
     MinMaxScaler(),

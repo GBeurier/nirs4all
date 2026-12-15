@@ -75,8 +75,9 @@ Each expanded variant receives a generated identity.
 :class: note
 
 ```python
+from n4m import roles
 pipeline = [
-    {"_or_": [SNV(), MSC(), Detrend()]},
+    {"_or_": [SNV(), roles.MSC(), roles.Detrend()]},
     PLSRegression(n_components={"_range_": [5, 10, 15]}),
 ]
 
@@ -326,9 +327,10 @@ Branching enables **parallel subflows** in two families:
 All samples go to each branch (parallel preprocessing/modeling):
 
 ```python
+from n4m import roles
 {"branch": [
     [SNV(), PLSRegression(10)],
-    [MSC(), RandomForestRegressor()],
+    [roles.MSC(), RandomForestRegressor()],
 ]}
 ```
 

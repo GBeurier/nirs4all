@@ -97,10 +97,11 @@ pipeline = [
 
 ### Branching Pipeline
 ```python
+from n4m import roles
 pipeline = [
     {"branch": [
         [SNV(), PLSRegression(10)],
-        [MSC(), RandomForestRegressor()]
+        [roles.MSC(), RandomForestRegressor()]
     ]},
     {"merge": "predictions"}  # Combine for stacking
 ]

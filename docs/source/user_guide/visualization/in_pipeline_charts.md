@@ -258,10 +258,9 @@ Visualize the effects of sample augmentation.
 
 ```python
 from n4m import roles
-from nirs4all.operators.augmentation import GaussianAdditiveNoise
 
 pipeline = [
-    {"sample_augmentation": [GaussianAdditiveNoise(sigma=0.01), roles.WavelengthShift(shift_lo=-2, shift_hi=2)]},
+    {"sample_augmentation": [roles.GaussianNoise(sigma=0.01), roles.WavelengthShift(shift_lo=-2, shift_hi=2)]},
     "augment_chart",             # Overlay view
     "augment_details_chart",     # Detailed grid view
     ShuffleSplit(n_splits=3),
@@ -303,12 +302,11 @@ When using multiple augmentation transformers, the details chart shows each meth
 
 ```python
 from n4m import roles
-from nirs4all.operators.augmentation import GaussianAdditiveNoise
 
 pipeline = [
     {"sample_augmentation": {
         "transformers": [
-            GaussianAdditiveNoise(sigma=0.003),
+            roles.GaussianNoise(sigma=0.003),
             roles.WavelengthShift(shift_lo=-2, shift_hi=2),
         ],
         "count": 2,
@@ -350,13 +348,13 @@ Visualize included vs excluded samples using PCA projection.
 ### Usage
 
 ```python
-from nirs4all.operators.filters import XOutlierFilter
+from n4m import roles
 
 pipeline = [
     StandardNormalVariate(),
     "chart_2d",                  # Before exclusion
     {"sample_filter": {
-        "filters": [XOutlierFilter(method='isolation_forest', contamination=0.1)],
+        "filters": [roles.XOutlierFilter(method='isolation_forest', contamination=0.1)],
     }},
     "exclusion_chart",           # Visualize exclusions
     "chart_2d",                  # After exclusion
@@ -447,13 +445,12 @@ result = nirs4all.run(
 ## Complete Example
 
 ```python
+from n4m import roles
 import nirs4all
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.model_selection import ShuffleSplit
 from n4m.roles import FirstDerivative
 from nirs4all.operators.transforms import StandardNormalVariate
-from nirs4all.operators.filters import XOutlierFilter
-from nirs4all.operators.transforms import GaussianAdditiveNoise
 
 pipeline = [
     # Visualize raw data
@@ -468,13 +465,13 @@ pipeline = [
 
     # Outlier removal
     {"sample_filter": {
-        "filters": [XOutlierFilter(method='isolation_forest', contamination=0.05)],
+        "filters": [roles.XOutlierFilter(method='isolation_forest', contamination=0.05)],
     }},
     "exclusion_chart",
 
     # Augmentation
     {"sample_augmentation": {
-        "transformers": [GaussianAdditiveNoise(sigma=0.01)],
+        "transformers": [roles.GaussianNoise(sigma=0.01)],
         "count": 2,
     }},
     "augment_chart",

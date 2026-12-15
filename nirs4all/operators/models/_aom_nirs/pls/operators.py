@@ -308,8 +308,7 @@ class FiniteDifferenceOperator(LinearSpectralOperator):
 def _fck_kernel(alpha: float, scale: float, kernel_size: int, sigma: float) -> np.ndarray:
     """Build a single normalised fractional-derivative kernel.
 
-    Mirrors :func:`nirs4all.operators.transforms.fck_static._build_kernel`
-    with one boundary-mode change: this kernel feeds into the AOM
+    This research kernel feeds into the AOM
     zero-padded ``_xcorr_zero_pad``, so the operator stays strictly linear
     (compatible with the AOM-PLS covariance engine). The alpha=0 branch
     returns a pure Gaussian smoother; alpha>0 returns the zero-mean

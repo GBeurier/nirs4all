@@ -311,7 +311,7 @@ Combine `feature_augmentation` with hyperparameter tuning to find the best prepr
 
 ```python
 from n4m.roles import FirstDerivative
-from nirs4all.operators.transforms import StandardNormalVariate, Detrend
+from nirs4all.operators.transforms import StandardNormalVariate
 
 result = nirs4all.run(pipeline=[
     # Generate preprocessing variants

@@ -19,11 +19,12 @@ Read {doc}`nodes/tag` for the worked result figure, expected dimensions and exer
   "pipeline": [
     {
       "tag": {
-        "class": "nirs4all.operators.filters.YOutlierFilter",
-        "params": {
-          "method": "iqr",
-          "threshold": 1.5,
-          "tag_name": "extreme_target"
+        "extreme_target": {
+          "class": "n4m:filters.y_outlier",
+          "params": {
+            "method": "iqr",
+            "threshold": 1.5
+          }
         }
       }
     }
@@ -38,11 +39,11 @@ Read {doc}`nodes/tag` for the worked result figure, expected dimensions and exer
 ```yaml
 pipeline:
 - tag:
-    class: nirs4all.operators.filters.YOutlierFilter
-    params:
-      method: iqr
-      threshold: 1.5
-      tag_name: extreme_target
+    extreme_target:
+      class: n4m:filters.y_outlier
+      params:
+        method: iqr
+        threshold: 1.5
 ```
 :::
 
@@ -50,11 +51,10 @@ pipeline:
 :sync: python
 
 ```python
-from nirs4all.operators.filters import YOutlierFilter
+from n4m import roles
 
-pipeline = [{"tag": YOutlierFilter(
-    method="iqr", threshold=1.5, tag_name="extreme_target",
-)}]
+pipeline = [{"tag": {"extreme_target": roles.YOutlierFilter(
+    method="iqr", threshold=1.5)}}]
 ```
 :::
 
@@ -207,8 +207,8 @@ Combines multiple filters with AND/OR logic.
   "class": "nirs4all.operators.filters.base.CompositeFilter",
   "params": {
     "filters": [
-      "nirs4all.operators.filters.y_outlier.YOutlierFilter",
-      "nirs4all.operators.filters.x_outlier.XOutlierFilter"
+      "n4m:filters.y_outlier",
+      "n4m:filters.x_outlier"
     ]
   }
 }
@@ -222,8 +222,8 @@ Combines multiple filters with AND/OR logic.
 class: nirs4all.operators.filters.base.CompositeFilter
 params:
   filters:
-  - nirs4all.operators.filters.y_outlier.YOutlierFilter
-  - nirs4all.operators.filters.x_outlier.XOutlierFilter
+  - n4m:filters.y_outlier
+  - n4m:filters.x_outlier
 ```
 :::
 
@@ -231,12 +231,14 @@ params:
 :sync: python
 
 ```python
-from nirs4all.operators.filters import CompositeFilter, YOutlierFilter, XOutlierFilter
+from n4m import roles
+from nirs4all.operators.filters.native import NativeRoleFilter
+from nirs4all.operators.filters import CompositeFilter
 
 composite = CompositeFilter(
     filters=[
-        YOutlierFilter(method="iqr"),
-        XOutlierFilter(method="mahalanobis"),
+        NativeRoleFilter(roles.YOutlierFilter(method="iqr")),
+        NativeRoleFilter(roles.XOutlierFilter(method="mahalanobis")),
     ],
     mode="any",  # Exclude if ANY filter flags the sample
 )

@@ -118,7 +118,7 @@ SNV normalizes each row using its own mean and spread. MSC compares each spectru
           "class": "nirs4all.operators.transforms.StandardNormalVariate"
         },
         {
-          "class": "nirs4all.operators.transforms.MultiplicativeScatterCorrection"
+          "class": "n4m:preprocessing.scatter.msc"
         }
       ]
     },
@@ -157,7 +157,7 @@ SNV normalizes each row using its own mean and spread. MSC compares each spectru
 pipeline:
 - _or_:
   - class: nirs4all.operators.transforms.StandardNormalVariate
-  - class: nirs4all.operators.transforms.MultiplicativeScatterCorrection
+  - class: n4m:preprocessing.scatter.msc
 - class: sklearn.model_selection.KFold
   params:
     n_splits: 3
@@ -179,12 +179,13 @@ pipeline:
 :sync: python
 
 ```python
-from nirs4all.operators.transforms import SNV, MSC
+from n4m import roles
+from nirs4all.operators.transforms import SNV
 from sklearn.model_selection import KFold
 from sklearn.cross_decomposition import PLSRegression
 
 pipeline = [
-    {"_or_": [SNV(), MSC()]},
+    {"_or_": [SNV(), roles.MSC()]},
     KFold(n_splits=3, shuffle=True, random_state=17),
     {"model": {"class": PLSRegression,
                "params": {"n_components": {"_range_": [2, 6, 2]}}}},
@@ -436,7 +437,7 @@ The next Python tab continues the preceding example and reuses `X`, `y` and its 
         ],
         "ridge": [
           {
-            "class": "nirs4all.operators.transforms.MultiplicativeScatterCorrection"
+            "class": "n4m:preprocessing.scatter.msc"
           },
           {
             "model": {
@@ -485,7 +486,7 @@ pipeline:
         params:
           n_components: 3
     ridge:
-    - class: nirs4all.operators.transforms.MultiplicativeScatterCorrection
+    - class: n4m:preprocessing.scatter.msc
     - model:
         class: sklearn.linear_model.Ridge
         params:
@@ -503,9 +504,9 @@ pipeline:
 :sync: python
 
 ```python
+from n4m import roles
 from pathlib import Path
 from sklearn.cross_decomposition import PLSRegression
-from nirs4all.operators.transforms import MSC
 
 stacking_data = SpectroDataset("doc_stacking")
 stacking_data.add_samples(X[:40], {"partition": "train"},
@@ -517,7 +518,7 @@ stacking = [
     KFold(n_splits=3, shuffle=True, random_state=17),
     {"branch": {
         "pls": [SNV(), {"model": PLSRegression(n_components=3)}],
-        "ridge": [MSC(), {"model": Ridge(alpha=1.0)}],
+        "ridge": [roles.MSC(), {"model": Ridge(alpha=1.0)}],
     }},
     {"merge": "predictions"},
     {"model": Ridge(alpha=0.1)},

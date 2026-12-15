@@ -133,9 +133,10 @@ These standard sklearn transformers work seamlessly in NIRS4ALL pipelines:
 ### Correct Order
 
 ```python
+from n4m import roles
 # ✅ CORRECT: scatter → smooth → derivative
 pipeline = [
-    MSC(),                           # 1. Scatter correction first
+    roles.MSC(),                           # 1. Scatter correction first
     SavitzkyGolay(window_length=15), # 2. Smoothing
     FirstDerivative(),               # 3. Derivative last
 ]
@@ -148,7 +149,7 @@ pipeline = [
 
 # ✅ CORRECT: Detrend before scatter correction
 pipeline = [
-    Detrend(),
+    roles.Detrend(),
     SNV(),
     SavitzkyGolay(window_length=15),
 ]
@@ -157,8 +158,9 @@ pipeline = [
 ### Incorrect Orders (Avoid)
 
 ```python
+from n4m import roles
 # ❌ WRONG: Don't combine two scatter corrections
-pipeline = [SNV(), MSC()]  # Redundant
+pipeline = [SNV(), roles.MSC()]  # Redundant
 
 # ❌ WRONG: Don't smooth after SavGol derivative
 pipeline = [
@@ -169,7 +171,7 @@ pipeline = [
 # ❌ WRONG: Derivative before scatter correction
 pipeline = [
     FirstDerivative(),  # Amplifies scatter artifacts
-    MSC(),
+    roles.MSC(),
 ]
 ```
 
@@ -178,8 +180,9 @@ pipeline = [
 ### Protein/Nitrogen Prediction (N-H bonds, 2000-2200nm)
 
 ```python
+from n4m import roles
 pipeline = [
-    MSC(),
+    roles.MSC(),
     SavitzkyGolay(window_length=17, deriv=1),  # Critical for protein
     StandardScaler(),
 ]
@@ -188,8 +191,9 @@ pipeline = [
 ### Moisture Prediction (O-H bonds, 1400-1500nm, 1900-2000nm)
 
 ```python
+from n4m import roles
 pipeline = [
-    MSC(),
+    roles.MSC(),
     SavitzkyGolay(window_length=15),  # Smooth, avoid derivatives in high absorption
     RSNV(),  # Local scatter for heterogeneous moisture
 ]
@@ -198,8 +202,9 @@ pipeline = [
 ### Fat/Oil Prediction (C-H bonds, 1700-1800nm, 2300-2400nm)
 
 ```python
+from n4m import roles
 pipeline = [
-    MSC(),  # Important for fat scatter
+    roles.MSC(),  # Important for fat scatter
     SNV(),
     SavitzkyGolay(window_length=21, deriv=1),
 ]
@@ -210,13 +215,14 @@ pipeline = [
 When training neural networks, multiple preprocessing "views" can be stacked as channels:
 
 ```python
+from n4m import roles
 # Create multiple preprocessing branches
 pipeline = [
     {"branch": [
         [SNV(), SavitzkyGolay()],           # Channel 1: SNV + smooth
-        [MSC(), FirstDerivative()],          # Channel 2: MSC + 1st deriv
+        [roles.MSC(), FirstDerivative()],          # Channel 2: MSC + 1st deriv
         [SNV(), SecondDerivative()],         # Channel 3: SNV + 2nd deriv
-        [Wavelet('db4')],                    # Channel 4: Wavelet features
+        [roles.Wavelet(family='db4')],                    # Channel 4: Wavelet features
     ]},
     {"merge": "features"},  # Stack as multi-channel input
     {"model": CNN1D()}

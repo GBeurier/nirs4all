@@ -106,6 +106,7 @@ You can enable one, both, or neither depending on your use case.
 Here's a realistic pipeline that benefits from caching:
 
 ```python
+from n4m import roles
 import nirs4all
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.model_selection import ShuffleSplit
@@ -122,7 +123,7 @@ pipeline = [
     ShuffleSplit(n_splits=3, test_size=0.25),
 
     # Stage 1: Scatter correction (4 variants)
-    {"_or_": [None, StandardNormalVariate(), EMSC(), Detrend()]},
+    {"_or_": [None, StandardNormalVariate(), roles.EMSC(), roles.Detrend()]},
 
     # Stage 2: Smoothing (3 variants)
     {"_or_": [None, SavitzkyGolay(window_length=11), SavitzkyGolay(window_length=15)]},

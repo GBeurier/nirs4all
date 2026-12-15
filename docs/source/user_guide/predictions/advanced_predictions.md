@@ -311,10 +311,10 @@ with nirs4all.session(verbose=0) as s:
 When datasets from different instruments have slightly different wavelength ranges, preprocess them to align before prediction:
 
 ```python
-from nirs4all.operators.transforms import Resampler
+from n4m import roles
 
 # Resample to match training wavelengths
-resampler = Resampler(target_wavelengths=training_wavelengths)
+resampler = roles.Resampler(target_wavelengths=training_wavelengths)
 X_aligned = resampler.fit(X_new, wavelengths=new_wavelengths).transform(X_new)
 
 preds = nirs4all.predict(model="model.n4a", data=X_aligned)

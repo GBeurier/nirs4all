@@ -271,14 +271,14 @@ For per-source preprocessing (covered in Developer examples):
 ### The Resampler Operator
 
 ```python
-from nirs4all.operators.transforms import Resampler
+from n4m import roles
 import numpy as np
 
 # Target wavelengths (e.g., from a reference instrument)
 target_wavelengths = np.linspace(1000, 2500, 100)
 
 pipeline = [
-    Resampler(target_wavelengths=target_wavelengths, method='linear'),
+    roles.Resampler(target_wavelengths=target_wavelengths, method='linear'),
     # ... rest of pipeline
 ]
 ```
@@ -288,29 +288,32 @@ pipeline = [
 #### Match Another Dataset
 
 ```python
+from n4m import roles
 # Get wavelengths from reference dataset
 ref_config = DatasetConfigs("reference_data")
 ref_dataset = list(ref_config.iter_datasets())[0]
 target_wl = ref_dataset.float_headers(0)
 
 # Resample to match
-Resampler(target_wavelengths=target_wl)
+roles.Resampler(target_wavelengths=target_wl)
 ```
 
 #### Downsample
 
 ```python
+from n4m import roles
 # Reduce to 50 evenly-spaced points
 target_wl = np.linspace(start_wl, end_wl, 50)
-Resampler(target_wavelengths=target_wl)
+roles.Resampler(target_wavelengths=target_wl)
 ```
 
 #### Focus on Region
 
 ```python
+from n4m import roles
 # Focus on fingerprint region (e.g., 1400-1800 nm)
 region_wl = np.linspace(1400, 1800, 100)
-Resampler(target_wavelengths=region_wl)
+roles.Resampler(target_wavelengths=region_wl)
 ```
 
 ### Interpolation Methods

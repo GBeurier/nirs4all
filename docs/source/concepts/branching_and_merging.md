@@ -35,9 +35,10 @@ and (optionally) its own model. This is the default when you pass a list of
 sub-pipelines:
 
 ```python
+from n4m import roles
 {"branch": [
     [SNV(), PLSRegression(10)],
-    [MSC(), RandomForestRegressor()],
+    [roles.MSC(), RandomForestRegressor()],
 ]}
 ```
 
@@ -47,9 +48,10 @@ and produce independent predictions.
 You can also name branches for clearer reporting:
 
 ```python
+from n4m import roles
 {"branch": {
     "snv_pls": [SNV(), PLSRegression(10)],
-    "msc_rf":  [MSC(), RandomForestRegressor()],
+    "msc_rf":  [roles.MSC(), RandomForestRegressor()],
 }}
 ```
 
@@ -140,11 +142,12 @@ saw the corresponding samples during training, the meta-model's training data
 is leak-free.
 
 ```python
+from n4m import roles
 pipeline = [
     ShuffleSplit(n_splits=5),
     {"branch": [
         [SNV(), PLSRegression(10)],
-        [MSC(), RandomForestRegressor()],
+        [roles.MSC(), RandomForestRegressor()],
     ]},
     {"merge": "predictions"},
     {"model": Ridge()},           # meta-model

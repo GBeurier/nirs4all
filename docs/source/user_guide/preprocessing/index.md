@@ -82,8 +82,9 @@ Wavelength resampling and interpolation techniques.
 ## Quick Example
 
 ```python
+from n4m import roles
 from n4m.roles import NorrisWilliams
-from nirs4all.operators.transforms import SNV, SavitzkyGolay, WaveletDenoise
+from nirs4all.operators.transforms import SNV, SavitzkyGolay
 
 pipeline = [
     SNV(),                                    # Scatter correction
@@ -93,7 +94,7 @@ pipeline = [
 
 # Or use newer transforms
 pipeline = [
-    WaveletDenoise(wavelet='db4', level=3),    # Wavelet denoising
+    roles.WaveletDenoise(family='db4', level=3),    # Wavelet denoising
     NorrisWilliams(gap=5, segment=5, derivative_order=1), # Norris-Williams gap derivative
     # ... rest of pipeline
 ]

@@ -13,8 +13,8 @@ Sample filtering in nirs4all provides a non-destructive mechanism for identifyin
 ### Basic Usage in Pipeline
 
 ```python
+from n4m import roles
 import nirs4all
-from nirs4all.operators.filters import YOutlierFilter
 from sklearn.model_selection import KFold
 from sklearn.cross_decomposition import PLSRegression
 
@@ -22,7 +22,7 @@ result = nirs4all.run(pipeline=[
     "chart_y",  # Visualize y distribution before filtering
     {
         "sample_filter": {
-            "filters": [YOutlierFilter(method="iqr", threshold=1.5)],
+            "filters": [roles.YOutlierFilter(method="iqr", threshold=1.5)],
             "report": True,  # Print filtering report
         }
     },
@@ -36,15 +36,16 @@ result = nirs4all.run(pipeline=[
 ### Programmatic Usage
 
 ```python
+from n4m import roles
+from nirs4all.operators.filters.native import NativeRoleFilter
 from nirs4all.data import SpectroDataset
-from nirs4all.operators.filters import YOutlierFilter
 
 # Create or load dataset
 dataset = SpectroDataset("my_dataset")
 # ... add samples and targets ...
 
 # Create filter
-filter_obj = YOutlierFilter(method="iqr", threshold=1.5)
+filter_obj = NativeRoleFilter(roles.YOutlierFilter(method="iqr", threshold=1.5))
 
 # Get training data
 selector = {"partition": "train"}
@@ -78,17 +79,18 @@ Detect outliers based on target (y) values.
 **Examples:**
 
 ```python
+from n4m import roles
 # IQR method (default, robust to outliers)
-filter_iqr = YOutlierFilter(method="iqr", threshold=1.5)
+filter_iqr = roles.YOutlierFilter(method="iqr", threshold=1.5)
 
 # Z-score method (assumes normal distribution)
-filter_zscore = YOutlierFilter(method="zscore", threshold=3.0)
+filter_zscore = roles.YOutlierFilter(method="zscore", threshold=3.0)
 
 # Percentile method (exclude extreme 2%)
-filter_pct = YOutlierFilter(method="percentile", lower_percentile=1, upper_percentile=99)
+filter_pct = roles.YOutlierFilter(method="percentile", lower_percentile=1, upper_percentile=99)
 
 # MAD method (most robust to outliers)
-filter_mad = YOutlierFilter(method="mad", threshold=3.5)
+filter_mad = roles.YOutlierFilter(method="mad", threshold=3.5)
 ```
 
 ### X-based Outlier Filters (XOutlierFilter)
@@ -107,16 +109,16 @@ Detect outliers based on feature (spectral) patterns.
 **Examples:**
 
 ```python
-from nirs4all.operators.filters import XOutlierFilter
+from n4m import roles
 
 # Mahalanobis distance
-filter_maha = XOutlierFilter(method="mahalanobis", threshold=3.0)
+filter_maha = roles.XOutlierFilter(method="mahalanobis", threshold=3.0)
 
 # PCA residual (for high-dimensional spectra)
-filter_pca = XOutlierFilter(method="pca_residual", n_components=10)
+filter_pca = roles.XOutlierFilter(method="pca_residual", n_components=10)
 
 # Isolation Forest (ML-based)
-filter_iso = XOutlierFilter(method="isolation_forest", contamination=0.05)
+filter_iso = roles.XOutlierFilter(method="isolation_forest", contamination=0.05)
 ```
 
 ### Spectral Quality Filter (SpectralQualityFilter)
@@ -124,13 +126,13 @@ filter_iso = XOutlierFilter(method="isolation_forest", contamination=0.05)
 Filter samples based on data quality metrics.
 
 ```python
-from nirs4all.operators.filters import SpectralQualityFilter
+from n4m import roles
 
 # Default quality checks
-filter_quality = SpectralQualityFilter()
+filter_quality = roles.SpectralQualityFilter()
 
 # Strict quality requirements
-filter_strict = SpectralQualityFilter(
+filter_strict = roles.SpectralQualityFilter(
     max_nan_ratio=0.01,      # Max 1% NaN allowed
     max_zero_ratio=0.1,      # Max 10% zeros allowed
     min_variance=1e-4,       # Minimum spectral variance
@@ -144,16 +146,16 @@ filter_strict = SpectralQualityFilter(
 Filter samples with high influence on model fitting.
 
 ```python
-from nirs4all.operators.filters import HighLeverageFilter
+from n4m import roles
 
 # Using multiplier of average leverage
-filter_leverage = HighLeverageFilter(threshold_multiplier=2.0)
+filter_leverage = roles.HighLeverageFilter(threshold_multiplier=2.0)
 
 # Using absolute threshold
-filter_leverage_abs = HighLeverageFilter(absolute_threshold=0.5)
+filter_leverage_abs = roles.HighLeverageFilter(absolute_threshold=0.5)
 
 # PCA-based for high-dimensional data
-filter_leverage_pca = HighLeverageFilter(method="pca", n_components=10)
+filter_leverage_pca = roles.HighLeverageFilter(method="pca", n_components=10)
 ```
 
 ### Metadata Filter (MetadataFilter)
@@ -187,13 +189,15 @@ filter_custom = MetadataFilter(
 ### Using CompositeFilter
 
 ```python
-from nirs4all.operators.filters import YOutlierFilter, CompositeFilter
+from n4m import roles
+from nirs4all.operators.filters.native import NativeRoleFilter
+from nirs4all.operators.filters import CompositeFilter
 
 # Combine multiple filters
 composite = CompositeFilter(
     filters=[
-        YOutlierFilter(method="iqr", threshold=1.5),
-        YOutlierFilter(method="zscore", threshold=3.0),
+        NativeRoleFilter(roles.YOutlierFilter(method="iqr", threshold=1.5)),
+        NativeRoleFilter(roles.YOutlierFilter(method="zscore", threshold=3.0)),
     ],
     mode="any"  # Exclude if ANY filter flags the sample
 )
@@ -206,12 +210,13 @@ composite = CompositeFilter(
 ### In Pipeline
 
 ```python
+from n4m import roles
 pipeline = [
     {
         "sample_filter": {
             "filters": [
-                YOutlierFilter(method="iqr", threshold=1.5),
-                SpectralQualityFilter(max_nan_ratio=0.05),
+                roles.YOutlierFilter(method="iqr", threshold=1.5),
+                roles.SpectralQualityFilter(max_nan_ratio=0.05),
             ],
             "mode": "any",  # Combination mode
             "report": True,
@@ -282,6 +287,8 @@ all_indices = dataset._indexer.x_indices(
 ### Using FilteringReportGenerator
 
 ```python
+from n4m import roles
+from nirs4all.operators.filters.native import NativeRoleFilter
 from nirs4all.operators.filters import FilteringReportGenerator
 
 # Create report generator
@@ -289,7 +296,7 @@ report_gen = FilteringReportGenerator(dataset)
 
 # Generate report for filters
 report = report_gen.create_report(
-    filters=[YOutlierFilter(method="iqr"), YOutlierFilter(method="zscore")],
+    filters=[NativeRoleFilter(roles.YOutlierFilter(method="iqr")), NativeRoleFilter(roles.YOutlierFilter(method="zscore"))],
     X=X_train,
     y=y_train,
     sample_indices=sample_indices,
@@ -310,12 +317,14 @@ with open("filtering_report.json", "w") as f:
 ### Comparing Filters
 
 ```python
+from n4m import roles
+from nirs4all.operators.filters.native import NativeRoleFilter
 # Compare how different filters would affect the data
 comparison = report_gen.compare_filters(
     filters=[
-        YOutlierFilter(method="iqr", threshold=1.5),
-        YOutlierFilter(method="zscore", threshold=3.0),
-        YOutlierFilter(method="mad", threshold=3.5),
+        NativeRoleFilter(roles.YOutlierFilter(method="iqr", threshold=1.5)),
+        NativeRoleFilter(roles.YOutlierFilter(method="zscore", threshold=3.0)),
+        NativeRoleFilter(roles.YOutlierFilter(method="mad", threshold=3.5)),
     ],
     X=X_train,
     y=y_train,
@@ -331,10 +340,11 @@ print(f"Unique exclusions: {comparison['unique_exclusions']}")
 ### Exclusion Charts
 
 ```python
+from n4m import roles
 pipeline = [
     {
         "sample_filter": {
-            "filters": [YOutlierFilter(method="iqr")],
+            "filters": [roles.YOutlierFilter(method="iqr")],
             "report": True,
         }
     },
@@ -352,10 +362,11 @@ pipeline = [
 ### Including Excluded Samples in Existing Charts
 
 ```python
+from n4m import roles
 pipeline = [
     {
         "sample_filter": {
-            "filters": [YOutlierFilter(method="iqr")],
+            "filters": [roles.YOutlierFilter(method="iqr")],
         }
     },
     # Show excluded samples with highlighting
@@ -371,11 +382,13 @@ pipeline = [
 Begin with lenient thresholds and tighten as needed:
 
 ```python
+from n4m import roles
+from nirs4all.operators.filters.native import NativeRoleFilter
 # Start with mild outlier detection
-filter_obj = YOutlierFilter(method="iqr", threshold=3.0)  # Very lenient
+filter_obj = NativeRoleFilter(roles.YOutlierFilter(method="iqr", threshold=3.0))  # Very lenient
 
 # After inspection, tighten if needed
-filter_obj = YOutlierFilter(method="iqr", threshold=1.5)  # Standard
+filter_obj = NativeRoleFilter(roles.YOutlierFilter(method="iqr", threshold=1.5))  # Standard
 ```
 
 ### 2. Use Dry Runs
@@ -414,29 +427,26 @@ When excluding base samples, their augmented versions should typically also be e
 }
 ```
 
-### 5. Filter Before Splitting
+### 5. Fit each threshold inside the training fold
 
-Apply filtering before cross-validation to ensure consistent treatment:
-
-```python
-pipeline = [
-    {"sample_filter": {...}},  # Filter first
-    {"split": KFold(n_splits=5)},  # Then split
-    {"model": PLSRegression()},
-]
-```
+Let the execution engine fit learned masks separately on each training
+partition. Keep validation and retained test rows out of threshold estimation.
+Group repeated observations of a physical sample in the same fold.
+For a fixed quality rule on raw observations, use an ordered exclusion list
+so missing and nonfinite values reach the retention operation.
 
 ### 6. Combine Multiple Criteria
 
 Use composite filters for robust outlier detection:
 
 ```python
+from n4m import roles
 {
     "sample_filter": {
         "filters": [
-            YOutlierFilter(method="iqr"),
-            SpectralQualityFilter(max_nan_ratio=0.05),
-            XOutlierFilter(method="mahalanobis"),
+            roles.YOutlierFilter(method="iqr"),
+            roles.SpectralQualityFilter(max_nan_ratio=0.05),
+            roles.XOutlierFilter(method="mahalanobis"),
         ],
         "mode": "any",
     }
@@ -445,30 +455,10 @@ Use composite filters for robust outlier detection:
 
 ## Edge Cases and Warnings
 
-### Empty Datasets
-
-Filters gracefully handle empty datasets:
-```python
-# Returns empty mask without errors
-mask = filter_obj.get_mask(np.array([]).reshape(0, 100), np.array([]))
-```
-
-### All Samples Excluded
-
-If filtering would exclude all samples, a warning is issued and at least one sample is preserved:
-```
-UserWarning: Sample filtering would exclude ALL 50 samples.
-Consider adjusting filter thresholds. Keeping at least one sample.
-```
-
-### Single Sample
-
-Filters handle single samples gracefully, typically keeping them:
-```python
-filter_obj.fit(X_single, y_single)  # Works without error
-mask = filter_obj.get_mask(X_single, y_single)  # Returns [True]
-```
-
+Methods checks the input shape and fitting requirements for the selected
+criterion. Inspect the returned training mask before model fitting. A fit
+with no retained rows cannot produce a model. Request `diagnostics=True`
+on quality and outlier roles to inspect `fit_result_`.
 ## Troubleshooting
 
 ### Filter Not Detecting Outliers

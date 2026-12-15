@@ -194,8 +194,9 @@ Generators let one compact pipeline spec expand into many concrete pipelines.
 ### 4.2 `_or_`
 
 ```python
+from n4m import roles
 pipeline = [
-    {"_or_": [SNV(), MSC(), Detrend()]},
+    {"_or_": [SNV(), roles.MSC(), roles.Detrend()]},
     ShuffleSplit(n_splits=5, test_size=0.2, random_state=42),
     PLSRegression(n_components=10),
 ]
@@ -260,11 +261,12 @@ This creates 3 paired variants, not 9 all-combinations.
 ### 4.7 `_cartesian_`
 
 ```python
+from n4m import roles
 pipeline = [
     {"_cartesian_": [
-        {"_or_": [SNV(), MSC()]},
+        {"_or_": [SNV(), roles.MSC()]},
         {"_or_": [FirstDerivative(), None]},
-        {"_or_": [Detrend(), None]},
+        {"_or_": [roles.Detrend(), None]},
     ]},
     ShuffleSplit(n_splits=5, test_size=0.2, random_state=42),
     PLSRegression(n_components=10),
@@ -299,11 +301,12 @@ Use branching when several sub-pipelines should share upstream work but differ i
 ### 5.1 Compare preprocessing branches
 
 ```python
+from n4m import roles
 pipeline = [
     ShuffleSplit(n_splits=5, test_size=0.2, random_state=42),
     {"branch": {
         "snv": [SNV()],
-        "msc": [MSC()],
+        "msc": [roles.MSC()],
         "d1": [FirstDerivative()],
     }},
     PLSRegression(n_components=10),
@@ -315,11 +318,12 @@ Shared split, separate branch contexts, then one PLS fit per branch.
 ### 5.2 Merge features
 
 ```python
+from n4m import roles
 pipeline = [
     ShuffleSplit(n_splits=5, test_size=0.2, random_state=42),
     {"branch": {
         "snv": [SNV()],
-        "msc": [MSC()],
+        "msc": [roles.MSC()],
         "d1": [FirstDerivative()],
     }},
     {"merge": "features"},
@@ -330,13 +334,14 @@ pipeline = [
 ### 5.3 Merge predictions for stacking
 
 ```python
+from n4m import roles
 from nirs4all.operators.models import MetaModel
 
 pipeline = [
     ShuffleSplit(n_splits=5, test_size=0.2, random_state=42),
     {"branch": {
         "pls": [SNV(), PLSRegression(n_components=8)],
-        "ridge": [MSC(), Ridge(alpha=1.0)],
+        "ridge": [roles.MSC(), Ridge(alpha=1.0)],
         "d1_pls": [FirstDerivative(), PLSRegression(n_components=12)],
     }},
     {"merge": "predictions"},

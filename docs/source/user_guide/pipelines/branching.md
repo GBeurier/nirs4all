@@ -18,12 +18,13 @@ Branching is useful when you want to:
 The simplest form uses a list of lists:
 
 ```python
+from n4m import roles
 pipeline = [
     ShuffleSplit(n_splits=5),
     MinMaxScaler(),  # Shared - applied once
     {"branch": [
         [SNV()],           # Branch 0
-        [MSC()],           # Branch 1
+        [roles.MSC()],           # Branch 1
         [FirstDerivative()],  # Branch 2
     ]},
     PLSRegression(n_components=5),  # Runs on EACH branch
@@ -37,11 +38,12 @@ Result: 15 predictions (3 branches × 5 folds)
 For better tracking, use named branches:
 
 ```python
+from n4m import roles
 pipeline = [
     ShuffleSplit(n_splits=5),
     {"branch": {
         "snv_pca": [SNV(), PCA(n_components=10)],
-        "msc_detrend": [MSC(), Detrend()],
+        "msc_detrend": [roles.MSC(), roles.Detrend()],
         "derivative": [FirstDerivative()],
     }},
     PLSRegression(n_components=5),
@@ -55,9 +57,10 @@ Named branches appear in predictions and visualizations with their given names.
 Use `_or_` generators for dynamic branch creation:
 
 ```python
+from n4m import roles
 pipeline = [
     ShuffleSplit(n_splits=3),
-    {"branch": {"_or_": [SNV(), MSC(), FirstDerivative()]}},
+    {"branch": {"_or_": [SNV(), roles.MSC(), FirstDerivative()]}},
     PLSRegression(n_components=5),
 ]
 ```
@@ -69,6 +72,7 @@ This expands to 3 branches automatically named based on the operator class.
 Branches can contain multiple steps:
 
 ```python
+from n4m import roles
 pipeline = [
     ShuffleSplit(n_splits=5),
     {"branch": {
@@ -77,7 +81,7 @@ pipeline = [
             PCA(n_components=10),
         ],
         "msc_savgol": [
-            MSC(),
+            roles.MSC(),
             SavitzkyGolay(window_length=11, polyorder=2),
         ],
     }},
@@ -90,6 +94,7 @@ pipeline = [
 Each branch can have its own Y transformation:
 
 ```python
+from n4m import roles
 pipeline = [
     ShuffleSplit(n_splits=5),
     {"branch": {
@@ -98,7 +103,7 @@ pipeline = [
             {"y_processing": StandardScaler()},  # Y scaling in this branch only
         ],
         "raw_y": [
-            MSC(),
+            roles.MSC(),
             # No Y processing - uses numeric targets
         ],
     }},
@@ -111,11 +116,12 @@ pipeline = [
 Models can be placed inside branches:
 
 ```python
+from n4m import roles
 pipeline = [
     ShuffleSplit(n_splits=5),
     {"branch": {
         "snv_pls": [SNV(), PLSRegression(n_components=5)],
-        "msc_pls": [MSC(), PLSRegression(n_components=10)],
+        "msc_pls": [roles.MSC(), PLSRegression(n_components=10)],
         "derivative_rf": [FirstDerivative(), RandomForestRegressor()],
     }},
 ]
@@ -128,11 +134,12 @@ Each branch trains its own model independently.
 Steps after the branch block execute on **each branch**:
 
 ```python
+from n4m import roles
 pipeline = [
     ShuffleSplit(n_splits=5),
     {"branch": [
         [SNV(), PCA(n_components=10)],
-        [MSC(), Detrend()],
+        [roles.MSC(), roles.Detrend()],
     ]},
     PLSRegression(n_components=5),  # Trains twice: once per branch
 ]
@@ -241,9 +248,10 @@ branch_ids = analyzer.get_branch_ids()
 Branches work with `_or_` and `_range_` generators:
 
 ```python
+from n4m import roles
 pipeline = [
     ShuffleSplit(n_splits=3),
-    {"branch": {"_or_": [SNV(), MSC(), FirstDerivative()]}},  # 3 branches
+    {"branch": {"_or_": [SNV(), roles.MSC(), FirstDerivative()]}},  # 3 branches
     {"_range_": [5, 15, 5], "param": "n_components", "model": PLSRegression},  # 3 PLS variants
 ]
 # Result: 27 predictions (3 branches × 3 n_components × 3 folds)
@@ -254,12 +262,13 @@ pipeline = [
 ### Use Case 1: Preprocessing Comparison
 
 ```python
+from n4m import roles
 pipeline = [
     GroupKFold(n_splits=5),
     {"y_processing": StandardScaler()},
     {"branch": [
         [SNV()],
-        [MSC()],
+        [roles.MSC()],
         [FirstDerivative()],
         [SecondDerivative()],
     ]},
@@ -270,12 +279,13 @@ pipeline = [
 ### Use Case 2: Model-Preprocessing Exploration
 
 ```python
+from n4m import roles
 pipeline = [
     ShuffleSplit(n_splits=3),
     {"branch": {
         "snv_pls5": [SNV(), PLSRegression(n_components=5)],
         "snv_pls10": [SNV(), PLSRegression(n_components=10)],
-        "msc_rf": [MSC(), RandomForestRegressor()],
+        "msc_rf": [roles.MSC(), RandomForestRegressor()],
     }},
 ]
 ```
@@ -283,12 +293,13 @@ pipeline = [
 ### Use Case 3: Spectral Preprocessing Comparison
 
 ```python
+from n4m import roles
 pipeline = [
     ShuffleSplit(n_splits=5),
     {"branch": {
         "raw": [],  # No preprocessing
         "snv": [SNV()],
-        "msc": [MSC()],
+        "msc": [roles.MSC()],
         "d1": [FirstDerivative()],
         "d2": [SecondDerivative()],
         "savgol_d1": [SavitzkyGolay(deriv=1)],

@@ -75,119 +75,38 @@ Pipelines can then pass `is_training=True` from the training loop.
 
 ---
 
-## 2. Augmentation families and suggested classes
+## 2. Augmentation families
 
-Below: one class per family, with a **minimal required behavior** and **recommended parameters**.
+Use `from n4m import roles` throughout. The sample controller binds the
+input axis and seeds each draw. Augment only training rows. Use
+`variation_scope="batch"` for a shared realization where supported.
 
-### 2.1 Additive / multiplicative noise
-
-#### 2.1.1 Gaussian Additive Noise (correlated)
-
-**Class name:** `GaussianAdditiveNoise`
-
-**Effect:**
-`X_aug = X + noise`, where `noise` is Gaussian, lissé le long de l’axe spectral.
-
-**Constructor:**
+### 2.1 Additive and multiplicative noise
 
 ```python
-class GaussianAdditiveNoise(TransformerMixin, BaseEstimator):
-    def __init__(
-        self,
-        sigma: float = 0.01,
-        smoothing_kernel_width: int = 5,
-        random_state: Optional[int | np.random.Generator] = None,
-    ):
-        ...
+from n4m import roles
+
+noise = roles.GaussianNoise(sigma=0.01, smoothing_kernel_width=1.5, seed=42)
+gain = roles.MultiplicativeNoise(sigma_gain=0.05, per_wavelength=False, seed=42)
 ```
 
-**Notes:**
-
-* `sigma` is relative to the global standard deviation of `X` (or per-sample).
-* `smoothing_kernel_width` must be odd; use 1D conv with a normalized Gaussian kernel.
-
-#### 2.1.2 Multiplicative Noise (gain jitter)
-
-**Class name:** `MultiplicativeNoise`
-
-**Effect:**
-`X_aug = (1 + ε) * X` with ε ~ N(0, `sigma_gain`²).
-
-**Constructor:**
-
-```python
-class MultiplicativeNoise(TransformerMixin, BaseEstimator):
-    def __init__(
-        self,
-        sigma_gain: float = 0.01,
-        per_sample: bool = True,
-        random_state: Optional[int | np.random.Generator] = None,
-    ):
-        ...
-```
-
-**Notes:**
-
-* `per_sample=True`: draw one gain per sample.
-* Optionally add `per_wavelength` (gain per (sample, wavelength) with small σ).
-
----
+The Gaussian amplitude scales with each spectrum's standard deviation.
+The smoothing width is a Gaussian sigma in channels. Use zero for
+independent draws. A shared gain changes all wavelengths together.
 
 ### 2.2 Baseline shifts and drifts
 
-#### 2.2.1 Linear Baseline Drift
-
-**Class name:** `LinearBaselineDrift`
-
-**Effect:**
-`X_aug[i, :] = X[i, :] + a_i + b_i * (λ - λ₀)`
-
-**Constructor:**
-
 ```python
-class LinearBaselineDrift(SpectraTransformerMixin):
-    _requires_wavelengths = "optional"
-
-    def __init__(
-        self,
-        offset_range: tuple[float, float] = (-0.02, 0.02),
-        slope_range: tuple[float, float] = (-0.0005, 0.0005),
-        random_state: Optional[int | np.random.Generator] = None,
-    ):
-        ...
+linear = roles.LinearDrift(
+    offset_min=-0.1, offset_max=0.1, slope_min=-0.001, slope_max=0.001, seed=42,
+)
+polynomial = roles.PolyDrift(
+    coeff_min=[-0.1, -0.05, -0.03], coeff_max=[0.1, 0.05, 0.03], seed=42,
+)
 ```
 
-**Notes:**
-
-* Wavelengths are received automatically from the controller. If unavailable, indices [0..n_wavelengths-1] are used as surrogate λ.
-* `a_i` and `b_i` drawn independently per sample.
-
-#### 2.2.2 Polynomial Baseline Drift
-
-**Class name:** `PolynomialBaselineDrift`
-
-**Effect:**
-Add a low-frequency polynomial to each spectrum.
-
-```python
-class PolynomialBaselineDrift(SpectraTransformerMixin):
-    _requires_wavelengths = "optional"
-
-    def __init__(
-        self,
-        degree: int = 2,
-        coeff_ranges: dict[int, tuple[float, float]] | None = None,
-        random_state: Optional[int | np.random.Generator] = None,
-    ):
-        ...
-```
-
-**Notes:**
-
-* `coeff_ranges` maps polynomial degree → `(min, max)` coefficient.
-* If `coeff_ranges` is `None`, define default ranges internally, scaled to typical NIRS amplitude.
-
----
+Linear drift uses a centered physical wavelength axis in nm. Polynomial
+drift maps the axis to [−1, 1] before evaluating the sampled polynomial.
 
 ### 2.3 Wavelength axis distortions
 
@@ -225,32 +144,11 @@ from n4m import roles
 gain = roles.MagnitudeWarp(n_control_points=5, gain_lo=0.95, gain_hi=1.05, seed=5)
 ```
 
-#### 2.4.2 Band-Specific Perturbation
+#### 2.4.2 Band-specific perturbation
 
-**Class name:** `BandPerturbation`
-
-**Effect:**
-Multiply or offset intensity within specific λ bands (e.g. water bands).
-
-```python
-class BandPerturbation(SpectraTransformerMixin):
-    _requires_wavelengths = "optional"
-
-    def __init__(
-        self,
-        bands: list[tuple[float, float]],  # list of (λ_min, λ_max)
-        gain_range: tuple[float, float] = (0.9, 1.1),
-        offset_range: tuple[float, float] = (-0.01, 0.01),
-        random_state: Optional[int | np.random.Generator] = None,
-    ):
-        ...
-```
-
-**Notes:**
-
-* For each sample, select a subset of bands and apply random gain/offset.
-
----
+`roles.BandPerturb(n_bands=3, bw_lo=5, bw_hi=20, seed=5)` applies
+local gains and offsets. Set `variation_scope="batch"` to share the
+bands and perturbations across a batch.
 
 ### 2.5 Resolution / smoothing jitter
 
@@ -275,29 +173,11 @@ Use `roles.ChannelDropout(dropout_prob=0.05, mode="zero")` for zero fill or
 
 ### 2.7 Rare structured artefacts
 
-#### 2.7.1 Spike Noise
+#### 2.7.1 Spike noise
 
-**Class name:** `SpikeNoise`
-
-**Effect:**
-Add a small number of narrow spikes.
-
-```python
-class SpikeNoise(TransformerMixin, BaseEstimator):
-    def __init__(
-        self,
-        n_spikes_range: tuple[int, int] = (0, 3),
-        amplitude_range: tuple[float, float] = (0.05, 0.2),
-        width_range: tuple[int, int] = (1, 3),
-        random_state: Optional[int | np.random.Generator] = None,
-    ):
-        ...
-```
-
-**Notes:**
-
-* Spikes can be positive or negative; consider symmetric amplitude range.
-* Optionally smooth a bit to avoid delta-like artefacts.
+`roles.SpikeNoise(amplitude_min=-0.5, amplitude_max=0.5, seed=5)`
+creates sparse disturbances. Batch variation shares both positions and
+amplitudes.
 
 #### 2.7.2 Local Saturation / Clipping
 
@@ -337,35 +217,18 @@ Each training fold needs at least one other row. For global mixing use
 
 ### 2.9 Scattering-based simulation
 
-#### 2.9.1 MSC-Style Scatter Simulation
+#### 2.9.1 MSC-style scatter simulation
 
-**Class name:** `ScatterSimulationMSC`
-
-**Effect:**
-Simulate scatter variation by perturbing `a, b` in `x ≈ a + b * x_ref`.
+Use `roles.ScatterSimMSC()` for a self-reference. For a fitted reference
+derive it afresh using only the training rows of the current fold.
 
 ```python
-class ScatterSimulationMSC(SpectraTransformerMixin):
-    _requires_wavelengths = "optional"
+from n4m import roles
 
-    def __init__(
-        self,
-        offset_range: tuple[float, float] = (-0.02, 0.02),
-        scale_range: tuple[float, float] = (0.95, 1.05),
-        reference_mode: str = "self",  # "self", "global_mean", or "provided"
-        reference_spectrum: Optional[np.ndarray] = None,
-        random_state: Optional[int | np.random.Generator] = None,
-    ):
-        ...
+means = roles.GroupMeans().run(X_train, groups=[0] * len(X_train))["means"]
+scatter = roles.ScatterSimMSC(reference=means[0], seed=5)
+augmented = scatter.augment(X_train)
 ```
-
-**Notes:**
-
-* For `reference_mode="self"`: treat `x` itself as reference and apply `x_aug = a + b * x`.
-* For `reference_mode="global_mean"`: compute mean spectrum in `fit`.
-* For `reference_mode="provided"`: use external reference.
-
----
 
 ## 3. Wavelength-Aware Augmentation (Physics-Based)
 
@@ -373,60 +236,17 @@ Some augmentation operators require wavelength information to apply physically r
 
 ### 3.1 Environmental Effects
 
-#### 3.1.1 TemperatureAugmenter
+#### 3.1.1 Temperature
 
-**Class name:** `TemperatureAugmenter`
-
-**Effect:** Simulates temperature-induced spectral changes based on literature values for NIR spectroscopy.
-
-Temperature affects NIR spectra through:
-- Peak position shifts (especially O-H, N-H bands)
-- Intensity changes (hydrogen bonding disruption)
-- Band broadening (thermal motion)
+Pass a fixed temperature difference in degrees Celsius or draw from an
+explicit range. The host computes differences from the reference temperature.
 
 ```python
-from nirs4all.operators.augmentation import TemperatureAugmenter
+from n4m import roles
 
-class TemperatureAugmenter(SpectraTransformerMixin):
-    def __init__(
-        self,
-        temperature_delta: float = 5.0,
-        temperature_range: Optional[Tuple[float, float]] = None,
-        reference_temperature: float = 25.0,
-        enable_shift: bool = True,
-        enable_intensity: bool = True,
-        enable_broadening: bool = True,
-        region_specific: bool = True,
-        random_state: Optional[int] = None,
-    ):
-        ...
-```
-
-**Notes:**
-* Region-specific effects for O-H (1400-1520nm, 1900-2000nm), N-H (1490-1560nm), and C-H (1650-1780nm) bands
-* Literature-based parameters from Maeda et al. (1995), Segtnan et al. (2001)
-* Use `temperature_range` for per-sample random variation
-
-**Example:**
-
-```python
-from nirs4all.operators.augmentation import TemperatureAugmenter
-from sklearn.cross_decomposition import PLSRegression
-import nirs4all
-
-# Fixed temperature shift
-pipeline = [
-    TemperatureAugmenter(temperature_delta=10.0),
-    PLSRegression(n_components=10),
-]
-
-# Random temperature variation for robustness training
-pipeline = [
-    TemperatureAugmenter(temperature_range=(-5, 15)),
-    PLSRegression(n_components=10),
-]
-
-result = nirs4all.run(pipeline=pipeline, dataset="my_dataset")
+fixed = roles.Temperature(temperature_delta=10.0)
+varied = roles.Temperature(use_temp_range=True, temp_low=-5, temp_high=15, seed=5)
+step = {"sample_augmentation": {"transformers": [varied]}}
 ```
 
 #### 3.1.2 Moisture, scattering and detector effects

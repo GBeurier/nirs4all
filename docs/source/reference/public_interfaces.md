@@ -306,11 +306,11 @@ to representative continuous bin centers. The original dataset targets remain
 unchanged. Public successive model checkpoints resolve their tasks separately;
 a single native graph mixing regression and classification is refused.
 
-Cross-validation supports explicitly fixed `RangeDiscretizer(bins=[...])` cut
+Cross-validation supports explicitly fixed `roles.RangeDiscretizer(edges=[...])` cut
 points as the sole target-processing step. Each fold fits its target transform
 only on its training rows, and native classification scores share one declared
-class domain. Uniform/quantile ordinal `IntegerKBinsDiscretizer` or
-`KBinsDiscretizer`, and integer-count `RangeDiscretizer`, also support learned
+class domain. Uniform and quantile ordinal
+`roles.KBinsDiscretizer` transforms also support learned
 boundaries with DAG-ML target-domain schema v1 (minimum DAG-ML 0.3.42). This bounded
 profile requires KFold, one complete target, one terminal classifier, and one
 full-training refit. Native validation scores are averaged across folds for model

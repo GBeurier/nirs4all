@@ -58,8 +58,8 @@ Generated roles use `from n4m import roles`. Pass instances directly to your pip
 |-------|---------------|-------------|
 | `StandardNormalVariate` (alias: `SNV`) | `axis=1`, `with_mean=True`, `with_std=True`, `ddof=0` | Row-wise centering and scaling to remove scatter effects |
 | `roles.LSNV` | `window=11`, `pad_mode="reflect"` | Per-sample local normalization with a sliding window along features |
-| `roles.RNV` (alias: `RNV`) | `axis=1`, `with_center=True`, `with_scale=True`, `k=1.4826` | Robust centering (median) and scaling (MAD) per sample |
-| `roles.MSC` (alias: `MSC`) | `scale=True` | Corrects scatter by regressing each spectrum against the mean reference |
+| `roles.RNV` | `with_center=True`, `with_scale=True`, `k=1.4826` | Robust centering (median) and scaling (MAD) per sample |
+| `roles.MSC` | No parameters | Corrects scatter by regressing each spectrum against the mean reference |
 | `ExtendedMultiplicativeScatterCorrection` | `degree=2`, `scale=True` | MSC extended with polynomial terms to model chemical and physical scatter |
 | `roles.AreaNormalization` | `method="sum"` | Normalizes each spectrum by its total area; method: `"sum"`, `"abs_sum"`, `"trapz"` |
 | `roles.Normalize` | `feature_min=-1, feature_max=1` | Range normalization or linalg normalization when range is `(-1, 1)` |
@@ -73,7 +73,7 @@ Generated roles use `from n4m import roles`. Pass instances directly to your pip
 |-------|---------------|-------------|
 | `SavitzkyGolay` | `window_length=11`, `polyorder=3`, `deriv=0`, `delta=1.0` | Savitzky-Golay polynomial smoothing and optional derivative computation |
 | `roles.Gaussian` | `order=0`, `sigma=1` | Gaussian smoothing. Set order=2 for the former second derivative. |
-| `roles.WaveletDenoise` | `wavelet="db4"`, `level=5`, `mode="periodization"`, `threshold_mode="soft"`, `noise_estimator="median"` | Multi-level wavelet decomposition with thresholding for denoising |
+| `roles.WaveletDenoise` | `family="db4"`, `level=5`, `mode="periodization"`, `threshold_mode="soft"`, `noise_estimator="median"` | Multi-level wavelet decomposition with thresholding for denoising |
 
 ---
 
@@ -84,7 +84,7 @@ Generated roles use `from n4m import roles`. Pass instances directly to your pip
 | `roles.FirstDerivative` | `delta=1.0`, `edge_order=2` | First numerical derivative along the feature axis |
 | `roles.SecondDerivative` | `delta=1.0`, `edge_order=2` | Second numerical derivative along the feature axis |
 | `roles.NorrisWilliams` | `gap=5`, `segment=5`, `derivative_order=1`, `delta=1.0` | Gap derivative with segment smoothing (Norris-Williams method) |
-| `roles.Derivate` | `order=1`, `delta=1`, `axis=1` | Nth-order wavelength derivative; `axis=0` explicitly differentiates along samples |
+| `roles.Derivate` | `order=1`, `delta=1` | Forward differences shorten the feature axis by `order` |
 
 ---
 
@@ -95,7 +95,7 @@ Generated roles use `from n4m import roles`. Pass instances directly to your pip
 | Class | Key Parameters | Description |
 |-------|---------------|-------------|
 | `roles.BaselineCenter` | *(none)* | Removes the column-wise mean baseline from each spectrum |
-| `roles.Detrend` | `bp=0` | Removes linear trend using `scipy.signal.detrend`; `bp` sets breakpoints |
+| `roles.Detrend` | `bp=[]` | Removes linear trend per segment; `bp` sets breakpoints |
 
 ### Baseline estimators
 
@@ -109,7 +109,7 @@ For the previous pybaselines profiles, pass the explicit settings below to the g
 | `roles.ArPLS` | `lam=1e6`, `max_iter=50`, `tol=1e-3` | Asymmetrically Reweighted Penalized Least Squares |
 | `roles.IModPoly` | `deviation_points="all"`, `polyorder=5`, `max_iter=250`, `tol=1e-3` | Improved Modified Polynomial baseline correction |
 | `roles.ModPoly` | `reference_spectrum="previous", stop_rule="baseline_change"`, `polyorder=5`, `max_iter=250`, `tol=1e-3` | Modified Polynomial baseline correction |
-| `roles.SNIP` | `max_half_window=40`, `decreasing=True`, `smooth_half_window=None` | Statistics-sensitive Non-linear Iterative Peak-clipping |
+| `roles.SNIP` | `max_half_window=40`, `decreasing=True`, `smooth_half_window=0` | Statistics-sensitive Non-linear Iterative Peak-clipping |
 | `roles.RollingBall` | `half_window=50, smooth_half_window=50, edge_mode="linear_extrapolate"` | Morphological rolling ball baseline estimation |
 | `roles.IAsLS` | `lam=1e6`, `p=0.01`, `lam_1=1e-4`, `max_iter=50`, `tol=1e-3` | Improved Asymmetric Least Squares |
 | `roles.BEADS` | `lam_0=1.0`, `lam_1=1.0`, `lam_2=1.0`, `max_iter=50`, `tol=1e-2` | Baseline Estimation And Denoising with Sparsity |
@@ -120,11 +120,11 @@ For the previous pybaselines profiles, pass the explicit settings below to the g
 
 | Class | Key Parameters | Description |
 |-------|---------------|-------------|
-| `roles.OSC` | `n_components=1`, `scale=True`, `method="dosc"` | Orthogonal Signal Correction -- removes Y-orthogonal variation from X (supervised, requires y) |
-| `roles.EPO` | `scale=True` | External Parameter Orthogonalization -- removes variation correlated with external parameters (e.g., temperature) |
+| `roles.OSC` | `n_components=1`, `scale=True` | Orthogonal Signal Correction -- removes Y-orthogonal variation from X (supervised, requires y) |
+| `roles.EPO` | `differences="design"`, `scale=True` | External Parameter Orthogonalization -- removes variation correlated with external parameters (e.g., temperature) |
 
 ```{note}
-`roles.OSC` requires `y` during `fit()`. `roles.EPO` requires external parameters `d` during `fit()`, not `y`.
+`roles.OSC` requires `y` during `fit()`. `roles.EPO` takes the training design as its second argument in `fit(X_train, D_train)` with `differences="design"`.
 ```
 
 ---
@@ -134,7 +134,6 @@ For the previous pybaselines profiles, pass the explicit settings below to the g
 | Class | Key Parameters | Description |
 |-------|---------------|-------------|
 | `roles.ToAbsorbance` | `epsilon=1e-10`, `is_percent=False` | Converts reflectance to absorbance via Beer-Lambert law: A = -log10(R) |
-| `roles.ToAbsorbance` | `source_type="reflectance"`, `epsilon=1e-10`, `clip_negative=True` | Converts reflectance or transmittance to absorbance; supports percent inputs |
 | `roles.FromAbsorbance` | `is_percent=False` | Converts absorbance back to reflectance or transmittance via 10^(-A) |
 | `roles.KubelkaMunk` | `is_percent=False`, `epsilon=1e-10` | Kubelka-Munk transformation for diffuse reflectance: F(R) = (1-R)^2 / (2R) |
 | `roles.LogTransform` | `base=0 (natural log)`, `offset=0.0`, `auto_offset=True`, `min_value=1e-8` | Elementwise logarithm with automatic handling of zeros/negatives |
@@ -147,11 +146,11 @@ For the previous pybaselines profiles, pass the explicit settings below to the g
 
 | Class | Key Parameters | Description |
 |-------|---------------|-------------|
-| `roles.Wavelet` | `wavelet="haar"`, `mode="periodization"` | Single-level Discrete Wavelet Transform |
+| `roles.Wavelet` | `family="haar"`, `mode="periodization"` | Single-level Discrete Wavelet Transform |
 | `roles.Haar` | *(none)* | Approximation followed by detail coefficients. Odd lengths repeat the final value. |
-| `roles.WaveletFeatures` | `wavelet="db4"`, `max_level=5`, `n_coeffs_per_level=10` | Extracts statistical features from wavelet decomposition at multiple scales |
-| `roles.WaveletPCA` | `wavelet="db4"`, `max_level=4`, `n_components_per_level=3`, `whiten=True` | Multi-scale PCA on wavelet coefficients for compact multi-resolution representation |
-| `roles.WaveletSVD` | `wavelet="db4"`, `max_level=4`, `n_components_per_level=3` | Multi-scale SVD on wavelet coefficients (no centering, works for sparse data) |
+| `roles.WaveletFeatures` | `family="db4"`, `max_level=5`, `n_coeffs_per_level=10` | Extracts statistical features from wavelet decomposition at multiple scales |
+| `roles.WaveletPCA` | `family="db4"`, `max_level=4`, `per_level=True`, `n_components=3`, `whiten=True` | Multi-scale PCA on wavelet coefficients for compact multi-resolution representation |
+| `roles.WaveletSVD` | `family="db4"`, `max_level=4`, `per_level=True`, `n_components=3` | Multi-scale SVD on wavelet coefficients (no centering, works for sparse data) |
 
 ---
 
@@ -159,10 +158,10 @@ For the previous pybaselines profiles, pass the explicit settings below to the g
 
 | Class | Key Parameters | Description |
 |-------|---------------|-------------|
-| `roles.CARS` | `n_components=10`, `n_sampling_runs=50`, `n_variables_ratio_start=1.0`, `n_variables_ratio_end=0.1`, `cv_folds=5`, `subset_ratio=0.8` | Competitive Adaptive Reweighted Sampling for wavelength selection (requires y) |
-| `roles.UVE` | `n_components=10`, `n_iterations=100`, `subset_ratio=0.8`, `threshold_method="auto"`, `threshold_percentile=99` | Monte-Carlo Uninformative Variable Elimination (requires y) |
-| `roles.FlexiblePCA` | `n_components=0.95`, `whiten=False`, `svd_solver="auto"` | PCA with flexible specification: int for count, float in (0,1) for variance ratio |
-| `roles.FlexibleSVD` | `n_components=0.95`, `algorithm="randomized"`, `n_iter=5` | Truncated SVD with flexible specification: int for count, float in (0,1) for variance ratio |
+| `roles.CARS` | `n_components=10`, `n_runs=50`, `n_variables_ratio_start=1.0`, `n_variables_ratio_end=0.1`, `n_folds=5`, `fit_samples_ratio=0.8` | Competitive Adaptive Reweighted Sampling for wavelength selection (requires y) |
+| `roles.UVE` | `n_components=10`, `resampling="monte_carlo"`, `n_runs=100`, `ratio=0.8`, `threshold_percentile=99` | Monte-Carlo Uninformative Variable Elimination (requires y) |
+| `roles.FlexiblePCA` | `n_components=0.95`, `whiten=False`, `svd_solver="full"` | PCA with flexible specification: int for count, float in (0,1) for variance ratio |
+| `roles.FlexibleSVD` | `n_components=0.95`, `algorithm="full"` | Truncated SVD with flexible specification: int for count, float in (0,1) for variance ratio |
 
 ---
 
@@ -170,8 +169,8 @@ For the previous pybaselines profiles, pass the explicit settings below to the g
 
 | Class | Key Parameters | Description |
 |-------|---------------|-------------|
-| `roles.Resampler` | `target_wavelengths`, `method="linear"`, `crop_range=None`, `fill_value=0.0` | Resamples spectral data to a new wavelength grid using scipy interpolation |
-| `roles.CropTransformer` | `start=0`, `end=None` | Crops features by index range [start:end] |
+| `roles.Resampler` | `target_wavelengths`, `method="linear"`, `use_crop=False`, `fill_value=0.0` | Resamples spectral data to a new wavelength grid with the fitted axis |
+| `roles.CropTransformer` | `start=0`, `end=-1` | Crops features by index range [start:end] |
 | `roles.ResampleTransformer` | `num_samples` | Resamples each spectrum to a fixed number of points via linear interpolation |
 | `FlattenPreprocessing` | `sources="all"` | Flattens 3D (samples, preprocessings, features) to 2D by concatenating preprocessing views |
 
@@ -182,7 +181,7 @@ For the previous pybaselines profiles, pass the explicit settings below to the g
 | Class | Key Parameters | Description |
 |-------|---------------|-------------|
 | `roles.IntegerKBinsDiscretizer` | *(imported from targets)* | Discretizes continuous targets into integer bins |
-| `roles.RangeDiscretizer` | *(imported from targets)* | Discretizes targets based on value ranges |
+| `roles.RangeDiscretizer` | `edges=[0.2, 0.5]` | Discretizes targets based on value ranges |
 
 ---
 
@@ -275,15 +274,16 @@ It is a numerical experiment rather than a cross-validation pipeline.
 :sync: python
 
 ```python
+from n4m import roles
 import numpy as np
-from nirs4all.operators.transforms import MSC, SNV, SavitzkyGolay
+from nirs4all.operators.transforms import SNV, SavitzkyGolay
 
 wavelengths = np.linspace(1000, 2200, 241)  # 5 nm spacing
 peak = np.exp(-((wavelengths - 1450) / 100) ** 2)
 X_train = np.stack([peak, 1.2 * peak + 0.1, 0.8 * peak - 0.05])
 X_future = np.stack([1.1 * peak + 0.08])
 
-msc = MSC().fit(X_train)
+msc = roles.MSC().fit(X_train)
 corrected_train = msc.transform(X_train)
 corrected_future = msc.transform(X_future)
 assert corrected_future.shape == (1, 241)
@@ -333,7 +333,7 @@ documentation under `nirs4all.operators.transforms`. The native operator IDs
 and binding availability are separate contracts: consult
 {doc}`/guide/interfaces` before translating an import path to another host.
 
-## Ragged temporal encoding: SequenceSummary
+## Ragged temporal with RaggedSeriesEncoder
 
 ```{figure} /assets/guide/ragged_series.svg
 :alt: Variable-length sequences become five fixed summary columns: mean, population standard deviation, minimum, maximum and observation count.
@@ -350,7 +350,7 @@ Educational one-channel example. Sequences of length 2, 3 and 4 keep their sampl
 The summary uses equally weighted observations. It ignores time-coordinate spacing and loses the ordering of measurements. With several channels, summaries are constructed per channel and channel identity must remain fixed. The observation-count feature is optional; it is not elapsed time.
 
 
-`SequenceSummary` accepts an IO `RaggedSeriesBatch`: one variable-length
+`RaggedSeriesEncoder` with `roles.RaggedSummary(include_duration=False, include_presence=False)` accepts an IO `RaggedSeriesBatch`: one variable-length
 multichannel series per sample. It computes an ordered subset of `mean`,
 `std`, `min` and `max` for each channel, optionally appending observation count.
 For two channels, four statistics and `include_length=True`, output width
@@ -385,10 +385,10 @@ ragged runtime profile in every binding.
 ## Fixed convolution features: FCKStaticTransformer
 
 `roles.FCKStaticTransformer` applies a constructor-defined bank of normalized
-fractional convolution filters along wavelengths. The defaults combine four
-orders, two scales and two kernel sizes into 16 filters. With flattening,
-`(n, p)` becomes `(n, 16p)`; `flatten=False` retains `(n, 16, p)`.
-`alphas`, `scales`, `kernel_sizes` and `sigma` define the bank;
+fractional convolution filters along wavelengths. Specify all orders, scales and widths. The result concatenates the
+filtered spectra into one feature axis. Reshape the output in the host
+if you need one channel per filter.
+`alphas`, `sigmas`, `kernel_size`, `additional_kernel_sizes` and `sigma` define the bank;
 `mode` defines boundary handling. It does not learn filters from y or the
 training population, but selecting its hyperparameters still requires
 training/validation separation. Large banks increase memory and model

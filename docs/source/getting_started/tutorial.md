@@ -108,7 +108,7 @@ alternative.
 import nirs4all
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.model_selection import ShuffleSplit
-from nirs4all.operators.transforms import SNV, MSC, Detrend
+from nirs4all.operators.transforms import SNV
 
 dataset = nirs4all.generate(n_samples=200, random_state=42)
 
@@ -183,12 +183,13 @@ sub-pipelines in parallel, merge their out-of-fold predictions, and train a
 meta-model on top.
 
 ```python
+from n4m import roles
 import nirs4all
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.ensemble import RandomForestRegressor
 from sklearn.linear_model import Ridge
 from sklearn.model_selection import ShuffleSplit
-from nirs4all.operators.transforms import SNV, MSC
+from nirs4all.operators.transforms import SNV
 
 dataset = nirs4all.generate(n_samples=200, random_state=42)
 
@@ -196,7 +197,7 @@ pipeline = [
     ShuffleSplit(n_splits=5, test_size=0.25, random_state=42),
     {"branch": [
         [SNV(), PLSRegression(n_components=10)],
-        [MSC(), RandomForestRegressor(n_estimators=50, random_state=42)],
+        [roles.MSC(), RandomForestRegressor(n_estimators=50, random_state=42)],
     ]},
     {"merge": "predictions"},
     {"model": Ridge()},

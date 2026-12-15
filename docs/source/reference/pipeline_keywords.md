@@ -2229,11 +2229,12 @@ Marks samples with a tag for downstream analysis or branching. Tagged samples ar
 
 **Syntax:**
 ```python
+from n4m import roles
 # Single filter
-{"tag": YOutlierFilter(method="iqr")}
+{"tag": roles.YOutlierFilter(method="iqr")}
 
 # Multiple filters
-{"tag": [YOutlierFilter(method="iqr"), XOutlierFilter(method="mahalanobis")]}
+{"tag": [roles.YOutlierFilter(method="iqr"), roles.XOutlierFilter(method="mahalanobis")]}
 ```
 
 **Behavior:** The filter is evaluated and sample tags are stored in the dataset. Tags can be used later for separation branching via `{"branch": {"by_tag": ...}}`.
@@ -2251,13 +2252,14 @@ Removes flagged samples from the training set. Test samples are never excluded.
 
 **Syntax:**
 ```python
+from n4m import roles
 # Single filter
-{"exclude": YOutlierFilter(method="iqr", threshold=1.5)}
+{"exclude": roles.YOutlierFilter(method="iqr", threshold=1.5)}
 
 # Multiple filters with mode
 {"exclude": [
-    YOutlierFilter(method="iqr"),
-    XOutlierFilter(method="mahalanobis", threshold=3.0),
+    roles.YOutlierFilter(method="iqr"),
+    roles.XOutlierFilter(method="mahalanobis", threshold=3.0),
 ], "mode": "any"}
 ```
 
@@ -2282,9 +2284,10 @@ All branches receive the same samples and process them independently.
 
 **Syntax:**
 ```python
+from n4m import roles
 {"branch": [
     [SNV(), PLSRegression(10)],
-    [MSC(), RandomForestRegressor()],
+    [roles.MSC(), RandomForestRegressor()],
 ]}
 ```
 
@@ -2370,11 +2373,11 @@ Applies data augmentation to training samples. Augmented samples are added to th
 from n4m import roles
 
 # Single augmenter
-{"sample_augmentation": GaussianAdditiveNoise(sigma=0.01)}
+{"sample_augmentation": roles.GaussianNoise(sigma=0.01)}
 
 # Multiple augmenters (applied sequentially)
 {"sample_augmentation": [
-    GaussianAdditiveNoise(sigma=0.01),
+    roles.GaussianNoise(sigma=0.01),
     roles.WavelengthShift(shift_lo=-1.0, shift_hi=1.0),
 ]}
 ```
@@ -2436,7 +2439,8 @@ Applies multiple transforms and concatenates the resulting features horizontally
 
 **Syntax:**
 ```python
-{"concat_transform": [SNV(), SavitzkyGolay(deriv=1), Detrend()]}
+from n4m import roles
+{"concat_transform": [SNV(), SavitzkyGolay(deriv=1), roles.Detrend()]}
 ```
 
 **Behavior:** Each transform is applied independently to the same input. The resulting feature matrices are concatenated along the feature axis, producing a wider feature matrix.
@@ -2524,11 +2528,12 @@ pending change; authorization can still refuse a dotted display label such as
 Multiple keywords can be combined in a single dict when they apply to the same step:
 
 ```python
+from n4m import roles
 # Exclude with mode
-{"exclude": [YOutlierFilter(), XOutlierFilter()], "mode": "any"}
+{"exclude": [roles.YOutlierFilter(), roles.XOutlierFilter()], "mode": "any"}
 
 # Feature augmentation with action
-{"feature_augmentation": [SNV(), Detrend()], "action": "extend"}
+{"feature_augmentation": [SNV(), roles.Detrend()], "action": "extend"}
 
 # Branch with steps
 {"branch": {"by_source": True, "steps": {"NIR": [...], "VIS": [...]}}}

@@ -170,7 +170,7 @@ Instead of manually defining multiple pipelines, use **feature augmentation** to
 
 ```python
 from n4m.roles import FirstDerivative, Gaussian, Haar
-from nirs4all.operators.transforms import Detrend, SavitzkyGolay
+from nirs4all.operators.transforms import SavitzkyGolay
 
 pipeline = [
     MinMaxScaler(),
@@ -228,7 +228,7 @@ analyzer.plot_candlestick(variable="model_name")
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.preprocessing import StandardScaler
 from n4m.roles import FirstDerivative, Haar
-from nirs4all.operators.transforms import MultiplicativeScatterCorrection, StandardNormalVariate
+from nirs4all.operators.transforms import StandardNormalVariate
 
 pipeline = [
     # Feature augmentation with preprocessing options

@@ -68,15 +68,17 @@ Quick reference for NIR preprocessing selection by model type.
 
 ### Standard (4 steps)
 ```python
-[MSC(), SavitzkyGolay(window_length=17), FirstDerivative(), RobustScaler()]
+from n4m import roles
+[roles.MSC(), SavitzkyGolay(window_length=17), FirstDerivative(), RobustScaler()]
 ```
 
 ### Multi-view (for deep learning)
 ```python
+from n4m import roles
 [
     {"branch": [
         [SNV(), SavitzkyGolay()],
-        [MSC(), FirstDerivative()],
+        [roles.MSC(), FirstDerivative()],
         [SNV(), SecondDerivative()],
     ]},
     {"merge": "features"}

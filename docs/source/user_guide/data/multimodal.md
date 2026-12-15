@@ -156,9 +156,10 @@ is fixed. There is no padding, truncation, interpolation or implicit conversion
 to a dense NumPy array.
 
 ```python
+from n4m import roles
 from nirs4all_io import RaggedSeriesSource
 from nirs4all.operators.models import MultimodalRegressor
-from nirs4all.operators.transforms import SequenceSummary
+from nirs4all.operators.transforms import RaggedSeriesEncoder
 from sklearn.linear_model import Ridge
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
@@ -169,7 +170,7 @@ series = RaggedSeriesSource(
     channel_names=["temperature", "intensity"], time_unit="s",
 )
 encoder = make_pipeline(
-    SequenceSummary(channel_names=["temperature", "intensity"]),
+    RaggedSeriesEncoder(roles.RaggedSummary(include_duration=False, include_presence=False), channel_names=["temperature", "intensity"]),
     StandardScaler(),
 )
 model = MultimodalRegressor(
@@ -178,15 +179,15 @@ model = MultimodalRegressor(
 )
 ```
 
-`series.values` is a `RaggedSeriesBatch`. `SequenceSummary` computes mean,
+`series.values` is a `RaggedSeriesBatch`. `RaggedSeriesEncoder` with `roles.RaggedSummary(include_duration=False, include_presence=False)` computes mean,
 population standard deviation, minimum and maximum per channel, then appends
-the sequence length. Configure `statistics=("mean", "std")` and
+the sequence length. Configure `statistics=[0, 1]` and
 `include_length=False` to choose a smaller representation. Output columns follow
 channel order, then statistic order; `get_feature_names_out()` names them.
 Fit retains the channel contract, without training values or lengths.
 
 Declare a required series length with `min_observations=2`, or an applicability
-range with `channel_bounds=[(-20, 60), (0, 1000)]`, one inclusive numeric pair per
+range with `channel_bounds=[-20, 60, 0, 1000]`, one inclusive numeric pair per
 channel. Bounds use the source's declared measurement units; the encoder does
 not convert units. Every observed point is checked during fit and prediction,
 before computing the summaries. These explicit constraints survive export and
@@ -619,6 +620,7 @@ python examples/user/02_data_handling/U10_multimodal_late_tuning.py --output /tm
 Declare `missing_source_policy="zero_with_indicator"` on the named source branch:
 
 ```python
+from n4m import roles
 pipeline = [
     GroupKFold(3),
     {"branch": {
@@ -626,7 +628,7 @@ pipeline = [
         "missing_source_policy": "zero_with_indicator",
         "steps": {
             "nir": [StandardScaler(), Ridge()],
-            "series": [SequenceSummary(), StandardScaler(), Ridge()],
+            "series": [RaggedSeriesEncoder(roles.RaggedSummary(include_duration=False, include_presence=False)), StandardScaler(), Ridge()],
         },
     }},
     {"merge": "predictions"},
@@ -675,7 +677,7 @@ modality can be absent: retain its declared channels, dtype, time unit and
 coordinate schema in a zero-row `RaggedSeriesSource`, and use
 `source_alignment="left"`. The archive records and validates source order,
 prediction widths, indicators and the fitted meta-model width. As with other
-ragged inputs, `SequenceSummary` uses equal weights for time points and ignores
+ragged inputs, `RaggedSeriesEncoder` with `roles.RaggedSummary(include_duration=False, include_presence=False)` uses equal weights for time points and ignores
 time coordinates; per-cell masks are unsupported.
 
 U13 generates 24 training and eight test observations, with separate groups,

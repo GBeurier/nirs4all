@@ -36,9 +36,9 @@ $$X_{SNV}^{(i)} = \frac{X^{(i)} - \bar{X}^{(i)}}{\sigma^{(i)}}$$
 #### Multiplicative Scatter Correction (MSC)
 
 ```python
-from nirs4all.operators.transforms import MSC
+from n4m import roles
 
-msc = MSC(scale=True, copy=True)
+msc = roles.MSC()
 X_corrected = msc.fit_transform(X)
 ```
 
@@ -108,13 +108,13 @@ Simpler than SG, good for quick smoothing without derivatives.
 Removes linear or polynomial baselines:
 
 ```python
-from nirs4all.operators.transforms import Detrend
+from n4m import roles
 
 # Linear detrend
-detrend = Detrend(bp=0)
+detrend = roles.Detrend()
 
 # Piecewise with breakpoints
-detrend_pw = Detrend(bp=[100, 200])  # Breakpoints at indices
+detrend_pw = roles.Detrend(bp=[100, 200])  # Breakpoints at indices
 ```
 
 #### First and Second Derivatives
@@ -136,12 +136,12 @@ d2 = SecondDerivative(delta=1.0, edge_order=2)
 Wavelet transforms provide multi-resolution analysis:
 
 ```python
-from nirs4all.operators.transforms import Wavelet
+from n4m import roles
 
 # Common wavelets for NIRS
-wavelet_db4 = Wavelet(wavelet='db4')    # Good for peaks
-wavelet_sym5 = Wavelet(wavelet='sym5')  # Good for baselines
-wavelet_haar = Wavelet(wavelet='haar')  # Sharp features
+wavelet_db4 = roles.Wavelet(family='db4')    # Good for peaks
+wavelet_sym4 = roles.Wavelet(family='sym4')  # Good for baselines
+wavelet_haar = roles.Wavelet(family='haar')  # Sharp features
 ```
 
 **When to use wavelets**:
@@ -193,33 +193,35 @@ norm = roles.Normalize()
 ### Common Correct Chains
 
 ```python
+from n4m import roles
 # Chain 1: Standard NIRS preprocessing
-[MSC(), SavitzkyGolay(deriv=1), StandardScaler()]
+[roles.MSC(), SavitzkyGolay(deriv=1), StandardScaler()]
 
 # Chain 2: SNV-Detrend combo
-[SNV(), Detrend()]  # Detrend AFTER SNV
+[SNV(), roles.Detrend()]  # Detrend AFTER SNV
 
 # Chain 3: Smooth then derivative
 [SavitzkyGolay(deriv=0), FirstDerivative()]
 
 # Chain 4: Full pipeline
-[Detrend(), MSC(), SavitzkyGolay(deriv=1), RobustScaler()]
+[roles.Detrend(), roles.MSC(), SavitzkyGolay(deriv=1), RobustScaler()]
 ```
 
 ### Order Violations to Avoid
 
 ```python
+from n4m import roles
 # ❌ Two scatter corrections
-[SNV(), MSC()]  # Redundant!
+[SNV(), roles.MSC()]  # Redundant!
 
 # ❌ Smooth after SG derivative
 [SavitzkyGolay(deriv=1), SavitzkyGolay(deriv=0)]  # SG already smooths
 
 # ❌ Derivative before scatter correction
-[FirstDerivative(), MSC()]  # Amplifies scatter artifacts
+[FirstDerivative(), roles.MSC()]  # Amplifies scatter artifacts
 
 # ❌ Detrend after SG with derivative
-[SavitzkyGolay(deriv=1), Detrend()]  # Derivative already removes linear baseline
+[SavitzkyGolay(deriv=1), roles.Detrend()]  # Derivative already removes linear baseline
 ```
 
 ## Multi-Layer Preprocessing for Deep Learning
@@ -229,42 +231,44 @@ norm = roles.Normalize()
 For neural networks, stack multiple preprocessing views as channels:
 
 ```python
+from n4m import roles
 preprocessing_layers = [
     # Layer 1: Raw baseline information
     None,  # Pass-through
 
     # Layer 2: Scatter-corrected baseline
-    [MSC()],
+    [roles.MSC()],
 
     # Layer 3: Normalized + smoothed
     [SNV(), SavitzkyGolay()],
 
     # Layer 4: First derivative (critical!)
-    [MSC(), FirstDerivative()],
+    [roles.MSC(), FirstDerivative()],
 
     # Layer 5: Second derivative
     [SNV(), SecondDerivative()],
 
     # Layer 6: SNV-detrend combo
-    [SNV(), Detrend()],
+    [SNV(), roles.Detrend()],
 
     # Layer 7: Wavelet high-frequency
-    [Wavelet('db4')],
+    [roles.Wavelet(family='db4')],
 
     # Layer 8: Wavelet low-frequency
-    [Wavelet('sym5')],
+    [roles.Wavelet(family='sym4')],
 ]
 ```
 
 ### Minimal 5 Channels
 
 ```python
+from n4m import roles
 minimal_layers = [
     None,                               # Raw
-    [MSC(), SavitzkyGolay()],           # Standard
+    [roles.MSC(), SavitzkyGolay()],           # Standard
     [SNV(), FirstDerivative()],         # 1st derivative
-    [MSC(), SecondDerivative()],        # 2nd derivative
-    [Wavelet('db6')],                   # Wavelet
+    [roles.MSC(), SecondDerivative()],        # 2nd derivative
+    [roles.Wavelet(family='db4')],                   # Wavelet
 ]
 ```
 
@@ -290,8 +294,9 @@ final = np.stack(channels, axis=-1)  # (samples, wavelengths, channels)
 ### Protein/Nitrogen (N-H bonds: 2000-2200nm)
 
 ```python
+from n4m import roles
 protein_preprocessing = [
-    MSC(),
+    roles.MSC(),
     SavitzkyGolay(window_length=17, deriv=1),  # Critical for protein
     StandardScaler(),
 ]
@@ -300,13 +305,14 @@ protein_preprocessing = [
 Key considerations:
 - 1st derivative enhances amide bands
 - 2nd derivative resolves overlapping peaks
-- Consider Wavelet('coif3') for additional features
+- Consider roles.Wavelet(family='coif1') for additional features
 
 ### Moisture (O-H bonds: 1400-1500nm, 1900-2000nm)
 
 ```python
+from n4m import roles
 moisture_preprocessing = [
-    MSC(),
+    roles.MSC(),
     SavitzkyGolay(window_length=15),  # Smooth only in high absorption
     RSNV(),  # Local scatter for heterogeneous moisture
 ]
@@ -320,8 +326,9 @@ Key considerations:
 ### Fat/Oil (C-H bonds: 1700-1800nm, 2300-2400nm)
 
 ```python
+from n4m import roles
 fat_preprocessing = [
-    MSC(),  # Important for fat scatter
+    roles.MSC(),  # Important for fat scatter
     SNV(),
     SavitzkyGolay(window_length=21, deriv=1),
 ]
@@ -330,14 +337,15 @@ fat_preprocessing = [
 Key considerations:
 - Fat scatter is significant, MSC helps
 - Area normalization can be useful
-- Wavelet('db8') captures smooth fat peaks
+- roles.Wavelet(family='db4') captures smooth fat peaks
 
 ### Cellulose/Lignin (Plant matrices)
 
 ```python
+from n4m import roles
 cellulose_preprocessing = [
-    Detrend(),
-    MSC(),
+    roles.Detrend(),
+    roles.MSC(),
     SavitzkyGolay(window_length=17, deriv=1),
     # Consider region-specific: 1600-1800nm, 2100-2350nm
 ]
@@ -350,6 +358,7 @@ cellulose_preprocessing = [
 Different spectral regions may benefit from different preprocessing:
 
 ```python
+from n4m import roles
 def region_specific_preprocessing(X, wavelengths):
     """Apply different preprocessing to different regions."""
 
@@ -360,7 +369,7 @@ def region_specific_preprocessing(X, wavelengths):
 
     # Region 2: 1400-1600nm (water, high absorption)
     mask2 = (wavelengths >= 1400) & (wavelengths < 1600)
-    X2 = MSC().fit_transform(X[:, mask2])
+    X2 = roles.MSC().fit_transform(X[:, mask2])
     X2 = SavitzkyGolay().fit_transform(X2)  # Smooth only
 
     # Region 3: 1600-2400nm (protein, fat, lower SNR)
@@ -376,9 +385,10 @@ def region_specific_preprocessing(X, wavelengths):
 When transferring calibrations between instruments:
 
 ```python
+from n4m import roles
 transfer_preprocessing = [
-    # EMSC with reference from new instrument
-    EMSC(reference_spectrum=new_instrument_reference),
+    # Fit the scatter reference on training samples only
+    roles.MSC(),
     # Or PDS (Piecewise Direct Standardization)
     PDS(transfer_samples=transfer_set),
     # Standard preprocessing

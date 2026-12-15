@@ -93,6 +93,7 @@ X_processed = pipeline.fit_transform(X_spectra)
 ### Example 2: SNV with Other Preprocessing
 
 ```python
+from n4m import roles
 from nirs4all.operators.transforms import (
     StandardNormalVariate,
     SavitzkyGolay,
@@ -103,7 +104,7 @@ from sklearn.pipeline import Pipeline
 # Compare different scatter correction methods
 pipelines = {
     'snv': Pipeline([('snv', StandardNormalVariate())]),
-    'msc': Pipeline([('msc', MultiplicativeScatterCorrection())]),
+    'msc': Pipeline([('msc', roles.MSC())]),
     'snv+savgol': Pipeline([
         ('snv', StandardNormalVariate()),
         ('savgol', SavitzkyGolay())

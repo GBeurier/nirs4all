@@ -32,13 +32,14 @@ nirs4all supports **8 generator keywords** for different exploration patterns:
 **Use case**: Try different preprocessing methods, models, or discrete options.
 
 ```python
+from n4m import roles
 import nirs4all
-from nirs4all.operators.transforms import SNV, MSC, Detrend
+from nirs4all.operators.transforms import SNV
 from sklearn.cross_decomposition import PLSRegression
 
 # Instead of manually creating 3 pipelines...
 pipeline = [
-    {"_or_": [SNV(), MSC(), Detrend()]},  # Try each option
+    {"_or_": [SNV(), roles.MSC(), roles.Detrend()]},  # Try each option
     PLSRegression(n_components=10)
 ]
 
@@ -115,15 +116,16 @@ pipeline = [
 **Use case**: Generate all combinations of sequential preprocessing stages, then optionally select a subset.
 
 ```python
+from n4m import roles
 from n4m.roles import FirstDerivative
-from nirs4all.operators.transforms import SNV, MSC, EMSC, Detrend
+from nirs4all.operators.transforms import SNV
 
 # Generate all 3×2×2 = 12 complete preprocessing pipelines
 pipeline = [
     {"_cartesian_": [
-        {"_or_": [SNV(), MSC(), EMSC()]},           # Stage 1: Scatter correction
+        {"_or_": [SNV(), roles.MSC(), roles.EMSC()]},           # Stage 1: Scatter correction
         {"_or_": [FirstDerivative(), None]},        # Stage 2: Derivative
-        {"_or_": [Detrend(order=1), None]}          # Stage 3: Detrending
+        {"_or_": [roles.Detrend(polyorder=1), None]}          # Stage 3: Detrending
     ]},
     PLSRegression(n_components=10)
 ]
@@ -132,7 +134,7 @@ pipeline = [
 # Select subset: pick 5 random complete pipelines
 pipeline = [
     {"_cartesian_": [
-        {"_or_": [SNV(), MSC(), None]},
+        {"_or_": [SNV(), roles.MSC(), None]},
         {"_or_": [FirstDerivative(), None]},
     ], "pick": 1, "count": 5},  # Pick 1 pipeline per selection, 5 total
     PLSRegression(n_components=10)
@@ -296,9 +298,10 @@ pipeline = [
 ### Multiple Generators = Cartesian Product
 
 ```python
+from n4m import roles
 # 3 preprocessing × 4 n_components = 12 variants
 pipeline = [
-    {"_or_": [SNV(), MSC(), Detrend()]},           # 3 options
+    {"_or_": [SNV(), roles.MSC(), roles.Detrend()]},           # 3 options
     {"n_components": {"_range_": [5, 20, 5]},      # 4 values
      "model": PLSRegression}
 ]
@@ -308,10 +311,11 @@ pipeline = [
 ### Nested Generators
 
 ```python
+from n4m import roles
 # Grid with nested _or_
 pipeline = [
     {"_grid_": {
-        "preprocessing": {"_or_": [SNV(), MSC()]},  # Expanded first
+        "preprocessing": {"_or_": [SNV(), roles.MSC()]},  # Expanded first
         "n_components": [5, 10, 15]
     }, "model": PLSRegression}
 ]
@@ -321,10 +325,11 @@ pipeline = [
 ### Complex Pipeline with Multiple Generator Levels
 
 ```python
+from n4m import roles
 # Realistic hyperparameter search
 pipeline = [
     # Preprocessing: 3 options
-    {"_or_": [SNV(), MSC(), None]},
+    {"_or_": [SNV(), roles.MSC(), None]},
 
     # Smoothing: 2 options
     {"_or_": [
@@ -406,9 +411,10 @@ print(f"This will generate {count} variants")  # → 20
 ### 1. Start Small, Scale Up
 
 ```python
+from n4m import roles
 # Phase 1: Quick exploration (few variants)
 pipeline = [
-    {"_or_": [SNV(), MSC()]},  # 2 options
+    {"_or_": [SNV(), roles.MSC()]},  # 2 options
     {"n_components": {"_or_": [5, 10, 15]}}  # 3 options
 ]
 # → 6 variants, runs fast
@@ -491,9 +497,10 @@ resolved_pipeline = resolve_presets_recursive(pipeline)
 ## Complete Example: Realistic Hyperparameter Search
 
 ```python
+from n4m import roles
 import nirs4all
 from n4m.roles import FirstDerivative
-from nirs4all.operators.transforms import SNV, MSC
+from nirs4all.operators.transforms import SNV
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.model_selection import KFold
 
@@ -503,7 +510,7 @@ pipeline = [
     KFold(n_splits=5, shuffle=True, random_state=42),
 
     # Preprocessing: 3 scatter corrections
-    {"_or_": [SNV(), MSC(), None]},
+    {"_or_": [SNV(), roles.MSC(), None]},
 
     # Optional derivative
     {"_or_": [FirstDerivative(), None]},

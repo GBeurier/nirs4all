@@ -508,10 +508,11 @@ Python legacy lane.
   "pipeline": [
     {
       "tag": {
-        "class": "nirs4all.operators.filters.SpectralQualityFilter",
-        "params": {
-          "min_variance": 0.8,
-          "tag_name": "low_variance"
+        "low_variance": {
+          "class": "n4m:filters.spectral_quality",
+          "params": {
+            "min_variance": 0.8
+          }
         }
       }
     },
@@ -568,10 +569,10 @@ Python legacy lane.
 ```yaml
 pipeline:
 - tag:
-    class: nirs4all.operators.filters.SpectralQualityFilter
-    params:
-      min_variance: 0.8
-      tag_name: low_variance
+    low_variance:
+      class: n4m:filters.spectral_quality
+      params:
+        min_variance: 0.8
 - branch:
     by_tag: low_variance
     values:
@@ -600,14 +601,14 @@ pipeline:
 :sync: python
 
 ```python
+from n4m import roles
 from sklearn.model_selection import KFold
 from sklearn.preprocessing import StandardScaler
 from sklearn.cross_decomposition import PLSRegression
 from nirs4all.operators.transforms import SNV
-from nirs4all.operators.filters import SpectralQualityFilter
 
 pipeline = [
-    {"tag": SpectralQualityFilter(min_variance=0.8, tag_name="low_variance")},
+    {"tag": {"low_variance": roles.SpectralQualityFilter(min_variance=0.8)}},
     {"branch": {
         "by_tag": "low_variance",
         "values": {"ordinary": False, "flagged": True},
@@ -645,10 +646,9 @@ and routes to default branch names `passing` and `failing`.
     {
       "branch": {
         "by_filter": {
-          "class": "nirs4all.operators.filters.SpectralQualityFilter",
+          "class": "n4m:filters.spectral_quality",
           "params": {
-            "min_variance": 0.8,
-            "tag_name": "low_variance"
+            "min_variance": 0.8
           }
         },
         "steps": {
@@ -698,10 +698,9 @@ and routes to default branch names `passing` and `failing`.
 pipeline:
 - branch:
     by_filter:
-      class: nirs4all.operators.filters.SpectralQualityFilter
+      class: n4m:filters.spectral_quality
       params:
         min_variance: 0.8
-        tag_name: low_variance
     steps:
       passing:
       - class: nirs4all.operators.transforms.StandardNormalVariate
@@ -725,15 +724,15 @@ pipeline:
 :sync: python
 
 ```python
+from n4m import roles
 from sklearn.model_selection import KFold
 from sklearn.preprocessing import StandardScaler
 from sklearn.cross_decomposition import PLSRegression
 from nirs4all.operators.transforms import SNV
-from nirs4all.operators.filters import SpectralQualityFilter
 
 pipeline = [
     {"branch": {
-        "by_filter": SpectralQualityFilter(min_variance=0.8),
+        "by_filter": roles.SpectralQualityFilter(min_variance=0.8),
         "steps": {"passing": [SNV()], "failing": [StandardScaler()]},
     }},
     {"merge": "concat"},

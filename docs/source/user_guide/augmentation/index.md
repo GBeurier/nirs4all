@@ -68,12 +68,11 @@ Generate multiple views of the same data through different preprocessing:
 
 ```python
 from n4m import roles
-from nirs4all.operators.augmentation import GaussianAdditiveNoise
 
 pipeline = [
     {"sample_augmentation": {
         "transformers": [
-            GaussianAdditiveNoise(sigma=0.01),
+            roles.GaussianNoise(sigma=0.01),
             roles.WavelengthShift(shift_lo=-2.0, shift_hi=2.0),
         ],
         "count": 3,

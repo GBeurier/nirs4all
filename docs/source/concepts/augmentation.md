@@ -48,10 +48,10 @@ Sample augmentation generates new training rows by applying random
 perturbations to existing spectra.
 
 ```python
-from nirs4all.operators.augmentation import GaussianAdditiveNoise
+from n4m import roles
 
 pipeline = [
-    {"sample_augmentation": GaussianAdditiveNoise(sigma=0.01)},
+    {"sample_augmentation": roles.GaussianNoise(sigma=0.01)},
     ShuffleSplit(n_splits=5),
     {"model": PLSRegression(10)},
 ]
@@ -88,8 +88,9 @@ switch to **balanced mode**, which generates more copies for under-represented
 classes:
 
 ```python
+from n4m import roles
 {"sample_augmentation": {
-    "transformers": [GaussianAdditiveNoise(sigma=0.01)],
+    "transformers": [roles.GaussianNoise(sigma=0.01)],
     "balance": "y",
     "target_size": 100,
 }}
