@@ -14,6 +14,7 @@ from sklearn.base import clone
 from nirs4all.analysis.playground_types import PreviewBatch, positive_count
 from nirs4all.controllers.splitters.split import resolve_split_groups
 from nirs4all.data.dataset import SpectroDataset
+from nirs4all.operators.filters.native import NativeRoleFilter, as_sample_filter
 from nirs4all.operators.splitters import GroupedSplitterWrapper
 
 
@@ -21,6 +22,15 @@ def filter_batch(batch: PreviewBatch, operator: Any, *, mode: str = "remove") ->
     """Apply SampleFilter fit/get_mask once; tagging never removes rows."""
     if mode not in {"remove", "tag"}:
         raise ValueError(f"Unknown filter mode: {mode}")
+    native = as_sample_filter(operator)
+    if isinstance(native, NativeRoleFilter):
+        from nirs4all.pipeline.dagml.methods_operands import filter_mask
+
+        train = np.arange(len(batch.x)) if batch.partitions is None else np.flatnonzero(batch.partitions == "train")
+        pool = batch.take(train)
+        mask = np.ones(len(batch.x), dtype=bool)
+        mask[train] = filter_mask(native.role, pool.x, pool.y, train.tolist())
+        return _apply_mask(batch, mask, mode, native.exclusion_reason)
     fitted = clone(operator)
     fitted.fit(batch.x.copy(), batch.y.copy() if batch.y is not None else None)
     kwargs = {"metadata": batch.metadata} if "metadata" in inspect.signature(fitted.get_mask).parameters else {}

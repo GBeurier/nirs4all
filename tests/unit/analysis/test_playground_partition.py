@@ -38,8 +38,14 @@ def test_metadata_filter_owner_mask_and_alignment(batch, mode):
 
 def test_target_filter_real_owner(batch):
     operator = roles.YOutlierFilter(method="iqr", threshold=1.5)
+    train = batch.partitions == "train"
+    batch.y[~train] = -1e5
+    batch.y[3] = 1e4
     result, info = filter_batch(batch, operator)
-    expected = operator.fit(batch.x, batch.y).get_mask(batch.x, batch.y)
+    expected = np.ones(len(batch.x), dtype=bool)
+    expected[train] = operator.fit(batch.x[train], batch.y[train]).get_mask(batch.x[train], batch.y[train])
+    assert expected[~train].all() and not expected[3]
+    assert info["reason"] == "YOutlierFilter"
     np.testing.assert_array_equal(result.x, batch.x[expected])
     np.testing.assert_array_equal(info["mask"], expected)
 
