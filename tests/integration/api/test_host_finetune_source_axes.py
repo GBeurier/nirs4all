@@ -69,7 +69,7 @@ def native_only(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def _capture_inner(monkeypatch: pytest.MonkeyPatch, original: SpectroDataset, raw: list[np.ndarray], axes: list[np.ndarray],
-                   unit: str, *, dense: bool) -> list[dict[str, Any]]:
+                   unit: str, *, dense: bool, channel: bool = False) -> list[dict[str, Any]]:
     captures: list[dict[str, Any]] = []
     active: list[dict[str, Any]] = []
     search = host_finetune.run_scoped_finetune
@@ -120,9 +120,12 @@ def _capture_inner(monkeypatch: pytest.MonkeyPatch, original: SpectroDataset, ra
     def record_fit(recipe: Any, X: Any, *args: Any, **kwargs: Any) -> Any:
         if active:
             capture = active[-1]
-            np.testing.assert_allclose(kwargs["axis"], axes[capture["source"]], rtol=1e-12, atol=1e-10)
+            if channel:
+                assert recipe["pipeline"][0]["class"] == "n4m:preprocessing.baselines.detrend"
+            else:
+                np.testing.assert_allclose(kwargs["axis"], axes[capture["source"]], rtol=1e-12, atol=1e-10)
             rows = frozenset(int(value) for value in np.asarray(X)[:, 0])
-            assert rows in capture["expected"], "inner Resampler received validation/test rows or outer-fitted features"
+            assert rows in capture["expected"], "inner transform received validation/test rows or outer-fitted features"
             assert len(rows) < len(capture["rows"])
             capture["fits"].append(rows)
         fitted = fit(recipe, X, *args, **kwargs)
@@ -159,6 +162,18 @@ def _check_and_replay(result: Any, captures: list[dict[str, Any]], dataset: Spec
     monkeypatch.setattr(Ridge, "fit", lambda *a, **k: pytest.fail("archive prediction fit a model"))
     monkeypatch.setattr(host_finetune, "run_scoped_finetune", lambda *a, **k: pytest.fail("archive prediction opened local HPO"))
     np.testing.assert_array_equal(nirs4all.predict(archive, dataset, engine="dag-ml").y_pred, expected)
+
+
+def test_host_tuning_fits_feature_channels_on_fresh_inner_grids(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    dataset, raw, axes = _spectral_data()
+    captures = _capture_inner(monkeypatch, dataset, raw, axes, "cm-1", dense=False, channel=True)
+    pipeline = _pipeline("n4m")
+    pipeline[0] = {"feature_augmentation": [roles.Detrend()], "action": "extend"}
+    result = _run(pipeline, dataset, tmp_path / "workspace")
+    try:
+        _check_and_replay(result, captures, dataset, tmp_path, monkeypatch, dense=False)
+    finally:
+        result.close()
 
 
 @pytest.mark.parametrize("engine", ["optuna", "n4m"])

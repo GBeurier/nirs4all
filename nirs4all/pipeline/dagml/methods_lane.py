@@ -247,11 +247,12 @@ def run_cv_refit_lane(
 
     # FeatureConcat owns the channel layout and any mask shared between
     # channels. Each channel binds its own grid and training view to Core.
+    local_search = any(isinstance(step, dict) and step.get("finetune_params") for step in steps)
     channels = [step for step in steps if isinstance(step, dict) and "feature_augmentation" in step]
     if channels:
         declared = [_role(step) for step in steps]
         declared.extend(_role(item) for channel in channels for item in _nested_x_operators(channel))
-        if (any(isinstance(role, NativeSelector) or _needs_wavelength_injection(role) for role in declared)
+        if (any(role is not None and (local_search or isinstance(role, NativeSelector) or _needs_wavelength_injection(role)) for role in declared)
                 and all(role is None or isinstance(role, (NativeSelector, NativeTransformer)) for role in declared)
                 and not any(isinstance(step, dict) and step.get("fit_inputs") for step in steps)):
             outcome = run_callback()
@@ -266,8 +267,7 @@ def run_cv_refit_lane(
     # A host search must rebuild physical grids on each inner training view.
     # Route those declarations through the same source-local DAG tasks as
     # multi-source prefixes. Each task gives Core the raw columns and axis.
-    local_axis_search = (any(isinstance(step, dict) and step.get("finetune_params") for step in steps)
-                         and any(_needs_wavelength_injection(role) for role in roles))
+    local_axis_search = local_search and any(_needs_wavelength_injection(role) for role in roles)
     if ((spectro.n_sources > 1 or local_axis_search) and any(role is not None for role in roles)
             and all(role is None or isinstance(role, (NativeSelector, NativeTransformer)) or requires_blocks(role) for role in roles)):
         if any(declarations):
