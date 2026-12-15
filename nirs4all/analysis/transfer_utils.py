@@ -16,7 +16,7 @@ from typing import Any
 
 import numpy as np
 
-from nirs4all.operators.transforms import ExtendedMultiplicativeScatterCorrection, IdentityTransformer, SavitzkyGolay, StandardNormalVariate, Wavelet
+from nirs4all.operators.transforms import ExtendedMultiplicativeScatterCorrection, IdentityTransformer, SavitzkyGolay, StandardNormalVariate
 
 # Type alias for preprocessing items (object or string)
 PreprocessingItem = Any | str | None
@@ -203,8 +203,8 @@ def get_base_preprocessings() -> dict[str, Any]:
         "gaussian2": roles.Gaussian(order=2, sigma=2),
         "emsc": ExtendedMultiplicativeScatterCorrection(),
         "area_norm": roles.AreaNormalization(),
-        "wav_sym5": Wavelet("sym5"),
-        "wav_coif3": Wavelet("coif3"),
+        "wav_sym4": roles.Wavelet(family="sym4"),
+        "wav_coif1": roles.Wavelet(family="coif1"),
         "identity": IdentityTransformer(),
     }
 

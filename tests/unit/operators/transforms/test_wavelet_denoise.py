@@ -1,193 +1,36 @@
-"""Unit tests for wavelet denoising transforms."""
+"""Native wavelet roles compared with independent per-band references."""
 
 import numpy as np
 import pytest
-from sklearn.utils.estimator_checks import check_transformer_general
+import pywt
+from n4m import roles
+from sklearn.decomposition import PCA
 
-from nirs4all.operators.transforms import WaveletDenoise, wavelet_denoise
+
+@pytest.mark.parametrize("family", ["haar", "db2", "db4", "sym4", "coif1"])
+@pytest.mark.parametrize("mode", ["periodization", "reflect"])
+@pytest.mark.parametrize("threshold", ["soft", "hard"])
+def test_wavelet_reference(family, mode, threshold):
+    x = np.random.default_rng(42).normal(size=(10, 128))
+    params = {"family": family, "mode": mode}
+    a, d = pywt.dwt(x, family, mode=mode)
+    np.testing.assert_allclose(roles.Wavelet(**params).fit_transform(x), np.hstack((a, d)), atol=2e-11)
+    approx, *details = pywt.wavedec(x, family, mode=mode, level=3)
+    sigma = np.median(np.abs(details[-1]), axis=1, keepdims=True) / .6745
+    shrunk = [pywt.threshold(v, sigma * np.sqrt(2 * np.log(x.shape[1])), mode=threshold) for v in details]
+    expected = pywt.waverec([approx, *shrunk], family, mode=mode)
+    actual = roles.WaveletDenoise(**params, level=3, threshold_mode=threshold).fit_transform(x)
+    np.testing.assert_allclose(actual, expected, atol=2e-11)
 
 
-class TestWaveletDenoiseFunction:
-    """Test the wavelet_denoise function."""
+def test_wavelet_pca_uses_centered_training_bands():
+    x = np.random.default_rng(42).normal(size=(50, 128))
+    coeffs = pywt.wavedec(x, "db4", mode="symmetric", level=3)
+    expected = np.hstack([PCA(n_components=3, whiten=True).fit(c[:40]).transform(c[40:]) for c in coeffs])
+    role = roles.WaveletPCA(family="db4", mode="symmetric", max_level=3, per_level=True, n_components=3, whiten=True)
+    actual = role.fit(x[:40]).transform(x[40:])
+    np.testing.assert_allclose(np.abs(actual), np.abs(expected), atol=1e-10)
 
-    def test_preserves_shape(self):
-        """Test that output shape matches input shape."""
-        X = np.random.randn(10, 100)
-        X_denoised = wavelet_denoise(X, wavelet="db4", level=3)
-        assert X_denoised.shape == X.shape
-
-    def test_reduces_noise(self):
-        """Test that denoising reduces high-frequency noise."""
-        # Create clean signal + noise
-        n_samples, n_features = 5, 200
-        t = np.linspace(0, 10, n_features)
-        clean_signal = np.sin(2 * np.pi * 0.5 * t)  # Low-frequency sine wave
-        noise = 0.5 * np.random.randn(n_features)  # High-frequency noise
-
-        X = np.tile(clean_signal + noise, (n_samples, 1))
-        X_denoised = wavelet_denoise(X, wavelet="db8", level=5, threshold_mode="soft")
-
-        # Denoised signal should be closer to clean signal than noisy signal
-        mse_before = np.mean((X - clean_signal) ** 2)
-        mse_after = np.mean((X_denoised - clean_signal) ** 2)
-        assert mse_after < mse_before
-
-    def test_different_wavelets(self):
-        """Test that different wavelet families work."""
-        X = np.random.randn(5, 100)
-
-        for wavelet in ["haar", "db4", "db8", "sym8", "coif3"]:
-            X_denoised = wavelet_denoise(X, wavelet=wavelet, level=3)
-            assert X_denoised.shape == X.shape
-            assert np.isfinite(X_denoised).all()
-
-    def test_threshold_modes(self):
-        """Test soft and hard thresholding."""
-        X = np.random.randn(5, 100)
-
-        X_soft = wavelet_denoise(X, threshold_mode="soft")
-        X_hard = wavelet_denoise(X, threshold_mode="hard")
-
-        assert X_soft.shape == X.shape
-        assert X_hard.shape == X.shape
-        # Soft thresholding typically produces smoother results
-        assert np.var(X_soft) <= np.var(X_hard) * 1.5  # Allow some tolerance
-
-    def test_noise_estimators(self):
-        """Test different noise estimation methods."""
-        X = np.random.randn(5, 100)
-
-        X_median = wavelet_denoise(X, noise_estimator="median")
-        X_std = wavelet_denoise(X, noise_estimator="std")
-
-        assert X_median.shape == X.shape
-        assert X_std.shape == X.shape
-        assert np.isfinite(X_median).all()
-        assert np.isfinite(X_std).all()
-
-    def test_invalid_noise_estimator(self):
-        """Test that invalid noise estimator raises error."""
-        X = np.random.randn(5, 100)
-
-        with pytest.raises(ValueError, match="Unknown noise_estimator"):
-            wavelet_denoise(X, noise_estimator="invalid")
-
-    def test_preserves_scale(self):
-        """Test that denoising roughly preserves signal scale."""
-        X = np.random.randn(10, 100) * 10  # Scale up
-        X_denoised = wavelet_denoise(X, wavelet="db4", level=4)
-
-        # Mean and std should be similar (within factor of 2)
-        assert abs(np.mean(X_denoised) - np.mean(X)) < 2 * np.std(X)
-        assert np.std(X_denoised) < np.std(X)  # Should reduce variance
-
-class TestWaveletDenoiseTransformer:
-    """Test the WaveletDenoise transformer class."""
-
-    def test_sklearn_interface(self):
-        """Test sklearn TransformerMixin interface."""
-        X = np.random.randn(10, 50)
-        transformer = WaveletDenoise(wavelet="db4", level=3)
-
-        # fit should return self
-        assert transformer.fit(X) is transformer
-
-        # transform should work after fit
-        X_transformed = transformer.transform(X)
-        assert X_transformed.shape == X.shape
-
-    def test_fit_transform(self):
-        """Test fit_transform method."""
-        X = np.random.randn(10, 50)
-        transformer = WaveletDenoise(wavelet="db8", level=4)
-
-        X_transformed = transformer.fit_transform(X)
-        assert X_transformed.shape == X.shape
-        assert np.isfinite(X_transformed).all()
-
-    def test_stateless(self):
-        """Test that transformer is stateless (no learned parameters)."""
-        X_train = np.random.randn(10, 50)
-        X_test = np.random.randn(5, 50)
-
-        transformer = WaveletDenoise(wavelet="db4", level=3)
-        transformer.fit(X_train)
-
-        # Transform should give same result regardless of fit data
-        X_test_transformed = transformer.transform(X_test)
-        assert X_test_transformed.shape == X_test.shape
-
-    def test_parameters(self):
-        """Test that parameters are correctly stored."""
-        transformer = WaveletDenoise(
-            wavelet="sym8",
-            level=6,
-            mode="symmetric",
-            threshold_mode="hard",
-            noise_estimator="std",
-        )
-
-        assert transformer.wavelet == "sym8"
-        assert transformer.level == 6
-        assert transformer.mode == "symmetric"
-        assert transformer.threshold_mode == "hard"
-        assert transformer.noise_estimator == "std"
-
-    def test_sparse_input_raises_error(self):
-        """Test that sparse matrices raise an error."""
-        import scipy.sparse as sp
-
-        X_sparse = sp.csr_matrix(np.random.randn(10, 50))
-        transformer = WaveletDenoise()
-
-        with pytest.raises(ValueError, match="does not support sparse"):
-            transformer.fit(X_sparse)
-
-        with pytest.raises(ValueError, match="Sparse matrices not supported"):
-            transformer.fit(np.random.randn(10, 50))
-            transformer.transform(X_sparse)
-
-    def test_reproducibility(self):
-        """Test that transformer gives consistent results."""
-        X = np.random.randn(10, 50)
-        transformer = WaveletDenoise(wavelet="db4", level=3)
-
-        X_transformed_1 = transformer.fit_transform(X)
-        X_transformed_2 = transformer.fit_transform(X)
-
-        np.testing.assert_array_equal(X_transformed_1, X_transformed_2)
-
-    def test_copy_parameter(self):
-        """Test that copy parameter is stored (though not used in stateless transformer)."""
-        transformer = WaveletDenoise(copy=False)
-        assert transformer.copy is False
-
-        transformer = WaveletDenoise(copy=True)
-        assert transformer.copy is True
-
-    def test_webapp_meta(self):
-        """Test that webapp metadata is present."""
-        assert hasattr(WaveletDenoise, "_webapp_meta")
-        meta = WaveletDenoise._webapp_meta
-
-        assert "category" in meta
-        assert "tier" in meta
-        assert "tags" in meta
-        assert "wavelet" in meta["tags"]
-        assert "denoising" in meta["tags"]
-
-    def test_stateless_attribute(self):
-        """Test that _stateless attribute is True."""
-        assert hasattr(WaveletDenoise, "_stateless")
-        assert WaveletDenoise._stateless is True
-
-    def test_more_tags(self):
-        """Test _more_tags method."""
-        transformer = WaveletDenoise()
-        tags = transformer._more_tags()
-
-        assert tags["allow_nan"] is False
-        assert tags["stateless"] is True
 
 class TestWaveletDenoiseIntegration:
     """Integration tests with realistic NIRS-like data."""
@@ -206,7 +49,7 @@ class TestWaveletDenoiseIntegration:
             X[i] += 0.02 * np.exp(-((wavelengths - 1930) ** 2) / 8000)
             X[i] += 0.01 * np.random.randn(n_features)  # Add noise
 
-        transformer = WaveletDenoise(wavelet="db8", level=5, threshold_mode="soft")
+        transformer = roles.WaveletDenoise(family="db4", level=5, threshold_mode="soft")
         X_denoised = transformer.fit_transform(X)
 
         # Check that denoising preserves shape and reduces noise
@@ -217,7 +60,7 @@ class TestWaveletDenoiseIntegration:
     def test_with_extreme_values(self):
         """Test behavior with extreme values."""
         X = np.random.randn(10, 100) * 1000  # Large scale
-        transformer = WaveletDenoise(wavelet="db4", level=4)
+        transformer = roles.WaveletDenoise(family="db4", level=4)
         X_denoised = transformer.fit_transform(X)
 
         assert X_denoised.shape == X.shape
@@ -226,7 +69,7 @@ class TestWaveletDenoiseIntegration:
     def test_with_small_features(self):
         """Test with small number of features."""
         X = np.random.randn(10, 50)
-        transformer = WaveletDenoise(wavelet="db4", level=3)  # Lower level for smaller data
+        transformer = roles.WaveletDenoise(family="db4", level=3)  # Lower level for smaller data
         X_denoised = transformer.fit_transform(X)
 
         assert X_denoised.shape == X.shape
@@ -235,7 +78,7 @@ class TestWaveletDenoiseIntegration:
     def test_with_single_sample(self):
         """Test with single sample."""
         X = np.random.randn(1, 100)
-        transformer = WaveletDenoise(wavelet="db4", level=4)
+        transformer = roles.WaveletDenoise(family="db4", level=4)
         X_denoised = transformer.fit_transform(X)
 
         assert X_denoised.shape == X.shape

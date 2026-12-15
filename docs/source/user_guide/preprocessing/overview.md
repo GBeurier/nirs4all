@@ -91,7 +91,7 @@ All NIRS4ALL transformers follow the sklearn TransformerMixin pattern and can be
 
 | Operator | Description | Typical Use |
 |----------|-------------|-------------|
-| `Wavelet` | Discrete wavelet transform | Denoising, multi-resolution features |
+| `roles.Wavelet` | Discrete wavelet transform | Denoising, multi-resolution features |
 | `roles.Haar` | Haar wavelet (shortcut) | Quick wavelet denoising |
 | `CropTransformer` | Select wavelength range | Region selection |
 | `roles.ResampleTransformer` | Resample to fixed size | Standardize different instruments |

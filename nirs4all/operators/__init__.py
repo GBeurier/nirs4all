@@ -3,7 +3,7 @@ from .filters import (
     SampleFilter,
     YOutlierFilter,
 )
-from .transforms import CropTransformer, IdentityTransformer, SavitzkyGolay, StandardNormalVariate, Wavelet, savgol, wavelet_transform
+from .transforms import CropTransformer, IdentityTransformer, SavitzkyGolay, StandardNormalVariate, savgol
 
 __all__ = [
     # Base classes
@@ -16,9 +16,7 @@ __all__ = [
 
     # NIRS transformations
     "SavitzkyGolay",
-    "Wavelet",
     "savgol",
-    "wavelet_transform",
 
     # Scalers
 

@@ -1,7 +1,6 @@
-from .fck_static import FCKStaticTransformer
-from .feature_selection import CARS, MCUVE, FlexiblePCA, FlexibleSVD
+from .feature_selection import CARS, MCUVE
 from .features import CropTransformer, FlattenPreprocessing
-from .nirs import PYBASELINES_METHODS, ExtendedMultiplicativeScatterCorrection, PyBaselineCorrection, SavitzkyGolay, Wavelet, WaveletFeatures, WaveletPCA, WaveletSVD, pybaseline_correction, savgol, wavelet_transform
+from .nirs import PYBASELINES_METHODS, ExtendedMultiplicativeScatterCorrection, PyBaselineCorrection, SavitzkyGolay, pybaseline_correction, savgol
 from .presets import (
     decon_set,
     dumb_and_dumber_set,
@@ -30,7 +29,6 @@ from .sequence import SequenceSummary
 # Common shorthand aliases used throughout docs, examples, and README
 SNV = StandardNormalVariate
 from .targets import IntegerKBinsDiscretizer, RangeDiscretizer
-from .wavelet_denoise import WaveletDenoise, wavelet_denoise
 
 __all__ = [
     "ExtendedMultiplicativeScatterCorrection",
@@ -43,14 +41,7 @@ __all__ = [
 
     # NIRS transformations
     "SavitzkyGolay",
-    "Wavelet",
-    "WaveletDenoise",
-    "wavelet_denoise",
-    "WaveletFeatures",
-    "WaveletPCA",
-    "WaveletSVD",
     "savgol",
-    "wavelet_transform",
     # Baseline correction (pybaselines wrapper)
     "PYBASELINES_METHODS",
     "pybaseline_correction",
@@ -70,15 +61,12 @@ __all__ = [
     "Resampler",
 
     # Fractional convolutional kernels (static bank)
-    "FCKStaticTransformer",
 
     # Feature selection
     "CARS",
     "MCUVE",
 
     # Dimensionality reduction
-    "FlexiblePCA",
-    "FlexibleSVD",
 
     # Norris-Williams gap derivative
 

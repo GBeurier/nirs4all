@@ -13,7 +13,7 @@ thresholding on detail coefficients, ideal for PLS regression and other ML metho
 
 Key Parameters
 --------------
-- wavelet: Wavelet family ('db4', 'db8', 'sym8', 'coif3', 'haar')
+- wavelet: Wavelet family ('db4', 'db4', 'sym4', 'coif1', 'haar')
 - level: Decomposition level (higher = captures lower frequencies)
 - threshold_mode: 'soft' (smoother) or 'hard' (preserves peaks)
 - noise_estimator: 'median' (robust) or 'std' (Gaussian assumption)
@@ -29,11 +29,11 @@ When to Use
 
 import matplotlib.pyplot as plt
 import numpy as np
+from n4m import roles
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.preprocessing import MinMaxScaler
 
 import nirs4all
-from nirs4all.operators.transforms import WaveletDenoise
 
 
 def create_noisy_signal():
@@ -75,7 +75,7 @@ def example_basic_denoising():
 
     # Simple pipeline with wavelet denoising
     pipeline = [
-        WaveletDenoise(wavelet="db8", level=5, threshold_mode="soft"),
+        roles.WaveletDenoise(family="db4", level=5, threshold_mode="soft"),
         MinMaxScaler(),
         ShuffleSplit(n_splits=5, test_size=0.25),
         {"model": PLSRegression(n_components=5)},
@@ -101,16 +101,16 @@ def example_compare_methods():
 
     # Test different wavelet families and thresholding modes
     configs = [
+        ("db2", "soft"),
         ("db4", "soft"),
-        ("db8", "soft"),
-        ("sym8", "soft"),
-        ("coif3", "soft"),
-        ("db8", "hard"),
+        ("sym4", "soft"),
+        ("coif1", "soft"),
+        ("db4", "hard"),
     ]
 
     for wavelet, threshold_mode in configs:
         pipeline = [
-            WaveletDenoise(wavelet=wavelet, level=5, threshold_mode=threshold_mode),
+            roles.WaveletDenoise(family=wavelet, level=5, threshold_mode=threshold_mode),
             MinMaxScaler(),
             ShuffleSplit(n_splits=5, test_size=0.25),
             {"model": PLSRegression(n_components=5)},
@@ -143,7 +143,7 @@ def example_with_cartesian():
         {
             "_cartesian_": [
                 # No preprocessing vs wavelet denoising
-                [{"_or_": [IdentityTransformer(), WaveletDenoise(wavelet="db8", level=5)]}],
+                [{"_or_": [IdentityTransformer(), roles.WaveletDenoise(family="db4", level=5)]}],
                 # Scaling options
                 [{"_or_": [MinMaxScaler()]}],
             ]
@@ -168,7 +168,7 @@ def example_visualization():
     X, y, wavelengths = create_noisy_signal()
 
     # Apply denoising
-    denoiser = WaveletDenoise(wavelet="db8", level=5, threshold_mode="soft")
+    denoiser = roles.WaveletDenoise(family="db4", level=5, threshold_mode="soft")
     X_denoised = denoiser.fit_transform(X)
 
     # Plot first 3 samples
@@ -202,7 +202,7 @@ def example_noise_variance_comparison():
     noise_reduction = {}
 
     for level in levels:
-        denoiser = WaveletDenoise(wavelet="db8", level=level, threshold_mode="soft")
+        denoiser = roles.WaveletDenoise(family="db4", level=level, threshold_mode="soft")
         X_denoised = denoiser.fit_transform(X)
 
         # Measure high-frequency noise (second derivative std)
@@ -239,7 +239,7 @@ if __name__ == "__main__":
     print("=" * 70)
     print("\nKey Takeaways:")
     print("- WaveletDenoise preserves signal length (perfect for PLS)")
-    print("- db8 with soft thresholding is generally a good default")
+    print("- db4 with soft thresholding is generally a good default")
     print("- Level 4-6 works well for typical NIRS data (~1000 features)")
     print("- Use _cartesian_ to automatically test with/without denoising")
     print("- Stateless transformer: no parameters learned from training data")

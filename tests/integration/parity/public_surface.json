@@ -244,10 +244,8 @@
       "SavitzkyGolay",
       "SpectraTransformerMixin",
       "StandardNormalVariate",
-      "Wavelet",
       "YOutlierFilter",
-      "savgol",
-      "wavelet_transform"
+      "savgol"
     ],
     "nirs4all.operators.augmentation": [
       "TEMPERATURE_REGION_PARAMS"
@@ -353,10 +351,7 @@
       "CARS",
       "CropTransformer",
       "ExtendedMultiplicativeScatterCorrection",
-      "FCKStaticTransformer",
       "FlattenPreprocessing",
-      "FlexiblePCA",
-      "FlexibleSVD",
       "IdentityTransformer",
       "IntegerKBinsDiscretizer",
       "MCUVE",
@@ -368,11 +363,6 @@
       "SavitzkyGolay",
       "SequenceSummary",
       "StandardNormalVariate",
-      "Wavelet",
-      "WaveletDenoise",
-      "WaveletFeatures",
-      "WaveletPCA",
-      "WaveletSVD",
       "decon_set",
       "dumb_and_dumber_set",
       "dumb_set",
@@ -390,9 +380,7 @@
       "senseen_set",
       "small_set",
       "special_set",
-      "transf_set",
-      "wavelet_denoise",
-      "wavelet_transform"
+      "transf_set"
     ]
   },
   "parser": {

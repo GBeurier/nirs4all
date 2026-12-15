@@ -216,6 +216,21 @@ Use generated roles. Drop copy, the functional shortcuts msc, derivate and detre
 | `SNIP` | `preprocessing.baselines.snip` | Use max_half_window, decreasing and smooth_half_window. Smoothed affine ties use the moving mean. |
 | `ToAbsorbance` | `preprocessing.signal_conversion.to_absorbance` | Pass is_percent for percentage data, epsilon and clip_negative. Use FromAbsorbance for inverse conversion. |
 
+### Methods 1.9 migration for wavelets and projections
+
+Use generated roles without copy or functional wavelet shortcuts. Available families are haar, db2, db4, sym4 and coif1. Presets explicitly select coif1 and sym4 in place of coif3 and sym5. The denoising example uses db4 in place of db8. Other families require an explicit external profile.
+
+| Removed SDK class | Methods ID | Parameter migration |
+| --- | --- | --- |
+| `Wavelet` | `preprocessing.wavelets.wavelet` | wavelet → family. Concatenated approximation and detail replace Fourier-resampled detail. |
+| `WaveletFeatures` | `preprocessing.wavelets.wavelet_features` | Use family=db4, mode=symmetric, entropy=histogram, max_level=5 and n_coeffs_per_level=10. |
+| `WaveletPCA` | `preprocessing.wavelets.wavelet_pca` | Set per_level=true, family=db4, mode=symmetric, max_level=4, whiten=true and n_components=n_components_per_level. Center bands without feature-wise standardization. |
+| `WaveletSVD` | `preprocessing.wavelets.wavelet_svd` | Use the PCA mapping without whiten. Use full available rank and deterministic SVD. |
+| `WaveletDenoise` | `preprocessing.wavelets.wavelet_denoise` | Use family and level=5. Keep mode, threshold_mode and noise_estimator. |
+| `FlexiblePCA` | `preprocessing.feature_selection.flexible_pca` | Set n_components=.95 for the former default, whiten and svd_solver=full. Component signs can differ. |
+| `FlexibleSVD` | `preprocessing.feature_selection.flexible_svd` | Pass n_components=.95 and algorithm=full. Use randomized with integer rank, n_iter and random_state. |
+| `FCKStaticTransformer` | `preprocessing.specialized.fck_static` | scales → sigmas, kernel_sizes → kernel_size and additional_kernel_sizes. Keep mode and sigma. Widths are centered independently. Reshape flattened alpha, scale, width blocks in the host. |
+
 ### Changed
 
 - Fresh SAPS, mixed-effects, WVC and continuum regression results may
