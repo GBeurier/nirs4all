@@ -18,6 +18,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from n4m import roles
 from n4m.roles import FirstDerivative
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.decomposition import PCA, TruncatedSVD
@@ -28,7 +29,6 @@ from sklearn.model_selection import KFold, ShuffleSplit
 from nirs4all.operators.filters import YOutlierFilter
 from nirs4all.operators.models import MetaModel
 from nirs4all.operators.models.meta import CoverageStrategy, StackingConfig
-from nirs4all.operators.transforms import MultiplicativeScatterCorrection as MSC
 from nirs4all.operators.transforms import StandardNormalVariate as SNV
 
 from ._registry import PipelineCase, register
@@ -47,7 +47,7 @@ def _factory_dup_three_way_predictions() -> list[Any]:
             "branch": {
                 "snv_plsr": [SNV(), {"model": PLSRegression(n_components=10)}],
                 "msc_rf": [
-                    MSC(),
+                    roles.MSC(),
                     {"model": RandomForestRegressor(n_estimators=20, max_depth=6, random_state=42)},
                 ],
                 "fd_gbr": [
@@ -88,7 +88,7 @@ def _factory_dup_two_way_features() -> list[Any]:
         {
             "branch": {
                 "snv": [SNV()],
-                "msc": [MSC()],
+                "msc": [roles.MSC()],
             }
         },
         {"merge": "features"},
@@ -127,7 +127,7 @@ def _factory_dup_named_with_metamodel() -> list[Any]:
                     {"name": "PLS_Latent", "model": PLSRegression(n_components=10)},
                 ],
                 "rf_path": [
-                    MSC(),
+                    roles.MSC(),
                     {"name": "RF", "model": RandomForestRegressor(n_estimators=20, max_depth=6, random_state=42)},
                 ],
             }
@@ -218,7 +218,7 @@ def _factory_sep_by_tag() -> list[Any]:
                 "steps": {
                     # Per `examples/developer/01_advanced_pipelines/D06_separation_branches.py`,
                     # by_tag keys are Python bools, not strings.
-                    True: [MSC()],
+                    True: [roles.MSC()],
                     False: [SNV()],
                 },
             }
@@ -257,7 +257,7 @@ def _factory_sep_by_filter() -> list[Any]:
                 "by_filter": YOutlierFilter(method="iqr", threshold=2.5),
                 "steps": {
                     "passing": [SNV()],
-                    "failing": [MSC()],
+                    "failing": [roles.MSC()],
                 },
             }
         },
@@ -296,7 +296,7 @@ def _factory_merge_all() -> list[Any]:
         {
             "branch": {
                 "snv_plsr": [SNV(), {"model": PLSRegression(n_components=10)}],
-                "msc_pls": [MSC(), {"model": PLSRegression(n_components=8)}],
+                "msc_pls": [roles.MSC(), {"model": PLSRegression(n_components=8)}],
             }
         },
         {"merge": "all"},

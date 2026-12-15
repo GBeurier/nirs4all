@@ -35,6 +35,7 @@ Difficulty: ★★★☆☆
 # Standard library imports
 import argparse
 
+from n4m import roles
 from n4m.roles import FirstDerivative, SecondDerivative
 
 # Third-party imports
@@ -44,7 +45,6 @@ from sklearn.preprocessing import MinMaxScaler, StandardScaler
 
 # NIRS4All imports
 import nirs4all
-from nirs4all.operators.transforms import MultiplicativeScatterCorrection as MSC
 from nirs4all.operators.transforms import SavitzkyGolay
 from nirs4all.operators.transforms import StandardNormalVariate as SNV
 from nirs4all.visualization.predictions import PredictionAnalyzer
@@ -83,7 +83,7 @@ pipeline_basic = [
     ShuffleSplit(n_splits=3, test_size=0.2, random_state=42),
     {"branch": [
         [SNV(), {"model": PLSRegression(n_components=5)}],              # Branch 0: SNV preprocessing
-        [MSC(), {"model": PLSRegression(n_components=5)}],              # Branch 1: MSC preprocessing
+        [roles.MSC(), {"model": PLSRegression(n_components=5)}],              # Branch 1: MSC preprocessing
         [FirstDerivative(), {"model": PLSRegression(n_components=5)}],  # Branch 2: First derivative
     ]},
 ]
@@ -125,7 +125,7 @@ pipeline_named = [
     ShuffleSplit(n_splits=3, test_size=0.2, random_state=42),
     {"branch": {
         "snv": [SNV(), {"model": PLSRegression(n_components=5)}],
-        "msc": [MSC(), {"model": PLSRegression(n_components=5)}],
+        "msc": [roles.MSC(), {"model": PLSRegression(n_components=5)}],
         "savgol": [SavitzkyGolay(window_length=11, polyorder=2), {"model": PLSRegression(n_components=5)}],
         "derivative": [FirstDerivative(), {"model": PLSRegression(n_components=5)}],
     }},
@@ -158,7 +158,7 @@ This is useful when comparing many preprocessing options.
 pipeline_generator = [
     MinMaxScaler(),
     ShuffleSplit(n_splits=3, test_size=0.2, random_state=42),
-    {"_or_": [SNV(), MSC(), FirstDerivative(), SecondDerivative()]},
+    {"_or_": [SNV(), roles.MSC(), FirstDerivative(), SecondDerivative()]},
     {"model": PLSRegression(n_components=5)},
 ]
 
@@ -195,7 +195,7 @@ pipeline_multistep = [
             {"model": PLSRegression(n_components=5)},
         ],
         "msc_raw_y": [
-            MSC(),
+            roles.MSC(),
             # No Y processing - uses numeric targets directly
             {"model": PLSRegression(n_components=5)},
         ],
@@ -237,8 +237,8 @@ pipeline_in_branch = [
     {"branch": {
         "snv_pls5": [SNV(), PLSRegression(n_components=5)],
         "snv_pls10": [SNV(), PLSRegression(n_components=10)],
-        "msc_pls5": [MSC(), PLSRegression(n_components=5)],
-        "msc_pls10": [MSC(), PLSRegression(n_components=10)],
+        "msc_pls5": [roles.MSC(), PLSRegression(n_components=5)],
+        "msc_pls10": [roles.MSC(), PLSRegression(n_components=10)],
     }},
 ]
 

@@ -15,7 +15,7 @@ from sklearn.preprocessing import StandardScaler
 
 from nirs4all.data import DatasetConfigs
 from nirs4all.data.predictions import Predictions
-from nirs4all.operators.transforms import Detrend, MultiplicativeScatterCorrection, SavitzkyGolay, StandardNormalVariate
+from nirs4all.operators.transforms import SavitzkyGolay, StandardNormalVariate
 from nirs4all.pipeline import PipelineConfigs, PipelineRunner
 from nirs4all.visualization.predictions import PredictionAnalyzer
 from tests.fixtures.data_generators import TestDataManager
@@ -37,8 +37,8 @@ class TestClassificationIntegration:
         dataset_folder = str(test_data_manager.get_temp_directory() / "classification")
 
         preprocessing_options = [
-            Detrend, FirstDerivative, SecondDerivative, Gaussian,
-            StandardNormalVariate, SavitzkyGolay, Haar, MultiplicativeScatterCorrection
+            roles.Detrend, FirstDerivative, SecondDerivative, Gaussian,
+            StandardNormalVariate, SavitzkyGolay, Haar, roles.MSC
         ]
 
         pipeline = [
@@ -79,7 +79,7 @@ class TestClassificationIntegration:
 
         pipeline = [
             {"feature_augmentation": {
-                "_or_": [Detrend, Gaussian, StandardNormalVariate],
+                "_or_": [roles.Detrend, Gaussian, StandardNormalVariate],
                 "pick": 1,
                 "count": 3
             }},

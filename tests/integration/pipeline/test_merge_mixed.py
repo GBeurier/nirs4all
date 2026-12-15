@@ -15,6 +15,7 @@ import warnings
 
 import numpy as np
 import pytest
+from n4m import roles
 from n4m.roles import FirstDerivative
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.decomposition import PCA
@@ -23,7 +24,7 @@ from sklearn.model_selection import KFold, ShuffleSplit
 from sklearn.preprocessing import MinMaxScaler, StandardScaler
 
 from nirs4all.data.dataset import SpectroDataset
-from nirs4all.operators.transforms import MultiplicativeScatterCorrection, SavitzkyGolay, StandardNormalVariate
+from nirs4all.operators.transforms import SavitzkyGolay, StandardNormalVariate
 from nirs4all.pipeline.config.pipeline_config import PipelineConfigs
 from nirs4all.pipeline.runner import PipelineRunner
 
@@ -71,7 +72,7 @@ class TestMixedFeaturesPredictions:
             KFold(n_splits=3, shuffle=True, random_state=42),
             {"branch": [
                 [StandardNormalVariate(), {"model": PLSRegression(n_components=5)}],  # Branch 0: has model
-                [MultiplicativeScatterCorrection(), StandardScaler()],                  # Branch 1: features only
+                [roles.MSC(), StandardScaler()],                  # Branch 1: features only
             ]},
             {"merge": {
                 "predictions": [0],  # OOF predictions from branch 0
@@ -97,7 +98,7 @@ class TestMixedFeaturesPredictions:
             KFold(n_splits=3, shuffle=True, random_state=42),
             {"branch": [
                 [StandardNormalVariate(), PCA(n_components=10)],                        # Branch 0: features only
-                [MultiplicativeScatterCorrection(), {"model": PLSRegression(n_components=5)}],  # Branch 1: has model
+                [roles.MSC(), {"model": PLSRegression(n_components=5)}],  # Branch 1: has model
             ]},
             {"merge": {
                 "features": [0],      # Features from branch 0
@@ -123,7 +124,7 @@ class TestMixedFeaturesPredictions:
             KFold(n_splits=3, shuffle=True, random_state=42),
             {"branch": [
                 [StandardNormalVariate(), {"model": PLSRegression(n_components=5)}],   # Branch 0: model
-                [MultiplicativeScatterCorrection(), PCA(n_components=10)],             # Branch 1: features
+                [roles.MSC(), PCA(n_components=10)],             # Branch 1: features
                 [SavitzkyGolay(), StandardScaler()],                                    # Branch 2: features
             ]},
             {"merge": {
@@ -150,7 +151,7 @@ class TestMixedFeaturesPredictions:
             KFold(n_splits=3, shuffle=True, random_state=42),
             {"branch": [
                 [StandardNormalVariate(), {"model": PLSRegression(n_components=5)}],   # Branch 0: model
-                [MultiplicativeScatterCorrection(), {"model": Ridge(alpha=0.5)}],       # Branch 1: model
+                [roles.MSC(), {"model": Ridge(alpha=0.5)}],       # Branch 1: model
                 [SavitzkyGolay(), PCA(n_components=20)],                               # Branch 2: features
             ]},
             {"merge": {
@@ -185,7 +186,7 @@ class TestMixedWithPerBranchConfig:
                     {"model": PLSRegression(n_components=5)},
                     {"model": PLSRegression(n_components=7)},
                 ],  # Branch 0: 3 models
-                [MultiplicativeScatterCorrection(), PCA(n_components=15)],  # Branch 1: features
+                [roles.MSC(), PCA(n_components=15)],  # Branch 1: features
             ]},
             {"merge": {
                 "predictions": [{"branch": 0, "select": "best", "metric": "rmse"}],
@@ -215,7 +216,7 @@ class TestMixedWithPerBranchConfig:
                     {"model": PLSRegression(n_components=3)},
                     {"model": PLSRegression(n_components=5)},
                 ],  # Branch 0: 2 models
-                [MultiplicativeScatterCorrection(), StandardScaler()],  # Branch 1: features
+                [roles.MSC(), StandardScaler()],  # Branch 1: features
             ]},
             {"merge": {
                 "predictions": [{"branch": 0, "select": "all", "aggregate": "mean"}],
@@ -244,7 +245,7 @@ class TestAsymmetricBranches:
             KFold(n_splits=3, shuffle=True, random_state=42),
             {"branch": [
                 [StandardNormalVariate(), {"model": PLSRegression(n_components=5)}],  # Branch 0: has model
-                [MultiplicativeScatterCorrection(), StandardScaler()],                  # Branch 1: NO model
+                [roles.MSC(), StandardScaler()],                  # Branch 1: NO model
             ]},
             {"merge": "predictions"},  # Will fail - branch 1 has no model
             {"model": Ridge(alpha=1.0)}
@@ -271,7 +272,7 @@ class TestAsymmetricBranches:
             KFold(n_splits=3, shuffle=True, random_state=42),
             {"branch": [
                 [StandardNormalVariate(), {"model": PLSRegression(n_components=5)}],  # Branch 0: has model
-                [MultiplicativeScatterCorrection(), StandardScaler()],                  # Branch 1: NO model
+                [roles.MSC(), StandardScaler()],                  # Branch 1: NO model
             ]},
             {"merge": {
                 "predictions": [0],  # Only request predictions from branch 0
@@ -310,7 +311,7 @@ class TestDifferentFeatureDimensions:
             ShuffleSplit(n_splits=3, test_size=0.2, random_state=42),
             {"branch": [
                 [StandardNormalVariate(), PCA(n_components=10)],   # Branch 0: 10 features
-                [MultiplicativeScatterCorrection(), PCA(n_components=30)],  # Branch 1: 30 features
+                [roles.MSC(), PCA(n_components=30)],  # Branch 1: 30 features
             ]},
             {"merge": "features"},  # Total: 40 features
             {"model": Ridge(alpha=1.0)}
@@ -337,7 +338,7 @@ class TestDifferentFeatureDimensions:
             ShuffleSplit(n_splits=3, test_size=0.2, random_state=42),
             {"branch": [
                 [StandardNormalVariate(), PCA(n_components=5)],    # Branch 0: 5 features
-                [MultiplicativeScatterCorrection(), PCA(n_components=25)],  # Branch 1: 25 features
+                [roles.MSC(), PCA(n_components=25)],  # Branch 1: 25 features
             ]},
             {"merge": "features"},  # No on_shape_mismatch needed for 2D concat
             {"model": Ridge(alpha=1.0)}
@@ -369,7 +370,7 @@ class TestDifferentModelCounts:
                     {"model": PLSRegression(n_components=7)},
                 ],  # Branch 0: 3 models
                 [
-                    MultiplicativeScatterCorrection(),
+                    roles.MSC(),
                     {"model": Ridge(alpha=1.0)},
                 ],  # Branch 1: 1 model
             ]},
@@ -400,7 +401,7 @@ class TestDifferentModelCounts:
                     {"model": PLSRegression(n_components=7)},
                 ],  # Branch 0: 3 models
                 [
-                    MultiplicativeScatterCorrection(),
+                    roles.MSC(),
                     {"model": Ridge(alpha=1.0)},
                 ],  # Branch 1: 1 model
             ]},
@@ -433,7 +434,7 @@ class TestMixedWithIncludeOriginal:
             KFold(n_splits=3, shuffle=True, random_state=42),
             {"branch": [
                 [StandardNormalVariate(), {"model": PLSRegression(n_components=5)}],
-                [MultiplicativeScatterCorrection(), PCA(n_components=10)],
+                [roles.MSC(), PCA(n_components=10)],
             ]},
             {"merge": {
                 "predictions": [0],
@@ -476,7 +477,7 @@ class TestComplexAsymmetricScenarios:
                 ],
                 # Feature extraction branch: no models
                 [
-                    MultiplicativeScatterCorrection(),
+                    roles.MSC(),
                     PCA(n_components=15),
                 ],
             ]},
@@ -516,7 +517,7 @@ class TestComplexAsymmetricScenarios:
                 ],
                 # Feature engineering branch: no models
                 [
-                    MultiplicativeScatterCorrection(),
+                    roles.MSC(),
                     MinMaxScaler(),
                 ],
             ]},
@@ -547,7 +548,7 @@ class TestMixedMergeOnMissing:
             KFold(n_splits=3, shuffle=True, random_state=42),
             {"branch": [
                 [StandardNormalVariate(), {"model": PLSRegression(n_components=5)}],
-                [MultiplicativeScatterCorrection(), StandardScaler()],
+                [roles.MSC(), StandardScaler()],
             ]},
             {"merge": {
                 "predictions": [0, 1],  # Branch 1 has no models - should skip
@@ -574,7 +575,7 @@ class TestMixedMergeOnMissing:
             KFold(n_splits=3, shuffle=True, random_state=42),
             {"branch": [
                 [StandardNormalVariate(), {"model": PLSRegression(n_components=5)}],
-                [MultiplicativeScatterCorrection(), StandardScaler()],
+                [roles.MSC(), StandardScaler()],
             ]},
             {"merge": {
                 "predictions": [0, 1],  # Branch 1 has no models - should warn

@@ -58,9 +58,9 @@ Generated roles use `from n4m import roles`. Pass instances directly to your pip
 |-------|---------------|-------------|
 | `StandardNormalVariate` (alias: `SNV`) | `axis=1`, `with_mean=True`, `with_std=True`, `ddof=0` | Row-wise centering and scaling to remove scatter effects |
 | `roles.LSNV` | `window=11`, `pad_mode="reflect"` | Per-sample local normalization with a sliding window along features |
-| `RobustStandardNormalVariate` (alias: `RNV`) | `axis=1`, `with_center=True`, `with_scale=True`, `k=1.4826` | Robust centering (median) and scaling (MAD) per sample |
-| `MultiplicativeScatterCorrection` (alias: `MSC`) | `scale=True` | Corrects scatter by regressing each spectrum against the mean reference |
-| `ExtendedMultiplicativeScatterCorrection` (alias: `EMSC`) | `degree=2`, `scale=True` | MSC extended with polynomial terms to model chemical and physical scatter |
+| `roles.RNV` (alias: `RNV`) | `axis=1`, `with_center=True`, `with_scale=True`, `k=1.4826` | Robust centering (median) and scaling (MAD) per sample |
+| `roles.MSC` (alias: `MSC`) | `scale=True` | Corrects scatter by regressing each spectrum against the mean reference |
+| `ExtendedMultiplicativeScatterCorrection` | `degree=2`, `scale=True` | MSC extended with polynomial terms to model chemical and physical scatter |
 | `roles.AreaNormalization` | `method="sum"` | Normalizes each spectrum by its total area; method: `"sum"`, `"abs_sum"`, `"trapz"` |
 | `roles.Normalize` | `feature_min=-1, feature_max=1` | Range normalization or linalg normalization when range is `(-1, 1)` |
 | `roles.SimpleScale` | *(none)* | Column-wise min-max scaling to [0, 1] |
@@ -84,7 +84,7 @@ Generated roles use `from n4m import roles`. Pass instances directly to your pip
 | `roles.FirstDerivative` | `delta=1.0`, `edge_order=2` | First numerical derivative along the feature axis |
 | `roles.SecondDerivative` | `delta=1.0`, `edge_order=2` | Second numerical derivative along the feature axis |
 | `roles.NorrisWilliams` | `gap=5`, `segment=5`, `derivative_order=1`, `delta=1.0` | Gap derivative with segment smoothing (Norris-Williams method) |
-| `Derivate` | `order=1`, `delta=1`, `axis=1` | Nth-order wavelength derivative; `axis=0` explicitly differentiates along samples |
+| `roles.Derivate` | `order=1`, `delta=1`, `axis=1` | Nth-order wavelength derivative; `axis=0` explicitly differentiates along samples |
 
 ---
 
@@ -95,7 +95,7 @@ Generated roles use `from n4m import roles`. Pass instances directly to your pip
 | Class | Key Parameters | Description |
 |-------|---------------|-------------|
 | `roles.BaselineCenter` | *(none)* | Removes the column-wise mean baseline from each spectrum |
-| `Detrend` | `bp=0` | Removes linear trend using `scipy.signal.detrend`; `bp` sets breakpoints |
+| `roles.Detrend` | `bp=0` | Removes linear trend using `scipy.signal.detrend`; `bp` sets breakpoints |
 
 ### Baseline estimators
 
@@ -109,7 +109,7 @@ For the previous pybaselines profiles, pass the explicit settings below to the g
 | `roles.ArPLS` | `lam=1e6`, `max_iter=50`, `tol=1e-3` | Asymmetrically Reweighted Penalized Least Squares |
 | `roles.IModPoly` | `deviation_points="all"`, `polyorder=5`, `max_iter=250`, `tol=1e-3` | Improved Modified Polynomial baseline correction |
 | `roles.ModPoly` | `reference_spectrum="previous", stop_rule="baseline_change"`, `polyorder=5`, `max_iter=250`, `tol=1e-3` | Modified Polynomial baseline correction |
-| `SNIP` | `max_half_window=40`, `decreasing=True`, `smooth_half_window=None` | Statistics-sensitive Non-linear Iterative Peak-clipping |
+| `roles.SNIP` | `max_half_window=40`, `decreasing=True`, `smooth_half_window=None` | Statistics-sensitive Non-linear Iterative Peak-clipping |
 | `roles.RollingBall` | `half_window=50, smooth_half_window=50, edge_mode="linear_extrapolate"` | Morphological rolling ball baseline estimation |
 | `roles.IAsLS` | `lam=1e6`, `p=0.01`, `lam_1=1e-4`, `max_iter=50`, `tol=1e-3` | Improved Asymmetric Least Squares |
 | `roles.BEADS` | `lam_0=1.0`, `lam_1=1.0`, `lam_2=1.0`, `max_iter=50`, `tol=1e-2` | Baseline Estimation And Denoising with Sparsity |
@@ -120,11 +120,11 @@ For the previous pybaselines profiles, pass the explicit settings below to the g
 
 | Class | Key Parameters | Description |
 |-------|---------------|-------------|
-| `OSC` | `n_components=1`, `scale=True`, `method="dosc"` | Orthogonal Signal Correction -- removes Y-orthogonal variation from X (supervised, requires y) |
-| `EPO` | `scale=True` | External Parameter Orthogonalization -- removes variation correlated with external parameters (e.g., temperature) |
+| `roles.OSC` | `n_components=1`, `scale=True`, `method="dosc"` | Orthogonal Signal Correction -- removes Y-orthogonal variation from X (supervised, requires y) |
+| `roles.EPO` | `scale=True` | External Parameter Orthogonalization -- removes variation correlated with external parameters (e.g., temperature) |
 
 ```{note}
-`OSC` requires `y` during `fit()`. `EPO` requires external parameters `d` during `fit()`, not `y`.
+`roles.OSC` requires `y` during `fit()`. `roles.EPO` requires external parameters `d` during `fit()`, not `y`.
 ```
 
 ---
@@ -134,7 +134,7 @@ For the previous pybaselines profiles, pass the explicit settings below to the g
 | Class | Key Parameters | Description |
 |-------|---------------|-------------|
 | `roles.ToAbsorbance` | `epsilon=1e-10`, `is_percent=False` | Converts reflectance to absorbance via Beer-Lambert law: A = -log10(R) |
-| `ToAbsorbance` | `source_type="reflectance"`, `epsilon=1e-10`, `clip_negative=True` | Converts reflectance or transmittance to absorbance; supports percent inputs |
+| `roles.ToAbsorbance` | `source_type="reflectance"`, `epsilon=1e-10`, `clip_negative=True` | Converts reflectance or transmittance to absorbance; supports percent inputs |
 | `roles.FromAbsorbance` | `is_percent=False` | Converts absorbance back to reflectance or transmittance via 10^(-A) |
 | `roles.KubelkaMunk` | `is_percent=False`, `epsilon=1e-10` | Kubelka-Munk transformation for diffuse reflectance: F(R) = (1-R)^2 / (2R) |
 | `roles.LogTransform` | `base=0 (natural log)`, `offset=0.0`, `auto_offset=True`, `min_value=1e-8` | Elementwise logarithm with automatic handling of zeros/negatives |
@@ -204,7 +204,7 @@ Educational SNV example: `[1, 2, 3]` and `[3, 5, 7]` both become approximately
 **Scatter correction.** `StandardNormalVariate` uses each row's mean and
 standard deviation; it does not estimate the population mean spectrum.
 `roles.LSNV` uses local windows and can alter peak contrast
-at window boundaries. `RobustStandardNormalVariate` substitutes median and
+at window boundaries. `roles.RNV` substitutes median and
 MAD, reducing the influence of spikes on normalization. MSC learns the mean
 training spectrum and corrects each row using a fitted offset and slope.
 EMSC extends that regression with polynomial nuisance terms. The current

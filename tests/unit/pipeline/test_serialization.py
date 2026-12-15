@@ -18,6 +18,7 @@ from pathlib import Path
 
 import pytest
 import yaml
+from n4m import roles
 from n4m.roles import FirstDerivative, Gaussian
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.model_selection import ShuffleSplit
@@ -25,7 +26,7 @@ from sklearn.model_selection import ShuffleSplit
 # Import all necessary components
 from sklearn.preprocessing import MinMaxScaler, StandardScaler
 
-from nirs4all.operators.transforms import Detrend, StandardNormalVariate
+from nirs4all.operators.transforms import StandardNormalVariate
 
 # Try to import TF models, skip tests if not available
 try:
@@ -498,7 +499,7 @@ class TestGeneratorSyntaxes:
     def test_generator_or_syntax(self):
         """Test _or_ generator syntax."""
         step = {
-            "_or_": [Detrend, FirstDerivative, Gaussian]
+            "_or_": [roles.Detrend, FirstDerivative, Gaussian]
         }
         serialized = serialize_component(step)
 
@@ -524,7 +525,7 @@ class TestGeneratorSyntaxes:
     def test_generator_or_with_pick(self):
         """Test _or_ with pick parameter."""
         step = {
-            "_or_": [Detrend, FirstDerivative, Gaussian],
+            "_or_": [roles.Detrend, FirstDerivative, Gaussian],
             "pick": 2
         }
         serialized = serialize_component(step)
@@ -535,7 +536,7 @@ class TestGeneratorSyntaxes:
     def test_generator_or_with_count(self):
         """Test _or_ with count parameter (random sampling)."""
         step = {
-            "_or_": [Detrend, FirstDerivative, Gaussian, StandardNormalVariate],
+            "_or_": [roles.Detrend, FirstDerivative, Gaussian, StandardNormalVariate],
             "pick": [1, 2],
             "count": 3
         }
@@ -824,7 +825,7 @@ class TestGeneratorExpansion:
         pipeline = [
             MinMaxScaler(),
             {
-                "_or_": [Detrend, FirstDerivative, Gaussian],
+                "_or_": [roles.Detrend, FirstDerivative, Gaussian],
                 "pick": 1
             },
             PLSRegression(n_components=10)

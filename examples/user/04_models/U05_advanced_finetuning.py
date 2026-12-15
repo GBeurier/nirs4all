@@ -26,6 +26,8 @@ Difficulty: ★★★★☆
 # Standard library imports
 import argparse
 
+from n4m import roles
+
 # Third-party imports
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.ensemble import GradientBoostingRegressor, RandomForestRegressor
@@ -36,10 +38,7 @@ from sklearn.preprocessing import MinMaxScaler
 # NIRS4All imports
 import nirs4all
 from nirs4all.operators.models import MetaModel
-from nirs4all.operators.transforms import (
-    Detrend,
-    StandardNormalVariate,
-)
+from nirs4all.operators.transforms import StandardNormalVariate
 
 # Parse command-line arguments
 parser = argparse.ArgumentParser(description='U05 Advanced Finetuning Example')
@@ -455,7 +454,7 @@ result_complex = nirs4all.run(
         MinMaxScaler(),
         {"feature_augmentation": [
             StandardNormalVariate(),
-            Detrend(),
+            roles.Detrend(),
         ], "action": "extend"},
     
         ShuffleSplit(n_splits=2, random_state=42),

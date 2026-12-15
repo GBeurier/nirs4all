@@ -973,20 +973,17 @@ class TestStatelessDetection:
 
     def test_is_stateless_true_for_rsnv(self):
         """RSNV (RobustStandardNormalVariate) is stateless."""
-        from nirs4all.operators.transforms.scalers import RobustStandardNormalVariate
-        op = RobustStandardNormalVariate()
+        op = roles.RNV()
         assert TransformerMixinController._is_stateless(op)
 
     def test_is_stateless_true_for_derivate(self):
         """Derivate is stateless."""
-        from nirs4all.operators.transforms.scalers import Derivate
-        op = Derivate()
+        op = roles.Derivate()
         assert TransformerMixinController._is_stateless(op)
 
     def test_is_stateless_true_for_detrend(self):
         """Detrend is stateless."""
-        from nirs4all.operators.transforms.signal import Detrend
-        op = Detrend()
+        op = roles.Detrend()
         assert TransformerMixinController._is_stateless(op)
 
     def test_is_stateless_true_for_savitzky_golay(self):
@@ -997,8 +994,7 @@ class TestStatelessDetection:
 
     def test_is_stateless_true_for_signal_conversion(self):
         """ToAbsorbance is stateless."""
-        from nirs4all.operators.transforms.signal_conversion import ToAbsorbance
-        op = ToAbsorbance(source_type="reflectance")
+        op = roles.ToAbsorbance()
         assert TransformerMixinController._is_stateless(op)
 
     def test_params_hash_same_for_same_params(self):

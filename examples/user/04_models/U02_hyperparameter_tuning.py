@@ -27,6 +27,7 @@ Difficulty: ★★★☆☆
 import argparse
 
 import matplotlib.pyplot as plt
+from n4m import roles
 from n4m.roles import SNV, FirstDerivative
 
 # Third-party imports
@@ -37,7 +38,7 @@ from sklearn.preprocessing import MinMaxScaler
 
 # NIRS4All imports
 import nirs4all
-from nirs4all.operators.transforms import Detrend, StandardNormalVariate
+from nirs4all.operators.transforms import StandardNormalVariate
 from nirs4all.visualization.predictions import PredictionAnalyzer
 
 # Parse command-line arguments
@@ -345,7 +346,7 @@ result_grouped = nirs4all.run(
     pipeline=[
         {"feature_augmentation": [
             StandardNormalVariate,
-            Detrend,
+            roles.Detrend,
         ], "action": "extend"},
     
         ShuffleSplit(n_splits=2, random_state=42),
@@ -394,7 +395,7 @@ result_combined = nirs4all.run(
         # Explore preprocessing
         {"feature_augmentation": [
             StandardNormalVariate,
-            Detrend,
+            roles.Detrend,
         ], "action": "extend"},
     
         ShuffleSplit(n_splits=2, random_state=42),

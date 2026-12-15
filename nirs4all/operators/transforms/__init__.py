@@ -1,23 +1,7 @@
 from .fck_static import FCKStaticTransformer
 from .feature_selection import CARS, MCUVE, FlexiblePCA, FlexibleSVD
 from .features import CropTransformer, FlattenPreprocessing
-from .nirs import (
-    PYBASELINES_METHODS,
-    SNIP,
-    ExtendedMultiplicativeScatterCorrection,
-    MultiplicativeScatterCorrection,
-    PyBaselineCorrection,
-    SavitzkyGolay,
-    Wavelet,
-    WaveletFeatures,
-    WaveletPCA,
-    WaveletSVD,
-    msc,
-    pybaseline_correction,
-    savgol,
-    wavelet_transform,
-)
-from .orthogonalization import EPO, OSC
+from .nirs import PYBASELINES_METHODS, ExtendedMultiplicativeScatterCorrection, PyBaselineCorrection, SavitzkyGolay, Wavelet, WaveletFeatures, WaveletPCA, WaveletSVD, pybaseline_correction, savgol, wavelet_transform
 from .presets import (
     decon_set,
     dumb_and_dumber_set,
@@ -40,34 +24,25 @@ from .resampler import Resampler
 
 # Import scalers (including local aliases such as IdentityTransformer and
 # RobustNormalVariate which are defined in the scalers module)
-from .scalers import Derivate, IdentityTransformer, RobustStandardNormalVariate, StandardNormalVariate, derivate
+from .scalers import IdentityTransformer, StandardNormalVariate
 from .sequence import SequenceSummary
 
 # Common shorthand aliases used throughout docs, examples, and README
 SNV = StandardNormalVariate
-RNV = RobustStandardNormalVariate
-MSC = MultiplicativeScatterCorrection
-EMSC = ExtendedMultiplicativeScatterCorrection
-from .signal import Detrend, detrend
-from .signal_conversion import ToAbsorbance
 from .targets import IntegerKBinsDiscretizer, RangeDiscretizer
 from .wavelet_denoise import WaveletDenoise, wavelet_denoise
 
 __all__ = [
+    "ExtendedMultiplicativeScatterCorrection",
     "SequenceSummary",
 
     # Sklearn aliases
     "IdentityTransformer",  # sklearn.preprocessing.FunctionTransformer alias
     "StandardNormalVariate",
     "SNV",
-    "RobustStandardNormalVariate",
-    "RNV",
-    "MSC",
-    "EMSC",
 
     # NIRS transformations
     "SavitzkyGolay",
-    "MultiplicativeScatterCorrection",
     "Wavelet",
     "WaveletDenoise",
     "wavelet_denoise",
@@ -75,25 +50,17 @@ __all__ = [
     "WaveletPCA",
     "WaveletSVD",
     "savgol",
-    "msc",
     "wavelet_transform",
     # Baseline correction (pybaselines wrapper)
     "PYBASELINES_METHODS",
     "pybaseline_correction",
     "PyBaselineCorrection",
-    "SNIP",
-    "ExtendedMultiplicativeScatterCorrection",
 
     # Scalers
-    "Derivate",
-    "derivate",
 
     # Signal processing
-    "Detrend",
-    "detrend",
 
     # Signal type conversion
-    "ToAbsorbance",
 
     # Features
     "CropTransformer",
@@ -116,8 +83,6 @@ __all__ = [
     # Norris-Williams gap derivative
 
     # Orthogonalization
-    "OSC",
-    "EPO",
 
     # Targets / discretizers
     "IntegerKBinsDiscretizer",

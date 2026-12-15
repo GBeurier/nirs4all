@@ -6,13 +6,13 @@ resolve to the correct merge strategy and complete full pipeline runs.
 
 import numpy as np
 import pytest
+from n4m import roles
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.model_selection import ShuffleSplit
 from sklearn.preprocessing import MinMaxScaler, StandardScaler
 
 import nirs4all
 from nirs4all.data import DatasetConfigs
-from nirs4all.operators.transforms import MultiplicativeScatterCorrection as MSC
 from nirs4all.operators.transforms import StandardNormalVariate as SNV
 from tests.fixtures.data_generators import TestDataManager
 
@@ -30,7 +30,7 @@ class TestAutoMergeDuplicationBranch:
     def test_merge_auto_string(self, dataset):
         """{"merge": "auto"} resolves to feature merge for duplication."""
         pipeline = [
-            {"branch": [[SNV()], [MSC()]]},
+            {"branch": [[SNV()], [roles.MSC()]]},
             {"merge": "auto"},
             {"model": PLSRegression(n_components=5)},
         ]
@@ -41,7 +41,7 @@ class TestAutoMergeDuplicationBranch:
     def test_merge_true(self, dataset):
         """{"merge": True} resolves to feature merge for duplication."""
         pipeline = [
-            {"branch": [[SNV()], [MSC()]]},
+            {"branch": [[SNV()], [roles.MSC()]]},
             {"merge": True},
             {"model": PLSRegression(n_components=5)},
         ]
@@ -52,7 +52,7 @@ class TestAutoMergeDuplicationBranch:
     def test_merge_dict_branch(self, dataset):
         """{"merge": {"branch": True}} resolves to feature merge."""
         pipeline = [
-            {"branch": [[SNV()], [MSC()]]},
+            {"branch": [[SNV()], [roles.MSC()]]},
             {"merge": {"branch": True}},
             {"model": PLSRegression(n_components=5)},
         ]

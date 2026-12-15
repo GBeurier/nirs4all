@@ -267,11 +267,11 @@ def test_methods_metadata_projects_onto_each_fold(spectra, monkeypatch):
     dataset.add_samples(X, {"partition": "train"})
     dataset.add_targets(y)
     dataset.add_metadata(temperature[:, None], ["temperature"])
-    result = run([{"preprocessing": roles.EPO(), "fit_inputs": {"external_parameter": "temperature"}}, KFold(3), {"model": Ridge()}], dataset, monkeypatch, native_lane=True)
+    result = run([{"preprocessing": roles.EPO(differences="design"), "fit_inputs": {"external_parameter": "temperature"}}, KFold(3), {"model": Ridge()}], dataset, monkeypatch, native_lane=True)
     X, y = materialized_xy(X, y)
     for fold, (train, validation) in enumerate(KFold(3).split(X)):
         row = next(r for r in rows(result).values() if r["partition"] == "val" and str(r["fold_id"]) == str(fold))
-        reference = make_pipeline(roles.EPO(), Ridge()).fit(X[train], y[train], epo__external_parameter=temperature[train])
+        reference = make_pipeline(roles.EPO(differences="design"), Ridge()).fit(X[train], y[train], epo__external_parameter=temperature[train])
         np.testing.assert_allclose(np.ravel(row["y_pred"]), reference.predict(X[validation]).ravel(), rtol=TOLERANCE, atol=TOLERANCE)
 
 

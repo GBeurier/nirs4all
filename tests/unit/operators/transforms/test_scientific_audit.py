@@ -2,16 +2,15 @@
 
 import numpy as np
 import pytest
+from n4m import N4MError, roles
 from scipy.linalg import null_space
 
-from nirs4all.operators.models._aom_nirs.pls.preprocessing import ExtendedMSC
-from nirs4all.operators.transforms import EPO, ExtendedMultiplicativeScatterCorrection, MultiplicativeScatterCorrection
+from nirs4all.operators.transforms import ExtendedMultiplicativeScatterCorrection
 
 
-@pytest.mark.parametrize("transformer", [ExtendedMultiplicativeScatterCorrection, ExtendedMSC])
-@pytest.mark.parametrize("scale", [True, False])
+@pytest.mark.parametrize("transformer", [ExtendedMultiplicativeScatterCorrection])
 @pytest.mark.parametrize("degree", [0, 1, 2])
-def test_emsc_recovers_known_reference_from_additive_and_multiplicative_scatter(transformer, scale, degree):
+def test_emsc_recovers_known_reference_from_additive_and_multiplicative_scatter(transformer, degree):
     """Analytic generating model, with zero-mean interference in calibration."""
     axis = np.linspace(-1., 1., 101)
     reference = 5. + np.exp(-((axis - 0.2) / 0.15) ** 2) + np.sin(axis * 8)
@@ -20,7 +19,7 @@ def test_emsc_recovers_known_reference_from_additive_and_multiplicative_scatter(
     slopes = np.linspace(0.5, 1.5, 6)
     training = slopes[:, None] * reference + offsets @ polynomial.T
     original = training.copy()
-    operator = transformer(degree=degree, scale=scale)
+    operator = transformer(degree=degree)
     corrected = operator.fit_transform(training)
     np.testing.assert_allclose(operator.reference_, reference, atol=1e-14)
     np.testing.assert_allclose(corrected, np.broadcast_to(reference, corrected.shape), atol=2e-13)
@@ -30,7 +29,7 @@ def test_emsc_recovers_known_reference_from_additive_and_multiplicative_scatter(
     np.testing.assert_allclose(operator.transform(held_out[None, :])[0], reference, atol=2e-13)
 
 
-@pytest.mark.parametrize("transformer", [ExtendedMultiplicativeScatterCorrection, ExtendedMSC])
+@pytest.mark.parametrize("transformer", [ExtendedMultiplicativeScatterCorrection])
 def test_emsc_matches_orthogonal_baseline_reference_on_arbitrary_spectra(transformer):
     """Project out the baseline first, then infer each sample's reference slope."""
     rng = np.random.default_rng(118)
@@ -46,10 +45,11 @@ def test_emsc_matches_orthogonal_baseline_reference_on_arbitrary_spectra(transfo
     np.testing.assert_allclose(transformer().fit(training).transform(held_out), expected, rtol=1e-12, atol=1e-12)
 
 
-@pytest.mark.parametrize("transformer", [ExtendedMultiplicativeScatterCorrection, ExtendedMSC])
-def test_emsc_refuses_unidentifiable_polynomial_reference(transformer):
+@pytest.mark.parametrize("transformer", [ExtendedMultiplicativeScatterCorrection])
+@pytest.mark.parametrize("degree,width", [(2, 30), (2, 64), (0, 30)])
+def test_emsc_refuses_unidentifiable_polynomial_reference(transformer, degree, width):
     with pytest.raises(ValueError, match="independent"):
-        transformer().fit(np.ones((5, 30)))
+        transformer(degree=degree).fit(np.ones((5, width)))
 
 
 @pytest.mark.parametrize("scale", [True, False])
@@ -63,27 +63,27 @@ def test_epo_reuses_analytic_spectral_interference_projection(scale, dependent_p
     external = np.column_stack([nuisance, 2 * nuisance]) if dependent_parameters else nuisance
     reference_basis = null_space(interference[None, :])
     projector = reference_basis @ reference_basis.T
-    operator = EPO(scale=scale).fit(training, external)
+    operator = roles.EPO(differences="design", scale=scale).fit(training, external)
     mean = training.mean(axis=0) if scale else np.zeros(4)
     expected = (training - mean) @ projector + mean
     np.testing.assert_allclose(operator.transform(training), expected, atol=2e-14)
-    np.testing.assert_allclose(EPO(scale=scale).fit_transform(training, external), expected, atol=2e-14)
+    np.testing.assert_allclose(roles.EPO(differences="design", scale=scale).fit_transform(training, external), expected, atol=2e-14)
     held_out = 5. + 10 * interference + 2 * useful
     np.testing.assert_allclose(operator.transform(held_out[None, :]), ((held_out - mean) @ projector + mean)[None, :], atol=3e-14)
     assert not np.allclose(operator.transform(held_out[None, :]), held_out[None, :])
 
 
-def test_epo_constant_external_parameter_is_identity_and_default_does_not_mutate():
+def test_epo_constant_external_parameter_is_refused_and_default_does_not_mutate():
     rng = np.random.default_rng(72)
     X = rng.normal(size=(12, 20))
     original = X.copy()
-    np.testing.assert_allclose(EPO().fit_transform(X, np.ones(12)), X, atol=1e-14)
+    with pytest.raises(N4MError):
+        roles.EPO(differences="design").fit(X, np.ones(12))
     np.testing.assert_array_equal(X, original)
 
 
 def test_msc_inverse_has_explicit_noninvertibility_error():
     """OPO-15: no missing a_/b_/scaler_ attributes or invented inverse."""
     X = np.array([[1., 3., 2.], [2., 5., 4.]])
-    operator = MultiplicativeScatterCorrection().fit(X)
-    with pytest.raises(NotImplementedError, match="not invertible"):
-        operator.inverse_transform(operator.transform(X))
+    operator = roles.MSC().fit(X)
+    assert not hasattr(operator, "inverse_transform")

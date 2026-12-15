@@ -12,22 +12,18 @@ Tests:
 These tests verify the Phase 8 implementation from the branching_concat_merge_design.
 """
 
-from pathlib import Path
 
 import numpy as np
 import pytest
+from n4m import roles
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.linear_model import Ridge
 from sklearn.model_selection import ShuffleSplit
-from sklearn.preprocessing import MinMaxScaler, StandardScaler
+from sklearn.preprocessing import MinMaxScaler
 
 from nirs4all.data.dataset import SpectroDataset
 from nirs4all.operators.data.merge import BranchPredictionConfig, MergeConfig
-from nirs4all.operators.transforms import (
-    MultiplicativeScatterCorrection,
-    SavitzkyGolay,
-    StandardNormalVariate,
-)
+from nirs4all.operators.transforms import SavitzkyGolay, StandardNormalVariate
 from nirs4all.pipeline.config.pipeline_config import PipelineConfigs
 from nirs4all.pipeline.runner import PipelineRunner
 
@@ -198,7 +194,7 @@ class TestFeatureMergePredictionMode:
             ShuffleSplit(n_splits=2, test_size=0.2, random_state=42),
             {"branch": [
                 [StandardNormalVariate()],
-                [MultiplicativeScatterCorrection()],
+                [roles.MSC()],
             ]},
             {"merge": "features"},
             {"model": Ridge(alpha=1.0)},
@@ -282,7 +278,7 @@ class TestPredictionMergePredictionMode:
             ShuffleSplit(n_splits=2, test_size=0.2, random_state=42),
             {"branch": [
                 [StandardNormalVariate(), {"model": PLSRegression(n_components=5)}],
-                [MultiplicativeScatterCorrection(), {"model": PLSRegression(n_components=5)}],
+                [roles.MSC(), {"model": PLSRegression(n_components=5)}],
             ]},
             {"merge": "predictions"},
             {"model": Ridge(alpha=1.0)},
@@ -384,7 +380,7 @@ class TestMergeMetadataInStore:
             ShuffleSplit(n_splits=2, test_size=0.2, random_state=42),
             {"branch": [
                 [StandardNormalVariate()],
-                [MultiplicativeScatterCorrection()],
+                [roles.MSC()],
             ]},
             {"merge": "features"},
             {"model": Ridge(alpha=1.0)},
@@ -421,7 +417,7 @@ class TestMergeWithBranching:
             ShuffleSplit(n_splits=2, test_size=0.2, random_state=42),
             {"branch": [
                 [StandardNormalVariate()],
-                [MultiplicativeScatterCorrection()],
+                [roles.MSC()],
             ]},
             {"merge": "features"},
             # This Ridge should run once (not per branch)
@@ -452,7 +448,7 @@ class TestMergeWithBranching:
             ShuffleSplit(n_splits=2, test_size=0.2, random_state=42),
             {"branch": [
                 [StandardNormalVariate()],
-                [MultiplicativeScatterCorrection()],
+                [roles.MSC()],
                 [SavitzkyGolay()],
             ]},
             {"merge": {"features": [0, 2]}},  # Skip branch 1

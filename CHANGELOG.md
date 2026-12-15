@@ -201,6 +201,21 @@ Use generated roles. Keep test_size for holdouts. Pass pca_components=0 for raw 
 | `SPXYFold` | `splitters.spxy_fold` | Keep n_splits, metric and y_metric. For X-only distances use x_only. |
 | `SPXYGFold` | `splitters.spxy_g_fold` | Supply groups. Set test_size for a single holdout. Use SPXYFold without groups. |
 
+### Methods 1.9 migration for spectral transforms
+
+Use generated roles. Drop copy, the functional shortcuts msc, derivate and detrend, and the MSC, EMSC and RNV aliases. Retain ExtendedMultiplicativeScatterCorrection with its fitted rank check. Its internal AOM copy ExtendedMSC is removed. Keep PyBaselineCorrection for open-ended third-party profiles.
+
+| Removed SDK class | Methods ID | Parameter migration |
+| --- | --- | --- |
+| `MultiplicativeScatterCorrection` | `preprocessing.scatter.msc` | Drop inert scale and scaled, including msc. |
+| `RobustStandardNormalVariate` | `preprocessing.scatter.robust_snv` | Use k. Transpose for explicit batch statistics on axis 0. |
+| `Derivate` | `preprocessing.derivatives.derivate` | Keep order and delta. Forward differences reduce width by order, replacing repeated gradient. For axis 0 transpose and realign IDs. |
+| `Detrend` | `preprocessing.baselines.detrend` | Pass bp as an array of interior indices. |
+| `OSC` | `preprocessing.orthogonalization.osc` | Keep n_components and scale. Remove the misleading dosc label. Later deflations may differ. |
+| `EPO` | `preprocessing.orthogonalization.epo` | Set differences=design and supply external parameters as y. Zero rank is refused. |
+| `SNIP` | `preprocessing.baselines.snip` | Use max_half_window, decreasing and smooth_half_window. Smoothed affine ties use the moving mean. |
+| `ToAbsorbance` | `preprocessing.signal_conversion.to_absorbance` | Pass is_percent for percentage data, epsilon and clip_negative. Use FromAbsorbance for inverse conversion. |
+
 ### Changed
 
 - Fresh SAPS, mixed-effects, WVC and continuum regression results may

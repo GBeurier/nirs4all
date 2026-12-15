@@ -30,13 +30,13 @@ import argparse
 
 # Third-party imports
 import numpy as np
+from n4m import roles
 from n4m.roles import FirstDerivative
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.model_selection import ShuffleSplit
 from sklearn.preprocessing import MinMaxScaler
 
 # NIRS4All imports
-from nirs4all.operators.transforms import MultiplicativeScatterCorrection as MSC
 from nirs4all.operators.transforms import StandardNormalVariate as SNV
 
 # Parse command-line arguments
@@ -268,7 +268,7 @@ pipeline_complex = [
     {"source_branch": {
         "rep_0": [SNV(), FirstDerivative()],   # First rep: aggressive preprocessing
         "rep_1": [SNV()],                      # Second rep: moderate
-        "rep_2": [MSC()],                      # Third rep: different approach
+        "rep_2": [roles.MSC()],                      # Third rep: different approach
     }},
 
     # Merge all sources

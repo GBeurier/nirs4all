@@ -31,6 +31,7 @@ import argparse
 
 # Third-party imports
 import numpy as np
+from n4m import roles
 from n4m.roles import FirstDerivative
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.model_selection import ShuffleSplit
@@ -38,8 +39,6 @@ from sklearn.preprocessing import MinMaxScaler, StandardScaler
 
 # NIRS4All imports
 import nirs4all
-from nirs4all.operators.transforms import Detrend
-from nirs4all.operators.transforms import MultiplicativeScatterCorrection as MSC
 from nirs4all.operators.transforms import StandardNormalVariate as SNV
 
 # Parse command-line arguments
@@ -141,8 +140,8 @@ try:
         preprocessings={
             'none': None,
             'snv': SNV(),
-            'msc': MSC(),
-            'detrend': Detrend(),
+            'msc': roles.MSC(),
+            'detrend': roles.Detrend(),
             '1st_deriv': FirstDerivative(),
             'standard': StandardScaler(),
         },
@@ -172,8 +171,8 @@ Compare preprocessing strategies for transfer:
 preprocessings = {
     'none': None,
     'snv': SNV(),
-    'msc': MSC(),
-    'detrend': Detrend(),
+    'msc': roles.MSC(),
+    'detrend': roles.Detrend(),
     '1st_deriv': FirstDerivative(),
     'standard': StandardScaler(),
 }
@@ -226,8 +225,8 @@ pipeline_transfer = [
     {"_or_": [
         [],  # No preprocessing
         [SNV()],
-        [MSC()],
-        [Detrend()],
+        [roles.MSC()],
+        [roles.Detrend()],
         [FirstDerivative()],
         [SNV(), FirstDerivative()],  # Combined
     ]},

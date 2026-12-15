@@ -28,6 +28,7 @@ Difficulty: ★★☆☆☆
 import argparse
 
 import matplotlib.pyplot as plt
+from n4m import roles
 from n4m.roles import FirstDerivative, Gaussian, SecondDerivative
 
 # Third-party imports
@@ -36,7 +37,7 @@ from sklearn.model_selection import ShuffleSplit
 
 # NIRS4All imports
 import nirs4all
-from nirs4all.operators.transforms import Detrend, MultiplicativeScatterCorrection, SavitzkyGolay, StandardNormalVariate
+from nirs4all.operators.transforms import SavitzkyGolay, StandardNormalVariate
 
 # Parse command-line arguments
 parser = argparse.ArgumentParser(description='U01 Preprocessing Basics Example')
@@ -106,7 +107,7 @@ result_msc = nirs4all.run(
     engine="dag-ml",
     pipeline=[
         "chart_2d",
-        MultiplicativeScatterCorrection(),
+        roles.MSC(),
         "chart_2d",
         ShuffleSplit(n_splits=2),
         {"model": PLSRegression(n_components=10)},
@@ -233,8 +234,8 @@ print(f"   SNV + FirstDerivative - RMSE: {result_combined.best_rmse:.4f}")
 result_chain = nirs4all.run(
     engine="dag-ml",
     pipeline=[
-        Detrend(),
-        MultiplicativeScatterCorrection(),
+        roles.Detrend(),
+        roles.MSC(),
         SavitzkyGolay(window_length=11, polyorder=2, deriv=1),
         ShuffleSplit(n_splits=2),
         {"model": PLSRegression(n_components=10)},

@@ -28,10 +28,9 @@ from __future__ import annotations
 import inspect
 
 import pytest
+from n4m import roles
 from n4m.roles import FirstDerivative
 
-from nirs4all.operators.transforms import Detrend
-from nirs4all.operators.transforms import MultiplicativeScatterCorrection as MSC
 from nirs4all.operators.transforms import StandardNormalVariate as SNV
 from nirs4all.pipeline.config._generator.constraints import (
     apply_all_constraints,
@@ -215,50 +214,50 @@ def _names(*classes: type) -> frozenset[str]:
 _CONSTRAINT_SURVIVORS: dict[str, set[frozenset[str]]] = {
     # generator_or_pick_mutex: C(4,2)=6, mutex [SNV,MSC] removes {SNV,MSC} -> 5.
     "generator_or_pick_mutex": {
-        _names(SNV, Detrend),
+        _names(SNV, roles.Detrend),
         _names(SNV, FirstDerivative),
-        _names(MSC, Detrend),
-        _names(MSC, FirstDerivative),
-        _names(Detrend, FirstDerivative),
+        _names(roles.MSC, roles.Detrend),
+        _names(roles.MSC, FirstDerivative),
+        _names(roles.Detrend, FirstDerivative),
     },
     # generator_or_pick_mutex3: SIZE-3 mutex [SNV,MSC,Detrend] over pick=3 of 4. C(4,3)=4; legacy
     # ("not all co-occur" / issubset) forbids ONLY {SNV,MSC,Detrend} (the all-three-present combo)
     # and KEEPS every combo with just two of the group -> 3 survivors. A "<=1 present" reading would
     # wrongly prune all four to 0, so this lock catches a >2-mutex over-prune (member-level, not count).
     "generator_or_pick_mutex3": {
-        _names(SNV, MSC, FirstDerivative),
-        _names(SNV, Detrend, FirstDerivative),
-        _names(MSC, Detrend, FirstDerivative),
+        _names(SNV, roles.MSC, FirstDerivative),
+        _names(SNV, roles.Detrend, FirstDerivative),
+        _names(roles.MSC, roles.Detrend, FirstDerivative),
     },
     # generator_or_pick_requires: SNV requires MSC -> SNV-without-MSC pairs drop -> 4.
     "generator_or_pick_requires": {
-        _names(SNV, MSC),
-        _names(MSC, Detrend),
-        _names(MSC, FirstDerivative),
-        _names(Detrend, FirstDerivative),
+        _names(SNV, roles.MSC),
+        _names(roles.MSC, roles.Detrend),
+        _names(roles.MSC, FirstDerivative),
+        _names(roles.Detrend, FirstDerivative),
     },
     # generator_or_pick_exclude: exact pair {SNV,Detrend} dropped -> 5.
     "generator_or_pick_exclude": {
-        _names(SNV, MSC),
+        _names(SNV, roles.MSC),
         _names(SNV, FirstDerivative),
-        _names(MSC, Detrend),
-        _names(MSC, FirstDerivative),
-        _names(Detrend, FirstDerivative),
+        _names(roles.MSC, roles.Detrend),
+        _names(roles.MSC, FirstDerivative),
+        _names(roles.Detrend, FirstDerivative),
     },
     # generator_cartesian_exclude: 2x2 cartesian (4 pipelines), {SNV,Detrend} pruned -> 3.
     "generator_cartesian_exclude": {
         _names(SNV, FirstDerivative),
-        _names(MSC, Detrend),
-        _names(MSC, FirstDerivative),
+        _names(roles.MSC, roles.Detrend),
+        _names(roles.MSC, FirstDerivative),
     },
     # generator_constraint_prunes_to_one: two mutex pairs prune C(3,2)=3 -> 1 ({MSC,Detrend}).
-    "generator_constraint_prunes_to_one": {_names(MSC, Detrend)},
+    "generator_constraint_prunes_to_one": {_names(roles.MSC, roles.Detrend)},
     # generator_combined_constraints: mutex [SNV,MSC] + exclude {Detrend,1stDer} -> 6-1-1 = 4.
     "generator_combined_constraints": {
-        _names(SNV, Detrend),
+        _names(SNV, roles.Detrend),
         _names(SNV, FirstDerivative),
-        _names(MSC, Detrend),
-        _names(MSC, FirstDerivative),
+        _names(roles.MSC, roles.Detrend),
+        _names(roles.MSC, FirstDerivative),
     },
 }
 
@@ -354,7 +353,7 @@ def test_survivor_lock_catches_simulated_registry_drift(monkeypatch: pytest.Monk
     # Still 5 survivors (same COUNT) but a different MEMBER set than the lock.
     def _drifted_factory() -> list:
         return [
-            {"_or_": [SNV, MSC, Detrend, FirstDerivative], "pick": 2, "_exclude_": [[MSC, FirstDerivative]]},
+            {"_or_": [SNV, roles.MSC, roles.Detrend, FirstDerivative], "pick": 2, "_exclude_": [[roles.MSC, FirstDerivative]]},
             *tail,
         ]
 

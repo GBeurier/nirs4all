@@ -30,12 +30,12 @@ import argparse
 
 # Third-party imports
 import numpy as np
+from n4m import roles
 from n4m.roles import FirstDerivative
 from sklearn.decomposition import PCA
 
 # NIRS4All imports
-from nirs4all.operators.transforms import Detrend, SavitzkyGolay
-from nirs4all.operators.transforms import MultiplicativeScatterCorrection as MSC
+from nirs4all.operators.transforms import SavitzkyGolay
 from nirs4all.operators.transforms import StandardNormalVariate as SNV
 
 # Parse command-line arguments
@@ -117,8 +117,8 @@ print(f"Sample data: {X.shape}")
 preprocessings = {
     'raw': None,
     'snv': SNV(),
-    'msc': MSC(),
-    'detrend': Detrend(),
+    'msc': roles.MSC(),
+    'detrend': roles.Detrend(),
     '1st_deriv': FirstDerivative(),
     'savgol': SavitzkyGolay(window_length=11, polyorder=2),
 }

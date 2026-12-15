@@ -10,14 +10,12 @@ require Phase 4 branch execution to be complete.
 
 import numpy as np
 import pytest
+from n4m import roles
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.model_selection import KFold, ShuffleSplit
 from sklearn.pipeline import make_pipeline
 
 import nirs4all
-from nirs4all.operators.transforms import (
-    MultiplicativeScatterCorrection as MSC,
-)
 from nirs4all.operators.transforms import (
     SavitzkyGolay,
 )
@@ -39,7 +37,7 @@ class TestMergeAutoDetectsBranchType:
         """Test features merge with standard duplication branches."""
         pipeline = [
             ShuffleSplit(n_splits=2, random_state=42),
-            {"branch": [[SNV()], [MSC()]]},
+            {"branch": [[SNV()], [roles.MSC()]]},
             {"merge": "features"},
             {"model": PLSRegression(n_components=5)},
         ]
@@ -57,7 +55,7 @@ class TestMergeAutoDetectsBranchType:
     def test_concat_with_duplication_branch(self, simple_dataset):
         """Test concat merge with duplication branches still works."""
         pipeline = [
-            {"branch": [[SNV()], [MSC()]]},
+            {"branch": [[SNV()], [roles.MSC()]]},
             {"merge": "concat"},  # Using concat with duplication branches
             {"model": PLSRegression(n_components=5)},
         ]
@@ -79,7 +77,7 @@ class TestMergeAutoDetectsBranchType:
             ShuffleSplit(n_splits=2, random_state=42),
             {"branch": {
                 "snv_pls": [SNV(), PLSRegression(n_components=5)],
-                "msc_pls": [MSC(), PLSRegression(n_components=5)],
+                "msc_pls": [roles.MSC(), PLSRegression(n_components=5)],
             }},
         ]
         result = nirs4all.run(pipeline=pipeline, dataset=simple_dataset, engine="dag-ml", verbose=0)
@@ -90,7 +88,7 @@ class TestMergeAutoDetectsBranchType:
     def test_branch_only_model_comparison_without_cv(self, simple_dataset):
         pipeline = [{"branch": {
             "snv_pls": [SNV(), PLSRegression(n_components=5)],
-            "msc_pls": [MSC(), PLSRegression(n_components=5)],
+            "msc_pls": [roles.MSC(), PLSRegression(n_components=5)],
         }}]
         result = nirs4all.run(pipeline=pipeline, dataset=simple_dataset, engine="dag-ml", verbose=0)
         assert set(result.predictions.get_unique_values("branch_name")) == {"snv_pls", "msc_pls"}
@@ -248,7 +246,7 @@ class TestMergeModesCombination:
     def test_features_only_merge(self, dataset):
         """Test features-only merge."""
         pipeline = [
-            {"branch": [[SNV()], [MSC()]]},
+            {"branch": [[SNV()], [roles.MSC()]]},
             {"merge": "features"},
             {"model": PLSRegression(n_components=5)},
         ]
@@ -274,7 +272,7 @@ class TestMergeDictConfig:
     def test_dict_features_config(self, dataset):
         """Test dict config for features merge."""
         pipeline = [
-            {"branch": [[SNV()], [MSC()], [SavitzkyGolay()]]},
+            {"branch": [[SNV()], [roles.MSC()], [SavitzkyGolay()]]},
             {"merge": {"features": [0, 1]}},  # Only first two branches
             {"model": PLSRegression(n_components=5)},
         ]
@@ -288,7 +286,7 @@ class TestMergeDictConfig:
 
         selected_only = nirs4all.run(
             pipeline=[
-                {"branch": [[SNV()], [MSC()]]},
+                {"branch": [[SNV()], [roles.MSC()]]},
                 {"merge": "features"},
                 {"model": PLSRegression(n_components=5)},
             ],

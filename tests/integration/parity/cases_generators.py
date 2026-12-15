@@ -21,14 +21,13 @@ from __future__ import annotations
 
 from typing import Any
 
+from n4m import roles
 from n4m.roles import FirstDerivative
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.ensemble import RandomForestRegressor
 from sklearn.linear_model import Ridge
 from sklearn.model_selection import ShuffleSplit
 
-from nirs4all.operators.transforms import Detrend
-from nirs4all.operators.transforms import MultiplicativeScatterCorrection as MSC
 from nirs4all.operators.transforms import StandardNormalVariate as SNV
 
 from ._registry import PipelineCase, register
@@ -38,7 +37,7 @@ _GEN = frozenset({"generator", "slow"})
 
 def _factory_or_preprocessing() -> list[Any]:
     return [
-        {"_or_": [SNV, MSC, Detrend]},
+        {"_or_": [SNV, roles.MSC, roles.Detrend]},
         ShuffleSplit(n_splits=3, random_state=42),
         {"model": PLSRegression(n_components=10)},
     ]
@@ -66,7 +65,7 @@ register(
 
 def _factory_or_with_pick() -> list[Any]:
     return [
-        {"_or_": [SNV, MSC, Detrend, FirstDerivative], "pick": 2},
+        {"_or_": [SNV, roles.MSC, roles.Detrend, FirstDerivative], "pick": 2},
         ShuffleSplit(n_splits=3, random_state=42),
         {"model": PLSRegression(n_components=10)},
     ]
@@ -197,8 +196,8 @@ def _factory_cartesian_stages() -> list[Any]:
     return [
         {
             "_cartesian_": [
-                {"_or_": [SNV, MSC]},
-                {"_or_": [Detrend, FirstDerivative]},
+                {"_or_": [SNV, roles.MSC]},
+                {"_or_": [roles.Detrend, FirstDerivative]},
             ]
         },
         ShuffleSplit(n_splits=3, random_state=42),
@@ -262,7 +261,7 @@ register(
 
 def _factory_chain_sequential() -> list[Any]:
     return [
-        {"_chain_": [SNV, MSC, Detrend]},
+        {"_chain_": [SNV, roles.MSC, roles.Detrend]},
         ShuffleSplit(n_splits=3, random_state=42),
         {"model": PLSRegression(n_components=10)},
     ]

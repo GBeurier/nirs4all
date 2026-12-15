@@ -67,7 +67,7 @@ All NIRS4ALL transformers follow the sklearn TransformerMixin pattern and can be
 | `SavitzkyGolay` | Smoothing + optional derivative | Most common derivative method |
 
 :::{warning}
-**Axis convention**: `roles.FirstDerivative` and `roles.SecondDerivative` operate along **axis=1** (wavelengths), which is correct for NIRS. The legacy `Derivate` class uses axis=0 (samples) and should be avoided.
+**Axis convention**: `roles.FirstDerivative` and `roles.SecondDerivative` operate along **axis=1** (wavelengths), which is correct for NIRS. The legacy `roles.Derivate` class uses axis=0 (samples) and should be avoided.
 :::
 
 #### Smoothing
@@ -81,7 +81,7 @@ All NIRS4ALL transformers follow the sklearn TransformerMixin pattern and can be
 
 | Operator | Description | Typical Use |
 |----------|-------------|-------------|
-| `Detrend` | Remove linear/polynomial baseline | Baseline slope removal |
+| `roles.Detrend` | Remove linear/polynomial baseline | Baseline slope removal |
 | `roles.BaselineCenter` | Subtract per-feature mean | Simple offset removal |
 | `roles.Normalize` | Scale to range or L2 norm | Intensity standardization |
 | `roles.SimpleScale` | Min-max scaling per feature | Bounded [0,1] range |
@@ -234,7 +234,7 @@ These SciPy functions are used internally by NIRS4ALL transformers:
 | Function | Purpose | Used By |
 |----------|---------|---------|
 | `scipy.signal.savgol_filter` | Smoothing + derivatives | `SavitzkyGolay` |
-| `scipy.signal.detrend` | Linear trend removal | `Detrend` |
+| `scipy.signal.detrend` | Linear trend removal | `roles.Detrend` |
 | `scipy.ndimage.gaussian_filter1d` | Gaussian smoothing | `roles.Gaussian` |
 | `scipy.interpolate.interp1d` | 1D interpolation | `roles.ResampleTransformer` |
 | `scipy.interpolate.UnivariateSpline` | Spline smoothing | Spline augmenters |

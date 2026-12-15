@@ -10,13 +10,13 @@ from __future__ import annotations
 
 from typing import Any
 
+from n4m import roles
 from n4m.roles import FirstDerivative
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.ensemble import RandomForestRegressor
 from sklearn.linear_model import Ridge
 from sklearn.model_selection import KFold, ShuffleSplit
 
-from nirs4all.operators.transforms import MultiplicativeScatterCorrection as MSC
 from nirs4all.operators.transforms import StandardNormalVariate as SNV
 
 from ._registry import PipelineCase, register
@@ -98,7 +98,7 @@ def _factory_multi_source_per_source_distinct() -> list[Any]:
                     # sample_data/multi exposes sources as `source_0`, `source_1`, `source_2`
                     # (verified against `examples/developer/01_advanced_pipelines/D06_separation_branches.py`).
                     "source_0": [SNV()],
-                    "source_1": [MSC()],
+                    "source_1": [roles.MSC()],
                     "source_2": [FirstDerivative()],
                 },
             }

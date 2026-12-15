@@ -35,11 +35,11 @@ Requirements
 from __future__ import annotations
 
 import numpy as np
+from n4m import roles
 from sklearn.base import BaseEstimator, RegressorMixin
 from sklearn.preprocessing import StandardScaler
 
 from nirs4all.operators.transforms import SavitzkyGolay as _SG
-from nirs4all.operators.transforms.orthogonalization import OSC as _OSC
 
 
 class TabPFNNIRSRegressor(RegressorMixin, BaseEstimator):
@@ -154,7 +154,7 @@ class TabPFNNIRSRegressor(RegressorMixin, BaseEstimator):
         )
         X_sg = self.sg_.fit_transform(X)
 
-        self.osc_ = _OSC(n_components=self.osc_n_components)
+        self.osc_ = roles.OSC(n_components=self.osc_n_components)
         self.osc_.fit(X_sg, y)
         X_osc = np.asarray(self.osc_.transform(X_sg), dtype=np.float64)
 

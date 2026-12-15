@@ -17,7 +17,7 @@ from sklearn.decomposition import PCA, TruncatedSVD
 from sklearn.linear_model import Ridge
 from sklearn.model_selection import KFold, ShuffleSplit
 
-from nirs4all.operators.transforms import Detrend, SavitzkyGolay
+from nirs4all.operators.transforms import SavitzkyGolay
 from nirs4all.operators.transforms import StandardNormalVariate as SNV
 
 from ._registry import PipelineCase, register
@@ -105,7 +105,7 @@ register(
 def _factory_feature_augmentation_replace() -> list[Any]:
     return [
         {
-            "feature_augmentation": [SNV, FirstDerivative, Detrend],
+            "feature_augmentation": [SNV, FirstDerivative, roles.Detrend],
             "action": "replace",
         },
         ShuffleSplit(n_splits=3, random_state=42),

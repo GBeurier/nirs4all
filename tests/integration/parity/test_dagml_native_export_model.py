@@ -32,6 +32,7 @@ from pathlib import Path
 import joblib
 import numpy as np
 import pytest
+from n4m import roles
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.model_selection import KFold
 from sklearn.preprocessing import MinMaxScaler
@@ -213,7 +214,6 @@ def test_branch_run_refuses_without_legacy_refit(tmp_path: Path, monkeypatch: py
     even WITH a native dir the native single-artifact export is NOT applicable → the default path refuses."""
     from sklearn.linear_model import Ridge
 
-    from nirs4all.operators.transforms import MultiplicativeScatterCorrection as MSC
 
     results_root = tmp_path / "results"
     # Two duplication branches (LIST-of-lists form, each with its own model) → merge predictions → a Ridge
@@ -224,7 +224,7 @@ def test_branch_run_refuses_without_legacy_refit(tmp_path: Path, monkeypatch: py
         {
             "branch": [
                 [SNV(), {"model": PLSRegression(n_components=5)}],
-                [MSC(), {"model": PLSRegression(n_components=5)}],
+                [roles.MSC(), {"model": PLSRegression(n_components=5)}],
             ]
         },
         {"merge": "predictions"},

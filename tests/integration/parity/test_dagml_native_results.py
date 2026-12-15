@@ -23,6 +23,7 @@ from types import SimpleNamespace
 
 import numpy as np
 import pytest
+from n4m import roles
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.model_selection import KFold
 from sklearn.preprocessing import MinMaxScaler
@@ -469,7 +470,6 @@ def test_native_results_stacking_replay_manifest(tmp_path: Path) -> None:
     """A native stacking run persists the base/meta artifact order needed for raw-X bundle replay."""
     from sklearn.linear_model import Ridge
 
-    from nirs4all.operators.transforms import MultiplicativeScatterCorrection as MSC
 
     results_root = tmp_path / "results"
     pipeline = [
@@ -477,7 +477,7 @@ def test_native_results_stacking_replay_manifest(tmp_path: Path) -> None:
         {
             "branch": [
                 [SNV(), {"model": PLSRegression(n_components=5)}],
-                [MSC(), {"model": PLSRegression(n_components=5)}],
+                [roles.MSC(), {"model": PLSRegression(n_components=5)}],
             ]
         },
         {"merge": "predictions"},

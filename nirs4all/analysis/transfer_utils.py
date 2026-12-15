@@ -16,10 +16,7 @@ from typing import Any
 
 import numpy as np
 
-from nirs4all.operators.transforms import Detrend, IdentityTransformer, MultiplicativeScatterCorrection, RobustStandardNormalVariate, SavitzkyGolay, StandardNormalVariate, Wavelet
-from nirs4all.operators.transforms.nirs import (
-    ExtendedMultiplicativeScatterCorrection as EMSC,
-)
+from nirs4all.operators.transforms import ExtendedMultiplicativeScatterCorrection, IdentityTransformer, SavitzkyGolay, StandardNormalVariate, Wavelet
 
 # Type alias for preprocessing items (object or string)
 PreprocessingItem = Any | str | None
@@ -191,8 +188,8 @@ def get_base_preprocessings() -> dict[str, Any]:
 
     return {
         "snv": StandardNormalVariate(),
-        "rsnv": RobustStandardNormalVariate(),
-        "msc": MultiplicativeScatterCorrection(scale=False),
+        "rsnv": roles.RNV(),
+        "msc": roles.MSC(),
         "savgol": SavitzkyGolay(window_length=11, polyorder=3),
         "savgol_15": SavitzkyGolay(window_length=15, polyorder=3),
         "d1": roles.FirstDerivative(),
@@ -201,10 +198,10 @@ def get_base_preprocessings() -> dict[str, Any]:
         "savgol_d2": SavitzkyGolay(window_length=11, polyorder=3, deriv=2),
         "savgol15_d1": SavitzkyGolay(window_length=15, polyorder=3, deriv=1),
         "haar": roles.Haar(),
-        "detrend": Detrend(),
+        "detrend": roles.Detrend(),
         "gaussian": roles.Gaussian(order=1, sigma=2),
         "gaussian2": roles.Gaussian(order=2, sigma=2),
-        "emsc": EMSC(),
+        "emsc": ExtendedMultiplicativeScatterCorrection(),
         "area_norm": roles.AreaNormalization(),
         "wav_sym5": Wavelet("sym5"),
         "wav_coif3": Wavelet("coif3"),

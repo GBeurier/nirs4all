@@ -28,6 +28,7 @@ Difficulty: ★★★★☆
 # Standard library imports
 import argparse
 
+from n4m import roles
 from n4m.roles import FirstDerivative
 
 # Third-party imports
@@ -36,7 +37,6 @@ from sklearn.model_selection import ShuffleSplit
 from sklearn.preprocessing import MinMaxScaler
 
 # NIRS4All imports
-from nirs4all.operators.transforms import MultiplicativeScatterCorrection as MSC
 from nirs4all.operators.transforms import StandardNormalVariate as SNV
 
 # Parse command-line arguments
@@ -286,7 +286,7 @@ pipeline_season = [
             "spring": [SNV()],
             "summer": [SNV(), FirstDerivative()],
             "fall": [SNV()],
-            "winter": [MSC()],
+            "winter": [roles.MSC()],
         }
     }},
     {"merge": "concat"},
@@ -335,7 +335,7 @@ pipeline_complex = [
             "lab_equipment": ["L001", "L002", "L003"],
         },
         "steps": {
-            "old_portable": [SNV(), FirstDerivative(), MSC()],  # Heavy processing
+            "old_portable": [SNV(), FirstDerivative(), roles.MSC()],  # Heavy processing
             "new_portable": [SNV(), FirstDerivative()],          # Medium
             "lab_equipment": [SNV()],                             # Minimal
         }

@@ -8,6 +8,7 @@ Tests basic sklearn models training based on Q1/Q2 examples using synthetic data
 import matplotlib.pyplot as plt
 import numpy as np
 import pytest
+from n4m import roles
 from n4m.roles import FirstDerivative, Gaussian
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.ensemble import GradientBoostingRegressor, RandomForestRegressor
@@ -19,7 +20,7 @@ from sklearn.svm import SVR
 
 from nirs4all.data import DatasetConfigs
 from nirs4all.data.predictions import Predictions
-from nirs4all.operators.transforms import Detrend, MultiplicativeScatterCorrection, StandardNormalVariate
+from nirs4all.operators.transforms import StandardNormalVariate
 from nirs4all.pipeline import PipelineConfigs, PipelineRunner
 from nirs4all.visualization.predictions import PredictionAnalyzer
 from tests.fixtures.data_generators import TestDataManager
@@ -71,7 +72,7 @@ class TestBasicPipelineIntegration:
 
         pipeline = [
             MinMaxScaler(feature_range=(0.1, 0.8)),
-            MultiplicativeScatterCorrection(),
+            roles.MSC(),
             ShuffleSplit(n_splits=2, random_state=42),
             {"y_processing": MinMaxScaler()},
             {"model": PLSRegression(n_components=10)},
@@ -104,7 +105,7 @@ class TestBasicPipelineIntegration:
         # Test various preprocessing steps
         pipeline = [
             StandardScaler(),
-            Detrend(),
+            roles.Detrend(),
             Gaussian(),
             ShuffleSplit(n_splits=2, test_size=0.25, random_state=42),
             {"model": PLSRegression(n_components=8)},
@@ -129,7 +130,7 @@ class TestBasicPipelineIntegration:
         dataset_folder = str(test_data_manager.get_temp_directory() / "regression")
 
         list_of_preprocessors = [
-            Detrend, FirstDerivative, Gaussian, StandardNormalVariate
+            roles.Detrend, FirstDerivative, Gaussian, StandardNormalVariate
         ]
 
         pipeline = [

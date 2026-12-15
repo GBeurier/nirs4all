@@ -9,6 +9,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+from n4m import roles
 from n4m.roles import FirstDerivative, Gaussian
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.ensemble import GradientBoostingRegressor, RandomForestClassifier, RandomForestRegressor
@@ -19,7 +20,7 @@ from sklearn.svm import SVR
 
 from nirs4all.data import DatasetConfigs
 from nirs4all.data.predictions import Predictions
-from nirs4all.operators.transforms import Detrend, MultiplicativeScatterCorrection, SavitzkyGolay, StandardNormalVariate
+from nirs4all.operators.transforms import SavitzkyGolay, StandardNormalVariate
 from nirs4all.operators.transforms.targets import RangeDiscretizer
 from nirs4all.pipeline import PipelineConfigs, PipelineRunner
 from nirs4all.visualization.predictions import PredictionAnalyzer
@@ -46,7 +47,7 @@ class TestNirs4allIntegration:
         dataset_folder = str(test_data_manager.get_temp_directory() / "regression")
 
         # Q1-style pipeline with preprocessing and multiple models
-        list_of_preprocessors = [Detrend, FirstDerivative, Gaussian, StandardNormalVariate]
+        list_of_preprocessors = [roles.Detrend, FirstDerivative, Gaussian, StandardNormalVariate]
 
         pipeline = [
             MinMaxScaler(),
@@ -88,7 +89,7 @@ class TestNirs4allIntegration:
 
         pipeline = [
             MinMaxScaler(feature_range=(0.1, 0.8)),
-            MultiplicativeScatterCorrection(),
+            roles.MSC(),
             ShuffleSplit(n_splits=1, random_state=42),
             {"y_processing": MinMaxScaler()},
             {"model": PLSRegression(6)},
@@ -117,7 +118,7 @@ class TestNirs4allIntegration:
 
         # Test individual transformations
         transformations = [
-            Detrend(),
+            roles.Detrend(),
             FirstDerivative(),
             Gaussian(),
             StandardNormalVariate(),
@@ -176,7 +177,7 @@ class TestNirs4allIntegration:
 
         pipeline = [
             MinMaxScaler(),
-            {"feature_augmentation": [Detrend, Gaussian]},
+            {"feature_augmentation": [roles.Detrend, Gaussian]},
             ShuffleSplit(n_splits=1, test_size=0.25, random_state=42),
             {"model": RandomForestClassifier(max_depth=5, random_state=42)},
         ]
@@ -208,7 +209,7 @@ class TestNirs4allIntegration:
         pipeline = [
             MinMaxScaler(feature_range=(0.1, 0.8)),
             {"feature_augmentation": [
-                MultiplicativeScatterCorrection(),
+                roles.MSC(),
                 Gaussian(),
             ]},
             ShuffleSplit(n_splits=1, random_state=42),
@@ -325,7 +326,7 @@ class TestNirs4allIntegration:
         pipeline = [
             MinMaxScaler(),
             {"feature_augmentation": {
-                "_or_": [Detrend, FirstDerivative, Gaussian, StandardNormalVariate],
+                "_or_": [roles.Detrend, FirstDerivative, Gaussian, StandardNormalVariate],
                 "pick": (1, 2),
                 "count": 2
             }},

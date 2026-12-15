@@ -15,11 +15,11 @@ from __future__ import annotations
 
 from typing import Any
 
+from n4m import roles
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.model_selection import ShuffleSplit
 
 from nirs4all.operators.filters import XOutlierFilter, YOutlierFilter
-from nirs4all.operators.transforms import MultiplicativeScatterCorrection as MSC
 from nirs4all.operators.transforms import StandardNormalVariate as SNV
 
 from ._registry import PipelineCase, register
@@ -194,7 +194,7 @@ register(
 def _factory_preprocessing_explicit() -> list[Any]:
     return [
         {"preprocessing": SNV()},
-        {"preprocessing": MSC()},
+        {"preprocessing": roles.MSC()},
         ShuffleSplit(n_splits=3, random_state=42),
         {"model": PLSRegression(n_components=10)},
     ]

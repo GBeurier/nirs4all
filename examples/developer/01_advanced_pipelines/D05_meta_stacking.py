@@ -28,6 +28,7 @@ Difficulty: ★★★★★
 # Standard library imports
 import argparse
 
+from n4m import roles
 from n4m.roles import FirstDerivative
 
 # Third-party imports
@@ -40,7 +41,6 @@ from sklearn.preprocessing import MinMaxScaler
 
 # NIRS4All imports
 import nirs4all
-from nirs4all.operators.transforms import MultiplicativeScatterCorrection as MSC
 from nirs4all.operators.transforms import StandardNormalVariate as SNV
 from nirs4all.sklearn import NIRSPipeline
 
@@ -95,7 +95,7 @@ pipeline_basic = [
     # Level 1: Base models
     {"branch": {
         "pls": [SNV(), PLSRegression(n_components=5)],
-        "rf": [MSC(), RandomForestRegressor(n_estimators=50, random_state=42)],
+        "rf": [roles.MSC(), RandomForestRegressor(n_estimators=50, random_state=42)],
         "ridge": [FirstDerivative(), Ridge(alpha=1.0)],
     }},
 
@@ -191,7 +191,7 @@ pipeline_cross = [
     # Preprocessing branches
     {"branch": {
         "snv_path": [SNV(), PLSRegression(n_components=5)],
-        "msc_path": [MSC(), PLSRegression(n_components=5)],
+        "msc_path": [roles.MSC(), PLSRegression(n_components=5)],
     }},
 
     # Merge predictions from all branches for stacking
@@ -281,7 +281,7 @@ pipeline_3level = [
     {"branch": {
         "pls5": [SNV(), PLSRegression(n_components=5)],
         "pls10": [SNV(), PLSRegression(n_components=10)],
-        "rf": [MSC(), RandomForestRegressor(n_estimators=5, random_state=42)],
+        "rf": [roles.MSC(), RandomForestRegressor(n_estimators=5, random_state=42)],
         "gbm": [FirstDerivative(), GradientBoostingRegressor(n_estimators=5, random_state=42)],
     }},
     {"merge": "predictions"},
@@ -422,8 +422,8 @@ pipeline_heterogeneous = [
         "elastic": [SNV(), ElasticNet(alpha=0.1, l1_ratio=0.5)],
 
         # Tree models
-        "rf": [MSC(), RandomForestRegressor(n_estimators=5, random_state=42)],
-        "gbm": [MSC(), GradientBoostingRegressor(n_estimators=5, random_state=42)],
+        "rf": [roles.MSC(), RandomForestRegressor(n_estimators=5, random_state=42)],
+        "gbm": [roles.MSC(), GradientBoostingRegressor(n_estimators=5, random_state=42)],
     }},
     {"merge": "predictions"},
 

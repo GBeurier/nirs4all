@@ -32,6 +32,7 @@ Difficulty: ★★★★☆
 # Standard library imports
 import argparse
 
+from n4m import roles
 from n4m.roles import FirstDerivative
 
 # Third-party imports
@@ -42,7 +43,6 @@ from sklearn.preprocessing import MinMaxScaler, StandardScaler
 
 # NIRS4All imports
 import nirs4all
-from nirs4all.operators.transforms import MultiplicativeScatterCorrection as MSC
 from nirs4all.operators.transforms import SavitzkyGolay
 from nirs4all.operators.transforms import StandardNormalVariate as SNV
 
@@ -137,7 +137,7 @@ pipeline_source_branch = [
         "by_source": True,
         "steps": {
             "main": [SNV(), MinMaxScaler()],  # Main spectral source
-            "auxiliary": [MSC(), StandardScaler()],  # Could be another source
+            "auxiliary": [roles.MSC(), StandardScaler()],  # Could be another source
         }
     }},
     PLSRegression(n_components=5),
@@ -173,7 +173,7 @@ pipeline_merge_sources = [
         "by_source": True,
         "steps": {
             "nir": [SNV(), FirstDerivative()],
-            "raman": [MSC(), SavitzkyGolay(window_length=11, polyorder=2)],
+            "raman": [roles.MSC(), SavitzkyGolay(window_length=11, polyorder=2)],
         }
     }},
     {"merge": {"sources": "concat"}},  # Combine horizontally (unified syntax)
@@ -243,7 +243,7 @@ pipeline_hybrid = [
         "by_source": True,
         "steps": {
             "nir": [SNV()],
-            "raman": [MSC()],
+            "raman": [roles.MSC()],
         }
     }},
     {"merge": {"sources": "concat"}},
@@ -281,7 +281,7 @@ pipeline_weighted = [
         "by_source": True,
         "steps": {
             "nir": [SNV()],
-            "raman": [MSC()],
+            "raman": [roles.MSC()],
         }
     }},
     {"merge": {
@@ -318,7 +318,7 @@ pipeline_selective = [
         "by_source": True,
         "steps": {
             "nir": [SNV()],
-            "raman": [MSC()],
+            "raman": [roles.MSC()],
             "markers": [StandardScaler()],
         }
     }},

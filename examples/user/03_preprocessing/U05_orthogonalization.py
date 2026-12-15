@@ -12,11 +12,10 @@ by focusing on relevant spectral variation.
 """
 
 import numpy as np
+from n4m import roles
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.model_selection import cross_val_score
 from sklearn.preprocessing import StandardScaler
-
-from nirs4all.operators.transforms import EPO, OSC
 
 print("=" * 80)
 print("Orthogonal Signal Correction (OSC) and EPO Examples")
@@ -49,12 +48,9 @@ print(f"X range: [{X.min():.2f}, {X.max():.2f}]")
 
 # Apply OSC with 2 orthogonal components
 print("\nApplying OSC(n_components=2)...")
-osc = OSC(n_components=2, scale=True)
+osc = roles.OSC(n_components=2, scale=True)
 X_filtered = osc.fit_transform(X, y)
 
-print(f"Orthogonal weights shape: {osc.W_ortho_.shape}")
-print(f"Orthogonal loadings shape: {osc.P_ortho_.shape}")
-print(f"Actual components extracted: {osc.n_components_}")
 
 # Measure Y-correlation before and after
 corr_before = np.corrcoef(X.mean(axis=1), y)[0, 1]
@@ -83,7 +79,7 @@ from sklearn.pipeline import Pipeline
 pipeline_no_osc = Pipeline([("scaler", StandardScaler()), ("pls", PLSRegression(n_components=10))])
 
 # Pipeline with OSC
-pipeline_with_osc = Pipeline([("osc", OSC(n_components=2)), ("scaler", StandardScaler()), ("pls", PLSRegression(n_components=10))])
+pipeline_with_osc = Pipeline([("osc", roles.OSC(n_components=2)), ("scaler", StandardScaler()), ("pls", PLSRegression(n_components=10))])
 
 # Cross-validation
 print("\nCross-validation (5-fold, negative MSE):")
@@ -135,7 +131,7 @@ print(f"\nCorrelation with temperature (first feature): {temp_corr_before:.4f}")
 
 # Apply EPO to remove temperature effect
 print("\nApplying EPO to remove temperature effect...")
-epo = EPO(scale=True)
+epo = roles.EPO(differences="design", scale=True)
 X_epo_filtered = epo.fit_transform(X, temperature)
 
 # Measure correlation after EPO
@@ -161,11 +157,11 @@ print("=" * 80)
 print("\nCombining EPO (external parameter removal) and OSC (Y-orthogonal removal)")
 
 # First apply EPO to remove temperature
-epo = EPO()
+epo = roles.EPO(differences="design")
 X_epo = epo.fit_transform(X, temperature)
 
 # Then apply OSC to remove remaining Y-orthogonal variation
-osc = OSC(n_components=2)
+osc = roles.OSC(n_components=2)
 X_final = osc.fit_transform(X_epo, true_property)
 
 print("\nData transformation:")
@@ -193,7 +189,7 @@ component_range = [1, 2, 3, 5, 10]
 print("\nTesting OSC with different numbers of components:")
 
 for n_comp in component_range:
-    osc = OSC(n_components=n_comp)
+    osc = roles.OSC(n_components=n_comp)
     X_osc = osc.fit_transform(X, true_property)
 
     # Measure Y-correlation preservation

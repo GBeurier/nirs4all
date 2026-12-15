@@ -28,6 +28,7 @@ import argparse
 from typing import Any
 
 import matplotlib.pyplot as plt
+from n4m import roles
 from n4m.roles import Gaussian, Haar
 
 # Third-party imports
@@ -38,7 +39,7 @@ from sklearn.preprocessing import MinMaxScaler
 
 # NIRS4All imports
 import nirs4all
-from nirs4all.operators.transforms import MultiplicativeScatterCorrection, SavitzkyGolay, StandardNormalVariate
+from nirs4all.operators.transforms import SavitzkyGolay, StandardNormalVariate
 from nirs4all.visualization.predictions import PredictionAnalyzer
 
 # Parse command-line arguments
@@ -61,7 +62,7 @@ pipeline = [
 
     # Feature augmentation with preprocessing combinations
     {"feature_augmentation": [
-        MultiplicativeScatterCorrection,
+        roles.MSC,
         Gaussian,
         StandardNormalVariate,
         SavitzkyGolay,

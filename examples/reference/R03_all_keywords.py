@@ -7,6 +7,7 @@ ranked OOF predictions and the processed derivative features of branch 2.
 import argparse
 
 import numpy as np
+from n4m import roles
 from n4m.roles import FirstDerivative
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.decomposition import PCA, TruncatedSVD
@@ -20,7 +21,6 @@ from nirs4all.data.config import DatasetConfigs
 from nirs4all.operators.filters import YOutlierFilter
 from nirs4all.operators.models import MetaModel
 from nirs4all.operators.models.meta import CoverageStrategy, StackingConfig
-from nirs4all.operators.transforms import MultiplicativeScatterCorrection as MSC
 from nirs4all.operators.transforms import StandardNormalVariate as SNV
 
 parser = argparse.ArgumentParser(description="R03 keyword integration checks")
@@ -99,7 +99,7 @@ complex_pipeline = [
 
             # Branch 1: Random Forest with smoothed spectra
             "rf_smoothed": [
-                MSC(),
+                roles.MSC(),
                 {"name": "RF_Smoothed", "model": RandomForestRegressor(
                     n_estimators=10,
                     max_depth=5,

@@ -26,6 +26,7 @@ Difficulty: ★★★☆☆
 # Standard library imports
 import argparse
 
+from n4m import roles
 from n4m.roles import FirstDerivative, Gaussian, SecondDerivative
 
 # Third-party imports
@@ -35,7 +36,7 @@ from sklearn.preprocessing import MinMaxScaler
 
 # NIRS4All imports
 import nirs4all
-from nirs4all.operators.transforms import Detrend, MultiplicativeScatterCorrection, SavitzkyGolay, StandardNormalVariate
+from nirs4all.operators.transforms import SavitzkyGolay, StandardNormalVariate
 
 # Parse command-line arguments
 parser = argparse.ArgumentParser(description='U02 Feature Augmentation Example')
@@ -204,8 +205,8 @@ result_search = nirs4all.run(
         # Stage 1: Scatter correction options (extend)
         {"feature_augmentation": [
             StandardNormalVariate,
-            MultiplicativeScatterCorrection,
-            Detrend,
+            roles.MSC,
+            roles.Detrend,
         ], "action": "extend"},
     
         # Stage 2: Add derivative options (add - keep scatter-only as baseline)

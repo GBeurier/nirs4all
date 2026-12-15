@@ -19,6 +19,7 @@ import tempfile
 from pathlib import Path
 
 import numpy as np
+from n4m import roles
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.linear_model import Ridge
 from sklearn.model_selection import KFold
@@ -28,7 +29,7 @@ import nirs4all
 from nirs4all.api.result import RunResult
 from nirs4all.data.dataset import SpectroDataset
 from nirs4all.operators.models import ResidualModel
-from nirs4all.operators.transforms import MSC, SNV, SavitzkyGolay
+from nirs4all.operators.transforms import SNV, SavitzkyGolay
 
 
 def main() -> None:
@@ -75,7 +76,7 @@ def main() -> None:
         KFold(n_splits=3, shuffle=True, random_state=17),
         {"branch": {
             "pls": [SNV(), {"model": PLSRegression(n_components=3)}],
-            "ridge": [MSC(), {"model": Ridge(alpha=1.0)}],
+            "ridge": [roles.MSC(), {"model": Ridge(alpha=1.0)}],
         }},
         {"merge": "predictions"},
         {"model": Ridge(alpha=0.1)},

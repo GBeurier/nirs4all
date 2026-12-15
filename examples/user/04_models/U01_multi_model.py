@@ -26,6 +26,7 @@ Difficulty: ★★☆☆☆
 # Standard library imports
 import argparse
 
+from n4m import roles
 from n4m.roles import FirstDerivative
 
 # Third-party imports
@@ -238,10 +239,6 @@ Combine feature_augmentation with multiple models to find
 the best preprocessing + model combination.
 """)
 
-from nirs4all.operators.transforms import (
-    Detrend,
-    MultiplicativeScatterCorrection,
-)
 
 result_combined = nirs4all.run(
     engine="dag-ml",
@@ -249,8 +246,8 @@ result_combined = nirs4all.run(
         # Explore preprocessing options
         {"feature_augmentation": [
             StandardNormalVariate,
-            MultiplicativeScatterCorrection,
-            Detrend,
+            roles.MSC,
+            roles.Detrend,
             FirstDerivative,
         ], "action": "extend"},
     

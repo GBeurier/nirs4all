@@ -10,6 +10,7 @@ from typing import Any
 
 import numpy as np
 import polars as pl
+from n4m import roles
 from n4m.roles import FirstDerivative
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.linear_model import Ridge
@@ -18,7 +19,6 @@ from sklearn.model_selection import KFold
 
 import nirs4all
 from nirs4all.data.config import DatasetConfigs
-from nirs4all.operators.transforms import MultiplicativeScatterCorrection as MSC
 from nirs4all.operators.transforms import StandardNormalVariate as SNV
 from nirs4all.pipeline.dagml.identity import mint_identity
 from tests.integration.parity._datasets import dataset_path
@@ -60,7 +60,7 @@ def _pipeline() -> list[Any]:
         {
             "branch": [
                 [SNV(), {"model": PLSRegression(n_components=8)}],
-                [MSC(), {"model": PLSRegression(n_components=8)}],
+                [roles.MSC(), {"model": PLSRegression(n_components=8)}],
                 [FirstDerivative(), {"model": PLSRegression(n_components=8)}],
             ]
         },
@@ -90,7 +90,7 @@ def _pipeline_contract() -> dict[str, Any]:
             {
                 "branch": [
                     [{"class": "nirs4all.operators.transforms.StandardNormalVariate"}, {"model": {"class": "sklearn.cross_decomposition.PLSRegression", "params": {"n_components": 8}}}],
-                    [{"class": "nirs4all.operators.transforms.MultiplicativeScatterCorrection"}, {"model": {"class": "sklearn.cross_decomposition.PLSRegression", "params": {"n_components": 8}}}],
+                    [{"class": "n4m:preprocessing.scatter.msc"}, {"model": {"class": "sklearn.cross_decomposition.PLSRegression", "params": {"n_components": 8}}}],
                     [{"class": "n4m:preprocessing.derivatives.first_derivative"}, {"model": {"class": "sklearn.cross_decomposition.PLSRegression", "params": {"n_components": 8}}}],
                 ]
             },
@@ -107,12 +107,12 @@ def _load_multi_dataset() -> Any:
 def _branch_specs(pipeline_contract: dict[str, Any]) -> list[dict[str, Any]]:
     transform_factories: dict[str, Callable[[], Any]] = {
         "nirs4all.operators.transforms.StandardNormalVariate": SNV,
-        "nirs4all.operators.transforms.MultiplicativeScatterCorrection": MSC,
+        "n4m:preprocessing.scatter.msc": roles.MSC,
         "n4m:preprocessing.derivatives.first_derivative": FirstDerivative,
     }
     short_names = {
         "nirs4all.operators.transforms.StandardNormalVariate": "SNV",
-        "nirs4all.operators.transforms.MultiplicativeScatterCorrection": "MSC",
+        "n4m:preprocessing.scatter.msc": "MSC",
         "n4m:preprocessing.derivatives.first_derivative": "FirstDerivative",
     }
     specs: list[dict[str, Any]] = []

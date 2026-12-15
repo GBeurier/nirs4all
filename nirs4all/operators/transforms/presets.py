@@ -23,10 +23,10 @@ def nicon_set():
         roles.Gaussian(order=2, sigma=1),
         roles.Gaussian(order=0, sigma=2),
         pp.StandardNormalVariate(),
-        pp.MultiplicativeScatterCorrection(scale=False),
-        pp.Detrend(),
-        pp.Derivate(1, 2),
-        pp.Derivate(2, 1),
+        roles.MSC(),
+        roles.Detrend(),
+        roles.Derivate(order=1, delta=2),
+        roles.Derivate(order=2, delta=1),
         pp.Wavelet("haar"),
     ]
 
@@ -35,11 +35,11 @@ def decon_set():
 
     return [
         pp.IdentityTransformer(),
-        pp.Detrend(),
-        pp.MultiplicativeScatterCorrection(scale=False),
-        pp.Derivate(1, 1),
-        pp.Derivate(2, 1),
-        pp.Derivate(2, 2),
+        roles.Detrend(),
+        roles.MSC(),
+        roles.Derivate(order=1, delta=1),
+        roles.Derivate(order=2, delta=1),
+        roles.Derivate(order=2, delta=2),
         pp.StandardNormalVariate(),
         [pp.StandardNormalVariate(), pp.SavitzkyGolay()],
         [pp.StandardNormalVariate(), roles.Gaussian(order=1, sigma=2)],
@@ -48,8 +48,8 @@ def decon_set():
         pp.SavitzkyGolay(),
         [pp.SavitzkyGolay(), roles.Gaussian(order=1, sigma=2)],
         [pp.SavitzkyGolay(), roles.Gaussian(order=2, sigma=1)],
-        [pp.SavitzkyGolay(), pp.Derivate(2, 1)],
-        [pp.SavitzkyGolay(), pp.Derivate(1, 2)],
+        [pp.SavitzkyGolay(), roles.Derivate(order=2, delta=1)],
+        [pp.SavitzkyGolay(), roles.Derivate(order=1, delta=2)],
         roles.Gaussian(order=1, sigma=2),
         [roles.Gaussian(order=1, sigma=2), pp.SavitzkyGolay()],
         roles.Gaussian(order=2, sigma=1),
@@ -63,7 +63,7 @@ def senseen_set():
 
     return [
         pp.StandardNormalVariate(),
-        pp.MultiplicativeScatterCorrection(scale=False),
+        roles.MSC(),
         pp.SavitzkyGolay(),
         roles.Gaussian(order=1, sigma=2),
         roles.Gaussian(order=2, sigma=1),
@@ -90,11 +90,11 @@ def transf_set():
         roles.Gaussian(order=2, sigma=1),
         pp.Wavelet("haar"),
         pp.Wavelet("coif3"),
-        pp.Detrend(),
-        pp.MultiplicativeScatterCorrection(scale=False),
-        pp.Derivate(1, 1),
-        pp.Derivate(2, 1),
-        pp.Derivate(2, 2),
+        roles.Detrend(),
+        roles.MSC(),
+        roles.Derivate(order=1, delta=1),
+        roles.Derivate(order=2, delta=1),
+        roles.Derivate(order=2, delta=2),
     ]
 
 def special_set():
@@ -102,20 +102,22 @@ def special_set():
 
     return [
         pp.SavitzkyGolay(),
-        pp.MultiplicativeScatterCorrection(scale=False),
+        roles.MSC(),
         pp.StandardNormalVariate(),
         pp.IdentityTransformer(),
-        pp.Detrend(),
+        roles.Detrend(),
         roles.Gaussian(order=1, sigma=2),
         pp.Wavelet("haar"),
     ]
 
 def small_set():
+    from n4m import roles
+
     return [
         pp.StandardNormalVariate(),
         pp.SavitzkyGolay(),
         pp.Wavelet("haar"),
-        pp.Detrend(),
+        roles.Detrend(),
     ]
 
 def dumb_set():
@@ -128,11 +130,11 @@ def dumb_set():
         ("gaussian2", roles.Gaussian(order=2, sigma=1)),
         ("haar", pp.Wavelet("haar")),
         ("coif3", pp.Wavelet("coif3")),
-        ("detrend", pp.Detrend()),
-        ("msc", pp.MultiplicativeScatterCorrection(scale=False)),
-        ("dv1", pp.Derivate(1, 1)),
-        ("dv2", pp.Derivate(2, 1)),
-        ("dv3", pp.Derivate(2, 2)),
+        ("detrend", roles.Detrend()),
+        ("msc", roles.MSC()),
+        ("dv1", roles.Derivate(order=1, delta=1)),
+        ("dv2", roles.Derivate(order=2, delta=1)),
+        ("dv3", roles.Derivate(order=2, delta=2)),
     ]
 
     preprocessings = []
@@ -154,11 +156,11 @@ def dumb_and_dumber_set():
         ("gaussian2", roles.Gaussian(order=2, sigma=1)),
         ("haar", pp.Wavelet("haar")),
         ("coif3", pp.Wavelet("coif3")),
-        # ("detrend", pp.Detrend()),
-        ("msc", pp.MultiplicativeScatterCorrection(scale=False)),
-        ("dv1", pp.Derivate(1, 1)),
-        ("dv2", pp.Derivate(2, 1)),
-        ("dv3", pp.Derivate(2, 2)),
+        # ("detrend", roles.Detrend()),
+        ("msc", roles.MSC()),
+        ("dv1", roles.Derivate(order=1, delta=1)),
+        ("dv2", roles.Derivate(order=2, delta=1)),
+        ("dv3", roles.Derivate(order=2, delta=2)),
     ]
 
     preprocessings = []
@@ -182,11 +184,11 @@ def dumb_set_2D():
         ("gaussian2", roles.Gaussian(order=2, sigma=1)),
         ("haar", pp.Wavelet("haar")),
         ("coif3", pp.Wavelet("coif3")),
-        ("detrend", pp.Detrend()),
-        ("msc", pp.MultiplicativeScatterCorrection(scale=False)),
-        ("dv1", pp.Derivate(1, 1)),
-        ("dv2", pp.Derivate(2, 1)),
-        ("dv3", pp.Derivate(2, 2)),
+        ("detrend", roles.Detrend()),
+        ("msc", roles.MSC()),
+        ("dv1", roles.Derivate(order=1, delta=1)),
+        ("dv2", roles.Derivate(order=2, delta=1)),
+        ("dv3", roles.Derivate(order=2, delta=2)),
     ]
 
     preprocessings = []

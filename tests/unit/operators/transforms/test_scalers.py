@@ -118,30 +118,26 @@ class TestNormalize:
         np.testing.assert_allclose(Xt, (spectra - spectra.min(axis=0)) / np.ptp(spectra, axis=0), atol=1e-10)
 
 class TestDerivate:
-    """Tests for Derivate (nth-order gradient derivative) transform."""
+    """Tests for Derivate (forward derivative) transform."""
 
     def test_output_shape_first_order(self, spectra):
-        from nirs4all.operators.transforms.scalers import Derivate
-        deriv = Derivate(order=1)
+        deriv = roles.Derivate(order=1)
         Xt = deriv.fit_transform(spectra)
-        assert Xt.shape == spectra.shape
+        np.testing.assert_allclose(Xt, np.diff(spectra, axis=1, n=deriv.order))
 
     def test_output_shape_second_order(self, spectra):
-        from nirs4all.operators.transforms.scalers import Derivate
-        deriv = Derivate(order=2)
+        deriv = roles.Derivate(order=2)
         Xt = deriv.fit_transform(spectra)
-        assert Xt.shape == spectra.shape
+        np.testing.assert_allclose(Xt, np.diff(spectra, axis=1, n=deriv.order))
 
     def test_derivative_of_constant_is_zero_interior(self):
-        from nirs4all.operators.transforms.scalers import Derivate
         X = np.ones((4, 30), dtype=np.float64)
-        deriv = Derivate(order=1)
+        deriv = roles.Derivate(order=1)
         Xt = deriv.fit_transform(X)
         np.testing.assert_allclose(Xt[:, 1:-1], 0.0, atol=1e-14)
 
     def test_output_is_finite(self, spectra):
-        from nirs4all.operators.transforms.scalers import Derivate
-        deriv = Derivate(order=1)
+        deriv = roles.Derivate(order=1)
         Xt = deriv.fit_transform(spectra)
         assert np.all(np.isfinite(Xt))
 

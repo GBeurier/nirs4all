@@ -34,7 +34,7 @@ from sklearn.model_selection import ShuffleSplit, StratifiedKFold
 # NIRS4All imports
 from nirs4all.data import DatasetConfigs
 from nirs4all.operators.filters import XOutlierFilter
-from nirs4all.operators.transforms import Detrend, StandardNormalVariate
+from nirs4all.operators.transforms import StandardNormalVariate
 from nirs4all.pipeline import PipelineConfigs, PipelineRunner
 
 # Configuration
@@ -123,7 +123,7 @@ def run_classification_charts():
 
         # Preprocessing
         StandardNormalVariate(),
-        Detrend(),
+        roles.Detrend(),
         "chart_2d",
 
         # Cross-validation (stratified for classification)

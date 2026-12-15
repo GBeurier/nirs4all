@@ -1,6 +1,7 @@
 """Unequal-source witness for the declared DAG early-fusion contract."""
 
 import numpy as np
+from n4m import roles
 from n4m.roles import FirstDerivative
 from sklearn.ensemble import RandomForestRegressor
 from sklearn.linear_model import Ridge
@@ -10,7 +11,6 @@ from sklearn.pipeline import make_pipeline
 
 import nirs4all
 from nirs4all.data import SpectroDataset
-from nirs4all.operators.transforms import MultiplicativeScatterCorrection
 from nirs4all.operators.transforms.scalers import StandardNormalVariate
 from tests import _legacy_oracle
 
@@ -79,7 +79,7 @@ def test_distinct_source_concat_lowering_assembles_three_sources_once(tmp_path):
     rng = np.random.default_rng(1192)
     blocks = [rng.normal(size=(48, width)).astype(np.float32) + index * 4 for index, width in enumerate((7, 5, 6))]
     target = blocks[0][:, 0] - 3 * blocks[1][:, 1] + 2 * blocks[2][:, 2]
-    source_steps = {"source_2": [FirstDerivative()], "source_0": [StandardNormalVariate()], "source_1": [MultiplicativeScatterCorrection()]}
+    source_steps = {"source_2": [FirstDerivative()], "source_0": [StandardNormalVariate()], "source_1": [roles.MSC()]}
     names = ["source_0", "source_1", "source_2"]
     metadata = _source_preprocessing_metadata(source_steps, {"source_order": names, "source_ids": ["src0", "src1", "src2"]})
     assert [source["source_name"] for source in metadata["sources"]] == names
@@ -126,7 +126,7 @@ def test_distinct_source_final_captures_upstream_prefix_and_cold_replay(tmp_path
     dataset.add_samples([block[:36] for block in blocks], {"partition": "train"})
     dataset.add_samples([block[36:] for block in blocks], {"partition": "test"})
     dataset.add_targets(targets)
-    operators = [StandardNormalVariate(), MultiplicativeScatterCorrection(), FirstDerivative()]
+    operators = [StandardNormalVariate(), roles.MSC(), FirstDerivative()]
     prefix = MinMaxScaler(feature_range=(1, 2))
     result = _legacy_oracle.run(
         [prefix, KFold(2, shuffle=True, random_state=17),
@@ -183,7 +183,7 @@ def test_historical_source_concat_requires_its_raw_input_closure(tmp_path):
     from nirs4all.pipeline.analysis.topology import require_legacy_raw_input_closure
     from nirs4all.pipeline.bundle import BundleLoader
 
-    steps = [{"branch": {"by_source": True, "steps": {"source_0": [StandardNormalVariate()], "source_1": [MultiplicativeScatterCorrection()]}}},
+    steps = [{"branch": {"by_source": True, "steps": {"source_0": [StandardNormalVariate()], "source_1": [roles.MSC()]}}},
              {"merge": "concat"}, {"model": Ridge()}]
     with pytest.raises(NotImplementedError, match="source-local raw-input dependency closure was not captured"):
         require_legacy_raw_input_closure(steps, 3, {"branch_id": None})
@@ -237,7 +237,7 @@ def test_source_concat_before_model_branches_refuses_partial_cv_and_final(tmp_pa
     dataset.add_samples([left[24:], right[24:]], {"partition": "test"})
     dataset.add_targets(2 * left[:, 0] - right[:, 0])
     steps = [KFold(2), {"branch": {"by_source": True, "steps": {
-        "source_0": [StandardNormalVariate()], "source_1": [MultiplicativeScatterCorrection()],
+        "source_0": [StandardNormalVariate()], "source_1": [roles.MSC()],
     }}}, {"merge": "concat"}, {"branch": [[Ridge(.2)], [Ridge(3.0)]]}]
     with _legacy_oracle.run(steps, dataset, engine="legacy", workspace_path=tmp_path / "workspace", save_charts=False, verbose=0) as result:
         selected = [row for row in result.predictions.iter_entries()

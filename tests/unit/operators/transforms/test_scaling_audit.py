@@ -2,39 +2,35 @@
 
 import numpy as np
 import pytest
-from n4m import roles
+from n4m import N4MError, roles
 from sklearn.preprocessing import MinMaxScaler
 
 from nirs4all.operators.transforms.feature_selection import CARS
-from nirs4all.operators.transforms.scalers import Derivate, RobustStandardNormalVariate, StandardNormalVariate, derivate
-from nirs4all.operators.transforms.signal_conversion import ToAbsorbance
+from nirs4all.operators.transforms.scalers import StandardNormalVariate
 
 
 @pytest.mark.parametrize("order", [1, 2])
 def test_derivative_uses_wavelength_axis_and_is_batch_invariant(order):
-    """OPO-02: polynomial reference, with the existing gradient edge convention."""
+    """OPO-02: polynomial reference, with the forward difference convention."""
     spacing = 0.25
     wavelengths = np.arange(20) * spacing
     X = np.vstack([wavelengths ** 2 + 10, wavelengths ** 2 - 100, wavelengths ** 2 + 300])
     original = X.copy()
-    operator = Derivate(order=order, delta=spacing)
+    operator = roles.Derivate(order=order, delta=spacing)
     actual = operator.fit_transform(X)
-    expected = 2 * wavelengths if order == 1 else np.full_like(wavelengths, 2.)
-    np.testing.assert_allclose(actual[:, 2:-2], np.broadcast_to(expected[2:-2], actual[:, 2:-2].shape), atol=1e-13)
+    expected = np.diff(X, n=order, axis=1) / spacing ** order
+    np.testing.assert_allclose(actual, expected, atol=1e-13)
     np.testing.assert_allclose(operator.transform(X[1:2]), actual[1:2], atol=1e-13)
     np.testing.assert_allclose(operator.transform(X[::-1]), actual[::-1], atol=1e-13)
     np.testing.assert_array_equal(X, original)
-    np.testing.assert_allclose(derivate(X, order=order, delta=spacing), actual)
 
 
-def test_explicit_sample_axis_derivative_is_available():
+def test_explicit_trajectory_transposes_and_drops_first_observation():
     X = np.arange(6.)[:, None] * np.array([[2., 3., 4.]])
-    expected = np.broadcast_to([2., 3., 4.], X.shape)
-    np.testing.assert_allclose(Derivate(axis=0).fit_transform(X), expected)
-    np.testing.assert_allclose(derivate(X, axis=0), expected)
+    np.testing.assert_allclose(roles.Derivate().fit_transform(X.T).T, np.diff(X, axis=0))
 
 
-@pytest.mark.parametrize("transformer", [StandardNormalVariate, RobustStandardNormalVariate])
+@pytest.mark.parametrize("transformer", [StandardNormalVariate])
 def test_axis_zero_snv_retains_documented_stateless_batch_statistics(transformer):
     """OPO-11: document transductive behavior without changing statistics."""
     training = np.array([[0., 1.], [1., 3.], [2., 5.]])
@@ -105,11 +101,11 @@ def test_cars_constant_target_uses_uniform_sampling():
 def test_absorbance_opt_out_refuses_nonpositive_input(source_type, factor):
     """OPO-16: clipping is explicit; no silent epsilon substitution on opt-out."""
     X = np.array([[-0.2, 0., 0.5]]) * factor
-    with pytest.raises(ValueError, match="Non-positive"):
-        ToAbsorbance(source_type=source_type, clip_negative=False).fit_transform(X)
-    np.testing.assert_allclose(ToAbsorbance(source_type=source_type).fit_transform(X), [[10., 10., -np.log10(0.5)]])
+    with pytest.raises(N4MError):
+        roles.ToAbsorbance(is_percent=factor == 100, clip_negative=False).fit_transform(X)
+    np.testing.assert_allclose(roles.ToAbsorbance(is_percent=factor == 100).fit_transform(X), [[10., 10., -np.log10(0.5)]])
 
 
 def test_absorbance_opt_out_preserves_positive_values_below_epsilon():
     X = np.array([[1e-15, 0.1, 0.5]])
-    np.testing.assert_allclose(ToAbsorbance(clip_negative=False).fit_transform(X), -np.log10(X))
+    np.testing.assert_allclose(roles.ToAbsorbance(clip_negative=False).fit_transform(X), -np.log10(X))

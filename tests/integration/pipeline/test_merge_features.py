@@ -13,13 +13,14 @@ These tests verify the Phase 3 implementation from the branching_concat_merge_de
 
 import numpy as np
 import pytest
+from n4m import roles
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.linear_model import Ridge
 from sklearn.model_selection import ShuffleSplit
 from sklearn.preprocessing import MinMaxScaler, StandardScaler
 
 from nirs4all.data.dataset import SpectroDataset
-from nirs4all.operators.transforms import MultiplicativeScatterCorrection, SavitzkyGolay, StandardNormalVariate
+from nirs4all.operators.transforms import SavitzkyGolay, StandardNormalVariate
 from nirs4all.pipeline.config.pipeline_config import PipelineConfigs
 from nirs4all.pipeline.runner import PipelineRunner
 
@@ -52,7 +53,7 @@ class TestBasicFeatureMerge:
             ShuffleSplit(n_splits=3, test_size=0.2, random_state=42),
             {"branch": [
                 [StandardNormalVariate()],
-                [MultiplicativeScatterCorrection()],
+                [roles.MSC()],
             ]},
             {"merge": "features"},
             {"model": Ridge(alpha=1.0)}
@@ -80,7 +81,7 @@ class TestBasicFeatureMerge:
             ShuffleSplit(n_splits=3, test_size=0.2, random_state=42),
             {"branch": [
                 [StandardNormalVariate()],
-                [MultiplicativeScatterCorrection()],
+                [roles.MSC()],
                 [SavitzkyGolay()],
             ]},
             {"merge": "features"},
@@ -108,7 +109,7 @@ class TestSelectiveBranchMerge:
             ShuffleSplit(n_splits=3, test_size=0.2, random_state=42),
             {"branch": [
                 [StandardNormalVariate()],               # Branch 0
-                [MultiplicativeScatterCorrection()],               # Branch 1
+                [roles.MSC()],               # Branch 1
                 [SavitzkyGolay()],           # Branch 2
             ]},
             {"merge": {"features": [0, 2]}},  # Only branches 0 and 2
@@ -133,7 +134,7 @@ class TestSelectiveBranchMerge:
             ShuffleSplit(n_splits=3, test_size=0.2, random_state=42),
             {"branch": [
                 [StandardNormalVariate()],
-                [MultiplicativeScatterCorrection()],
+                [roles.MSC()],
             ]},
             {"merge": {"features": [0]}},  # Only branch 0
             {"model": Ridge(alpha=1.0)}
@@ -160,7 +161,7 @@ class TestMergeWithPreprocessing:
             ShuffleSplit(n_splits=3, test_size=0.2, random_state=42),
             {"branch": [
                 [StandardNormalVariate(), StandardScaler()],        # Branch 0: SNV + StandardScaler
-                [MultiplicativeScatterCorrection(), MinMaxScaler()],           # Branch 1: MSC + MinMaxScaler
+                [roles.MSC(), MinMaxScaler()],           # Branch 1: MSC + MinMaxScaler
             ]},
             {"merge": "features"},
             {"model": Ridge(alpha=1.0)}
@@ -187,7 +188,7 @@ class TestMergeMetadata:
             ShuffleSplit(n_splits=3, test_size=0.2, random_state=42),
             {"branch": [
                 [StandardNormalVariate()],
-                [MultiplicativeScatterCorrection()],
+                [roles.MSC()],
             ]},
             {"merge": "features"},
             {"model": Ridge(alpha=1.0)}
@@ -221,7 +222,7 @@ class TestMergeShapeHandling:
             ShuffleSplit(n_splits=3, test_size=0.2, random_state=42),
             {"branch": [
                 [StandardNormalVariate()],    # Same output dimension as input
-                [MultiplicativeScatterCorrection()],    # Same output dimension as input
+                [roles.MSC()],    # Same output dimension as input
             ]},
             {"merge": "features"},
             {"model": Ridge(alpha=1.0)}
@@ -246,7 +247,7 @@ class TestMergeModelIntegration:
             ShuffleSplit(n_splits=3, test_size=0.2, random_state=42),
             {"branch": [
                 [StandardNormalVariate()],
-                [MultiplicativeScatterCorrection()],
+                [roles.MSC()],
             ]},
             {"merge": "features"},
             {"model": PLSRegression(n_components=5)}
@@ -269,7 +270,7 @@ class TestMergeModelIntegration:
             ShuffleSplit(n_splits=3, test_size=0.2, random_state=42),
             {"branch": [
                 [StandardNormalVariate()],
-                [MultiplicativeScatterCorrection()],
+                [roles.MSC()],
             ]},
             {"merge": "features"},
             {"model": Ridge(alpha=1.0)},
@@ -330,7 +331,7 @@ class TestMergeEdgeCases:
             ShuffleSplit(n_splits=3, test_size=0.2, random_state=42),
             {"branch": [
                 [StandardNormalVariate()],
-                [MultiplicativeScatterCorrection()],
+                [roles.MSC()],
             ]},
             {"merge": {"features": [0, 5]}},  # Branch 5 doesn't exist
             {"model": Ridge(alpha=1.0)}

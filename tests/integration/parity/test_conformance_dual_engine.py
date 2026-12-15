@@ -38,6 +38,7 @@ from typing import Any, TypedDict
 
 import numpy as np
 import pytest
+from n4m import roles
 
 from . import _conformance_helpers as H
 from ._registry import PipelineCase, all_cases
@@ -725,7 +726,7 @@ def test_dual_engine_conformance(case: PipelineCase, tmp_path: Path) -> None:
         # Require the same CV winner and independently reproduce every value.
         from n4m.roles import FirstDerivative
 
-        from nirs4all.operators.transforms import Detrend, StandardNormalVariate
+        from nirs4all.operators.transforms import StandardNormalVariate
 
         H.assert_same_winner(legacy, dagml, case)
         data = dataset.get_dataset_at(0)
@@ -737,7 +738,7 @@ def test_dual_engine_conformance(case: PipelineCase, tmp_path: Path) -> None:
             xt = data.x(test, layout="2d").astype(dtype)
             transforms = [StandardNormalVariate(), FirstDerivative()]
             if case.name == "generator_or_multistep_pick":
-                transforms.append(Detrend())
+                transforms.append(roles.Detrend())
             for transform in transforms:
                 x = transform.fit_transform(x).astype(dtype)
                 xt = transform.transform(xt).astype(dtype)

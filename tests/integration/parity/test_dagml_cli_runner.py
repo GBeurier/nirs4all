@@ -2220,12 +2220,11 @@ def test_public_run_engine_dagml_osc() -> None:
     train only) and re-applies the stored deflation at fold-val/test. The native OOF (`cv_best_score`) and
     final-test (`best_rmse`) match the direct baseline, proving the supervised signal reaches OSC's fit."""
     import nirs4all
-    from nirs4all.operators.transforms.orthogonalization import OSC
 
     dataset = DatasetConfigs(dataset_path("regression")).get_dataset_at(0)
-    cv_oof, test_rmse = _transform_oof_and_test(dataset, lambda: OSC(n_components=2))
+    cv_oof, test_rmse = _transform_oof_and_test(dataset, lambda: roles.OSC(n_components=2))
 
-    pipeline = [OSC(n_components=2), KFold(n_splits=_N_SPLITS, shuffle=True, random_state=42), {"model": PLSRegression(n_components=5)}]
+    pipeline = [roles.OSC(n_components=2), KFold(n_splits=_N_SPLITS, shuffle=True, random_state=42), {"model": PLSRegression(n_components=5)}]
     result = nirs4all.run(pipeline, dataset_path("regression"), engine="dag-ml")
     assert abs(result.cv_best_score - cv_oof) < 1e-3, (result.cv_best_score, cv_oof)
     assert abs(result.best_rmse - test_rmse) < 1e-3, (result.best_rmse, test_rmse)
@@ -2239,12 +2238,11 @@ def test_public_run_engine_dagml_epo() -> None:
     via sklearn's Pipeline), so it exercises the same supervised-fit path as OSC. The native OOF
     (`cv_best_score`) and final-test (`best_rmse`) match the direct `make_pipeline(EPO, PLS)` baseline."""
     import nirs4all
-    from nirs4all.operators.transforms.orthogonalization import EPO
 
     dataset = DatasetConfigs(dataset_path("regression")).get_dataset_at(0)
-    cv_oof, test_rmse = _transform_oof_and_test(dataset, lambda: EPO())
+    cv_oof, test_rmse = _transform_oof_and_test(dataset, lambda: roles.EPO(differences="design"))
 
-    pipeline = [EPO(), KFold(n_splits=_N_SPLITS, shuffle=True, random_state=42), {"model": PLSRegression(n_components=5)}]
+    pipeline = [roles.EPO(differences="design"), KFold(n_splits=_N_SPLITS, shuffle=True, random_state=42), {"model": PLSRegression(n_components=5)}]
     result = nirs4all.run(pipeline, dataset_path("regression"), engine="dag-ml")
     assert abs(result.cv_best_score - cv_oof) < 1e-3, (result.cv_best_score, cv_oof)
     assert abs(result.best_rmse - test_rmse) < 1e-3, (result.best_rmse, test_rmse)
@@ -4092,7 +4090,6 @@ def test_by_source_branch_detection() -> None:
     No CLI (pure host-side)."""
     from n4m.roles import FirstDerivative
 
-    from nirs4all.operators.transforms import MultiplicativeScatterCorrection as MSC
     from nirs4all.operators.transforms.scalers import StandardNormalVariate
     from nirs4all.pipeline.dagml.run_backend import _detect_by_source_branch, _detect_by_source_distinct_preproc_concat
 
@@ -4138,7 +4135,7 @@ def test_by_source_branch_detection() -> None:
                 "by_source": True,
                 "steps": {
                     "source_0": [StandardNormalVariate()],
-                    "source_1": [MSC()],
+                    "source_1": [roles.MSC()],
                     "source_2": [FirstDerivative()],
                 },
             }
@@ -4426,7 +4423,7 @@ def test_multiple_models_fails_loud() -> None:
     from sklearn.model_selection import ShuffleSplit
     from sklearn.preprocessing import MinMaxScaler
 
-    from nirs4all.operators.transforms import Detrend, SavitzkyGolay, StandardNormalVariate
+    from nirs4all.operators.transforms import SavitzkyGolay, StandardNormalVariate
     from nirs4all.pipeline.dagml.run_backend import run_via_dagml
 
     plain = [
@@ -4444,7 +4441,7 @@ def test_multiple_models_fails_loud() -> None:
     u02 = [
         MinMaxScaler(),
         {"y_processing": MinMaxScaler()},
-        {"feature_augmentation": {"_or_": [Detrend, FirstDerivative, Gaussian, SavitzkyGolay, Haar], "pick": 2, "count": 3}},
+        {"feature_augmentation": {"_or_": [roles.Detrend, FirstDerivative, Gaussian, SavitzkyGolay, Haar], "pick": 2, "count": 3}},
         ShuffleSplit(n_splits=3, test_size=0.25, random_state=42),
         {"name": "PLS-5", "model": PLSRegression(n_components=5)},
         {"name": "PLS-10", "model": PLSRegression(n_components=10)},
@@ -5033,8 +5030,6 @@ def test_public_run_engine_dagml_generator_cartesian_stages() -> None:
     from sklearn.cross_decomposition import PLSRegression as _PLS
 
     import nirs4all
-    from nirs4all.operators.transforms import Detrend
-    from nirs4all.operators.transforms import MultiplicativeScatterCorrection as _MSC
     from nirs4all.operators.transforms import StandardNormalVariate as _SNV
 
     pipeline = _gen_case("generator_cartesian_stages")
@@ -5042,7 +5037,7 @@ def test_public_run_engine_dagml_generator_cartesian_stages() -> None:
     assert result.best_rmse == result.best_rmse, "must run (finite best_rmse), not crash"  # noqa: PLR0124
 
     dataset = DatasetConfigs(dataset_path("regression")).get_dataset_at(0)
-    variants = [([a, b], (lambda: _PLS(n_components=10))) for a, b in product((_SNV, _MSC), (Detrend, FirstDerivative))]
+    variants = [([a, b], (lambda: _PLS(n_components=10))) for a, b in product((_SNV, roles.MSC), (roles.Detrend, FirstDerivative))]
     # `best_rmse` describes the SELECTED variant (the lowest-OOF-CV stage combination), reading its refit
     # final-test RMSE — same model `best_score` describes (RunResult._selected_metric anchors every scalar
     # shortcut on the selected model). For a single-model sweep best_rmse == best_score == that variant's
@@ -5064,8 +5059,6 @@ def test_public_run_engine_dagml_generator_or_with_pick() -> None:
     from sklearn.cross_decomposition import PLSRegression as _PLS
 
     import nirs4all
-    from nirs4all.operators.transforms import Detrend
-    from nirs4all.operators.transforms import MultiplicativeScatterCorrection as _MSC
     from nirs4all.operators.transforms import StandardNormalVariate as _SNV
 
     pipeline = _gen_case("generator_or_with_pick")
@@ -5073,7 +5066,7 @@ def test_public_run_engine_dagml_generator_or_with_pick() -> None:
     assert result.best_rmse == result.best_rmse, "must run (finite best_rmse), not crash"  # noqa: PLR0124
 
     dataset = DatasetConfigs(dataset_path("regression")).get_dataset_at(0)
-    variants = [(list(pair), (lambda: _PLS(n_components=10))) for pair in combinations((_SNV, _MSC, Detrend, FirstDerivative), 2)]
+    variants = [(list(pair), (lambda: _PLS(n_components=10))) for pair in combinations((_SNV, roles.MSC, roles.Detrend, FirstDerivative), 2)]
     # `best_rmse` describes the SELECTED pair (lowest-OOF-CV), reading its refit final-test RMSE — the same
     # model `best_score` describes (RunResult._selected_metric anchors every shortcut on the selected
     # model); for a single-model sweep best_rmse == best_score == that pair's test, agreeing across engines.

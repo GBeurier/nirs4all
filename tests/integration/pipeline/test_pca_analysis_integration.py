@@ -6,11 +6,12 @@ Based on Q9_acp_spread.py example.
 """
 
 import pytest
+from n4m import roles
 from n4m.roles import FirstDerivative, Gaussian, Haar, SecondDerivative
 from sklearn.preprocessing import MinMaxScaler
 
 from nirs4all.data import DatasetConfigs
-from nirs4all.operators.transforms import Detrend, MultiplicativeScatterCorrection, SavitzkyGolay, StandardNormalVariate
+from nirs4all.operators.transforms import SavitzkyGolay, StandardNormalVariate
 from nirs4all.pipeline import PipelineConfigs, PipelineRunner
 from nirs4all.visualization.analysis.transfer import PreprocPCAEvaluator
 from tests.fixtures.data_generators import TestDataManager
@@ -37,8 +38,8 @@ class TestPCAAnalysisIntegration:
         ]
 
         preprocessing_options = [
-            Detrend, FirstDerivative, SecondDerivative, Gaussian,
-            StandardNormalVariate, SavitzkyGolay, Haar, MultiplicativeScatterCorrection
+            roles.Detrend, FirstDerivative, SecondDerivative, Gaussian,
+            StandardNormalVariate, SavitzkyGolay, Haar, roles.MSC
         ]
 
         pipeline = [
@@ -138,7 +139,7 @@ class TestPCAAnalysisIntegration:
 
         pipeline = [
             MinMaxScaler(),
-            {"_or_": [Gaussian, Detrend], "pick": 1, "count": 2},
+            {"_or_": [Gaussian, roles.Detrend], "pick": 1, "count": 2},
         ]
 
         pipeline_config = PipelineConfigs(pipeline, "minimal_pca_test")

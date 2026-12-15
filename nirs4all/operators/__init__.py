@@ -3,22 +3,7 @@ from .filters import (
     SampleFilter,
     YOutlierFilter,
 )
-from .transforms import (
-    CropTransformer,
-    Derivate,
-    Detrend,
-    IdentityTransformer,
-    MultiplicativeScatterCorrection,
-    RobustStandardNormalVariate,
-    SavitzkyGolay,
-    StandardNormalVariate,
-    Wavelet,
-    derivate,
-    detrend,
-    msc,
-    savgol,
-    wavelet_transform,
-)
+from .transforms import CropTransformer, IdentityTransformer, SavitzkyGolay, StandardNormalVariate, Wavelet, savgol, wavelet_transform
 
 __all__ = [
     # Base classes
@@ -30,20 +15,14 @@ __all__ = [
     "YOutlierFilter",
 
     # NIRS transformations
-    "MultiplicativeScatterCorrection",
     "SavitzkyGolay",
     "Wavelet",
-    "msc",
     "savgol",
     "wavelet_transform",
 
     # Scalers
-    "Derivate",
-    "derivate",
 
     # Signal processing
-    "Detrend",
-    "detrend",
 
     # Features
     "CropTransformer",
@@ -51,5 +30,4 @@ __all__ = [
     # Sklearn aliases
     "IdentityTransformer",
     "StandardNormalVariate",
-    "RobustStandardNormalVariate",
 ]

@@ -27,6 +27,7 @@ Difficulty: ★★☆☆☆
 import argparse
 
 import matplotlib.pyplot as plt
+from n4m import roles
 
 # Third-party imports
 from sklearn.discriminant_analysis import StandardScaler
@@ -43,7 +44,7 @@ except ImportError:
 from n4m.roles import FirstDerivative, Haar
 
 import nirs4all
-from nirs4all.operators.transforms import MultiplicativeScatterCorrection, StandardNormalVariate
+from nirs4all.operators.transforms import StandardNormalVariate
 from nirs4all.visualization.predictions import PredictionAnalyzer
 
 # Parse command-line arguments
@@ -73,7 +74,7 @@ pipeline = [
             FirstDerivative,
             StandardNormalVariate,
             Haar,
-            MultiplicativeScatterCorrection
+            roles.MSC
         ]
     },
 

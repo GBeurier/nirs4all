@@ -27,6 +27,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+from n4m import roles
 from n4m.roles import Gaussian
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.ensemble import RandomForestClassifier, RandomForestRegressor
@@ -37,7 +38,6 @@ from sklearn.preprocessing import MinMaxScaler, StandardScaler
 from nirs4all.core.logging import reset_logging
 from nirs4all.data.config import DatasetConfigs
 from nirs4all.data.predictions import Predictions
-from nirs4all.operators.transforms import Detrend
 from nirs4all.pipeline.runner import PipelineRunner
 from tests.fixtures.data_generators import TestDataManager
 
@@ -92,7 +92,7 @@ def complex_pipeline_steps():
     """Complex pipeline with multiple operators."""
     return [
         MinMaxScaler(),
-        {"feature_augmentation": {"_or_": [Detrend, Gaussian], "pick": 1, "count": 2}},
+        {"feature_augmentation": {"_or_": [roles.Detrend, Gaussian], "pick": 1, "count": 2}},
         ShuffleSplit(n_splits=2, test_size=0.3, random_state=42),
         {"y_processing": StandardScaler()},
         {"model": PLSRegression(n_components=3)},
@@ -282,7 +282,7 @@ class TestRunMethod:
 
         pipeline = [
             MinMaxScaler(),
-            Detrend(),
+            roles.Detrend(),
             ShuffleSplit(n_splits=1, test_size=0.3, random_state=42),
             {"model": PLSRegression(n_components=3)}
         ]
@@ -307,7 +307,7 @@ class TestRunMethod:
 
         pipeline = [
             MinMaxScaler(),
-            {"feature_augmentation": {"_or_": [Detrend, Gaussian], "pick": 1, "count": 2}},
+            {"feature_augmentation": {"_or_": [roles.Detrend, Gaussian], "pick": 1, "count": 2}},
             ShuffleSplit(n_splits=1, test_size=0.3, random_state=42),
             {"model": PLSRegression(n_components=3)}
         ]
@@ -681,7 +681,7 @@ class TestIntegration:
 
         pipeline = [
             MinMaxScaler(),
-            {"feature_augmentation": {"_or_": [Detrend, Gaussian], "pick": 1, "count": 2}},
+            {"feature_augmentation": {"_or_": [roles.Detrend, Gaussian], "pick": 1, "count": 2}},
             ShuffleSplit(n_splits=2, test_size=0.3, random_state=42),
             {"y_processing": StandardScaler()},
             {"model": PLSRegression(n_components=3)},
@@ -724,7 +724,7 @@ class TestIntegration:
 
         pipeline = [
             StandardScaler(),
-            {"feature_augmentation": [Detrend, Gaussian]},
+            {"feature_augmentation": [roles.Detrend, Gaussian]},
             ShuffleSplit(n_splits=2, test_size=0.3, random_state=42),
             {"model": RandomForestClassifier(n_estimators=5, random_state=42)}
         ]

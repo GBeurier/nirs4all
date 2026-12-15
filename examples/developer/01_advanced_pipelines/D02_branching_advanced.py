@@ -28,6 +28,7 @@ Difficulty: ★★★★☆
 import argparse
 from pathlib import Path
 
+from n4m import roles
 from n4m.roles import FirstDerivative
 
 # Third-party imports
@@ -37,7 +38,6 @@ from sklearn.preprocessing import MinMaxScaler
 
 # NIRS4All imports
 import nirs4all
-from nirs4all.operators.transforms import MultiplicativeScatterCorrection as MSC
 from nirs4all.operators.transforms import SavitzkyGolay
 from nirs4all.operators.transforms import StandardNormalVariate as SNV
 from nirs4all.visualization.analysis.branch import BranchAnalyzer
@@ -68,7 +68,7 @@ pipeline = [
     ShuffleSplit(n_splits=5, test_size=0.2, random_state=42),
     {"branch": {
         "snv": [SNV(), {"model": PLSRegression(n_components=5)}],
-        "msc": [MSC(), {"model": PLSRegression(n_components=5)}],
+        "msc": [roles.MSC(), {"model": PLSRegression(n_components=5)}],
         "savgol": [SavitzkyGolay(window_length=11, polyorder=2), {"model": PLSRegression(n_components=5)}],
         "derivative": [FirstDerivative(), {"model": PLSRegression(n_components=5)}],
         "snv+derivative": [SNV(), FirstDerivative(), {"model": PLSRegression(n_components=5)}],

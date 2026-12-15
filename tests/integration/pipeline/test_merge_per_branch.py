@@ -12,16 +12,13 @@ These tests verify the Phase 5 implementation from the branching_concat_merge_de
 
 import numpy as np
 import pytest
+from n4m import roles
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.linear_model import LinearRegression, Ridge
 from sklearn.model_selection import ShuffleSplit
-from sklearn.preprocessing import StandardScaler
 
 from nirs4all.data.dataset import SpectroDataset
-from nirs4all.operators.transforms import (
-    MultiplicativeScatterCorrection,
-    StandardNormalVariate,
-)
+from nirs4all.operators.transforms import StandardNormalVariate
 from nirs4all.pipeline.config.pipeline_config import PipelineConfigs
 from nirs4all.pipeline.runner import PipelineRunner
 
@@ -56,7 +53,7 @@ class TestModelSelectionStrategies:
             ShuffleSplit(n_splits=2, test_size=0.2, random_state=42),
             {"branch": [
                 [StandardNormalVariate(), {"model": PLSRegression(n_components=5)}],
-                [MultiplicativeScatterCorrection(), {"model": Ridge(alpha=1.0)}],
+                [roles.MSC(), {"model": Ridge(alpha=1.0)}],
             ]},
             {"merge": {
                 "predictions": [
@@ -89,7 +86,7 @@ class TestModelSelectionStrategies:
                     {"model": PLSRegression(n_components=5)},
                 ],
                 [
-                    MultiplicativeScatterCorrection(),
+                    roles.MSC(),
                     {"model": Ridge(alpha=1.0)},
                 ],
             ]},
@@ -187,7 +184,7 @@ class TestAggregationStrategies:
                     {"model": PLSRegression(n_components=5)},
                 ],
                 [
-                    MultiplicativeScatterCorrection(),
+                    roles.MSC(),
                     {"model": Ridge(alpha=1.0)},
                 ],
             ]},
@@ -289,7 +286,7 @@ class TestMixedStrategies:
                     {"model": PLSRegression(n_components=5)},
                 ],
                 [
-                    MultiplicativeScatterCorrection(),
+                    roles.MSC(),
                     {"model": Ridge(alpha=0.5)},
                     {"model": Ridge(alpha=1.0)},
                 ],
@@ -511,7 +508,7 @@ class TestEdgeCases:
             ShuffleSplit(n_splits=2, test_size=0.2, random_state=42),
             {"branch": [
                 [StandardNormalVariate(), {"model": PLSRegression(n_components=5)}],
-                [MultiplicativeScatterCorrection(), {"model": Ridge(alpha=1.0)}],
+                [roles.MSC(), {"model": Ridge(alpha=1.0)}],
             ]},
             {"merge": {
                 "predictions": [0, 1],  # Legacy: just branch indices

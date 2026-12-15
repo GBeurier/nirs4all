@@ -36,6 +36,7 @@ Difficulty: ★★★★☆
 # Standard library imports
 import argparse
 
+from n4m import roles
 from n4m.roles import FirstDerivative
 
 # Third-party imports
@@ -45,7 +46,6 @@ from sklearn.preprocessing import MinMaxScaler
 
 # NIRS4All imports
 from nirs4all.operators.filters import YOutlierFilter
-from nirs4all.operators.transforms import MultiplicativeScatterCorrection as MSC
 from nirs4all.operators.transforms import StandardNormalVariate as SNV
 
 # Parse command-line arguments
@@ -278,7 +278,7 @@ pipeline_by_source = [
         "by_source": True,
         "steps": {
             "source_0": [MinMaxScaler(), SNV()],
-            "source_1": [MinMaxScaler(), MSC()],
+            "source_1": [MinMaxScaler(), roles.MSC()],
         }
     }},
     {"merge": {"sources": "concat"}},  # Merge sources horizontally

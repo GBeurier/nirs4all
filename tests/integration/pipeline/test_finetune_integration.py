@@ -7,13 +7,14 @@ Based on Q3_finetune.py example.
 
 import numpy as np
 import pytest
+from n4m import roles
 from n4m.roles import FirstDerivative, Gaussian
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.model_selection import ShuffleSplit
 from sklearn.preprocessing import MinMaxScaler
 
 from nirs4all.data import DatasetConfigs
-from nirs4all.operators.transforms import Detrend, StandardNormalVariate
+from nirs4all.operators.transforms import StandardNormalVariate
 from nirs4all.pipeline import PipelineConfigs, PipelineRunner
 from tests.fixtures.data_generators import TestDataManager
 
@@ -77,7 +78,7 @@ class TestFinetuneIntegration:
 
         dataset_folder = str(test_data_manager.get_temp_directory() / "regression")
 
-        preprocessing_options = [Detrend, FirstDerivative, Gaussian, StandardNormalVariate]
+        preprocessing_options = [roles.Detrend, FirstDerivative, Gaussian, StandardNormalVariate]
 
         pipeline = [
             MinMaxScaler(),

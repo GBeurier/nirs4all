@@ -36,6 +36,7 @@ Difficulty: ★★★★☆
 # Standard library imports
 import argparse
 
+from n4m import roles
 from n4m.roles import FirstDerivative
 
 # Third-party imports
@@ -44,7 +45,6 @@ from sklearn.model_selection import ShuffleSplit
 from sklearn.preprocessing import MinMaxScaler
 
 # NIRS4All imports
-from nirs4all.operators.transforms import MultiplicativeScatterCorrection as MSC
 from nirs4all.operators.transforms import StandardNormalVariate as SNV
 
 # Parse command-line arguments
@@ -110,7 +110,7 @@ pipeline_basic = [
         "by_metadata": "variety",
         "steps": {
             "variety_A": [SNV()],
-            "variety_B": [MSC()],
+            "variety_B": [roles.MSC()],
             "variety_C": [FirstDerivative()],
         }
     }},
@@ -304,7 +304,7 @@ pipeline_combined = [
         "by_metadata": "instrument",
         "steps": {
             "NIR_500": [SNV()],
-            "NIR_700": [MSC()],
+            "NIR_700": [roles.MSC()],
         }
     }},
     {"merge": "concat"},  # Reassemble samples

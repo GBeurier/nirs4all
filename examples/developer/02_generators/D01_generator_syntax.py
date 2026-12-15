@@ -29,6 +29,8 @@ import argparse
 import json
 from typing import Any
 
+from n4m import roles
+
 # Third-party imports
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.model_selection import ShuffleSplit
@@ -36,7 +38,6 @@ from sklearn.preprocessing import MinMaxScaler
 
 # NIRS4All imports
 import nirs4all
-from nirs4all.operators.transforms import MultiplicativeScatterCorrection as MSC
 from nirs4all.operators.transforms import StandardNormalVariate as SNV
 from nirs4all.pipeline.config.generator import (
     count_combinations,
@@ -299,7 +300,7 @@ The pipeline expands automatically during execution.
 pipeline = [
     MinMaxScaler(),
     ShuffleSplit(n_splits=3, test_size=0.2, random_state=42),
-    {"_or_": [SNV(), MSC()]},  # 2 preprocessing variants
+    {"_or_": [SNV(), roles.MSC()]},  # 2 preprocessing variants
     PLSRegression(n_components=5),
 ]
 

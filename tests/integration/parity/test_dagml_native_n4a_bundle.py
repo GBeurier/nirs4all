@@ -36,6 +36,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+from n4m import roles
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.model_selection import KFold, ShuffleSplit
 from sklearn.preprocessing import MinMaxScaler
@@ -264,14 +265,13 @@ def test_branch_fusion_n4a_export_never_refits_on_legacy(tmp_path: Path, monkeyp
     """A duplication-branch + mean-fusion run captures multiple branch REFIT artifacts. The native ``.n4a``
     export packages a fusion wrapper over those artifacts, reproduces the native final-test RMSE, and never
     calls the legacy bridge."""
-    from nirs4all.operators.transforms import MultiplicativeScatterCorrection as MSC
 
     pipeline = [
         KFold(n_splits=_N_SPLITS, shuffle=True, random_state=42),
         {
             "branch": [
                 [SNV(), {"model": PLSRegression(n_components=5)}],
-                [MSC(), {"model": PLSRegression(n_components=5)}],
+                [roles.MSC(), {"model": PLSRegression(n_components=5)}],
             ]
         },
         {"merge": "mean"},
@@ -382,14 +382,13 @@ def test_branch_stacking_n4a_export_never_refits_on_legacy(tmp_path: Path, monke
     prediction meta-features from raw X, reproduces the native final-test RMSE, and never calls the bridge."""
     from sklearn.linear_model import Ridge
 
-    from nirs4all.operators.transforms import MultiplicativeScatterCorrection as MSC
 
     pipeline = [
         KFold(n_splits=_N_SPLITS, shuffle=True, random_state=42),
         {
             "branch": [
                 [SNV(), {"model": PLSRegression(n_components=5)}],
-                [MSC(), {"model": PLSRegression(n_components=5)}],
+                [roles.MSC(), {"model": PLSRegression(n_components=5)}],
             ]
         },
         {"merge": "predictions"},

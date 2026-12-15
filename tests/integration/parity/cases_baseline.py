@@ -24,8 +24,7 @@ from sklearn.linear_model import Ridge
 from sklearn.model_selection import KFold, ShuffleSplit, StratifiedKFold
 from sklearn.preprocessing import MinMaxScaler, StandardScaler
 
-from nirs4all.operators.transforms import Detrend, SavitzkyGolay
-from nirs4all.operators.transforms import MultiplicativeScatterCorrection as MSC
+from nirs4all.operators.transforms import SavitzkyGolay
 from nirs4all.operators.transforms import StandardNormalVariate as SNV
 
 from ._registry import PipelineCase, register
@@ -146,7 +145,7 @@ register(
 
 def _factory_msc_yprocess_ridge() -> list[Any]:
     return [
-        MSC(),
+        roles.MSC(),
         {"y_processing": StandardScaler()},
         ShuffleSplit(n_splits=3, random_state=42),
         {"model": Ridge(alpha=1.0, random_state=42)},
@@ -230,7 +229,7 @@ register(
 
 def _factory_detrend_firstderiv_gbr() -> list[Any]:
     return [
-        Detrend(),
+        roles.Detrend(),
         FirstDerivative(),
         ShuffleSplit(n_splits=3, random_state=42),
         {
