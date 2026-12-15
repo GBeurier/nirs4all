@@ -14,7 +14,6 @@ from typing import Any
 
 import numpy as np
 import sklearn
-from n4m import roles
 from sklearn.preprocessing import KBinsDiscretizer
 
 from nirs4all.pipeline.config.component_serialization import serialize_component
@@ -75,6 +74,8 @@ def learned_bin_transform(pipeline: list[Any]) -> Any | None:
 
 def bin_domain_recipe(transformer: Any) -> dict[str, Any]:
     """Describe one supported mono-target bin recipe without fitting it."""
+    from n4m import roles
+
     transformer = _unwrapped(transformer)
     from nirs4all import __version__
     if isinstance(transformer, roles.IntegerKBinsDiscretizer) and not transformer.return_centers:
@@ -113,6 +114,8 @@ def bin_domain_policy(transformer: Any, node_id: str) -> dict[str, Any]:
 
 def fitted_bin_domain(transformer: Any, fit_sample_ids: list[str], policy: dict[str, Any]) -> dict[str, Any]:
     """Capture exact fitted boundaries and the training cohort for native lineage."""
+    from n4m import roles
+
     transformer = _unwrapped(transformer)
     recipe = bin_domain_recipe(transformer)
     expected = bin_domain_policy(transformer, policy["node_id"])

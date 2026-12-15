@@ -8,7 +8,6 @@ dataset headers and managing the resampling process across multiple sources.
 from typing import TYPE_CHECKING, Any, cast
 
 import numpy as np
-from n4m import roles
 
 from nirs4all.controllers.controller import OperatorController
 from nirs4all.controllers.registry import register_controller
@@ -17,6 +16,8 @@ from nirs4all.core.logging import get_logger
 logger = get_logger(__name__)
 
 if TYPE_CHECKING:
+    from n4m import roles
+
     from nirs4all.data.dataset import SpectroDataset
     from nirs4all.pipeline.config.context import ExecutionContext, RuntimeContext
     from nirs4all.pipeline.steps.parser import ParsedStep
@@ -48,6 +49,8 @@ class ResamplerController(OperatorController):
             model_obj = operator
         else:
             model_obj = step
+
+        from n4m import roles
 
         return isinstance(model_obj, roles.Resampler)
 
@@ -102,7 +105,7 @@ class ResamplerController(OperatorController):
 
     def _get_target_wavelengths_for_source(
         self,
-        operator: roles.Resampler,
+        operator: "roles.Resampler",
         source_idx: int,
         n_sources: int
     ) -> np.ndarray | None:

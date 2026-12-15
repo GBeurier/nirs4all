@@ -28,8 +28,6 @@ import copy
 import json
 from typing import Any, cast
 
-from n4m import roles
-
 from nirs4all import __version__ as _NIRS4ALL_VERSION
 from nirs4all.pipeline.dagml.errors import DagMlUnsupported
 
@@ -981,6 +979,8 @@ def _lower_feature_augmentation(step: dict[str, Any]) -> dict[str, Any]:
     single-source 2D model is what the host resolver materializes; a 3D/CNN model that genuinely needs
     the parallel processing channels is a Python-only DL slice, not this host-concat lowering.
     """
+    from n4m import roles
+
     operations = step["feature_augmentation"]
     action = step.get("action", "add")
     if action not in _FEATURE_AUGMENTATION_ACTIONS:
@@ -1210,6 +1210,8 @@ def pipeline_to_dsl(pipeline: list[Any], dsl_id: str = "nirs4all-pipeline") -> d
     Raises:
         NotImplementedError: if a step uses a construct the spike does not yet cover.
     """
+    from n4m import roles
+
     lowered: list[dict[str, Any]] = []
     channels: dict[str, Any] | None = None
     active_channels: list[int] = []

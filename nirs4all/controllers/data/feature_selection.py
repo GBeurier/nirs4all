@@ -9,7 +9,6 @@ preprocessings.
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
-from n4m import roles
 
 from nirs4all.controllers.controller import OperatorController
 from nirs4all.controllers.registry import register_controller
@@ -49,6 +48,8 @@ class FeatureSelectionController(OperatorController):
             model_obj = operator
         else:
             model_obj = step
+
+        from n4m import roles
 
         return isinstance(model_obj, roles.NativeSelector)
 

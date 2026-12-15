@@ -6,7 +6,6 @@ from copy import deepcopy
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
-from n4m import roles
 from sklearn.preprocessing import FunctionTransformer
 
 from nirs4all.data._targets.converters import NumericConverter
@@ -19,6 +18,7 @@ if TYPE_CHECKING:
 
 
 def _metric_task_type(transformer: CategoricalTargetTransform) -> str:
+    from n4m import roles
     from sklearn.preprocessing import KBinsDiscretizer
 
 

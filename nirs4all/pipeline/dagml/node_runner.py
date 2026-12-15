@@ -34,7 +34,6 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
 import numpy as np
-from n4m import roles
 from sklearn.base import BaseEstimator, TransformerMixin, clone
 from sklearn.pipeline import make_pipeline
 from sklearn.utils.metaestimators import available_if
@@ -182,6 +181,8 @@ class _CoordinateTransform(TransformerMixin, BaseEstimator):
         self.source_index = source_index
 
     def fit(self, X: Any, y: Any = None) -> _CoordinateTransform:
+        from n4m import roles
+
         from nirs4all.operators.transforms.concat import FeatureConcat
 
         from .steps import _needs_wavelength_injection
@@ -244,6 +245,7 @@ def _feature_axes(task: dict[str, Any]) -> list[tuple[str, ...] | None] | None:
 
 def _coordinate_chain(steps: list[Any], axes: list[tuple[str, ...] | None] | None, source_index: int = 0) -> list[Any]:
     """Prepare a source's required-coordinate transforms in pipeline order."""
+    from n4m import roles
 
     from .steps import _needs_wavelength_injection
 
@@ -267,7 +269,7 @@ def _coordinate_chain(steps: list[Any], axes: list[tuple[str, ...] | None] | Non
 
 
 def _axis_after_step(step: Any, current: tuple[str, ...] | None, source_index: int) -> tuple[str, ...] | None:
-    from n4m.roles import ResampleTransformer
+    from n4m import roles
 
 
     # These width-changing transforms do not provide an output wavelength
@@ -277,7 +279,7 @@ def _axis_after_step(step: Any, current: tuple[str, ...] | None, source_index: i
         end = len(current) if step.end in (None, -1) else min(step.end, len(current))
         if step.start != 0 or end != len(current):
             return None
-    if current is not None and isinstance(step, ResampleTransformer) and step.num_samples not in (-1, len(current)):
+    if current is not None and isinstance(step, roles.ResampleTransformer) and step.num_samples not in (-1, len(current)):
         return None
 
     if isinstance(step, roles.Resampler) and step.target_wavelengths is not None and len(step.target_wavelengths):

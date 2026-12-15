@@ -35,7 +35,6 @@ Requirements
 from __future__ import annotations
 
 import numpy as np
-from n4m import roles
 from sklearn.base import BaseEstimator, RegressorMixin
 from sklearn.preprocessing import StandardScaler
 
@@ -153,6 +152,8 @@ class TabPFNNIRSRegressor(RegressorMixin, BaseEstimator):
             deriv=self.sg_deriv,
         )
         X_sg = self.sg_.fit_transform(X)
+
+        from n4m import roles
 
         self.osc_ = roles.OSC(n_components=self.osc_n_components)
         self.osc_.fit(X_sg, y)

@@ -11,7 +11,6 @@ from __future__ import annotations
 from typing import Any
 
 import numpy as np
-from n4m import roles
 from sklearn.base import BaseEstimator, TransformerMixin
 
 from .errors import DagMlUnsupported
@@ -126,6 +125,7 @@ class CategoricalTargetTransform(TransformerMixin, BaseEstimator):
 
 def has_categorical_target_output(transformer: Any) -> bool:
     """Recognize owner-defined ordinal binning, including composed target chains."""
+    from n4m import roles
     from sklearn.preprocessing import KBinsDiscretizer
 
 
@@ -254,6 +254,8 @@ def validate_classification_target_domains(pipeline: list[Any], *, refit: bool =
     cut points also define one domain across CV folds. Learned fold maps require
     a native target-domain-aware selection/aggregation contract.
     """
+
+    from n4m import roles
 
     from nirs4all.pipeline.config.component_serialization import deserialize_component
 

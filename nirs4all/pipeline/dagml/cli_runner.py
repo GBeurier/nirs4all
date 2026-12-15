@@ -30,8 +30,6 @@ import subprocess
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from n4m import roles
-
 from nirs4all.pipeline.dagml_bridge import build_dagml_plan, controller_manifests, named_model_input_spec, pipeline_to_dsl
 
 from .dataset import _require_prepared_dataset_transport
@@ -176,6 +174,8 @@ def split_invocation_for(identity: IdentityMap, folds: list[tuple[list[int], lis
 
 def needs_dynamic_feature_axis(pipeline: list[Any]) -> bool:
     """A feature selector changes the source axis only after its fit completes."""
+
+    from n4m import roles
 
     return any(
         isinstance(step, roles.NativeSelector)
