@@ -17,9 +17,11 @@ from typing import Any, cast
 
 import numpy as np
 import pytest
+from n4m import roles
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.decomposition import PCA, TruncatedSVD
 from sklearn.model_selection import KFold
+from sklearn.preprocessing import StandardScaler
 
 from nirs4all.data.config import DatasetConfigs
 from nirs4all.pipeline.dagml.cli_runner import assemble_cv_refit_dsl, run_cv_refit_bundle
@@ -1722,14 +1724,13 @@ def test_run_via_dagml_sample_augmentation(tmp_path) -> None:
 
     from sklearn.metrics import mean_squared_error
 
-    from nirs4all.operators.augmentation import GaussianAdditiveNoise
     from nirs4all.operators.transforms.scalers import StandardNormalVariate
     from nirs4all.pipeline.dagml.run_backend import run_via_dagml
 
     n_comp = 5
     pipeline = [
         StandardNormalVariate(),
-        {"sample_augmentation": {"transformers": [GaussianAdditiveNoise(sigma=0.01)], "count": 1, "selection": "all", "random_state": 42}},
+        {"sample_augmentation": {"transformers": [roles.GaussianNoise(sigma=0.01)], "count": 1, "selection": "all", "random_state": 42}},
         KFold(n_splits=_N_SPLITS, shuffle=True, random_state=42),
         {"model": PLSRegression(n_components=n_comp)},
     ]
@@ -1794,27 +1795,24 @@ def test_stateful_augmentation_routes_fold_local() -> None:
     """STATEFUL/SUPERVISED/BALANCED augmentation routes to the FOLD-LOCAL path, not a global fit.
 
     A stateless per-sample augmenter is leakage-free globally (`_augmentation_is_leakage_free` True →
-    global path #8). A stateful augmenter (a global-mean scatter reference)
+    global path #8). A stateful augmenter (a learned standard scaler)
     or the balanced/supervised mode is NOT leakage-free globally (False → fold-local path #32: fit inside
     each fold's train only). This pins the routing signal; the e2e parity test below exercises the path.
     No CLI needed — these are pure predicate checks.
     """
-    from nirs4all.operators.augmentation import GaussianAdditiveNoise
-    from nirs4all.operators.augmentation.spectral import ScatterSimulationMSC
     from nirs4all.pipeline.dagml.run_backend import _augmentation_is_leakage_free, _operator_is_stateless
 
     # Operator-level signal: stateless augmenters pass, stateful ones (learn data state in fit) are flagged.
-    assert _operator_is_stateless(GaussianAdditiveNoise(sigma=0.01))
-    assert not _operator_is_stateless(ScatterSimulationMSC(reference_mode="global_mean"))  # stores global_mean_
+    assert _operator_is_stateless(roles.GaussianNoise(sigma=0.01))
+    assert not _operator_is_stateless(StandardScaler())  # stores mean_
 
     # Step-level routing: stateless count-mode → global; balanced/supervised + any stateful → fold-local.
-    assert _augmentation_is_leakage_free({"sample_augmentation": {"transformers": [GaussianAdditiveNoise(sigma=0.01)], "count": 1, "selection": "all"}})
-    assert not _augmentation_is_leakage_free({"sample_augmentation": {"transformers": [GaussianAdditiveNoise(sigma=0.01)], "balance": "y", "max_factor": 2}})
-    assert not _augmentation_is_leakage_free({"sample_augmentation": {"transformers": [ScatterSimulationMSC(reference_mode="global_mean")], "count": 1}})
-    assert not _augmentation_is_leakage_free({"sample_augmentation": {"transformers": [GaussianAdditiveNoise(sigma=0.01), ScatterSimulationMSC(reference_mode="global_mean")], "count": 1}})
-    from n4m import roles
+    assert _augmentation_is_leakage_free({"sample_augmentation": {"transformers": [roles.GaussianNoise(sigma=0.01)], "count": 1, "selection": "all"}})
+    assert not _augmentation_is_leakage_free({"sample_augmentation": {"transformers": [roles.GaussianNoise(sigma=0.01)], "balance": "y", "max_factor": 2}})
+    assert not _augmentation_is_leakage_free({"sample_augmentation": {"transformers": [StandardScaler()], "count": 1}})
+    assert not _augmentation_is_leakage_free({"sample_augmentation": {"transformers": [roles.GaussianNoise(sigma=0.01), StandardScaler()], "count": 1}})
 
-    for transformers in ([roles.LocalMixup()], [GaussianAdditiveNoise(sigma=0.01), roles.LocalMixup()]):
+    for transformers in ([roles.LocalMixup()], [roles.GaussianNoise(sigma=0.01), roles.LocalMixup()]):
         with pytest.raises(ValueError, match="joint X/y mixing and multiple-parent sample identities"):
             _augmentation_is_leakage_free({"sample_augmentation": {"transformers": transformers, "count": 1}})
 
@@ -1823,7 +1821,7 @@ def test_stateful_augmentation_routes_fold_local() -> None:
 def test_run_via_dagml_fold_local_stateful_augmentation(tmp_path) -> None:
     """FOLD-LOCAL stateful augmentation (#32) runs e2e on dag-ml == direct per-fold-augmented sklearn OOF.
 
-    A stateful augmenter (scatter simulation along the fitted training mean) is fit INSIDE each fold's
+    A stateful augmenter (a fitted standard scaler) is fit INSIDE each fold's
     train only — so each fold has its OWN children and a fold's children
     never train into another fold (the global #8 path would fit on the whole train, leaking future
     fold-val reference spectra). We assert:
@@ -1839,14 +1837,13 @@ def test_run_via_dagml_fold_local_stateful_augmentation(tmp_path) -> None:
 
     from sklearn.metrics import mean_squared_error
 
-    from nirs4all.operators.augmentation.spectral import ScatterSimulationMSC
     from nirs4all.operators.transforms.scalers import StandardNormalVariate
     from nirs4all.pipeline.dagml.run_backend import run_via_dagml
 
     n_comp = 5
     pipeline = [
         StandardNormalVariate(),
-        {"sample_augmentation": {"transformers": [ScatterSimulationMSC(reference_mode="global_mean", a_range=(-0.2, 0.2), b_range=(0.5, 1.5), random_state=7)], "count": 1, "selection": "all", "random_state": 7}},
+        {"sample_augmentation": {"transformers": [StandardScaler()], "count": 1, "selection": "all", "random_state": 7}},
         KFold(n_splits=_N_SPLITS, shuffle=True, random_state=42),
         {"model": PLSRegression(n_components=n_comp)},
     ]

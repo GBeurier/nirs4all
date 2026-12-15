@@ -4,11 +4,11 @@ from __future__ import annotations
 
 import numpy as np
 import pytest
+from n4m import roles
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.model_selection import KFold
 
 import nirs4all
-from nirs4all.operators.augmentation import GaussianAdditiveNoise
 from nirs4all.operators.filters import YOutlierFilter
 from tests import _legacy_oracle
 
@@ -29,7 +29,7 @@ def test_cv_train_predictions_include_only_fitted_augmentation_children(mechanis
 
     pipeline = [
         {"sample_augmentation": {
-            "transformers": [GaussianAdditiveNoise(sigma=0.01)],
+            "transformers": [roles.GaussianNoise(sigma=0.01)],
             "count": 1, "selection": "all", "random_state": 42,
         }},
         {"exclude": YOutlierFilter(method="iqr", threshold=1.0)},

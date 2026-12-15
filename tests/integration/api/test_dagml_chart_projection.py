@@ -5,11 +5,11 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+from n4m import roles
 from sklearn.linear_model import Ridge
 from sklearn.model_selection import KFold
 from sklearn.preprocessing import StandardScaler
 
-from nirs4all.operators.augmentation import GaussianAdditiveNoise
 from tests import _legacy_oracle
 
 
@@ -113,7 +113,7 @@ def test_charts_on_both_sides_of_augmentation_use_their_own_sample_universe(tmp_
     X = rng.normal(size=(24, 5))
     y = X @ np.arange(1.0, 6.0)
     augmentation = {"sample_augmentation": {
-        "transformers": [GaussianAdditiveNoise(sigma=0.01)],
+        "transformers": [roles.GaussianNoise(sigma=0.01)],
         "count": 1, "selection": "all", "random_state": 42,
     }}
     pipeline = ["chart_2d", augmentation, "chart_2d", KFold(2), Ridge()]
@@ -142,7 +142,7 @@ def test_repeated_global_augmentation_charts_use_stage_scoped_samples(tmp_path):
     X = rng.normal(size=(24, 5))
     y = X @ np.arange(1.0, 6.0)
     augmentation = {"sample_augmentation": {
-        "transformers": [GaussianAdditiveNoise(sigma=0.01)],
+        "transformers": [roles.GaussianNoise(sigma=0.01)],
         "count": 1, "selection": "all", "random_state": 42,
     }}
     pipeline = ["chart_2d", augmentation, "chart_2d", augmentation, "chart_2d", KFold(2), Ridge()]
@@ -168,7 +168,7 @@ def test_chart_between_augmentations_uses_materialized_transform_stage(tmp_path)
     X = rng.normal(size=(24, 5))
     y = X @ np.arange(1.0, 6.0)
     augmentation = {"sample_augmentation": {
-        "transformers": [GaussianAdditiveNoise(sigma=0.01)],
+        "transformers": [roles.GaussianNoise(sigma=0.01)],
         "count": 1, "selection": "all", "random_state": 42,
     }}
     pipeline = [augmentation, StandardScaler(), "chart_2d", augmentation, KFold(2), Ridge()]
@@ -193,7 +193,7 @@ def test_fold_local_augmentation_chart_uses_only_full_train_refit_children(tmp_p
     X = rng.normal(size=(30, 6))
     y = X[:, 0] * 2 + X[:, 1]
     augmentation = {"sample_augmentation": {
-        "transformers": [GaussianAdditiveNoise(sigma=0.01)],
+        "transformers": [roles.GaussianNoise(sigma=0.01)],
         "balance": "y", "max_factor": 1.2, "random_state": 42,
     }}
     pipeline = [augmentation, "chart_2d", KFold(2), Ridge()]
@@ -224,11 +224,11 @@ def test_interleaved_fold_local_augmentation_charts_capture_each_refit_stage(tmp
 
     configs = DatasetConfigs(str(PARSER_FIXTURES["with_metadata"]))
     balanced = {"sample_augmentation": {
-        "transformers": [GaussianAdditiveNoise(sigma=0.01)],
+        "transformers": [roles.GaussianNoise(sigma=0.01)],
         "balance": "y", "max_factor": 2.0, "random_state": 42,
     }}
     standard = {"sample_augmentation": {
-        "transformers": [GaussianAdditiveNoise(sigma=0.02)],
+        "transformers": [roles.GaussianNoise(sigma=0.02)],
         "count": 1, "selection": "all", "random_state": 42,
     }}
     pipeline = [balanced, "chart_2d", StandardScaler(), "chart_2d", standard, "chart_2d", KFold(3), PLSRegression(n_components=3)]

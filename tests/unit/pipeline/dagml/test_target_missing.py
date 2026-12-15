@@ -12,6 +12,7 @@ from typing import Any
 import numpy as np
 import polars as pl
 import pytest
+from n4m import roles
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.linear_model import Ridge
@@ -215,11 +216,10 @@ def test_build_fold_set_declares_only_held_out_samples() -> None:
 def test_metadata_branches_and_augmentation_predict_from_the_original_rows() -> None:
     dataset = _dataset(_features(), _regression_targets())
     dataset.add_metadata(pl.DataFrame({"site": ["a", "b"] * 30}))
-    from nirs4all.operators.augmentation import GaussianAdditiveNoise
 
     for pipeline in (
         [KFold(3), {"branch": {"by_metadata": "site", "steps": [{"model": PLSRegression(3)}]}}, {"merge": "concat"}],
-        [{"sample_augmentation": {"transformers": [GaussianAdditiveNoise(sigma=0.01)], "count": 1}}, KFold(3), {"model": PLSRegression(3)}],
+        [{"sample_augmentation": {"transformers": [roles.GaussianNoise(sigma=0.01)], "count": 1}}, KFold(3), {"model": PLSRegression(3)}],
     ):
         (prediction,) = _prediction_rows(_run(pipeline, dataset, random_state=0))
         assert list(prediction["sample_indices"]) == MISSING

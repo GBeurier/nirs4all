@@ -167,6 +167,26 @@ AOM fits each branch on its own training rows with Core `N4mRolePipeline`. The f
 | `ASLSBaseline`, `ASLSBase` | `preprocessing.baselines.asls` | Keep lam, p, max_iter and tol. FastAOM retains its grid and 20 iterations. |
 | `LocalSNV` | `preprocessing.scatter.piecewise_snv` | Rename window to window_size (51). This branch uses disjoint windows. |
 
+### Methods 1.9 migration for augmentation
+
+Use generated roles in sample_augmentation. Map random_state to seed and retain variation_scope where declared. Supply physical wavelengths as axis.
+
+| Removed SDK class | Methods ID | Parameter migration |
+| --- | --- | --- |
+| `GaussianAdditiveNoise` | `augmentation.noise.gaussian_noise` | Keep sigma. Use smoothing_kernel_width=0 for no smoothing, otherwise specify Gaussian sigma in channels. |
+| `MultiplicativeNoise` | `augmentation.noise.multiplicative_noise` | Set sigma_gain=0.05 for the previous default. Keep per_wavelength. |
+| `SpikeNoise` | `augmentation.noise.spike_noise` | Split n_spikes_range and amplitude_range into min/max pairs. Batch scope now shares draws. |
+| `HeteroscedasticNoiseAugmenter` | `augmentation.noise.hetero_noise` | Keep noise_base. Set noise_signal_dep=0.005 for the previous default. |
+| `PathLengthAugmenter` | `augmentation.drift.path_length` | Keep path_length_std. Set min_path_length=0.5 for the previous floor. |
+| `LinearBaselineDrift` | `augmentation.drift.linear_drift` | Split offset_range and slope_range into offset_min/max and slope_min/max. Use the physical axis in nm. |
+| `PolynomialBaselineDrift` | `augmentation.drift.poly_drift` | Pass degree + 1 pairs as coeff_min and coeff_max. Pass wavelengths as axis. |
+| `BatchEffectAugmenter` | `augmentation.scattering.batch_effect` | Set offset_std, slope_std, gain_std explicitly (formerly 0.02, 0.01, 0.03). Supply axis. |
+| `Spline_X_Perturbations` | `augmentation.splines.spline_x_perturbations` | Keep spline_degree and perturbation_density. Split perturbation_range into min/max, formerly ±10. |
+| `TemperatureAugmenter` | `augmentation.environmental.temperature` | Use temperature_delta (formerly 5) or use_temp_range with temp_low/high. Compute deltas relative to the reference in the host. |
+| `ScatterSimulationMSC` | `augmentation.scattering.scatter_sim_msc` | Split a_range and b_range into a_low/high and b_low/high. For global_mean use GroupMeans on training rows only and pass the means row as reference. Omit for self. |
+| `BandPerturbation` | `augmentation.spectral.band_perturb` | Keep n_bands and split the ranges into bw_lo/hi, gain_lo/hi, offset_lo/hi. Batch scope now shares draws. |
+| `Random_X_Operation` | `augmentation.random.random_x_op` | Set op_kind to multiply, add or subtract and pass operator_range_min/max. Custom callables belong to the host. |
+
 ### Changed
 
 - Fresh SAPS, mixed-effects, WVC and continuum regression results may

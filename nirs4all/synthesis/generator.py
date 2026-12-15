@@ -31,7 +31,6 @@ import numpy as np
 from scipy.signal import savgol_filter
 
 from nirs4all.operators.augmentation.native import NativeRoleAugmenter, as_augmenter
-from nirs4all.operators.augmentation.synthesis import HeteroscedasticNoiseAugmenter, PathLengthAugmenter
 
 from ._constants import (
     COMPLEXITY_PARAMS,
@@ -70,7 +69,6 @@ from .scattering import (
 
 if TYPE_CHECKING:
     from nirs4all.data.dataset import SpectroDataset
-    from nirs4all.operators.augmentation.environmental import TemperatureAugmenter
 
 class SyntheticNIRSGenerator:
     """
@@ -161,7 +159,7 @@ class SyntheticNIRSGenerator:
         ComponentLibrary: For managing spectral components.
         InstrumentArchetype: For instrument-specific simulation.
         MeasurementModeSimulator: For measurement mode physics.
-        nirs4all.operators.augmentation.TemperatureAugmenter: For temperature effects.
+        n4m:augmentation.environmental.temperature: For temperature effects.
         n4m:augmentation.environmental.moisture: For moisture effects.
         n4m:augmentation.scattering.particle_size: For particle size effects.
         n4m:augmentation.scattering.emsc_distort: For EMSC-style distortions.
@@ -375,7 +373,7 @@ class SyntheticNIRSGenerator:
 
         # Phase 3: Environmental effects configuration (uses operators)
         self.environmental_config = environmental_config
-        self._temperature_op: TemperatureAugmenter | None = None
+        self._temperature_op: NativeRoleAugmenter | None = None
         self._moisture_op: NativeRoleAugmenter | None = None
         if environmental_config is not None:
             self._init_environmental_operators()
@@ -403,12 +401,11 @@ class SyntheticNIRSGenerator:
         """
         Initialize environmental effect operators (temperature, moisture).
 
-        Creates TemperatureAugmenter and roles.Moisture based on the
+        Creates roles.Temperature and roles.Moisture based on the
         environmental_config settings.
         """
         from n4m import roles
 
-        from nirs4all.operators.augmentation import TemperatureAugmenter
 
         assert self.environmental_config is not None
 
@@ -416,20 +413,14 @@ class SyntheticNIRSGenerator:
         if self.environmental_config.enable_temperature:
             temp_config = self.environmental_config.temperature
             if temp_config is not None:
-                # Determine temperature range based on config
-                variation = temp_config.temperature_variation
-                temperature_range = (-variation, variation) if variation > 0 else None
-
-                self._temperature_op = TemperatureAugmenter(
+                self._temperature_op = as_augmenter(roles.Temperature(
                     temperature_delta=temp_config.delta_temperature,
-                    temperature_range=temperature_range,
-                    reference_temperature=temp_config.reference_temperature,
                     enable_shift=temp_config.enable_shift,
                     enable_intensity=temp_config.enable_intensity,
                     enable_broadening=temp_config.enable_broadening,
                     region_specific=temp_config.region_specific,
-                    random_state=self._next_seed(),
-                )
+                    seed=self._next_seed(),
+                ))
 
         # Initialize moisture operator
         if self.environmental_config.enable_moisture:
@@ -565,12 +556,12 @@ class SyntheticNIRSGenerator:
         params = self.params
 
         # Path length variation operator
-        self._path_length_op = PathLengthAugmenter(
+        self._path_length_op = as_augmenter(roles.PathLength(
             path_length_std=params["path_length_std"],
             min_path_length=0.5,
-            random_state=self._next_seed(),
+            seed=self._next_seed(),
             variation_scope="sample",
-        )
+        ))
 
         # Instrumental broadening operator (fixed FWHM, deterministic)
         self._instrumental_broadening_op = as_augmenter(roles.InstrumentBroaden(
@@ -580,12 +571,12 @@ class SyntheticNIRSGenerator:
         ))
 
         # Heteroscedastic noise operator
-        self._noise_op = HeteroscedasticNoiseAugmenter(
+        self._noise_op = as_augmenter(roles.HeteroNoise(
             noise_base=params["noise_base"],
             noise_signal_dep=params["noise_signal_dep"],
-            random_state=self._next_seed(),
+            seed=self._next_seed(),
             variation_scope="sample",
-        )
+        ))
         for operator in (self._path_length_op, self._instrumental_broadening_op, self._noise_op):
             operator.fit(np.zeros((1, self.n_wavelengths)))
 
@@ -595,19 +586,19 @@ class SyntheticNIRSGenerator:
 
     def _apply_temperature(self, spectra: np.ndarray, temperatures: np.ndarray) -> np.ndarray:
         """Apply precisely the per-sample temperatures recorded in metadata."""
-        from copy import copy
+        from sklearn.base import clone
 
         temperatures = np.asarray(temperatures, dtype=float)
         if temperatures.shape != (len(spectra),) or not np.all(np.isfinite(temperatures)):
             raise ValueError("temperatures must contain one finite value per sample")
         assert self._temperature_op is not None
+        assert self.environmental_config and self.environmental_config.temperature
+        reference = self.environmental_config.temperature.reference_temperature
         result = spectra.copy()
         for temperature in np.unique(temperatures):
             mask = temperatures == temperature
-            operator = copy(self._temperature_op)
-            operator.temperature_range = None
-            operator.temperature_delta = float(temperature - operator.reference_temperature)
-            result[mask] = operator.transform(spectra[mask], wavelengths=self.wavelengths)
+            operator = clone(self._temperature_op).set_params(role__temperature_delta=float(temperature - reference))
+            result[mask] = operator.fit_transform(spectra[mask], wavelengths=self.wavelengths)
         return result
 
     def generate_concentrations(
@@ -731,7 +722,7 @@ class SyntheticNIRSGenerator:
         """
         Apply random path length variation to absorbance.
 
-        Delegates to PathLengthAugmenter operator.
+        Delegates to roles.PathLength operator.
 
         Args:
             A: Absorbance matrix (n_samples, n_wavelengths).
@@ -867,7 +858,7 @@ class SyntheticNIRSGenerator:
         """
         Add wavelength-dependent Gaussian noise.
 
-        Delegates to HeteroscedasticNoiseAugmenter operator.
+        Delegates to roles.HeteroNoise operator.
 
         Args:
             A: Absorbance matrix (n_samples, n_wavelengths).
@@ -939,9 +930,9 @@ class SyntheticNIRSGenerator:
         """
         Generate batch/session effects for domain adaptation research.
 
-        Note: This is NOT delegated to BatchEffectAugmenter because the semantics
+        Note: This is NOT delegated to roles.BatchEffect because the semantics
         differ. This method generates distinct per-batch offsets/gains for multiple
-        batch groups (domain adaptation), while BatchEffectAugmenter applies a single
+        batch groups (domain adaptation), while roles.BatchEffect applies a single
         batch-level or sample-level effect. The multi-batch group assignment logic
         in generate() depends on the per-batch return values.
 

@@ -3,16 +3,14 @@ import random
 
 import numpy as np
 import pytest
-from n4m import roles
+from n4m import N4MError, roles
 from scipy.spatial.distance import cdist
 from scipy.stats import chi2
 from sklearn.base import clone
 from sklearn.cluster import KMeans
 from sklearn.decomposition import PCA
 
-from nirs4all.operators.augmentation.environmental import TemperatureAugmenter
 from nirs4all.operators.augmentation.native import as_augmenter
-from nirs4all.operators.augmentation.spectral import ScatterSimulationMSC
 from nirs4all.operators.data.repetition import RepetitionConfig
 from nirs4all.operators.filters.x_outlier import XOutlierFilter
 from nirs4all.operators.splitters.splitters import (
@@ -23,15 +21,15 @@ from nirs4all.operators.splitters.splitters import (
 from nirs4all.pipeline.dagml.methods_operands import plan_split
 
 
-@pytest.mark.parametrize('factory', [roles.WavelengthShift, roles.WavelengthStretch, TemperatureAugmenter, roles.Moisture, roles.InstrumentBroaden])
+@pytest.mark.parametrize('factory', [roles.WavelengthShift, roles.WavelengthStretch, roles.Temperature, roles.Moisture, roles.InstrumentBroaden])
 @pytest.mark.parametrize('order', ['descending', 'permuted'])
 def test_wavelength_effects_are_channel_order_invariant(factory, order):
     wl = np.linspace(1100, 2500, 301)
     X = np.array([1 + np.exp(-((wl - center) / 40)**2) for center in (1440, 1930)])
     original = X.copy()
     permutation = np.arange(len(wl))[::-1] if order == 'descending' else np.random.default_rng(3).permutation(len(wl))
-    increasing = as_augmenter(factory(random_state=7) if factory is TemperatureAugmenter else factory(seed=7)).fit_transform(X, wavelengths=wl)
-    reordered = as_augmenter(factory(random_state=7) if factory is TemperatureAugmenter else factory(seed=7)).fit_transform(X[:, permutation], wavelengths=wl[permutation])
+    increasing = as_augmenter(factory(temperature_delta=5, seed=7) if factory is roles.Temperature else factory(seed=7)).fit_transform(X, wavelengths=wl)
+    reordered = as_augmenter(factory(temperature_delta=5, seed=7) if factory is roles.Temperature else factory(seed=7)).fit_transform(X[:, permutation], wavelengths=wl[permutation])
     np.testing.assert_allclose(reordered, increasing[:, permutation], atol=1e-12)
     np.testing.assert_array_equal(X, original)
     assert np.isfinite(reordered).all()
@@ -138,14 +136,17 @@ def test_repetition_explicit_lists_fail_clearly_and_templates_work():
 def test_scatter_reference_analytic_model(mode):
     X = np.array([[1., 2., 3.], [3., 5., 8.]])
     query = X + .3
-    aug = ScatterSimulationMSC(mode, a_range=(.2, .2), b_range=(1.4, 1.4)).fit(X)
-    reference = query if mode == 'self' else X.mean(axis=0)
-    np.testing.assert_allclose(aug.transform(query), query + .2 + .4 * reference)
+    params = {}
+    if mode == "global_mean":
+        params["reference"] = roles.GroupMeans().run(X, groups=[0, 0])["means"][0]
+    aug = roles.ScatterSimMSC(a_low=.2, a_high=.2, b_low=1.4, b_high=1.4, **params)
+    reference = query if mode == "self" else X.mean(axis=0)
+    np.testing.assert_allclose(as_augmenter(aug).fit_transform(query), query + .2 + .4 * reference)
 
 
-def test_scatter_refuses_unknown_reference():
-    with pytest.raises(ValueError, match='reference_mode'):
-        ScatterSimulationMSC('unknown').fit(np.ones((3, 4)))
+def test_scatter_refuses_misaligned_reference():
+    with pytest.raises(N4MError, match="SHAPE_MISMATCH"):
+        roles.ScatterSimMSC(reference=[1., 2.]).augment(np.ones((3, 4)))
 
 
 @pytest.mark.parametrize('method', ['mahalanobis', 'pca_residual', 'pca_leverage'])

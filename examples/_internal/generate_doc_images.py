@@ -36,7 +36,7 @@ from sklearn.model_selection import KFold, ShuffleSplit, StratifiedKFold
 # NIRS4All imports
 from nirs4all.data import DatasetConfigs
 from nirs4all.operators.filters import XOutlierFilter
-from nirs4all.operators.transforms import GaussianAdditiveNoise, LinearBaselineDrift, SavitzkyGolay, StandardNormalVariate
+from nirs4all.operators.transforms import SavitzkyGolay, StandardNormalVariate
 from nirs4all.pipeline import PipelineConfigs, PipelineRunner
 from nirs4all.visualization.pipeline_diagram import PipelineDiagram
 from nirs4all.visualization.predictions import PredictionAnalyzer
@@ -195,8 +195,8 @@ def generate_augmentation_charts():
         {"sample_augmentation": {
             "transformers": [
                 roles.RotateTranslate(p_range=5, y_factor=8),       # Visible rotation + translation
-                LinearBaselineDrift(offset_range=(-0.1, 0.1), slope_range=(-0.005, 0.005)),  # Visible baseline drift
-                GaussianAdditiveNoise(sigma=0.02),              # More visible noise
+                roles.LinearDrift(offset_min=-.1, offset_max=.1, slope_min=-.005, slope_max=.005),  # Visible baseline drift
+                roles.GaussianNoise(sigma=0.02),              # More visible noise
             ],
             "count": 2,
         }},

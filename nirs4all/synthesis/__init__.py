@@ -198,7 +198,7 @@ from .domains import (
 # ================================================================
 # Environmental effects (Phase 3.1, 3.4) - Configuration classes only
 # NOTE: Use nirs4all.operators.augmentation for applying effects:
-#   - TemperatureAugmenter for temperature effects
+#   - roles.Temperature for temperature effects
 #   - roles.Moisture for moisture effects
 from .environmental import (
     # Constants

@@ -139,9 +139,9 @@ MANUAL_COMPONENTS: list[dict[str, Any]] = [
 CLASS_PATHS: dict[str, str] = {
     # Augmentation
     "rotate_translate": "n4m:augmentation.random.rotate_translate",
-    "random_x_operation": "nirs4all.operators.augmentation.random.Random_X_Operation",
+    "random_x_operation": "n4m:augmentation.random.random_x_op",
     "spline_smoothing": "n4m:augmentation.splines.spline_smoothing",
-    "spline_x_perturbations": "nirs4all.operators.augmentation.splines.Spline_X_Perturbations",
+    "spline_x_perturbations": "n4m:augmentation.splines.spline_x_perturbations",
     "spline_y_perturbations": "n4m:augmentation.splines.spline_y_perturbations",
     "spline_x_simplification": "n4m:augmentation.splines.spline_x_simplification",
     "spline_curve_simplification": "n4m:augmentation.splines.spline_curve_simplification",

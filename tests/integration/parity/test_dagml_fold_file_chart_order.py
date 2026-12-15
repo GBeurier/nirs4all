@@ -8,11 +8,11 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+from n4m import roles
 from sklearn.linear_model import Ridge
 
 import nirs4all
 from nirs4all.controllers.charts.folds import FoldChartController
-from nirs4all.operators.augmentation import GaussianAdditiveNoise
 from tests import _legacy_oracle
 
 from ._dagml_cli import dagml_cli_path
@@ -85,7 +85,7 @@ def test_augmented_chart_discloses_early_holdout_training_scope(
     fold_file = tmp_path / "holdout.json"
     fold_file.write_text(json.dumps([{"train": list(range(10, 20)), "val": list(range(10))}]), encoding="utf-8")
     augmentation = {"sample_augmentation": {
-        "transformers": [GaussianAdditiveNoise(sigma=0.0)], "count": 1, "selection": "all", "random_state": 42,
+        "transformers": [roles.GaussianNoise(sigma=0.0)], "count": 1, "selection": "all", "random_state": 42,
     }}
     pipeline = [augmentation, "fold_chart", {"split": str(fold_file)}, {"model": Ridge()}]
     observed: list[int] = []
@@ -136,7 +136,7 @@ def test_augmentation_and_two_file_folds_keep_ordered_chart_stages(
         {"train": list(range(10)), "val": list(range(10, 20))},
     ]), encoding="utf-8")
     augmentation = {"sample_augmentation": {
-        "transformers": [GaussianAdditiveNoise(sigma=0.0)], "count": 1, "selection": "all", "random_state": 42,
+        "transformers": [roles.GaussianNoise(sigma=0.0)], "count": 1, "selection": "all", "random_state": 42,
     }}
     pipeline = [augmentation, "fold_chart", {"split": str(fold_file)}, "fold_chart", {"model": Ridge()}]
     observed: list[tuple[int, int]] = []

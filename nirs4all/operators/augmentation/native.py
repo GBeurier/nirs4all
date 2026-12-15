@@ -18,6 +18,22 @@ from nirs4all.operators.base.spectra_mixin import SpectraTransformerMixin
 _AXIS_NEED: dict[str, bool | str] = {"required": True, "optional": "optional", "none": False}
 
 
+def _ordered_warp_inputs(X: np.ndarray, wavelengths: np.ndarray | None) -> tuple[np.ndarray, np.ndarray, np.ndarray | None]:
+    """Interpolate on increasing physical coordinates, restoring channel order later."""
+    axis = np.asarray(wavelengths, dtype=float) if wavelengths is not None else np.arange(X.shape[1], dtype=float)
+    if axis.ndim != 1 or len(axis) != X.shape[1] or len(axis) < 2 or not np.isfinite(axis).all():
+        raise ValueError("Spectral warping requires at least two finite wavelengths matching the feature columns")
+    if np.all(np.diff(axis) > 0):
+        return X, axis, None
+    order = np.argsort(axis, kind="stable")
+    ordered_axis = axis[order]
+    if np.any(np.diff(ordered_axis) <= 0):
+        raise ValueError("Spectral warping requires distinct wavelength coordinates; duplicate wavelengths are ambiguous")
+    inverse = np.empty_like(order)
+    inverse[order] = np.arange(len(order))
+    return X[:, order], ordered_axis, inverse
+
+
 class NativeRoleAugmenter(SpectraTransformerMixin):
     """An ``n4m.roles`` augmenter, run natively.
 
@@ -77,8 +93,6 @@ class NativeRoleAugmenter(SpectraTransformerMixin):
 
         # Bind columns to increasing physical coordinates for IO and Methods.
         # Return the generated spectra in the caller's original feature order.
-        from .spectral import _ordered_warp_inputs
-
         values, axis, inverse = _ordered_warp_inputs(values, axis)
         generated = augment_rows(role, values, axis)
         return generated if inverse is None else generated[:, inverse]

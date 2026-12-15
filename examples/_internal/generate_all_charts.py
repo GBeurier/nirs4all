@@ -34,7 +34,7 @@ from sklearn.model_selection import ShuffleSplit, StratifiedKFold
 # NIRS4All imports
 from nirs4all.data import DatasetConfigs
 from nirs4all.operators.filters import XOutlierFilter
-from nirs4all.operators.transforms import Detrend, GaussianAdditiveNoise, StandardNormalVariate
+from nirs4all.operators.transforms import Detrend, StandardNormalVariate
 from nirs4all.pipeline import PipelineConfigs, PipelineRunner
 
 # Configuration
@@ -71,7 +71,7 @@ def run_regression_charts():
         # ============================================
         {"sample_augmentation": {
             "transformers": [
-                GaussianAdditiveNoise(sigma=0.005),
+                roles.GaussianNoise(sigma=0.005),
                 roles.WavelengthShift(),
             ],
             "count": 2,

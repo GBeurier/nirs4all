@@ -133,13 +133,12 @@ step_feature_augmentation_generator = {
 # 2.5 sample_augmentation - Data augmentation on samples
 # ------------------------------------------------------
 # Create additional training samples with perturbations.
-from nirs4all.operators.transforms import GaussianAdditiveNoise
 
 step_sample_augmentation = {
     "sample_augmentation": {
         "transformers": [
             roles.RotateTranslate(p_range=1, y_factor=2),
-            GaussianAdditiveNoise(sigma=0.005),
+            roles.GaussianNoise(sigma=0.005),
         ],
         "count": 2,            # Augmented samples per original
         "selection": "random", # "random" | "all" | "sequential"

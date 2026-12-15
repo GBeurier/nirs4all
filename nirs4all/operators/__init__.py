@@ -1,7 +1,3 @@
-from .augmentation.environmental import TemperatureAugmenter
-from .augmentation.random import Random_X_Operation
-from .augmentation.splines import Spline_X_Perturbations
-from .augmentation.synthesis import BatchEffectAugmenter, HeteroscedasticNoiseAugmenter, PathLengthAugmenter
 from .base import SpectraTransformerMixin
 from .filters import (
     SampleFilter,
@@ -28,15 +24,6 @@ __all__ = [
     # Base classes
     "SpectraTransformerMixin",
 
-    # Data augmentation
-    "Random_X_Operation",
-    "Spline_X_Perturbations",
-    # Environmental effects augmentation
-    "TemperatureAugmenter",
-    # Synthesis-derived augmentations
-    "PathLengthAugmenter",
-    "BatchEffectAugmenter",
-    "HeteroscedasticNoiseAugmenter",
 
     # Sample filtering
     "SampleFilter",

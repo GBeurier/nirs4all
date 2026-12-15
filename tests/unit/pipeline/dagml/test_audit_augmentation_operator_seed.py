@@ -6,13 +6,13 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+from n4m import roles
 from sklearn.linear_model import Ridge
 from sklearn.model_selection import KFold
 from sklearn.preprocessing import MinMaxScaler, StandardScaler
 
 import nirs4all
 from nirs4all.data import SpectroDataset
-from nirs4all.operators.augmentation import GaussianAdditiveNoise
 from nirs4all.pipeline.dagml import run_paths
 
 
@@ -46,7 +46,7 @@ def test_augmentation_operator_campaign_uses_one_seed(monkeypatch, seed, mechani
     monkeypatch.setattr(run_paths, "run_cv_refit_bundle", execute)
     with nirs4all.run(
         [{"sample_augmentation": {
-            "transformers": [GaussianAdditiveNoise(sigma=0.01)],
+            "transformers": [roles.GaussianNoise(sigma=0.01)],
             "count": 1, "selection": "all", "random_state": 42,
         }}, {"_or_": [StandardScaler(), MinMaxScaler()]}, KFold(3), {"model": Ridge()}],
         dataset, engine="dag-ml", random_state=seed, refit=True,

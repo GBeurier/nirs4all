@@ -35,7 +35,6 @@ from sklearn.model_selection import GroupKFold, ShuffleSplit
 
 # NIRS4All imports
 import nirs4all
-from nirs4all.operators.transforms import GaussianAdditiveNoise, LinearBaselineDrift, MultiplicativeNoise
 
 # Parse command-line arguments
 parser = argparse.ArgumentParser(description='U03 Sample Augmentation Example')
@@ -63,8 +62,8 @@ Benefits:
 Available Augmenters:
 
   📊 NOISE
-     GaussianAdditiveNoise - Add Gaussian noise
-     MultiplicativeNoise   - Multiplicative gain variations
+     roles.GaussianNoise - Add Gaussian noise
+     roles.MultiplicativeNoise   - Multiplicative gain variations
 
   📈 GEOMETRY
      roles.RotateTranslate      - Rotate and shift spectra
@@ -72,15 +71,15 @@ Available Augmenters:
      roles.WavelengthStretch     - Stretch/compress wavelength axis
 
   📉 BASELINE
-     LinearBaselineDrift     - Add linear drift
-     PolynomialBaselineDrift - Add polynomial drift
+     roles.LinearDrift     - Add linear drift
+     roles.PolyDrift - Add polynomial drift
 
   🔧 SPLINE
      roles.SplineYPerturbations  - Smooth Y-axis perturbations
      roles.SplineXSimplification - Reduce spectral resolution
 
   🎲 SCATTER
-     ScatterSimulationMSC   - Simulate scatter effects
+     roles.ScatterSimMSC   - Simulate scatter effects
 
 Use augmentation.mixup.mixup in a train-only catalog sample step.
 It mixes spectra and targets together and records both parents.
@@ -109,7 +108,7 @@ result_basic = nirs4all.run(
         {"sample_augmentation": {
             "transformers": [
                 roles.RotateTranslate(p_range=2, y_factor=3),
-                GaussianAdditiveNoise(sigma=0.01),
+                roles.GaussianNoise(sigma=0.01),
             ],
             "count": 2,
             "selection": "random",
@@ -152,7 +151,7 @@ result_visual = nirs4all.run(
         {"sample_augmentation": {
             "transformers": [
                 roles.RotateTranslate(p_range=2, y_factor=3),
-                GaussianAdditiveNoise(sigma=0.01),
+                roles.GaussianNoise(sigma=0.01),
                 roles.WavelengthShift(),
             ],
             "count": 2,
@@ -297,7 +296,7 @@ result_reg_balanced = nirs4all.run(
         {"sample_augmentation": {
             "transformers": [
                 roles.RotateTranslate(p_range=2, y_factor=3),
-                GaussianAdditiveNoise(sigma=0.01),
+                roles.GaussianNoise(sigma=0.01),
             ],
             "balance": "y",
             "bins": 5,                    # Create 5 bins from Y values
@@ -338,11 +337,11 @@ result_comprehensive = nirs4all.run(
                 roles.MagnitudeWarp(),
     
                 # Noise
-                GaussianAdditiveNoise(sigma=0.005),
-                MultiplicativeNoise(sigma_gain=0.02),
+                roles.GaussianNoise(sigma=0.005),
+                roles.MultiplicativeNoise(sigma_gain=0.02),
     
                 # Baseline
-                LinearBaselineDrift(),
+                roles.LinearDrift(offset_min=-.1, offset_max=.1, slope_min=-.001, slope_max=.001),
     
                 # Spline
                 roles.SplineYPerturbations(perturbation_intensity=0.003),
@@ -376,7 +375,7 @@ Sample Augmentation Configuration:
 
   Basic Usage:
     {"sample_augmentation": {
-        "transformers": [roles.RotateTranslate(), GaussianAdditiveNoise(sigma=0.01)],
+        "transformers": [roles.RotateTranslate(), roles.GaussianNoise(sigma=0.01)],
         "count": 2,              # Augmented samples per original
         "selection": "random",   # 'random' or 'all'
         "random_state": 42,
@@ -404,10 +403,10 @@ Visualization Charts:
   "augment_details_chart" - Each transformer shown separately
 
 Available Augmenters:
-  roles.RotateTranslate, GaussianAdditiveNoise, MultiplicativeNoise,
-  LinearBaselineDrift, PolynomialBaselineDrift, roles.WavelengthShift,
+  roles.RotateTranslate, roles.GaussianNoise, roles.MultiplicativeNoise,
+  roles.LinearDrift, roles.PolyDrift, roles.WavelengthShift,
   roles.WavelengthStretch, roles.MagnitudeWarp, roles.SplineYPerturbations,
-  Spline_X_Perturbations, ScatterSimulationMSC, ...
+  roles.SplineXPerturbations, roles.ScatterSimMSC, ...
 
 Next: U04_signal_conversion.py - Absorbance/Reflectance handling
 """)

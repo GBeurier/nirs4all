@@ -2,6 +2,7 @@
 
 import numpy as np
 import pytest
+from n4m import roles
 from sklearn.base import BaseEstimator, TransformerMixin
 from sklearn.decomposition import PCA
 from sklearn.preprocessing import StandardScaler
@@ -9,7 +10,6 @@ from sklearn.preprocessing import StandardScaler
 from nirs4all.analysis.playground_steps import augment_batch, sample_batch, transform_batch
 from nirs4all.analysis.playground_types import PreviewBatch, PreviewLimits
 from nirs4all.data.selection.sampling import kmeans_sample, random_sample, stratified_sample
-from nirs4all.operators.augmentation.spectral import GaussianAdditiveNoise
 from nirs4all.operators.transforms import CropTransformer, Resampler, SavitzkyGolay, StandardNormalVariate
 
 
@@ -80,9 +80,9 @@ def test_component_axis_is_not_mislabeled_as_wavelength(batch):
 
 
 def test_augmentation_values_and_repeated_labels_match_real_owner(batch):
-    result, info = augment_batch(batch, GaussianAdditiveNoise(sigma=0.02, random_state=7), copies=2)
-    owner = GaussianAdditiveNoise(sigma=0.02, random_state=7)
-    expected = np.concatenate([batch.x] + [owner.fit_transform(batch.x) for _ in range(2)])
+    result, info = augment_batch(batch, roles.GaussianNoise(sigma=0.02, seed=7), copies=2)
+    owner = roles.GaussianNoise(sigma=0.02, seed=7)
+    expected = np.concatenate([batch.x] + [owner.set_params(seed=7 + i).augment(batch.x) for i in range(2)])
     np.testing.assert_array_equal(result.x, expected)
     for name in ("y", "sample_ids", "origins", "partitions"):
         np.testing.assert_array_equal(getattr(result, name), np.tile(getattr(batch, name), 3))

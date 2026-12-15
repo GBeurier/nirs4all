@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import numpy as np
 import pytest
+from n4m import roles
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.dummy import DummyRegressor
 from sklearn.linear_model import LinearRegression, Ridge
@@ -13,7 +14,6 @@ from sklearn.preprocessing import StandardScaler
 
 import nirs4all
 from nirs4all.data.config import DatasetConfigs
-from nirs4all.operators.augmentation import GaussianAdditiveNoise
 from nirs4all.operators.filters import YOutlierFilter
 from nirs4all.operators.transforms.scalers import StandardNormalVariate
 from nirs4all.pipeline.dagml.full_train import NoSplitEvaluationWarning
@@ -43,7 +43,7 @@ def test_feature_branch_before_sample_augmentation_matches_legacy_and_replays(
         {"branch": [[StandardNormalVariate()], [StandardScaler()]]},
         {"merge": "features"},
         {"sample_augmentation": {
-            "transformers": [GaussianAdditiveNoise(sigma=0.01)],
+            "transformers": [roles.GaussianNoise(sigma=0.01)],
             "count": 1, "selection": "all", "random_state": 42,
         }},
     ]
@@ -93,7 +93,7 @@ def test_model_checkpoint_before_augmentation_keeps_both_legacy_models(
         KFold(n_splits=2, shuffle=True, random_state=42),
         {"model": PLSRegression(n_components=3)},
         {"sample_augmentation": {
-            "transformers": [GaussianAdditiveNoise(sigma=0.01)],
+            "transformers": [roles.GaussianNoise(sigma=0.01)],
             "count": 1, "selection": "all", "random_state": 42,
         }},
         {"model": Ridge()},
@@ -145,7 +145,7 @@ def test_multiple_model_checkpoints_across_augmentation_match_legacy(
         KFold(n_splits=2, shuffle=True, random_state=42),
         *({"model": model} for model in models_before),
         {"sample_augmentation": {
-            "transformers": [GaussianAdditiveNoise(sigma=0.01)],
+            "transformers": [roles.GaussianNoise(sigma=0.01)],
             "count": 1, "selection": "all", "random_state": 42,
         }},
         *({"model": model} for model in models_after),
@@ -199,7 +199,7 @@ def test_full_train_checkpoints_across_augmentation_match_legacy(
     pipeline = [
         *({"model": model} for model in models_before),
         {"sample_augmentation": {
-            "transformers": [GaussianAdditiveNoise(sigma=0.01)],
+            "transformers": [roles.GaussianNoise(sigma=0.01)],
             "count": 1, "selection": "all", "random_state": 42,
         }},
         *({"model": model} for model in models_after),
@@ -252,7 +252,7 @@ def test_interleaved_augmentation_checkpoints_match_legacy(
 
     def augmentation(seed: int) -> dict:
         return {"sample_augmentation": {
-            "transformers": [GaussianAdditiveNoise(sigma=0.01)],
+            "transformers": [roles.GaussianNoise(sigma=0.01)],
             "count": 1, "selection": "all", "random_state": seed,
         }}
 
@@ -340,7 +340,7 @@ def test_unsplit_interleaved_augmentation_checkpoints_match_legacy(
 
     def augmentation(seed: int) -> dict:
         return {"sample_augmentation": {
-            "transformers": [GaussianAdditiveNoise(sigma=0.01)],
+            "transformers": [roles.GaussianNoise(sigma=0.01)],
             "count": 1, "selection": "all", "random_state": seed,
         }}
 

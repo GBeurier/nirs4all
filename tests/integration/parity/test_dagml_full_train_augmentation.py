@@ -6,6 +6,7 @@ from typing import Any
 
 import numpy as np
 import pytest
+from n4m import roles
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.decomposition import PCA
 from sklearn.linear_model import Ridge
@@ -15,7 +16,6 @@ from sklearn.preprocessing import MinMaxScaler, StandardScaler
 
 import nirs4all
 from nirs4all.data.config import DatasetConfigs
-from nirs4all.operators.augmentation import GaussianAdditiveNoise
 from nirs4all.operators.filters import YOutlierFilter
 from nirs4all.operators.models.sklearn.mbpls import MBPLS
 from nirs4all.operators.transforms.scalers import StandardNormalVariate
@@ -179,7 +179,7 @@ def test_public_fit_on_all_after_sample_augmentation_includes_children(tmp_path)
     """An all-observation transform sees test rows and earlier augmented train rows."""
     path = dataset_path("regression")
     augmentation = {"sample_augmentation": {
-        "transformers": [GaussianAdditiveNoise(sigma=0.01)],
+        "transformers": [roles.GaussianNoise(sigma=0.01)],
         "count": 1, "selection": "all", "random_state": 42,
     }}
     pipeline = [
@@ -214,7 +214,7 @@ def test_public_fit_on_all_after_fold_local_augmentation_refits_original_pool(tm
     """CV augmentation passes use a stable base, so refit does not inherit their children."""
     path = str(PARSER_FIXTURES["with_metadata"])
     balanced = {"sample_augmentation": {
-        "transformers": [GaussianAdditiveNoise(sigma=0.01)],
+        "transformers": [roles.GaussianNoise(sigma=0.01)],
         "balance": "y", "max_factor": 2.0, "random_state": 42,
     }}
     pipeline = [
@@ -253,7 +253,7 @@ def test_augmentation_without_splitter_trains_and_scores_augmented_children(
     monkeypatch.setenv("N4A_DAGML_INPROCESS", "1" if in_process else "0")
     augmentation = {
         "sample_augmentation": {
-            "transformers": [GaussianAdditiveNoise(sigma=0.01)],
+            "transformers": [roles.GaussianNoise(sigma=0.01)],
             "count": 1,
             "selection": "all",
             "random_state": 42,
@@ -296,7 +296,7 @@ def test_public_cv_accepts_consecutive_augmentation_steps() -> None:
     path = dataset_path("regression")
     augmentation = {
         "sample_augmentation": {
-            "transformers": [GaussianAdditiveNoise(sigma=0.01)],
+            "transformers": [roles.GaussianNoise(sigma=0.01)],
             "count": 1,
             "selection": "all",
             "random_state": 42,
@@ -332,7 +332,7 @@ def test_public_augmentation_operator_generator_matches_legacy_and_replays(
     path = dataset_path("regression")
     pipeline = [
         {"sample_augmentation": {
-            "transformers": [GaussianAdditiveNoise(sigma=0.01)],
+            "transformers": [roles.GaussianNoise(sigma=0.01)],
             "count": 1, "selection": "all", "random_state": 42,
         }},
         {"_or_": [StandardNormalVariate(), StandardScaler()]},
@@ -380,7 +380,7 @@ def test_public_generator_before_augmentation_matches_legacy_and_replays(
     monkeypatch.setenv("N4A_DAGML_INPROCESS", "1" if mechanism == "in_process" else "0")
 
     augmentation = {"sample_augmentation": {
-        "transformers": [GaussianAdditiveNoise(sigma=0.01)],
+        "transformers": [roles.GaussianNoise(sigma=0.01)],
         "count": 1, "selection": "all", "random_state": 42,
     }}
     choice = {"_or_": [StandardNormalVariate(), StandardScaler()]}
@@ -423,7 +423,7 @@ def test_public_augmented_cv_without_refit_matches_legacy(
     monkeypatch.setenv("N4A_DAGML_INPROCESS", "1" if mechanism == "in_process" else "0")
 
     augmentation = {"sample_augmentation": {
-        "transformers": [GaussianAdditiveNoise(sigma=0.01)],
+        "transformers": [roles.GaussianNoise(sigma=0.01)],
         "count": 1, "selection": "all", "random_state": 42,
     }}
     choice = {"_or_": [StandardNormalVariate(), StandardScaler()]}
@@ -465,7 +465,7 @@ def test_public_feature_branch_cv_without_refit_matches_legacy(
     pipeline: list[Any] = []
     if with_augmentation:
         pipeline.append({"sample_augmentation": {
-            "transformers": [GaussianAdditiveNoise(sigma=0.01)],
+            "transformers": [roles.GaussianNoise(sigma=0.01)],
             "count": 1, "selection": "all", "random_state": 42,
         }})
     pipeline.extend([
@@ -496,7 +496,7 @@ def test_legacy_prefix_before_sample_augmentation_runs_and_replays(tmp_path, pre
         "tag": {"tag": YOutlierFilter(method="iqr", threshold=2.5, tag_name="out")},
     }[prefix_kind]
     augmentation = {"sample_augmentation": {
-        "transformers": [GaussianAdditiveNoise(sigma=0.01)],
+        "transformers": [roles.GaussianNoise(sigma=0.01)],
         "count": 1, "selection": "all", "random_state": 42,
     }}
     pipeline = [prefix, augmentation]
@@ -526,7 +526,7 @@ def test_splitter_before_sample_augmentation_matches_legacy_and_replays(tmp_path
     path = str(PARSER_FIXTURES["with_metadata"])
     splitter = KFold(n_splits=2, shuffle=True, random_state=42)
     augmentation = {"sample_augmentation": {
-        "transformers": [GaussianAdditiveNoise(sigma=0.01)],
+        "transformers": [roles.GaussianNoise(sigma=0.01)],
         "count": 1, "selection": "all", "random_state": 42,
     }}
     model = {"model": PLSRegression(n_components=2)}
@@ -554,7 +554,7 @@ def test_pre_augmentation_transform_replays_after_export(tmp_path, with_splitter
     path = dataset_path(dataset_key)
     augmentation = {
         "sample_augmentation": {
-            "transformers": [GaussianAdditiveNoise(sigma=0.01)],
+            "transformers": [roles.GaussianNoise(sigma=0.01)],
             "count": 1,
             "selection": "all",
             "random_state": 42,
@@ -586,13 +586,13 @@ def test_multisource_balanced_augmentation_is_fold_local_and_exportable(tmp_path
     path = dataset_path("multi")
     standard = {
         "sample_augmentation": {
-            "transformers": [GaussianAdditiveNoise(sigma=0.01)],
+            "transformers": [roles.GaussianNoise(sigma=0.01)],
             "count": 1, "selection": "all", "random_state": 42,
         },
     }
     balanced = {
         "sample_augmentation": {
-            "transformers": [GaussianAdditiveNoise(sigma=0.02)],
+            "transformers": [roles.GaussianNoise(sigma=0.02)],
             "balance": "y", "max_factor": 1.1, "random_state": 42,
         },
     }
@@ -618,7 +618,7 @@ def test_public_exclusion_and_augmentation_compose(exclude_first: bool, with_spl
     """Excluded physical rows leave the augmented fit pool without changing legacy predictions."""
     path = dataset_path("regression")
     augmentation = {"sample_augmentation": {
-        "transformers": [GaussianAdditiveNoise(sigma=0.01)],
+        "transformers": [roles.GaussianNoise(sigma=0.01)],
         "count": 1, "selection": "all", "random_state": 42,
     }}
     exclusion = {"exclude": YOutlierFilter(method="iqr", threshold=1.0)}
@@ -675,7 +675,7 @@ def test_repetition_augmentation_keeps_groups_in_native_folds(with_exclusion: bo
     """CV never splits replicate rows of one physical sample across fold sides."""
     configs = DatasetConfigs(str(PARSER_FIXTURES["aggregate_mean"]), repetition="sample_id")
     augmentation = {"sample_augmentation": {
-        "transformers": [GaussianAdditiveNoise(sigma=0.01)],
+        "transformers": [roles.GaussianNoise(sigma=0.01)],
         "count": 1, "selection": "all", "random_state": 42,
     }}
     pipeline = []
@@ -707,7 +707,7 @@ def test_interleaved_preprocessing_and_augmentation_replays_after_export(tmp_pat
     """A fitted transform between two augmentation stages survives prediction replay."""
     path = dataset_path("regression")
     augmentation = {"sample_augmentation": {
-        "transformers": [GaussianAdditiveNoise(sigma=0.01)],
+        "transformers": [roles.GaussianNoise(sigma=0.01)],
         "count": 1, "selection": "all", "random_state": 42,
     }}
     pipeline = [augmentation, StandardNormalVariate(), augmentation]
@@ -732,7 +732,7 @@ def test_augmentation_with_duplication_feature_branch_exports(tmp_path, with_spl
     """Feature branch models still fit augmented rows and replay after export."""
     path = dataset_path("regression")
     augmentation = {"sample_augmentation": {
-        "transformers": [GaussianAdditiveNoise(sigma=0.01)],
+        "transformers": [roles.GaussianNoise(sigma=0.01)],
         "count": 1, "selection": "all", "random_state": 42,
     }}
     pipeline = [augmentation]
@@ -761,7 +761,7 @@ def test_exclude_after_post_augmentation_transform_replays(tmp_path, with_splitt
     """An exclusion filter sees transformed spectra and export replays that transform."""
     path = dataset_path("regression")
     augmentation = {"sample_augmentation": {
-        "transformers": [GaussianAdditiveNoise(sigma=0.01)],
+        "transformers": [roles.GaussianNoise(sigma=0.01)],
         "count": 1, "selection": "all", "random_state": 42,
     }}
     pipeline = [augmentation, StandardNormalVariate(), {"exclude": YOutlierFilter(method="iqr", threshold=1.0)}]
@@ -786,7 +786,7 @@ def test_augmentation_with_branch_model_mean_fusion(tmp_path, with_splitter: boo
     """Branch-local models fit augmented rows and their mean survives export."""
     path = dataset_path("regression")
     augmentation = {"sample_augmentation": {
-        "transformers": [GaussianAdditiveNoise(sigma=0.01)],
+        "transformers": [roles.GaussianNoise(sigma=0.01)],
         "count": 1, "selection": "all", "random_state": 42,
     }}
     pipeline = [augmentation]
@@ -823,7 +823,7 @@ def test_augmentation_with_by_metadata_separation_matches_group_oracle(tmp_path,
     """Each fanned model fits augmented children only from its metadata partition."""
     configs = DatasetConfigs(str(PARSER_FIXTURES["with_metadata"]))
     augmentation = {"sample_augmentation": {
-        "transformers": [GaussianAdditiveNoise(sigma=0.01)],
+        "transformers": [roles.GaussianNoise(sigma=0.01)],
         "count": 1, "selection": "all", "random_state": 42,
     }}
     pipeline = [augmentation]
@@ -897,11 +897,11 @@ def test_fold_local_augmentation_interleaved_with_transform_replays(tmp_path, tr
     """Each fold fits its own ordered prefix and refit replay predicts from raw spectra."""
     configs = DatasetConfigs(str(PARSER_FIXTURES["with_metadata"]))
     balanced = {"sample_augmentation": {
-        "transformers": [GaussianAdditiveNoise(sigma=0.01)],
+        "transformers": [roles.GaussianNoise(sigma=0.01)],
         "balance": "y", "max_factor": 2.0, "random_state": 42,
     }}
     standard = {"sample_augmentation": {
-        "transformers": [GaussianAdditiveNoise(sigma=0.02)],
+        "transformers": [roles.GaussianNoise(sigma=0.02)],
         "count": 1, "selection": "all", "random_state": 42,
     }}
     pipeline = [balanced, transform, standard,
@@ -926,11 +926,11 @@ def test_multisource_fold_local_interleaved_prefix_replays(tmp_path) -> None:
     """Each source keeps its fold-local preprocessing and the refit export uses raw blocks."""
     path = dataset_path("multi")
     balanced = {"sample_augmentation": {
-        "transformers": [GaussianAdditiveNoise(sigma=0.01)],
+        "transformers": [roles.GaussianNoise(sigma=0.01)],
         "balance": "y", "max_factor": 1.2, "random_state": 42,
     }}
     standard = {"sample_augmentation": {
-        "transformers": [GaussianAdditiveNoise(sigma=0.02)],
+        "transformers": [roles.GaussianNoise(sigma=0.02)],
         "count": 1, "selection": "all", "random_state": 42,
     }}
     pipeline = [StandardNormalVariate(), balanced, StandardScaler(), standard,
@@ -961,11 +961,11 @@ def test_fold_local_exclusion_uses_each_fold_and_replays(tmp_path, monkeypatch, 
 
     path = dataset_path("regression")
     balanced = {"sample_augmentation": {
-        "transformers": [GaussianAdditiveNoise(sigma=0.01)],
+        "transformers": [roles.GaussianNoise(sigma=0.01)],
         "balance": "y", "max_factor": 1.2, "random_state": 42,
     }}
     standard = {"sample_augmentation": {
-        "transformers": [GaussianAdditiveNoise(sigma=0.02)],
+        "transformers": [roles.GaussianNoise(sigma=0.02)],
         "count": 1, "selection": "all", "random_state": 42,
     }}
     exclusion = {"exclude": YOutlierFilter(method="iqr", threshold=1.0)}

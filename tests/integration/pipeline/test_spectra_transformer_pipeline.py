@@ -300,11 +300,10 @@ class TestEnvironmentalAugmentersPipeline:
         })
 
     def test_temperature_augmenter_in_pipeline(self, dataset_config):
-        """Test TemperatureAugmenter in a complete pipeline."""
-        from nirs4all.operators import TemperatureAugmenter
+        """Test roles.Temperature in a complete pipeline."""
 
         pipeline = [
-            TemperatureAugmenter(temperature_range=(-5, 10), random_state=42),
+            {"sample_augmentation": {"transformers": [roles.Temperature(use_temp_range=True, temp_low=-5, temp_high=10, seed=42)], "count": 1}},
             ShuffleSplit(n_splits=2, test_size=0.25, random_state=42),
             {"model": PLSRegression(n_components=5)},
         ]
@@ -362,10 +361,9 @@ class TestEnvironmentalAugmentersPipeline:
 
     def test_combined_environmental_augmenters(self, dataset_config):
         """Test multiple environmental augmenters in sequence."""
-        from nirs4all.operators import TemperatureAugmenter
 
         pipeline = [
-            TemperatureAugmenter(temperature_delta=5.0, random_state=42),
+            {"sample_augmentation": {"transformers": [roles.Temperature(temperature_delta=5.0, seed=42)], "count": 1}},
             {"sample_augmentation": {"transformers": [roles.Moisture(water_activity_delta=0.1, seed=43)], "count": 1}},
             {"sample_augmentation": {"transformers": [roles.ParticleSize(mean_size_um=40.0, seed=44)], "count": 1}},
             ShuffleSplit(n_splits=2, test_size=0.25, random_state=42),
@@ -380,12 +378,11 @@ class TestEnvironmentalAugmentersPipeline:
 
     def test_environmental_augmenters_with_preprocessing(self, dataset_config):
         """Test environmental augmenters combined with standard preprocessing."""
-        from nirs4all.operators import TemperatureAugmenter
         from nirs4all.operators.transforms import StandardNormalVariate
 
         pipeline = [
             # Apply environmental augmentation first
-            TemperatureAugmenter(temperature_range=(-5, 10), random_state=42),
+            {"sample_augmentation": {"transformers": [roles.Temperature(use_temp_range=True, temp_low=-5, temp_high=10, seed=42)], "count": 1}},
             {"sample_augmentation": {"transformers": [roles.EMSCDistort(mult_low=0.9, mult_high=1.1, seed=43)], "count": 1}},
             # Then preprocessing
             StandardNormalVariate(),

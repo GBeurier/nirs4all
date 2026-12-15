@@ -2,8 +2,8 @@
 
 import numpy as np
 import pytest
+from n4m import roles
 
-from nirs4all.operators.augmentation import TemperatureAugmenter
 from nirs4all.synthesis.accelerated import AcceleratorBackend, create_accelerated_arrays, generate_spectra_batch_accelerated
 from nirs4all.synthesis.environmental import EnvironmentalEffectsConfig, TemperatureConfig
 from nirs4all.synthesis.generator import SyntheticNIRSGenerator
@@ -44,8 +44,7 @@ def test_temperature_values_actually_applied(external):
     generator = SyntheticNIRSGenerator(wavelengths=axis, random_state=4, environmental_config=config)
     temperatures = np.array([25., 35., 45.])
     spectra = np.tile(np.exp(-((axis - 1450) / 35)**2), (3, 1))
-    expected = np.vstack([TemperatureAugmenter(temperature_delta=t - config.temperature.reference_temperature,
-        reference_temperature=config.temperature.reference_temperature, temperature_range=None).transform(spectra[i:i+1], wavelengths=axis)
+    expected = np.vstack([roles.Temperature(temperature_delta=t - config.temperature.reference_temperature).augment(spectra[i:i+1], axis=axis)
         for i, t in enumerate(temperatures)])
     np.testing.assert_allclose(generator._apply_temperature(spectra, temperatures), expected)
     if external:

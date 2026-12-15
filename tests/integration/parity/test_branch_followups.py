@@ -7,6 +7,7 @@ from collections import defaultdict
 
 import numpy as np
 import pytest
+from n4m import roles
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.linear_model import Ridge
 from sklearn.metrics import mean_squared_error
@@ -16,7 +17,6 @@ from sklearn.preprocessing import MinMaxScaler, StandardScaler
 
 import nirs4all
 from nirs4all.data import DatasetConfigs
-from nirs4all.operators.augmentation import GaussianAdditiveNoise
 from nirs4all.pipeline.dagml.folds import _build_folds
 from nirs4all.pipeline.dagml.run_paths import _reshape_for_rep_fusion
 from tests import _legacy_oracle
@@ -121,7 +121,7 @@ def test_augmented_metadata_branch_cv_without_refit(monkeypatch: pytest.MonkeyPa
 
     pipeline = [
         {"sample_augmentation": {
-            "transformers": [GaussianAdditiveNoise(sigma=0.01)],
+            "transformers": [roles.GaussianNoise(sigma=0.01)],
             "count": 1, "selection": "all", "random_state": 42,
         }},
         ShuffleSplit(n_splits=2, random_state=42),

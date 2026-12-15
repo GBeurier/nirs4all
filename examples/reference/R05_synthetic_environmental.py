@@ -52,7 +52,6 @@ import numpy as np
 from n4m import roles
 
 # Operators for applying effects
-from nirs4all.operators.augmentation import TemperatureAugmenter
 from nirs4all.operators.augmentation.native import as_augmenter
 
 # NIRS4All imports
@@ -148,7 +147,7 @@ print(f"\nCreated sample spectra: {sample_spectra.shape}")
 print(f"   Wavelength range: {wavelengths.min()}-{wavelengths.max()} nm")
 
 # Create temperature operator for different temperature deltas
-print("\nApplying temperature effects with TemperatureAugmenter:")
+print("\nApplying temperature effects with roles.Temperature:")
 
 temps_test = [15.0, 25.0, 35.0, 45.0]
 temp_results = {}
@@ -156,15 +155,14 @@ reference_temp = 25.0
 
 for temp in temps_test:
     delta = temp - reference_temp
-    temp_op = TemperatureAugmenter(
+    temp_op = roles.Temperature(
         temperature_delta=delta,
-        reference_temperature=reference_temp,
         enable_shift=True,
         enable_intensity=True,
         enable_broadening=True,
-        random_state=42,
+        seed=42,
     )
-    result = temp_op.transform(sample_spectra.copy(), wavelengths=wavelengths)
+    result = as_augmenter(temp_op).fit_transform(sample_spectra.copy(), wavelengths=wavelengths)
     temp_results[temp] = result
     print(f"   Applied T={temp}C (delta={delta:+.1f}C): shape {result.shape}")
 
@@ -540,7 +538,7 @@ Key concepts covered:
 1. Temperature Effects:
    - O-H, N-H, C-H band shifts with temperature
    - Literature-based shift coefficients (~0.11 nm/C for O-H)
-   - TemperatureAugmenter operator for applying effects
+   - roles.Temperature operator for applying effects
 
 2. Moisture/Water Activity Effects:
    - Water band intensity modulation (1450, 1940, 2500 nm)

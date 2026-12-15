@@ -1,7 +1,3 @@
-from ..augmentation.random import Random_X_Operation
-from ..augmentation.spectral import BandPerturbation, GaussianAdditiveNoise, LinearBaselineDrift, MultiplicativeNoise, PolynomialBaselineDrift, ScatterSimulationMSC, SpikeNoise
-from ..augmentation.splines import Spline_X_Perturbations
-from ..augmentation.synthesis import BatchEffectAugmenter, HeteroscedasticNoiseAugmenter, PathLengthAugmenter
 from .fck_static import FCKStaticTransformer
 from .feature_selection import CARS, MCUVE, FlexiblePCA, FlexibleSVD
 from .features import CropTransformer, FlattenPreprocessing
@@ -59,20 +55,6 @@ from .wavelet_denoise import WaveletDenoise, wavelet_denoise
 
 __all__ = [
     "SequenceSummary",
-    # Data augmentation
-    "Spline_X_Perturbations",
-    "Random_X_Operation",
-    "GaussianAdditiveNoise",
-    "MultiplicativeNoise",
-    "LinearBaselineDrift",
-    "PolynomialBaselineDrift",
-    "BandPerturbation",
-    "SpikeNoise",
-    "ScatterSimulationMSC",
-    # Synthesis-derived augmentations
-    "PathLengthAugmenter",
-    "BatchEffectAugmenter",
-    "HeteroscedasticNoiseAugmenter",
 
     # Sklearn aliases
     "IdentityTransformer",  # sklearn.preprocessing.FunctionTransformer alias

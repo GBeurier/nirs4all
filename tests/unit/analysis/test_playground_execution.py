@@ -2,13 +2,13 @@
 
 import numpy as np
 import pytest
+from n4m import roles
 from sklearn.model_selection import KFold, ShuffleSplit
 
 from nirs4all.analysis.playground_execution import execute_preview
 from nirs4all.analysis.playground_prepare import PreviewStep
 from nirs4all.analysis.playground_types import PreviewBatch
 from nirs4all.data.selection.sampling import stratified_sample
-from nirs4all.operators.augmentation.spectral import GaussianAdditiveNoise
 from nirs4all.operators.transforms import Resampler, SavitzkyGolay, StandardNormalVariate
 
 
@@ -62,7 +62,7 @@ def test_split_filter_augmentation_remaps_folds_targets_and_metadata(batch):
     result = execute_preview(batch, [
         PreviewStep("split", "splitting", "KFold", KFold(n_splits=3)),
         PreviewStep("select", "filter", "SampleIndexFilter", params={"indices": list(range(5, 25))}),
-        PreviewStep("augment", "augmentation", "GaussianAdditiveNoise", GaussianAdditiveNoise(random_state=3), params={"n_augmented_copies": 1}),
+        PreviewStep("augment", "augmentation", "roles.GaussianNoise", roles.GaussianNoise(seed=3), params={"n_augmented_copies": 1}),
     ])
     assert result["success"] is True
     origins = np.tile(np.arange(5, 25), 2)

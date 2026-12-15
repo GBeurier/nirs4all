@@ -6,6 +6,7 @@ import json
 
 import numpy as np
 import pytest
+from n4m import roles
 from sklearn.linear_model import Ridge
 from sklearn.model_selection import KFold
 from sklearn.pipeline import make_pipeline
@@ -173,7 +174,6 @@ def test_fold_file_filters_a_small_number_of_unknown_sample_ids(tmp_path, monkey
 def test_single_fold_file_augments_only_its_training_partition(tmp_path, monkeypatch, mechanism: str, preprocessing: bool) -> None:
     """A file-defined holdout remains outside augmentation and model fitting."""
     import nirs4all
-    from nirs4all.operators.augmentation import GaussianAdditiveNoise
 
     if mechanism == "subprocess":
         from ._dagml_cli import dagml_cli_path
@@ -191,7 +191,7 @@ def test_single_fold_file_augments_only_its_training_partition(tmp_path, monkeyp
     fold_file.write_text(json.dumps([{"train": list(range(18, 36)), "val": list(range(18))}]), encoding="utf-8")
     pipeline = [
         *([StandardScaler()] if preprocessing else []),
-        {"sample_augmentation": {"transformers": [GaussianAdditiveNoise(sigma=0.0)],
+        {"sample_augmentation": {"transformers": [roles.GaussianNoise(sigma=0.0)],
                                   "count": 1, "selection": "all", "random_state": 42}},
         {"split": str(fold_file)}, Ridge(alpha=0.5),
     ]
@@ -317,7 +317,6 @@ def test_fold_file_with_existing_test_keeps_fold_estimator_test_scores(tmp_path,
 def test_augmentation_before_fold_file_preserves_test_cohort(tmp_path, monkeypatch, mechanism: str) -> None:
     import nirs4all
     from nirs4all.data import DatasetConfigs
-    from nirs4all.operators.augmentation import GaussianAdditiveNoise
 
     if mechanism == "subprocess":
         from ._dagml_cli import dagml_cli_path
@@ -337,7 +336,7 @@ def test_augmentation_before_fold_file_preserves_test_cohort(tmp_path, monkeypat
         {"train": ids[:midpoint], "val": ids[midpoint:]},
     ]), encoding="utf-8")
     pipeline = [
-        {"sample_augmentation": {"transformers": [GaussianAdditiveNoise(sigma=0.01)],
+        {"sample_augmentation": {"transformers": [roles.GaussianNoise(sigma=0.01)],
                                  "count": 1, "selection": "all", "random_state": 42}},
         {"split": str(fold_file)}, Ridge(alpha=0.5),
     ]

@@ -4,13 +4,13 @@ from __future__ import annotations
 
 import numpy as np
 import pytest
+from n4m import roles
 from n4m.roles import ResampleTransformer
 from sklearn.linear_model import Ridge
 from sklearn.model_selection import KFold
 
 import nirs4all
 from nirs4all.data import SpectroDataset
-from nirs4all.operators.augmentation import GaussianAdditiveNoise
 from nirs4all.operators.transforms import CARS, MCUVE, Resampler
 from nirs4all.operators.transforms.features import CropTransformer
 from tests import _legacy_oracle
@@ -44,7 +44,7 @@ def test_resampler_before_sample_augmentation_replays_with_source_axis(
 
     pipeline = [
         Resampler(target_wavelengths=np.linspace(1010, 1190, 12)),
-        {"sample_augmentation": {"transformers": [GaussianAdditiveNoise(sigma=0.01)], "count": 1, "selection": "all", "random_state": 42}},
+        {"sample_augmentation": {"transformers": [roles.GaussianNoise(sigma=0.01)], "count": 1, "selection": "all", "random_state": 42}},
         KFold(2),
         {"model": Ridge()},
     ]

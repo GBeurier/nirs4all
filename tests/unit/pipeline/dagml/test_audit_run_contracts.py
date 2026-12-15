@@ -12,6 +12,7 @@ from typing import Any
 
 import numpy as np
 import pytest
+from n4m import roles
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.linear_model import Ridge
 from sklearn.model_selection import GroupKFold, KFold
@@ -20,7 +21,6 @@ from sklearn.preprocessing import MinMaxScaler, StandardScaler
 import nirs4all.api  # noqa: F401 - initialize public exports before importing backend modules
 from nirs4all.api.result import RunResult
 from nirs4all.data import SpectroDataset
-from nirs4all.operators.augmentation import GaussianAdditiveNoise
 from nirs4all.operators.models.meta import MetaModel
 from nirs4all.pipeline.dagml import run_backend, run_paths
 from nirs4all.pipeline.dagml.dataset import _materialize_dataset
@@ -68,7 +68,7 @@ def test_live_dataset_augmentation_does_not_change_caller(spectro: SpectroDatase
     for _ in range(2):
         working = _materialize_dataset(spectro)
         run_paths._apply_sample_augmentation(
-            {"sample_augmentation": {"transformers": [GaussianAdditiveNoise(sigma=0.01)], "count": 1}},
+            {"sample_augmentation": {"transformers": [roles.GaussianNoise(sigma=0.01)], "count": 1}},
             working,
         )
         assert working.num_samples > 24
@@ -230,7 +230,7 @@ def test_public_augmentation_then_plain_cv_preserves_input(spectro: SpectroDatas
     from nirs4all import run
 
     original_hash = spectro.content_hash()
-    augmentation = {"sample_augmentation": {"transformers": [GaussianAdditiveNoise(sigma=0.01)], "count": 1}}
+    augmentation = {"sample_augmentation": {"transformers": [roles.GaussianNoise(sigma=0.01)], "count": 1}}
     for prefix in ([augmentation], []):
         result = run([*prefix, KFold(3), {"model": Ridge()}], spectro, engine="dag-ml", save_artifacts=False, save_charts=False, verbose=0)
         assert isinstance(result, RunResult)

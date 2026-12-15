@@ -9,6 +9,7 @@ from pathlib import Path
 import numpy as np
 import polars as pl
 import pytest
+from n4m import roles
 from sklearn.linear_model import LogisticRegression, Ridge
 from sklearn.model_selection import KFold, StratifiedKFold
 from sklearn.preprocessing import StandardScaler
@@ -16,7 +17,6 @@ from sklearn.preprocessing import StandardScaler
 import nirs4all
 from nirs4all.controllers.charts.spectral_distribution import SpectralDistributionController
 from nirs4all.data.dataset import SpectroDataset
-from nirs4all.operators.augmentation import GaussianAdditiveNoise, MultiplicativeNoise
 from nirs4all.operators.filters.y_outlier import YOutlierFilter
 from tests import _legacy_oracle
 
@@ -121,7 +121,7 @@ def test_augmentation_details_and_y_layout_preserve_legacy_chart_options(
     x = rng.normal(size=(20, 6))
     y = x[:, 0] - x[:, 1]
     augmentation = {"sample_augmentation": {
-        "transformers": [GaussianAdditiveNoise(sigma=0.01)], "count": 1, "selection": "all", "random_state": 42,
+        "transformers": [roles.GaussianNoise(sigma=0.01)], "count": 1, "selection": "all", "random_state": 42,
     }}
     pipeline = [
         augmentation,
@@ -166,7 +166,7 @@ def test_augmentation_overlay_alternative_matches_legacy_sample_limit(
     y = x[:, 0] - x[:, 1]
     pipeline = [
         {"sample_augmentation": {
-            "transformers": [GaussianAdditiveNoise(sigma=0.01)], "count": 1,
+            "transformers": [roles.GaussianNoise(sigma=0.01)], "count": 1,
             "selection": "all", "random_state": 42,
         }},
         {"augment_chart": {"alpha_original": 0.6, "alpha_augmented": 0.2, "max_samples": 5}},
@@ -203,7 +203,7 @@ def test_augmentation_details_exports_each_plotted_transformer_group(
     y = x[:, 0] - x[:, 1]
     pipeline = [
         {"sample_augmentation": {
-            "transformers": [GaussianAdditiveNoise(sigma=0.01), MultiplicativeNoise(sigma_gain=0.02)],
+            "transformers": [roles.GaussianNoise(sigma=0.01), roles.MultiplicativeNoise(sigma_gain=0.02)],
             "count": 2, "selection": "all", "random_state": 42,
         }},
         {"augmentation_details_chart": {"max_samples": 5}},
@@ -272,7 +272,7 @@ def test_envelope_after_augmentation_exports_only_observed_spectra(
     y = x[:, 0] - x[:, 1]
     pipeline = [
         {"sample_augmentation": {
-            "transformers": [GaussianAdditiveNoise(sigma=0.01)], "count": 1,
+            "transformers": [roles.GaussianNoise(sigma=0.01)], "count": 1,
             "selection": "all", "random_state": 42,
         }},
         "spectra_envelope", {"model": Ridge()},
@@ -424,7 +424,7 @@ def test_legacy_chart_aliases_preserve_order_after_augmentation(
     y = x[:, 0] - x[:, 1]
     pipeline = [
         {"sample_augmentation": {
-            "transformers": [GaussianAdditiveNoise(sigma=0.01)], "count": 1,
+            "transformers": [roles.GaussianNoise(sigma=0.01)], "count": 1,
             "selection": "all", "random_state": 42,
         }},
         "augmentation_chart", "2d_chart", "3d_chart", KFold(2), "chart_fold", {"model": Ridge()},

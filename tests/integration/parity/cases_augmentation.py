@@ -17,7 +17,6 @@ from sklearn.decomposition import PCA, TruncatedSVD
 from sklearn.linear_model import Ridge
 from sklearn.model_selection import KFold, ShuffleSplit
 
-from nirs4all.operators.augmentation import GaussianAdditiveNoise, MultiplicativeNoise
 from nirs4all.operators.transforms import Detrend, SavitzkyGolay
 from nirs4all.operators.transforms import StandardNormalVariate as SNV
 
@@ -31,7 +30,7 @@ def _factory_sample_aug_gaussian_noise() -> list[Any]:
         SNV(),
         {
             "sample_augmentation": {
-                "transformers": [GaussianAdditiveNoise(sigma=0.005)],
+                "transformers": [roles.GaussianNoise(sigma=0.005)],
                 "count": 1,
                 "selection": "all",
                 "random_state": 42,
@@ -69,7 +68,7 @@ def _factory_sample_aug_multiplicative_then_rotate() -> list[Any]:
         {
             "sample_augmentation": {
                 "transformers": [
-                    MultiplicativeNoise(sigma_gain=0.01),
+                    roles.MultiplicativeNoise(sigma_gain=0.01),
                     roles.RotateTranslate(p_range=2, y_factor=3),
                 ],
                 "count": 2,
@@ -174,7 +173,7 @@ def _factory_sample_aug_with_savgol() -> list[Any]:
         SavitzkyGolay(window_length=11, polyorder=2, deriv=0),
         {
             "sample_augmentation": {
-                "transformers": [GaussianAdditiveNoise(sigma=0.002)],
+                "transformers": [roles.GaussianNoise(sigma=0.002)],
                 "count": 1,
                 "selection": "all",
                 "random_state": 42,

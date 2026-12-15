@@ -7,7 +7,7 @@ from the dataset when available and when the operator declares it needs them.
 """
 
 from abc import abstractmethod
-from typing import ClassVar, Union
+from typing import ClassVar
 
 import numpy as np
 from sklearn.base import BaseEstimator, TransformerMixin
@@ -51,7 +51,7 @@ class SpectraTransformerMixin(TransformerMixin, BaseEstimator):
 
     Examples
     --------
-    >>> class TemperatureAugmenter(SpectraTransformerMixin):
+    >>> class roles.Temperature(SpectraTransformerMixin):
     ...     def __init__(self, temperature_delta: float = 5.0):
     ...         self.temperature_delta = temperature_delta
     ...

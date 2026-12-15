@@ -110,10 +110,16 @@ def augment_batch(batch: PreviewBatch, operator: Any, *, copies: int = 1,
     budget = limits or PreviewLimits()
     total = len(batch.x) * (count + 1)
     budget.admit(total, batch.x.shape[1])
-    fitted = clone(operator)
+    from nirs4all.operators.augmentation.native import NativeRoleAugmenter, as_augmenter
+
+    fitted = as_augmenter(clone(operator))
+    native = isinstance(fitted, NativeRoleAugmenter)
+    if native and count:
+        fitted.fit(batch.x, **_fit_kwargs(fitted, batch))
     matrices = [batch.x]
     for _ in range(count):
-        augmented = np.asarray(fitted.fit_transform(batch.x.copy(), **_fit_kwargs(fitted, batch)), dtype=float)
+        apply = fitted.transform if native else fitted.fit_transform
+        augmented = np.asarray(apply(batch.x.copy(), **_fit_kwargs(fitted, batch)), dtype=float)
         if augmented.shape != batch.x.shape:
             raise ValueError("Augmentation must preserve each copied matrix shape")
         matrices.append(augmented)

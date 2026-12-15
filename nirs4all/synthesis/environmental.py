@@ -8,7 +8,7 @@ effects.
 Note:
     For applying environmental effects to spectra, use the operators in
     `nirs4all.operators.augmentation.environmental`:
-    - TemperatureAugmenter: Temperature-induced spectral changes
+    - roles.Temperature: Temperature-induced spectral changes
     - roles.Moisture: Moisture/water activity effects
 
 Key Features:

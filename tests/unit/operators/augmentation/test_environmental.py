@@ -1,65 +1,19 @@
 """
 Unit tests for environmental effects augmentation operators.
 
-Tests for TemperatureAugmenter.
+Tests for roles.Temperature.
 """
 
 import numpy as np
 import pytest
+from n4m import roles
 from sklearn.base import clone
 
-from nirs4all.operators import TemperatureAugmenter
-from nirs4all.operators.base import SpectraTransformerMixin
+from nirs4all.operators.augmentation.native import as_augmenter
 
-
-class TestTemperatureAugmenterInit:
-    """Tests for TemperatureAugmenter initialization."""
-
-    def test_default_initialization(self):
-        """Test default parameter values."""
-        aug = TemperatureAugmenter()
-        assert aug.temperature_delta == 5.0
-        assert aug.temperature_range is None
-        assert aug.reference_temperature == 25.0
-        assert aug.enable_shift is True
-        assert aug.enable_intensity is True
-        assert aug.enable_broadening is True
-        assert aug.region_specific is True
-        assert aug.random_state is None
-
-    def test_custom_initialization(self):
-        """Test custom parameter values."""
-        aug = TemperatureAugmenter(
-            temperature_delta=10.0,
-            temperature_range=(-5, 15),
-            reference_temperature=20.0,
-            enable_shift=False,
-            enable_intensity=False,
-            enable_broadening=False,
-            region_specific=False,
-            random_state=42
-        )
-        assert aug.temperature_delta == 10.0
-        assert aug.temperature_range == (-5, 15)
-        assert aug.reference_temperature == 20.0
-        assert aug.enable_shift is False
-        assert aug.enable_intensity is False
-        assert aug.enable_broadening is False
-        assert aug.region_specific is False
-        assert aug.random_state == 42
-
-    def test_inherits_from_spectra_transformer_mixin(self):
-        """Test that TemperatureAugmenter inherits from SpectraTransformerMixin."""
-        aug = TemperatureAugmenter()
-        assert isinstance(aug, SpectraTransformerMixin)
-
-    def test_requires_wavelengths_flag(self):
-        """Test that _requires_wavelengths is True."""
-        aug = TemperatureAugmenter()
-        assert aug._requires_wavelengths is True
 
 class TestTemperatureAugmenterTransform:
-    """Tests for TemperatureAugmenter transform method."""
+    """Tests for roles.Temperature transform method."""
 
     @pytest.fixture
     def sample_data(self):
@@ -72,17 +26,17 @@ class TestTemperatureAugmenterTransform:
     def test_transform_without_wavelengths_raises_error(self, sample_data):
         """Test that transform raises error when wavelengths not provided."""
         X, _ = sample_data
-        aug = TemperatureAugmenter()
+        aug = roles.Temperature()
 
         with pytest.raises(ValueError, match="requires wavelengths"):
-            aug.transform(X)
+            as_augmenter(aug).fit_transform(X)
 
     def test_transform_with_wavelengths(self, sample_data):
         """Test that transform works when wavelengths are provided."""
         X, wavelengths = sample_data
-        aug = TemperatureAugmenter(temperature_delta=10.0, random_state=42)
+        aug = roles.Temperature(temperature_delta=10.0, seed=42)
 
-        X_transformed = aug.transform(X, wavelengths=wavelengths)
+        X_transformed = as_augmenter(aug).fit_transform(X, wavelengths=wavelengths)
 
         assert X_transformed.shape == X.shape
         # Should be different from input (temperature effect applied)
@@ -91,49 +45,49 @@ class TestTemperatureAugmenterTransform:
     def test_transform_output_shape_preserved(self, sample_data):
         """Test that transform preserves input shape."""
         X, wavelengths = sample_data
-        aug = TemperatureAugmenter(temperature_delta=5.0)
+        aug = roles.Temperature(temperature_delta=5.0)
 
-        X_transformed = aug.transform(X, wavelengths=wavelengths)
+        X_transformed = as_augmenter(aug).fit_transform(X, wavelengths=wavelengths)
 
         assert X_transformed.shape == X.shape
 
     def test_zero_temperature_delta_no_change(self, sample_data):
         """Test that zero temperature delta leaves spectra unchanged."""
         X, wavelengths = sample_data
-        aug = TemperatureAugmenter(temperature_delta=0.0)
+        aug = roles.Temperature(temperature_delta=0.0)
 
-        X_transformed = aug.transform(X, wavelengths=wavelengths)
+        X_transformed = as_augmenter(aug).fit_transform(X, wavelengths=wavelengths)
 
         np.testing.assert_array_almost_equal(X_transformed, X)
 
     def test_reproducibility_with_random_state(self, sample_data):
         """Test that results are reproducible with random_state."""
         X, wavelengths = sample_data
-        aug1 = TemperatureAugmenter(temperature_range=(-5, 10), random_state=123)
-        aug2 = TemperatureAugmenter(temperature_range=(-5, 10), random_state=123)
+        aug1 = roles.Temperature(use_temp_range=True, temp_low=-5, temp_high=10, seed=123)
+        aug2 = roles.Temperature(use_temp_range=True, temp_low=-5, temp_high=10, seed=123)
 
-        X1 = aug1.transform(X, wavelengths=wavelengths)
-        X2 = aug2.transform(X, wavelengths=wavelengths)
+        X1 = as_augmenter(aug1).fit_transform(X, wavelengths=wavelengths)
+        X2 = as_augmenter(aug2).fit_transform(X, wavelengths=wavelengths)
 
         np.testing.assert_array_almost_equal(X1, X2)
 
     def test_different_random_states_different_results(self, sample_data):
         """Test that different random states produce different results."""
         X, wavelengths = sample_data
-        aug1 = TemperatureAugmenter(temperature_range=(-5, 10), random_state=1)
-        aug2 = TemperatureAugmenter(temperature_range=(-5, 10), random_state=2)
+        aug1 = roles.Temperature(use_temp_range=True, temp_low=-5, temp_high=10, seed=1)
+        aug2 = roles.Temperature(use_temp_range=True, temp_low=-5, temp_high=10, seed=2)
 
-        X1 = aug1.transform(X, wavelengths=wavelengths)
-        X2 = aug2.transform(X, wavelengths=wavelengths)
+        X1 = as_augmenter(aug1).fit_transform(X, wavelengths=wavelengths)
+        X2 = as_augmenter(aug2).fit_transform(X, wavelengths=wavelengths)
 
         assert not np.allclose(X1, X2)
 
     def test_temperature_range_sampling(self, sample_data):
         """Test that temperature_range samples different values for each sample."""
         X, wavelengths = sample_data
-        aug = TemperatureAugmenter(temperature_range=(-10, 10), random_state=42)
+        aug = roles.Temperature(use_temp_range=True, temp_low=-10, temp_high=10, seed=42)
 
-        X_transformed = aug.transform(X, wavelengths=wavelengths)
+        X_transformed = as_augmenter(aug).fit_transform(X, wavelengths=wavelengths)
 
         # Different samples should have different transformations
         # Check that rows are different
@@ -153,16 +107,16 @@ class TestTemperatureAugmenterRegionSpecific:
     def test_region_specific_applies_different_effects(self, sample_data):
         """Test that region-specific mode applies different effects to different regions."""
         X, wavelengths = sample_data
-        aug = TemperatureAugmenter(
+        aug = roles.Temperature(
             temperature_delta=20.0,
             region_specific=True,
             enable_shift=True,
             enable_intensity=True,
             enable_broadening=False,
-            random_state=42
+            seed=42
         )
 
-        X_transformed = aug.transform(X, wavelengths=wavelengths)
+        X_transformed = as_augmenter(aug).fit_transform(X, wavelengths=wavelengths)
 
         # O-H region (1400-1520 nm) should be more affected than C-H region
         oh_mask = (wavelengths >= 1400) & (wavelengths <= 1520)
@@ -177,13 +131,13 @@ class TestTemperatureAugmenterRegionSpecific:
     def test_uniform_mode(self, sample_data):
         """Test that uniform mode applies same effect across all wavelengths."""
         X, wavelengths = sample_data
-        aug = TemperatureAugmenter(
+        aug = roles.Temperature(
             temperature_delta=10.0,
             region_specific=False,
-            random_state=42
+            seed=42
         )
 
-        X_transformed = aug.transform(X, wavelengths=wavelengths)
+        X_transformed = as_augmenter(aug).fit_transform(X, wavelengths=wavelengths)
 
         # Just verify it runs without error and produces different output
         assert X_transformed.shape == X.shape
@@ -204,87 +158,65 @@ class TestTemperatureAugmenterEffects:
     def test_shift_only(self, sample_data):
         """Test effect when only shift is enabled."""
         X, wavelengths = sample_data
-        aug = TemperatureAugmenter(
+        aug = roles.Temperature(
             temperature_delta=10.0,
             enable_shift=True,
             enable_intensity=False,
             enable_broadening=False,
-            random_state=42
+            seed=42
         )
 
-        X_transformed = aug.transform(X, wavelengths=wavelengths)
+        X_transformed = as_augmenter(aug).fit_transform(X, wavelengths=wavelengths)
 
         assert not np.allclose(X_transformed, X)
 
     def test_intensity_only(self, sample_data):
         """Test effect when only intensity is enabled."""
         X, wavelengths = sample_data
-        aug = TemperatureAugmenter(
+        aug = roles.Temperature(
             temperature_delta=10.0,
             enable_shift=False,
             enable_intensity=True,
             enable_broadening=False,
-            random_state=42
+            seed=42
         )
 
-        X_transformed = aug.transform(X, wavelengths=wavelengths)
+        X_transformed = as_augmenter(aug).fit_transform(X, wavelengths=wavelengths)
 
         assert not np.allclose(X_transformed, X)
 
     def test_broadening_only(self, sample_data):
         """Test effect when only broadening is enabled."""
         X, wavelengths = sample_data
-        aug = TemperatureAugmenter(
+        aug = roles.Temperature(
             temperature_delta=15.0,  # Need larger delta for visible broadening
             enable_shift=False,
             enable_intensity=False,
             enable_broadening=True,
-            random_state=42
+            seed=42
         )
 
-        X_transformed = aug.transform(X, wavelengths=wavelengths)
+        X_transformed = as_augmenter(aug).fit_transform(X, wavelengths=wavelengths)
 
         # Broadening effect may be subtle, but should produce some change
         assert X_transformed.shape == X.shape
 
-class TestTemperatureAugmenterSklearnCompatibility:
-    """Tests for sklearn compatibility."""
+def test_temperature_range_is_preserved_by_clone():
+    op = roles.Temperature(use_temp_range=True, temp_low=-5, temp_high=10, seed=7)
+    assert clone(op).get_params() == op.get_params()
 
-    def test_fit_returns_self(self):
-        """Test that fit returns self."""
-        aug = TemperatureAugmenter()
-        X = np.random.rand(10, 100)
-        wavelengths = np.linspace(1100, 2500, 100)
-        result = aug.fit(X, wavelengths=wavelengths)
-        assert result is aug
 
-    def test_get_params(self):
-        """Test sklearn get_params."""
-        aug = TemperatureAugmenter(temperature_delta=7.5, random_state=42)
-        params = aug.get_params()
-
-        assert params["temperature_delta"] == 7.5
-        assert params["random_state"] == 42
-
-    def test_set_params(self):
-        """Test sklearn set_params."""
-        aug = TemperatureAugmenter()
-        aug.set_params(temperature_delta=15.0)
-
-        assert aug.temperature_delta == 15.0
-
-    def test_clone(self):
-        """Test sklearn clone."""
-        aug = TemperatureAugmenter(temperature_delta=8.0, random_state=123)
-        cloned = clone(aug)
-
-        assert cloned.temperature_delta == 8.0
-        assert cloned.random_state == 123
-        assert cloned is not aug
-
-    def test_more_tags(self):
-        """Test _more_tags method."""
-        aug = TemperatureAugmenter()
-        tags = aug._more_tags()
-
-        assert tags["requires_wavelengths"] is True
+@pytest.mark.parametrize("role", [
+    roles.GaussianNoise(smoothing_kernel_width=2), roles.BandPerturb(),
+    roles.SpikeNoise(), roles.MultiplicativeNoise(per_wavelength=True),
+    roles.PathLength(), roles.HeteroNoise(),
+])
+def test_shared_draws_in_batch(role):
+    X = np.tile(np.linspace(.1, .9, 64), (4, 1))
+    role.set_params(seed=42, variation_scope="batch")
+    batch = as_augmenter(role).fit_transform(X)
+    np.testing.assert_array_equal(batch, role.augment(X))
+    np.testing.assert_array_equal(batch, np.broadcast_to(batch[0], X.shape))
+    role.set_params(variation_scope="sample")
+    samples = as_augmenter(role).fit_transform(X)
+    assert not np.array_equal(samples[0], samples[1])

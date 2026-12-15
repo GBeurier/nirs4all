@@ -5,11 +5,11 @@ import json
 import numpy as np
 import polars as pl
 import pytest
+from n4m import roles
 from sklearn.base import clone
 from sklearn.linear_model import LogisticRegression
 
 from nirs4all.data import SpectroDataset
-from nirs4all.operators.augmentation.environmental import TemperatureAugmenter
 from nirs4all.operators.filters.metadata import MetadataFilter
 from nirs4all.operators.transforms import Resampler
 from nirs4all.pipeline.dagml.envelope import _numeric_feature_axis
@@ -100,7 +100,7 @@ def test_temperature_transform_receives_nm_from_attested_cm1_axis(unit):
     dataset.add_samples(X, {"partition": "train"}, headers=[str(value) for value in headers], header_unit=unit)
     coordinates = tuple(_numeric_feature_axis(dataset, 0))
     original_coordinates = coordinates
-    operator = TemperatureAugmenter(temperature_delta=40.0, random_state=42)
+    operator = roles.Temperature(temperature_delta=40.0, random_state=42)
     wrapped = _coordinate_chain([operator], [coordinates])[0]
     actual = wrapped.fit_transform(X)
     expected = clone(operator).fit(X, wavelengths=wavelengths).transform(X)
@@ -131,7 +131,7 @@ def test_feature_concat_converts_coordinates_once_per_child(unit):
     dataset.add_samples(X, {"partition": "train"}, headers=[str(value) for value in headers], header_unit=unit)
     coordinates = tuple(_numeric_feature_axis(dataset, 0))
     resampler = Resampler(target_wavelengths=np.linspace(9000, 4500, 12))
-    physical = TemperatureAugmenter(temperature_delta=40.0, random_state=42)
+    physical = roles.Temperature(temperature_delta=40.0, random_state=42)
     concat = FeatureConcat([None, *({"class": _qualname(operator), "params": _json_safe_params(operator)} for operator in (resampler, physical))])
     actual = _coordinate_chain([concat], [coordinates])[0].fit_transform(X)
     expected = np.hstack([X, clone(resampler).fit(X, wavelengths=1e7 / wavelengths).transform(X),
@@ -145,7 +145,7 @@ def test_strict_wavelength_operator_still_refuses_index_only_data():
     dataset.add_samples(np.ones((4, 12)), {"partition": "train"})
     assert _numeric_feature_axis(dataset, 0) is None
     with pytest.raises(ValueError, match="requires coordinates"):
-        _coordinate_chain([TemperatureAugmenter()], [None])
+        _coordinate_chain([roles.Temperature()], [None])
 
 
 @pytest.mark.parametrize("metric,scores,expected", [
@@ -220,7 +220,7 @@ def test_public_dag_temperature_matches_manual_nm_cv(tmp_path, monkeypatch):
     dataset = SpectroDataset("temperature-cv")
     dataset.add_samples(X, {"partition": "train"}, headers=[str(value) for value in wavelengths], header_unit="nm")
     dataset.add_targets(y)
-    operator = TemperatureAugmenter(temperature_delta=40.0, random_state=42)
+    operator = roles.Temperature(temperature_delta=40.0, random_state=42)
     expected = np.empty_like(y)
     for train, validation in KFold(3).split(X):
         transform = clone(operator).fit(X[train], y[train], wavelengths=wavelengths)
