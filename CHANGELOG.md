@@ -320,6 +320,8 @@ The research branch bank binds fixed recipes to Core separately in each fold.
 
 ### Methods 1.9 migration for sample masks
 
+A target-dependent filter cannot route held-out rows between different preprocessing chains. The former SNV/MSC branch requires the unknown target during inference and is refused. Use a common chain or a routing key available at prediction. When a training-only exclusion has no exportable Methods state, its audit record contains the recipe, training IDs and decisions.
+
 Use NativeRoleFilter(role, tag_name=..., reason=...) to name metadata. The default name is the role class name. Ordered filter lists keep the host composition and chart policy. For raw missing-value checks, use a retention recipe or an ordered list such as `{"exclude": [roles.YOutlierFilter()]}`. A graph with masked targets still excludes unobserved values from downstream fitting without judging them as outliers.
 
 | Removed SDK class | Methods ID | Parameter migration |

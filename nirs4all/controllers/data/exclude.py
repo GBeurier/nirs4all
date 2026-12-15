@@ -15,7 +15,7 @@ from nirs4all.controllers.registry import register_controller
 from nirs4all.core.logging import get_logger
 from nirs4all.operators.filters.base import SampleFilter, filter_targets
 from nirs4all.operators.filters.metadata import MetadataFilter
-from nirs4all.operators.filters.native import resolve_sample_filter
+from nirs4all.operators.filters.native import NativeRoleFilter, resolve_sample_filter
 
 logger = get_logger(__name__)
 
@@ -244,9 +244,18 @@ class ExcludeController(OperatorController):
 
         # Persist filters for reference (not used in prediction, but for audit)
         artifacts = []
-        for filter_obj in filters:
+        from nirs4all.pipeline.config.component_serialization import _methods_descriptor, serialize_component
+
+        for filter_obj, keep in zip(filters, masks, strict=True):
             operator_name = f"exclude_{filter_obj.exclusion_reason}_{runtime_context.next_op()}"
-            artifact = (filter_obj, operator_name, "sklearn")
+            evidence: Any = filter_obj
+            if isinstance(filter_obj, NativeRoleFilter):
+                descriptor = _methods_descriptor(filter_obj.role)
+                if descriptor and "serializable" not in descriptor["capabilities"]:
+                    # A training exclusion is never replayed on prediction rows.
+                    # Retain its declaration and identified decisions for audit.
+                    evidence = {"filter": serialize_component(filter_obj.role), "sample_ids": base_sample_indices.tolist(), "keep": keep.tolist()}
+            artifact = (evidence, operator_name, "sklearn")
             artifacts.append(artifact)
 
         return context, artifacts

@@ -409,7 +409,9 @@ SAME_WINNER_CASES: frozenset[str] = frozenset({
 # coverage-boundary rejects in `run_backend._unsupported_fallback_reason`, so they
 # no longer fall through to the generic concrete route and crash at native setup.
 EXPECTED_MIGRATION_REFUSAL: dict[str, type[Exception]] = {}
-EXPECTED_REFUSAL: frozenset[str] = frozenset(EXPECTED_MIGRATION_REFUSAL)
+# The two historical arms select different transforms using the prediction
+# target. A fresh row has no target and must never be routed this way.
+EXPECTED_REFUSAL: frozenset[str] = frozenset(EXPECTED_MIGRATION_REFUSAL) | {"branch_separation_by_filter"}
 
 
 def _assert_stacking_semantic_contract(
