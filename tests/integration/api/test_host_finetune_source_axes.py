@@ -164,6 +164,26 @@ def _check_and_replay(result: Any, captures: list[dict[str, Any]], dataset: Spec
     np.testing.assert_array_equal(nirs4all.predict(archive, dataset, engine="dag-ml").y_pred, expected)
 
 
+def test_native_prefix_before_channel_join_fits_each_source_per_fold(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    dataset, _, _ = _spectral_data(dense=True)
+    shapes = set()
+    fit = N4mRolePipeline.fit_recipe
+
+    def capture(recipe: dict[str, Any], X: np.ndarray, *args: Any, **kwargs: Any) -> Any:
+        if recipe["pipeline"][0]["class"] == f"n4m:{roles.Detrend._method_id}":
+            shapes.add(X.shape)
+        return fit(recipe, X, *args, **kwargs)
+
+    monkeypatch.setattr(N4mRolePipeline, "fit_recipe", staticmethod(capture))
+    pipeline = [roles.Detrend(), {"concat_transform": [roles.Gaussian(order=1, sigma=2)]}, KFold(3), Ridge()]
+    result = _run(pipeline, dataset, tmp_path / "workspace")
+    try:
+        assert np.isfinite(result.cv_best_score)
+        assert shapes == {(rows, width) for rows in (12, 18) for width in (12, 9)}
+    finally:
+        result.close()
+
+
 def test_host_tuning_fits_feature_channels_on_fresh_inner_grids(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     dataset, raw, axes = _spectral_data()
     captures = _capture_inner(monkeypatch, dataset, raw, axes, "cm-1", dense=False, channel=True)
