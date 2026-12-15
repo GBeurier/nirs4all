@@ -129,6 +129,13 @@ def is_splitter_reference(reference: str) -> bool:
     splitter set (by class name or module path), then falls back to name
     tokens for custom splitters.
     """
+    if reference.startswith("n4m:"):
+        from n4m import roles
+
+        try:
+            return issubclass(roles.method_class(reference[4:]), roles.NativeSplitter)
+        except KeyError:
+            return False
     class_name = _class_name_from_path(reference)
     if not class_name:
         return False

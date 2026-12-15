@@ -197,10 +197,10 @@ def make_inner_cv(
         split_kind = "spxy"
 
     if split_kind == "spxy":
-        from nirs4all.operators.models._aom_nirs.ridge._spxy import SPXYFold
+        from n4m import roles
 
         if n_repeats == 1:
-            return SPXYFold(n_splits=n_splits, random_state=random_state)
+            return roles.SPXYFold(n_splits=n_splits)
         return _RepeatedSPXYFold(n_splits=n_splits, n_repeats=n_repeats, random_state=random_state)
 
     raise ValueError(
@@ -265,9 +265,9 @@ class _RepeatedSPXYFold:
         y: np.ndarray | None = None,
         groups: np.ndarray | None = None,
     ) -> Iterator[tuple[np.ndarray, np.ndarray]]:
-        from nirs4all.operators.models._aom_nirs.ridge._spxy import SPXYFold
+        from n4m import roles
 
-        base = 0 if self.random_state is None else int(self.random_state)
-        for r in range(self.n_repeats):
-            cv = SPXYFold(n_splits=self.n_splits, random_state=base + r * 1000)
-            yield from cv.split(X, y, groups)
+        role = roles.SPXYFold if groups is None else roles.SPXYGroupFold
+        splitter = role(n_splits=self.n_splits)
+        for _ in range(self.n_repeats):
+            yield from splitter.split(X, y, groups)

@@ -7,17 +7,11 @@ from n4m import N4MError, roles
 from scipy.spatial.distance import cdist
 from scipy.stats import chi2
 from sklearn.base import clone
-from sklearn.cluster import KMeans
 from sklearn.decomposition import PCA
 
 from nirs4all.operators.augmentation.native import as_augmenter
 from nirs4all.operators.data.repetition import RepetitionConfig
 from nirs4all.operators.filters.x_outlier import XOutlierFilter
-from nirs4all.operators.splitters.splitters import (
-    KBinsStratifiedSplitter,
-    KMeansSplitter,
-    SPXYSplitter,
-)
 from nirs4all.pipeline.dagml.methods_operands import plan_split
 
 
@@ -43,20 +37,15 @@ def test_wavelength_shift_against_linear_interpolation_reference():
     np.testing.assert_allclose(result[:, ::-1], expected)
 
 
-@pytest.mark.parametrize('X', [np.random.default_rng(4).normal(size=(30, 3)), np.ones((30, 3))])
-def test_kmeans_exact_disjoint_exhaustive_split(X):
-    train, test = next(KMeansSplitter(test_size=.3, random_state=5).split(X))
-    assert len(train) == len(set(train)) == 21
-    assert len(test) == 9
+@pytest.mark.parametrize('X, representatives', [(np.random.default_rng(4).normal(size=(30, 3)), 21), (np.ones((30, 3)), 1)])
+def test_kmeans_one_representative_per_occupied_cluster(X, representatives):
+    train, test = next(roles.KMeans(test_size=.3, seed=5).split(X))
+    assert len(train) == len(set(train)) == representatives
+    assert len(test) == 30 - representatives
     np.testing.assert_array_equal(np.sort(np.r_[train, test]), np.arange(30))
-    centers = KMeans(n_clusters=21, n_init=10, random_state=5).fit(X).cluster_centers_
-    available = list(range(30))
-    expected = []
-    for center in centers:
-        chosen = min(available, key=lambda idx: np.linalg.norm(X[idx] - center))
-        expected.append(chosen)
-        available.remove(chosen)
-    np.testing.assert_array_equal(train, expected)
+    planned = plan_split(roles.KMeans(test_size=.3, seed=5), X, X[:, 0], [str(i) for i in range(len(X))], None)
+    np.testing.assert_array_equal(sorted(planned[0][0]), sorted(train))
+    np.testing.assert_array_equal(sorted(planned[0][1]), sorted(test))
 
 
 @pytest.mark.parametrize('fraction', [.5, .25, 1/3, .3, .4, .15])
@@ -96,7 +85,7 @@ def test_spxy_pca_uses_original_target_distance():
         next_idx = max(remaining, key=lambda i: min(distances[j, i] for j in selected))
         selected.append(next_idx)
         remaining.remove(next_idx)
-    train, test = next(SPXYSplitter(.3, pca_components=3).split(X, y))
+    train, test = next(roles.SPXY(test_size=.3, pca_components=3).split(X, y))
     np.testing.assert_array_equal(train, selected)
     np.testing.assert_array_equal(test, remaining)
 
@@ -160,5 +149,5 @@ def test_outlier_statistical_defaults_are_preserved(method):
 def test_sparse_bins_have_explicit_supported_input_limitation():
     X = np.arange(100).reshape(20, 5)
     y = np.r_[np.zeros(19), 100.]
-    with pytest.raises(ValueError, match='least populated class'):
-        next(KBinsStratifiedSplitter().split(X, y))
+    with pytest.raises(N4MError):
+        next(roles.KBinsStratified().split(X, y))

@@ -6,13 +6,13 @@ that implement it. Branch syntax alone makes no concurrency guarantee.
 
 from pathlib import Path
 
+from n4m import roles
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.ensemble import RandomForestRegressor
 from sklearn.linear_model import Ridge
 from sklearn.preprocessing import StandardScaler
 
 import nirs4all
-from nirs4all.operators.splitters.splitters import SPXYGFold
 from nirs4all.operators.transforms import MultiplicativeScatterCorrection, SavitzkyGolay, StandardNormalVariate
 
 DATASET_PATH = str(Path(__file__).resolve().parents[2] / "sample_data" / "regression")
@@ -26,7 +26,7 @@ print("Example 1: Independent Branch Execution")
 print("=" * 80)
 
 pipeline_basic = [
-    SPXYGFold(n_splits=3, random_state=42),
+    roles.SPXYFold(n_splits=3),
     {
         "branch": [
             [StandardNormalVariate(), PLSRegression(n_components=10)],
@@ -56,7 +56,7 @@ print("Example 2: Explicit n_jobs Control")
 print("=" * 80)
 
 pipeline_explicit = [
-    SPXYGFold(n_splits=3, random_state=42),
+    roles.SPXYFold(n_splits=3),
     {
         "branch": {
             "snv_pls": [StandardNormalVariate(), PLSRegression(n_components=10)],
@@ -80,7 +80,7 @@ print(f"\nBest RMSE: {result.best_rmse:.4f}")
 # =============================================================================
 
 pipeline_named = [
-    SPXYGFold(n_splits=3, random_state=42),
+    roles.SPXYFold(n_splits=3),
     {
         "branch": {
             "preprocessing_a": [StandardNormalVariate(), PLSRegression(n_components=10)],
@@ -108,7 +108,7 @@ print(f"\nBest RMSE: {result.best_rmse:.4f}")
 for workers in (1, 2):
     run = nirs4all.run(
         pipeline=[
-            SPXYGFold(n_splits=3, random_state=42),
+            roles.SPXYFold(n_splits=3),
             StandardScaler(),
             RandomForestRegressor(n_estimators=100, random_state=42, n_jobs=workers),
         ],

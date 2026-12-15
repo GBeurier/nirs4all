@@ -1975,13 +1975,6 @@ def test_build_folds_feeds_real_xy_to_distance_splitters() -> None:
     wheel-free (no dag-ml-cli)."""
     import warnings
 
-    from nirs4all.operators.splitters import (
-        KBinsStratifiedSplitter,
-        KennardStoneSplitter,
-        KMeansSplitter,
-        SPXYFold,
-        SPXYSplitter,
-    )
     from nirs4all.pipeline.dagml.run_backend import _build_folds
 
     dataset = DatasetConfigs(dataset_path("regression")).get_dataset_at(0)
@@ -2001,11 +1994,11 @@ def test_build_folds_feeds_real_xy_to_distance_splitters() -> None:
 
     # (name, factory, needs_y) — a fresh instance per call since `.split` returns a one-shot generator.
     cases = [
-        ("KennardStone", lambda: KennardStoneSplitter(test_size=0.25), False),
-        ("SPXY", lambda: SPXYSplitter(test_size=0.25), True),
-        ("KMeans", lambda: KMeansSplitter(test_size=0.25, random_state=42), False),
-        ("SPXYFold", lambda: SPXYFold(n_splits=_N_SPLITS), True),
-        ("KBinsStratified", lambda: KBinsStratifiedSplitter(test_size=0.25, random_state=42, n_bins=5), True),
+        ("KennardStone", lambda: roles.KennardStone(test_size=0.25), False),
+        ("SPXY", lambda: roles.SPXY(test_size=0.25), True),
+        ("KMeans", lambda: roles.KMeans(test_size=0.25, seed=42), False),
+        ("SPXYFold", lambda: roles.SPXYFold(n_splits=_N_SPLITS), True),
+        ("KBinsStratified", lambda: roles.KBinsStratified(test_size=0.25, seed=42, n_bins=5), True),
     ]
     for name, factory, needs_y in cases:
         with warnings.catch_warnings():
@@ -2021,13 +2014,12 @@ def test_build_folds_rejects_group_required_splitter_loud() -> None:
     `BinnedStratifiedGroupKFold` cannot run without a group; the engine path carries no
     group_by/repetition group source, so it must raise a clear NotImplementedError naming #21 rather
     than silently splitting without the group constraint."""
-    from nirs4all.operators.splitters import BinnedStratifiedGroupKFold
     from nirs4all.pipeline.dagml.run_backend import _build_folds
 
     dataset = DatasetConfigs(dataset_path("regression")).get_dataset_at(0)
     pool = [int(s) for s in dataset.index_column("sample", {"partition": "train"})]
     with pytest.raises(NotImplementedError, match="#21"):
-        _build_folds(BinnedStratifiedGroupKFold(n_splits=3, n_bins=3), dataset, pool, set())
+        _build_folds(roles.BinnedStratifiedGroupKFold(n_splits=3, n_bins=3), dataset, pool, set())
 
 
 def _host_split_oof_and_test(dataset, make_splitter, n_components: int = 5) -> tuple[float, float]:
@@ -2091,13 +2083,12 @@ def test_public_run_engine_dagml_kennard_stone() -> None:
     the host must feed it the real spectra. The engine's native single-fold OOF (`cv_best_score`) and
     final-test (`best_rmse`) match the direct host-split + sklearn baseline."""
     import nirs4all
-    from nirs4all.operators.splitters import KennardStoneSplitter
     from nirs4all.operators.transforms.scalers import StandardNormalVariate
 
     dataset = DatasetConfigs(dataset_path("regression")).get_dataset_at(0)
-    cv_oof, test_rmse = _host_split_oof_and_test(dataset, lambda: KennardStoneSplitter(test_size=0.25))
+    cv_oof, test_rmse = _host_split_oof_and_test(dataset, lambda: roles.KennardStone(test_size=0.25))
 
-    pipeline = [StandardNormalVariate(), KennardStoneSplitter(test_size=0.25), {"model": PLSRegression(n_components=5)}]
+    pipeline = [StandardNormalVariate(), roles.KennardStone(test_size=0.25), {"model": PLSRegression(n_components=5)}]
     result = nirs4all.run(pipeline, dataset_path("regression"), engine="dag-ml")
     assert abs(result.cv_best_score - cv_oof) < 1e-3
     assert abs(result.best_rmse - test_rmse) < 1e-3
@@ -2111,13 +2102,12 @@ def test_public_run_engine_dagml_spxy() -> None:
     must feed it real X AND y (the index-only feed raised "y required" before the fix). The engine's
     native OOF (`cv_best_score`) and final-test (`best_rmse`) match the direct host-split baseline."""
     import nirs4all
-    from nirs4all.operators.splitters import SPXYSplitter
     from nirs4all.operators.transforms.scalers import StandardNormalVariate
 
     dataset = DatasetConfigs(dataset_path("regression")).get_dataset_at(0)
-    cv_oof, test_rmse = _host_split_oof_and_test(dataset, lambda: SPXYSplitter(test_size=0.25))
+    cv_oof, test_rmse = _host_split_oof_and_test(dataset, lambda: roles.SPXY(test_size=0.25))
 
-    pipeline = [StandardNormalVariate(), SPXYSplitter(test_size=0.25), {"model": PLSRegression(n_components=5)}]
+    pipeline = [StandardNormalVariate(), roles.SPXY(test_size=0.25), {"model": PLSRegression(n_components=5)}]
     result = nirs4all.run(pipeline, dataset_path("regression"), engine="dag-ml")
     assert abs(result.cv_best_score - cv_oof) < 1e-3
     assert abs(result.best_rmse - test_rmse) < 1e-3
@@ -2131,13 +2121,12 @@ def test_public_run_engine_dagml_spxy_fold() -> None:
     dag-ml's cross-fold `avg` report scores it). The native cross-fold OOF average (`cv_best_score`) and
     final-test (`best_rmse`) match the direct host-split + sklearn OOF baseline."""
     import nirs4all
-    from nirs4all.operators.splitters import SPXYFold
     from nirs4all.operators.transforms.scalers import StandardNormalVariate
 
     dataset = DatasetConfigs(dataset_path("regression")).get_dataset_at(0)
-    cv_oof, test_rmse = _host_split_oof_and_test(dataset, lambda: SPXYFold(n_splits=_N_SPLITS))
+    cv_oof, test_rmse = _host_split_oof_and_test(dataset, lambda: roles.SPXYFold(n_splits=_N_SPLITS))
 
-    pipeline = [StandardNormalVariate(), SPXYFold(n_splits=_N_SPLITS), {"model": PLSRegression(n_components=5)}]
+    pipeline = [StandardNormalVariate(), roles.SPXYFold(n_splits=_N_SPLITS), {"model": PLSRegression(n_components=5)}]
     result = nirs4all.run(pipeline, dataset_path("regression"), engine="dag-ml")
     assert abs(result.cv_best_score - cv_oof) < 1e-3
     assert abs(result.best_rmse - test_rmse) < 1e-3
@@ -2751,14 +2740,13 @@ def test_build_group_folds_keeps_repetitions_together() -> None:
     group-REQUIRED splitter (BinnedStratifiedGroupKFold) — the latter is the splitter the non-rep path
     rejects loud (#25/#21); a repetition column now supplies its group so it runs group-leakage-safe.
     """
-    from nirs4all.operators.splitters import BinnedStratifiedGroupKFold
     from nirs4all.pipeline.dagml.run_backend import _build_group_folds, _repetition_groups_for_pool
 
     dataset = DatasetConfigs(str(_REPETITION_DS), repetition=_REP_COL).get_dataset_at(0)
     pool = [int(s) for s in dataset.index_column("sample", {"partition": "train"})]
     assert len(pool) > len({str(g) for g in _repetition_groups_for_pool(dataset, pool)}), "fixture must have >1 rep per sample"
 
-    for splitter in (KFold(n_splits=_N_SPLITS, shuffle=True, random_state=42), BinnedStratifiedGroupKFold(n_splits=_N_SPLITS, n_bins=3)):
+    for splitter in (KFold(n_splits=_N_SPLITS, shuffle=True, random_state=42), roles.BinnedStratifiedGroupKFold(n_splits=_N_SPLITS, n_bins=3)):
         folds = _build_group_folds(splitter, dataset, pool)
         groups = _repetition_groups_for_pool(dataset, pool)
         pos = {sample_int: index for index, sample_int in enumerate(pool)}

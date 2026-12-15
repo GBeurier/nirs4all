@@ -7,6 +7,7 @@ Based on Q1_classif.py and Q1_classif_tf.py examples.
 
 import numpy as np
 import pytest
+from n4m import roles
 from n4m.roles import FirstDerivative, Gaussian, Haar, SecondDerivative
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.model_selection import ShuffleSplit
@@ -14,7 +15,6 @@ from sklearn.preprocessing import StandardScaler
 
 from nirs4all.data import DatasetConfigs
 from nirs4all.data.predictions import Predictions
-from nirs4all.operators.splitters import SPXYSplitter
 from nirs4all.operators.transforms import Detrend, MultiplicativeScatterCorrection, SavitzkyGolay, StandardNormalVariate
 from nirs4all.pipeline import PipelineConfigs, PipelineRunner
 from nirs4all.visualization.predictions import PredictionAnalyzer
@@ -44,7 +44,7 @@ class TestClassificationIntegration:
         pipeline = [
             {"feature_augmentation": preprocessing_options[:4]},  # Use subset for speed
             StandardScaler(),
-            SPXYSplitter(0.25),
+            roles.SPXY(test_size=0.25),
             ShuffleSplit(n_splits=2, test_size=0.25, random_state=42),
             RandomForestClassifier(max_depth=10, random_state=42)
         ]
@@ -167,7 +167,7 @@ class TestClassificationIntegration:
 
         pipeline = [
             StandardScaler(),
-            SPXYSplitter(0.25),
+            roles.SPXY(test_size=0.25),
             RandomForestClassifier(max_depth=10, random_state=42)
         ]
 
@@ -189,7 +189,7 @@ class TestClassificationIntegration:
 
         pipeline = [
             StandardScaler(),
-            SPXYSplitter(0.25),
+            roles.SPXY(test_size=0.25),
             ShuffleSplit(n_splits=2, test_size=0.25, random_state=42),
             RandomForestClassifier(max_depth=12, random_state=42)
         ]

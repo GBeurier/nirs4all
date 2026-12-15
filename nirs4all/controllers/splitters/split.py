@@ -67,10 +67,6 @@ _NATIVE_REQUIRED_GROUP_CAPABILITY = SplitGroupingCapability(
     group_required=True,
     group_handling="native",
 )
-_NATIVE_OPTIONAL_GROUP_CAPABILITY = SplitGroupingCapability(
-    group_required=False,
-    group_handling="native",
-)
 _OPTIONAL_WRAPPER_GROUP_CAPABILITY = SplitGroupingCapability(
     group_required=False,
     group_handling="wrapper",
@@ -83,8 +79,6 @@ _SPLITTER_GROUPING_CAPABILITIES: dict[str, SplitGroupingCapability] = {
     "LeaveOneGroupOut": _NATIVE_REQUIRED_GROUP_CAPABILITY,
     "LeavePGroupsOut": _NATIVE_REQUIRED_GROUP_CAPABILITY,
     "StratifiedGroupKFold": _NATIVE_REQUIRED_GROUP_CAPABILITY,
-    "BinnedStratifiedGroupKFold": _NATIVE_REQUIRED_GROUP_CAPABILITY,
-    "SPXYGFold": _NATIVE_OPTIONAL_GROUP_CAPABILITY,
     "KFold": _OPTIONAL_WRAPPER_GROUP_CAPABILITY,
     "RepeatedKFold": _OPTIONAL_WRAPPER_GROUP_CAPABILITY,
     "ShuffleSplit": _OPTIONAL_WRAPPER_GROUP_CAPABILITY,
@@ -93,10 +87,6 @@ _SPLITTER_GROUPING_CAPABILITIES: dict[str, SplitGroupingCapability] = {
     "RepeatedStratifiedKFold": _OPTIONAL_WRAPPER_GROUP_CAPABILITY,
     "LeaveOneOut": _OPTIONAL_WRAPPER_GROUP_CAPABILITY,
     "TimeSeriesSplit": _OPTIONAL_WRAPPER_GROUP_CAPABILITY,
-    "KennardStoneSplitter": _OPTIONAL_WRAPPER_GROUP_CAPABILITY,
-    "SPXYSplitter": _OPTIONAL_WRAPPER_GROUP_CAPABILITY,
-    "KMeansSplitter": _OPTIONAL_WRAPPER_GROUP_CAPABILITY,
-    "KBinsStratifiedSplitter": _OPTIONAL_WRAPPER_GROUP_CAPABILITY,
 }
 
 
@@ -771,7 +761,7 @@ class CrossValidatorController(OperatorController):
 
         # If no test partition exists and this is a single-fold split,
         # use the validation set as test partition (not as fold)
-        # This is expected behavior for single-fold splitters (e.g., SPXYGFold with n_splits=1)
+        # This is expected behavior for single-fold splitters (e.g., SPXYGroupFold with test_size)
         # which are designed to create train/test splits, not cross-validation folds
         X_test_raw = dataset.x({"partition": "test"})
         X_test = np.asarray(X_test_raw) if isinstance(X_test_raw, list) else X_test_raw

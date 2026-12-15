@@ -5,6 +5,7 @@ from unittest.mock import Mock
 import numpy as np
 import pandas as pd
 import pytest
+from n4m import roles
 from sklearn.model_selection import GroupKFold, GroupShuffleSplit, KFold
 
 from nirs4all.controllers.splitters.split import (
@@ -13,7 +14,6 @@ from nirs4all.controllers.splitters.split import (
     resolve_split_groups,
 )
 from nirs4all.data.dataset import SpectroDataset
-from nirs4all.operators.splitters import SPXYGFold
 from nirs4all.pipeline.config.context import (
     DataSelector,
     ExecutionContext,
@@ -134,12 +134,12 @@ class TestGroupSplitSyntax:
 class TestResolveSplitGroups:
     """Unit tests for the shared group resolution helper."""
 
-    def test_spxygfold_without_groups_is_allowed(self):
+    def test_spxyfold_without_groups_is_allowed(self):
         dataset = make_dataset()
 
         resolved = resolve_split_groups(
             dataset=dataset,
-            splitter=SPXYGFold(n_splits=4),
+            splitter=roles.SPXYFold(n_splits=4),
             context=make_train_context(dataset),
             include_augmented=False,
         )
@@ -246,12 +246,12 @@ class TestResolveSplitGroups:
 class TestGroupSplitExecution:
     """Execution-level tests for grouped and wrapped splitters."""
 
-    def test_spxygfold_without_groups_executes(self):
+    def test_spxyfold_without_groups_executes(self):
         dataset = make_dataset()
         controller = CrossValidatorController()
 
         _, step_output = controller.execute(
-            step_info=make_step_info(SPXYGFold(n_splits=4), {"split": SPXYGFold(n_splits=4)}),
+            step_info=make_step_info(roles.SPXYFold(n_splits=4), {"split": roles.SPXYFold(n_splits=4)}),
             dataset=dataset,
             context=make_execution_context(),
             runtime_context=make_mock_runtime_context(),
@@ -259,7 +259,7 @@ class TestGroupSplitExecution:
         )
 
         assert len(dataset.folds) == 4
-        assert step_output.outputs[0][1].startswith("folds_SPXYGFold")
+        assert step_output.outputs[0][1].startswith("folds_SPXYFold")
 
     def test_required_splitter_without_repetition_or_group_by_errors(self):
         dataset = make_dataset()

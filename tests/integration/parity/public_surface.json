@@ -354,14 +354,7 @@
       "extended_bank"
     ],
     "nirs4all.operators.splitters": [
-      "BinnedStratifiedGroupKFold",
-      "GroupedSplitterWrapper",
-      "KBinsStratifiedSplitter",
-      "KMeansSplitter",
-      "KennardStoneSplitter",
-      "SPXYFold",
-      "SPXYGFold",
-      "SPXYSplitter"
+      "GroupedSplitterWrapper"
     ],
     "nirs4all.operators.transforms": [
       "CARS",

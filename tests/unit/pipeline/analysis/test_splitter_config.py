@@ -31,8 +31,8 @@ class TestIsSplitterReference:
         assert is_splitter_reference("StratifiedShuffleSplit")
 
     def test_nirs4all_registry(self):
-        assert is_splitter_reference("nirs4all.operators.splitters.KennardStoneSplitter")
-        assert is_splitter_reference("SPXYSplitter")
+        assert is_splitter_reference("n4m:splitters.kennard_stone")
+        assert is_splitter_reference("n4m:splitters.spxy")
 
     def test_token_fallback_for_custom(self):
         assert is_splitter_reference("my.lab.CustomHoldoutThing")

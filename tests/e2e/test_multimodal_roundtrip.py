@@ -8,10 +8,10 @@ from typing import Any
 
 import numpy as np
 import pandas as pd
+from n4m import roles
 from sklearn.cross_decomposition import PLSRegression
 
 from nirs4all.data import SpectroDataset
-from nirs4all.operators.splitters import KennardStoneSplitter
 from tests import _legacy_oracle
 
 SCENARIO_ID = "e2e-multimodal-python-r-wasm-roundtrip"
@@ -159,7 +159,7 @@ def _pipeline_definition() -> dict[str, Any]:
         },
         "pipeline": [
             {
-                "class": "nirs4all.operators.splitters.KennardStoneSplitter",
+                "class": "n4m:splitters.kennard_stone",
                 "params": {"test_size": 0.25},
             },
             {
@@ -187,8 +187,8 @@ def _execute_python_oracle(pipeline: dict[str, Any], dataset: dict[str, Any]) ->
     y = np.asarray(portable["y"], dtype=np.float64)
 
     split_step = pipeline["pipeline"][0]
-    splitter = KennardStoneSplitter(**split_step["params"])
-    train_indices, test_indices = next(splitter.split(X, y))
+    splitter = roles.KennardStone(**split_step["params"])
+    train_indices, test_indices = next(splitter.split(X))
     train_indices = np.asarray(train_indices, dtype=int)
     test_indices = np.asarray(test_indices, dtype=int)
     model_step = pipeline["pipeline"][-1]

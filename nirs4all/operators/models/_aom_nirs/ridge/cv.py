@@ -1,31 +1,12 @@
-"""Repeated cross-validation helpers for AOM-Ridge.
-
-Provides ``RepeatedSPXYFold``: a thin wrapper that runs an SPXY-based fold
-generator (``nirs4all.operators.splitters.SPXYFold`` when available, falling
-back to ``sklearn.model_selection.RepeatedKFold``) ``n_repeats`` times with
-distinct ``random_state`` values to stabilise selection on small / sensitive
-datasets such as AMYLOSE.
-"""
+"""Repeated SPXY on independently jittered copies for AOM research."""
 
 from __future__ import annotations
 
 import numpy as np
-from sklearn.model_selection import KFold
-
-
-def _try_import_spxyfold():
-    try:
-        from nirs4all.operators.models._aom_nirs.ridge._spxy import SPXYFold
-    except Exception:
-        return None
-    return SPXYFold
 
 
 class RepeatedSPXYFold:
-    """Run ``SPXYFold`` (or ``KFold``) ``n_repeats`` times with varying seeds.
-
-    Falls back to ``sklearn.model_selection.KFold(shuffle=True)`` when nirs4all
-    is not importable in the current environment.
+    """Repeat the native splitter with seeded permutations and jitter.
 
     Parameters
     ----------
@@ -48,25 +29,14 @@ class RepeatedSPXYFold:
         self.n_splits = int(n_splits)
         self.n_repeats = int(n_repeats)
         self.random_state = random_state
-        self._spxy_cls = _try_import_spxyfold()
 
     def get_n_splits(self, X=None, y=None, groups=None) -> int:
         return self.n_splits * self.n_repeats
 
     def split(self, X, y=None, groups=None):
-        # ``SPXYFold`` is a deterministic distance-based splitter: changing
-        # ``random_state`` only affects the optional PCA step (no PCA by
-        # default), so feeding the unmodified ``(X, y)`` n_repeats times
-        # returns identical folds every time. To produce genuinely different
-        # SPXY-flavoured folds we (a) permute the row order per-repeat with
-        # a seeded RNG, and (b) add a tiny per-repeat Gaussian jitter to the
-        # *copy* of X used by the splitter so the distance matrix differs
-        # slightly across repeats. The jitter is sized to the per-feature
-        # standard deviation scaled by 1e-3, which is small enough that the
-        # SPXY geometry is preserved (the same broad partition emerges) but
-        # large enough to break ties / shift borderline assignments. The
-        # resulting (train, valid) indices are mapped back to the original
-        # row positions of ``X`` so callers see consistent indexing.
+        from n4m import roles
+
+        # The research protocol permutes and jitters only the splitting view.
         X_arr = np.asarray(X, dtype=float)
         y_arr = None if y is None else np.asarray(y)
         n_rows = X_arr.shape[0]
@@ -89,7 +59,7 @@ class RepeatedSPXYFold:
         for repeat_idx in range(self.n_repeats):
             base = 0 if self.random_state is None else int(self.random_state)
             rng = np.random.default_rng(base + repeat_idx)
-            seed = int(rng.integers(0, 2**31 - 1))
+            rng.integers(0, 2**31 - 1)  # Preserve the research profile permutation stream.
             perm = rng.permutation(n_rows)
             jitter_X = jitter_scale * col_std * rng.standard_normal(X_arr.shape)
             X_perturbed = X_arr + jitter_X
@@ -99,9 +69,10 @@ class RepeatedSPXYFold:
             else:
                 jitter_y = jitter_scale * y_std * rng.standard_normal(y_arr.shape)
                 y_perm = (y_arr + jitter_y)[perm]
-            if self._spxy_cls is not None:
-                splitter = self._spxy_cls(n_splits=self.n_splits, random_state=seed)
+            if groups is None:
+                folds = roles.SPXYFold(n_splits=self.n_splits).split(X_perm, y_perm)
             else:
-                splitter = KFold(n_splits=self.n_splits, shuffle=True, random_state=seed)
-            for tr, va in splitter.split(X_perm, y_perm):
+                _, codes = np.unique(groups, return_inverse=True)
+                folds = roles.SPXYGroupFold(n_splits=self.n_splits).split(X_perm, y_perm, codes[perm])
+            for tr, va in folds:
                 yield perm[np.asarray(tr)], perm[np.asarray(va)]

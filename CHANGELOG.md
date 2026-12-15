@@ -187,6 +187,20 @@ Use generated roles in sample_augmentation. Map random_state to seed and retain 
 | `BandPerturbation` | `augmentation.spectral.band_perturb` | Keep n_bands and split the ranges into bw_lo/hi, gain_lo/hi, offset_lo/hi. Batch scope now shares draws. |
 | `Random_X_Operation` | `augmentation.random.random_x_op` | Set op_kind to multiply, add or subtract and pass operator_range_min/max. Custom callables belong to the host. |
 
+### Methods 1.9 migration for splitters
+
+Use generated roles. Keep test_size for holdouts. Pass pca_components=0 for raw spectra or an integer for exact centered PCA. Replace random_state with seed on stochastic roles only. Use metric=euclidean, manhattan or cosine. SPXY and Kennard–Stone use deterministic projections.
+
+| Removed SDK class | Methods ID | Parameter migration |
+| --- | --- | --- |
+| `KMeansSplitter` | `splitters.kmeans` | Use seed, metric and pca_components. Native Lloyd initialization and representative selection can change membership. Only occupied clusters yield representatives (one for a constant matrix). |
+| `BinnedStratifiedGroupKFold` | `splitters.binned_strat_group_kfold` | Pass groups, n_bins, strategy, shuffle and seed. Native bin and group assignment can change membership. |
+| `KBinsStratifiedSplitter` | `splitters.kbins_stratified` | Use seed, n_bins, strategy. Stratification uses ordinal IDs for every encoding. |
+| `KennardStoneSplitter` | `splitters.kennard_stone` | Keep the named parameters. |
+| `SPXYSplitter` | `splitters.spxy` | Keep the named parameters. |
+| `SPXYFold` | `splitters.spxy_fold` | Keep n_splits, metric and y_metric. For X-only distances use x_only. |
+| `SPXYGFold` | `splitters.spxy_g_fold` | Supply groups. Set test_size for a single holdout. Use SPXYFold without groups. |
+
 ### Changed
 
 - Fresh SAPS, mixed-effects, WVC and continuum regression results may

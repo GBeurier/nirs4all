@@ -7,6 +7,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import pytest
+from n4m import roles
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.linear_model import Ridge
 from sklearn.model_selection import GroupKFold, KFold
@@ -88,12 +89,11 @@ def test_split_step_group_by_feeds_group_splitter_and_relations() -> None:
 
 def test_group_required_splitter_without_group_source_still_fails_loud() -> None:
     """A group-required splitter still refuses native folds when no group source exists."""
-    from nirs4all.operators.splitters import BinnedStratifiedGroupKFold
 
     dataset = DatasetConfigs(_dataset_path("regression")).get_dataset_at(0)
     pool = [int(sample_int) for sample_int in dataset.index_column("sample", {"partition": "train"})]
     with pytest.raises(NotImplementedError, match="#21"):
-        _build_folds(BinnedStratifiedGroupKFold(n_splits=3, n_bins=3), dataset, pool, set())
+        _build_folds(roles.BinnedStratifiedGroupKFold(n_splits=3, n_bins=3), dataset, pool, set())
 
 
 def test_split_step_groups_use_train_context_not_test_connected_components() -> None:
