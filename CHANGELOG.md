@@ -207,7 +207,7 @@ Use generated roles. Drop copy, the functional shortcuts msc, derivate and detre
 
 | Removed SDK class | Methods ID | Parameter migration |
 | --- | --- | --- |
-| `MultiplicativeScatterCorrection` | `preprocessing.scatter.msc` | Drop inert scale and scaled, including msc. |
+| `MultiplicativeScatterCorrection` | `preprocessing.scatter.msc` | Drop inert scale and scaled, including msc. A zero regression slope now raises a numerical error. R03 standardizes each training fold to avoid producing an all-zero spectrum during min-max scaling. |
 | `RobustStandardNormalVariate` | `preprocessing.scatter.robust_snv` | Use k. Transpose for explicit batch statistics on axis 0. |
 | `Derivate` | `preprocessing.derivatives.derivate` | Keep order and delta. Forward differences reduce width by order, replacing repeated gradient. For axis 0 transpose and realign IDs. |
 | `Detrend` | `preprocessing.baselines.detrend` | Pass bp as an array of interior indices. |

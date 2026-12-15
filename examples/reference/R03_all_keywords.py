@@ -14,7 +14,7 @@ from sklearn.decomposition import PCA, TruncatedSVD
 from sklearn.ensemble import GradientBoostingRegressor, RandomForestRegressor
 from sklearn.linear_model import Ridge
 from sklearn.model_selection import KFold
-from sklearn.preprocessing import MinMaxScaler, StandardScaler
+from sklearn.preprocessing import StandardScaler
 
 import nirs4all
 from nirs4all.data.config import DatasetConfigs
@@ -36,9 +36,10 @@ component_slots = len(training_data.index_column("sample", {"partition": "train"
 complex_pipeline = [
     # =========================================================================
     # KEYWORD 1: preprocessing
-    # Basic feature preprocessing applied to all data
+    # Fit scales on each training fold. Min-max scaling gives one spectrum
+    # all zeros in this dataset, so its MSC slope would be zero.
     # =========================================================================
-    {"preprocessing": MinMaxScaler()},
+    {"preprocessing": StandardScaler()},
 
     # =========================================================================
     # KEYWORD 2: y_processing
@@ -97,7 +98,7 @@ complex_pipeline = [
                 {"name": "PLS_Latent", "model": PLSRegression(n_components=10)},
             ],
 
-            # Branch 1: Random Forest with smoothed spectra
+            # Branch 1: Random Forest with scatter correction
             "rf_smoothed": [
                 roles.MSC(),
                 {"name": "RF_Smoothed", "model": RandomForestRegressor(
