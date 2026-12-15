@@ -36,7 +36,6 @@ from sklearn.preprocessing import MinMaxScaler
 
 # NIRS4All imports
 import nirs4all
-from nirs4all.operators.filters import YOutlierFilter
 from nirs4all.operators.filters.native import NativeRoleFilter
 from nirs4all.operators.transforms import StandardNormalVariate as SNV
 
@@ -76,9 +75,9 @@ print("-" * 60)
 print("""
 Use the ``tag`` keyword with any filter:
 
-    {"tag": YOutlierFilter(method="iqr", threshold=1.5)}
+    {"tag": roles.YOutlierFilter(method="iqr", threshold=1.5)}
 
-This creates a tag column (e.g., "y_outlier_iqr") in predictions.
+This creates a tag column (e.g., "YOutlierFilter") in predictions.
 Tagged samples are STILL used for training.
 """)
 
@@ -90,7 +89,7 @@ result_tagged = nirs4all.run(
         ShuffleSplit(n_splits=3, test_size=0.2, random_state=42),
     
         # Tag Y outliers without removing
-        {"tag": YOutlierFilter(method="iqr", threshold=1.5)},
+        {"tag": roles.YOutlierFilter(method="iqr", threshold=1.5)},
     
         SNV(),
         {"model": PLSRegression(n_components=5)},
@@ -114,8 +113,8 @@ print("-" * 60)
 print("""
 Apply multiple tags to categorize samples:
 
-    {"tag": YOutlierFilter(method="iqr", tag_name="y_iqr_outlier")}
-    {"tag": XOutlierFilter(method="pca_leverage", tag_name="x_pca_outlier")}
+    {"tag": NativeRoleFilter(roles.YOutlierFilter(method="iqr"), tag_name="y_iqr_outlier")}
+    {"tag": roles.XOutlierFilter(method="pca_leverage", tag_name="x_pca_outlier")}
 
 Each tag creates a separate column in predictions.
 """)
@@ -128,7 +127,7 @@ result_multi = nirs4all.run(
         ShuffleSplit(n_splits=3, test_size=0.2, random_state=42),
     
         # Tag Y outliers
-        {"tag": YOutlierFilter(method="iqr", threshold=1.5, tag_name="y_iqr_outlier")},
+        {"tag": NativeRoleFilter(roles.YOutlierFilter(method="iqr", threshold=1.5), tag_name="y_iqr_outlier")},
     
         # Tag X outliers (PCA leverage-based)
         {"tag": NativeRoleFilter(roles.XOutlierFilter(method="pca_leverage"), tag_name="x_pca_outlier")},
@@ -169,7 +168,7 @@ result_with = nirs4all.run(
     pipeline=[
         MinMaxScaler(),
         ShuffleSplit(n_splits=3, test_size=0.2, random_state=42),
-        {"tag": YOutlierFilter(method="iqr", threshold=1.5)},  # Tag but keep
+        {"tag": roles.YOutlierFilter(method="iqr", threshold=1.5)},  # Tag but keep
         SNV(),
         {"model": PLSRegression(n_components=5)},
     ],
@@ -185,7 +184,7 @@ result_without = nirs4all.run(
     pipeline=[
         MinMaxScaler(),
         ShuffleSplit(n_splits=3, test_size=0.2, random_state=42),
-        {"exclude": YOutlierFilter(method="iqr", threshold=1.5)},  # Remove
+        {"exclude": roles.YOutlierFilter(method="iqr", threshold=1.5)},  # Remove
         SNV(),
         {"model": PLSRegression(n_components=5)},
     ],
@@ -231,11 +230,7 @@ print("-" * 60)
 print("""
 Use descriptive tag names for better analysis:
 
-    {"tag": YOutlierFilter(
-        method="iqr",
-        threshold=1.5,
-        tag_name="extreme_concentration"  # Custom name
-    )}
+    {"tag": NativeRoleFilter(roles.YOutlierFilter(method="iqr", threshold=1.5), tag_name="extreme_concentration")}
 """)
 
 pipeline_custom = [
@@ -243,11 +238,7 @@ pipeline_custom = [
     ShuffleSplit(n_splits=3, test_size=0.2, random_state=42),
 
     # Custom tag name
-    {"tag": YOutlierFilter(
-        method="iqr",
-        threshold=1.5,
-        tag_name="extreme_concentration"
-    )},
+    {"tag": NativeRoleFilter(roles.YOutlierFilter(method="iqr", threshold=1.5), tag_name="extreme_concentration")},
 
     SNV(),
     {"model": PLSRegression(n_components=5)},

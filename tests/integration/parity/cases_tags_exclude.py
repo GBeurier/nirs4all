@@ -19,7 +19,7 @@ from n4m import roles
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.model_selection import ShuffleSplit
 
-from nirs4all.operators.filters import YOutlierFilter
+from nirs4all.operators.filters.native import NativeRoleFilter
 from nirs4all.operators.transforms import StandardNormalVariate as SNV
 
 from ._registry import PipelineCase, register
@@ -29,7 +29,7 @@ _TAG_EX = frozenset({"tag_exclude", "slow"})
 
 def _factory_tag_only() -> list[Any]:
     return [
-        {"tag": YOutlierFilter(method="iqr", threshold=2.5, tag_name="y_iqr_outlier")},
+        {"tag": NativeRoleFilter(roles.YOutlierFilter(method="iqr", threshold=2.5), tag_name="y_iqr_outlier")},
         SNV(),
         ShuffleSplit(n_splits=3, random_state=42),
         {"model": PLSRegression(n_components=10)},
@@ -59,7 +59,7 @@ register(
 
 def _factory_exclude_single() -> list[Any]:
     return [
-        {"exclude": YOutlierFilter(method="zscore", threshold=3.0)},
+        {"exclude": [roles.YOutlierFilter(method="zscore", threshold=3.0)]},
         SNV(),
         ShuffleSplit(n_splits=3, random_state=42),
         {"model": PLSRegression(n_components=10)},
@@ -90,7 +90,7 @@ def _factory_exclude_multi_any() -> list[Any]:
     return [
         {
             "exclude": [
-                YOutlierFilter(method="zscore", threshold=4.0),
+                roles.YOutlierFilter(method="zscore", threshold=4.0),
                 roles.XOutlierFilter(method="mahalanobis", threshold=8.0, seed=42),
             ],
             "mode": "any",
@@ -128,7 +128,7 @@ def _factory_exclude_multi_all() -> list[Any]:
     return [
         {
             "exclude": [
-                YOutlierFilter(method="zscore", threshold=2.5),
+                roles.YOutlierFilter(method="zscore", threshold=2.5),
                 roles.XOutlierFilter(method="mahalanobis", threshold=2.5, seed=42),
             ],
             "mode": "all",
@@ -162,8 +162,8 @@ register(
 
 def _factory_tag_then_exclude() -> list[Any]:
     return [
-        {"tag": YOutlierFilter(method="iqr", threshold=2.0, tag_name="y_iqr_outlier")},
-        {"exclude": YOutlierFilter(method="zscore", threshold=4.0)},
+        {"tag": NativeRoleFilter(roles.YOutlierFilter(method="iqr", threshold=2.0), tag_name="y_iqr_outlier")},
+        {"exclude": [roles.YOutlierFilter(method="zscore", threshold=4.0)]},
         SNV(),
         ShuffleSplit(n_splits=3, random_state=42),
         {"model": PLSRegression(n_components=10)},

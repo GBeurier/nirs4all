@@ -39,7 +39,7 @@ from sklearn.linear_model import Ridge
 from sklearn.model_selection import GroupKFold, KFold, ShuffleSplit
 from sklearn.preprocessing import MinMaxScaler, StandardScaler
 
-from nirs4all.operators.filters import YOutlierFilter
+from nirs4all.operators.filters.native import NativeRoleFilter
 from nirs4all.operators.transforms import StandardNormalVariate as SNV
 
 # =============================================================================
@@ -166,21 +166,21 @@ step_concat_transform = {
 # --------------------------------------
 # Tags samples matching the filter. Tagged samples are still used in training.
 # Useful for analysis and visualization of outliers without removing them.
-step_tag_simple = {"tag": YOutlierFilter(method="iqr", threshold=1.5)}
+step_tag_simple = {"tag": roles.YOutlierFilter(method="iqr", threshold=1.5)}
 
-# Creates a tag column (e.g., "y_outlier_iqr") in predictions
-step_tag_named = {"tag": YOutlierFilter(method="zscore", tag_name="zscore_outlier")}
+# Creates a tag column (e.g., "YOutlierFilter") in predictions
+step_tag_named = {"tag": NativeRoleFilter(roles.YOutlierFilter(method="zscore"), tag_name="zscore_outlier")}
 
 # 3.2 exclude - Remove samples from training
 # ------------------------------------------
 # Excludes samples matching the filter from training.
 # Also creates a tag for analysis. Does NOT apply during prediction.
-step_exclude_simple = {"exclude": YOutlierFilter(method="iqr", threshold=1.5)}
+step_exclude_simple = {"exclude": roles.YOutlierFilter(method="iqr", threshold=1.5)}
 
 # Multiple filters with mode
 step_exclude_multiple = {
     "exclude": [
-        YOutlierFilter(method="iqr", threshold=1.5),
+        roles.YOutlierFilter(method="iqr", threshold=1.5),
         roles.XOutlierFilter(method="pca_leverage"),
     ],
     "mode": "any",  # "any" (default) or "all"
@@ -236,7 +236,7 @@ step_branch_by_metadata = {
 # by_tag: Branch by tag values (from prior tag/exclude step)
 step_branch_by_tag = {
     "branch": {
-        "by_tag": "y_outlier_iqr",
+        "by_tag": "YOutlierFilter",
         "steps": {
             "outlier": [SNV()],    # Samples tagged as outlier
             "normal": [roles.MSC()],     # Samples not tagged
@@ -247,7 +247,7 @@ step_branch_by_tag = {
 # by_filter: Branch by filter result (pass/fail)
 step_branch_by_filter = {
     "branch": {
-        "by_filter": YOutlierFilter(method="iqr"),
+        "by_filter": roles.YOutlierFilter(method="iqr"),
         "steps": {
             "pass": [SNV()],   # Samples passing filter (not outliers)
             "fail": [roles.MSC()],   # Samples failing filter (outliers)

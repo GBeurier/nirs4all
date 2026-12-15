@@ -289,16 +289,15 @@ def test_cv_fits_scaler_only_on_training_rows(tmp_path, monkeypatch):
 
 
 def test_cv_exclusion_fits_and_removes_only_training_rows(tmp_path):
-    from nirs4all.operators.filters import YOutlierFilter
 
     data, sources, y = _dataset()
     X = sources[0].astype(np.float32)
     expected = np.empty(24)
     for train, val in KFold(3).split(X[:24]):
-        filt = YOutlierFilter(method="iqr", threshold=0.5).fit(X[train], y[train])
+        filt = roles.YOutlierFilter(method="iqr", threshold=0.5).fit(X[train], y[train])
         kept = train[filt.get_mask(X[train], y[train])]
         expected[val] = Ridge().fit(X[kept], y[kept]).predict(X[val])
-    stages = [{"exclude": YOutlierFilter(method="iqr", threshold=0.5)}, KFold(3), Ridge()]
+    stages = [{"exclude": [roles.YOutlierFilter(method="iqr", threshold=0.5)]}, KFold(3), Ridge()]
     with _legacy_oracle.run(stages, data, engine="legacy", workspace_path=tmp_path, refit=False, verbose=0, save_charts=False) as result:
         seen = []
         for record in result.predictions.filter_predictions(partition="val", load_arrays=True):

@@ -9,7 +9,6 @@ from sklearn.cross_decomposition import PLSRegression
 from sklearn.model_selection import KFold
 
 import nirs4all
-from nirs4all.operators.filters import YOutlierFilter
 from tests import _legacy_oracle
 
 from ._dagml_cli import dagml_cli_path
@@ -32,7 +31,7 @@ def test_cv_train_predictions_include_only_fitted_augmentation_children(mechanis
             "transformers": [roles.GaussianNoise(sigma=0.01)],
             "count": 1, "selection": "all", "random_state": 42,
         }},
-        {"exclude": YOutlierFilter(method="iqr", threshold=1.0)},
+        {"exclude": [roles.YOutlierFilter(method="iqr", threshold=1.0)]},
         KFold(n_splits=3, shuffle=True, random_state=42),
         {"model": PLSRegression(n_components=3)},
     ]
@@ -63,7 +62,7 @@ def test_cv_train_predictions_include_only_fitted_augmentation_children(mechanis
                           and str(row["fold_id"]) == str(fold_id))
         assert len(native_train["y_pred"]) == len(legacy_train["y_pred"])
         assert len(native_val["y_pred"]) == len(validation)
-        filt = YOutlierFilter(method="iqr", threshold=1.0).fit(X[train], y[train])
+        filt = roles.YOutlierFilter(method="iqr", threshold=1.0).fit(X[train], y[train])
         assert len(native_train["y_pred"]) == 2 * np.count_nonzero(filt.get_mask(X[train], y[train]))
         np.testing.assert_allclose(np.asarray(native_train["y_true"]).ravel(),
                                    np.asarray(legacy_train["y_true"]).ravel())

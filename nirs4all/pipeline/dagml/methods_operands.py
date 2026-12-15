@@ -160,19 +160,18 @@ def augment_rows(role: Any, x: np.ndarray, wavelengths: Any) -> np.ndarray:
 
 def filter_mask(role: Any, x: np.ndarray, y: np.ndarray | None, pool: list[int]) -> np.ndarray:
     """Compute a training mask for metadata tags or combined filter policies."""
-    from nirs4all_io import MultimodalDataset, TensorSource
+    from nirs4all_core import N4mRolePipeline
 
     from .methods_lane import native_params
 
+    # A retention recipe returns one flag per input row, in input order.
+    # Keep raw evidence (including NaN and infinity) for the owner's checks.
     ids = [str(key) for key in pool]
-    source = TensorSource(x, ids, representation_id="signal_1d", axes=["sample", "wavelength"])
-    dataset = MultimodalDataset({"spectra": source}, sample_ids=ids, y=y, partitions=["train"] * len(ids))
-    step = {"role": "sample_filter", "method_id": role._method_id, "params": native_params(role)}
-    blocks = _run_step(step, dataset)["blocks"]
-    (block,) = (row for row in blocks if row["phase"] == "REFIT")
-    mask = block["mask"]
-    keep = dict(zip(mask["sample_ids"], mask["keep"], strict=True))
-    return np.asarray([keep[key] for key in ids], dtype=bool)
+    step = {"class": f"n4m:{role._method_id}", "params": native_params(role)}
+    targets = y if role.input_requirements()["y"] != "none" else None
+    fitted = N4mRolePipeline.fit_recipe({"pipeline": [step]}, np.asarray(x, dtype=np.float64), targets, sample_ids=ids)
+    USED_METHODS_STEP.set(True)
+    return np.asarray(fitted.pipeline.fit_keep_mask_, dtype=bool)
 
 
 class PreprocessingPipeline(TransformerMixin, BaseEstimator):

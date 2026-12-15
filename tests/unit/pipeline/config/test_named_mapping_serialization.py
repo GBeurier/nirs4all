@@ -11,10 +11,10 @@ from typing import Any
 
 import numpy as np
 import pytest
+from n4m import roles
 from sklearn.linear_model import Ridge
 from sklearn.preprocessing import StandardScaler
 
-from nirs4all.operators.filters.y_outlier import YOutlierFilter
 from nirs4all.pipeline.config._generator.keywords import GENERATION_KEYWORDS
 from nirs4all.pipeline.config.component_serialization import _GENERATOR_KEYS, deserialize_component, serialize_component
 
@@ -54,7 +54,7 @@ def test_by_source_steps_restore_components_for_any_source_name(name: str) -> No
     assert restored[0]["branch"]["by_source"] is True
 
 
-@pytest.mark.parametrize("criterion", [{"by_metadata": "site"}, {"by_tag": "y_outlier_iqr"}, {"by_filter": YOutlierFilter(threshold=2.5)}], ids=["by_metadata", "by_tag", "by_filter"])
+@pytest.mark.parametrize("criterion", [{"by_metadata": "site"}, {"by_tag": "YOutlierFilter"}, {"by_filter": roles.YOutlierFilter(threshold=2.5)}], ids=["by_metadata", "by_tag", "by_filter"])
 @pytest.mark.parametrize("name", DESCRIPTIVE)
 def test_separation_steps_restore_components_for_any_partition_name(criterion: dict[str, Any], name: str) -> None:
     pipeline = [{"branch": {**criterion, "steps": {name: [StandardScaler(), Ridge(alpha=0.4)]}}}]
@@ -85,12 +85,12 @@ def test_by_tag_value_conditions_restore_callables_for_any_group_name(name: str)
 
 @pytest.mark.parametrize("name", NAMES)
 def test_named_tag_filters_restore_for_any_tag_name(name: str) -> None:
-    pipeline = [{"tag": {name: YOutlierFilter(threshold=2.5)}}]
+    pipeline = [{"tag": {name: roles.YOutlierFilter(threshold=2.5)}}]
 
     restored = deserialize_component(_wire(pipeline))
 
     tagger = restored[0]["tag"][name]
-    assert isinstance(tagger, YOutlierFilter) and tagger.threshold == 2.5
+    assert isinstance(tagger, roles.YOutlierFilter) and tagger.threshold == 2.5
 
 
 @pytest.mark.parametrize("name", NAMES)
@@ -152,10 +152,10 @@ def test_reserved_generator_fields_stay_literal(branch: dict[str, Any]) -> None:
 
 def test_component_declared_under_a_grammar_keyword_is_still_a_component() -> None:
     """A single live step serializes to a declaration, not to a mapping of names."""
-    restored = deserialize_component(_wire([{"branch": Ridge(alpha=0.4)}, {"tag": YOutlierFilter(threshold=2.5)}]))
+    restored = deserialize_component(_wire([{"branch": Ridge(alpha=0.4)}, {"tag": roles.YOutlierFilter(threshold=2.5)}]))
 
     assert isinstance(restored[0]["branch"], Ridge) and restored[0]["branch"].alpha == 0.4
-    assert isinstance(restored[1]["tag"], YOutlierFilter) and restored[1]["tag"].threshold == 2.5
+    assert isinstance(restored[1]["tag"], roles.YOutlierFilter) and restored[1]["tag"].threshold == 2.5
 
 
 def test_generator_keys_mirror_the_generator_grammar() -> None:

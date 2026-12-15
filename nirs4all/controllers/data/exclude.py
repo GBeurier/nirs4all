@@ -6,7 +6,7 @@ from training based on filter criteria. Unlike `tag`, `exclude` both stores
 tag values AND marks samples as excluded from training.
 """
 
-from typing import TYPE_CHECKING, Any, Optional, Union
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
@@ -16,7 +16,6 @@ from nirs4all.core.logging import get_logger
 from nirs4all.operators.filters.base import SampleFilter, filter_targets
 from nirs4all.operators.filters.metadata import MetadataFilter
 from nirs4all.operators.filters.native import resolve_sample_filter
-from nirs4all.pipeline.config.component_serialization import deserialize_component
 
 logger = get_logger(__name__)
 
@@ -43,10 +42,10 @@ class ExcludeController(OperatorController):
 
     Pipeline syntax:
         # Single filter
-        {"exclude": YOutlierFilter(method="iqr")}
+        {"exclude": roles.YOutlierFilter(method="iqr")}
 
         # Multiple filters with mode
-        {"exclude": [YOutlierFilter(), XOutlierFilter()], "mode": "any"}
+        {"exclude": [roles.YOutlierFilter(), roles.XOutlierFilter()], "mode": "any"}
         {"exclude": [Filter1(), Filter2()], "mode": "all"}
 
     Args:
@@ -288,8 +287,8 @@ class ExcludeController(OperatorController):
 
         Args:
             config: Configuration in one of these formats:
-                   - Single filter: YOutlierFilter()
-                   - List of filters: [YOutlierFilter(), XOutlierFilter()]
+                   - Single filter: roles.YOutlierFilter()
+                   - List of filters: [roles.YOutlierFilter(), roles.XOutlierFilter()]
 
         Returns:
             List of SampleFilter instances

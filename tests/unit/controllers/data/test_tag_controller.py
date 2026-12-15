@@ -18,7 +18,7 @@ from n4m import roles
 from nirs4all.controllers.data.tag import TagController
 from nirs4all.data import SpectroDataset
 from nirs4all.operators.filters.base import SampleFilter
-from nirs4all.operators.filters.y_outlier import YOutlierFilter
+from nirs4all.operators.filters.native import NativeRoleFilter
 from nirs4all.pipeline.config.context import DataSelector, ExecutionContext, PipelineState, RuntimeContext, StepMetadata
 from nirs4all.pipeline.steps.parser import ParsedStep, StepType
 
@@ -76,22 +76,22 @@ class TestTagControllerMatches:
 
     def test_matches_tag_keyword(self):
         """Should match when keyword is 'tag'."""
-        step = {"tag": YOutlierFilter()}
+        step = {"tag": roles.YOutlierFilter()}
         assert TagController.matches(step, None, "tag") is True
 
     def test_matches_tag_with_list(self):
         """Should match with list of filters."""
-        step = {"tag": [YOutlierFilter(), roles.XOutlierFilter()]}
+        step = {"tag": [roles.YOutlierFilter(), roles.XOutlierFilter()]}
         assert TagController.matches(step, None, "tag") is True
 
     def test_matches_tag_with_dict(self):
         """Should match with named dict of filters."""
-        step = {"tag": {"outliers": YOutlierFilter()}}
+        step = {"tag": {"outliers": roles.YOutlierFilter()}}
         assert TagController.matches(step, None, "tag") is True
 
     def test_not_matches_other_keywords(self):
         """Should not match other keywords."""
-        step = {"sample_filter": YOutlierFilter()}
+        step = {"sample_filter": roles.YOutlierFilter()}
         assert TagController.matches(step, None, "sample_filter") is False
 
     def test_not_matches_branch_keyword(self):
@@ -123,30 +123,30 @@ class TestFilterParsing:
 
     def test_parse_single_filter(self, controller):
         """Single filter should be parsed correctly."""
-        filter_obj = YOutlierFilter(method="iqr", threshold=1.5)
+        filter_obj = roles.YOutlierFilter(method="iqr", threshold=1.5)
         taggers = controller._parse_taggers(filter_obj)
 
         assert len(taggers) == 1
         tag_name, parsed_filter = taggers[0]
-        assert tag_name == "y_outlier_iqr"  # Default from exclusion_reason
-        assert isinstance(parsed_filter, YOutlierFilter)
+        assert tag_name == "YOutlierFilter"  # Default from exclusion_reason
+        assert isinstance(parsed_filter.role, roles.YOutlierFilter)
 
     def test_parse_list_of_filters(self, controller):
         """List of filters should each get their own tag."""
         filters = [
-            YOutlierFilter(method="iqr"),
+            roles.YOutlierFilter(method="iqr"),
             roles.XOutlierFilter(method="mahalanobis")
         ]
         taggers = controller._parse_taggers(filters)
 
         assert len(taggers) == 2
-        assert taggers[0][0] == "y_outlier_iqr"
+        assert taggers[0][0] == "YOutlierFilter"
         assert taggers[1][0] == "XOutlierFilter"
 
     def test_parse_named_dict(self, controller):
         """Named dict should use dict keys as tag names."""
         config = {
-            "is_y_outlier": YOutlierFilter(),
+            "is_y_outlier": roles.YOutlierFilter(),
             "is_x_outlier": roles.XOutlierFilter()
         }
         taggers = controller._parse_taggers(config)
@@ -158,7 +158,7 @@ class TestFilterParsing:
 
     def test_parse_filter_with_tag_name(self, controller):
         """Filter with tag_name attribute should use that name."""
-        filter_obj = YOutlierFilter(method="iqr", tag_name="custom_tag")
+        filter_obj = NativeRoleFilter(roles.YOutlierFilter(method="iqr"), tag_name="custom_tag")
         taggers = controller._parse_taggers(filter_obj)
 
         assert len(taggers) == 1
@@ -183,19 +183,19 @@ class TestTagNameResolution:
 
     def test_tag_name_from_attribute(self, controller):
         """Should use tag_name attribute if set."""
-        filter_obj = YOutlierFilter(tag_name="my_custom_tag")
+        filter_obj = NativeRoleFilter(roles.YOutlierFilter(), tag_name="my_custom_tag")
         name = controller._get_tag_name(filter_obj)
         assert name == "my_custom_tag"
 
     def test_tag_name_fallback_to_exclusion_reason(self, controller):
         """Should fall back to exclusion_reason if tag_name not set."""
-        filter_obj = YOutlierFilter(method="zscore")
+        filter_obj = NativeRoleFilter(roles.YOutlierFilter(method="zscore"))
         name = controller._get_tag_name(filter_obj)
-        assert name == "y_outlier_zscore"
+        assert name == "YOutlierFilter"
 
     def test_tag_name_custom_reason(self, controller):
         """Should use custom reason for tag name."""
-        filter_obj = YOutlierFilter(reason="bad_samples")
+        filter_obj = NativeRoleFilter(roles.YOutlierFilter(), reason="bad_samples")
         name = controller._get_tag_name(filter_obj)
         assert name == "bad_samples"
 
@@ -274,7 +274,7 @@ class TestTagControllerExecution:
             operator=None,
             keyword="tag",
             step_type=StepType.WORKFLOW,
-            original_step={"tag": YOutlierFilter(method="iqr", threshold=1.5)},
+            original_step={"tag": roles.YOutlierFilter(method="iqr", threshold=1.5)},
             metadata={}
         )
 
@@ -304,8 +304,8 @@ class TestTagControllerExecution:
             step_type=StepType.WORKFLOW,
             original_step={
                 "tag": [
-                    YOutlierFilter(method="iqr"),
-                    YOutlierFilter(method="zscore")
+                    roles.YOutlierFilter(method="iqr"),
+                    NativeRoleFilter(roles.YOutlierFilter(method="zscore"), tag_name="zscore")
                 ]
             },
             metadata={}
@@ -335,7 +335,7 @@ class TestTagControllerExecution:
             keyword="tag",
             step_type=StepType.WORKFLOW,
             original_step={
-                "tag": {"my_outliers": YOutlierFilter(method="iqr")}
+                "tag": {"my_outliers": roles.YOutlierFilter(method="iqr")}
             },
             metadata={}
         )
@@ -360,14 +360,14 @@ class TestTagControllerExecution:
             operator=None,
             keyword="tag",
             step_type=StepType.WORKFLOW,
-            original_step={"tag": YOutlierFilter(method="iqr")},
+            original_step={"tag": roles.YOutlierFilter(method="iqr")},
             metadata={}
         )
 
         # Add loaded binary for prediction mode
         mock_filter = Mock(spec=SampleFilter)
         mock_filter.get_mask.return_value = np.array([True, True, False, True, True])
-        loaded_binaries = [("tag_y_outlier_iqr", mock_filter)]
+        loaded_binaries = [("tag_YOutlierFilter", mock_filter)]
 
         result_context, artifacts = controller.execute(
             step_info=step_info,
@@ -394,7 +394,7 @@ class TestTagControllerExecution:
             operator=None,
             keyword="tag",
             step_type=StepType.WORKFLOW,
-            original_step={"tag": YOutlierFilter()},
+            original_step={"tag": roles.YOutlierFilter()},
             metadata={}
         )
 
@@ -491,8 +491,8 @@ class TestTagValueSemantics:
     ):
         """Tag value True should mean sample is flagged (e.g., outlier)."""
         # Mock filter that flags sample at index 2
-        with patch.object(YOutlierFilter, 'fit', return_value=None):
-            with patch.object(YOutlierFilter, 'get_mask') as mock_get_mask:
+        with patch.object(roles.YOutlierFilter, 'fit', return_value=None):
+            with patch.object(roles.YOutlierFilter, 'get_mask') as mock_get_mask:
                 # get_mask returns True=keep, False=exclude
                 # So sample 2 has mask=False (outlier)
                 mock_get_mask.return_value = np.array([True, True, False, True, True])
@@ -501,7 +501,7 @@ class TestTagValueSemantics:
                     operator=None,
                     keyword="tag",
                     step_type=StepType.WORKFLOW,
-                    original_step={"tag": YOutlierFilter()},
+                    original_step={"tag": roles.YOutlierFilter()},
                     metadata={}
                 )
 
@@ -587,7 +587,7 @@ class TestExistingTagColumn:
             operator=None,
             keyword="tag",
             step_type=StepType.WORKFLOW,
-            original_step={"tag": YOutlierFilter()},
+            original_step={"tag": roles.YOutlierFilter()},
             metadata={}
         )
 

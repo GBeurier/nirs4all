@@ -235,7 +235,9 @@ def _resolve_exclude(pipeline: list[Any], spectro: Any) -> tuple[list[Any], list
     def lift(step: Any) -> Any:
         if _is_exclude_step(step) and set(step) <= {"exclude", "keep_in_oof"}:
             operator = as_sample_filter(step["exclude"])
-            if isinstance(operator, NativeRoleFilter):
+            # A pre-existing child inherits its origin's exclusion. Only
+            # base rows may fit the filter, including at full-train refit.
+            if isinstance(operator, NativeRoleFilter) and _base_pool_ints(spectro, train_ints) == train_ints:
                 return operator.role
         return step
 

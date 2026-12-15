@@ -6,13 +6,13 @@ import warnings
 
 import numpy as np
 import pytest
+from n4m import roles
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.metrics import mean_squared_error
 from sklearn.model_selection import KFold
 
 import nirs4all
 from nirs4all.data.dataset import SpectroDataset
-from nirs4all.operators.filters.y_outlier import YOutlierFilter
 from tests import _legacy_oracle
 
 from ._dagml_cli import dagml_cli_path
@@ -39,7 +39,7 @@ def _case() -> tuple[SpectroDataset, np.ndarray, np.ndarray, np.ndarray]:
 
 def _pipeline(*, keep_in_oof: bool) -> list[object]:
     return [
-        {"exclude": YOutlierFilter(method="iqr", threshold=1.0), "keep_in_oof": keep_in_oof},
+        {"exclude": [roles.YOutlierFilter(method="iqr", threshold=1.0)], "keep_in_oof": keep_in_oof},
         KFold(n_splits=3, shuffle=True, random_state=42),
         {"branch": {"by_metadata": "group", "steps": [{"model": PLSRegression(n_components=3)}]}},
         {"merge": "concat"},
@@ -48,7 +48,7 @@ def _pipeline(*, keep_in_oof: bool) -> list[object]:
 
 def _oracle(features: np.ndarray, targets: np.ndarray, groups: np.ndarray) -> tuple[float, float, int]:
     """Fit the filter on each training cohort before fitting per-group models."""
-    exclusion = YOutlierFilter(method="iqr", threshold=1.0)
+    exclusion = roles.YOutlierFilter(method="iqr", threshold=1.0)
     exclusion.fit(features[:96], targets[:96])
     kept_mask = exclusion.get_mask(features[:96], targets[:96])
     kept = set(np.flatnonzero(kept_mask).tolist())
@@ -56,7 +56,7 @@ def _oracle(features: np.ndarray, targets: np.ndarray, groups: np.ndarray) -> tu
     pool = list(range(96))
     predictions: dict[int, float] = {}
     for train_positions, validation_positions in KFold(n_splits=3, shuffle=True, random_state=42).split(pool):
-        fold_filter = YOutlierFilter(method="iqr", threshold=1.0).fit(features[train_positions], targets[train_positions])
+        fold_filter = roles.YOutlierFilter(method="iqr", threshold=1.0).fit(features[train_positions], targets[train_positions])
         train = train_positions[fold_filter.get_mask(features[train_positions], targets[train_positions])]
         validation = [pool[position] for position in validation_positions]
         for group in ("A", "B"):

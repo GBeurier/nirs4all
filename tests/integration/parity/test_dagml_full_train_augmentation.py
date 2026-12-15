@@ -16,7 +16,7 @@ from sklearn.preprocessing import MinMaxScaler, StandardScaler
 
 import nirs4all
 from nirs4all.data.config import DatasetConfigs
-from nirs4all.operators.filters import YOutlierFilter
+from nirs4all.operators.filters.native import NativeRoleFilter
 from nirs4all.operators.transforms.scalers import StandardNormalVariate
 from nirs4all.pipeline.dagml.full_train import NoSplitEvaluationWarning
 from nirs4all.pipeline.dagml.run_paths import _apply_sample_augmentation
@@ -492,7 +492,7 @@ def test_legacy_prefix_before_sample_augmentation_runs_and_replays(tmp_path, pre
     prefix = {
         "y_processing": {"y_processing": StandardScaler()},
         "feature_augmentation": {"feature_augmentation": [StandardNormalVariate()]},
-        "tag": {"tag": YOutlierFilter(method="iqr", threshold=2.5, tag_name="out")},
+        "tag": {"tag": NativeRoleFilter(roles.YOutlierFilter(method="iqr", threshold=2.5), tag_name="out")},
     }[prefix_kind]
     augmentation = {"sample_augmentation": {
         "transformers": [roles.GaussianNoise(sigma=0.01)],
@@ -620,7 +620,7 @@ def test_public_exclusion_and_augmentation_compose(exclude_first: bool, with_spl
         "transformers": [roles.GaussianNoise(sigma=0.01)],
         "count": 1, "selection": "all", "random_state": 42,
     }}
-    exclusion = {"exclude": YOutlierFilter(method="iqr", threshold=1.0)}
+    exclusion = {"exclude": [roles.YOutlierFilter(method="iqr", threshold=1.0)]}
     pipeline = [exclusion, augmentation] if exclude_first else [augmentation, exclusion]
     if with_splitter:
         pipeline.append(KFold(n_splits=3, shuffle=True, random_state=42))
@@ -679,7 +679,7 @@ def test_repetition_augmentation_keeps_groups_in_native_folds(with_exclusion: bo
     }}
     pipeline = []
     if with_exclusion:
-        pipeline.append({"exclude": YOutlierFilter(method="iqr", threshold=1.0)})
+        pipeline.append({"exclude": [roles.YOutlierFilter(method="iqr", threshold=1.0)]})
     pipeline.extend([augmentation, KFold(n_splits=3, shuffle=True, random_state=42), {"model": PLSRegression(n_components=3)}])
     result = nirs4all.run(pipeline, configs, engine="dag-ml", save_artifacts=False)
     assert result.execution_engine == "dag-ml"
@@ -690,7 +690,7 @@ def test_repetition_exclusion_without_augmentation_matches_legacy() -> None:
     """Excluded repetition rows leave the grouped CV universe in both engines."""
     configs = DatasetConfigs(str(PARSER_FIXTURES["aggregate_mean"]), repetition="sample_id")
     pipeline = [
-        {"exclude": YOutlierFilter(method="iqr", threshold=1.0)},
+        {"exclude": [roles.YOutlierFilter(method="iqr", threshold=1.0)]},
         KFold(n_splits=3, shuffle=True, random_state=42),
         {"model": PLSRegression(n_components=2)},
     ]
@@ -763,7 +763,7 @@ def test_exclude_after_post_augmentation_transform_replays(tmp_path, with_splitt
         "transformers": [roles.GaussianNoise(sigma=0.01)],
         "count": 1, "selection": "all", "random_state": 42,
     }}
-    pipeline = [augmentation, StandardNormalVariate(), {"exclude": YOutlierFilter(method="iqr", threshold=1.0)}]
+    pipeline = [augmentation, StandardNormalVariate(), {"exclude": [roles.YOutlierFilter(method="iqr", threshold=1.0)]}]
     if with_splitter:
         pipeline.append(KFold(n_splits=3, shuffle=True, random_state=42))
     pipeline.append({"model": PLSRegression(n_components=3)})
@@ -967,7 +967,7 @@ def test_fold_local_exclusion_uses_each_fold_and_replays(tmp_path, monkeypatch, 
         "transformers": [roles.GaussianNoise(sigma=0.02)],
         "count": 1, "selection": "all", "random_state": 42,
     }}
-    exclusion = {"exclude": YOutlierFilter(method="iqr", threshold=1.0)}
+    exclusion = {"exclude": [roles.YOutlierFilter(method="iqr", threshold=1.0)]}
     prefix = [balanced, exclusion, standard] if placement == "between" else [balanced, StandardScaler(), exclusion]
     pipeline = [*prefix, KFold(n_splits=3, shuffle=True, random_state=42), {"model": PLSRegression(n_components=3)}]
     result = nirs4all.run(pipeline, path, engine="dag-ml", save_artifacts=False)

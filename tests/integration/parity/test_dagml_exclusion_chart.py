@@ -7,11 +7,11 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+from n4m import roles
 from sklearn.linear_model import Ridge
 
 import nirs4all
 from nirs4all.data.dataset import SpectroDataset
-from nirs4all.operators.filters.y_outlier import YOutlierFilter
 from tests import _legacy_oracle
 
 from ._dagml_cli import dagml_cli_path
@@ -49,7 +49,7 @@ def test_exclusion_chart_after_filter_matches_legacy_membership(
         return spectra
 
     def pipeline() -> list[object]:
-        return [{"exclude": YOutlierFilter(method="iqr", threshold=1.0)}, chart_step, {"model": Ridge()}]
+        return [{"exclude": [roles.YOutlierFilter(method="iqr", threshold=1.0)]}, chart_step, {"model": Ridge()}]
 
     legacy = _legacy_oracle.run(
         pipeline(), dataset(), engine="legacy", save_charts=True, save_artifacts=False,
@@ -70,7 +70,7 @@ def test_exclusion_chart_after_filter_matches_legacy_membership(
     with report.with_suffix(".csv").open(newline="", encoding="utf-8") as stream:
         rows = list(csv.DictReader(stream))
     memberships = {int(row["sample_index"]): row["excluded"] == "True" for row in rows}
-    oracle_filter = YOutlierFilter(method="iqr", threshold=1.0)
+    oracle_filter = roles.YOutlierFilter(method="iqr", threshold=1.0)
     oracle_filter.fit(features[:24], target[:24])
     expected_excluded = set(np.flatnonzero(~oracle_filter.get_mask(features[:24], target[:24])).tolist())
     assert len(memberships) == 24
@@ -94,18 +94,18 @@ def test_charts_between_sequential_exclusions_keep_stage_membership(tmp_path: Pa
     target[0] = 30.0
     target[1] = 9.0
 
-    first = YOutlierFilter(method="iqr", threshold=1.0)
+    first = roles.YOutlierFilter(method="iqr", threshold=1.0)
     first.fit(features, target)
     first_excluded = set(np.flatnonzero(~first.get_mask(features, target)).tolist())
     kept = np.asarray([index for index in range(len(target)) if index not in first_excluded])
-    second = YOutlierFilter(method="zscore", threshold=2.0)
+    second = roles.YOutlierFilter(method="zscore", threshold=2.0)
     second.fit(features[kept], target[kept])
     second_excluded = set(kept[~second.get_mask(features[kept], target[kept])].tolist())
 
     pipeline = [
-        {"exclude": YOutlierFilter(method="iqr", threshold=1.0)},
+        {"exclude": [roles.YOutlierFilter(method="iqr", threshold=1.0)]},
         "exclusion_chart",
-        {"exclude": YOutlierFilter(method="zscore", threshold=2.0)},
+        {"exclude": [roles.YOutlierFilter(method="zscore", threshold=2.0)]},
         "exclusion_chart",
         {"model": Ridge()},
     ]
@@ -146,7 +146,7 @@ def test_exclusion_chart_all_partition_exports_exact_observed_samples(
         return spectra
 
     pipeline = [
-        {"exclude": YOutlierFilter(method="iqr", threshold=1.0)},
+        {"exclude": [roles.YOutlierFilter(method="iqr", threshold=1.0)]},
         {"exclusion_chart": {"partition": None, "color_by": "reason", "title": "All observed spectra"}},
         {"model": Ridge()},
     ]

@@ -2,12 +2,13 @@
 
 import numpy as np
 import pytest
+from n4m import roles
 from sklearn.model_selection import GroupKFold, KFold, ShuffleSplit, StratifiedKFold
 
 from nirs4all.analysis.playground_partition import filter_batch, select_sample_indices, split_batch
 from nirs4all.analysis.playground_steps import augment_batch, transform_batch
 from nirs4all.analysis.playground_types import PreviewBatch
-from nirs4all.operators.filters import MetadataFilter, YOutlierFilter
+from nirs4all.operators.filters import MetadataFilter
 from nirs4all.operators.transforms import SavitzkyGolay, StandardNormalVariate
 
 
@@ -36,7 +37,7 @@ def test_metadata_filter_owner_mask_and_alignment(batch, mode):
 
 
 def test_target_filter_real_owner(batch):
-    operator = YOutlierFilter(method="iqr", threshold=1.5)
+    operator = roles.YOutlierFilter(method="iqr", threshold=1.5)
     result, info = filter_batch(batch, operator)
     expected = operator.fit(batch.x, batch.y).get_mask(batch.x, batch.y)
     np.testing.assert_array_equal(result.x, batch.x[expected])

@@ -7,12 +7,12 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+from n4m import roles
 from sklearn.linear_model import Ridge
 
 import nirs4all
 import nirs4all.controllers.charts.exclusion as exclusion_module
 from nirs4all.data.dataset import SpectroDataset
-from nirs4all.operators.filters.y_outlier import YOutlierFilter
 from tests import _legacy_oracle
 
 from ._dagml_cli import dagml_cli_path
@@ -45,7 +45,7 @@ def test_custom_exclusion_title_legend_and_all_partition_match_legacy(
         return samples
 
     pipeline = [
-        {"exclude": YOutlierFilter(method="iqr", threshold=1.0)},
+        {"exclude": [roles.YOutlierFilter(method="iqr", threshold=1.0)]},
         {"chart_exclusion": {
             "color_by": "reason", "n_components": 3, "partition": None,
             "title": "All observed exclusions", "show_legend": False,

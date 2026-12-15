@@ -14,7 +14,6 @@ from sklearn.preprocessing import StandardScaler
 
 import nirs4all
 from nirs4all.data.config import DatasetConfigs
-from nirs4all.operators.filters import YOutlierFilter
 from nirs4all.operators.transforms.scalers import StandardNormalVariate
 from nirs4all.pipeline.dagml.full_train import NoSplitEvaluationWarning
 from tests import _legacy_oracle
@@ -256,7 +255,7 @@ def test_interleaved_augmentation_checkpoints_match_legacy(
             "count": 1, "selection": "all", "random_state": seed,
         }}
 
-    exclusion = {"exclude": YOutlierFilter(method="iqr", threshold=1.0)}
+    exclusion = {"exclude": [roles.YOutlierFilter(method="iqr", threshold=1.0)]}
     middle = {
         "x_transform": [StandardScaler(), augmentation(42)],
         "x_after_augmentation": [augmentation(42), StandardScaler()],
@@ -344,7 +343,7 @@ def test_unsplit_interleaved_augmentation_checkpoints_match_legacy(
             "count": 1, "selection": "all", "random_state": seed,
         }}
 
-    exclusion = {"exclude": YOutlierFilter(method="iqr", threshold=1.0)}
+    exclusion = {"exclude": [roles.YOutlierFilter(method="iqr", threshold=1.0)]}
     middle = {
         "x_transform": [StandardScaler(), augmentation(42)],
         "x_after_augmentation": [augmentation(42), StandardScaler()],

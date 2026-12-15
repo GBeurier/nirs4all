@@ -18,7 +18,7 @@ import pytest
 from n4m import roles
 
 from nirs4all.controllers.data.exclude import ExcludeController
-from nirs4all.operators.filters.y_outlier import YOutlierFilter
+from nirs4all.operators.filters.native import NativeRoleFilter
 from nirs4all.pipeline.config.context import DataSelector, ExecutionContext, PipelineState, RuntimeContext, StepMetadata
 from nirs4all.pipeline.steps.parser import ParsedStep, StepType
 
@@ -28,27 +28,27 @@ class TestExcludeControllerMatches:
 
     def test_matches_exclude_keyword(self):
         """Should match when keyword is 'exclude'."""
-        step = {"exclude": YOutlierFilter()}
+        step = {"exclude": roles.YOutlierFilter()}
         assert ExcludeController.matches(step, None, "exclude") is True
 
     def test_matches_exclude_with_list(self):
         """Should match with list of filters."""
-        step = {"exclude": [YOutlierFilter(), roles.XOutlierFilter()]}
+        step = {"exclude": [roles.YOutlierFilter(), roles.XOutlierFilter()]}
         assert ExcludeController.matches(step, None, "exclude") is True
 
     def test_matches_exclude_with_mode(self):
         """Should match with mode option."""
-        step = {"exclude": [YOutlierFilter()], "mode": "all"}
+        step = {"exclude": [roles.YOutlierFilter()], "mode": "all"}
         assert ExcludeController.matches(step, None, "exclude") is True
 
     def test_not_matches_tag_keyword(self):
         """Should not match tag keyword."""
-        step = {"tag": YOutlierFilter()}
+        step = {"tag": roles.YOutlierFilter()}
         assert ExcludeController.matches(step, None, "tag") is False
 
     def test_not_matches_sample_filter_keyword(self):
         """Should not match old sample_filter keyword."""
-        step = {"sample_filter": {"filters": [YOutlierFilter()]}}
+        step = {"sample_filter": {"filters": [roles.YOutlierFilter()]}}
         assert ExcludeController.matches(step, None, "sample_filter") is False
 
     def test_not_matches_branch_keyword(self):
@@ -80,11 +80,11 @@ class TestFilterParsing:
 
     def test_parse_single_filter(self, controller):
         """Single filter should be parsed correctly."""
-        step = {"exclude": YOutlierFilter(method="iqr", threshold=1.5)}
+        step = {"exclude": roles.YOutlierFilter(method="iqr", threshold=1.5)}
         filters, mode, cascade = controller._parse_config(step)
 
         assert len(filters) == 1
-        assert isinstance(filters[0], YOutlierFilter)
+        assert isinstance(filters[0].role, roles.YOutlierFilter)
         assert mode == "any"  # default
         assert cascade is True  # default
 
@@ -92,37 +92,37 @@ class TestFilterParsing:
         """List of filters should be parsed."""
         step = {
             "exclude": [
-                YOutlierFilter(method="iqr"),
+                roles.YOutlierFilter(method="iqr"),
                 roles.XOutlierFilter(method="mahalanobis")
             ]
         }
         filters, mode, cascade = controller._parse_config(step)
 
         assert len(filters) == 2
-        assert isinstance(filters[0], YOutlierFilter)
+        assert isinstance(filters[0].role, roles.YOutlierFilter)
         assert isinstance(filters[1].role, roles.XOutlierFilter)
 
     def test_parse_mode_any(self, controller):
         """Mode 'any' should be parsed."""
-        step = {"exclude": [YOutlierFilter()], "mode": "any"}
+        step = {"exclude": [roles.YOutlierFilter()], "mode": "any"}
         filters, mode, cascade = controller._parse_config(step)
         assert mode == "any"
 
     def test_parse_mode_all(self, controller):
         """Mode 'all' should be parsed."""
-        step = {"exclude": [YOutlierFilter()], "mode": "all"}
+        step = {"exclude": [roles.YOutlierFilter()], "mode": "all"}
         filters, mode, cascade = controller._parse_config(step)
         assert mode == "all"
 
     def test_parse_cascade_false(self, controller):
         """cascade_to_augmented=False should be parsed."""
-        step = {"exclude": YOutlierFilter(), "cascade_to_augmented": False}
+        step = {"exclude": roles.YOutlierFilter(), "cascade_to_augmented": False}
         filters, mode, cascade = controller._parse_config(step)
         assert cascade is False
 
     def test_invalid_mode_raises_error(self, controller):
         """Invalid mode should raise ValueError."""
-        step = {"exclude": YOutlierFilter(), "mode": "invalid"}
+        step = {"exclude": roles.YOutlierFilter(), "mode": "invalid"}
         with pytest.raises(ValueError, match="mode must be 'any' or 'all'"):
             controller._parse_config(step)
 
@@ -211,7 +211,7 @@ class TestExcludeControllerExecution:
             operator=None,
             keyword="exclude",
             step_type=StepType.WORKFLOW,
-            original_step={"exclude": YOutlierFilter(method="iqr", threshold=1.5)},
+            original_step={"exclude": roles.YOutlierFilter(method="iqr", threshold=1.5)},
             metadata={}
         )
 
@@ -270,8 +270,8 @@ class TestExcludeControllerExecution:
             step_type=StepType.WORKFLOW,
             original_step={
                 "exclude": [
-                    YOutlierFilter(method="iqr"),
-                    YOutlierFilter(method="zscore")
+                    roles.YOutlierFilter(method="iqr"),
+                    NativeRoleFilter(roles.YOutlierFilter(method="zscore"), tag_name="zscore")
                 ],
                 "mode": "any"
             },
@@ -279,8 +279,8 @@ class TestExcludeControllerExecution:
         )
 
         # Mock filters - first flags samples 2,3, second flags sample 2
-        with patch.object(YOutlierFilter, 'fit', return_value=None):
-            with patch.object(YOutlierFilter, 'get_mask', side_effect=[
+        with patch.object(roles.YOutlierFilter, 'fit', return_value=None):
+            with patch.object(roles.YOutlierFilter, 'get_mask', side_effect=[
                 np.array([True, True, False, False, True]),  # samples 2,3 flagged
                 np.array([True, True, False, True, True]),   # sample 2 flagged
             ]):
@@ -314,8 +314,8 @@ class TestExcludeControllerExecution:
             step_type=StepType.WORKFLOW,
             original_step={
                 "exclude": [
-                    YOutlierFilter(method="iqr"),
-                    YOutlierFilter(method="zscore")
+                    roles.YOutlierFilter(method="iqr"),
+                    NativeRoleFilter(roles.YOutlierFilter(method="zscore"), tag_name="zscore")
                 ],
                 "mode": "all"
             },
@@ -323,8 +323,8 @@ class TestExcludeControllerExecution:
         )
 
         # Mock filters - first flags samples 2,3, second flags sample 2
-        with patch.object(YOutlierFilter, 'fit', return_value=None):
-            with patch.object(YOutlierFilter, 'get_mask', side_effect=[
+        with patch.object(roles.YOutlierFilter, 'fit', return_value=None):
+            with patch.object(roles.YOutlierFilter, 'get_mask', side_effect=[
                 np.array([True, True, False, False, True]),  # samples 2,3 flagged
                 np.array([True, True, False, True, True]),   # sample 2 flagged
             ]):
@@ -352,7 +352,7 @@ class TestExcludeControllerExecution:
             operator=None,
             keyword="exclude",
             step_type=StepType.WORKFLOW,
-            original_step={"exclude": YOutlierFilter()},
+            original_step={"exclude": roles.YOutlierFilter()},
             metadata={}
         )
 
@@ -378,7 +378,7 @@ class TestExcludeControllerExecution:
             operator=None,
             keyword="exclude",
             step_type=StepType.WORKFLOW,
-            original_step={"exclude": YOutlierFilter()},
+            original_step={"exclude": roles.YOutlierFilter()},
             metadata={}
         )
 
@@ -402,7 +402,7 @@ class TestExcludeControllerExecution:
             operator=None,
             keyword="exclude",
             step_type=StepType.WORKFLOW,
-            original_step={"exclude": YOutlierFilter(), "cascade_to_augmented": False},
+            original_step={"exclude": roles.YOutlierFilter(), "cascade_to_augmented": False},
             metadata={}
         )
 
@@ -484,7 +484,7 @@ class TestExclusionTagStorage:
             operator=None,
             keyword="exclude",
             step_type=StepType.WORKFLOW,
-            original_step={"exclude": YOutlierFilter(method="iqr")},
+            original_step={"exclude": roles.YOutlierFilter(method="iqr")},
             metadata={}
         )
 
@@ -506,8 +506,8 @@ class TestExclusionTagStorage:
     ):
         """Tag value True should mean sample was flagged for exclusion."""
         # Mock filter that flags sample at index 2
-        with patch.object(YOutlierFilter, 'fit', return_value=None):
-            with patch.object(YOutlierFilter, 'get_mask') as mock_get_mask:
+        with patch.object(roles.YOutlierFilter, 'fit', return_value=None):
+            with patch.object(roles.YOutlierFilter, 'get_mask') as mock_get_mask:
                 # get_mask returns True=keep, False=exclude
                 mock_get_mask.return_value = np.array([True, True, False, True, True])
 
@@ -515,7 +515,7 @@ class TestExclusionTagStorage:
                     operator=None,
                     keyword="exclude",
                     step_type=StepType.WORKFLOW,
-                    original_step={"exclude": YOutlierFilter()},
+                    original_step={"exclude": roles.YOutlierFilter()},
                     metadata={}
                 )
 
@@ -583,7 +583,7 @@ class TestEdgeCases:
             operator=None,
             keyword="exclude",
             step_type=StepType.WORKFLOW,
-            original_step={"exclude": YOutlierFilter()},
+            original_step={"exclude": roles.YOutlierFilter()},
             metadata={}
         )
 
@@ -615,7 +615,7 @@ class TestEdgeCases:
             operator=None,
             keyword="exclude",
             step_type=StepType.WORKFLOW,
-            original_step={"exclude": YOutlierFilter()},
+            original_step={"exclude": roles.YOutlierFilter()},
             metadata={}
         )
 
@@ -680,15 +680,15 @@ class TestEdgeCases:
         dataset.set_tag = Mock()
 
         # Mock filter that flags ALL samples
-        with patch.object(YOutlierFilter, 'fit', return_value=None):
-            with patch.object(YOutlierFilter, 'get_mask') as mock_get_mask:
+        with patch.object(roles.YOutlierFilter, 'fit', return_value=None):
+            with patch.object(roles.YOutlierFilter, 'get_mask') as mock_get_mask:
                 mock_get_mask.return_value = np.array([False, False, False])  # All excluded
 
                 step_info = ParsedStep(
                     operator=None,
                     keyword="exclude",
                     step_type=StepType.WORKFLOW,
-                    original_step={"exclude": YOutlierFilter()},
+                    original_step={"exclude": roles.YOutlierFilter()},
                     metadata={}
                 )
 
@@ -732,19 +732,19 @@ class TestEdgeCases:
         dataset.set_tag = Mock()
 
         # Mock filter that raises error
-        with patch.object(YOutlierFilter, 'fit', side_effect=ValueError("insufficient data")):
+        with patch.object(roles.YOutlierFilter, 'fit', side_effect=ValueError("insufficient data")):
             step_info = ParsedStep(
                 operator=None,
                 keyword="exclude",
                 step_type=StepType.WORKFLOW,
-                original_step={"exclude": YOutlierFilter()},
+                original_step={"exclude": roles.YOutlierFilter()},
                 metadata={}
             )
 
             # Enable verbose to trigger warning log
             mock_runtime_context.step_runner.verbose = 1
 
-            with pytest.raises(ValueError, match="YOutlierFilter could not be applied: insufficient data"):
+            with pytest.raises(ValueError, match="NativeRoleFilter could not be applied: insufficient data"):
                 controller.execute(
                     step_info=step_info,
                     dataset=dataset,

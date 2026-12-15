@@ -1,8 +1,5 @@
 from .base import SpectraTransformerMixin
-from .filters import (
-    SampleFilter,
-    YOutlierFilter,
-)
+from .filters import SampleFilter
 from .transforms import IdentityTransformer, SavitzkyGolay, StandardNormalVariate, savgol
 
 __all__ = [
@@ -12,7 +9,6 @@ __all__ = [
 
     # Sample filtering
     "SampleFilter",
-    "YOutlierFilter",
 
     # NIRS transformations
     "SavitzkyGolay",

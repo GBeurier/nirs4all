@@ -18,7 +18,7 @@ from sklearn.preprocessing import MinMaxScaler, StandardScaler
 
 import nirs4all
 from nirs4all.data.config import DatasetConfigs
-from nirs4all.operators.filters import YOutlierFilter
+from nirs4all.operators.filters.native import NativeRoleFilter
 from nirs4all.operators.models import MetaModel
 from nirs4all.operators.models.meta import CoverageStrategy, StackingConfig
 from nirs4all.operators.transforms import StandardNormalVariate as SNV
@@ -50,14 +50,14 @@ complex_pipeline = [
     # KEYWORD 3: tag (v2)
     # Tag outliers without removing them - for analysis
     # =========================================================================
-    {"tag": YOutlierFilter(method="zscore", threshold=3.0, tag_name="zscore_outlier")},
-    {"tag": YOutlierFilter(method="iqr", threshold=3.0, tag_name="iqr_outlier")},
+    {"tag": NativeRoleFilter(roles.YOutlierFilter(method="zscore", threshold=3.0), tag_name="zscore_outlier")},
+    {"tag": NativeRoleFilter(roles.YOutlierFilter(method="iqr", threshold=3.0), tag_name="iqr_outlier")},
 
     # =========================================================================
     # KEYWORD 4: exclude (v2)
     # Exclude extreme outliers from training (keeps them for prediction)
     # =========================================================================
-    {"exclude": YOutlierFilter(method="zscore", threshold=4.0)},
+    {"exclude": roles.YOutlierFilter(method="zscore", threshold=4.0)},
 
     # =========================================================================
     # KEYWORD 5: feature_augmentation (replace mode)

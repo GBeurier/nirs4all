@@ -194,9 +194,11 @@ class FilteringReportGenerator:
     generating reports, and exporting results.
 
     Example:
+        >>> from n4m import roles
+        >>> from nirs4all.operators.filters.native import NativeRoleFilter
         >>> generator = FilteringReportGenerator(dataset)
         >>> report = generator.create_report(
-        ...     filters=[YOutlierFilter(method="iqr")],
+        ...     filters=[NativeRoleFilter(roles.YOutlierFilter(method="iqr"))],
         ...     mode="any",
         ...     partition="train"
         ... )

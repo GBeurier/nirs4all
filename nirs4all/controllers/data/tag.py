@@ -6,7 +6,7 @@ on samples without removing them. Tags can later be used for branching,
 analysis, or conditional processing.
 """
 
-from typing import TYPE_CHECKING, Any, Optional, Union, cast
+from typing import TYPE_CHECKING, Any, cast
 
 import numpy as np
 
@@ -16,7 +16,6 @@ from nirs4all.core.logging import get_logger
 from nirs4all.operators.filters.base import SampleFilter, filter_targets
 from nirs4all.operators.filters.metadata import MetadataFilter
 from nirs4all.operators.filters.native import resolve_sample_filter
-from nirs4all.pipeline.config.component_serialization import deserialize_component
 
 logger = get_logger(__name__)
 
@@ -43,13 +42,13 @@ class TagController(OperatorController):
 
     Pipeline syntax:
         # Single filter (tag name from filter's tag_name or class name)
-        {"tag": YOutlierFilter(method="iqr")}
+        {"tag": roles.YOutlierFilter(method="iqr")}
 
         # Multiple filters (each stores its own tag)
-        {"tag": [YOutlierFilter(), XOutlierFilter()]}
+        {"tag": [roles.YOutlierFilter(), roles.XOutlierFilter()]}
 
         # Named tags (explicit tag names)
-        {"tag": {"outliers": YOutlierFilter(), "leverage": HighLeverageFilter()}}
+        {"tag": {"outliers": roles.YOutlierFilter(), "leverage": roles.HighLeverageFilter()}}
 
     Note:
         Tags are computed fresh during both training and prediction modes.
@@ -215,9 +214,9 @@ class TagController(OperatorController):
 
         Args:
             config: Configuration in one of three formats:
-                   - Single filter: YOutlierFilter()
-                   - List of filters: [YOutlierFilter(), XOutlierFilter()]
-                   - Named dict: {"outliers": YOutlierFilter()}
+                   - Single filter: roles.YOutlierFilter()
+                   - List of filters: [roles.YOutlierFilter(), roles.XOutlierFilter()]
+                   - Named dict: {"outliers": roles.YOutlierFilter()}
 
         Returns:
             List of (tag_name, filter) tuples

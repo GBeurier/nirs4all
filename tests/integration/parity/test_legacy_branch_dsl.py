@@ -3,12 +3,12 @@
 from __future__ import annotations
 
 import pytest
+from n4m import roles
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.model_selection import ShuffleSplit
 from sklearn.random_projection import GaussianRandomProjection
 
 import nirs4all
-from nirs4all.operators.filters import YOutlierFilter
 from nirs4all.operators.transforms import StandardNormalVariate as SNV
 from nirs4all.pipeline.dagml.detect import _detect_separation_preproc_concat
 from tests import _legacy_oracle
@@ -50,7 +50,7 @@ def test_dagml_branch_preproc_rejects_unseeded_random_transforms() -> None:
         ShuffleSplit(n_splits=3, test_size=0.2, random_state=42),
         {
             "branch": {
-                "by_filter": YOutlierFilter(method="iqr", threshold=2.5),
+                "by_filter": roles.YOutlierFilter(method="iqr", threshold=2.5),
                 "steps": {
                     "passing": [GaussianRandomProjection(n_components=3)],
                     "failing": [SNV()],

@@ -8,11 +8,11 @@ from __future__ import annotations
 
 import numpy as np
 import pytest
+from n4m import roles
 from sklearn.model_selection import KFold
 
 from nirs4all.data import SpectroDataset
 from nirs4all.operators.filters.base import SampleFilter
-from nirs4all.operators.filters.y_outlier import YOutlierFilter
 from nirs4all.pipeline.dagml.envelope import build_fold_set
 from nirs4all.pipeline.dagml.exclude import FoldLocalExclusion, _resolve_exclude, _resolve_tags
 from nirs4all.pipeline.dagml.folds import FoldLocalFolds, _build_folds
@@ -34,7 +34,7 @@ def _targets() -> np.ndarray:
 
 def _fold_trains(y: np.ndarray) -> list[list[int]]:
     dataset = _dataset(y)
-    steps, pool, excluded = _resolve_exclude([{"exclude": YOutlierFilter(threshold=0.5), "keep_in_oof": True}], dataset)
+    steps, pool, excluded = _resolve_exclude([{"exclude": [roles.YOutlierFilter(threshold=0.5)], "keep_in_oof": True}], dataset)
     assert steps == []
     assert isinstance(excluded, FoldLocalExclusion)
     return [train for train, _ in _build_folds(KFold(3), dataset, pool, excluded)]
@@ -52,7 +52,7 @@ def test_fold_train_ignores_validation_targets():
 def test_fold_train_drops_what_its_own_fit_flags(options):
     y = _targets()
     dataset = _dataset(y)
-    _, pool, excluded = _resolve_exclude([{"exclude": YOutlierFilter(threshold=0.5), **options}], dataset)
+    _, pool, excluded = _resolve_exclude([{"exclude": [roles.YOutlierFilter(threshold=0.5)], **options}], dataset)
     assert pool == list(range(len(y)))
     folds = _build_folds(KFold(3), dataset, pool, excluded)
 
@@ -60,16 +60,16 @@ def test_fold_train_drops_what_its_own_fit_flags(options):
         assert validation == [pool[i] for i in raw_validation]
         raw = [pool[i] for i in raw_train]
         x = np.asarray(dataset.x({"sample": raw}, layout="2d"))
-        keep = YOutlierFilter(threshold=0.5).fit(x, y[raw]).get_mask(x, y[raw])
+        keep = roles.YOutlierFilter(threshold=0.5).fit(x, y[raw]).get_mask(x, y[raw])
         assert train == [sample for sample, kept in zip(raw, keep, strict=True) if kept]
 
 
 def test_full_train_fit_marks_the_refit_exclusion():
     y = _targets()
     dataset = _dataset(y)
-    _, pool, excluded = _resolve_exclude([{"exclude": YOutlierFilter(threshold=0.5), "keep_in_oof": True}], dataset)
+    _, pool, excluded = _resolve_exclude([{"exclude": [roles.YOutlierFilter(threshold=0.5)], "keep_in_oof": True}], dataset)
     x = np.asarray(dataset.x({"partition": "train"}, layout="2d"))
-    keep = YOutlierFilter(threshold=0.5).fit(x, y).get_mask(x, y)
+    keep = roles.YOutlierFilter(threshold=0.5).fit(x, y).get_mask(x, y)
 
     assert pool == list(range(60))
     assert set(excluded) == {sample for sample in range(60) if not keep[sample]}
@@ -93,7 +93,7 @@ def test_fold_set_declares_fold_local_train_lists():
 def test_resampling_keeps_filter_only_rows_in_the_refit_universe():
     dataset = _dataset(_targets())
     identity = mint_identity(dataset)
-    _, pool, excluded = _resolve_exclude([{"exclude": YOutlierFilter(threshold=0.5), "keep_in_oof": True}], dataset)
+    _, pool, excluded = _resolve_exclude([{"exclude": [roles.YOutlierFilter(threshold=0.5)], "keep_in_oof": True}], dataset)
     train, validation = pool[:-5], pool[-5:]
     trimmed = excluded.apply(dataset, [(train, validation)])
     wire = build_fold_set(identity, trimmed)

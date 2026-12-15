@@ -24,6 +24,7 @@ from sklearn.model_selection import KFold
 from sklearn.preprocessing import StandardScaler
 
 from nirs4all.data.config import DatasetConfigs
+from nirs4all.operators.filters.native import NativeRoleFilter
 from nirs4all.pipeline.dagml.cli_runner import assemble_cv_refit_dsl, run_cv_refit_bundle
 from nirs4all.pipeline.dagml.envelope import build_envelope
 from nirs4all.pipeline.dagml.folds import FoldLocalFolds
@@ -1193,21 +1194,19 @@ def _excluded_train_ints(dataset, train: list[int], threshold: float) -> set[int
     Mirrors ExcludeController / run_backend._excluded_sample_ints exactly: fit on the whole train
     pool (``include_augmented=False``), ``get_mask`` (True=keep), exclude where mask is False.
     """
-    from nirs4all.operators.filters.y_outlier import YOutlierFilter
 
     x_train = np.asarray(dataset.x({"partition": "train"}, layout="2d", concat_source=True, include_augmented=False))
     y_train = np.asarray(dataset.y({"partition": "train"}, include_augmented=False)).flatten()
-    filt = YOutlierFilter(method="iqr", threshold=threshold)
+    filt = roles.YOutlierFilter(method="iqr", threshold=threshold)
     filt.fit(x_train, y_train)
     return {int(s) for s, keep in zip(train, filt.get_mask(x_train, y_train), strict=True) if not keep}
 
 
 def _excluded_fold_train_ints(dataset, fold_train: list[int], threshold: float) -> set[int]:
     """A YOutlierFilter fitted on one fold's train rows alone: the rows it excludes from that train."""
-    from nirs4all.operators.filters.y_outlier import YOutlierFilter
 
     x_train, y_train = _xy_for_sample_order(dataset, fold_train)
-    filt = YOutlierFilter(method="iqr", threshold=threshold).fit(x_train, y_train)
+    filt = roles.YOutlierFilter(method="iqr", threshold=threshold).fit(x_train, y_train)
     return {int(s) for s, keep in zip(fold_train, filt.get_mask(x_train, y_train), strict=True) if not keep}
 
 
@@ -1273,12 +1272,11 @@ def test_public_run_engine_dagml_exclude_default_legacy_parity() -> None:
     from sklearn.pipeline import make_pipeline
 
     import nirs4all
-    from nirs4all.operators.filters.y_outlier import YOutlierFilter
     from nirs4all.operators.transforms.scalers import StandardNormalVariate
 
     n_comp, threshold = 5, 1.0
     pipeline = lambda: [  # noqa: E731 - fresh filter instance per engine (fit mutates state)
-        {"exclude": YOutlierFilter(method="iqr", threshold=threshold)},
+        {"exclude": [roles.YOutlierFilter(method="iqr", threshold=threshold)]},
         StandardNormalVariate(),
         KFold(n_splits=_N_SPLITS, shuffle=True, random_state=42),
         {"model": PLSRegression(n_components=n_comp)},
@@ -1305,7 +1303,6 @@ def test_public_run_engine_dagml_exclude_default_legacy_parity() -> None:
 @pytest.mark.skipif(not _DAGML_CLI.exists(), reason=f"dag-ml-cli binary not built at {_DAGML_CLI}")
 def test_public_run_engine_dagml_tag_round_trip(tmp_path) -> None:
     """`tag` runs non-destructively: relation tags are emitted and the CV pool stays full."""
-    from nirs4all.operators.filters.y_outlier import YOutlierFilter
     from nirs4all.operators.transforms.scalers import StandardNormalVariate
     from nirs4all.pipeline.dagml.exclude import _resolve_exclude, _resolve_tags
     from nirs4all.pipeline.dagml.run_backend import run_via_dagml
@@ -1313,7 +1310,7 @@ def test_public_run_engine_dagml_tag_round_trip(tmp_path) -> None:
     n_comp = 5
     tag_name = "dagml_y_iqr_outlier"
     pipeline = [
-        {"tag": YOutlierFilter(method="iqr", threshold=1.0, tag_name=tag_name)},
+        {"tag": NativeRoleFilter(roles.YOutlierFilter(method="iqr", threshold=1.0), tag_name=tag_name)},
         StandardNormalVariate(),
         KFold(n_splits=_N_SPLITS, shuffle=True, random_state=42),
         {"model": PLSRegression(n_components=n_comp)},
@@ -1323,7 +1320,7 @@ def test_public_run_engine_dagml_tag_round_trip(tmp_path) -> None:
     dataset = DatasetConfigs(dataset_path("regression")).get_dataset_at(0)
     identity = mint_identity(dataset)
     train = [int(s) for s in dataset.index_column("sample", {"partition": "train"})]
-    expected_tagged = _flagged_by_filter(dataset, train, YOutlierFilter(method="iqr", threshold=1.0, tag_name=tag_name))
+    expected_tagged = _flagged_by_filter(dataset, train, NativeRoleFilter(roles.YOutlierFilter(method="iqr", threshold=1.0), tag_name=tag_name))
     assert expected_tagged, "tag filter must flag samples for this round-trip test"
 
     # The tagged CV relation universe is HOST-built (engine-agnostic): the subprocess path writes it to
@@ -1362,23 +1359,14 @@ def test_public_run_engine_dagml_exclude_x_outlier_direct_sklearn_parity() -> No
     n_comp = 5
     dataset = DatasetConfigs(dataset_path("regression")).get_dataset_at(0)
 
-    # The exclude set is HOST-resolved in-process (run_backend._resolve_exclude fits the filter in the
-    # parent) for BOTH engines, so the parity below is really an excluded-set comparison. On this
-    # (130, 2151) fixture XOutlierFilter's "mahalanobis" dimension reduction calls PCA(n_comp << n_feat),
-    # which sklearn's svd_solver="auto" lowers to the RANDOMIZED solver — and that draws from the GLOBAL
-    # NumPy RNG. An UNSEEDED XOutlierFilter() therefore flags a set that varies with the cumulative global
-    # RNG left by preceding tests (seed 42 -> 10 excluded; seed 111 -> 11, the extra sample shifts the
-    # KFold OOF), so this test passed in isolation but flaked 94/95 in the full run. XOutlierFilter now
-    # threads random_state into that internal PCA, so XOutlierFilter(random_state=42) excludes a
-    # DETERMINISTIC set; using it for the baseline AND the pipeline makes both flag the SAME samples
-    # regardless of order -> stable parity on BOTH engines. (No run(random_state) needed: the variance was
-    # entirely the excluded set; the dag-ml CV/refit scoring on a fixed kept pool is already deterministic.)
+    # Use the same native PCA and threshold settings in the independent
+    # fold oracle and in the host's ordered exclusion policy.
     seed = 42
     cv_oof, test_rmse, excluded = _direct_exclude_oof_and_test(dataset, roles.XOutlierFilter(seed=seed), n_components=n_comp)
     assert excluded, "XOutlierFilter must exclude at least one sample for this parity lock"
 
     pipeline = [
-        {"exclude": roles.XOutlierFilter(seed=seed)},
+        {"exclude": [roles.XOutlierFilter(seed=seed)]},
         StandardNormalVariate(),
         KFold(n_splits=_N_SPLITS, shuffle=True, random_state=42),
         {"model": PLSRegression(n_components=n_comp)},
@@ -1402,7 +1390,6 @@ def test_public_run_engine_dagml_exclude_keep_in_oof(tmp_path) -> None:
     from sklearn.pipeline import make_pipeline
 
     import nirs4all
-    from nirs4all.operators.filters.y_outlier import YOutlierFilter
     from nirs4all.operators.transforms.scalers import StandardNormalVariate
     from nirs4all.pipeline.dagml.cli_runner import assemble_cv_refit_dsl, run_cv_refit_bundle
     from nirs4all.pipeline.dagml.envelope import build_envelope
@@ -1412,7 +1399,7 @@ def test_public_run_engine_dagml_exclude_keep_in_oof(tmp_path) -> None:
     n_comp, threshold = 5, 1.0
 
     def pipeline(keep: bool) -> list:
-        step: dict = {"exclude": YOutlierFilter(method="iqr", threshold=threshold)}
+        step: dict = {"exclude": [roles.YOutlierFilter(method="iqr", threshold=threshold)]}
         if keep:
             step["keep_in_oof"] = True
         return [step, StandardNormalVariate(), KFold(n_splits=_N_SPLITS, shuffle=True, random_state=42), {"model": PLSRegression(n_components=n_comp)}]
@@ -1462,7 +1449,6 @@ def test_public_run_engine_dagml_exclude_keep_in_oof(tmp_path) -> None:
 def test_public_run_engine_dagml_exclude_keep_in_oof_ignores_validation_targets() -> None:
     """keep_in_oof=True refits the filter per fold: shifting fold 0's validation Y leaves its predictions unchanged."""
     import nirs4all
-    from nirs4all.operators.filters.y_outlier import YOutlierFilter
 
     rng = np.random.default_rng(4)
     X = rng.normal(size=(60, 8))
@@ -1472,7 +1458,7 @@ def test_public_run_engine_dagml_exclude_keep_in_oof_ignores_validation_targets(
 
     fold0 = []
     for target in (y, shifted):
-        pipeline = [{"exclude": YOutlierFilter(threshold=0.5), "keep_in_oof": True}, KFold(3), {"model": PLSRegression(n_components=2)}]
+        pipeline = [{"exclude": [roles.YOutlierFilter(threshold=0.5)], "keep_in_oof": True}, KFold(3), {"model": PLSRegression(n_components=2)}]
         result = nirs4all.run(pipeline, (X, target), engine="dag-ml", verbose=0, save_artifacts=False, save_charts=False)
         rows = [row for row in result.predictions.filter_predictions(load_arrays=True) if row.get("partition") in ("val", "validation") and str(row.get("fold_id")) == "0"]
         fold0.append(np.asarray(rows[0]["y_pred"], dtype=float))
@@ -1491,13 +1477,12 @@ def test_public_run_engine_dagml_exclude_sequential() -> None:
     raw-exclude NotImplementedError) and the progressive cleaning matches.
     """
     import nirs4all
-    from nirs4all.operators.filters.y_outlier import YOutlierFilter
     from nirs4all.operators.transforms.scalers import StandardNormalVariate
 
     def pipeline() -> list:
         return [
-            {"exclude": YOutlierFilter(method="iqr", threshold=1.5)},
-            {"exclude": YOutlierFilter(method="zscore", threshold=2.0)},
+            {"exclude": [roles.YOutlierFilter(method="iqr", threshold=1.5)]},
+            {"exclude": [roles.YOutlierFilter(method="zscore", threshold=2.0)]},
             StandardNormalVariate(),
             KFold(n_splits=_N_SPLITS, shuffle=True, random_state=42),
             {"model": PLSRegression(n_components=5)},
@@ -1515,10 +1500,13 @@ def test_resolve_exclude_all_excluded_guard_keeps_one() -> None:
     training cohort. With a learned filter, every validation row stays in the CV universe.
     Both the full refit and each training fold keep one sample.
     """
-    from nirs4all.operators.filters.y_outlier import YOutlierFilter
+    from nirs4all.operators.filters import SampleFilter
     from nirs4all.pipeline.dagml.run_backend import _excluded_from_pool, _resolve_exclude
 
-    class _ExcludeAll(YOutlierFilter):
+    class _ExcludeAll(SampleFilter):
+        def fit(self, X, y=None):
+            return self
+
         def get_mask(self, X, y=None):  # noqa: ANN001, ANN202 - test stub
             return np.zeros(len(X), dtype=bool)  # exclude every sample
 
@@ -1526,12 +1514,12 @@ def test_resolve_exclude_all_excluded_guard_keeps_one() -> None:
     train = [int(s) for s in dataset.index_column("sample", {"partition": "train"})]
 
     # Direct: the combined mask excludes all but one.
-    excluded = _excluded_from_pool({"exclude": _ExcludeAll(method="iqr")}, dataset, train)
+    excluded = _excluded_from_pool({"exclude": _ExcludeAll()}, dataset, train)
     assert len(train) - len(excluded) == 1, "guard must keep exactly one sample"
 
     from nirs4all.pipeline.dagml.folds import _build_folds
 
-    _remaining, pool, envelope_excluded = _resolve_exclude([{"exclude": _ExcludeAll(method="iqr")}], dataset)
+    _remaining, pool, envelope_excluded = _resolve_exclude([{"exclude": _ExcludeAll()}], dataset)
     assert pool == train
     assert envelope_excluded == excluded
     folds = _build_folds(KFold(3), dataset, pool, envelope_excluded)
@@ -1678,7 +1666,6 @@ def test_separation_branch_unsupported_shapes_fail_loud() -> None:
 
     Asserts on the dag-ml backend (`run_via_dagml`) directly so the coverage boundary is observable
     without the public API's structured error wrapper."""
-    from nirs4all.operators.filters.y_outlier import YOutlierFilter
     from nirs4all.operators.transforms.scalers import StandardNormalVariate
     from nirs4all.pipeline.dagml.run_backend import run_via_dagml
 
@@ -1690,7 +1677,7 @@ def test_separation_branch_unsupported_shapes_fail_loud() -> None:
 
     rejected = {
         "top_level_transform": [StandardNormalVariate(), split(), branch(), {"merge": "concat"}],
-        "exclude_after_split": [split(), {"exclude": YOutlierFilter(method="iqr", threshold=1.0)}, branch(), {"merge": "concat"}],
+        "exclude_after_split": [split(), {"exclude": [roles.YOutlierFilter(method="iqr", threshold=1.0)]}, branch(), {"merge": "concat"}],
         "values_branch": [split(), {"branch": {"by_metadata": "group", "values": {"a": ["group_0"]}, "steps": [{"model": PLSRegression(n_components=2)}]}}, {"merge": "concat"}],
         "min_samples_branch": [split(), {"branch": {"by_metadata": "group", "min_samples": 5, "steps": [{"model": PLSRegression(n_components=2)}]}}, {"merge": "concat"}],
     }

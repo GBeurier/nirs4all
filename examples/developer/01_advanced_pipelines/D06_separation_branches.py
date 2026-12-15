@@ -45,7 +45,6 @@ from sklearn.model_selection import ShuffleSplit
 from sklearn.preprocessing import MinMaxScaler
 
 # NIRS4All imports
-from nirs4all.operators.filters import YOutlierFilter
 from nirs4all.operators.transforms import StandardNormalVariate as SNV
 
 # Parse command-line arguments
@@ -86,8 +85,8 @@ print("-" * 60)
 print("""
 Branch samples based on a prior tag:
 
-    {"tag": YOutlierFilter()}  # Creates tag "y_outlier_iqr"
-    {"branch": {"by_tag": "y_outlier_iqr", "steps": {...}}}
+    {"tag": roles.YOutlierFilter()}  # Creates tag "YOutlierFilter"
+    {"branch": {"by_tag": "YOutlierFilter", "steps": {...}}}
     {"merge": "concat"}
 
 Samples tagged as outliers go to one branch, others to another.
@@ -98,11 +97,11 @@ pipeline_by_tag = [
     ShuffleSplit(n_splits=3, test_size=0.2, random_state=42),
 
     # First, tag the outliers
-    {"tag": YOutlierFilter(method="iqr", threshold=1.5)},
+    {"tag": roles.YOutlierFilter(method="iqr", threshold=1.5)},
 
     # Branch by tag: outliers get different preprocessing
     {"branch": {
-        "by_tag": "y_outlier_iqr",
+        "by_tag": "YOutlierFilter",
         "steps": {
             True: [SNV(), FirstDerivative()],  # Outliers: aggressive preprocessing
             False: [SNV()],                     # Normal: standard preprocessing
@@ -216,7 +215,7 @@ print("""
 Branch based on filter result (pass/fail):
 
     {"branch": {
-        "by_filter": YOutlierFilter(method="iqr"),
+        "by_filter": roles.YOutlierFilter(method="iqr"),
         "steps": {
             "pass": [SNV()],      # Samples passing filter
             "fail": [MSC()],      # Samples failing filter (outliers)
@@ -232,7 +231,7 @@ pipeline_by_filter = [
 
     # Branch by filter result
     {"branch": {
-        "by_filter": YOutlierFilter(method="iqr", threshold=1.5),
+        "by_filter": roles.YOutlierFilter(method="iqr", threshold=1.5),
         "steps": {
             "pass": [SNV()],                    # Non-outliers
             "fail": [SNV(), FirstDerivative()], # Outliers: extra processing

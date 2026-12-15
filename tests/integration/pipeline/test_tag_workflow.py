@@ -16,7 +16,7 @@ from sklearn.model_selection import ShuffleSplit
 from sklearn.preprocessing import MinMaxScaler
 
 from nirs4all.data import DatasetConfigs
-from nirs4all.operators.filters.y_outlier import YOutlierFilter
+from nirs4all.operators.filters.native import NativeRoleFilter
 from nirs4all.pipeline import PipelineConfigs, PipelineRunner
 from nirs4all.pipeline.config.context import DataSelector
 from tests.fixtures.data_generators import TestDataManager
@@ -38,7 +38,7 @@ class TestTagWorkflowBasic:
         dataset_folder = str(test_data_manager.get_temp_directory() / "regression")
 
         pipeline = [
-            {"tag": YOutlierFilter(method="iqr", threshold=1.5)},
+            {"tag": roles.YOutlierFilter(method="iqr", threshold=1.5)},
             MinMaxScaler(),
             ShuffleSplit(n_splits=2, test_size=0.25, random_state=42),
             {"model": PLSRegression(n_components=5)},
@@ -59,14 +59,14 @@ class TestTagWorkflowBasic:
 
         # Verify tag column was created
         tag_columns = dataset._indexer._store.get_tag_column_names()
-        assert "y_outlier_iqr" in tag_columns
+        assert "YOutlierFilter" in tag_columns
 
     def test_tag_with_custom_name(self, test_data_manager):
         """Tag with custom tag_name should use that name."""
         dataset_folder = str(test_data_manager.get_temp_directory() / "regression")
 
         pipeline = [
-            {"tag": YOutlierFilter(method="iqr", tag_name="is_y_outlier")},
+            {"tag": NativeRoleFilter(roles.YOutlierFilter(method="iqr"), tag_name="is_y_outlier")},
             MinMaxScaler(),
             ShuffleSplit(n_splits=2, test_size=0.25, random_state=42),
             {"model": PLSRegression(n_components=5)},
@@ -88,8 +88,8 @@ class TestTagWorkflowBasic:
 
         pipeline = [
             {"tag": {
-                "y_outliers": YOutlierFilter(method="iqr"),
-                "x_outliers": roles.XOutlierFilter(method="pca_residual", n_components=5)
+                "y_outliers": roles.YOutlierFilter(method="iqr"),
+                "x_outliers": roles.HighLeverageFilter(method="pca", n_components=5)
             }},
             MinMaxScaler(),
             ShuffleSplit(n_splits=2, test_size=0.25, random_state=42),
@@ -159,10 +159,10 @@ class TestTagWorkflowWithFiltering:
 
         pipeline = [
             # First tag outliers
-            {"tag": {"y_outliers": YOutlierFilter(method="iqr", threshold=1.5)}},
+            {"tag": {"y_outliers": roles.YOutlierFilter(method="iqr", threshold=1.5)}},
             # Then filter them out
             {"sample_filter": {
-                "filters": [YOutlierFilter(method="iqr", threshold=1.5)],
+                "filters": [roles.YOutlierFilter(method="iqr", threshold=1.5)],
                 "mode": "any"
             }},
             MinMaxScaler(),
@@ -201,8 +201,8 @@ class TestTagMultipleFilters:
 
         pipeline = [
             {"tag": [
-                YOutlierFilter(method="iqr", tag_name="iqr_outlier"),
-                YOutlierFilter(method="zscore", tag_name="zscore_outlier")
+                NativeRoleFilter(roles.YOutlierFilter(method="iqr"), tag_name="iqr_outlier"),
+                NativeRoleFilter(roles.YOutlierFilter(method="zscore"), tag_name="zscore_outlier")
             ]},
             MinMaxScaler(),
             ShuffleSplit(n_splits=2, test_size=0.25, random_state=42),

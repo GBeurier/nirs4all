@@ -29,9 +29,9 @@ Examples:
     >>>
     >>> # Separation branch by tag: different models for outliers vs inliers
     >>> pipeline = [
-    ...     {"tag": YOutlierFilter()},  # Creates 'y_outlier_iqr' tag
+    ...     {"tag": roles.YOutlierFilter()},  # Creates 'YOutlierFilter' tag
     ...     {"branch": {
-    ...         "by_tag": "y_outlier_iqr",
+    ...         "by_tag": "YOutlierFilter",
     ...         "values": {
     ...             "outliers": True,
     ...             "inliers": False,
@@ -64,7 +64,7 @@ Examples:
 
 import contextlib
 import copy
-from typing import TYPE_CHECKING, Any, Optional, cast
+from typing import TYPE_CHECKING, Any, cast
 
 import numpy as np
 
@@ -477,7 +477,6 @@ class BranchController(OperatorController):
         """
         from nirs4all.controllers.data.branch_utils import (
             group_samples_by_value_mapping,
-            parse_value_condition,
         )
 
         tag_name = raw_def["by_tag"]
@@ -574,10 +573,6 @@ class BranchController(OperatorController):
                 "min_samples": 10,  # Optional minimum samples per branch
             }}
         """
-        from nirs4all.controllers.data.branch_utils import (
-            group_samples_by_value_mapping,
-            parse_value_condition,
-        )
 
         column = raw_def["by_metadata"]
         value_mapping = raw_def.get("values")

@@ -2,6 +2,7 @@
 
 import numpy as np
 import pytest
+from n4m import roles
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.linear_model import Ridge
 from sklearn.model_selection import KFold
@@ -9,7 +10,6 @@ from sklearn.preprocessing import MinMaxScaler, StandardScaler
 
 import nirs4all
 from nirs4all.data.dataset import SpectroDataset
-from nirs4all.operators.filters.y_outlier import YOutlierFilter
 from tests import _legacy_oracle
 
 from ._dagml_cli import dagml_cli_path
@@ -58,7 +58,7 @@ def _pipeline(stage: str) -> list:
     if stage == "merge":
         return [_splitter(), {"branch": [[StandardScaler()], [MinMaxScaler()]]}, _first_model(), {"merge": "features"}, _second_model()]
     if stage == "exclude":
-        return [_splitter(), _first_model(), {"exclude": YOutlierFilter(method="iqr", threshold=1.0)}, _second_model()]
+        return [_splitter(), _first_model(), {"exclude": [roles.YOutlierFilter(method="iqr", threshold=1.0)]}, _second_model()]
     raise ValueError(f"unknown checkpoint stage {stage!r}")
 
 

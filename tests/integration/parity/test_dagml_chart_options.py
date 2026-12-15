@@ -17,7 +17,6 @@ from sklearn.preprocessing import StandardScaler
 import nirs4all
 from nirs4all.controllers.charts.spectral_distribution import SpectralDistributionController
 from nirs4all.data.dataset import SpectroDataset
-from nirs4all.operators.filters.y_outlier import YOutlierFilter
 from tests import _legacy_oracle
 
 from ._dagml_cli import dagml_cli_path
@@ -90,7 +89,7 @@ def test_spectra_and_y_charts_preserve_excluded_rows_when_requested(
         return samples
 
     pipeline = [
-        {"exclude": YOutlierFilter(method="iqr", threshold=1.0)},
+        {"exclude": [roles.YOutlierFilter(method="iqr", threshold=1.0)]},
         {"chart_2d": {"include_excluded": True, "highlight_excluded": True}},
         {"chart_y": {"include_excluded": True, "highlight_excluded": True, "layout": "staggered"}},
         {"model": Ridge()},
@@ -390,7 +389,7 @@ def test_two_source_3d_spectra_include_and_highlight_excluded_samples(
         return samples
 
     pipeline = [
-        {"exclude": YOutlierFilter(method="iqr", threshold=1.0)},
+        {"exclude": [roles.YOutlierFilter(method="iqr", threshold=1.0)]},
         {"chart_3d": {"include_excluded": True, "highlight_excluded": True}},
         {"model": Ridge()},
     ]

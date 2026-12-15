@@ -12,12 +12,11 @@ the ExcludeController (`exclude` keyword) in pipelines.
 
 import numpy as np
 import pytest
-from sklearn.cross_decomposition import PLSRegression
-from sklearn.model_selection import KFold
+from n4m import roles
 
 from nirs4all.data.dataset import SpectroDataset
-from nirs4all.operators.filters import YOutlierFilter
 from nirs4all.operators.filters.base import CompositeFilter
+from nirs4all.operators.filters.native import NativeRoleFilter
 
 
 class TestExclusionIntegration:
@@ -52,7 +51,7 @@ class TestExclusionIntegration:
         dataset, n_normal, n_outliers = dataset_with_outliers
 
         # Create filter
-        filter_obj = YOutlierFilter(method="iqr", threshold=1.5)
+        filter_obj = NativeRoleFilter(roles.YOutlierFilter(method="iqr", threshold=1.5, diagnostics=True), reason="y_outlier_iqr")
 
         # Get train data
         selector = {"partition": "train"}
@@ -84,7 +83,7 @@ class TestExclusionIntegration:
         """Test that IQR filter correctly identifies extreme outliers."""
         dataset, n_normal, n_outliers = dataset_with_outliers
 
-        filter_obj = YOutlierFilter(method="iqr", threshold=1.5)
+        filter_obj = NativeRoleFilter(roles.YOutlierFilter(method="iqr", threshold=1.5, diagnostics=True), reason="y_outlier_iqr")
 
         selector = {"partition": "train"}
         X = dataset.x(selector, layout="2d")
@@ -103,7 +102,7 @@ class TestExclusionIntegration:
         """Test z-score filter on dataset with outliers."""
         dataset, n_normal, n_outliers = dataset_with_outliers
 
-        filter_obj = YOutlierFilter(method="zscore", threshold=3.0)
+        filter_obj = NativeRoleFilter(roles.YOutlierFilter(method="zscore", threshold=3.0, diagnostics=True), reason="y_outlier_zscore")
 
         selector = {"partition": "train"}
         X = dataset.x(selector, layout="2d")
@@ -124,7 +123,7 @@ class TestExclusionIntegration:
         y_before = dataset.y(selector).copy()
 
         # Apply filter
-        filter_obj = YOutlierFilter(method="iqr", threshold=1.5)
+        filter_obj = NativeRoleFilter(roles.YOutlierFilter(method="iqr", threshold=1.5, diagnostics=True), reason="y_outlier_iqr")
         filter_obj.fit(X_before, y_before)
         sample_indices = dataset._indexer.x_indices(selector, include_augmented=False)
         mask = filter_obj.get_mask(X_before, y_before)
@@ -164,8 +163,8 @@ class TestExclusionIntegration:
         dataset, _, _ = dataset_with_outliers
 
         # Create two filters with different thresholds
-        filter_strict = YOutlierFilter(method="iqr", threshold=1.0)
-        filter_loose = YOutlierFilter(method="iqr", threshold=3.0)
+        filter_strict = NativeRoleFilter(roles.YOutlierFilter(method="iqr", threshold=1.0, diagnostics=True), reason="y_outlier_iqr")
+        filter_loose = NativeRoleFilter(roles.YOutlierFilter(method="iqr", threshold=3.0, diagnostics=True), reason="y_outlier_iqr")
 
         composite = CompositeFilter(
             filters=[filter_strict, filter_loose],
@@ -191,8 +190,8 @@ class TestExclusionIntegration:
         dataset, _, _ = dataset_with_outliers
 
         # Create two filters with different thresholds
-        filter_strict = YOutlierFilter(method="iqr", threshold=1.0)
-        filter_loose = YOutlierFilter(method="iqr", threshold=3.0)
+        filter_strict = NativeRoleFilter(roles.YOutlierFilter(method="iqr", threshold=1.0, diagnostics=True), reason="y_outlier_iqr")
+        filter_loose = NativeRoleFilter(roles.YOutlierFilter(method="iqr", threshold=3.0, diagnostics=True), reason="y_outlier_iqr")
 
         composite = CompositeFilter(
             filters=[filter_strict, filter_loose],
@@ -295,17 +294,16 @@ class TestFilterStats:
             [200, -100, 250, -150, 300]  # 5 outliers
         ])
 
-        filter_obj = YOutlierFilter(method="iqr", threshold=1.5)
+        filter_obj = NativeRoleFilter(roles.YOutlierFilter(method="iqr", threshold=1.5, diagnostics=True), reason="y_outlier_iqr")
         filter_obj.fit(X, y)
         stats = filter_obj.get_filter_stats(X, y)
 
-        assert stats["method"] == "iqr"
-        assert stats["threshold"] == 1.5
+        assert filter_obj.role.method == "iqr"
+        assert filter_obj.role.threshold == 1.5
         assert stats["n_samples"] == 100
         assert stats["n_excluded"] >= 3  # At least some outliers caught
-        assert "lower_bound" in stats
-        assert "upper_bound" in stats
-        assert "y_range" in stats
+        assert "lower_bound" in filter_obj.role.fit_result_
+        assert "upper_bound" in filter_obj.role.fit_result_
 
     def test_composite_filter_stats_breakdown(self):
         """Test CompositeFilter statistics include breakdown."""
@@ -313,8 +311,8 @@ class TestFilterStats:
         X = np.random.rand(50, 20)
         y = np.random.normal(50, 10, 50)
 
-        filter1 = YOutlierFilter(method="iqr", threshold=1.5)
-        filter2 = YOutlierFilter(method="zscore", threshold=2.5)
+        filter1 = NativeRoleFilter(roles.YOutlierFilter(method="iqr", threshold=1.5, diagnostics=True), reason="y_outlier_iqr")
+        filter2 = NativeRoleFilter(roles.YOutlierFilter(method="zscore", threshold=2.5, diagnostics=True), reason="y_outlier_zscore")
         composite = CompositeFilter(filters=[filter1, filter2], mode="any")
 
         composite.fit(X, y)

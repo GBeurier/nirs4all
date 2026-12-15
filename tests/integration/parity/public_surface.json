@@ -243,7 +243,6 @@
       "SavitzkyGolay",
       "SpectraTransformerMixin",
       "StandardNormalVariate",
-      "YOutlierFilter",
       "savgol"
     ],
     "nirs4all.operators.augmentation": [
@@ -255,9 +254,7 @@
       "FilteringReport",
       "FilteringReportGenerator",
       "MetadataFilter",
-      "SampleFilter",
-      "SpectralQualityFilter",
-      "YOutlierFilter"
+      "SampleFilter"
     ],
     "nirs4all.operators.methods": [
       "METHODS_AVAILABLE",

@@ -7,7 +7,7 @@ augmentation and transformation operators in nirs4all.
 """
 
 from abc import ABC, abstractmethod
-from typing import Any, Optional, Union
+from typing import Any
 
 import numpy as np
 from sklearn.base import BaseEstimator, TransformerMixin
@@ -166,7 +166,9 @@ class SampleFilter(TransformerMixin, BaseEstimator, ABC):
             np.ndarray: Integer array of indices for samples to exclude.
 
         Example:
-            >>> filter = YOutlierFilter(method="iqr")
+            >>> from n4m import roles
+            >>> from nirs4all.operators.filters.native import NativeRoleFilter
+            >>> filter = NativeRoleFilter(roles.YOutlierFilter(method="iqr"))
             >>> filter.fit(X_train, y_train)
             >>> excluded_idx = filter.get_excluded_indices(X_train, y_train)
             >>> print(f"Excluding {len(excluded_idx)} samples")
@@ -263,13 +265,14 @@ class CompositeFilter(SampleFilter):
         mode (str): Combination mode - "any" or "all"
 
     Example:
-        >>> from nirs4all.operators.filters import YOutlierFilter, CompositeFilter
+        >>> from n4m import roles
+        >>> from nirs4all.operators.filters import CompositeFilter
         >>>
         >>> # Exclude if either filter flags
         >>> combined = CompositeFilter(
         ...     filters=[
-        ...         YOutlierFilter(method="iqr", threshold=1.5),
-        ...         YOutlierFilter(method="zscore", threshold=3.0),
+        ...         roles.YOutlierFilter(method="iqr", threshold=1.5),
+        ...         roles.YOutlierFilter(method="zscore", threshold=3.0),
         ...     ],
         ...     mode="any"
         ... )

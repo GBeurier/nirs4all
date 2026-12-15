@@ -36,7 +36,6 @@ from sklearn.preprocessing import MinMaxScaler
 
 # NIRS4All imports
 import nirs4all
-from nirs4all.operators.filters import YOutlierFilter
 from nirs4all.operators.filters.native import NativeRoleFilter
 from nirs4all.operators.transforms import StandardNormalVariate as SNV
 
@@ -75,7 +74,7 @@ print("-" * 60)
 print("""
 Simplest exclusion: one filter, one criterion.
 
-    {"exclude": YOutlierFilter(method="iqr", threshold=1.5)}
+    {"exclude": roles.YOutlierFilter(method="iqr", threshold=1.5)}
 """)
 
 
@@ -86,7 +85,7 @@ result_single = nirs4all.run(
         ShuffleSplit(n_splits=3, test_size=0.2, random_state=42),
     
         # Single filter exclusion
-        {"exclude": YOutlierFilter(method="iqr", threshold=1.5)},
+        {"exclude": roles.YOutlierFilter(method="iqr", threshold=1.5)},
     
         SNV(),
         {"model": PLSRegression(n_components=5)},
@@ -125,7 +124,7 @@ result_any = nirs4all.run(
         # Exclude if ANY filter flags the sample
         {
             "exclude": [
-                YOutlierFilter(method="iqr", threshold=1.5),
+                roles.YOutlierFilter(method="iqr", threshold=1.5),
                 roles.XOutlierFilter(method="pca_leverage"),
             ],
             "mode": "any",  # Exclude if Y OR X is outlier
@@ -169,7 +168,7 @@ result_all = nirs4all.run(
         # Exclude only if ALL filters flag the sample
         {
             "exclude": [
-                YOutlierFilter(method="iqr", threshold=1.5),
+                roles.YOutlierFilter(method="iqr", threshold=1.5),
                 roles.XOutlierFilter(method="pca_leverage"),
             ],
             "mode": "all",  # Exclude only if Y AND X are outliers
@@ -210,7 +209,7 @@ result_y = nirs4all.run(
     pipeline=[
         MinMaxScaler(),
         ShuffleSplit(n_splits=3, test_size=0.2, random_state=42),
-        {"exclude": YOutlierFilter(method="iqr", threshold=1.5)},
+        {"exclude": roles.YOutlierFilter(method="iqr", threshold=1.5)},
         SNV(),
         {"model": PLSRegression(n_components=5)},
     ],
@@ -250,8 +249,8 @@ print("-" * 60)
 print("""
 Tag some outliers for analysis, exclude only the extreme ones:
 
-    {"tag": YOutlierFilter(method="iqr", threshold=1.5)}   # Tag mild outliers
-    {"exclude": YOutlierFilter(method="iqr", threshold=3)} # Remove extreme
+    {"tag": roles.YOutlierFilter(method="iqr", threshold=1.5)}   # Tag mild outliers
+    {"exclude": roles.YOutlierFilter(method="iqr", threshold=3)} # Remove extreme
 
 This allows analyzing the impact of mild outliers while removing extremes.
 """)
@@ -261,13 +260,13 @@ pipeline_combined = [
     ShuffleSplit(n_splits=3, test_size=0.2, random_state=42),
 
     # Tag mild Y outliers (for analysis)
-    {"tag": YOutlierFilter(method="iqr", threshold=1.5, tag_name="mild_y_outlier")},
+    {"tag": NativeRoleFilter(roles.YOutlierFilter(method="iqr", threshold=1.5), tag_name="mild_y_outlier")},
 
     # Tag X outliers (for analysis)
     {"tag": NativeRoleFilter(roles.XOutlierFilter(method="pca_leverage"), tag_name="x_outlier")},
 
     # Exclude only extreme Y outliers
-    {"exclude": YOutlierFilter(method="iqr", threshold=3.0)},
+    {"exclude": roles.YOutlierFilter(method="iqr", threshold=3.0)},
 
     SNV(),
     {"model": PLSRegression(n_components=5)},

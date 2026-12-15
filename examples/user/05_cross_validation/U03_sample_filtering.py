@@ -30,13 +30,14 @@ import argparse
 
 # Third-party imports
 import numpy as np
+from n4m import roles
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.model_selection import KFold
 
 # NIRS4All imports
 import nirs4all
-from nirs4all.operators.filters import YOutlierFilter
 from nirs4all.operators.filters.base import CompositeFilter
+from nirs4all.operators.filters.native import NativeRoleFilter
 from nirs4all.operators.transforms import StandardNormalVariate
 
 # Parse command-line arguments
@@ -109,9 +110,9 @@ print(f"Y range: [{y.min():.1f}, {y.max():.1f}]")
 
 # Test different methods
 methods = [
-    ("IQR", YOutlierFilter(method="iqr", threshold=1.5)),
-    ("Z-score", YOutlierFilter(method="zscore", threshold=3.0)),
-    ("MAD", YOutlierFilter(method="mad", threshold=3.5)),
+    ("IQR", roles.YOutlierFilter(method="iqr", threshold=1.5)),
+    ("Z-score", roles.YOutlierFilter(method="zscore", threshold=3.0)),
+    ("MAD", roles.YOutlierFilter(method="mad", threshold=3.5)),
 ]
 
 print("\nFiltering results:")
@@ -136,7 +137,7 @@ Exclusion happens before model training, on training data only.
 The ``exclude`` keyword:
   - Fits the filter on training data
   - Marks matching samples as excluded (they won't be used for training)
-  - Creates a tag (e.g., "excluded_y_outlier_iqr") for analysis
+  - Creates a tag (e.g., "excluded_YOutlierFilter") for analysis
   - Does NOT apply during prediction (all prediction samples are used)
 """)
 
@@ -148,7 +149,7 @@ result_filtered = nirs4all.run(
         "chart_y",
     
         # Apply exclusion - simple syntax with single filter
-        {"exclude": YOutlierFilter(method="iqr", threshold=1.5)},
+        {"exclude": roles.YOutlierFilter(method="iqr", threshold=1.5)},
     
         # Show Y distribution after exclusion
         "chart_y",
@@ -183,8 +184,8 @@ With ``exclude``, you can pass a list of filters:
 """)
 
 # Create filters
-filter_iqr = YOutlierFilter(method="iqr", threshold=1.5, reason="iqr")
-filter_zscore = YOutlierFilter(method="zscore", threshold=3.0, reason="zscore")
+filter_iqr = NativeRoleFilter(roles.YOutlierFilter(method="iqr", threshold=1.5), reason="iqr")
+filter_zscore = NativeRoleFilter(roles.YOutlierFilter(method="zscore", threshold=3.0), reason="zscore")
 
 # Composite with "any" mode
 composite_any = CompositeFilter(
@@ -220,12 +221,12 @@ Compare different filtering methods on the same data.
 """)
 
 thresholds = [
-    ("IQR 1.0 (strict)", YOutlierFilter(method="iqr", threshold=1.0)),
-    ("IQR 1.5 (standard)", YOutlierFilter(method="iqr", threshold=1.5)),
-    ("IQR 3.0 (lenient)", YOutlierFilter(method="iqr", threshold=3.0)),
-    ("Z-score 2.0", YOutlierFilter(method="zscore", threshold=2.0)),
-    ("Z-score 3.0", YOutlierFilter(method="zscore", threshold=3.0)),
-    ("MAD 3.5", YOutlierFilter(method="mad", threshold=3.5)),
+    ("IQR 1.0 (strict)", roles.YOutlierFilter(method="iqr", threshold=1.0)),
+    ("IQR 1.5 (standard)", roles.YOutlierFilter(method="iqr", threshold=1.5)),
+    ("IQR 3.0 (lenient)", roles.YOutlierFilter(method="iqr", threshold=3.0)),
+    ("Z-score 2.0", roles.YOutlierFilter(method="zscore", threshold=2.0)),
+    ("Z-score 3.0", roles.YOutlierFilter(method="zscore", threshold=3.0)),
+    ("MAD 3.5", roles.YOutlierFilter(method="mad", threshold=3.5)),
 ]
 
 print("\nExclusion comparison:")
@@ -249,7 +250,7 @@ Use exclusion_chart and chart options to visualize filtered samples.
 
 pipeline_visual = [
     # Apply exclusion
-    {"exclude": YOutlierFilter(method="iqr", threshold=1.5)},
+    {"exclude": roles.YOutlierFilter(method="iqr", threshold=1.5)},
 
     # Exclusion chart: PCA-based visualization of excluded samples
     {"exclusion_chart": {"color_by": "status"}},   # Color by included/excluded
@@ -306,7 +307,7 @@ result_no = nirs4all.run(
 result_yes = nirs4all.run(
     engine="dag-ml",
     pipeline=[
-        {"exclude": YOutlierFilter(method="iqr", threshold=1.5)},
+        {"exclude": roles.YOutlierFilter(method="iqr", threshold=1.5)},
         StandardNormalVariate(),
         KFold(n_splits=3),
         {"model": PLSRegression(n_components=10)},
@@ -329,14 +330,14 @@ print("""
 Sample Exclusion Options:
 
   Y-BASED FILTERS:
-    YOutlierFilter(method="iqr", threshold=1.5)
-    YOutlierFilter(method="zscore", threshold=3.0)
-    YOutlierFilter(method="mad", threshold=3.5)
-    YOutlierFilter(method="percentile", lower_percentile=5, upper_percentile=95)
+    roles.YOutlierFilter(method="iqr", threshold=1.5)
+    roles.YOutlierFilter(method="zscore", threshold=3.0)
+    roles.YOutlierFilter(method="mad", threshold=3.5)
+    roles.YOutlierFilter(method="percentile", lower_percentile=5, upper_percentile=95)
 
   PIPELINE INTEGRATION (exclude keyword):
     # Single filter - simple syntax
-    {"exclude": YOutlierFilter(method="iqr", threshold=1.5)}
+    {"exclude": roles.YOutlierFilter(method="iqr", threshold=1.5)}
 
     # Multiple filters with mode
     {"exclude": [Filter1(), Filter2()], "mode": "any"}

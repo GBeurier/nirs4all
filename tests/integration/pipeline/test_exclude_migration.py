@@ -14,12 +14,12 @@ we verify exclusion by checking pipeline completion and model behavior.
 
 import numpy as np
 import pytest
+from n4m import roles
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.model_selection import KFold
 
 import nirs4all
 from nirs4all.data.dataset import SpectroDataset
-from nirs4all.operators.filters import YOutlierFilter
 from tests import _legacy_oracle
 
 
@@ -56,7 +56,7 @@ class TestExcludeBasicFunctionality:
 
         # New syntax: {"exclude": Filter()}
         pipeline = [
-            {"exclude": YOutlierFilter(method="iqr", threshold=1.5)},
+            {"exclude": roles.YOutlierFilter(method="iqr", threshold=1.5)},
             PLSRegression(n_components=5)
         ]
 
@@ -79,8 +79,8 @@ class TestExcludeBasicFunctionality:
         pipeline = [
             {
                 "exclude": [
-                    YOutlierFilter(method="iqr", threshold=1.5),
-                    YOutlierFilter(method="zscore", threshold=2.5)
+                    roles.YOutlierFilter(method="iqr", threshold=1.5),
+                    roles.YOutlierFilter(method="zscore", threshold=2.5)
                 ],
                 "mode": "any"  # Exclude if ANY filter flags
             },
@@ -105,8 +105,8 @@ class TestExcludeBasicFunctionality:
         pipeline = [
             {
                 "exclude": [
-                    YOutlierFilter(method="iqr", threshold=1.5),
-                    YOutlierFilter(method="zscore", threshold=2.5)
+                    roles.YOutlierFilter(method="iqr", threshold=1.5),
+                    roles.YOutlierFilter(method="zscore", threshold=2.5)
                 ],
                 "mode": "all"  # Exclude only if ALL filters flag
             },
@@ -151,7 +151,7 @@ class TestExcludeControllerDirectly:
         dataset = dataset_with_outliers
 
         # Apply filter directly
-        filter_obj = YOutlierFilter(method="iqr", threshold=1.5)
+        filter_obj = roles.YOutlierFilter(method="iqr", threshold=1.5)
         X = dataset.x({"partition": "train"}, layout="2d")
         y = dataset.y({"partition": "train"})
         sample_indices = dataset._indexer.x_indices({"partition": "train"})
@@ -173,7 +173,7 @@ class TestExcludeControllerDirectly:
         dataset = dataset_with_outliers
 
         # Add exclusion tag manually (as ExcludeController would)
-        tag_name = "excluded_y_outlier_iqr"
+        tag_name = "excluded_YOutlierFilter"
         dataset.add_tag(tag_name, dtype="bool")
 
         # Set some samples as tagged
@@ -215,7 +215,7 @@ class TestExcludeWithCrossValidation:
     def test_exclude_with_kfold(self, cv_dataset):
         """Exclude should work within cross-validation folds."""
         pipeline = [
-            {"exclude": YOutlierFilter(method="iqr", threshold=2.0)},
+            {"exclude": [roles.YOutlierFilter(method="iqr", threshold=2.0)]},
             KFold(n_splits=3),
             PLSRegression(n_components=5)
         ]
@@ -303,7 +303,7 @@ class TestExcludeCascadeToAugmented:
         dataset = dataset_with_augmented
 
         pipeline = [
-            {"exclude": YOutlierFilter(method="iqr", threshold=1.5)},
+            {"exclude": roles.YOutlierFilter(method="iqr", threshold=1.5)},
             PLSRegression(n_components=5)
         ]
 
@@ -343,7 +343,7 @@ class TestExcludeSyntaxComparison:
     def test_new_exclude_syntax_single(self, simple_dataset):
         """New syntax: {"exclude": Filter()}"""
         pipeline = [
-            {"exclude": YOutlierFilter(method="iqr", threshold=1.5)},
+            {"exclude": roles.YOutlierFilter(method="iqr", threshold=1.5)},
             PLSRegression(n_components=5)
         ]
 
@@ -361,8 +361,8 @@ class TestExcludeSyntaxComparison:
         pipeline = [
             {
                 "exclude": [
-                    YOutlierFilter(method="iqr", threshold=1.5),
-                    YOutlierFilter(method="zscore", threshold=2.5)
+                    roles.YOutlierFilter(method="iqr", threshold=1.5),
+                    roles.YOutlierFilter(method="zscore", threshold=2.5)
                 ],
                 "mode": "any"
             },
@@ -384,7 +384,7 @@ class TestExcludeSyntaxComparison:
         old_pipeline = [
             {
                 "sample_filter": {
-                    "filters": [YOutlierFilter(method="iqr")],
+                    "filters": [roles.YOutlierFilter(method="iqr")],
                     "mode": "any"
                 }
             },

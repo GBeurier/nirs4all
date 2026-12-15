@@ -316,6 +316,15 @@ The research branch bank binds fixed recipes to Core separately in each fold.
 | `WhittakerBaseLine` | `preprocessing.baselines.asls` | Keep lam and set max_iter=0 for one symmetric second-difference solve. |
 | `EMSCBase` | `preprocessing.scatter.emsc` | Use degree=2 and the training reference. No replacement of tiny slopes by one. |
 
+### Methods 1.9 migration for sample masks
+
+Use NativeRoleFilter(role, tag_name=..., reason=...) to name metadata. The default name is the role class name. Ordered filter lists keep the host composition and chart policy. For raw missing-value checks, use a retention recipe or an ordered list such as `{"exclude": [roles.YOutlierFilter()]}`. A graph with masked targets still excludes unobserved values from downstream fitting without judging them as outliers.
+
+| Removed SDK class | Methods ID | Parameter migration |
+| --- | --- | --- |
+| `YOutlierFilter` | `filters.y_outlier` | Keep method, threshold and percentiles. Use diagnostics=True for lower_bound, upper_bound, center and scale. The retention recipe excludes missing targets. |
+| `SpectralQualityFilter` | `filters.spectral_quality` | Keep named thresholds and check_inf. Enable diagnostics for checks and conditions. The retention recipe sees NaN and infinite input directly. |
+
 ### Changed
 
 - Fresh SAPS, mixed-effects, WVC and continuum regression results may

@@ -26,7 +26,7 @@ from sklearn.ensemble import GradientBoostingRegressor, RandomForestRegressor
 from sklearn.linear_model import Ridge
 from sklearn.model_selection import KFold, ShuffleSplit
 
-from nirs4all.operators.filters import YOutlierFilter
+from nirs4all.operators.filters.native import NativeRoleFilter
 from nirs4all.operators.models import MetaModel
 from nirs4all.operators.models.meta import CoverageStrategy, StackingConfig
 from nirs4all.operators.transforms import StandardNormalVariate as SNV
@@ -210,7 +210,7 @@ register(
 
 def _factory_sep_by_tag() -> list[Any]:
     return [
-        {"tag": YOutlierFilter(method="zscore", threshold=2.0, tag_name="y_z_outlier")},
+        {"tag": NativeRoleFilter(roles.YOutlierFilter(method="zscore", threshold=2.0), tag_name="y_z_outlier")},
         ShuffleSplit(n_splits=3, test_size=0.2, random_state=42),
         {
             "branch": {
@@ -254,7 +254,7 @@ def _factory_sep_by_filter() -> list[Any]:
         ShuffleSplit(n_splits=3, test_size=0.2, random_state=42),
         {
             "branch": {
-                "by_filter": YOutlierFilter(method="iqr", threshold=2.5),
+                "by_filter": roles.YOutlierFilter(method="iqr", threshold=2.5),
                 "steps": {
                     "passing": [SNV()],
                     "failing": [roles.MSC()],
