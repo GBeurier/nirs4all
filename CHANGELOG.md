@@ -189,7 +189,7 @@ Use generated roles in sample_augmentation. Map random_state to seed and retain 
 
 ### Methods 1.9 migration for splitters
 
-Use generated roles. Keep test_size for holdouts. Pass pca_components=0 for raw spectra or an integer for exact centered PCA. Replace random_state with seed on stochastic roles only. Use metric=euclidean, manhattan or cosine. SPXY and Kennard–Stone use deterministic projections.
+Use generated roles. Keep test_size for holdouts. Pass pca_components=0 for raw spectra or an integer for exact centered PCA. Replace random_state with seed on stochastic roles only. Use metric=euclidean, manhattan or cosine. SPXY and Kennard–Stone use deterministic projections. The abstract CustomSplitter and its internal AOM copy _CustomSplitter had no numerical method. Implement a host splitter with sklearn.model_selection.BaseCrossValidator when no native split applies.
 
 | Removed SDK class | Methods ID | Parameter migration |
 | --- | --- | --- |
@@ -203,7 +203,7 @@ Use generated roles. Keep test_size for holdouts. Pass pca_components=0 for raw 
 
 ### Methods 1.9 migration for spectral transforms
 
-Use generated roles. Drop copy, the functional shortcuts msc, derivate and detrend, and the MSC, EMSC and RNV aliases. Retain ExtendedMultiplicativeScatterCorrection with its fitted rank check. Its internal AOM copy ExtendedMSC is removed. Keep PyBaselineCorrection for open-ended third-party profiles.
+Use generated roles. Drop copy, the functional shortcuts msc, derivate and detrend, and the MSC, EMSC and RNV aliases. Retain ExtendedMultiplicativeScatterCorrection with its fitted rank check. Keep PyBaselineCorrection for open-ended third-party profiles. The internal _BaselineMethodAlias class is removed along with the closed preset wrappers.
 
 | Removed SDK class | Methods ID | Parameter migration |
 | --- | --- | --- |
@@ -249,8 +249,6 @@ Class predictions remain ordinal. The fitted native state records exact fold-loc
 | `SignalTypeDetector` | `utilities.signal_type_detector` | Use confidence_threshold, wavelength_unit and include_reason=True. Pass wavelengths as axis. The host detect_signal_type converts the returned enum and reason. Centered data is UNKNOWN with an explanatory reason. The explicit PREPROCESSED declaration remains available. |
 
 ### Methods 1.9 migration for ragged series
-
-
 
 | Removed SDK class | Methods ID | Parameter migration |
 | --- | --- | --- |
@@ -316,6 +314,7 @@ The research branch bank binds fixed recipes to Core separately in each fold.
 | --- | --- | --- |
 | `AbsorbanceBase` | `preprocessing.signal_conversion.to_absorbance` | eps→epsilon. An enabled base converts reflectance fractions without the old extrema-based identity switch. Disable it for other inputs. |
 | `WhittakerBaseLine` | `preprocessing.baselines.asls` | Keep lam and set max_iter=0 for one symmetric second-difference solve. |
+| `ExtendedMSC` | `preprocessing.scatter.emsc` for full-rank inputs | Keep degree (1 or 2 in the ridge branches). Drop scale and copy. Ridge branches use the shared ExtendedMultiplicativeScatterCorrection until Methods enforces the same rank and slope checks. |
 | `EMSCBase` | `preprocessing.scatter.emsc` | Use degree=2 and the training reference. No replacement of tiny slopes by one. |
 
 ### Methods 1.9 migration for sample masks
