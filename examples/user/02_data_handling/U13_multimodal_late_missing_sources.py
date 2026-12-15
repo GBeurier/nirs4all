@@ -114,7 +114,7 @@ def run_demo(output: Path, *, n_trials: int = 3, resume: bool = False, stop_afte
         "engine": "n4m", "sampler": "random", "seed": 17, "metric": "rmse",
         "direction": "minimize", "n_trials": n_trials, "resume": resume,
         "storage": output.resolve().as_uri(), "study_name": "late-missing",
-        "space": {"branches.series.0.include_length": [True, False],
+        "space": {"branches.series.0.procedure.include_length": [True, False],
                   "branches.nir.1.alpha": [0.1, 1.0], "meta.alpha": [0.1, 1.0]},
     }
     _write_json(output / "tuning.json", tuning)

@@ -146,7 +146,7 @@ def test_missing_source_meta_oof_never_uses_outer_validation_targets(tmp_path: P
 
 def _late_tuning(study: Path, **options: Any) -> dict[str, Any]:
     return {**_tuning(study), "n_trials": 3,
-            "space": {"branches.series.0.include_length": [True, False], "meta.alpha": [0.1, 1.0]}, **options}
+            "space": {"branches.series.0.procedure.include_length": [True, False], "meta.alpha": [0.1, 1.0]}, **options}
 
 
 def test_missing_source_whole_stack_hpo_resumes_exactly(tmp_path: Path) -> None:
