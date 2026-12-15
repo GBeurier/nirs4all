@@ -4,10 +4,10 @@ Test that Resampler properly handles nm and cm-1 data with automatic conversion.
 """
 import numpy as np
 import pytest
+from n4m import roles
 
 from nirs4all.controllers.data.resampler import ResamplerController
 from nirs4all.data.dataset import SpectroDataset
-from nirs4all.operators.transforms.resampler import Resampler
 
 
 class TestResamplerHeaderUnit:
@@ -25,7 +25,7 @@ class TestResamplerHeaderUnit:
 
         # Create resampler with target wavelengths in cm-1
         target_wl = np.array([1000, 1150, 1300])
-        resampler = Resampler(target_wavelengths=target_wl, method='linear')
+        resampler = roles.Resampler(target_wavelengths=target_wl, method='linear')
 
         # Extract wavelengths through controller
         controller = ResamplerController()
@@ -47,7 +47,7 @@ class TestResamplerHeaderUnit:
 
         # Create resampler with target wavelengths in cm-1
         target_wl = np.array([10000, 11000, 12000])  # cm-1
-        resampler = Resampler(target_wavelengths=target_wl, method='linear')
+        resampler = roles.Resampler(target_wavelengths=target_wl, method='linear')
 
         # Extract wavelengths through controller - should auto-convert nm to cm-1
         controller = ResamplerController()

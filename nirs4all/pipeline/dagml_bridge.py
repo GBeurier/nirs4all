@@ -28,6 +28,8 @@ import copy
 import json
 from typing import Any, cast
 
+from n4m import roles
+
 from nirs4all import __version__ as _NIRS4ALL_VERSION
 from nirs4all.pipeline.dagml.errors import DagMlUnsupported
 
@@ -1000,12 +1002,11 @@ def _lower_feature_augmentation(step: dict[str, Any]) -> dict[str, Any]:
             "dag-ml bridge does not lower an empty `feature_augmentation` (no operations to add)"
         )
     specs = [_concat_operation_spec(op) for op in layers]
-    from nirs4all.operators.transforms.resampler import Resampler
 
     # The legacy ResamplerController replaces the source processing in the dataset,
     # even when invoked beneath feature_augmentation. There is consequently no raw
     # lane for the model in this single-operation case, for any action mode.
-    if len(layers) == 1 and isinstance(layers[0], Resampler):
+    if len(layers) == 1 and isinstance(layers[0], roles.Resampler):
         return {"class": _FEATURE_CONCAT_CLASS, "params": {"operations": specs}}
     if action in ("extend", "add", "replace"):
         # Prepend the raw pass-through layer (FeatureConcat lowers None → sklearn "passthrough").

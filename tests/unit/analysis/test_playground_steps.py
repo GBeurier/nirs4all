@@ -10,7 +10,7 @@ from sklearn.preprocessing import StandardScaler
 from nirs4all.analysis.playground_steps import augment_batch, sample_batch, transform_batch
 from nirs4all.analysis.playground_types import PreviewBatch, PreviewLimits
 from nirs4all.data.selection.sampling import kmeans_sample, random_sample, stratified_sample
-from nirs4all.operators.transforms import CropTransformer, Resampler, SavitzkyGolay, StandardNormalVariate
+from nirs4all.operators.transforms import SavitzkyGolay, StandardNormalVariate
 
 
 @pytest.fixture
@@ -42,7 +42,7 @@ def test_missing_targets_stay_missing_and_stratified_policy_is_visible():
     transformed = transform_batch(sampled, StandardScaler())
     assert transformed.y is None
     assert transformed.axis_kind == "feature_index"
-    identity = transform_batch(sampled, Resampler())
+    identity = transform_batch(sampled, roles.Resampler())
     np.testing.assert_array_equal(identity.x, sampled.x)
     assert identity.axis_kind == "feature_index"
     assert identity.header_unit is None
@@ -62,12 +62,12 @@ def test_snv_then_sg_matches_real_owner_and_never_fits_input_instance(batch):
 
 def test_resampling_exact_nonrounded_axis_and_crop_chain(batch):
     target = np.linspace(1100.004321, 1250.001234, 21)
-    actual = transform_batch(batch, Resampler(target_wavelengths=target))
-    expected = Resampler(target_wavelengths=target).fit_transform(batch.x, wavelengths=batch.wavelengths)
+    actual = transform_batch(batch, roles.Resampler(target_wavelengths=target))
+    expected = roles.Resampler(target_wavelengths=target).fit_transform(batch.x, axis=batch.wavelengths)
     np.testing.assert_array_equal(actual.wavelengths, target)
     np.testing.assert_allclose(actual.x, expected)
     assert actual.header_unit == "nm"
-    cropped = transform_batch(actual, CropTransformer(start=2, end=9))
+    cropped = transform_batch(actual, roles.CropTransformer(start=2, end=9))
     np.testing.assert_array_equal(cropped.wavelengths, target[2:9])
     np.testing.assert_array_equal(cropped.x, expected[:, 2:9])
 
@@ -116,7 +116,7 @@ def test_expansion_budget_precedes_clone_and_fit(batch):
     with pytest.raises(ValueError, match="host limits"):
         augment_batch(batch, ForbiddenClone(), copies=10**50, limits=PreviewLimits(max_samples=30))
     with pytest.raises(ValueError, match="host limits"):
-        transform_batch(batch, Resampler(target_wavelengths=np.linspace(1100, 1200, 50)), limits=PreviewLimits(max_features=20))
+        transform_batch(batch, roles.Resampler(target_wavelengths=np.linspace(1100, 1200, 50)), limits=PreviewLimits(max_features=20))
     result, _ = augment_batch(batch, StandardScaler(), copies=1, limits=PreviewLimits(max_samples=36))
     assert result.x.shape == (36, 15)
 

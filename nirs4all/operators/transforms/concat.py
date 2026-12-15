@@ -90,17 +90,22 @@ def _build_operation(operation: Any, coordinates: tuple[str, ...] | None = None)
     if isinstance(operation, list):
         # Chain [A, B, C] → C(B(A(X))), applied sequentially before concatenation.
         return _Chain([_build_operation(item, coordinates) for item in operation])
+    from n4m import roles
+
+    from nirs4all.operators.augmentation.native import as_augmenter
     from nirs4all.pipeline.dagml.methods_operands import bind_branch_transform
     from nirs4all.pipeline.dagml.steps import _needs_wavelength_injection
 
-    transformer = bind_branch_transform(_instantiate_operation(operation), feature_union=True)
+    transformer = _instantiate_operation(operation)
+    if isinstance(transformer, roles.NativeAugmenter):
+        transformer = as_augmenter(transformer)
     if _needs_wavelength_injection(transformer):
         if coordinates is None:
             raise ValueError("wavelength-aware feature augmentation requires feature-axis coordinates")
         from nirs4all.pipeline.dagml.node_runner import _CoordinateTransform
 
         return _CoordinateTransform(transformer, coordinates)
-    return transformer
+    return bind_branch_transform(transformer, feature_union=True)
 
 
 def _instantiate_operation(operation: dict[str, Any]) -> Any:

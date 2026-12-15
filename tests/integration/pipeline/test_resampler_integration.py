@@ -4,9 +4,9 @@ Unit tests for the Resampler operator and ResamplerController.
 
 import numpy as np
 import pytest
+from n4m import N4MError, roles
 
 from nirs4all.controllers.data.resampler import ResamplerController
-from nirs4all.operators.transforms import Resampler
 from tests import _legacy_oracle
 
 
@@ -39,7 +39,7 @@ def test_audit_local_minor_resampling_never_dumps_matrices(tmp_path, n_sources, 
         csv_paths[0].parent.mkdir(parents=True)
         for path in csv_paths:
             path.write_bytes(previous)
-    with _legacy_oracle.run([Resampler(target_wavelengths=target, method="linear"), KFold(2), Ridge()],
+    with _legacy_oracle.run([roles.Resampler(target_wavelengths=target, method="linear"), KFold(2), Ridge()],
                      dataset, engine="legacy", workspace_path=workspace,
                      save_artifacts=save_artifacts, save_charts=False, verbose=0) as result:
         assert result.predictions.num_predictions > 0
@@ -51,11 +51,13 @@ def test_audit_local_minor_resampling_never_dumps_matrices(tmp_path, n_sources, 
             assert not path.exists()
     if save_artifacts:
         with sqlite3.connect(f"{(workspace / 'store.sqlite').as_uri()}?mode=ro", uri=True) as connection:
-            paths = connection.execute("SELECT artifact_path FROM artifacts WHERE artifact_type = 'transformer'").fetchall()
-        assert len(paths) >= n_sources
+            paths = connection.execute("SELECT artifact_path FROM artifacts WHERE artifact_type = 'model'").fetchall()
+        assert paths
         for (relative_path,) in paths:
-            fitted = joblib.load(workspace / "artifacts" / relative_path).value
-            assert isinstance(fitted, Resampler)
+            replay = joblib.load(workspace / "artifacts" / relative_path).preprocessing
+            operators = [op for entries in replay.artifacts.values() for _, op in entries if isinstance(op, roles.Resampler)]
+            assert len(operators) == n_sources
+            fitted = operators[0]
             # Independent linear interpolation oracle, not the controller's own output.
             expected = np.stack([np.interp(target, wavelengths, row) for row in sources[0]])
             np.testing.assert_allclose(fitted.transform(sources[0]), expected, atol=1e-7)
@@ -72,13 +74,13 @@ class TestResampler:
 
         X = np.random.randn(50, 200)
 
-        resampler = Resampler(target_wavelengths=target_wl, method='linear')
-        resampler.fit(X, wavelengths=original_wl)
+        resampler = roles.Resampler(target_wavelengths=target_wl, method='linear')
+        resampler.fit(X, axis=original_wl)
         X_resampled = resampler.transform(X)
 
         assert X_resampled.shape == (50, 100)
-        assert hasattr(resampler, 'original_wavelengths_')
-        assert resampler.n_features_out_ == 100
+        np.testing.assert_allclose(resampler.fit_result_['axis'].ravel(), target_wl)
+        assert resampler.fit_result_["axis"].size == 100
 
     def test_cubic_interpolation(self):
         """Test cubic spline interpolation."""
@@ -87,8 +89,8 @@ class TestResampler:
 
         X = np.random.randn(30, 200)
 
-        resampler = Resampler(target_wavelengths=target_wl, method='cubic')
-        resampler.fit(X, wavelengths=original_wl)
+        resampler = roles.Resampler(target_wavelengths=target_wl, method='cubic')
+        resampler.fit(X, axis=original_wl)
         X_resampled = resampler.transform(X)
 
         assert X_resampled.shape == (30, 150)
@@ -100,8 +102,8 @@ class TestResampler:
 
         X = np.random.randn(20, 100)
 
-        resampler = Resampler(target_wavelengths=target_wl, method='linear')
-        resampler.fit(X, wavelengths=original_wl)
+        resampler = roles.Resampler(target_wavelengths=target_wl, method='linear')
+        resampler.fit(X, axis=original_wl)
         X_resampled = resampler.transform(X)
 
         assert X_resampled.shape == (20, 300)
@@ -114,9 +116,9 @@ class TestResampler:
         bad_wl = np.array([1000, 1500, 1200, 2000])
         X = np.random.randn(10, 4)
 
-        resampler = Resampler(target_wavelengths=target_wl)
-        with pytest.raises(ValueError, match="strictly monotonic"):
-            resampler.fit(X, wavelengths=bad_wl)
+        resampler = roles.Resampler(target_wavelengths=target_wl)
+        with pytest.raises((ValueError, N4MError)):
+            resampler.fit(X, axis=bad_wl)
 
     def test_no_overlap_error(self):
         """Test error when wavelengths don't overlap."""
@@ -125,21 +127,22 @@ class TestResampler:
 
         X = np.random.randn(10, 100)
 
-        resampler = Resampler(target_wavelengths=target_wl)
-        with pytest.raises(ValueError, match="No overlap"):
-            resampler.fit(X, wavelengths=original_wl)
+        resampler = roles.Resampler(target_wavelengths=target_wl, bounds_error=True)
+        with pytest.raises((ValueError, N4MError)):
+            resampler.fit_transform(X, axis=original_wl)
 
-    def test_extrapolation_warning(self):
-        """Test warning when target extends beyond original range."""
+    def test_extrapolation_fill(self):
+        """Test explicit fill when target extends beyond original range."""
         original_wl = np.linspace(1000, 2000, 100)
         target_wl = np.linspace(900, 2100, 100)  # Extends beyond
 
         X = np.random.randn(10, 100)
 
-        resampler = Resampler(target_wavelengths=target_wl, fill_value=0.0)
+        resampler = roles.Resampler(target_wavelengths=target_wl, fill_value=0.0)
 
-        with pytest.warns(UserWarning, match="extend"):
-            resampler.fit(X, wavelengths=original_wl)
+        result = resampler.fit(X, axis=original_wl).transform(X)
+        outside = (target_wl < min(original_wl)) | (target_wl > max(original_wl))
+        np.testing.assert_array_equal(result[:, outside], 0.)
 
     def test_crop_range(self):
         """Test cropping before resampling."""
@@ -148,11 +151,11 @@ class TestResampler:
 
         X = np.random.randn(20, 200)
 
-        resampler = Resampler(
+        resampler = roles.Resampler(
             target_wavelengths=target_wl,
-            crop_range=(1100, 2300)
+            use_crop=True, crop_min=1100, crop_max=2300
         )
-        resampler.fit(X, wavelengths=original_wl)
+        resampler.fit(X, axis=original_wl)
         X_resampled = resampler.transform(X)
 
         assert X_resampled.shape == (20, 100)
@@ -162,9 +165,9 @@ class TestResampler:
         target_wl = np.linspace(1000, 2500, 100)
         X = np.random.randn(10, 200)
 
-        resampler = Resampler(target_wavelengths=target_wl)
+        resampler = roles.Resampler(target_wavelengths=target_wl)
 
-        with pytest.raises(ValueError, match="Wavelengths must be provided"):
+        with pytest.raises((ValueError, N4MError)):
             resampler.fit(X)  # No wavelengths provided
 
     def test_shape_mismatch_error(self):
@@ -173,10 +176,10 @@ class TestResampler:
         target_wl = np.linspace(1000, 2500, 50)
         X = np.random.randn(10, 200)  # 200 features - mismatch!
 
-        resampler = Resampler(target_wavelengths=target_wl)
+        resampler = roles.Resampler(target_wavelengths=target_wl)
 
-        with pytest.raises(ValueError, match="must match number of features"):
-            resampler.fit(X, wavelengths=original_wl)
+        with pytest.raises((ValueError, N4MError)):
+            resampler.fit_transform(X, axis=original_wl)
 
 class TestResamplerController:
     """Test the ResamplerController."""
@@ -184,7 +187,7 @@ class TestResamplerController:
     def test_controller_matches_resampler(self):
         """Test that controller matches Resampler objects."""
         target_wl = np.linspace(1000, 2500, 100)
-        resampler = Resampler(target_wavelengths=target_wl)
+        resampler = roles.Resampler(target_wavelengths=target_wl)
 
         assert ResamplerController.matches(
             step=resampler,
@@ -195,7 +198,7 @@ class TestResamplerController:
     def test_controller_matches_dict_step(self):
         """Test that controller matches Resampler in dict step."""
         target_wl = np.linspace(1000, 2500, 100)
-        resampler = Resampler(target_wavelengths=target_wl)
+        resampler = roles.Resampler(target_wavelengths=target_wl)
 
         step = {'model': resampler}
 
@@ -232,8 +235,8 @@ class TestResamplerIntegration:
 
         # Resample to different resolution
         target_wl = np.linspace(1000, 2500, 100)
-        resampler = Resampler(target_wavelengths=target_wl, method='cubic')
-        resampler.fit(X, wavelengths=original_wl)
+        resampler = roles.Resampler(target_wavelengths=target_wl, method='cubic')
+        resampler.fit(X, axis=original_wl)
         X_resampled = resampler.transform(X)
 
         # Check that peak positions are approximately preserved
@@ -253,8 +256,8 @@ class TestResamplerIntegration:
         base_spectrum = np.random.randn(200)
         X = np.tile(base_spectrum, (20, 1))
 
-        resampler = Resampler(target_wavelengths=target_wl, method='linear')
-        resampler.fit(X, wavelengths=original_wl)
+        resampler = roles.Resampler(target_wavelengths=target_wl, method='linear')
+        resampler.fit(X, axis=original_wl)
         X_resampled = resampler.transform(X)
 
         # All resampled spectra should be identical

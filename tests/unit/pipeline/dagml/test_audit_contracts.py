@@ -10,8 +10,8 @@ from sklearn.base import clone
 from sklearn.linear_model import LogisticRegression
 
 from nirs4all.data import SpectroDataset
+from nirs4all.operators.augmentation.native import as_augmenter
 from nirs4all.operators.filters.metadata import MetadataFilter
-from nirs4all.operators.transforms import Resampler
 from nirs4all.pipeline.dagml.envelope import _numeric_feature_axis
 from nirs4all.pipeline.dagml.exclude import _excluded_from_pool, _resolve_exclude, _resolve_tags
 from nirs4all.pipeline.dagml.native_results import _stacking_replay_manifest
@@ -100,10 +100,10 @@ def test_temperature_transform_receives_nm_from_attested_cm1_axis(unit):
     dataset.add_samples(X, {"partition": "train"}, headers=[str(value) for value in headers], header_unit=unit)
     coordinates = tuple(_numeric_feature_axis(dataset, 0))
     original_coordinates = coordinates
-    operator = roles.Temperature(temperature_delta=40.0, random_state=42)
-    wrapped = _coordinate_chain([operator], [coordinates])[0]
+    operator = roles.Temperature(temperature_delta=40.0, seed=42)
+    wrapped = _coordinate_chain([as_augmenter(operator)], [coordinates])[0]
     actual = wrapped.fit_transform(X)
-    expected = clone(operator).fit(X, wavelengths=wavelengths).transform(X)
+    expected = operator.augment(X, axis=wavelengths)
     assert np.max(np.abs(expected - X)) > 0.01
     np.testing.assert_allclose(actual, expected, rtol=1e-10, atol=1e-10)
     assert coordinates == original_coordinates
@@ -112,12 +112,12 @@ def test_temperature_transform_receives_nm_from_attested_cm1_axis(unit):
 def test_coordinate_wrapper_keeps_resampler_in_cm1():
     coordinates = np.linspace(10000, 4000, 12)
     X = np.random.default_rng(3).normal(size=(4, 12))
-    resampler = Resampler(target_wavelengths=np.linspace(9500, 4500, 8))
+    resampler = roles.Resampler(target_wavelengths=np.linspace(4500, 9500, 8))
     wrapped = _CoordinateTransform(resampler, tuple(str(value) for value in coordinates))
     actual = wrapped.fit_transform(X)
-    expected = clone(resampler).fit(X, wavelengths=coordinates).transform(X)
+    expected = clone(resampler).fit_transform(X[:, ::-1], axis=coordinates[::-1])
     np.testing.assert_allclose(actual, expected)
-    np.testing.assert_allclose(resampler.original_wavelengths_, coordinates)
+    np.testing.assert_allclose(wrapped.transformer.fit_result_["fit_axis"].ravel(), coordinates[::-1])
 
 
 @pytest.mark.parametrize("unit", ["nm", "cm-1"])
@@ -130,12 +130,12 @@ def test_feature_concat_converts_coordinates_once_per_child(unit):
     headers = wavelengths if unit == "nm" else 1e7 / wavelengths
     dataset.add_samples(X, {"partition": "train"}, headers=[str(value) for value in headers], header_unit=unit)
     coordinates = tuple(_numeric_feature_axis(dataset, 0))
-    resampler = Resampler(target_wavelengths=np.linspace(9000, 4500, 12))
-    physical = roles.Temperature(temperature_delta=40.0, random_state=42)
+    resampler = roles.Resampler(target_wavelengths=np.linspace(4500, 9000, 12))
+    physical = roles.Temperature(temperature_delta=40.0, seed=42)
     concat = FeatureConcat([None, *({"class": _qualname(operator), "params": _json_safe_params(operator)} for operator in (resampler, physical))])
     actual = _coordinate_chain([concat], [coordinates])[0].fit_transform(X)
-    expected = np.hstack([X, clone(resampler).fit(X, wavelengths=1e7 / wavelengths).transform(X),
-                          clone(physical).fit(X, wavelengths=wavelengths).transform(X)])
+    expected = np.hstack([X, clone(resampler).fit_transform(X[:, ::-1], axis=1e7 / wavelengths[::-1]),
+                          physical.augment(X, axis=wavelengths)])
     assert np.max(np.abs(expected[:, -X.shape[1]:] - X)) > 0.01
     np.testing.assert_allclose(actual, expected, rtol=1e-10, atol=1e-10)
 
@@ -220,7 +220,7 @@ def test_public_dag_temperature_matches_manual_nm_cv(tmp_path, monkeypatch):
     dataset = SpectroDataset("temperature-cv")
     dataset.add_samples(X, {"partition": "train"}, headers=[str(value) for value in wavelengths], header_unit="nm")
     dataset.add_targets(y)
-    operator = roles.Temperature(temperature_delta=40.0, random_state=42)
+    operator = as_augmenter(roles.Temperature(temperature_delta=40.0, seed=42))
     expected = np.empty_like(y)
     for train, validation in KFold(3).split(X):
         transform = clone(operator).fit(X[train], y[train], wavelengths=wavelengths)

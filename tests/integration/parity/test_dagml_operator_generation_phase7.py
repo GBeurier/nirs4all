@@ -36,7 +36,6 @@ from sklearn.model_selection import KFold
 
 import nirs4all
 from nirs4all.data import DatasetConfigs
-from nirs4all.operators.transforms import Resampler
 from nirs4all.operators.transforms import StandardNormalVariate as SNV
 from nirs4all.pipeline.dagml.rt import RtError
 from nirs4all.pipeline.engine import ExecutionProfileError
@@ -245,7 +244,7 @@ def test_flat_predicate_admits_supported_wavelength_choice() -> None:
     from nirs4all.pipeline.dagml.detect import _is_flat_single_operator_generator
 
     pipeline = [
-        {"_or_": [SNV, Resampler(target_wavelengths=np.array([1.0, 2.0, 3.0]))]},
+        {"_or_": [SNV, roles.Resampler(target_wavelengths=np.array([1.0, 2.0, 3.0]))]},
         KFold(n_splits=3),
         {"model": PLSRegression(n_components=10)},
     ]

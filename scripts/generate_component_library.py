@@ -160,9 +160,9 @@ CLASS_PATHS: dict[str, str] = {
     "log_transform": "n4m:preprocessing.scaling.log_transform",
     "normalize_rows": "n4m:preprocessing.scaling.normalize",
     "simple_scale": "n4m:preprocessing.scaling.simple_scale",
-    "crop_transformer": "nirs4all.operators.transforms.features.CropTransformer",
+    "crop_transformer": "n4m:preprocessing.resampling.crop",
     "resample_transformer": "n4m:preprocessing.resampling.resample_transformer",
-    "resampler": "nirs4all.operators.transforms.resampler.Resampler",
+    "resampler": "n4m:preprocessing.resampling.resampler",
 
     # Splitters
     "shuffle_split": "sklearn.model_selection._split.ShuffleSplit",

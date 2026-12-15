@@ -11,6 +11,7 @@ from dataclasses import replace
 from typing import Any
 
 import numpy as np
+from n4m import roles
 from sklearn.base import clone
 
 from nirs4all.analysis.playground_types import PreviewBatch, PreviewLimits, positive_count
@@ -44,6 +45,13 @@ def _fit_kwargs(operator: Any, batch: PreviewBatch) -> dict[str, Any]:
     kwargs: dict[str, Any] = {}
     if "y" in signature.parameters and batch.y is not None:
         kwargs["y"] = batch.y.copy()
+    from n4m import roles
+    if isinstance(operator, roles.NativeTransformer):
+        if operator.input_requirements().get("axis", "none") != "none":
+            kwargs["axis"] = batch.wavelengths.copy()
+        if operator.input_requirements().get("y", "none") == "none":
+            kwargs.pop("y", None)
+        return kwargs
     fit_signature = inspect.signature(operator.fit)
     if getattr(operator, "_requires_wavelengths", False) or "wavelengths" in signature.parameters or "wavelengths" in fit_signature.parameters:
         # Historical inputs without measured headers use relative feature
@@ -55,13 +63,11 @@ def _fit_kwargs(operator: Any, batch: PreviewBatch) -> dict[str, Any]:
 def _output_axis(operator: Any, batch: PreviewBatch, width: int) -> tuple[np.ndarray, str, str | None]:
     from n4m.roles import ResampleTransformer
 
-    from nirs4all.operators.transforms.features import CropTransformer
-    from nirs4all.operators.transforms.resampler import Resampler
 
-    if isinstance(operator, Resampler):
+    if isinstance(operator, roles.Resampler):
         # get_feature_names_out rounds to two decimals; fitted owner grid is exact.
-        return np.asarray(operator.interpolator_params_["target_wavelengths"], dtype=float), batch.axis_kind, batch.header_unit
-    if isinstance(operator, (CropTransformer, ResampleTransformer)):
+        return np.asarray(operator.fit_result_["axis"], dtype=float).ravel(), batch.axis_kind, batch.header_unit
+    if isinstance(operator, (roles.CropTransformer, ResampleTransformer)):
         return np.asarray(operator.transform(batch.wavelengths[None])[0]), batch.axis_kind, batch.header_unit
     if callable(getattr(operator, "get_support", None)):
         return batch.wavelengths[operator.get_support(indices=True)], batch.axis_kind, batch.header_unit
@@ -83,7 +89,7 @@ def transform_batch(batch: PreviewBatch, operator: Any, *, limits: PreviewLimits
     # Known resampling expansion is admitted before clone/fit/allocation.
     parameters = operator.get_params(deep=False)
     requested = parameters.get("target_wavelengths")
-    width = len(requested) if requested is not None else parameters.get("num_samples")
+    width = len(requested) if requested is not None and len(requested) else parameters.get("tgt_n") or parameters.get("num_samples")
     if width not in (None, -1):
         budget.admit(len(batch.x), positive_count(width, "output features"))
     fitted = clone(operator)

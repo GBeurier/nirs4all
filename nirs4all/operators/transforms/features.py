@@ -3,30 +3,6 @@ import numpy as np
 from sklearn.base import BaseEstimator, TransformerMixin
 
 
-class CropTransformer(BaseEstimator, TransformerMixin):
-
-    _webapp_meta = {
-        "category": "feature-engineering",
-        "tier": "standard",
-        "tags": ["cropping", "wavelength-range", "feature-selection", "slicing"],
-    }
-
-    _stateless = True
-
-    def __init__(self, start: int = 0, end: int | None = None):
-        self.start = start
-        self.end = end
-
-    def fit(self, X, y=None):
-        return self
-
-    def transform(self, X):
-        if not isinstance(X, np.ndarray):
-            raise ValueError("Input must be a numpy array")
-        end = X.shape[1] if self.end is None or self.end > X.shape[1] else self.end
-        return X[:, self.start:end]
-
-
 class FlattenPreprocessing(BaseEstimator, TransformerMixin):
     """Flatten the preprocessing dimension of a 3D feature array.
 

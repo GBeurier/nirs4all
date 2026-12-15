@@ -30,7 +30,13 @@ def dataset_operands(dataset: Any, identity: Any, sample_ids: list[str], width: 
         if needs.get("axis", "none") != "none" and "axis" not in spec and dataset.n_sources == 1 and dataset.headers(0):
             unit = dataset.header_unit(0)
             if unit in ("nm", "cm-1"):
-                data["axis"] = {"unit": unit, "coordinates": dict(zip(columns, dataset.float_headers(0).tolist(), strict=True))}
+                requested = getattr(role, "axis_unit", None)
+                if "axis" not in data:
+                    coordinates = dataset.float_headers(0)
+                    if requested in ("nm", "cm-1") and requested != unit:
+                        coordinates = dataset.wavelengths_cm1(0) if requested == "cm-1" else dataset.wavelengths_nm(0)
+                        unit = requested
+                    data["axis"] = {"unit": unit, "coordinates": dict(zip(columns, coordinates.tolist(), strict=True))}
                 spec["axis"] = {"source": True}
         if needs.get("blocks", "none") != "none" and "blocks" not in spec and dataset.n_sources > 1:
             spec["blocks"] = [count * len(dataset.features_processings(i)) for i, count in enumerate(dataset.num_features)]

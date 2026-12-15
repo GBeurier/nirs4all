@@ -5,6 +5,7 @@ from unittest.mock import Mock
 
 import numpy as np
 import pytest
+from n4m import roles
 from sklearn.decomposition import PCA
 from sklearn.linear_model import Ridge
 from sklearn.model_selection import KFold
@@ -209,9 +210,8 @@ def test_tuple_preprocessing_artifacts_predict_and_export(tmp_path, preprocessin
         monkeypatch.setattr(TransferPreprocessingSelector, "fit", lambda *args, **kw: selection)
         step = {"auto_transfer_preproc": {"verbose": 0}}
     else:
-        from nirs4all.operators.transforms import Resampler
         dataset._features.sources[0]._header_mgr.set_headers([str(value) for value in np.linspace(4000, 5000, 8)], unit="cm-1")
-        step = Resampler(target_wavelengths=np.linspace(4000, 5000, 4))
+        step = roles.Resampler(target_wavelengths=np.linspace(4000, 5000, 4))
     X_test = dataset.x({"partition": "test"})
     prediction_data = SpectroDataset("prediction")
     prediction_data.add_samples(X_test, {"partition": "test"}, headers=dataset.headers(0), header_unit=dataset.header_unit(0))

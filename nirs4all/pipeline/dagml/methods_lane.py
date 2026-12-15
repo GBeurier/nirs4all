@@ -246,6 +246,17 @@ def run_cv_refit_lane(
     declarations = [step.get("fit_inputs", {}) if isinstance(step, dict) else {} for step in steps]
     if any(values and role is None for values, role in zip(declarations, roles, strict=True)):
         raise ValueError("fit_inputs requires a Methods node")
+    if spectro.n_sources > 1 and any(role is not None for role in roles):
+        from .steps import _needs_wavelength_injection
+
+        # The host owns the separate source matrices. Each source-local
+        # transform binds its own grid to Core before feature concatenation.
+        if all(role is None or _needs_wavelength_injection(role) for role in roles):
+            if any(declarations):
+                raise ValueError("Source-local axes come from the individual source headers")
+            outcome = run_callback()
+            outcome["execution_lane"] = lane_record(MIXED_LANES)
+            return outcome
     if all(role is None for role in roles):
         outcome = run_callback()
         outcome["execution_lane"] = lane_record(HOST_CALLBACK_LANE)

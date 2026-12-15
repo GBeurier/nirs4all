@@ -4,6 +4,7 @@ from copy import deepcopy
 
 import numpy as np
 import pytest
+from n4m import roles
 from sklearn.feature_selection import SelectKBest, f_regression
 from sklearn.linear_model import Ridge
 from sklearn.model_selection import KFold
@@ -258,7 +259,6 @@ def test_tensorflow_supervised_cv_preserves_layout_and_archive(tmp_path):
 
 def test_resampler_keeps_skipped_source_headers_and_features():
     """CTD-10: the local skip guard preserves an unselected source's axis."""
-    from nirs4all.operators.transforms import Resampler
 
     dataset, _, _ = _dataset(sources=2)
     dataset._features.sources[0].set_headers([str(v) for v in np.linspace(1000, 1200, 8)], unit="cm-1")
@@ -267,7 +267,7 @@ def test_resampler_keeps_skipped_source_headers_and_features():
     original = dataset.x({}, "3d", concat_source=False)[1].copy()
     context = ExecutionContext().with_processing([["raw"], []])
     context.selector.partition = None
-    result = StepRunner(verbose=0).execute(Resampler(target_wavelengths=np.linspace(1020, 1180, 4)), dataset, context, RuntimeContext())
+    result = StepRunner(verbose=0).execute(roles.Resampler(target_wavelengths=np.linspace(1020, 1180, 4)), dataset, context, RuntimeContext())
     assert dataset.headers(1) == headers
     assert dataset.header_unit(1) == "nm"
     assert result.updated_context.selector.processing[1] == []

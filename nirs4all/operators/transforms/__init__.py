@@ -1,5 +1,5 @@
 from .feature_selection import CARS, MCUVE
-from .features import CropTransformer, FlattenPreprocessing
+from .features import FlattenPreprocessing
 from .nirs import PYBASELINES_METHODS, ExtendedMultiplicativeScatterCorrection, PyBaselineCorrection, SavitzkyGolay, pybaseline_correction, savgol
 from .presets import (
     decon_set,
@@ -19,7 +19,6 @@ from .presets import (
     special_set,
     transf_set,
 )
-from .resampler import Resampler
 
 # Import scalers (including local aliases such as IdentityTransformer and
 # RobustNormalVariate which are defined in the scalers module)
@@ -53,11 +52,9 @@ __all__ = [
     # Signal type conversion
 
     # Features
-    "CropTransformer",
     "FlattenPreprocessing",
 
     # Wavelength resampling
-    "Resampler",
 
     # Fractional convolutional kernels (static bank)
 

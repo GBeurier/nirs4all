@@ -1,10 +1,10 @@
 import numpy as np
 import pytest
+from n4m import N4MError, roles
 from scipy.interpolate import interp1d
 from sklearn.base import clone
 
 from nirs4all.controllers.data.resampler import ResamplerController
-from nirs4all.operators.transforms import Resampler
 from tests import _legacy_oracle
 
 
@@ -12,9 +12,9 @@ from tests import _legacy_oracle
 def test_point_count_resampling_matches_per_spectrum_reference(method):
     wavelengths = np.linspace(2500, 1000, 30)
     spectra = np.random.default_rng(54).normal(size=(12, 30))
-    operator = clone(Resampler(n_points=17, method=method))
-    actual = operator.fit_transform(spectra, wavelengths=wavelengths)
-    target = np.linspace(2500, 1000, 17)
+    operator = clone(roles.Resampler(target_wavelengths=np.linspace(1000, 2500, 17), method="linear" if method == "slinear" else method))
+    actual = operator.fit_transform(spectra[:, ::-1], axis=wavelengths[::-1])
+    target = np.linspace(1000, 2500, 17)
     expected = np.stack([interp1d(wavelengths, row, kind=method)(target) for row in spectra])
     np.testing.assert_allclose(actual, expected, atol=1e-12)
     assert actual.shape == (12, 17)
@@ -22,22 +22,21 @@ def test_point_count_resampling_matches_per_spectrum_reference(method):
 
 def test_controller_preserves_none_and_accepts_flat_json_wavelength_lists():
     controller = ResamplerController()
-    assert controller._get_target_wavelengths_for_source(Resampler(n_points=17), 0, 1) is None
+    assert controller._get_target_wavelengths_for_source(roles.Resampler(tgt_min=1000, tgt_step=50, tgt_n=17), 0, 1) is None
     np.testing.assert_array_equal(
-        controller._get_target_wavelengths_for_source(Resampler(target_wavelengths=[1000, 1200, 1400]), 0, 1),
+        controller._get_target_wavelengths_for_source(roles.Resampler(target_wavelengths=[1000, 1200, 1400]), 0, 1),
         [1000, 1200, 1400],
     )
 
 
-@pytest.mark.parametrize("n_points", [0, 1, 2.5, True])
-def test_invalid_point_count_is_rejected(n_points):
-    with pytest.raises(ValueError, match="n_points"):
-        Resampler(n_points=n_points).fit(np.ones((5, 4)), wavelengths=[1, 2, 3, 4])
+def test_explicit_and_generated_grids_are_mutually_exclusive():
+    with pytest.raises(N4MError):
+        roles.Resampler(tgt_n=3, target_wavelengths=[1, 2, 3]).fit(np.ones((5, 4)), axis=[1, 2, 3, 4])
 
 
 @pytest.mark.parametrize("operator", [
-    Resampler(n_points=17), Resampler(),
-    Resampler(target_wavelengths=[1200, 1400, 1600, 1800], crop_range=(1100, 2000)),
+    roles.Resampler(tgt_min=1000, tgt_step=50, tgt_n=17), roles.Resampler(),
+    roles.Resampler(target_wavelengths=[1200, 1400, 1600, 1800], use_crop=True, crop_min=1100, crop_max=2000),
 ])
 def test_resampling_runs_through_pipeline_controller_and_persists_predictions(tmp_path, operator):
     from sklearn.linear_model import Ridge

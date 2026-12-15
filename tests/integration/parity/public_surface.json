@@ -238,7 +238,6 @@
   ],
   "operator_exports": {
     "nirs4all.operators": [
-      "CropTransformer",
       "IdentityTransformer",
       "SampleFilter",
       "SavitzkyGolay",
@@ -349,7 +348,6 @@
     ],
     "nirs4all.operators.transforms": [
       "CARS",
-      "CropTransformer",
       "ExtendedMultiplicativeScatterCorrection",
       "FlattenPreprocessing",
       "IdentityTransformer",
@@ -357,7 +355,6 @@
       "PYBASELINES_METHODS",
       "PyBaselineCorrection",
       "RaggedSeriesEncoder",
-      "Resampler",
       "SNV",
       "SavitzkyGolay",
       "StandardNormalVariate",

@@ -11,8 +11,7 @@ from sklearn.model_selection import KFold
 
 import nirs4all
 from nirs4all.data import SpectroDataset
-from nirs4all.operators.transforms import CARS, MCUVE, Resampler
-from nirs4all.operators.transforms.features import CropTransformer
+from nirs4all.operators.transforms import CARS, MCUVE
 from tests import _legacy_oracle
 
 from ._dagml_cli import dagml_cli_path
@@ -43,7 +42,7 @@ def test_resampler_before_sample_augmentation_replays_with_source_axis(
         return samples
 
     pipeline = [
-        Resampler(target_wavelengths=np.linspace(1010, 1190, 12)),
+        roles.Resampler(target_wavelengths=np.linspace(1010, 1190, 12)),
         {"sample_augmentation": {"transformers": [roles.GaussianNoise(sigma=0.01)], "count": 1, "selection": "all", "random_state": 42}},
         KFold(2),
         {"model": Ridge()},
@@ -88,7 +87,7 @@ def test_feature_augmentation_resampler_receives_axis_and_replays(
         return samples
 
     pipeline = [
-        {"feature_augmentation": [Resampler(target_wavelengths=[targets])], "action": action},
+        {"feature_augmentation": [roles.Resampler(target_wavelengths=targets)], "action": action},
         KFold(2),
         {"model": Ridge()},
     ]
@@ -128,7 +127,7 @@ def test_width_change_before_optional_selector_uses_legacy_index_axis(
         samples.add_targets(y)
         return samples
 
-    width_transform = CropTransformer(start=2, end=10) if width_step == "crop" else ResampleTransformer(num_samples=8)
+    width_transform = roles.CropTransformer(start=2, end=10) if width_step == "crop" else ResampleTransformer(num_samples=8)
     selection = (CARS(n_components=2, n_sampling_runs=10, random_state=42) if selector == "cars"
                  else MCUVE(n_components=2, n_iterations=20, random_state=42))
     pipeline = [width_transform, selection, KFold(2), {"model": Ridge()}]
@@ -167,8 +166,8 @@ def test_resampler_crop_range_keeps_target_grid_for_legacy_and_dag(
         samples.add_targets(y)
         return samples
 
-    operator = Resampler(target_wavelengths=[targets], crop_range=(1040, 1160))
-    direct = Resampler(target_wavelengths=targets, crop_range=(1040, 1160)).fit(x[:14], wavelengths=wavelengths)
+    operator = roles.Resampler(target_wavelengths=targets, use_crop=True, crop_min=1040, crop_max=1160)
+    direct = roles.Resampler(target_wavelengths=targets, use_crop=True, crop_min=1040, crop_max=1160).fit(x[:14], axis=wavelengths)
     assert direct.transform(x).shape == (18, len(targets))
     pipeline = [operator, KFold(2), {"model": Ridge()}]
     legacy = _legacy_oracle.run(pipeline, dataset(), engine="legacy", workspace_path=tmp_path / "legacy", save_artifacts=False, verbose=0)
@@ -207,7 +206,7 @@ def test_each_source_drops_invalidated_wavelengths_independently(tmp_path, monke
         samples.add_targets(y)
         return samples
 
-    pipeline = [CropTransformer(start=2, end=14), CARS(n_components=2, n_sampling_runs=10, random_state=42), KFold(2), {"model": Ridge()}]
+    pipeline = [roles.CropTransformer(start=2, end=14), CARS(n_components=2, n_sampling_runs=10, random_state=42), KFold(2), {"model": Ridge()}]
     legacy = _legacy_oracle.run(pipeline, dataset(), engine="legacy", workspace_path=tmp_path / "legacy", save_artifacts=False, verbose=0)
     native = nirs4all.run(pipeline, dataset(), engine="dag-ml", workspace_path=tmp_path / mechanism, save_artifacts=False, verbose=0)
     assert native.best_rmse == pytest.approx(legacy.best_rmse, abs=1e-5)

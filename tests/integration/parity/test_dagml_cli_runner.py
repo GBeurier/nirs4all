@@ -4492,11 +4492,10 @@ def test_or_none_variant_is_handled_as_passthrough() -> None:
 
 def test_wavelength_operator_is_routable_and_custom_operator_refuses() -> None:
     """Feature-axis injection admits Resampler; an unroutable custom op refuses."""
-    from nirs4all.operators.transforms.resampler import Resampler
     from nirs4all.pipeline.dagml.run_backend import DagMlUnsupported, run_via_dagml
     from nirs4all.pipeline.dagml.steps import _assert_supported_operators
 
-    _assert_supported_operators([Resampler(target_wavelengths=np.asarray([1.0, 2.0, 3.0]))])
+    _assert_supported_operators([roles.Resampler(target_wavelengths=np.asarray([1.0, 2.0, 3.0]))])
 
     class _CustomOp:  # non-sklearn: no fit/transform — only a dedicated controller could run it
         pass
@@ -4544,11 +4543,10 @@ def test_unsupported_op_inside_branch_and_augmentation_bodies_fail_loud_catchabl
     """
     from sklearn.linear_model import Ridge
 
-    from nirs4all.operators.transforms.resampler import Resampler
     from nirs4all.pipeline.dagml.run_backend import DagMlUnsupported, run_via_dagml
 
-    def resampler() -> Resampler:
-        return Resampler(target_wavelengths=np.asarray([1.0, 2.0, 3.0]))
+    def resampler() -> roles.Resampler:
+        return roles.Resampler(target_wavelengths=np.asarray([1.0, 2.0, 3.0]))
 
     split = KFold(n_splits=_N_SPLITS, shuffle=True, random_state=42)
 
@@ -4650,12 +4648,11 @@ def test_nested_concat_and_feature_augmentation_ops_fail_loud_catchably() -> Non
     """
     from sklearn.preprocessing import FunctionTransformer
 
-    from nirs4all.operators.transforms.resampler import Resampler
     from nirs4all.pipeline.dagml.run_backend import DagMlUnsupported, run_via_dagml
 
     split = KFold(n_splits=_N_SPLITS, shuffle=True, random_state=42)
 
-    concat_wavelength = [{"concat_transform": [Resampler(target_wavelengths=np.asarray([1.0, 2.0, 3.0]))]}, split, {"model": PLSRegression(n_components=2)}]
+    concat_wavelength = [{"concat_transform": [roles.Resampler(target_wavelengths=np.asarray([1.0, 2.0, 3.0]))]}, split, {"model": PLSRegression(n_components=2)}]
     with pytest.raises(Exception, match="[Ww]avelength") as concat_error:  # noqa: PT011 - runtime wrapper varies by mechanism
         run_via_dagml(concat_wavelength, dataset_path("regression"))
     assert not isinstance(concat_error.value, DagMlUnsupported)
@@ -4669,7 +4666,7 @@ def test_nested_concat_and_feature_augmentation_ops_fail_loud_catchably() -> Non
     # a one-level flatten would miss it. The precheck recurses to every nesting level.
     from sklearn.preprocessing import StandardScaler
 
-    nested_chain = [{"concat_transform": [[StandardScaler(), [Resampler(target_wavelengths=np.asarray([1.0, 2.0, 3.0]))]]]}, split, {"model": PLSRegression(n_components=2)}]
+    nested_chain = [{"concat_transform": [[StandardScaler(), [roles.Resampler(target_wavelengths=np.asarray([1.0, 2.0, 3.0]))]]]}, split, {"model": PLSRegression(n_components=2)}]
     with pytest.raises(Exception, match="[Ww]avelength") as nested_error:  # noqa: PT011 - runtime wrapper varies by mechanism
         run_via_dagml(nested_chain, dataset_path("regression"))
     assert not isinstance(nested_error.value, DagMlUnsupported)

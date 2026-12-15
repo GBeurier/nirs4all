@@ -5,21 +5,20 @@ This controller handles the Resampler operator, extracting wavelengths from
 dataset headers and managing the resampling process across multiple sources.
 """
 
-from typing import TYPE_CHECKING, Any, Optional, cast
+from typing import TYPE_CHECKING, Any, cast
 
 import numpy as np
+from n4m import roles
 
 from nirs4all.controllers.controller import OperatorController
 from nirs4all.controllers.registry import register_controller
 from nirs4all.core.logging import get_logger
-from nirs4all.operators.transforms.resampler import Resampler
 
 logger = get_logger(__name__)
 
 if TYPE_CHECKING:
     from nirs4all.data.dataset import SpectroDataset
     from nirs4all.pipeline.config.context import ExecutionContext, RuntimeContext
-    from nirs4all.pipeline.runner import PipelineRunner
     from nirs4all.pipeline.steps.parser import ParsedStep
 
 @register_controller
@@ -50,9 +49,7 @@ class ResamplerController(OperatorController):
         else:
             model_obj = step
 
-        # Check if it's a Resampler
-        is_resampler_class = hasattr(model_obj, '__class__') and model_obj.__class__.__name__ == 'Resampler'
-        return isinstance(model_obj, Resampler) or is_resampler_class
+        return isinstance(model_obj, roles.Resampler)
 
     @classmethod
     def use_multi_source(cls) -> bool:
@@ -105,7 +102,7 @@ class ResamplerController(OperatorController):
 
     def _get_target_wavelengths_for_source(
         self,
-        operator: Resampler,
+        operator: roles.Resampler,
         source_idx: int,
         n_sources: int
     ) -> np.ndarray | None:
@@ -124,7 +121,7 @@ class ResamplerController(OperatorController):
             Target wavelengths for this source
         """
         target_wl = operator.target_wavelengths
-        if target_wl is None:
+        if target_wl is None or not len(target_wl):
             return None
 
         # Check if it's a list of arrays (per-source targets)
@@ -212,7 +209,7 @@ class ResamplerController(OperatorController):
             source_transformed_features = []
             source_new_processing_names = []
             source_processing_names = []
-            source_resamplers: list[Resampler] = []  # Track resamplers to determine final wavelengths
+            source_resamplers: list[roles.Resampler] = []  # Track resamplers to determine final wavelengths
 
             # Loop through each processing in the 3D data (samples, processings, features)
             for processing_idx in range(train_x.shape[1]):
@@ -260,10 +257,10 @@ class ResamplerController(OperatorController):
                     # Create new resampler with target wavelengths for this source
                     from sklearn.base import clone
                     resampler = clone(op)
-                    resampler.target_wavelengths = target_wavelengths
+                    resampler.target_wavelengths = () if target_wavelengths is None else target_wavelengths
 
                     # Fit the resampler with original wavelengths
-                    resampler.fit(train_2d, wavelengths=original_wavelengths)
+                    resampler.fit(train_2d, axis=original_wavelengths)
 
                 # Transform all data
                 transformed_2d = resampler.transform(all_2d)
@@ -280,15 +277,7 @@ class ResamplerController(OperatorController):
                     artifact = (resampler, new_operator_name, "sklearn")
                     fitted_resamplers.append(artifact)
 
-            # Determine final wavelengths for headers
-            # Use the OUTPUT wavelengths (target_wavelengths from interpolator_params_)
-            # NOT the input wavelengths (wavelengths_after_crop_)
-            final_wavelengths = original_wavelengths if target_wavelengths is None else target_wavelengths
-            for resampler in source_resamplers:
-                if hasattr(resampler, 'interpolator_params_') and resampler.interpolator_params_ is not None:
-                    final_wavelengths = np.asarray(resampler.interpolator_params_['target_wavelengths'])
-                    break
-
+            final_wavelengths = np.asarray(source_resamplers[0].fit_result_["axis"]).ravel()
             new_headers = [f"{wl:.2f}" for wl in final_wavelengths]
             new_headers_list.append(new_headers)
 

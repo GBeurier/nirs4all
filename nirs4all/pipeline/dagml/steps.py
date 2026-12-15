@@ -53,27 +53,12 @@ class FoldFileDagMlSplitStep(DagMlSplitStep):
 
 
 def _needs_wavelength_injection(operator: Any) -> bool:
-    """True when ``operator`` requires a source-local ``wavelengths=`` fit argument.
-
-    The node runner obtains coordinates through DAG-ML's validated feature-axis
-    data binding and injects them into the operator's fit. Only operators that
-    hard-require wavelengths need this adapter:
-
-    * a :class:`SpectraTransformerMixin` whose ``_requires_wavelengths is True`` (strict); the ``"optional"``
-      family (and feature-selection ops like CARS/MC-UVE, which merely *accept* a ``wavelengths`` kwarg and
-      fall back to index space when it is absent) run without mandatory injection; and
-    * a configured :class:`~nirs4all.operators.transforms.Resampler` (``target_wavelengths`` set), which
-      raises ``Wavelengths must be provided to fit()``; an identity Resampler (no target grid) is a
-      pass-through that fits without wavelengths.
-
-    The signature is *not* used as the trigger (CARS/MC-UVE declare a ``wavelengths`` param but do not
-    require it) — only the explicit strict flag and the Resampler's configured-state contract are.
-    """
+    """Bind the host axis for strict physical transforms and native axis roles."""
     if getattr(operator, "_requires_wavelengths", False) is True:
         return True
-    from nirs4all.operators.transforms.resampler import Resampler
+    from n4m import roles
 
-    return isinstance(operator, Resampler) and operator.target_wavelengths is not None
+    return isinstance(operator, (roles.NativeTransformer, roles.NativeAugmenter)) and operator.input_requirements().get("axis") == "required"
 
 
 def _is_fqn_importable(operator: Any) -> bool:

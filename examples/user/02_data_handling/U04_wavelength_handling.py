@@ -27,6 +27,7 @@ Difficulty: ★★☆☆☆
 import argparse
 
 import numpy as np
+from n4m import roles
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.model_selection import ShuffleSplit
 
@@ -36,7 +37,7 @@ from sklearn.preprocessing import MinMaxScaler
 # NIRS4All imports
 import nirs4all
 from nirs4all.data import DatasetConfigs
-from nirs4all.operators.transforms import Resampler, StandardNormalVariate
+from nirs4all.operators.transforms import StandardNormalVariate
 
 # Parse command-line arguments
 parser = argparse.ArgumentParser(description='U04 Wavelength Handling Example')
@@ -59,7 +60,7 @@ Wavelength resampling is useful for:
   • Focusing on specific spectral regions of interest
   • Reducing dimensionality while preserving spectral shape
 
-The Resampler operator uses scipy interpolation to estimate spectral
+The Resampler operator uses native interpolation to estimate spectral
 values at new wavelengths.
 """)
 
@@ -73,7 +74,7 @@ print("-" * 60)
 # Get wavelengths from a reference dataset
 ref_config = DatasetConfigs("sample_data/regression_2")
 ref_dataset = list(ref_config.iter_datasets())[0]
-target_wavelengths = ref_dataset.float_headers(0)
+target_wavelengths = np.sort(ref_dataset.float_headers(0))
 
 print("Reference dataset wavelengths:")
 print(f"   Count: {len(target_wavelengths)} points")
@@ -91,13 +92,15 @@ src_config = DatasetConfigs("sample_data/regression_3")
 src_dataset = list(src_config.iter_datasets())[0]
 src_wavelengths = src_dataset.float_headers(0)
 
-src_X = src_dataset.x({"partition": "train"})
+src_X = src_dataset.x({"partition": "train"}, layout="2d")
+order = np.argsort(src_wavelengths)
+src_X, src_wavelengths = src_X[:, order], src_wavelengths[order]
 
 print(f"   Source: {len(src_wavelengths)} points ({src_wavelengths[0]:.1f} to {src_wavelengths[-1]:.1f})")
 
 # Apply resampler directly to see the effect
-resampler = Resampler(target_wavelengths=target_wavelengths, method='linear')
-X_resampled = resampler.fit_transform(src_X, wavelengths=src_wavelengths)
+resampler = roles.Resampler(target_wavelengths=target_wavelengths, method='linear')
+X_resampled = resampler.fit_transform(src_X, axis=src_wavelengths)
 
 print(f"   Target: {len(target_wavelengths)} points ({target_wavelengths[0]:.1f} to {target_wavelengths[-1]:.1f})")
 print(f"   ✓ Resampled {X_resampled.shape[0]} spectra: {src_X.shape[1]} → {X_resampled.shape[1]} features")
@@ -111,10 +114,10 @@ print("-" * 60)
 
 # Create 10 evenly spaced points
 # Note: Keep order consistent (descending if original is descending)
-target_wl_downsample = np.linspace(11012, 5966, 10)  # Descending
+target_wl_downsample = np.linspace(5966, 11012, 10)  # Increasing grid
 
-resampler_down = Resampler(target_wavelengths=target_wl_downsample, method='linear')
-X_down = resampler_down.fit_transform(src_X, wavelengths=src_wavelengths)
+resampler_down = roles.Resampler(target_wavelengths=target_wl_downsample, method='linear')
+X_down = resampler_down.fit_transform(src_X, axis=src_wavelengths)
 
 print(f"   ✓ Downsampled from {src_X.shape[1]} to {X_down.shape[1]} points")
 print(f"   Wavelengths: {target_wl_downsample}")
@@ -127,10 +130,10 @@ print("Example 3: Focus on Fingerprint Region")
 print("-" * 60)
 
 # Focus on a specific region with higher resolution
-target_wl_region = np.linspace(9500, 7000, 50)  # 50 points in fingerprint region
+target_wl_region = np.linspace(7000, 9500, 50)  # 50 points in fingerprint region
 
-resampler_region = Resampler(target_wavelengths=target_wl_region, method='linear')
-X_region = resampler_region.fit_transform(src_X, wavelengths=src_wavelengths)
+resampler_region = roles.Resampler(target_wavelengths=target_wl_region, method='linear')
+X_region = resampler_region.fit_transform(src_X, axis=src_wavelengths)
 
 print(f"   ✓ Focused on region: 9500-7000 cm⁻¹ with {X_region.shape[1]} points")
 
@@ -142,17 +145,24 @@ print("Example 4: Full Pipeline with Resampling")
 print("-" * 60)
 
 # Downsample then train a model
-target_wl_model = np.linspace(11012, 5966, 50)  # 50 evenly spaced
+target_wl_model = np.linspace(5966, 11012, 50)  # 50 evenly spaced
 
-# Pipeline configs serialize numpy arrays to plain Python lists.
-# Wrap the single-source wavelength grid so the controller keeps the
-# per-source structure when the pipeline is reconstructed.
+# Keep feature values and physical headers in the same increasing order.
+from nirs4all.data import SpectroDataset
+
+ordered = SpectroDataset("ordered_spectra")
+for partition in ("train", "test"):
+    rows = {"partition": partition}
+    X = src_dataset.x(rows, layout="2d")
+    if len(X):
+        ordered.add_samples(X[:, order], rows, headers=src_wavelengths.astype(str).tolist(), header_unit=src_dataset.header_unit(0))
+        ordered.add_targets(src_dataset.y(rows))
 
 result4 = nirs4all.run(
     engine="dag-ml",
     pipeline=[
         # Downsample
-        Resampler(target_wavelengths=[target_wl_model], method='linear'),
+        roles.Resampler(target_wavelengths=target_wl_model, method='linear'),
     
         # Standard preprocessing
         MinMaxScaler(),
@@ -164,7 +174,7 @@ result4 = nirs4all.run(
         # Model
         {"model": PLSRegression(n_components=10), "name": "PLS-10"},
     ],
-    dataset="sample_data/regression_3",
+    dataset=ordered,
     name="ResampledModel",
     verbose=1,
     save_artifacts=True,
@@ -217,7 +227,7 @@ Wavelength Handling with Resampler:
      Resampler(target_wavelengths=target_wl)
 
   3. Focus on specific region:
-     region_wl = np.linspace(9500, 7000, 50)
+     region_wl = np.linspace(7000, 9500, 50)
      Resampler(target_wavelengths=region_wl)
 
   4. Choose interpolation method:

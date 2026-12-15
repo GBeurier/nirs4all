@@ -3,7 +3,7 @@ from .filters import (
     SampleFilter,
     YOutlierFilter,
 )
-from .transforms import CropTransformer, IdentityTransformer, SavitzkyGolay, StandardNormalVariate, savgol
+from .transforms import IdentityTransformer, SavitzkyGolay, StandardNormalVariate, savgol
 
 __all__ = [
     # Base classes
@@ -23,7 +23,6 @@ __all__ = [
     # Signal processing
 
     # Features
-    "CropTransformer",
 
     # Sklearn aliases
     "IdentityTransformer",

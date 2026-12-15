@@ -2,12 +2,12 @@
 
 import numpy as np
 import pytest
+from n4m import roles
 from sklearn.linear_model import Ridge
 from sklearn.model_selection import KFold
 
 import nirs4all
 from nirs4all.data import SpectroDataset
-from nirs4all.operators.transforms import Resampler
 from tests import _legacy_oracle
 
 from ._dagml_cli import dagml_cli_path
@@ -36,7 +36,7 @@ def test_resampler_matches_legacy_and_archive(tmp_path, monkeypatch, in_process)
     monkeypatch.setenv("N4A_DAGML_INPROCESS", "1" if in_process else "0")
     dataset, held_out = _dataset()
     pipeline = [
-        Resampler(target_wavelengths=[np.linspace(1010, 1190, 8)]),
+        roles.Resampler(target_wavelengths=np.linspace(1010, 1190, 8)),
         KFold(2),
         {"model": Ridge()},
     ]
@@ -56,8 +56,8 @@ def test_resampler_chain_uses_first_target_as_second_input_axis():
     from nirs4all.pipeline.dagml.node_runner import _coordinate_chain
 
     x = np.random.default_rng(3).normal(size=(18, 12))
-    first = Resampler(target_wavelengths=[np.linspace(1010, 1190, 8)])
-    second = Resampler(target_wavelengths=[np.linspace(1020, 1180, 6)])
+    first = roles.Resampler(target_wavelengths=np.linspace(1010, 1190, 8))
+    second = roles.Resampler(target_wavelengths=np.linspace(1020, 1180, 6))
     steps = _coordinate_chain(
         [first, second], [tuple(str(value) for value in np.linspace(1000, 1200, 12))]
     )
@@ -65,7 +65,7 @@ def test_resampler_chain_uses_first_target_as_second_input_axis():
         x = step.fit_transform(x)
     assert x.shape == (18, 6)
     np.testing.assert_allclose(
-        steps[1].transformer.original_wavelengths_,
+        steps[1].transformer.fit_result_["fit_axis"].ravel(),
         [float(f"{value:.2f}") for value in np.linspace(1010, 1190, 8)],
     )
 
@@ -91,7 +91,7 @@ def test_resampler_keeps_distinct_source_axes(tmp_path, monkeypatch, in_process)
     dataset.add_samples([first[14:], second[14:]], {"partition": "test"}, headers=headers, header_unit=["cm-1", "cm-1"])
     dataset.add_targets(y)
     pipeline = [
-        Resampler(target_wavelengths=[np.linspace(1010, 1190, 8), np.linspace(850, 1550, 7)]),
+        roles.Resampler(target_wavelengths=[np.linspace(1010, 1190, 8), np.linspace(850, 1550, 7)]),
         KFold(2),
         {"model": Ridge()},
     ]
@@ -114,8 +114,8 @@ def test_chained_resamplers_match_legacy(tmp_path, monkeypatch, in_process):
     monkeypatch.setenv("N4A_DAGML_INPROCESS", "1" if in_process else "0")
     dataset, held_out = _dataset()
     pipeline = [
-        Resampler(target_wavelengths=[np.linspace(1010, 1190, 8)]),
-        Resampler(target_wavelengths=[np.linspace(1020, 1180, 6)]),
+        roles.Resampler(target_wavelengths=np.linspace(1010, 1190, 8)),
+        roles.Resampler(target_wavelengths=np.linspace(1020, 1180, 6)),
         KFold(2),
         {"model": Ridge()},
     ]
@@ -142,7 +142,7 @@ def test_resampler_converts_nm_headers_like_legacy(tmp_path, monkeypatch, in_pro
     dataset.add_samples(x[:14], {"partition": "train"}, headers=headers, header_unit="nm")
     dataset.add_samples(x[14:], {"partition": "test"}, headers=headers, header_unit="nm")
     dataset.add_targets(y)
-    pipeline = [Resampler(target_wavelengths=[np.linspace(1010, 1190, 8)]), KFold(2), {"model": Ridge()}]
+    pipeline = [roles.Resampler(axis_unit="cm-1", target_wavelengths=np.linspace(1010, 1190, 8)), KFold(2), {"model": Ridge()}]
     legacy = _legacy_oracle.run(pipeline, dataset, engine="legacy", save_artifacts=False, verbose=0)
     native = nirs4all.run(pipeline, dataset, engine="dag-ml", save_artifacts=False, verbose=0)
     assert native.cv_best_score == pytest.approx(legacy.cv_best_score, abs=1e-6)
@@ -153,7 +153,7 @@ def test_resampler_converts_nm_headers_like_legacy(tmp_path, monkeypatch, in_pro
     assert np.isfinite(replay.y_pred).all()
 
 
-@pytest.mark.parametrize("method", ["nearest", "cubic", "quadratic", "slinear", "zero"])
+@pytest.mark.parametrize("method", ["nearest", "cubic", "quadratic", "linear", "zero"])
 @pytest.mark.parametrize("in_process", [True, False], ids=["pyo3", "cli"])
 def test_resampler_interpolation_methods_match_legacy_and_replay(tmp_path, monkeypatch, method, in_process):
     if not in_process:
@@ -164,7 +164,7 @@ def test_resampler_interpolation_methods_match_legacy_and_replay(tmp_path, monke
     monkeypatch.setenv("N4A_DAGML_INPROCESS", "1" if in_process else "0")
     dataset, held_out = _dataset()
     pipeline = [
-        Resampler(target_wavelengths=[np.linspace(1010, 1190, 8)], method=method),
+        roles.Resampler(target_wavelengths=np.linspace(1010, 1190, 8), method=method),
         KFold(2),
         {"model": Ridge()},
     ]
@@ -187,7 +187,7 @@ def test_resampler_outside_fill_matches_legacy(tmp_path, monkeypatch, in_process
     monkeypatch.setenv("N4A_DAGML_INPROCESS", "1" if in_process else "0")
     dataset, held_out = _dataset()
     pipeline = [
-        Resampler(target_wavelengths=[np.linspace(990, 1210, 8)], fill_value=-7.0),
+        roles.Resampler(target_wavelengths=np.linspace(990, 1210, 8), fill_value=-7.0),
         KFold(2),
         {"model": Ridge()},
     ]

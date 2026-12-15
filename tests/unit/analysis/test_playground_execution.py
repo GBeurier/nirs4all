@@ -9,7 +9,7 @@ from nirs4all.analysis.playground_execution import execute_preview
 from nirs4all.analysis.playground_prepare import PreviewStep
 from nirs4all.analysis.playground_types import PreviewBatch
 from nirs4all.data.selection.sampling import stratified_sample
-from nirs4all.operators.transforms import Resampler, SavitzkyGolay, StandardNormalVariate
+from nirs4all.operators.transforms import SavitzkyGolay, StandardNormalVariate
 
 
 @pytest.fixture
@@ -94,7 +94,7 @@ def test_tag_is_non_destructive_and_unknown_step_is_visible(batch):
 
 def test_resampling_has_separate_original_processed_exact_axes(batch):
     target = np.linspace(1100.00111, 1300.000123, 13)
-    result = execute_preview(batch, [PreviewStep("resample", "preprocessing", "Resampler", Resampler(target_wavelengths=target))])
+    result = execute_preview(batch, [PreviewStep("resample", "preprocessing", "Resampler", roles.Resampler(target_wavelengths=target))])
     assert result["success"] is True
     assert result["original"]["shape"] == [30, 21]
     assert result["processed"]["shape"] == [30, 13]

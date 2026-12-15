@@ -256,6 +256,15 @@ Class predictions remain ordinal. The fitted native state records exact fold-loc
 | --- | --- | --- |
 | `SequenceSummary` | `utilities.ragged_summary` | Supply roles.RaggedSummary(include_duration=False, include_presence=False) to RaggedSeriesEncoder for IO batches. Use statistic IDs mean=0, std=1, min=2, max=3. Empty selects all. Keep include_length and min_observations, flatten channel_bounds. The host names columns and binds offsets and presence for each selected batch. Native scaled statistics can stay finite when intermediate squaring used to overflow. |
 
+### Methods 1.9 migration for wavelength grids
+
+
+
+| Removed SDK class | Methods ID | Parameter migration |
+| --- | --- | --- |
+| `CropTransformer` | `preprocessing.resampling.crop` | Pass start and end explicitly. Use end=-1 for the open end. Normalize negative indices against the known feature width before dispatch. |
+| `Resampler` | `preprocessing.resampling.resampler` | Use axis at fit and target_wavelengths or tgt_min, tgt_step, tgt_n. Pass ascending targets (reverse descending ranges and their output columns in the host). Map crop_range to use_crop, crop_min and crop_max, slinear to linear. Declare axis_unit in the input grid unit. Request bounds_error for strict bounds. Read axis from fit_result_. |
+
 ### Changed
 
 - Fresh SAPS, mixed-effects, WVC and continuum regression results may

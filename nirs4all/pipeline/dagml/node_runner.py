@@ -34,6 +34,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
 import numpy as np
+from n4m import roles
 from sklearn.base import BaseEstimator, TransformerMixin, clone
 from sklearn.pipeline import make_pipeline
 from sklearn.utils.metaestimators import available_if
@@ -183,7 +184,6 @@ class _CoordinateTransform(TransformerMixin, BaseEstimator):
     def fit(self, X: Any, y: Any = None) -> _CoordinateTransform:
         from nirs4all.operators.transforms.concat import FeatureConcat
         from nirs4all.operators.transforms.feature_selection import CARS, MCUVE
-        from nirs4all.operators.transforms.resampler import Resampler
 
         if np.asarray(X).shape[1] != len(self.coordinates):
             # A preceding feature-width transform without an axis mapping
@@ -193,7 +193,7 @@ class _CoordinateTransform(TransformerMixin, BaseEstimator):
                 self.transformer.fit(X, y)
                 return self
             raise ValueError("feature-axis coordinates no longer match the transformed feature width")
-        if isinstance(self.transformer, Resampler) and self.transformer.target_wavelengths is not None:
+        if isinstance(self.transformer, roles.Resampler) and self.transformer.target_wavelengths is not None:
             targets = self.transformer.target_wavelengths
             if isinstance(targets, (list, tuple)) and targets and isinstance(targets[0], (list, tuple, np.ndarray)):
                 if self.source_index >= len(targets):
@@ -204,10 +204,27 @@ class _CoordinateTransform(TransformerMixin, BaseEstimator):
             # FeatureConcat passes cm⁻¹ to child wrappers, which choose their
             # own units. Strict physical operators use nm exactly once.
             wavelengths = 1e7 / wavelengths
-        self.transformer.fit(X, y, wavelengths=wavelengths)
+        if isinstance(self.transformer, roles.NativeTransformer):
+            from nirs4all_core import N4mRolePipeline
+
+            from .methods_lane import native_params
+            from .methods_operands import USED_METHODS_STEP
+
+            step = {"class": f"n4m:{self.transformer._method_id}", "params": native_params(self.transformer)}
+            self.descending_ = hasattr(self.transformer, "target_wavelengths") and bool(np.all(np.diff(wavelengths) < 0))
+            if self.descending_:
+                X, wavelengths = X[:, ::-1], wavelengths[::-1]
+            pipeline = N4mRolePipeline.fit_recipe({"pipeline": [step]}, X, axis=wavelengths)
+            ((_, state, _),) = pipeline.pipeline.export_states()
+            self.transformer = roles.NativeEstimator.from_n4me(state)
+            USED_METHODS_STEP.set(True)
+        else:
+            self.transformer.fit(X, y, wavelengths=wavelengths)
         return self
 
     def transform(self, X: Any) -> Any:
+        if getattr(self, "descending_", False):
+            X = X[:, ::-1]
         return self.transformer.transform(X)
 
 
@@ -253,20 +270,18 @@ def _coordinate_chain(steps: list[Any], axes: list[tuple[str, ...] | None] | Non
 def _axis_after_step(step: Any, current: tuple[str, ...] | None, source_index: int) -> tuple[str, ...] | None:
     from n4m.roles import ResampleTransformer
 
-    from nirs4all.operators.transforms.features import CropTransformer
-    from nirs4all.operators.transforms.resampler import Resampler
 
     # These width-changing transforms do not provide an output wavelength
     # mapping. Legacy clears their headers, so the next optional selector
     # must use indices and a strict wavelength operator must fail explicitly.
-    if current is not None and isinstance(step, CropTransformer):
-        end = len(current) if step.end is None else min(step.end, len(current))
+    if current is not None and isinstance(step, roles.CropTransformer):
+        end = len(current) if step.end in (None, -1) else min(step.end, len(current))
         if step.start != 0 or end != len(current):
             return None
     if current is not None and isinstance(step, ResampleTransformer) and step.num_samples not in (-1, len(current)):
         return None
 
-    if isinstance(step, Resampler) and step.target_wavelengths is not None:
+    if isinstance(step, roles.Resampler) and step.target_wavelengths is not None and len(step.target_wavelengths):
         targets = step.target_wavelengths
         if isinstance(targets, (list, tuple)) and targets and isinstance(targets[0], (list, tuple, np.ndarray)):
             targets = targets[source_index]

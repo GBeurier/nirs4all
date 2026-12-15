@@ -2,12 +2,13 @@
 
 import numpy as np
 import pytest
+from n4m import roles
 from sklearn.linear_model import Ridge
 from sklearn.model_selection import KFold
 
 import nirs4all
 from nirs4all.data import SpectroDataset
-from nirs4all.operators.transforms import CARS, MCUVE, Resampler
+from nirs4all.operators.transforms import CARS, MCUVE
 from nirs4all.operators.transforms.scalers import StandardNormalVariate
 from tests import _legacy_oracle
 
@@ -53,7 +54,7 @@ def test_selection_then_resampling_preserves_source_axis(tmp_path, monkeypatch, 
         CARS(n_components=2, n_sampling_runs=10, random_state=42)
         if selector == "cars" else MCUVE(n_components=2, n_iterations=20, random_state=42)
     )
-    pipeline = [selection, Resampler(target_wavelengths=targets), KFold(2), {"model": Ridge()}]
+    pipeline = [selection, roles.Resampler(target_wavelengths=targets), KFold(2), {"model": Ridge()}]
     legacy = _legacy_oracle.run(pipeline, dataset, engine="legacy", save_artifacts=False, verbose=0)
     native = nirs4all.run(pipeline, dataset, engine="dag-ml", save_artifacts=False, verbose=0)
     # Legacy selects once before CV; DAG-ML selects independently inside each
@@ -75,7 +76,7 @@ def test_selection_then_resampling_uses_each_source_axis(tmp_path, monkeypatch, 
     dataset, held_out, targets = _dataset(True)
     pipeline = [
         CARS(n_components=2, n_sampling_runs=10, random_state=42),
-        Resampler(target_wavelengths=targets),
+        roles.Resampler(target_wavelengths=targets),
         KFold(2),
         {"model": Ridge()},
     ]
@@ -92,7 +93,7 @@ def test_selection_then_resampling_without_cv_keeps_fitted_axis(tmp_path, monkey
     dataset, held_out, targets = _dataset(False)
     pipeline = [
         CARS(n_components=2, n_sampling_runs=10, random_state=42),
-        Resampler(target_wavelengths=targets),
+        roles.Resampler(target_wavelengths=targets),
         {"model": Ridge()},
     ]
     legacy = _legacy_oracle.run(pipeline, dataset, engine="legacy", save_artifacts=False, verbose=0)
@@ -155,7 +156,7 @@ def test_multisource_selector_chains_preserve_refit_axis(tmp_path, monkeypatch, 
     steps = {
         "cars_mcuve": [cars, mcuve],
         "mcuve_cars": [mcuve, cars],
-        "cars_resampler_mcuve": [cars, Resampler(target_wavelengths=targets), mcuve],
+        "cars_resampler_mcuve": [cars, roles.Resampler(target_wavelengths=targets), mcuve],
     }[sequence]
     pipeline = [*steps, KFold(2), {"model": Ridge()}]
     legacy = _legacy_oracle.run(pipeline, dataset, engine="legacy", save_artifacts=False, verbose=0)
@@ -210,7 +211,7 @@ def test_resampler_after_augmented_selector_uses_selected_axis(tmp_path, monkeyp
     pipeline = [
         {"feature_augmentation": [StandardNormalVariate()], "action": "add"},
         selection,
-        Resampler(target_wavelengths=targets),
+        roles.Resampler(target_wavelengths=targets),
         KFold(2),
         {"model": Ridge()},
     ]
