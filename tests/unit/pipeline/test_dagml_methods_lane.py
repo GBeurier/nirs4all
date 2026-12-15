@@ -44,7 +44,7 @@ def test_controller_ownership_is_local_to_each_node(monkeypatch):
 
 def test_native_params_follow_the_binding_types():
     assert native_params(roles.CPPLS(n_components=3.0)) == {"n_components": 3, "gamma": 0.5}
-    assert native_params(roles.YOutlierFilter(threshold=2)) == {"method": "iqr", "threshold": 2.0, "lower_percentile": 1.0, "upper_percentile": 99.0}
+    assert native_params(roles.YOutlierFilter(threshold=2)) == {"method": "iqr", "threshold": 2.0, "lower_percentile": 1.0, "upper_percentile": 99.0, "diagnostics": False, "preset": "none"}
     # None keeps the native default, exactly as the n4m Python binding does.
     assert "seed" not in native_params(roles.BaggingPLS(seed=None))
     with pytest.raises(ValueError, match="no exact native double"):
