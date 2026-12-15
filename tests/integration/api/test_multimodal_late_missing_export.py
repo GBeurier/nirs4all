@@ -138,7 +138,7 @@ def test_native_late_missing_export_replays_new_rows_without_fit(
 
     import nirs4all
     from nirs4all.operators.models.multimodal import TensorPCA
-    from nirs4all.operators.transforms import SequenceSummary
+    from nirs4all.operators.transforms import RaggedSeriesEncoder
     from tests.integration.api.test_multimodal_late_missing import _meta, _run
     from tests.integration.api.test_multimodal_ragged import _ragged_cohort, _replace_series
 
@@ -187,12 +187,12 @@ def test_native_late_missing_export_replays_new_rows_without_fit(
         def forbidden(*args: Any, **kwargs: Any) -> Any:
             pytest.fail("export/replay executed fitting, generation or legacy scheduling")
 
-        for cls in (Ridge, StandardScaler, OneHotEncoder, TensorPCA, SequenceSummary):
+        for cls in (Ridge, StandardScaler, OneHotEncoder, TensorPCA, RaggedSeriesEncoder):
             monkeypatch.setattr(cls, "fit", forbidden)
         monkeypatch.setattr(DataProvider, "materialize", forbidden)
         monkeypatch.setattr("nirs4all.pipeline.PipelineRunner.run", forbidden)
         if all_series_absent:
-            monkeypatch.setattr(SequenceSummary, "transform", forbidden)
+            monkeypatch.setattr(RaggedSeriesEncoder, "transform", forbidden)
         archive = child.export(tmp_path / "late-missing.n4a")
         with open_n4a_source(archive) as source_archive:
             layout = source_archive.require_host().bundle_manifest["multimodal_host"]["source_presence"]

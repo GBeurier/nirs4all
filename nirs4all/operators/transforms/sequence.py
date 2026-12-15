@@ -9,7 +9,7 @@ from sklearn.base import BaseEstimator, TransformerMixin
 from sklearn.utils.validation import check_consistent_length, check_is_fitted
 
 
-class SequenceSummary(TransformerMixin, BaseEstimator):
+class RaggedSeriesEncoder(TransformerMixin, BaseEstimator):
     """Summarize each ragged series independently, without padding or resampling.
 
     Input is a :class:`nirs4all_io.ragged.RaggedSeriesBatch`. Each row contains
@@ -23,19 +23,10 @@ class SequenceSummary(TransformerMixin, BaseEstimator):
     Fitting records the channel contract, not training values or lengths. New
     series lengths are therefore accepted by the fitted encoder.
 
-    Args:
-        statistics: Ordered, distinct subset of ``mean``, ``std``, ``min`` and
-            ``max``. An empty sequence is permitted when ``include_length`` is
-            true, producing only the length column.
-        include_length: Append the number of observations in each series.
-        channel_names: Optional distinct, nonempty names, one per channel.
-            Otherwise use ``channel_0``, ``channel_1``, etc. The source schema
-            is responsible for preserving channel semantics across datasets.
-        min_observations: Explicit minimum number of observations per series,
-            checked during fit and prediction. The default accepts one.
-        channel_bounds: Optional inclusive, finite ``(lower, upper)`` limits in
-            channel order. Every observation must satisfy these declared limits.
-            No applicability range is inferred from training or held-out rows.
+    The procedure supplies an ordered list of statistic IDs (empty means
+    all four). The IO batch supplies offsets and source presence on each
+    call. This host contract excludes absent series and time weighting.
+    Optional channel_names override positional channel labels.
     """
 
     n_features_in_: int
@@ -47,16 +38,9 @@ class SequenceSummary(TransformerMixin, BaseEstimator):
     channel_bounds_: tuple[tuple[float, float], ...] | None
     feature_names_in_: np.ndarray
 
-    def __init__(
-        self, statistics: Sequence[str] = ("mean", "std", "min", "max"), *,
-        include_length: bool = True, channel_names: Sequence[str] | None = None,
-        min_observations: int = 1, channel_bounds: Sequence[Sequence[float]] | None = None,
-    ) -> None:
-        self.statistics = statistics
-        self.include_length = include_length
+    def __init__(self, procedure: Any, *, channel_names: Sequence[str] | None = None) -> None:
+        self.procedure = procedure
         self.channel_names = channel_names
-        self.min_observations = min_observations
-        self.channel_bounds = channel_bounds
 
     @staticmethod
     def _names(value: Any, n_channels: int, label: str) -> tuple[str, ...]:
@@ -74,44 +58,53 @@ class SequenceSummary(TransformerMixin, BaseEstimator):
         from nirs4all_io.ragged import RaggedSeriesBatch
 
         if not isinstance(X, RaggedSeriesBatch):
-            raise TypeError("SequenceSummary requires a RaggedSeriesBatch; implicit padding or array conversion is not supported.")
+            raise TypeError("RaggedSeriesEncoder requires a RaggedSeriesBatch; implicit padding or array conversion is not supported.")
         if fitting and not len(X):
-            raise ValueError("SequenceSummary requires at least one training series.")
+            raise ValueError("RaggedSeriesEncoder requires at least one training series.")
         if X.values.dtype.kind not in "iuf" or not np.isfinite(X.values).all():
-            raise ValueError("SequenceSummary requires finite real numeric observations.")
+            raise ValueError("RaggedSeriesEncoder requires finite real numeric observations.")
         if np.any(X.lengths == 0):
-            raise ValueError("SequenceSummary does not accept empty series; filter absent sources before encoding.")
+            raise ValueError("RaggedSeriesEncoder does not accept empty series; filter absent sources before encoding.")
         return X
 
     @staticmethod
     def _validate_domain(batch: Any, minimum: int, bounds: tuple[tuple[float, float], ...] | None) -> None:
         if np.any(batch.lengths < minimum):
-            raise ValueError(f"SequenceSummary requires at least {minimum} observations per series.")
+            raise ValueError(f"RaggedSeriesEncoder requires at least {minimum} observations per series.")
         if bounds is not None:
             limits = np.asarray(bounds, dtype=np.float64)
             if np.any(batch.values < limits[:, 0]) or np.any(batch.values > limits[:, 1]):
-                raise ValueError("SequenceSummary observations are outside the declared channel_bounds.")
+                raise ValueError("RaggedSeriesEncoder observations are outside the declared channel_bounds.")
 
     def fit(self, X: Any, y: Any = None) -> Self:
         """Record a channel contract from the supplied training rows only."""
-        if not isinstance(self.statistics, (list, tuple)) or any(not isinstance(stat, str) or stat not in {"mean", "std", "min", "max"} for stat in self.statistics):
-            raise ValueError("statistics must be an ordered sequence chosen from mean, std, min and max.")
-        if len(set(self.statistics)) != len(self.statistics):
+        from sklearn.base import clone
+
+        role = clone(self.procedure)
+        if (role.offsets is not None or len(role.presence) or len(role.time_coordinates)
+                or role.include_duration or role.include_presence or role.missing_policy != "reject"):
+            raise ValueError("The host binds series offsets and presence and requires observed series without duration or presence columns")
+        names_by_id = ("mean", "std", "min", "max")
+        if not isinstance(role.statistics, (list, tuple)) or any(type(i) is not int or i not in range(4) for i in role.statistics):
+            raise ValueError("statistics must be an ordered sequence of statistic IDs")
+        if len(set(role.statistics)) != len(role.statistics):
             raise ValueError("statistics must not contain duplicates.")
-        if type(self.include_length) is not bool:
+        if type(role.include_length) is not bool:
             raise ValueError("include_length must be a boolean.")
-        if not self.statistics and not self.include_length:
-            raise ValueError("SequenceSummary requires at least one output statistic or include_length=True.")
-        if isinstance(self.min_observations, (bool, np.bool_)) or not isinstance(self.min_observations, Integral) or self.min_observations < 1:
+        if isinstance(role.min_observations, (bool, np.bool_)) or not isinstance(role.min_observations, Integral) or role.min_observations < 1:
             raise ValueError("min_observations must be a positive integer.")
         batch = self._validate_batch(X, fitting=True)
         if y is not None:
             check_consistent_length(batch, y)
         n_channels = batch.shape[2]
         bounds = None
-        if self.channel_bounds is not None:
-            raw = np.asarray(self.channel_bounds)
-            if (raw.shape != (n_channels, 2) or raw.dtype.kind not in "iuf" or not np.isfinite(raw).all()
+        if len(role.channel_bounds):
+            raw = np.asarray(role.channel_bounds)
+            if raw.shape == (2 * n_channels,):
+                raw = raw.reshape(-1, 2)
+            else:
+                raise ValueError(f"channel_bounds must contain {n_channels} finite, ordered numeric pairs as a flat vector.")
+            if (raw.dtype.kind not in "iuf" or not np.isfinite(raw).all()
                     or np.any(raw[:, 0] > raw[:, 1])):
                 raise ValueError(f"channel_bounds must contain {n_channels} finite, ordered numeric (lower, upper) pairs.")
             with np.errstate(over="ignore", invalid="ignore"):
@@ -119,14 +112,15 @@ class SequenceSummary(TransformerMixin, BaseEstimator):
             if not np.isfinite(limits).all():
                 raise ValueError("channel_bounds must remain finite when converted to float64.")
             bounds = tuple((float(lower), float(upper)) for lower, upper in limits)
-        self._validate_domain(batch, int(self.min_observations), bounds)
+        self._validate_domain(batch, int(role.min_observations), bounds)
         names = (tuple(f"channel_{index}" for index in range(n_channels)) if self.channel_names is None
                  else self._names(self.channel_names, n_channels, "channel_names"))
         self.n_features_in_ = n_channels
         self.channel_names_ = names
-        self.statistics_ = tuple(self.statistics)
-        self.include_length_ = self.include_length
-        self.min_observations_ = int(self.min_observations)
+        self.statistics_ = tuple(names_by_id[i] for i in role.statistics) or names_by_id
+        self.procedure_ = role
+        self.include_length_ = role.include_length
+        self.min_observations_ = int(role.min_observations)
         self.channel_bounds_ = bounds
         self.n_features_out_ = n_channels * len(self.statistics_) + int(self.include_length_)
         if self.channel_names is not None:
@@ -140,20 +134,18 @@ class SequenceSummary(TransformerMixin, BaseEstimator):
         check_is_fitted(self, ["n_features_in_", "statistics_", "n_features_out_"])
         batch = self._validate_batch(X, fitting=False)
         if batch.shape[2] != self.n_features_in_:
-            raise ValueError(f"SequenceSummary expected {self.n_features_in_} channels, got {batch.shape[2]}.")
-        # Previously published summaries had no additional domain constraints.
-        self._validate_domain(batch, getattr(self, "min_observations_", 1), getattr(self, "channel_bounds_", None))
-        output = np.empty((len(batch), self.n_features_out_), dtype=np.float64)
-        for index in range(len(batch)):
-            values = np.asarray(batch[index], dtype=np.float64)
-            with np.errstate(over="ignore", invalid="ignore"):
-                summaries = [getattr(np, statistic)(values, axis=0) for statistic in self.statistics_]
-            if summaries:
-                output[index, :self.n_features_in_ * len(summaries)] = np.stack(summaries, axis=1).ravel()
-            if self.include_length_:
-                output[index, -1] = len(values)
+            raise ValueError(f"RaggedSeriesEncoder expected {self.n_features_in_} channels, got {batch.shape[2]}.")
+        from nirs4all.api.catalog import procedure_outputs
+
+        if not len(batch):
+            return np.empty((0, self.n_features_out_))
+        self._validate_domain(batch, self.min_observations_, self.channel_bounds_)
+        from sklearn.base import clone
+
+        role = clone(self.procedure_).set_params(offsets=batch.offsets, presence=[1] * len(batch))
+        output = np.asarray(procedure_outputs(role, batch.values)["features"], dtype=float)
         if not np.isfinite(output).all():
-            raise ValueError("SequenceSummary statistics overflowed; rescale observations before encoding.")
+            raise ValueError("RaggedSeriesEncoder statistics overflowed; rescale observations before encoding.")
         return output
 
     def get_feature_names_out(self, input_features: Any = None) -> np.ndarray:

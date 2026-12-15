@@ -7,11 +7,12 @@ from typing import Any
 
 import numpy as np
 import pytest
+from n4m import roles
 from nirs4all_io import MultimodalDataset, RaggedSeriesBatch
 from sklearn.model_selection import GroupKFold
 
 import nirs4all
-from nirs4all.operators.transforms import SequenceSummary
+from nirs4all.operators.transforms import RaggedSeriesEncoder
 from nirs4all.pipeline.dagml.multimodal_tuning import MultimodalTuningStopped
 from tests.integration.api.test_multimodal_late_fusion import _pipeline
 from tests.integration.api.test_multimodal_ragged import _ragged_cohort, _replace_series
@@ -21,7 +22,7 @@ from tests.integration.api.test_multimodal_tuning import _checkpoint, _stop_afte
 def _late_pipeline(*, policy: str = "zero_with_indicator") -> list[Any]:
     pipeline = _pipeline()
     pipeline[1]["branch"]["missing_source_policy"] = policy
-    pipeline[1]["branch"]["steps"]["series"][0] = SequenceSummary()
+    pipeline[1]["branch"]["steps"]["series"][0] = RaggedSeriesEncoder(roles.RaggedSummary(include_duration=False, include_presence=False))
     pipeline[1]["branch"]["steps"]["image"][0].set_params(n_components=1)
     return pipeline
 
@@ -45,13 +46,13 @@ def forbid_legacy(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def test_late_missing_series_filters_every_native_fit_scope(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     seen: list[frozenset[int]] = []
-    original_fit = SequenceSummary.fit
+    original_fit = RaggedSeriesEncoder.fit
 
-    def observe(self: SequenceSummary, X: RaggedSeriesBatch, y: Any = None) -> Any:
+    def observe(self: RaggedSeriesEncoder, X: RaggedSeriesBatch, y: Any = None) -> Any:
         seen.append(frozenset(int(X[index][0, 0]) for index in range(len(X))))
         return original_fit(self, X, y)
 
-    monkeypatch.setattr(SequenceSummary, "fit", observe)
+    monkeypatch.setattr(RaggedSeriesEncoder, "fit", observe)
     complete = _run(_ragged_cohort(), tmp_path / "complete")
     complete.close()
     expected_scopes = seen.copy()
@@ -98,7 +99,7 @@ def test_late_missing_source_hidden_values_never_affect_oof(tmp_path: Path) -> N
 def test_late_missing_source_requires_observations_in_every_fit(policy: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     cohort = _ragged_cohort()
     cohort = _replace_series(cohort, presence_mask=np.zeros(len(cohort), dtype=bool))
-    monkeypatch.setattr(SequenceSummary, "fit", lambda *a, **k: pytest.fail("Unavailable series reached fitting"))
+    monkeypatch.setattr(RaggedSeriesEncoder, "fit", lambda *a, **k: pytest.fail("Unavailable series reached fitting"))
     message = "complete modalities" if policy == "error" else "availability leaves an empty native fit scope"
     with pytest.raises(Exception, match=message):
         _run(cohort, tmp_path, pipeline=_late_pipeline(policy=policy))
@@ -113,14 +114,14 @@ def test_late_missing_source_refuses_an_empty_inner_training_scope(tmp_path: Pat
     presence = np.ones(len(cohort), dtype=bool)
     presence[train[inner]] = False
     assert all(presence[rows].any() for rows, _ in outer)
-    original_fit = SequenceSummary.fit
+    original_fit = RaggedSeriesEncoder.fit
 
-    def observed_only(self: SequenceSummary, X: RaggedSeriesBatch, y: Any = None) -> Any:
+    def observed_only(self: RaggedSeriesEncoder, X: RaggedSeriesBatch, y: Any = None) -> Any:
         assert len(X) > 0
         assert all(presence[int(X[index][0, 0])] for index in range(len(X)))
         return original_fit(self, X, y)
 
-    monkeypatch.setattr(SequenceSummary, "fit", observed_only)
+    monkeypatch.setattr(RaggedSeriesEncoder, "fit", observed_only)
     with pytest.raises(Exception, match="availability leaves an empty native fit scope"):
         _run(_replace_series(cohort, presence_mask=presence), tmp_path)
 
@@ -174,7 +175,7 @@ def test_missing_source_hpo_binds_presence_and_ignores_hidden_buffers(tmp_path: 
     checkpoint = study / "multimodal.n4mopt.json"
     before = checkpoint.read_bytes()
     with monkeypatch.context() as scoped:
-        scoped.setattr(SequenceSummary, "fit", lambda *a, **k: pytest.fail("Changed availability reached fitting"))
+        scoped.setattr(RaggedSeriesEncoder, "fit", lambda *a, **k: pytest.fail("Changed availability reached fitting"))
         presence = cohort.sources["series"].presence_mask.copy()
         presence[1] = True
         with pytest.raises(Exception, match="(?i)(checkpoint|fingerprint|mismatch|contract)"):

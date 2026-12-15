@@ -5,12 +5,13 @@ from pathlib import Path
 import numpy as np
 import pytest
 from dag_ml._dag_ml import DagMlRuntimeError
+from n4m import roles
 from sklearn.linear_model import Ridge
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import StandardScaler
 
 import nirs4all
-from nirs4all.operators.transforms import SequenceSummary
+from nirs4all.operators.transforms import RaggedSeriesEncoder
 from tests.integration.api.test_multimodal_ragged import _ragged_cohort, _ragged_model, _replace_series, _run, _shorten_series
 
 
@@ -19,7 +20,7 @@ def test_series_domain_survives_native_refit_export_and_replay(fusion: str, tmp_
     monkeypatch.setattr("nirs4all.pipeline.PipelineRunner.run", lambda *a, **k: pytest.fail("legacy scheduler executed"))
     model = _ragged_model(fusion=fusion)
     model.set_params(transformers__series=Pipeline([
-        ("summary", SequenceSummary(min_observations=2, channel_bounds=((-1e6, 1e6), (-1e6, 1e6)))),
+        ("summary", RaggedSeriesEncoder(roles.RaggedSummary(include_duration=False, include_presence=False, min_observations=2, channel_bounds=(-1000000.0, 1000000.0, -1000000.0, 1000000.0)))),
         ("scale", StandardScaler()),
     ]))
     result = _run(_ragged_cohort(), tmp_path / "workspace", model=model)
@@ -29,7 +30,7 @@ def test_series_domain_survives_native_refit_export_and_replay(fusion: str, tmp_
         expected = nirs4all.predict(archive, prediction_cohort).values
     finally:
         result.close()
-    monkeypatch.setattr(SequenceSummary, "fit", lambda *a, **k: pytest.fail("archive prediction fitted the encoder"))
+    monkeypatch.setattr(RaggedSeriesEncoder, "fit", lambda *a, **k: pytest.fail("archive prediction fitted the encoder"))
     monkeypatch.setattr(Ridge, "fit", lambda *a, **k: pytest.fail("archive prediction fitted a model"))
     np.testing.assert_array_equal(nirs4all.predict(archive, prediction_cohort).values, expected)
     # A shorter variable-length row remains schema-compatible, but violates the

@@ -21,6 +21,7 @@ from typing import Any, cast
 from unittest.mock import patch
 
 import numpy as np
+from n4m import roles
 from nirs4all_io import DataProvider, MultimodalDataset, RaggedSeriesSource, TensorSource
 from sklearn.linear_model import Ridge
 from sklearn.model_selection import GroupKFold
@@ -29,7 +30,7 @@ from threadpoolctl import threadpool_limits
 
 import nirs4all
 from nirs4all.api.result import RunResult
-from nirs4all.operators.transforms import SequenceSummary
+from nirs4all.operators.transforms import RaggedSeriesEncoder
 from nirs4all.pipeline.config.component_serialization import deserialize_component, serialize_component
 from nirs4all.pipeline.dagml.host_container import open_n4a_source
 from nirs4all.pipeline.dagml.multimodal_tuning import MultimodalTuningStopped
@@ -92,7 +93,7 @@ def make_pipeline() -> list[Any]:
         "by_source": True, "missing_source_policy": "zero_with_indicator",
         "steps": {
             "nir": [StandardScaler(), Ridge(alpha=1.0)],
-            "series": [SequenceSummary(), StandardScaler(), Ridge(alpha=1.0)],
+            "series": [RaggedSeriesEncoder(roles.RaggedSummary(include_duration=False, include_presence=False)), StandardScaler(), Ridge(alpha=1.0)],
         },
     }}, {"merge": "predictions"}, Ridge(alpha=1.0)]
 
@@ -184,12 +185,12 @@ def run_demo(output: Path, *, n_trials: int = 3, resume: bool = False, stop_afte
             restored = MultimodalDataset.from_dict(json.loads((output / f"{name}.json").read_text(encoding="utf-8")))
             with ExitStack() as guards:
                 guards.enter_context(patch.object(DataProvider, "materialize", side_effect=AssertionError("Replay attempted generation")))
-                for estimator in (SequenceSummary, StandardScaler, Ridge):
+                for estimator in (RaggedSeriesEncoder, StandardScaler, Ridge):
                     for method in ("fit", "fit_transform", "partial_fit"):
                         if hasattr(estimator, method):
                             guards.enter_context(patch.object(estimator, method, side_effect=AssertionError("Replay attempted fitting")))
                 if all_absent:
-                    guards.enter_context(patch.object(SequenceSummary, "transform", side_effect=AssertionError("Absent series reached its encoder")))
+                    guards.enter_context(patch.object(RaggedSeriesEncoder, "transform", side_effect=AssertionError("Absent series reached its encoder")))
                 expected = nirs4all.predict(archive, new)
                 replay = nirs4all.predict(archive, restored)
             np.testing.assert_array_equal(replay.y_pred, expected.y_pred)

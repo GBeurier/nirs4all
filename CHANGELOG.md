@@ -248,6 +248,14 @@ Class predictions remain ordinal. The fitted native state records exact fold-loc
 | --- | --- | --- |
 | `SignalTypeDetector` | `utilities.signal_type_detector` | Use confidence_threshold, wavelength_unit and include_reason=True. Pass wavelengths as axis. The host detect_signal_type converts the returned enum and reason. Centered data is UNKNOWN with an explanatory reason. The explicit PREPROCESSED declaration remains available. |
 
+### Methods 1.9 migration for ragged series
+
+
+
+| Removed SDK class | Methods ID | Parameter migration |
+| --- | --- | --- |
+| `SequenceSummary` | `utilities.ragged_summary` | Supply roles.RaggedSummary(include_duration=False, include_presence=False) to RaggedSeriesEncoder for IO batches. Use statistic IDs mean=0, std=1, min=2, max=3. Empty selects all. Keep include_length and min_observations, flatten channel_bounds. The host names columns and binds offsets and presence for each selected batch. Native scaled statistics can stay finite when intermediate squaring used to overflow. |
+
 ### Changed
 
 - Fresh SAPS, mixed-effects, WVC and continuum regression results may

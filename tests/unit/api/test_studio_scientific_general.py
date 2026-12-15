@@ -84,9 +84,9 @@ def test_general_contract_executes_typed_ragged_cohort_with_missing_sources(tmp_
     with open_n4a_source(archive) as source:
         manifest = source.require_host().bundle_manifest
     assert manifest["multimodal_host"]["source_presence"]["source_names"] == list(cohort.sources)
-    from nirs4all.operators.transforms import SequenceSummary
+    from nirs4all.operators.transforms import RaggedSeriesEncoder
 
-    for estimator in (SequenceSummary, StandardScaler, Ridge):
+    for estimator in (RaggedSeriesEncoder, StandardScaler, Ridge):
         monkeypatch.setattr(estimator, "fit", lambda *args, **kwargs: pytest.fail("archive replay attempted fitting"))
     replay = nirs4all.predict(archive, restored)
     assert replay.y_pred.shape == (len(cohort),)

@@ -24,14 +24,14 @@ from .resampler import Resampler
 # Import scalers (including local aliases such as IdentityTransformer and
 # RobustNormalVariate which are defined in the scalers module)
 from .scalers import IdentityTransformer, StandardNormalVariate
-from .sequence import SequenceSummary
+from .sequence import RaggedSeriesEncoder
 
 # Common shorthand aliases used throughout docs, examples, and README
 SNV = StandardNormalVariate
 
 __all__ = [
     "ExtendedMultiplicativeScatterCorrection",
-    "SequenceSummary",
+    "RaggedSeriesEncoder",
 
     # Sklearn aliases
     "IdentityTransformer",  # sklearn.preprocessing.FunctionTransformer alias

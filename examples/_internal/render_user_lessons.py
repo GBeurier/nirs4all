@@ -524,7 +524,7 @@ def diagnostics() -> None:
 def ragged_series() -> None:
     """Demonstrate exact population summary statistics for variable-length rows."""
     f = Lesson("ragged_series", "Summarize different-length series into the same columns",
-               "SequenceSummary keeps one row per sample; statistics are computed separately within each series.")
+               "RaggedSeriesEncoder keeps one row per sample; statistics are computed separately within each series.")
     f.matrix(40, 164, [["A", "[1, 3]", "2"], ["B", "[2, 4, 6]", "3"],
                        ["C", "[0, 2, 4, 6]", "4"]], ["Sample", "Channel values", "Length"], [120, 260, 120])
     f.card(642, 164, 518, 199, "One channel → five summary columns", ["Mean, std (ddof=0), min, max, length", "Time coordinates are not used", "Order and dynamics are not retained"], PURPLE)

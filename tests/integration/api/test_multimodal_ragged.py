@@ -7,6 +7,7 @@ from typing import Any
 
 import numpy as np
 import pytest
+from n4m import roles
 from nirs4all_io import DataProvider, MultimodalDataset, RaggedSeriesBatch, RaggedSeriesSource
 from sklearn.model_selection import GroupKFold
 from sklearn.pipeline import Pipeline
@@ -16,7 +17,7 @@ import nirs4all
 from nirs4all.data.multimodal import MultimodalSpectroDataset
 from nirs4all.operators.models.multimodal import MultimodalRegressor
 from nirs4all.operators.models.sklearn.mbpls import MBPLS
-from nirs4all.operators.transforms import SequenceSummary
+from nirs4all.operators.transforms import RaggedSeriesEncoder
 from nirs4all.pipeline.dagml.host_container import open_n4a_source
 from nirs4all.pipeline.dagml.multimodal_tuning import MultimodalTuningStopped
 from tests import _legacy_oracle
@@ -50,7 +51,7 @@ def _ragged_cohort(*, prediction: bool = False, missing: bool = False, partial_t
 
 def _ragged_model(*, fusion: str = "early", missing: bool = False, partial_targets: bool = False) -> Any:
     model = _model()
-    model.set_params(transformers__series=Pipeline([("summary", SequenceSummary()), ("scale", StandardScaler())]))
+    model.set_params(transformers__series=Pipeline([("summary", RaggedSeriesEncoder(roles.RaggedSummary(include_duration=False, include_presence=False))), ("scale", StandardScaler())]))
     if fusion == "intermediate":
         model.set_params(fusion=fusion, model=MBPLS(n_components=2))
     return model.set_params(missing_source_policy="zero_with_indicator" if missing else "error",
@@ -93,14 +94,14 @@ def native_scheduler_only(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_ragged_native_folds_and_archive_accept_new_lengths(fusion: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     cohort = _ragged_cohort()
     seen: list[frozenset[int]] = []
-    original_fit = SequenceSummary.fit
+    original_fit = RaggedSeriesEncoder.fit
 
-    def observe(self: SequenceSummary, X: Any, y: Any = None) -> Any:
+    def observe(self: RaggedSeriesEncoder, X: Any, y: Any = None) -> Any:
         assert isinstance(X, RaggedSeriesBatch)
         seen.append(frozenset(int(X[index][0, 0]) for index in range(len(X))))
         return original_fit(self, X, y)
 
-    monkeypatch.setattr(SequenceSummary, "fit", observe)
+    monkeypatch.setattr(RaggedSeriesEncoder, "fit", observe)
     result = _run(cohort, tmp_path / "workspace", model=_ragged_model(fusion=fusion))
     try:
         groups = np.asarray(cohort.groups)[:12]
@@ -112,7 +113,7 @@ def test_ragged_native_folds_and_archive_accept_new_lengths(fusion: str, tmp_pat
             schema = source.require_host().bundle_manifest["multimodal_host"]["input_schema"]["series"]
         assert schema["shape"] == [None, None, 2]
         assert schema["native_representation"]["ragged"] is True
-        monkeypatch.setattr(SequenceSummary, "fit", lambda *a, **k: pytest.fail("Replay fitted a series encoder"))
+        monkeypatch.setattr(RaggedSeriesEncoder, "fit", lambda *a, **k: pytest.fail("Replay fitted a series encoder"))
         prediction = nirs4all.predict(archive, _ragged_cohort(prediction=True))
         assert np.asarray(prediction.values).shape == (5,)
         assert np.isfinite(prediction.values).all()
@@ -192,13 +193,13 @@ def test_ragged_masks_keep_only_observed_source_target_rows(tmp_path: Path, monk
     source = cohort.sources["series"]
     assert isinstance(source, RaggedSeriesSource)
     seen: list[frozenset[int]] = []
-    original_fit = SequenceSummary.fit
+    original_fit = RaggedSeriesEncoder.fit
 
-    def observe(self: SequenceSummary, X: RaggedSeriesBatch, y: Any = None) -> Any:
+    def observe(self: RaggedSeriesEncoder, X: RaggedSeriesBatch, y: Any = None) -> Any:
         seen.append(frozenset(int(X[index][0, 0]) for index in range(len(X))))
         return original_fit(self, X, y)
 
-    monkeypatch.setattr(SequenceSummary, "fit", observe)
+    monkeypatch.setattr(RaggedSeriesEncoder, "fit", observe)
     result = _run(cohort, tmp_path, model=_ragged_model(missing=True, partial_targets=True))
     try:
         expected = []
@@ -246,7 +247,7 @@ def test_ragged_tuning_resumes_identically_and_replays_selected_encoder(tmp_path
 
     def config(directory: Path, **options: Any) -> dict[str, Any]:
         return {**_tuning(directory), "space": {"model__alpha": [0.1, 1.0],
-                "transformers__series__summary__include_length": [True, False]}, "n_trials": 3, **options}
+                "transformers__series__summary__procedure__include_length": [True, False]}, "n_trials": 3, **options}
 
     with pytest.raises(MultimodalTuningStopped):
         _run(cohort, tmp_path / "stopped", tuning=config(study, progress_callback=_stop_after(1, [])))
@@ -258,7 +259,7 @@ def test_ragged_tuning_resumes_identically_and_replays_selected_encoder(tmp_path
         assert _checkpoint(study)["native_checkpoint"]["trials"][:1] == prefix
         assert resumed.tuning_best_params == continuous.tuning_best_params
         first, second = resumed.export(tmp_path / "resumed.n4a"), continuous.export(tmp_path / "continuous.n4a")
-        monkeypatch.setattr(SequenceSummary, "fit", lambda *a, **k: pytest.fail("HPO replay fitted an encoder"))
+        monkeypatch.setattr(RaggedSeriesEncoder, "fit", lambda *a, **k: pytest.fail("HPO replay fitted an encoder"))
         new = _ragged_cohort(prediction=True)
         np.testing.assert_array_equal(nirs4all.predict(first, new).values, nirs4all.predict(second, new).values)
     finally:
@@ -281,7 +282,7 @@ def test_ragged_resume_refuses_changed_observed_series_before_fit(mutation: str,
         times = cohort.sources["series"].time_coordinates.copy()
         times[:cohort.sources["series"].offsets[1]] += 1
         changed = _replace_series(cohort, time_coordinates=times)
-    monkeypatch.setattr(SequenceSummary, "fit", lambda *a, **k: pytest.fail("Changed ragged input reached fitting"))
+    monkeypatch.setattr(RaggedSeriesEncoder, "fit", lambda *a, **k: pytest.fail("Changed ragged input reached fitting"))
     with pytest.raises(Exception, match="(?i)(checkpoint|fingerprint|mismatch|contract)"):
         _run(changed, tmp_path / "invalid", tuning={**config, "resume": True})
     assert checkpoint.read_bytes() == before
@@ -297,7 +298,7 @@ def test_ragged_replay_rejects_incompatible_schema_before_encoding(mutation: str
     changes = {"channels": {"channel_names": ["sensor_b", "sensor_a"]},
                "units": {"time_unit": "ms"}, "coordinates": {"time_coordinates": None}}[mutation]
     new = _replace_series(_ragged_cohort(prediction=True), **changes)
-    monkeypatch.setattr(SequenceSummary, "transform", lambda *a, **k: pytest.fail("Invalid schema reached encoding"))
+    monkeypatch.setattr(RaggedSeriesEncoder, "transform", lambda *a, **k: pytest.fail("Invalid schema reached encoding"))
     with pytest.raises(ValueError, match="(?i)(schema|contract|mismatch)"):
         nirs4all.predict(archive, new)
 
@@ -311,7 +312,7 @@ def test_ragged_prediction_can_omit_every_series_with_explicit_missing_policy(tm
     new = _ragged_cohort(prediction=True)
     new = _replace_series(new, values=np.empty((0, 2)), offsets=np.zeros(len(new) + 1, dtype=int),
                           time_coordinates=np.empty(0), presence_mask=np.zeros(len(new), dtype=bool))
-    monkeypatch.setattr(SequenceSummary, "transform", lambda *a, **k: pytest.fail("Missing series reached encoding"))
+    monkeypatch.setattr(RaggedSeriesEncoder, "transform", lambda *a, **k: pytest.fail("Missing series reached encoding"))
     prediction = nirs4all.predict(archive, new)
     assert np.isfinite(prediction.values).all()
     assert np.asarray(prediction.values).shape == (5,)
@@ -322,16 +323,16 @@ def test_ragged_late_fusion_preserves_inner_groups_and_replays_new_lengths(tmp_p
 
     cohort = _ragged_cohort()
     pipeline = _pipeline()
-    pipeline[1]["branch"]["steps"]["series"][0] = SequenceSummary()
+    pipeline[1]["branch"]["steps"]["series"][0] = RaggedSeriesEncoder(roles.RaggedSummary(include_duration=False, include_presence=False))
     seen: list[frozenset[int]] = []
-    original_fit = SequenceSummary.fit
+    original_fit = RaggedSeriesEncoder.fit
 
-    def observe(self: SequenceSummary, X: RaggedSeriesBatch, y: Any = None) -> Any:
+    def observe(self: RaggedSeriesEncoder, X: RaggedSeriesBatch, y: Any = None) -> Any:
         assert isinstance(X, RaggedSeriesBatch)
         seen.append(frozenset(int(X[index][0, 0]) for index in range(len(X))))
         return original_fit(self, X, y)
 
-    monkeypatch.setattr(SequenceSummary, "fit", observe)
+    monkeypatch.setattr(RaggedSeriesEncoder, "fit", observe)
     result = nirs4all.run(pipeline, cohort, random_state=19, workspace_path=tmp_path / "workspace", verbose=0, save_charts=False)
     try:
         assert any(len(rows) < 8 for rows in seen)
@@ -343,7 +344,7 @@ def test_ragged_late_fusion_preserves_inner_groups_and_replays_new_lengths(tmp_p
         assert np.isfinite(meta.cv_best_score)
     finally:
         result.close()
-    monkeypatch.setattr(SequenceSummary, "fit", lambda *a, **k: pytest.fail("Late replay fitted a series encoder"))
+    monkeypatch.setattr(RaggedSeriesEncoder, "fit", lambda *a, **k: pytest.fail("Late replay fitted a series encoder"))
     prediction = nirs4all.predict(archive, _ragged_cohort(prediction=True))
     assert np.asarray(prediction.values).shape == (5,)
     assert np.isfinite(prediction.values).all()
