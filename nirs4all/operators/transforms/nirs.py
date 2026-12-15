@@ -112,6 +112,8 @@ class SavitzkyGolay(TransformerMixin, BaseEstimator):
         """
         if scipy.sparse.issparse(X):
             raise ValueError("SavitzkyGolay does not support scipy.sparse input")
+        # A fitted sklearn pipeline checks the last step even for stateless filters.
+        self.n_features_in_ = np.shape(X)[-1]
         return self
 
     def transform(self, X, copy=None):
