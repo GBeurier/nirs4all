@@ -453,7 +453,7 @@ class TestGeneratorIntegration:
 
         # Names are the full class names when using string specs (resolved to objects)
         names = {r.name for r in single_results}
-        assert names == {"StandardNormalVariate", "MultiplicativeScatterCorrection", "FirstDerivative"}
+        assert names == {"StandardNormalVariate", "MSC", "FirstDerivative"}
 
     def test_generator_arrange_spec(self, small_transfer_data):
         """Test generator with arrange (stacking) specification."""
