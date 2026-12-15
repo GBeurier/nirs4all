@@ -88,12 +88,13 @@ def test_cars_selection_is_invariant_to_target_units(target_scale):
     np.testing.assert_array_equal(scaled.transform(X), reference.transform(X))
 
 
-def test_cars_constant_target_uses_uniform_sampling():
+def test_cars_rejects_constant_target():
     rng = np.random.default_rng(7)
     X = rng.normal(size=(24, 8))
-    operator = roles.CARS(n_components=2, n_runs=4, n_folds=3, seed=0, fit_samples_ratio=0.8, n_variables_ratio_end=0.1).fit(X, np.zeros(24))
-    assert operator.transform(X).shape[0] == 24
-    assert np.isfinite(operator.transform(X)).all()
+    operator = roles.CARS(n_components=2, n_runs=4, n_folds=3, seed=0, fit_samples_ratio=0.8, n_variables_ratio_end=0.1)
+    with pytest.raises(N4MError, match="CARS requires a response with nonzero variance") as caught:
+        operator.fit(X, np.zeros(24))
+    assert caught.value.status_name == "INVALID_ARGUMENT"
 
 
 @pytest.mark.parametrize("source_type,factor", [("reflectance", 1.), ("transmittance", 1.), ("reflectance%", 100.)])

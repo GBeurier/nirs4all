@@ -8,7 +8,7 @@ runs:
       uses: actions/checkout@v6
       with:
         repository: GBeurier/nirs4all-methods
-        ref: 2aed6bedcf6e3f7bac49a0674eedd953c1f5c066
+        ref: 8fc17bc19b485a748d0fcf2ca2dfc1ef8a4d355c
         path: nirs4all-methods-src
 
     - name: Checkout qualified DAG source
