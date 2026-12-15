@@ -5,12 +5,12 @@ from dataclasses import asdict
 
 import numpy as np
 import pytest
+from n4m import roles
 from sklearn.linear_model import LogisticRegression
 from sklearn.preprocessing import FunctionTransformer
 
 from nirs4all.api.result import PredictResult
 from nirs4all.data._targets.encoders import FlexibleLabelEncoder
-from nirs4all.operators.transforms.targets import RangeDiscretizer
 from nirs4all.pipeline.dagml.prediction_targets import attach_categorical_scoring_context
 from nirs4all.pipeline.dagml.target_capture import CategoricalTargetTransform
 
@@ -22,11 +22,11 @@ def _prediction(transformer, count):
 
 def test_scoring_targets_preserve_missing_masks_original_values_and_sdk_input_precision(monkeypatch):
     cut = float(np.float32(.1))
-    transformer = CategoricalTargetTransform(RangeDiscretizer([cut]).fit([-1., 1.]))
+    transformer = CategoricalTargetTransform(roles.RangeDiscretizer(edges=[cut]).fit([[-1.], [1.]]))
     result = _prediction(transformer, 5)
     raw = np.array([.1, np.nan, np.inf, 1.e100, -.5])
     original = raw.copy()
-    monkeypatch.setattr(RangeDiscretizer, "fit", lambda *args, **kwargs: pytest.fail("score projection fitted bins"))
+    monkeypatch.setattr(roles.RangeDiscretizer, "fit", lambda *args, **kwargs: pytest.fail("score projection fitted bins"))
     monkeypatch.setattr(FunctionTransformer, "fit", lambda *args, **kwargs: pytest.fail("score projection fitted input encoder"))
     projected = result.scoring_targets(raw)
     assert projected["task_type"] == "binary_classification"
@@ -41,9 +41,9 @@ def test_scoring_targets_preserve_missing_masks_original_values_and_sdk_input_pr
 
 
 def test_scoring_context_is_frozen_and_respects_explicit_mask():
-    transformer = CategoricalTargetTransform(RangeDiscretizer([0.]).fit([-1., 1.]))
+    transformer = CategoricalTargetTransform(roles.RangeDiscretizer(edges=[0.]).fit([[-1.], [1.]]))
     result = _prediction(transformer, 2)
-    transformer.transformer._bins_array[:] = 99.
+    transformer.transformer.set_params(edges=[99.]).fit([[-1.], [1.]])
     projected = result.scoring_targets(np.array([[1.], [-1.]]), np.array([[True], [False]]))
     assert projected["values"][0, 0] == 1.
     assert np.isnan(projected["values"][1, 0])
@@ -54,7 +54,7 @@ def test_scoring_context_is_frozen_and_respects_explicit_mask():
 
 
 def test_scoring_reuses_original_label_encoder_without_admitting_unseen_labels():
-    transformer = CategoricalTargetTransform(RangeDiscretizer([.5]).fit([0., 1.]))
+    transformer = CategoricalTargetTransform(roles.RangeDiscretizer(edges=[.5]).fit([[0.], [1.]]))
     transformer.input_transformer_ = FlexibleLabelEncoder().fit(np.array(["a", "b"]))
     result = _prediction(transformer, 3)
     projected = result.scoring_targets(np.array(["a", "new", "b"]))

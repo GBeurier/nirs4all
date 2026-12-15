@@ -4,11 +4,11 @@ import sqlite3
 
 import numpy as np
 import pytest
+from n4m import roles
 from sklearn.linear_model import LogisticRegression
 from sklearn.model_selection import KFold
 
 import nirs4all
-from nirs4all.operators.transforms.targets import IntegerKBinsDiscretizer
 from nirs4all.pipeline.dagml.target_domains import fold_local_domains_available
 from nirs4all.pipeline.storage.target_domain_summary import KEY, TargetDomainComparisonError
 from nirs4all.pipeline.storage.workspace_store import WorkspaceStore
@@ -18,7 +18,7 @@ def run_native(workspace, strategy="quantile", *, seed=29):
     x = np.random.default_rng(seed).normal(size=(48, 6))
     y = 3 * x[:, 0] + .1 * x[:, 1]
     return nirs4all.run(
-        [{"y_processing": IntegerKBinsDiscretizer(n_bins=3, strategy=strategy)},
+        [{"y_processing": roles.IntegerKBinsDiscretizer(return_centers=True, n_bins=3, strategy=strategy)},
          KFold(3, shuffle=True, random_state=7), LogisticRegression()],
         {"x_train": x[:36], "y_train": y[:36], "x_test": x[36:], "y_test": y[36:]},
         workspace_path=workspace, engine="dag-ml", save_artifacts=False, save_charts=False, verbose=0,

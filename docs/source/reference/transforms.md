@@ -181,8 +181,8 @@ For the previous pybaselines profiles, pass the explicit settings below to the g
 
 | Class | Key Parameters | Description |
 |-------|---------------|-------------|
-| `IntegerKBinsDiscretizer` | *(imported from targets)* | Discretizes continuous targets into integer bins |
-| `RangeDiscretizer` | *(imported from targets)* | Discretizes targets based on value ranges |
+| `roles.IntegerKBinsDiscretizer` | *(imported from targets)* | Discretizes continuous targets into integer bins |
+| `roles.RangeDiscretizer` | *(imported from targets)* | Discretizes targets based on value ranges |
 
 ---
 

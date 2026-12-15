@@ -231,6 +231,15 @@ Use generated roles without copy or functional wavelet shortcuts. Available fami
 | `FlexibleSVD` | `preprocessing.feature_selection.flexible_svd` | Pass n_components=.95 and algorithm=full. Use randomized with integer rank, n_iter and random_state. |
 | `FCKStaticTransformer` | `preprocessing.specialized.fck_static` | scales → sigmas, kernel_sizes → kernel_size and additional_kernel_sizes. Keep mode and sigma. Widths are centered independently. Reshape flattened alpha, scale, width blocks in the host. |
 
+### Methods 1.9 migration for targets
+
+Class predictions remain ordinal. The fitted native state records exact fold-local cuts. No invented representatives for unbounded outer bins or single-bin inverses.
+
+| Removed SDK class | Methods ID | Parameter migration |
+| --- | --- | --- |
+| `IntegerKBinsDiscretizer` | `preprocessing.resampling.kbins_discretizer` | Pass n_bins, strategy=quantile, encode=ordinal and return_centers=True. Use valid class indices into bin_centers sliced by bin_offsets. Store sparse encodings on the host. |
+| `RangeDiscretizer` | `preprocessing.resampling.range_discretizer` | For fixed cuts use edges=bins. For an integer count ≥2 use preprocessing.resampling.kbins_discretizer with strategy=uniform, n_bins=bins and return_centers=True. Constant columns collapse. |
+
 ### Changed
 
 - Fresh SAPS, mixed-effects, WVC and continuum regression results may

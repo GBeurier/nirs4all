@@ -1,35 +1,28 @@
 import numpy as np
 import pytest
+from n4m import roles
 from sklearn.base import clone
 
-from nirs4all.operators.transforms.targets import IntegerKBinsDiscretizer, RangeDiscretizer
+
+@pytest.mark.parametrize("value", [3.5, None])
+def test_training_centers_for_valid_ordinal_ids(value):
+    values = np.full((41, 1), value) if value else np.linspace(0, 10, 41).reshape(-1, 1)
+    operator = clone(roles.IntegerKBinsDiscretizer(n_bins=5, return_centers=True)).fit(values)
+    result = operator.fit_result_
+    centers = result["bin_centers"].ravel()
+    np.testing.assert_allclose(centers, [3.5] if value else [1, 3, 5, 7, 9])
+    np.testing.assert_array_equal(result["bin_offsets"], [0, len(centers)])
+    labels = operator.transform(values).astype(int)
+    np.testing.assert_array_equal(centers[labels], centers[np.searchsorted([2, 4, 6, 8], values, side="right")] if not value else values)
 
 
-@pytest.mark.parametrize("bins", [1, 5, [2, 4, 6, 8], []])
-def test_range_discretizer_round_trip_has_finite_representatives(bins):
-    values = np.linspace(0, 10, 41).reshape(-1, 1)
-    operator = clone(RangeDiscretizer(bins)).fit(values)
-    labels = operator.transform(values)
-    assert np.isfinite(operator.inverse_transform(labels)).all()
-    if bins == 5:
-        assert len(np.unique(labels)) == 5
-        np.testing.assert_allclose(operator.inverse_transform(np.arange(5)), [[1], [3], [5], [7], [9]])
-
-
-def test_constant_targets_remain_finite():
-    operator = RangeDiscretizer().fit(np.full((10, 1), 3.5))
-    np.testing.assert_array_equal(operator.inverse_transform([[0]]), [[3.5]])
-
-
-def test_invalid_predicted_class_is_explicit_and_old_archives_still_work():
-    operator = RangeDiscretizer([2, 4]).fit([[0], [6]])
-    del operator._centers_
-    np.testing.assert_array_equal(operator.inverse_transform([[0], [1], [2]]), [[1], [3], [5]])
-    with pytest.raises(ValueError, match="use a classifier"):
-        operator.inverse_transform([[3.5]])
+def test_fixed_edges_have_no_fabricated_outer_centers():
+    operator = roles.RangeDiscretizer(edges=[2, 4]).fit([[0], [6]])
+    np.testing.assert_array_equal(operator.transform([[1], [2], [4], [6]]).ravel(), [0, 1, 2, 2])
+    assert not hasattr(operator, "inverse_transform")
 
 
 def test_integer_bins_honors_set_params_before_fitting():
-    operator = IntegerKBinsDiscretizer().set_params(n_bins=2)
+    operator = roles.IntegerKBinsDiscretizer(return_centers=True).set_params(n_bins=2)
     transformed = operator.fit_transform(np.arange(20).reshape(-1, 1))
     assert len(np.unique(transformed)) == 2

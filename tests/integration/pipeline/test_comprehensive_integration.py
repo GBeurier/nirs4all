@@ -21,7 +21,6 @@ from sklearn.svm import SVR
 from nirs4all.data import DatasetConfigs
 from nirs4all.data.predictions import Predictions
 from nirs4all.operators.transforms import SavitzkyGolay, StandardNormalVariate
-from nirs4all.operators.transforms.targets import RangeDiscretizer
 from nirs4all.pipeline import PipelineConfigs, PipelineRunner
 from nirs4all.visualization.predictions import PredictionAnalyzer
 from tests.fixtures.data_generators import TestDataManager
@@ -153,7 +152,7 @@ class TestNirs4allIntegration:
             StandardScaler(),
             {"feature_augmentation": [Gaussian, StandardNormalVariate]},
             ShuffleSplit(n_splits=1, test_size=0.25, random_state=42),
-            {"y_processing": RangeDiscretizer([15, 25, 35, 45])},  # Convert continuous to categories
+            {"y_processing": roles.RangeDiscretizer(edges=[15, 25, 35, 45])},  # Convert continuous to categories
             {"model": RandomForestClassifier(max_depth=5, random_state=42)},
         ]
 

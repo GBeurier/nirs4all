@@ -6,6 +6,7 @@ from copy import deepcopy
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
+from n4m import roles
 from sklearn.preprocessing import FunctionTransformer
 
 from nirs4all.data._targets.converters import NumericConverter
@@ -20,15 +21,16 @@ if TYPE_CHECKING:
 def _metric_task_type(transformer: CategoricalTargetTransform) -> str:
     from sklearn.preprocessing import KBinsDiscretizer
 
-    from nirs4all.operators.transforms.targets import IntegerKBinsDiscretizer, RangeDiscretizer
 
     operator = transformer.transformer
     while isinstance(getattr(operator, "steps", None), (list, tuple)) and operator.steps:
         operator = operator.steps[-1][1]
-    if isinstance(operator, RangeDiscretizer):
-        count = operator.n_bins
+    if isinstance(operator, roles.RangeDiscretizer):
+        count = len(operator.edges) + 1
+    elif isinstance(operator, roles.IntegerKBinsDiscretizer):
+        count = int(operator.fit_result_["bin_offsets"][-1])
     else:
-        member = operator.discretizer if isinstance(operator, IntegerKBinsDiscretizer) else operator
+        member = operator
         if not isinstance(member, KBinsDiscretizer) or not hasattr(member, "n_bins_"):
             raise ValueError("categorical scoring requires a captured fitted class vocabulary")
         count = int(np.max(member.n_bins_))

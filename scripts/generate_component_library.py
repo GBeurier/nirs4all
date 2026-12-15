@@ -184,8 +184,8 @@ CLASS_PATHS: dict[str, str] = {
     "kbins_stratified": "nirs4all.operators.splitters.splitters.KBinsStratifiedSplitter",
 
     # Target transforms
-    "integer_kbins_discretizer": "nirs4all.operators.transforms.targets.IntegerKBinsDiscretizer",
-    "range_discretizer": "nirs4all.operators.transforms.targets.RangeDiscretizer",
+    "integer_kbins_discretizer": "n4m:preprocessing.resampling.kbins_discretizer",
+    "range_discretizer": "n4m:preprocessing.resampling.range_discretizer",
 }
 
 FUNCTION_PATHS: dict[str, str] = {

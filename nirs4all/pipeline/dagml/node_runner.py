@@ -2136,7 +2136,26 @@ def run_model_node(
         # MULTI-TARGET (S0): resolve_targets returns a 2D (n, n_targets) block, so y_train is already 2D
         # — pass it through unraveled (PLSRegression(n_targets>1)/MultiOutputRegressor consume 2D y) and
         # scale per-column. SINGLE-TARGET stays 1D (byte-identical legacy reshape(-1,1).ravel()).
-        if y_train.ndim > 1 and y_train.shape[1] > 1:
+        from .methods_lane import _role
+
+        native_target = _role(y_transform)
+        if native_target is not None:
+            from n4m.roles import NativeEstimator
+            from nirs4all_core import N4mRolePipeline
+
+            from .methods_lane import native_params
+            from .methods_operands import USED_METHODS_STEP
+
+            if not _predicts_encoded_classes(model) or y_train.size != len(fit_ids):
+                raise ValueError("native target binning requires a single target and a classifier")
+            step = {"class": f"n4m:{native_target._method_id}", "params": native_params(native_target)}
+            target_column = y_train.reshape(-1, 1)
+            fitted = N4mRolePipeline.fit_recipe({"pipeline": [step]}, target_column, sample_ids=fit_ids)
+            USED_METHODS_STEP.set(True)
+            ((_, state, _),) = fitted.pipeline.export_states()
+            y_transform = NativeEstimator.from_n4me(state)
+            y_fit = fitted.transform(target_column).ravel()
+        elif y_train.ndim > 1 and y_train.shape[1] > 1:
             y_fit = y_transform.fit_transform(y_train) if y_transform is not None else y_train
         else:
             y_fit = y_transform.fit_transform(y_train.reshape(-1, 1)).ravel() if y_transform is not None else y_train

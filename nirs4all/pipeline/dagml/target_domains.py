@@ -14,9 +14,9 @@ from typing import Any
 
 import numpy as np
 import sklearn
+from n4m import roles
 from sklearn.preprocessing import KBinsDiscretizer
 
-from nirs4all.operators.transforms.targets import IntegerKBinsDiscretizer, RangeDiscretizer
 from nirs4all.pipeline.config.component_serialization import serialize_component
 
 from .errors import DagMlUnsupported
@@ -77,18 +77,16 @@ def bin_domain_recipe(transformer: Any) -> dict[str, Any]:
     """Describe one supported mono-target bin recipe without fitting it."""
     transformer = _unwrapped(transformer)
     from nirs4all import __version__
-    if isinstance(transformer, RangeDiscretizer):
-        if not isinstance(transformer.bins, Integral) or isinstance(transformer.bins, bool) or transformer.bins < 2:
-            raise DagMlUnsupported("fold-local learned RangeDiscretizer requires an integer bin count >= 2")
-        count = int(transformer.bins)
-    elif isinstance(transformer, (IntegerKBinsDiscretizer, KBinsDiscretizer)):
+    if isinstance(transformer, roles.IntegerKBinsDiscretizer) and not transformer.return_centers:
+        raise DagMlUnsupported("fold-local native target bins require return_centers=True")
+    if isinstance(transformer, (roles.IntegerKBinsDiscretizer, KBinsDiscretizer)):
         if (transformer.encode != "ordinal" or transformer.strategy not in {"uniform", "quantile"}
                 or not isinstance(transformer.n_bins, Integral) or isinstance(transformer.n_bins, bool)
                 or transformer.n_bins < 2):
             raise DagMlUnsupported("fold-local target binning requires one ordinal uniform/quantile recipe with >= 2 bins")
         count = int(transformer.n_bins)
     else:
-        raise DagMlUnsupported("fold-local targets require one direct RangeDiscretizer or ordinal KBinsDiscretizer")
+        raise DagMlUnsupported("fold-local targets require one direct ordinal KBinsDiscretizer")
     recipe = {
         "schema_version": 1,
         "operator": serialize_component(transformer),
@@ -122,14 +120,16 @@ def fitted_bin_domain(transformer: Any, fit_sample_ids: list[str], policy: dict[
         raise ValueError("fitted target recipe disagrees with the native target-domain policy")
     if not fit_sample_ids or len(set(fit_sample_ids)) != len(fit_sample_ids) or not all(isinstance(key, str) and key for key in fit_sample_ids):
         raise ValueError("target-domain fit cohort must contain nonempty unique sample IDs")
-    if isinstance(transformer, RangeDiscretizer):
-        if not hasattr(transformer, "_centers_"):
-            raise ValueError("target-domain provenance requires a fitted RangeDiscretizer")
-        boundaries = np.asarray(transformer._bins_array, dtype=float)
-        actual_bins = transformer.n_bins
-        state = {"cut_points": boundaries.tolist(), "intervals": "left_closed_right_open; unbounded outer intervals"}
+    if isinstance(transformer, roles.IntegerKBinsDiscretizer):
+        result = transformer.fit_result_
+        if result is None or len(result["bin_offsets"]) != 2:
+            raise ValueError("target-domain provenance requires one fitted target feature")
+        actual_bins = int(result["bin_offsets"][1])
+        # Centers alone cannot identify cut points. Preserve the complete fitted map.
+        boundaries = np.asarray(result["bin_centers"], dtype=float)
+        state = {"n4me_hex": transformer.to_n4me().hex(), "bin_centers": boundaries.ravel().tolist()}
     else:
-        member = transformer.discretizer if isinstance(transformer, IntegerKBinsDiscretizer) else transformer
+        member = transformer
         if not hasattr(member, "bin_edges_") or len(member.bin_edges_) != 1:
             raise ValueError("target-domain provenance requires one fitted target feature")
         boundaries = np.asarray(member.bin_edges_[0], dtype=float)

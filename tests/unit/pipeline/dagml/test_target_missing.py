@@ -310,12 +310,11 @@ def test_successive_models_share_a_fold_file_with_held_out_samples(tmp_path) -> 
 def test_learned_target_bins_keep_their_protocol_with_prediction_rows(tmp_path) -> None:
     from sklearn.linear_model import LogisticRegression
 
-    from nirs4all.operators.transforms.targets import RangeDiscretizer
     from nirs4all.pipeline.dagml.target_domains import fold_local_domains_available
 
     if not fold_local_domains_available():
         pytest.skip("native fold-local target domains schema v1 unavailable")
-    result = nirs4all.run([{"y_processing": RangeDiscretizer(2)}, KFold(3), LogisticRegression()],
+    result = nirs4all.run([{"y_processing": roles.IntegerKBinsDiscretizer(n_bins=2, strategy="uniform", return_centers=True)}, KFold(3), LogisticRegression()],
                           _dataset(_features(), _regression_targets()), verbose=0, save_artifacts=True,
                           save_charts=False, workspace_path=tmp_path / "workspace")
 

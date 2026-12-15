@@ -1,16 +1,15 @@
 """Real native learned-bin CV uses partition domains and macrofold selection."""
 
-from copy import deepcopy
-
 import numpy as np
 import pytest
+from n4m import roles
+from nirs4all_core import N4mRolePipeline
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import balanced_accuracy_score
 from sklearn.model_selection import KFold
 from sklearn.preprocessing import KBinsDiscretizer
 
 import nirs4all
-from nirs4all.operators.transforms.targets import IntegerKBinsDiscretizer, RangeDiscretizer
 from nirs4all.pipeline.dagml.errors import DagMlUnsupported
 from nirs4all.pipeline.dagml.target_capture import validate_classification_target_domains
 from nirs4all.pipeline.dagml.target_domains import fold_local_domains_available
@@ -24,16 +23,17 @@ def test_learned_cv_native_scores_domains_and_archive_replay(mode, n_bins, monke
     x = np.random.default_rng(29).normal(size=(48, 6))
     y = 3 * x[:, 0] + .1 * x[:, 1]
     source = y.copy()
-    operator = RangeDiscretizer(n_bins) if mode == "range" else IntegerKBinsDiscretizer(n_bins=n_bins, strategy=mode, encode="ordinal")
+    operator = roles.IntegerKBinsDiscretizer(n_bins=n_bins, strategy="uniform", return_centers=True) if mode == "range" else roles.IntegerKBinsDiscretizer(return_centers=True, n_bins=n_bins, strategy=mode, encode="ordinal")
     fitted = []
-    original_fit = type(operator).fit
 
-    def observe_fit(self, values, *args, **kwargs):
-        result = original_fit(self, values, *args, **kwargs)
-        fitted.append((np.asarray(values).reshape(-1).copy(), deepcopy(self)))
+    original_fit = N4mRolePipeline.fit_recipe
+
+    def observe_fit(recipe, values, *args, **kwargs):
+        result = original_fit(recipe, values, *args, **kwargs)
+        fitted.append((np.asarray(values).reshape(-1).copy(), result))
         return result
 
-    monkeypatch.setattr(type(operator), "fit", observe_fit)
+    monkeypatch.setattr(N4mRolePipeline, "fit_recipe", observe_fit)
     splitter = KFold(3, shuffle=True, random_state=7)
     result = nirs4all.run([{"y_processing": operator}, splitter, LogisticRegression()],
                          {"x_train": x[:36], "y_train": y[:36], "x_test": x[36:], "y_test": y[36:]},
@@ -77,7 +77,7 @@ def test_learned_cv_native_scores_domains_and_archive_replay(mode, n_bins, monke
     assert result.best["task_type"] == "classification"
     archive = tmp_path / f"{mode}.n4a"
     result.export(archive)
-    monkeypatch.setattr(type(operator), "fit", lambda *args, **kwargs: pytest.fail("PREDICT refitted bins"))
+    monkeypatch.setattr(N4mRolePipeline, "fit_recipe", lambda *args, **kwargs: pytest.fail("PREDICT refitted bins"))
     predicted = nirs4all.predict(archive, x[36:], verbose=0)
     np.testing.assert_array_equal(np.asarray(predicted.y_pred).reshape(-1), result._dagml_refit_artifacts[0]["estimator"].predict(x[36:]))
     assert predicted.metadata["target_domain"] == transform.target_domain_
@@ -95,7 +95,7 @@ def test_learned_cv_refuses_unqualified_refit_strategy_before_fitting(refit, top
     monkeypatch.setattr("nirs4all.pipeline.dagml.target_domains.fold_local_domains_available", lambda: True)
     with pytest.raises(DagMlUnsupported, match="partition-scoped target domains"):
         validate_classification_target_domains(
-            [{"y_processing": RangeDiscretizer(2)}, KFold(3), LogisticRegression()], refit=refit, refit_top_k=top_k)
+            [{"y_processing": roles.IntegerKBinsDiscretizer(n_bins=2, strategy="uniform", return_centers=True)}, KFold(3), LogisticRegression()], refit=refit, refit_top_k=top_k)
 
 
 @pytest.mark.skipif(not fold_local_domains_available(), reason="native fold-local target domains schema v1 unavailable")

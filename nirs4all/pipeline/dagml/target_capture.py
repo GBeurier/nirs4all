@@ -11,7 +11,10 @@ from __future__ import annotations
 from typing import Any
 
 import numpy as np
+from n4m import roles
 from sklearn.base import BaseEstimator, TransformerMixin
+
+from .errors import DagMlUnsupported
 
 
 class CapturedTargetTransform(TransformerMixin, BaseEstimator):
@@ -125,13 +128,14 @@ def has_categorical_target_output(transformer: Any) -> bool:
     """Recognize owner-defined ordinal binning, including composed target chains."""
     from sklearn.preprocessing import KBinsDiscretizer
 
-    from nirs4all.operators.transforms.targets import IntegerKBinsDiscretizer, RangeDiscretizer
 
     if isinstance(transformer, CategoricalTargetTransform):
         return True
-    if isinstance(transformer, RangeDiscretizer):
+    if isinstance(transformer, roles.RangeDiscretizer):
         return True
-    if isinstance(transformer, (KBinsDiscretizer, IntegerKBinsDiscretizer)):
+    if isinstance(transformer, roles.IntegerKBinsDiscretizer) and not transformer.return_centers:
+        raise DagMlUnsupported("categorical target binning needs return_centers=True to preserve the fitted class domain")
+    if isinstance(transformer, (KBinsDiscretizer, roles.IntegerKBinsDiscretizer)):
         return bool(transformer.encode == "ordinal")
     steps = getattr(transformer, "steps", None)
     if isinstance(steps, (list, tuple)) and steps:
@@ -188,7 +192,6 @@ def pipeline_task_type(pipeline: list[Any], fallback: str) -> str:
 
     from nirs4all.pipeline.config.component_serialization import deserialize_component
 
-    from .errors import DagMlUnsupported
     from .public_normalization import normalize_model_steps
 
     if "classif" in fallback.lower():
@@ -251,12 +254,9 @@ def validate_classification_target_domains(pipeline: list[Any], *, refit: bool =
     cut points also define one domain across CV folds. Learned fold maps require
     a native target-domain-aware selection/aggregation contract.
     """
-    from numbers import Integral
 
-    from nirs4all.operators.transforms.targets import RangeDiscretizer
     from nirs4all.pipeline.config.component_serialization import deserialize_component
 
-    from .errors import DagMlUnsupported
     from .steps import _split_pipeline
 
     _, splitter = _split_pipeline(pipeline)
@@ -276,8 +276,7 @@ def validate_classification_target_domains(pipeline: list[Any], *, refit: bool =
                 "Classification target binning requires one top-level y_processing transform with categorical output; "
                 "branch-local, repeated and post-binning continuous target transforms do not declare one class domain."
             )
-        fixed_domain = (len(target_steps) == 1 and isinstance(transformer, RangeDiscretizer)
-                and not isinstance(transformer.bins, Integral)
+        fixed_domain = (len(target_steps) == 1 and isinstance(transformer, roles.RangeDiscretizer)
                 and top_level)
         if fixed_domain:
             continue

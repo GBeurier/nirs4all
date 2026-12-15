@@ -28,7 +28,6 @@ from .sequence import SequenceSummary
 
 # Common shorthand aliases used throughout docs, examples, and README
 SNV = StandardNormalVariate
-from .targets import IntegerKBinsDiscretizer, RangeDiscretizer
 
 __all__ = [
     "ExtendedMultiplicativeScatterCorrection",
@@ -73,8 +72,6 @@ __all__ = [
     # Orthogonalization
 
     # Targets / discretizers
-    "IntegerKBinsDiscretizer",
-    "RangeDiscretizer",
 
     # Preset sets and helpers
     "id_preprocessing",

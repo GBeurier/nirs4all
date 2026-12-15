@@ -2,6 +2,7 @@
 
 import numpy as np
 import pytest
+from n4m import roles
 from sklearn.preprocessing import StandardScaler
 
 from nirs4all.data.targets import Targets
@@ -210,7 +211,6 @@ class TestTargetsRefactoredIntegration:
     def test_task_type_update_on_discretization(self):
         """Test that task type is updated when processed targets change the task nature."""
         from nirs4all.core.task_type import TaskType
-        from nirs4all.operators.transforms.targets import RangeDiscretizer
 
         # Start with regression data
         values = np.array([10.5, 15.2, 22.8, 28.3, 35.1, 42.9, 48.7])
@@ -221,7 +221,7 @@ class TestTargetsRefactoredIntegration:
         assert targets._task_type == TaskType.REGRESSION
 
         # Apply discretization to convert to classification
-        discretizer = RangeDiscretizer([15, 25, 35, 45])
+        discretizer = roles.RangeDiscretizer(edges=[15, 25, 35, 45])
         numeric_data = targets.get_targets("numeric")
         discretized = discretizer.fit_transform(numeric_data.reshape(-1, 1)).ravel()
 

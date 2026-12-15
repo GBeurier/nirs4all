@@ -79,6 +79,13 @@ def route_operator(
         fqn = operator_ref
     else:
         raise ValueError(f"unsupported operator_kind {operator_kind!r}")
+    if operator_kind == "y_transform" and fqn.startswith("n4m.roles."):
+        from .target_capture import has_categorical_target_output
+
+        # The model callback binds this declaration to its fit IDs through Core.
+        declaration = _import_class(fqn)(**merged)
+        if has_categorical_target_output(declaration):
+            return declaration
     if fqn.startswith(("n4m.roles.", "n4m.feature_selection.", "nirs4all.operators.methods.")):
         raise ValueError(f"{fqn} requires a Core Methods controller")
     cls = _import_class(fqn)
