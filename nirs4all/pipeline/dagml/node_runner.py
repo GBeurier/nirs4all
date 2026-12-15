@@ -247,6 +247,7 @@ def _coordinate_chain(steps: list[Any], axes: list[tuple[str, ...] | None] | Non
     """Prepare a source's required-coordinate transforms in pipeline order."""
     from n4m import roles
 
+    from .methods_lane import _role
     from .steps import _needs_wavelength_injection
 
     if not axes:
@@ -260,8 +261,9 @@ def _coordinate_chain(steps: list[Any], axes: list[tuple[str, ...] | None] | Non
     for step in steps:
         if current is None and _needs_wavelength_injection(step):
             raise ValueError(f"wavelength-aware transform requires coordinates for source {source_index}")
-        if _needs_wavelength_injection(step) or isinstance(step, (roles.NativeSelector, roles.NativeTransformer)):
-            prepared.append(_CoordinateTransform(step, current or (), source_index))
+        role = _role(step)
+        if _needs_wavelength_injection(step) or isinstance(role, (roles.NativeSelector, roles.NativeTransformer)):
+            prepared.append(_CoordinateTransform(role if role is not None else step, current or (), source_index))
         else:
             prepared.append(step)
         current = _axis_after_step(step, current, source_index)

@@ -60,7 +60,7 @@ def test_model_uses_source_widths(dataset: SpectroDataset) -> None:
 
 
 def test_groups_follow_fit_order(dataset: SpectroDataset) -> None:
-    inputs = n4m_fit_inputs(roles.EPO(differences="design"), dataset, [4, 0, 5], ExecutionContext())
+    inputs = n4m_fit_inputs(roles.EPO(), dataset, [4, 0, 5], ExecutionContext())
     np.testing.assert_array_equal(inputs["groups"], [0, 1, 0])
     assert "external_parameter" not in inputs
 
@@ -94,7 +94,7 @@ def test_declared_target_partition(dataset: SpectroDataset) -> None:
 
 def test_external_parameter_from_metadata(dataset: SpectroDataset) -> None:
     context = ExecutionContext(custom={"fit_inputs": {"external_parameter": "temperature"}})
-    inputs = n4m_fit_inputs(roles.EPO(differences="design"), dataset, [4, 1], context)
+    inputs = n4m_fit_inputs(roles.EPO(), dataset, [4, 1], context)
     np.testing.assert_array_equal(inputs["external_parameter"], [29, 34])
 
 
@@ -290,7 +290,7 @@ def test_sample_augmentation_fit_rows_include_children(monkeypatch, sequential) 
     execute = controller._execute_for_sample_augmentation_sequential if sequential else controller._execute_for_sample_augmentation
     execute(roles.SNV(), data, context, RuntimeContext(), "train", None, None, declared_inputs={})
     np.testing.assert_array_equal(ids, np.arange(26))
-    np.testing.assert_array_equal(n4m_fit_inputs(roles.EPO(differences="design"), data, [24, 25, 0], context)["groups"], [0, 1, 0])
+    np.testing.assert_array_equal(n4m_fit_inputs(roles.EPO(), data, [24, 25, 0], context)["groups"], [0, 1, 0])
     context.custom["fit_inputs"] = {"fold_ids": "pipeline"}
     np.testing.assert_array_equal(n4m_fit_inputs(roles.SPA(), data, [24, 25, 0], context)["fold_ids"], [0, 1, 0])
 
