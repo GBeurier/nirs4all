@@ -73,6 +73,7 @@ def test_distinct_source_concat_lowering_assembles_three_sources_once(tmp_path):
     import joblib
     from sklearn.base import clone
 
+    from nirs4all.pipeline.dagml.methods_operands import bind_branch_transform
     from nirs4all.pipeline.dagml.node_runner import _SourceConcatEstimator
     from nirs4all.pipeline.dagml.run_paths import _source_preprocessing_metadata
 
@@ -84,11 +85,11 @@ def test_distinct_source_concat_lowering_assembles_three_sources_once(tmp_path):
     metadata = _source_preprocessing_metadata(source_steps, {"source_order": names, "source_ids": ["src0", "src1", "src2"]})
     assert [source["source_name"] for source in metadata["sources"]] == names
     assert [source["source_index"] for source in metadata["sources"]] == [0, 1, 2]
-    templates = [source_steps[name] for name in names]
+    templates = [[bind_branch_transform(step) for step in source_steps[name]] for name in names]
     train, test = [block[:36] for block in blocks], [block[36:] for block in blocks]
     fitted = _SourceConcatEstimator(Ridge(5.0), templates,
                                     preserve_legacy_sources_after_merge=metadata["preserve_legacy_sources_after_merge"]).fit(train, target[:36])
-    transforms = [clone(steps[0]).fit(block) for steps, block in zip(templates, train, strict=True)]
+    transforms = [clone(source_steps[name][0]).fit(block) for name, block in zip(names, train, strict=True)]
     processed_train = [transform.transform(block) for transform, block in zip(transforms, train, strict=True)]
     processed_test = [transform.transform(block) for transform, block in zip(transforms, test, strict=True)]
     expected_train, expected_test = np.hstack(processed_train), np.hstack(processed_test)
@@ -153,8 +154,8 @@ def test_distinct_source_final_captures_upstream_prefix_and_cold_replay(tmp_path
 import pathlib,sys,numpy as np
 from sklearn.linear_model import Ridge
 from sklearn.preprocessing import MinMaxScaler
-from n4m.roles import FirstDerivative
-from nirs4all.operators.transforms import StandardNormalVariate, MultiplicativeScatterCorrection
+from n4m.roles import FirstDerivative, MSC
+from nirs4all.operators.transforms import StandardNormalVariate
 from nirs4all.pipeline.storage import WorkspaceStore
 from nirs4all.pipeline.bundle import BundleLoader
 blocked=pathlib.Path(sys.argv[1]).resolve()
@@ -165,7 +166,7 @@ def audit(event,args):
 sys.addaudithook(audit)
 def refuse(*args,**kwargs):raise AssertionError('Replay attempted fit or workspace construction')
 WorkspaceStore.__init__=refuse
-for cls in (Ridge,MinMaxScaler,StandardNormalVariate,MultiplicativeScatterCorrection,FirstDerivative):cls.fit=refuse
+for cls in (Ridge,MinMaxScaler,StandardNormalVariate,MSC,FirstDerivative):cls.fit=refuse
 values=np.load(sys.argv[3])
 with BundleLoader(sys.argv[2]) as loader:
     np.testing.assert_allclose(np.asarray(loader.predict(values['X'])).ravel(),values['expected'],rtol=1e-5,atol=1e-8)

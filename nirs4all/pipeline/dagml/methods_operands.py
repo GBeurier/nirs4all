@@ -198,10 +198,10 @@ class PreprocessingPipeline(TransformerMixin, BaseEstimator):
 
 
 def bind_branch_transform(step: Any, *, feature_union: bool = False) -> Any:
-    """Bind fixed Methods recipes embedded in a host branch or feature union.
+    """Bind self-contained Methods recipes in a host branch or feature union.
 
     DAG owns the enclosing task and its training view. Core owns the native
-    recipe and replay. Stateful roles need a dedicated Methods data edge.
+    recipe and replay. Additional operands need a Methods data edge.
     """
     from nirs4all.pipeline.config.component_serialization import _methods_descriptor
 
@@ -211,8 +211,9 @@ def bind_branch_transform(step: Any, *, feature_union: bool = False) -> Any:
     if role is None:
         return step
     descriptor = _methods_descriptor(role)
-    if (not descriptor or descriptor["state_format"] != "width" or descriptor["roles"] != ["transformer"]
+    if (not descriptor or descriptor["roles"] != ["transformer"] or "serializable" not in descriptor["capabilities"]
+            or any(value == "required" for value in role.input_requirements().values())
             or (not feature_union and "column_aligned" not in descriptor["capabilities"])):
-        raise ValueError("Nested feature branches require fixed column-aligned Methods transforms")
+        raise ValueError("Nested feature branches require serializable Methods transforms with no additional required operands and aligned columns")
     recipe = [{"class": f"n4m:{role._method_id}", "params": native_params(role)}]
     return PreprocessingPipeline(role._method_id, recipe)
