@@ -12,6 +12,7 @@ import numpy as np
 import optuna
 import pytest
 from n4m import roles
+from nirs4all_core import N4mRolePipeline
 from sklearn.linear_model import Ridge
 from sklearn.model_selection import KFold
 from sklearn.preprocessing import StandardScaler
@@ -73,7 +74,7 @@ def _capture_inner(monkeypatch: pytest.MonkeyPatch, original: SpectroDataset, ra
     active: list[dict[str, Any]] = []
     search = host_finetune.run_scoped_finetune
     native = dag_ml.run_host_hpo_search_in_process
-    fit = roles.Resampler.fit
+    fit = N4mRolePipeline.fit_recipe
 
     def record_search(*args: Any, **kwargs: Any) -> Any:
         scoped = kwargs["scoped_dataset"]
@@ -116,20 +117,22 @@ def _capture_inner(monkeypatch: pytest.MonkeyPatch, original: SpectroDataset, ra
             capture["native"].append(copy.deepcopy(envelope))
         return native(*args, **kwargs)
 
-    def record_fit(self: roles.Resampler, X: Any, y: Any = None, wavelengths: Any = None) -> Any:
+    def record_fit(recipe: Any, X: Any, *args: Any, **kwargs: Any) -> Any:
         if active:
             capture = active[-1]
-            np.testing.assert_allclose(wavelengths, axes[capture["source"]], rtol=1e-12, atol=1e-10)
+            np.testing.assert_allclose(kwargs["axis"], axes[capture["source"]], rtol=1e-12, atol=1e-10)
             rows = frozenset(int(value) for value in np.asarray(X)[:, 0])
             assert rows in capture["expected"], "inner Resampler received validation/test rows or outer-fitted features"
             assert len(rows) < len(capture["rows"])
             capture["fits"].append(rows)
-            capture["instances"].append(self)
-        return fit(self, X, y, wavelengths=wavelengths)
+        fitted = fit(recipe, X, *args, **kwargs)
+        if active:
+            capture["instances"].append(fitted)
+        return fitted
 
     monkeypatch.setattr(host_finetune, "run_scoped_finetune", record_search)
     monkeypatch.setattr(dag_ml, "run_host_hpo_search_in_process", record_native)
-    monkeypatch.setattr(roles.Resampler, "fit", record_fit)
+    monkeypatch.setattr(N4mRolePipeline, "fit_recipe", staticmethod(record_fit))
     return captures
 
 
@@ -152,7 +155,7 @@ def _check_and_replay(result: Any, captures: list[dict[str, Any]], dataset: Spec
     expected = nirs4all.predict(archive, dataset, engine="dag-ml").y_pred
     result.close()
     shutil.rmtree(tmp_path / "workspace")
-    monkeypatch.setattr(roles.Resampler, "fit", lambda *a, **k: pytest.fail("archive prediction fit a Resampler"))
+    monkeypatch.setattr(N4mRolePipeline, "fit_recipe", lambda *a, **k: pytest.fail("archive prediction fitted a native recipe"))
     monkeypatch.setattr(Ridge, "fit", lambda *a, **k: pytest.fail("archive prediction fit a model"))
     monkeypatch.setattr(host_finetune, "run_scoped_finetune", lambda *a, **k: pytest.fail("archive prediction opened local HPO"))
     np.testing.assert_array_equal(nirs4all.predict(archive, dataset, engine="dag-ml").y_pred, expected)
@@ -193,7 +196,7 @@ def test_scalar_local_resume_changed_coordinates_refuses_before_fit_in_same_stud
     scopes: list[dict[str, Any]] = []
     active: list[bool] = []
     search = host_finetune.run_scoped_finetune
-    fit = roles.Resampler.fit
+    fit = N4mRolePipeline.fit_recipe
 
     def record_search(*args: Any, **kwargs: Any) -> Any:
         scopes.append(copy.deepcopy(kwargs["scope"]))
@@ -203,11 +206,11 @@ def test_scalar_local_resume_changed_coordinates_refuses_before_fit_in_same_stud
         finally:
             active.pop()
 
-    def forbid_inner_fit(self: roles.Resampler, *args: Any, **kwargs: Any) -> Any:
+    def forbid_inner_fit(*args: Any, **kwargs: Any) -> Any:
         # Outer preprocessing precedes the model's local search; only a fresh
         # inner candidate fit would violate native resume preflight here.
         assert not active, "incompatible axis resume fit inner preprocessing"
-        return fit(self, *args, **kwargs)
+        return fit(*args, **kwargs)
 
     monkeypatch.setattr(host_finetune, "run_scoped_finetune", record_search)
     dataset, _, _ = _spectral_data()
@@ -219,7 +222,7 @@ def test_scalar_local_resume_changed_coordinates_refuses_before_fit_in_same_stud
     original_scopes = copy.deepcopy(scopes)
     scopes.clear()
     changed, _, _ = _spectral_data(shift=3.0)
-    monkeypatch.setattr(roles.Resampler, "fit", forbid_inner_fit)
+    monkeypatch.setattr(N4mRolePipeline, "fit_recipe", staticmethod(forbid_inner_fit))
     monkeypatch.setattr(Ridge, "fit", lambda *a, **k: pytest.fail("incompatible axis resume fit a model"))
     with pytest.raises(Exception, match="host HPO checkpoint objective/graph/controller/data/fold binding mismatch"):
         _run(_pipeline("optuna", durable={**durable, "resume": True, "n_trials": 2}), changed, tmp_path / "rejected")

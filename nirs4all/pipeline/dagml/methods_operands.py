@@ -210,6 +210,11 @@ def bind_branch_transform(step: Any, *, feature_union: bool = False) -> Any:
     role = _role(step)
     if role is None:
         return step
+    from .steps import _needs_wavelength_injection
+
+    # Source-local DAG tasks supply their own axis to Core at fit time.
+    if _needs_wavelength_injection(role):
+        return step
     descriptor = _methods_descriptor(role)
     if (not descriptor or descriptor["roles"] != ["transformer"] or "serializable" not in descriptor["capabilities"]
             or any(value == "required" for value in role.input_requirements().values())

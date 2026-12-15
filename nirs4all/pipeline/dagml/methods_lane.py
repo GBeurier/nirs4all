@@ -263,8 +263,12 @@ def run_cv_refit_lane(
     declarations = [step.get("fit_inputs", {}) if isinstance(step, dict) else {} for step in steps]
     if any(values and role is None for values, role in zip(declarations, roles, strict=True)):
         raise ValueError("fit_inputs requires a Methods node")
-    # Bind source-local transforms before feature concatenation.
-    if (spectro.n_sources > 1 and any(role is not None for role in roles)
+    # A host search must rebuild physical grids on each inner training view.
+    # Route those declarations through the same source-local DAG tasks as
+    # multi-source prefixes. Each task gives Core the raw columns and axis.
+    local_axis_search = (any(isinstance(step, dict) and step.get("finetune_params") for step in steps)
+                         and any(_needs_wavelength_injection(role) for role in roles))
+    if ((spectro.n_sources > 1 or local_axis_search) and any(role is not None for role in roles)
             and all(role is None or isinstance(role, (NativeSelector, NativeTransformer)) or requires_blocks(role) for role in roles)):
         if any(declarations):
             raise ValueError("Source-local axes come from the individual source headers")
