@@ -173,7 +173,7 @@ Use generated roles in sample_augmentation. Map random_state to seed and retain 
 
 | Removed SDK class | Methods ID | Parameter migration |
 | --- | --- | --- |
-| `GaussianAdditiveNoise` | `augmentation.noise.gaussian_noise` | Keep sigma. Use smoothing_kernel_width=0 for no smoothing, otherwise specify Gaussian sigma in channels. |
+| `GaussianAdditiveNoise` | `augmentation.noise.gaussian_noise` | Keep sigma. Map old smoothing_kernel_width ≤1 to zero. For larger widths pass the old value divided by six as Gaussian sigma in channels. |
 | `MultiplicativeNoise` | `augmentation.noise.multiplicative_noise` | Set sigma_gain=0.05 for the previous default. Keep per_wavelength. |
 | `SpikeNoise` | `augmentation.noise.spike_noise` | Split n_spikes_range and amplitude_range into min/max pairs. Batch scope now shares draws. |
 | `HeteroscedasticNoiseAugmenter` | `augmentation.noise.hetero_noise` | Keep noise_base. Set noise_signal_dep=0.005 for the previous default. |
@@ -272,7 +272,7 @@ Use the native single-chain CARS and Monte Carlo UVE algorithms. Sampling and ra
 | Removed SDK class | Methods ID | Parameter migration |
 | --- | --- | --- |
 | `CARS` | `selection.cars` | n_sampling_runs→n_runs, cv_folds→n_folds, subset_ratio→fit_samples_ratio, random_state→seed. Set end ratio 0.1 and fit fraction 0.8 explicitly. |
-| `MCUVE` | `selection.uve` | Use resampling="monte_carlo", n_iterations→n_runs, subset_ratio→ratio, random_state→noise_seed. Drop n_noise_variables. Monte Carlo UVE uses stability across draws of real variables. Use threshold_percentile or stability_threshold and set min_features for the next operation. |
+| `MCUVE` | `selection.uve` | Use resampling="monte_carlo", n_iterations→n_runs, subset_ratio→ratio, random_state→noise_seed. Drop n_noise_variables. Monte Carlo UVE generates one artificial variable per input column and compares coefficient stability with this noise distribution. Use threshold_percentile or stability_threshold and set min_features for the next operation. |
 
 ### Methods 1.9 migration for filters
 

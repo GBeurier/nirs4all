@@ -46,7 +46,8 @@ cars = roles.CARS(
     n_variables_ratio_end=0.2, n_folds=5, seed=42,
 )
 
-# Monte Carlo UVE estimates coefficient stability across subsamples.
+# Monte Carlo UVE compares coefficient stability with the 99th
+# percentile for artificial noise variables across subsamples.
 # Keep at least as many variables as the following PLS model needs.
 mcuve = roles.UVE(
     resampling="monte_carlo", ratio=0.8, n_components=rank, n_runs=20,
