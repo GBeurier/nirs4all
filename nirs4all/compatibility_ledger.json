@@ -250,10 +250,12 @@
   "expected_refusal": [
     {
       "case": "branch_separation_by_filter",
+      "owner_lane": "L5",
       "reason": "Distinct SNV and MSC branches require the prediction target to choose a route. A shared chain can run without this information."
     },
     {
       "case": "branch_separation_by_tag",
+      "owner_lane": "L5",
       "reason": "A tag computed from Y cannot select different preprocessing chains on validation or future observations."
     }
   ],
