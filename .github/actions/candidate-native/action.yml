@@ -8,7 +8,7 @@ runs:
       uses: actions/checkout@v6
       with:
         repository: GBeurier/nirs4all-methods
-        ref: dced3518562ebd373ca57325e153b8ac0e4db6e6
+        ref: e0dfe814303e3a33924ca7bc81d82e3ef270f465
         path: nirs4all-methods-src
 
     - name: Checkout qualified DAG source
@@ -72,8 +72,8 @@ runs:
         assert Path(nirs4all.__file__).resolve() == workspace / 'nirs4all/__init__.py'
         assert Path(n4m.__file__).resolve() == methods / 'bindings/python/src/n4m/__init__.py'
         assert Path(n4m.library_path()).resolve() == library.resolve()
-        assert library.is_file() and n4m.abi_version() == (2, 29, 0)
-        assert n4m.version() == '1.7.0+abi.2.29.0', n4m.version()
+        assert library.is_file() and n4m.abi_version() == (2, 31, 0)
+        assert n4m.version() == '1.9.0+abi.2.31.0', n4m.version()
         assert callable(n4m.MultimodalPipeline)
         assert callable(RolePipeline.close)
         assert callable(n4m.MultimodalClassifierPipeline)

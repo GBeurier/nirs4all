@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [1.7.0] — 2026-12-13
 
+### Methods 1.9
+
+- Target Methods 1.9 (ABI 2.31). Fresh fits use the corrected three-channel
+  AsLS penalty, explicit unclipped absorbance and requested spline degrees.
+  Refit migrated recipes and compare results before reusing prior scores.
+
 ### Breaking changes to augmentation and splitting
 
 The following Python classes and their re-exports have been removed.

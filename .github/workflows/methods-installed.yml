@@ -18,7 +18,7 @@ name: Methods installed package ABI
       methods_package:
         description: Package spec to install for nirs4all-methods
         required: false
-        default: nirs4all-methods>=1.7,<1.8
+        default: nirs4all-methods>=1.9,<1.10
 jobs:
   n4m-binding:
     runs-on: ubuntu-22.04
@@ -36,7 +36,7 @@ jobs:
         python -m pip install dist/*.whl
     - name: Install qualified DAG-ML and nirs4all-methods bindings
       env:
-        METHODS_PACKAGE: ${{ inputs.methods_package || 'nirs4all-methods>=1.7,<1.8' }}
+        METHODS_PACKAGE: ${{ inputs.methods_package || 'nirs4all-methods>=1.9,<1.10' }}
       run: python -m pip install "dag-ml>=0.10,<0.11" "$METHODS_PACKAGE"
     - name: Verify installed bindings and native ABI
       shell: bash
