@@ -110,10 +110,13 @@ def test_standard_snv_defaults_to_python_route(switch,monkeypatch: pytest.Monkey
     assert calls == []
 
 
-def test_callback_refuses_methods_operators():
+def test_transform_callback_accepts_transformers_and_refuses_classifier_only_roles():
     routing = _load_operator_routing()
+    from n4m import roles
+
+    assert isinstance(routing.route_operator("transform", "n4m.roles.SNV"), roles.NativeTransformer)
     with pytest.raises(ValueError, match="Core Methods controller"):
-        routing.route_operator("transform","n4m.roles.SNV")
+        routing.route_operator("transform", "n4m.roles.PLSDA")
 
 
 def test_pls_short_alias_stays_sklearn_until_methods_route_has_pipeline_parity(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:

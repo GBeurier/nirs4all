@@ -52,8 +52,9 @@ def test_partial_sources_match_explicit_present_row_encoders(multimodal_data, fu
         fused[present, :-1] = values
         fused[:, -1] = present
         encoded.append(fused * model.source_weights_.get(name, 1.0))
-    features = np.concatenate(encoded, axis=1) if fusion == "early" else encoded
-    reference = clone(model.model).fit(features, y)
+    features = np.concatenate(encoded, axis=1)
+    fit_inputs = {} if fusion == "early" else {"blocks": [block.shape[1] for block in encoded]}
+    reference = clone(model.model).fit(features, y, **fit_inputs)
     np.testing.assert_allclose(model.predict(raw, source_masks=masks), reference.predict(features))
     np.testing.assert_allclose(model.transformers_["nirs"].mean_, blocks[0][masks["nirs"]].mean(axis=0))
     for name in ("image", "temporal"):

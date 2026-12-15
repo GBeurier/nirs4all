@@ -1,24 +1,24 @@
 """Estimator tags must survive supported sklearn >= 1.6 dispatch."""
 
-import importlib
-
 import numpy as np
 import pytest
 from n4m import roles
 from sklearn.base import clone, is_classifier, is_regressor
 
+from nirs4all.operators.models.sklearn.fckpls import FCKPLS
+from nirs4all.operators.models.sklearn.oklmpls import OKLMPLS
+from nirs4all.operators.models.sklearn.tabpfn_nirs import TabPFNNIRSRegressor
 
-@pytest.mark.parametrize("module,name", [
-    ("simpls", "SIMPLS"), ("plsda", "PLSDA"), ("oplsda", "OPLSDA"), ("opls", "OPLS"),
-    ("mbpls", "MBPLS"), ("dipls", "DiPLS"), ("sparsepls", "SparsePLS"), ("lwpls", "LWPLS"),
-    ("ipls", "IntervalPLS"), ("robust_pls", "RobustPLS"), ("recursive_pls", "RecursivePLS"),
-    ("kopls", "KOPLS"), ("nlpls", "KernelPLS"), ("oklmpls", "OKLMPLS"), ("fckpls", "FCKPLS"),
-    ("tabpfn_nirs", "TabPFNNIRSRegressor"),
+
+@pytest.mark.parametrize("model", [
+    roles.PLSRegression(solver="simpls"), roles.PLSDA(), roles.OPLSDA(), roles.OPLS(),
+    roles.MBPLS(), roles.PLSRegression(solver="nipals", sparse_alpha=0.1), roles.LWPLS(n_neighbors=5),
+    roles.RobustPLS(), roles.ExponentialPLS(), roles.KOPLS(), roles.KernelPLS(),
+    roles.PLSRegression(solver="kernel_algorithm", kernel_variant="ikpls1"),
+    OKLMPLS(), FCKPLS(), TabPFNNIRSRegressor(),
 ])
-def test_estimator_dispatch_and_clone_preserve_kind(module, name):
-    cls = getattr(importlib.import_module(f"nirs4all.operators.models.sklearn.{module}"), name)
-    model = cls()
-    classifier = name in {"PLSDA", "OPLSDA"}
+def test_estimator_dispatch_and_clone_preserve_kind(model):
+    classifier = isinstance(model, (roles.PLSDA, roles.OPLSDA))
     for estimator in (model, clone(model)):
         assert is_classifier(estimator) is classifier
         assert is_regressor(estimator) is not classifier
