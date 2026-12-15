@@ -11,7 +11,6 @@ from sklearn.decomposition import PCA
 
 from nirs4all.operators.augmentation.native import as_augmenter
 from nirs4all.operators.data.repetition import RepetitionConfig
-from nirs4all.operators.filters.x_outlier import XOutlierFilter
 from nirs4all.pipeline.dagml.methods_operands import plan_split
 
 
@@ -141,9 +140,9 @@ def test_scatter_refuses_misaligned_reference():
 @pytest.mark.parametrize('method', ['mahalanobis', 'pca_residual', 'pca_leverage'])
 def test_outlier_statistical_defaults_are_preserved(method):
     X = np.random.default_rng(3).normal(size=(80, 5))
-    filt = XOutlierFilter(method=method, n_components=3).fit(X)
-    expected = np.sqrt(chi2.ppf(.975, 3)) if method == 'mahalanobis' else np.percentile(filt._distances_, 95)
-    assert filt.threshold_ == pytest.approx(expected)
+    filt = roles.XOutlierFilter(diagnostics=True, method=method, n_components=3).fit(X)
+    expected = np.sqrt(chi2.ppf(.975, 3)) if method == 'mahalanobis' else np.percentile(filt.fit_result_["scores"], 95)
+    assert filt.fit_result_["threshold"] == pytest.approx(expected)
 
 
 def test_sparse_bins_have_explicit_supported_input_limitation():

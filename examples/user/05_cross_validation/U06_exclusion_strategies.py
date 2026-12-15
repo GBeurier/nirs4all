@@ -27,6 +27,8 @@ Difficulty: ★★★★☆
 # Standard library imports
 import argparse
 
+from n4m import roles
+
 # Third-party imports
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.model_selection import ShuffleSplit
@@ -34,7 +36,8 @@ from sklearn.preprocessing import MinMaxScaler
 
 # NIRS4All imports
 import nirs4all
-from nirs4all.operators.filters import XOutlierFilter, YOutlierFilter
+from nirs4all.operators.filters import YOutlierFilter
+from nirs4all.operators.filters.native import NativeRoleFilter
 from nirs4all.operators.transforms import StandardNormalVariate as SNV
 
 # Parse command-line arguments
@@ -123,7 +126,7 @@ result_any = nirs4all.run(
         {
             "exclude": [
                 YOutlierFilter(method="iqr", threshold=1.5),
-                XOutlierFilter(method="pca_leverage"),
+                roles.XOutlierFilter(method="pca_leverage"),
             ],
             "mode": "any",  # Exclude if Y OR X is outlier
         },
@@ -167,7 +170,7 @@ result_all = nirs4all.run(
         {
             "exclude": [
                 YOutlierFilter(method="iqr", threshold=1.5),
-                XOutlierFilter(method="pca_leverage"),
+                roles.XOutlierFilter(method="pca_leverage"),
             ],
             "mode": "all",  # Exclude only if Y AND X are outliers
         },
@@ -223,7 +226,7 @@ result_x = nirs4all.run(
     pipeline=[
         MinMaxScaler(),
         ShuffleSplit(n_splits=3, test_size=0.2, random_state=42),
-        {"exclude": XOutlierFilter(method="pca_leverage")},
+        {"exclude": roles.XOutlierFilter(method="pca_leverage")},
         SNV(),
         {"model": PLSRegression(n_components=5)},
     ],
@@ -261,7 +264,7 @@ pipeline_combined = [
     {"tag": YOutlierFilter(method="iqr", threshold=1.5, tag_name="mild_y_outlier")},
 
     # Tag X outliers (for analysis)
-    {"tag": XOutlierFilter(method="pca_leverage", tag_name="x_outlier")},
+    {"tag": NativeRoleFilter(roles.XOutlierFilter(method="pca_leverage"), tag_name="x_outlier")},
 
     # Exclude only extreme Y outliers
     {"exclude": YOutlierFilter(method="iqr", threshold=3.0)},

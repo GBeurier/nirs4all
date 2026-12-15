@@ -15,6 +15,8 @@ engine run.
 
 from __future__ import annotations
 
+from n4m import roles
+
 from . import _marker_audit as M
 
 _ALLOWED = M.allowed_tolerance_bands()
@@ -58,8 +60,6 @@ def test_live_marker_policy_ledger_matches_enforcement() -> None:
 def test_registered_rng_sensitive_x_filters_are_seeded() -> None:
     from sklearn.decomposition import PCA, TruncatedSVD
 
-    from nirs4all.operators.filters import XOutlierFilter
-
     from ._registry import all_cases
 
     rng_sensitive_methods = {
@@ -83,9 +83,9 @@ def test_registered_rng_sensitive_x_filters_are_seeded() -> None:
         f"{case.name}:{node.method}"
         for case in all_cases()
         for node in iter_nodes(case.pipeline)
-        if isinstance(node, XOutlierFilter)
+        if isinstance(node, roles.XOutlierFilter)
         and node.method in rng_sensitive_methods
-        and node.random_state is None
+        and node.seed is None
     ]
 
     unseeded += [

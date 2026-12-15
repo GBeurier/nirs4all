@@ -19,7 +19,7 @@ from n4m import roles
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.model_selection import ShuffleSplit
 
-from nirs4all.operators.filters import XOutlierFilter, YOutlierFilter
+from nirs4all.operators.filters import YOutlierFilter
 from nirs4all.operators.transforms import StandardNormalVariate as SNV
 
 from ._registry import PipelineCase, register
@@ -91,7 +91,7 @@ def _factory_exclude_multi_any() -> list[Any]:
         {
             "exclude": [
                 YOutlierFilter(method="zscore", threshold=4.0),
-                XOutlierFilter(method="mahalanobis", threshold=8.0, random_state=42),
+                roles.XOutlierFilter(method="mahalanobis", threshold=8.0, seed=42),
             ],
             "mode": "any",
         },
@@ -129,7 +129,7 @@ def _factory_exclude_multi_all() -> list[Any]:
         {
             "exclude": [
                 YOutlierFilter(method="zscore", threshold=2.5),
-                XOutlierFilter(method="mahalanobis", threshold=2.5, random_state=42),
+                roles.XOutlierFilter(method="mahalanobis", threshold=2.5, seed=42),
             ],
             "mode": "all",
         },

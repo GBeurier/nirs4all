@@ -254,11 +254,9 @@
       "FilterResult",
       "FilteringReport",
       "FilteringReportGenerator",
-      "HighLeverageFilter",
       "MetadataFilter",
       "SampleFilter",
       "SpectralQualityFilter",
-      "XOutlierFilter",
       "YOutlierFilter"
     ],
     "nirs4all.operators.methods": [

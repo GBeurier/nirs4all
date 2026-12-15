@@ -105,8 +105,7 @@ def test_separation_models_keep_test_membership(mode):
     dataset.add_tag("audit_group", "bool")
     dataset.set_tag("audit_group", list(range(16)), [True, False] * 8)
     if mode == "by_filter":
-        from nirs4all.operators.filters import XOutlierFilter
-        spec = {"by_filter": XOutlierFilter(method="isolation_forest", contamination=0.3, random_state=19), "steps": []}
+        spec = {"by_filter": roles.XOutlierFilter(method="isolation_forest", contamination=0.3, seed=19), "steps": []}
     else:
         spec = {mode: "site" if mode == "by_metadata" else "audit_group", "steps": []}
     runtime = RuntimeContext(step_runner=StepRunner(), step_number=1)

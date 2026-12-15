@@ -15,11 +15,9 @@ from unittest.mock import Mock, patch
 
 import numpy as np
 import pytest
+from n4m import roles
 
 from nirs4all.controllers.data.exclude import ExcludeController
-from nirs4all.operators.filters.base import SampleFilter
-from nirs4all.operators.filters.high_leverage import HighLeverageFilter
-from nirs4all.operators.filters.x_outlier import XOutlierFilter
 from nirs4all.operators.filters.y_outlier import YOutlierFilter
 from nirs4all.pipeline.config.context import DataSelector, ExecutionContext, PipelineState, RuntimeContext, StepMetadata
 from nirs4all.pipeline.steps.parser import ParsedStep, StepType
@@ -35,7 +33,7 @@ class TestExcludeControllerMatches:
 
     def test_matches_exclude_with_list(self):
         """Should match with list of filters."""
-        step = {"exclude": [YOutlierFilter(), XOutlierFilter()]}
+        step = {"exclude": [YOutlierFilter(), roles.XOutlierFilter()]}
         assert ExcludeController.matches(step, None, "exclude") is True
 
     def test_matches_exclude_with_mode(self):
@@ -95,14 +93,14 @@ class TestFilterParsing:
         step = {
             "exclude": [
                 YOutlierFilter(method="iqr"),
-                XOutlierFilter(method="mahalanobis")
+                roles.XOutlierFilter(method="mahalanobis")
             ]
         }
         filters, mode, cascade = controller._parse_config(step)
 
         assert len(filters) == 2
         assert isinstance(filters[0], YOutlierFilter)
-        assert isinstance(filters[1], XOutlierFilter)
+        assert isinstance(filters[1].role, roles.XOutlierFilter)
 
     def test_parse_mode_any(self, controller):
         """Mode 'any' should be parsed."""
@@ -248,10 +246,10 @@ class TestExcludeControllerExecution:
             operator=None,
             keyword="exclude",
             step_type=StepType.WORKFLOW,
-            original_step={"exclude": HighLeverageFilter()},
+            original_step={"exclude": roles.HighLeverageFilter()},
             metadata={}
         )
-        with patch.object(HighLeverageFilter, "fit", fit), patch.object(HighLeverageFilter, "get_mask", return_value=np.ones(5, dtype=bool)):
+        with patch.object(roles.HighLeverageFilter, "fit", fit), patch.object(roles.HighLeverageFilter, "get_mask", return_value=np.ones(5, dtype=bool)):
             controller.execute(
                 step_info=step_info,
                 dataset=mock_dataset,

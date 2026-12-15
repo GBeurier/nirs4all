@@ -10,11 +10,11 @@ from __future__ import annotations
 from typing import Any, Literal
 
 import numpy as np
+from n4m import roles
 from scipy.signal import find_peaks, peak_prominences
 from scipy.stats import linregress
 
 from nirs4all.analysis.playground_types import PreviewBatch, positive_count
-from nirs4all.operators.filters import HighLeverageFilter, XOutlierFilter
 
 METRIC_CATEGORIES = {
     "amplitude": ("global_min", "global_max", "dynamic_range", "mean_intensity"),
@@ -40,18 +40,16 @@ def _chemometric(x: np.ndarray, metric: str, options: dict[str, Any]) -> np.ndar
     # Historical cleaning is preserved and exposed by compute_descriptors.
     clean = np.nan_to_num(x, nan=0)
     if metric == "leverage":
-        owner = HighLeverageFilter(method="pca" if x.shape[1] > len(x) else "hat", n_components=min(components, 50))
+        owner = roles.HighLeverageFilter(method="pca" if x.shape[1] > len(x) else "hat", n_components=min(components, 50))
         owner.fit(clean)
-        return np.asarray(owner.get_leverages(clean))
+        return np.asarray(owner.fit_result_["leverages"].ravel())
     methods: dict[str, Literal["pca_leverage", "pca_residual", "mahalanobis", "lof"]] = {
         "hotelling_t2": "pca_leverage", "q_residual": "pca_residual", "distance_to_centroid": "mahalanobis", "lof_score": "lof",
     }
-    filter_owner = XOutlierFilter(method=methods[metric], n_components=components,
+    filter_owner = roles.XOutlierFilter(diagnostics=True, method=methods[metric], n_components=components,
                                   contamination=options.get("lof_contamination", 0.1))
     filter_owner.fit(clean)
-    if filter_owner._distances_ is None:
-        raise ValueError("Filter owner returned no descriptor distances")
-    return np.asarray(filter_owner._distances_.copy())
+    return np.asarray(filter_owner.fit_result_["scores"]).ravel()
 
 
 def _one(batch: PreviewBatch, metric: str, options: dict[str, Any]) -> np.ndarray:

@@ -1357,7 +1357,6 @@ def test_public_run_engine_dagml_tag_round_trip(tmp_path) -> None:
 def test_public_run_engine_dagml_exclude_x_outlier_direct_sklearn_parity() -> None:
     """Default exclude with XOutlierFilter matches direct sklearn OOF/final-test on the kept pool."""
     import nirs4all
-    from nirs4all.operators.filters import XOutlierFilter
     from nirs4all.operators.transforms.scalers import StandardNormalVariate
 
     n_comp = 5
@@ -1375,11 +1374,11 @@ def test_public_run_engine_dagml_exclude_x_outlier_direct_sklearn_parity() -> No
     # regardless of order -> stable parity on BOTH engines. (No run(random_state) needed: the variance was
     # entirely the excluded set; the dag-ml CV/refit scoring on a fixed kept pool is already deterministic.)
     seed = 42
-    cv_oof, test_rmse, excluded = _direct_exclude_oof_and_test(dataset, XOutlierFilter(random_state=seed), n_components=n_comp)
+    cv_oof, test_rmse, excluded = _direct_exclude_oof_and_test(dataset, roles.XOutlierFilter(seed=seed), n_components=n_comp)
     assert excluded, "XOutlierFilter must exclude at least one sample for this parity lock"
 
     pipeline = [
-        {"exclude": XOutlierFilter(random_state=seed)},
+        {"exclude": roles.XOutlierFilter(seed=seed)},
         StandardNormalVariate(),
         KFold(n_splits=_N_SPLITS, shuffle=True, random_state=42),
         {"model": PLSRegression(n_components=n_comp)},

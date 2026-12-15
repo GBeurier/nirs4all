@@ -274,6 +274,15 @@ Use the native single-chain CARS and Monte Carlo UVE algorithms. Sampling and ra
 | `CARS` | `selection.cars` | n_sampling_runs→n_runs, cv_folds→n_folds, subset_ratio→fit_samples_ratio, random_state→seed. Set end ratio 0.1 and fit fraction 0.8 explicitly. |
 | `MCUVE` | `selection.uve` | Use resampling="monte_carlo", n_iterations→n_runs, subset_ratio→ratio, n_noise_variables→noise_features, random_state→noise_seed. Use threshold_percentile or stability_threshold and set min_features for the next operation. |
 
+### Methods 1.9 migration for filters
+
+Pass a role directly or use NativeRoleFilter for host reason and tag metadata. Exact PCA and native isolation forest, robust covariance and LOF can change flagged samples. XOutlierFilter does not export N4ME. Use it for training masks, not for branch rules that must classify new rows after reload.
+
+| Removed SDK class | Methods ID | Parameter migration |
+| --- | --- | --- |
+| `HighLeverageFilter` | `filters.high_leverage` | Preserve hat/PCA parameters. Exact PCA removes random_state. Read leverages and threshold from fit_result_. |
+| `XOutlierFilter` | `filters.x_outlier` | random_state→seed, support_fraction→mcd_support_fraction. Use diagnostics=True for scores, threshold and robust support. |
+
 ### Changed
 
 - Fresh SAPS, mixed-effects, WVC and continuum regression results may

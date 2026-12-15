@@ -33,7 +33,6 @@ from sklearn.model_selection import ShuffleSplit, StratifiedKFold
 
 # NIRS4All imports
 from nirs4all.data import DatasetConfigs
-from nirs4all.operators.filters import XOutlierFilter
 from nirs4all.operators.transforms import StandardNormalVariate
 from nirs4all.pipeline import PipelineConfigs, PipelineRunner
 
@@ -155,7 +154,7 @@ def run_exclusion_charts():
     for color, fraction in [("status", 0.05), ("y", 0.1)]:
         pipeline = [
             StandardNormalVariate(),
-            {"exclude": XOutlierFilter(method="isolation_forest", contamination=fraction, random_state=42)},
+            {"exclude": roles.XOutlierFilter(method="isolation_forest", contamination=fraction, seed=42)},
             {"exclusion_chart": {"color_by": color, "n_components": 2}},
         ]
         runner = PipelineRunner(plots_visible=False, save_artifacts=True, workspace_path=str(OUTPUT_DIR / "exclusions"))

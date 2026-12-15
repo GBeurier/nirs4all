@@ -39,7 +39,7 @@ from sklearn.linear_model import Ridge
 from sklearn.model_selection import GroupKFold, KFold, ShuffleSplit
 from sklearn.preprocessing import MinMaxScaler, StandardScaler
 
-from nirs4all.operators.filters import XOutlierFilter, YOutlierFilter
+from nirs4all.operators.filters import YOutlierFilter
 from nirs4all.operators.transforms import StandardNormalVariate as SNV
 
 # =============================================================================
@@ -181,7 +181,7 @@ step_exclude_simple = {"exclude": YOutlierFilter(method="iqr", threshold=1.5)}
 step_exclude_multiple = {
     "exclude": [
         YOutlierFilter(method="iqr", threshold=1.5),
-        XOutlierFilter(method="pca_leverage"),
+        roles.XOutlierFilter(method="pca_leverage"),
     ],
     "mode": "any",  # "any" (default) or "all"
 }

@@ -2,13 +2,13 @@
 
 import numpy as np
 import pytest
+from n4m import roles
 from scipy.signal import find_peaks, peak_prominences
 from scipy.stats import linregress
 
 from nirs4all.analysis.playground_execution import execute_preview
 from nirs4all.analysis.playground_metrics import ALL_METRICS, FAST_METRICS, compute_descriptors, descriptor_statistics
 from nirs4all.analysis.playground_types import PreviewBatch
-from nirs4all.operators.filters import HighLeverageFilter, XOutlierFilter
 
 
 @pytest.fixture
@@ -65,13 +65,13 @@ def test_shape_definitions_use_index_not_nm_axis(batch):
 @pytest.mark.parametrize("name,method", [("hotelling_t2", "pca_leverage"), ("q_residual", "pca_residual"), ("distance_to_centroid", "mahalanobis"), ("lof_score", "lof")])
 def test_chemometric_values_exactly_delegate_to_existing_filter(batch, name, method):
     result = compute_descriptors(batch, options={"metrics": [name]})
-    expected = XOutlierFilter(method=method, n_components=5, contamination=0.1).fit(batch.x)._distances_
+    expected = roles.XOutlierFilter(diagnostics=True, method=method, n_components=5, contamination=0.1).fit(batch.x).fit_result_["scores"].ravel()
     np.testing.assert_array_equal(result["values"][name], expected)
     assert result["errors"] == {}
 
 
 def test_high_leverage_uses_owner_public_values(batch):
-    expected = HighLeverageFilter(method="hat", n_components=5).fit(batch.x).get_leverages(batch.x)
+    expected = roles.HighLeverageFilter(method="hat", n_components=5).fit(batch.x).fit_result_["leverages"].ravel()
     actual = compute_descriptors(batch, options={"metrics": ["leverage"]})
     np.testing.assert_array_equal(actual["values"]["leverage"], expected)
 
@@ -80,7 +80,7 @@ def test_unknown_and_failed_metrics_are_exposed_not_silently_dropped(batch, monk
     def broken(*args, **kwargs):
         raise RuntimeError("owner witness failure")
 
-    monkeypatch.setattr(XOutlierFilter, "fit", broken)
+    monkeypatch.setattr(roles.XOutlierFilter, "fit", broken)
     result = compute_descriptors(batch, options={"metrics": ["global_min", "typo", "q_residual"]})
     assert result["computed_metrics"] == ["global_min"]
     assert "Unknown" in result["errors"]["typo"]
@@ -88,7 +88,7 @@ def test_unknown_and_failed_metrics_are_exposed_not_silently_dropped(batch, monk
 
 
 def test_covariance_limit_precedes_owner_fit(batch, monkeypatch):
-    monkeypatch.setattr(XOutlierFilter, "fit", lambda *args, **kwargs: pytest.fail("budget admission must precede fit"))
+    monkeypatch.setattr(roles.XOutlierFilter, "fit", lambda *args, **kwargs: pytest.fail("budget admission must precede fit"))
     result = compute_descriptors(batch, options={"metrics": ["distance_to_centroid"], "max_covariance_cells": 48})
     assert result["values"] == {}
     assert "host budget" in result["errors"]["distance_to_centroid"]

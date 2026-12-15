@@ -35,7 +35,6 @@ from sklearn.model_selection import KFold, ShuffleSplit, StratifiedKFold
 
 # NIRS4All imports
 from nirs4all.data import DatasetConfigs
-from nirs4all.operators.filters import XOutlierFilter
 from nirs4all.operators.transforms import SavitzkyGolay, StandardNormalVariate
 from nirs4all.pipeline import PipelineConfigs, PipelineRunner
 from nirs4all.visualization.pipeline_diagram import PipelineDiagram
@@ -233,7 +232,7 @@ def generate_exclusion_charts():
     # Inspect the training partition alone. During CV the filter is deferred to each fold.
     pipeline = [
         StandardNormalVariate(),
-        {"exclude": XOutlierFilter(method='isolation_forest', contamination=0.2, random_state=42)},
+        {"exclude": roles.XOutlierFilter(method='isolation_forest', contamination=0.2, seed=42)},
         "exclusion_chart",
         "chart_2d",
     ]

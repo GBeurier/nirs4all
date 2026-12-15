@@ -2,11 +2,11 @@
 
 import numpy as np
 import pytest
+from n4m import roles
 from sklearn.decomposition import PCA
 from sklearn.preprocessing import StandardScaler
 
 from nirs4all.data.dataset import SpectroDataset
-from nirs4all.operators.filters import XOutlierFilter
 from nirs4all.pipeline.config.context import ExecutionContext, RuntimeContext
 from nirs4all.pipeline.execution.executor import PipelineExecutor, _StepArtifactValue
 from nirs4all.pipeline.steps.step_runner import StepRunner
@@ -25,7 +25,7 @@ def test_filter_parent_artifact_precedes_children_and_has_single_trace_owner(tmp
     raw_train_x = dataset.x({"partition": "train"}).copy()
     raw_train_y = dataset.y({"partition": "train"}).copy()
     filter_step = {"branch": {
-        "by_filter": XOutlierFilter(method="isolation_forest", contamination=0.25, random_state=43),
+        "by_filter": roles.HighLeverageFilter(absolute_threshold=0.5),
         "steps": [{"concat_transform": [StandardScaler(), PCA(2)]}] if tuple_child else [StandardScaler()],
     }}
     step = {"branch": [[filter_step]]} if nested else filter_step
@@ -47,7 +47,7 @@ def test_filter_parent_artifact_precedes_children_and_has_single_trace_owner(tmp
     filter_record = filter_records[0]
     wrapped = registry.load_artifact(filter_record)
     assert isinstance(wrapped, _StepArtifactValue)
-    assert isinstance(wrapped.value, XOutlierFilter)
+    assert isinstance(wrapped.value.role, roles.HighLeverageFilter)
     mask = wrapped.value.get_mask(raw_train_x, raw_train_y)
     assert mask.shape == (24,)
     assert mask.any() and (~mask).any()

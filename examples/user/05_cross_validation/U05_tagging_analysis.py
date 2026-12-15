@@ -27,6 +27,8 @@ Difficulty: ★★★☆☆
 # Standard library imports
 import argparse
 
+from n4m import roles
+
 # Third-party imports
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.model_selection import ShuffleSplit
@@ -34,7 +36,8 @@ from sklearn.preprocessing import MinMaxScaler
 
 # NIRS4All imports
 import nirs4all
-from nirs4all.operators.filters import XOutlierFilter, YOutlierFilter
+from nirs4all.operators.filters import YOutlierFilter
+from nirs4all.operators.filters.native import NativeRoleFilter
 from nirs4all.operators.transforms import StandardNormalVariate as SNV
 
 # Parse command-line arguments
@@ -128,7 +131,7 @@ result_multi = nirs4all.run(
         {"tag": YOutlierFilter(method="iqr", threshold=1.5, tag_name="y_iqr_outlier")},
     
         # Tag X outliers (PCA leverage-based)
-        {"tag": XOutlierFilter(method="pca_leverage", tag_name="x_pca_outlier")},
+        {"tag": NativeRoleFilter(roles.XOutlierFilter(method="pca_leverage"), tag_name="x_pca_outlier")},
     
         SNV(),
         {"model": PLSRegression(n_components=5)},

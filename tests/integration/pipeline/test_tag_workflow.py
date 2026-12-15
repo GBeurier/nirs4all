@@ -9,14 +9,13 @@ Tests the full tag workflow including:
 - Interaction with other pipeline steps
 """
 
-import numpy as np
 import pytest
+from n4m import roles
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.model_selection import ShuffleSplit
 from sklearn.preprocessing import MinMaxScaler
 
 from nirs4all.data import DatasetConfigs
-from nirs4all.operators.filters.x_outlier import XOutlierFilter
 from nirs4all.operators.filters.y_outlier import YOutlierFilter
 from nirs4all.pipeline import PipelineConfigs, PipelineRunner
 from nirs4all.pipeline.config.context import DataSelector
@@ -90,7 +89,7 @@ class TestTagWorkflowBasic:
         pipeline = [
             {"tag": {
                 "y_outliers": YOutlierFilter(method="iqr"),
-                "x_outliers": XOutlierFilter(method="pca_residual", n_components=5)
+                "x_outliers": roles.XOutlierFilter(method="pca_residual", n_components=5)
             }},
             MinMaxScaler(),
             ShuffleSplit(n_splits=2, test_size=0.25, random_state=42),

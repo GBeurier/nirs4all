@@ -9,15 +9,15 @@ Tests the sample tagging functionality including:
 - Tag name resolution from filter attributes
 """
 
-from unittest.mock import MagicMock, Mock, patch
+from unittest.mock import Mock, patch
 
 import numpy as np
 import pytest
+from n4m import roles
 
 from nirs4all.controllers.data.tag import TagController
 from nirs4all.data import SpectroDataset
 from nirs4all.operators.filters.base import SampleFilter
-from nirs4all.operators.filters.x_outlier import XOutlierFilter
 from nirs4all.operators.filters.y_outlier import YOutlierFilter
 from nirs4all.pipeline.config.context import DataSelector, ExecutionContext, PipelineState, RuntimeContext, StepMetadata
 from nirs4all.pipeline.steps.parser import ParsedStep, StepType
@@ -81,7 +81,7 @@ class TestTagControllerMatches:
 
     def test_matches_tag_with_list(self):
         """Should match with list of filters."""
-        step = {"tag": [YOutlierFilter(), XOutlierFilter()]}
+        step = {"tag": [YOutlierFilter(), roles.XOutlierFilter()]}
         assert TagController.matches(step, None, "tag") is True
 
     def test_matches_tag_with_dict(self):
@@ -135,19 +135,19 @@ class TestFilterParsing:
         """List of filters should each get their own tag."""
         filters = [
             YOutlierFilter(method="iqr"),
-            XOutlierFilter(method="mahalanobis")
+            roles.XOutlierFilter(method="mahalanobis")
         ]
         taggers = controller._parse_taggers(filters)
 
         assert len(taggers) == 2
         assert taggers[0][0] == "y_outlier_iqr"
-        assert taggers[1][0] == "x_outlier_mahalanobis"
+        assert taggers[1][0] == "XOutlierFilter"
 
     def test_parse_named_dict(self, controller):
         """Named dict should use dict keys as tag names."""
         config = {
             "is_y_outlier": YOutlierFilter(),
-            "is_x_outlier": XOutlierFilter()
+            "is_x_outlier": roles.XOutlierFilter()
         }
         taggers = controller._parse_taggers(config)
 
