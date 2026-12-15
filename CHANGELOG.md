@@ -306,6 +306,16 @@ Use generated n4m.roles classes with keyword parameters. These are native CPU pr
 | `NLPLS` | `models.pls.kernel` | Use KernelPLS parameters, including scale_y=True. |
 | `IntervalPLS` | `selection.interval_select` | Use forward_stepwise, interval_width, interval_step, max_steps=1 for single and an inner fold_ids operand. For backward use selection.bipls with procedure=simpls_stepwise. Refit centered unscaled SIMPLS on the selected union. Custom scorers are outside this profile. |
 
+### Methods 1.9 migration for AOM bases
+
+The research branch bank binds fixed recipes to Core separately in each fold.
+
+| Removed SDK class | Methods ID | Parameter migration |
+| --- | --- | --- |
+| `AbsorbanceBase` | `preprocessing.signal_conversion.to_absorbance` | eps→epsilon. An enabled base converts reflectance fractions without the old extrema-based identity switch. Disable it for other inputs. |
+| `WhittakerBaseLine` | `preprocessing.baselines.asls` | Keep lam and set max_iter=0 for one symmetric second-difference solve. |
+| `EMSCBase` | `preprocessing.scatter.emsc` | Use degree=2 and the training reference. No replacement of tiny slopes by one. |
+
 ### Changed
 
 - Fresh SAPS, mixed-effects, WVC and continuum regression results may

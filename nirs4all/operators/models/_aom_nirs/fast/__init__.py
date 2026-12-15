@@ -36,9 +36,6 @@ from .operator_chain import OperatorChain, chain_from_operators
 from .bases import (
     BaseTransform,
     RawBase,
-    AbsorbanceBase,
-    EMSCBase,
-    WhittakerBaseLine,
     build_base_bank,
 )
 from .grammar import ChainGrammar, default_grammar
@@ -80,9 +77,6 @@ __all__ = [
     # bases
     "BaseTransform",
     "RawBase",
-    "AbsorbanceBase",
-    "EMSCBase",
-    "WhittakerBaseLine",
     "build_base_bank",
     # grammar
     "ChainGrammar",

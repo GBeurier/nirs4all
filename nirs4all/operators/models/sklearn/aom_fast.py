@@ -16,11 +16,9 @@ The paper-headline FastAOM variant is ``SparseMultiKernelRidge``
 from __future__ import annotations
 
 from nirs4all.operators.models._aom_nirs.fast import (
-    AbsorbanceBase,
     BaseTransform,
     ChainGenerationConfig,
     ChainGrammar,
-    EMSCBase,
     FastAOMConfig,
     FastAOMPLSRidge,
     HardAOMChainPLSRidge,
@@ -31,7 +29,6 @@ from nirs4all.operators.models._aom_nirs.fast import (
     SingleChainPLSRidge,
     SoftAOMChainPLSRidge,
     SparseMultiKernelRidge,
-    WhittakerBaseLine,
     build_base_bank,
     chain_from_operators,
     default_grammar,
@@ -56,9 +53,6 @@ __all__ = [
     # bases
     "BaseTransform",
     "RawBase",
-    "AbsorbanceBase",
-    "EMSCBase",
-    "WhittakerBaseLine",
     "build_base_bank",
     # grammar / chains
     "ChainGrammar",

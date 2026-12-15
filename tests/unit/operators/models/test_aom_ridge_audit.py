@@ -210,3 +210,17 @@ def test_aom_methods_branches_replay_training_state(name):
         reference = roles.AsLS(lam=1e5, max_iter=20).fit(x[:16], y[:16])
     fitted = by_name[signature].fit(x[:16], y[:16])
     np.testing.assert_allclose(fitted.transform(x[16:]), reference.transform(x[16:]), atol=1e-12)
+
+
+def test_fast_bases_use_declared_signal_and_fold_fitted_methods():
+    from n4m import roles
+
+    from nirs4all.operators.models._aom_nirs.fast.bases import build_base_bank
+
+    x = np.random.default_rng(42).uniform(0.1, 0.9, (50, 64))
+    bank = build_base_bank(use_raw=False, use_snv=False, use_msc=False, use_emsc=True, use_whittaker_baseline=[1e5])
+    expected = [roles.ToAbsorbance(epsilon=1e-6), roles.EMSC(degree=2), roles.AsLS(lam=1e5, max_iter=0)]
+    for base, owner in zip(bank, expected, strict=True):
+        np.testing.assert_allclose(base.fit(x[:40]).transform(x[40:]), owner.fit(x[:40]).transform(x[40:]), atol=1e-12)
+    shifted = x - 0.5
+    np.testing.assert_allclose(bank[0].fit(shifted).transform(shifted), -np.log10(np.maximum(shifted, 1e-6)))
