@@ -52,14 +52,18 @@ def test_resampler_matches_legacy_and_archive(tmp_path, monkeypatch, in_process)
     assert np.isfinite(replay.y_pred).all()
 
 
-def test_resampler_chain_uses_first_target_as_second_input_axis():
+@pytest.mark.parametrize("unit", ["cm-1", "nm"])
+def test_resampler_chain_uses_first_target_as_second_input_axis(unit):
     from nirs4all.pipeline.dagml.node_runner import _coordinate_chain
 
     x = np.random.default_rng(3).normal(size=(18, 12))
-    first = roles.Resampler(target_wavelengths=np.linspace(1010, 1190, 8))
-    second = roles.Resampler(target_wavelengths=np.linspace(1020, 1180, 6))
+    first = roles.Resampler(target_wavelengths=np.linspace(1010, 1190, 8), axis_unit=unit)
+    second = roles.Resampler(target_wavelengths=np.linspace(1020, 1180, 6), axis_unit=unit)
+    coordinates = np.linspace(1000, 1200, 12)
+    if unit == "nm":
+        coordinates = 1e7 / coordinates
     steps = _coordinate_chain(
-        [first, second], [tuple(str(value) for value in np.linspace(1000, 1200, 12))]
+        [first, second], [tuple(str(value) for value in coordinates)]
     )
     for step in steps:
         x = step.fit_transform(x)

@@ -269,30 +269,31 @@ def _coordinate_chain(steps: list[Any], axes: list[tuple[str, ...] | None] | Non
 
 
 def _axis_after_step(step: Any, current: tuple[str, ...] | None, source_index: int) -> tuple[str, ...] | None:
+    """Carry the owner's output coordinates in the host's canonical cm⁻¹ unit."""
     from n4m import roles
 
+    if current is None or not isinstance(step, (roles.NativeTransformer, roles.NativeSelector)):
+        return current
 
-    # These width-changing transforms do not provide an output wavelength
-    # mapping. Legacy clears their headers, so the next optional selector
-    # must use indices and a strict wavelength operator must fail explicitly.
-    if current is not None and isinstance(step, roles.CropTransformer):
-        end = len(current) if step.end in (None, -1) else min(step.end, len(current))
-        if step.start != 0 or end != len(current):
-            return None
-    if current is not None and isinstance(step, roles.ResampleTransformer) and step.num_samples not in (-1, len(current)):
-        return None
+    from nirs4all.pipeline.config.component_serialization import _methods_descriptor
 
-    if isinstance(step, roles.Resampler) and step.target_wavelengths is not None and len(step.target_wavelengths):
-        targets = step.target_wavelengths
+    # A fitted grid takes precedence. While preparing an unfitted chain
+    # only an explicit output grid can supply coordinates for the next step.
+    result = step.fit_result_ if hasattr(step, "n_features_in_") and step.input_requirements().get("axis") == "required" else {}
+    targets = result.get("axis")
+    if targets is None:
+        targets = getattr(step, "target_wavelengths", None)
         if isinstance(targets, (list, tuple)) and targets and isinstance(targets[0], (list, tuple, np.ndarray)):
             targets = targets[source_index]
-        return tuple(str(float(value)) for value in targets)
-
-    if current is not None and isinstance(step, roles.NativeSelector) and hasattr(step, "n_features_in_"):
-        if getattr(step, "n_features_in_", len(current)) != len(current):
-            return None
+    if targets is not None and len(targets):
+        grid = np.asarray(targets, dtype=float).ravel()
+        if getattr(step, "axis_unit", None) == "nm":
+            grid = 1e7 / grid
+        return tuple(str(value) for value in grid)
+    if isinstance(step, roles.NativeSelector) and getattr(step, "n_features_in_", None) == len(current):
         return tuple(current[index] for index in step.get_support(indices=True))
-    return current
+    descriptor = _methods_descriptor(step)
+    return current if descriptor and "column_aligned" in descriptor["capabilities"] else None
 
 
 def _fixed_block_width(block: Any) -> int:
