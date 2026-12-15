@@ -62,3 +62,19 @@ def test_invalid_fold_requests_fail(role):
 def test_grouped_split_requires_groups():
     with pytest.raises((ValueError, N4MError)):
         list(roles.SPXYGroupFold().split(np.ones((10, 4)), np.arange(10)))
+
+
+@pytest.mark.parametrize("strategy", ["quantile", "kmeans"])
+def test_binned_group_folds_keep_each_specimen_intact(strategy):
+    groups = np.random.default_rng(42).permutation(np.repeat(np.arange(25), 2))
+    X = np.arange(150.0).reshape(50, 3)
+    y = groups / 10
+    role = roles.BinnedStratifiedGroupKFold(n_splits=5, n_bins=5, strategy=strategy, shuffle=False)
+    folds = plan_split(role, X, y, [f"measurement-{i}" for i in range(len(X))], groups)
+    direct = list(role.split(X, y, groups))
+    assert len(folds) == 5
+    for (train, test), (expected_train, expected_test) in zip(folds, direct, strict=True):
+        assert set(train) == set(expected_train)
+        assert set(test) == set(expected_test)
+        assert not set(groups[train]).intersection(groups[test])
+    assert sorted(i for _, validation in folds for i in validation) == list(range(len(X)))

@@ -194,7 +194,7 @@ Use generated roles. Keep test_size for holdouts. Pass pca_components=0 for raw 
 | Removed SDK class | Methods ID | Parameter migration |
 | --- | --- | --- |
 | `KMeansSplitter` | `splitters.kmeans` | Use seed, metric and pca_components. Native Lloyd initialization and representative selection can change membership. Only occupied clusters yield representatives (one for a constant matrix). |
-| `BinnedStratifiedGroupKFold` | `splitters.binned_strat_group_kfold` | Pass groups, n_bins, strategy, shuffle and seed. Native bin and group assignment can change membership. |
+| `BinnedStratifiedGroupKFold` | `splitters.binned_strat_group_kfold` | Pass groups, n_bins, strategy, shuffle and seed. Use n_bins=10, strategy="quantile", shuffle=False for the former defaults. Methods stratifies by the first target of each group and assigns groups round-robin across strata. Membership differs from sklearn. |
 | `KBinsStratifiedSplitter` | `splitters.kbins_stratified` | Use seed, n_bins, strategy. Stratification uses ordinal IDs for every encoding. |
 | `KennardStoneSplitter` | `splitters.kennard_stone` | Keep the named parameters. |
 | `SPXYSplitter` | `splitters.spxy` | Keep the named parameters. |
