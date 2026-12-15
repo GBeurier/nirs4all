@@ -85,13 +85,18 @@ def _direct_transfer_oracles(dataset, *, apply_recommendation=True, top_k=1, use
             if augment:
                 current_train, current_predict = train, predict_input
             for component in name.split(">"):
-                transform = deepcopy(get_base_preprocessings()[component])
-                transform.fit(current_train)
-                current_train = np.asarray(transform.transform(current_train))
-                current_predict = (
-                    np.vstack([transform.transform(row[None, :]) for row in current_predict])
-                    if backend == "native_rowwise" else np.asarray(transform.transform(current_predict))
-                )
+                # The recommendation is joint. Fit each instrument on its
+                # own 44-channel block, as in the two execution paths.
+                fitted, projected = [], []
+                for block, probe in zip(np.split(current_train, dataset.n_sources, axis=1), np.split(current_predict, dataset.n_sources, axis=1), strict=True):
+                    transform = deepcopy(get_base_preprocessings()[component])
+                    transform.fit(block)
+                    fitted.append(transform.transform(block))
+                    projected.append(
+                        np.vstack([transform.transform(row[None, :]) for row in probe])
+                        if backend == "native_rowwise" else transform.transform(probe)
+                    )
+                current_train, current_predict = np.hstack(fitted), np.hstack(projected)
             if backend == "legacy":
                 # SpectroDataset materializes complete stored-row blocks as float32.
                 current_predict = current_predict.astype(np.float32)
@@ -115,6 +120,18 @@ def _direct_transfer_oracles(dataset, *, apply_recommendation=True, top_k=1, use
             assert left.shape == right.shape
             assert np.max(np.abs(left - right)) <= feature_bound
     return predictions, test_ids
+
+
+def _check_transfer_predictions(legacy, native, direct):
+    """Check each prediction against its independent storage-precision oracle."""
+    legacy_pred, native_pred = _test_prediction(legacy), _test_prediction(native)
+    np.testing.assert_allclose(legacy_pred, direct["legacy"], atol=1e-6)
+    np.testing.assert_allclose(native_pred, direct["native"], atol=1e-6)
+    # Preserve strict backend-to-oracle checks, then allow only independently
+    # measured model amplification of the bounded float32 feature difference.
+    precision_envelope = np.abs(direct["native"] - direct["legacy"]) + 2e-6
+    assert np.all(np.abs(native_pred - legacy_pred) <= precision_envelope)
+    return precision_envelope
 
 
 @pytest.mark.parity
@@ -168,16 +185,18 @@ def test_auto_transfer_preproc_cv_matches_legacy_inprocess_and_cli(tmp_path, tra
         KFold(2),
         PLSRegression(3),
     ]
+    dataset = DatasetConfigs(path).get_dataset_at(0)
+    direct, _ = _direct_transfer_oracles(dataset)
     legacy = _legacy_oracle.run(pipeline, path, engine="legacy", save_artifacts=False, verbose=0)
     for mode in ("1", "0"):
         monkeypatch.setenv("N4A_DAGML_INPROCESS", mode)
         monkeypatch.setenv("N4A_DAGML_CLI", str(cli))
         native = nirs4all.run(pipeline, path, engine="dag-ml", save_artifacts=False, verbose=0)
         assert native.cv_best_score == pytest.approx(legacy.cv_best_score, abs=1e-6)
-        np.testing.assert_allclose(_test_prediction(native), _test_prediction(legacy), atol=1e-6)
+        _check_transfer_predictions(legacy, native, direct)
         archive = native.export(tmp_path / f"auto_transfer_cv_{mode}.n4a")
-        x_test = DatasetConfigs(path).get_dataset_at(0).x({"partition": "test"}, layout="2d")
-        np.testing.assert_allclose(np.asarray(nirs4all.predict(archive, x_test).y_pred).ravel(), _test_prediction(legacy), atol=1e-6)
+        x_test = dataset.x({"partition": "test"}, layout="2d")
+        np.testing.assert_allclose(np.asarray(nirs4all.predict(archive, x_test).y_pred).ravel(), direct["native_replay"], atol=1e-6)
 
 
 @pytest.mark.parity
@@ -201,13 +220,7 @@ def test_auto_transfer_top_k_replays_legacy_selection_and_archive(tmp_path, tran
         native = nirs4all.run(pipeline, path, engine="dag-ml", save_artifacts=False, verbose=0)
     dataset = DatasetConfigs(path).get_dataset_at(0)
     direct, _ = _direct_transfer_oracles(dataset, top_k=2, use_augmentation=use_augmentation)
-    legacy_pred, native_pred = _test_prediction(legacy), _test_prediction(native)
-    np.testing.assert_allclose(legacy_pred, direct["legacy"], atol=1e-6)
-    np.testing.assert_allclose(native_pred, direct["native"], atol=1e-6)
-    # Preserve strict backend-to-oracle checks, then allow only independently
-    # measured model amplification of the bounded float32 feature difference.
-    precision_envelope = np.abs(direct["native"] - direct["legacy"]) + 2e-6
-    assert np.all(np.abs(native_pred - legacy_pred) <= precision_envelope)
+    precision_envelope = _check_transfer_predictions(legacy, native, direct)
     record_property("independent_float32_prediction_envelope_max", float(precision_envelope.max()))
     record_property("independent_rowwise_to_replay_max", float(np.max(np.abs(direct["native_rowwise"] - direct["native_replay"]))))
     archive = native.export(tmp_path / f"auto_transfer_top_k_{use_augmentation}.n4a")
@@ -225,15 +238,17 @@ def test_auto_transfer_multi_source_selects_jointly_and_replays_source_local_tra
         {"auto_transfer_preproc": {"preset": "fast", "apply_recommendation": True, "verbose": 0}},
         PLSRegression(3),
     ]
+    dataset = DatasetConfigs(path).get_dataset_at(0)
+    direct, _ = _direct_transfer_oracles(dataset)
     legacy = _legacy_oracle.run(pipeline, path, engine="legacy", save_artifacts=False, verbose=0)
     monkeypatch.setenv("N4A_DAGML_INPROCESS", "0")
     monkeypatch.setenv("N4A_DAGML_CLI", str(cli))
     with pytest.warns(NoSplitEvaluationWarning, match="No splitter"):
         native = nirs4all.run(pipeline, path, engine="dag-ml", save_artifacts=False, verbose=0)
-    np.testing.assert_allclose(_test_prediction(native), _test_prediction(legacy), atol=1e-6)
+    _check_transfer_predictions(legacy, native, direct)
     archive = native.export(tmp_path / "auto_transfer_multi_source.n4a")
-    x_test = DatasetConfigs(path).get_dataset_at(0).x({"partition": "test"}, layout="2d")
-    np.testing.assert_allclose(np.asarray(nirs4all.predict(archive, x_test).y_pred).ravel(), _test_prediction(legacy), atol=1e-6)
+    x_test = dataset.x({"partition": "test"}, layout="2d")
+    np.testing.assert_allclose(np.asarray(nirs4all.predict(archive, x_test).y_pred).ravel(), direct["native_replay"], atol=1e-6)
 
 
 @pytest.mark.parity
