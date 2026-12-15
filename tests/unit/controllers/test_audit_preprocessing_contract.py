@@ -274,6 +274,21 @@ def test_resampler_keeps_skipped_source_headers_and_features():
     np.testing.assert_array_equal(dataset.x({}, "3d", concat_source=False)[1], original)
 
 
+def test_resampler_uses_requested_unit_on_second_source():
+    dataset, _, _ = _dataset(sources=2)
+    dataset._features.sources[0].set_headers([f"f{i}" for i in range(8)], unit="text")
+    grid = np.linspace(1100, 2400, 10)
+    dataset._features.sources[1].set_headers([str(v) for v in grid], unit="nm")
+    original = dataset.x({}, "3d", concat_source=False)[1].copy()
+    context = ExecutionContext().with_processing([[], ["raw"]])
+    context.selector.partition = None
+    op = roles.Resampler(axis_unit="nm", target_wavelengths=grid[1::2])
+    StepRunner(verbose=0).execute(op, dataset, context, RuntimeContext())
+    assert dataset.header_unit(1) == "nm"
+    np.testing.assert_allclose(dataset.float_headers(1), grid[1::2])
+    np.testing.assert_allclose(dataset.x({}, "3d", concat_source=False)[1], original[:, :, 1::2])
+
+
 def test_cv_fits_scaler_only_on_training_rows(tmp_path, monkeypatch):
     dataset, _, _ = _dataset()
     seen = []

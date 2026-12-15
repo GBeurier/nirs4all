@@ -189,12 +189,11 @@ class _CoordinateTransform(TransformerMixin, BaseEstimator):
         needs_axis = _needs_wavelength_injection(self.transformer)
         if needs_axis and np.asarray(X).shape[1] != len(self.coordinates):
             raise ValueError("feature-axis coordinates no longer match the transformed feature width")
-        if isinstance(self.transformer, roles.Resampler) and self.transformer.target_wavelengths is not None:
-            targets = self.transformer.target_wavelengths
-            if isinstance(targets, (list, tuple)) and targets and isinstance(targets[0], (list, tuple, np.ndarray)):
-                if self.source_index >= len(targets):
-                    raise ValueError("Resampler target_wavelengths is missing a source grid")
-                self.transformer.set_params(target_wavelengths=np.asarray(targets[self.source_index], dtype=float))
+        targets = getattr(self.transformer, "target_wavelengths", None)
+        if isinstance(targets, (list, tuple)) and targets and isinstance(targets[0], (list, tuple, np.ndarray)):
+            if self.source_index >= len(targets):
+                raise ValueError("Resampler target_wavelengths is missing a source grid")
+            self.transformer.set_params(target_wavelengths=np.asarray(targets[self.source_index], dtype=float))
         wavelengths = np.asarray(self.coordinates, dtype=float)
         if getattr(self.transformer, "_requires_wavelengths", False) is True and not isinstance(self.transformer, FeatureConcat):
             # FeatureConcat passes cm⁻¹ to child wrappers, which choose their
@@ -206,6 +205,11 @@ class _CoordinateTransform(TransformerMixin, BaseEstimator):
             from .methods_lane import native_params
             from .methods_operands import USED_METHODS_STEP
 
+            unit = getattr(self.transformer, "axis_unit", None)
+            if needs_axis and unit == "nm":
+                wavelengths = 1e7 / wavelengths
+            elif needs_axis and unit not in (None, "cm-1"):
+                raise ValueError(f"Unsupported wavelength unit {unit!r}")
             step = {"class": f"n4m:{self.transformer._method_id}", "params": native_params(self.transformer)}
             self.descending_ = hasattr(self.transformer, "target_wavelengths") and bool(np.all(np.diff(wavelengths) < 0))
             if self.descending_:

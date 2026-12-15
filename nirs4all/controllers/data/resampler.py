@@ -28,7 +28,7 @@ class ResamplerController(OperatorController):
 
     This controller:
     1. Extracts wavelengths from dataset headers
-    2. Validates that headers are convertible to float (wavelengths in cm-1)
+    2. Validates that headers are convertible to the requested physical unit
     3. Fits the resampler with original wavelengths
     4. Transforms all data to the target wavelength grid
     5. Updates dataset with new features and headers
@@ -61,16 +61,17 @@ class ResamplerController(OperatorController):
         """Resampler supports prediction mode."""
         return True
 
-    def _extract_wavelengths(self, dataset: 'SpectroDataset', source_idx: int) -> np.ndarray:
+    def _extract_wavelengths(self, dataset: 'SpectroDataset', source_idx: int, unit: str = "cm-1") -> np.ndarray:
         """
         Extract and validate wavelengths from dataset headers.
 
         Args:
             dataset: The spectroscopic dataset
             source_idx: Index of the data source
+            unit: Physical unit for the target grid
 
         Returns:
-            Array of wavelengths in cm-1 units
+            Array of wavelengths in the target unit
 
         Raises:
             ValueError: If headers cannot be converted to wavelengths
@@ -89,8 +90,7 @@ class ResamplerController(OperatorController):
 
         # Use the dataset's wavelength conversion methods
         try:
-            wavelengths = dataset.wavelengths_cm1(source_idx)
-            return wavelengths
+            return dataset.wavelengths_nm(source_idx) if unit == "nm" else dataset.wavelengths_cm1(source_idx)
         except (ValueError, TypeError) as e:
             # Provide helpful error message
             headers = dataset.headers(source_idx)
@@ -184,10 +184,10 @@ class ResamplerController(OperatorController):
 
         n_sources = len(train_data)
         fitted_resamplers = []
-        transformed_features_list: list[list[np.ndarray]] = []
-        new_processing_names = []
-        processing_names = []
-        new_headers_list = []
+        updates = {}
+        unit = op.axis_unit or "cm-1"
+        if unit not in ("nm", "cm-1"):
+            raise ValueError(f"Unsupported wavelength unit {unit!r}")
 
         # Loop through each data source
         for sd_idx, (train_x, all_x) in enumerate(zip(train_data, all_data, strict=False)):
@@ -198,8 +198,14 @@ class ResamplerController(OperatorController):
             if context.selector.processing:
                 source_processings = context.selector.processing[sd_idx]
 
-            # Extract wavelengths for this source
-            original_wavelengths = self._extract_wavelengths(dataset, sd_idx)
+            if not set(processing_ids).intersection(source_processings):
+                continue
+
+            original_wavelengths = self._extract_wavelengths(dataset, sd_idx, unit)
+            if np.all(np.diff(original_wavelengths) < 0):
+                original_wavelengths = original_wavelengths[::-1]
+                train_x = train_x[:, :, ::-1]
+                all_x = all_x[:, :, ::-1]
 
             # Get target wavelengths for this source
             target_wavelengths = self._get_target_wavelengths_for_source(
@@ -244,7 +250,7 @@ class ResamplerController(OperatorController):
                             # operation counter. Preserve their ordered replay.
                             candidates = [obj for _, obj in step_artifacts if isinstance(obj, type(op))]
                             local_index = len(source_resamplers)
-                            legacy_index = sum(len(values) for values in transformed_features_list) + local_index
+                            legacy_index = sum(len(values[0]) for values in updates.values()) + local_index
                             artifact_index = legacy_index if len(candidates) > train_x.shape[1] else local_index
                             if artifact_index < len(candidates):
                                 resampler = candidates[artifact_index]
@@ -279,23 +285,15 @@ class ResamplerController(OperatorController):
 
             final_wavelengths = np.asarray(source_resamplers[0].fit_result_["axis"]).ravel()
             new_headers = [str(float(wl)) for wl in final_wavelengths]
-            new_headers_list.append(new_headers)
+            updates[sd_idx] = (source_transformed_features, source_new_processing_names, source_processing_names, new_headers)
 
-            transformed_features_list.append(source_transformed_features)
-            new_processing_names.append(source_new_processing_names)
-            processing_names.append(source_processing_names)
-
-        # Update dataset with resampled features
+        # Keep the original indices when the selector skips a source.
         new_processing_list = list(context.selector.processing)
-        for sd_idx, (source_features, src_new_processing_names, new_headers) in enumerate(
-            zip(transformed_features_list, new_processing_names, new_headers_list, strict=False)
-        ):
-            if not source_features:
-                continue
+        for sd_idx, (source_features, src_new_processing_names, processing_names, new_headers) in updates.items():
             # Replace features first (resampling changes the wavelength grid)
             # Note: When feature count changes, the dataset system will handle it properly
             dataset.replace_features(
-                source_processings=processing_names[sd_idx],
+                source_processings=processing_names,
                 features=source_features,
                 processings=src_new_processing_names,
                 source=sd_idx
@@ -303,8 +301,7 @@ class ResamplerController(OperatorController):
             new_processing_list[sd_idx] = src_new_processing_names
 
             # Update headers AFTER replacing features (so they don't get reset)
-            # Resampler always outputs wavelengths in cm-1
-            dataset._features.sources[sd_idx].set_headers(new_headers, unit="cm-1")  # noqa: SLF001
+            dataset._features.sources[sd_idx].set_headers(new_headers, unit=unit)  # noqa: SLF001
 
             if runtime_context.save_artifacts and runtime_context.store is not None:
                 logger.debug(f"Resampled features for dataset '{dataset.name}', source {sd_idx}")
