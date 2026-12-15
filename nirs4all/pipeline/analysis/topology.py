@@ -537,6 +537,11 @@ def _is_serialized_splitter(step: dict[str, Any]) -> bool:
     class_path = step.get("class", "")
     if not isinstance(class_path, str) or not class_path:
         return False
+    from nirs4all.pipeline.config.component_serialization import N4M_ROLE_PREFIX, _n4m_role_class, _role_descriptors
+
+    if class_path.startswith(N4M_ROLE_PREFIX):
+        role = _n4m_role_class(class_path.removeprefix(N4M_ROLE_PREFIX))
+        return "splitter" in _role_descriptors()[role]["roles"]
     class_name = class_path.rsplit(".", 1)[-1]
     class_path_lower = class_path.lower()
 

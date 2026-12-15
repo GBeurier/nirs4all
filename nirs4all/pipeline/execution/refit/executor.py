@@ -23,7 +23,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from nirs4all.core.logging import get_logger
-from nirs4all.pipeline.analysis.topology import _is_splitter_instance
+from nirs4all.pipeline.analysis.topology import _is_serialized_splitter, _is_splitter_instance
 from nirs4all.pipeline.config.component_serialization import deserialize_component
 from nirs4all.pipeline.config.context import ExecutionPhase, RuntimeContext
 from nirs4all.pipeline.config.refit_params import resolve_refit_params
@@ -235,20 +235,7 @@ def _step_is_splitter(step: Any) -> bool:
     if "split" in step:
         return True
 
-    # Serialized class from expanded_config
-    class_path = step.get("class", "")
-    if isinstance(class_path, str) and class_path:
-        class_path_lower = class_path.lower()
-        class_name = class_path.rsplit(".", 1)[-1]
-
-        if "model_selection" in class_path_lower:
-            return True
-
-        splitter_fragments = {"Fold", "Split", "Splitter", "LeaveOne", "LeaveP"}
-        if any(frag in class_name for frag in splitter_fragments):
-            return True
-
-    return False
+    return _is_serialized_splitter(step)
 
 class _FullTrainFoldSplitter:
     """Dummy splitter that yields a single fold with all samples in train."""

@@ -491,6 +491,11 @@ def _needs(splitter: Any) -> tuple[bool, bool]:
     Introspects the signature of ``split`` *plus* estimator tags (when
     available) so it works for *any* class respecting the sklearn contract.
     """
+    requirements = getattr(splitter, "input_requirements", None)
+    if callable(requirements):
+        inputs = requirements()
+        return inputs.get("y", "none") != "none", inputs.get("groups", "none") != "none"
+
     split_fn = getattr(splitter, "split", None)
     if not callable(split_fn):
         # No split method → cannot be a valid splitter
