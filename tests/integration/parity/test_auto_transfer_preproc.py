@@ -1,6 +1,9 @@
 """Public legacy/DAG-ML parity for transfer-guided preprocessing."""
 
+import gzip
+import shutil
 from copy import deepcopy
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -18,6 +21,28 @@ from tests import _legacy_oracle
 
 from ._dagml_cli import dagml_cli_path
 from ._datasets import dataset_path
+
+
+@pytest.fixture(scope="module")
+def transfer_data(tmp_path_factory):
+    """Keep all rows and sources on a common 44-channel grid per instrument.
+
+    Methods 1.10 diagonalizes three feature covariance matrices per candidate.
+    These tests exercise selection, source-local replay and ordering. Use
+    every fiftieth channel across the full spectral range for both domains.
+    """
+    root = tmp_path_factory.mktemp("transfer")
+    for key in ("regression", "multi"):
+        destination = root / key
+        destination.mkdir()
+        for file in Path(dataset_path(key)).glob("*.gz"):
+            if file.name.startswith("X"):
+                with gzip.open(file, "rt") as source, gzip.open(destination / file.name, "wt") as output:
+                    for line in source:
+                        output.write(";".join(line.rstrip().split(";")[::50]) + "\n")
+            else:
+                shutil.copyfile(file, destination / file.name)
+    return root
 
 
 def _test_prediction(result) -> np.ndarray:
@@ -95,12 +120,12 @@ def _direct_transfer_oracles(dataset, *, apply_recommendation=True, top_k=1, use
 @pytest.mark.parity
 @pytest.mark.parametrize("apply_recommendation", [False, True])
 def test_auto_transfer_preproc_no_cv_matches_legacy_direct_model_and_archive(
-    tmp_path, monkeypatch, apply_recommendation: bool,
+    tmp_path, transfer_data, monkeypatch, apply_recommendation: bool,
 ) -> None:
     cli = dagml_cli_path()
     if not cli.exists():
         pytest.skip(f"dag-ml-cli binary not built at {cli}")
-    path = dataset_path("regression")
+    path = str(transfer_data / "regression")
     dataset = DatasetConfigs(path).get_dataset_at(0)
     test_x = np.asarray(dataset.x({"partition": "test"}, layout="2d"))
     test_y = np.asarray(dataset.y({"partition": "test"})).ravel()
@@ -133,11 +158,11 @@ def test_auto_transfer_preproc_no_cv_matches_legacy_direct_model_and_archive(
 
 
 @pytest.mark.parity
-def test_auto_transfer_preproc_cv_matches_legacy_inprocess_and_cli(tmp_path, monkeypatch) -> None:
+def test_auto_transfer_preproc_cv_matches_legacy_inprocess_and_cli(tmp_path, transfer_data, monkeypatch) -> None:
     cli = dagml_cli_path()
     if not cli.exists():
         pytest.skip(f"dag-ml-cli binary not built at {cli}")
-    path = dataset_path("regression")
+    path = str(transfer_data / "regression")
     pipeline = [
         {"auto_transfer_preproc": {"preset": "fast", "apply_recommendation": True, "verbose": 0}},
         KFold(2),
@@ -157,11 +182,11 @@ def test_auto_transfer_preproc_cv_matches_legacy_inprocess_and_cli(tmp_path, mon
 
 @pytest.mark.parity
 @pytest.mark.parametrize("use_augmentation", [False, True])
-def test_auto_transfer_top_k_replays_legacy_selection_and_archive(tmp_path, monkeypatch, record_property, use_augmentation: bool) -> None:
+def test_auto_transfer_top_k_replays_legacy_selection_and_archive(tmp_path, transfer_data, monkeypatch, record_property, use_augmentation: bool) -> None:
     cli = dagml_cli_path()
     if not cli.exists():
         pytest.skip(f"dag-ml-cli binary not built at {cli}")
-    path = dataset_path("regression")
+    path = str(transfer_data / "regression")
     pipeline = [
         {"auto_transfer_preproc": {
             "preset": "fast", "top_k": 2, "use_augmentation": use_augmentation,
@@ -191,11 +216,11 @@ def test_auto_transfer_top_k_replays_legacy_selection_and_archive(tmp_path, monk
 
 
 @pytest.mark.parity
-def test_auto_transfer_multi_source_selects_jointly_and_replays_source_local_transforms(tmp_path, monkeypatch) -> None:
+def test_auto_transfer_multi_source_selects_jointly_and_replays_source_local_transforms(tmp_path, transfer_data, monkeypatch) -> None:
     cli = dagml_cli_path()
     if not cli.exists():
         pytest.skip(f"dag-ml-cli binary not built at {cli}")
-    path = dataset_path("multi")
+    path = str(transfer_data / "multi")
     pipeline = [
         {"auto_transfer_preproc": {"preset": "fast", "apply_recommendation": True, "verbose": 0}},
         PLSRegression(3),
@@ -213,11 +238,11 @@ def test_auto_transfer_multi_source_selects_jointly_and_replays_source_local_tra
 
 @pytest.mark.parity
 @pytest.mark.parametrize("top_k", [1, 2])
-def test_feature_augmentation_before_auto_transfer_preserves_processing_lanes(tmp_path, monkeypatch, top_k: int) -> None:
+def test_feature_augmentation_before_auto_transfer_preserves_processing_lanes(tmp_path, transfer_data, monkeypatch, top_k: int) -> None:
     cli = dagml_cli_path()
     if not cli.exists():
         pytest.skip(f"dag-ml-cli binary not built at {cli}")
-    path = dataset_path("regression")
+    path = str(transfer_data / "regression")
     pipeline = [
         {"feature_augmentation": [StandardNormalVariate()]},
         {"auto_transfer_preproc": {
