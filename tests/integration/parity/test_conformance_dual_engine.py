@@ -776,7 +776,7 @@ def _assert_cartesian_selection(case: PipelineCase, dataset: Any, legacy: Any, d
     data = dataset.get_dataset_at(0)
     x = data.x({"partition": "train"}, layout="2d").astype(float)
     y = data.y({"partition": "train"}).ravel()
-    aliases = {"StandardNormalVariate": "SNV", "MultiplicativeScatterCorrection": "MSC", "Detrend": "Detr", "FirstDerivative": "1stDer"}
+    aliases = {"StandardNormalVariate": "SNV", "MSC": "MSC", "Detrend": "Detr", "FirstDerivative": "1stDer"}
     names = {row["preprocessings"]: row["config_name"] for row in legacy.predictions.filter_predictions(partition="val", fold_id="avg")}
     scores = {row["config_name"]: row["val_score"] for row in dagml.predictions.filter_predictions(partition="val", fold_id="avg")}
     assert len(names) == len(scores) == 6

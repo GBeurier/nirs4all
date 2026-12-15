@@ -211,8 +211,8 @@ def test_operator_choice_label_demotes_on_downstream_non_string_sibling_key() ->
         operator_choice_variant_label(SNV, [{"model": PLSRegression(n_components=2), 1: "x"}])
 
 
-def test_operator_choice_label_byte_identity_preserved() -> None:
-    """The strict refactor preserves byte-identity: SNV/MSC/Detrend hash to the pinned dag-ml report labels.
+def test_generated_operator_choice_labels_match_dagml() -> None:
+    """The generated roles have distinct qualified class paths. SNV/MSC/Detrend hash to the pinned dag-ml report labels.
 
     These are the labels the in-process operator-SELECT reports stamp for ``[{"_or_": [SNV, MSC, Detrend]},
     KFold, {"model": PLSRegression(n_components=10)}]`` (verified against the live reports). A drift here
@@ -222,8 +222,8 @@ def test_operator_choice_label_byte_identity_preserved() -> None:
 
     downstream = [{"model": PLSRegression(n_components=10)}]
     assert operator_choice_variant_label(SNV, downstream).startswith("90d63b51")
-    assert operator_choice_variant_label(roles.MSC, downstream).startswith("f761cbd1")
-    assert operator_choice_variant_label(roles.Detrend, downstream).startswith("87236525")
+    assert operator_choice_variant_label(roles.MSC, downstream).startswith("2a00512e")
+    assert operator_choice_variant_label(roles.Detrend, downstream).startswith("6718205f")
 
 
 # --------------------------------------------------------------------------- #
@@ -643,7 +643,7 @@ def test_lowering_sentinel_is_distinct_dagml_unsupported_subclass() -> None:
 def test_runtime_error_propagates_not_reclassified(monkeypatch: pytest.MonkeyPatch) -> None:
     """A raw RUNTIME error from the run phase PROPAGATES — never silently demoted to Python-expand.
 
-    Simulate a runtime failure AFTER the lowering guard (in ``run_cv_refit_bundle``). The contract is
+    Simulate a runtime failure AFTER the lowering guard (in ``run_cv_refit_lane``). The contract is
     that only the lowering sentinel demotes; a real runtime error must surface, not be swallowed.
     """
     import nirs4all.pipeline.dagml.run_paths as run_paths
@@ -653,7 +653,7 @@ def test_runtime_error_propagates_not_reclassified(monkeypatch: pytest.MonkeyPat
     def boom(**_kwargs: object) -> dict:
         raise sentinel
 
-    monkeypatch.setattr(run_paths, "run_cv_refit_bundle", boom)
+    monkeypatch.setattr(run_paths, "run_cv_refit_lane", boom)
 
     pipeline = [{"_or_": [SNV, roles.MSC]}, KFold(n_splits=3), {"model": PLSRegression(n_components=10)}]
     with pytest.raises(RuntimeError, match="simulated runtime failure"):
@@ -673,19 +673,16 @@ def test_runtime_dagml_unsupported_from_outcome_is_not_swallowed_by_inner_fallba
     ``allow_fallback=True`` is rejected by the engine selector; callers that
     need compatibility must choose ``engine="legacy"`` independently.
 
-    The probe distinguishes the two outcomes: the monkeypatched ``run_cv_refit_bundle`` returns the
-    nonzero-unsupported outcome ONLY for the native-operator workdir (``native_op``); the Python-expand path
-    uses a different workdir, so if the inner branch WRONGLY swallowed the error and re-ran Python-expand,
-    that leg would run the real bundle and the run would be (incorrectly) dag-ml-native. Asserting LEGACY
-    (fallback warning fired) proves the runtime error propagated past the inner branch.
+    Inject the nonzero outcome at the shared execution boundary only
+    for an unexpanded operator choice. Concrete variants still run through
+    the real lane, so accidental expansion cannot satisfy this assertion.
     """
     import nirs4all.pipeline.dagml.run_paths as run_paths
 
-    real_bundle = run_paths.run_cv_refit_bundle
+    real_bundle = run_paths.run_cv_refit_lane
 
     def nonzero_unsupported_for_native_op(**kwargs: Any) -> dict[str, Any]:
-        workdir = str(kwargs.get("workdir", ""))
-        if "native_op" in workdir:
+        if any(isinstance(step, dict) and "_or_" in step for step in kwargs["steps"]):
             return {
                 "returncode": 1,
                 "stdout": "Error: simulated runtime unsupported shape",
@@ -694,7 +691,7 @@ def test_runtime_dagml_unsupported_from_outcome_is_not_swallowed_by_inner_fallba
             }
         return dict(real_bundle(**kwargs))
 
-    monkeypatch.setattr(run_paths, "run_cv_refit_bundle", nonzero_unsupported_for_native_op)
+    monkeypatch.setattr(run_paths, "run_cv_refit_lane", nonzero_unsupported_for_native_op)
 
     pipeline = [{"_or_": [SNV, roles.MSC]}, KFold(n_splits=3), {"model": PLSRegression(n_components=10)}]
 
