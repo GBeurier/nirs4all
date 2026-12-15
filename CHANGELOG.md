@@ -296,7 +296,7 @@ Use generated n4m.roles classes with keyword parameters. These are native CPU pr
 | `LWPLS` | `models.local.lw_pls` | mode=weighted, explicit n_neighbors and lambda_in_similarity. Zero uses half the neighborhood size with a floor of one. |
 | `RobustPLS` | `models.regularized.robust_pls` | Set weighting=huber or tukey, c→huber_k for Huber, max_iter→max_irls_iter, tol and scale_x/scale_y. Native default weighting is PRM. |
 | `SparsePLS` | `models.pls.pls_regression` | solver=nipals, alpha→sparse_alpha, scale→scale_x/scale_y, squared tolerance→tol. Sample SD, soft-threshold both updates, no diagonal perturbation. |
-| `IKPLS` | `models.pls.pls_regression` | solver=kernel_algorithm and kernel_variant=ikpls1 or ikpls2. The external accelerated ikpls backend is a separate dependency. |
+| `IKPLS` | `models.pls.pls_regression` | solver=kernel_algorithm and kernel_variant=ikpls1 or ikpls2. For the separate accelerated reference, use ikpls.jax.PLS(algorithm=1 or 2) with explicit center_X, center_Y, scale_X and scale_Y. |
 | `DiPLS` | `models.pls.dynamic_pls` | Use lags, tol and max_iter. Supply chronological X_target to the procedure. Align by row_indices, dropping the lag prefix. No future-derived backfill or fitted state. |
 | `RecursivePLS` | `models.specialized.exponential_pls` | Set forgetting_factor (previously 0.99), scale_x and scale_y. Exponential row weights and population variances, fresh fit only. |
 | `PLSDA` | `models.classification.pls_da` | Pass n_components by name and class labels. Indicator argmax, no clipped probabilities. |
@@ -305,6 +305,8 @@ Use generated n4m.roles classes with keyword parameters. These are native CPU pr
 | `KPLS` | `models.pls.kernel` | Use KernelPLS parameters, including scale_y=True. |
 | `NLPLS` | `models.pls.kernel` | Use KernelPLS parameters, including scale_y=True. |
 | `IntervalPLS` | `selection.interval_select` | Use forward_stepwise, interval_width, interval_step, max_steps=1 for single and an inner fold_ids operand. For backward use selection.bipls with procedure=simpls_stepwise. Refit centered unscaled SIMPLS on the selected union. Custom scorers are outside this profile. |
+
+The optional JAX regression references live in tests/unit/operators/models/test_pls_accelerated_reference.py. Methods does not select a JAX backend. For calibrated probabilities, fit a distinct classifier or calibrator on training-only out-of-fold predictions.
 
 ### Methods 1.9 migration for AOM bases
 
