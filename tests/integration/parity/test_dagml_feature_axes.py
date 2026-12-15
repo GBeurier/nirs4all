@@ -66,7 +66,7 @@ def test_resampler_chain_uses_first_target_as_second_input_axis():
     assert x.shape == (18, 6)
     np.testing.assert_allclose(
         steps[1].transformer.fit_result_["fit_axis"].ravel(),
-        [float(f"{value:.2f}") for value in np.linspace(1010, 1190, 8)],
+        np.linspace(1010, 1190, 8),
     )
 
 

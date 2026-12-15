@@ -285,9 +285,7 @@ def _axis_after_step(step: Any, current: tuple[str, ...] | None, source_index: i
         targets = step.target_wavelengths
         if isinstance(targets, (list, tuple)) and targets and isinstance(targets[0], (list, tuple, np.ndarray)):
             targets = targets[source_index]
-        # The public legacy controller materializes these as dataset headers
-        # with two decimal places before the next operator reads the axis.
-        return tuple(f"{float(value):.2f}" for value in targets)
+        return tuple(str(float(value)) for value in targets)
     from nirs4all.operators.transforms.feature_selection import CARS, MCUVE
 
     if current is not None and isinstance(step, (CARS, MCUVE)) and hasattr(step, "selected_indices_"):

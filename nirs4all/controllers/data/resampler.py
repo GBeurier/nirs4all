@@ -278,7 +278,7 @@ class ResamplerController(OperatorController):
                     fitted_resamplers.append(artifact)
 
             final_wavelengths = np.asarray(source_resamplers[0].fit_result_["axis"]).ravel()
-            new_headers = [f"{wl:.2f}" for wl in final_wavelengths]
+            new_headers = [str(float(wl)) for wl in final_wavelengths]
             new_headers_list.append(new_headers)
 
             transformed_features_list.append(source_transformed_features)
