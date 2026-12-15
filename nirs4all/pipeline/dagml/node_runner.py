@@ -204,7 +204,7 @@ class _CoordinateTransform(TransformerMixin, BaseEstimator):
             from nirs4all_core import N4mRolePipeline
 
             from .methods_lane import native_params
-            from .methods_operands import USED_METHODS_STEP
+            from .methods_operands import USED_METHODS_STEP, descending_grid
 
             unit = getattr(self.transformer, "axis_unit", None)
             if needs_axis and unit == "nm":
@@ -212,7 +212,8 @@ class _CoordinateTransform(TransformerMixin, BaseEstimator):
             elif needs_axis and unit not in (None, "cm-1"):
                 raise ValueError(f"Unsupported wavelength unit {unit!r}")
             step = {"class": f"n4m:{self.transformer._method_id}", "params": native_params(self.transformer)}
-            self.descending_ = hasattr(self.transformer, "target_wavelengths") and bool(np.all(np.diff(wavelengths) < 0))
+            grid = getattr(self.transformer, "target_wavelengths", None)
+            self.descending_ = grid is not None and descending_grid(wavelengths, grid)
             if self.descending_:
                 X, wavelengths = X[:, ::-1], wavelengths[::-1]
             pipeline = N4mRolePipeline.fit_recipe({"pipeline": [step]}, X, y, axis=wavelengths if needs_axis else None)

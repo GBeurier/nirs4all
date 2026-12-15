@@ -168,6 +168,8 @@ class ResamplerController(OperatorController):
         Returns:
             Tuple of (updated_context, fitted_resamplers)
         """
+        from nirs4all.pipeline.dagml.methods_operands import descending_grid
+
         op = step_info.operator
         operator_name = op.__class__.__name__
 
@@ -205,15 +207,15 @@ class ResamplerController(OperatorController):
                 continue
 
             original_wavelengths = self._extract_wavelengths(dataset, sd_idx, unit)
-            if np.all(np.diff(original_wavelengths) < 0):
-                original_wavelengths = original_wavelengths[::-1]
-                train_x = train_x[:, :, ::-1]
-                all_x = all_x[:, :, ::-1]
-
             # Get target wavelengths for this source
             target_wavelengths = self._get_target_wavelengths_for_source(
                 op, sd_idx, n_sources
             )
+
+            if descending_grid(original_wavelengths, target_wavelengths):
+                original_wavelengths = original_wavelengths[::-1]
+                train_x = train_x[:, :, ::-1]
+                all_x = all_x[:, :, ::-1]
 
             source_transformed_features = []
             source_new_processing_names = []

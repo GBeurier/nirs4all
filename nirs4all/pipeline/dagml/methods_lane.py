@@ -152,7 +152,7 @@ def _bind_channels(steps: list[Any], dsl: dict[str, Any]) -> tuple[list[Any], di
         for number, operation in enumerate(declared["params"]["operations"]):
             branch = f"{name}:branch{number}"
             body = []
-            for part, spec in enumerate(operation if isinstance(operation, list) else [operation]):
+            for part, spec in enumerate(_leaves([operation])):
                 if spec is None:
                     spec = _step_to_dsl(FunctionTransformer())
                 if "shared_fit_id" in spec:

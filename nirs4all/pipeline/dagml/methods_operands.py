@@ -35,6 +35,18 @@ def fit_encoded_blocks(model: Any, blocks: list[np.ndarray], y: Any, **options: 
     return roles.NativeEstimator.from_n4me(state)
 
 
+def descending_grid(coordinates: np.ndarray, targets: Any) -> bool:
+    """Check the host wavelength grid and report the required column order."""
+    delta = np.diff(coordinates)
+    descending = bool(np.all(delta < 0))
+    if not descending and not np.all(delta > 0):
+        raise ValueError("Source wavelengths must be strictly monotone")
+    low, high = (coordinates[-1], coordinates[0]) if descending else (coordinates[0], coordinates[-1])
+    if targets is not None and len(targets) and (np.max(targets) < low or np.min(targets) > high):
+        raise ValueError("No overlap between source and requested wavelengths")
+    return descending
+
+
 def dataset_operands(dataset: Any, identity: Any, sample_ids: list[str], width: int, roles: list[Any], declarations: list[dict[str, Any]]) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     """Bind source observations once. Core projects them onto each fitted view."""
     from nirs4all.controllers.models.base_model import _methods_fit_requirements, methods_metadata_column
@@ -61,6 +73,8 @@ def dataset_operands(dataset: Any, identity: Any, sample_ids: list[str], width: 
                     if requested in ("nm", "cm-1") and requested != unit:
                         coordinates = dataset.wavelengths_cm1(0) if requested == "cm-1" else dataset.wavelengths_nm(0)
                         unit = requested
+                    if hasattr(role, "target_wavelengths"):
+                        descending_grid(coordinates, role.target_wavelengths)
                     data["axis"] = {"unit": unit, "coordinates": dict(zip(columns, coordinates.tolist(), strict=True))}
                 spec["axis"] = {"source": True}
         if needs.get("blocks", "none") != "none" and "blocks" not in spec and dataset.n_sources > 1:
