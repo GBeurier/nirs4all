@@ -240,6 +240,14 @@ Class predictions remain ordinal. The fitted native state records exact fold-loc
 | `IntegerKBinsDiscretizer` | `preprocessing.resampling.kbins_discretizer` | Pass n_bins, strategy=quantile, encode=ordinal and return_centers=True. Use valid class indices into bin_centers sliced by bin_offsets. Store sparse encodings on the host. |
 | `RangeDiscretizer` | `preprocessing.resampling.range_discretizer` | For fixed cuts use edges=bins. For an integer count ≥2 use preprocessing.resampling.kbins_discretizer with strategy=uniform, n_bins=bins and return_centers=True. Constant columns collapse. |
 
+### Methods 1.9 migration for signal detection
+
+
+
+| Removed SDK class | Methods ID | Parameter migration |
+| --- | --- | --- |
+| `SignalTypeDetector` | `utilities.signal_type_detector` | Use confidence_threshold, wavelength_unit and include_reason=True. Pass wavelengths as axis. The host detect_signal_type converts the returned enum and reason. Centered data is UNKNOWN with an explanatory reason. The explicit PREPROCESSED declaration remains available. |
+
 ### Changed
 
 - Fresh SAPS, mixed-effects, WVC and continuum regression results may

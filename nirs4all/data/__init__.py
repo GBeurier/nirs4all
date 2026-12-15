@@ -52,7 +52,6 @@ from .schema import (
 # Signal type management
 from .signal_type import (
     SignalType,
-    SignalTypeDetector,
     SignalTypeInput,
     detect_signal_type,
     normalize_signal_type,
@@ -85,7 +84,6 @@ __all__ = [
     "SignalType",
     "SignalTypeInput",
     "normalize_signal_type",
-    "SignalTypeDetector",
     "detect_signal_type",
     # Schema (new)
     "DatasetConfigSchema",

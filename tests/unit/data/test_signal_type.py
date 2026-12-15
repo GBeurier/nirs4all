@@ -3,7 +3,7 @@
 import numpy as np
 import pytest
 
-from nirs4all.data.signal_type import SignalType, SignalTypeDetector, SignalTypeInput, detect_signal_type, normalize_signal_type
+from nirs4all.data.signal_type import SignalType, detect_signal_type, normalize_signal_type
 
 
 class TestSignalTypeEnum:
@@ -146,9 +146,8 @@ class TestSignalTypeDetector:
         np.random.seed(42)
         spectra = np.random.uniform(0.2, 0.8, size=(100, 200))
 
-        detector = SignalTypeDetector()
         # Use lower threshold since R/T are hard to distinguish without wavelengths
-        signal_type, confidence, reason = detector.detect(spectra, confidence_threshold=0.3)
+        signal_type, confidence, reason = detect_signal_type(spectra, confidence_threshold=0.3)
 
         # Should detect as either reflectance or transmittance (similar ranges)
         assert signal_type in (SignalType.REFLECTANCE, SignalType.TRANSMITTANCE, SignalType.UNKNOWN)
@@ -159,8 +158,7 @@ class TestSignalTypeDetector:
         np.random.seed(42)
         spectra = np.random.uniform(20, 80, size=(100, 200))
 
-        detector = SignalTypeDetector()
-        signal_type, confidence, reason = detector.detect(spectra, confidence_threshold=0.3)
+        signal_type, confidence, reason = detect_signal_type(spectra, confidence_threshold=0.3)
 
         # Should detect as percent-based type or unknown (range ambiguity)
         assert signal_type in (
@@ -175,8 +173,7 @@ class TestSignalTypeDetector:
         # Absorbance typically in [0, 2-3] range
         spectra = np.random.uniform(0.3, 1.5, size=(100, 200))
 
-        detector = SignalTypeDetector()
-        signal_type, confidence, reason = detector.detect(spectra)
+        signal_type, confidence, reason = detect_signal_type(spectra)
 
         assert signal_type == SignalType.ABSORBANCE
         assert confidence > 0.5
@@ -186,10 +183,9 @@ class TestSignalTypeDetector:
         np.random.seed(42)
         spectra = np.random.randn(100, 200) * 0.5  # Zero-centered
 
-        detector = SignalTypeDetector()
-        signal_type, confidence, reason = detector.detect(spectra)
+        signal_type, confidence, reason = detect_signal_type(spectra)
 
-        assert signal_type == SignalType.PREPROCESSED
+        assert signal_type == SignalType.UNKNOWN
         assert "preprocessed" in reason.lower()
 
     def test_detect_preprocessed_snv(self):
@@ -197,17 +193,15 @@ class TestSignalTypeDetector:
         np.random.seed(42)
         spectra = np.random.randn(100, 200)  # std ~1, mean ~0
 
-        detector = SignalTypeDetector()
-        signal_type, confidence, reason = detector.detect(spectra)
+        signal_type, confidence, reason = detect_signal_type(spectra)
 
-        assert signal_type == SignalType.PREPROCESSED
+        assert signal_type == SignalType.UNKNOWN
 
     def test_detect_empty_data(self):
         """Test detection with empty data."""
         spectra = np.array([])
 
-        detector = SignalTypeDetector()
-        signal_type, confidence, reason = detector.detect(spectra)
+        signal_type, confidence, reason = detect_signal_type(spectra)
 
         assert signal_type == SignalType.UNKNOWN
         assert confidence == 0.0
@@ -219,8 +213,7 @@ class TestSignalTypeDetector:
         np.random.seed(42)
         spectra = np.random.uniform(0.4, 0.6, size=(100, 200))
 
-        detector = SignalTypeDetector()
-        signal_type, confidence, reason = detector.detect(spectra, confidence_threshold=0.99)
+        signal_type, confidence, reason = detect_signal_type(spectra, confidence_threshold=0.99)
 
         assert signal_type == SignalType.UNKNOWN
 
@@ -235,8 +228,7 @@ class TestSignalTypeDetector:
         water_idx = np.argmin(np.abs(wavelengths - 1450))
         spectra[:, water_idx-5:water_idx+5] = 0.4
 
-        detector = SignalTypeDetector(wavelengths=wavelengths, wavelength_unit="nm")
-        signal_type, confidence, reason = detector.detect(spectra, confidence_threshold=0.3)
+        signal_type, confidence, reason = detect_signal_type(spectra, wavelengths, "nm", confidence_threshold=0.3)
 
         # Should detect as reflectance or transmittance due to dip at water band
         # The test validates that wavelength-based detection doesn't crash
@@ -281,3 +273,11 @@ class TestDetectSignalTypeConvenience:
         )
 
         assert isinstance(signal_type, SignalType)
+
+
+@pytest.mark.parametrize("unit", ["um", "cm-1"])
+def test_equivalent_physical_axes(unit):
+    spectra = np.random.default_rng(42).uniform(.15, .95, size=(8, 41))
+    nm = np.linspace(1000, 2100, spectra.shape[1])
+    coordinates = nm / 1000 if unit == "um" else 1e7 / nm
+    assert detect_signal_type(spectra, nm) == detect_signal_type(spectra, coordinates, unit)

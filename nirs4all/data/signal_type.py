@@ -7,7 +7,7 @@ This module provides:
 - Conversion utilities between signal types
 """
 
-from enum import Enum, StrEnum
+from enum import StrEnum
 
 import numpy as np
 
@@ -172,331 +172,12 @@ def normalize_signal_type(signal_type: SignalTypeInput) -> SignalType:
         return signal_type
     return SignalType.from_string(signal_type)
 
-class SignalTypeDetector:
-    """
-    Heuristic detector for spectral signal types.
-
-    Uses value ranges and optionally wavelength information to determine
-    whether data is absorbance, reflectance, or transmittance.
-    """
-
-    # NIR water absorption bands (nm) - strong absorbers
-    WATER_BANDS_NM = [1450, 1940, 2500]  # O-H stretching
-
-    # Corresponding wavenumbers (cm-1)
-    WATER_BANDS_CM1 = [6897, 5155, 4000]  # 10^7 / nm
-
-    def __init__(
-        self,
-        wavelengths: np.ndarray | None = None,
-        wavelength_unit: str = "nm"
-    ):
-        """
-        Initialize the detector.
-
-        Args:
-            wavelengths: Array of wavelength/wavenumber values for band analysis
-            wavelength_unit: Unit of wavelengths ("nm" or "cm-1")
-        """
-        self.wavelengths = wavelengths
-        self.wavelength_unit = wavelength_unit
-
-    def detect(
-        self,
-        spectra: np.ndarray,
-        confidence_threshold: float = 0.7
-    ) -> tuple[SignalType, float, str]:
-        """
-        Detect the signal type of spectral data.
-
-        Args:
-            spectra: Spectral data array of shape (n_samples, n_features)
-            confidence_threshold: Minimum confidence to return a definite type
-
-        Returns:
-            Tuple of (SignalType, confidence, reason_string)
-        """
-        if spectra.size == 0:
-            return SignalType.UNKNOWN, 0.0, "Empty data"
-
-        # Flatten if needed for statistics
-        data = spectra.flatten() if spectra.ndim == 1 else spectra
-
-        # Calculate statistics - cast to float for type safety
-        min_val = float(np.nanmin(data))
-        max_val = float(np.nanmax(data))
-        mean_val = float(np.nanmean(data))
-        std_val = float(np.nanstd(data))
-
-        # Check for preprocessing indicators
-        if self._is_preprocessed(min_val, max_val, mean_val, std_val):
-            return SignalType.PREPROCESSED, 0.9, "Data appears preprocessed (centered/normalized)"
-
-        # Score each signal type
-        scores = {}
-
-        # Reflectance fraction: values in [0, 1]
-        scores[SignalType.REFLECTANCE] = self._score_reflectance_fraction(
-            min_val, max_val, mean_val
-        )
-
-        # Reflectance percent: values in [0, 100]
-        scores[SignalType.REFLECTANCE_PERCENT] = self._score_reflectance_percent(
-            min_val, max_val, mean_val
-        )
-
-        # Transmittance fraction: values in [0, 1]
-        scores[SignalType.TRANSMITTANCE] = self._score_transmittance_fraction(
-            min_val, max_val, mean_val
-        )
-
-        # Transmittance percent: values in [0, 100]
-        scores[SignalType.TRANSMITTANCE_PERCENT] = self._score_transmittance_percent(
-            min_val, max_val, mean_val
-        )
-
-        # Absorbance: typically [0, 3+], can be slightly negative
-        scores[SignalType.ABSORBANCE] = self._score_absorbance(
-            min_val, max_val, mean_val
-        )
-
-        # Use wavelength information as tiebreaker if available
-        if self.wavelengths is not None and spectra.ndim == 2:
-            band_hints = self._analyze_water_bands(spectra)
-            for signal_type, hint_score in band_hints.items():
-                if signal_type in scores:
-                    scores[signal_type] += hint_score * 0.2  # Weight band hints
-
-        # Find best match
-        best_type = max(scores.keys(), key=lambda k: scores[k])
-        best_score = scores[best_type]
-
-        # Normalize confidence
-        total_score = sum(scores.values())
-        confidence = best_score / total_score if total_score > 0 else 0.0
-
-        # Build reason string
-        reason = self._build_reason(min_val, max_val, mean_val, best_type, confidence)
-
-        if confidence < confidence_threshold:
-            return SignalType.UNKNOWN, confidence, reason
-
-        return best_type, confidence, reason
-
-    def _is_preprocessed(
-        self,
-        min_val: float,
-        max_val: float,
-        mean_val: float,
-        std_val: float
-    ) -> bool:
-        """Check if data shows signs of preprocessing."""
-        # Mean-centered data has mean close to 0
-        if abs(mean_val) < 0.01 and std_val > 0.1:
-            return True
-
-        # SNV/standardized data has std close to 1
-        if abs(std_val - 1.0) < 0.1 and abs(mean_val) < 0.1:
-            return True
-
-        # Derivative data often has negative values with mean near 0
-        return bool(min_val < -0.5 and max_val < 0.5 and abs(mean_val) < 0.01)
-
-    def _score_reflectance_fraction(
-        self,
-        min_val: float,
-        max_val: float,
-        mean_val: float
-    ) -> float:
-        """Score likelihood of reflectance in [0, 1]."""
-        score = 0.0
-
-        # Values should be in [0, 1]
-        if min_val >= 0 and max_val <= 1.2:
-            score += 0.5
-
-            # Typical reflectance range
-            if 0.1 <= mean_val <= 0.8:
-                score += 0.3
-
-            # Very strong match if max is close to 1
-            if max_val <= 1.0:
-                score += 0.2
-
-        return score
-
-    def _score_reflectance_percent(
-        self,
-        min_val: float,
-        max_val: float,
-        mean_val: float
-    ) -> float:
-        """Score likelihood of reflectance in [0, 100]."""
-        score = 0.0
-
-        # Values should be in [0, 100]
-        if min_val >= 0 and 1.5 < max_val <= 120:
-            score += 0.5
-
-            # Typical percent reflectance range
-            if 10 <= mean_val <= 80:
-                score += 0.3
-
-            # Very strong match if max is close to 100
-            if max_val <= 100:
-                score += 0.2
-
-        return score
-
-    def _score_transmittance_fraction(
-        self,
-        min_val: float,
-        max_val: float,
-        mean_val: float
-    ) -> float:
-        """Score likelihood of transmittance in [0, 1]."""
-        score = 0.0
-
-        # Very similar to reflectance fraction
-        # Without band direction info, hard to distinguish
-        if min_val >= 0 and max_val <= 1.2:
-            score += 0.4
-
-            # Transmittance often has lower values than reflectance
-            if 0.05 <= mean_val <= 0.5:
-                score += 0.2
-
-        return score
-
-    def _score_transmittance_percent(
-        self,
-        min_val: float,
-        max_val: float,
-        mean_val: float
-    ) -> float:
-        """Score likelihood of transmittance in [0, 100]."""
-        score = 0.0
-
-        # Similar to reflectance percent
-        if min_val >= 0 and 1.5 < max_val <= 120:
-            score += 0.4
-
-            # Transmittance percent
-            if 5 <= mean_val <= 50:
-                score += 0.2
-
-        return score
-
-    def _score_absorbance(
-        self,
-        min_val: float,
-        max_val: float,
-        mean_val: float
-    ) -> float:
-        """Score likelihood of absorbance."""
-        score = 0.0
-
-        # Absorbance typically [0, 3+], can be slightly negative
-        if min_val >= -0.5 and 0.5 <= max_val <= 5.0:
-            score += 0.4
-
-            # Typical absorbance range
-            if 0.2 <= mean_val <= 2.0:
-                score += 0.3
-
-            # Absorbance peaks are positive
-            if min_val >= -0.2:
-                score += 0.2
-
-            # High max suggests absorbance peaks
-            if max_val >= 1.0:
-                score += 0.1
-
-        return score
-
-    def _analyze_water_bands(
-        self,
-        spectra: np.ndarray
-    ) -> dict:
-        """
-        Analyze water band directions to distinguish R/T from A.
-
-        In reflectance/transmittance, water bands show as DIPS (lower values).
-        In absorbance, water bands show as PEAKS (higher values).
-
-        Returns:
-            Dict mapping SignalType to score adjustment
-        """
-        hints: dict[SignalType, float] = {}
-
-        if self.wavelengths is None or len(self.wavelengths) != spectra.shape[1]:
-            return hints
-
-        # Get wavelengths in nm for comparison
-        if self.wavelength_unit == "cm-1":
-            # Convert cm-1 to nm
-            wl_nm = 1e7 / self.wavelengths
-            bands_to_check = self.WATER_BANDS_NM
-        else:
-            wl_nm = self.wavelengths
-            bands_to_check = self.WATER_BANDS_NM
-
-        # Find indices closest to water bands
-        peak_count = 0
-        dip_count = 0
-
-        mean_spectrum = np.nanmean(spectra, axis=0)
-
-        for band_nm in bands_to_check:
-            # Find closest wavelength index
-            if wl_nm.min() <= band_nm <= wl_nm.max():
-                idx = int(np.argmin(np.abs(wl_nm - band_nm)))
-
-                # Compare to local neighborhood
-                window = 10
-                start = max(0, idx - window)
-                end = min(len(mean_spectrum), idx + window)
-
-                local_mean = np.nanmean(mean_spectrum[start:end])
-                band_value = mean_spectrum[idx]
-
-                if band_value > local_mean * 1.05:
-                    peak_count += 1  # Peak at water band -> absorbance
-                elif band_value < local_mean * 0.95:
-                    dip_count += 1   # Dip at water band -> R or T
-
-        if peak_count > dip_count:
-            hints[SignalType.ABSORBANCE] = 0.3
-            hints[SignalType.REFLECTANCE] = -0.1
-            hints[SignalType.TRANSMITTANCE] = -0.1
-        elif dip_count > peak_count:
-            hints[SignalType.ABSORBANCE] = -0.1
-            hints[SignalType.REFLECTANCE] = 0.2
-            hints[SignalType.TRANSMITTANCE] = 0.2
-
-        return hints
-
-    def _build_reason(
-        self,
-        min_val: float,
-        max_val: float,
-        mean_val: float,
-        detected_type: SignalType,
-        confidence: float
-    ) -> str:
-        """Build human-readable detection reason."""
-        parts = [
-            f"Range: [{min_val:.3f}, {max_val:.3f}]",
-            f"Mean: {mean_val:.3f}",
-            f"Detected: {detected_type.value}",
-            f"Confidence: {confidence:.1%}"
-        ]
-        return " | ".join(parts)
 
 def detect_signal_type(
     spectra: np.ndarray,
     wavelengths: np.ndarray | None = None,
-    wavelength_unit: str = "nm"
+    wavelength_unit: str = "nm",
+    confidence_threshold: float = 0.7,
 ) -> tuple[SignalType, float, str]:
     """
     Convenience function to detect signal type.
@@ -504,7 +185,8 @@ def detect_signal_type(
     Args:
         spectra: Spectral data array (n_samples, n_features)
         wavelengths: Optional wavelength values for band analysis
-        wavelength_unit: Unit of wavelengths ("nm" or "cm-1")
+        wavelength_unit: Declared coordinate unit, nm, um or cm-1.
+        confidence_threshold: Minimum confidence for a definite signal type.
 
     Returns:
         Tuple of (SignalType, confidence, reason)
@@ -514,5 +196,15 @@ def detect_signal_type(
         >>> signal_type, confidence, reason = detect_signal_type(spectra)
         >>> print(f"Detected: {signal_type.value} ({confidence:.0%})")
     """
-    detector = SignalTypeDetector(wavelengths, wavelength_unit)
-    return detector.detect(spectra)
+    from n4m import roles
+
+    from nirs4all.api.catalog import procedure_outputs
+
+    if not spectra.size:
+        return SignalType.UNKNOWN, 0.0, "Empty data"
+    role = roles.SignalTypeDetector(wavelength_unit=wavelength_unit, include_reason=True, confidence_threshold=confidence_threshold)
+    result = procedure_outputs(role, np.atleast_2d(spectra), axis=wavelengths)
+    # Methods reports centered data as unknown with an explanatory reason.
+    types = (SignalType.UNKNOWN, SignalType.ABSORBANCE, SignalType.REFLECTANCE, SignalType.REFLECTANCE_PERCENT,
+             SignalType.TRANSMITTANCE, SignalType.TRANSMITTANCE_PERCENT)
+    return types[int(result["signal_type"])], float(result["confidence"]), result["reason"][0]

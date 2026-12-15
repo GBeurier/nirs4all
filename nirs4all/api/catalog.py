@@ -38,6 +38,36 @@ def analyze(source: Mapping[str, Any], operation: Mapping[str, Any], *, methods_
     return cast(dict[str, Any], json.loads(methods.run_procedure_json(_json(source), _json(operation), resolve_methods_library_path(methods_library_path), f"procedure:{uuid4().hex}")))
 
 
+def procedure_outputs(role: Any, values: Any, *, axis: Any = None, sample_ids: list[str] | None = None,
+                      target: Any = None, target_ids: list[str] | None = None) -> dict[str, Any]:
+    """Convert host matrices and an explicit native procedure to a Core chart.
+
+    Independent arrays receive disjoint local row identities. A paired domain
+    requires explicit identifiers on both sides for alignment in Core.
+    """
+    import numpy as np
+
+    def source(matrix: Any, ids: list[str] | None, prefix: str) -> dict[str, Any]:
+        x = np.asarray(matrix, dtype=np.float64)
+        if x.ndim != 2:
+            raise ValueError("A procedure source must be a matrix")
+        return {"sample_ids": ids if ids is not None else [f"{prefix}{i}" for i in range(len(x))],
+                "cols": x.shape[1], "x": x.ravel()}
+
+    data = source(values, sample_ids, "source:")
+    if axis is not None:
+        data["axis"] = axis
+    params = {name: value for name, value in role.get_params(deep=False).items() if value is not None}
+    operation = {"method_id": role._method_id, "params": params, "sample_ids": data["sample_ids"]}
+    if target is not None:
+        paired = params.get("paired", False)
+        if paired and (sample_ids is None or target_ids is None):
+            raise ValueError("Paired domains require explicit sample IDs")
+        operation["target_domain"] = ["paired" if paired else "independent", source(target, target_ids, "target:")]
+    (record,) = analyze(data, operation)["procedure_results"]
+    return {entry["name"]: entry["value"] if "value" in entry else entry["values"] for entry in record["outputs"]}
+
+
 class CatalogResult:
     """A Core pipeline record, including data operations without a predictor."""
 
