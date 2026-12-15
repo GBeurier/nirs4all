@@ -290,10 +290,10 @@ Use generated n4m.roles classes with keyword parameters. These are native CPU pr
 | Removed SDK class | Methods ID | Parameter migration |
 | --- | --- | --- |
 | `SIMPLS` | `models.pls.pls_regression` | solver=simpls. Pass center_x, center_y, scale_x and scale_y explicitly. |
-| `OPLS` | `models.pls.opls` | n_components is total rank, including pls_components. Use scale_x and scale_y. Multiresponse uses the leading covariance direction. |
+| `OPLS` | `models.pls.opls` | n_components is total rank, including pls_components. Use scale_x and scale_y. Scale once before deflation. The former sklearn second stage scaled the corrected matrix again. Multiresponse uses the leading covariance direction. |
 | `KernelPLS` | `models.pls.kernel` | Set scale_y=True, gram_centering=double for centering and gamma=0 for auto. |
 | `MBPLS` | `models.multiblock.mb_pls` | Pass blocks as widths in input order, standardize=True for training X and Y. Use NIPALS tol and max_iter. Drop max_tol and the first-target block averaging rule. |
-| `LWPLS` | `models.local.lw_pls` | mode=weighted, explicit n_neighbors and lambda_in_similarity. Zero uses half the neighborhood size with a floor of one. |
+| `LWPLS` | `models.local.lw_pls` | mode=weighted, explicit n_neighbors and lambda_in_similarity. Zero uses half the neighborhood size with a floor of one. For the former scale=True, prepend StandardScaler fitted only on training X. |
 | `RobustPLS` | `models.regularized.robust_pls` | Set weighting=huber or tukey, c→huber_k for Huber, max_iter→max_irls_iter, tol and scale_x/scale_y. Native default weighting is PRM. |
 | `SparsePLS` | `models.pls.pls_regression` | solver=nipals, alpha→sparse_alpha, scale→scale_x/scale_y, squared tolerance→tol. Sample SD, soft-threshold both updates, no diagonal perturbation. |
 | `IKPLS` | `models.pls.pls_regression` | solver=kernel_algorithm and kernel_variant=ikpls1 or ikpls2. For the separate accelerated reference, use ikpls.jax.PLS(algorithm=1 or 2) with explicit center_X, center_Y, scale_X and scale_Y. |
@@ -301,7 +301,7 @@ Use generated n4m.roles classes with keyword parameters. These are native CPU pr
 | `RecursivePLS` | `models.specialized.exponential_pls` | Set forgetting_factor (previously 0.99), scale_x and scale_y. Exponential row weights and population variances, fresh fit only. |
 | `PLSDA` | `models.classification.pls_da` | Pass n_components by name and class labels. Indicator argmax, no clipped probabilities. |
 | `OPLSDA` | `models.classification.opls_da` | Total n_components includes pls_components. Indicator argmax, no clipped probabilities. |
-| `KOPLS` | `models.pls.kopls` | n_ortho_components→n_orthogonal, scale→scale_y. Centered dual deflation. Export requires training-row consent. |
+| `KOPLS` | `models.pls.kopls` | n_ortho_components→n_orthogonal, scale→scale_y. Centered dual deflation changes predictions when orthogonal directions are removed. Export requires training-row consent. |
 | `KPLS` | `models.pls.kernel` | Use KernelPLS parameters, including scale_y=True. |
 | `NLPLS` | `models.pls.kernel` | Use KernelPLS parameters, including scale_y=True. |
 | `IntervalPLS` | `selection.interval_select` | Use forward_stepwise, interval_width, interval_step, max_steps=1 for single and an inner fold_ids operand. For backward use selection.bipls with procedure=simpls_stepwise. Refit centered unscaled SIMPLS on the selected union. Custom scorers are outside this profile. |

@@ -90,3 +90,37 @@ def test_dynamic_pls_query_has_no_future_backfill():
     result = roles.DynamicPLS(n_components=2, lags=2).run(X[:48], y[:48], X_target=X[48:])
     np.testing.assert_array_equal(result["row_indices"], np.arange(2, 12))
     assert np.isfinite(result["predictions"]).all()
+
+
+def test_local_weighted_pls_matches_autoscaled_reference():
+    """The SDK reference at 609b9417 autoscaled the training spectra before computing distances."""
+    from sklearn.preprocessing import StandardScaler
+
+    rng = np.random.default_rng(42)
+    axis = np.linspace(950, 2450, 128)
+    X = 0.4 + 0.2 * np.sin(axis / 100) + 0.04 * rng.normal(size=(50, 128))
+    y = X[:, 0] * 3 - X[:, 2] + rng.normal(0, 0.01, 50)
+    X = X[:, :12]
+    scaler = StandardScaler().fit(X[:40])
+    regressor = roles.LWPLS(n_components=2, n_neighbors=40, lambda_in_similarity=1.0)
+    regressor.fit(scaler.transform(X[:40]), y[:40])
+    predictions = regressor.predict(scaler.transform(X[40:]))
+    expected = [
+        0.8412367844193945, 0.8445212064805907,
+        0.8585365691156761, 0.8368615952450513,
+        0.48352125585053196, 1.019626618066055,
+        0.9087514214411075, 0.8948719200931979,
+        0.8291989845781889, 0.8247335256115457,
+    ]
+    np.testing.assert_allclose(predictions.ravel(), expected, rtol=0, atol=1e-12)
+
+
+def test_opls_predictive_fit_does_not_scale_the_corrected_matrix_twice():
+    from sklearn.cross_decomposition import PLSRegression
+
+    pyopls = pytest.importorskip("pyopls")
+    X, y = _data()
+    orthogonal = pyopls.OPLS(n_components=1, scale=True).fit(X[:48], y[:48])
+    expected = PLSRegression(n_components=1, scale=False).fit(orthogonal.transform(X[:48]), y[:48])
+    actual = roles.OPLS(n_components=2, pls_components=1).fit(X[:48], y[:48])
+    np.testing.assert_allclose(actual.predict(X[48:]).ravel(), expected.predict(orthogonal.transform(X[48:])).ravel(), atol=1e-10, rtol=0)
