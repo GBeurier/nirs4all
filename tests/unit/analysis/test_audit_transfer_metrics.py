@@ -5,13 +5,16 @@ from dataclasses import replace
 import numpy as np
 import pytest
 from matplotlib import pyplot as plt
+from n4m import roles
+from sklearn.decomposition import PCA
 from sklearn.manifold import trustworthiness
-from sklearn.preprocessing import MinMaxScaler, StandardScaler
+from sklearn.preprocessing import FunctionTransformer, MinMaxScaler, StandardScaler
 
 from nirs4all.analysis.results import TransferResult, TransferSelectionResults
 from nirs4all.analysis.selector import TransferPreprocessingSelector
-from nirs4all.analysis.transfer_metrics import TransferMetrics, TransferMetricsComputer, compute_transfer_score
+from nirs4all.analysis.transfer_metrics import TransferMetrics, compute_transfer_score
 from nirs4all.analysis.transfer_utils import apply_stacked_pipeline
+from nirs4all.api.catalog import procedure_outputs
 from nirs4all.visualization.analysis.transfer import PreprocPCAEvaluator
 
 
@@ -28,13 +31,58 @@ def _metrics(**changes):
 def test_centroid_distance_retains_instrument_offset_and_common_translation():
     source = np.random.default_rng(12).normal(size=(60, 4))
     target = source + 5
-    computer = TransferMetricsComputer(n_components=4)
-    forward = computer.compute(source, target, compute_trust=False)
-    translated = computer.compute(source + 100, target + 100, compute_trust=False)
-    reverse = computer.compute(target, source, compute_trust=False)
-    assert forward.centroid_distance == pytest.approx(10.)
-    assert translated.centroid_distance == pytest.approx(forward.centroid_distance)
-    assert reverse.centroid_distance == pytest.approx(forward.centroid_distance)
+    selector = TransferPreprocessingSelector(preset=None, n_components=4, preprocessings={"identity": FunctionTransformer()}, n_jobs=1, verbose=0)
+    forward = selector.fit(source, target)
+    translated = selector.fit(source + 100, target + 100)
+    reverse = selector.fit(target, source)
+    for result in (forward, translated, reverse):
+        assert result.raw_metrics["centroid_distance"] == pytest.approx(10., abs=1e-12)
+        assert result.best.metrics["centroid_distance"] == pytest.approx(10., abs=1e-12)
+        assert result.best.metrics["spread_distance"] == pytest.approx(7.867434106834586, abs=1e-12)
+
+
+def test_independent_domains_score_covariance_without_implying_pairs():
+    rng = np.random.default_rng(12)
+    source = rng.normal(size=(60, 4))
+    target = source + rng.normal(size=source.shape)
+    selector = TransferPreprocessingSelector(
+        preset=None, n_components=4, preprocessings={"identity": FunctionTransformer()}, n_jobs=1, verbose=0,
+        metric_weights={"centroid": 0., "cka": 1., "spread": 0., "evr": 0.},
+    )
+    result = selector.fit(source, target)
+    expected = roles.TransferMetrics(n_components=4, paired=False, compute_trust=False).run(source, X_target=target)
+    for field, value in expected.items():
+        np.testing.assert_allclose(result.best.metrics[field], value, atol=1e-12, rtol=0.)
+    assert np.isnan(result.best.metrics["cka_similarity"])
+    assert result.best.transfer_score == pytest.approx(0.9934157116352476, abs=1e-12)
+    assert result.best.transfer_score == pytest.approx(expected["covariance_similarity"], abs=1e-12)
+    assert result.best.metrics["centroid_distance"] == pytest.approx(0.30070651071902715, abs=1e-12)
+    assert result.best.metrics["spread_distance"] == pytest.approx(3.1494747078366387, abs=1e-12)
+
+
+def test_emsc_validation_refits_on_each_source_training_fold(monkeypatch):
+    from nirs4all.pipeline.dagml.methods_operands import PreprocessingPipeline
+
+    rng = np.random.default_rng(16)
+    source = rng.normal(size=(30, 12))
+    target = rng.normal(size=(9, 12))
+    selector = TransferPreprocessingSelector(
+        preset=None, preprocessings={"emsc": roles.EMSC()}, n_components=4, n_jobs=1,
+        run_stage4=False, stage4_models=["ridge"], stage4_cv_folds=3, verbose=0,
+    )
+    candidates = selector.fit(source, target).ranking
+    observed = []
+    fit = PreprocessingPipeline.fit
+
+    def capture(self, X, y=None):
+        observed.append(X.copy())
+        return fit(self, X, y)
+
+    monkeypatch.setattr(PreprocessingPipeline, "fit", capture)
+    selector._stage4_supervised_validation(source, source[:, 0], candidates)
+    assert len(observed) == 3
+    for fold, training in enumerate(observed):
+        np.testing.assert_array_equal(training, np.delete(source, np.s_[10 * fold:10 * (fold + 1)], axis=0))
 
 
 def test_cross_dataset_pca_evaluator_reports_real_centroid_reduction():
@@ -66,7 +114,12 @@ def test_trustworthiness_matches_sklearn_for_distinct_distances(noise):
     reference = rng.normal(size=(60, 8))
     embedded = reference[:, :3] + rng.normal(scale=noise, size=(60, 3))
     expected = trustworthiness(reference, embedded, n_neighbors=5)
-    assert TransferMetricsComputer(k_neighbors=5)._trustworthiness(reference, embedded) == pytest.approx(expected)
+    ids = [f"sample-{i}" for i in range(len(reference))]
+    role = roles.TransferMetrics(n_components=8, k_neighbors=5, paired=True)
+    paired = procedure_outputs(role, reference, sample_ids=ids, target=np.pad(embedded[::-1], ((0, 0), (0, 5))), target_ids=ids[::-1])
+    # Methods compares independent PCA scores at the smaller retained rank.
+    projected = PCA(n_components=3, svd_solver="full").fit_transform(reference)
+    assert paired["trustworthiness"] == pytest.approx(trustworthiness(projected, embedded, n_neighbors=5))
     assert PreprocPCAEvaluator()._trust(reference, embedded, 5) == pytest.approx(expected)
 
 
@@ -77,7 +130,7 @@ def test_augmented_stacked_components_and_stage4_preserve_transform_objects():
         preset=None, preprocessings={'scale': StandardScaler(), 'norm': MinMaxScaler()},
         n_components=4, n_jobs=1, stage4_models=[], verbose=0,
     )
-    selector.raw_metrics_ = selector.metrics_computer.compute(source, target, compute_trust=False)
+    selector.fit(source, target)
     results = selector._parallel_evaluate_preprocessings(
         source, target, [('scale>norm+norm', ['scale>norm', 'norm'])], pipeline_type='augmented',
     )
@@ -94,7 +147,7 @@ def test_augmented_stacked_components_and_stage4_preserve_transform_objects():
     assert all(transform is not None for transform in selection.to_preprocessing_list(top_k=1)[0])
 
 
-@pytest.mark.parametrize('metric,cmap_name', [('centroid_distance', 'RdYlGn_r'), ('cka_similarity', 'RdYlGn')])
+@pytest.mark.parametrize('metric,cmap_name', [('centroid_distance', 'RdYlGn_r'), ('covariance_similarity', 'RdYlGn')])
 def test_metric_comparison_colors_follow_metric_direction(metric, cmap_name):
     ranking = [TransferResult(str(value), 'single', [], value, {metric: value}, 0.) for value in (0.2, 0.8)]
     selection = TransferSelectionResults(ranking=ranking, raw_metrics={})
@@ -108,13 +161,17 @@ def test_metric_comparison_colors_follow_metric_direction(metric, cmap_name):
 def test_spread_is_reproducible_without_mutating_global_random_state(sizes):
     rng = np.random.default_rng(91)
     source, target = [rng.normal(size=(size, 3)) for size in sizes]
-    evaluator = PreprocPCAEvaluator()
+    def spread(first, second):
+        raw = {"A": first, "B": second}
+        evaluator = PreprocPCAEvaluator(r_components=3, knn=5).fit(raw, {"identity": raw})
+        return evaluator.cross_dataset_df_.iloc[0]["spread_dist_pp"]
+
     np.random.seed(34)
     expected_state = np.random.get_state()
-    values = [evaluator._compute_spread_distance(source, target) for _ in range(3)]
+    values = [spread(source, target) for _ in range(3)]
     assert values == [values[0]] * 3
     actual_state = np.random.get_state()
     np.testing.assert_array_equal(actual_state[1], expected_state[1])
     assert actual_state[2:] == expected_state[2:]
     if sizes == (20, 20):
-        assert evaluator._compute_spread_distance(target, source) == pytest.approx(values[0])
+        assert spread(target, source) == pytest.approx(values[0])

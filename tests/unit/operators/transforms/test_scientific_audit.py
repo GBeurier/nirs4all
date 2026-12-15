@@ -5,12 +5,9 @@ import pytest
 from n4m import N4MError, roles
 from scipy.linalg import null_space
 
-from nirs4all.operators.transforms import ExtendedMultiplicativeScatterCorrection
 
-
-@pytest.mark.parametrize("transformer", [ExtendedMultiplicativeScatterCorrection])
 @pytest.mark.parametrize("degree", [0, 1, 2])
-def test_emsc_recovers_known_reference_from_additive_and_multiplicative_scatter(transformer, degree):
+def test_emsc_recovers_known_reference_from_additive_and_multiplicative_scatter(degree):
     """Analytic generating model, with zero-mean interference in calibration."""
     axis = np.linspace(-1., 1., 101)
     reference = 5. + np.exp(-((axis - 0.2) / 0.15) ** 2) + np.sin(axis * 8)
@@ -19,9 +16,9 @@ def test_emsc_recovers_known_reference_from_additive_and_multiplicative_scatter(
     slopes = np.linspace(0.5, 1.5, 6)
     training = slopes[:, None] * reference + offsets @ polynomial.T
     original = training.copy()
-    operator = transformer(degree=degree)
+    operator = roles.EMSC(degree=degree)
     corrected = operator.fit_transform(training)
-    np.testing.assert_allclose(operator.reference_, reference, atol=1e-14)
+    np.testing.assert_allclose(operator.transform(reference[None, :])[0], reference, atol=1e-14)
     np.testing.assert_allclose(corrected, np.broadcast_to(reference, corrected.shape), atol=2e-13)
     np.testing.assert_array_equal(training, original)
     # Prediction-time scatter coefficients differ from calibration coefficients.
@@ -29,8 +26,7 @@ def test_emsc_recovers_known_reference_from_additive_and_multiplicative_scatter(
     np.testing.assert_allclose(operator.transform(held_out[None, :])[0], reference, atol=2e-13)
 
 
-@pytest.mark.parametrize("transformer", [ExtendedMultiplicativeScatterCorrection])
-def test_emsc_matches_orthogonal_baseline_reference_on_arbitrary_spectra(transformer):
+def test_emsc_matches_orthogonal_baseline_reference_on_arbitrary_spectra():
     """Project out the baseline first, then infer each sample's reference slope."""
     rng = np.random.default_rng(118)
     training = 5 + rng.normal(size=(15, 40))
@@ -42,14 +38,19 @@ def test_emsc_matches_orthogonal_baseline_reference_on_arbitrary_spectra(transfo
     slopes = (held_out @ complement @ projected_reference) / (projected_reference @ projected_reference)
     nuisance = (held_out - slopes[:, None] * reference) @ np.linalg.pinv(polynomial).T @ polynomial.T
     expected = (held_out - nuisance) / slopes[:, None]
-    np.testing.assert_allclose(transformer().fit(training).transform(held_out), expected, rtol=1e-12, atol=1e-12)
+    np.testing.assert_allclose(roles.EMSC().fit(training).transform(held_out), expected, rtol=1e-12, atol=1e-12)
 
 
-@pytest.mark.parametrize("transformer", [ExtendedMultiplicativeScatterCorrection])
 @pytest.mark.parametrize("degree,width", [(2, 30), (2, 64), (0, 30)])
-def test_emsc_refuses_unidentifiable_polynomial_reference(transformer, degree, width):
-    with pytest.raises(ValueError, match="independent"):
-        transformer(degree=degree).fit(np.ones((5, width)))
+def test_emsc_refuses_unidentifiable_polynomial_reference(degree, width):
+    with pytest.raises(N4MError, match="rank-deficient"):
+        roles.EMSC(degree=degree).fit(np.ones((5, width)))
+
+
+def test_emsc_refuses_zero_multiplicative_coefficient():
+    model = roles.EMSC().fit(np.cos(np.linspace(-8., 8., 64))[None])
+    with pytest.raises(N4MError, match="NUMERICAL_FAILURE"):
+        model.transform(np.zeros((1, 64)))
 
 
 @pytest.mark.parametrize("scale", [True, False])

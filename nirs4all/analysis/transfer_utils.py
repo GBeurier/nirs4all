@@ -16,7 +16,7 @@ from typing import Any
 
 import numpy as np
 
-from nirs4all.operators.transforms import ExtendedMultiplicativeScatterCorrection, IdentityTransformer, SavitzkyGolay, StandardNormalVariate
+from nirs4all.operators.transforms import IdentityTransformer, SavitzkyGolay, StandardNormalVariate
 
 # Type alias for preprocessing items (object or string)
 PreprocessingItem = Any | str | None
@@ -45,6 +45,21 @@ def get_transform_name(obj: Any) -> str:
         return ">".join(get_transform_name(t) for t in obj)
     return type(obj).__name__
 
+def bind_transfer_transform(transform: Any) -> Any:
+    """Bind generated roles inside a fresh transfer candidate to Core."""
+    from sklearn.pipeline import FeatureUnion, Pipeline
+
+    from nirs4all.pipeline.dagml.methods_operands import bind_branch_transform
+
+    if isinstance(transform, Pipeline):
+        transform.steps = [(name, bind_transfer_transform(step)) for name, step in transform.steps]
+    elif isinstance(transform, FeatureUnion):
+        transform.transformer_list = [(name, bind_transfer_transform(step)) for name, step in transform.transformer_list]
+    else:
+        return bind_branch_transform(transform, feature_union=True)
+    return transform
+
+
 def resolve_transfer_preprocessing(spec: Any) -> tuple[str, list[tuple[str, Any]]]:
     """Resolve an alias chain or canonical selected recipe without dropping params.
 
@@ -59,13 +74,13 @@ def resolve_transfer_preprocessing(spec: Any) -> tuple[str, list[tuple[str, Any]
 
     base = get_base_preprocessings()
     if isinstance(spec, str) and all(name in base for name in spec.split(">")):
-        return spec, [(name, deepcopy(base[name])) for name in spec.split(">")]
+        return spec, [(name, bind_transfer_transform(deepcopy(base[name]))) for name in spec.split(">")]
     transform = deserialize_component(spec, strict_imports=True)
     if not callable(getattr(transform, "fit", None)) or not callable(getattr(transform, "transform", None)):
         raise ValueError(f"unknown transfer preprocessing {spec!r}")
     digest = hashlib.sha256(json.dumps(spec, sort_keys=True).encode()).hexdigest()[:12]
     name = f"{get_transform_name(transform)}_{digest}"
-    return name, [(name, transform)]
+    return name, [(name, bind_transfer_transform(transform))]
 
 
 def get_transform_signature(obj: Any) -> str:
@@ -201,7 +216,7 @@ def get_base_preprocessings() -> dict[str, Any]:
         "detrend": roles.Detrend(),
         "gaussian": roles.Gaussian(order=1, sigma=2),
         "gaussian2": roles.Gaussian(order=2, sigma=2),
-        "emsc": ExtendedMultiplicativeScatterCorrection(),
+        "emsc": roles.EMSC(),
         "area_norm": roles.AreaNormalization(),
         "wav_sym4": roles.Wavelet(family="sym4"),
         "wav_coif1": roles.Wavelet(family="coif1"),
@@ -229,7 +244,7 @@ def apply_pipeline(X: np.ndarray, transforms: list[Any]) -> np.ndarray:
     for t in transforms:
         if t is None:
             continue
-        t_copy = deepcopy(t)
+        t_copy = bind_transfer_transform(deepcopy(t))
         X_out = t_copy.fit_transform(X_out)
     return X_out
 

@@ -16,7 +16,6 @@ from n4m import roles
 
 import nirs4all
 from nirs4all.config.cache_config import CacheConfig
-from nirs4all.operators.transforms import ExtendedMultiplicativeScatterCorrection
 from nirs4all.pipeline.dagml.rt import RtError
 from nirs4all.utils.memory import get_process_rss_mb
 
@@ -78,9 +77,9 @@ def main(dataset_path: str, verbose: int = 0):
     pipeline = [
         {"_cartesian_": [
             # Stage 1: Scatter correction
-            {"_or_": [None, StandardNormalVariate(), ExtendedMultiplicativeScatterCorrection(), roles.Detrend()]},
+            {"_or_": [None, StandardNormalVariate(), roles.EMSC(), roles.Detrend()]},
             # Stage 2: Smoothing/filtering
-            {"_or_": [None, ExtendedMultiplicativeScatterCorrection(), SavitzkyGolay(window_length=15), filtering]},
+            {"_or_": [None, roles.EMSC(), SavitzkyGolay(window_length=15), filtering]},
         ]},
         ShuffleSplit(n_splits=1, test_size=0.25, random_state=42),
         {"_range_": [5, 20, 5], "param": "n_components", "model": PLSRegression},

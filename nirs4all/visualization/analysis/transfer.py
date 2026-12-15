@@ -3,7 +3,6 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
-from nirs4all.analysis.transfer_metrics import _joint_pca_scores
 from nirs4all.core.logging import get_logger
 from nirs4all.visualization.display import show_figures
 
@@ -12,7 +11,6 @@ import matplotlib.cm as cm
 from matplotlib.patches import FancyBboxPatch
 from scipy.linalg import subspace_angles
 from scipy.spatial import procrustes
-from scipy.spatial.distance import cdist
 from sklearn.decomposition import PCA
 from sklearn.neighbors import NearestNeighbors
 
@@ -184,102 +182,30 @@ class PreprocPCAEvaluator:
         both for raw and preprocessed data. This helps assess if preprocessing
         brings datasets (e.g., from different machines) closer together.
         """
-        dataset_names = list(raw_data.keys())
-        if len(dataset_names) < 2:
-            self.cross_dataset_df_ = pd.DataFrame()
-            return
+        from itertools import combinations
 
-        preproc_names = list(pp_data.keys())
+        from n4m import roles
+
+        from nirs4all.api.catalog import procedure_outputs
+
+        diagnostic = roles.TransferMetrics(n_components=self.r, seed=0, paired=False, compute_trust=False)
         rows = []
-
-        # Compute distances for all dataset pairs
-        for i, ds1 in enumerate(dataset_names):
-            for j in range(i + 1, len(dataset_names)):
-                ds2 = dataset_names[j]
-
-                # Raw data distances
-                if ds1 in self.raw_pcas_ and ds2 in self.raw_pcas_:
-                    Z1_raw, U1_raw, _ = self.raw_pcas_[ds1]
-                    Z2_raw, U2_raw, _ = self.raw_pcas_[ds2]
-
-                    # Use minimum components available
-                    r_use = min(Z1_raw.shape[1], Z2_raw.shape[1])
-                    Z1_raw = Z1_raw[:, :r_use]
-                    Z2_raw = Z2_raw[:, :r_use]
-                    Z1_raw, Z2_raw = _joint_pca_scores(raw_data[ds1], raw_data[ds2], r_use)
-
-                    # Compute centroid distance (how far apart are the dataset centers?)
-                    centroid_dist_raw = np.linalg.norm(Z1_raw.mean(axis=0) - Z2_raw.mean(axis=0))
-
-                    # Compute spread overlap (how much do distributions overlap?)
-                    # Using Wasserstein/Earth Mover's distance approximation
-                    spread_dist_raw = self._compute_spread_distance(Z1_raw, Z2_raw)
-
-                    # Subspace angle (how aligned are the PCA subspaces?)
-                    r_subspace = min(U1_raw.shape[1], U2_raw.shape[1], U1_raw.shape[0], U2_raw.shape[0])
-                    subspace_angle_raw = self._grassmann(U1_raw[:, :r_subspace], U2_raw[:, :r_subspace]) if r_subspace > 0 and U1_raw.shape[0] == U2_raw.shape[0] else np.nan
-
-                    # For each preprocessing method
-                    for pp_name in preproc_names:
-                        if (ds1, pp_name) in self.pp_pcas_ and (ds2, pp_name) in self.pp_pcas_:
-                            Z1_pp, U1_pp, _ = self.pp_pcas_[(ds1, pp_name)]
-                            Z2_pp, U2_pp, _ = self.pp_pcas_[(ds2, pp_name)]
-
-                            r_use_pp = min(Z1_pp.shape[1], Z2_pp.shape[1])
-                            Z1_pp = Z1_pp[:, :r_use_pp]
-                            Z2_pp = Z2_pp[:, :r_use_pp]
-                            Z1_pp, Z2_pp = _joint_pca_scores(pp_data[pp_name][ds1], pp_data[pp_name][ds2], r_use_pp)
-
-                            centroid_dist_pp = np.linalg.norm(Z1_pp.mean(axis=0) - Z2_pp.mean(axis=0))
-                            spread_dist_pp = self._compute_spread_distance(Z1_pp, Z2_pp)
-
-                            r_subspace_pp = min(U1_pp.shape[1], U2_pp.shape[1], U1_pp.shape[0], U2_pp.shape[0])
-                            subspace_angle_pp = self._grassmann(U1_pp[:, :r_subspace_pp], U2_pp[:, :r_subspace_pp]) if r_subspace_pp > 0 and U1_pp.shape[0] == U2_pp.shape[0] else np.nan
-
-                            # Compute improvement (negative = datasets got closer)
-                            centroid_improvement = (centroid_dist_raw - centroid_dist_pp) / (centroid_dist_raw + 1e-10)
-                            spread_improvement = (spread_dist_raw - spread_dist_pp) / (spread_dist_raw + 1e-10)
-
-                            rows.append({
-                                'dataset_1': ds1,
-                                'dataset_2': ds2,
-                                'preproc': pp_name,
-                                'centroid_dist_raw': centroid_dist_raw,
-                                'centroid_dist_pp': centroid_dist_pp,
-                                'centroid_improvement': centroid_improvement,
-                                'spread_dist_raw': spread_dist_raw,
-                                'spread_dist_pp': spread_dist_pp,
-                                'spread_improvement': spread_improvement,
-                                'subspace_angle_raw': subspace_angle_raw,
-                                'subspace_angle_pp': subspace_angle_pp,
-                            })
-
+        for ds1, ds2 in combinations(raw_data, 2):
+            raw = procedure_outputs(diagnostic, raw_data[ds1], target=raw_data[ds2])
+            for pp_name, data in pp_data.items():
+                if ds1 not in data or ds2 not in data:
+                    continue
+                pp = procedure_outputs(diagnostic, data[ds1], target=data[ds2])
+                row = {"dataset_1": ds1, "dataset_2": ds2, "preproc": pp_name}
+                for metric in ("centroid", "spread"):
+                    key = f"{metric}_distance"
+                    row[f"{metric}_dist_raw"] = raw[key]
+                    row[f"{metric}_dist_pp"] = pp[key]
+                    row[f"{metric}_improvement"] = (raw[key] - pp[key]) / (raw[key] + 1e-10)
+                row["subspace_angle_raw"] = raw["grassmann_distance"]
+                row["subspace_angle_pp"] = pp["grassmann_distance"]
+                rows.append(row)
         self.cross_dataset_df_ = pd.DataFrame(rows)
-
-    def _compute_spread_distance(self, Z1, Z2):
-        """
-        Compute a distance metric between the spreads of two datasets in PCA space.
-        Uses a combination of covariance distance and mean pairwise distance.
-        """
-        # Covariance-based distance (how different are the shapes?)
-        cov1 = np.cov(Z1.T)
-        cov2 = np.cov(Z2.T)
-        cov_dist = np.linalg.norm(cov1 - cov2, 'fro')
-
-        # Sample-wise distance (average minimum distance between samples)
-        # Take a sample to avoid O(n^2) computation
-        n_samples = min(100, Z1.shape[0], Z2.shape[0])
-        idx1, idx2 = np.random.default_rng(0).choice(Z1.shape[0], n_samples, replace=False), np.random.default_rng(1).choice(Z2.shape[0], n_samples, replace=False)
-
-        Z1_sample = Z1[idx1]
-        Z2_sample = Z2[idx2]
-
-        # Compute minimum distances
-        dists = cdist(Z1_sample, Z2_sample, metric='euclidean')
-        min_dist = (dists.min(axis=0).mean() + dists.min(axis=1).mean()) / 2
-
-        # Combine both metrics
-        return float(cov_dist + min_dist)
 
     def get_cross_dataset_summary(self, metric='centroid_improvement'):
         """

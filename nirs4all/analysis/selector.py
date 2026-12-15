@@ -22,7 +22,6 @@ from nirs4all.analysis.presets import PRESETS
 from nirs4all.analysis.results import TransferCandidateRecord, TransferResult, TransferSelectionError, TransferSelectionResults
 from nirs4all.analysis.transfer_metrics import (
     TransferMetrics,
-    TransferMetricsComputer,
     compute_transfer_score,
 )
 from nirs4all.analysis.transfer_utils import (
@@ -30,6 +29,7 @@ from nirs4all.analysis.transfer_utils import (
     apply_pipeline,
     apply_preprocessing_objects,
     apply_stacked_pipeline,
+    bind_transfer_transform,
     generate_augmentation_combinations,
     generate_top_k_stacked_pipelines,
     get_base_preprocessings,
@@ -238,13 +238,6 @@ class TransferPreprocessingSelector:
         self._expanded_stacked: list[list[Any]] | None = None
         self._expanded_augmented: list[list[Any]] | None = None
 
-        # Initialize metrics computer
-        self.metrics_computer = TransferMetricsComputer(
-            n_components=n_components,
-            k_neighbors=k_neighbors,
-            random_state=random_state,
-        )
-
         # Results storage
         self.results_: TransferSelectionResults | None = None
         self.raw_metrics_: TransferMetrics | None = None
@@ -314,6 +307,12 @@ class TransferPreprocessingSelector:
             List of TransferResult for each preprocessing.
         """
         from concurrent.futures import ThreadPoolExecutor, as_completed
+
+        from n4m import roles
+
+        from nirs4all.api.catalog import procedure_outputs
+
+        diagnostic = roles.TransferMetrics(n_components=self.n_components, seed=self.random_state, paired=False, compute_trust=False)
 
         def evaluate_single(args: tuple[str, Any]) -> tuple[TransferResult | None, TransferCandidateRecord]:
             """Worker function to evaluate a single preprocessing."""
@@ -391,9 +390,7 @@ class TransferPreprocessingSelector:
                     comp_names = [pp_name]
 
                 # Compute transfer metrics
-                metrics = self.metrics_computer.compute(
-                    X_src_pp, X_tgt_pp, compute_trust=False
-                )
+                metrics = TransferMetrics(trustworthiness=np.nan, **procedure_outputs(diagnostic, X_src_pp, target=X_tgt_pp))
 
                 # Compute transfer score
                 score = compute_transfer_score(
@@ -420,6 +417,7 @@ class TransferPreprocessingSelector:
                     metrics=metrics.to_dict(),
                     improvement_pct=improvement_pct,
                     transforms=actual_transforms if actual_transforms else None,
+                    feature_count=X_src_pp.shape[1],
                 )
                 return result, TransferCandidateRecord(pp_name, pipeline_type, "completed", score=float(score))
 
@@ -656,9 +654,19 @@ class TransferPreprocessingSelector:
             # Compute raw baseline metrics
             self._log("Computing baseline (raw) metrics...")
             t0 = time.time()
-            self.raw_metrics_ = self.metrics_computer.compute(
-                X_source, X_target, compute_trust=True
+            from n4m import roles
+
+            from nirs4all.api.catalog import procedure_outputs
+
+            # Trust is a descriptive prefix statistic only. The owner requires
+            # fewer neighbors than half the observations in each domain.
+            diagnostic = roles.TransferMetrics(
+                n_components=self.n_components, k_neighbors=self.k_neighbors, seed=self.random_state,
+                paired=False, compute_trust=2 * self.k_neighbors < min(len(X_source), len(X_target)),
             )
+            baseline = procedure_outputs(diagnostic, X_source, target=X_target)
+            baseline.setdefault("trustworthiness", np.nan)
+            self.raw_metrics_ = TransferMetrics(**baseline)
             raw_metrics_dict = self.raw_metrics_.to_dict()
             timing["baseline"] = time.time() - t0
 
@@ -1053,16 +1061,15 @@ class TransferPreprocessingSelector:
         for result in candidates:
             self._log(f"  Validating: {result.name}", level=2)
             try:
-                if self.use_generator and result.transforms is not None:
-                    X_pp = apply_augmentation(X_source, result.get_transforms(), self.preprocessings) if result.pipeline_type == "augmented" else apply_pipeline(X_source, result.get_transforms())
-                else:
-                    X_pp = apply_augmentation(X_source, result.components, self.preprocessings) if result.pipeline_type == "augmented" else apply_stacked_pipeline(X_source, result.name, self.preprocessings)
-                scaler = StandardScaler()
-                X_scaled = scaler.fit_transform(X_pp)
-                if X_scaled.shape[1] > X_scaled.shape[0]:
-                    n_comp = min(50, X_scaled.shape[0] - 1)
-                    pca = PCA(n_components=n_comp, random_state=self.random_state)
-                    X_scaled = pca.fit_transform(X_scaled)
+                # Keep the fitted reference, scaler and optional projection
+                # inside each validation fit. Only the candidate width is shared.
+                transform = bind_transfer_transform(result.compose(result.get_transforms(self.preprocessings)))
+                steps = [transform, StandardScaler()]
+                width = result.feature_count or X_source.shape[1]
+                train_size = len(X_source) - (len(X_source) + self.stage4_cv_folds - 1) // self.stage4_cv_folds
+                if width > len(X_source):
+                    width = min(50, train_size - 1)
+                    steps.append(PCA(n_components=width, random_state=self.random_state))
             except Exception as error:
                 self.candidate_records_.append(TransferCandidateRecord(
                     result.name, result.pipeline_type, "failed", stage="validation:preprocessing",
@@ -1087,7 +1094,7 @@ class TransferPreprocessingSelector:
                     if model_name == "ridge":
                         model = RidgeCV(alphas=[0.1, 1.0, 10.0, 100.0])
                     elif model_name == "pls":
-                        n_components = min(10, X_scaled.shape[1], X_scaled.shape[0] - 1)
+                        n_components = min(10, width, train_size - 1)
                         model = PLSRegression(n_components=n_components)
                     elif model_name == "knn":
                         from sklearn.neighbors import KNeighborsClassifier, KNeighborsRegressor
@@ -1101,7 +1108,7 @@ class TransferPreprocessingSelector:
                         model = model_class(n_estimators=50, max_depth=3, verbosity=0, n_jobs=1, random_state=self.random_state)
                         scoring = "accuracy" if is_classification else "r2"
                     cv_scores = cross_val_score(
-                        model, X_scaled, y_source, cv=self.stage4_cv_folds, scoring=scoring, error_score="raise",
+                        make_pipeline(*steps, model), X_source, y_source, cv=self.stage4_cv_folds, scoring=scoring, error_score="raise",
                     )
                     if not np.all(np.isfinite(cv_scores)):
                         self.candidate_records_.append(TransferCandidateRecord(
@@ -1124,7 +1131,7 @@ class TransferPreprocessingSelector:
             validated_results.append(TransferResult(
                 name=result.name, pipeline_type=result.pipeline_type, components=result.components,
                 transfer_score=result.transfer_score, metrics=result.metrics, improvement_pct=result.improvement_pct,
-                signal_score=signal_score, transforms=result.transforms,
+                signal_score=signal_score, transforms=result.transforms, feature_count=result.feature_count,
             ))
 
         self._require_completed_candidates()

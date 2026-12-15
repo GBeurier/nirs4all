@@ -26,7 +26,6 @@ from __future__ import annotations
 
 import numpy as np
 
-from nirs4all.operators.transforms import ExtendedMultiplicativeScatterCorrection
 from nirs4all.pipeline.dagml.methods_operands import PreprocessingPipeline
 
 BRANCH_NONE = "none"
@@ -87,7 +86,8 @@ def make_branch_preproc(branch: str):
     if branch == BRANCH_NONE:
         return None
     if branch in (BRANCH_EMSC1, BRANCH_EMSC2):
-        return ExtendedMultiplicativeScatterCorrection(degree=1 if branch == BRANCH_EMSC1 else 2)
+        degree = 1 if branch == BRANCH_EMSC1 else 2
+        return PreprocessingPipeline(branch, [{"class": "n4m:preprocessing.scatter.emsc", "params": {"degree": degree}}])
     if branch not in VALID_BRANCHES:
         raise ValueError(f"unknown branch {branch!r}, expected one of {VALID_BRANCHES}")
 

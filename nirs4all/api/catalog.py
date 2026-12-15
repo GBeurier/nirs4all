@@ -65,7 +65,7 @@ def procedure_outputs(role: Any, values: Any, *, axis: Any = None, sample_ids: l
             raise ValueError("Paired domains require explicit sample IDs")
         operation["target_domain"] = ["paired" if paired else "independent", source(target, target_ids, "target:")]
     (record,) = analyze(data, operation)["procedure_results"]
-    return {entry["name"]: entry["value"] if "value" in entry else entry["values"] for entry in record["outputs"]}
+    return {entry["name"]: float(entry["value"]) if entry["kind"] == "scalar" else entry["values"] for entry in record["outputs"]}
 
 
 class CatalogResult:

@@ -182,10 +182,10 @@ results.timing                  # Stage timings
 
 | Metric | What it measures | Better when |
 |--------|------------------|-------------|
-| `mmd` | Maximum Mean Discrepancy | Lower |
-| `wasserstein` | Distribution distance | Lower |
-| `coral` | Covariance alignment | Lower |
-| `trustworthiness` | Local structure preservation | Higher |
+| `centroid_distance` | Distance between means in pooled PCA coordinates | Lower |
+| `spread_distance` | Covariance and nearest-neighbor distances in pooled PCA coordinates | Lower |
+| `covariance_similarity` | Alignment of separate PCA score covariances | Higher |
+| `trustworthiness` | Raw neighborhood preservation on common row prefixes, when the requested neighborhood fits | Higher |
 | `transfer_score` | Weighted combination | **Higher** |
 
 ---

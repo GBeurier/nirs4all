@@ -11,7 +11,6 @@ Main Components:
     TransferResult: Result from evaluating a single preprocessing.
     TransferSelectionResults: Full results with ranking and visualization.
     TransferMetrics: Container for computed transfer metrics.
-    TransferMetricsComputer: Fast computation of transfer metrics.
 
 Presets:
     PRESETS: Dictionary of preset configurations.
@@ -58,7 +57,6 @@ from nirs4all.analysis.selector import TransferPreprocessingSelector
 # Metrics
 from nirs4all.analysis.transfer_metrics import (
     TransferMetrics,
-    TransferMetricsComputer,
     compute_transfer_score,
 )
 
@@ -95,7 +93,6 @@ __all__ = [
     "TransferSelectionResults",
     # Metrics
     "TransferMetrics",
-    "TransferMetricsComputer",
     "compute_transfer_score",
     # Presets
     "PRESETS",

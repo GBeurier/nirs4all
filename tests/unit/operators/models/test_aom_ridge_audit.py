@@ -212,6 +212,18 @@ def test_aom_methods_branches_replay_training_state(name):
     np.testing.assert_allclose(fitted.transform(x[16:]), reference.transform(x[16:]), atol=1e-12)
 
 
+@pytest.mark.parametrize("degree", [1, 2])
+def test_ridge_emsc_replays_training_reference(degree):
+    from n4m import roles
+
+    from nirs4all.operators.models._aom_nirs.ridge.branches import make_branch_preproc
+
+    train, query = np.split(np.random.default_rng(42).normal(size=(20, 40)), [16])
+    branch = make_branch_preproc(f"emsc{degree}").fit(train)
+    expected = roles.EMSC(degree=degree).fit(train).transform(query)
+    np.testing.assert_allclose(pickle.loads(pickle.dumps(branch)).transform(query), expected, atol=1e-12, rtol=0.)
+
+
 def test_fast_bases_use_declared_signal_and_fold_fitted_methods():
     from n4m import roles
 

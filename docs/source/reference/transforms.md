@@ -60,7 +60,7 @@ Generated roles use `from n4m import roles`. Pass instances directly to your pip
 | `roles.LSNV` | `window=11`, `pad_mode="reflect"` | Per-sample local normalization with a sliding window along features |
 | `roles.RNV` | `with_center=True`, `with_scale=True`, `k=1.4826` | Robust centering (median) and scaling (MAD) per sample |
 | `roles.MSC` | No parameters | Corrects scatter by regressing each spectrum against the mean reference |
-| `ExtendedMultiplicativeScatterCorrection` | `degree=2`, `scale=True` | MSC extended with polynomial terms to model chemical and physical scatter |
+| `roles.EMSC` | `degree=2` | MSC extended with polynomial terms to model chemical and physical scatter |
 | `roles.AreaNormalization` | `method="sum"` | Normalizes each spectrum by its total area; method: `"sum"`, `"abs_sum"`, `"trapz"` |
 | `roles.Normalize` | `feature_min=-1, feature_max=1` | Range normalization or linalg normalization when range is `(-1, 1)` |
 | `roles.SimpleScale` | *(none)* | Column-wise min-max scaling to [0, 1] |
@@ -206,9 +206,9 @@ standard deviation; it does not estimate the population mean spectrum.
 at window boundaries. `roles.RNV` substitutes median and
 MAD, reducing the influence of spikes on normalization. MSC learns the mean
 training spectrum and corrects each row using a fitted offset and slope.
-EMSC extends that regression with polynomial nuisance terms. The current
-MSC `scale` argument is retained for API compatibility and does not change
-the raw-spectrum reference calculation. Fit its reference on training rows.
+EMSC extends that regression with polynomial nuisance terms. Fit the raw mean
+reference on training rows. EMSC rejects a rank-deficient design or a
+zero multiplicative coefficient.
 Area normalization compares relative spectral contributions; it can discard
 absolute intensity that was useful for predicting concentration.
 

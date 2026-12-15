@@ -113,8 +113,6 @@ from sklearn.model_selection import ShuffleSplit
 from nirs4all.operators.transforms import (
     StandardNormalVariate,
     SavitzkyGolay,
-    Detrend,
-    EMSC,
 )
 from nirs4all.config.cache_config import CacheConfig
 

@@ -189,6 +189,16 @@ it should not be confused with prediction stacking in {doc}`merge`.
 | `metric_weights` | Unset | Relative influence of transfer metrics |
 | `verbose` | 1 | 0 silent, 1 progress, 2 details |
 
+The selector calls `utilities.transfer_metrics` on independent source and
+adaptation cohorts. Centroid and spread use the same pooled PCA coordinates.
+The default score weights centroid improvement (40%), covariance similarity
+(30%), spread improvement (20%) and retained source variance (10%). The
+historical weight key `cka` controls `covariance_similarity`. Linear
+`cka_similarity` needs explicit pairs and is unavailable here. Procrustes
+and the optional raw neighborhood statistic compare row prefixes and do
+not enter the score. Stage 4 fits each candidate, scaler and optional PCA
+on the training part of each source validation fold.
+
 Overrides `run_stage2`, `stage2_top_k`, `run_stage3` and `run_stage4` control stages.
 Inspect the stage's label requirements before enabling it. A metric measuring
 closer distributions is not the same as error on concentration prediction.

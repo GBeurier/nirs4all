@@ -40,8 +40,8 @@ class DagMLAutoTransferPreprocessor(TransformerMixin, BaseEstimator):
     """Select a preprocessing from explicit source and target partition views.
 
     DAG-ML owns the all-observations fit scope and invokes the host transform in
-    each native fold/refit task. The selector's numerical work remains in the
-    nirs4all operator, and its recommendation is retained in the fitted chain.
+    each native fold/refit task. Methods computes diagnostics through Core. The
+    host selector keeps the recommendation in the fitted chain.
     """
 
     def __init__(self, config: dict[str, Any] | None = None) -> None:
@@ -58,7 +58,7 @@ class DagMLAutoTransferPreprocessor(TransformerMixin, BaseEstimator):
         self.input_channel_widths_ = widths
 
     def fit_with_views(self, views: dict[str, tuple[np.ndarray, np.ndarray | None]]) -> DagMLAutoTransferPreprocessor:
-        """Run the legacy selector on DAG-owned source and target cohorts."""
+        """Run the transfer selector on DAG-owned source and target cohorts."""
         self.select_with_views(views)
         return self.fit_selected(self.recommendation_, views["train"][0])
 

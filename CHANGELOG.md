@@ -9,9 +9,40 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [1.7.0] — 2026-12-13
 
+### Methods 1.10 (ABI 2.31)
+
+- Replace `TransferMetricsComputer` with `roles.TransferMetrics`
+  (`utilities.transfer_metrics`). Use `seed` for `random_state` and pass
+  `target=` to `nirs4all.api.catalog.procedure_outputs`. Set `paired=True`
+  only with matching sample identities. Centroid and spread use pooled PCA.
+  On a 60 × 4 standard normal matrix (NumPy generator seed 12) shifted by
+  five, the centroid distance stays 10 in the SDK and changes from nearly
+  zero to 10 for direct Methods calls. Above 100 rows spread uses native
+  seeded subsampling.
+- The selector keeps independent domains. Its `cka` weight (30%) now uses
+  `covariance_similarity` from separate PCA scores. On the same matrix
+  plus the next normal draw, this changes 0.902387 to 0.993416. RV changes
+  from 0.964418 to 0.997775 and Procrustes from 0.509740 to 0.654016.
+  Linear CKA is unavailable without pairs (0.452777 with declared pairs).
+  Rankings may change. Neighborhood comparisons use the smaller retained
+  PCA rank of the two domains. The raw statistic is unavailable when
+  twice the requested neighbor count reaches the smaller sample count.
+  Supervised proxy scores now fit preprocessing, scaling and PCA within
+  each validation fold. Recompute prior recommendations.
+- Replace `ExtendedMultiplicativeScatterCorrection` with `roles.EMSC(degree=2)`
+  or `preprocessing.scatter.emsc`. Keep the degree and drop `scale` and
+  `copy`. Use `fit` on training spectra and `transform` on held-out rows.
+  The native QR solve replaces NumPy least squares. Roundoff can differ.
+  The largest absolute difference was 2.40e-14 for degrees 0–2 on
+  four held-out spectra after fitting 15 (40 channels, seed 118).
+  Rank-deficient designs and zero slopes raise `N4MError`.
+- VSN uses direct SVD and stable centering. Recheck weak-contrast results.
+  Use `formulation="smooth_then_difference"` instead of the removed
+  Norris–Williams preset `nirs4all_0_9_1`.
+
 ### Methods 1.9
 
-- Target Methods 1.9 (ABI 2.31). Fresh fits use the corrected three-channel
+- Since Methods 1.9, fresh fits use the corrected three-channel
   AsLS penalty, explicit unclipped absorbance and requested spline degrees.
   Refit migrated recipes and compare results before reusing prior scores.
 
@@ -203,7 +234,7 @@ Use generated roles. Keep test_size for holdouts. Pass pca_components=0 for raw 
 
 ### Methods 1.9 migration for spectral transforms
 
-Use generated roles. Drop copy, the functional shortcuts msc, derivate and detrend, and the MSC, EMSC and RNV aliases. Retain ExtendedMultiplicativeScatterCorrection with its fitted rank check. Keep PyBaselineCorrection for open-ended third-party profiles. The internal _BaselineMethodAlias class is removed along with the closed preset wrappers.
+Use generated roles. Drop copy, the functional shortcuts msc, derivate and detrend, and the MSC, EMSC and RNV aliases. Keep PyBaselineCorrection for open-ended third-party profiles. The internal _BaselineMethodAlias class is removed along with the closed preset wrappers.
 
 | Removed SDK class | Methods ID | Parameter migration |
 | --- | --- | --- |
@@ -314,7 +345,7 @@ The research branch bank binds fixed recipes to Core separately in each fold.
 | --- | --- | --- |
 | `AbsorbanceBase` | `preprocessing.signal_conversion.to_absorbance` | eps→epsilon. An enabled base converts reflectance fractions without the old extrema-based identity switch. Disable it for other inputs. |
 | `WhittakerBaseLine` | `preprocessing.baselines.asls` | Keep lam and set max_iter=0 for one symmetric second-difference solve. |
-| `ExtendedMSC` | `preprocessing.scatter.emsc` for full-rank inputs | Keep degree (1 or 2 in the ridge branches). Drop scale and copy. Ridge branches use the shared ExtendedMultiplicativeScatterCorrection until Methods enforces the same rank and slope checks. |
+| `ExtendedMSC` | `preprocessing.scatter.emsc` for full-rank inputs | Keep degree (1 or 2 in the ridge branches). Drop scale and copy. Ridge branches use Core with the same degree and a fold-local training reference. |
 | `EMSCBase` | `preprocessing.scatter.emsc` | Use degree=2 and the training reference. No replacement of tiny slopes by one. |
 
 ### Methods 1.9 migration for sample masks

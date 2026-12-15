@@ -1,5 +1,5 @@
 from .features import FlattenPreprocessing
-from .nirs import PYBASELINES_METHODS, ExtendedMultiplicativeScatterCorrection, PyBaselineCorrection, SavitzkyGolay, pybaseline_correction, savgol
+from .nirs import PYBASELINES_METHODS, PyBaselineCorrection, SavitzkyGolay, pybaseline_correction, savgol
 from .presets import (
     decon_set,
     dumb_and_dumber_set,
@@ -27,7 +27,6 @@ from .sequence import RaggedSeriesEncoder
 SNV = StandardNormalVariate
 
 __all__ = [
-    "ExtendedMultiplicativeScatterCorrection",
     "RaggedSeriesEncoder",
 
     # Sklearn aliases

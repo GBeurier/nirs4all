@@ -324,7 +324,6 @@
       "GroupedSplitterWrapper"
     ],
     "nirs4all.operators.transforms": [
-      "ExtendedMultiplicativeScatterCorrection",
       "FlattenPreprocessing",
       "IdentityTransformer",
       "PYBASELINES_METHODS",

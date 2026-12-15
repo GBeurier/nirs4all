@@ -106,6 +106,7 @@ class TransferResult:
     improvement_pct: float
     signal_score: float | None = None
     transforms: list[Any] | None = None
+    feature_count: int | None = None
 
     def __post_init__(self):
         """Validate fields after initialization."""
@@ -155,6 +156,22 @@ class TransferResult:
             deepcopy(normalize_preprocessing(name, preprocessings))
             for name in self.components
         ]
+
+    def compose(self, transforms: list[Any]) -> Any:
+        """Use the same candidate shape for validation and recommendation."""
+        from sklearn.pipeline import make_pipeline, make_union
+        from sklearn.preprocessing import FunctionTransformer
+
+        if self.pipeline_type != "augmented":
+            return transforms[0] if len(transforms) == 1 else make_pipeline(*transforms)
+        # Each branch needs its own input, including in-place transforms.
+        union = make_union(*transforms)
+        union.transformer_list = [
+            (name, make_pipeline(FunctionTransformer(np.copy, kw_args={"order": "C"}, feature_names_out="one-to-one"), branch))
+            for name, branch in union.transformer_list
+        ]
+        return union
+
 
 @dataclass
 class TransferSelectionResults:
@@ -298,9 +315,6 @@ class TransferSelectionResults:
 
         names: list[Any] = [r.name for r in top_results]
         if resolve_transforms:
-            from sklearn.pipeline import make_pipeline, make_union
-            from sklearn.preprocessing import FunctionTransformer
-
             from nirs4all.pipeline.config.component_serialization import serialize_component
 
             base = get_base_preprocessings()
@@ -314,19 +328,7 @@ class TransferSelectionResults:
                     continue
                 if not transforms:
                     raise ValueError(f"Cannot resolve selected preprocessing {result.name!r}")
-                if result.pipeline_type == "augmented":
-                    transform = make_union(*transforms)
-                    # Selection evaluates each augmentation from its own X.copy().
-                    # Keep the same boundary at fit and replay, including for
-                    # transformers explicitly configured to mutate their input.
-                    transform.transformer_list = [
-                        (name, make_pipeline(FunctionTransformer(
-                            np.copy, kw_args={"order": "C"}, feature_names_out="one-to-one",
-                        ), branch))
-                        for name, branch in transform.transformer_list
-                    ]
-                else:
-                    transform = transforms[0] if len(transforms) == 1 else make_pipeline(*transforms)
+                transform = result.compose(transforms)
                 names[index] = serialize_component(transform)
 
         if top_k == 1:
@@ -543,7 +545,7 @@ class TransferSelectionResults:
 
         if metrics is None:
             metrics = [
-                "centroid_distance", "cka_similarity", "spread_distance",
+                "centroid_distance", "covariance_similarity", "spread_distance",
                 "grassmann_distance", "rv_coefficient", "procrustes_disparity"
             ]
 
@@ -649,7 +651,7 @@ class TransferSelectionResults:
 
         # Metrics to compare
         metrics = [
-            "centroid_distance", "cka_similarity", "grassmann_distance",
+            "centroid_distance", "covariance_similarity", "grassmann_distance",
             "rv_coefficient", "procrustes_disparity", "spread_distance"
         ]
 
