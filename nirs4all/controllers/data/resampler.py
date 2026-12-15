@@ -189,7 +189,7 @@ class ResamplerController(OperatorController):
 
         n_sources = len(train_data)
         fitted_resamplers = []
-        updates = {}
+        updates: dict[int, tuple[list[np.ndarray], list[str], list[str], list[str]]] = {}
         unit = op.axis_unit or "cm-1"
         if unit not in ("nm", "cm-1"):
             raise ValueError(f"Unsupported wavelength unit {unit!r}")
