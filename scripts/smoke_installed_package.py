@@ -31,8 +31,8 @@ def main() -> None:
         "nirs4all-core": ("0.8", "0.9"),
         "nirs4all-io": ("0.5", "0.6"),
         "nirs4all-formats": ("0.4", "0.5"),
-        "nirs4all-methods": ("1.9", "1.10"),
-        "pls4all": ("1.9", "1.10"),
+        "nirs4all-methods": ("1.10", "1.11"),
+        "pls4all": ("1.10", "1.11"),
     }
     distributions = {name: version(name) for name in ("nirs4all", *series)}
     assert distributions["nirs4all"] == expected, distributions

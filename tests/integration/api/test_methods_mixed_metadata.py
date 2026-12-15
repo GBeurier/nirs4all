@@ -20,6 +20,7 @@ from sklearn.model_selection import GroupKFold
 
 # SHA-256 of the public binding module and its ABI. The 1.7.0 wheel uses Methods 35fc51d91.
 VERIFIED_BINDINGS = {
+    "1.10.0": ("a0f6c78451a9e6038c278479226eb4b00b7272035d1091627bcf53dce81d504e", (2, 31, 0)),
     "1.9.0": ("a0f6c78451a9e6038c278479226eb4b00b7272035d1091627bcf53dce81d504e", (2, 31, 0)),
     "1.7.0": ("a0f6c78451a9e6038c278479226eb4b00b7272035d1091627bcf53dce81d504e", (2, 29, 0)),
     "1.5.1": ("a0f6c78451a9e6038c278479226eb4b00b7272035d1091627bcf53dce81d504e", (2, 24, 0)),
