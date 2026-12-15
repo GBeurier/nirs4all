@@ -1248,9 +1248,8 @@ def pipeline_to_dsl(pipeline: list[Any], dsl_id: str = "nirs4all-pipeline") -> d
                 active_channels = [index for index in range(len(layers)) if action != "replace" or index not in active_channels]
                 continue
             operation = _concat_operation_spec(step)
-            from nirs4all.operators.transforms.feature_selection import CARS, MCUVE
 
-            if isinstance(step, (CARS, MCUVE)):
+            if isinstance(step, roles.NativeSelector):
                 # Legacy fits one selector on the first active processing lane
                 # and applies that same selected-index mask to every lane.
                 # Independent FeatureUnion fits can choose different masks.

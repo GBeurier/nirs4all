@@ -8,7 +8,6 @@ from sklearn.model_selection import KFold
 
 import nirs4all
 from nirs4all.data import SpectroDataset
-from nirs4all.operators.transforms import CARS, MCUVE
 from nirs4all.operators.transforms.scalers import StandardNormalVariate
 from tests import _legacy_oracle
 
@@ -51,8 +50,8 @@ def test_selection_then_resampling_preserves_source_axis(tmp_path, monkeypatch, 
     monkeypatch.setenv("N4A_DAGML_INPROCESS", "1" if in_process else "0")
     dataset, held_out, targets = _dataset(False)
     selection = (
-        CARS(n_components=2, n_sampling_runs=10, random_state=42)
-        if selector == "cars" else MCUVE(n_components=2, n_iterations=20, random_state=42)
+        roles.CARS(n_components=2, n_runs=10, seed=42, fit_samples_ratio=0.8, n_variables_ratio_end=0.1)
+        if selector == "cars" else roles.UVE(n_components=2, n_runs=20, noise_seed=42, resampling="monte_carlo", ratio=0.8, threshold_percentile=99, min_features=2)
     )
     pipeline = [selection, roles.Resampler(target_wavelengths=targets), KFold(2), {"model": Ridge()}]
     legacy = _legacy_oracle.run(pipeline, dataset, engine="legacy", save_artifacts=False, verbose=0)
@@ -75,7 +74,7 @@ def test_selection_then_resampling_uses_each_source_axis(tmp_path, monkeypatch, 
     monkeypatch.setenv("N4A_DAGML_INPROCESS", "1" if in_process else "0")
     dataset, held_out, targets = _dataset(True)
     pipeline = [
-        CARS(n_components=2, n_sampling_runs=10, random_state=42),
+        roles.CARS(n_components=2, n_runs=10, seed=42, fit_samples_ratio=0.8, n_variables_ratio_end=0.1),
         roles.Resampler(target_wavelengths=targets),
         KFold(2),
         {"model": Ridge()},
@@ -92,7 +91,7 @@ def test_selection_then_resampling_without_cv_keeps_fitted_axis(tmp_path, monkey
     monkeypatch.setenv("N4A_DAGML_INPROCESS", "1")
     dataset, held_out, targets = _dataset(False)
     pipeline = [
-        CARS(n_components=2, n_sampling_runs=10, random_state=42),
+        roles.CARS(n_components=2, n_runs=10, seed=42, fit_samples_ratio=0.8, n_variables_ratio_end=0.1),
         roles.Resampler(target_wavelengths=targets),
         {"model": Ridge()},
     ]
@@ -117,7 +116,7 @@ def test_selection_accepts_mixed_numeric_and_index_source_axes(tmp_path, monkeyp
     dataset.add_samples([first[:24], second[:24]], {"partition": "train"}, headers=headers, header_unit=["cm-1", "index"])
     dataset.add_samples([first[24:], second[24:]], {"partition": "test"}, headers=headers, header_unit=["cm-1", "index"])
     dataset.add_targets(y)
-    pipeline = [CARS(n_components=2, n_sampling_runs=10, random_state=42), KFold(2), {"model": Ridge()}]
+    pipeline = [roles.CARS(n_components=2, n_runs=10, seed=42, fit_samples_ratio=0.8, n_variables_ratio_end=0.1), KFold(2), {"model": Ridge()}]
     legacy = _legacy_oracle.run(pipeline, dataset, engine="legacy", save_artifacts=False, verbose=0)
     native = nirs4all.run(pipeline, dataset, engine="dag-ml", save_artifacts=False, verbose=0)
     assert native.best_rmse == pytest.approx(legacy.best_rmse, abs=1e-5)
@@ -135,7 +134,7 @@ def test_selection_with_invalid_numeric_headers_uses_indices(monkeypatch):
     dataset.add_samples(x[:24], {"partition": "train"}, headers=headers, header_unit="cm-1")
     dataset.add_samples(x[24:], {"partition": "test"}, headers=headers, header_unit="cm-1")
     dataset.add_targets(y)
-    pipeline = [CARS(n_components=2, n_sampling_runs=10, random_state=42), KFold(2), {"model": Ridge()}]
+    pipeline = [roles.CARS(n_components=2, n_runs=10, seed=42, fit_samples_ratio=0.8, n_variables_ratio_end=0.1), KFold(2), {"model": Ridge()}]
     legacy = _legacy_oracle.run(pipeline, dataset, engine="legacy", save_artifacts=False, verbose=0)
     native = nirs4all.run(pipeline, dataset, engine="dag-ml", save_artifacts=False, verbose=0)
     assert native.best_rmse == pytest.approx(legacy.best_rmse, abs=1e-5)
@@ -151,8 +150,8 @@ def test_multisource_selector_chains_preserve_refit_axis(tmp_path, monkeypatch, 
         monkeypatch.setenv("N4A_DAGML_CLI", str(cli))
     monkeypatch.setenv("N4A_DAGML_INPROCESS", "1" if in_process else "0")
     dataset, held_out, targets = _dataset(True)
-    cars = CARS(n_components=2, n_sampling_runs=10, random_state=42)
-    mcuve = MCUVE(n_components=2, n_iterations=20, random_state=42)
+    cars = roles.CARS(n_components=2, n_runs=10, seed=42, fit_samples_ratio=0.8, n_variables_ratio_end=0.1)
+    mcuve = roles.UVE(n_components=2, n_runs=20, noise_seed=42, resampling="monte_carlo", ratio=0.8, threshold_percentile=99, min_features=2)
     steps = {
         "cars_mcuve": [cars, mcuve],
         "mcuve_cars": [mcuve, cars],
@@ -178,8 +177,8 @@ def test_selector_after_feature_augmentation_handles_all_processings(tmp_path, m
     monkeypatch.setenv("N4A_DAGML_INPROCESS", "1" if in_process else "0")
     dataset, held_out, _ = _dataset(False)
     selection = (
-        CARS(n_components=2, n_sampling_runs=10, random_state=42)
-        if selector == "cars" else MCUVE(n_components=2, n_iterations=20, random_state=42)
+        roles.CARS(n_components=2, n_runs=10, seed=42, fit_samples_ratio=0.8, n_variables_ratio_end=0.1)
+        if selector == "cars" else roles.UVE(n_components=2, n_runs=20, noise_seed=42, resampling="monte_carlo", ratio=0.8, threshold_percentile=99, min_features=2)
     )
     pipeline = [
         {"feature_augmentation": [StandardNormalVariate()], "action": "add"},
@@ -205,8 +204,8 @@ def test_resampler_after_augmented_selector_uses_selected_axis(tmp_path, monkeyp
     monkeypatch.setenv("N4A_DAGML_INPROCESS", "1" if in_process else "0")
     dataset, held_out, targets = _dataset(False)
     selection = (
-        CARS(n_components=2, n_sampling_runs=10, random_state=42)
-        if selector == "cars" else MCUVE(n_components=2, n_iterations=20, random_state=42)
+        roles.CARS(n_components=2, n_runs=10, seed=42, fit_samples_ratio=0.8, n_variables_ratio_end=0.1)
+        if selector == "cars" else roles.UVE(n_components=2, n_runs=20, noise_seed=42, resampling="monte_carlo", ratio=0.8, threshold_percentile=99, min_features=2)
     )
     pipeline = [
         {"feature_augmentation": [StandardNormalVariate()], "action": "add"},

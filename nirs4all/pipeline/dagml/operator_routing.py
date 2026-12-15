@@ -80,10 +80,10 @@ def route_operator(
     else:
         raise ValueError(f"unsupported operator_kind {operator_kind!r}")
     if operator_kind == "transform" and fqn.startswith("n4m.roles."):
-        from .steps import _needs_wavelength_injection
-
         declaration = _import_class(fqn)(**merged)
-        if _needs_wavelength_injection(declaration):
+        from n4m import roles
+
+        if isinstance(declaration, (roles.NativeSelector, roles.NativeTransformer)):
             return declaration
     if operator_kind == "y_transform" and fqn.startswith("n4m.roles."):
         from .target_capture import has_categorical_target_output

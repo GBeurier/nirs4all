@@ -22,6 +22,7 @@ Difficulty: ★★★☆☆
 # Standard library imports
 import argparse
 
+from n4m import roles
 from n4m.roles import FirstDerivative
 
 # Third-party imports
@@ -31,7 +32,7 @@ from sklearn.preprocessing import MinMaxScaler
 
 # NIRS4All imports
 from nirs4all.data import DatasetConfigs
-from nirs4all.operators.transforms import CARS, MCUVE, StandardNormalVariate
+from nirs4all.operators.transforms import StandardNormalVariate
 from nirs4all.pipeline import PipelineConfigs, PipelineRunner
 
 # Parse command-line arguments
@@ -88,12 +89,13 @@ cars_pipeline = [
     {"feature_augmentation": [FirstDerivative, StandardNormalVariate]},
 
     # CARS feature selection
-    CARS(
+    roles.CARS(
+        fit_samples_ratio=0.8,
         n_components=10,            # PLS components for internal model
-        n_sampling_runs=10,         # Number of Monte-Carlo runs
+        n_runs=10,         # Number of Monte-Carlo runs
         n_variables_ratio_end=0.2,  # Final ratio of variables to keep
-        cv_folds=5,                 # Cross-validation folds
-        random_state=42             # For reproducibility
+        n_folds=5,                 # Cross-validation folds
+        seed=42             # For reproducibility
     ),
 
     MinMaxScaler(),
@@ -153,11 +155,12 @@ mcuve_pipeline = [
     {"feature_augmentation": [FirstDerivative, StandardNormalVariate]},
 
     # MC-UVE feature selection
-    MCUVE(
+    roles.UVE(
+        resampling="monte_carlo", ratio=0.8, min_features=10,
         n_components=10,           # PLS components for internal model
-        n_iterations=10,          # Number of bootstrap iterations
-        threshold_method='auto',   # Automatic threshold selection
-        random_state=42            # For reproducibility
+        n_runs=10,          # Number of Monte Carlo draws
+        threshold_percentile=99,   # Automatic threshold selection
+        noise_seed=42            # For reproducibility
     ),
 
     MinMaxScaler(),
@@ -260,7 +263,7 @@ CARS Parameters:
   n_components: int
       Number of PLS components (default: 10)
 
-  n_sampling_runs: int
+  n_runs: int
       Number of Monte-Carlo sampling runs (default: 50)
       Higher = more stable, slower
 
@@ -268,7 +271,7 @@ CARS Parameters:
       Final ratio of variables to keep (default: 0.2)
       0.2 = keep 20% of original variables
 
-  cv_folds: int
+  n_folds: int
       Number of cross-validation folds (default: 5)
 
   random_state: int
@@ -278,8 +281,8 @@ MC-UVE Parameters:
   n_components: int
       Number of PLS components (default: 10)
 
-  n_iterations: int
-      Number of bootstrap iterations (default: 100)
+  n_runs: int
+      Number of Monte Carlo draws (default: 100)
       Higher = more stable, slower
 
   threshold_method: str
@@ -332,9 +335,9 @@ Feature Selection Workflow:
      pipeline = [
          CARS(
              n_components=10,
-             n_sampling_runs=50,
+             n_runs=50,
              n_variables_ratio_end=0.2,
-             cv_folds=5
+             n_folds=5
          ),
          ShuffleSplit(n_splits=3),
          PLSRegression(n_components=10)
@@ -344,8 +347,8 @@ Feature Selection Workflow:
      pipeline = [
          MCUVE(
              n_components=10,
-             n_iterations=100,
-             threshold_method='auto'
+             n_runs=100,
+             threshold_percentile=99
          ),
          ShuffleSplit(n_splits=3),
          PLSRegression(n_components=10)

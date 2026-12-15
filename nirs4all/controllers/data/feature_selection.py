@@ -6,14 +6,14 @@ dataset headers and managing the selection process across multiple sources and
 preprocessings.
 """
 
-from typing import TYPE_CHECKING, Any, Optional
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
+from n4m import roles
 
 from nirs4all.controllers.controller import OperatorController
 from nirs4all.controllers.registry import register_controller
 from nirs4all.core.logging import get_logger
-from nirs4all.operators.transforms.feature_selection import CARS, MCUVE
 
 logger = get_logger(__name__)
 
@@ -50,11 +50,7 @@ class FeatureSelectionController(OperatorController):
         else:
             model_obj = step
 
-        # Check if it's a feature selection operator
-        is_cars = hasattr(model_obj, '__class__') and model_obj.__class__.__name__ == 'CARS'
-        is_mcuve = hasattr(model_obj, '__class__') and model_obj.__class__.__name__ == 'MCUVE'
-
-        return isinstance(model_obj, (CARS, MCUVE)) or is_cars or is_mcuve
+        return isinstance(model_obj, roles.NativeSelector)
 
     @classmethod
     def use_multi_source(cls) -> bool:
@@ -204,11 +200,11 @@ class FeatureSelectionController(OperatorController):
                     master_selector = clone(op)
 
                     # Fit the selector with training data and target values
-                    master_selector.fit(train_2d, y_train, wavelengths=original_wavelengths)
+                    master_selector.fit(train_2d, y_train)
                     selector = master_selector
 
                     if runtime_context.step_runner.verbose > 0:
-                        logger.info(f"   {operator_name}: Selected {selector.n_features_out_} "
+                        logger.info(f"   {operator_name}: Selected {len(selector.selected_indices_)} "
                               f"from {selector.n_features_in_} features (applied to all preprocessings)")
                 else:
                     # Use master selector for subsequent preprocessings
@@ -232,11 +228,11 @@ class FeatureSelectionController(OperatorController):
             # Determine new headers based on selected indices
             if original_wavelengths is not None and len(source_selectors) > 0:
                 # Use first selector's indices (all should select same features)
-                selected_wl = original_wavelengths[source_selectors[0].selected_indices_]
-                new_headers: list[str] | None = [f"{wl:.2f}" for wl in selected_wl]
+                selected_wl = original_wavelengths[source_selectors[0].get_support(indices=True)]
+                new_headers: list[str] | None = [str(float(wl)) for wl in selected_wl]
             else:
                 # Use indices if no wavelengths
-                new_headers = [str(i) for i in source_selectors[0].selected_indices_] if len(source_selectors) > 0 else None
+                new_headers = [str(i) for i in source_selectors[0].get_support(indices=True)] if len(source_selectors) > 0 else None
 
             new_headers_list.append(new_headers)
             transformed_features_list.append(source_transformed_features)

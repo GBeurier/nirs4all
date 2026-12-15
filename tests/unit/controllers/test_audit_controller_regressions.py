@@ -235,12 +235,11 @@ def test_supervised_cv_is_fold_local_and_replays(tmp_path, refit, selector_kind,
     from sklearn.feature_selection import SelectKBest, f_regression
     from sklearn.pipeline import make_pipeline
 
-    from nirs4all.operators.transforms.feature_selection import MCUVE
 
     rng = np.random.default_rng(19)
     X = rng.normal(size=(48, 80))
     y = rng.normal(size=48)
-    selector = SelectKBest(f_regression, k=5) if selector_kind == "select_k_best" else MCUVE(n_components=2, n_iterations=12, random_state=17)
+    selector = SelectKBest(f_regression, k=5) if selector_kind == "select_k_best" else roles.UVE(n_components=2, n_runs=12, noise_seed=17, resampling="monte_carlo", ratio=0.8, threshold_percentile=99, min_features=2)
     feature_steps = [StandardScaler(), selector, StandardScaler()]
     steps = ([{"branch": [feature_steps]}] if nested else feature_steps) + [KFold(3), Ridge()]
     dataset = SpectroDataset("supervised_cv")

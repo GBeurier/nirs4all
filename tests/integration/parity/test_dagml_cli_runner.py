@@ -2258,12 +2258,11 @@ def test_public_run_engine_dagml_cars() -> None:
     row order (`_dagml_fold_order`) because CARS's RNG Monte-Carlo selection is row-order sensitive — the
     native OOF (`cv_best_score`) and final-test (`best_rmse`) then match it exactly."""
     import nirs4all
-    from nirs4all.operators.transforms.feature_selection import CARS
 
     dataset = DatasetConfigs(dataset_path("regression")).get_dataset_at(0)
-    cv_oof, test_rmse = _transform_oof_and_test(dataset, lambda: CARS(n_components=5, n_sampling_runs=20, random_state=42))
+    cv_oof, test_rmse = _transform_oof_and_test(dataset, lambda: roles.CARS(n_components=5, n_runs=20, seed=42, fit_samples_ratio=0.8, n_variables_ratio_end=0.1))
 
-    pipeline = [CARS(n_components=5, n_sampling_runs=20, random_state=42), KFold(n_splits=_N_SPLITS, shuffle=True, random_state=42), {"model": PLSRegression(n_components=5)}]
+    pipeline = [roles.CARS(n_components=5, n_runs=20, seed=42, fit_samples_ratio=0.8, n_variables_ratio_end=0.1), KFold(n_splits=_N_SPLITS, shuffle=True, random_state=42), {"model": PLSRegression(n_components=5)}]
     result = nirs4all.run(pipeline, dataset_path("regression"), engine="dag-ml")
     assert abs(result.cv_best_score - cv_oof) < 1e-3, (result.cv_best_score, cv_oof)
     assert abs(result.best_rmse - test_rmse) < 1e-3, (result.best_rmse, test_rmse)
@@ -2278,12 +2277,11 @@ def test_public_run_engine_dagml_mcuve() -> None:
     same row-order-sensitive RNG selection — so the baseline uses dag-ml's own row order. The native OOF
     (`cv_best_score`) and final-test (`best_rmse`) match the direct `make_pipeline(MCUVE, PLS)` baseline."""
     import nirs4all
-    from nirs4all.operators.transforms.feature_selection import MCUVE
 
     dataset = DatasetConfigs(dataset_path("regression")).get_dataset_at(0)
-    cv_oof, test_rmse = _transform_oof_and_test(dataset, lambda: MCUVE(n_components=5, n_iterations=40, random_state=42))
+    cv_oof, test_rmse = _transform_oof_and_test(dataset, lambda: roles.UVE(n_components=5, n_runs=40, noise_seed=42, resampling="monte_carlo", ratio=0.8, threshold_percentile=99, min_features=5))
 
-    pipeline = [MCUVE(n_components=5, n_iterations=40, random_state=42), KFold(n_splits=_N_SPLITS, shuffle=True, random_state=42), {"model": PLSRegression(n_components=5)}]
+    pipeline = [roles.UVE(n_components=5, n_runs=40, noise_seed=42, resampling="monte_carlo", ratio=0.8, threshold_percentile=99, min_features=5), KFold(n_splits=_N_SPLITS, shuffle=True, random_state=42), {"model": PLSRegression(n_components=5)}]
     result = nirs4all.run(pipeline, dataset_path("regression"), engine="dag-ml")
     assert abs(result.cv_best_score - cv_oof) < 1e-3, (result.cv_best_score, cv_oof)
     assert abs(result.best_rmse - test_rmse) < 1e-3, (result.best_rmse, test_rmse)

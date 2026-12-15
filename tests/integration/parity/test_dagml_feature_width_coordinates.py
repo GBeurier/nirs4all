@@ -11,7 +11,6 @@ from sklearn.model_selection import KFold
 
 import nirs4all
 from nirs4all.data import SpectroDataset
-from nirs4all.operators.transforms import CARS, MCUVE
 from tests import _legacy_oracle
 
 from ._dagml_cli import dagml_cli_path
@@ -128,8 +127,8 @@ def test_width_change_before_optional_selector_uses_legacy_index_axis(
         return samples
 
     width_transform = roles.CropTransformer(start=2, end=10) if width_step == "crop" else ResampleTransformer(num_samples=8)
-    selection = (CARS(n_components=2, n_sampling_runs=10, random_state=42) if selector == "cars"
-                 else MCUVE(n_components=2, n_iterations=20, random_state=42))
+    selection = (roles.CARS(n_components=2, n_runs=10, seed=42, fit_samples_ratio=0.8, n_variables_ratio_end=0.1) if selector == "cars"
+                 else roles.UVE(n_components=2, n_runs=20, noise_seed=42, resampling="monte_carlo", ratio=0.8, threshold_percentile=99, min_features=2))
     pipeline = [width_transform, selection, KFold(2), {"model": Ridge()}]
     legacy = _legacy_oracle.run(pipeline, dataset(), engine="legacy", workspace_path=tmp_path / "legacy", save_artifacts=False, verbose=0)
     native = nirs4all.run(pipeline, dataset(), engine="dag-ml", workspace_path=tmp_path / mechanism, save_artifacts=False, verbose=0)
@@ -206,7 +205,7 @@ def test_each_source_drops_invalidated_wavelengths_independently(tmp_path, monke
         samples.add_targets(y)
         return samples
 
-    pipeline = [roles.CropTransformer(start=2, end=14), CARS(n_components=2, n_sampling_runs=10, random_state=42), KFold(2), {"model": Ridge()}]
+    pipeline = [roles.CropTransformer(start=2, end=14), roles.CARS(n_components=2, n_runs=10, seed=42, fit_samples_ratio=0.8, n_variables_ratio_end=0.1), KFold(2), {"model": Ridge()}]
     legacy = _legacy_oracle.run(pipeline, dataset(), engine="legacy", workspace_path=tmp_path / "legacy", save_artifacts=False, verbose=0)
     native = nirs4all.run(pipeline, dataset(), engine="dag-ml", workspace_path=tmp_path / mechanism, save_artifacts=False, verbose=0)
     assert native.best_rmse == pytest.approx(legacy.best_rmse, abs=1e-5)

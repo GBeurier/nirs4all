@@ -183,15 +183,11 @@ class _CoordinateTransform(TransformerMixin, BaseEstimator):
 
     def fit(self, X: Any, y: Any = None) -> _CoordinateTransform:
         from nirs4all.operators.transforms.concat import FeatureConcat
-        from nirs4all.operators.transforms.feature_selection import CARS, MCUVE
 
-        if np.asarray(X).shape[1] != len(self.coordinates):
-            # A preceding feature-width transform without an axis mapping
-            # invalidates the original wavelengths. Legacy CARS/MCUVE then
-            # fit in feature-index space; they do not require wavelengths.
-            if isinstance(self.transformer, (CARS, MCUVE)):
-                self.transformer.fit(X, y)
-                return self
+        from .steps import _needs_wavelength_injection
+
+        needs_axis = _needs_wavelength_injection(self.transformer)
+        if needs_axis and np.asarray(X).shape[1] != len(self.coordinates):
             raise ValueError("feature-axis coordinates no longer match the transformed feature width")
         if isinstance(self.transformer, roles.Resampler) and self.transformer.target_wavelengths is not None:
             targets = self.transformer.target_wavelengths
@@ -204,7 +200,7 @@ class _CoordinateTransform(TransformerMixin, BaseEstimator):
             # FeatureConcat passes cm⁻¹ to child wrappers, which choose their
             # own units. Strict physical operators use nm exactly once.
             wavelengths = 1e7 / wavelengths
-        if isinstance(self.transformer, roles.NativeTransformer):
+        if isinstance(self.transformer, (roles.NativeTransformer, roles.NativeSelector)):
             from nirs4all_core import N4mRolePipeline
 
             from .methods_lane import native_params
@@ -214,7 +210,7 @@ class _CoordinateTransform(TransformerMixin, BaseEstimator):
             self.descending_ = hasattr(self.transformer, "target_wavelengths") and bool(np.all(np.diff(wavelengths) < 0))
             if self.descending_:
                 X, wavelengths = X[:, ::-1], wavelengths[::-1]
-            pipeline = N4mRolePipeline.fit_recipe({"pipeline": [step]}, X, axis=wavelengths)
+            pipeline = N4mRolePipeline.fit_recipe({"pipeline": [step]}, X, y, axis=wavelengths if needs_axis else None)
             ((_, state, _),) = pipeline.pipeline.export_states()
             self.transformer = roles.NativeEstimator.from_n4me(state)
             USED_METHODS_STEP.set(True)
@@ -244,14 +240,13 @@ def _feature_axes(task: dict[str, Any]) -> list[tuple[str, ...] | None] | None:
 
 def _coordinate_chain(steps: list[Any], axes: list[tuple[str, ...] | None] | None, source_index: int = 0) -> list[Any]:
     """Prepare a source's required-coordinate transforms in pipeline order."""
-    from nirs4all.operators.transforms.feature_selection import CARS, MCUVE
 
     from .steps import _needs_wavelength_injection
 
     if not axes:
         if any(_needs_wavelength_injection(step) for step in steps):
             raise ValueError("wavelength-aware transform requires feature-axis coordinates in the DAG-ML data binding")
-        return steps
+        axes = [None] * (source_index + 1)
     if source_index >= len(axes):
         raise ValueError("feature-axis contract is missing a source")
     current = axes[source_index]
@@ -259,8 +254,8 @@ def _coordinate_chain(steps: list[Any], axes: list[tuple[str, ...] | None] | Non
     for step in steps:
         if current is None and _needs_wavelength_injection(step):
             raise ValueError(f"wavelength-aware transform requires coordinates for source {source_index}")
-        if current is not None and (_needs_wavelength_injection(step) or isinstance(step, (CARS, MCUVE))):
-            prepared.append(_CoordinateTransform(step, current, source_index))
+        if _needs_wavelength_injection(step) or isinstance(step, (roles.NativeSelector, roles.NativeTransformer)):
+            prepared.append(_CoordinateTransform(step, current or (), source_index))
         else:
             prepared.append(step)
         current = _axis_after_step(step, current, source_index)
@@ -286,12 +281,11 @@ def _axis_after_step(step: Any, current: tuple[str, ...] | None, source_index: i
         if isinstance(targets, (list, tuple)) and targets and isinstance(targets[0], (list, tuple, np.ndarray)):
             targets = targets[source_index]
         return tuple(str(float(value)) for value in targets)
-    from nirs4all.operators.transforms.feature_selection import CARS, MCUVE
 
-    if current is not None and isinstance(step, (CARS, MCUVE)) and hasattr(step, "selected_indices_"):
+    if current is not None and isinstance(step, roles.NativeSelector) and hasattr(step, "n_features_in_"):
         if getattr(step, "n_features_in_", len(current)) != len(current):
             return None
-        return tuple(f"{float(current[index]):.2f}" for index in step.selected_indices_)
+        return tuple(current[index] for index in step.get_support(indices=True))
     return current
 
 

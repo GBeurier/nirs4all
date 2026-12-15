@@ -5,7 +5,6 @@ import pytest
 from n4m import N4MError, roles
 from sklearn.preprocessing import MinMaxScaler
 
-from nirs4all.operators.transforms.feature_selection import CARS
 from nirs4all.operators.transforms.scalers import StandardNormalVariate
 
 
@@ -82,9 +81,9 @@ def test_cars_selection_is_invariant_to_target_units(target_scale):
     rng = np.random.default_rng(77)
     X = rng.normal(size=(48, 14))
     y = 3 * X[:, 0] + X[:, 4] + rng.normal(size=48) * 0.2
-    options = {"n_components": 3, "n_sampling_runs": 6, "cv_folds": 3, "random_state": 0}
-    reference = CARS(**options).fit(X, y)
-    scaled = CARS(**options).fit(X, y * target_scale)
+    options = {"n_components": 3, "n_runs": 6, "n_folds": 3, "seed": 0, "fit_samples_ratio": 0.8, "n_variables_ratio_end": 0.1}
+    reference = roles.CARS(**options).fit(X, y)
+    scaled = roles.CARS(**options).fit(X, y * target_scale)
     np.testing.assert_array_equal(scaled.selected_indices_, reference.selected_indices_)
     np.testing.assert_array_equal(scaled.transform(X), reference.transform(X))
 
@@ -92,7 +91,7 @@ def test_cars_selection_is_invariant_to_target_units(target_scale):
 def test_cars_constant_target_uses_uniform_sampling():
     rng = np.random.default_rng(7)
     X = rng.normal(size=(24, 8))
-    operator = CARS(n_components=2, n_sampling_runs=4, cv_folds=3, random_state=0).fit(X, np.zeros(24))
+    operator = roles.CARS(n_components=2, n_runs=4, n_folds=3, seed=0, fit_samples_ratio=0.8, n_variables_ratio_end=0.1).fit(X, np.zeros(24))
     assert operator.transform(X).shape[0] == 24
     assert np.isfinite(operator.transform(X)).all()
 

@@ -99,6 +99,10 @@ def _build_operation(operation: Any, coordinates: tuple[str, ...] | None = None)
     transformer = _instantiate_operation(operation)
     if isinstance(transformer, roles.NativeAugmenter):
         transformer = as_augmenter(transformer)
+    if isinstance(transformer, roles.NativeSelector):
+        from nirs4all.pipeline.dagml.node_runner import _CoordinateTransform
+
+        return _CoordinateTransform(transformer, coordinates or ())
     if _needs_wavelength_injection(transformer):
         if coordinates is None:
             raise ValueError("wavelength-aware feature augmentation requires feature-axis coordinates")

@@ -347,11 +347,9 @@
       "GroupedSplitterWrapper"
     ],
     "nirs4all.operators.transforms": [
-      "CARS",
       "ExtendedMultiplicativeScatterCorrection",
       "FlattenPreprocessing",
       "IdentityTransformer",
-      "MCUVE",
       "PYBASELINES_METHODS",
       "PyBaselineCorrection",
       "RaggedSeriesEncoder",

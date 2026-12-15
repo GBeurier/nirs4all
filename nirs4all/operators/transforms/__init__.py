@@ -1,4 +1,3 @@
-from .feature_selection import CARS, MCUVE
 from .features import FlattenPreprocessing
 from .nirs import PYBASELINES_METHODS, ExtendedMultiplicativeScatterCorrection, PyBaselineCorrection, SavitzkyGolay, pybaseline_correction, savgol
 from .presets import (
@@ -59,8 +58,6 @@ __all__ = [
     # Fractional convolutional kernels (static bank)
 
     # Feature selection
-    "CARS",
-    "MCUVE",
 
     # Dimensionality reduction
 

@@ -240,23 +240,36 @@ def run_cv_refit_lane(
     run_callback: Callable[[], dict[str, Any]],
 ) -> dict[str, Any]:
     """Bind each operator once. Host-only campaigns keep the DAG host registry."""
+    from n4m.roles import NativeSelector, NativeTransformer
+
+    from .steps import _needs_wavelength_injection, _nested_x_operators
+
+    # FeatureConcat owns the channel layout and any mask shared between
+    # channels. Each channel binds its own grid and training view to Core.
+    channels = [step for step in steps if isinstance(step, dict) and "feature_augmentation" in step]
+    if channels:
+        declared = [_role(step) for step in steps]
+        declared.extend(_role(item) for channel in channels for item in _nested_x_operators(channel))
+        if (any(isinstance(role, NativeSelector) or _needs_wavelength_injection(role) for role in declared)
+                and all(role is None or isinstance(role, (NativeSelector, NativeTransformer)) for role in declared)
+                and not any(isinstance(step, dict) and step.get("fit_inputs") for step in steps)):
+            outcome = run_callback()
+            outcome["execution_lane"] = lane_record(MIXED_LANES)
+            return outcome
     steps, dsl = bind_branches(steps, dsl)
     steps = _leaves(steps)
     roles = [_role(step) for step in steps]
     declarations = [step.get("fit_inputs", {}) if isinstance(step, dict) else {} for step in steps]
     if any(values and role is None for values, role in zip(declarations, roles, strict=True)):
         raise ValueError("fit_inputs requires a Methods node")
-    if spectro.n_sources > 1 and any(role is not None for role in roles):
-        from .steps import _needs_wavelength_injection
-
-        # The host owns the separate source matrices. Each source-local
-        # transform binds its own grid to Core before feature concatenation.
-        if all(role is None or _needs_wavelength_injection(role) for role in roles):
-            if any(declarations):
-                raise ValueError("Source-local axes come from the individual source headers")
-            outcome = run_callback()
-            outcome["execution_lane"] = lane_record(MIXED_LANES)
-            return outcome
+    # Bind source-local transforms before feature concatenation.
+    if (spectro.n_sources > 1 and any(role is not None for role in roles)
+            and all(role is None or isinstance(role, (NativeSelector, NativeTransformer)) for role in roles)):
+        if any(declarations):
+            raise ValueError("Source-local axes come from the individual source headers")
+        outcome = run_callback()
+        outcome["execution_lane"] = lane_record(MIXED_LANES)
+        return outcome
     if all(role is None for role in roles):
         outcome = run_callback()
         outcome["execution_lane"] = lane_record(HOST_CALLBACK_LANE)

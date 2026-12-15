@@ -265,6 +265,15 @@ Class predictions remain ordinal. The fitted native state records exact fold-loc
 | `CropTransformer` | `preprocessing.resampling.crop` | Pass start and end explicitly. Use end=-1 for the open end. Normalize negative indices against the known feature width before dispatch. |
 | `Resampler` | `preprocessing.resampling.resampler` | Use axis at fit and target_wavelengths or tgt_min, tgt_step, tgt_n. Pass ascending targets (reverse descending ranges and their output columns in the host). Map crop_range to use_crop, crop_min and crop_max, slinear to linear. Declare axis_unit in the input grid unit. Request bounds_error for strict bounds. Read axis from fit_result_. Preserve full precision in chained grids instead of rounding intermediate headers to two decimals. |
 
+### Methods 1.9 migration for selectors
+
+Use the native single-chain CARS and Monte Carlo UVE algorithms. Sampling and ranking can change the support. Use get_support(indices=True) for transformed column order.
+
+| Removed SDK class | Methods ID | Parameter migration |
+| --- | --- | --- |
+| `CARS` | `selection.cars` | n_sampling_runs→n_runs, cv_folds→n_folds, subset_ratio→fit_samples_ratio, random_state→seed. Set end ratio 0.1 and fit fraction 0.8 explicitly. |
+| `MCUVE` | `selection.uve` | Use resampling="monte_carlo", n_iterations→n_runs, subset_ratio→ratio, n_noise_variables→noise_features, random_state→noise_seed. Use threshold_percentile or stability_threshold and set min_features for the next operation. |
+
 ### Changed
 
 - Fresh SAPS, mixed-effects, WVC and continuum regression results may
