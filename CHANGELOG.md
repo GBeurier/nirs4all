@@ -222,7 +222,7 @@ Use generated roles without copy or functional wavelet shortcuts. Available fami
 
 | Removed SDK class | Methods ID | Parameter migration |
 | --- | --- | --- |
-| `Wavelet` | `preprocessing.wavelets.wavelet` | wavelet → family. Concatenated approximation and detail replace Fourier-resampled detail. |
+| `Wavelet`, `wavelet_transform` | `preprocessing.wavelets.wavelet` | wavelet → family. Concatenated approximation and detail replace Fourier-resampled detail. |
 | `WaveletFeatures` | `preprocessing.wavelets.wavelet_features` | Use family=db4, mode=symmetric, entropy=histogram, max_level=5 and n_coeffs_per_level=10. |
 | `WaveletPCA` | `preprocessing.wavelets.wavelet_pca` | Set per_level=true, family=db4, mode=symmetric, max_level=4, whiten=true and n_components=n_components_per_level. Center bands without feature-wise standardization. |
 | `WaveletSVD` | `preprocessing.wavelets.wavelet_svd` | Use the PCA mapping without whiten. Use full available rank and deterministic SVD. |
@@ -272,7 +272,7 @@ Use the native single-chain CARS and Monte Carlo UVE algorithms. Sampling and ra
 | Removed SDK class | Methods ID | Parameter migration |
 | --- | --- | --- |
 | `CARS` | `selection.cars` | n_sampling_runs→n_runs, cv_folds→n_folds, subset_ratio→fit_samples_ratio, random_state→seed. Set end ratio 0.1 and fit fraction 0.8 explicitly. |
-| `MCUVE` | `selection.uve` | Use resampling="monte_carlo", n_iterations→n_runs, subset_ratio→ratio, n_noise_variables→noise_features, random_state→noise_seed. Use threshold_percentile or stability_threshold and set min_features for the next operation. |
+| `MCUVE` | `selection.uve` | Use resampling="monte_carlo", n_iterations→n_runs, subset_ratio→ratio, random_state→noise_seed. Drop n_noise_variables. Monte Carlo UVE uses stability across draws of real variables. Use threshold_percentile or stability_threshold and set min_features for the next operation. |
 
 ### Methods 1.9 migration for filters
 
