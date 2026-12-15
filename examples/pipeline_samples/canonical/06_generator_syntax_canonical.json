@@ -11,9 +11,9 @@
       }
     },
     {
-      "class": "nirs4all.operators.transforms.signal.Detrend",
+      "class": "n4m:preprocessing.baselines.detrend",
       "params": {
-        "bp": 0
+        "bp": []
       }
     },
     {

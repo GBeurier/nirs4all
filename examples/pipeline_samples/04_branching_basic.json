@@ -38,7 +38,7 @@
           }
         ],
         "msc_rf": [
-          {"class": "nirs4all.operators.transforms.MultiplicativeScatterCorrection"},
+          {"class": "n4m:preprocessing.scatter.msc"},
           {
             "model": {
               "class": "sklearn.ensemble.RandomForestRegressor",

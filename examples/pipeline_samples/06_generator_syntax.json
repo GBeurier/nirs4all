@@ -13,10 +13,10 @@
     {
       "_or_": [
         {"class": "nirs4all.operators.transforms.StandardNormalVariate"},
-        {"class": "nirs4all.operators.transforms.MultiplicativeScatterCorrection"},
+        {"class": "n4m:preprocessing.scatter.msc"},
         {
-          "class": "nirs4all.operators.transforms.Detrend",
-          "params": {"bp": 0}
+          "class": "n4m:preprocessing.baselines.detrend",
+          "params": {"bp": []}
         }
       ],
       "count": 2,

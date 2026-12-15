@@ -29,7 +29,7 @@
             }
           },
           {
-            "class": "nirs4all.operators.augmentation.spectral.GaussianAdditiveNoise",
+            "class": "n4m:augmentation.noise.gaussian_noise",
             "params": {
               "sigma": 0.003
             }
@@ -41,11 +41,9 @@
       }
     },
     {
-      "class": "nirs4all.operators.splitters.splitters.SPXYGFold",
+      "class": "n4m:splitters.spxy",
       "params": {
-        "n_splits": 1,
-        "test_size": 0.2,
-        "random_state": 42
+        "test_size": 0.2
       }
     },
     {
@@ -100,7 +98,7 @@
         ],
         "rf_path": [
           {
-            "class": "nirs4all.operators.transforms.nirs.MultiplicativeScatterCorrection"
+            "class": "n4m:preprocessing.scatter.msc"
           },
           {
             "model": {

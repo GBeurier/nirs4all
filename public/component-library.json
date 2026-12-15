@@ -362,25 +362,25 @@
       "nodeType": "regular",
       "allowedChildren": [],
       "defaultParams": {
-        "bp": 0,
-        "copy": true
+        "polyorder": 1,
+        "bp": []
       },
       "editableParams": [
         {
-          "name": "bp",
+          "name": "polyorder",
           "type": "integer",
           "description": "",
-          "default": 0
+          "default": 1
         },
         {
-          "name": "copy",
-          "type": "boolean",
+          "name": "bp",
+          "type": "array",
           "description": "",
-          "default": true
+          "default": []
         }
       ],
       "generationMode": "in-place",
-      "classPath": "nirs4all.operators.transforms.signal.Detrend"
+      "classPath": "n4m:preprocessing.baselines.detrend"
     },
     {
       "id": "feature_augmentation",
@@ -489,16 +489,15 @@
     },
     {
       "id": "derivate_samples",
-      "label": "Sample Derivative",
+      "label": "Forward Difference",
       "shortName": "Derivate",
       "subcategoryId": "derivatives",
-      "description": "Derivative along sample axis (Derivate)",
+      "description": "Forward differences along the feature axis",
       "nodeType": "regular",
       "allowedChildren": [],
       "defaultParams": {
         "order": 1,
-        "delta": 1,
-        "copy": true
+        "delta": 1
       },
       "editableParams": [
         {
@@ -512,16 +511,10 @@
           "type": "integer",
           "description": "",
           "default": 1
-        },
-        {
-          "name": "copy",
-          "type": "boolean",
-          "description": "",
-          "default": true
         }
       ],
       "generationMode": "in-place",
-      "classPath": "nirs4all.operators.transforms.scalers.Derivate"
+      "classPath": "n4m:preprocessing.derivatives.derivate"
     },
     {
       "id": "second_derivative",
@@ -667,19 +660,25 @@
       "nodeType": "regular",
       "allowedChildren": [],
       "defaultParams": {
-        "target_wavelengths": null,
+        "target_wavelengths": [],
         "method": "linear",
-        "crop_range": null,
-        "fill_value": 0.0,
+        "crop_min": 0,
+        "crop_max": 0,
+        "use_crop": false,
+        "fill_value": 0,
         "bounds_error": false,
-        "copy": true
+        "extrapolate": false,
+        "tgt_min": 0,
+        "tgt_step": 1,
+        "tgt_n": 0,
+        "axis_unit": null
       },
       "editableParams": [
         {
           "name": "target_wavelengths",
-          "type": "string",
+          "type": "array",
           "description": "",
-          "default": null
+          "default": []
         },
         {
           "name": "method",
@@ -688,16 +687,28 @@
           "default": "linear"
         },
         {
-          "name": "crop_range",
-          "type": "string",
+          "name": "crop_min",
+          "type": "integer",
           "description": "",
-          "default": null
+          "default": 0
+        },
+        {
+          "name": "crop_max",
+          "type": "integer",
+          "description": "",
+          "default": 0
+        },
+        {
+          "name": "use_crop",
+          "type": "boolean",
+          "description": "",
+          "default": false
         },
         {
           "name": "fill_value",
-          "type": "number",
+          "type": "integer",
           "description": "",
-          "default": 0.0
+          "default": 0
         },
         {
           "name": "bounds_error",
@@ -706,14 +717,38 @@
           "default": false
         },
         {
-          "name": "copy",
+          "name": "extrapolate",
           "type": "boolean",
           "description": "",
-          "default": true
+          "default": false
+        },
+        {
+          "name": "tgt_min",
+          "type": "integer",
+          "description": "",
+          "default": 0
+        },
+        {
+          "name": "tgt_step",
+          "type": "integer",
+          "description": "",
+          "default": 1
+        },
+        {
+          "name": "tgt_n",
+          "type": "integer",
+          "description": "",
+          "default": 0
+        },
+        {
+          "name": "axis_unit",
+          "type": "string",
+          "description": "",
+          "default": null
         }
       ],
       "generationMode": "in-place",
-      "classPath": "nirs4all.operators.transforms.resampler.Resampler"
+      "classPath": "n4m:preprocessing.resampling.resampler"
     },
     {
       "id": "crop_transformer",
@@ -724,15 +759,15 @@
       "nodeType": "regular",
       "allowedChildren": [],
       "defaultParams": {
-        "start": 0,
+        "start": null,
         "end": null
       },
       "editableParams": [
         {
           "name": "start",
-          "type": "integer",
+          "type": "string",
           "description": "",
-          "default": 0
+          "default": null
         },
         {
           "name": "end",
@@ -742,7 +777,7 @@
         }
       ],
       "generationMode": "in-place",
-      "classPath": "nirs4all.operators.transforms.features.CropTransformer"
+      "classPath": "n4m:preprocessing.resampling.crop"
     },
     {
       "id": "resample_transformer",
@@ -774,82 +809,74 @@
       "description": "Multiplicative scatter correction (MSC)",
       "nodeType": "regular",
       "allowedChildren": [],
-      "defaultParams": {
-        "scale": true,
-        "copy": true
-      },
-      "editableParams": [
-        {
-          "name": "scale",
-          "type": "boolean",
-          "description": "",
-          "default": true
-        },
-        {
-          "name": "copy",
-          "type": "boolean",
-          "description": "",
-          "default": true
-        }
-      ],
+      "defaultParams": {},
+      "editableParams": [],
       "generationMode": "in-place",
-      "classPath": "nirs4all.operators.transforms.nirs.MultiplicativeScatterCorrection"
+      "classPath": "n4m:preprocessing.scatter.msc"
     },
     {
       "id": "robust_normal_variate",
       "label": "Robust Normal Variate",
       "shortName": "RobustNV",
       "subcategoryId": "scatter_correction",
-      "description": "Robust row-wise scaling (RobustNormalVariate)",
+      "description": "Robust row-wise scaling (RNV)",
       "nodeType": "regular",
       "allowedChildren": [],
       "defaultParams": {
-        "with_centering": true,
-        "with_scaling": true,
-        "quantile_range": [
-          25.0,
-          75.0
-        ],
-        "copy": true,
-        "unit_variance": false
+        "with_center": true,
+        "with_scale": true,
+        "k": 1.4826,
+        "zero_spread": "unscaled",
+        "nan_policy": "propagate",
+        "nonfinite_output": "keep",
+        "preset": "none"
       },
       "editableParams": [
         {
-          "name": "with_centering",
+          "name": "with_center",
           "type": "boolean",
           "description": "",
           "default": true
         },
         {
-          "name": "with_scaling",
+          "name": "with_scale",
           "type": "boolean",
           "description": "",
           "default": true
         },
         {
-          "name": "quantile_range",
-          "type": "array",
+          "name": "k",
+          "type": "number",
           "description": "",
-          "default": [
-            25.0,
-            75.0
-          ]
+          "default": 1.4826
         },
         {
-          "name": "copy",
-          "type": "boolean",
+          "name": "zero_spread",
+          "type": "string",
           "description": "",
-          "default": true
+          "default": "unscaled"
         },
         {
-          "name": "unit_variance",
-          "type": "boolean",
+          "name": "nan_policy",
+          "type": "string",
           "description": "",
-          "default": false
+          "default": "propagate"
+        },
+        {
+          "name": "nonfinite_output",
+          "type": "string",
+          "description": "",
+          "default": "keep"
+        },
+        {
+          "name": "preset",
+          "type": "string",
+          "description": "",
+          "default": "none"
         }
       ],
       "generationMode": "in-place",
-      "classPath": "nirs4all.operators.transforms.scalers.RobustNormalVariate"
+      "classPath": "n4m:preprocessing.scatter.robust_snv"
     },
     {
       "id": "standard_normal_variate",
@@ -15028,52 +15055,46 @@
       "nodeType": "regular",
       "allowedChildren": [],
       "defaultParams": {
-        "apply_on": "global",
-        "random_state": null,
-        "copy": true,
-        "operator_func": "<built-in function mul>",
-        "operator_range": [
-          0.97,
-          1.03
-        ]
+        "op_kind": "multiply",
+        "operator_range_min": 0.97,
+        "operator_range_max": 1.03,
+        "seed": null,
+        "arithmetic": "float64"
       },
       "editableParams": [
         {
-          "name": "apply_on",
+          "name": "op_kind",
           "type": "string",
           "description": "",
-          "default": "global"
+          "default": "multiply"
         },
         {
-          "name": "random_state",
-          "type": "string",
+          "name": "operator_range_min",
+          "type": "number",
+          "description": "",
+          "default": 0.97
+        },
+        {
+          "name": "operator_range_max",
+          "type": "number",
+          "description": "",
+          "default": 1.03
+        },
+        {
+          "name": "seed",
+          "type": "integer",
           "description": "",
           "default": null
         },
         {
-          "name": "copy",
-          "type": "boolean",
-          "description": "",
-          "default": true
-        },
-        {
-          "name": "operator_func",
+          "name": "arithmetic",
           "type": "string",
           "description": "",
-          "default": "<built-in function mul>"
-        },
-        {
-          "name": "operator_range",
-          "type": "array",
-          "description": "",
-          "default": [
-            0.97,
-            1.03
-          ]
+          "default": "float64"
         }
       ],
       "generationMode": "in-place",
-      "classPath": "nirs4all.operators.augmentation.random.Random_X_Operation"
+      "classPath": "n4m:augmentation.random.random_x_op"
     },
     {
       "id": "rotate_translate",
@@ -15178,35 +15199,13 @@
       "nodeType": "regular",
       "allowedChildren": [],
       "defaultParams": {
-        "apply_on": "samples",
-        "random_state": null,
-        "copy": true,
         "spline_degree": 3,
         "perturbation_density": 0.05,
-        "perturbation_range": [
-          -10,
-          10
-        ]
+        "perturbation_range_min": -0.1,
+        "perturbation_range_max": 0.1,
+        "seed": null
       },
       "editableParams": [
-        {
-          "name": "apply_on",
-          "type": "string",
-          "description": "",
-          "default": "samples"
-        },
-        {
-          "name": "random_state",
-          "type": "string",
-          "description": "",
-          "default": null
-        },
-        {
-          "name": "copy",
-          "type": "boolean",
-          "description": "",
-          "default": true
-        },
         {
           "name": "spline_degree",
           "type": "integer",
@@ -15220,17 +15219,26 @@
           "default": 0.05
         },
         {
-          "name": "perturbation_range",
-          "type": "array",
+          "name": "perturbation_range_min",
+          "type": "number",
           "description": "",
-          "default": [
-            -10,
-            10
-          ]
+          "default": -0.1
+        },
+        {
+          "name": "perturbation_range_max",
+          "type": "number",
+          "description": "",
+          "default": 0.1
+        },
+        {
+          "name": "seed",
+          "type": "integer",
+          "description": "",
+          "default": null
         }
       ],
       "generationMode": "in-place",
-      "classPath": "nirs4all.operators.augmentation.splines.Spline_X_Perturbations"
+      "classPath": "n4m:augmentation.splines.spline_x_perturbations"
     },
     {
       "id": "spline_x_simplification",
@@ -15365,26 +15373,19 @@
       "label": "Wavelet Transform",
       "shortName": "Wavelet",
       "subcategoryId": "spectral_transforms",
-      "description": "Continuous wavelet transform (Wavelet)",
+      "description": "Discrete approximation and detail coefficients",
       "nodeType": "regular",
       "allowedChildren": [],
       "defaultParams": {
-        "spectra": null,
-        "wavelet": null,
+        "family": "haar",
         "mode": "periodization"
       },
       "editableParams": [
         {
-          "name": "spectra",
+          "name": "family",
           "type": "string",
           "description": "",
-          "default": null
-        },
-        {
-          "name": "wavelet",
-          "type": "string",
-          "description": "",
-          "default": null
+          "default": "haar"
         },
         {
           "name": "mode",
@@ -15394,7 +15395,7 @@
         }
       ],
       "generationMode": "in-place",
-      "functionPath": "nirs4all.operators.transforms.nirs.wavelet_transform"
+      "classPath": "n4m:preprocessing.wavelets.wavelet"
     },
     {
       "id": "group_kfold",
@@ -15502,22 +15503,21 @@
       "nodeType": "regular",
       "allowedChildren": [],
       "defaultParams": {
-        "test_size": null,
-        "random_state": null,
-        "n_bins": 10,
-        "strategy": "uniform",
-        "encode": "ordinal"
+        "test_size": 0.25,
+        "seed": null,
+        "n_bins": 5,
+        "strategy": "uniform"
       },
       "editableParams": [
         {
           "name": "test_size",
-          "type": "string",
+          "type": "number",
           "description": "",
-          "default": null
+          "default": 0.25
         },
         {
-          "name": "random_state",
-          "type": "string",
+          "name": "seed",
+          "type": "integer",
           "description": "",
           "default": null
         },
@@ -15525,23 +15525,17 @@
           "name": "n_bins",
           "type": "integer",
           "description": "",
-          "default": 10
+          "default": 5
         },
         {
           "name": "strategy",
           "type": "string",
           "description": "",
           "default": "uniform"
-        },
-        {
-          "name": "encode",
-          "type": "string",
-          "description": "",
-          "default": "ordinal"
         }
       ],
       "generationMode": "in-place",
-      "classPath": "nirs4all.operators.splitters.splitters.KBinsStratifiedSplitter"
+      "classPath": "n4m:splitters.kbins_stratified"
     },
     {
       "id": "kennard_stone",
@@ -15553,9 +15547,9 @@
       "allowedChildren": [],
       "defaultParams": {
         "test_size": null,
-        "random_state": null,
-        "pca_components": null,
-        "metric": "euclidean"
+        "n_train": null,
+        "metric": "euclidean",
+        "pca_components": 0
       },
       "editableParams": [
         {
@@ -15565,13 +15559,7 @@
           "default": null
         },
         {
-          "name": "random_state",
-          "type": "string",
-          "description": "",
-          "default": null
-        },
-        {
-          "name": "pca_components",
+          "name": "n_train",
           "type": "string",
           "description": "",
           "default": null
@@ -15581,10 +15569,16 @@
           "type": "string",
           "description": "",
           "default": "euclidean"
+        },
+        {
+          "name": "pca_components",
+          "type": "integer",
+          "description": "",
+          "default": 0
         }
       ],
       "generationMode": "in-place",
-      "classPath": "nirs4all.operators.splitters.splitters.KennardStoneSplitter"
+      "classPath": "n4m:splitters.kennard_stone"
     },
     {
       "id": "kmeans_splitter",
@@ -15595,39 +15589,46 @@
       "nodeType": "regular",
       "allowedChildren": [],
       "defaultParams": {
-        "test_size": null,
-        "random_state": null,
-        "pca_components": null,
-        "metric": "euclidean"
+        "test_size": 0.25,
+        "seed": null,
+        "max_iter": 100,
+        "metric": "euclidean",
+        "pca_components": 0
       },
       "editableParams": [
         {
           "name": "test_size",
-          "type": "string",
+          "type": "number",
+          "description": "",
+          "default": 0.25
+        },
+        {
+          "name": "seed",
+          "type": "integer",
           "description": "",
           "default": null
         },
         {
-          "name": "random_state",
-          "type": "string",
+          "name": "max_iter",
+          "type": "integer",
           "description": "",
-          "default": null
-        },
-        {
-          "name": "pca_components",
-          "type": "string",
-          "description": "",
-          "default": null
+          "default": 100
         },
         {
           "name": "metric",
           "type": "string",
           "description": "",
           "default": "euclidean"
+        },
+        {
+          "name": "pca_components",
+          "type": "integer",
+          "description": "",
+          "default": 0
         }
       ],
       "generationMode": "in-place",
-      "classPath": "nirs4all.operators.splitters.splitters.KMeansSplitter"
+      "classPath": "n4m:splitters.kmeans"
     },
     {
       "id": "leave_one_out",
@@ -15811,39 +15812,32 @@
       "nodeType": "regular",
       "allowedChildren": [],
       "defaultParams": {
-        "test_size": null,
-        "random_state": null,
-        "pca_components": null,
-        "metric": "euclidean"
+        "test_size": 0.25,
+        "metric": "euclidean",
+        "pca_components": 0
       },
       "editableParams": [
         {
           "name": "test_size",
-          "type": "string",
+          "type": "number",
           "description": "",
-          "default": null
-        },
-        {
-          "name": "random_state",
-          "type": "string",
-          "description": "",
-          "default": null
-        },
-        {
-          "name": "pca_components",
-          "type": "string",
-          "description": "",
-          "default": null
+          "default": 0.25
         },
         {
           "name": "metric",
           "type": "string",
           "description": "",
           "default": "euclidean"
+        },
+        {
+          "name": "pca_components",
+          "type": "integer",
+          "description": "",
+          "default": 0
         }
       ],
       "generationMode": "in-place",
-      "classPath": "nirs4all.operators.splitters.splitters.SPXYSplitter"
+      "classPath": "n4m:splitters.spxy"
     },
     {
       "id": "stratified_kfold",
@@ -15994,8 +15988,9 @@
       "allowedChildren": [],
       "defaultParams": {
         "n_bins": 5,
+        "strategy": "uniform",
         "encode": "ordinal",
-        "strategy": "quantile"
+        "return_centers": false
       },
       "editableParams": [
         {
@@ -16005,20 +16000,26 @@
           "default": 5
         },
         {
+          "name": "strategy",
+          "type": "string",
+          "description": "",
+          "default": "uniform"
+        },
+        {
           "name": "encode",
           "type": "string",
           "description": "",
           "default": "ordinal"
         },
         {
-          "name": "strategy",
-          "type": "string",
+          "name": "return_centers",
+          "type": "boolean",
           "description": "",
-          "default": "quantile"
+          "default": false
         }
       ],
       "generationMode": "in-place",
-      "classPath": "nirs4all.operators.transforms.targets.IntegerKBinsDiscretizer"
+      "classPath": "n4m:preprocessing.resampling.kbins_discretizer"
     },
     {
       "id": "range_discretizer",
@@ -16029,18 +16030,18 @@
       "nodeType": "regular",
       "allowedChildren": [],
       "defaultParams": {
-        "bins": null
+        "edges": null
       },
       "editableParams": [
         {
-          "name": "bins",
+          "name": "edges",
           "type": "string",
           "description": "",
           "default": null
         }
       ],
       "generationMode": "in-place",
-      "classPath": "nirs4all.operators.transforms.targets.RangeDiscretizer"
+      "classPath": "n4m:preprocessing.resampling.range_discretizer"
     },
     {
       "id": "bard",

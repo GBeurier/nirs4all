@@ -54,7 +54,7 @@
         ],
         "rf_branch": [
           {
-            "class": "nirs4all.operators.transforms.nirs.MultiplicativeScatterCorrection"
+            "class": "n4m:preprocessing.scatter.msc"
           },
           {
             "model": {

@@ -21,28 +21,24 @@
             }
           },
           {
-            "class": "nirs4all.operators.augmentation.spectral.GaussianAdditiveNoise",
+            "class": "n4m:augmentation.noise.gaussian_noise",
             "params": {
               "sigma": 0.005
             }
           },
           {
-            "class": "nirs4all.operators.augmentation.spectral.MultiplicativeNoise",
+            "class": "n4m:augmentation.noise.multiplicative_noise",
             "params": {
               "sigma_gain": 0.02
             }
           },
           {
-            "class": "nirs4all.operators.augmentation.spectral.LinearBaselineDrift",
+            "class": "n4m:augmentation.drift.linear_drift",
             "params": {
-              "offset_range": [
-                -0.05,
-                0.05
-              ],
-              "slope_range": [
-                -0.001,
-                0.001
-              ]
+              "offset_min": -0.05,
+              "offset_max": 0.05,
+              "slope_min": -0.001,
+              "slope_max": 0.001
             }
           },
           {

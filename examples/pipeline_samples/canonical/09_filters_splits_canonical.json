@@ -7,15 +7,14 @@
       "sample_filter": {
         "filters": [
           {
-            "class": "nirs4all.operators.filters.y_outlier.YOutlierFilter",
+            "class": "n4m:filters.y_outlier",
             "params": {
               "method": "iqr",
-              "threshold": 1.5,
-              "reason": "iqr_outlier"
+              "threshold": 1.5
             }
           },
           {
-            "class": "nirs4all.operators.filters.spectral_quality.SpectralQualityFilter",
+            "class": "n4m:filters.spectral_quality",
             "params": {
               "max_nan_ratio": 0.1,
               "max_zero_ratio": 0.3,
@@ -44,11 +43,9 @@
       }
     },
     {
-      "class": "nirs4all.operators.splitters.splitters.SPXYGFold",
+      "class": "n4m:splitters.spxy",
       "params": {
-        "n_splits": 1,
-        "test_size": 0.2,
-        "random_state": 42
+        "test_size": 0.2
       }
     },
     {

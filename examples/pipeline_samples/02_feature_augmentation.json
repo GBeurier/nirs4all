@@ -14,10 +14,10 @@
       "feature_augmentation": {
         "_or_": [
           {"class": "nirs4all.operators.transforms.StandardNormalVariate"},
-          {"class": "nirs4all.operators.transforms.MultiplicativeScatterCorrection"},
+          {"class": "n4m:preprocessing.scatter.msc"},
           {"class": "n4m:preprocessing.derivatives.first_derivative"},
           {"class": "n4m:preprocessing.derivatives.second_derivative"},
-          {"class": "nirs4all.operators.transforms.Detrend"},
+          {"class": "n4m:preprocessing.baselines.detrend"},
           {"class": "nirs4all.operators.transforms.SavitzkyGolay", "params": {"window_length": 11, "polyorder": 2}},
           {"class": "n4m:preprocessing.smoothing.gaussian", "params": {"sigma": 1.5}}
         ],

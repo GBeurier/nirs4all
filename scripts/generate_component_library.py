@@ -86,13 +86,13 @@ MANUAL_COMPONENTS: list[dict[str, Any]] = [
     {"subcategory":"baseline_correction","id":"detrend","label":"Detrend","short":"Detrend","description":"Remove linear or constant trends (Detrend)"},
     {"subcategory":"scatter_correction","id":"multiplicative_scatter_correction","label":"MSC","short":"MSC","description":"Multiplicative scatter correction (MSC)"},
     {"subcategory":"scatter_correction","id":"standard_normal_variate","label":"Standard Normal Variate","short":"SNV","description":"Row-wise standardization (StandardNormalVariate)"},
-    {"subcategory":"scatter_correction","id":"robust_normal_variate","label":"Robust Normal Variate","short":"RobustNV","description":"Robust row-wise scaling (RobustNormalVariate)"},
+    {"subcategory":"scatter_correction","id":"robust_normal_variate","label":"Robust Normal Variate","short":"RobustNV","description":"Robust row-wise scaling (RNV)"},
     {"subcategory":"smoothing","id":"savitzky_golay","label":"Savitzky-Golay","short":"SavGol","description":"Savitzky-Golay smoothing and derivatives"},
     {"subcategory":"smoothing","id":"gaussian_smoothing","label":"Gaussian Filter","short":"Gaussian","description":"Gaussian smoothing (Gaussian)"},
     {"subcategory":"derivatives","id":"first_derivative","label":"First Derivative","short":"Deriv1","description":"First derivative along wavelengths (FirstDerivative)"},
     {"subcategory":"derivatives","id":"second_derivative","label":"Second Derivative","short":"Deriv2","description":"Second derivative along wavelengths (SecondDerivative)"},
-    {"subcategory":"derivatives","id":"derivate_samples","label":"Sample Derivative","short":"Derivate","description":"Derivative along sample axis (Derivate)"},
-    {"subcategory":"spectral_transforms","id":"wavelet_transform","label":"Wavelet Transform","short":"Wavelet","description":"Continuous wavelet transform (Wavelet)"},
+    {"subcategory":"derivatives","id":"derivate_samples","label":"Forward Difference","short":"Derivate","description":"Forward differences along the feature axis"},
+    {"subcategory":"spectral_transforms","id":"wavelet_transform","label":"Wavelet Transform","short":"Wavelet","description":"Discrete approximation and detail coefficients"},
     {"subcategory":"spectral_transforms","id":"haar_wavelet","label":"Haar Wavelet","short":"Haar","description":"Haar wavelet decomposition (Haar)"},
     {"subcategory":"spectral_transforms","id":"log_transform","label":"Log Transform","short":"Log","description":"Logarithmic scaling of spectra (LogTransform)"},
     {"subcategory":"nirs_scalers","id":"normalize_rows","label":"Normalize Columns","short":"Normalize","description":"Column L2 normalization or per-feature range scaling"},
@@ -150,12 +150,13 @@ CLASS_PATHS: dict[str, str] = {
     "detrend": "n4m:preprocessing.baselines.detrend",
     "multiplicative_scatter_correction": "n4m:preprocessing.scatter.msc",
     "standard_normal_variate": "nirs4all.operators.transforms.scalers.StandardNormalVariate",
-    "robust_normal_variate": "nirs4all.operators.transforms.scalers.RobustNormalVariate",
+    "robust_normal_variate": "n4m:preprocessing.scatter.robust_snv",
     "savitzky_golay": "nirs4all.operators.transforms.nirs.SavitzkyGolay",
     "gaussian_smoothing": "n4m:preprocessing.smoothing.gaussian",
     "first_derivative": "n4m:preprocessing.derivatives.first_derivative",
     "second_derivative": "n4m:preprocessing.derivatives.second_derivative",
     "derivate_samples": "n4m:preprocessing.derivatives.derivate",
+    "wavelet_transform": "n4m:preprocessing.wavelets.wavelet",
     "haar_wavelet": "n4m:preprocessing.wavelets.haar",
     "log_transform": "n4m:preprocessing.scaling.log_transform",
     "normalize_rows": "n4m:preprocessing.scaling.normalize",
@@ -176,20 +177,16 @@ CLASS_PATHS: dict[str, str] = {
     "time_series_split": "sklearn.model_selection._split.TimeSeriesSplit",
     "leave_one_out": "sklearn.model_selection._split.LeaveOneOut",
     "leave_p_out": "sklearn.model_selection._split.LeavePOut",
-    "kennard_stone": "nirs4all.operators.splitters.splitters.KennardStoneSplitter",
-    "spxy_splitter": "nirs4all.operators.splitters.splitters.SPXYSplitter",
-    "kmeans_splitter": "nirs4all.operators.splitters.splitters.KMeansSplitter",
+    "kennard_stone": "n4m:splitters.kennard_stone",
+    "spxy_splitter": "n4m:splitters.spxy",
+    "kmeans_splitter": "n4m:splitters.kmeans",
     "split_splitter": "n4m:splitters.split_splitter",
     "systematic_circular": "n4m:splitters.systematic_circular",
-    "kbins_stratified": "nirs4all.operators.splitters.splitters.KBinsStratifiedSplitter",
+    "kbins_stratified": "n4m:splitters.kbins_stratified",
 
     # Target transforms
     "integer_kbins_discretizer": "n4m:preprocessing.resampling.kbins_discretizer",
     "range_discretizer": "n4m:preprocessing.resampling.range_discretizer",
-}
-
-FUNCTION_PATHS: dict[str, str] = {
-    "wavelet_transform": "nirs4all.operators.transforms.nirs.wavelet_transform",
 }
 
 def manual_components() -> list[dict]:
@@ -409,8 +406,6 @@ def prepare_component_metadata(components: list[dict]) -> None:
         cid = comp["id"]
         if cid in CLASS_PATHS:
             comp["classPath"] = CLASS_PATHS[cid]
-        if cid in FUNCTION_PATHS:
-            comp["functionPath"] = FUNCTION_PATHS[cid]
 
         comp["defaultParams"] = defaults
 
