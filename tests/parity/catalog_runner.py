@@ -170,7 +170,7 @@ def direct(case: dict[str, Any], fit: dict[str, Any]) -> Any:
             if index + 1 == len(steps):
                 block = {"sample_ids": ids, "values": x.tolist(), "validation": {"sample_ids": samples, "values": probe.tolist()}}
                 if role == "selector":
-                    block["feature_ids"] = [f"f{i}" for i in op.selected_indices_]
+                    block["feature_ids"] = [f"f{i}" for i in op.get_support(indices=True)]
                 return block
         else:
             prediction = {"sample_ids": samples, "values": op.predict(probe).reshape(len(samples), -1).tolist()}
