@@ -86,26 +86,20 @@ print("""
 Branch samples based on a prior tag:
 
     {"tag": roles.YOutlierFilter()}  # Creates tag "YOutlierFilter"
-    {"branch": {"by_tag": "YOutlierFilter", "steps": {...}}}
+    {"branch": {"by_tag": "YOutlierFilter", "steps": [SNV()]}}
     {"merge": "concat"}
 
-Samples tagged as outliers go to one branch, others to another.
+Use a common transform for both groups. Prediction rows have no Y value.
 """)
 
 pipeline_by_tag = [
-    MinMaxScaler(),
+    {"tag": roles.YOutlierFilter(method="iqr", threshold=1.5)},
     ShuffleSplit(n_splits=3, test_size=0.2, random_state=42),
 
-    # First, tag the outliers
-    {"tag": roles.YOutlierFilter(method="iqr", threshold=1.5)},
-
-    # Branch by tag: outliers get different preprocessing
+    # Group by the training tag and keep the inference path shared.
     {"branch": {
         "by_tag": "YOutlierFilter",
-        "steps": {
-            True: [SNV(), FirstDerivative()],  # Outliers: aggressive preprocessing
-            False: [SNV()],                     # Normal: standard preprocessing
-        }
+        "steps": [SNV()],
     }},
     {"merge": "concat"},  # Reassemble in original order
 
@@ -114,7 +108,7 @@ pipeline_by_tag = [
 
 print("""Pipeline structure:
   1. Tag Y outliers
-  2. Branch: outliers → SNV+Deriv, normal → SNV
+  2. Apply SNV to both groups
   3. Concat merge: reassemble
   4. Single PLS model on all samples
 """)
@@ -216,26 +210,19 @@ Branch based on filter result (pass/fail):
 
     {"branch": {
         "by_filter": roles.YOutlierFilter(method="iqr"),
-        "steps": {
-            "pass": [SNV()],      # Samples passing filter
-            "fail": [MSC()],      # Samples failing filter (outliers)
-        }
+        "steps": [SNV()],
     }}
 
-This is similar to by_tag but creates the tag inline.
+The inline filter is a training diagnostic. Use instrument metadata for distinct transformations.
 """)
 
 pipeline_by_filter = [
-    MinMaxScaler(),
     ShuffleSplit(n_splits=3, test_size=0.2, random_state=42),
 
     # Branch by filter result
     {"branch": {
         "by_filter": roles.YOutlierFilter(method="iqr", threshold=1.5),
-        "steps": {
-            "pass": [SNV()],                    # Non-outliers
-            "fail": [SNV(), FirstDerivative()], # Outliers: extra processing
-        }
+        "steps": [SNV()],
     }},
     {"merge": "concat"},
 
@@ -243,8 +230,8 @@ pipeline_by_filter = [
 ]
 
 print("""by_filter creates two branches:
-  "pass": samples NOT flagged by filter
-  "fail": samples flagged by filter
+  "passing" contains samples retained by the filter
+  "failing" contains flagged samples
 """)
 
 # =============================================================================

@@ -86,11 +86,12 @@ def test_legacy_engine_runs_separation_branch_dsl(case_name: str) -> None:
     assert result.num_predictions >= case.expected_min_predictions
 
 
-def test_distinct_y_filter_branches_refuse_target_dependent_inference() -> None:
+@pytest.mark.parametrize("case_name", ["branch_separation_by_tag", "branch_separation_by_filter"])
+def test_distinct_y_filter_branches_refuse_target_dependent_inference(case_name: str) -> None:
     """Choosing SNV or MSC from the held-out target would leak its value."""
     from nirs4all.pipeline.dagml.rt import RtError
 
-    case = get("branch_separation_by_filter")
+    case = get(case_name)
     with pytest.raises(RtError, match="inference routing mask"):
         nirs4all.run(case.pipeline, make_dataset(case), engine="dag-ml", verbose=0)
 
@@ -100,8 +101,8 @@ def test_dagml_engine_runs_separation_branch_dsl_natively(case_name: str) -> Non
     """A shared filter chain can be evaluated without access to prediction targets."""
     case = get(case_name)
     pipeline = case.pipeline
-    if case_name == "branch_separation_by_filter":
-        pipeline[1]["branch"]["steps"] = [SNV()]
+    branch = next(step["branch"] for step in pipeline if isinstance(step, dict) and "branch" in step)
+    branch["steps"] = [SNV()]
 
     result = nirs4all.run(
         pipeline=pipeline,

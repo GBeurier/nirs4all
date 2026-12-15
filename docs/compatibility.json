@@ -251,6 +251,10 @@
     {
       "case": "branch_separation_by_filter",
       "reason": "Distinct SNV and MSC branches require the prediction target to choose a route. A shared chain can run without this information."
+    },
+    {
+      "case": "branch_separation_by_tag",
+      "reason": "A tag computed from Y cannot select different preprocessing chains on validation or future observations."
     }
   ],
   "num_predictions_divergence": [
@@ -412,8 +416,8 @@
     "registered": 95,
     "non_runnable": 0,
     "runnable": 95,
-    "refusal": 1,
-    "native": 94,
+    "refusal": 2,
+    "native": 93,
     "xfail_strict": 0,
     "skip": 0,
     "num_predictions_divergence": 4,

@@ -1300,21 +1300,28 @@ def _dispatch_run(
     if detected_separation_preproc_concat is not None:
         branch, body, downstream = detected_separation_preproc_concat
         criterion = branch["branch"]
-        if "by_filter" in criterion:
+        if "by_filter" in criterion or "by_tag" in criterion:
             from nirs4all.operators.filters.native import NativeRoleFilter, resolve_sample_filter
 
-            predicate = resolve_sample_filter(criterion["by_filter"])
-            if isinstance(predicate, NativeRoleFilter):
-                # With a shared chain both arms fit on the same fold training
-                # population. Concat restores all identities. Keep the predicate
-                # as a tag and schedule the common chain once in the graph.
+            from .steps import _taggers_from_step
+
+            if "by_filter" in criterion:
+                predicate = resolve_sample_filter(criterion["by_filter"])
+                tag_steps = [{"tag": predicate}]
+            else:
+                # The detector has matched exactly one earlier tag declaration.
+                tag_steps = [step for step in pipeline if isinstance(step, dict) and "tag" in step]
+                predicate = next(obj for step in tag_steps for name, obj in (_taggers_from_step(step) or []) if name == criterion["by_tag"])
+            if isinstance(predicate, NativeRoleFilter) and ("by_filter" in criterion or predicate.role.input_requirements()["y"] == "required"):
+                # Never choose a preprocessing chain using a held-out response.
+                # A shared chain needs no inference mask. Keep training tags.
                 if not isinstance(body, list):
-                    raise DagMlUnsupported("Distinct filter branches require an inference routing mask")
+                    raise DagMlUnsupported("Distinct filter branches require an inference routing mask independent of the target")
                 names = criterion.get("names", ["passing", "failing"])
                 if not isinstance(names, list | tuple) or len(names) != 2:
                     raise DagMlUnsupported("by_filter preprocessing concat requires exactly two branch names")
                 splitters = [step for step in pipeline if _is_split_step(step)]
-                pipeline = [{"tag": predicate}, *body, *splitters, *downstream]
+                pipeline = [*tag_steps, *body, *splitters, *downstream]
                 detected_separation_preproc_concat = None
     detected_duplication = _detect_duplication_branch(list(pipeline))
     detected_stacking = _detect_stacking_branch(list(pipeline))

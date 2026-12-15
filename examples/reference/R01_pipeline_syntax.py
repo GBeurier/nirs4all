@@ -237,10 +237,8 @@ step_branch_by_metadata = {
 step_branch_by_tag = {
     "branch": {
         "by_tag": "YOutlierFilter",
-        "steps": {
-            "outlier": [SNV()],    # Samples tagged as outlier
-            "normal": [roles.MSC()],     # Samples not tagged
-        }
+        # Future rows have no target. Both groups use the same transform.
+        "steps": [SNV()],
     }
 }
 
@@ -248,10 +246,8 @@ step_branch_by_tag = {
 step_branch_by_filter = {
     "branch": {
         "by_filter": roles.YOutlierFilter(method="iqr"),
-        "steps": {
-            "pass": [SNV()],   # Samples passing filter (not outliers)
-            "fail": [roles.MSC()],   # Samples failing filter (outliers)
-        }
+        # Future rows have no target. Both groups use the same transform.
+        "steps": [SNV()],
     }
 }
 

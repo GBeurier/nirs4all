@@ -411,7 +411,7 @@ SAME_WINNER_CASES: frozenset[str] = frozenset({
 EXPECTED_MIGRATION_REFUSAL: dict[str, type[Exception]] = {}
 # The two historical arms select different transforms using the prediction
 # target. A fresh row has no target and must never be routed this way.
-EXPECTED_REFUSAL: frozenset[str] = frozenset(EXPECTED_MIGRATION_REFUSAL) | {"branch_separation_by_filter"}
+EXPECTED_REFUSAL: frozenset[str] = frozenset(EXPECTED_MIGRATION_REFUSAL) | {"branch_separation_by_filter", "branch_separation_by_tag"}
 
 
 def _assert_stacking_semantic_contract(

@@ -112,10 +112,10 @@ def test_documented_compatibility_counts_follow_the_packaged_ledger() -> None:
 
     assert DOCUMENTED_LEDGER.read_bytes() == PACKAGED_LEDGER.read_bytes()
     ledger = json.loads(PACKAGED_LEDGER.read_text(encoding="utf-8"))
-    assert ledger["coverage_meter"]["refusal"] == 1
-    assert ledger["coverage_meter"]["native"] == 94
+    assert ledger["coverage_meter"]["refusal"] == 2
+    assert ledger["coverage_meter"]["native"] == 93
     assert ledger["coverage_meter"]["expected_refusal_target"] == 0
-    assert [row["case"] for row in ledger["expected_refusal"]] == ["branch_separation_by_filter"]
+    assert [row["case"] for row in ledger["expected_refusal"]] == ["branch_separation_by_filter", "branch_separation_by_tag"]
     assert ledger["coverage_meter"]["num_predictions_divergence"] == 4
     methods_installed = next(entry for entry in ledger["cross_engine_surfaces"] if entry["surface"] == "methods_installed")
     assert methods_installed["status"] == "exists"
