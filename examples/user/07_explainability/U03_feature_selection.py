@@ -36,7 +36,8 @@ args = parser.parse_args()
 # One observation per physical sample. Subsample a fixed grid independently
 # of the targets to keep this demonstration short.
 X, y = nirs4all.generate(engine="dag-ml", n_samples=120, random_state=42, as_dataset=False)
-dataset = (X[:, ::10], y, {"train": 96})
+# The generated concentrations are multi-target. Select one analyte.
+dataset = (X[:, ::10], y[:, 0])
 rank = 5
 
 # CARS removes variables geometrically, then uses inner validation to
@@ -59,7 +60,9 @@ for name, steps in [("Baseline", []), ("CARS", [cars]), ("MC-UVE", [mcuve])]:
     # DAG fits each selector on training rows and applies the same
     # fitted column mask to that fold's validation rows.
     pipeline = [*steps, KFold(n_splits=3, shuffle=True, random_state=42), {"model": PLSRegression(n_components=rank)}]
-    with nirs4all.run(engine="dag-ml", pipeline=pipeline, dataset=dataset, name=name, save_artifacts=False, verbose=0) as result:
+    result = nirs4all.run(engine="dag-ml", pipeline=pipeline, dataset=dataset, name=name, save_artifacts=False, verbose=0)
+    assert isinstance(result, nirs4all.RunResult)
+    with result:
         scores[name] = result.cv_best_score
         print(f"{name:<12} validation RMSE {scores[name]:.5f}")
 
