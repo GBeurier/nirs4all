@@ -242,6 +242,7 @@ def run_cv_refit_lane(
     """Bind each operator once. Host-only campaigns keep the DAG host registry."""
     from n4m.roles import NativeSelector, NativeTransformer
 
+    from .methods_operands import requires_blocks
     from .steps import _needs_wavelength_injection, _nested_x_operators
 
     # FeatureConcat owns the channel layout and any mask shared between
@@ -264,7 +265,7 @@ def run_cv_refit_lane(
         raise ValueError("fit_inputs requires a Methods node")
     # Bind source-local transforms before feature concatenation.
     if (spectro.n_sources > 1 and any(role is not None for role in roles)
-            and all(role is None or isinstance(role, (NativeSelector, NativeTransformer)) for role in roles)):
+            and all(role is None or isinstance(role, (NativeSelector, NativeTransformer)) or requires_blocks(role) for role in roles)):
         if any(declarations):
             raise ValueError("Source-local axes come from the individual source headers")
         outcome = run_callback()

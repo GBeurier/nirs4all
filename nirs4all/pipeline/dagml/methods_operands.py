@@ -10,6 +10,31 @@ import numpy as np
 from sklearn.base import BaseEstimator, TransformerMixin
 
 
+def requires_blocks(model: Any) -> bool:
+    """Whether a generated regressor requires block boundaries at fit time."""
+    from n4m import roles
+
+    return isinstance(model, roles.NativeRegressor) and model.input_requirements()["blocks"] == "required"
+
+
+def fit_encoded_blocks(model: Any, blocks: list[np.ndarray], y: Any, **options: Any) -> Any:
+    """Bind the host encoders' training outputs and widths to one Core recipe."""
+    from n4m import roles
+    from nirs4all_core import N4mRolePipeline
+
+    from .methods_lane import native_params
+
+    if not requires_blocks(model):
+        model.fit(blocks, y, **options)
+        return model
+    step = {"class": f"n4m:{model._method_id}", "params": native_params(model)}
+    fitted = N4mRolePipeline.fit_recipe({"pipeline": [step]}, np.hstack(blocks), y,
+                                        blocks=[block.shape[1] for block in blocks], **options)
+    ((_, state, _),) = fitted.pipeline.export_states()
+    USED_METHODS_STEP.set(True)
+    return roles.NativeEstimator.from_n4me(state)
+
+
 def dataset_operands(dataset: Any, identity: Any, sample_ids: list[str], width: int, roles: list[Any], declarations: list[dict[str, Any]]) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     """Bind source observations once. Core projects them onto each fitted view."""
     from nirs4all.controllers.models.base_model import _methods_fit_requirements, methods_metadata_column

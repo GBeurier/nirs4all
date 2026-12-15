@@ -79,6 +79,12 @@ def route_operator(
         fqn = operator_ref
     else:
         raise ValueError(f"unsupported operator_kind {operator_kind!r}")
+    if operator_kind == "model" and fqn.startswith("n4m.roles."):
+        from .methods_operands import requires_blocks
+
+        declaration = _import_class(fqn)(**merged)
+        if requires_blocks(declaration):
+            return declaration
     if operator_kind == "transform" and fqn.startswith("n4m.roles."):
         declaration = _import_class(fqn)(**merged)
         from n4m import roles

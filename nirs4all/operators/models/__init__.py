@@ -29,9 +29,7 @@ from .selection import (
 )
 
 # Import sklearn models (lightweight, always available)
-from .sklearn import IKPLS, KOPLS, LWPLS, MBPLS, OPLS, OPLSDA, PLSDA, SIMPLS, DiPLS, IntervalPLS, RecursivePLS, RobustPLS, SparsePLS
 from .sklearn.fckpls import FCKPLS, FractionalConvFeaturizer
-from .sklearn.nlpls import KPLS, NLPLS, KernelPLS
 from .sklearn.oklmpls import OKLMPLS, IdentityFeaturizer, PolynomialFeaturizer, RBFFeaturizer
 from .sklearn.tabpfn_nirs import TabPFNNIRSRegressor
 
@@ -106,22 +104,6 @@ __all__ = [
     "MultimodalClassifier",
     "MultimodalRegressor",
     "TensorPCA",
-    "PLSDA",
-    "IKPLS",
-    "OPLS",
-    "OPLSDA",
-    "MBPLS",
-    "DiPLS",
-    "SparsePLS",
-    "LWPLS",
-    "SIMPLS",
-    "IntervalPLS",
-    "RobustPLS",
-    "RecursivePLS",
-    "KOPLS",
-    "KernelPLS",
-    "NLPLS",
-    "KPLS",
     "OKLMPLS",
     "IdentityFeaturizer",
     "PolynomialFeaturizer",

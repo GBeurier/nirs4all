@@ -89,7 +89,6 @@ _SHAPE_RULES: dict[str, _ShapeRule] = {
     # Component/latent-space reduction
     "PLSRegression": _components(10),
     "PCA": _components(0),  # default resolved below: full features
-    "IKPLS": _components(10),
     "OPLS": _components(10),
     # Resampling / cropping
     "ResampleTransformer": _resample,

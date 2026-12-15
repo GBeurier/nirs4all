@@ -7,6 +7,7 @@ from typing import Any
 
 import numpy as np
 import pytest
+from n4m import roles
 from nirs4all_io import MultimodalDataset
 from sklearn.base import is_classifier
 from sklearn.linear_model import LogisticRegression
@@ -15,7 +16,6 @@ from sklearn.model_selection import GroupKFold
 
 import nirs4all
 from nirs4all.operators.models.multimodal import MultimodalClassifier, MultimodalRegressor, TensorPCA
-from nirs4all.operators.models.sklearn.mbpls import MBPLS
 from nirs4all.pipeline.dagml.multimodal_tuning import MultimodalTuningStopped
 from tests.integration.api.test_multimodal_dagml import _cohort, _model
 
@@ -131,7 +131,7 @@ def test_multioutput_native_scores_and_archive_keep_target_columns(fusion: str, 
     )
     model = _model()
     if fusion == "intermediate":
-        model.set_params(model=MBPLS(n_components=2, standardize=False), fusion=fusion)
+        model.set_params(model=roles.MBPLS(n_components=2, standardize=False), fusion=fusion)
     result = _run(model, cohort, tmp_path / "workspace")
     try:
         assert result.best["task_type"] == "regression"

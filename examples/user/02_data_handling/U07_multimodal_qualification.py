@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
+from n4m import roles
 from nirs4all_io import MultimodalDataset
 from sklearn.base import clone
 from sklearn.linear_model import Ridge
@@ -27,7 +28,6 @@ from U07_multimodal import make_cohort, make_pipeline
 
 import nirs4all
 from nirs4all.operators.models.multimodal import MultimodalRegressor
-from nirs4all.operators.models.sklearn.mbpls import MBPLS
 from nirs4all.pipeline.config.component_serialization import serialize_component
 
 SEEDS = (17, 23)
@@ -63,7 +63,7 @@ def _pipeline(case: str, seed: int, *, backend: str = "sklearn") -> tuple[list[A
         transformers = {case: transformers[case]}
     intermediate = case == "intermediate"
     model = MultimodalRegressor(
-        transformers, MBPLS(n_components=2, standardize=False) if intermediate else Ridge(alpha=1.0),
+        transformers, roles.MBPLS(n_components=2, standardize=False) if intermediate else Ridge(alpha=1.0),
         fusion="intermediate" if intermediate else "early",
     )
     grid = {"model__n_components": [1, 2]} if intermediate else {"model__alpha": [0.1, 1.0]}

@@ -18,6 +18,8 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
+from n4m import roles
+
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
@@ -43,7 +45,7 @@ def main() -> None:
     from sklearn.preprocessing import OneHotEncoder, StandardScaler
 
     import nirs4all
-    from nirs4all.operators.models import MBPLS, MultimodalClassifier, MultimodalRegressor, TensorPCA
+    from nirs4all.operators.models import MultimodalClassifier, MultimodalRegressor, TensorPCA
     from nirs4all.pipeline.runner import PipelineRunner
 
     dataset = MultimodalDataset.from_dict(json.loads(args.dataset.read_text()))
@@ -54,7 +56,7 @@ def main() -> None:
         raise AssertionError("archive replay attempted training")
 
     with ExitStack() as patches:
-        for operator in (MultimodalRegressor, MultimodalClassifier, TensorPCA, PCA, Ridge, LogisticRegression, MBPLS, StandardScaler, OneHotEncoder, ColumnTransformer):
+        for operator in (MultimodalRegressor, MultimodalClassifier, TensorPCA, PCA, Ridge, LogisticRegression, roles.MBPLS, StandardScaler, OneHotEncoder, ColumnTransformer):
             for method in ("fit", "fit_transform", "partial_fit"):
                 if hasattr(operator, method):
                     patches.enter_context(patch.object(operator, method, forbidden))

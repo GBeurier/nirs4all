@@ -6,14 +6,13 @@ import json
 
 import numpy as np
 import pytest
+from n4m import roles
 from sklearn.impute import SimpleImputer
 from sklearn.linear_model import Ridge
 from sklearn.model_selection import KFold, StratifiedKFold
 
 import nirs4all
 from nirs4all.data import SpectroDataset
-from nirs4all.operators.models.sklearn.oplsda import OPLSDA
-from nirs4all.operators.models.sklearn.plsda import PLSDA
 from nirs4all.pipeline.dagml.operator_parameters import decode_constructor_value, encode_constructor_value
 from nirs4all.pipeline.dagml_bridge import pipeline_to_dsl
 
@@ -38,24 +37,23 @@ def test_aom_pls_classifier_trains_on_the_pipeline_folds():
     assert np.isfinite(result.cv_best_score)
 
 
-@pytest.mark.parametrize("model", [PLSDA(3), OPLSDA()], ids=["plsda", "oplsda"])
+@pytest.mark.parametrize("model", [roles.PLSDA(n_components=3), roles.OPLSDA()], ids=["plsda", "oplsda"])
 @pytest.mark.parametrize("n_classes", [2, 3])
-def test_pls_da_probabilities_are_valid_and_match_predict(model, n_classes):
+def test_pls_da_predicts_labels_without_synthetic_probabilities(model, n_classes):
     rng = np.random.default_rng(5)
     labels = np.arange(60) % n_classes
     features = rng.normal(size=(60, 12)) + labels.reshape(-1, 1) * 3.0
     model.fit(features, labels)
     probe = np.vstack([features, rng.normal(scale=40.0, size=(20, 12))])  # far outside the training responses
 
-    proba = model.predict_proba(probe)
-    assert proba.shape == (80, n_classes)
-    assert np.isfinite(proba).all() and (proba >= 0).all()
-    np.testing.assert_allclose(proba.sum(axis=1), 1.0)
-    np.testing.assert_array_equal(model.classes_[np.argmax(proba, axis=1)], model.predict(probe))
+    predictions = model.predict(probe)
+    assert predictions.shape == (80,)
+    assert np.isin(predictions, np.unique(labels)).all()
+    assert not hasattr(model, "predict_proba")
 
 
 def test_pls_da_classification_runs_natively():
-    result = _run([KFold(3), {"model": PLSDA(4)}], _dataset(np.array([0, 1, 2] * 20)))
+    result = _run([KFold(3), {"model": roles.PLSDA(n_components=4)}], _dataset(np.array([0, 1, 2] * 20)))
     assert np.isfinite(result.cv_best_score)
 
 

@@ -587,23 +587,12 @@ def _gpu_device_scope(task: dict[str, Any], estimator: Any):
 
 
 def _is_multi_block_model(model: Any) -> bool:
-    """True when ``model`` natively consumes a LIST of per-source blocks (MB-PLS intermediate fusion).
-
-    The single canonical multi-block consumer is :class:`~nirs4all.operators.models.sklearn.MBPLS`,
-    whose ``fit``/``predict`` branch on ``isinstance(X, list)`` to fuse the blocks internally (per-block
-    standardize + super-score). Detected by class identity (not duck-typing) so an ordinary estimator
-    is never accidentally handed a list. The import is lazy — MBPLS lives behind an optional model
-    subpackage and most pipelines never reference it.
-    """
+    """Check the host model type or the generated block operand contract."""
     from nirs4all.operators.models.multimodal import MultimodalClassifier, MultimodalRegressor
 
-    if isinstance(model, (MultimodalRegressor, MultimodalClassifier)):
-        return True
-    try:
-        from nirs4all.operators.models.sklearn.mbpls import MBPLS
-    except ImportError:  # pragma: no cover - MBPLS is in the core install, but stay defensive
-        return False
-    return isinstance(model, MBPLS)
+    from .methods_operands import requires_blocks
+
+    return isinstance(model, (MultimodalRegressor, MultimodalClassifier)) or requires_blocks(model)
 
 
 class _MultiBlockEstimator:
@@ -691,7 +680,9 @@ class _MultiBlockEstimator:
         if sample_weight is not None and np.asarray(sample_weight).ndim != 1 and any(self._block_chains):
             raise ValueError("per-target weighted encoders must live inside the public multimodal model")
         transformed = [self._fit_transform_block(steps, block, sample_weight) for steps, block in zip(self._block_chains, blocks, strict=True)]
-        self._model.fit(transformed, y, **options)
+        from .methods_operands import fit_encoded_blocks
+
+        self._model = fit_encoded_blocks(self._model, transformed, y, **options)
         return self
 
     def _restore_blocks(self, blocks: list[Any] | np.ndarray) -> list[Any]:
@@ -710,7 +701,10 @@ class _MultiBlockEstimator:
         options = self._source_options(source_masks)
         blocks = self._restore_blocks(blocks)
         transformed = [self._transform_block(steps, block) for steps, block in zip(self._block_chains, blocks, strict=True)]
-        return np.asarray(self._model.predict(transformed, **options))
+        from .methods_operands import requires_blocks
+
+        values = np.hstack(transformed) if requires_blocks(self._model) else transformed
+        return np.asarray(self._model.predict(values, **options))
 
     @property
     def classes_(self) -> np.ndarray:

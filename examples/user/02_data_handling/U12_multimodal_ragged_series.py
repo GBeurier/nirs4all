@@ -26,7 +26,6 @@ from threadpoolctl import threadpool_limits
 import nirs4all
 from nirs4all.api.result import RunResult
 from nirs4all.operators.models import MultimodalRegressor
-from nirs4all.operators.models.sklearn.mbpls import MBPLS
 from nirs4all.operators.transforms import RaggedSeriesEncoder
 from nirs4all.pipeline.config.component_serialization import deserialize_component, serialize_component
 
@@ -83,7 +82,7 @@ def pipeline_for(fusion: str) -> list[Any]:
         {"nir": StandardScaler(), "series": make_pipeline(
             RaggedSeriesEncoder(roles.RaggedSummary(include_duration=False, include_presence=False), channel_names=['temperature', 'intensity']), StandardScaler(),
         )},
-        model=Ridge(alpha=1.0) if fusion == "early" else MBPLS(n_components=2, standardize=False),
+        model=Ridge(alpha=1.0) if fusion == "early" else roles.MBPLS(n_components=2, standardize=False),
         fusion=fusion,
     )]
 
@@ -134,7 +133,7 @@ def run_demo(output: Path, *, fusion: str = "early") -> dict[str, Any]:
         restored = MultimodalDataset.from_dict(json.loads((output / "prediction_dataset.json").read_text(encoding="utf-8")))
         with ExitStack() as guards:
             guards.enter_context(patch.object(DataProvider, "materialize", side_effect=AssertionError("Replay must not regenerate training data")))
-            for estimator in (RaggedSeriesEncoder, StandardScaler, MultimodalRegressor, Ridge, MBPLS):
+            for estimator in (RaggedSeriesEncoder, StandardScaler, MultimodalRegressor, Ridge, roles.MBPLS):
                 for method in ("fit", "fit_transform", "partial_fit"):
                     if hasattr(estimator, method):
                         guards.enter_context(patch.object(estimator, method, side_effect=AssertionError("Replay must not fit")))

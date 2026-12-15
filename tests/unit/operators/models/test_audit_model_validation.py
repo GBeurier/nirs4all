@@ -1,27 +1,13 @@
 """Remaining scientific estimator contracts and qualified legacy CNN shapes."""
 
-import numpy as np
 import pytest
-from sklearn.exceptions import NotFittedError
-
-from nirs4all.operators.models.sklearn import LWPLS, MBPLS, DiPLS
+from n4m import roles
 
 
-@pytest.mark.parametrize("estimator", [DiPLS, LWPLS])
-def test_remaining_estimators_reject_unknown_parameters_and_unfitted_predict(estimator):
-    model = estimator()
-    with pytest.raises(ValueError, match="n_componets"):
-        model.set_params(n_componets=3)
-    assert model.set_params(n_components=2) is model
-    with pytest.raises(NotFittedError):
-        model.predict(np.zeros((3, 8)))
-
-
-@pytest.mark.parametrize("backend", ["numpy", "jax"])
 @pytest.mark.parametrize("params", [{"method": "SVD"}, {"max_tol": 1e-3}])
-def test_mbpls_explicitly_rejects_unsupported_algorithm_controls(backend, params):
-    with pytest.raises(ValueError, match="method|max_tol"):
-        MBPLS(backend=backend, **params).fit(np.eye(6), np.arange(6))
+def test_mbpls_rejects_unsupported_algorithm_controls(params):
+    with pytest.raises(TypeError, match="method|max_tol"):
+        roles.MBPLS(**params)
 
 
 @pytest.mark.parametrize("length", [512, 1557, 2151, None, 0])

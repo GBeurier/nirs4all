@@ -6,22 +6,8 @@ as operators in nirs4all pipelines.
 
 from importlib import import_module
 
-from .dipls import DiPLS
 from .fckpls import FCKPLS, FractionalConvFeaturizer
-from .ikpls import IKPLS
-from .ipls import IntervalPLS
-from .kopls import KOPLS
-from .lwpls import LWPLS
-from .mbpls import MBPLS
-from .nlpls import KPLS, NLPLS, KernelPLS
 from .oklmpls import OKLMPLS, IdentityFeaturizer, PolynomialFeaturizer, RBFFeaturizer
-from .opls import OPLS
-from .oplsda import OPLSDA
-from .plsda import PLSDA
-from .recursive_pls import RecursivePLS
-from .robust_pls import RobustPLS
-from .simpls import SIMPLS
-from .sparsepls import SparsePLS
 from .tabpfn_nirs import TabPFNNIRSRegressor
 
 _LAZY_EXPORT_MODULES = {
@@ -87,22 +73,6 @@ def __getattr__(name: str):
     return value
 
 __all__ = [
-    "PLSDA",
-    "IKPLS",
-    "OPLS",
-    "OPLSDA",
-    "MBPLS",
-    "DiPLS",
-    "SparsePLS",
-    "LWPLS",
-    "SIMPLS",
-    "IntervalPLS",
-    "RobustPLS",
-    "RecursivePLS",
-    "KOPLS",
-    "KernelPLS",
-    "NLPLS",
-    "KPLS",
     "OKLMPLS",
     "IdentityFeaturizer",
     "PolynomialFeaturizer",

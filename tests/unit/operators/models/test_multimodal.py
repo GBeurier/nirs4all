@@ -6,6 +6,7 @@ import joblib
 import numpy as np
 import pandas as pd
 import pytest
+from n4m import roles
 from sklearn.base import BaseEstimator, ClassifierMixin, clone, is_classifier, is_regressor
 from sklearn.compose import ColumnTransformer
 from sklearn.decomposition import PCA
@@ -16,7 +17,6 @@ from sklearn.preprocessing import OneHotEncoder, StandardScaler
 from sklearn.svm import LinearSVC
 
 from nirs4all.operators.models.multimodal import MultimodalClassifier, MultimodalRegressor, TensorPCA
-from nirs4all.operators.models.sklearn.mbpls import MBPLS
 
 
 class RecordingTensorPCA(TensorPCA):
@@ -52,7 +52,7 @@ def make_regressor(fusion="early"):
             "temporal": make_pipeline(RecordingTensorPCA(2), StandardScaler()),
             "tabular": tabular,
         },
-        model=Ridge(alpha=0.7) if fusion == "early" else MBPLS(n_components=2),
+        model=Ridge(alpha=0.7) if fusion == "early" else roles.MBPLS(n_components=2, standardize=True),
         fusion=fusion,
         source_weights={"image": 0.5, "temporal": 0.25},
     )
@@ -66,8 +66,9 @@ def test_fusion_matches_explicit_source_pipelines(multimodal_data, fusion):
     for (name, transformer), block in zip(model.transformers.items(), blocks, strict=True):
         fitted = clone(transformer).fit(block, y)
         encoded.append(fitted.transform(block) * model.source_weights_.get(name, 1.0))
-    expected_model = clone(model.model).fit(np.concatenate(encoded, axis=1) if fusion == "early" else encoded, y)
-    expected = expected_model.predict(np.concatenate(encoded, axis=1) if fusion == "early" else encoded)
+    operands = {} if fusion == "early" else {"blocks": [block.shape[1] for block in encoded]}
+    expected_model = clone(model.model).fit(np.hstack(encoded), y, **operands)
+    expected = expected_model.predict(np.hstack(encoded))
     np.testing.assert_allclose(model.predict(blocks), expected)
     assert is_regressor(model)
     assert model.source_names_ == ("nirs", "image", "temporal", "tabular")
@@ -161,7 +162,7 @@ def test_joblib_replay_never_fits(multimodal_data, monkeypatch, fusion):
     def forbidden_fit(*args, **kwargs):
         pytest.fail("Loading or predicting must not fit an estimator")
 
-    for estimator in (TensorPCA, PCA, StandardScaler, ColumnTransformer, Ridge, MBPLS):
+    for estimator in (TensorPCA, PCA, StandardScaler, ColumnTransformer, Ridge, roles.MBPLS):
         monkeypatch.setattr(estimator, "fit", forbidden_fit)
     restored = joblib.load(buffer)
     np.testing.assert_allclose(restored.predict(blocks), expected)
@@ -381,8 +382,9 @@ def test_multioutput_regression_preserves_targets_predictions_and_replay(multimo
         transformer.transform(block) * regressor.source_weights_[name]
         for (name, transformer), block in zip(regressor.transformers_.items(), train, strict=True)
     ]
-    expected_model = clone(regressor.model).fit(np.concatenate(encoded, axis=1) if fusion == "early" else encoded, targets[:24])
-    expected = expected_model.predict(np.concatenate(encoded, axis=1) if fusion == "early" else encoded)
+    operands = {} if fusion == "early" else {"blocks": [block.shape[1] for block in encoded]}
+    expected_model = clone(regressor.model).fit(np.hstack(encoded), targets[:24], **operands)
+    expected = expected_model.predict(np.hstack(encoded))
     np.testing.assert_allclose(regressor.predict(train), expected)
     predictions = regressor.predict(blocks)
     assert predictions.shape == (36, 3)
@@ -394,7 +396,7 @@ def test_multioutput_regression_preserves_targets_predictions_and_replay(multimo
     def forbidden(*args, **kwargs):
         pytest.fail("Multioutput replay must not fit")
 
-    for estimator in (TensorPCA, PCA, Ridge, MBPLS):
+    for estimator in (TensorPCA, PCA, Ridge, roles.MBPLS):
         monkeypatch.setattr(estimator, "fit", forbidden)
     np.testing.assert_allclose(joblib.load(buffer).predict(blocks), predictions)
 

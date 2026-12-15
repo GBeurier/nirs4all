@@ -16,7 +16,6 @@ from sklearn.preprocessing import StandardScaler
 import nirs4all
 from nirs4all.data.multimodal import MultimodalSpectroDataset
 from nirs4all.operators.models.multimodal import MultimodalRegressor
-from nirs4all.operators.models.sklearn.mbpls import MBPLS
 from nirs4all.operators.transforms import RaggedSeriesEncoder
 from nirs4all.pipeline.dagml.host_container import open_n4a_source
 from nirs4all.pipeline.dagml.multimodal_tuning import MultimodalTuningStopped
@@ -53,7 +52,7 @@ def _ragged_model(*, fusion: str = "early", missing: bool = False, partial_targe
     model = _model()
     model.set_params(transformers__series=Pipeline([("summary", RaggedSeriesEncoder(roles.RaggedSummary(include_duration=False, include_presence=False))), ("scale", StandardScaler())]))
     if fusion == "intermediate":
-        model.set_params(fusion=fusion, model=MBPLS(n_components=2))
+        model.set_params(fusion=fusion, model=roles.MBPLS(n_components=2, standardize=True))
     return model.set_params(missing_source_policy="zero_with_indicator" if missing else "error",
                             target_policy="per_target" if partial_targets else "complete")
 

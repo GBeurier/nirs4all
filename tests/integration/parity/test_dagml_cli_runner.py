@@ -3961,7 +3961,6 @@ def test_multi_block_routing_only_for_mbpls_on_multi_source() -> None:
     No CLI: this pins the host's detection predicate (``_is_multi_block_model`` & ``is_multi_source``)."""
     from sklearn.cross_decomposition import PLSRegression
 
-    from nirs4all.operators.models.sklearn.mbpls import MBPLS
     from nirs4all.pipeline.dagml.identity import mint_identity
     from nirs4all.pipeline.dagml.node_runner import _is_multi_block_model
     from nirs4all.pipeline.dagml.resolver import MaterializationResolver
@@ -3972,12 +3971,12 @@ def test_multi_block_routing_only_for_mbpls_on_multi_source() -> None:
     single_resolver = MaterializationResolver(single, mint_identity(single))
 
     # The model predicate: only MB-PLS is multi-block.
-    assert _is_multi_block_model(MBPLS(n_components=5))
+    assert _is_multi_block_model(roles.MBPLS(n_components=5))
     assert not _is_multi_block_model(PLSRegression(n_components=5))
 
     # The full gate = multi-block model AND multi-source dataset.
-    assert _is_multi_block_model(MBPLS()) and multi_resolver.is_multi_source(), "MB-PLS on multi → block list"
-    assert not (_is_multi_block_model(MBPLS()) and single_resolver.is_multi_source()), "MB-PLS on single → concat"
+    assert _is_multi_block_model(roles.MBPLS()) and multi_resolver.is_multi_source(), "MB-PLS on multi → block list"
+    assert not (_is_multi_block_model(roles.MBPLS()) and single_resolver.is_multi_source()), "MB-PLS on single → concat"
     assert not (_is_multi_block_model(PLSRegression()) and multi_resolver.is_multi_source()), "PLS on multi → early-fusion concat"
 
 
@@ -3996,11 +3995,10 @@ def test_public_run_engine_dagml_mbpls_intermediate_fusion() -> None:
     from sklearn.metrics import mean_squared_error
 
     import nirs4all
-    from nirs4all.operators.models.sklearn.mbpls import MBPLS
     from nirs4all.operators.transforms.scalers import StandardNormalVariate
 
     n_comp = 5
-    pipeline = [StandardNormalVariate(), KFold(n_splits=_N_SPLITS, shuffle=True, random_state=42), {"model": MBPLS(n_components=n_comp)}]
+    pipeline = [StandardNormalVariate(), KFold(n_splits=_N_SPLITS, shuffle=True, random_state=42), {"model": roles.MBPLS(n_components=n_comp, standardize=True)}]
     result = nirs4all.run(pipeline, dataset_path("multi"), engine="dag-ml")
 
     dataset = DatasetConfigs(dataset_path("multi")).get_dataset_at(0)
@@ -4026,9 +4024,9 @@ def test_public_run_engine_dagml_mbpls_intermediate_fusion() -> None:
         snvs = [clone(StandardNormalVariate()) for _ in x_train_blocks]
         x_train_t = [snv.fit_transform(block) for snv, block in zip(snvs, x_train_blocks, strict=True)]
         x_pred_t = [snv.transform(block) for snv, block in zip(snvs, x_pred_blocks, strict=True)]
-        model = MBPLS(n_components=n_comp)
-        model.fit(x_train_t, y(train_ids))
-        return np.asarray(model.predict(x_pred_t)).ravel()
+        model = roles.MBPLS(n_components=n_comp, standardize=True)
+        model.fit(np.hstack(x_train_t), y(train_ids), blocks=[block.shape[1] for block in x_train_t])
+        return np.asarray(model.predict(np.hstack(x_pred_t))).ravel()
 
     # best_rmse == direct MB-PLS final-test (refit on full train, predict test).
     direct_best = float(np.sqrt(mean_squared_error(y(test_ints), mbpls_predict(train, test_ints))))

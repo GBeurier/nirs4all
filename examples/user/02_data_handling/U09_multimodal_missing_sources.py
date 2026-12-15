@@ -19,6 +19,7 @@ from typing import Any, cast
 from unittest.mock import patch
 
 import numpy as np
+from n4m import roles
 from nirs4all_io import MultimodalDataset
 from sklearn.compose import ColumnTransformer
 from sklearn.linear_model import Ridge
@@ -30,7 +31,6 @@ from U08_multimodal_targets import make_target_cohort
 import nirs4all
 from nirs4all.api.result import RunResult
 from nirs4all.operators.models import MultimodalRegressor, TensorPCA
-from nirs4all.operators.models.sklearn.mbpls import MBPLS
 from nirs4all.pipeline.config.component_serialization import deserialize_component, serialize_component
 from nirs4all.pipeline.dagml.multimodal_tuning import MultimodalTuningStopped
 
@@ -64,7 +64,7 @@ def run_demo(output: Path, *, fusion: str = "early", resume: bool = False, stop_
         target_policy="per_target", missing_source_policy="zero_with_indicator", fusion=fusion,
     )
     if fusion == "intermediate":
-        model.set_params(model=MBPLS(n_components=2, standardize=False))
+        model.set_params(model=roles.MBPLS(n_components=2, standardize=False))
     pipeline = [GroupKFold(3), {"model": model}]
     dataset, new_dataset = make_missing_cohort(), make_missing_cohort(prediction=True)
     for name, payload in (
@@ -98,7 +98,7 @@ def run_demo(output: Path, *, fusion: str = "early", resume: bool = False, stop_
         )
         archive = result.export(output / "multimodal.n4a")
         with ExitStack() as guards:
-            for estimator in (MultimodalRegressor, TensorPCA, ColumnTransformer, StandardScaler, OneHotEncoder, Ridge, MBPLS):
+            for estimator in (MultimodalRegressor, TensorPCA, ColumnTransformer, StandardScaler, OneHotEncoder, Ridge, roles.MBPLS):
                 for method in ("fit", "fit_transform", "partial_fit"):
                     if hasattr(estimator, method):
                         guards.enter_context(patch.object(estimator, method, side_effect=AssertionError("Replay attempted to fit")))

@@ -277,7 +277,12 @@ class _MultimodalEstimator(BaseEstimator):
             from nirs4all.pipeline.dagml.experimental_units import weighted_fit_kwargs
 
             fit_options = weighted_fit_kwargs(model, row_weights)
-        model.fit(np.concatenate(encoded, axis=1) if self.fusion == "early" else encoded, y, **fit_options)
+        from nirs4all.pipeline.dagml.methods_operands import fit_encoded_blocks
+
+        if self.fusion == "early":
+            model.fit(np.concatenate(encoded, axis=1), y, **fit_options)
+        else:
+            model = fit_encoded_blocks(model, encoded, y, **fit_options)
 
         self.source_names_ = names
         self.input_shapes_ = {name: np.shape(block)[1:] for name, block in zip(names, blocks, strict=True)}
@@ -311,7 +316,9 @@ class _MultimodalEstimator(BaseEstimator):
             if values.shape[1] != self.output_widths_[name]:
                 raise ValueError(f"Source {name!r} changed encoded width from {self.output_widths_[name]} to {values.shape[1]}.")
             encoded.append(values)
-        return np.concatenate(encoded, axis=1) if self.fusion_ == "early" else encoded
+        from nirs4all.pipeline.dagml.methods_operands import requires_blocks
+
+        return np.concatenate(encoded, axis=1) if self.fusion_ == "early" or requires_blocks(self.model_) else encoded
 
     def predict(self, X: list[Any], *, source_masks: Mapping[str, Any] | None = None) -> np.ndarray:
         """Predict using the recorded source order, encoders and fusion state."""

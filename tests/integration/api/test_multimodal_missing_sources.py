@@ -11,6 +11,7 @@ from typing import Any
 
 import numpy as np
 import pytest
+from n4m import roles
 from nirs4all_io import MultimodalDataset
 from sklearn.compose import ColumnTransformer
 from sklearn.linear_model import LogisticRegression, Ridge
@@ -19,7 +20,6 @@ from sklearn.preprocessing import StandardScaler
 
 import nirs4all
 from nirs4all.operators.models.multimodal import MultimodalClassifier, MultimodalRegressor, TensorPCA
-from nirs4all.operators.models.sklearn.mbpls import MBPLS
 from nirs4all.pipeline.dagml.multimodal_tuning import MultimodalTuningStopped
 from tests.integration.api.test_multimodal_dagml import _cohort as complete_cohort
 from tests.integration.api.test_multimodal_dagml import _model as complete_model
@@ -75,7 +75,7 @@ def _model(*, fusion: str = "early", partial_targets: bool = False, classificati
             missing_source_policy="zero_with_indicator",
         )
     if fusion == "intermediate":
-        model.set_params(fusion=fusion, model=MBPLS(n_components=1, standardize=False))
+        model.set_params(fusion=fusion, model=roles.MBPLS(n_components=1, standardize=False))
     return model
 
 

@@ -17,7 +17,6 @@ from sklearn.preprocessing import MinMaxScaler, StandardScaler
 import nirs4all
 from nirs4all.data.config import DatasetConfigs
 from nirs4all.operators.filters import YOutlierFilter
-from nirs4all.operators.models.sklearn.mbpls import MBPLS
 from nirs4all.operators.transforms.scalers import StandardNormalVariate
 from nirs4all.pipeline.dagml.full_train import NoSplitEvaluationWarning
 from nirs4all.pipeline.dagml.run_paths import _apply_sample_augmentation
@@ -160,7 +159,7 @@ def test_public_multiblock_fit_on_all_keeps_fitted_source_chains(tmp_path) -> No
     pipeline = [
         {"preprocessing": StandardScaler(), "fit_on_all": True},
         KFold(n_splits=2, shuffle=True, random_state=42),
-        {"model": MBPLS(n_components=2)},
+        {"model": roles.MBPLS(n_components=2, standardize=True)},
     ]
     legacy = _legacy_oracle.run(pipeline, path, engine="legacy", save_artifacts=False, verbose=0)
     native = nirs4all.run(pipeline, path, engine="dag-ml", save_artifacts=False, verbose=0)

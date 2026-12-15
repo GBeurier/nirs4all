@@ -14,6 +14,7 @@ from typing import Any
 
 import numpy as np
 import pytest
+from n4m import roles
 from nirs4all_io import MultimodalDataset, TensorSource
 from sklearn.compose import ColumnTransformer
 from sklearn.linear_model import Ridge
@@ -22,7 +23,6 @@ from sklearn.preprocessing import OneHotEncoder, StandardScaler
 
 import nirs4all
 from nirs4all.operators.models.multimodal import MultimodalRegressor, TensorPCA
-from nirs4all.operators.models.sklearn.mbpls import MBPLS
 from nirs4all.pipeline.dagml.host_container import BUNDLE_MANIFEST_MEMBER, open_n4a_source
 from tests.unit.pipeline.dagml.host_container_helpers import reseal_host_member
 
@@ -303,27 +303,27 @@ def test_native_grid_applies_eight_variants_and_selection_ignores_final_test_lab
 
 
 def test_intermediate_mbpls_receives_four_encoded_blocks_and_replays_without_fit(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    model = _model().set_params(model=MBPLS(n_components=2, standardize=False), fusion="intermediate")
+    model = _model().set_params(model=roles.MBPLS(n_components=2, standardize=False), fusion="intermediate")
     observed: list[tuple[tuple[int, ...], ...]] = []
-    original_fit = MBPLS.fit
+    from nirs4all_core import N4mRolePipeline
+    original_fit = N4mRolePipeline.fit_recipe
 
-    def observe_fit(self: MBPLS, X: Any, y: Any) -> MBPLS:
-        assert isinstance(X, list)
-        assert len(X) == 4
-        assert all(np.asarray(block).ndim == 2 for block in X)
-        observed.append(tuple(np.shape(block) for block in X))
-        original_fit(self, X, y)
-        return self
+    def observe_fit(recipe, X, y, **kwargs):
+        widths = kwargs["blocks"]
+        assert len(widths) == 4
+        assert sum(widths) == X.shape[1]
+        observed.append(tuple((len(X), width) for width in widths))
+        return original_fit(recipe, X, y, **kwargs)
 
-    monkeypatch.setattr(MBPLS, "fit", observe_fit)
+    monkeypatch.setattr(N4mRolePipeline, "fit_recipe", staticmethod(observe_fit))
     result = _run(_cohort(unequal_groups=True), tmp_path / "intermediate", model=model)
     assert len(observed) == 4
     assert sorted(shapes[0][0] for shapes in observed) == [8, 8, 8, 12]
     captured = result._dagml_refit_artifacts[0]["estimator"]
     saved = captured._model
     assert saved.fusion_ == "intermediate"
-    assert saved.model_._is_multiblock is True
-    assert saved.model_._block_sizes == [saved.output_widths_[name] for name in saved.source_names_]
+    assert isinstance(saved.model_, roles.MBPLS)
+    assert [width for _, width in observed[-1]] == [saved.output_widths_[name] for name in saved.source_names_]
     prediction = _cohort(prediction=True)
     expected = captured.predict([prediction.sources[name].values for name in captured.source_names])
     archive = result.export(tmp_path / "intermediate.n4a")
@@ -331,7 +331,7 @@ def test_intermediate_mbpls_receives_four_encoded_blocks_and_replays_without_fit
     def forbidden(*args: Any, **kwargs: Any) -> None:
         pytest.fail("intermediate archive replay attempted fit")
 
-    monkeypatch.setattr(MBPLS, "fit", forbidden)
+    monkeypatch.setattr(roles.MBPLS, "fit", forbidden)
     monkeypatch.setattr(MultimodalRegressor, "fit", forbidden)
     monkeypatch.setattr(TensorPCA, "fit", forbidden)
     replay = nirs4all.predict(archive, prediction)
