@@ -28,7 +28,7 @@ jobs:
         python -m pip install --upgrade pip setuptools wheel
         python -m pip install numpy -r requirements-test.txt
         python -m pip install -e . --no-deps
-        python -m pip install mypy types-PyYAML
+        python -m pip install "mypy>=2.3.1,<2.4" types-PyYAML
     - name: Run mypy
       run: mypy nirs4all
   build-docs:

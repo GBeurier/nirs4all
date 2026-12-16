@@ -103,6 +103,13 @@ def test_release_metadata_closes_the_published_v1_stack_and_legal_files() -> Non
     }
 
 
+def test_release_type_checks_use_the_same_mypy_series() -> None:
+    for workflow, job_name in (("CI.yaml", "type-check"), ("pre-publish.yml", "mypy")):
+        steps = _load_named_workflow(workflow)["jobs"][job_name]["steps"]
+        assert any('"mypy>=2.3.1,<2.4"' in step.get("run", "") for step in steps)
+        assert any(step.get("run") == "mypy nirs4all" for step in steps)
+
+
 def test_github_delivery_checks_keep_scientific_suites_local() -> None:
     """GitHub builds and verifies packages and runs pytest; release qualification and examples stay local."""
 
