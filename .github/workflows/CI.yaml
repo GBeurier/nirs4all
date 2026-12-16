@@ -8,6 +8,7 @@ name: CI
     - main
     - master
     - rc/**
+    - release/**
   pull_request:
     branches:
     - main
