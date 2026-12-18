@@ -1,4 +1,4 @@
-"""Private, single-worker DAG transport for the Python Methods RAW regression profile."""
+"""Private single-worker RAW transport and Python Methods regression entry point."""
 
 from __future__ import annotations
 
@@ -6,6 +6,7 @@ import json
 import os
 import shlex
 import sys
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any, TextIO
 
@@ -57,7 +58,7 @@ def serve(controller: Any, infile: TextIO, outfile: TextIO, *, lifecycle: Path |
                 if (kind != "init" or frame["controller_id"] != controller.controller_id
                         or type(frame["worker_index"]) is not int or frame["worker_index"] != 0
                         or type(frame["worker_count"]) is not int or frame["worker_count"] != 1):
-                    raise ValueError("Expected one matching Methods controller")
+                    raise ValueError("Expected one matching controller")
                 ready = True
                 emit({"type": "ack", "schema_version": 1, "status": "initialized"})
             elif kind == "task" and frame["task"]["phase"] in phases:
@@ -67,7 +68,7 @@ def serve(controller: Any, infile: TextIO, outfile: TextIO, *, lifecycle: Path |
             elif kind == "close":
                 break
             else:
-                raise ValueError("Unsupported frame or phase for this Methods worker")
+                raise ValueError("Unsupported frame or phase for this worker")
         else:
             return
     except Exception as exc:
@@ -81,15 +82,17 @@ def serve(controller: Any, infile: TextIO, outfile: TextIO, *, lifecycle: Path |
     emit({"type": "ack", "schema_version": 1, "status": "closed"})
 
 
-def _check_data(cohort: Any, envelopes: dict[str, Any], training: bool) -> None:
+def _check_data(cohort: Any, envelopes: dict[str, Any], training: bool) -> list[str]:
     """Match the actual IO rows, labels and groups to the supplied DAG populations."""
     from nirs4all.data.multimodal import MultimodalSpectroDataset
 
-    from .envelope import build_envelope
+    from .envelope import build_envelope, source_ids
     from .folds import _group_ids_for_pool
     from .identity import mint_identity
     from .raw_training_lowerer import _array_content_fingerprint
 
+    if type(training) is not bool:
+        raise ValueError("Expected an explicit training or replay mode")
     spectro = MultimodalSpectroDataset(cohort)
     identity = mint_identity(spectro)
     envelope, = envelopes.values()
@@ -124,6 +127,7 @@ def _check_data(cohort: Any, envelopes: dict[str, Any], training: bool) -> None:
             raise ValueError("Methods process replay requires target-free inference")
         check(envelope, "coordinator_relations", None)
         check(prediction, "relations", None)
+    return source_ids(spectro)
 
 
 def run_methods_process(
@@ -190,34 +194,34 @@ def run_methods_process(
     return dict(json.loads(output.read_text(encoding="utf-8")))
 
 
-def _main(path: Path, mode: str) -> None:
+def _run_worker(path: Path, mode: str, adapter_id: str, factory: Callable[[dict[str, Any]], Any]) -> None:
+    """Run a local factory chosen by trusted launcher code, never by a model."""
     if mode == "--describe":
         description = describe()
-        description.update(adapter_id="nirs4all-methods-raw", supported_modes=["jsonl"])
+        description.update(adapter_id=adapter_id, supported_modes=["jsonl"])
         description["capabilities"].append("portable_artifact_bridge_v1")
         print(json.dumps(description))
         return
     if mode != "--jsonl":
-        raise ValueError("Methods RAW requires a persistent JSONL worker")
+        raise ValueError("RAW requires a persistent JSONL worker")
     # Native libraries can write directly to fd 1. Reserve its original pipe for JSONL.
     with os.fdopen(os.dup(sys.stdout.fileno()), "w", encoding="utf-8") as protocol:
         os.dup2(sys.stderr.fileno(), sys.stdout.fileno())
-        _worker(path, protocol)
+        controller = factory(json.loads(path.read_text(encoding="utf-8")))
+        serve(controller, sys.stdin, protocol, lifecycle=path.with_name("lifecycle.json"))
 
 
-def _worker(path: Path, protocol: TextIO) -> None:
+def _methods_controller(config: dict[str, Any]) -> Any:
     from nirs4all_core.methods.multimodal import manifest_for_host
     from nirs4all_io import MultimodalDataset
 
-    config = json.loads(path.read_text(encoding="utf-8"))
     if config["manifest"] != manifest_for_host():
         raise ValueError("Worker Methods manifest differs from the trusted installation")
     cohort = MultimodalDataset.from_dict(config["dataset"])
     _check_data(cohort, config["envelopes"], config["training"])
-    controller = controller_for_graph(config["graph"], cohort, allow_fit=config["training"], node_params=config["params"],
-                                      binding_source_ids=config["source_ids"], binding_controller_id=PYTHON_CONTROLLER)
-    serve(controller, sys.stdin, protocol, lifecycle=path.with_name("lifecycle.json"))
+    return controller_for_graph(config["graph"], cohort, allow_fit=config["training"], node_params=config["params"],
+                                binding_source_ids=config["source_ids"], binding_controller_id=PYTHON_CONTROLLER)
 
 
 if __name__ == "__main__":
-    _main(Path(sys.argv[1]), sys.argv[2])
+    _run_worker(Path(sys.argv[1]), sys.argv[2], "nirs4all-methods-raw", _methods_controller)

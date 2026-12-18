@@ -26,6 +26,7 @@ from nirs4all_io import MultimodalDataset, TensorSource
 
 import nirs4all
 from nirs4all.data.multimodal import MultimodalSpectroDataset
+from nirs4all.pipeline.dagml._model_process import InstalledModel
 from nirs4all.pipeline.dagml.identity import mint_identity
 from nirs4all.pipeline.dagml.raw_replay_lowerer import _source_outcome_fingerprint
 from nirs4all.pipeline.dagml.raw_training_lowerer import _data_contracts_from_campaign, _training_influence_manifest
@@ -35,6 +36,7 @@ from tests.integration.parity._dagml_cli import dagml_cli_path
 pytestmark = pytest.mark.skipif(os.environ.get("NIRS4ALL_REQUIRE_MIXED_PROCESS") != "1", reason="requires installed Python and R Methods workers")
 META = "model:meta"
 R_NODE = "model:r"
+PACKAGED = "model:packaged"
 R_CONTROLLER = "controller:methods.r.regression"
 Document = dict[str, Any]
 
@@ -76,7 +78,7 @@ def _add_stack(request: Document, relations: Document) -> None:
     request["options"]["selection_output_id"] = "output:meta"
 
 
-def _compose(capture: Document, cohort: MultimodalDataset, *, stack: bool = False) -> tuple[Document, Document]:
+def _compose(capture: Document, cohort: MultimodalDataset, *, stack: bool = False, extra: InstalledModel | None = None) -> tuple[Document, Document]:
     """Bind the U07 sources and R model to the same outer FoldSet."""
     request = deepcopy(capture["training_request"])
     inputs = capture["training_inputs"]
@@ -105,6 +107,21 @@ def _compose(capture: Document, cohort: MultimodalDataset, *, stack: bool = Fals
     }]
     outputs = request["options"]["outputs"]
     outputs.append({**outputs[0], "node_id": R_NODE, "output_id": "output:r"})
+    if extra:
+        assert not stack
+        declaration = extra.declaration()
+        manifest = dag_ml.derive_controller_manifest(declaration["controller"]).to_dict()
+        request["controller_manifests"].append(manifest)
+        request["controller_manifests"].sort(key=lambda m: m["controller_id"])
+        graph["nodes"].append({
+            **deepcopy(py_node), "id": PACKAGED, "metadata": {"controller_id": manifest["controller_id"]},
+            "operator": declaration["operator"], "params": {"alpha": 2.0},
+        })
+        graph["interface"]["outputs"].append({**graph["interface"]["outputs"][0], "name": "prediction_packaged"})
+        campaign["data_bindings"][PACKAGED] = [{**deepcopy(campaign["data_bindings"][R_NODE][0]), "node_id": PACKAGED}]
+        campaign["data_bindings"] = dict(sorted(campaign["data_bindings"].items()))
+        outputs.append({**outputs[0], "node_id": PACKAGED, "output_id": "output:packaged"})
+        outputs.sort(key=lambda output: output["output_id"])
     if stack:
         _add_stack(request, inputs["relations"])
     envelope, = inputs["data_envelopes"].values()
@@ -135,18 +152,22 @@ def _adapter(directory: Path, command: list[str]) -> Path:
     return path
 
 
-def _run(work: Path, site: Path, request: Document, cohort: MultimodalDataset, files: Document) -> Document:
+def _run(work: Path, site: Path, request: Document, cohort: MultimodalDataset, files: Document, *, extra: InstalledModel | None = None) -> Document:
     training = "package" not in files
     work.mkdir(mode=0o700)
     python, r = work / "python", work / "r"
     for directory in (python, r):
         directory.mkdir(mode=0o700)
-    py_node, *r_nodes = request["graph"]["nodes"]
+    py_node, *others = request["graph"]["nodes"]
+    r_nodes = [n for n in others if n["metadata"]["controller_id"] == R_CONTROLLER]
     py_id = py_node["id"]
-    py_manifest, r_manifest = request["controller_manifests"]
+    manifests = {m["controller_id"]: m for m in request["controller_manifests"]}
+    py_manifest = manifests.pop(py_node["metadata"]["controller_id"])
+    r_manifest = manifests.pop(R_CONTROLLER)
     bindings = request["campaign"]["data_bindings"]
     envelopes = files["data-envelopes" if training else "envelopes"]
-    assert set(envelopes) == {py_id + ".x", R_NODE + ".x"}
+    assert set(envelopes) == {py_id + ".x", R_NODE + ".x"} | ({PACKAGED + ".x"} if extra else set())
+    assert len(manifests) == int(extra is not None)
     config = python / "worker.json"
     _write(config, {
         "dataset": cohort.to_dict(), "training": training, "manifest": py_manifest,
@@ -162,7 +183,7 @@ def _run(work: Path, site: Path, request: Document, cohort: MultimodalDataset, f
     payload = {
         "signed": r_manifest, "trusted": _r_manifest(), "operators": {node["id"]: node["operator"] for node in r_nodes},
         "source_id": source_id, "sample_ids": nir.sample_ids, "x": nir.values.tolist(),
-        "wavelengths": list(nir.axis_coordinates["wavelength"]), "target_names": request["options"]["outputs"][1]["target_names"],
+        "wavelengths": list(nir.axis_coordinates["wavelength"]), "target_names": next(o["target_names"] for o in request["options"]["outputs"] if o["node_id"] == R_NODE),
     }
     if training:
         assert cohort.y is not None
@@ -176,8 +197,17 @@ def _run(work: Path, site: Path, request: Document, cohort: MultimodalDataset, f
     runtime = [f"{name}={os.environ[name]}" for name in ("NIRS4ALL_CORE_CLI", "N4M_LIBRARY_PATH", "N4M_LIB_PATH")]
     r_adapter = _adapter(r, ["env", *runtime, prepared.stdout.strip()])
     env = controlled_environment(work, 1)
-    env["DAGML_ADAPTER_ALLOWLIST"] = os.pathsep.join(map(str, (py_adapter, r_adapter)))
-    routes = ["--controller-adapter", f'{py_manifest["controller_id"]}={py_adapter}', "--controller-adapter", f"{R_CONTROLLER}={r_adapter}"]
+    adapters = {py_manifest["controller_id"]: py_adapter}
+    if extra:
+        directory = work / "packaged"
+        directory.mkdir(mode=0o700)
+        launch = extra.prepare(directory / "worker.json", node_id=PACKAGED, dataset=cohort.to_dict(), envelopes=envelopes,
+                               training_request=request if training else None, package=files.get("package"))
+        controller_id, = manifests
+        adapters[controller_id] = _adapter(directory, launch)
+    adapters[R_CONTROLLER] = r_adapter
+    env["DAGML_ADAPTER_ALLOWLIST"] = os.pathsep.join(map(str, adapters.values()))
+    routes = [arg for key, path in adapters.items() for arg in ("--controller-adapter", f"{key}={path}")]
     output = work / "result.json"
     args = [str(dagml_cli_path()), "execute-training" if training else "run-process-loaded-predictor-replay", "--output", str(output)]
     for name, value in files.items():
@@ -275,7 +305,8 @@ def test_mixed_python_r_u07_training_and_cold_replay(tmp_path: Path) -> None:
     assert not np.allclose(values[py_id], values[R_NODE])
 
 
-def _cold_replay(tmp_path: Path, site: Path, request: Document, capture: Document, files: Document, package: Document) -> tuple[MultimodalDataset, Document]:
+def _cold_replay(tmp_path: Path, site: Path, request: Document, capture: Document, files: Document, package: Document,
+                 *, extra: InstalledModel | None = None) -> tuple[MultimodalDataset, Document]:
     train = request["campaign"]["split_invocation"]["fold_set"]["sample_ids"]
     test = files["data-envelopes"][R_NODE + ".x"]["predict_cohort"]["physical_sample_ids"]
     _write(tmp_path / "package.json", package)
@@ -291,9 +322,13 @@ def _cold_replay(tmp_path: Path, site: Path, request: Document, capture: Documen
         "data_envelope_keys": sorted(envelopes), "output_binding_ids": [b["binding_id"] for b in package["output_bindings"]],
     }).to_dict()
     fresh = MultimodalDataset.from_dict(capture["prediction_dataset"])
+    trusted = [manifest_for_host(), _r_manifest()]
+    if extra:
+        trusted.append(dag_ml.derive_controller_manifest(extra.declaration()["controller"]).to_dict())
+        trusted.sort(key=lambda m: m["controller_id"])
     loaded = _run(tmp_path / "replay", site, request, fresh, {
-        "request": replay, "package": package, "envelopes": envelopes, "trusted-controllers": [manifest_for_host(), _r_manifest()],
-    })
+        "request": replay, "package": package, "envelopes": envelopes, "trusted-controllers": trusted,
+    }, extra=extra)
     assert len(fresh.sample_ids) == 12 and set(fresh.sample_ids).isdisjoint(train + test)
     values = {}
     for output in loaded["outputs"]:
