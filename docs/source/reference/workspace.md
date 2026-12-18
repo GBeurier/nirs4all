@@ -85,6 +85,53 @@ rollback and retain the new R2-native output separately.
 
 ---
 
+## Keep a private comparison copy of a v5 workspace
+
+The experimental `workspace copy-v5` command requires matching SDK and
+Core builds with native workspace support. Stop all writers first,
+including processes updating arrays. Choose a trusted local store and a
+new destination outside it. Keep the source for rollback.
+
+```bash
+nirs4all workspace copy-v5 ./workspace --project-id trial --output ./comparison
+```
+
+The SDK checks every SQLite prediction against its named Parquet dataset.
+It requires a prediction array and checks the sample count of that array
+and any stored truth, probabilities, weights, sample indices, features and
+spectra. For each live ID it checks the last stored row, including declared
+array shapes and the structure of sample and result metadata. A missing
+row aborts the copy unless the producer explicitly identified it with
+`--metadata-only-id ID`. Repeat this option for each intentional absence.
+Core retains those declarations with the copy. A store with no array
+files requires an explicit declaration for every prediction.
+An unknown ID or a sample count mismatch still fails. The check reads one
+dataset at a time and uses temporary space for the database and WAL.
+
+Core checks SQLite and recognized refit artifacts, then retains the database
+and supported sidecar trees (`arrays`, `artifacts`, `native_results`) in a
+new project. Unrecognized top-level entries and links are refused. The
+JSON receipt includes the number of predictions checked against arrays.
+Use an installed Core build to restore a separate SDK directory.
+
+```python
+from nirs4all_core import native_workspace
+
+native_workspace("comparison", "verify_sdk_v5", source="workspace", read_only=True)
+native_workspace("comparison", "restore_sdk_v5", destination="restored", read_only=True)
+native_workspace("comparison", "verify_sdk_v5", source="restored", read_only=True)
+```
+
+Verify both directories before resuming writes. Core compares the exact
+checkpointed SQLite bytes and all retained files. Rewriting the database
+can invalidate this comparison even when rows are unchanged.
+
+The copy can contain private paths, results and executable host states.
+No estimator is loaded during the copy. Compare prediction values, sample
+identities and run memberships in the restored SDK before any cutover.
+Host replay requires separate trust in the producer and runtime. The SDK
+continues to use its original store unless you explicitly change paths.
+
 ## API Classes
 
 ### WorkspaceStore

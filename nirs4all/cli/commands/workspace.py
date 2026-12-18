@@ -213,6 +213,24 @@ def workspace_inspect(args):
         logger.info(f"Conversion command: {info.conversion_command}")
 
 
+def workspace_copy_v5(args) -> None:
+    """Check SDK prediction arrays and retain a closed v5 store in a fresh native project."""
+    import nirs4all_core
+
+    from nirs4all.pipeline.storage.workspace_store import WorkspaceStore
+
+    workspace = getattr(nirs4all_core, "native_workspace", None)
+    if not callable(workspace):
+        raise RuntimeError("workspace copy-v5 requires a Core build with native workspace support")
+    source = Path(args.input).absolute()
+    _validate_workspace_exists(source)
+    declarations = sorted(set(args.metadata_only_id))
+    checked = WorkspaceStore._qualify_migration_arrays(source, metadata_only_ids=set(declarations))
+    fields = {"metadata_only_ids": declarations} if declarations else {}
+    receipt = workspace(Path(args.output).absolute(), "copy_sdk_v5", project_id=args.project_id, source=str(source), **fields)
+    _print_json({"workspace": receipt, "checked_array_rows": checked, "declared_metadata_only_ids": declarations})
+
+
 def workspace_convert(args):
     """Convert a legacy workspace by delegating to nirs4all-tools."""
     try:
@@ -826,6 +844,13 @@ def add_workspace_commands(subparsers):
     inspect_parser = workspace_subparsers.add_parser("inspect", help="Inspect workspace format without opening it writable")
     inspect_parser.add_argument("path", type=str, help="Workspace directory or legacy artifact to inspect")
     inspect_parser.set_defaults(func=workspace_inspect)
+
+    copy_parser = workspace_subparsers.add_parser("copy-v5", help="Check prediction arrays and retain a private offline SDK v5 copy in Core")
+    copy_parser.add_argument("input", help="Trusted, closed v5 workspace directory")
+    copy_parser.add_argument("--output", required=True, help="New native project directory outside the source")
+    copy_parser.add_argument("--project-id", required=True, help="Identifier for the new native project")
+    copy_parser.add_argument("--metadata-only-id", action="append", default=[], help="Allow missing arrays for this exact prediction ID (repeatable)")
+    copy_parser.set_defaults(func=workspace_copy_v5)
 
     # workspace convert
     convert_parser = workspace_subparsers.add_parser("convert", help="Convert a legacy workspace/artifact into a fresh V1 workspace")

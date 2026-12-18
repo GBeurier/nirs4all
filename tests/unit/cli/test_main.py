@@ -238,6 +238,26 @@ class TestCLISubcommandHelp:
         assert "Conversion required: True" in output
         assert build_conversion_command(artifact) in output
 
+    def test_workspace_copy_v5_requires_array_qualification(self, tmp_path, capsys):
+        """Never dispatch a rejected copy or fall back to another conversion."""
+        from nirs4all.pipeline.storage.workspace_store import WorkspaceStore
+
+        source = tmp_path / "source"
+        with WorkspaceStore(source):
+            pass
+        output = tmp_path / "comparison"
+        argv = ["workspace", "copy-v5", str(source), "--output", str(output), "--project-id", "demo"]
+        with patch("nirs4all_core.native_workspace", create=True, return_value={"revision": 0}) as workspace:
+            assert invoke_cli([*argv, "--metadata-only-id", "typo"]) == 1
+            assert "Unknown metadata-only prediction" in capsys.readouterr().err
+            workspace.assert_not_called()
+            assert invoke_cli(argv) == 0
+            workspace.assert_called_once_with(output, "copy_sdk_v5", project_id="demo", source=str(source))
+            assert json.loads(capsys.readouterr().out)["checked_array_rows"] == 0
+            with patch.object(WorkspaceStore, "_qualify_migration_arrays", return_value=0):
+                assert invoke_cli([*argv, "--metadata-only-id", "score"]) == 0
+            workspace.assert_called_with(output, "copy_sdk_v5", project_id="demo", source=str(source), metadata_only_ids=["score"])
+
     def test_workspace_convert_help(self):
         """Test that 'workspace convert --help' exits cleanly."""
         exit_code = invoke_cli(["workspace", "convert", "--help"])
