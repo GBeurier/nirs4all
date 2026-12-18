@@ -44,6 +44,29 @@ residual-target parity witnesses under `tests/integration/parity/`. The
 mask and archive rules. See [pipeline keywords](pipeline_keywords.md) for the
 established generator, branch and model-local tuning syntax.
 
+## Internal process qualification
+
+The POSIX CPU qualification uses a matching DAG-ML CLI and an explicitly
+trusted Python installation. These adapters are internal. Public
+`nirs4all.run` defaults are unchanged.
+
+- `test_methods_process.py` compares the four-source U07 regression grid,
+  validation and test predictions, scores and selected RAW bytes against the
+  in-process run. Training requires one grouped, fully observed target named
+  `y`. The worker checks source order, sample and group identity, fingerprints
+  and the installed controller manifest. A separate target-free worker loads
+  the package after the training directory has been deleted. It accepts
+  hydration, PREDICT and release. The general Python adapter retains its
+  separate trusted host-state contract.
+- `test_multimodal_hpo_cli_parity.py` compares serial Sobol search over one
+  continuous parameter, without pruning. It extends a two-trial run to three
+  trials and checks the winner and REFIT predictions. A stale DAG checkpoint
+  cannot resume against a different optimizer state.
+
+The RAW test requires `execute-training` to preserve the signed
+`portable_required` policy and emit `native_portable` bindings. The original
+DAG-ML 0.10.0 CLI emitted host-sidecar bindings for that request.
+
 ## Native portability
 
 | Public journey | Code status | Boundary |

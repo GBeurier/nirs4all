@@ -203,6 +203,13 @@ def validate_training_profile(pipeline: Any, cohort: Any, *, refit: bool, allow_
         raise ValueError("Methods multimodal grid supports only alpha, image weight and image components")
     if getattr(cohort, "_generated_view_store", None) is not None:
         raise ValueError("Methods multimodal profile requires fixed complete source buffers")
+    _validate_regression_targets(cohort, refit=refit)
+    # The step identity comparison above widens mypy's local type to Any.
+    # The explicit isinstance guard still guarantees the returned declaration.
+    return steps, splitter, cast(MultimodalRegressor, model)
+
+
+def _validate_regression_targets(cohort: Any, *, refit: bool) -> None:
     targets = np.asarray(cohort.y)
     if (not refit or cohort.y is None or tuple(cohort.target_names) != ("y",)
             or not np.asarray(cohort.target_mask).all() or targets.dtype.kind not in "fiu"
@@ -211,9 +218,6 @@ def validate_training_profile(pipeline: Any, cohort: Any, *, refit: bool, allow_
         raise ValueError("Methods multimodal profile requires refit=True and one complete finite target named 'y'")
     if any(partition not in {"train", "test"} for partition in cohort.partitions):
         raise ValueError("Methods multimodal training accepts train/test partitions only")
-    # The step identity comparison above widens mypy's local type to Any.
-    # The explicit isinstance guard still guarantees the returned declaration.
-    return steps, splitter, cast(MultimodalRegressor, model)
 
 
 def methods_input_blocks(blocks: Mapping[str, Any], source_schemas: Mapping[str, Any]) -> dict[str, Any]:
