@@ -10,6 +10,7 @@ import json
 import os
 import shlex
 import subprocess
+from copy import deepcopy
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -20,8 +21,18 @@ from nirs4all_core import bind_training_runtimes, native_workspace
 from nirs4all_core.methods.multimodal import manifest_for_host
 from nirs4all_io import MultimodalDataset, TensorSource
 
+from nirs4all.data.multimodal import MultimodalSpectroDataset
+from nirs4all.operators.models.multimodal import MultimodalRegressor
+
 from ._model_process import InstalledModel
-from .methods_multimodal import PYTHON_CONTROLLER
+from .methods_multimodal import (
+    PYTHON_CONTROLLER,
+    _finite_nonnegative,
+    _methods_prediction_envelopes,
+    _prepare_methods_regression,
+    _regression_envelope,
+    _validate_regression_targets,
+)
 from .methods_process import _check_data
 from .raw_replay_lowerer import _source_outcome_fingerprint
 from .worker_environment import controlled_environment, controlled_python
@@ -41,6 +52,129 @@ def r_regression_manifest() -> Document:
         "input_ports": block["input_ports"], "data_requirements": requirements,
     }).to_dict()
     return manifest
+
+
+def _nested_oof(graph: Document, campaign: Document, relations: Document, alpha: float) -> None:
+    """Connect only aligned OOF ports and delegate both split levels to DAG-ML."""
+    python, r = graph["nodes"]
+    meta = deepcopy(r)
+    meta.update(id="model:meta", params={"alpha": _finite_nonnegative(alpha, "meta_alpha")})
+    meta["metadata"].update(stacking_oof_execution="nested_oof_v1", stacking_fold_test_capture=True)
+    meta["ports"]["inputs"] = []
+    for parent, port in ((python, "a"), (r, "b")):
+        prediction, = (item for item in parent["ports"]["outputs"] if item["name"] == "oof")
+        meta["ports"]["inputs"].append({**prediction, "name": port})
+        graph["edges"].append({
+            "source": {"node_id": parent["id"], "port_name": "oof"}, "target": {"node_id": meta["id"], "port_name": port},
+            "contract": {"kind": "prediction", "representation": None, "requires_oof": True, "requires_fold_alignment": True},
+        })
+    graph["nodes"].append(meta)
+    graph["interface"]["outputs"].append({**graph["interface"]["outputs"][0], "name": "meta"})
+    campaign["inner_cv"] = {"kind": "group_kfold", "n_splits": 2}
+    campaign["split_invocation"]["fold_set"]["sample_groups"] = {r["sample_id"]: r["group_id"] for r in relations["records"]}
+
+
+def prepare_mixed_regression(
+    model: MultimodalRegressor, cohort: MultimodalDataset, *, r_alpha: float, meta_alpha: float | None = None,
+    packaged: Document | None = None, packaged_params: Document | None = None, random_state: int = 17,
+) -> Document:
+    """Sign a fixed three-fold grouped Methods regression without fitting or starting workers.
+
+    The R Ridge uses the NIR source. Set meta_alpha for nested grouped
+    stacking, or supply an independent installed NIR model's controller.json
+    and explicit parameters. Module paths and runtime approvals stay local.
+    """
+    from sklearn.model_selection import GroupKFold
+
+    from .raw_training_lowerer import _data_contracts_from_campaign, _output_request_for_node
+    from .training_contracts import DagMLTrainingRequestSpec, assemble_training_request
+
+    if (packaged is None) != (packaged_params is None):
+        raise ValueError("Provide both a packaged declaration and its parameters")
+    if packaged is not None and (meta_alpha is not None or packaged.get("source") != "nir"):
+        raise ValueError("A packaged regressor requires an independent NIR node")
+    prepared = _prepare_methods_regression(
+        [GroupKFold(3), {"model": model}], MultimodalSpectroDataset(cohort), random_state=random_state, refit=True,
+    )
+    graph, campaign, envelope = prepared["graph"], prepared["campaign"], prepared["envelope"]
+    graph["id"], campaign["id"] = "methods-mixed", "campaign:mixed"
+    campaign["metadata"]["external_test_cohort_fingerprint"] = envelope.get("predict_cohort", {}).get("cohort_fingerprint")
+    python, = graph["nodes"]
+    binding, = campaign["data_bindings"][python["id"]]
+    nir = binding["source_ids"][python["operator"]["recipe"]["source_order"].index("nir")]
+    outputs = [_output_request_for_node(graph)]
+    manifests = [prepared["manifest"]]
+
+    def add_nir_node(name: str, manifest: Document, operator: Document, params: Document) -> None:
+        node_id = f"model:{name}"
+        manifests.append(manifest)
+        graph["nodes"].append({
+            **deepcopy(python), "id": node_id, "metadata": {"controller_id": manifest["controller_id"]},
+            "operator": operator, "params": params,
+        })
+        graph["interface"]["outputs"].append({**graph["interface"]["outputs"][0], "name": f"prediction_{name}"})
+        campaign["data_bindings"][node_id] = [{
+            **deepcopy(binding), "node_id": node_id, "source_ids": [nir],
+            "metadata": {"source_index": {nir: binding["metadata"]["source_index"][nir]}},
+        }]
+        outputs.append({**outputs[0], "node_id": node_id, "output_id": f"output:{name}"})
+
+    add_nir_node("r", r_regression_manifest(), {"type": "n4m:models.regularized.ridge"}, {"alpha": _finite_nonnegative(r_alpha, "r_alpha")})
+    if packaged is not None and packaged_params is not None:
+        manifest = dag_ml.derive_controller_manifest(packaged["controller"]).to_dict()
+        add_nir_node("packaged", manifest, packaged["operator"], packaged_params)
+    if meta_alpha is not None:
+        _nested_oof(graph, campaign, envelope["coordinator_relations"], meta_alpha)
+        outputs.append({**outputs[0], "node_id": "model:meta", "output_id": "output:meta"})
+    campaign["data_bindings"] = dict(sorted(campaign["data_bindings"].items()))
+    _, identities = _data_contracts_from_campaign(campaign, envelope)
+    request = assemble_training_request(DagMLTrainingRequestSpec(
+        request_id="training:mixed", plan_id="plan:mixed", graph=graph, campaign=campaign,
+        controller_manifests=manifests, data_identities=identities,
+        output_requests=sorted(outputs, key=lambda output: output["output_id"]),
+        selection_output_id="output:meta" if meta_alpha is not None else "output:prediction",
+        seed=campaign["root_seed"], cv_artifacts="discard", fitted_artifacts="portable_required",
+        selection_required_metric_level="sample", selection_evaluation_scope="oof",
+    ))
+    signed: Document = dag_ml.sign_training_request(request).to_dict()
+    dag_ml.project_training_request(signed)
+    return signed
+
+
+def _training_inputs(request: Document, cohort: MultimodalDataset, plan: Document) -> tuple[Document, Document, Document]:
+    """Recover SDK inputs for an approved signed request without resplitting the cohort."""
+    from .folds import _group_ids_for_pool
+    from .identity import mint_identity
+    from .raw_training_lowerer import _data_contracts_from_campaign, _training_influence_manifest
+
+    campaign, options = request["campaign"], request["options"]
+    _validate_regression_targets(cohort, refit=options["refit"])
+    if cohort.groups is None or any(o["target_names"] != ["y"] for o in options["outputs"]):
+        raise ValueError("Expected grouped mixed regression with target y")
+    spectro = MultimodalSpectroDataset(cohort)
+    identity = mint_identity(spectro)
+    pool = spectro.index_column("sample", {"partition": "train"})
+    groups = _group_ids_for_pool(pool, cohort.groups[pool])
+    envelope = _regression_envelope(spectro, identity, pool, groups)
+    envelopes, identities = _data_contracts_from_campaign(campaign, envelope)
+    fields = ("schema_fingerprint", "plan_fingerprint", "relation_fingerprint")
+    if identities != request["data_identities"] or any(
+        item[field] != envelope[field] for item in identities for field in fields
+    ):
+        raise ValueError("Training cohort differs from the signed inputs")
+    external = envelope.get("predict_cohort")
+    digest = external["cohort_fingerprint"] if external is not None else None
+    if campaign.get("metadata", {}).get("external_test_cohort_fingerprint", ...) != digest:
+        raise ValueError("Missing or different signed external test scope")
+    folds = [
+        ([identity.to_int(s) for s in f["train_sample_ids"]], [identity.to_int(s) for s in f["validation_sample_ids"]])
+        for f in plan["fold_set"]["folds"]
+    ]
+    influence = _training_influence_manifest(
+        request["graph"], campaign, folds, identity,
+        group_by_sample=groups, selection_metric=options["selection"]["metric"]["name"],
+    )
+    return envelopes, envelope["coordinator_relations"], influence
 
 
 def _write(path: Path, value: Any) -> str:
@@ -136,11 +270,13 @@ class MixedProcessHost:
 
     def train(
         self, workspace: Path, *, expected_revision: int, workdir: Path, name: str, request: Document,
-        cohort: MultimodalDataset, envelopes: Document, relations: Document, influence: Document,
+        cohort: MultimodalDataset, envelopes: Document | None = None, relations: Document | None = None, influence: Document | None = None,
         resolutions: dict[str, Document] | None = None,
     ) -> Document:
         """Train explicitly and publish the verified pair to an existing project.
 
+        With prepare_mixed_regression, supply the signed request and matching
+        cohort only. Older requests require all three original input records.
         Return the Core import response. Optional resolution records keyed by
         inventory digest contain sha256 and spec for later offline restoration.
         """
@@ -149,6 +285,13 @@ class MixedProcessHost:
                 or any(o["target_names"] != ["y"] or o["prediction_kind"] != "regression_point" for o in options["outputs"])
                 or options["resources"] != {"cpu_threads": 1, "gpu_devices": []} or options["scheduler"]["kind"] != "sequential"):
             raise ValueError("Expected sequential portable training with one CPU thread and refit")
+        plan = dag_ml.project_training_request(request).to_dict()["plan"]
+        if envelopes is None and relations is None and influence is None:
+            envelopes, relations, influence = _training_inputs(request, cohort, plan)
+        elif envelopes is None or relations is None or influence is None:
+            raise ValueError("Provide all three original training inputs or omit them together")
+        elif "external_test_cohort_fingerprint" in request["campaign"].get("metadata", {}):
+            raise ValueError("Use the cohort alone with a signed mixed regression request")
         self._start(workdir)
         path = _write(workdir / "request.json", request)
         bound = bind_training_runtimes(path, {
@@ -156,7 +299,6 @@ class MixedProcessHost:
         }, cli=self.core_cli)
         if bound["training_request_fingerprint"] != request["request_fingerprint"] or set(bound["predictor_node_ids"]) != set(bound["controllers"]):
             raise ValueError("Expected a signed request retaining all controllers for replay")
-        plan = dag_ml.project_training_request(request).to_dict()["plan"]
         inventories = []
         for measured in bound["inventories"]:
             inventory = dict(measured)
@@ -175,7 +317,7 @@ class MixedProcessHost:
 
     def predict(
         self, workspace: Path, *, expected_revision: int, workdir: Path, run_id: str, package_sha256: str,
-        cohort: MultimodalDataset, envelopes: Document,
+        cohort: MultimodalDataset, envelopes: Document | None = None,
     ) -> Document:
         """Load a pinned package into fresh, target-free workers without training."""
         self._start(workdir)
@@ -190,6 +332,8 @@ class MixedProcessHost:
         package = json.loads((folder / "package.json").read_bytes())
         if any(o["target_names"] != ["y"] or o["prediction_kind"] != "regression_point" for o in package["output_bindings"]):
             raise ValueError("Expected point regression outputs for y")
+        if envelopes is None:
+            envelopes = _methods_prediction_envelopes(MultimodalSpectroDataset(cohort), package)
         replay = dag_ml.sign_training_replay_request({
             "schema_version": 1, "request_id": "replay:mixed", "phase": "PREDICT", "request_fingerprint": "0" * 64,
             "source_outcome_fingerprint": _source_outcome_fingerprint(package), "data_envelope_keys": sorted(envelopes),
@@ -250,7 +394,7 @@ class MixedProcessHost:
         config = _write(python / "worker.json", {
             "training": request is not None, "dataset": data, "manifest": trusted[PYTHON_CONTROLLER],
             "graph": {"nodes": [operator], "edges": []}, "source_ids": binding["source_ids"],
-            "params": {} if request is not None else {py_id: py["params"]}, "envelopes": {py_id + ".x": envelopes[py_id + ".x"]},
+            "params": {} if request is not None else {py_id: py.get("params", {})}, "envelopes": {py_id + ".x": envelopes[py_id + ".x"]},
         })
         prefix = controlled_python(spec["executable"], _component(spec, "python", "site-packages"))
         adapters[PYTHON_CONTROLLER] = _launcher(python, [*prefix, "nirs4all.pipeline.dagml.methods_process", config])

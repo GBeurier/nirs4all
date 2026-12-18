@@ -278,14 +278,15 @@ Only use tools, controller modules, package digests and immutable installations
 you approve independently. The launchers isolate package paths and working
 directories. They do not sandbox code.
 
-The qualified inputs are a signed DAG training request, an IO multimodal
-cohort and its corresponding DAG envelopes, relations and influence record.
-Use one fixed variant with grouped folds, a single numeric target `y`,
-portable refit and one CPU thread. The Python Methods node consumes multiple
-sources. The R regression role takes a complete numeric `nir` source with
-unique wavelengths in nm. Its RAW state binds the exact wavelength order.
-Separate examples exercise a nested OOF R meta-model and an independent
-installed Python regressor. Combining the latter with graph edges is refused.
+Use `prepare_mixed_regression` with an unfitted Methods
+`MultimodalRegressor` and an IO cohort. The fixed profile has four complete
+sources in order (NIR, RGB, series and mixed metadata), one complete numeric
+target called `y`, three grouped outer folds and a portable refit on one CPU
+thread. The R Ridge uses `nir` with unique wavelengths in nm and standardizes
+features on each training population. Its RAW state binds the exact
+wavelength order. The Python model uses early fusion.
+The helper compiles and signs the declaration without launching workers,
+fitting a reference model or selecting parameters.
 
 Obtain the Python and R provider responses with Core's
 `prepare_python_runtime` and `prepare_r_runtime`. Keep local paths private.
@@ -298,8 +299,11 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from nirs4all_core import native_workspace
-from nirs4all.pipeline.dagml.mixed_process import MixedProcessHost
+from nirs4all.pipeline.dagml.mixed_process import MixedProcessHost, prepare_mixed_regression
 
+# Use the model declaration from U07, with fixed parameters and no grid.
+request = prepare_mixed_regression(model, training_cohort, r_alpha=0.41)
+python_node, r_node = [node["id"] for node in request["graph"]["nodes"]]
 project = Path("mixed-project").resolve()
 created = native_workspace(project, "create", project_id="trial", cli=core_cli)
 requirements = [
@@ -314,8 +318,7 @@ with TemporaryDirectory() as scratch:
     saved = host.train(
         project, expected_revision=created["revision"],
         workdir=Path(scratch).resolve() / "fit", name="first",
-        request=signed_request, cohort=training_cohort,
-        envelopes=training_envelopes, relations=relations, influence=influence,
+        request=request, cohort=training_cohort,
     )
 entry = saved["result"]
 with TemporaryDirectory() as scratch:
@@ -323,9 +326,18 @@ with TemporaryDirectory() as scratch:
         project, expected_revision=saved["revision"],
         workdir=Path(scratch).resolve() / "predict",
         run_id=entry["run_id"], package_sha256=entry["sha256"],
-        cohort=unlabelled_cohort, envelopes=inference_envelopes,
+        cohort=unlabelled_cohort,
     )
 ```
+
+For a nested stack, set `meta_alpha` and approve `model:meta` on the same
+R installation. DAG-ML aligns the two OOF streams with two grouped inner
+folds and selects the meta output. For an independent installed Python
+regressor, supply the parsed `controller.json` as `packaged` and a dictionary
+of fixed `packaged_params`. Approve `model:packaged` and map its controller ID
+to its installed module in the host's `modules` argument. These two options
+are mutually exclusive. Neither option allows a recipe to select a local
+interpreter, path or module.
 
 Choose fresh private paths without colons for the working directories.
 They contain data, states and lifecycle logs. The caller owns cleanup.
@@ -341,8 +353,13 @@ For replay, retain the approved package digest and node requirements
 outside the project. The caller supplies unseen target-free data. DAG-ML
 hydrates fitted states in fresh workers. To retrain explicitly, export the
 run with Core's `export_training`, review the retained
-`training_request.json`, supply its matching data and training inputs again,
-and call `train` with a new name. The workspace revision is a precondition
+`training_request.json` and call `train` with that request, the original
+cohort and a new name. The host reconstructs the inputs from the signed
+folds and checks training identities and the external test fingerprint,
+including labels and groups. Prepare a new request to change the cohort.
+Older low-level requests have no signed external test marker. They require
+their original `envelopes`, `relations` and `influence` arguments.
+The workspace revision is a precondition
 on publication. A competing writer can cause publication to fail after fitting.
 
 The installed test in `tests/integration/api/test_managed_process.py`

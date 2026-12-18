@@ -508,3 +508,41 @@ def test_mixed_nested_oof_and_cold_replay(tmp_path: Path) -> None:
     x_fresh = base(train, fresh)
     for node, expected in ((py_node["id"], x_fresh[:, 0]), (R_NODE, x_fresh[:, 1]), (META, refit.predict(x_fresh))):
         np.testing.assert_allclose(replay[node], expected.ravel(), rtol=0, atol=2e-7)
+
+
+@pytest.mark.parametrize("stack", [False, True])
+def test_fixed_request_binds_training_and_external_groups_without_fit(monkeypatch: pytest.MonkeyPatch, stack: bool) -> None:
+    """Compilation cannot observe a fitted winner or use a substituted external cohort."""
+    from nirs4all.pipeline.dagml.mixed_process import _training_inputs, prepare_mixed_regression
+    from tests.integration.api.test_methods_multimodal_u07 import _model, example
+
+    def unexpected_fit(*args: Any, **kwargs: Any) -> None:
+        pytest.fail("Compiling a fixed mixed request must not execute a campaign")
+
+    monkeypatch.setattr(dag_ml, "execute_training", unexpected_fit)
+    model = _model(model__alpha=0.37, source_weights__image=0.9)
+    cohort = example.make_cohort(23)
+    request = prepare_mixed_regression(model, cohort, r_alpha=0.41, meta_alpha=0.32 if stack else None)
+    assert not hasattr(model, "native_pipeline_")
+    plan = dag_ml.project_training_request(request).to_dict()["plan"]
+    assert len(plan["variants"]) == 1
+    assert request["options"]["selection_output_id"] == ("output:meta" if stack else "output:prediction")
+    assert request["graph"]["nodes"][0]["operator"]["recipe"]["model"]["params"]["alpha"] == 0.37
+    envelopes, relations, _ = _training_inputs(request, cohort, plan)
+    assert len(relations["records"]) == 36
+    test = next(iter(envelopes.values()))["predict_cohort"]
+    assert len(test["physical_sample_ids"]) == 12
+    assert request["campaign"]["metadata"]["external_test_cohort_fingerprint"] == test["cohort_fingerprint"]
+    for row, error in ((0, "Training cohort"), (36, "external test scope")):
+        for field in ("y", "groups"):
+            changed = cohort.to_dict()
+            changed[field]["values"][row] = "changed" if field == "groups" else 123.0
+            with pytest.raises(ValueError, match=error):
+                _training_inputs(request, MultimodalDataset.from_dict(changed), plan)
+    training = cohort.take(plan["fold_set"]["sample_ids"])
+    with pytest.raises(ValueError, match="external test scope"):
+        _training_inputs(request, training, plan)
+    standalone = prepare_mixed_regression(model, training, r_alpha=0.41)
+    assert standalone["campaign"]["metadata"]["external_test_cohort_fingerprint"] is None
+    with pytest.raises(ValueError, match="external test scope"):
+        _training_inputs(standalone, cohort, dag_ml.project_training_request(standalone).to_dict()["plan"])

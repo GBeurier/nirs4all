@@ -434,22 +434,36 @@ class MethodsMultimodalRunResult(RunResult):
         """Training controllers have already released their native handles."""
 
 
-def run_methods_multimodal(pipeline: Any, spectro: Any, *, name: str, random_state: int | None, refit: bool) -> MethodsMultimodalRunResult:
-    """Execute the common native CV/SELECT/REFIT campaign with raw-source callbacks."""
+def _regression_envelope(spectro: Any, identity: Any, pool: list[int], groups: dict[int, str]) -> dict[str, Any]:
+    """Bind the training pool and the distinct, labelled external test cohort."""
+    from .envelope import build_envelope, build_test_envelope
+    from .raw_training_lowerer import _array_content_fingerprint, _core_relation_fingerprint
+
+    native = importlib.import_module("dag_ml")
+    cohort = spectro.cohort
+    envelope = build_envelope(spectro, identity, sample_ints=pool, group_by_sample=groups)
+    envelope["relation_fingerprint"] = _core_relation_fingerprint(envelope["coordinator_relations"], native)
+    envelope["data_content_fingerprint"] = spectro.content_hash(sample_rows=pool)
+    envelope["target_content_fingerprint"] = _array_content_fingerprint("y", cohort.y[pool])
+    test = spectro.index_column("sample", {"partition": "test"})
+    if test:
+        test_envelope = build_test_envelope(spectro, identity, test, envelope)
+        envelope.update(native.attach_predict_cohort_to_envelope(envelope, {
+            "role": "external_test", "relations": test_envelope["coordinator_relations"], "target_names": ["y"],
+            "data_content_fingerprint": spectro.content_hash(sample_rows=test),
+            "target_content_fingerprint": _array_content_fingerprint("y", cohort.y[test]),
+        }).to_dict())
+    return envelope
+
+
+def _prepare_methods_regression(pipeline: Any, spectro: Any, *, random_state: int | None, refit: bool) -> dict[str, Any]:
+    """Compile the Methods declaration and grouped campaign without fitting a model."""
     from nirs4all.data.multimodal import MultimodalSpectroDataset
 
     from .cli_runner import assemble_cv_refit_dsl
-    from .envelope import build_envelope, build_test_envelope
     from .folds import _build_folds, _split_group_grain
     from .identity import mint_identity
-    from .raw_training_lowerer import _array_content_fingerprint, _core_relation_fingerprint, _data_contracts_from_campaign, _output_request_for_node, _training_influence_manifest
-    from .resources import current_execution_resources
-    from .training_contracts import DagMLTrainingRequestSpec, assemble_training_request
 
-    if isinstance(methods_model_in_pipeline(pipeline), MultimodalClassifier):
-        from .structural_classification import run_fixed_classifier
-
-        return cast(MethodsMultimodalRunResult, run_fixed_classifier(pipeline, spectro, name=name, random_state=random_state, refit=refit))
     if not isinstance(spectro, MultimodalSpectroDataset):
         raise TypeError("Methods multimodal run requires an IO MultimodalDataset")
     cohort = spectro.cohort
@@ -463,37 +477,46 @@ def run_methods_multimodal(pipeline: Any, spectro: Any, *, name: str, random_sta
     groups = _split_group_grain(splitter, spectro, pool)
     if groups is None:
         raise ValueError("Methods multimodal training requires explicit sample groups")
-    envelope = build_envelope(spectro, identity, sample_ints=pool, group_by_sample=groups)
+    envelope = _regression_envelope(spectro, identity, pool, groups)
     declaration = bind_methods_dsl(assemble_cv_refit_dsl(steps, identity, envelope, folds, dsl_id="methods-multimodal", n_splits=3), model, cohort)
     artifact = native.compile_pipeline_dsl_artifact_with_controllers(declaration["dsl"], [declaration["manifest"]])
     graph = artifact.graph.to_dict()
     campaign = artifact.campaign_template.to_dict()
     seed = random_state if random_state is not None else 17
     campaign["root_seed"] = seed
-    envelope["relation_fingerprint"] = _core_relation_fingerprint(envelope["coordinator_relations"], native)
-    envelope["data_content_fingerprint"] = spectro.content_hash(sample_rows=pool)
-    envelope["target_content_fingerprint"] = _array_content_fingerprint("y", cohort.y[pool])
-    test = spectro.index_column("sample", {"partition": "test"})
-    if test:
-        test_envelope = build_test_envelope(spectro, identity, test, envelope)
-        envelope.update(native.attach_predict_cohort_to_envelope(envelope, {
-            "role": "external_test", "relations": test_envelope["coordinator_relations"], "target_names": ["y"],
-            "data_content_fingerprint": spectro.content_hash(sample_rows=test),
-            "target_content_fingerprint": _array_content_fingerprint("y", cohort.y[test]),
-        }).to_dict())
+    return {
+        "graph": graph, "campaign": campaign, "envelope": envelope, "identity": identity,
+        "folds": folds, "groups": groups, "manifest": declaration["manifest"],
+        "binding_source_ids": declaration["dsl"]["data_bindings"][0]["source_ids"],
+    }
+
+
+def run_methods_multimodal(pipeline: Any, spectro: Any, *, name: str, random_state: int | None, refit: bool) -> MethodsMultimodalRunResult:
+    """Execute the common native CV/SELECT/REFIT campaign with raw-source callbacks."""
+    from .raw_training_lowerer import _data_contracts_from_campaign, _output_request_for_node, _training_influence_manifest
+    from .resources import current_execution_resources
+    from .training_contracts import DagMLTrainingRequestSpec, assemble_training_request
+
+    if isinstance(methods_model_in_pipeline(pipeline), MultimodalClassifier):
+        from .structural_classification import run_fixed_classifier
+
+        return cast(MethodsMultimodalRunResult, run_fixed_classifier(pipeline, spectro, name=name, random_state=random_state, refit=refit))
+    prepared = _prepare_methods_regression(pipeline, spectro, random_state=random_state, refit=refit)
+    graph, campaign, envelope = prepared["graph"], prepared["campaign"], prepared["envelope"]
+    identity = prepared["identity"]
     data_envelopes, data_identities = _data_contracts_from_campaign(campaign, envelope)
     output = _output_request_for_node(graph, target_names=["y"])
     resources = current_execution_resources()
     request = assemble_training_request(DagMLTrainingRequestSpec(
         request_id="training:methods.multimodal", plan_id="plan:methods.multimodal", graph=graph, campaign=campaign,
-        controller_manifests=[declaration["manifest"]], data_identities=data_identities, output_requests=[output],
-        seed=seed, cv_artifacts="discard", fitted_artifacts="portable_required", cpu_threads=resources.cpu_threads,
+        controller_manifests=[prepared["manifest"]], data_identities=data_identities, output_requests=[output],
+        seed=campaign["root_seed"], cv_artifacts="discard", fitted_artifacts="portable_required", cpu_threads=resources.cpu_threads,
         gpu_devices=resources.gpu_devices, selection_required_metric_level="sample", selection_evaluation_scope="oof",
     ))
-    influence = _training_influence_manifest(graph, campaign, folds, identity, group_by_sample=groups, selection_metric="rmse")
+    influence = _training_influence_manifest(graph, campaign, prepared["folds"], identity, group_by_sample=prepared["groups"], selection_metric="rmse")
     return execute_methods_training(
         spectro=spectro, identity=identity, envelope=envelope, request=request, data_envelopes=data_envelopes,
-        influence=influence, output=output, name=name, binding_source_ids=declaration["dsl"]["data_bindings"][0]["source_ids"],
+        influence=influence, output=output, name=name, binding_source_ids=prepared["binding_source_ids"],
     )
 
 
@@ -586,6 +609,31 @@ def is_methods_multimodal_package(package: Mapping[str, Any]) -> bool:
                                             for record in records)
 
 
+def _methods_prediction_envelopes(spectro: Any, document: dict[str, Any]) -> dict[str, Any]:
+    """Bind fresh inference rows to the requirements of a portable package."""
+    from .envelope import build_envelope
+    from .identity import mint_identity
+    from .raw_replay_lowerer import _requirements
+    from .raw_training_lowerer import _core_relation_fingerprint
+
+    identity = mint_identity(spectro)
+    current = build_envelope(spectro, identity)
+    relations = current["coordinator_relations"]
+    relation_fingerprint = _core_relation_fingerprint(relations, importlib.import_module("dag_ml"))
+    requirements = _requirements(document["execution_bundle"])
+    envelopes = {key: {
+        "schema_version": 1, "schema_fingerprint": requirement["schema_fingerprint"],
+        "plan_fingerprint": requirement["plan_fingerprint"], "relation_fingerprint": relation_fingerprint,
+        "data_content_fingerprint": spectro.content_hash(), "target_content_fingerprint": None,
+        "coordinator_relations": relations,
+    } for key, requirement in requirements.items()}
+    native = importlib.import_module("dag_ml")
+    return {key: native.attach_predict_cohort_to_envelope(envelope, {
+        "role": "inference", "relations": relations, "target_names": ["y"],
+        "data_content_fingerprint": envelope["data_content_fingerprint"], "target_content_fingerprint": None,
+    }).to_dict() for key, envelope in envelopes.items()}
+
+
 def predict_methods_multimodal_archive(path: str | Path, data: Any, *, methods_library_path: str,
                                       outcome_id: str, run_id: str, source: Any = None) -> tuple[np.ndarray, dict[str, Any]]:
     """Replay current raw sources through the validated package without FIT/HPO."""
@@ -594,10 +642,7 @@ def predict_methods_multimodal_archive(path: str | Path, data: Any, *, methods_l
 
     from .core_archive_replay import _decode_prediction, _resolve_methods_library_identity
     from .dataset import _materialize_dataset
-    from .envelope import build_envelope
-    from .identity import mint_identity
-    from .raw_replay_lowerer import _requirements, _source_outcome_fingerprint
-    from .raw_training_lowerer import _core_relation_fingerprint
+    from .raw_replay_lowerer import _source_outcome_fingerprint
 
     package = read_portable_predictor_archive_v2(path, source=source)
     document = package.to_dict()
@@ -627,22 +672,8 @@ def predict_methods_multimodal_archive(path: str | Path, data: Any, *, methods_l
     bindings = document["output_bindings"]
     if len(bindings) != 1 or bindings[0]["target_names"] != ["y"]:
         raise ValueError("Methods multimodal replay requires one output target named 'y'")
-    identity = mint_identity(spectro)
-    current = build_envelope(spectro, identity)
-    relations = current["coordinator_relations"]
-    relation_fingerprint = _core_relation_fingerprint(relations, importlib.import_module("dag_ml"))
-    requirements = _requirements(document["execution_bundle"])
-    envelopes = {key: {
-        "schema_version": 1, "schema_fingerprint": requirement["schema_fingerprint"],
-        "plan_fingerprint": requirement["plan_fingerprint"], "relation_fingerprint": relation_fingerprint,
-        "data_content_fingerprint": spectro.content_hash(), "target_content_fingerprint": None,
-        "coordinator_relations": relations,
-    } for key, requirement in requirements.items()}
+    envelopes = _methods_prediction_envelopes(spectro, document)
     native = importlib.import_module("dag_ml")
-    envelopes = {key: native.attach_predict_cohort_to_envelope(envelope, {
-        "role": "inference", "relations": relations, "target_names": ["y"],
-        "data_content_fingerprint": envelope["data_content_fingerprint"], "target_content_fingerprint": None,
-    }).to_dict() for key, envelope in envelopes.items()}
     request = native.sign_training_replay_request({
         "schema_version": 1, "request_id": "replay:nirs4all.methods.multimodal",
         "source_outcome_fingerprint": _source_outcome_fingerprint(document), "phase": "PREDICT",
