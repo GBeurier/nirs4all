@@ -305,6 +305,29 @@ Native metrics use only observed cells and retain named per-target metrics;
 the scalar regression metric is their unweighted mean. A report's `row_count`
 counts prediction rows, not the number of observed cells for each target.
 
+For SDK rows with prediction arrays, read the target names and observation
+mask in the same order as the arrays. The native results directory and the
+SDK workspace preserve this information on reload.
+
+```python
+import numpy as np
+
+rows = result.predictions.filter_predictions(partition="val", load_arrays=True)
+row = next(row for row in rows if row["y_true"].size)
+projection = row["result_metadata"]["dagml_projection"]
+names = projection["target_names"]
+observed = np.asarray(projection["validity_masks"], dtype=bool)
+assert observed.shape == row["y_true"].shape
+```
+
+In this masked regression example, unobserved cells of the SDK's
+`y_true` are NaN. A measured zero stays zero. Filter each target by its
+own mask before comparing observed and predicted values. For the official
+score use the stored DAG report. Older SDK rows can lack the mask.
+Copying a workspace preserves those rows as recorded. Recover missing
+observation information from the original labelled data or retained DAG
+target blocks. Zero alone cannot identify a missing value.
+
 The default `target_policy="complete"` rejects partial masks. Partial regression
 targets use the early or intermediate `MultimodalRegressor` path, or the
 development late-fusion branch profile described below with
