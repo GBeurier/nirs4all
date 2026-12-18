@@ -33,6 +33,7 @@ from nirs4all.pipeline.dagml.worker_environment import controlled_environment, c
 from tests.integration.parity._dagml_cli import dagml_cli_path
 
 pytestmark = pytest.mark.skipif(os.environ.get("NIRS4ALL_REQUIRE_MIXED_PROCESS") != "1", reason="requires installed Python and R Methods workers")
+META = "model:meta"
 R_NODE = "model:r"
 R_CONTROLLER = "controller:methods.r.regression"
 Document = dict[str, Any]
@@ -51,8 +52,32 @@ def _r_manifest() -> Document:
     return manifest
 
 
-def _compose(capture: Document, cohort: MultimodalDataset) -> tuple[Document, Document]:
-    """Freeze the public U07 winner and add an independent R model on the same FoldSet."""
+def _add_stack(request: Document, relations: Document) -> None:
+    """Fix all hyperparameters independently of the U07 search and select the meta output."""
+    graph, campaign = request["graph"], request["campaign"]
+    py_node, r_node = graph["nodes"]
+    py_node["params"] = {"model__alpha": 0.73, "source_weights__image": 0.8, "transformers__image__n_components": 2}
+    meta = deepcopy(r_node)
+    meta.update(id=META, params={"alpha": 0.7})
+    meta["metadata"].update(stacking_oof_execution="nested_oof_v1", stacking_fold_test_capture=True)
+    meta["ports"]["inputs"] = []
+    for parent, port in ((py_node, "a"), (r_node, "b")):
+        meta["ports"]["inputs"].append({**parent["ports"]["outputs"][0], "name": port})
+        graph["edges"].append({
+            "source": {"node_id": parent["id"], "port_name": "oof"}, "target": {"node_id": META, "port_name": port},
+            "contract": {"kind": "prediction", "representation": None, "requires_oof": True, "requires_fold_alignment": True},
+        })
+    graph["nodes"].append(meta)
+    graph["interface"]["outputs"].append({**graph["interface"]["outputs"][0], "name": "meta"})
+    campaign["inner_cv"] = {"kind": "group_kfold", "n_splits": 2}
+    campaign["split_invocation"]["fold_set"]["sample_groups"] = {r["sample_id"]: r["group_id"] for r in relations["records"]}
+    outputs = request["options"]["outputs"]
+    outputs.insert(0, {**outputs[0], "node_id": META, "output_id": "output:meta"})
+    request["options"]["selection_output_id"] = "output:meta"
+
+
+def _compose(capture: Document, cohort: MultimodalDataset, *, stack: bool = False) -> tuple[Document, Document]:
+    """Bind the U07 sources and R model to the same outer FoldSet."""
     request = deepcopy(capture["training_request"])
     inputs = capture["training_inputs"]
     assert request["controller_manifests"] == [manifest_for_host()]
@@ -80,11 +105,13 @@ def _compose(capture: Document, cohort: MultimodalDataset) -> tuple[Document, Do
     }]
     outputs = request["options"]["outputs"]
     outputs.append({**outputs[0], "node_id": R_NODE, "output_id": "output:r"})
+    if stack:
+        _add_stack(request, inputs["relations"])
     envelope, = inputs["data_envelopes"].values()
     envelopes, request["data_identities"] = _data_contracts_from_campaign(campaign, envelope)
     signed = dag_ml.sign_training_request(request).to_dict()
     plan = dag_ml.project_training_request(signed).to_dict()["plan"]
-    assert len(plan["variants"]) == 1 and plan["fold_set"] == capture["training_outcome"]["effective_plan"]["fold_set"]
+    assert len(plan["variants"]) == 1 and plan["fold_set"]["folds"] == capture["training_outcome"]["effective_plan"]["fold_set"]["folds"]
     identity = mint_identity(MultimodalSpectroDataset(cohort))
     groups = {identity.to_int(row["sample_id"]): row["group_id"] for row in inputs["relations"]["records"]}
     folds = [
@@ -114,7 +141,7 @@ def _run(work: Path, site: Path, request: Document, cohort: MultimodalDataset, f
     python, r = work / "python", work / "r"
     for directory in (python, r):
         directory.mkdir(mode=0o700)
-    py_node, r_node = request["graph"]["nodes"]
+    py_node, *r_nodes = request["graph"]["nodes"]
     py_id = py_node["id"]
     py_manifest, r_manifest = request["controller_manifests"]
     bindings = request["campaign"]["data_bindings"]
@@ -133,7 +160,7 @@ def _run(work: Path, site: Path, request: Document, cohort: MultimodalDataset, f
     assert isinstance(nir, TensorSource) and nir.axis_coordinates is not None
     source_id, = bindings[R_NODE][0]["source_ids"]
     payload = {
-        "signed": r_manifest, "trusted": _r_manifest(), "operators": {R_NODE: r_node["operator"]},
+        "signed": r_manifest, "trusted": _r_manifest(), "operators": {node["id"]: node["operator"] for node in r_nodes},
         "source_id": source_id, "sample_ids": nir.sample_ids, "x": nir.values.tolist(),
         "wavelengths": list(nir.axis_coordinates["wavelength"]), "target_names": request["options"]["outputs"][1]["target_names"],
     }
@@ -167,15 +194,33 @@ def _run(work: Path, site: Path, request: Document, cohort: MultimodalDataset, f
             assert refused.returncode and reason in refused.stderr, refused.stderr
             assert not any(path.exists() for path in (output, py_trace, r_trace))
     subprocess.run([*args, *routes], env=env, cwd=work, check=True)
-    for stream in (json.loads(py_trace.read_text()), [json.loads(line) for line in r_trace.read_text().splitlines()]):
-        if training:
-            fold_set = request["campaign"]["split_invocation"]["fold_set"]
-            scopes = [set(fold["train_sample_ids"]) for fold in fold_set["folds"]] + [set(fold_set["sample_ids"])]
-            assert [set(e["sample_ids"]) for e in stream if e["operation"] == "fit"] == scopes
+    py_events = json.loads(py_trace.read_text())
+    r_events = [json.loads(line) for line in r_trace.read_text().splitlines()]
+    if training:
+        fold_set = request["campaign"]["split_invocation"]["fold_set"]
+        scopes = [set(fold["train_sample_ids"]) for fold in fold_set["folds"]] + [set(fold_set["sample_ids"])]
+        base = [set(e["sample_ids"]) for e in py_events if e["operation"] == "fit"]
+        assert [set(e["sample_ids"]) for e in r_events if e["operation"] == "fit" and e["node_id"] == R_NODE] == base
+        if len(r_nodes) == 1:
+            assert base == scopes
         else:
+            assert [set(e["sample_ids"]) for e in r_events if e["operation"] == "fit" and e["node_id"] == META] == scopes
+    else:
+        for stream in (py_events, *([e for e in r_events if e["node_id"] == n["id"]] for n in r_nodes)):
             assert [e["operation"] for e in stream] == ["hydrate", "PREDICT", "dispose", "release"]
     result: Document = json.loads(output.read_text())
     return result
+
+
+def _worker_site(tmp_path: Path) -> Path:
+    # Use the same SDK as pytest even when the checkout shadows a different installed version.
+    site = tmp_path / "worker site"
+    site.mkdir()
+    for dependency in Path(sysconfig.get_path("purelib")).iterdir():
+        if dependency.name != "nirs4all" and not dependency.name.endswith(".pth"):
+            (site / dependency.name).symlink_to(dependency)
+    (site / "nirs4all").symlink_to(Path(nirs4all.__file__).parent)
+    return site
 
 
 def test_mixed_python_r_u07_training_and_cold_replay(tmp_path: Path) -> None:
@@ -185,13 +230,7 @@ def test_mixed_python_r_u07_training_and_cold_replay(tmp_path: Path) -> None:
     from tests.integration.api.test_methods_multimodal_u07 import example, prepare_qualification
 
     tmp_path = tmp_path.resolve()
-    # Use the same SDK as pytest even when the checkout shadows a different installed version.
-    site = tmp_path / "worker site"
-    site.mkdir()
-    for dependency in Path(sysconfig.get_path("purelib")).iterdir():
-        if dependency.name != "nirs4all" and not dependency.name.endswith(".pth"):
-            (site / dependency.name).symlink_to(dependency)
-    (site / "nirs4all").symlink_to(Path(nirs4all.__file__).parent)
+    site = _worker_site(tmp_path)
     capture = prepare_qualification(tmp_path / "reference")
     cohort = example.make_cohort(capture["seed"])
     request, files = _compose(capture, cohort)
@@ -228,6 +267,17 @@ def test_mixed_python_r_u07_training_and_cold_replay(tmp_path: Path) -> None:
         report, = [r for r in reports if r["producer_node"] == R_NODE and r["partition"] == partition and r["fold_id"] is None]
         assert report["metrics"]["rmse"] == pytest.approx(rmse, abs=1e-10)
 
+    fresh, values = _cold_replay(tmp_path, site, request, capture, files, package)
+    np.testing.assert_array_equal(values[py_id], capture["expected_prediction"])
+    assert fresh.sources["nir"].sample_ids == fresh.sample_ids
+    expected_r = ridge.predict(fresh.sources["nir"].values)
+    np.testing.assert_allclose(values[R_NODE], expected_r.ravel(), rtol=0, atol=1e-10)
+    assert not np.allclose(values[py_id], values[R_NODE])
+
+
+def _cold_replay(tmp_path: Path, site: Path, request: Document, capture: Document, files: Document, package: Document) -> tuple[MultimodalDataset, Document]:
+    train = request["campaign"]["split_invocation"]["fold_set"]["sample_ids"]
+    test = files["data-envelopes"][R_NODE + ".x"]["predict_cohort"]["physical_sample_ids"]
     _write(tmp_path / "package.json", package)
     shutil.rmtree(tmp_path / "training")
     shutil.rmtree(tmp_path / "reference")
@@ -251,8 +301,99 @@ def test_mixed_python_r_u07_training_and_cold_replay(tmp_path: Path) -> None:
         by_id = dict(zip(block["sample_ids"], block["values"], strict=True))
         assert len(by_id) == len(block["sample_ids"]) == 12
         values[block["producer_node"]] = np.asarray([by_id[key] for key in fresh.sample_ids]).ravel()
-    np.testing.assert_array_equal(values[py_id], capture["expected_prediction"])
-    assert fresh.sources["nir"].sample_ids == fresh.sample_ids
-    expected_r = ridge.predict(fresh.sources["nir"].values)
-    np.testing.assert_allclose(values[R_NODE], expected_r.ravel(), rtol=0, atol=1e-10)
-    assert not np.allclose(values[py_id], values[R_NODE])
+    return fresh, values
+
+
+def test_mixed_nested_oof_and_cold_replay(tmp_path: Path) -> None:
+    """Compare the grouped two-level DAG with fold-local sklearn fits on the same IDs."""
+    from sklearn.base import clone
+    from sklearn.linear_model import Ridge
+    from sklearn.pipeline import make_pipeline
+    from sklearn.preprocessing import StandardScaler
+
+    from tests.integration.api.test_methods_multimodal_u07 import _model, example, prepare_qualification
+
+    tmp_path = tmp_path.resolve()
+    site = _worker_site(tmp_path)
+    capture = prepare_qualification(tmp_path / "reference")
+    cohort = example.make_cohort(capture["seed"])
+    request, files = _compose(capture, cohort, stack=True)
+    py_node = request["graph"]["nodes"][0]
+    result = _run(tmp_path / "training", site, request, cohort, files)
+    outcome, package = result["outcome"], result["portable_package"]
+    assert outcome["selection_output_id"] == "output:meta"
+    assert [b["load_mode"] for b in package["artifact_bindings"]] == ["native_portable"] * 3
+    trace = json.loads((tmp_path / "training/python/lifecycle.json").read_text())
+    fits = {e["fold"]: e["sample_ids"] for e in trace if e["operation"] == "fit"}
+    assert len(fits) == 10
+    fresh, replay = _cold_replay(tmp_path, site, request, capture, files, package)
+
+    fold_set = request["campaign"]["split_invocation"]["fold_set"]
+    groups = fold_set["sample_groups"]
+    train = fold_set["sample_ids"]
+    test = files["data-envelopes"][R_NODE + ".x"]["predict_cohort"]["physical_sample_ids"]
+    assert set(fits[None]) == set(train) == set(groups)
+    assert set(test).isdisjoint(train)
+    reports = [r for r in outcome["score_set"]["reports"] if r["producer_node"] == META]
+    assert len(reports) == 11 and all(r["partition"] in ("validation", "test") for r in reports)
+    model = _model(**py_node["params"])
+
+    def base(ids: list[str], predict: MultimodalDataset) -> np.ndarray:
+        data = cohort.take(ids)
+        features, application = [], []
+        for name, transform in model.transformers.items():
+            transformer = clone(transform).fit(data.sources[name].values, data.y)
+            weight = model.source_weights.get(name, 1.0)
+            features.append(transformer.transform(data.sources[name].values) * weight)
+            application.append(transformer.transform(predict.sources[name].values) * weight)
+        first = clone(model.model).fit(np.column_stack(features), data.y)
+        # The R Methods Ridge role standardizes X by default. The Python recipe disables that step.
+        second = make_pipeline(StandardScaler(), Ridge(alpha=0.2)).fit(data.sources["nir"].values, data.y)
+        return np.column_stack((first.predict(np.column_stack(application)), second.predict(predict.sources["nir"].values)))
+
+    def check_score(fold_id: str | None, partition: str, ids: list[str], values: np.ndarray) -> float:
+        report, = [r for r in reports if r["fold_id"] == fold_id and r["partition"] == partition]
+        assert report["row_count"] == len(ids)
+        rmse = np.sqrt(np.mean((values.ravel() - np.asarray(cohort.take(ids).y).ravel()) ** 2))
+        assert report["metrics"]["rmse"] == pytest.approx(rmse, abs=2e-7, rel=0)
+        return float(rmse)
+
+    def complement(parent: list[str], subset: list[str]) -> list[str]:
+        assert set(subset) < set(parent)
+        held_out = [i for i in parent if i not in subset]
+        assert {groups[i] for i in held_out}.isdisjoint(groups[i] for i in subset)
+        return held_out
+
+    validation_scores, test_predictions = [], []
+    full_oof: dict[str, np.ndarray] = {}
+    meta_oof: dict[str, float] = {}
+    for fold in fold_set["folds"]:
+        key, outer = fold["fold_id"], fold["train_sample_ids"]
+        assert set(fits[key]) == set(outer)
+        val = complement(train, outer)
+        assert set(val) == set(fold["validation_sample_ids"])
+        inner_oof: dict[str, np.ndarray] = {}
+        for index in range(2):
+            inner = fits[f"{key}.inner.fold{index}"]
+            unseen = complement(outer, inner)
+            assert set(unseen).isdisjoint(inner_oof)
+            inner_oof.update(zip(unseen, base(inner, cohort.take(unseen)), strict=True))
+        assert set(inner_oof) == set(outer)
+        meta = make_pipeline(StandardScaler(), Ridge(alpha=0.7)).fit(np.stack([inner_oof[i] for i in outer]), cohort.take(outer).y)
+        x_val = base(outer, cohort.take(val))
+        full_oof.update(zip(val, x_val, strict=True))
+        predicted = meta.predict(x_val)
+        meta_oof.update(zip(val, predicted.ravel(), strict=True))
+        validation_scores.append(check_score(key, "validation", val, predicted))
+        test_predictions.append(meta.predict(base(outer, cohort.take(test))))
+        check_score(key, "test", test, test_predictions[-1])
+    # Each outer training ID has one OOF value. Each test ID has three estimates.
+    assert min(validation_scores) > 0
+    for label, weights in (("avg", None), ("w_avg", 1.0 / np.asarray(validation_scores))):
+        check_score(label, "validation", train, np.asarray([meta_oof[i] for i in train]))
+        check_score(label, "test", test, np.average(test_predictions, axis=0, weights=weights))
+    refit = make_pipeline(StandardScaler(), Ridge(alpha=0.7)).fit(np.stack([full_oof[i] for i in train]), cohort.take(train).y)
+    check_score(None, "test", test, refit.predict(base(train, cohort.take(test))))
+    x_fresh = base(train, fresh)
+    for node, expected in ((py_node["id"], x_fresh[:, 0]), (R_NODE, x_fresh[:, 1]), (META, refit.predict(x_fresh))):
+        np.testing.assert_allclose(replay[node], expected.ravel(), rtol=0, atol=2e-7)

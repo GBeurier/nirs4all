@@ -63,9 +63,16 @@ trusted Python installation. These adapters are internal. Public
   sees three grouped folds over 36 training samples and a disjoint 12-row
   test cohort. The test checks 24 reports, both REFIT populations and
   predictions by ID for 12 fresh samples after cold RAW replay. This
-  profile covers independent outputs only. It requires a CLI supporting
+  first case covers independent outputs. The second case fixes all three
+  models independently of the grid winner and adds an R Methods Ridge
+  meta-model. DAG supplies two group-disjoint inner folds per outer
+  training population. Full REFIT uses 36 outer OOF rows. An independent
+  sklearn calculation checks the 11 meta-model RMSE reports including
+  both test ensembles, and all three reloaded outputs. The R regression
+  roles standardize their features. The Python encoder recipe disables
+  additional Ridge scaling. These cases require a CLI supporting
   repeated `--controller-adapter ID=PATH` and an installed R SDK with
-  external test support. Set `NIRS4ALL_REQUIRE_MIXED_PROCESS=1`,
+  external test and nested OOF support. Set `NIRS4ALL_REQUIRE_MIXED_PROCESS=1`,
   `N4A_DAGML_CLI`, `RSCRIPT`, `R_LIBS_USER`, `NIRS4ALL_CORE_CLI`,
   `N4M_LIBRARY_PATH` and `N4M_LIB_PATH` for the matching CPU builds.
 - `test_multimodal_hpo_cli_parity.py` compares serial Sobol search over one
