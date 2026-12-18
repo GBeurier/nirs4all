@@ -373,9 +373,13 @@ def test_dual_ledger_is_resolved_from_an_installed_wheel(tmp_path: Path) -> None
     # Build an independent source copy: neither an immutable candidate nor the
     # installed package/test resource tree may receive setuptools outputs.
     build_source = tmp_path / "wheel-source"
-    shutil.copytree(repo_root, build_source, ignore=shutil.ignore_patterns(
-        ".git", ".venv*", ".codegraph", ".pytest_cache", ".mypy_cache", ".ruff_cache", "__pycache__", "build", "dist", "*.egg-info",
-    ))
+    # Stage the wheel inputs only. A developer checkout can contain many
+    # gigabytes of private example workspaces and fitted artifacts.
+    build_source.mkdir()
+    for name in ("pyproject.toml", "README.md", "LICENSE", "LICENSING.md", "THIRD_PARTY_NOTICES.md"):
+        shutil.copy2(repo_root / name, build_source / name)
+    shutil.copytree(repo_root / "LICENSES", build_source / "LICENSES")
+    shutil.copytree(repo_root / "nirs4all", build_source / "nirs4all", ignore=shutil.ignore_patterns("__pycache__"))
     build = subprocess.run(
         [sys.executable, "-m", "build", "--wheel", "--no-isolation", "--outdir", str(tmp_path)],
         cwd=build_source,
