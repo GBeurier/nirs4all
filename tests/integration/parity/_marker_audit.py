@@ -76,6 +76,7 @@ SKIP_CATEGORY_IDS: tuple[str, ...] = (
     "optional_env_sibling",
     "optional_env_methods",
     "optional_env_gpu",
+    "optional_env_posix",
     "runtime_na",
     "runtime_keras_version",
     "baseline_capture",
@@ -93,6 +94,7 @@ SKIP_CATEGORY_KIND: dict[str, str] = {
     "optional_env_sibling": "optional_env",
     "optional_env_methods": "optional_env",
     "optional_env_gpu": "optional_env",
+    "optional_env_posix": "optional_env",
     "runtime_na": "runtime_precondition",
     "runtime_keras_version": "runtime_precondition",
     "baseline_capture": "workflow",
@@ -256,6 +258,8 @@ def classify_skip(*, kind: str, reason: str, func: str, condition_src: str) -> s
         return "optional_env_sibling"
     if "optional GPU environment unavailable" in reason:
         return "optional_env_gpu"
+    if kind == "skipif" and condition_src == "os.name != 'posix'" and reason == "POSIX adapter launcher":
+        return "optional_env_posix"
     if "EXPECTED_REFUSAL is empty" in reason:
         return "lockdrop_empty"
     if "captured legacy baseline" in reason or "no gold baseline" in reason:

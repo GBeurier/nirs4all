@@ -28,6 +28,7 @@ from ._dagml_cli import dagml_cli_path
 from ._datasets import dataset_path
 from .test_dagml_cli_runner import _setup
 
+_DAGML_CLI = dagml_cli_path()
 pytestmark = [pytest.mark.parity, pytest.mark.skipif(os.name != "posix", reason="POSIX adapter launcher")]
 
 _OPERATOR = """
@@ -90,7 +91,7 @@ with patch.object(joblib, "load", side_effect=AssertionError("decoded a changed 
 """
 
 
-@pytest.mark.skipif(not dagml_cli_path().exists(), reason="requires dag-ml-cli")
+@pytest.mark.skipif(not _DAGML_CLI.exists(), reason=f"dag-ml-cli binary not built at {_DAGML_CLI}")
 def test_controlled_cv_and_cold_replay(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """A competing parent package and startup files cannot influence the worker."""
     root = tmp_path / "approved environment"

@@ -177,6 +177,17 @@ def test_gate_classifies_each_sanctioned_skip_shape() -> None:
     }
 
 
+def test_posix_adapter_guard_requires_the_exact_platform_condition() -> None:
+    src = (
+        "@pytest.mark.skipif(os.name != 'posix', reason='POSIX adapter launcher')\n"
+        "def test_controlled(): pass\n"
+        "@pytest.mark.skipif(True, reason='POSIX adapter launcher')\n"
+        "def test_hidden(): pass\n"
+    )
+    result = M.audit_source("test_guards.py", src, _ALLOWED)
+    assert [use.category for use in result.skip_uses] == ["optional_env_posix", M.UNTRACKED]
+
+
 def test_gate_flags_loose_positive_tolerance_but_exempts_negative_guard() -> None:
     src = (
         "import numpy as np\n"

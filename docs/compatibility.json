@@ -442,6 +442,7 @@
       {"id": "optional_env_sibling", "kind": "optional_env", "note": "sibling nirs4all-ecosystem runtime schemas, or the dag-ml ScoreSet/SelectionDecision schemas they reference, not checked out."},
       {"id": "optional_env_methods", "kind": "optional_env", "note": "the nirs4all-methods SNV / n4m binding is unavailable (hard fail only under NIRS4ALL_REQUIRE_N4M=1)."},
       {"id": "optional_env_gpu", "kind": "optional_env", "note": "a real accelerator qualification requires a CUDA-capable runtime; the CPU gate remains mandatory."},
+      {"id": "optional_env_posix", "kind": "optional_env", "note": "The controlled adapter uses a POSIX launcher. Its platform guard must explicitly require os.name != 'posix'."},
       {"id": "runtime_na", "kind": "runtime_precondition", "note": "a cross-engine comparison is N/A on this build: dag-ml returned an allowlisted structured refusal, wrote no native results, or the case is not a single-artifact native run. The live boundary rejects any refusal outside EXPECTED_REFUSAL."},
       {"id": "runtime_keras_version", "kind": "runtime_precondition", "note": "the legacy cyclic-LR no-op oracle applies only to Keras 3 learning-rate variables; other Keras versions are outside that exact runtime probe."},
       {"id": "baseline_capture", "kind": "workflow", "note": "gold-baseline capture / absent-baseline guard in test_parity_baseline (--parity-capture)."},
