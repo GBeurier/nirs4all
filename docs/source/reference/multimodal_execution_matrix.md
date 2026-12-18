@@ -1,16 +1,33 @@
 # Public execution matrix
 
-This matrix describes the current multimodal development candidate. **The new
-profiles below await the complete-phase review and installed-package test run.**
-Existing test files and earlier release results are not proof that this candidate
-passes. Its qualification must cover integrations, official examples and fresh
-process archive replay with matching DAG-ML, IO, Methods and Core builds.
+The Python SDK 1.8 series uses Core 0.9, DAG-ML 0.12, DAG-ML-Data 0.3,
+IO 0.6, Formats 0.5 and Methods 1.10. See {ref}`native-runtime-setup` for
+native executables and the [workspace guide](workspace.md#run-a-mixed-regression-dag-in-a-native-project)
+for the optional R 0.10 host.
 
-`Existing` means an established public route with regression witnesses.
-`New` means source and witnesses have been written in this phase. Both require
-the final qualification. `Refused` identifies a combination outside the stated
-profile; it is not retried through the legacy engine. Each row is bounded by its
-own contract: support for two rows does not imply support for their combination.
+`Existing` and `New` describe when the routes entered the matrix.
+`Refused` means execution stops without retrying another engine. Each row has
+its own contract. Check the named witnesses before combining features.
+
+## Installed release checks
+
+- The [1.8.0 package workflow](https://github.com/GBeurier/nirs4all/actions/runs/50360817506)
+  compared the wheel hash with the qualified build and checked a fresh PyPI
+  installation. The [macOS check](https://github.com/GBeurier/nirs4all/actions/runs/50358751513)
+  covered package imports, dependency versions and native ABI.
+- The Linux CPU mixed regression checks used CPython 3.11 and 3.12 and R 4.3
+  and 4.4. The four installations produced independent model outputs.
+  Restoring their locks into an empty cache reproduced predictions without
+  fitting. Explicit retraining reproduced the selected package, 48 reports
+  and 16 validation and test blocks. The two-language nested stack is a
+  separate case. Mixed search, stacking all four outputs and GPU workers
+  are outside this result.
+- On Windows 11 with CPython 3.13 the installed SDK replayed a classifier
+  with overlapping folds. A separate Core client read the Linux workspace
+  backup. These checks do not qualify mixed worker execution on Windows.
+- Browser, Node and R use their own distribution and test procedures.
+  Verify the exact installed dependency set before claiming an exchange
+  between clients.
 
 ## Python training and replay
 
@@ -108,7 +125,7 @@ DAG-ML 0.10.0 CLI emitted host-sidecar bindings for that request.
 | Web grouped folds and observation lineage | New | Explicit group/origin/repetition/augmentation roles pass from input metadata to DAG data. Native GroupKFold uses declared groups; missing identities or unsupported combinations are refused. |
 | Torch/joblib in R or WASM, arbitrary mixed-language nodes | Refused | Deferred portability profiles; no conversion or host-runtime fallback is implied. |
 
-The candidate's release checks must exercise independent numerical oracles,
+When qualifying a new build, exercise independent numerical oracles,
 unequal repetitions and leakage refusals, exact input-contract refusals, and
 fresh-process replay with FIT/HPO disabled. Small deterministic multimodal
 datasets used for these checks are test fixtures. The existing NIRS synthetic

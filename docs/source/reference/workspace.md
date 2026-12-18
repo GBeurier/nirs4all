@@ -452,10 +452,48 @@ on publication. A competing writer can cause publication to fail after fitting.
 The installed test in `tests/integration/api/test_managed_process.py`
 exercises backup, removal of the original project, refusal of missing
 installations and wrong digests, and loaded predictions. Set
-`NIRS4ALL_CORE_CLI` and `N4A_DAGML_CLI` to the candidate executables and
+`NIRS4ALL_CORE_CLI` and `N4A_DAGML_CLI` to the matching installed executables and
 `NIRS4ALL_MIXED_RUNTIMES` to a trusted local JSON file mapping `python`,
 `r` and `model` to Core provider responses. The second Python installation
 includes the wheel from `examples/developer/packaged_regressor`.
+
+## Read an individual validation prediction without workers
+
+Core 0.9 retains selected out-of-fold and test aggregates separately from
+trained state when it imports a training pair. Reopen the project or a
+backup with the Core CLI. No model package, Python controller or R runtime
+is needed for this read. Keep the saved revision and run ID with the result.
+
+The following example continues the complete, single-target regression
+above. Supply a sample ID from the training population and the Python
+node ID from the signed graph. A unit selector matches **whole blocks**.
+Select the row by identity within the returned block.
+
+```python
+from nirs4all_core import native_workspace
+
+unit = {"level": "sample", "id": sample_id}
+view = native_workspace(
+    project, "query_observations", cli=core_cli, read_only=True,
+    expected_revision=saved["revision"], run_id=entry["run_id"],
+    producer_node=python_node, producer_port="oof",
+    partition="validation", fold_id="avg", target_name="y", unit=unit,
+)["result"]
+if not view["blocks"]:
+    raise LookupError("No matching validation prediction")
+block, = view["blocks"]
+predicted = block["predictions"]
+row = predicted["unit_ids"].index(unit)
+column = predicted["target_names"].index("y")
+print(predicted["values"][row][column])
+```
+
+Use the `query` operation with the same revision and run ID for the
+`score_set`. Keep validation and test partitions separate. A missing
+observation member on an older project requires a new import from the
+original training pair. Inspection never regenerates predictions or starts
+training. A dense result query refuses partially observed truth arrays.
+Read the retained blocks with their masks for those targets.
 
 ## See Also
 
