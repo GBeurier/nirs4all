@@ -14,45 +14,50 @@ projections; raw N-D encoders and licensed MATLAB are separate profiles.
 
 ## Prepare the runtime
 
-Install matching `nirs4all`, `dag_ml` and `nirs4all_core` Python wheels. Keep the
-DAG-ML checkout containing the shipped Octave adapter and the Methods checkout
-containing `bindings/matlab/+n4m/RolePipeline.m`. The current release cohort is
-SDK 1.6.0, DAG-ML 0.5.0, Core 0.6.0 and Methods 1.5.1 with ABI 2.24.0. Build the
-Methods MEX against the actual released library and headers from that same
-release. The generated export header must match its platform and ABI:
+Use Python SDK 1.8, DAG-ML 0.12, Core 0.9 and Methods 1.10 (ABI 2.31).
+The installed Linux CPU test used Node 22 and GNU Octave 10.3. You need
+the Methods 1.10 headers and generated export header for your platform.
+Build the two MEX files against the same library used at runtime.
 
 ```bash
-export N4M_INCLUDE_DIR=/absolute/path/to/methods-1.5.1/cpp/include
-export N4M_GENERATED_DIR=/absolute/path/to/methods-1.5.1/build/dev-release/generated
-export N4M_LIB_DIR=/absolute/path/to/public-methods-1.5.1/lib
-cd /absolute/path/to/nirs4all-methods/bindings/matlab
-octave --no-gui --no-history --eval "build_mex({'n4m_role_pipeline_mex','n4m_version_mex'})"
+export N4M_INCLUDE_DIR=/absolute/path/to/methods-1.10/cpp/include
+export N4M_GENERATED_DIR=/absolute/path/to/methods-1.10/build/dev-release/generated
+export N4M_LIB_DIR=/absolute/path/to/public-methods-1.10/lib
+export DAG_ML_OCTAVE_METHODS_PATH=/absolute/path/to/methods-1.10/bindings/matlab
+export DAG_ML_OCTAVE_MEX_PATH="$DAG_ML_OCTAVE_METHODS_PATH"
+export LD_LIBRARY_PATH="$N4M_LIB_DIR:${LD_LIBRARY_PATH:-}"
+(cd "$DAG_ML_OCTAVE_METHODS_PATH" && octave --no-gui --no-history --eval \
+  "build_mex({'n4m_role_pipeline_mex','n4m_version_mex'})")
 ```
 
-Select the installed binding locations for the external controller:
+DAG-ML 0.12 no longer ships the Methods example adapter. From the Python
+SDK checkout, provide a local DAG-ML Git repository containing commit
+`efc6d07389c161321d07d378f54f2c05a8003cf3` and a trusted Node installation
+with `dag-ml-wasm` 0.12, `@nirs4all/methods` 1.10 and `nirs4all` 0.9.
+The preparation command reads the fixed drivers, adapter and fixtures from
+that commit. It uses the installed DAG-ML WASM binding and Core controllers
+to generate a new reference and check archive replay in a second Node process.
+It leaves the checkout and npm packages unchanged.
 
 ```bash
-export DAG_ML_OCTAVE_METHODS_PATH=/absolute/path/to/nirs4all-methods/bindings/matlab
-export DAG_ML_OCTAVE_MEX_PATH=/absolute/path/to/compiled-mex-directory
-export LD_LIBRARY_PATH=/absolute/path/to/public-methods-1.5.1/lib:${LD_LIBRARY_PATH:-}
+export U15="$(mktemp -d)"
+python scripts/prepare_u15_capture.py \
+  --dag-repo /absolute/path/to/dag-ml \
+  --node-modules /absolute/path/to/node_modules \
+  --output "$U15/adapter"
 ```
-
-Use the fresh capture emitted by DAG-ML's
-`scripts/smoke_wasm_multimodal_methods_hpo.mjs`, which is also the R
-qualification input. It already contains the data identities, folds, three
-proposals and reference results; this example does not create a new dataset.
 
 ## Train and save all five models
 
-From the nirs4all Python library checkout, run the example with your installed Python interpreter.
-Choose a new output directory:
+Use the staged directory as `--dag-ml-root`. Run the following commands
+with the Python interpreter containing the installed wheels.
 
 ```bash
-python examples/user/02_data_handling/U15_octave_multimodal_archive.py \
-  --dag-ml-root /absolute/path/to/dag-ml \
-  --octave /absolute/path/to/octave \
-  --workdir /absolute/path/to/new-training-output \
-  train --node-capture /absolute/path/to/fresh-node-capture.json
+python -I examples/user/02_data_handling/U15_octave_multimodal_archive.py \
+  --dag-ml-root "$U15/adapter" \
+  --octave "$(command -v octave)" \
+  --workdir "$U15/train" \
+  train --node-capture "$U15/adapter/node-capture.json"
 ```
 
 The example calls `nirs4all.run_host_hpo_search(...)` for all three proposals
@@ -76,12 +81,12 @@ Octave worker with fitting disabled and supplies no targets:
 
 ```bash
 python -I examples/user/02_data_handling/U15_octave_multimodal_archive.py \
-  --dag-ml-root /absolute/path/to/dag-ml \
-  --octave /absolute/path/to/octave \
-  --workdir /absolute/path/to/new-prediction-output \
+  --dag-ml-root "$U15/adapter" \
+  --octave "$(command -v octave)" \
+  --workdir "$U15/predict" \
   predict \
-  --archive /absolute/path/to/new-training-output/five-octave-models.n4a \
-  --replay-inputs /absolute/path/to/new-training-output/heldout-replay.json
+  --archive "$U15/train/five-octave-models.n4a" \
+  --replay-inputs "$U15/train/heldout-replay.json"
 ```
 
 `nirs4all.read_portable_predictor_archive_v2(...)` validates the archive before
@@ -96,9 +101,9 @@ For the canonical example runner, provide the same real runtime and fresh Node
 capture explicitly:
 
 ```bash
-export NIRS4ALL_CI_U15_DAG_ROOT=/absolute/path/to/dag-ml
-export NIRS4ALL_CI_U15_OCTAVE=/absolute/path/to/octave
-export NIRS4ALL_CI_U15_NODE_CAPTURE=/absolute/path/to/fresh-node-capture.json
+export NIRS4ALL_CI_U15_DAG_ROOT="$U15/adapter"
+export NIRS4ALL_CI_U15_OCTAVE="$(command -v octave)"
+export NIRS4ALL_CI_U15_NODE_CAPTURE="$U15/adapter/node-capture.json"
 cd examples
 bash ./run.sh
 ```

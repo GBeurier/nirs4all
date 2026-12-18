@@ -2,8 +2,8 @@
 
 Run ``python U15_octave_multimodal_archive.py --help`` for the train/predict
 commands. Requires matching SDK/DAG/Core wheels, Octave and compiled Methods
-MEX bindings. Input is the existing Node/R qualification capture; this example
-does not generate data or implement numerical models.
+MEX bindings. Use scripts/prepare_u15_capture.py to stage the adapter and
+produce the current Node reference from installed packages.
 """
 
 from __future__ import annotations
@@ -74,7 +74,7 @@ def predict(args: argparse.Namespace, tools: Any) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--dag-ml-root", type=Path, required=True, help="DAG-ML checkout containing the shipped Octave adapter")
+    parser.add_argument("--dag-ml-root", type=Path, required=True, help="Adapter directory staged by scripts/prepare_u15_capture.py")
     parser.add_argument("--octave", type=Path, required=True, help="Real Octave executable")
     parser.add_argument("--workdir", type=Path, required=True, help="New directory for outputs")
     commands = parser.add_subparsers(dest="command", required=True)
