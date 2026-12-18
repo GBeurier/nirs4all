@@ -27,6 +27,7 @@ import os
 import shlex
 import stat
 import subprocess
+import tempfile
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -34,6 +35,7 @@ from nirs4all.pipeline.dagml_bridge import build_dagml_plan, controller_manifest
 
 from .dataset import _require_prepared_dataset_transport
 from .envelope import build_fold_set
+from .worker_environment import controlled_environment, controlled_python
 
 if TYPE_CHECKING:
     from .identity import IdentityMap
@@ -238,7 +240,7 @@ def assemble_constrained_cv_refit_dsl(pipeline: list[Any], identity: IdentityMap
     return dsl
 
 
-def write_launcher_shim(path: Path, venv_python: str) -> Path:
+def write_launcher_shim(path: Path, venv_python: str, *, worker_site: Path | None = None) -> Path:
     """Write a non-``.py`` executable shim that re-execs the adapter under the project venv.
 
     dag-ml-cli runs a ``.py`` adapter under the *system* python3 (which lacks nirs4all), so the
@@ -253,18 +255,55 @@ def write_launcher_shim(path: Path, venv_python: str) -> Path:
     a few ms. The persistent worker keeps the ``-m`` form because it needs the package's relative
     imports + the real nirs4all stack to materialize data and fit operators.
     """
-    from . import process_adapter
+    module = "nirs4all.pipeline.dagml.process_adapter"
+    if worker_site is None:
+        from . import process_adapter
 
-    adapter_file = Path(process_adapter.__file__).resolve()
+        describe = [venv_python, str(Path(process_adapter.__file__).resolve())]
+        worker = [venv_python, "-m", module]
+    else:
+        worker = [*controlled_python(venv_python, worker_site), module]
+        describe = [venv_python, "-I", "-S", "-B", str(worker_site / "nirs4all/pipeline/dagml/process_adapter.py")]
     path.write_text(
         "#!/bin/sh\n"
         'if [ "$1" = "--describe" ]; then\n'
-        f'  exec {shlex.quote(venv_python)} {shlex.quote(str(adapter_file))} "$@"\n'
+        f'  exec {shlex.join(describe)} "$@"\n'
         "fi\n"
-        f'exec {shlex.quote(venv_python)} -m nirs4all.pipeline.dagml.process_adapter "$@"\n'
+        f'exec {shlex.join(worker)} "$@"\n'
     )
     path.chmod(path.stat().st_mode | stat.S_IEXEC | stat.S_IRUSR)
     return path
+
+
+def _prepare_cli_workdir(
+    worker_site: Path | None, venv_python: str, dagml_cli: str, workdir: Path,
+    dataset_path: str, dataset_pickle: str | None, graph: dict[str, Any],
+) -> None:
+    """Check the single-model CPU profile before touching any run files."""
+    from .resources import current_execution_resources
+
+    if worker_site is None:
+        workdir.mkdir(parents=True, exist_ok=True)
+        return
+    controlled_python(venv_python, worker_site)
+    if not all(Path(path).is_absolute() for path in (dagml_cli, workdir, dataset_path)):
+        raise ValueError("controlled workers require absolute CLI, work and dataset paths")
+    if current_execution_resources().gpu_devices or dataset_pickle is not None or [node["kind"] for node in graph["nodes"]] != ["model"]:
+        raise NotImplementedError("controlled workers require a single CPU model and a path-based dataset")
+    allowed = os.environ.get("DAGML_ADAPTER_ALLOWLIST")
+    if allowed is not None and str(workdir / "n4a_adapter") not in allowed.split(os.pathsep):
+        raise PermissionError("controlled launcher is outside DAGML_ADAPTER_ALLOWLIST")
+    workdir.mkdir(mode=0o700, parents=True, exist_ok=False)
+
+
+def _run_cli(command: list[str], env: dict[str, str], worker_site: Path | None, cpu_threads: int) -> subprocess.CompletedProcess[str]:
+    if worker_site is None:
+        return subprocess.run(command, capture_output=True, text=True, env=env, check=False)
+    with tempfile.TemporaryDirectory(prefix="n4a-worker-") as directory:
+        private = Path(directory).resolve()
+        clean = controlled_environment(private, cpu_threads)
+        clean.update(env)
+        return subprocess.run(command, capture_output=True, text=True, env=clean, cwd=private, check=False)
 
 
 def run_cv_refit_bundle(
@@ -282,8 +321,12 @@ def run_cv_refit_bundle(
     random_state: int | None = None,
     refit: bool = True,
     refit_top_k: int = 1,
+    worker_site: Path | None = None,
 ) -> dict[str, Any]:
     """Write inputs + shim, run ``dag-ml-cli run-process-dsl-cv-refit-bundle``, return outputs.
+
+    Set ``worker_site`` only for an explicitly trusted installed CPU environment.
+    Supply a new workdir. Each task runs in a fresh process with private run storage.
 
     Returns ``{returncode, stdout, results}`` where ``results`` are the adapter's captured
     NodeResult frames (carrying the FIT_CV validation/OOF predictions).
@@ -311,7 +354,7 @@ def run_cv_refit_bundle(
     if named_model_input_spec(dsl) is not None:
         raise NotImplementedError("named Torch requires attested fixed-cohort views from the in-process binding; ordinary CLI execution is unsupported")
     _require_prepared_dataset_transport()
-    workdir.mkdir(parents=True, exist_ok=True)
+    _prepare_cli_workdir(worker_site, venv_python, dagml_cli, workdir, dataset_path, dataset_pickle, graph)
     (workdir / "dsl.json").write_text(json.dumps(dsl))
     manifests = controller_manifests(dsl)
     (workdir / "controllers.json").write_text(json.dumps(manifests))
@@ -335,10 +378,10 @@ def run_cv_refit_bundle(
     fitted_x_dir.mkdir(exist_ok=True)
     for stale_chain in fitted_x_dir.glob("*.joblib"):
         stale_chain.unlink()
-    shim = write_launcher_shim(workdir / "n4a_adapter", venv_python)
+    shim = write_launcher_shim(workdir / "n4a_adapter", venv_python, worker_site=worker_site)
 
     env = {
-        **os.environ,
+        **(os.environ if worker_site is None else {"DAGML_ADAPTER_ALLOWLIST": str(shim)}),
         "N4A_DAGML_DATASET_PATH": dataset_path,
         "N4A_DAGML_GRAPH_PATH": str(workdir / "graph.json"),
         "N4A_DAGML_RESULT_CAPTURE": str(capture),
@@ -370,11 +413,11 @@ def run_cv_refit_bundle(
     resource_args = ["--cpu-threads", str(resources.cpu_threads)]
     for device in resources.gpu_devices:
         resource_args.extend(("--gpu-device", device))
-    proc = subprocess.run(
+    proc = _run_cli(
         [
             dagml_cli, "run-process-dsl-cv-refit-bundle",
             "--dsl", str(workdir / "dsl.json"), "--controllers", str(workdir / "controllers.json"),
-            "--envelope", str(workdir / "envelope.json"), "--adapter", str(shim), "--persistent",
+            "--envelope", str(workdir / "envelope.json"), "--adapter", str(shim), *(["--persistent"] if worker_site is None else []),
             "--selection-metric", selection_metric,
             *(["--root-seed", str(dsl["root_seed"])] if dsl.get("root_seed") is not None else []),
             *([] if refit else ["--no-refit"]),
@@ -385,7 +428,7 @@ def run_cv_refit_bundle(
             "--bundle-id", "bundle:n4a", "--plan-id", "plan:n4a",
             "--output", str(workdir / "bundle.json"), "--prediction-cache-output", str(workdir / "cache.json"),
         ],
-        capture_output=True, text=True, env=env, check=False,
+        env, worker_site, resources.cpu_threads,
     )
     results = [json.loads(line) for line in capture.read_text().splitlines() if line.strip()] if capture.exists() else []
     if proc.returncode == 0:
@@ -408,12 +451,16 @@ def run_refit_phase_cli(
     sample_metadata: dict[str, dict[str, Any]] | None = None,
     random_state: int | None = None,
     package_id: str | None = None,
+    worker_site: Path | None = None,
 ) -> dict[str, Any]:
-    """Run one no-splitter REFIT in the native CLI with attested row order."""
+    """Run one no-splitter REFIT with attested row order.
+
+    The opt-in worker_site profile follows run_cv_refit_bundle and needs a new workdir.
+    """
     if named_model_input_spec(dsl) is not None:
         raise NotImplementedError("named Torch requires attested fixed-cohort views from the in-process binding; ordinary CLI execution is unsupported")
     _require_prepared_dataset_transport()
-    workdir.mkdir(parents=True, exist_ok=True)
+    _prepare_cli_workdir(worker_site, venv_python, dagml_cli, workdir, dataset_path, dataset_pickle, graph)
     for name, payload in (
         ("dsl", dsl), ("controllers", controller_manifests(dsl)),
         ("envelope", envelope), ("graph", graph),
@@ -430,9 +477,9 @@ def run_refit_phase_cli(
     fitted_x_dir.mkdir(exist_ok=True)
     for stale_chain in fitted_x_dir.glob("*.joblib"):
         stale_chain.unlink()
-    shim = write_launcher_shim(workdir / "n4a_adapter", venv_python)
+    shim = write_launcher_shim(workdir / "n4a_adapter", venv_python, worker_site=worker_site)
     env = {
-        **os.environ,
+        **(os.environ if worker_site is None else {"DAGML_ADAPTER_ALLOWLIST": str(shim)}),
         "N4A_DAGML_DATASET_PATH": dataset_path,
         "N4A_DAGML_GRAPH_PATH": str(workdir / "graph.json"),
         "N4A_DAGML_RESULT_CAPTURE": str(capture),
@@ -458,20 +505,20 @@ def run_refit_phase_cli(
     resource_args = ["--cpu-threads", str(resources.cpu_threads)]
     for device in resources.gpu_devices:
         resource_args.extend(("--gpu-device", device))
-    proc = subprocess.run(
+    proc = _run_cli(
         [
             dagml_cli, "run-process-dsl-refit-phase",
             "--dsl", str(workdir / "dsl.json"),
             "--controllers", str(workdir / "controllers.json"),
             "--envelope", str(workdir / "envelope.json"),
             "--training-sample-ids", str(workdir / "training_sample_ids.json"),
-            "--adapter", str(shim), "--persistent",
+            "--adapter", str(shim), *(["--persistent"] if worker_site is None else []),
             "--output", str(workdir / "phase.json"),
             *(["--package-id", package_id, "--package-output", str(workdir / "initial_full_refit_package.json")]
               if package_id is not None else []),
             *resource_args,
         ],
-        capture_output=True, text=True, env=env, check=False,
+        env, worker_site, resources.cpu_threads,
     )
     results = [json.loads(line) for line in capture.read_text().splitlines() if line.strip()] if capture.exists() else []
     return {

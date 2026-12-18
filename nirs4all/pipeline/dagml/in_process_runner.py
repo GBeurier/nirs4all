@@ -23,6 +23,7 @@ Generated-view campaigns can also run in an isolated Python worker through
 from __future__ import annotations
 
 import hashlib
+import io
 import json
 import os
 import pickle
@@ -303,8 +304,15 @@ def _refit_artifact_path(directory: Path, artifact_id: str) -> Path:
     return directory / f"{hashlib.sha256(artifact_id.encode('utf-8')).hexdigest()}.joblib"
 
 
-def _load_subprocess_refit_artifacts(node_results: list[dict[str, Any]], directory: Path) -> list[dict[str, Any]]:
-    """Load only artifacts declared by this run's native REFIT result frames."""
+def _load_subprocess_refit_artifacts(
+    node_results: list[dict[str, Any]], directory: Path, *, trusted_sha256: dict[str, str] | None = None,
+) -> list[dict[str, Any]]:
+    """Load trusted Python artifacts declared by native REFIT frames.
+
+    Same-run callers own their fresh private directory. For cold replay supply
+    digests by artifact ID from the trusted producer independently of the files.
+    The digest detects substitution. It cannot establish trust in Python code.
+    """
     import joblib
 
     captured: list[dict[str, Any]] = []
@@ -317,7 +325,13 @@ def _load_subprocess_refit_artifacts(node_results: list[dict[str, Any]], directo
             path = _refit_artifact_path(directory, artifact_id)
             if not path.exists():
                 raise RuntimeError(f"subprocess REFIT artifact {artifact_id!r} was not captured")
-            payload = joblib.load(path)  # noqa: S301 - run-local file written by the trusted adapter
+            if trusted_sha256 is None:
+                payload = joblib.load(path)  # noqa: S301 - run-local file written by the trusted adapter
+            else:
+                data = path.read_bytes()
+                if hashlib.sha256(data).hexdigest() != trusted_sha256.get(artifact_id):
+                    raise ValueError(f"subprocess REFIT artifact {artifact_id!r} has no matching trusted SHA-256")
+                payload = joblib.load(io.BytesIO(data))  # noqa: S301 - exact bytes of a trusted host artifact
             if not isinstance(payload, dict) or payload.get("artifact_id") != artifact_id:
                 raise ValueError(f"subprocess REFIT artifact {artifact_id!r} does not match its descriptor")
             from .named_torch_estimator import DagMLNamedTorchEstimator
