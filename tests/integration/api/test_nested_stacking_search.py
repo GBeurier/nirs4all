@@ -15,6 +15,7 @@ import nirs4all
 from nirs4all.api.result import RunResult
 from nirs4all.operators.models import MetaModel
 from nirs4all.pipeline.dagml import in_process_runner
+from nirs4all.pipeline.dagml.general_archive import load_general_archive
 from nirs4all.pipeline.dagml.host_finetune import meta_search_params
 
 
@@ -41,6 +42,32 @@ def _pipeline(mixed: bool) -> list[Any]:
         }},
         {"model": Ridge()},
     ]
+
+
+def _check_mixed_replay(archive: Path, fitted: Any, x: np.ndarray, train_y: np.ndarray, scored: np.ndarray) -> None:
+    """Compare like batches before testing the effect of changing the dispatch order."""
+    # The retained SpectroDataset delivered float32 rows to each base Ridge.
+    held_out = x.astype(np.float32)
+    restored = load_general_archive(archive)["artifact"]["estimator"]
+    np.testing.assert_allclose(np.ravel(restored.predict(held_out)), scored, rtol=1e-6, atol=1e-6)
+
+    # Inference has fresh identities. Match the original estimator to the actual
+    # native dispatch order, then check the public values in input order.
+    replay = nirs4all.predict(archive, x)
+    ids = replay.metadata["sample_ids"]
+    block, = [b for node in replay.metadata["node_results"] for b in node["predictions"]]
+    positions = [ids.index(i) for i in block["sample_ids"]]
+    assert sorted(positions) == list(range(len(x)))
+    direct = np.ravel(fitted.predict(held_out[positions]))
+    np.testing.assert_allclose(np.ravel(replay.y_pred)[positions], direct, rtol=1e-6, atol=1e-6)
+
+    # Moving a row into a BLAS remainder block can change the last bits before
+    # inverse scaling. Allow one float32 epsilon at the training target scale.
+    floor = np.finfo(np.float32).eps * np.std(train_y)
+    np.testing.assert_allclose(np.ravel(replay.y_pred), scored, rtol=1e-6, atol=floor)
+    nearest_zero = [int(np.argmin(np.abs(scored)))]
+    single = nirs4all.predict(archive, x[nearest_zero])
+    np.testing.assert_allclose(np.ravel(single.y_pred), np.ravel(fitted.predict(held_out[nearest_zero])), rtol=1e-6, atol=1e-6)
 
 
 @pytest.mark.parametrize("mixed", [False, True])
@@ -86,8 +113,15 @@ def test_nested_stack_isolation_and_replay(mixed: bool, tmp_path: Path, monkeypa
             test, = [row for row in rows if row["partition"] == "test" and str(row["fold_id"]) == "final"]
             assert all(str(row["fold_id"]) == "final" for row in rows if row["partition"] == "test")
             if label == "reference":
-                replay = nirs4all.predict(run.export(tmp_path / "stack.n4a"), x[60:]).y_pred
-                np.testing.assert_allclose(np.ravel(replay), np.ravel(test["y_pred"]), rtol=1e-6, atol=1e-6)
+                archive = run.export(tmp_path / "stack.n4a")
+                with monkeypatch.context() as guard:
+                    guard.setattr(Ridge, "fit", lambda *args, **kwargs: pytest.fail("replay fitted a model"))
+                    if mixed:
+                        assert list(test["sample_indices"]) == list(range(60, 80))
+                        _check_mixed_replay(archive, run._dagml_refit_artifacts[0]["estimator"], x[60:], y[:60], np.ravel(test["y_pred"]))
+                    else:
+                        replay = nirs4all.predict(archive, x[60:]).y_pred
+                        np.testing.assert_allclose(np.ravel(replay), np.ravel(test["y_pred"]), rtol=1e-6, atol=1e-6)
             if mixed:
                 artifact, = run._dagml_refit_artifacts
                 order = artifact["mixed_producers"]
