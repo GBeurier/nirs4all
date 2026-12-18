@@ -9,9 +9,11 @@ name: Docs Quality
 
 on:
   push:
-    branches: [main, 'rc/**']
+    branches: [main, 'rc/**', 'release/**']
   pull_request:
     paths:
+      - ".zenodo.json"
+      - "README.md"
       - "docs/**"
       - "examples/**"
       - "nirs4all/**"
