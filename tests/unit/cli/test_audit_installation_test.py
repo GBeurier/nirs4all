@@ -1,6 +1,7 @@
 """VIZ-10: installation smoke success requires the mandatory sklearn lane."""
 
 import builtins
+from importlib.metadata import PackageNotFoundError
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
@@ -42,3 +43,30 @@ def test_integration_never_counts_optional_skips_as_required_success(monkeypatch
         assert 'PASS Optuna' not in successes
     if not required_passes:
         assert 'Basic pipeline functionality is working' not in successes
+
+
+@pytest.mark.parametrize("failure", [None, "missing", "incompatible", "broken"])
+def test_installation_checks_active_wheel_requirements_and_bindings(monkeypatch, failure):
+    """Check that the wheel's active requirements control the outcome."""
+    requirements = ["nirs4all-core>=0.9,<0.10", "PyWavelets>=1.4", 'torch>=2.1; extra == "torch"']
+    monkeypatch.setattr(installation_test, "check_dependency", lambda *args: (False, "Not installed"))
+    monkeypatch.setattr(installation_test, "logger", MagicMock())
+    imports = []
+
+    def version(name):
+        if name == "nirs4all-core":
+            if failure == "missing":
+                raise PackageNotFoundError(name)
+            return "0.10.0" if failure == "incompatible" else "0.9.0"
+        assert name == "pywavelets"
+        return "1.9.0"
+
+    def load(name):
+        imports.append(name)
+        if name == "nirs4all_core" and failure == "broken":
+            raise OSError("missing native library")
+
+    monkeypatch.setattr(installation_test, "metadata", SimpleNamespace(version=version, requires=lambda name: requirements))
+    monkeypatch.setattr(installation_test, "importlib", SimpleNamespace(import_module=load))
+    assert installation_test.test_installation() is (failure is None)
+    assert imports == (["pywt"] if failure in ("missing", "incompatible") else ["nirs4all_core", "pywt"])

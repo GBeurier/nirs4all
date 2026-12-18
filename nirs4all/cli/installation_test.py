@@ -7,8 +7,11 @@ import os
 import sys
 import tempfile
 import time
+from importlib import metadata
 
 import numpy as np
+from packaging.requirements import Requirement
+from packaging.utils import canonicalize_name
 
 from nirs4all.core.logging import get_logger
 
@@ -53,21 +56,26 @@ def test_installation() -> bool:
     logger.info("Testing NIRS4ALL Installation...")
     logger.info("=" * 50)
 
-    # Core required dependencies from pyproject.toml
-    required_deps: dict[str, str | None] = {
-        'numpy': '1.20.0',
-        'pandas': '2.0.0',
-        'scipy': '1.5.0',
-        'sklearn': '0.24.0',  # scikit-learn is imported as sklearn
-        'pywt': '1.1.0',      # PyWavelets is imported as pywt
-        'joblib': '0.16.0',
-        'jsonschema': '3.2.0',
-        'optuna': '2.0.0',
-        'polars': '0.18.0',
-        'yaml': '5.4.0',      # pyyaml is imported as yaml
-        'h5py': '3.0.0',
-        'packaging': '20.0',
+    # The installed SDK declares the version bounds, including upper bounds.
+    # Preserve the scientific import probes and load the native bindings too.
+    imports = {
+        "scikit-learn": "sklearn",
+        "pywavelets": "pywt",
+        "pyyaml": "yaml",
+        "nirs4all-methods": "n4m",
+        "dag-ml": "dag_ml",
+        "dag-ml-data": "dag_ml_data",
+        "nirs4all-core": "nirs4all_core",
+        "nirs4all-formats": "nirs4all_formats",
+        "nirs4all-io": "nirs4all_io",
     }
+    try:
+        requirements = metadata.requires("nirs4all")
+    except metadata.PackageNotFoundError:
+        requirements = None
+    if not requirements:
+        logger.error("Missing dependency metadata for the installed nirs4all distribution")
+        return False
 
     # Optional ML framework dependencies
     optional_deps: dict[str, str | None] = {
@@ -87,13 +95,23 @@ def test_installation() -> bool:
     logger.info("\nRequired Dependencies:")
     all_required_ok = True
 
-    for dep_name, min_version in required_deps.items():
-        is_available, version = check_dependency(dep_name, min_version)
-        if is_available:
-            logger.success(f"  {dep_name}: {version}")
-        else:
-            logger.error(f"  {dep_name}: {version}")
+    for requirement in map(Requirement, requirements):
+        if requirement.marker and not requirement.marker.evaluate():
+            continue
+        name = canonicalize_name(requirement.name)
+        try:
+            installed = metadata.version(name)
+            if installed not in requirement.specifier:
+                logger.error(f"  {name} {installed} does not satisfy {requirement.specifier}")
+                all_required_ok = False
+                continue
+            if name in imports or name in {"numpy", "pandas", "scipy", "joblib", "jsonschema", "optuna", "polars", "h5py", "packaging", "pls4all"}:
+                importlib.import_module(imports.get(name, name))
+        except (ImportError, OSError) as exc:
+            logger.error(f"  Cannot load {name} ({exc})")
             all_required_ok = False
+        else:
+            logger.success(f"  {name} {installed}")
 
     logger.info("")
 

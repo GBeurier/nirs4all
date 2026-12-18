@@ -101,7 +101,11 @@ def main():
 
     args = parser.parse_args()
 
-    # Handle legacy flags first
+    if args.test_install or args.test_integration:
+        from nirs4all.core.logging import configure_logging
+
+        configure_logging(verbose=1)
+
     if args.test_install:
         from .installation_test import test_installation
 
