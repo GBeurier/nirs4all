@@ -16,6 +16,9 @@ from nirs4all_io import MultimodalDataset
 from tests.integration.api.test_methods_mixed_process import META, PACKAGED, R_NODE, _compose
 from tests.integration.parity._dagml_cli import dagml_cli_path
 
+_REQUIRE_SGD = os.environ.get("NIRS4ALL_REQUIRE_PACKAGED_SGD") == "1"
+if _REQUIRE_SGD and not os.environ.get("NIRS4ALL_MIXED_RUNTIMES"):
+    raise pytest.UsageError("NIRS4ALL_REQUIRE_PACKAGED_SGD requires NIRS4ALL_MIXED_RUNTIMES with the installed SGD example")
 pytestmark = pytest.mark.skipif("NIRS4ALL_MIXED_RUNTIMES" not in os.environ, reason="requires approved Core provider installations")
 
 
@@ -114,7 +117,7 @@ def test_managed_training_backup_and_replay(tmp_path: Path, stack: bool) -> None
 
 @pytest.mark.parametrize("streaming", [
     False,
-    pytest.param(True, marks=pytest.mark.skipif(os.environ.get("NIRS4ALL_REQUIRE_PACKAGED_SGD") != "1", reason="requires the installed SGD example")),
+    pytest.param(True, marks=pytest.mark.skipif(not _REQUIRE_SGD, reason="requires the installed SGD example")),
 ], ids=["fixed", "streaming"])
 def test_fixed_mixed_regression_from_unfitted_declaration(tmp_path: Path, streaming: bool) -> None:
     """Rebuild all inputs from a backed-up signed request and matching IO rows."""

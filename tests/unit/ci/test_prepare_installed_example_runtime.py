@@ -118,6 +118,7 @@ def test_exports_configure_all_api_cold_consumers_and_launch_the_studio_child(tm
         "NIRS4ALL_REQUIRE_CV_WEIGHT_CLI", "NIRS4ALL_REQUIRE_HPO_CLI_PARITY",  # Exact external DAG CLI.
         "NIRS4ALL_REQUIRE_MIXED_PROCESS",  # DAG CLI, native Core, Methods and installed R product.
         "NIRS4ALL_REQUIRE_PACKAGED_PROCESS",  # Second Python minor with the example wheel and R.
+        "NIRS4ALL_REQUIRE_PACKAGED_SGD",  # Approved mixed runtimes with the separate SGD wheel.
         "NIRS4ALL_REQUIRE_NATIVE_FIT_WITNESS",  # Test-instrumented native probe and helper.
         "NIRS4ALL_REQUIRE_XL03_INSTALLED",  # Genuine native capture artifacts.
     }
