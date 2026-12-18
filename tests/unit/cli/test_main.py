@@ -215,24 +215,16 @@ class TestCLISubcommandHelp:
         exit_code = invoke_cli(["workspace", "inspect", "--help"])
         assert exit_code == 0
 
-    def test_workspace_inspect_legacy_artifact_prints_conversion_command(self, monkeypatch, tmp_path):
+    def test_workspace_inspect_legacy_artifact_prints_conversion_command(self, capsys, tmp_path):
         """Transition CLI must show users the exact artifact conversion command."""
-        from nirs4all.cli.commands import workspace as workspace_commands
         from nirs4all.workspace.compat import build_conversion_command
 
-        messages: list[str] = []
-
-        class CapturingLogger:
-            def info(self, message):
-                messages.append(str(message))
-
-        monkeypatch.setattr(workspace_commands, "logger", CapturingLogger())
         artifact = tmp_path / "old-export.n4a"
         artifact.write_bytes(b"legacy artifact placeholder")
 
         exit_code = invoke_cli(["workspace", "inspect", str(artifact)])
 
-        output = "\n".join(messages)
+        output = capsys.readouterr().out
         assert exit_code == 0
         assert "Format: legacy-artifact" in output
         assert "Conversion required: True" in output

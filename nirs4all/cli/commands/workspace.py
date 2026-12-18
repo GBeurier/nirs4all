@@ -205,12 +205,12 @@ def workspace_inspect(args):
     from nirs4all.workspace.compat import inspect_workspace_format
 
     info = inspect_workspace_format(Path(args.path))
-    logger.info(f"Path: {info.path}")
-    logger.info(f"Format: {info.format}")
-    logger.info(f"Conversion required: {info.conversion_required}")
-    logger.info(info.message)
+    print(f"Path: {info.path}")
+    print(f"Format: {info.format}")
+    print(f"Conversion required: {info.conversion_required}")
+    print(info.message)
     if info.conversion_command:
-        logger.info(f"Conversion command: {info.conversion_command}")
+        print(f"Conversion command: {info.conversion_command}")
 
 
 def workspace_copy_v5(args) -> None:
