@@ -1,0 +1,258 @@
+"""One real U07 DAG with separate Python multimodal and R NIR ridge workers.
+
+Enable with NIRS4ALL_REQUIRE_MIXED_PROCESS=1 on POSIX. Provide N4A_DAGML_CLI,
+RSCRIPT, R_LIBS_USER (installed nirs4all with external test support),
+NIRS4ALL_CORE_CLI, N4M_LIBRARY_PATH and N4M_LIB_PATH. Use matching CPU bindings.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import shlex
+import shutil
+import subprocess
+import sys
+import sysconfig
+from copy import deepcopy
+from pathlib import Path
+from typing import Any
+
+import dag_ml
+import numpy as np
+import pytest
+from nirs4all_core.methods.multimodal import manifest_for_host
+from nirs4all_io import MultimodalDataset, TensorSource
+
+import nirs4all
+from nirs4all.data.multimodal import MultimodalSpectroDataset
+from nirs4all.pipeline.dagml.identity import mint_identity
+from nirs4all.pipeline.dagml.raw_replay_lowerer import _source_outcome_fingerprint
+from nirs4all.pipeline.dagml.raw_training_lowerer import _data_contracts_from_campaign, _training_influence_manifest
+from nirs4all.pipeline.dagml.worker_environment import controlled_environment, controlled_python
+from tests.integration.parity._dagml_cli import dagml_cli_path
+
+pytestmark = pytest.mark.skipif(os.environ.get("NIRS4ALL_REQUIRE_MIXED_PROCESS") != "1", reason="requires installed Python and R Methods workers")
+R_NODE = "model:r"
+R_CONTROLLER = "controller:methods.r.regression"
+Document = dict[str, Any]
+
+
+def _r_manifest() -> Document:
+    """The R controller accepts one named numeric source per DAG view."""
+    block = manifest_for_host()
+    requirements = block["data_requirements"]
+    requirements["ports"][0]["multi_source"] = False
+    manifest: Document = dag_ml.derive_controller_manifest({
+        "controller_id": R_CONTROLLER, "controller_version": "1.0.0", "operator_kind": "model",
+        "rng_policy": "externally_deterministic", "added_capabilities": ["consumes_oof_predictions"],
+        "input_ports": block["input_ports"], "data_requirements": requirements,
+    }).to_dict()
+    return manifest
+
+
+def _compose(capture: Document, cohort: MultimodalDataset) -> tuple[Document, Document]:
+    """Freeze the public U07 winner and add an independent R model on the same FoldSet."""
+    request = deepcopy(capture["training_request"])
+    inputs = capture["training_inputs"]
+    assert request["controller_manifests"] == [manifest_for_host()]
+    request.update(request_id="training:mixed", plan_id="plan:mixed")
+    graph = request["graph"]
+    graph["id"] = "methods-mixed"
+    graph.pop("search_space_fingerprint")
+    py_node, = graph["nodes"]
+    py_node["params"] = capture["node_params"][py_node["id"]]
+    graph["nodes"].append({
+        **deepcopy(py_node), "id": R_NODE, "metadata": {"controller_id": R_CONTROLLER},
+        "operator": {"type": "n4m:models.regularized.ridge"}, "params": {"alpha": 0.2},
+    })
+    graph["interface"]["outputs"].append({**graph["interface"]["outputs"][0], "name": "prediction_r"})
+    request["controller_manifests"].append(_r_manifest())
+    campaign = request["campaign"]
+    campaign["id"] = "campaign:mixed"
+    campaign["generation"].update(strategy="none", dimensions=[])
+    binding, = campaign["data_bindings"][py_node["id"]]
+    assert binding["view_policy"]["include_refit_test_view"]
+    nir = binding["source_ids"][py_node["operator"]["recipe"]["source_order"].index("nir")]
+    campaign["data_bindings"][R_NODE] = [{
+        **deepcopy(binding), "node_id": R_NODE, "source_ids": [nir],
+        "metadata": {"source_index": {nir: binding["metadata"]["source_index"][nir]}},
+    }]
+    outputs = request["options"]["outputs"]
+    outputs.append({**outputs[0], "node_id": R_NODE, "output_id": "output:r"})
+    envelope, = inputs["data_envelopes"].values()
+    envelopes, request["data_identities"] = _data_contracts_from_campaign(campaign, envelope)
+    signed = dag_ml.sign_training_request(request).to_dict()
+    plan = dag_ml.project_training_request(signed).to_dict()["plan"]
+    assert len(plan["variants"]) == 1 and plan["fold_set"] == capture["training_outcome"]["effective_plan"]["fold_set"]
+    identity = mint_identity(MultimodalSpectroDataset(cohort))
+    groups = {identity.to_int(row["sample_id"]): row["group_id"] for row in inputs["relations"]["records"]}
+    folds = [
+        ([identity.to_int(s) for s in fold["train_sample_ids"]], [identity.to_int(s) for s in fold["validation_sample_ids"]])
+        for fold in plan["fold_set"]["folds"]
+    ]
+    influence = _training_influence_manifest(graph, campaign, folds, identity, group_by_sample=groups, selection_metric="rmse")
+    return signed, {"request": signed, "data-envelopes": envelopes, "relations": inputs["relations"], "influence": influence}
+
+
+def _write(path: Path, value: Any) -> None:
+    path.write_text(json.dumps(value, allow_nan=False), encoding="utf-8")
+
+
+def _adapter(directory: Path, command: list[str]) -> Path:
+    # Each controller gets its own HOME and TMPDIR under the native CLI.
+    path = directory / "launch"
+    path.write_text('#!/bin/sh\nset -eu\nexport OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 CUDA_VISIBLE_DEVICES=""\n'
+                    f'exec {shlex.join(command)} "$@"\n', encoding="utf-8")
+    path.chmod(0o700)
+    return path
+
+
+def _run(work: Path, site: Path, request: Document, cohort: MultimodalDataset, files: Document) -> Document:
+    training = "package" not in files
+    work.mkdir(mode=0o700)
+    python, r = work / "python", work / "r"
+    for directory in (python, r):
+        directory.mkdir(mode=0o700)
+    py_node, r_node = request["graph"]["nodes"]
+    py_id = py_node["id"]
+    py_manifest, r_manifest = request["controller_manifests"]
+    bindings = request["campaign"]["data_bindings"]
+    envelopes = files["data-envelopes" if training else "envelopes"]
+    assert set(envelopes) == {py_id + ".x", R_NODE + ".x"}
+    config = python / "worker.json"
+    _write(config, {
+        "dataset": cohort.to_dict(), "training": training, "manifest": py_manifest,
+        "graph": {"nodes": [py_node], "edges": []}, "source_ids": bindings[py_id][0]["source_ids"],
+        "params": {} if training else {py_id: files["package"]["effective_plan"]["node_plans"][py_id]["params"]},
+        "envelopes": {py_id + ".x": envelopes[py_id + ".x"]},
+    })
+    py_adapter = _adapter(python, [*controlled_python(sys.executable, site), "nirs4all.pipeline.dagml.methods_process", str(config)])
+
+    nir = cohort.sources["nir"]
+    assert isinstance(nir, TensorSource) and nir.axis_coordinates is not None
+    source_id, = bindings[R_NODE][0]["source_ids"]
+    payload = {
+        "signed": r_manifest, "trusted": _r_manifest(), "operators": {R_NODE: r_node["operator"]},
+        "source_id": source_id, "sample_ids": nir.sample_ids, "x": nir.values.tolist(),
+        "wavelengths": list(nir.axis_coordinates["wavelength"]), "target_names": request["options"]["outputs"][1]["target_names"],
+    }
+    if training:
+        assert cohort.y is not None
+        payload["targets"] = {"sample_ids": cohort.sample_ids, "values": cohort.y.tolist()}
+    else:
+        assert cohort.y is None
+    prepared = subprocess.run(
+        [os.environ["RSCRIPT"], "--vanilla", str(Path(__file__).with_name("_prepare_mixed_role.R")), str(r), "training" if training else "replay"],
+        input=json.dumps(payload, allow_nan=False), text=True, stdout=subprocess.PIPE, check=True,
+    )
+    runtime = [f"{name}={os.environ[name]}" for name in ("NIRS4ALL_CORE_CLI", "N4M_LIBRARY_PATH", "N4M_LIB_PATH")]
+    r_adapter = _adapter(r, ["env", *runtime, prepared.stdout.strip()])
+    env = controlled_environment(work, 1)
+    env["DAGML_ADAPTER_ALLOWLIST"] = os.pathsep.join(map(str, (py_adapter, r_adapter)))
+    routes = ["--controller-adapter", f'{py_manifest["controller_id"]}={py_adapter}', "--controller-adapter", f"{R_CONTROLLER}={r_adapter}"]
+    output = work / "result.json"
+    args = [str(dagml_cli_path()), "execute-training" if training else "run-process-loaded-predictor-replay", "--output", str(output)]
+    for name, value in files.items():
+        path = work / f"{name}.json"
+        _write(path, value)
+        args.extend([f"--{name}", str(path)])
+    py_trace = python / "lifecycle.json"
+    r_trace = r / "role/lifecycle.jsonl"
+    if training:
+        args.extend(["--outcome-id", "outcome:mixed", "--run-id", "run:mixed", "--bundle-id", "bundle:mixed", "--package-id", "predictor:mixed"])
+    else:
+        for bad, reason in ((routes[:-2], "exactly cover"), (routes + routes[:2], "duplicate controller"), (routes[:-1] + [f"{R_CONTROLLER}={work}/absent"], "ALLOWLIST")):
+            refused = subprocess.run([*args, *bad], env=env, cwd=work, capture_output=True, text=True, check=False)
+            assert refused.returncode and reason in refused.stderr, refused.stderr
+            assert not any(path.exists() for path in (output, py_trace, r_trace))
+    subprocess.run([*args, *routes], env=env, cwd=work, check=True)
+    for stream in (json.loads(py_trace.read_text()), [json.loads(line) for line in r_trace.read_text().splitlines()]):
+        if training:
+            fold_set = request["campaign"]["split_invocation"]["fold_set"]
+            scopes = [set(fold["train_sample_ids"]) for fold in fold_set["folds"]] + [set(fold_set["sample_ids"])]
+            assert [set(e["sample_ids"]) for e in stream if e["operation"] == "fit"] == scopes
+        else:
+            assert [e["operation"] for e in stream] == ["hydrate", "PREDICT", "dispose", "release"]
+    result: Document = json.loads(output.read_text())
+    return result
+
+
+def test_mixed_python_r_u07_training_and_cold_replay(tmp_path: Path) -> None:
+    """Exercise native routing, both RAW payloads and keyed predictions in fresh workers."""
+    from n4m.roles import Ridge
+
+    from tests.integration.api.test_methods_multimodal_u07 import example, prepare_qualification
+
+    tmp_path = tmp_path.resolve()
+    # Use the same SDK as pytest even when the checkout shadows a different installed version.
+    site = tmp_path / "worker site"
+    site.mkdir()
+    for dependency in Path(sysconfig.get_path("purelib")).iterdir():
+        if dependency.name != "nirs4all" and not dependency.name.endswith(".pth"):
+            (site / dependency.name).symlink_to(dependency)
+    (site / "nirs4all").symlink_to(Path(nirs4all.__file__).parent)
+    capture = prepare_qualification(tmp_path / "reference")
+    cohort = example.make_cohort(capture["seed"])
+    request, files = _compose(capture, cohort)
+    py_id, = capture["node_params"]
+    train = request["campaign"]["split_invocation"]["fold_set"]["sample_ids"]
+    test = files["data-envelopes"][py_id + ".x"]["predict_cohort"]["physical_sample_ids"]
+    assert len(train) == 36 and len(test) == 12 and set(train).isdisjoint(test)
+    result = _run(tmp_path / "training", site, request, cohort, files)
+    outcome, package = result["outcome"], result["portable_package"]
+    assert [b["load_mode"] for b in package["artifact_bindings"]] == ["native_portable"] * 2
+    assert {b["binding_id"]: b["node_id"] for b in package["output_bindings"]} == {"output:prediction": py_id, "output:r": R_NODE}
+    payloads = package["execution_bundle"]["raw_artifact_payloads"]
+    original_payload, = capture["package"]["execution_bundle"]["raw_artifact_payloads"].values()
+    assert len(payloads) == 2 and original_payload in payloads.values()
+    assert [e for e in outcome["oof_averages"] if e["predictions"]["producer_node"] == py_id] == capture["training_outcome"]["oof_averages"]
+    reports = outcome["score_set"]["reports"]
+    assert len(reports) == 24
+    folds = [f["fold_id"] for f in outcome["effective_plan"]["fold_set"]["folds"]]
+    expected: dict[tuple[str, str | None], int] = {("validation", fold): 12 for fold in folds}
+    expected.update({("validation", name): 36 for name in ("avg", "w_avg")})
+    expected.update({("test", name): 12 for name in [*folds, "avg", "w_avg", None]})
+    expected["final", None] = 36
+    for node in (py_id, R_NODE):
+        rows = {(r["partition"], r["fold_id"]): r["row_count"] for r in reports if r["producer_node"] == node}
+        assert rows == expected
+
+    # Match the R refit and both scored populations using direct Methods calls.
+    assert cohort.y is not None
+    targets = dict(zip(cohort.sample_ids, cohort.y, strict=True))
+    ridge = Ridge(alpha=0.2).fit(cohort.take(train).sources["nir"].values, np.asarray([targets[key] for key in train]))
+    for partition, ids in (("final", train), ("test", test)):
+        predicted = ridge.predict(cohort.take(ids).sources["nir"].values).ravel()
+        rmse = np.sqrt(np.mean((predicted - np.asarray([targets[key] for key in ids])) ** 2))
+        report, = [r for r in reports if r["producer_node"] == R_NODE and r["partition"] == partition and r["fold_id"] is None]
+        assert report["metrics"]["rmse"] == pytest.approx(rmse, abs=1e-10)
+
+    _write(tmp_path / "package.json", package)
+    shutil.rmtree(tmp_path / "training")
+    shutil.rmtree(tmp_path / "reference")
+    package = json.loads((tmp_path / "package.json").read_text())
+    envelope, = capture["prediction_envelopes"].values()
+    envelopes = dict.fromkeys(files["data-envelopes"], envelope)
+    sign_replay = getattr(dag_ml, "sign_training_replay_request", None)
+    assert callable(sign_replay)
+    replay = sign_replay({
+        **capture["prediction_request"], "source_outcome_fingerprint": _source_outcome_fingerprint(package),
+        "data_envelope_keys": sorted(envelopes), "output_binding_ids": [b["binding_id"] for b in package["output_bindings"]],
+    }).to_dict()
+    fresh = MultimodalDataset.from_dict(capture["prediction_dataset"])
+    loaded = _run(tmp_path / "replay", site, request, fresh, {
+        "request": replay, "package": package, "envelopes": envelopes, "trusted-controllers": [manifest_for_host(), _r_manifest()],
+    })
+    assert len(fresh.sample_ids) == 12 and set(fresh.sample_ids).isdisjoint(train + test)
+    values = {}
+    for output in loaded["outputs"]:
+        block, = output["predictions"]
+        by_id = dict(zip(block["sample_ids"], block["values"], strict=True))
+        assert len(by_id) == len(block["sample_ids"]) == 12
+        values[block["producer_node"]] = np.asarray([by_id[key] for key in fresh.sample_ids]).ravel()
+    np.testing.assert_array_equal(values[py_id], capture["expected_prediction"])
+    assert fresh.sources["nir"].sample_ids == fresh.sample_ids
+    expected_r = ridge.predict(fresh.sources["nir"].values)
+    np.testing.assert_allclose(values[R_NODE], expected_r.ravel(), rtol=0, atol=1e-10)
+    assert not np.allclose(values[py_id], values[R_NODE])

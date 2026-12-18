@@ -58,6 +58,16 @@ trusted Python installation. These adapters are internal. Public
   the package after the training directory has been deleted. It accepts
   hydration, PREDICT and release. The general Python adapter retains its
   separate trusted host-state contract.
+- `test_methods_mixed_process.py` freezes that U07 winner and adds a
+  separate R Ridge output on the NIR source in the same DAG. Each model
+  sees three grouped folds over 36 training samples and a disjoint 12-row
+  test cohort. The test checks 24 reports, both REFIT populations and
+  predictions by ID for 12 fresh samples after cold RAW replay. This
+  profile covers independent outputs only. It requires a CLI supporting
+  repeated `--controller-adapter ID=PATH` and an installed R SDK with
+  external test support. Set `NIRS4ALL_REQUIRE_MIXED_PROCESS=1`,
+  `N4A_DAGML_CLI`, `RSCRIPT`, `R_LIBS_USER`, `NIRS4ALL_CORE_CLI`,
+  `N4M_LIBRARY_PATH` and `N4M_LIB_PATH` for the matching CPU builds.
 - `test_multimodal_hpo_cli_parity.py` compares serial Sobol search over one
   continuous parameter, without pruning. It extends a two-trial run to three
   trials and checks the winner and REFIT predictions. A stale DAG checkpoint
