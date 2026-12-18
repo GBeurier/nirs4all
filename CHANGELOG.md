@@ -25,7 +25,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   changing cohorts.
 - The experimental Linux CPU mixed host trains a fixed Python and R
   regression DAG, optionally with grouped nested stacking or an installed
-  model controller. Prediction uses retained state in fresh workers.
+  model controller. Use `additional_r_alphas` for independent R Ridge
+  nodes with separate runtime locks, including different R versions.
+  Prediction uses retained state in fresh workers.
   Retraining requires an explicit request and matching inputs.
 
 ### Workspaces and upgrades

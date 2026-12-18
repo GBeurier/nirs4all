@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shlex
 import signal
 import subprocess
@@ -45,13 +46,19 @@ Document = dict[str, Any]
 R_CONTROLLER = "controller:methods.r.regression"
 
 
-def r_regression_manifest() -> Document:
+def _r_controller_id(name: str) -> str:
+    if not isinstance(name, str) or re.fullmatch(r"[a-z][a-z0-9_]*", name) is None:
+        raise ValueError("An R model name must start with a lowercase ASCII letter and contain only lowercase letters, digits and underscores")
+    return f"{R_CONTROLLER}:{name}"
+
+
+def r_regression_manifest(*, name: str | None = None) -> Document:
     """Derive the trusted declaration for a single-source Methods R role."""
     block = manifest_for_host()
     requirements = block["data_requirements"]
     requirements["ports"][0]["multi_source"] = False
     manifest: Document = dag_ml.derive_controller_manifest({
-        "controller_id": R_CONTROLLER, "controller_version": "1.0.0", "operator_kind": "model",
+        "controller_id": R_CONTROLLER if name is None else _r_controller_id(name), "controller_version": "1.0.0", "operator_kind": "model",
         "rng_policy": "externally_deterministic", "added_capabilities": ["consumes_oof_predictions"],
         "input_ports": block["input_ports"], "data_requirements": requirements,
     }).to_dict()
@@ -81,12 +88,15 @@ def _nested_oof(graph: Document, campaign: Document, relations: Document, alpha:
 def prepare_mixed_regression(
     model: MultimodalRegressor, cohort: MultimodalDataset, *, r_alpha: float, meta_alpha: float | None = None,
     packaged: Document | None = None, packaged_params: Document | None = None, random_state: int = 17,
+    additional_r_alphas: dict[str, float] | None = None,
 ) -> Document:
     """Sign a fixed three-fold grouped Methods regression without fitting or starting workers.
 
     The R Ridge uses the NIR source. Set meta_alpha for nested grouped
     stacking, or supply an independent installed NIR model's controller.json
-    and explicit parameters. Module paths and runtime approvals stay local.
+    and explicit parameters. For independent R Ridge models, map logical
+    names to penalties in additional_r_alphas. Each model gets its own
+    controller. Module paths and runtime approvals stay local.
     """
     from sklearn.model_selection import GroupKFold
 
@@ -97,6 +107,12 @@ def prepare_mixed_regression(
         raise ValueError("Provide both a packaged declaration and its parameters")
     if packaged is not None and (meta_alpha is not None or packaged.get("source") != "nir"):
         raise ValueError("A packaged regressor requires an independent NIR node")
+    if additional_r_alphas is not None and (
+        not isinstance(additional_r_alphas, dict) or not all(isinstance(name, str) for name in additional_r_alphas)
+    ):
+        raise ValueError("Expected a mapping from R model names to penalties")
+    if additional_r_alphas and meta_alpha is not None:
+        raise ValueError("Named R models require independent outputs")
     prepared = _prepare_methods_regression(
         [GroupKFold(3), {"model": model}], MultimodalSpectroDataset(cohort), random_state=random_state, refit=True,
     )
@@ -123,7 +139,13 @@ def prepare_mixed_regression(
         }]
         outputs.append({**outputs[0], "node_id": node_id, "output_id": f"output:{name}"})
 
-    add_nir_node("r", r_regression_manifest(), {"type": "n4m:models.regularized.ridge"}, {"alpha": _finite_nonnegative(r_alpha, "r_alpha")})
+    def add_r_ridge(name: str | None, penalty: float) -> None:
+        params = {"alpha": _finite_nonnegative(penalty, name or "r_alpha")}
+        add_nir_node("r" if name is None else f"r:{name}", r_regression_manifest(name=name), {"type": "n4m:models.regularized.ridge"}, params)
+
+    add_r_ridge(None, r_alpha)
+    for name, penalty in sorted((additional_r_alphas or {}).items()):
+        add_r_ridge(name, penalty)
     if packaged is not None and packaged_params is not None:
         manifest = dag_ml.derive_controller_manifest(packaged["controller"]).to_dict()
         add_nir_node("packaged", manifest, packaged["operator"], packaged_params)
@@ -193,7 +215,9 @@ def _component(spec: Document, runtime: str, name: str) -> Path:
     return Path(component["path"])
 
 
-def _r_payload(cohort: MultimodalDataset, nodes: list[Document], graph: Document, source_ids: list[str], manifest: Document) -> Document:
+def _r_payload(
+    cohort: MultimodalDataset, nodes: list[Document], graph: Document, source_ids: list[str], manifest: Document, trusted: Document,
+) -> Document:
     """Project one bound complete NIR block, also allowing downstream OOF roles."""
     ids = {node["node_id"] for node in nodes}
     binding, = [binding for node in nodes for binding in node["data_bindings"]]
@@ -207,7 +231,7 @@ def _r_payload(cohort: MultimodalDataset, nodes: list[Document], graph: Document
             or source.values.dtype.kind not in "fiu" or not np.isfinite(source.values).all()):
         raise ValueError("Expected one complete bound nir source with wavelengths in nm")
     payload = {
-        "signed": manifest, "trusted": r_regression_manifest(), "source_id": source_id,
+        "signed": manifest, "trusted": trusted, "source_id": source_id,
         "operators": {n["id"]: n["operator"] for n in graph["nodes"] if n["id"] in ids},
         "sample_ids": source.sample_ids, "x": source.values.tolist(),
         "wavelengths": np.asarray(source.axis_coordinates["wavelength"]).tolist(), "target_names": ["y"],
@@ -297,7 +321,7 @@ class MixedProcessHost:
             raise ValueError("Expected absolute local paths on POSIX")
         if os.pathsep in str(workdir) or workdir.resolve() != workdir:
             raise ValueError("Use a canonical work directory outside the adapter path separator")
-        if self.modules.keys() & {PYTHON_CONTROLLER, R_CONTROLLER}:
+        if self.modules.keys() & {PYTHON_CONTROLLER, R_CONTROLLER} or any(key.startswith(R_CONTROLLER + ":") for key in self.modules):
             raise ValueError("Cannot replace built-in controllers")
         check_cancellation()
         workdir.mkdir(mode=0o700)
@@ -390,7 +414,18 @@ class MixedProcessHost:
             if any(node[key] != value for key, value in controller.items()):
                 raise ValueError("Bound controller differs from the DAG plan")
             groups.setdefault(controller["controller_id"], []).append(node)
-        if set(groups) != {PYTHON_CONTROLLER, R_CONTROLLER, *self.modules} or len(plan["variants"]) != 1:
+        # Each controller has one approved installation. Derive named roles
+        # only from local requirements, never from an archived module path.
+        r_roles: dict[str, str | None] = {R_CONTROLLER: None}
+        for requirement in self.requirements:
+            node_id = requirement["node"]
+            if requirement["runtime"] == "r" and node_id.startswith("model:r:"):
+                name = node_id.removeprefix("model:r:")
+                controller_id = _r_controller_id(name)
+                if [node["node_id"] for node in groups.get(controller_id, [])] != [node_id]:
+                    raise ValueError("Named R controller does not match the approved node")
+                r_roles[controller_id] = name
+        if set(groups) != {PYTHON_CONTROLLER, *r_roles, *self.modules} or len(plan["variants"]) != 1:
             raise ValueError("Expected one fixed variant and exactly the approved mixed controllers")
         keys = {f'{n["node_id"]}.{b["input_name"]}' for nodes in groups.values() for n in nodes for b in n["data_bindings"]}
         first = next(iter(envelopes.values()))
@@ -399,10 +434,11 @@ class MixedProcessHost:
             raise ValueError("Expected one common bound population for all mixed inputs")
         source_ids = _check_data(cohort, {"x": first}, request is not None)
         graph = plan["graph_plan"]["graph"]
-        if self.modules and graph["edges"]:
+        if (self.modules or len(r_roles) > 1) and graph["edges"]:
             raise ValueError("Installed regressors require independent fixed models")
         data = cohort.to_dict()
-        trusted = {PYTHON_CONTROLLER: manifest_for_host(), R_CONTROLLER: r_regression_manifest()}
+        trusted = {PYTHON_CONTROLLER: manifest_for_host()}
+        trusted.update({key: r_regression_manifest(name=name) for key, name in r_roles.items()})
         adapters = {}
 
         def installation(node: Document) -> Document:
@@ -435,10 +471,12 @@ class MixedProcessHost:
         })
         prefix = controlled_python(spec["executable"], _component(spec, "python", "site-packages"))
         adapters[PYTHON_CONTROLLER] = _launcher(python, [*prefix, "nirs4all.pipeline.dagml.methods_process", config])
-        r = workdir / "r"
-        r.mkdir(mode=0o700)
-        payload = _r_payload(cohort, groups[R_CONTROLLER], graph, source_ids, plan["controller_manifests"][R_CONTROLLER])
-        adapters[R_CONTROLLER] = _launcher(r, _r_command(installation(groups[R_CONTROLLER][0]), r, self.core_cli, payload))
+        for controller, name in r_roles.items():
+            r = workdir / ("r" if name is None else f"r-{name}")
+            r.mkdir(mode=0o700)
+            nodes = groups[controller]
+            payload = _r_payload(cohort, nodes, graph, source_ids, plan["controller_manifests"][controller], trusted[controller])
+            adapters[controller] = _launcher(r, _r_command(installation(nodes[0]), r, self.core_cli, payload))
         if package is not None:
             files["trusted-controllers"] = [trusted[key] for key in sorted(trusted)]
         env = controlled_environment(workdir, 1)

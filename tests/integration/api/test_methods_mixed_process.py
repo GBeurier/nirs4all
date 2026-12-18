@@ -609,3 +609,36 @@ def test_fixed_request_binds_training_and_external_groups_without_fit(monkeypatc
     assert standalone["campaign"]["metadata"]["external_test_cohort_fingerprint"] is None
     with pytest.raises(ValueError, match="external test scope"):
         _training_inputs(standalone, cohort, dag_ml.project_training_request(standalone).to_dict()["plan"])
+
+
+def test_named_r_models_sign_independent_controllers(tmp_path: Path) -> None:
+    """Controller names bind logical nodes. Only local approval selects installations."""
+    from nirs4all.pipeline.dagml.mixed_process import MixedProcessHost, prepare_mixed_regression
+    from tests.integration.api.test_methods_multimodal_u07 import _model, example
+
+    model = _model(model__alpha=0.37, source_weights__image=0.9)
+    cohort = example.make_cohort(23)
+    alphas = {"reference": 1.1, "batch_2": 0.25}
+    request = prepare_mixed_regression(model, cohort, r_alpha=0.41, additional_r_alphas=alphas)
+    reversed_alphas = dict(reversed(list(alphas.items())))
+    assert request == prepare_mixed_regression(model, cohort, r_alpha=0.41, additional_r_alphas=reversed_alphas)
+    plan = dag_ml.project_training_request(request).to_dict()["plan"]
+    assert request["options"]["selection_output_id"] == "output:prediction"
+    assert len(request["options"]["outputs"]) == 4
+    for name, alpha in alphas.items():
+        node = plan["node_plans"][f"model:r:{name}"]
+        assert node["controller_id"] == f"{R_CONTROLLER}:{name}"
+        assert node["params"]["alpha"] == alpha
+        assert node["data_bindings"][0]["source_ids"] == plan["node_plans"][R_NODE]["data_bindings"][0]["source_ids"]
+    assert not hasattr(model, "native_pipeline_")
+    for bad in ("", "a/b", "x:y", "../other", "x\n", "R"):
+        with pytest.raises(ValueError, match="R model name"):
+            prepare_mixed_regression(model, cohort, r_alpha=0.41, additional_r_alphas={bad: 0.1})
+    with pytest.raises(ValueError, match="finite nonnegative"):
+        prepare_mixed_regression(model, cohort, r_alpha=0.41, additional_r_alphas={"invalid": float("nan")})
+    with pytest.raises(ValueError, match="independent"):
+        prepare_mixed_regression(model, cohort, r_alpha=0.41, additional_r_alphas=alphas, meta_alpha=0.33)
+    host = MixedProcessHost(tmp_path / "core", tmp_path / "dag", [], [], {f"{R_CONTROLLER}:reference": "substitute"})
+    with pytest.raises(ValueError, match="built-in controllers"):
+        host._start(tmp_path / "unexpected")
+    assert not (tmp_path / "unexpected").exists()

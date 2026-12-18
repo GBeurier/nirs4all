@@ -392,6 +392,33 @@ to its installed module in the host's `modules` argument. These two options
 are mutually exclusive. Neither option allows a recipe to select a local
 interpreter, path or module.
 
+To run two R versions in the same graph, prepare a second R distribution
+and add a named Ridge to the request. For example, start from the two
+requirements above and use the lock for `r_other` only on the new node.
+
+```python
+request = prepare_mixed_regression(
+    model, training_cohort, r_alpha=0.41, additional_r_alphas={"reference": 1.1},
+)
+requirements.append(dict(
+    node="model:r:reference", runtime="r",
+    lock_sha256=r_other["inventory"]["lock_sha256"],
+))
+host = MixedProcessHost(
+    Path(core_cli).resolve(), Path(dagml_cli).resolve(),
+    [python["installation"], r["installation"], r_other["installation"]],
+    requirements,
+)
+```
+
+Each name must match `[a-z][a-z0-9_]*` in full. It gives the model a
+distinct controller and an independent output such as `output:r:reference`.
+The lock determines which R installation runs it. Check the versions in
+the two inventories if different versions are required. The Python fusion
+output remains the selection objective. You can combine the named models
+with an installed Python regressor on another Python version. Nested
+stacking accepts only the original two base models.
+
 Choose fresh private paths without colons for the working directories.
 They contain data, states and lifecycle logs. The caller owns cleanup.
 While the DAG CLI is running, a cooperative SDK cancellation or
