@@ -964,6 +964,7 @@ def read_native_results(run_dir: str | Path) -> dict[str, Any]:
         result_metadata = json.loads(row.get("result_metadata") or "{}")
         if not isinstance(result_metadata, dict):
             raise ValueError("native prediction result_metadata must be a JSON object")
+        y_pred = _restore_array(row["y_pred"], row["y_pred_shape"])
         predictions.add_prediction(
             dataset_name=row["dataset"],
             config_name=row["config_name"],
@@ -984,7 +985,8 @@ def read_native_results(run_dir: str | Path) -> dict[str, Any]:
             ),
             weights=[float(w) for w in row["weights"]] if row["weights"] else None,
             y_true=_restore_array(row["y_true"], row["y_true_shape"]),
-            y_pred=_restore_array(row["y_pred"], row["y_pred_shape"]),
+            y_pred=y_pred,
+            n_samples=len(y_pred) if y_pred is not None else 0,
             y_proba=_restore_array(row["y_proba"], row["y_proba_shape"]),
             val_score=row["val_score"],
             test_score=row["test_score"],

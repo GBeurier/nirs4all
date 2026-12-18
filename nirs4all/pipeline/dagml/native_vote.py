@@ -147,11 +147,18 @@ def project_vote_evidence(result: Any, records: list[dict[str, Any]], identity: 
     entries = result.predictions.iter_entries()
     scores = [next(entry["val_score"] for entry in entries if str(entry["fold_id"]) == fold and entry["partition"] == "val") for fold in folds]
     weights = EnsembleUtils._scores_to_weights(np.asarray(scores), higher_is_better=True) if scores else None  # noqa: SLF001 - same owner as historical fold ensembles
-    for label in ("avg", "w_avg"):
-        for part, evidence_part in (("val", "val"), ("train", "ensemble_train"), ("test", "test")):
-            matching = [indexed[(fold, evidence_part)] for fold in folds if (fold, evidence_part) in indexed]
-            if matching:
-                indexed[(label, part)] = _ensemble_record(matching, weights if label == "w_avg" else None, classes, oof=part == "val")
+    for part, evidence_part in (("val", "val"), ("train", "ensemble_train"), ("test", "test")):
+        matching = [indexed[(fold, evidence_part)] for fold in folds if (fold, evidence_part) in indexed]
+        if not matching:
+            continue
+        if part == "val":
+            # DAG-ML scores each validation identity once. Overlapping folds
+            # have no one-to-one probability sidecar for that native block.
+            ids = [sample for record in matching for sample in record["sample_ids"]]
+            if len(set(ids)) != len(ids):
+                continue
+        for label in ("avg", "w_avg"):
+            indexed[(label, part)] = _ensemble_record(matching, weights if label == "w_avg" else None, classes, oof=part == "val")
     for entry in entries:
         key = (str(entry["fold_id"]), entry["partition"])
         record = indexed.get(key)

@@ -338,8 +338,9 @@ def _scores_to_run_result(
     retain their native identities and metrics. ``results`` or
     ``results_by_variant`` provide the matching sample arrays when available.
 
-    Overlapping validation folds use DAG-ML's sample-level OOF aggregation:
-    average each physical sample's predictions first, then score unique samples.
+    For overlapping validation folds, DAG-ML reduces the held-out predictions
+    for each physical sample before scoring it once. Classification can use
+    a vote over class labels instead of a numeric mean.
     This differs from legacy's concatenation, which weights repeated samples
     multiple times. Held-out test fold and ensemble reports are projected when
     DAG-ML emits them; their scores remain native.
@@ -679,7 +680,8 @@ def _scores_to_run_result(
             avg_train = average_report("train", "avg")
             avg_test = average_report("test", "avg")
             avg_blocks = {"train": avg_train, "val": avg, "test": avg_test}
-            avg_provenance = {"val": {"partition": "validation", "fold_id": "avg", "variant_id": avg_variant_id, "purpose": "measurement", "aggregation": "mean_prediction_per_sample"}}
+            oof_aggregation = "mean_prediction_per_sample" if task_type == "regression" else "oof_prediction_per_sample"
+            avg_provenance = {"val": {"partition": "validation", "fold_id": "avg", "variant_id": avg_variant_id, "purpose": "measurement", "aggregation": oof_aggregation}}
             if avg_train is not None:
                 avg_provenance["train"] = {"partition": "train", "fold_id": "avg", "variant_id": variant_id, "purpose": "measurement", "aggregation": "mean_prediction_per_training_sample"}
             if avg_test is not None:
@@ -704,9 +706,8 @@ def _scores_to_run_result(
                     arrays=_row_arrays(variant_id, "train", "w_avg"),
                     score_provenance={"train": {"partition": "train", "fold_id": "w_avg", "variant_id": variant_id, "purpose": "measurement", "aggregation": "validation_weighted_mean_prediction_per_training_sample"}})
             if weighted_val is not None or weighted_train is not None or weighted_test is not None:
-                # Legacy's weighted ensemble retains the same OOF validation
-                # predictions as `avg`: each sample is predicted only by its
-                # held-out fold, so weights cannot change that measurement.
+                # When only train/test ensembles are weighted, the validation
+                # row retains the native OOF block and score from `avg`.
                 add("w_avg", "val", {"train": weighted_train, "val": weighted_val or avg, "test": weighted_test}, row_config_name=variant_config_name, row_model_name=variant_model_name,
                     arrays=_row_arrays(variant_id, "validation", "w_avg") or _row_arrays(variant_id, "validation", "avg"),
                     score_provenance={"val": {"partition": "validation", "fold_id": "w_avg" if weighted_val is not None else "avg", "variant_id": avg_variant_id, "purpose": "measurement", "aggregation": "same_oof_as_avg"}})

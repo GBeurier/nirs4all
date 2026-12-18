@@ -129,8 +129,16 @@ For classification tasks, the primary metric is **balanced accuracy**
 
 | Score | Definition |
 |-------|-----------|
-| **CV balanced accuracy** | Pooled OOF balanced accuracy: concatenate all OOF predictions and compute `balanced_accuracy_score(y_true, y_pred)` |
+| **CV balanced accuracy** | `balanced_accuracy_score(y_true, y_pred)` on the pooled OOF predictions |
 | **Test balanced accuracy** | Balanced accuracy on held-out test set after refit |
+
+With disjoint validation folds, pooling is equivalent to concatenating the
+fold predictions. If a sample appears in several validation folds, DAG-ML
+scores it once in the pooled validation rows (`avg` and `w_avg`). When
+only class labels are available to DAG-ML, it votes across that sample's
+held-out predictions. In the repetition profile, `aggregate_method="vote"`
+keeps these validation rows aligned with their scores. Inspect the individual
+fold rows for each occurrence and its probabilities, when available.
 
 Supported classification metrics: `balanced_accuracy`, `accuracy`, `f1_score`,
 `precision`, `recall`, `roc_auc`, `cohen_kappa`, `matthews_corrcoef`,
