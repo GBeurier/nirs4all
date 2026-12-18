@@ -3,7 +3,8 @@
 Enable with NIRS4ALL_REQUIRE_MIXED_PROCESS=1 on POSIX. Provide N4A_DAGML_CLI,
 RSCRIPT, R_LIBS_USER (installed nirs4all with external test support),
 NIRS4ALL_CORE_CLI, N4M_LIBRARY_PATH and N4M_LIB_PATH. Use matching CPU bindings.
-The managed interruption test uses NIRS4ALL_MIXED_RUNTIMES independently.
+The managed tests accept NIRS4ALL_MIXED_RUNTIMES, a local JSON file with
+Core preparation responses under python, r and optionally r_reference.
 """
 
 from __future__ import annotations
@@ -336,13 +337,17 @@ def _cold_replay(tmp_path: Path, site: Path, request: Document, capture: Documen
         "request": replay, "package": package, "envelopes": envelopes, "trusted-controllers": trusted,
     }, extra=extra)
     assert len(fresh.sample_ids) == 12 and set(fresh.sample_ids).isdisjoint(train + test)
+    return fresh, _prediction_values(loaded, fresh)
+
+
+def _prediction_values(loaded: Document, fresh: MultimodalDataset) -> Document:
     values = {}
     for output in loaded["outputs"]:
         block, = output["predictions"]
         by_id = dict(zip(block["sample_ids"], block["values"], strict=True))
         assert len(by_id) == len(block["sample_ids"]) == 12
         values[block["producer_node"]] = np.asarray([by_id[key] for key in fresh.sample_ids]).ravel()
-    return fresh, values
+    return values
 
 
 @pytest.mark.skipif(os.name != "posix", reason="requires POSIX process groups")
@@ -642,3 +647,59 @@ def test_named_r_models_sign_independent_controllers(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="built-in controllers"):
         host._start(tmp_path / "unexpected")
     assert not (tmp_path / "unexpected").exists()
+
+
+@pytest.mark.skipif("NIRS4ALL_MIXED_RUNTIMES" not in os.environ, reason="requires approved Core provider installations")
+def test_independent_r_installations_replay_by_node(tmp_path: Path) -> None:
+    """Two locked R distributions can share a DAG but cannot share a controller."""
+    from nirs4all_core import native_workspace
+    from sklearn.linear_model import Ridge
+    from sklearn.pipeline import make_pipeline
+    from sklearn.preprocessing import StandardScaler
+
+    from nirs4all.pipeline.dagml.mixed_process import MixedProcessHost, prepare_mixed_regression
+    from tests.integration.api.test_methods_multimodal_u07 import _model, example
+
+    providers = json.loads(Path(os.environ["NIRS4ALL_MIXED_RUNTIMES"]).read_bytes())
+    if "r_reference" not in providers:
+        pytest.skip("requires a second approved R distribution")
+    keys = ("python", "r", "r_reference")
+    installations = [providers[key]["installation"] for key in reversed(keys)]
+    locks = [providers[key]["inventory"]["lock_sha256"] for key in keys]
+    assert len(set(locks)) == 3
+    model = _model(model__alpha=0.37, source_weights__image=0.9)
+    cohort = example.make_cohort(23)
+    request = prepare_mixed_regression(model, cohort, r_alpha=0.41, additional_r_alphas={"reference": 1.1})
+    py_node = request["graph"]["nodes"][0]["id"]
+    named = "model:r:reference"
+    core = Path(os.environ["NIRS4ALL_CORE_CLI"])
+    project = tmp_path.resolve() / "project"
+    created = native_workspace(project, "create", cli=core, project_id="two-r")
+
+    def host(last_node: str) -> MixedProcessHost:
+        requirements = [
+            {"node": node, "runtime": runtime, "lock_sha256": lock}
+            for node, runtime, lock in zip((py_node, R_NODE, last_node), ("python", "r", "r"), locks, strict=True)
+        ]
+        return MixedProcessHost(core, dagml_cli_path(), installations, requirements)
+
+    stack = prepare_mixed_regression(model, cohort, r_alpha=0.41, meta_alpha=1.1)
+    with pytest.raises(RuntimeError, match="conflicting_controller_installations"):
+        host(META).train(project, expected_revision=created["revision"], workdir=project.parent / "conflict",
+                         name="invalid", request=stack, cohort=cohort)
+    saved = host(named).train(project, expected_revision=created["revision"], workdir=project.parent / "fit",
+                              name="independent", request=request, cohort=cohort)
+    fresh = example.make_cohort(31, prediction=True)
+    replay = project.parent / "replay"
+    loaded = host(named).predict(project, expected_revision=saved["revision"], workdir=replay, run_id=saved["result"]["run_id"],
+                                 package_sha256=saved["result"]["sha256"], cohort=fresh)
+    actual = _prediction_values(loaded, fresh)
+    train = cohort.take(request["campaign"]["split_invocation"]["fold_set"]["sample_ids"])
+    for node, folder, alpha in ((R_NODE, "r", 0.41), (named, "r-reference", 1.1)):
+        events = [json.loads(line) for line in (replay / folder / "role/lifecycle.jsonl").read_text().splitlines()]
+        assert [e["operation"] for e in events] == ["hydrate", "PREDICT", "dispose", "release"]
+        assert {e["node_id"] for e in events} == {node}
+        fitted = make_pipeline(StandardScaler(), Ridge(alpha=alpha)).fit(train.sources["nir"].values, train.y)
+        expected = fitted.predict(fresh.sources["nir"].values)
+        np.testing.assert_allclose(actual[node], expected.ravel(), rtol=0, atol=1e-10)
+    assert not np.allclose(actual[R_NODE], actual[named])
