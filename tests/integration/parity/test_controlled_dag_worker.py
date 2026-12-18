@@ -166,8 +166,9 @@ def test_controlled_cv_and_cold_replay(tmp_path: Path, monkeypatch: pytest.Monke
         cwd=cold, env=controlled_environment(cold, 1), capture_output=True, text=True, timeout=90,
     )
     assert replay.returncode == 0, replay.stderr
-    oracle = Ridge(alpha=2.0).fit(features, dataset.y({"sample": train})).predict(new)
-    np.testing.assert_allclose(np.load(cold / "values.npy"), oracle.ravel(), rtol=2e-5, atol=2e-5)
+    # SpectroDataset materializes this cohort at the source's float32 precision.
+    oracle = Ridge(alpha=2.0).fit(features, dataset.y({"sample": train})).predict(new.astype(features.dtype))
+    np.testing.assert_allclose(np.load(cold / "values.npy"), oracle.ravel(), rtol=1e-6, atol=1e-6)
     assert len((site / "fits.jsonl").read_text().splitlines()) == len(fits)
 
     full = run_refit_phase_cli(
