@@ -78,6 +78,27 @@ def test_manual_dispatch_is_guarded_and_registry_publication_is_verified() -> No
     )
 
 
+@pytest.mark.parametrize(("version", "expected"), [("1.8.0", 1), ("1.7.0", 0), ("1.8.0rc1", 0)])
+def test_release_build_checks_final_citations_even_on_dry_runs(tmp_path: Path, version: str, expected: int) -> None:
+    steps = _load_workflow()["jobs"]["build"]["steps"]
+    names = [step.get("name") for step in steps]
+    gate = names.index("Verify final release citations")
+    assert gate < names.index("Build the qualified distributions")
+    assert "if" not in steps[gate]
+
+    (tmp_path / "scripts").mkdir()
+    checker = "scripts/check_doc_metadata.py"
+    (tmp_path / checker).write_bytes((PYPROJECT_PATH.parent / checker).read_bytes())
+    (tmp_path / "nirs4all").mkdir()
+    (tmp_path / "nirs4all/__init__.py").write_text(f'__version__ = "{version}"\n')
+    (tmp_path / ".zenodo.json").write_text('{"title": "nirs4all", "version": "1.7.0"}')
+    (tmp_path / "Dockerfile").write_text("FROM python:3.11\n")
+    result = subprocess.run(["bash", "-ec", steps[gate]["run"]], cwd=tmp_path, text=True, capture_output=True, timeout=10)
+    assert result.returncode == expected, result.stdout + result.stderr
+    if expected:
+        assert ".zenodo.json" in result.stdout
+
+
 def test_release_metadata_closes_the_published_v1_stack_and_legal_files() -> None:
     """The base wheel owns Studio's full V1 runtime and dual-license notices."""
 

@@ -118,6 +118,15 @@ jobs:
           exit 1
         fi
         echo "Version verified: $PKG_VERSION"
+    - name: Verify final release citations
+      shell: bash
+      run: |
+        python - <<'PY'
+        from scripts import check_doc_metadata
+
+        if check_doc_metadata.FINAL_VERSION.fullmatch(check_doc_metadata.package_version()):
+            raise SystemExit(check_doc_metadata.main())
+        PY
     - name: Build the qualified distributions
       shell: bash
       run: |
