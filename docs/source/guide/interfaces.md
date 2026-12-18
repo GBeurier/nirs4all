@@ -56,7 +56,7 @@ See {doc}`/reference/public_interfaces` for the nirs4all Python functions and th
 (native-runtime-setup)=
 ## Native runtime setup
 
-The Python SDK 1.8 series uses Core 0.9, DAG-ML 0.11, DAG-ML Data 0.3,
+The Python SDK 1.8 series uses Core 0.9, DAG-ML 0.12, DAG-ML Data 0.3,
 IO 0.6, Formats 0.5 and Methods 1.10. Installing `nirs4all` brings in these
 Python dependencies, including `nirs4all-methods` (import `n4m`) and `pls4all`.
 
@@ -82,7 +82,7 @@ use a current stable Rust toolchain.
 
 ```bash
 cargo install nirs4all --version '~0.9' --locked --bin nirs4all-core-archive
-cargo install dag-ml-cli --version '~0.11' --locked
+cargo install dag-ml-cli --version '~0.12' --locked
 ```
 
 With Cargo's bin directory on `PATH`, check `nirs4all-core-archive workspace-capabilities`

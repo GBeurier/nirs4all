@@ -11,8 +11,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Multimodal execution and result fidelity
 
-- Use Core 0.9 and DAG-ML 0.11 with IO 0.6, Formats 0.5 and Methods 1.10.
+- Use Core 0.9 and DAG-ML 0.12 with IO 0.6, Formats 0.5 and Methods 1.10.
   The SDK exports `run_multimodal` and `NativeMultimodal` from Core.
+- For overlapping validation folds without class probabilities, DAG-ML
+  combines class predictions by vote for each sample. This can change
+  validation scores and the selected classifier.
 - Multimodal projections preserve masked targets as NaN. Use the recorded
   masks when computing statistics. Class labels and probabilities have
   separate roles. Historical exports with zero-filled missing targets

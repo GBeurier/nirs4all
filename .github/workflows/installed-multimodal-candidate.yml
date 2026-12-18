@@ -10,7 +10,7 @@ name: Installed multimodal package build
       dag_ref:
         description: DAG-ML commit to qualify
         required: true
-        default: 47d32f9a59cfafd9fe849a55ab7a0e1e8ffa6173
+        default: 6fea2fed4f415a9fa953e9219648ca652ce53b2c
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
@@ -30,7 +30,7 @@ jobs:
     - uses: actions/checkout@v7
       with:
         repository: GBeurier/dag-ml
-        ref: ${{ inputs.dag_ref || '47d32f9a59cfafd9fe849a55ab7a0e1e8ffa6173' }}
+        ref: ${{ inputs.dag_ref || '6fea2fed4f415a9fa953e9219648ca652ce53b2c' }}
         path: candidate-dag
     - uses: actions/setup-python@v7
       with:
