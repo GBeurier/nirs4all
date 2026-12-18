@@ -126,6 +126,37 @@ def _shape_to_list(arr: np.ndarray | None) -> list[int] | None:
     return list(arr.shape)
 
 
+def _unique_metadata_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    """Reject duplicate keys at any depth before migration can lose a value."""
+    obj = dict(pairs)
+    if len(obj) != len(pairs):
+        raise ValueError("Duplicate metadata key")
+    return obj
+
+
+def _read_metadata(row: dict[str, Any], field: str, *, strict: bool) -> Any:
+    raw = row.get(field)
+    if raw is None:
+        return {}
+    if not strict:
+        if isinstance(raw, str):
+            with contextlib.suppress(json.JSONDecodeError, TypeError):
+                return json.loads(raw)
+        return {}
+
+    # The writer accepts NumPy values, including NaN in per-sample metadata.
+    # Keep that representation while enforcing the object contract on reload.
+    try:
+        if not isinstance(raw, str):
+            raise TypeError("Expected text")
+        obj = json.loads(raw, object_pairs_hook=_unique_metadata_object)
+        if not isinstance(obj, dict):
+            raise ValueError("Expected a JSON object")
+        return obj
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"Invalid {field} for prediction {row['prediction_id']!r}: {exc}") from exc
+
+
 def _align_to_schema(table: pa.Table, target_schema: pa.Schema) -> pa.Table:
     """Align a table to the target schema, adding missing columns (as null) and dropping extra ones."""
     columns = []
@@ -504,6 +535,11 @@ class ArrayStore:
             if df.is_empty():
                 continue
 
+            if strict:
+                # Match compaction. Appends replace an ID and SQLite already
+                # identifies the live rows, even with a pending stale tombstone.
+                df = df.unique(subset=["prediction_id"], keep="last", maintain_order=True)
+
             for row in df.iter_rows(named=True):
                 pid = row["prediction_id"]
                 if strict and row.get("dataset_name") != dataset_name:
@@ -513,30 +549,21 @@ class ArrayStore:
                 for field in ("y_true", "y_pred"):
                     arrays[field] = decode_target_array(row, field)
 
-                for field in ("y_proba", "weights"):
+                for field in ("y_proba", "weights", "X", "spectra"):
                     val = row.get(field)
-                    if val is not None:
-                        arrays[field] = np.array(val, dtype=np.float64)
-                    else:
-                        arrays[field] = None
-
-                # Reconstruct y_proba shape if available
-                if arrays["y_proba"] is not None:
-                    shape = row.get("y_proba_shape")
-                    if shape is not None and len(shape) > 1:
+                    values = np.array(val, dtype=np.float64) if val is not None else None
+                    shape = row.get(f"{field}_shape") if field != "weights" else None
+                    if strict and shape is not None:
+                        try:
+                            if values is None or not isinstance(shape, list) or not shape or any(type(d) is not int or d < 0 for d in shape):
+                                raise ValueError("Expected data with explicit array dimensions")
+                            values = values.reshape(shape)
+                        except ValueError as exc:
+                            raise ValueError(f"Invalid {field}_shape for prediction {pid!r}") from exc
+                    elif values is not None and shape is not None and len(shape) > 1:
                         with contextlib.suppress(ValueError):
-                            arrays["y_proba"] = arrays["y_proba"].reshape(shape)
-
-                for field, shape_field in (("X", "X_shape"), ("spectra", "spectra_shape")):
-                    val = row.get(field)
-                    if val is not None:
-                        arrays[field] = np.array(val, dtype=np.float64)
-                        shape = row.get(shape_field)
-                        if shape is not None and len(shape) > 1:
-                            with contextlib.suppress(ValueError):
-                                arrays[field] = arrays[field].reshape(shape)
-                    else:
-                        arrays[field] = None
+                            values = values.reshape(shape)
+                    arrays[field] = values
 
                 val = row.get("sample_indices")
                 if val is not None:
@@ -544,24 +571,8 @@ class ArrayStore:
                 else:
                     arrays["sample_indices"] = None
 
-                # Deserialize per-sample metadata from JSON
-                raw_meta = row.get("sample_metadata")
-                if raw_meta is not None and isinstance(raw_meta, str):
-                    try:
-                        arrays["sample_metadata"] = json.loads(raw_meta)
-                    except (json.JSONDecodeError, TypeError):
-                        arrays["sample_metadata"] = {}
-                else:
-                    arrays["sample_metadata"] = {}
-
-                raw_result_metadata = row.get("result_metadata")
-                if raw_result_metadata is not None and isinstance(raw_result_metadata, str):
-                    try:
-                        arrays["result_metadata"] = json.loads(raw_result_metadata)
-                    except (json.JSONDecodeError, TypeError):
-                        arrays["result_metadata"] = {}
-                else:
-                    arrays["result_metadata"] = {}
+                for field in ("sample_metadata", "result_metadata"):
+                    arrays[field] = _read_metadata(row, field, strict=strict)
 
                 result[pid] = arrays
                 id_set.discard(pid)

@@ -2537,7 +2537,7 @@ class WorkspaceStore:
                             continue
                         raise ValueError(f"Missing prediction arrays for {prediction_id!r} in dataset {dataset!r}")
                     arrays = batch[prediction_id]
-                    for field in ("y_pred", "y_true", "sample_indices", "weights", "y_proba"):
+                    for field in ("y_pred", "y_true", "sample_indices", "weights", "y_proba", "X", "spectra"):
                         values = arrays[field]
                         if values is None and field != "y_pred":
                             continue

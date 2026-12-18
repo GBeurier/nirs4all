@@ -923,7 +923,10 @@ def test_migration_arrays_require_exact_metadata_only_ids(tmp_path: Path) -> Non
         WorkspaceStore._qualify_migration_arrays(workspace, metadata_only_ids={missing, "typo"})
 
 
-@pytest.mark.parametrize(("field", "values"), [("y_pred", None), ("y_pred", np.zeros(99)), ("sample_indices", np.arange(99))])
+@pytest.mark.parametrize(("field", "values"), [
+    ("y_pred", None), ("y_pred", np.zeros(99)), ("sample_indices", np.arange(99)),
+    ("X", np.zeros((50, 2))), ("spectra", np.zeros((99, 2, 3))),
+])
 def test_migration_arrays_refuse_invalid_present_rows(tmp_path: Path, field: str, values: np.ndarray | None) -> None:
     """An exception for missing arrays must never bypass validation of a present row."""
     with _make_store(tmp_path) as store:
@@ -933,6 +936,57 @@ def test_migration_arrays_refuse_invalid_present_rows(tmp_path: Path, field: str
         store.array_store.save_batch([row])
     with pytest.raises(ValueError, match=f"Invalid {field}.*{prediction_id}"):
         WorkspaceStore._qualify_migration_arrays(tmp_path / "workspace", metadata_only_ids={prediction_id})
+
+
+@pytest.mark.parametrize(("field", "corrupt", "ordinary"), [
+    ("y_proba_shape", [100, 2], (100,)),
+    ("y_proba_shape", [99], (100,)),
+    ("X_shape", [100, 3], (200,)),
+    ("spectra_shape", [100, -1], (100, 2)),
+    ("sample_metadata", "{invalid", {}),
+    ("sample_metadata", '["not an object"]', ["not an object"]),
+    ("result_metadata", "null", None),
+    ("result_metadata", '{"nested":{"a":1,"a":2}}', {"nested": {"a": 2}}),
+])
+def test_migration_arrays_validate_only_latest_upsert(tmp_path: Path, field: str, corrupt: object, ordinary: object) -> None:
+    """A damaged replacement must fail even when ordinary reads recover a usable value."""
+    with _make_store(tmp_path) as store:
+        pid = _create_full_run(store)["pred_id"]
+        arrays = store.array_store
+        arrays.save_batch([{
+            "prediction_id": pid, "dataset_name": "wheat", "y_pred": np.ones(100),
+            "y_proba": np.ones(100), "X": np.ones((100, 2)), "spectra": np.ones((100, 2)),
+        }])
+    path = arrays.arrays_dir / "wheat.parquet"
+    original = pl.read_parquet(path)
+    damaged = original.with_columns(pl.lit(corrupt, dtype=original.schema[field]).alias(field))
+    pl.concat([original, damaged]).write_parquet(path)
+    loaded = arrays.load_single(pid, dataset_name="wheat")
+    assert loaded is not None
+    value = loaded[field.removesuffix("_shape")].shape if field.endswith("_shape") else loaded[field]
+    assert value == ordinary
+    with pytest.raises(ValueError, match=f"Invalid {field}.*{pid}"):
+        WorkspaceStore._qualify_migration_arrays(tmp_path / "workspace", metadata_only_ids={pid})
+
+    pl.concat([damaged, original]).write_parquet(path)
+    assert WorkspaceStore._qualify_migration_arrays(tmp_path / "workspace") == 1
+
+
+def test_migration_arrays_preserve_live_tombstone_and_missing_values(tmp_path: Path) -> None:
+    """A live ID wins over a stale tombstone without compacting the source."""
+    with _make_store(tmp_path) as store:
+        pid = _create_full_run(store)["pred_id"]
+        store.array_store.save_batch([{
+            "prediction_id": pid, "dataset_name": "wheat", "y_pred": np.ones((100, 2)),
+            "y_true": np.full((100, 2), np.nan), "spectra": np.ones((100, 2, 5)),
+            "sample_metadata": {"group": ["A"] * 100, "temperature": [np.nan] * 100},
+            "result_metadata": {"target_names": ["a", "b"], "target_mask": [[False, False]] * 100},
+        }])
+        store.array_store.delete_batch({pid})
+        tombstones = store.array_store.arrays_dir / "_tombstones.json"
+    before = tombstones.read_bytes()
+    assert WorkspaceStore._qualify_migration_arrays(tmp_path / "workspace") == 1
+    assert tombstones.read_bytes() == before
 
 
 def test_migration_arrays_require_dataset_identity(tmp_path: Path) -> None:
