@@ -348,7 +348,8 @@ def test_partial_truth_keeps_ordered_masks_in_direct_and_aggregate_rows() -> Non
         ("predictions", {"sample_ids": ["a", "b"]}),
         ("aggregated_predictions", {"level": "sample", "unit_ids": units[::-1]}),
     ]:
-        frame = {key: [{**block, **fields}], "regression_targets": [target]}
+        direct = {**target, "unit_ids": units[::-1], "values": [[0.0], [777.0]], "validity_masks": [[True], [False]]}
+        frame = {key: [{**block, **fields}], "regression_targets": [direct if key == "predictions" else target]}
         with _scores_to_run_result({"reports": [report]}, "dataset", "model", producer="model", results=[frame], identity=identity) as result:
             row, = result.predictions.filter_predictions(fold_id="0", partition="val", load_arrays=True)
             np.testing.assert_array_equal(row["y_true"], [0.0, np.nan])

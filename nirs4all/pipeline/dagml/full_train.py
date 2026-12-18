@@ -31,7 +31,7 @@ from .public_normalization import normalize_model_steps
 from .raw_training_lowerer import _array_content_fingerprint
 from .resolver import MaterializationResolver
 from .resources import current_execution_resources
-from .result import _index_sample_blocks
+from .result import _index_sample_blocks, _project_truth
 from .steps import _apply_model_params, _assert_supported_operators, _model_name, _split_pipeline
 
 
@@ -685,7 +685,8 @@ def _project_full_train(
             target_ids = [unit["id"] for unit in target["unit_ids"]]
             if ids != target_ids:
                 raise ValueError("full-training prediction/target identities disagree")
-            y_pred, y_true = np.asarray(block["values"], dtype=float), np.asarray(target["values"], dtype=float)
+            y_pred = np.asarray(block["values"], dtype=float)
+            y_true, target_metadata = _project_truth(block, target, task_type)
             predictions.add_prediction(
                 dataset_name=dataset_name, config_name=config_name, model_name=current_name,
                 fold_id="final", refit_context="full_train", partition=partition,
@@ -694,9 +695,12 @@ def _project_full_train(
                 test_score=blocks.get("test", {}).get(metric),
                 sample_indices=[identity.to_int(sample_id) for sample_id in ids],
                 metadata={"physical_sample_id": list(ids)},
-                result_metadata={"evaluation": dict(evaluation), "native_partition": native_partition},
+                result_metadata={"evaluation": dict(evaluation), "native_partition": native_partition, "dagml_projection": {
+                    "schema": "nirs4all.dagml-result-projection.v1", "config_name": config_name,
+                    "producer_node": current_id, "role": "refit", **target_metadata,
+                }},
                 y_pred=y_pred.ravel() if y_pred.shape[1] == 1 else y_pred,
-                y_true=y_true.ravel() if y_true.shape[1] == 1 else y_true,
+                y_true=y_true,
                 n_samples=len(ids),
             )
     predictions.flush()

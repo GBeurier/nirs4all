@@ -97,10 +97,10 @@ def _index_sample_blocks(results: list[dict[str, Any]] | None) -> dict[tuple[str
             if block.get("producer_port") == "proba":
                 continue
             target = next(direct_targets, None)
-            if target is not None and target.get("level") == "sample":
-                target = _id_matched_sample_target(block["sample_ids"], [target])
-                if target is None:
-                    raise ValueError("Prediction and target sample IDs do not match")
+            # Direct blocks are paired by the producer. Only aggregated
+            # views allow a separate ordering of the same sample IDs.
+            if target is not None and target.get("level") == "sample" and block["sample_ids"] != [unit["id"] for unit in target["unit_ids"]]:
+                raise ValueError("Prediction and target sample IDs do not match in order")
             index[(block["producer_node"], block["partition"], block.get("fold_id"))] = (block, target)
         # Sample-level aggregated blocks fill the AGGREGATED rows under the same key — but never clobber a
         # `predictions` block (the direct per-fold-val / refit final-test blocks WIN their key). Normalize
@@ -168,6 +168,30 @@ def _id_matched_sample_target(unit_ids: list[str], sample_targets: list[dict[str
                 aligned[field] = [target[field][i] for i in order]
         return aligned
     return None
+
+
+def _project_truth(block: dict[str, Any], target: dict[str, Any], task_type: str) -> tuple[np.ndarray, dict[str, Any]]:
+    """Project aligned native truth without exposing hidden labels to SDK consumers."""
+    y_true = np.asarray(target["values"], dtype=float)
+    names = target.get("target_names")
+    target_metadata: dict[str, Any] = {}
+    if names is not None:
+        if names != block.get("target_names") or len(names) != (y_true.shape[1] if y_true.ndim == 2 else 1):
+            raise ValueError("Prediction and target names or widths do not match")
+        target_metadata["target_names"] = list(names)
+    if target.get("validity_masks") is not None:
+        mask = np.asarray(target["validity_masks"])
+        if mask.dtype != np.bool_ or mask.shape != y_true.shape:
+            raise ValueError("Target validity_masks must be boolean and match the truth shape")
+        if not mask.all():
+            if task_type != "regression":
+                raise ValueError("Partial target projection requires regression")
+            # The DAG wire uses finite placeholders. Exposing them as observed
+            # truth would silently change metrics computed from SDK arrays.
+            y_true = np.where(mask, y_true, np.nan)
+        target_metadata["validity_masks"] = (mask.ravel() if mask.ndim == 2 and mask.shape[1] == 1 else mask).tolist()
+    y_true = y_true.ravel() if y_true.ndim == 2 and y_true.shape[1] == 1 else y_true
+    return y_true, target_metadata
 
 
 def _legacy_fold_id(native_fold_id: str) -> str:
@@ -492,25 +516,7 @@ def _scores_to_run_result(
         y_pred = y_pred.ravel() if y_pred.ndim == 2 and y_pred.shape[1] == 1 else y_pred
         if target is None:
             return None
-        y_true = np.asarray(target["values"], dtype=float)
-        names = target.get("target_names")
-        target_metadata: dict[str, Any] = {}
-        if names is not None:
-            if names != block.get("target_names") or len(names) != (y_true.shape[1] if y_true.ndim == 2 else 1):
-                raise ValueError("Prediction and target names or widths do not match")
-            target_metadata["target_names"] = list(names)
-        if target.get("validity_masks") is not None:
-            mask = np.asarray(target["validity_masks"])
-            if mask.dtype != np.bool_ or mask.shape != y_true.shape:
-                raise ValueError("Target validity_masks must be boolean and match the truth shape")
-            if not mask.all():
-                if task_type != "regression" or classification_vocabulary is not None:
-                    raise ValueError("Partial target projection requires regression")
-                # The DAG wire uses finite placeholders. Exposing them as observed
-                # truth would silently change metrics computed from SDK arrays.
-                y_true = np.where(mask, y_true, np.nan)
-            target_metadata["validity_masks"] = (mask.ravel() if mask.ndim == 2 and mask.shape[1] == 1 else mask).tolist()
-        y_true = y_true.ravel() if y_true.ndim == 2 and y_true.shape[1] == 1 else y_true
+        y_true, target_metadata = _project_truth(block, target, task_type)
         if classification_vocabulary is not None:
             from .methods_classification import decode_labels
 

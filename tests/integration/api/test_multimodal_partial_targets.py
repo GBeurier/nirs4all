@@ -325,7 +325,8 @@ def test_resuming_changed_partial_target_contract_is_refused_before_fit(mutation
     assert checkpoint.read_bytes() == before
 
 
-def test_partial_target_predictions_survive_native_results_roundtrip(tmp_path: Path) -> None:
+@pytest.mark.parametrize("cross_validation", [True, False])
+def test_partial_target_predictions_survive_native_results_roundtrip(tmp_path: Path, cross_validation: bool) -> None:
     """Preserve both target names and missing cells through the SDK compatibility rows."""
     import polars as pl
 
@@ -333,7 +334,14 @@ def test_partial_target_predictions_survive_native_results_roundtrip(tmp_path: P
 
     cohort = _partial_cohort()
     positions = {key: i for i, key in enumerate(cohort.sample_ids)}
-    with _run(cohort, tmp_path / "training") as result:
+    if cross_validation:
+        fitted = _run(cohort, tmp_path / "training")
+    else:
+        fitted = nirs4all.run(
+            [{"model": _model().set_params(target_policy="per_target")}], cohort, engine="dag-ml",
+            workspace_path=tmp_path / "training", save_charts=False, refit=True, save_artifacts=True, verbose=0,
+        )
+    with fitted as result:
         run_dir = write_native_results(result, result._dagml_score_set, tmp_path / "native")
         stored = pl.read_parquet(run_dir / "predictions.parquet").filter(pl.col("arrays_present"))
         assert stored.height > 0
