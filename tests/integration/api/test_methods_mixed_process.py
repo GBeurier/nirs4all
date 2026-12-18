@@ -15,7 +15,9 @@ import shutil
 import subprocess
 import sys
 import sysconfig
+import time
 from copy import deepcopy
+from functools import partial
 from pathlib import Path
 from textwrap import dedent
 from typing import Any
@@ -29,6 +31,7 @@ from nirs4all_io import MultimodalDataset, TensorSource
 import nirs4all
 from nirs4all.data.multimodal import MultimodalSpectroDataset
 from nirs4all.pipeline.dagml._model_process import InstalledModel
+from nirs4all.pipeline.dagml.cancellation import SHOULD_STOP, DagRunCancelled
 from nirs4all.pipeline.dagml.identity import mint_identity
 from nirs4all.pipeline.dagml.raw_replay_lowerer import _source_outcome_fingerprint
 from nirs4all.pipeline.dagml.raw_training_lowerer import _data_contracts_from_campaign, _training_influence_manifest
@@ -342,11 +345,59 @@ def _cold_replay(tmp_path: Path, site: Path, request: Document, capture: Documen
     return fresh, values
 
 
-def _interrupt_refit(interpreter: str, worker_site: Path) -> list[str]:
-    """Exit only this worker after native fit, before REFIT can return a predictor."""
+@pytest.mark.skipif(os.name != "posix", reason="requires POSIX process groups")
+@pytest.mark.parametrize("interrupt", [False, True])
+def test_host_cancellation_stops_worker_tree(tmp_path: Path, interrupt: bool) -> None:
+    """Keep the worker lock held until even its uncooperative child exits."""
+    import fcntl
+
+    from nirs4all.pipeline.dagml.mixed_process import _run_dag
+
+    script = dedent("""
+        import fcntl, os, signal, time
+        from pathlib import Path
+        if os.fork():
+            os.wait()
+        else:
+            with open("worker.lock", "w") as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX)
+                if os.fork():
+                    os.wait()
+                else:
+                    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+                    Path("ready").touch()
+                    time.sleep(3)
+    """)
+
+    def stop() -> bool:
+        if not (tmp_path / "ready").exists():
+            return False
+        if interrupt:
+            raise KeyboardInterrupt
+        return True
+
+    token = SHOULD_STOP.set(stop)
+    try:
+        with pytest.raises(KeyboardInterrupt if interrupt else DagRunCancelled):
+            _run_dag([sys.executable, "-I", "-S", "-B", "-c", script], tmp_path, controlled_environment(tmp_path, 1))
+    finally:
+        SHOULD_STOP.reset(token)
+    with (tmp_path / "worker.lock").open() as lock:
+        deadline = time.monotonic() + 1
+        while True:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                assert time.monotonic() < deadline, "A descendant of the cancelled DAG is still running"
+                time.sleep(0.01)
+
+
+def _interrupt_refit(interpreter: str, worker_site: Path, *, wait_for_host: bool = False) -> list[str]:
+    """Interrupt after native fit, before REFIT can return a predictor."""
     command = controlled_python(interpreter, worker_site)
     bootstrap = command.index("-c") + 1
-    command[bootstrap] = dedent("""
+    command[bootstrap] = dedent(f"""
         import json, os, sys
         from pathlib import Path
         if sys.argv[-1] == "--jsonl":
@@ -358,6 +409,9 @@ def _interrupt_refit(interpreter: str, worker_site: Path) -> list[str]:
                 event(self, operation, **fields)
                 if operation == "fit" and fields["fold"] is None:
                     Path(sys.argv[1]).with_name("interrupted.json").write_text(json.dumps(self.audit))
+                    if {wait_for_host!r}:
+                        import time
+                        time.sleep(30)
                     os._exit(79)
             MethodsMultimodalController._event = interrupt
     """) + command[bootstrap]
@@ -404,7 +458,16 @@ def test_mixed_interrupted_refit_preserves_project(tmp_path: Path, monkeypatch: 
     scopes = [set(fold["train_sample_ids"]) for fold in folds["folds"]]
     assert [set(e["sample_ids"]) for e in python if e["operation"] == "fit"] == [*scopes, set(folds["sample_ids"])]
     assert [set(e["sample_ids"]) for e in r if e["operation"] == "fit"][:len(scopes)] == scopes
-    assert not any((work / name).exists() for name in ("result.json", "outcome.json", "package.json"))
+    monkeypatch.setattr(mixed_process, "controlled_python", partial(_interrupt_refit, wait_for_host=True))
+    cancelled = tmp_path / "cancelled"
+    token = SHOULD_STOP.set((cancelled / "python/interrupted.json").exists)
+    try:
+        with pytest.raises(DagRunCancelled):
+            train("cancelled", previous["revision"])
+    finally:
+        SHOULD_STOP.reset(token)
+    for folder in (work, cancelled):
+        assert not any((folder / name).exists() for name in ("result.json", "outcome.json", "package.json"))
     assert native_workspace(project, "list", cli=core, read_only=True) == before
     restored = tmp_path / "restored"
     native_workspace(project, "export_training", cli=core, read_only=True, run_id=previous["result"]["run_id"],

@@ -9,7 +9,10 @@ from __future__ import annotations
 import json
 import os
 import shlex
+import signal
 import subprocess
+import time
+from contextlib import suppress
 from copy import deepcopy
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -25,6 +28,7 @@ from nirs4all.data.multimodal import MultimodalSpectroDataset
 from nirs4all.operators.models.multimodal import MultimodalRegressor
 
 from ._model_process import InstalledModel
+from .cancellation import check_cancellation
 from .methods_multimodal import (
     PYTHON_CONTROLLER,
     _finite_nonnegative,
@@ -243,6 +247,35 @@ def _launcher(folder: Path, command: list[str]) -> Path:
     return path
 
 
+def _run_dag(command: list[str | Path], workdir: Path, env: dict[str, str]) -> None:
+    """Run the CLI and its controller workers in a private POSIX session."""
+    check_cancellation()
+    process = subprocess.Popen(command, cwd=workdir, env=env, start_new_session=True)
+    try:
+        while True:
+            try:
+                status = process.wait(timeout=0.1)
+                break
+            except subprocess.TimeoutExpired:
+                check_cancellation()
+    except BaseException:
+        try:
+            # Keep the leader unreaped until escalation so its group ID cannot be reused.
+            with suppress(ProcessLookupError):
+                if process.returncode is None and os.getpgid(process.pid) == process.pid:
+                    os.killpg(process.pid, signal.SIGTERM)
+                    try:
+                        time.sleep(0.1)
+                    finally:
+                        os.killpg(process.pid, signal.SIGKILL)
+        finally:
+            process.wait()
+        raise
+    if status:
+        raise subprocess.CalledProcessError(status, command)
+    check_cancellation()
+
+
 @dataclass(frozen=True)
 class MixedProcessHost:
     """Trusted local execution settings for one immutable installation set.
@@ -266,6 +299,7 @@ class MixedProcessHost:
             raise ValueError("Use a canonical work directory outside the adapter path separator")
         if self.modules.keys() & {PYTHON_CONTROLLER, R_CONTROLLER}:
             raise ValueError("Cannot replace built-in controllers")
+        check_cancellation()
         workdir.mkdir(mode=0o700)
 
     def train(
@@ -309,9 +343,12 @@ class MixedProcessHost:
         args = ["execute-training", "--run-id", f"run:{name}", "--outcome-id", f"outcome:{name}",
                 "--bundle-id", f"bundle:{name}", "--package-id", f"predictor:{name}"]
         result = self._execute(workdir, cohort, bound, plan, envelopes, files, args, request=request)
+        outcome = _write(workdir / "outcome.json", result["outcome"])
+        package = _write(workdir / "package.json", result["portable_package"])
+        check_cancellation()
         return native_workspace(
             workspace, "import_training", cli=self.core_cli, expected_revision=expected_revision, training_request=path,
-            outcome=_write(workdir / "outcome.json", result["outcome"]), package=_write(workdir / "package.json", result["portable_package"]),
+            outcome=outcome, package=package,
             requirements=bound["requirements"], inventories=inventories, binding=bound,
         )
 
@@ -411,5 +448,5 @@ class MixedProcessHost:
         for key, value in files.items():
             args.extend([f"--{key}", _write(workdir / f"{key}.json", value)])
         output = workdir / "result.json"
-        subprocess.run([self.dagml_cli, *args, "--request", workdir / "request.json", "--output", output], cwd=workdir, env=env, check=True)
+        _run_dag([self.dagml_cli, *args, "--request", workdir / "request.json", "--output", output], workdir, env)
         return dict(json.loads(output.read_bytes()))

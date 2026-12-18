@@ -341,6 +341,13 @@ interpreter, path or module.
 
 Choose fresh private paths without colons for the working directories.
 They contain data, states and lifecycle logs. The caller owns cleanup.
+While the DAG CLI is running, a cooperative SDK cancellation or
+`KeyboardInterrupt` stops its private process group, including Python
+and R workers. The host checks cancellation again before importing
+the result. This cannot roll back an import already in progress.
+If the host itself is forcibly terminated, inspect the workspace
+revision before retrying and check for surviving workers.
+
 Core measures every installation before dispatch and checks the signed
 request, outcome, predictor and binding together before publication.
 For offline restoration pass `resolutions` to `train`, keyed by each approved
