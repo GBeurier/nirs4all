@@ -31,6 +31,39 @@ def test_strict_package_has_no_runtime_migration_module() -> None:
     assert importlib.util.find_spec("nirs4all.pipeline.storage.migration") is None
 
 
+def test_native_project_cannot_acquire_a_second_store(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import nirs4all_core
+
+    def native(path: Path, operation: str, *, read_only: bool) -> dict:
+        assert path.resolve() == tmp_path and operation == "identity" and read_only
+        return {"schema": "nirs4all.native-workspace.v1", "project_id": "fruit", "workspace_id": "abc", "revision": 4}
+
+    monkeypatch.setattr(nirs4all_core, "native_workspace", native, raising=False)
+    (tmp_path / "catalog.sqlite").write_bytes(b"owned by Core")
+    (tmp_path / "objects").mkdir()
+    before = _snapshot(tmp_path)
+    info = inspect_workspace_format(tmp_path)
+    assert info.format == "nirs4all.native-workspace.v1"
+    monkeypatch.chdir(tmp_path)
+    assert inspect_workspace_format(".").message == info.message
+    assert not info.conversion_required and info.conversion_command is None
+    for read_only in (True, False):
+        with pytest.raises(RuntimeError, match=r"fruit \(abc\) at revision 4"):
+            WorkspaceStore(tmp_path, read_only=read_only)
+    assert _snapshot(tmp_path) == before
+    (tmp_path / "store.sqlite").write_bytes(b"earlier SDK store")
+    before = _snapshot(tmp_path)
+    with pytest.raises(RuntimeError, match="Ambiguous workspace"):
+        WorkspaceStore(tmp_path)
+    assert _snapshot(tmp_path) == before
+
+
+def test_existing_sdk_store_with_an_unrelated_catalog(tmp_path: Path) -> None:
+    WorkspaceStore(tmp_path).close()
+    (tmp_path / "catalog.sqlite").write_bytes(b"unrelated file")
+    assert inspect_workspace_format(tmp_path).format == "sqlite-workspace-v2"
+
+
 def test_duckdb_open_requires_tools_and_preserves_source(tmp_path: Path) -> None:
     workspace = tmp_path / "workspace"
     workspace.mkdir()

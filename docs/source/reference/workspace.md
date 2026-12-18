@@ -94,7 +94,14 @@ new destination outside it. Keep the source for rollback.
 
 ```bash
 nirs4all workspace copy-v5 ./workspace --project-id trial --output ./comparison
+nirs4all workspace inspect ./comparison
 ```
+
+Inspection asks Core for the native project ID, workspace ID and revision
+without reading run payloads or launching controllers. Use a matching Core
+build with the `identity` operation. The SDK refuses to create or open a
+`WorkspaceStore` in a native project. If an earlier client created both
+stores in one directory, preserve both histories for reconciliation.
 
 The SDK checks every SQLite prediction against its named Parquet dataset.
 It requires a prediction array and checks the sample count of that array

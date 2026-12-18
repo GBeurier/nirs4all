@@ -12,11 +12,12 @@ from pathlib import Path
 from nirs4all.pipeline.dagml.rt import RtError
 
 TARGET_WORKSPACE_FORMAT = "nirs4all-workspace-v2"
+NATIVE_WORKSPACE_FORMAT = "nirs4all.native-workspace.v1"
 
 
 @dataclass(frozen=True)
 class WorkspaceFormatInfo:
-    """Stat-only workspace format diagnosis used by the transition release."""
+    """Read-only workspace format diagnosis used by the transition release."""
 
     path: Path
     format: str
@@ -49,6 +50,8 @@ def _quote_path(path: Path | str) -> str:
 
 def default_conversion_output(path: Path) -> Path:
     """Return the default fresh output directory for a converted workspace."""
+    if not path.name or path.name == "..":
+        path = path.resolve()
     return path.with_name(f"{path.name}-workspace-v2")
 
 
@@ -82,7 +85,6 @@ def _has_legacy_runs_tree(path: Path) -> bool:
 def inspect_workspace_format(path: Path | str) -> WorkspaceFormatInfo:
     """Inspect a workspace or artifact without opening it through WorkspaceStore."""
     root = Path(path)
-    command = build_conversion_command(root)
 
     if root.is_file():
         if root.suffix in {".n4a", ".py"} or root.name.endswith(".n4a.py"):
@@ -91,12 +93,32 @@ def inspect_workspace_format(path: Path | str) -> WorkspaceFormatInfo:
                 format="legacy-artifact",
                 conversion_required=True,
                 message="Legacy nirs4all artifact detected; convert it before using V1 runtimes.",
-                conversion_command=command,
+                conversion_command=build_conversion_command(root),
             )
         return WorkspaceFormatInfo(root, "unknown-file", False, "File is not a recognized nirs4all workspace artifact.")
 
     sqlite_path = root / "store.sqlite"
     duckdb_path = root / "store.duckdb"
+
+    # A filename can prompt a probe. Only Core can identify a native catalog.
+    if (root / "catalog.sqlite").exists() and ((root / "objects").is_dir() or not (sqlite_path.exists() or duckdb_path.exists())):
+        import nirs4all_core
+
+        native = getattr(nirs4all_core, "native_workspace", None)
+        if not callable(native):
+            raise RuntimeError("Inspecting catalog.sqlite requires a Core build with native workspace support")
+        identity = native(root, "identity", read_only=True)
+        if identity["schema"] != NATIVE_WORKSPACE_FORMAT:
+            raise RuntimeError(f"Unsupported native workspace schema {identity['schema']!r}")
+        if sqlite_path.exists() or duckdb_path.exists():
+            raise RuntimeError("Ambiguous workspace contains both native and SDK stores. Keep both histories and reconcile them separately.")
+        return WorkspaceFormatInfo(
+            root,
+            NATIVE_WORKSPACE_FORMAT,
+            False,
+            f"Native project {identity['project_id']} ({identity['workspace_id']}) at revision {identity['revision']}. "
+            "Use nirs4all_core.native_workspace for this project. Choose a separate directory for an SDK store.",
+        )
 
     if duckdb_path.exists() and not sqlite_path.exists():
         return WorkspaceFormatInfo(
@@ -107,7 +129,7 @@ def inspect_workspace_format(path: Path | str) -> WorkspaceFormatInfo:
                 "Legacy DuckDB workspace detected. Runtime opens are read-only with respect "
                 f"to this source; convert it explicitly into a fresh {TARGET_WORKSPACE_FORMAT} workspace."
             ),
-            conversion_command=command,
+            conversion_command=build_conversion_command(root),
         )
 
     if sqlite_path.exists():
@@ -120,7 +142,7 @@ def inspect_workspace_format(path: Path | str) -> WorkspaceFormatInfo:
                     "Workspace uses the legacy prediction_arrays table. Convert it "
                     f"to {TARGET_WORKSPACE_FORMAT} before publishing or sharing it."
                 ),
-                conversion_command=command,
+                conversion_command=build_conversion_command(root),
             )
         return WorkspaceFormatInfo(root, "sqlite-workspace-v2", False, "Workspace is already in the V1 SQLite format.")
 
@@ -134,7 +156,7 @@ def inspect_workspace_format(path: Path | str) -> WorkspaceFormatInfo:
                 "opened in-place by V1 runtimes without risking a blank store; "
                 "convert it into a fresh workspace first."
             ),
-            conversion_command=command,
+            conversion_command=build_conversion_command(root),
         )
 
     return WorkspaceFormatInfo(root, "new-or-empty", False, "No existing nirs4all store was detected.")

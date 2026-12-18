@@ -429,9 +429,11 @@ class WorkspaceStore:
         # Runtime opens never mutate any legacy workspace format. Detection is
         # read-only; conversion belongs exclusively to nirs4all-tools and must
         # target a distinct output path.
-        from nirs4all.workspace.compat import ConversionRequired, inspect_workspace_format
+        from nirs4all.workspace.compat import NATIVE_WORKSPACE_FORMAT, ConversionRequired, inspect_workspace_format
 
         format_info = inspect_workspace_format(self._workspace_path)
+        if format_info.format == NATIVE_WORKSPACE_FORMAT:
+            raise RuntimeError(format_info.message)
         if format_info.conversion_required:
             raise ConversionRequired(format_info)
         if read_only and not sqlite_path.is_file():
