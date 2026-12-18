@@ -145,9 +145,11 @@ class _Controller:
             **node, "data_bindings": [{**binding, "relation_fingerprint": envelope["relation_fingerprint"]}],
         }
         self.schema = source.schema_descriptor(name)
+        # DAG omits the empty parameter map on a fixed, parameterless node.
+        self.params = node.get("params", {})
         self.binding = {key: node[key] for key in ("controller_id", "node_id", "params_fingerprint")}
         self.header = _encode({**self.binding, "version": node["controller_version"], "operator": config["operator"],
-                               "params": node["params"], "source": self.schema, "source_id": self.source_id,
+                               "params": self.params, "source": self.schema, "source_id": self.source_id,
                                "target": "y", "codec": declaration["codec"]}) + b"\n"
         self.model: Regressor | None = None
         self.reference: Document | None = None
@@ -158,7 +160,7 @@ class _Controller:
         self.closed = False
 
     def _new(self) -> Regressor:
-        return self.factory(deepcopy(self.node["params"]), deepcopy(self.schema))
+        return self.factory(deepcopy(self.params), deepcopy(self.schema))
 
     def _reference(self, payload: bytes) -> Document:
         digest = hashlib.sha256(payload).hexdigest()
@@ -222,7 +224,7 @@ class _Controller:
         influence = task.get("fit_influence")
         if (self.closed or phase not in ({"FIT_CV", "REFIT"} if self.allow_fit else {"PREDICT"})
                 or any(node[k] != self.node[k] for k in ("kind", "controller_version", "data_bindings", *self.binding))
-                or _encode(node["params"]) != _encode(self.node["params"])
+                or _encode(node.get("params", {})) != _encode(self.params)
                 or any(task.get(k) for k in ("prediction_inputs", "data_view_receipts", "required_loss_attestations", "residual_targets"))
                 or influence and (influence["mechanism"] != "uniform_rows" or influence.get("row_weights"))):
             raise ValueError("Unsupported phase, inputs or foreign model plan")

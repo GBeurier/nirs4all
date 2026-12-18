@@ -80,6 +80,22 @@ def test_fold_isolation_and_keyed_output() -> None:
     second.close.assert_called_once()
 
 
+def test_fixed_controller_without_parameters() -> None:
+    config = _config(True)
+    node = {key: value for key, value in NODE.items() if key != "params"}
+    factory = Mock()
+    factory.return_value.predict.return_value = {"b": 1.0}
+    controller = _Controller({**config, "node": node}, DECLARATION, factory)
+    task = _task("FIT_CV", fold_train=["c", "a"], fold_validation=["b"])
+    with pytest.raises(ValueError, match="foreign model plan"):
+        controller.operator(task)
+    factory.assert_not_called()
+    for plan in (node, {**node, "params": {}}):
+        controller.operator({**task, "node_plan": plan})
+        factory.assert_called_with({}, controller.schema)
+    assert b'"params":{}' in controller.header
+
+
 def test_replay_checks_identity_before_hydration_and_releases() -> None:
     model = Mock()
     model.predict.return_value = {"a": 1.0, "b": 2.0, "c": 3.0}
