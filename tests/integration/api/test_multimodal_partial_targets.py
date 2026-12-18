@@ -323,3 +323,35 @@ def test_resuming_changed_partial_target_contract_is_refused_before_fit(mutation
     with pytest.raises(Exception, match="(?i)(checkpoint|fingerprint|mismatch|contract|task_type|regression)"):
         _run(changed, tmp_path / "invalid-resume", tuning=_tuning(directory, resume=True))
     assert checkpoint.read_bytes() == before
+
+
+def test_partial_target_predictions_survive_native_results_roundtrip(tmp_path: Path) -> None:
+    """Preserve both target names and missing cells through the SDK compatibility rows."""
+    import polars as pl
+
+    from nirs4all.pipeline.dagml.native_results import read_native_results, write_native_results
+
+    cohort = _partial_cohort()
+    positions = {key: i for i, key in enumerate(cohort.sample_ids)}
+    with _run(cohort, tmp_path / "training") as result:
+        run_dir = write_native_results(result, result._dagml_score_set, tmp_path / "native")
+        stored = pl.read_parquet(run_dir / "predictions.parquet").filter(pl.col("arrays_present"))
+        assert stored.height > 0
+        assert all(json.loads(value) == list(cohort.target_names) for value in stored["target_names"])
+        restored = read_native_results(run_dir)
+        for predictions in (result.predictions, restored["predictions"]):
+            checked = 0
+            for row in predictions.filter_predictions(load_arrays=True):
+                if not row["y_true"].size:
+                    continue
+                ids = row["metadata"]["physical_sample_id"]
+                indices = [positions[key] for key in ids]
+                mask = cohort.target_mask[indices]
+                projected = row["result_metadata"]["dagml_projection"]
+                assert projected["target_names"] == list(cohort.target_names)
+                np.testing.assert_array_equal(projected["validity_masks"], mask)
+                np.testing.assert_array_equal(np.isnan(row["y_true"]), ~mask)
+                np.testing.assert_allclose(row["y_true"][mask], cohort.y[indices][mask], rtol=1e-6)
+                assert np.isfinite(row["y_pred"]).all()
+                checked += 1
+            assert checked == stored.height

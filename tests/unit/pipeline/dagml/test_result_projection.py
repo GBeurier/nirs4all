@@ -333,3 +333,48 @@ def test_terminal_group_score_wins_without_replacing_sample_oof_score() -> None:
 
     assert result.cv_best_score == 0.75
     assert result.best_accuracy == 1.0
+
+
+def test_partial_truth_keeps_ordered_masks_in_direct_and_aggregate_rows() -> None:
+    """One observed zero and one missing value must remain distinguishable."""
+    import pytest
+
+    identity = IdentityMap("test", (), {"a": 0, "b": 1}, {0: "a", 1: "b"})
+    report = {"producer_node": "model", "partition": "validation", "fold_id": "fold0", "variant_id": "variant:base", "metrics": {"rmse": 1.0}}
+    block = {"producer_node": "model", "partition": "validation", "fold_id": "fold0", "values": [[1.0], [5.0]], "target_names": ["water"]}
+    units = [{"level": "sample", "id": name} for name in ("b", "a")]
+    target = {"level": "sample", "unit_ids": units, "values": [[777.0], [0.0]], "target_names": ["water"], "validity_masks": [[False], [True]]}
+    for key, fields in [
+        ("predictions", {"sample_ids": ["a", "b"]}),
+        ("aggregated_predictions", {"level": "sample", "unit_ids": units[::-1]}),
+    ]:
+        frame = {key: [{**block, **fields}], "regression_targets": [target]}
+        with _scores_to_run_result({"reports": [report]}, "dataset", "model", producer="model", results=[frame], identity=identity) as result:
+            row, = result.predictions.filter_predictions(fold_id="0", partition="val", load_arrays=True)
+            np.testing.assert_array_equal(row["y_true"], [0.0, np.nan])
+            np.testing.assert_array_equal(row["y_pred"], [1.0, 5.0])
+            assert row["val_score"] == 1.0
+            projected = row["result_metadata"]["dagml_projection"]
+            assert projected["target_names"] == ["water"]
+            assert projected["validity_masks"] == [True, False]
+            assert target["values"] == [[777.0], [0.0]]
+            assert target["validity_masks"] == [[False], [True]]
+            with pytest.raises(ValueError, match="partial targets"):
+                result.predictions._get_rank_score(row, "rmse", "val", "val_score", by_repetition="y")
+
+
+def test_stacking_probability_port_neither_overwrites_labels_nor_consumes_truth() -> None:
+    """The native classifier emits a label and a feature vector for each partition."""
+    from nirs4all.pipeline.dagml.result import _index_sample_blocks
+
+    predictions, targets = [], []
+    for part, sample, label in [("validation", "a", 0), ("train", "b", 1)]:
+        common = {"producer_node": "model", "partition": part, "fold_id": "fold0", "sample_ids": [sample]}
+        predictions.append({**common, "producer_port": "oof", "values": [[label]], "target_names": ["class"]})
+        predictions.append({**common, "producer_port": "proba", "values": [[0.4, 0.6]], "target_names": ["0", "1"]})
+        targets.append({"level": "sample", "unit_ids": [{"level": "sample", "id": sample}], "values": [[label]], "target_names": ["class"]})
+    index = _index_sample_blocks([{"predictions": predictions, "regression_targets": targets}])
+    for i, part in enumerate(("validation", "train")):
+        block, target = index[("model", part, "fold0")]
+        assert block["producer_port"] == "oof"
+        assert target == targets[i]

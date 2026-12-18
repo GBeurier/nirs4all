@@ -58,8 +58,8 @@ def _index_sample_blocks(results: list[dict[str, Any]] | None) -> dict[tuple[str
     ``NodeResult``, so a single index serves both.
 
     Each ``NodeResult`` carries a ``predictions`` list of ``PredictionBlock``
-    (``{producer_node, partition, fold_id, sample_ids, values, target_names}``) paired POSITION-FOR-POSITION
-    with a ``regression_targets`` list of y_true blocks (same node, same loop, same sample order — see
+    (``{producer_node, partition, fold_id, sample_ids, values, target_names}``) paired by block position
+    with a ``regression_targets`` list. Match sample rows inside the pair by ID (see
     :func:`~nirs4all.pipeline.dagml.node_runner.run_model_node`). The returned index keys each pair by
     ``(producer_node, partition, fold_id)`` (always sample-level here — the direct blocks the node runner
     emits), mapping to ``(prediction_block, regression_target_block_or_None)``. For the SINGLE-PIPELINE
@@ -90,15 +90,24 @@ def _index_sample_blocks(results: list[dict[str, Any]] | None) -> dict[tuple[str
         if not result:
             continue
         targets = result.get("regression_targets", []) or []
-        for position, block in enumerate(result.get("predictions", []) or []):
-            target = targets[position] if position < len(targets) else None
+        # A classifier can emit both its label and a probability vector for
+        # stacking. Only the label consumes a truth block and owns this row.
+        direct_targets = iter(targets)
+        for block in result.get("predictions", []) or []:
+            if block.get("producer_port") == "proba":
+                continue
+            target = next(direct_targets, None)
+            if target is not None and target.get("level") == "sample":
+                target = _id_matched_sample_target(block["sample_ids"], [target])
+                if target is None:
+                    raise ValueError("Prediction and target sample IDs do not match")
             index[(block["producer_node"], block["partition"], block.get("fold_id"))] = (block, target)
         # Sample-level aggregated blocks fill the AGGREGATED rows under the same key — but never clobber a
         # `predictions` block (the direct per-fold-val / refit final-test blocks WIN their key). Normalize
         # the unit-tagged aggregated shape to the flat `sample_ids` shape `_row_arrays` reads.
         sample_targets = [target for target in targets if target.get("level") == "sample"]
         for block in result.get("aggregated_predictions", []) or []:
-            if block.get("level") != "sample":
+            if block.get("level") != "sample" or block.get("producer_port") == "proba":
                 continue
             key = (block["producer_node"], block["partition"], block.get("fold_id"))
             if key in index:
@@ -141,14 +150,23 @@ def _id_matched_sample_target(unit_ids: list[str], sample_targets: list[dict[str
     a downstream zip of y_pred↔y_true aligns per sample. ``None`` when no such block exists (the row stays
     score-only — there is NO count-match fallback, which would attach the wrong y_true).
     """
-    requested = set(unit_ids)
     for target in sample_targets:
         target_ids = [unit["id"] for unit in target.get("unit_ids", [])]
-        if set(target_ids) != requested or len(target_ids) != len(unit_ids):
+        if target_ids == unit_ids:
+            return target
+        if len(target_ids) != len(unit_ids) or set(target_ids) != set(unit_ids):
             continue
         position_by_id = {unit_id: position for position, unit_id in enumerate(target_ids)}
-        values = target.get("values", [])
-        return {**target, "values": [values[position_by_id[unit_id]] for unit_id in unit_ids]}
+        if len(position_by_id) != len(unit_ids):
+            raise ValueError("Cannot reorder ambiguous duplicate target IDs")
+        order = [position_by_id[unit_id] for unit_id in unit_ids]
+        aligned = target.copy()
+        for field in ("unit_ids", "values", "validity_masks"):
+            if target.get(field) is not None:
+                if len(target[field]) != len(order):
+                    raise ValueError(f"Target {field} does not match the sample count")
+                aligned[field] = [target[field][i] for i in order]
+        return aligned
     return None
 
 
@@ -395,7 +413,7 @@ def _scores_to_run_result(
         row_config_name: str,
         row_model_name: str,
         refit_context: str | None = None,
-        arrays: tuple[list[int], list[str], np.ndarray, np.ndarray] | None = None,
+        arrays: tuple[list[int], list[str], np.ndarray, np.ndarray, dict[str, Any]] | None = None,
         score_provenance: dict[str, Any] | None = None,
     ) -> None:
         """Emit a row with only supported partition scores and their provenance."""
@@ -407,8 +425,9 @@ def _scores_to_run_result(
                 continue
             score_dict[part] = block
             kwargs[f"{part}_score"] = block.get(metric)
+        target_metadata: dict[str, Any] = {}
         if arrays is not None:
-            sample_indices, sample_ids, y_true, y_pred = arrays
+            sample_indices, sample_ids, y_true, y_pred, target_metadata = arrays
             kwargs["sample_indices"] = sample_indices
             kwargs["n_samples"] = len(sample_ids)
             # Native wire IDs are authoritative; positional indices are not.
@@ -439,6 +458,7 @@ def _scores_to_run_result(
                 "producer_node": producer,
                 "role": "refit" if refit_context == "standalone" else "crossval",
                 "score_provenance": score_provenance or {},
+                **target_metadata,
                 **({"target_domains": domain_metadata} if domain_metadata else {}),
                 **({"target_domain_context": native_target_context} if native_target_context is not None else {}),
                 "unavailable_partitions": [part for part in _CV_PARTITIONS if partition_blocks.get(part) is None],
@@ -450,8 +470,8 @@ def _scores_to_run_result(
         variant_id: Any,
         partition: str,
         fold_id: str | None,
-    ) -> tuple[list[int], list[str], np.ndarray, np.ndarray] | None:
-        """``(sample_indices, sample_ids, y_true, y_pred)`` for one direct block, BY SAMPLE ID (2a-i/ii).
+    ) -> tuple[list[int], list[str], np.ndarray, np.ndarray, dict[str, Any]] | None:
+        """Return aligned sample indices, IDs, truth, predictions and target metadata.
 
         Looks up the ``(partition, fold_id)`` prediction block + its paired y_true block from
         ``variant_id``'s OWN frames (never another variant's — no cross-variant y_pred leakage), maps each
@@ -473,13 +493,30 @@ def _scores_to_run_result(
         if target is None:
             return None
         y_true = np.asarray(target["values"], dtype=float)
+        names = target.get("target_names")
+        target_metadata: dict[str, Any] = {}
+        if names is not None:
+            if names != block.get("target_names") or len(names) != (y_true.shape[1] if y_true.ndim == 2 else 1):
+                raise ValueError("Prediction and target names or widths do not match")
+            target_metadata["target_names"] = list(names)
+        if target.get("validity_masks") is not None:
+            mask = np.asarray(target["validity_masks"])
+            if mask.dtype != np.bool_ or mask.shape != y_true.shape:
+                raise ValueError("Target validity_masks must be boolean and match the truth shape")
+            if not mask.all():
+                if task_type != "regression" or classification_vocabulary is not None:
+                    raise ValueError("Partial target projection requires regression")
+                # The DAG wire uses finite placeholders. Exposing them as observed
+                # truth would silently change metrics computed from SDK arrays.
+                y_true = np.where(mask, y_true, np.nan)
+            target_metadata["validity_masks"] = (mask.ravel() if mask.ndim == 2 and mask.shape[1] == 1 else mask).tolist()
         y_true = y_true.ravel() if y_true.ndim == 2 and y_true.shape[1] == 1 else y_true
         if classification_vocabulary is not None:
             from .methods_classification import decode_labels
 
             y_true = decode_labels(y_true, classification_vocabulary)
             y_pred = decode_labels(y_pred, classification_vocabulary)
-        return sample_indices, list(block["sample_ids"]), y_true, y_pred
+        return sample_indices, list(block["sample_ids"]), y_true, y_pred, target_metadata
 
     # The refit-train / held-out test blocks are looked up PER-VARIANT below (`(variant_id, final/test,
     # None)`), NOT once globally — a LOSER must NOT borrow the winner's test/train under its own

@@ -1693,6 +1693,8 @@ class Predictions:
         if y_pred is None:
             return y_true, y_pred, y_proba, False
 
+        if y_true is not None and y_true.dtype.kind == "f" and np.isnan(y_true).any():
+            raise ValueError("Repetition aggregation is unsupported for partial targets")
         if by_repetition == "y":
             if y_true is None:
                 return y_true, y_pred, y_proba, False
