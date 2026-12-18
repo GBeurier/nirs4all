@@ -190,9 +190,9 @@ def test_parity_environment_dependencies_are_declared() -> None:
     assert "referencing" in project_dep_names
     assert "jsonschema" in project_dep_names
     assert str(project_deps["jsonschema"].specifier) == ">=4.18.0"
-    assert str(project_deps["dag-ml"].specifier) == "<0.11,>=0.10"
+    assert str(project_deps["dag-ml"].specifier) == "<0.12,>=0.11"
     assert str(project_deps["dag-ml-data"].specifier) == "<0.4,>=0.3"
-    assert str(native_deps["nirs4all-core"].specifier) == "<0.9,>=0.8"
+    assert str(native_deps["nirs4all-core"].specifier) == "<0.10,>=0.9"
     # Cross-repository owners select one tested minor series. The source/runtime
     # qualification separately identifies the actual Methods library and ABI.
     assert str(native_deps["nirs4all-methods"].specifier) == "<1.11,>=1.10"

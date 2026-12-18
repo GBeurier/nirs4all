@@ -37,10 +37,10 @@ trendfitter>=0.0.6
 # dag-ml execution core — the DEFAULT engine since the ADR-17 cutover (a hard
 # dependency, not an extra). Native execution fails closed by default; direct
 # Python callers can select engine="legacy" explicitly during the rollback window.
-dag-ml>=0.10,<0.11
+dag-ml>=0.11,<0.12
 dag-ml-data>=0.3,<0.4
 nirs4all-io>=0.6,<0.7
 nirs4all-formats>=0.5,<0.6
-nirs4all-core>=0.8,<0.9
+nirs4all-core>=0.9,<0.10
 nirs4all-methods>=1.10,<1.11
 pls4all>=1.10,<1.11

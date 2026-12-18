@@ -57,7 +57,7 @@ Synthetic Data Generation:
 
 See examples/ for more usage examples.
 """
-__version__ = "1.7.0"
+__version__ = "1.8.0"
 
 # Module-level API (primary interface) - Phase 2
 # Resolve public exports only when requested. Eagerly importing the entire API

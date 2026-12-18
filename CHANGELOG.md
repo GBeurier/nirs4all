@@ -7,6 +7,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.8.0] — 2026-12-18
+
+### Multimodal execution and result fidelity
+
+- Use Core 0.9 and DAG-ML 0.11 with IO 0.6, Formats 0.5 and Methods 1.10.
+  The SDK exports `run_multimodal` and `NativeMultimodal` from Core.
+- Multimodal projections preserve masked targets as NaN. Use the recorded
+  masks when computing statistics. Class labels and probabilities have
+  separate roles. Historical exports with zero-filled missing targets
+  cannot be repaired without the original validity information.
+- Group identities travel with held-out and fresh prediction samples.
+  Reordered direct targets are rejected. Regenerate signed requests when
+  changing cohorts.
+- The experimental Linux CPU mixed host trains a fixed Python and R
+  regression DAG, optionally with grouped nested stacking or an installed
+  model controller. Prediction uses retained state in fresh workers.
+  Retraining requires an explicit request and matching inputs.
+
+### Workspaces and upgrades
+
+- Use `nirs4all workspace inspect` to identify a native project and
+  `nirs4all workspace copy-v5` for an offline comparison copy of a closed
+  SQLite and Parquet store. Retain the original for rollback. The SDK
+  reports historical projections missing target masks.
+- Inspect Python archive dependencies with `nirs4all artifacts requirements`
+  before loading a trusted model. Keep the matching original runtime for
+  older archives whose dependency versions differ. See the
+  [workspace guide](docs/source/reference/workspace.md) for the supported
+  profiles and limitations.
+
 ## [1.7.0] — 2026-12-16
 
 ### Methods 1.10 (ABI 2.31)

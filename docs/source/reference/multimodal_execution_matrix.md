@@ -44,6 +44,18 @@ residual-target parity witnesses under `tests/integration/parity/`. The
 mask and archive rules. See [pipeline keywords](pipeline_keywords.md) for the
 established generator, branch and model-local tuning syntax.
 
+## Mixed regression on Linux CPU
+
+The experimental [mixed host](workspace.md#run-a-mixed-regression-dag-in-a-native-project)
+accepts a fixed four-source Python Methods declaration, a separate R Ridge
+on NIR and an optional grouped stack or installed controller. Its three
+outer folds use disjoint groups. The stack builds each training feature
+from inner out-of-fold predictions. Authorize the exact installations and
+controller packages before execution. The retained training request and
+matching data support explicit retraining. Fresh target-free prediction
+loads the fitted states. Mixed parameter search and arbitrary host objects
+are outside this profile.
+
 ## Internal process qualification
 
 The POSIX CPU qualification uses a matching DAG-ML CLI and an explicitly
