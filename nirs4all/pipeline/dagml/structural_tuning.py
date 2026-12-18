@@ -23,7 +23,7 @@ from . import tuning_adapters
 from .cancellation import DagRunCancelled
 from .cli_runner import data_bindings_for_nodes, split_invocation_for
 from .dataset import _materialize_dataset
-from .envelope import build_envelope
+from .envelope import build_envelope, build_test_envelope
 from .folds import _build_folds, _pool_features, _pool_targets, _split_group_grain, _splitter_operator
 from .host_search_checkpoint import HostSearchOptimizer
 from .identity import mint_identity
@@ -560,7 +560,7 @@ def _train_selected_structure(
     names = target_payload.get("target_names", ["y"])
     test = dataset.index_column("sample", {"partition": "test"})
     if test:
-        test_envelope = build_envelope(dataset, identity, sample_ints=test)
+        test_envelope = build_test_envelope(dataset, identity, test, envelope)
         envelope.update(native.attach_predict_cohort_to_envelope(envelope, {
             "role": "external_test", "relations": test_envelope["coordinator_relations"], "target_names": names,
             "data_content_fingerprint": (dataset.content_hash(sample_rows=test)

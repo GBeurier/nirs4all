@@ -19,7 +19,7 @@ from nirs4all.operators.models.multimodal import MultimodalRegressor
 
 from . import tuning_adapters
 from .cli_runner import data_bindings_for_nodes, split_invocation_for
-from .envelope import build_envelope, source_ids
+from .envelope import build_envelope, build_test_envelope, source_ids
 from .folds import _build_folds, _split_group_grain
 from .identity import mint_identity
 from .methods_multimodal import controller_sources, execute_methods_training, recipe_from_estimator, source_schemas_from_cohort, validate_training_profile
@@ -209,7 +209,7 @@ def train_selected_typed_structure(prepared: dict[str, Any], evidence: dict[str,
     envelope["target_content_fingerprint"] = _array_content_fingerprint("y", np.asarray(dataset.cohort.y)[prepared["pool"]])
     test = dataset.index_column("sample", {"partition": "test"})
     if test:
-        test_envelope = build_envelope(dataset, identity, sample_ints=test)
+        test_envelope = build_test_envelope(dataset, identity, test, envelope)
         envelope.update(
             native.attach_predict_cohort_to_envelope(
                 envelope,

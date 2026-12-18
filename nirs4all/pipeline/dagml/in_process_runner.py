@@ -355,7 +355,7 @@ def attach_test_cohort(dataset: Any, graph: dict[str, Any], envelope: dict[str, 
 
         from nirs4all.data.multimodal import MultimodalSpectroDataset
 
-        from .envelope import build_envelope, target_names
+        from .envelope import build_test_envelope, target_names
         from .raw_training_lowerer import _array_content_fingerprint
 
         source_metadata = None
@@ -363,15 +363,7 @@ def attach_test_cohort(dataset: Any, graph: dict[str, Any], envelope: dict[str, 
             from .source_missing import prediction_source_presence_metadata
 
             source_metadata = prediction_source_presence_metadata(dataset, [int(row) for row in test])
-        group_by_sample = None
-        if isinstance(dataset, MultimodalSpectroDataset):
-            from .folds import _group_ids_for_pool
-
-            groups = dataset.groups_for_rows(test)
-            if groups is not None:
-                training_ids = {row["group_id"] for row in envelope["coordinator_relations"]["records"] if row.get("group_id") is not None}
-                group_by_sample = _group_ids_for_pool(test, groups, reserved=training_ids)
-        test_envelope = build_envelope(dataset, mint_identity(dataset), sample_ints=test, metadata_by_sample=source_metadata, group_by_sample=group_by_sample)
+        test_envelope = build_test_envelope(dataset, mint_identity(dataset), test, envelope, metadata_by_sample=source_metadata)
         cohort_builder = getattr(dag_ml, "attach_predict_cohort_to_envelope", None)
         if not callable(cohort_builder):
             raise RuntimeError("the installed DAG-ML runtime lacks the native test-cohort constructor")

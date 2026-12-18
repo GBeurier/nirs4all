@@ -22,7 +22,7 @@ from nirs4all.data.predictions import Predictions
 from nirs4all.pipeline.dagml_bridge import controller_manifests, named_model_input_spec, pipeline_to_dsl
 
 from .cli_runner import data_bindings_for, data_bindings_for_fitted_x_chain
-from .envelope import build_envelope, target_names
+from .envelope import build_envelope, build_test_envelope, target_names
 from .errors import DagMlUnavailable, DagMlUnsupported, _reject_multi_model
 from .identity import IdentityMap, mint_identity
 from .in_process_runner import _capture_refit_artifacts, in_process_enabled
@@ -140,7 +140,7 @@ def run_full_train(
         cohort_builder = getattr(dag_ml, "attach_predict_cohort_to_envelope", None)
         if not callable(cohort_builder):
             raise DagMlUnavailable("the installed DAG-ML runtime lacks the native test-cohort constructor")
-        test_envelope = build_envelope(spectro, identity, sample_ints=test, metadata_by_sample=metadata_by_sample)
+        test_envelope = build_test_envelope(spectro, identity, test, envelope, metadata_by_sample=metadata_by_sample)
         # Preserve the host's DataPlan (needed to construct bindings); the
         # execution-core envelope projection carries its fingerprint only.
         envelope.update(cohort_builder(envelope, {
@@ -556,7 +556,7 @@ def run_by_source_auto_full_train(
         cohort_builder = getattr(dag_ml, "attach_predict_cohort_to_envelope", None)
         if not callable(cohort_builder):
             raise DagMlUnavailable("the installed DAG-ML runtime lacks the native test-cohort constructor")
-        test_envelope = build_envelope(spectro, identity, sample_ints=test)
+        test_envelope = build_test_envelope(spectro, identity, test, envelope)
         envelope.update(cohort_builder(envelope, {
             "role": "external_test", "relations": test_envelope["coordinator_relations"],
             "target_names": target_names(spectro),

@@ -14,7 +14,7 @@ from nirs4all.data.multimodal import MultimodalSpectroDataset
 from nirs4all.operators.models.multimodal import MultimodalClassifier
 
 from .cli_runner import data_bindings_for_nodes, split_invocation_for
-from .envelope import build_envelope, source_ids
+from .envelope import build_envelope, build_test_envelope, source_ids
 from .folds import _build_folds, _split_group_grain
 from .identity import mint_identity
 from .methods_classification import (
@@ -273,7 +273,7 @@ def train_selected_classification(prepared: dict[str, Any], evidence: dict[str, 
     envelope["target_content_fingerprint"] = _array_content_fingerprint("y", prepared["encoded_targets"][prepared["pool"]])
     test = dataset.index_column("sample", {"partition": "test"})
     if test:
-        test_envelope = build_envelope(dataset, identity, sample_ints=test)
+        test_envelope = build_test_envelope(dataset, identity, test, envelope)
         envelope.update(native.attach_predict_cohort_to_envelope(envelope, {
             "role": "external_test", "relations": test_envelope["coordinator_relations"], "target_names": ["y"],
             "data_content_fingerprint": dataset.content_hash(sample_rows=test),

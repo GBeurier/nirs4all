@@ -86,7 +86,7 @@ def _check_data(cohort: Any, envelopes: dict[str, Any], training: bool) -> list[
     """Match the actual IO rows, labels and groups to the supplied DAG populations."""
     from nirs4all.data.multimodal import MultimodalSpectroDataset
 
-    from .envelope import build_envelope, source_ids
+    from .envelope import build_envelope, build_test_envelope, source_ids
     from .folds import _group_ids_for_pool
     from .identity import mint_identity
     from .raw_training_lowerer import _array_content_fingerprint
@@ -98,7 +98,10 @@ def _check_data(cohort: Any, envelopes: dict[str, Any], training: bool) -> list[
     envelope, = envelopes.values()
 
     def check(scope: dict[str, Any], key: str, rows: list[int] | None, groups: dict[int, str] | None = None) -> None:
-        current = build_envelope(spectro, identity, sample_ints=rows, group_by_sample=groups)
+        if key == "relations" and rows is not None:
+            current = build_test_envelope(spectro, identity, rows, envelope)
+        else:
+            current = build_envelope(spectro, identity, sample_ints=rows, group_by_sample=groups)
         target = _array_content_fingerprint("y", cohort.y[rows]) if training else None
         if (scope[key] != current["coordinator_relations"]
                 or scope["data_content_fingerprint"] != spectro.content_hash(sample_rows=rows)

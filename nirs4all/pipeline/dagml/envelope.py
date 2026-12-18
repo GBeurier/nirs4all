@@ -495,6 +495,28 @@ def _positions(identity: IdentityMap, sample_ints: list[int]) -> list[int]:
     return [index[sample_int] for sample_int in sample_ints]
 
 
+def build_test_envelope(
+    dataset: SpectroDataset,
+    identity: IdentityMap,
+    test: list[int],
+    training: dict[str, Any],
+    *,
+    metadata_by_sample: dict[str, dict[int, Any]] | None = None,
+) -> dict[str, Any]:
+    """Bind retained group identities without altering the fitted population."""
+    from nirs4all.data.multimodal import MultimodalSpectroDataset
+
+    from .folds import _group_ids_for_pool
+
+    group_by_sample = None
+    if isinstance(dataset, MultimodalSpectroDataset):
+        groups = dataset.groups_for_rows(test)
+        if groups is not None:
+            training_ids = {row["group_id"] for row in training["coordinator_relations"]["records"] if row.get("group_id") is not None}
+            group_by_sample = _group_ids_for_pool(test, groups, reserved=training_ids)
+    return build_envelope(dataset, identity, sample_ints=test, metadata_by_sample=metadata_by_sample, group_by_sample=group_by_sample)
+
+
 def build_envelope(
     dataset: SpectroDataset,
     identity: IdentityMap,

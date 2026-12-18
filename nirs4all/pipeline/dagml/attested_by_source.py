@@ -288,11 +288,11 @@ def execute_attested_by_source_cv(*, dsl: dict[str, Any], envelope: dict[str, An
     signed["data_content_fingerprint"] = (spectro.content_hash(sample_rows=pool) if isinstance(spectro, MultimodalSpectroDataset)
                                           else _array_content_fingerprint("X", spectro.x({"partition": "train"}, layout="2d")))
     signed["target_content_fingerprint"] = _array_content_fingerprint("y", spectro.y({"partition": "train"}))
-    from .envelope import build_envelope, target_names
+    from .envelope import build_test_envelope, target_names
 
     test = spectro.index_column("sample", {"partition": "test"})
     if test:
-        test_envelope = build_envelope(spectro, identity, sample_ints=test)
+        test_envelope = build_test_envelope(spectro, identity, test, signed)
         signed.update(dag_ml.attach_predict_cohort_to_envelope(signed, {
             "role": "external_test", "relations": test_envelope["coordinator_relations"], "target_names": target_names(spectro),
             "data_content_fingerprint": (spectro.content_hash(sample_rows=test) if isinstance(spectro, MultimodalSpectroDataset)

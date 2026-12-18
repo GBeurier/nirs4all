@@ -439,7 +439,7 @@ def run_methods_multimodal(pipeline: Any, spectro: Any, *, name: str, random_sta
     from nirs4all.data.multimodal import MultimodalSpectroDataset
 
     from .cli_runner import assemble_cv_refit_dsl
-    from .envelope import build_envelope
+    from .envelope import build_envelope, build_test_envelope
     from .folds import _build_folds, _split_group_grain
     from .identity import mint_identity
     from .raw_training_lowerer import _array_content_fingerprint, _core_relation_fingerprint, _data_contracts_from_campaign, _output_request_for_node, _training_influence_manifest
@@ -475,7 +475,7 @@ def run_methods_multimodal(pipeline: Any, spectro: Any, *, name: str, random_sta
     envelope["target_content_fingerprint"] = _array_content_fingerprint("y", cohort.y[pool])
     test = spectro.index_column("sample", {"partition": "test"})
     if test:
-        test_envelope = build_envelope(spectro, identity, sample_ints=test)
+        test_envelope = build_test_envelope(spectro, identity, test, envelope)
         envelope.update(native.attach_predict_cohort_to_envelope(envelope, {
             "role": "external_test", "relations": test_envelope["coordinator_relations"], "target_names": ["y"],
             "data_content_fingerprint": spectro.content_hash(sample_rows=test),
