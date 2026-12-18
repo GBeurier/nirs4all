@@ -3,6 +3,7 @@
 Enable with NIRS4ALL_REQUIRE_MIXED_PROCESS=1 on POSIX. Provide N4A_DAGML_CLI,
 RSCRIPT, R_LIBS_USER (installed nirs4all with external test support),
 NIRS4ALL_CORE_CLI, N4M_LIBRARY_PATH and N4M_LIB_PATH. Use matching CPU bindings.
+The managed interruption test uses NIRS4ALL_MIXED_RUNTIMES independently.
 """
 
 from __future__ import annotations
@@ -16,6 +17,7 @@ import sys
 import sysconfig
 from copy import deepcopy
 from pathlib import Path
+from textwrap import dedent
 from typing import Any
 
 import dag_ml
@@ -33,7 +35,7 @@ from nirs4all.pipeline.dagml.raw_training_lowerer import _data_contracts_from_ca
 from nirs4all.pipeline.dagml.worker_environment import controlled_environment, controlled_python
 from tests.integration.parity._dagml_cli import dagml_cli_path
 
-pytestmark = pytest.mark.skipif(os.environ.get("NIRS4ALL_REQUIRE_MIXED_PROCESS") != "1", reason="requires installed Python and R Methods workers")
+requires_workers = pytest.mark.skipif(os.environ.get("NIRS4ALL_REQUIRE_MIXED_PROCESS") != "1", reason="requires installed Python and R Methods workers")
 META = "model:meta"
 R_NODE = "model:r"
 PACKAGED = "model:packaged"
@@ -253,6 +255,7 @@ def _worker_site(tmp_path: Path) -> Path:
     return site
 
 
+@requires_workers
 def test_mixed_python_r_u07_training_and_cold_replay(tmp_path: Path) -> None:
     """Exercise native routing, both RAW payloads and keyed predictions in fresh workers."""
     from n4m.roles import Ridge
@@ -339,6 +342,79 @@ def _cold_replay(tmp_path: Path, site: Path, request: Document, capture: Documen
     return fresh, values
 
 
+def _interrupt_refit(interpreter: str, worker_site: Path) -> list[str]:
+    """Exit only this worker after native fit, before REFIT can return a predictor."""
+    command = controlled_python(interpreter, worker_site)
+    bootstrap = command.index("-c") + 1
+    command[bootstrap] = dedent("""
+        import json, os, sys
+        from pathlib import Path
+        if sys.argv[-1] == "--jsonl":
+            sys.path.append(sys.argv[1])
+            from nirs4all_core.methods.multimodal import MethodsMultimodalController
+            sys.path.pop()
+            event = MethodsMultimodalController._event
+            def interrupt(self, operation, **fields):
+                event(self, operation, **fields)
+                if operation == "fit" and fields["fold"] is None:
+                    Path(sys.argv[1]).with_name("interrupted.json").write_text(json.dumps(self.audit))
+                    os._exit(79)
+            MethodsMultimodalController._event = interrupt
+    """) + command[bootstrap]
+    return command
+
+
+@pytest.mark.skipif("NIRS4ALL_MIXED_RUNTIMES" not in os.environ, reason="requires approved Core provider installations")
+def test_mixed_interrupted_refit_preserves_project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A broken worker reply after both controllers fit must leave the prior run intact."""
+    from nirs4all_core import native_workspace
+
+    from nirs4all.pipeline.dagml import mixed_process
+    from tests.integration.api.test_methods_multimodal_u07 import example, prepare_qualification
+
+    tmp_path = tmp_path.resolve()
+    providers = json.loads(Path(os.environ["NIRS4ALL_MIXED_RUNTIMES"]).read_bytes())
+    capture = prepare_qualification(tmp_path / "reference")
+    cohort = example.make_cohort(capture["seed"])
+    request, files = _compose(capture, cohort)
+    py_id, = capture["node_params"]
+    requirements = [
+        {"node": node, "runtime": tag, "lock_sha256": providers[tag]["inventory"]["lock_sha256"]}
+        for node, tag in ((py_id, "python"), (R_NODE, "r"))
+    ]
+    core = Path(os.environ["NIRS4ALL_CORE_CLI"])
+    host = mixed_process.MixedProcessHost(core, dagml_cli_path(), [providers[tag]["installation"] for tag in ("python", "r")], requirements)
+    project = tmp_path / "project"
+    initial = native_workspace(project, "create", cli=core, project_id="mixed")
+
+    def train(name: str, revision: int) -> Document:
+        return host.train(project, expected_revision=revision, workdir=tmp_path / name, name=name, request=request,
+                          cohort=cohort, envelopes=files["data-envelopes"], relations=files["relations"], influence=files["influence"])
+
+    previous = train("complete", initial["revision"])
+    before = native_workspace(project, "list", cli=core, read_only=True)
+    monkeypatch.setattr(mixed_process, "controlled_python", _interrupt_refit)
+    with pytest.raises(subprocess.CalledProcessError) as failure:
+        train("interrupted", previous["revision"])
+    assert failure.value.cmd[1] == "execute-training"
+    work = tmp_path / "interrupted"
+    python = json.loads((work / "python/interrupted.json").read_bytes())
+    r = [json.loads(line) for line in (work / "r/role/lifecycle.jsonl").read_text().splitlines()]
+    folds = request["campaign"]["split_invocation"]["fold_set"]
+    scopes = [set(fold["train_sample_ids"]) for fold in folds["folds"]]
+    assert [set(e["sample_ids"]) for e in python if e["operation"] == "fit"] == [*scopes, set(folds["sample_ids"])]
+    assert [set(e["sample_ids"]) for e in r if e["operation"] == "fit"][:len(scopes)] == scopes
+    assert not any((work / name).exists() for name in ("result.json", "outcome.json", "package.json"))
+    assert native_workspace(project, "list", cli=core, read_only=True) == before
+    restored = tmp_path / "restored"
+    native_workspace(project, "export_training", cli=core, read_only=True, run_id=previous["result"]["run_id"],
+                     expected_revision=previous["revision"], destination=str(restored))
+    for name in ("request.json", "outcome.json", "package.json"):
+        member = "training_request.json" if name == "request.json" else name
+        assert (restored / member).read_bytes() == (tmp_path / "complete" / name).read_bytes()
+
+
+@requires_workers
 def test_mixed_nested_oof_and_cold_replay(tmp_path: Path) -> None:
     """Compare the grouped two-level DAG with fold-local sklearn fits on the same IDs."""
     from sklearn.base import clone
