@@ -972,6 +972,35 @@ def test_migration_arrays_validate_only_latest_upsert(tmp_path: Path, field: str
     assert WorkspaceStore._qualify_migration_arrays(tmp_path / "workspace") == 1
 
 
+@pytest.mark.parametrize(("mask", "refused"), [
+    pytest.param(None, False, id="historical"),
+    pytest.param([[True, False]] * 100, False, id="observed-zero"),
+    pytest.param([[False, True]] * 100, True, id="inverted"),
+    pytest.param([[1, 0]] * 100, True, id="non-boolean"),
+    pytest.param([[True, False]], True, id="wrong-height"),
+])
+def test_migration_preserves_unknown_dag_target_validity_and_checks_declared_masks(tmp_path: Path, mask: list | None, refused: bool) -> None:
+    """Zero may be a measured value or a historical placeholder. Only an explicit mask can say which."""
+    with _make_store(tmp_path) as store:
+        pid = _create_full_run(store)["pred_id"]
+        truth = np.zeros((100, 2))
+        projection = {}
+        if mask is not None:
+            truth[:, 1] = np.nan
+            projection["validity_masks"] = mask
+        store.array_store.save_batch([{
+            "prediction_id": pid, "dataset_name": "wheat", "y_pred": np.ones((100, 2)), "y_true": truth,
+            "result_metadata": {"dagml_projection": projection},
+        }])
+    missing: list[str] = []
+    if refused:
+        with pytest.raises(ValueError, match=f"Invalid target validity mask.*{pid}"):
+            WorkspaceStore._qualify_migration_arrays(tmp_path / "workspace", multitarget_ids_without_masks=missing)
+    else:
+        assert WorkspaceStore._qualify_migration_arrays(tmp_path / "workspace", multitarget_ids_without_masks=missing) == 1
+        assert missing == ([pid] if mask is None else [])
+
+
 def test_migration_arrays_preserve_live_tombstone_and_missing_values(tmp_path: Path) -> None:
     """A live ID wins over a stale tombstone without compacting the source."""
     with _make_store(tmp_path) as store:

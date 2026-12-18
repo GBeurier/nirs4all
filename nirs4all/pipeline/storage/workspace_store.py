@@ -2504,13 +2504,17 @@ class WorkspaceStore:
     # =====================================================================
 
     @staticmethod
-    def _qualify_migration_arrays(workspace_path: str | Path, *, metadata_only_ids: set[str] | frozenset[str] = frozenset()) -> int:
+    def _qualify_migration_arrays(
+        workspace_path: str | Path, *, metadata_only_ids: set[str] | frozenset[str] = frozenset(),
+        multitarget_ids_without_masks: list[str] | None = None,
+    ) -> int:
         """Check prediction arrays in a closed workspace and return the number of array rows checked.
 
         Store v5 does not record whether a prediction intentionally lacks arrays.
         Only the producer can declare such IDs. A declaration permits an absent
-        row but never skips validation of a present one. This offline check does
-        not compare array values or inspect unreferenced Parquet rows.
+        row but never skips validation of a present one. Check DAG target masks
+        against the stored truth and report older multi-target projections
+        without masks. Do not infer missingness from zeros or recalculate scores.
         """
         unknown = set(metadata_only_ids)
         checked = 0
@@ -2545,6 +2549,15 @@ class WorkspaceStore:
                             continue
                         if values is None or not values.ndim or len(values) != n_samples:
                             raise ValueError(f"Invalid {field} for prediction {prediction_id!r} in dataset {dataset!r}, expected {n_samples} samples")
+                    truth = arrays["y_true"]
+                    projection = arrays["result_metadata"].get("dagml_projection")
+                    if truth is not None and isinstance(projection, dict):
+                        if "validity_masks" in projection:
+                            mask = np.asarray(projection["validity_masks"])
+                            if mask.dtype != np.bool_ or not np.array_equal(mask, ~np.isnan(truth)):
+                                raise ValueError(f"Invalid target validity mask for prediction {prediction_id!r} in dataset {dataset!r}")
+                        elif truth.ndim == 2 and truth.shape[1] > 1 and multitarget_ids_without_masks is not None:
+                            multitarget_ids_without_masks.append(prediction_id)
                     checked += 1
                 del batch
         if unknown:

@@ -115,6 +115,16 @@ files requires an explicit declaration for every prediction.
 An unknown ID or a sample count mismatch still fails. The check reads one
 dataset at a time and uses temporary space for the database and WAL.
 
+For DAG-ML projections the SDK also compares each supplied validity mask
+with the shape and missing cells of the stored target array. A mismatch
+aborts the copy. Older multi-target projections can contain zeros in place
+of unobserved values. When no mask was recorded, the receipt lists these
+prediction IDs under `dagml_multitarget_ids_without_masks`. Absence of a
+mask does not establish whether any labels were missing. The copy preserves
+the original values. Use the retained DAG-ML scores. Recomputing a metric
+from these arrays requires the original observation mask aligned by sample
+and target.
+
 Core checks SQLite and recognized refit artifacts, then retains the database
 and supported sidecar trees (`arrays`, `artifacts`, `native_results`) in a
 new project. Unrecognized top-level entries and links are refused. The

@@ -225,10 +225,14 @@ def workspace_copy_v5(args) -> None:
     source = Path(args.input).absolute()
     _validate_workspace_exists(source)
     declarations = sorted(set(args.metadata_only_id))
-    checked = WorkspaceStore._qualify_migration_arrays(source, metadata_only_ids=set(declarations))
+    missing_masks: list[str] = []
+    checked = WorkspaceStore._qualify_migration_arrays(source, metadata_only_ids=set(declarations), multitarget_ids_without_masks=missing_masks)
     fields = {"metadata_only_ids": declarations} if declarations else {}
     receipt = workspace(Path(args.output).absolute(), "copy_sdk_v5", project_id=args.project_id, source=str(source), **fields)
-    _print_json({"workspace": receipt, "checked_array_rows": checked, "declared_metadata_only_ids": declarations})
+    report = {"workspace": receipt, "checked_array_rows": checked, "declared_metadata_only_ids": declarations}
+    if missing_masks:
+        report["dagml_multitarget_ids_without_masks"] = missing_masks
+    _print_json(report)
 
 
 def workspace_convert(args):
