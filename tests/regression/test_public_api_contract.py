@@ -333,6 +333,7 @@ EXPECTED_PACKAGE_ALL: list[str] = [
     "NativeMethodsRefitResult",
     "NativeMethodsRunResult",
     "NativeMethodsSession",
+    "NativeMultimodal",
     "NativeTuning",
     "Nirs4AllCalibrationNotImplementedError",
     "OrderedSearchSpaceSpec",
@@ -430,6 +431,7 @@ EXPECTED_PACKAGE_ALL: list[str] = [
     "robustness_summary_schema_json",
     "run",
     "run_host_hpo_search",
+    "run_multimodal",
     "save_experiment",
     "save_workspace_calibrated_result",
     "save_workspace_predict_result",
@@ -1546,6 +1548,14 @@ def test_robustness_report_serialization_contract() -> None:
 # ---------------------------------------------------------------------------
 # ``__all__`` contracts.
 # ---------------------------------------------------------------------------
+
+
+def test_native_multimodal_exports_use_core() -> None:
+    """Retain the owner's signatures and fitted type across SDK and Core calls."""
+    import nirs4all_core
+
+    assert nirs4all.run_multimodal is nirs4all_core.run_multimodal
+    assert nirs4all.NativeMultimodal is nirs4all_core.NativeMultimodal
 
 
 def test_package_all_frozen() -> None:

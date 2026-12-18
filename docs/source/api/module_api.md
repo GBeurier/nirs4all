@@ -27,6 +27,41 @@ with nirs4all.session(verbose=1) as s:
 
 ## Functions
 
+### nirs4all.run_multimodal()
+
+Use this explicit Core CPU profile to fit independent native models on
+ordered IO sources. Supply an IO `Dataset` with sample IDs, partitions
+and fold labels, a native pipeline and one policy per source. Keep every
+group and repeated origin in the same partition and fold. For partially
+observed targets a true mask entry means observed. Each supervised model
+uses only its own observed training labels.
+
+```python
+import nirs4all
+
+model = nirs4all.run_multimodal(data, pipeline, policies, run_id="run:fruit")
+reports = [outcome["score_set"]["reports"] for outcome in model.outcomes]
+path = model.export("fruit.json")
+loaded = nirs4all.NativeMultimodal.load(path)
+replay = loaded.predict(target_free_data)
+retrained = loaded.retrain(new_training_data, run_id="run:fruit:2")
+```
+
+The JSON export contains the recipe, source contracts and fitted states.
+Provide compatible Methods on each host. Prediction requires the recorded
+source order and no targets. Only the explicit retraining call fits new
+models. The profile returns Core outcomes and replay records. The generic
+`nirs4all.run` estimator route retains its own target and fusion policies.
+
+Run the grouped classification example from the SDK checkout with an
+unused output path. It fits binary and three-class labels with independent
+masks, using spectra and variable-length series. It saves the model and
+predicts twelve new samples after reopening.
+
+```sh
+python examples/user/02_data_handling/U12_multimodal_ragged_series.py --native-classification --output fruit-demo
+```
+
 ### nirs4all.fit_native_pipeline()
 
 Run the deliberately narrow, fully-native raw-array training lane. This is the

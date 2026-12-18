@@ -7,6 +7,7 @@ and pipeline management with support for multiple ML backends.
 Public API (recommended)::
 
     nirs4all.run(pipeline, dataset, ...)         - Train a pipeline
+    nirs4all.run_multimodal(data, pipeline, source_policies) - Train independent native target models
     nirs4all.calibrate(...)                      - Calibrate replayed predictions
     nirs4all.conformal_metrics(...)              - Evaluate interval diagnostics
     nirs4all.attach_calibrated_result_to_bundle  - Attach a calibrator to a model bundle
@@ -66,6 +67,9 @@ from importlib import import_module
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
+    from nirs4all_core import NativeMultimodal as NativeMultimodal
+    from nirs4all_core import run_multimodal as run_multimodal
+
     from .api import (
         CONFORMAL_CALIBRATION_METHODS,
         CONFORMAL_CALIBRATION_UNITS,
@@ -217,6 +221,8 @@ if TYPE_CHECKING:
     )
 
 _LAZY_EXPORTS = {
+    'NativeMultimodal': ('nirs4all_core', 'NativeMultimodal'),
+    'run_multimodal': ('nirs4all_core', 'run_multimodal'),
     'push_results': ('.api.server', 'push_results'),
     'push_archive': ('.api.server', 'push_archive'),
     'fetch_archive': ('.api.server', 'fetch_archive'),
@@ -401,6 +407,8 @@ __all__ = [
     "execute_training",
     "run_host_hpo_search",
     "fit_native_pipeline",
+    "run_multimodal",
+    "NativeMultimodal",
     "inspect_n4a",
     "inspect_portable_predictor_archive_v2",
     "read_portable_predictor_archive_v2",

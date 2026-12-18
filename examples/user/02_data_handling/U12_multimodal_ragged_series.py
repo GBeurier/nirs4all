@@ -2,6 +2,7 @@
 
 Run: python examples/user/02_data_handling/U12_multimodal_ragged_series.py --output /tmp/mm-ragged
 Use --fusion intermediate for MBPLS instead of early fusion with Ridge.
+Use --native-classification for two masked labels with the Core CPU profile.
 All observations are synthetic; no real corpus, padding or charts are needed.
 """
 
@@ -17,6 +18,7 @@ from unittest.mock import patch
 import numpy as np
 from n4m import roles
 from nirs4all_io import DataProvider, MultimodalDataset, RaggedSeriesSource, TensorSource
+from nirs4all_io.public_dataset import Dataset
 from sklearn.linear_model import Ridge
 from sklearn.model_selection import GroupKFold
 from sklearn.pipeline import make_pipeline
@@ -74,6 +76,56 @@ def generate_cohort(*, seed: int, params: dict[str, Any], context: dict[str, Any
         partitions=["predict"] * count if prediction else ["train"] * n_train + ["test"] * (count - n_train),
         name="ragged-prediction" if prediction else "ragged-provider",
     )
+
+
+def run_native_classification(output: Path) -> dict[str, Any]:
+    """Fit two masked targets on grouped training rows, then replay an exported model."""
+    cohort = generate_cohort(seed=22, params={"n_samples": 32, "min_length": 3, "max_length": 8}, context={})
+    train = cohort.take([key for key, part in zip(cohort.sample_ids, cohort.partitions, strict=True) if part == "train"])
+    assert train.y is not None and train.groups is not None
+    signal = train.y.ravel()
+    labels = np.column_stack([signal > 0, np.digitize(signal, [-0.75, 0.75])]).astype(np.int64)
+    observed = np.ones_like(labels, dtype=bool)
+    observed[1::6, 0] = False
+    observed[3::8, 1] = False
+    targets = ["sign", "grade"]
+    folds = {group: f"fold-{i % 3}" for i, group in enumerate(sorted(set(train.groups)))}
+    data = Dataset(MultimodalDataset(
+        train.sources, sample_ids=train.sample_ids, groups=train.groups, partitions=train.partitions,
+        y=labels, target_mask=observed, target_names=targets, task_type="classification",
+    ), fold_ids=[folds[group] for group in train.groups])
+    pipeline = {
+        "steps": [
+            {"method_id": "preprocessing.scaling.standard_scale", "role": "transformer", "params": {}},
+            {"method_id": "models.classification.pls_lda", "role": "classifier", "params": {"n_components": 1}},
+        ],
+        "candidates": [{}],
+    }
+    policies = [
+        {"source_id": "nir", "encoder": "identity", "missing_policy": "reject"},
+        {"source_id": "series", "encoder": "ragged_summary", "missing_policy": "reject"},
+    ]
+    fitted = nirs4all.run_multimodal(data, pipeline, policies, run_id="run:u12")
+    output.mkdir(parents=True, exist_ok=True)
+    artifact = fitted.export(output / "classifier.json")
+
+    # Supply the captured source order and no labels when predicting new lengths.
+    fresh = generate_cohort(seed=66, params={"n_samples": 12, "min_length": 2, "max_length": 9}, context={"role": "predict"})
+    query = MultimodalDataset(
+        {name: fresh.sources[name] for name in train.sources}, sample_ids=fresh.sample_ids, partitions=fresh.partitions,
+        target_names=targets, task_type="classification",
+    )
+    replay = nirs4all.NativeMultimodal.load(artifact).predict(Dataset(query))
+    predictions = {}
+    for name, result in zip(targets, replay["target_results"], strict=True):
+        assert result["target_name"] == name
+        assert {event["phase"] for event in result["replay"]["lineage"]} == {"PREDICT"}
+        block = result["replay"]["outputs"][0]["predictions"][0]
+        assert block["sample_ids"] == list(fresh.sample_ids)
+        predictions[name] = block["values"]
+    report = {"sample_ids": list(fresh.sample_ids), "predictions": predictions, "scores": [o["score_set"] for o in fitted.outcomes]}
+    _write_json(output / "classification_report.json", report)
+    return {"status": "complete", "classifier": str(artifact), "targets": targets, "rows": len(fresh)}
 
 
 def pipeline_for(fusion: str) -> list[Any]:
@@ -155,6 +207,9 @@ def run_demo(output: Path, *, fusion: str = "early") -> dict[str, Any]:
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, default=Path("multimodal_ragged_demo"))
-    parser.add_argument("--fusion", choices=("early", "intermediate"), default="early")
+    profile = parser.add_mutually_exclusive_group()
+    profile.add_argument("--fusion", choices=("early", "intermediate"), default="early")
+    profile.add_argument("--native-classification", action="store_true")
     args = parser.parse_args()
-    print(json.dumps(run_demo(args.output, fusion=args.fusion), indent=2))
+    summary = run_native_classification(args.output) if args.native_classification else run_demo(args.output, fusion=args.fusion)
+    print(json.dumps(summary, indent=2))
