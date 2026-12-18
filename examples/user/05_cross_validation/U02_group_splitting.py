@@ -27,7 +27,6 @@ Difficulty: ★★★☆☆
 import argparse
 
 # Third-party imports
-import numpy as np
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.model_selection import (
     GroupKFold,
@@ -96,13 +95,13 @@ result_groupkfold = nirs4all.run(
     pipeline=[
         # Visualize samples by Sample_ID before split
         "fold_Sample_ID",
-    
+
         # GroupKFold with group parameter
         {"split": GroupKFold(n_splits=3), "group": "Sample_ID"},
-    
+
         # Visualize after split - groups respected!
         "fold_Sample_ID",
-    
+
         {"model": RandomForestClassifier(n_estimators=50, random_state=42)},
     ],
     dataset="sample_data/classification",
@@ -112,9 +111,8 @@ result_groupkfold = nirs4all.run(
     plots_visible=args.show
 )
 
-accuracy = (1 - result_groupkfold.best_rmse) * 100 if not np.isnan(result_groupkfold.best_rmse) else float('nan')
-print(f"\nGroupKFold - Accuracy: {accuracy:.1f}%" if not np.isnan(accuracy) else "\nGroupKFold - (see detailed metrics)")
-print("Note: Groups (Sample_ID) are never split across train/test!")
+print(f"\nGroupKFold CV balanced accuracy {result_groupkfold.cv_best_score:.1%}")
+print("Note: Each validation fold holds out complete Sample_ID groups.")
 
 # =============================================================================
 # Section 3: StratifiedGroupKFold - Groups + Stratification
@@ -134,10 +132,10 @@ result_strat_group = nirs4all.run(
     engine="dag-ml",
     pipeline=[
         "fold_Sample_ID",
-    
+
         {"split": StratifiedGroupKFold(n_splits=3, shuffle=True, random_state=42),
          "group": "Sample_ID"},
-    
+
         "fold_chart",
         {"model": RandomForestClassifier(n_estimators=50, random_state=42)},
     ],
@@ -148,9 +146,8 @@ result_strat_group = nirs4all.run(
     plots_visible=args.show
 )
 
-accuracy = (1 - result_strat_group.best_rmse) * 100 if not np.isnan(result_strat_group.best_rmse) else float('nan')
-print(f"\nStratifiedGroupKFold - Accuracy: {accuracy:.1f}%" if not np.isnan(accuracy) else "\nStratifiedGroupKFold - (see detailed metrics)")
-print("Note: Groups respected AND class proportions preserved!")
+print(f"\nStratifiedGroupKFold CV balanced accuracy {result_strat_group.cv_best_score:.1%}")
+print("Note: Stratification approximates class proportions subject to group boundaries.")
 
 # =============================================================================
 # Section 4: Automatic Group Support via repetition
@@ -160,12 +157,12 @@ print("Section 4: Automatic Group Support via repetition")
 print("-" * 60)
 
 print("""
-With repetition defined in DatasetConfigs, ANY splitter becomes group-aware!
+DatasetConfigs uses repetition to keep measurements of each specimen together.
 Works with KFold, ShuffleSplit, StratifiedKFold, etc.
 
 How it works:
   1. Define repetition column once in DatasetConfigs
-  2. All splitters automatically respect repetition groups
+  2. Use a splitter that supports repetition groups
   3. Use group_by for additional grouping columns
 """)
 
@@ -175,10 +172,10 @@ result_auto = nirs4all.run(
     engine="dag-ml",
     pipeline=[
         "fold_Sample_ID",
-    
+
         # KFold automatically respects repetition groups!
         KFold(n_splits=3, shuffle=True, random_state=42),
-    
+
         "fold_Sample_ID",
         {"model": RandomForestClassifier(n_estimators=50, random_state=42)},
     ],
@@ -189,8 +186,7 @@ result_auto = nirs4all.run(
     plots_visible=args.show
 )
 
-accuracy = (1 - result_auto.best_rmse) * 100 if not np.isnan(result_auto.best_rmse) else float('nan')
-print(f"\nKFold + repetition - Accuracy: {accuracy:.1f}%" if not np.isnan(accuracy) else "\nKFold + repetition - (see detailed metrics)")
+print(f"\nKFold + repetition CV balanced accuracy {result_auto.cv_best_score:.1%}")
 
 # =============================================================================
 # Section 5: ShuffleSplit with repetition
@@ -202,6 +198,8 @@ print("-" * 60)
 print("""
 ShuffleSplit explicitly ignores groups in sklearn.
 With repetition defined, nirs4all automatically makes it group-aware!
+A row may be held out more than once. For hard predictions, each row
+contributes one class vote result to the validation score.
 """)
 
 
@@ -209,7 +207,7 @@ result_shuffle_group = nirs4all.run(
     engine="dag-ml",
     pipeline=[
         ShuffleSplit(n_splits=5, test_size=0.25, random_state=42),
-    
+
         "fold_chart",
         {"model": RandomForestClassifier(n_estimators=50, random_state=42)},
     ],
@@ -220,8 +218,7 @@ result_shuffle_group = nirs4all.run(
     plots_visible=args.show
 )
 
-accuracy = (1 - result_shuffle_group.best_rmse) * 100 if not np.isnan(result_shuffle_group.best_rmse) else float('nan')
-print(f"\nShuffleSplit + repetition - Accuracy: {accuracy:.1f}%" if not np.isnan(accuracy) else "\nShuffleSplit + repetition - (see detailed metrics)")
+print(f"\nShuffleSplit + repetition CV balanced accuracy {result_shuffle_group.cv_best_score:.1%}")
 
 # =============================================================================
 # Section 6: StratifiedKFold with repetition
@@ -241,7 +238,7 @@ result_strat_auto = nirs4all.run(
     pipeline=[
         {"split": StratifiedKFold(n_splits=3, shuffle=True, random_state=42),
          "y_aggregation": "mode"},  # Use mode for classification targets
-    
+
         "fold_chart",
         {"model": RandomForestClassifier(n_estimators=50, random_state=42)},
     ],
@@ -252,8 +249,7 @@ result_strat_auto = nirs4all.run(
     plots_visible=args.show
 )
 
-accuracy = (1 - result_strat_auto.best_rmse) * 100 if not np.isnan(result_strat_auto.best_rmse) else float('nan')
-print(f"\nStratifiedKFold + repetition - Accuracy: {accuracy:.1f}%" if not np.isnan(accuracy) else "\nStratifiedKFold + repetition - (see detailed metrics)")
+print(f"\nStratifiedKFold + repetition CV balanced accuracy {result_strat_auto.cv_best_score:.1%}")
 
 # =============================================================================
 # Section 7: Comparison Without vs With Group Splitting
@@ -295,15 +291,14 @@ result_with_group = nirs4all.run(
     verbose=0
 )
 
-acc_no_group = (1 - result_no_group.best_rmse) * 100 if not np.isnan(result_no_group.best_rmse) else float('nan')
-acc_with_group = (1 - result_with_group.best_rmse) * 100 if not np.isnan(result_with_group.best_rmse) else float('nan')
+# Compare the held-out folds. Both final models can see the same training
+# rows during refit, so their test scores cannot diagnose leakage in CV.
+print("\nCV balanced accuracy")
+print(f"   Without group splitting  {result_no_group.cv_best_score:.1%}")
+print(f"   With group splitting     {result_with_group.cv_best_score:.1%}")
 
-print("\nResults comparison:")
-print(f"   WITHOUT group splitting: {acc_no_group:.1f}% (may be optimistic)" if not np.isnan(acc_no_group) else "   WITHOUT group splitting: (see detailed metrics)")
-print(f"   WITH group splitting:    {acc_with_group:.1f}% (realistic)" if not np.isnan(acc_with_group) else "   WITH group splitting:    (see detailed metrics)")
-
-if acc_no_group > acc_with_group:
-    print("\n   ⚠️  Without groups appears better - likely due to data leakage!")
+if result_no_group.cv_best_score > result_with_group.cv_best_score:
+    print("Sharing specimens across folds may inflate the ungrouped score.")
 
 # =============================================================================
 # Summary
@@ -314,9 +309,9 @@ print("=" * 60)
 print("""
 Group Splitting Methods:
 
-  RECOMMENDED: Use repetition in DatasetConfigs (auto-groups all splitters):
+  RECOMMENDED: Use repetition in DatasetConfigs (group by specimen):
     DatasetConfigs("path", repetition="Sample_ID")
-    # Then ANY splitter respects groups automatically:
+    # These splitters respect the repetition groups:
     KFold(n_splits=3)
     ShuffleSplit(n_splits=5)
     StratifiedKFold(n_splits=3)
