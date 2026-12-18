@@ -311,7 +311,7 @@ points as the sole target-processing step. Each fold fits its target transform
 only on its training rows, and native classification scores share one declared
 class domain. Uniform and quantile ordinal
 `roles.KBinsDiscretizer` transforms also support learned
-boundaries with DAG-ML target-domain schema v1 (minimum DAG-ML 0.3.42). This bounded
+boundaries with DAG-ML target-domain schema v1. This bounded
 profile requires KFold, one complete target, one terminal classifier, and one
 full-training refit. Native validation scores are averaged across folds for model
 selection (`fold_id="macro"`); each train/validation/test score uses that fold's
@@ -337,23 +337,23 @@ the existing no-split warning applies. Branch-local binning, repeated target
 processing, continuous transforms after binning, and learned CV with composed
 target transforms, repetition groups, collapsed bins, host finetuning or multiple
 refits, or Python-expanded candidate comparisons are outside the bounded profile
-and fail explicitly. An older native
-extension without the declared target-domain capability refuses learned CV
-before fitting. DAG-ML 0.3.42 is a local candidate until the dependency release
-train has been published; building this Python package from source does not publish that train.
+and fail explicitly. A native extension without the declared target-domain
+capability refuses learned CV before fitting. DAG-ML 0.3.42 was the minimum
+version when this profile was introduced.
 
-The frozen public `nirs4all.run(...)` signature deliberately has no product
-execution-profile parameter. It remains the rollback-capable Python API through
-the R4 removal decision. Product integrations use a private strict boundary
-inside the package instead of widening or weakening that public contract.
+Use `engine` to select the execution route in `nirs4all.run(...)`. An explicit
+`native_profile` requires a standalone run with `engine="native"`.
 
-The strict Archive V2 path is available in the base V1 installation; the
-`nirs4all[native]` compatibility extra repeats the Core/Methods constraints for
-existing deployment commands. Release 1.0.1 is qualified against
-`dag-ml==0.3.25`, `dag-ml-data==0.2.11`, `nirs4all-io==0.1.18`,
-`nirs4all-core==0.3.30`, and `nirs4all-methods==1.0.18`. The package metadata
-admits only the corresponding compatibility families and their next breaking
-version boundaries.
+The SDK 1.8 base installation includes the strict Archive V2 path. Its native
+dependencies are `dag-ml>=0.12,<0.13`, `dag-ml-data>=0.3,<0.4`,
+`nirs4all-io>=0.6,<0.7`, `nirs4all-formats>=0.5,<0.6`,
+`nirs4all-core>=0.9,<0.10`, `nirs4all-methods>=1.10,<1.11` and
+`pls4all>=1.10,<1.11`. The `nirs4all[native]` compatibility extra repeats
+the Core, Methods and pls4all requirements for existing deployment commands.
+
+Historical SDK 1.0.1 qualification used `dag-ml==0.3.25`,
+`dag-ml-data==0.2.11`, `nirs4all-io==0.1.18`, `nirs4all-core==0.3.30`
+and `nirs4all-methods==1.0.18`. Use these pins only to reproduce that release.
 
 The native archive training compiler accepts only KFold followed by either a
 terminal `PLSRegression` or the exact

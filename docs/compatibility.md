@@ -283,8 +283,14 @@ report §4 and SW5 §6 for the concrete test specs).
 | Workspace cross-engine (legacy SQLite/Parquet/manifest read via runtime V1; native-results triple round-trip) | **EXISTS** (PYREF-009b) | `test_conformance_workspace_cross_engine.py::test_native_results_triple_round_trips_and_agrees_cross_engine` (native triple reads back faithfully via `read_native_results` AND agrees with legacy within `cross_impl_*`; legacy workspace inspectable) | `cross_impl_score` | L17 + L5 |
 | Error / refusal parity (same invalid pipeline → same refusal on both engines) | **EXISTS** (PYREF-err) | `test_conformance_error_parity.py` (invalid pipeline refused by BOTH engines; dag-ml refusal → stable `RtError.cause` from CAP-004/RT-003 — local helper until W7 `rt.py` lands) | `n/a_semantic` | L17 |
 | Studio rides the oracle (records resolved engine; one pipeline through both engines) | **EXISTS** (Studio-side RC gate) | Studio RC `tests/test_runtime_engine.py`, `tests/test_studio_oracle_routes.py`, and `tests/test_runs_engine_routing.py` prove requested/default engine threading, fallback policy, actual-engine recording, and manifest round-trip; Python full parity remains the numerical oracle | `cross_impl_score` (target) | L17 + L12 |
-| methods-installed lane (n4m parity) | **EXISTS** | `methods-installed.yml` pins released `dag-ml==0.3.34` and `nirs4all-methods==1.3.2`; `scripts/prove_installed_n4m.py` builds a fresh Methods wheel, strips dev overrides, requires `NIRS4ALL_REQUIRE_N4M=1`, and runs the packaging/SNV/PLS slices plus `test_terminal_predict_lowerer.py` and `test_native_methods_witness.py` lifecycle evidence | `kernel_snv` / `kernel_pls` | L17 + L9 |
+| methods-installed lane (n4m parity) | **EXISTS** | `methods-installed.yml` installs `dag-ml>=0.12,<0.13` and defaults to `nirs4all-methods>=1.10,<1.11`. It checks installed package origins and the native ABI with `scripts/smoke_installed_package.py`, then runs `pip check`. | `kernel_snv` / `kernel_pls` | L17 + L9 |
 | nirs4all-side wheel / `.so` freshness | **EXISTS** (PYREF-011 consumer-side) | `scripts/prove_installed_n4m.py` verifies SHA-256 identity from the source `libn4m` reported by the methods smoke, to the staged wheel payload, to the library loaded from the proof venv; source-to-binary freshness stays owned by `nirs4all-methods` | n/a | L17 + L9 |
+
+For local parity checks, `scripts/prove_installed_n4m.py` builds a fresh Methods
+wheel and runs the packaging, SNV and PLS tests with `NIRS4ALL_REQUIRE_N4M=1`.
+Historical SDK 1.4.0 CI pinned `dag-ml==0.3.34` and `nirs4all-methods==1.3.2`
+and ran `test_terminal_predict_lowerer.py` and `test_native_methods_witness.py`
+for lifecycle evidence.
 
 ---
 

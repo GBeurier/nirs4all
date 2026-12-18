@@ -3,7 +3,11 @@
 from __future__ import annotations
 
 import json
+import tomllib
 from pathlib import Path
+
+import yaml
+from packaging.requirements import Requirement
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[3]
 DOCS_ROOT = REPOSITORY_ROOT / "docs" / "source"
@@ -63,6 +67,29 @@ def test_native_terminal_predict_form_is_documented_as_strict_and_non_durable() 
     assert not missing, "public Interfaces terminal form missing:\n" + "\n".join(missing)
 
 
+def test_native_installation_docs_match_the_package_and_installed_workflow() -> None:
+    """Keep current dependency ranges separate from the historical qualification pins."""
+
+    project = tomllib.loads((REPOSITORY_ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]
+    workflow = yaml.safe_load((REPOSITORY_ROOT / ".github/workflows/methods-installed.yml").read_text(encoding="utf-8"))
+    public = _normalized(PUBLIC_INTERFACES.read_text(encoding="utf-8"))
+    compatibility = _normalized(COMPATIBILITY.read_text(encoding="utf-8"))
+    requirements = {Requirement(req).name: req for req in project["dependencies"]}
+    for package in ("dag-ml", "dag-ml-data", "nirs4all-io", "nirs4all-formats", "nirs4all-core", "nirs4all-methods", "pls4all"):
+        assert f"`{requirements[package]}`" in public
+    methods = workflow["on"]["workflow_dispatch"]["inputs"]["methods_package"]["default"]
+    dag = requirements["dag-ml"]
+    assert methods == requirements["nirs4all-methods"]
+    commands = "\n".join(step.get("run", "") for step in workflow["jobs"]["n4m-binding"]["steps"])
+    assert f'"{dag}"' in commands and "scripts/smoke_installed_package.py" in commands
+    assert f"`methods-installed.yml` installs `{dag}` and defaults to `{methods}`" in compatibility
+    assert "`scripts/smoke_installed_package.py`" in compatibility
+    assert "Historical SDK 1.0.1" in public
+    assert "`dag-ml==0.3.25`" in public
+    assert "Historical SDK 1.4.0" in compatibility
+    assert "`dag-ml==0.3.34` and `nirs4all-methods==1.3.2`" in compatibility
+
+
 def test_installed_methods_evidence_and_r2_release_record_are_published() -> None:
     """The documented CI proof preserves its narrow R2/default boundary."""
 
@@ -70,8 +97,6 @@ def test_installed_methods_evidence_and_r2_release_record_are_published() -> Non
     changelog = _normalized(CHANGELOG.read_text(encoding="utf-8"))
     r2_audit = _normalized(R2_AUDIT.read_text(encoding="utf-8"))
 
-    assert "not pinned in CI" not in compatibility
-    assert "`methods-installed.yml` pins released `dag-ml==0.3.34` and `nirs4all-methods==1.3.2`" in compatibility
     assert "`test_terminal_predict_lowerer.py`" in compatibility
     assert "`test_native_methods_witness.py`" in compatibility
     assert "| → fail closed (`EXPECTED_REFUSAL`) | **0**" in compatibility
