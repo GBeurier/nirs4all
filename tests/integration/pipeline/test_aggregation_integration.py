@@ -8,6 +8,7 @@ through the pipeline to the TabReportManager.
 
 import shutil
 import tempfile
+from collections.abc import Iterator
 from pathlib import Path
 
 import matplotlib.pyplot as plt
@@ -135,48 +136,33 @@ def _repeated_dataset_config(data_path: Path, task_type: str | None = None) -> D
     )
 
 
+@pytest.fixture
+def repeated_regression(tmp_path: Path) -> Iterator[Path]:
+    """Group each partition into repeated sample IDs with disjoint prefixes."""
+    manager = TestDataManager(base_temp_dir=str(tmp_path))
+    try:
+        manager.create_regression_dataset("regression")
+        folder = manager.get_temp_directory() / "regression"
+        for partition, prefix in (("cal", "S"), ("val", "V")):
+            count = len(pd.read_csv(folder / f"X{partition}.csv.gz", sep=";"))
+            ids = [f"{prefix}{i // 4:04d}" for i in range(count)]
+            pd.DataFrame({"sample_id": ids}).to_csv(folder / f"M{partition}.csv.gz", index=False, sep=";")
+        yield folder
+    finally:
+        manager.cleanup()
+
+
 class TestAggregationIntegration:
     """Test aggregation settings propagation through pipeline."""
 
-    @pytest.fixture
-    def test_data_manager(self, tmp_path):
-        """Create test data manager with datasets including metadata."""
-        manager = TestDataManager(base_temp_dir=str(tmp_path))
-        manager.create_regression_dataset("regression")
-
-        # Add metadata file with sample_id column for aggregation tests
-        regression_path = manager.get_temp_directory() / "regression"
-
-        # Read actual X files to get correct row counts
-        # TestDataManager now saves with headers, so use header=0
-        X_train = pd.read_csv(regression_path / "Xcal.csv.gz", compression='gzip', sep=';', header=0)
-        X_val = pd.read_csv(regression_path / "Xval.csv.gz", compression='gzip', sep=';', header=0)
-        n_train = X_train.shape[0]
-        n_val = X_val.shape[0]
-
-        # Create metadata with sample_id (use repeated IDs to test aggregation grouping)
-        train_sample_ids = [f"S{i // 4:04d}" for i in range(n_train)]
-        val_sample_ids = [f"V{i // 4:04d}" for i in range(n_val)]
-
-        pd.DataFrame({"sample_id": train_sample_ids}).to_csv(
-            regression_path / "Mcal.csv.gz", index=False, compression='gzip', sep=';'
-        )
-        pd.DataFrame({"sample_id": val_sample_ids}).to_csv(
-            regression_path / "Mval.csv.gz", index=False, compression='gzip', sep=';'
-        )
-
-        yield manager
-        manager.cleanup()
-
-    def test_aggregate_via_config_dict(self, test_data_manager):
+    def test_aggregate_via_config_dict(self, repeated_regression):
         """Test aggregation via config dictionary."""
-        temp_dir = test_data_manager.get_temp_directory()
 
         config = {
-            "train_x": str(temp_dir / "regression" / "Xcal.csv.gz"),
-            "train_y": str(temp_dir / "regression" / "Ycal.csv.gz"),
-            "test_x": str(temp_dir / "regression" / "Xval.csv.gz"),
-            "test_y": str(temp_dir / "regression" / "Yval.csv.gz"),
+            "train_x": str(repeated_regression / "Xcal.csv.gz"),
+            "train_y": str(repeated_regression / "Ycal.csv.gz"),
+            "test_x": str(repeated_regression / "Xval.csv.gz"),
+            "test_y": str(repeated_regression / "Yval.csv.gz"),
             "aggregate": "sample_id"
         }
 
@@ -189,13 +175,12 @@ class TestAggregationIntegration:
         dataset = dataset_config.get_dataset_at(0)
         assert dataset.aggregate == "sample_id"
 
-    def test_aggregate_true_for_y_grouping(self, test_data_manager):
+    def test_aggregate_true_for_y_grouping(self, repeated_regression):
         """Test aggregate=True groups by y values."""
-        temp_dir = test_data_manager.get_temp_directory()
 
         config = {
-            "train_x": str(temp_dir / "regression" / "Xcal.csv.gz"),
-            "train_y": str(temp_dir / "regression" / "Ycal.csv.gz"),
+            "train_x": str(repeated_regression / "Xcal.csv.gz"),
+            "train_y": str(repeated_regression / "Ycal.csv.gz"),
             "aggregate": True
         }
 
@@ -203,14 +188,13 @@ class TestAggregationIntegration:
         dataset = dataset_config.get_dataset_at(0)
         assert dataset.aggregate == "y"
 
-    def test_pipeline_with_aggregate_runs_successfully(self, test_data_manager):
+    def test_pipeline_with_aggregate_runs_successfully(self, repeated_regression):
         """Test that a pipeline with aggregate setting runs without errors."""
-        temp_dir = test_data_manager.get_temp_directory()
 
         config = {
-            "train_x": str(temp_dir / "regression" / "Xcal.csv.gz"),
-            "train_y": str(temp_dir / "regression" / "Ycal.csv.gz"),
-            "train_group": str(temp_dir / "regression" / "Mcal.csv.gz"),
+            "train_x": str(repeated_regression / "Xcal.csv.gz"),
+            "train_y": str(repeated_regression / "Ycal.csv.gz"),
+            "train_group": str(repeated_regression / "Mcal.csv.gz"),
             "aggregate": "sample_id"
         }
 
@@ -236,14 +220,13 @@ class TestAggregationIntegration:
         # test_score is None when no test partition exists in the dataset
         assert best_pred['test_score'] is None or np.isfinite(best_pred['test_score'])
 
-    def test_context_stores_aggregate_column(self, test_data_manager):
+    def test_context_stores_aggregate_column(self, repeated_regression):
         """Test that ExecutionContext stores the aggregate_column property."""
-        temp_dir = test_data_manager.get_temp_directory()
 
         config = {
-            "train_x": str(temp_dir / "regression" / "Xcal.csv.gz"),
-            "train_y": str(temp_dir / "regression" / "Ycal.csv.gz"),
-            "train_group": str(temp_dir / "regression" / "Mcal.csv.gz"),
+            "train_x": str(repeated_regression / "Xcal.csv.gz"),
+            "train_y": str(repeated_regression / "Ycal.csv.gz"),
+            "train_group": str(repeated_regression / "Mcal.csv.gz"),
             "aggregate": "sample_id"
         }
 
@@ -295,9 +278,9 @@ class TestAggregationIntegration:
         dataset.set_aggregate(None)
         assert dataset.aggregate is None
 
-    def test_pipeline_without_aggregate_still_works(self, test_data_manager):
+    def test_pipeline_without_aggregate_still_works(self, repeated_regression):
         """Test that pipelines without aggregate setting work normally."""
-        dataset_folder = str(test_data_manager.get_temp_directory() / "regression")
+        dataset_folder = str(repeated_regression)
 
         # No aggregate parameter
         dataset_config = DatasetConfigs(dataset_folder)
@@ -351,40 +334,13 @@ class TestAggregationIntegration:
 class TestRepetitionAutoAggregation:
     """Test that setting repetition= auto-enables aggregation."""
 
-    @pytest.fixture
-    def test_data_manager(self, tmp_path):
-        """Create test data manager with datasets including metadata."""
-        manager = TestDataManager(base_temp_dir=str(tmp_path))
-        manager.create_regression_dataset("regression")
-
-        regression_path = manager.get_temp_directory() / "regression"
-
-        X_train = pd.read_csv(regression_path / "Xcal.csv.gz", compression='gzip', sep=';', header=0)
-        X_val = pd.read_csv(regression_path / "Xval.csv.gz", compression='gzip', sep=';', header=0)
-        n_train = X_train.shape[0]
-        n_val = X_val.shape[0]
-
-        train_sample_ids = [f"S{i // 4:04d}" for i in range(n_train)]
-        val_sample_ids = [f"V{i // 4:04d}" for i in range(n_val)]
-
-        pd.DataFrame({"sample_id": train_sample_ids}).to_csv(
-            regression_path / "Mcal.csv.gz", index=False, compression='gzip', sep=';'
-        )
-        pd.DataFrame({"sample_id": val_sample_ids}).to_csv(
-            regression_path / "Mval.csv.gz", index=False, compression='gzip', sep=';'
-        )
-
-        yield manager
-        manager.cleanup()
-
-    def test_repetition_only_enables_runner_last_aggregate(self, test_data_manager):
+    def test_repetition_only_enables_runner_last_aggregate(self, repeated_regression):
         """Setting only repetition= should make runner.last_aggregate return the column name."""
-        temp_dir = test_data_manager.get_temp_directory()
 
         config = {
-            "train_x": str(temp_dir / "regression" / "Xcal.csv.gz"),
-            "train_y": str(temp_dir / "regression" / "Ycal.csv.gz"),
-            "train_group": str(temp_dir / "regression" / "Mcal.csv.gz"),
+            "train_x": str(repeated_regression / "Xcal.csv.gz"),
+            "train_y": str(repeated_regression / "Ycal.csv.gz"),
+            "train_group": str(repeated_regression / "Mcal.csv.gz"),
         }
 
         # Use repetition= only, NOT aggregate=
@@ -405,14 +361,13 @@ class TestRepetitionAutoAggregation:
         assert runner.last_aggregate == "sample_id"
         assert predictions.num_predictions > 0
 
-    def test_repetition_config_dict_enables_aggregate(self, test_data_manager):
+    def test_repetition_config_dict_enables_aggregate(self, repeated_regression):
         """Setting repetition in config dict should also auto-enable aggregate."""
-        temp_dir = test_data_manager.get_temp_directory()
 
         config = {
-            "train_x": str(temp_dir / "regression" / "Xcal.csv.gz"),
-            "train_y": str(temp_dir / "regression" / "Ycal.csv.gz"),
-            "train_group": str(temp_dir / "regression" / "Mcal.csv.gz"),
+            "train_x": str(repeated_regression / "Xcal.csv.gz"),
+            "train_y": str(repeated_regression / "Ycal.csv.gz"),
+            "train_group": str(repeated_regression / "Mcal.csv.gz"),
             "repetition": "sample_id",
         }
 
@@ -431,14 +386,13 @@ class TestRepetitionAutoAggregation:
 
         assert runner.last_aggregate == "sample_id"
 
-    def test_repetition_with_explicit_aggregate_override(self, test_data_manager):
+    def test_repetition_with_explicit_aggregate_override(self, repeated_regression):
         """Explicit aggregate should override the auto-aggregate from repetition."""
-        temp_dir = test_data_manager.get_temp_directory()
 
         config = {
-            "train_x": str(temp_dir / "regression" / "Xcal.csv.gz"),
-            "train_y": str(temp_dir / "regression" / "Ycal.csv.gz"),
-            "train_group": str(temp_dir / "regression" / "Mcal.csv.gz"),
+            "train_x": str(repeated_regression / "Xcal.csv.gz"),
+            "train_y": str(repeated_regression / "Ycal.csv.gz"),
+            "train_group": str(repeated_regression / "Mcal.csv.gz"),
         }
 
         dataset_config = DatasetConfigs(

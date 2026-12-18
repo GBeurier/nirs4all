@@ -1339,6 +1339,36 @@ def test_calibrated_run_result_rejects_stale_guarantee_provenance_on_load(
         CalibratedRunResult.from_dict(payload)
 
 
+def _calibrated_result_with_guarantee() -> CalibratedRunResult:
+    """Build fresh guarantee metadata for each independent reload mutation."""
+    spec = parse_conformal_calibration_spec({"coverage": 0.8})
+    artifact = fit_conformal_calibration_artifact(
+        y_true=[1.0, 2.0, 3.0, 4.0],
+        y_pred=[0.9, 2.2, 2.6, 4.3],
+        spec=spec,
+    )
+    return CalibratedRunResult(
+        artifact=artifact,
+        prediction=artifact.calibrator.apply_block([10.0]),
+        sample_ids=("s1",),
+        metadata={
+            "conformal_guarantee_status": conformal_guarantee_status(
+                artifact,
+                effective_engine="nirs4all.python.replayed_array_calibration",
+            )
+        },
+    )
+
+
+def _assert_invalid_guarantee_status(mutate_status: Callable[[dict[str, object]], None], match: str) -> None:
+    payload = _calibrated_result_with_guarantee().to_dict()
+    mutate_status(payload["metadata"]["conformal_guarantee_status"])
+    payload.pop("fingerprint")
+
+    with pytest.raises(ValueError, match=match):
+        CalibratedRunResult.from_dict(payload)
+
+
 @pytest.mark.parametrize(
     "missing_key",
     [
@@ -1363,24 +1393,7 @@ def test_calibrated_run_result_rejects_stale_guarantee_provenance_on_load(
     ],
 )
 def test_calibrated_run_result_rejects_partial_guarantee_status_on_load(missing_key: str) -> None:
-    spec = parse_conformal_calibration_spec({"coverage": 0.8})
-    artifact = fit_conformal_calibration_artifact(
-        y_true=[1.0, 2.0, 3.0, 4.0],
-        y_pred=[0.9, 2.2, 2.6, 4.3],
-        spec=spec,
-    )
-    result = CalibratedRunResult(
-        artifact=artifact,
-        prediction=artifact.calibrator.apply_block([10.0]),
-        sample_ids=("s1",),
-        metadata={
-            "conformal_guarantee_status": conformal_guarantee_status(
-                artifact,
-                effective_engine="nirs4all.python.replayed_array_calibration",
-            )
-        },
-    )
-    payload = result.to_dict()
+    payload = _calibrated_result_with_guarantee().to_dict()
     payload["metadata"]["conformal_guarantee_status"].pop(missing_key)
     payload.pop("fingerprint")
 
@@ -1409,29 +1422,7 @@ def test_calibrated_run_result_rejects_incoherent_guarantee_status_state_on_load
     mutate_status: Callable[[dict[str, object]], None],
     match: str,
 ) -> None:
-    spec = parse_conformal_calibration_spec({"coverage": 0.8})
-    artifact = fit_conformal_calibration_artifact(
-        y_true=[1.0, 2.0, 3.0, 4.0],
-        y_pred=[0.9, 2.2, 2.6, 4.3],
-        spec=spec,
-    )
-    result = CalibratedRunResult(
-        artifact=artifact,
-        prediction=artifact.calibrator.apply_block([10.0]),
-        sample_ids=("s1",),
-        metadata={
-            "conformal_guarantee_status": conformal_guarantee_status(
-                artifact,
-                effective_engine="nirs4all.python.replayed_array_calibration",
-            )
-        },
-    )
-    payload = result.to_dict()
-    mutate_status(payload["metadata"]["conformal_guarantee_status"])
-    payload.pop("fingerprint")
-
-    with pytest.raises(ValueError, match=match):
-        CalibratedRunResult.from_dict(payload)
+    _assert_invalid_guarantee_status(mutate_status, match)
 
 
 @pytest.mark.parametrize(
@@ -1451,24 +1442,7 @@ def test_calibrated_run_result_rejects_stale_or_malformed_guarantee_limitations_
     limitations: object,
     match: str,
 ) -> None:
-    spec = parse_conformal_calibration_spec({"coverage": 0.8})
-    artifact = fit_conformal_calibration_artifact(
-        y_true=[1.0, 2.0, 3.0, 4.0],
-        y_pred=[0.9, 2.2, 2.6, 4.3],
-        spec=spec,
-    )
-    result = CalibratedRunResult(
-        artifact=artifact,
-        prediction=artifact.calibrator.apply_block([10.0]),
-        sample_ids=("s1",),
-        metadata={
-            "conformal_guarantee_status": conformal_guarantee_status(
-                artifact,
-                effective_engine="nirs4all.python.replayed_array_calibration",
-            )
-        },
-    )
-    payload = result.to_dict()
+    payload = _calibrated_result_with_guarantee().to_dict()
     payload["metadata"]["conformal_guarantee_status"]["limitations"] = limitations
     payload.pop("fingerprint")
 
@@ -1556,29 +1530,7 @@ def test_calibrated_run_result_rejects_invalid_guarantee_metadata_strings_on_rel
     mutate_status: Callable[[dict[str, object]], None],
     match: str,
 ) -> None:
-    spec = parse_conformal_calibration_spec({"coverage": 0.8})
-    artifact = fit_conformal_calibration_artifact(
-        y_true=[1.0, 2.0, 3.0, 4.0],
-        y_pred=[0.9, 2.2, 2.6, 4.3],
-        spec=spec,
-    )
-    result = CalibratedRunResult(
-        artifact=artifact,
-        prediction=artifact.calibrator.apply_block([10.0]),
-        sample_ids=("s1",),
-        metadata={
-            "conformal_guarantee_status": conformal_guarantee_status(
-                artifact,
-                effective_engine="nirs4all.python.replayed_array_calibration",
-            )
-        },
-    )
-    payload = result.to_dict()
-    mutate_status(payload["metadata"]["conformal_guarantee_status"])
-    payload.pop("fingerprint")
-
-    with pytest.raises(ValueError, match=match):
-        CalibratedRunResult.from_dict(payload)
+    _assert_invalid_guarantee_status(mutate_status, match)
 
 
 def test_calibrated_run_result_rejects_non_materialized_guarantee_coverage() -> None:

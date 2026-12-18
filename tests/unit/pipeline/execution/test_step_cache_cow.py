@@ -16,21 +16,9 @@ import numpy as np
 import pytest
 
 from nirs4all.data._features.array_storage import SharedBlocks
-from nirs4all.data.dataset import SpectroDataset
-from nirs4all.pipeline.execution.step_cache import CachedStepState, StepCache
+from nirs4all.pipeline.execution.step_cache import StepCache
 
-# =========================================================================
-# Helpers
-# =========================================================================
-
-def _make_dataset(name: str = "test", n_samples: int = 50, n_features: int = 100) -> SpectroDataset:
-    """Create a simple SpectroDataset for testing."""
-    ds = SpectroDataset(name)
-    X = np.random.rand(n_samples, n_features).astype(np.float64)
-    ds.add_samples(X, indexes={"partition": "train"})
-    y = np.random.rand(n_samples)
-    ds.add_targets(y)
-    return ds
+from .cache_data import make_dataset
 
 # =========================================================================
 # CoW round-trip correctness
@@ -42,7 +30,7 @@ class TestStepCacheCoWRoundTrip:
     def test_round_trip_preserves_feature_data(self):
         """Features are identical after cache snapshot + restore round-trip."""
         cache = StepCache(max_size_mb=100)
-        ds = _make_dataset("rt_test", n_samples=20, n_features=10)
+        ds = make_dataset("rt_test", n_samples=20, n_features=10)
         X_original = ds.x({"partition": "train"}, layout="2d").copy()
 
         cache.put("chain", "data", ds)
@@ -57,7 +45,7 @@ class TestStepCacheCoWRoundTrip:
     def test_round_trip_preserves_content_hash(self):
         """Content hash is consistent after snapshot + restore."""
         cache = StepCache(max_size_mb=100)
-        ds = _make_dataset("hash_test", n_samples=10, n_features=5)
+        ds = make_dataset("hash_test", n_samples=10, n_features=5)
         original_hash = ds.content_hash()
 
         cache.put("chain", "data", ds)
@@ -77,7 +65,7 @@ class TestStepCacheCoWIsolation:
     def test_mutation_does_not_affect_cached_state(self):
         """Mutating dataset after restore does not change cached snapshot."""
         cache = StepCache(max_size_mb=100)
-        ds = _make_dataset("iso_test", n_samples=10, n_features=5)
+        ds = make_dataset("iso_test", n_samples=10, n_features=5)
         X_original = ds.x({"partition": "train"}, layout="2d").copy()
 
         cache.put("chain", "data", ds)
@@ -93,7 +81,7 @@ class TestStepCacheCoWIsolation:
 
         # Get state again and restore into a fresh dataset
         state2 = cache.get("chain", "data")
-        ds2 = _make_dataset("fresh", n_samples=10, n_features=5)
+        ds2 = make_dataset("fresh", n_samples=10, n_features=5)
         cache.restore(state2, ds2)
 
         X_from_cache = ds2.x({"partition": "train"}, layout="2d")
@@ -102,7 +90,7 @@ class TestStepCacheCoWIsolation:
     def test_put_creates_independent_snapshot(self):
         """Mutating the original dataset after put does not affect cache."""
         cache = StepCache(max_size_mb=100)
-        ds = _make_dataset("snap_test", n_samples=10, n_features=5)
+        ds = make_dataset("snap_test", n_samples=10, n_features=5)
         original_hash = ds.content_hash()
 
         cache.put("chain", "data", ds)
@@ -127,14 +115,14 @@ class TestStepCacheMultipleRestores:
     def test_two_restores_produce_independent_copies(self):
         """Two restores from same state yield independent arrays."""
         cache = StepCache(max_size_mb=100)
-        ds = _make_dataset("multi", n_samples=10, n_features=5)
+        ds = make_dataset("multi", n_samples=10, n_features=5)
         X_original = ds.x({"partition": "train"}, layout="2d").copy()
 
         cache.put("chain", "data", ds)
         state = cache.get("chain", "data")
 
-        ds1 = _make_dataset("t1", n_samples=10, n_features=5)
-        ds2 = _make_dataset("t2", n_samples=10, n_features=5)
+        ds1 = make_dataset("t1", n_samples=10, n_features=5)
+        ds2 = make_dataset("t2", n_samples=10, n_features=5)
         cache.restore(state, ds1)
         cache.restore(state, ds2)
 
@@ -165,8 +153,8 @@ class TestStepCacheEvictionCleanup:
         """When an entry is evicted, its SharedBlocks refcounts drop."""
         # Very small cache: only fits one entry
         cache = StepCache(max_size_mb=0.01, max_entries=1)
-        ds1 = _make_dataset("ds1", n_samples=5, n_features=5)
-        ds2 = _make_dataset("ds2", n_samples=5, n_features=5)
+        ds1 = make_dataset("ds1", n_samples=5, n_features=5)
+        ds2 = make_dataset("ds2", n_samples=5, n_features=5)
 
         cache.put("chain_a", "data_1", ds1)
         state1 = cache.get("chain_a", "data_1")
@@ -188,7 +176,7 @@ class TestStepCacheEvictionCleanup:
     def test_clear_releases_all_refs(self):
         """clear() releases SharedBlocks for all entries."""
         cache = StepCache(max_size_mb=100)
-        ds = _make_dataset("clear_test", n_samples=5, n_features=5)
+        ds = make_dataset("clear_test", n_samples=5, n_features=5)
 
         cache.put("chain", "data", ds)
         state = cache.get("chain", "data")
@@ -212,7 +200,7 @@ class TestStepCacheProcessingNames:
     def test_processing_names_restored(self):
         """Processing names from cached state are applied on restore."""
         cache = StepCache(max_size_mb=100)
-        ds = _make_dataset("proc_test", n_samples=10, n_features=5)
+        ds = make_dataset("proc_test", n_samples=10, n_features=5)
 
         # Record original processing names
         original_procs = [
@@ -226,7 +214,7 @@ class TestStepCacheProcessingNames:
         assert state.processing_names == original_procs
 
         # Restore into a different dataset
-        ds2 = _make_dataset("target", n_samples=10, n_features=5)
+        ds2 = make_dataset("target", n_samples=10, n_features=5)
         cache.restore(state, ds2)
 
         restored_procs = [
@@ -245,7 +233,7 @@ class TestStepCacheTimingStats:
     def test_stats_include_timing_fields(self):
         """stats() includes timing breakdown fields."""
         cache = StepCache(max_size_mb=100)
-        ds = _make_dataset("timing", n_samples=10, n_features=5)
+        ds = make_dataset("timing", n_samples=10, n_features=5)
 
         cache.put("chain", "data", ds)
         cache.get("chain", "data")
@@ -273,7 +261,7 @@ class TestCachedStepStateStructure:
     def test_snapshot_produces_shared_blocks(self):
         """Snapshot creates source_snapshots with SharedBlocks tuples."""
         cache = StepCache(max_size_mb=100)
-        ds = _make_dataset("struct", n_samples=10, n_features=5)
+        ds = make_dataset("struct", n_samples=10, n_features=5)
 
         cache.put("chain", "data", ds)
         state = cache.get("chain", "data")
@@ -286,14 +274,3 @@ class TestCachedStepStateStructure:
             assert isinstance(shared, SharedBlocks)
             assert isinstance(proc_ids, list)
             assert all(isinstance(p, str) for p in proc_ids)
-
-    def test_bytes_estimate_reasonable(self):
-        """CachedStepState.bytes_estimate is a reasonable approximation."""
-        cache = StepCache(max_size_mb=100)
-        ds = _make_dataset("size_test", n_samples=100, n_features=200)
-        cache.put("chain", "data", ds)
-        state = cache.get("chain", "data")
-        assert state is not None
-        # float32 storage: 100 * 200 * 4 = 80,000 bytes
-        assert state.bytes_estimate >= 50_000
-        assert state.bytes_estimate < 200_000

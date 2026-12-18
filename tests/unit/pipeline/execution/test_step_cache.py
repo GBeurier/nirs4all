@@ -19,23 +19,10 @@ from __future__ import annotations
 import threading
 
 import numpy as np
-import pytest
 
-from nirs4all.data.dataset import SpectroDataset
 from nirs4all.pipeline.execution.step_cache import CachedStepState, StepCache
 
-# =========================================================================
-# Helpers
-# =========================================================================
-
-def _make_dataset(name: str = "test", n_samples: int = 50, n_features: int = 100) -> SpectroDataset:
-    """Create a simple SpectroDataset for testing."""
-    ds = SpectroDataset(name)
-    X = np.random.rand(n_samples, n_features).astype(np.float64)
-    ds.add_samples(X, indexes={"partition": "train"})
-    y = np.random.rand(n_samples)
-    ds.add_targets(y)
-    return ds
+from .cache_data import make_dataset
 
 # =========================================================================
 # Basic get/put
@@ -47,7 +34,7 @@ class TestStepCacheBasic:
     def test_put_and_get_returns_cached_state(self):
         """Put a dataset, then get returns a CachedStepState."""
         cache = StepCache(max_size_mb=100)
-        ds = _make_dataset("ds1")
+        ds = make_dataset("ds1")
         cache.put("chain_a", "data_1", ds)
         result = cache.get("chain_a", "data_1")
         assert result is not None
@@ -63,8 +50,8 @@ class TestStepCacheBasic:
     def test_put_overwrite(self):
         """Putting the same key twice overwrites the first entry."""
         cache = StepCache(max_size_mb=100)
-        ds1 = _make_dataset("ds1", n_features=50)
-        ds2 = _make_dataset("ds2", n_features=80)
+        ds1 = make_dataset("ds1", n_features=50)
+        ds2 = make_dataset("ds2", n_features=80)
         cache.put("chain_a", "data_1", ds1)
         cache.put("chain_a", "data_1", ds2)
         result = cache.get("chain_a", "data_1")
@@ -74,8 +61,8 @@ class TestStepCacheBasic:
     def test_different_keys_independent(self):
         """Different keys store independent snapshots."""
         cache = StepCache(max_size_mb=100)
-        ds1 = _make_dataset("ds1", n_features=50)
-        ds2 = _make_dataset("ds2", n_features=80)
+        ds1 = make_dataset("ds1", n_features=50)
+        ds2 = make_dataset("ds2", n_features=80)
         cache.put("chain_a", "data_1", ds1)
         cache.put("chain_b", "data_2", ds2)
         r1 = cache.get("chain_a", "data_1")
@@ -86,8 +73,8 @@ class TestStepCacheBasic:
     def test_same_chain_different_data_hash(self):
         """Same chain hash but different data hash are separate entries."""
         cache = StepCache(max_size_mb=100)
-        ds1 = _make_dataset("ds1", n_features=50)
-        ds2 = _make_dataset("ds2", n_features=80)
+        ds1 = make_dataset("ds1", n_features=50)
+        ds2 = make_dataset("ds2", n_features=80)
         cache.put("chain_a", "data_1", ds1)
         cache.put("chain_a", "data_2", ds2)
         r1 = cache.get("chain_a", "data_1")
@@ -105,7 +92,7 @@ class TestStepCacheDeepCopy:
     def test_put_creates_independent_copy(self):
         """Mutating the original dataset after put does not affect the cache."""
         cache = StepCache(max_size_mb=100)
-        ds = _make_dataset("original", n_samples=10, n_features=5)
+        ds = make_dataset("original", n_samples=10, n_features=5)
         original_hash = ds.content_hash()
         cache.put("chain", "data", ds)
 
@@ -121,14 +108,14 @@ class TestStepCacheDeepCopy:
     def test_restore_produces_independent_data(self):
         """Two restores into different datasets produce independent arrays."""
         cache = StepCache(max_size_mb=100)
-        ds = _make_dataset("test", n_samples=10, n_features=5)
+        ds = make_dataset("test", n_samples=10, n_features=5)
         cache.put("chain", "data", ds)
 
         state = cache.get("chain", "data")
         assert state is not None
 
-        ds1 = _make_dataset("target1", n_samples=10, n_features=5)
-        ds2 = _make_dataset("target2", n_samples=10, n_features=5)
+        ds1 = make_dataset("target1", n_samples=10, n_features=5)
+        ds2 = make_dataset("target2", n_samples=10, n_features=5)
         cache.restore(state, ds1)
         cache.restore(state, ds2)
 
@@ -148,13 +135,13 @@ class TestStepCacheRestore:
     def test_restore_feature_data(self):
         """Restoring a cached state replaces dataset feature data."""
         cache = StepCache(max_size_mb=100)
-        ds = _make_dataset("test", n_samples=20, n_features=10)
+        ds = make_dataset("test", n_samples=20, n_features=10)
         X_original = ds.x({"partition": "train"}, layout="2d").copy()
 
         cache.put("chain", "data", ds)
 
         # Create a new dataset with different data
-        ds2 = _make_dataset("test2", n_samples=20, n_features=10)
+        ds2 = make_dataset("test2", n_samples=20, n_features=10)
 
         # Restore cached state into ds2
         state = cache.get("chain", "data")
@@ -167,11 +154,11 @@ class TestStepCacheRestore:
     def test_restore_updates_content_hash(self):
         """Restoring updates the dataset's content hash cache."""
         cache = StepCache(max_size_mb=100)
-        ds = _make_dataset("test", n_samples=10, n_features=5)
+        ds = make_dataset("test", n_samples=10, n_features=5)
         original_hash = ds.content_hash()
         cache.put("chain", "data", ds)
 
-        ds2 = _make_dataset("other", n_samples=10, n_features=5)
+        ds2 = make_dataset("other", n_samples=10, n_features=5)
         state = cache.get("chain", "data")
         cache.restore(state, ds2)
 
@@ -190,8 +177,8 @@ class TestStepCacheEviction:
         cache = StepCache(max_size_mb=0.01)
 
         # Each dataset is ~40 KB (50*100*8 bytes for X + 50*8 for y)
-        ds1 = _make_dataset("ds1", n_samples=50, n_features=100)
-        ds2 = _make_dataset("ds2", n_samples=50, n_features=100)
+        ds1 = make_dataset("ds1", n_samples=50, n_features=100)
+        ds2 = make_dataset("ds2", n_samples=50, n_features=100)
 
         cache.put("chain_a", "data_1", ds1)
         cache.put("chain_b", "data_2", ds2)
@@ -204,7 +191,7 @@ class TestStepCacheEviction:
         """Datasets larger than max_size_mb are not cached at all."""
         cache = StepCache(max_size_mb=0.001)  # ~1 KB limit
         # This dataset is ~80 KB
-        ds = _make_dataset("large", n_samples=100, n_features=100)
+        ds = make_dataset("large", n_samples=100, n_features=100)
         cache.put("chain", "data", ds)
         # The backend's DataCache.set() skips items larger than max_size
         result = cache.get("chain", "data")
@@ -221,7 +208,7 @@ class TestStepCacheStats:
     def test_hit_count_increments_on_hit(self):
         """hit_count increments on successful get."""
         cache = StepCache(max_size_mb=100)
-        ds = _make_dataset("test", n_samples=10, n_features=5)
+        ds = make_dataset("test", n_samples=10, n_features=5)
         cache.put("chain", "data", ds)
         assert cache.hit_count == 0
         cache.get("chain", "data")
@@ -247,7 +234,7 @@ class TestStepCacheStats:
     def test_stats_returns_complete_dict(self):
         """stats() returns expected keys."""
         cache = StepCache(max_size_mb=100)
-        ds = _make_dataset("test", n_samples=10, n_features=5)
+        ds = make_dataset("test", n_samples=10, n_features=5)
         cache.put("chain", "data", ds)
         cache.get("chain", "data")  # hit
         cache.get("missing", "key")  # miss
@@ -279,7 +266,7 @@ class TestStepCacheClear:
     def test_clear_removes_all_entries(self):
         """clear() empties the cache."""
         cache = StepCache(max_size_mb=100)
-        ds = _make_dataset("test", n_samples=10, n_features=5)
+        ds = make_dataset("test", n_samples=10, n_features=5)
         cache.put("chain_a", "data_1", ds)
         cache.put("chain_b", "data_2", ds)
         cache.clear()
@@ -289,7 +276,7 @@ class TestStepCacheClear:
     def test_clear_resets_counters(self):
         """clear() resets hit and miss counters."""
         cache = StepCache(max_size_mb=100)
-        ds = _make_dataset("test", n_samples=10, n_features=5)
+        ds = make_dataset("test", n_samples=10, n_features=5)
         cache.put("chain", "data", ds)
         cache.get("chain", "data")  # hit
         cache.get("missing", "key")  # miss
@@ -354,7 +341,7 @@ class TestStepCacheThreadSafety:
         def worker(thread_id: int) -> None:
             try:
                 for i in range(n_ops):
-                    ds = _make_dataset(f"t{thread_id}_i{i}", n_samples=10, n_features=5)
+                    ds = make_dataset(f"t{thread_id}_i{i}", n_samples=10, n_features=5)
                     cache.put(f"chain_{thread_id}", f"data_{i}", ds)
                     result = cache.get(f"chain_{thread_id}", f"data_{i}")
                     if result is not None:
@@ -379,7 +366,7 @@ class TestStepCacheThreadSafety:
         def writer() -> None:
             try:
                 for i in range(50):
-                    ds = _make_dataset(f"w{i}", n_samples=5, n_features=5)
+                    ds = make_dataset(f"w{i}", n_samples=5, n_features=5)
                     cache.put("chain", f"data_{i}", ds)
             except Exception as e:
                 errors.append(f"writer: {e}")
@@ -420,7 +407,7 @@ class TestStepCacheDataIntegrity:
     def test_feature_data_preserved_via_restore(self):
         """Feature array values are identical after cache round-trip via restore."""
         cache = StepCache(max_size_mb=100)
-        ds = _make_dataset("integrity", n_samples=20, n_features=10)
+        ds = make_dataset("integrity", n_samples=20, n_features=10)
         X_original = ds.x({"partition": "train"}, layout="2d").copy()
 
         cache.put("chain", "data", ds)
@@ -436,7 +423,7 @@ class TestStepCacheDataIntegrity:
     def test_bytes_estimate_reasonable(self):
         """CachedStepState.bytes_estimate is a reasonable approximation."""
         cache = StepCache(max_size_mb=100)
-        ds = _make_dataset("size_test", n_samples=100, n_features=200)
+        ds = make_dataset("size_test", n_samples=100, n_features=200)
         cache.put("chain", "data", ds)
         state = cache.get("chain", "data")
         assert state is not None
