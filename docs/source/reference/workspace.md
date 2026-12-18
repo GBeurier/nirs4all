@@ -269,6 +269,32 @@ store.vacuum()
 
 ---
 
+## Check an older Python multimodal archive
+
+Before upgrading an environment, retain its approved wheel inventory and
+interpreter alongside the original archives. To compare a DAG-ML Python
+multimodal host archive with the current installation, run
+
+```sh
+nirs4all artifacts requirements model.n4a
+```
+
+The JSON report lists the recorded and installed Python versions, compares
+their major and minor numbers and checks each declared package version
+exactly. A missing distribution has a null installed version. A successful
+inspection can report `declared_versions_match` as false. Unsupported
+archive profiles fail explicitly. The command reads host metadata without
+deserializing the estimator, installing packages or running prediction.
+
+The declaration covers selected dependencies. It cannot authenticate the
+producer, identify a wheel build or establish replay compatibility on its
+own. For example, a model saved with IO 0.5.0 requires that exact version
+even after the main environment moves to IO 0.6.0. Restore the original
+approved environment separately and run `nirs4all.predict` there on a
+trusted archive. Use the same feature and source schema and check the
+returned sample order. Never install packages solely on the authority
+of archive metadata.
+
 ## Run a mixed regression DAG in a native project
 
 `MixedProcessHost` is an experimental Linux CPU client for current development

@@ -543,22 +543,45 @@ def archive_metadata(estimator: Any, *, artifact: dict[str, Any] | None = None) 
     }}
 
 
-def validate_dependencies(manifest: dict[str, Any]) -> None:
-    """Diagnose incompatible declared host packages before deserializing state."""
+def dependency_report(manifest: dict[str, Any]) -> dict[str, Any]:
+    """Compare declared versions with local metadata without importing the declared packages."""
     contract = manifest.get("multimodal_host")
-    if contract is None:
-        return
     if not isinstance(contract, dict) or contract.get("schema_version") != 1:
         raise ValueError("unsupported multimodal host archive contract")
-    if str(contract.get("python", "")).split(".")[:2] != platform.python_version().split(".")[:2]:
-        raise ImportError(f"multimodal archive requires Python {contract.get('python')}; current interpreter is {platform.python_version()}")
+    required = contract.get("python")
+    if not isinstance(required, str) or not required:
+        raise ValueError("multimodal archive is missing its Python version")
+    current = platform.python_version()
+    python_matches = required.split(".")[:2] == current.split(".")[:2]
     dependencies = contract.get("dependencies")
     if not isinstance(dependencies, dict) or not dependencies:
         raise ValueError("multimodal archive is missing its declared dependencies")
+    packages = {}
     for package, version in dependencies.items():
+        if not package or not isinstance(version, str) or not version:
+            raise ValueError("invalid multimodal archive package declaration")
         try:
-            installed = importlib.metadata.version(package)
-        except importlib.metadata.PackageNotFoundError as exc:
-            raise ImportError(f"multimodal archive requires {package}=={version}; the package is missing") from exc
-        if installed != version:
-            raise ImportError(f"multimodal archive requires {package}=={version}; installed version is {installed}")
+            installed: str | None = importlib.metadata.version(package)
+        except importlib.metadata.PackageNotFoundError:
+            installed = None
+        packages[package] = {"required": version, "installed": installed, "matches": version == installed}
+    return {
+        "schema": "nirs4all.multimodal-host-requirements.v1",
+        "python": {"required": required, "installed": current, "minor_matches": python_matches},
+        "packages": packages,
+        "declared_versions_match": python_matches and all(row["matches"] for row in packages.values()),
+    }
+
+
+def validate_dependencies(manifest: dict[str, Any]) -> None:
+    """Diagnose incompatible declared host packages before deserializing state."""
+    if manifest.get("multimodal_host") is None:
+        return
+    report = dependency_report(manifest)
+    python = report["python"]
+    if not python["minor_matches"]:
+        raise ImportError(f"multimodal archive requires Python {python['required']}; current interpreter is {python['installed']}")
+    for package, row in report["packages"].items():
+        if not row["matches"]:
+            reason = "the package is missing" if row["installed"] is None else f"installed version is {row['installed']}"
+            raise ImportError(f"multimodal archive requires {package}=={row['required']}; {reason}")

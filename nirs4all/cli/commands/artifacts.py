@@ -9,6 +9,7 @@ Provides commands for managing binary artifacts stored in workspace/artifacts/:
 """
 
 import argparse
+import json
 import sys
 from pathlib import Path
 from typing import Optional
@@ -37,6 +38,17 @@ def _registry(args):
         logger.info("No artifacts found (artifacts/ directory does not exist)")
         return None
     return ArtifactRegistry(workspace=workspace, dataset=args.dataset or "")
+
+
+def artifacts_requirements(args: argparse.Namespace) -> None:
+    """Print declared Python host versions without loading model state."""
+    from nirs4all.pipeline.dagml.general_archive import general_archive_manifest
+    from nirs4all.pipeline.dagml.multimodal_contracts import dependency_report
+
+    manifest = general_archive_manifest(args.archive)
+    if manifest is None or "multimodal_host" not in manifest:
+        raise ValueError("Expected a DAG-ML Python archive with a multimodal host declaration")
+    print(json.dumps(dependency_report(manifest), sort_keys=True))
 
 
 def artifacts_list_orphaned(args):
@@ -112,6 +124,11 @@ def add_artifacts_commands(subparsers):
         help='Artifact management commands'
     )
     artifacts_subparsers = artifacts.add_subparsers(dest='artifacts_command')
+    requirements = artifacts_subparsers.add_parser(
+        "requirements", help="Compare declared Python multimodal archive versions without loading fitted state"
+    )
+    requirements.add_argument("archive", type=Path, help="Local SDK multimodal host archive")
+    requirements.set_defaults(func=artifacts_requirements)
 
     # Common arguments
     def add_common_args(parser):

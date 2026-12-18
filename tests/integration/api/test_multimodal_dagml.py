@@ -342,8 +342,12 @@ def test_intermediate_mbpls_receives_four_encoded_blocks_and_replays_without_fit
 
 
 @pytest.mark.parametrize("damage", ["dependency_version", "model_payload"])
-def test_multimodal_archive_refuses_incompatibility_before_deserializing(damage: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+def test_multimodal_archive_refuses_incompatibility_before_deserializing(
+    damage: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str],
+) -> None:
     import joblib
+
+    from nirs4all.cli.main import main
 
     result = _run(_cohort(), tmp_path / "workspace")
     archive = result.export(tmp_path / "original.n4a")
@@ -358,6 +362,7 @@ def test_multimodal_archive_refuses_incompatibility_before_deserializing(damage:
     assert {"nirs4all", "nirs4all-io", "dag-ml", "dag-ml-data", "numpy", "scikit-learn", "joblib"} <= set(contract["dependencies"])
     if damage == "dependency_version":
         contract["dependencies"]["numpy"] = "0.0.0-incompatible"
+        contract["dependencies"]["zz-missing-nirs4all-fixture"] = "1.0"
         member, payload = BUNDLE_MANIFEST_MEMBER, json.dumps(manifest).encode()
         expected_error: type[Exception] = ImportError
         message = "requires numpy==0.0.0-incompatible"
@@ -372,5 +377,16 @@ def test_multimodal_archive_refuses_incompatibility_before_deserializing(damage:
         pytest.fail("incompatible or corrupted archive reached joblib.load")
 
     monkeypatch.setattr(joblib, "load", forbidden)
+    if damage == "dependency_version":
+        capsys.readouterr()
+        for path, match in [(archive, True), (damaged, False)]:
+            monkeypatch.setattr(sys, "argv", ["nirs4all", "artifacts", "requirements", str(path)])
+            main()
+            report = json.loads(capsys.readouterr().out)
+            assert report["schema"] == "nirs4all.multimodal-host-requirements.v1"
+            assert report["declared_versions_match"] is match
+            assert report["python"]["minor_matches"] is True
+            assert report["packages"]["numpy"]["matches"] is match
+        assert report["packages"]["zz-missing-nirs4all-fixture"] == {"required": "1.0", "installed": None, "matches": False}
     with pytest.raises(expected_error, match=message):
         nirs4all.predict(damaged, _cohort(prediction=True))
