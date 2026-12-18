@@ -363,7 +363,15 @@ def attach_test_cohort(dataset: Any, graph: dict[str, Any], envelope: dict[str, 
             from .source_missing import prediction_source_presence_metadata
 
             source_metadata = prediction_source_presence_metadata(dataset, [int(row) for row in test])
-        test_envelope = build_envelope(dataset, mint_identity(dataset), sample_ints=test, metadata_by_sample=source_metadata)
+        group_by_sample = None
+        if isinstance(dataset, MultimodalSpectroDataset):
+            from .folds import _group_ids_for_pool
+
+            groups = dataset.groups_for_rows(test)
+            if groups is not None:
+                training_ids = {row["group_id"] for row in envelope["coordinator_relations"]["records"] if row.get("group_id") is not None}
+                group_by_sample = _group_ids_for_pool(test, groups, reserved=training_ids)
+        test_envelope = build_envelope(dataset, mint_identity(dataset), sample_ints=test, metadata_by_sample=source_metadata, group_by_sample=group_by_sample)
         cohort_builder = getattr(dag_ml, "attach_predict_cohort_to_envelope", None)
         if not callable(cohort_builder):
             raise RuntimeError("the installed DAG-ML runtime lacks the native test-cohort constructor")

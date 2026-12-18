@@ -106,7 +106,7 @@ def _explicit_groups_for_pool(splitter: Any, spectro: Any, pool: list[int]) -> n
     return _groups_aligned_to_pool(spectro, pool, resolved.effective_groups)
 
 
-def _group_ids_for_pool(pool: list[int], groups: np.ndarray) -> dict[int, str]:
+def _group_ids_for_pool(pool: list[int], groups: np.ndarray, *, reserved: set[str] | None = None) -> dict[int, str]:
     """Map label equivalence classes to distinct DAG-ML DataIds for this pool."""
     from nirs4all.controllers.splitters.split import _freeze_group_value
 
@@ -120,6 +120,17 @@ def _group_ids_for_pool(pool: list[int], groups: np.ndarray) -> dict[int, str]:
         distinct_ids = set()
     if len(distinct_ids) != len(ids_by_key):
         ids_by_key = {key: f"group-{index}" for index, key in enumerate(ids_by_key)}
+    if reserved and not reserved.isdisjoint(ids_by_key.values()):
+        # IO already enforces disjoint partitions. Generated DataIds in
+        # separate pools can still collide. Preserve every noncolliding ID.
+        used = reserved.union(ids_by_key.values())
+        index = 0
+        for key, group_id in ids_by_key.items():
+            if group_id in reserved:
+                while f"group-{index}" in used:
+                    index += 1
+                ids_by_key[key] = f"group-{index}"
+                index += 1
     return {sample_int: ids_by_key[key] for sample_int, key in zip(pool, keys, strict=True)}
 
 
