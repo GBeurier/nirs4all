@@ -36,6 +36,10 @@ group and repeated origin in the same partition and fold. For partially
 observed targets a true mask entry means observed. Each supervised model
 uses only its own observed training labels.
 
+Set `N4M_LIBRARY_PATH` as shown in {ref}`native-runtime-setup` before
+running either example. Alternatively, pass `methods_library_path=` to
+both `run_multimodal` and `NativeMultimodal.load` for subsequent prediction.
+
 ```python
 import nirs4all
 

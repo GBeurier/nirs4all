@@ -87,8 +87,9 @@ rollback and retain the new R2-native output separately.
 
 ## Keep a private comparison copy of a v5 workspace
 
-The experimental `workspace copy-v5` command requires matching SDK and
-Core builds with native workspace support. Stop all writers first,
+The experimental `workspace copy-v5` command uses the native workspace
+support in the Core 0.9 wheel installed with SDK 1.8. The wheel's dispatcher
+can copy and inspect a project without a separate CLI. Stop all writers first,
 including processes updating arrays. Choose a trusted local store and a
 new destination outside it. Keep the source for rollback.
 
@@ -324,9 +325,25 @@ wavelength order. The Python model uses early fusion.
 The helper compiles and signs the declaration without launching workers,
 fitting a reference model or selecting parameters.
 
-Obtain the Python and R provider responses with Core's
-`prepare_python_runtime` and `prepare_r_runtime`. Keep local paths private.
-Here `python` and `r` are these responses. The approved node IDs must match
+Use {ref}`native-runtime-setup` to install the executables. Set `core_cli`
+and `dagml_cli` to the absolute paths of `nirs4all-core-archive` and
+`dag-ml-cli`. Prepare each installation with `nirs4all_core` before training.
+
+1. Give `resolve_python_runtime` a `nirs4all.python-requirements.v1`
+   request with package constraints, import probes and the SHA-256 digests
+   of the approved Python and `uv` executables. Supply those executables and
+   a local wheelhouse containing the SDK and its dependencies.
+   Review the resulting lock and pass it to `prepare_python_runtime`.
+2. Give `resolve_r_runtime` a `nirs4all.r-requirements.v1` request with R
+   and package version ranges and the SHA-256 digest of the bundle inventory.
+   Supply the trusted Linux bundle containing
+   `R/bin/Rscript`, a private `packages/` library with the R SDK and its
+   dependencies, and `lib/libn4m.so.2`. Review the lock and use
+   `prepare_r_runtime` with the same bundle.
+
+Use an existing private cache directory as the preparation destination.
+Resolution and preparation can execute local code. Keep paths private.
+Here `python` and `r` are the preparation responses. The approved node IDs must match
 the signed request. Use the same R digest for the R base and meta nodes when
 stacking. Supply each distinct installation only once.
 

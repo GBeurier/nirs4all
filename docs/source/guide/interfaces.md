@@ -53,7 +53,42 @@ The released common dense workflow has one complete numeric source, one regressi
 
 See {doc}`/reference/public_interfaces` for the nirs4all Python functions and their requirements, {doc}`/reference/multimodal_execution_matrix` for multimodal routes, and {doc}`/reference/native_capability_preflight` for execution preflight. The [Core capability matrix](https://github.com/GBeurier/nirs4all-core/blob/main/docs/CAPABILITIES.md) records the portable product surfaces. Versions and actual qualified profiles must be checked together.
 
-## Current published packages
+(native-runtime-setup)=
+## Native runtime setup
+
+The Python SDK 1.8 series uses Core 0.9, DAG-ML 0.11, DAG-ML Data 0.3,
+IO 0.6, Formats 0.5 and Methods 1.10. Installing `nirs4all` brings in these
+Python dependencies, including `nirs4all-methods` (import `n4m`) and `pls4all`.
+
+| Linux CPU operation | What to configure |
+|---|---|
+| Copy a closed SDK v5 workspace and inspect the native project | Use the SDK's `nirs4all workspace` commands and the Core wheel's built-in dispatcher. |
+| Train or predict with `nirs4all.run_multimodal` and `NativeMultimodal` | Use the same dispatcher and identify the Methods shared library. |
+| Run Python and R controllers together with `MixedProcessHost` | Supply absolute paths to both executables below and prepare the approved worker installations in the {doc}`workspace guide </reference/workspace>`. |
+
+For the shared Python CPU examples, run this in the environment where
+you installed the SDK or `nirs4all-core[all]`. Repeat it when you switch
+environments or reopen a predictor in a new shell.
+
+```bash
+export N4M_LIBRARY_PATH="$(python -c 'import n4m; print(n4m.library_path())')"
+```
+
+Leave `NIRS4ALL_CORE_CLI` unset to use the wheel's dispatcher. Setting it
+to the absolute path of `nirs4all-core-archive` selects a separate Core
+process. The SDK's `nirs4all` command and the two Rust executables are
+installed independently. To build the released CLI series with Cargo,
+use a current stable Rust toolchain.
+
+```bash
+cargo install nirs4all --version '~0.9' --locked --bin nirs4all-core-archive
+cargo install dag-ml-cli --version '~0.11' --locked
+```
+
+With Cargo's bin directory on `PATH`, check `nirs4all-core-archive workspace-capabilities`
+and look for `--controller-adapter` in `dag-ml-cli execute-training --help`.
+
+## Package snapshot on 8 October 2026
 
 The following package and source releases are published as of 8 October 2026.
 Distribution status is explicit where a registry build is pending. Each package
@@ -74,7 +109,7 @@ cross-language combination has been qualified.
 | Studio | 0.15.2 | Public desktop installers and Docker using `nirs4all` for Python 1.4.7, DAG 0.3.41 and Core 0.4.5. This supersedes the unpublished 0.15.1 |
 
 The standalone DAG package and Core's compiled DAG dependency are separate
-runtime boundaries. Both are now 0.3.41; installing another standalone DAG
+runtime boundaries. Both were 0.3.41 in this snapshot. Installing another standalone DAG
 version does not replace Core 0.4.5's compiled implementation. Record both
 versions when describing a runtime cohort.
 

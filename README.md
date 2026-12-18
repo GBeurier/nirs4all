@@ -87,6 +87,11 @@ This installs the Python library, scikit-learn, DAG-ML, Core and Methods runtime
 The historical `[native]` extra remains accepted but is no longer required for
 portable execution. Deep learning frameworks are optional.
 
+For `nirs4all.run_multimodal`, set the Methods library path in the active
+environment. The Core wheel runs this profile and `nirs4all workspace copy-v5`
+in process. Mixed Python/R training also needs two external executables.
+See [native runtime setup](https://GBeurier.github.io/nirs4all/guide/interfaces.html#native-runtime-setup).
+
 ### With ML Backends
 
 ```bash

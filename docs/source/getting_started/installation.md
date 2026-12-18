@@ -10,9 +10,10 @@ For most users, installation is a single command:
 pip install nirs4all
 ```
 
-This installs:
-- All required dependencies (NumPy, Pandas, Scikit-learn, etc.)
-- Core NIRS4ALL functionality
+The base package includes the `nirs4all` command and installs the Python
+bindings for Core, DAG-ML, IO, Formats and Methods. The `[native]` extra
+is optional. For shared multimodal models, native projects and mixed
+Python/R runs, follow the {ref}`native-runtime-setup` instructions.
 
 TensorFlow is optional and available through extras (for example:
 `pip install nirs4all[tensorflow]` or `pip install nirs4all[all]`).
@@ -96,38 +97,28 @@ pip install -e .[dev]
 
 ### Basic Installation Test
 
-Test that all dependencies are correctly installed:
+Check the installed SDK against its declared base requirements.
 
 ```bash
 nirs4all --test-install
 ```
 
-**Expected output** (successful installation):
+The diagnostic reads the installed package metadata, checks dependency
+versions and tests SDK imports. It also checks the Python bindings for
+Core, DAG-ML, DAG-ML Data, Methods (`n4m` and `pls4all`), Formats and IO.
+Success returns exit status 0. External executables and worker controllers
+need separate checks.
+
+To check the native workspace interface, ask the installed Core for its
+operations.
+
+```bash
+python -c 'from nirs4all_core import native_workspace_capabilities as caps; print(sorted(caps()["operations"]))'
 ```
-🔍 Testing NIRS4ALL Installation...
-==================================================
-✓ Python: 3.11.5
 
-📦 Required Dependencies:
-  ✓ numpy: 2.2.5
-  ✓ pandas: 2.2.3
-  ✓ scipy: 1.15.3
-  ✓ sklearn: 1.6.1
-  ✓ pywt: 1.8.0
-  ✓ joblib: 1.5.0
-  ✓ jsonschema: 4.23.0
-
-🔧 Optional ML Frameworks:
-  ✓ tensorflow: 2.20.0
-  ⚠️ torch: Not installed
-  ✓ keras: 3.11.3
-  ⚠️ jax: Not installed
-
-🎯 NIRS4ALL Components:
-  ✓ All components loaded successfully
-
-🎉 Basic installation test PASSED!
-```
+Look for `copy_sdk_v5` and `identity` before following the
+{doc}`workspace guide </reference/workspace>`. This query runs without a
+project and does not launch model controllers.
 
 ### Integration Test
 
