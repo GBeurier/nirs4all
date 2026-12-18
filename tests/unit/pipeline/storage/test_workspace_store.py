@@ -904,6 +904,56 @@ class TestPredictionArrays:
         store.close()
 
 
+def test_migration_arrays_require_exact_metadata_only_ids(tmp_path: Path) -> None:
+    """Only explicitly declared absences may pass the offline check."""
+    with _make_store(tmp_path) as store:
+        missing = _create_full_run(store)["pred_id"]
+        present = _create_full_run(store, dataset_name="oats")["pred_id"]
+        # ArrayStore keeps superseded rows until compaction. Check the latest upsert.
+        store.array_store.save_batch([{"prediction_id": present, "dataset_name": "oats", "y_pred": np.ones(3)}])
+        store.array_store.save_batch([{"prediction_id": present, "dataset_name": "oats", "y_pred": np.ones((100, 2))}])
+
+    workspace = tmp_path / "workspace"
+    with pytest.raises(ValueError, match=f"Missing prediction arrays.*{missing}"):
+        WorkspaceStore._qualify_migration_arrays(workspace)
+    with pytest.raises(ValueError, match=f"Missing prediction arrays.*{missing}"):
+        WorkspaceStore._qualify_migration_arrays(workspace, metadata_only_ids={present})
+    assert WorkspaceStore._qualify_migration_arrays(workspace, metadata_only_ids={missing}) == 1
+    with pytest.raises(ValueError, match="Unknown metadata-only prediction.*typo"):
+        WorkspaceStore._qualify_migration_arrays(workspace, metadata_only_ids={missing, "typo"})
+
+
+@pytest.mark.parametrize(("field", "values"), [("y_pred", None), ("y_pred", np.zeros(99)), ("sample_indices", np.arange(99))])
+def test_migration_arrays_refuse_invalid_present_rows(tmp_path: Path, field: str, values: np.ndarray | None) -> None:
+    """An exception for missing arrays must never bypass validation of a present row."""
+    with _make_store(tmp_path) as store:
+        prediction_id = _create_full_run(store)["pred_id"]
+        row = {"prediction_id": prediction_id, "dataset_name": "wheat", "y_pred": np.zeros(100)}
+        row[field] = values
+        store.array_store.save_batch([row])
+    with pytest.raises(ValueError, match=f"Invalid {field}.*{prediction_id}"):
+        WorkspaceStore._qualify_migration_arrays(tmp_path / "workspace", metadata_only_ids={prediction_id})
+
+
+def test_migration_arrays_require_dataset_identity(tmp_path: Path) -> None:
+    """A shared sanitized filename does not establish dataset identity."""
+    with _make_store(tmp_path) as store:
+        prediction_id = _create_full_run(store, dataset_name="winter wheat")["pred_id"]
+        store.array_store.save_batch([{"prediction_id": prediction_id, "dataset_name": "winter_wheat", "y_pred": np.ones(100)}])
+    with pytest.raises(ValueError, match=f"Unexpected dataset.*{prediction_id}"):
+        WorkspaceStore._qualify_migration_arrays(tmp_path / "workspace")
+
+
+def test_migration_arrays_refuse_unreadable_file(tmp_path: Path) -> None:
+    """Normal reads tolerate a broken file, but offline qualification must surface it."""
+    with _make_store(tmp_path) as store:
+        prediction_id = _create_full_run(store)["pred_id"]
+        (store.array_store.arrays_dir / "wheat.parquet").write_bytes(b"broken")
+        assert "y_pred" not in store.get_prediction(prediction_id, load_arrays=True)
+    with pytest.raises(ValueError, match="Cannot read prediction arrays.*wheat"):
+        WorkspaceStore._qualify_migration_arrays(tmp_path / "workspace", metadata_only_ids={prediction_id})
+
+
 # =========================================================================
 # test_top_predictions
 # =========================================================================

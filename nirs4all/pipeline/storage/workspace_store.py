@@ -29,13 +29,16 @@ import json
 import logging
 import math
 import random
+import shutil
 import sqlite3
 import sys
+import tempfile
 import threading
 import time
 import weakref
 from collections.abc import Callable, Generator, Mapping
 from datetime import UTC, datetime
+from itertools import groupby
 from pathlib import Path
 from typing import Any, cast
 from uuid import uuid4
@@ -2497,6 +2500,54 @@ class WorkspaceStore:
     # =====================================================================
     # Queries -- Predictions
     # =====================================================================
+
+    @staticmethod
+    def _qualify_migration_arrays(workspace_path: str | Path, *, metadata_only_ids: set[str] | frozenset[str] = frozenset()) -> int:
+        """Check prediction arrays in a closed workspace and return the number of array rows checked.
+
+        Store v5 does not record whether a prediction intentionally lacks arrays.
+        Only the producer can declare such IDs. A declaration permits an absent
+        row but never skips validation of a present one. This offline check does
+        not compare array values or inspect unreferenced Parquet rows.
+        """
+        unknown = set(metadata_only_ids)
+        checked = 0
+        # A read-only SQLite connection can still create WAL sidecars. Keep
+        # those writes in a private directory even when the source is writable.
+        source = Path(workspace_path)
+        array_store = ArrayStore(source, read_only=True)
+        with contextlib.ExitStack() as stack:
+            scratch = stack.enter_context(tempfile.TemporaryDirectory())
+            for name in ("store.sqlite", "store.sqlite-wal"):
+                path = source / name
+                if name == "store.sqlite-wal" and not path.exists():
+                    continue
+                if not path.is_file() or path.is_symlink():
+                    raise ValueError(f"Expected a regular offline workspace file at {path}")
+                shutil.copyfile(path, Path(scratch) / name)
+            store = stack.enter_context(WorkspaceStore.open_readonly(scratch))
+            rows = store._ensure_open().execute("SELECT dataset_name, prediction_id, n_samples FROM predictions ORDER BY dataset_name, prediction_id")
+            for dataset, group in groupby(rows, key=lambda row: row["dataset_name"]):
+                expected = {row["prediction_id"]: row["n_samples"] for row in group}
+                unknown.difference_update(expected)
+                batch = array_store._load_batch(list(expected), dataset, strict=True)
+                for prediction_id, n_samples in expected.items():
+                    if prediction_id not in batch:
+                        if prediction_id in metadata_only_ids:
+                            continue
+                        raise ValueError(f"Missing prediction arrays for {prediction_id!r} in dataset {dataset!r}")
+                    arrays = batch[prediction_id]
+                    for field in ("y_pred", "y_true", "sample_indices", "weights", "y_proba"):
+                        values = arrays[field]
+                        if values is None and field != "y_pred":
+                            continue
+                        if values is None or not values.ndim or len(values) != n_samples:
+                            raise ValueError(f"Invalid {field} for prediction {prediction_id!r} in dataset {dataset!r}, expected {n_samples} samples")
+                    checked += 1
+                del batch
+        if unknown:
+            raise ValueError(f"Unknown metadata-only prediction ID {min(unknown)!r}")
+        return checked
 
     def get_prediction(
         self,

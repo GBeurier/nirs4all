@@ -470,13 +470,23 @@ class ArrayStore:
             ``{prediction_id: {y_true, y_pred, y_proba, X, spectra,
             sample_indices, weights, sample_metadata, result_metadata}}``
         """
+        return self._load_batch(prediction_ids, dataset_name or None, strict=False)
+
+    def _load_batch(
+        self,
+        prediction_ids: list[str],
+        dataset_name: str | None,
+        *,
+        strict: bool,
+    ) -> dict[str, dict[str, Any]]:
+        """Use strict reads during offline migration to distinguish missing and unreadable rows."""
         if not prediction_ids:
             return {}
 
         id_set = set(prediction_ids)
         result: dict[str, dict[str, Any]] = {}
 
-        files = [self._parquet_path(dataset_name)] if dataset_name else sorted(self._arrays_dir.glob("*.parquet"))
+        files = [self._parquet_path(dataset_name)] if dataset_name is not None else sorted(self._arrays_dir.glob("*.parquet"))
 
         for path in files:
             if not path.exists():
@@ -485,7 +495,9 @@ class ArrayStore:
             # Read with predicate pushdown via Polars for efficiency
             try:
                 df = pl.scan_parquet(path).filter(pl.col("prediction_id").is_in(list(id_set))).collect()
-            except Exception:
+            except Exception as exc:
+                if strict:
+                    raise ValueError(f"Cannot read prediction arrays from {path}") from exc
                 logger.warning("Failed to read Parquet file %s", path)
                 continue
 
@@ -494,6 +506,8 @@ class ArrayStore:
 
             for row in df.iter_rows(named=True):
                 pid = row["prediction_id"]
+                if strict and row.get("dataset_name") != dataset_name:
+                    raise ValueError(f"Unexpected dataset for prediction {pid!r}, expected {dataset_name!r}")
                 arrays: dict[str, Any] = {}
 
                 for field in ("y_true", "y_pred"):

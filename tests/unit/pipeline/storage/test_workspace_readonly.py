@@ -28,6 +28,10 @@ def test_readonly_store_predictions_arrays_and_wal_snapshot(tmp_path):
             assert reader.list_runs().height == original_count
         with WorkspaceStore.open_readonly(tmp_path) as reader:
             assert reader.list_runs().height == original_count + 1
+            expected = reader.query_predictions().height
+    before = {p.name: p.read_bytes() for p in tmp_path.glob("store.sqlite*")}
+    assert WorkspaceStore._qualify_migration_arrays(tmp_path) == expected
+    assert {p.name: p.read_bytes() for p in tmp_path.glob("store.sqlite*")} == before
 
 
 def test_readonly_store_never_initializes_or_reconciles_files(tmp_path, monkeypatch):
