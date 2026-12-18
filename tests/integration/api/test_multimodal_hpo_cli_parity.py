@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import pickle
+import shlex
 import subprocess
 import sys
 from pathlib import Path
@@ -28,9 +30,6 @@ from nirs4all.pipeline.dagml_bridge import controller_manifests
 from tests.integration.api.test_multimodal_dagml import _cohort, _model
 from tests.integration.parity._dagml_cli import dagml_cli_path
 
-_DAGML_ROOT = dagml_cli_path().resolve().parents[2]
-_OPTIMIZER_ADAPTER = _DAGML_ROOT / "examples/adapters/hpo_n4m_optimizer.sh"
-
 
 def _command(args: list[str], *, env: dict[str, str] | None = None) -> None:
     process = subprocess.run(args, capture_output=True, text=True, env=env, timeout=180, check=False)
@@ -38,9 +37,8 @@ def _command(args: list[str], *, env: dict[str, str] | None = None) -> None:
 
 
 @pytest.mark.skipif(
-    not os.environ.get("NIRS4ALL_REQUIRE_HPO_CLI_PARITY")
-    and (not dagml_cli_path().exists() or not _OPTIMIZER_ADAPTER.exists()),
-    reason="the sibling DAG-ML CLI and optional N4M adapter are required",
+    not os.environ.get("NIRS4ALL_REQUIRE_HPO_CLI_PARITY") and not dagml_cli_path().exists(),
+    reason="the DAG-ML CLI is required",
 )
 def test_cli_n4m_and_public_python_score_same_four_source_dag(tmp_path: Path) -> None:
     cohort: MultimodalDataset = _cohort()
@@ -65,12 +63,15 @@ def test_cli_n4m_and_public_python_score_same_four_source_dag(tmp_path: Path) ->
     target = next(node["id"] for node in graph["nodes"] if node["kind"] == "model")
     for name, content in (
         ("dsl.json", dsl), ("envelope.json", envelope),
-        ("graph.json", graph), ("controllers.json", controller_manifests()),
+        ("graph.json", graph), ("controllers.json", controller_manifests(dsl)),
     ):
         (tmp_path / name).write_text(json.dumps(content), encoding="utf-8")
     with (tmp_path / "dataset.pkl").open("wb") as stream:
         pickle.dump(dataset, stream)
     shim = write_launcher_shim(tmp_path / "n4a_adapter", sys.executable)
+    optimizer = tmp_path / "n4a_optimizer"
+    optimizer.write_text(f"#!/bin/sh\nexec {shlex.quote(sys.executable)} -m nirs4all.pipeline.dagml.hpo_optimizer_adapter\n", encoding="utf-8")
+    optimizer.chmod(0o700)
     cli = str(dagml_cli_path())
     _command([
         cli, "build-pipeline-dsl-plan", "--dsl", str(tmp_path / "dsl.json"),
@@ -84,20 +85,25 @@ def test_cli_n4m_and_public_python_score_same_four_source_dag(tmp_path: Path) ->
     request = {
         "target_node": target, "trial_budget": 2, "metric": "rmse", "direction": "minimize",
         "fold_score_reduction": "mean",
-        "optimizer_descriptor": {"n4m": {
-            "state_path": str(tmp_path / "optimizer.n4mopt.json"),
-            "sampler": "sobol", "pruner": "none", "seed": 19,
-            "space": [{"name": "model.alpha", "kind": "float", "low": 0.01, "high": 1.0}],
-        }},
+        "optimizer_descriptor": {
+            "training_content_fingerprint": hashlib.sha256((tmp_path / "dataset.pkl").read_bytes()).hexdigest(),
+            "n4m": {
+                "state_path": str(tmp_path / "optimizer.n4mopt.json"),
+                "sampler": "sobol", "pruner": "none", "seed": 19,
+                "space": [{"name": "model.alpha", "kind": "float", "low": 0.01, "high": 1.0}],
+            },
+        },
     }
+    capture = tmp_path / "cv.jsonl"
     env = {
         **os.environ,
         "N4A_DAGML_DATASET_PICKLE": str(tmp_path / "dataset.pkl"),
         "N4A_DAGML_GRAPH_PATH": str(tmp_path / "graph.json"),
         "N4A_DAGML_HPO_MODE": "1",
+        "N4A_DAGML_RESULT_CAPTURE": str(capture),
         "N4A_RANDOM_STATE": "19",
-        "DAGML_N4M_PYTHON": sys.executable,
     }
+    previous_trials: list[dict[str, Any]] = []
     for budget in (2, 3):
         request["trial_budget"] = budget
         (tmp_path / "request.json").write_text(json.dumps(request), encoding="utf-8")
@@ -106,20 +112,36 @@ def test_cli_n4m_and_public_python_score_same_four_source_dag(tmp_path: Path) ->
             "--envelope", str(tmp_path / "envelope.json"),
             "--request", str(tmp_path / "request.json"),
             "--operator-adapter", str(shim),
-            "--optimizer-adapter", str(_OPTIMIZER_ADAPTER),
+            "--optimizer-adapter", str(optimizer),
             "--checkpoint", str(tmp_path / "native.json"),
             "--output", str(tmp_path / "outcome.json"),
         ], env=env)
-    cli_outcome = json.loads((tmp_path / "outcome.json").read_text(encoding="utf-8"))
-    assert cli_outcome["status"] == "completed"
-    assert len(cli_outcome["trials"]) == 3
+        cli_outcome = json.loads((tmp_path / "outcome.json").read_text(encoding="utf-8"))
+        assert cli_outcome["status"] == "completed"
+        assert len(cli_outcome["trials"]) == budget
+        # One model task per fold. The restart must not replay completed trials.
+        assert len(capture.read_text(encoding="utf-8").splitlines()) == budget * len(folds)
+        assert cli_outcome["trials"][:len(previous_trials)] == previous_trials
+        previous_trials = cli_outcome["trials"]
+        pair = json.loads((tmp_path / "optimizer.n4mopt.json").read_text(encoding="utf-8"))
+        assert pair["native_checkpoint"] == cli_outcome["checkpoint"]
+        if budget == 2:
+            first_checkpoint = cli_outcome["checkpoint"]
+
+    # A stale DAG file must not be used with a newer, internally valid N4MOPT pair.
+    stale = {"operation": "init", "request": request, "checkpoint": first_checkpoint}
+    rejected = subprocess.run([str(optimizer)], input=json.dumps(stale) + "\n", capture_output=True, text=True, timeout=30, check=False)
+    assert rejected.returncode != 0
+    assert "differs from the paired optimizer checkpoint" in json.loads(rejected.stdout)["error"]
 
     result = nirs4all.run(
         [splitter, {"model": clone(model)}], cohort, tuning=controls,
         engine="dag-ml", workspace_path=tmp_path / "public",
         verbose=0, save_charts=False, random_state=19, refit=True,
     )
+    assert isinstance(result, nirs4all.RunResult)
     try:
+        assert result.tuning_result is not None
         public_trials = result.tuning_result.trials
         assert [trial["params"] for trial in cli_outcome["trials"]] == [
             trial.params for trial in public_trials
@@ -129,7 +151,9 @@ def test_cli_n4m_and_public_python_score_same_four_source_dag(tmp_path: Path) ->
         )
         assert cli_outcome["selected_params"] == result.tuning_best_params
         assert len(result._dagml_refit_artifacts) == 1
-        selected = clone(model).set_params(model__alpha=result.tuning_best_params["model.alpha"])
+        public_evidence = result._dagml_refit_artifacts[0]["multimodal_tuning_evidence"]
+        assert cli_outcome["selected_trial_index"] == public_evidence["selected_trial_index"]
+        selected = clone(model).set_params(model__alpha=cli_outcome["selected_params"]["model.alpha"])
         selected_dsl = assemble_cv_refit_dsl(
             [{"model": selected}], identity, envelope, folds,
             dsl_id="multimodal-hpo", n_splits=len(folds),
