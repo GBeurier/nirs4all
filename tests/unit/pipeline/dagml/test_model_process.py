@@ -35,7 +35,7 @@ def _config(training: bool, *, wavelength: float = 900.0, overlap: bool = False)
                              target_names=["y"] if training else None, task_type="regression", partitions=["train" if training else "predict"] * 3)
     spectro = MultimodalSpectroDataset(data)
     assert data.groups is not None
-    groups = _group_ids_for_pool([0, 1, 2], data.groups) if training else None
+    groups = _group_ids_for_pool([0, 1, 2], data.groups)
     envelope = build_envelope(spectro, mint_identity(spectro), group_by_sample=groups)
     envelope["data_content_fingerprint"] = spectro.content_hash()
     if training:

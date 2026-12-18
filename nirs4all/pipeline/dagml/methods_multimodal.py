@@ -611,20 +611,21 @@ def is_methods_multimodal_package(package: Mapping[str, Any]) -> bool:
 
 def _methods_prediction_envelopes(spectro: Any, document: dict[str, Any]) -> dict[str, Any]:
     """Bind fresh inference rows to the requirements of a portable package."""
-    from .envelope import build_envelope
+    from .envelope import build_prediction_envelope
     from .identity import mint_identity
     from .raw_replay_lowerer import _requirements
     from .raw_training_lowerer import _core_relation_fingerprint
 
     identity = mint_identity(spectro)
-    current = build_envelope(spectro, identity)
+    current = build_prediction_envelope(spectro, identity)
     relations = current["coordinator_relations"]
     relation_fingerprint = _core_relation_fingerprint(relations, importlib.import_module("dag_ml"))
     requirements = _requirements(document["execution_bundle"])
+    content = spectro.content_hash()
     envelopes = {key: {
         "schema_version": 1, "schema_fingerprint": requirement["schema_fingerprint"],
         "plan_fingerprint": requirement["plan_fingerprint"], "relation_fingerprint": relation_fingerprint,
-        "data_content_fingerprint": spectro.content_hash(), "target_content_fingerprint": None,
+        "data_content_fingerprint": content, "target_content_fingerprint": None,
         "coordinator_relations": relations,
     } for key, requirement in requirements.items()}
     native = importlib.import_module("dag_ml")

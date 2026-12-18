@@ -64,6 +64,10 @@ def test_u07_cli_training_and_cold_replay(tmp_path: Path) -> None:
             _check_data(MultimodalDataset.from_dict(changed), envelopes, True)
     with pytest.raises(ValueError, match="target-free"):
         _check_data(MultimodalDataset.from_dict(training_data), capture["prediction_envelopes"], False)
+    changed = deepcopy(capture["prediction_dataset"])
+    changed["groups"]["values"][0] = "changed"
+    with pytest.raises(ValueError, match="does not match"):
+        _check_data(MultimodalDataset.from_dict(changed), capture["prediction_envelopes"], False)
     shutil.rmtree(training)
     shutil.rmtree(tmp_path / "reference")
 

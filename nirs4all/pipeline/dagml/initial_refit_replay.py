@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
-from .envelope import build_envelope
+from .envelope import build_prediction_envelope
 from .general_replay import _prediction_content_fingerprint
 from .identity import mint_identity
 from .node_runner import _build_result, _stable_handle, _train_predict_ids
@@ -26,7 +26,7 @@ def predict_initial_refit_output(
     storage_ids = identity.observation_ids()
     if not storage_ids:
         raise ValueError("initial full-refit replay requires prediction rows")
-    current_envelope = build_envelope(spectro, identity)
+    current_envelope = build_prediction_envelope(spectro, identity)
     envelope = dag_ml.attach_predict_cohort_to_envelope(package["training_envelope"], {
         "role": "inference", "relations": current_envelope["coordinator_relations"],
         "target_names": target_names,

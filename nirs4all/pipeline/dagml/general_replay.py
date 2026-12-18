@@ -16,7 +16,7 @@ import numpy as np
 from nirs4all.pipeline.dagml_bridge import controller_manifests, named_model_input_spec, pipeline_to_dsl
 
 from .cli_runner import data_bindings_for
-from .envelope import build_envelope
+from .envelope import build_prediction_envelope
 from .errors import DagMlUnavailable, DagMlUnsupported
 from .identity import mint_identity
 from .node_runner import (
@@ -167,7 +167,7 @@ def predict_captured_artifact(
         from .source_missing import prediction_source_presence_metadata
 
         source_metadata = prediction_source_presence_metadata(spectro, list(range(len(storage_ids))))
-    envelope = build_envelope(spectro, identity, metadata_by_sample=source_metadata)
+    envelope = build_prediction_envelope(spectro, identity, metadata_by_sample=source_metadata)
     envelope.update(cohort_builder(envelope, {
         "role": "inference", "relations": envelope["coordinator_relations"], "target_names": names,
         "data_content_fingerprint": _prediction_content_fingerprint(spectro),

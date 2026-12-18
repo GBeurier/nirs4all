@@ -167,7 +167,8 @@ def test_archive_reorders_sources_and_predicts_with_empty_image_source_without_f
     prediction = _cohort(prediction=True, classification=classification)
     sources = dict(reversed(list(prediction.sources.items())))
     sources["image"] = replace(sources["image"], values=np.empty((0, 2, 2, 3)), sample_ids=[], presence_mask=np.empty(0, dtype=bool))
-    prediction = _updated(prediction, sources, source_alignment="left")
+    labels = [f"grove-{i // 2}" for i in range(len(prediction))]
+    prediction = _updated(prediction, sources, source_alignment="left", groups=labels)
     assert not prediction.sources["image"].presence_mask.any()
     try:
         artifact = result._dagml_refit_artifacts[0]
@@ -194,6 +195,8 @@ def test_archive_reorders_sources_and_predicts_with_empty_image_source_without_f
     np.testing.assert_array_equal(replay.y_pred, expected)
     assert replay.metadata["training_performed"] is False
     assert replay.metadata["target_names"] == list(cohort.target_names)
+    records = replay.metadata["predict_cohort"]["relations"]["records"]
+    assert {row["sample_id"]: row["group_id"] for row in records} == dict(zip(prediction.sample_ids, labels, strict=True))
 
 
 @pytest.mark.parametrize("unsupported", ["default", "late", "upstream", "empty_training_source"])

@@ -495,6 +495,26 @@ def _positions(identity: IdentityMap, sample_ints: list[int]) -> list[int]:
     return [index[sample_int] for sample_int in sample_ints]
 
 
+def build_prediction_envelope(
+    dataset: SpectroDataset,
+    identity: IdentityMap,
+    *,
+    metadata_by_sample: dict[str, dict[int, Any]] | None = None,
+) -> dict[str, Any]:
+    """Carry the current IO population's group IDs into target-free replay."""
+    from nirs4all.data.multimodal import MultimodalSpectroDataset
+
+    from .folds import _group_ids_for_pool
+
+    group_by_sample = None
+    if isinstance(dataset, MultimodalSpectroDataset):
+        rows = [sample.sample_int for sample in identity.identities]
+        groups = dataset.groups_for_rows(rows)
+        if groups is not None:
+            group_by_sample = _group_ids_for_pool(rows, groups)
+    return build_envelope(dataset, identity, metadata_by_sample=metadata_by_sample, group_by_sample=group_by_sample)
+
+
 def build_test_envelope(
     dataset: SpectroDataset,
     identity: IdentityMap,

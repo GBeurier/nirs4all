@@ -401,7 +401,7 @@ def capture_torch_topology(training: Any, frames: list[dict[str, Any]], store: d
 
 def replay_torch_topology(model: CapturedTorchTopology, spectro: Any) -> tuple[np.ndarray, dict[str, Any]]:
     """Invoke the existing loaded-package native replay for every signed node."""
-    from .envelope import build_envelope
+    from .envelope import build_prediction_envelope
     from .identity import mint_identity
     from .node_runner import _stable_handle, run_node
     from .raw_replay_lowerer import _requirements, _source_outcome_fingerprint
@@ -413,7 +413,7 @@ def replay_torch_topology(model: CapturedTorchTopology, spectro: Any) -> tuple[n
     package = model.package
     graph = package["effective_plan"]["graph_plan"]["graph"]
     identity = mint_identity(spectro)
-    current = build_envelope(spectro, identity)
+    current = build_prediction_envelope(spectro, identity)
     relations = current["coordinator_relations"]
     fingerprint = _core_relation_fingerprint(relations, native)
     requirements = _requirements(package["execution_bundle"])
