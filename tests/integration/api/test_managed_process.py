@@ -112,27 +112,42 @@ def test_managed_training_backup_and_replay(tmp_path: Path, stack: bool) -> None
             np.testing.assert_allclose(values[node], expected.ravel(), rtol=0, atol=1e-10)
 
 
-def test_fixed_mixed_regression_from_unfitted_declaration(tmp_path: Path) -> None:
+@pytest.mark.parametrize("streaming", [
+    False,
+    pytest.param(True, marks=pytest.mark.skipif(os.environ.get("NIRS4ALL_REQUIRE_PACKAGED_SGD") != "1", reason="requires the installed SGD example")),
+], ids=["fixed", "streaming"])
+def test_fixed_mixed_regression_from_unfitted_declaration(tmp_path: Path, streaming: bool) -> None:
     """Rebuild all inputs from a backed-up signed request and matching IO rows."""
     from nirs4all_core import native_workspace
     from sklearn.base import clone
     from sklearn.pipeline import make_pipeline
     from sklearn.preprocessing import StandardScaler
 
+    from nirs4all.pipeline.dagml._model_process import InstalledModel
     from nirs4all.pipeline.dagml.mixed_process import MixedProcessHost, prepare_mixed_regression
     from tests.integration.api.test_methods_multimodal_u07 import _model, example
 
     providers = json.loads(Path(os.environ["NIRS4ALL_MIXED_RUNTIMES"]).read_bytes())
     model = _model(model__alpha=0.37, source_weights__image=0.9)
     cohort = example.make_cohort(23)
-    request = prepare_mixed_regression(model, cohort, r_alpha=0.41)
-    python, r = request["graph"]["nodes"]
+    modules = {}
+    options: dict[str, Any] = {}
+    tags = ["python", "r"]
+    if streaming:
+        spec = providers["model"]["installation"]
+        installed = InstalledModel(spec["executable"], Path(spec["components"][0]["path"]), "n4a_example_sgd")
+        modules["controller:example.python.sgd"] = installed.module
+        options = {"packaged": installed.declaration(), "packaged_params": {}}
+        tags.append("model")
+    request = prepare_mixed_regression(model, cohort, r_alpha=0.41, **options)
+    nodes = request["graph"]["nodes"]
+    python, r = nodes[:2]
     requirements = [
-        {"node": node["id"], "runtime": tag, "lock_sha256": providers[tag]["inventory"]["lock_sha256"]}
-        for node, tag in ((python, "python"), (r, "r"))
+        {"node": node["id"], "runtime": providers[tag]["installation"]["runtime"], "lock_sha256": providers[tag]["inventory"]["lock_sha256"]}
+        for node, tag in zip(nodes, tags, strict=True)
     ]
     core = Path(os.environ["NIRS4ALL_CORE_CLI"])
-    host = MixedProcessHost(core, dagml_cli_path(), [providers[tag]["installation"] for tag in ("r", "python")], requirements)
+    host = MixedProcessHost(core, dagml_cli_path(), [providers[tag]["installation"] for tag in reversed(tags)], requirements, modules)
     root = tmp_path.resolve()
     project, backup = root / "original", root / "backup"
     created = native_workspace(project, "create", cli=core, project_id="fixed")
@@ -144,7 +159,7 @@ def test_fixed_mixed_regression_from_unfitted_declaration(tmp_path: Path) -> Non
     fresh = example.make_cohort(31, prediction=True)
     loaded = host.predict(backup, expected_revision=stored["revision"], workdir=root / "predict", run_id=entry["run_id"],
                           package_sha256=entry["sha256"], cohort=fresh)
-    assert len(loaded["outputs"]) == 2
+    assert len(loaded["outputs"]) == len(tags)
     train_ids = request["campaign"]["split_invocation"]["fold_set"]["sample_ids"]
     data = cohort.take(train_ids)
     # Check all unseen rows against independent sklearn encoders fit on training observations only.
@@ -160,6 +175,27 @@ def test_fixed_mixed_regression_from_unfitted_declaration(tmp_path: Path) -> Non
         r["id"]: make_pipeline(StandardScaler(), clone(model.model).set_params(alpha=0.41))
         .fit(data.sources["nir"].values, data.y).predict(fresh.sources["nir"].values),
     }
+    if streaming:
+        from sklearn.linear_model import SGDRegressor
+
+        # A single full pass is independent of the controller's seven-row batching.
+        fold_set = request["campaign"]["split_invocation"]["fold_set"]
+        reports = json.loads((root / "predict/transfer/score_set.json").read_bytes())["reports"]
+        for fold in [*fold_set["folds"], None]:
+            rows = cohort.take(fold["train_sample_ids"]) if fold else data
+            estimator = SGDRegressor(penalty=None, shuffle=False, random_state=17, learning_rate="constant", eta0=0.001, max_iter=1, tol=None)
+            estimator.fit(rows.sources["nir"].values.astype(np.float64), rows.y)
+            if fold:
+                valid = cohort.take(fold["validation_sample_ids"])
+                report, = [item for item in reports if item["producer_node"] == "model:packaged"
+                           and item["partition"] == "validation" and item["fold_id"] == fold["fold_id"]]
+                prediction = estimator.predict(valid.sources["nir"].values)
+                assert report["row_count"] == len(prediction)
+                assert report["metrics"]["rmse"] == pytest.approx(np.sqrt(np.mean((prediction - valid.y) ** 2)), abs=1e-10, rel=0)
+            else:
+                expected["model:packaged"] = estimator.predict(fresh.sources["nir"].values)
+        events = json.loads((root / "predict/model-0/lifecycle.json").read_bytes())
+        assert [event["operation"] for event in events] == ["hydrate", "PREDICT", "dispose", "release"]
     for output in loaded["outputs"]:
         block, = output["predictions"]
         actual = dict(zip(block["sample_ids"], block["values"], strict=True))

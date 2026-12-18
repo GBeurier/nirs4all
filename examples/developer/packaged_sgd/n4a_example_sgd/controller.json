@@ -1,0 +1,23 @@
+{
+  "controller": {
+    "controller_id": "controller:example.python.sgd",
+    "controller_version": "1.0.0",
+    "operator_kind": "model",
+    "rng_policy": "externally_deterministic",
+    "input_ports": [
+      {"name": "x", "kind": "data", "representation": "feature_block_set", "cardinality": "one", "description": ""}
+    ],
+    "data_requirements": {
+      "schema_version": 1,
+      "default_fusion": {"adapter_id": null, "alignment": "sample_id", "mode": "dict_by_source", "params": {}},
+      "metadata": {},
+      "ports": [
+        {"name": "x", "multi_source": false, "optional": false, "accepted_representations": ["feature_block_set"],
+         "accepted_types": ["multi_block"], "metadata": {}, "rank": null}
+      ]
+    }
+  },
+  "operator": {"type": "example:sgd.one_pass"},
+  "source": "nir",
+  "codec": "example.sgd.predict.json.v1"
+}
