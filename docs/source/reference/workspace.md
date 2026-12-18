@@ -269,6 +269,90 @@ store.vacuum()
 
 ---
 
+## Run a mixed regression DAG in a native project
+
+`MixedProcessHost` is an experimental Linux CPU client for current development
+builds of Core, DAG-ML and both SDKs. Start with a **separate native project**.
+Inspection is inert. Calling `train` or `predict` starts trusted local processes.
+Only use tools, controller modules, package digests and immutable installations
+you approve independently. The launchers isolate package paths and working
+directories. They do not sandbox code.
+
+The qualified inputs are a signed DAG training request, an IO multimodal
+cohort and its corresponding DAG envelopes, relations and influence record.
+Use one fixed variant with grouped folds, a single numeric target `y`,
+portable refit and one CPU thread. The Python Methods node consumes multiple
+sources. The R regression role takes a complete numeric `nir` source with
+unique wavelengths in nm. Its RAW state binds the exact wavelength order.
+Separate examples exercise a nested OOF R meta-model and an independent
+installed Python regressor. Combining the latter with graph edges is refused.
+
+Obtain the Python and R provider responses with Core's
+`prepare_python_runtime` and `prepare_r_runtime`. Keep local paths private.
+Here `python` and `r` are these responses. The approved node IDs must match
+the signed request. Use the same R digest for the R base and meta nodes when
+stacking. Supply each distinct installation only once.
+
+```python
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from nirs4all_core import native_workspace
+from nirs4all.pipeline.dagml.mixed_process import MixedProcessHost
+
+project = Path("mixed-project").resolve()
+created = native_workspace(project, "create", project_id="trial", cli=core_cli)
+requirements = [
+    dict(node=python_node, runtime="python", lock_sha256=python["inventory"]["lock_sha256"]),
+    dict(node=r_node, runtime="r", lock_sha256=r["inventory"]["lock_sha256"]),
+]
+host = MixedProcessHost(
+    Path(core_cli).resolve(), Path(dagml_cli).resolve(),
+    [python["installation"], r["installation"]], requirements,
+)
+with TemporaryDirectory() as scratch:
+    saved = host.train(
+        project, expected_revision=created["revision"],
+        workdir=Path(scratch).resolve() / "fit", name="first",
+        request=signed_request, cohort=training_cohort,
+        envelopes=training_envelopes, relations=relations, influence=influence,
+    )
+entry = saved["result"]
+with TemporaryDirectory() as scratch:
+    predictions = host.predict(
+        project, expected_revision=saved["revision"],
+        workdir=Path(scratch).resolve() / "predict",
+        run_id=entry["run_id"], package_sha256=entry["sha256"],
+        cohort=unlabelled_cohort, envelopes=inference_envelopes,
+    )
+```
+
+Choose fresh private paths without colons for the working directories.
+They contain data, states and lifecycle logs. The caller owns cleanup.
+Core measures every installation before dispatch and checks the signed
+request, outcome, predictor and binding together before publication.
+For offline restoration pass `resolutions` to `train`, keyed by each approved
+inventory digest with values `{"sha256": provider["resolution_sha256"],
+"spec": approved_lock}`. Preserve the source wheels or R distribution
+separately. A later host can use Core's `restore_runtimes` with independent
+approvals and pass the new installation records in any order.
+
+For replay, retain the approved package digest and node requirements
+outside the project. The caller supplies unseen target-free data. DAG-ML
+hydrates fitted states in fresh workers. To retrain explicitly, export the
+run with Core's `export_training`, review the retained
+`training_request.json`, supply its matching data and training inputs again,
+and call `train` with a new name. The workspace revision is a precondition
+on publication. A competing writer can cause publication to fail after fitting.
+
+The installed test in `tests/integration/api/test_managed_process.py`
+exercises backup, removal of the original project, refusal of missing
+installations and wrong digests, and loaded predictions. Set
+`NIRS4ALL_CORE_CLI` and `N4A_DAGML_CLI` to the candidate executables and
+`NIRS4ALL_MIXED_RUNTIMES` to a trusted local JSON file mapping `python`,
+`r` and `model` to Core provider responses. The second Python installation
+includes the wheel from `examples/developer/packaged_regressor`.
+
 ## See Also
 
 - [Storage API](./storage.md) - WorkspaceStore API reference
