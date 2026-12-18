@@ -1,5 +1,5 @@
 {% set name = "nirs4all" %}
-{% set version = "1.4.6" %}
+{% set version = "1.8.0" %}
 {% set python_min = "3.11" %}
 
 package:
@@ -8,8 +8,7 @@ package:
 
 source:
   url: https://pypi.org/packages/source/{{ name[0] }}/{{ name }}/{{ name }}-{{ version }}.tar.gz
-  # Verified against the published PyPI 1.4.6 source distribution.
-  sha256: 822b7ab5f36a172a94c2d07e44ace383dcb1860192d47e1d13d01372fc67b6a0
+  sha256: 8117e59e1fc6129b78cf131a2a2fe747da1b6087b79873d98c45e7073875c87c
 
 build:
   noarch: python
@@ -55,11 +54,11 @@ requirements:
     - pyopls >=20.0
     - trendfitter >=0.0.6
     # Published V1 execution and dataset stack
-    - dag-ml >=0.10,<0.11
+    - dag-ml >=0.12,<0.13
     - dag-ml-data >=0.3,<0.4
-    - nirs4all-io >=0.5,<0.6
-    - nirs4all-formats >=0.4,<0.5
-    - nirs4all-core >=0.8,<0.9
+    - nirs4all-io >=0.6,<0.7
+    - nirs4all-formats >=0.5,<0.6
+    - nirs4all-core >=0.9,<0.10
     - nirs4all-methods >=1.10,<1.11
     - pls4all >=1.10,<1.11
   # Optional dependencies, mirroring the wheel's pip extras (nirs4all[viz],
