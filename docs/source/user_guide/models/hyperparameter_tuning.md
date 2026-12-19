@@ -119,11 +119,11 @@ print(f"Best score: {result.best_score:.4f}")
 | `cmaes` | CMA Evolution Strategy | Continuous parameters |
 | `auto` | Automatic selection based on parameter types | When unsure |
 
-For Optuna, an explicit `grid` requires categorical choices for every
-sampled model and training parameter. List each allowed value, for example
-`{"n_components": [1, 2, 3]}`. A range raises an error. Choose `auto`
-to let the SDK use TPE for ranges. The trial budget can stop a grid before
-all combinations have been evaluated.
+Optuna's explicit `grid` accepts categorical choices and finite linear
+integer ranges. For example, `("int", 1, 3)` visits the same choices as
+`[1, 2, 3]`. List the desired values for continuous or log-spaced axes.
+Use `auto` to let the SDK choose TPE for ranges. Optuna materializes the
+Cartesian product up front, even if the trial budget stops the search early.
 
 ### Pruning
 

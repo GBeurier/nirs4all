@@ -168,8 +168,8 @@ class TestCreateSampler:
         sampler = manager._create_sampler("grid", fp, seed=42)
         assert isinstance(sampler, GridSampler)
 
-    def test_grid_phase_refuses_non_categorical_training_controls(self, manager):
-        fp = {"model_params": {"x": [1, 2]}, "train_params": {"epochs": ("int", 1, 5)}}
+    def test_grid_phase_refuses_continuous_training_controls(self, manager):
+        fp = {"model_params": {"x": [1, 2]}, "train_params": {"lr": ("float", 0.01, 0.1)}}
         with pytest.raises(ValueError, match="grid requires explicit categorical choices"):
             manager._create_sampler("grid", fp, seed=42)
 

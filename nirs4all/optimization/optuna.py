@@ -772,11 +772,8 @@ class OptunaManager:
         if sampler_type not in VALID_SAMPLERS:
             raise ValueError(f"Unknown sampler '{sampler_type}'. Valid: {sorted(VALID_SAMPLERS)}")
 
-        if sampler_type in {"auto", "grid"}:
-            if self._is_grid_search_suitable(finetune_params):
-                return GridSampler(self._create_grid_search_space(finetune_params), seed=seed)
-            if sampler_type == "grid":
-                raise ValueError("Optuna grid requires explicit categorical choices for each sampled parameter. Use lists or select sampler='auto'.")
+        if sampler_type == "grid" or (sampler_type == "auto" and self._is_grid_search_suitable(finetune_params)):
+            return GridSampler(self._create_grid_search_space(finetune_params), seed=seed)
         elif sampler_type == "random":
             return RandomSampler(seed=seed)
         elif sampler_type == "cmaes":
@@ -1362,28 +1359,48 @@ class OptunaManager:
         return len(model_params) > 0
 
     def _create_grid_search_space(self, finetune_params: dict[str, Any]) -> dict[str, list]:
-        """
-        Create grid search space for categorical parameters only.
+        """Enumerate finite choices only for a requested grid. Auto keeps ranges adaptive."""
+        params = self._flatten_nested_params(finetune_params.get("model_params", {}))
+        for name, spec in finetune_params.get("train_params", {}).items():
+            if self._is_sampable(spec):
+                params[f"train_{name}"] = spec
 
-        Returns search space suitable for GridSampler.
-        """
-        model_params = {
-            **finetune_params.get("model_params", {}),
-            **{
-                f"train_{name}": spec
-                for name, spec in finetune_params.get("train_params", {}).items()
-                if self._is_sampable(spec)
-            },
-        }
+        space = {}
+        for name, spec in params.items():
+            if not self._is_sampable(spec):
+                continue
+            choices = self._grid_choices(spec)
+            if not choices:
+                raise ValueError(f"Optuna grid requires explicit categorical choices or a finite integer range for {name!r}.")
+            space[name] = choices
+        if not space:
+            raise ValueError("Optuna grid requires at least one sampled parameter")
+        return space
 
-        search_space = {}
-        for param_name, param_config in model_params.items():
-            if isinstance(param_config, list):
-                search_space[param_name] = param_config
-            elif isinstance(param_config, dict) and param_config.get("type") == "categorical":
-                search_space[param_name] = param_config.get("choices") or param_config.get("values") or []
-
-        return search_space
+    def _grid_choices(self, spec: Any) -> list:
+        """Use the same parameter names, inclusive bounds and steps as trial suggestions."""
+        if isinstance(spec, dict):
+            if spec.get("type") == "categorical":
+                return list(spec.get("choices") or spec.get("values") or [])
+            if spec.get("type") != "int" or spec.get("log"):
+                return []
+            low, high = spec.get("min", spec.get("low")), spec.get("max", spec.get("high"))
+            step = spec.get("step", 1)
+        elif len(spec) == 3 and spec[0] in self._ALL_RANGE_TYPES and all(isinstance(v, (int, float)) for v in spec[1:]):
+            if spec[0] not in self._INT_TYPES:
+                return []
+            low, high, step = spec[1], spec[2], 1
+        elif len(spec) == 2 and spec[0] in ("bool", "categorical") and isinstance(spec[1], list):
+            return list(spec[1])
+        elif isinstance(spec, list):
+            return spec
+        elif len(spec) == 2 and all(isinstance(v, int) for v in spec):
+            low, high, step = spec[0], spec[1], 1
+        else:
+            return []
+        if low is None or high is None or int(step) <= 0:
+            return []
+        return list(range(int(low), int(high) + 1, int(step)))
 
 
 # ============================================================================

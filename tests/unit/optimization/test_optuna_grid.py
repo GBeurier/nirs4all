@@ -94,3 +94,26 @@ class TestCreateGridSearchSpace:
     def test_sampled_train_param_uses_optuna_train_namespace(self, manager):
         params = {"model_params": {"n_components": [2, 4]}, "train_params": {"batch_size": [8, 16], "epochs": 1}}
         assert manager._create_grid_search_space(params) == {"n_components": [2, 4], "train_batch_size": [8, 16]}
+
+
+@pytest.mark.parametrize("spec", [("int", 1, 3), ["int", 1, 3], (1, 3), {"type": "int", "low": 1, "high": 3}])
+def test_explicit_grid_visits_integer_and_training_axes_exactly_once(spec):
+    from optuna.samplers import GridSampler
+
+    manager = OptunaManager()
+    params = {
+        "sampler": "grid", "seed": 17,
+        "model_params": {"n_components": spec},
+        "train_params": {"epochs": {"type": "int", "min": 2, "max": 4, "step": 2}},
+    }
+    study = manager._create_study(params)
+    assert isinstance(study.sampler, GridSampler)
+    visits = []
+
+    def objective(trial):
+        model, train = manager.sample_hyperparameters(trial, params)
+        visits.append((model["n_components"], train["epochs"]))
+        return 0.0
+
+    study.optimize(objective, n_trials=7)
+    assert sorted(visits) == [(n, epochs) for n in range(1, 4) for epochs in (2, 4)]
