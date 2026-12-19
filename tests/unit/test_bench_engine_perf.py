@@ -204,3 +204,16 @@ def test_prediction_row_counts_do_not_replace_scientific_evidence() -> None:
         {"pls_small": {"wall": 0.5, "rss": 1.0, "score_delta_abs": 0.0, "predictions_delta_abs": 100}},
         max_wall_ratio=1.5, max_rss_ratio=1.5, max_score_delta=1e-5,
     ) == []
+
+
+def test_reference_child_runs_the_private_oracle_without_public_engine_selection(monkeypatch):
+    import sys
+
+    module = _load_bench_module()
+    monkeypatch.setenv("N4A_ENGINE", "dag-ml")
+    reference = module._run_child("pls_small", "legacy", sys.executable)
+    assert "error" not in reference, reference
+    assert reference["engine_observed"] == "legacy"
+    assert reference["engine_evidence"]["is_dagml_result"] is False
+    assert reference["engine_evidence"]["entry_point"] == "tests._legacy_oracle"
+    assert len(reference["test_predictions"]) == 16

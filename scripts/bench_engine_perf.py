@@ -1,24 +1,15 @@
 #!/usr/bin/env python3
-"""Engine usability gate: real training and predictions, legacy vs DAG-ML.
+"""Compare public DAG-ML execution with the historical Python test oracle.
 
-Measures the SAME seeded pipeline+dataset case on both engines and reports wall time, peak RSS,
-and the dag-ml/legacy overhead ratio the cutover decision needs (see
-``dag-ml/docs/migration-nirs4all/PARITY_AND_PERF_HARNESS.md`` Layer 4).
+The legacy label identifies the checkout's private reference. Only the DAG
+child calls the public SDK. Each child measures the same seeded case in a fresh
+process and isolated temporary workspace. Wall time includes loading the
+selected training entry point, training and prediction. Total time also
+includes interpreter startup and imports. Peak RSS is measured per process.
 
-Each (case, engine, repeat) measurement runs in a FRESH subprocess so:
-
-* native OS peak RSS is per-engine, not polluted by the other engine's allocations;
-* module import / JIT / cache state cannot leak between engines or repeats;
-* the engine is selected per-child via ``$N4A_ENGINE`` — no in-process engine switching.
-
-The reported ``wall_s`` times ONLY the ``nirs4all.run()`` call (post-import), which is the engine
-comparison that matters; ``total_s`` (interpreter start → exit) and ``peak_rss_mb`` are recorded for
-context. Each child has an isolated temporary workspace and a hard timeout.
-Twenty percent of samples are held out: every final prediction must match the
-reference. OOF scores are compared after averaging repeated validation predictions
-per unique sample, since legacy concatenation and native sample averaging have
-different public score semantics. Prediction-row counts are diagnostic only:
-DAG-ML exposes actual score evidence and does not create legacy-shaped filler rows.
+Twenty percent of samples are held out. Compare their final predictions and
+the sample-level OOF RMSE after averaging repeated validation predictions.
+The two implementations report different numbers of prediction rows.
 
 Usage (from the nirs4all repo root, with the venv + the dag-ml/dag-ml-data bindings you want to
 measure on ``PYTHONPATH``)::
@@ -173,13 +164,17 @@ t0 = time.perf_counter()
 {case_source}
 dataset = (*dataset, {{"train": int(len(dataset[0]) * 0.8)}})
 import nirs4all
-requested_engine = os.environ["N4A_ENGINE"]
+requested_engine = {engine!r}
 t_import = time.perf_counter() - t0
 t1 = time.perf_counter()
 result = None
 workspace = tempfile.TemporaryDirectory(prefix="nirs4all-perf-")
 try:
-    result = nirs4all.run(
+    if requested_engine == "legacy":
+        from tests._legacy_oracle import run
+    else:
+        run = nirs4all.run
+    result = run(
         pipeline=pipeline,
         dataset=dataset,
         workspace_path=workspace.name,
@@ -220,13 +215,16 @@ try:
             "requested dag-ml but result was not verified as native dag-ml "
             f"(engine_tags={{engine_tags!r}}, is_dagml_result={{is_dagml_result!r}}, fallback_diagnostics={{fallback_diagnostics!r}})"
         )
-    engine_observed = "dag-ml" if is_dagml_result else ("legacy/fallback" if fallback_diagnostics else "unknown")
+    if requested_engine == "legacy" and (is_dagml_result or fallback_diagnostics or run.__module__ != "tests._legacy_oracle"):
+        raise RuntimeError("reference did not run the historical test oracle")
+    engine_observed = "dag-ml" if is_dagml_result else "legacy"
     payload = {{
         "engine_requested": requested_engine,
         "engine_observed": engine_observed,
         "engine_verified": requested_engine != "dag-ml" or is_dagml_result,
         "engine_evidence": {{
             "per_dataset_engine_tags": engine_tags,
+            "entry_point": run.__module__,
             "is_dagml_result": is_dagml_result,
             "fallback_diagnostics": fallback_diagnostics,
         }},
@@ -249,9 +247,9 @@ print("@@RESULT@@" + json.dumps(payload))
 
 
 def _run_child(case: str, engine: str, python: str, *, timeout: float = 90.0) -> dict[str, object]:
-    source = _CHILD_TEMPLATE.format(case_source=CASES[case])
+    source = _CHILD_TEMPLATE.format(case_source=CASES[case], engine=engine)
     env = dict(os.environ)
-    env["N4A_ENGINE"] = engine
+    env.pop("N4A_ENGINE", None)
     t0 = time.perf_counter()
     try:
         proc = subprocess.run(
@@ -420,7 +418,7 @@ def _json_payload(
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--cases", nargs="*", default=list(CASES), choices=list(CASES), help="cases to run")
-    parser.add_argument("--engines", nargs="*", default=["legacy", "dag-ml"], help="engines to compare")
+    parser.add_argument("--engines", nargs="+", choices=["legacy", "dag-ml"], default=["legacy", "dag-ml"], help="test oracle and public SDK profiles")
     parser.add_argument("--repeats", type=int, default=3, help="repeats per (case, engine); median is reported")
     parser.add_argument("--json", type=Path, default=None, help="write full results as JSON to this path")
     parser.add_argument("--python", default=sys.executable, help="interpreter for measurement children")
