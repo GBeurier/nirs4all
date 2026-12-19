@@ -157,9 +157,9 @@ after the splitter changes the model inputs while preserving the split.
 A fixed fold assignment or an index-based KFold does not depend on X.
 
 For supported single-source pipelines, split design uses only calibration
-rows. A learned scaler before Kennard–Stone temporarily uses the calibration
+rows. A learned scaler or sklearn PCA before Kennard–Stone temporarily uses the calibration
 features, including the rows that will become validation samples. The SDK
-discards that state. Place the scaler after the splitter if those statistics
+discards that state. Place the learned transform after the splitter if those statistics
 must play no part in selecting samples.
 
 For each fold, the model pipeline fits its preprocessing on that fold's

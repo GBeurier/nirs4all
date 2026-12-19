@@ -22,17 +22,18 @@ def _distance_transform(step: Any, features: np.ndarray) -> np.ndarray:
     from n4m.transform.scatter import SNV
     from n4m.transform.smoothing import SavitzkyGolay as MethodsSavitzkyGolay
     from sklearn.base import clone
+    from sklearn.decomposition import PCA
     from sklearn.preprocessing import MaxAbsScaler, MinMaxScaler, RobustScaler, StandardScaler
 
     from nirs4all.operators.transforms import SavitzkyGolay, StandardNormalVariate
 
     stateless = (SavitzkyGolay, SNV, MethodsSavitzkyGolay)
-    scalers = (StandardScaler, MinMaxScaler, MaxAbsScaler, RobustScaler)
-    if isinstance(step, type) and step in (*stateless, *scalers, StandardNormalVariate, roles.SNV, roles.SavitzkyGolay):
+    learned = (StandardScaler, MinMaxScaler, MaxAbsScaler, RobustScaler, PCA)
+    if isinstance(step, type) and step in (*stateless, *learned, StandardNormalVariate, roles.SNV, roles.SavitzkyGolay):
         step = step()
-    if type(step) in scalers:
+    if type(step) in learned:
         # Estimate only the partitioner's geometry on the calibration pool.
-        # Neither the temporary scaler nor its matrix reaches model training.
+        # Neither the temporary estimator nor its matrix reaches model training.
         return np.asarray(clone(step).fit_transform(features if step.copy else features.copy()))
     # The role instances require fitted width state. Use their stateless Methods
     # kernels with the same parameters, and refuse any unrepresentable policy.
@@ -49,7 +50,7 @@ def _distance_transform(step: Any, features: np.ndarray) -> np.ndarray:
         return np.asarray(clone(step).fit_transform(features))
     elif type(step) not in stateless and not (type(step) is StandardNormalVariate and step.axis == 1):
         raise DagMlUnsupported(
-            "Split distances require X-only Methods preprocessing, row-wise SNV, Savitzky-Golay or a supported sklearn scaler. "
+            "Split distances require X-only Methods preprocessing, row-wise SNV, Savitzky-Golay, PCA or a supported sklearn scaler. "
             "Place the splitter before unsupported preprocessing to fit it within each fold."
         )
     return np.asarray(step.transform(features))

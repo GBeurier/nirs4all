@@ -365,23 +365,32 @@ pipeline = [
 ]
 ```
 
-### Preprocessing Before Model
+### Place the splitter according to the intended selection
 
-Always apply preprocessing before the splitter:
+Preprocessing can precede or follow the splitter. With a fixed random seed,
+ShuffleSplit selects the same rows in either order. For Kennard–Stone,
+put the splitter before SNV to select on raw spectra or after SNV to
+select on normalized spectra. Steps on both sides still preprocess the model
+inputs.
 
 ```python
+from n4m import roles
+from nirs4all.operators.transforms import StandardNormalVariate
+from sklearn.cross_decomposition import PLSRegression
+from sklearn.preprocessing import MinMaxScaler
+
 pipeline = [
-    # Preprocessing first
-    MinMaxScaler(),
     StandardNormalVariate(),
-
-    # Then cross-validation
-    ShuffleSplit(n_splits=5),
-
-    # Then model
-    {"model": PLSRegression(n_components=10)}
+    roles.KennardStone(test_size=0.25),
+    MinMaxScaler(),
+    {"model": PLSRegression(n_components=10)},
 ]
 ```
+
+Here, only normalized spectra determine the split. MinMaxScaler learns
+its parameters from the training rows of each fit. See
+{doc}`execution order <../../concepts/pipelines>` for learned transforms
+used to design a split.
 
 ## Complete Example
 

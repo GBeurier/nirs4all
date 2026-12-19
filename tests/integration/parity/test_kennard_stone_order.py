@@ -8,6 +8,7 @@ from n4m import roles
 from n4m.model_selection.splitters import KennardStone
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.decomposition import PCA
+from sklearn.feature_selection import SelectKBest
 from sklearn.linear_model import Ridge
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import MinMaxScaler, StandardScaler
@@ -123,7 +124,7 @@ def test_kennard_stone_scaler_is_discarded_before_training(tmp_path: Path) -> No
 @pytest.mark.parametrize(
     "source, step",
     [
-        ("regression", PCA()),
+        ("regression", SelectKBest(k=3)),
         ("regression", StandardNormalVariate(axis=0)),
         ("regression", roles.SNV(zero_spread="nan")),
         ("multi", SavitzkyGolay()),
@@ -205,3 +206,22 @@ def test_repeated_splitter_object_observes_each_checkpoint_geometry() -> None:
     assert set(raw) != set(normalized)
     np.testing.assert_array_equal(first[0].folds[0][1], ids[raw])
     np.testing.assert_array_equal(second[-2].folds[0][1], ids[normalized])
+
+@pytest.mark.parametrize("before", [False, True])
+def test_pca_split_geometry_preserves_fold_local_components(tmp_path: Path, before: bool) -> None:
+    rng = np.random.default_rng(2026)
+    x = rng.normal(size=(64, 21)).astype(np.float32)
+    y = (x @ rng.normal(size=21)).astype(np.float32)
+    pca = PCA(n_components=4, svd_solver="full")
+    ks = roles.KennardStone(test_size=0.25)
+    coordinates = PCA(n_components=4, svd_solver="full").fit_transform(x)
+    ((train, validation),) = ks.split(coordinates if before else x)
+    expected = make_pipeline(PCA(n_components=4, svd_solver="full"), Ridge()).fit(x[train], y[train]).predict(x[validation])
+    leaked = Ridge().fit(coordinates[train], y[train]).predict(coordinates[validation])
+    assert np.max(np.abs(leaked - expected)) > 0.1
+    prefix = [pca, ks] if before else [ks, pca]
+    result = nirs4all.run([*prefix, Ridge()], (x, y), workspace_path=tmp_path, save_artifacts=False, save_charts=False, verbose=0)
+    assert not hasattr(pca, "components_")
+    row, = result.predictions.filter_predictions(partition="val")
+    np.testing.assert_array_equal(row["sample_indices"], validation)
+    np.testing.assert_allclose(row["y_pred"], expected, atol=1e-5, rtol=0)
