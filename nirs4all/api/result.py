@@ -3216,7 +3216,7 @@ class RunResult:
                     export_path="dagml_native",
                     artifact_count=1,
                     retrain_lineage=getattr(self, "_retrain_lineage", None),
-                ), **multimodal_provenance, **generated_provenance},
+                ), "dagml_artifact_id": artifact["artifact_id"], **multimodal_provenance, **generated_provenance},
                 extra_members=generated_members,
                 train_steps=train_steps,
             )

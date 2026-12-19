@@ -74,6 +74,7 @@ SingleDatasetSpec: TypeAlias = Union[
     | Path  # Path to data folder
     | np.ndarray  # X array (y inferred or None)
     | tuple[np.ndarray, ...]  # (X,) or (X, y) or (X, y, metadata)
+    | tuple[np.ndarray, np.ndarray, dict[str, Any]]  # explicit row partitions
     | dict[str, Any]  # Dict with X, y, metadata keys
     | SpectroDataset  # Direct SpectroDataset instance
     | DatasetConfigs,  # Backward compat: existing DatasetConfigs
