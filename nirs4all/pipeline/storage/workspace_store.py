@@ -4203,16 +4203,12 @@ class WorkspaceStore:
                     model = models["fold_final"] if "fold_final" in models else models["final"]
                     return _restore_targets(model.predict(X_current))
 
-                # Legacy: load all fold models, predict, average
-                fold_preds = []
-                for model in models.values():
-                    fold_preds.append(model.predict(X_current))
-                if not fold_preds:
+                from nirs4all.data.fitted_folds import combine_fitted_folds
+
+                if not models:
                     raise RuntimeError("Chain has no fold model artifacts")
-                if isinstance(getattr(model, "classes_", None), (list, tuple)):
-                    from nirs4all.data.ensemble_utils import EnsembleUtils
-                    return _restore_targets(EnsembleUtils.compute_hard_voting(fold_preds))
-                return _restore_targets(np.mean(fold_preds, axis=0))
+                fitted = list(models.values())
+                return _restore_targets(combine_fitted_folds(fitted, [model.predict(X_current) for model in fitted]))
 
             if cv_start is not None and cv_start <= idx <= model_step_idx and idx not in target_steps:
                 # The fitted fold model owns these stages and expects their raw input.

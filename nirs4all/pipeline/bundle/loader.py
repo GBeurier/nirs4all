@@ -931,25 +931,7 @@ class BundleLoader:
         fold_artifacts = self.artifact_provider.get_fold_artifacts(meta_step_idx, branch_path)
 
         if fold_artifacts:
-            # CV ensemble on meta-model
-            fold_preds = []
-            for fold_id, model in fold_artifacts:
-                weight = self.fold_weights.get(fold_id, 1.0)
-                y_fold = self._predict_legacy_model_artifact(model, X_meta)
-                fold_preds.append((weight, y_fold))
-
-            if isinstance(getattr(model, "classes_", None), (list, tuple)):
-                from nirs4all.data.ensemble_utils import EnsembleUtils
-                return EnsembleUtils.compute_hard_voting(
-                    [y for _, y in fold_preds], np.asarray([w for w, _ in fold_preds])
-                )
-            if self.fold_weights:
-                total_weight = sum(w for w, _ in fold_preds)
-                result: np.ndarray = np.asarray(sum(w * y for w, y in fold_preds) / total_weight)
-                return result
-            else:
-                result = np.mean([y for _, y in fold_preds], axis=0)
-                return np.asarray(result)
+            return self._predict_fitted_folds(fold_artifacts, X_meta)
         else:
             # Single meta-model
             artifacts = self.artifact_provider.get_artifacts_for_step(meta_step_idx, branch_path)
@@ -976,6 +958,15 @@ class BundleLoader:
             return controller.predict_fitted_model(model, X)
         return np.asarray(model.predict(X))
 
+    def _predict_fitted_folds(self, folds: list[tuple[int, Any]], X: np.ndarray) -> np.ndarray:
+        """Route each fitted controller before combining predictions in sample order."""
+        from nirs4all.data.fitted_folds import combine_fitted_folds
+
+        models = [model for _, model in folds]
+        predictions = [self._predict_legacy_model_artifact(model, X) for model in models]
+        weights = np.asarray([self.fold_weights.get(key, 1.0) for key, _ in folds]) if self.fold_weights else None
+        return combine_fitted_folds(models, predictions, weights)
+
     def _predict_model_step(
         self,
         X: np.ndarray,
@@ -985,8 +976,8 @@ class BundleLoader:
         """Predict from a model step (handles CV ensemble and single refit model).
 
         When a refit model (``fold_id="final"``) is available, it is used
-        directly for prediction in a single forward pass.  Otherwise,
-        falls back to CV fold ensemble (K passes + averaging).
+        directly for prediction in a single forward pass. A CV ensemble
+        votes on predicted class labels or averages regression outputs.
 
         Args:
             X: Input features
@@ -1010,24 +1001,7 @@ class BundleLoader:
         fold_artifacts = self.artifact_provider.get_fold_artifacts(step_idx, branch_path)
 
         if fold_artifacts:
-            # CV ensemble - average predictions across folds
-            fold_preds = []
-            for fold_id, model in fold_artifacts:
-                weight = self.fold_weights.get(fold_id, 1.0)
-                y_fold = self._predict_legacy_model_artifact(model, X)
-                fold_preds.append((weight, y_fold))
-
-            if isinstance(getattr(model, "classes_", None), (list, tuple)):
-                from nirs4all.data.ensemble_utils import EnsembleUtils
-                return EnsembleUtils.compute_hard_voting(
-                    [y for _, y in fold_preds], np.asarray([w for w, _ in fold_preds])
-                )
-            if self.fold_weights:
-                total_weight = sum(w for w, _ in fold_preds)
-                result: np.ndarray = np.asarray(sum(w * y for w, y in fold_preds) / total_weight)
-                return result
-            else:
-                return np.asarray(np.mean([y for _, y in fold_preds], axis=0))
+            return self._predict_fitted_folds(fold_artifacts, X)
         else:
             # Single model
             artifacts = self.artifact_provider.get_artifacts_for_step(step_idx, branch_path)

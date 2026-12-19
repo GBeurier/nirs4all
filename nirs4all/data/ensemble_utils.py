@@ -12,6 +12,8 @@ from typing import Any, Optional
 
 import numpy as np
 
+from .fitted_folds import hard_vote
+
 
 class EnsembleUtils:
     """Utilities for ensemble prediction with weighted averaging and voting."""
@@ -113,59 +115,7 @@ class EnsembleUtils:
 
         return class_predictions, averaged_probs
 
-    @staticmethod
-    def compute_hard_voting(
-        class_predictions: list[np.ndarray],
-        weights: np.ndarray | None = None,
-        n_classes: int | None = None
-    ) -> np.ndarray:
-        """Compute hard voting (majority vote) from class predictions.
-
-        Each model votes for a class, and the class with most votes wins.
-        Supports weighted voting where each model's vote is weighted.
-
-        Args:
-            class_predictions: Arrays of shape (n_samples,), (n_samples, 1), or (n_samples, n_outputs).
-            weights: Optional weights for each model's vote.
-                    If None, uses uniform weights (standard majority vote).
-            n_classes: Number of classes. If None, inferred from predictions.
-
-        Returns:
-            Final labels as (n_samples, n_outputs), preserving each independent output.
-            Single-target input returns (n_samples, 1).
-
-        Raises:
-            ValueError: If class_predictions is empty.
-        """
-        if not class_predictions:
-            raise ValueError("class_predictions cannot be empty")
-
-        n_models = len(class_predictions)
-        shape = np.asarray(class_predictions[0]).shape
-        output_shape = (shape[0], 1) if len(shape) == 1 else shape
-        if len(output_shape) != 2 or any(np.asarray(p).shape != shape for p in class_predictions):
-            raise ValueError("Class predictions must have matching sample and output dimensions")
-
-        # Vote independently for every (sample, output), then restore the axes.
-        predictions = [np.asarray(p).reshape(-1).astype(int) for p in class_predictions]
-        n_values = predictions[0].size
-
-        # Infer n_classes if not provided
-        if n_classes is None:
-            n_classes = max(p.max() for p in predictions) + 1
-
-        # Default to uniform weights
-        weights = np.ones(n_models) if weights is None else np.asarray(weights, dtype=float)
-
-        # Count weighted votes for each class per sample
-        vote_counts = np.zeros((n_values, n_classes), dtype=float)
-        for pred, w in zip(predictions, weights, strict=False):
-            vote_counts[np.arange(n_values), pred] += w
-
-        # Get winning class (most votes) independently for each output.
-        final_predictions: np.ndarray = np.argmax(vote_counts, axis=1).reshape(output_shape).astype(float)
-
-        return final_predictions
+    compute_hard_voting = staticmethod(hard_vote)
 
     # =========================================================================
     # Regression Ensemble Methods (Weighted Averaging)

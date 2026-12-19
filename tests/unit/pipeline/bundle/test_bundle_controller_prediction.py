@@ -2,14 +2,14 @@
 
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 
 import numpy as np
 import pytest
 from sklearn.linear_model import LinearRegression
 
 from nirs4all.pipeline.bundle.generator import write_single_model_bundle
-from nirs4all.pipeline.bundle.loader import BundleLoader
+from nirs4all.pipeline.bundle.loader import BundleArtifactProvider, BundleLoader
 
 
 class _ArtifactProvider:
@@ -26,7 +26,8 @@ class _ArtifactProvider:
 
 def _bare_loader(provider: _ArtifactProvider | None = None) -> BundleLoader:
     loader = BundleLoader.__new__(BundleLoader)
-    loader.artifact_provider = provider
+    loader.artifact_provider = cast(BundleArtifactProvider | None, provider)
+    loader._artifact_index = {}
     loader.fold_weights = {}
     loader.trace = None
     loader._chain_data = {}
@@ -146,3 +147,20 @@ def test_all_legacy_meta_model_modes_use_controller_dispatch(monkeypatch: pytest
 
     assert len(calls) == (2 if artifact_mode == "folds" else 1)
     np.testing.assert_array_equal(actual, np.full((3, 1), 2.0))
+
+
+@pytest.mark.parametrize("meta", [False, True])
+def test_weighted_class_votes_preserve_non_numeric_labels(meta: bool, monkeypatch: pytest.MonkeyPatch) -> None:
+    from sklearn.dummy import DummyClassifier
+
+    inputs = np.ones((3, 1))
+    models = [DummyClassifier(strategy="constant", constant=c).fit(inputs, ["low", "high", "low"]) for c in ["low", "high", "high"]]
+    loader = _bare_loader(_ArtifactProvider(folds=list(enumerate(models))))
+    loader.fold_weights = {0: 0.6, 1: 0.25, 2: 0.15}
+    if meta:
+        monkeypatch.setattr(loader, "_predict_model_step", lambda X, step_idx, branch_path: inputs)
+        step = SimpleNamespace(step_index=5, metadata={"source_models": [{"step_index": 4}]})
+        actual = loader._predict_meta_model(inputs, step)
+    else:
+        actual = loader._predict_model_step(inputs, 4)
+    np.testing.assert_array_equal(actual, ["low", "low", "low"])

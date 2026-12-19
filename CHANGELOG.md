@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [Unreleased]
+
+### Fitted classifier replay
+
+- Check earlier predictions from classifier fold ensembles in Python workspaces,
+  host bundles and standalone scripts. Earlier readers could average numeric
+  label IDs, producing values outside the fitted classes. Replay the saved folds
+  with the updated reader and regenerate affected `.n4a.py` scripts. Scripts embed
+  their prediction code and do not change when the SDK is upgraded.
+- Hard voting preserves the label dtype and each target for fitted estimators
+  that expose `classes_` and return labels from `predict`. The smallest label
+  wins a tie. Voting weights must be finite and nonnegative with positive sum.
+  Regression still accepts signed weights with a finite, nonzero total.
+- Standalone scripts can now replay a single `fold_all` training artifact.
+
 ## [1.8.0] — 2026-12-18
 
 ### Multimodal execution and result fidelity
