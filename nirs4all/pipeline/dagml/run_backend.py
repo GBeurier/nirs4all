@@ -1487,7 +1487,8 @@ def _dispatch_run(
                 base_dir / "augment", metric, task_type, config_name=config_name, random_state=random_state, refit=refit,
             )
         return _run_repetition(
-            list(pipeline), spectro, dataset_arg, cli, venv_python or sys.executable, base_dir / "repetition", metric, task_type, dataset_pickle=host_pickle, config_name=config_name, random_state=random_state, refit=refit
+            list(pipeline), spectro, dataset_arg, cli, venv_python or sys.executable, base_dir / "repetition", metric, task_type, dataset_pickle=host_pickle, config_name=config_name, random_state=random_state, refit=refit,
+            variant_config_names=variant_config_names,
         )
 
     if any(isinstance(step, dict) and isinstance(step.get("merge"), dict) and {"features", "predictions"} <= step["merge"].keys() for step in pipeline):

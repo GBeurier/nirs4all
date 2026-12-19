@@ -12,6 +12,16 @@ from nirs4all.pipeline.dagml import run_paths
 from nirs4all.pipeline.dagml.steps import _apply_model_params, _split_pipeline
 
 
+def _capture_variants(monkeypatch, concrete):
+    def evaluate(variants, *args, **kwargs):
+        assert kwargs["grouped"]
+        return [concrete(pipeline) for pipeline in variants]
+
+    monkeypatch.setattr(run_paths, "_run_operator_variants", evaluate)
+    monkeypatch.setattr(run_paths, "_add_explicit_aggregate_twins", lambda *_: None)
+    monkeypatch.setattr(run_paths, "_attach_repetition_prediction_context", lambda *_: None)
+
+
 @pytest.mark.parametrize("model_form", ["instance", "class", "canonical"])
 @pytest.mark.parametrize("sweep", ["range", "grid", "sibling"])
 def test_repetition_expands_model_sweeps_before_concrete_execution(monkeypatch, tmp_path, model_form, sweep):
@@ -32,12 +42,12 @@ def test_repetition_expands_model_sweeps_before_concrete_execution(monkeypatch, 
         resolved = _apply_model_params(steps)
         components = resolved[0]["model"].n_components
         observed.append(components)
-        return SimpleNamespace(cv_best_score=abs(components - 2), components=components)
+        return components
 
-    monkeypatch.setattr(run_paths, "_run_repetition_concrete", concrete)
+    _capture_variants(monkeypatch, concrete)
     result = run_paths._run_repetition([splitter, step], None, "", "", "", Path(tmp_path), "rmse", "regression")
     assert observed == [1, 2, 3]
-    assert result.components == 2
+    assert result == [1, 2, 3]
 
 
 def test_repetition_combines_neighboring_preprocessing_and_model_sweeps(monkeypatch, tmp_path):
@@ -47,9 +57,8 @@ def test_repetition_combines_neighboring_preprocessing_and_model_sweeps(monkeypa
         steps, _ = _split_pipeline(pipeline)
         resolved = _apply_model_params(steps)
         observed.append((type(resolved[0]).__name__, resolved[1]["model"].n_components))
-        return SimpleNamespace(cv_best_score=1.0)
 
-    monkeypatch.setattr(run_paths, "_run_repetition_concrete", concrete)
+    _capture_variants(monkeypatch, concrete)
     run_paths._run_repetition([
         {"_or_": [StandardScaler(), MinMaxScaler()]}, KFold(2),
         {"model": PLSRegression(), "_range_": [1, 3, 1], "param": "n_components"},

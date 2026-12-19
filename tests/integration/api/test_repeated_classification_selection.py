@@ -10,11 +10,13 @@ from sklearn.model_selection import GroupShuffleSplit, ShuffleSplit
 from sklearn.neighbors import KNeighborsClassifier
 
 import nirs4all
+from nirs4all.api.result import RunResult
 from nirs4all.data import SpectroDataset
 
 
 @pytest.mark.sklearn
-def test_repeated_classification_selects_by_sample_vote(tmp_path: Path) -> None:
+@pytest.mark.parametrize("refit", [True, False])
+def test_repeated_classification_selects_by_sample_vote(tmp_path: Path, refit: bool) -> None:
     """Averaging class numbers chooses one neighbour instead of three."""
     rng = np.random.default_rng(50)
     X = rng.normal(size=(30, 4))
@@ -48,29 +50,42 @@ def test_repeated_classification_selects_by_sample_vote(tmp_path: Path) -> None:
         {"_or_": [{"model": KNeighborsClassifier(k)} for k in (1, 3)]},
     ]
     archive = tmp_path / "winner.n4a"
-    with nirs4all.run(pipeline, data, engine="dag-ml", verbose=0, workspace_path=tmp_path / "workspace") as result:
-        rows = {(row["fold_id"], row["partition"]): row for row in result.predictions.to_dicts()}
+    result = nirs4all.run(pipeline, data, engine="dag-ml", verbose=0, workspace_path=tmp_path / "workspace", refit=refit)
+    assert isinstance(result, RunResult)
+    with result:
+        entries = result.predictions.to_dicts()
         assert result.cv_best_score == pytest.approx(scores[3], abs=1e-14)
-        for i, (train, val) in enumerate(folds):
-            assert set(rows[str(i), "train"]["sample_indices"]) == set(train)
-            assert set(rows[str(i), "val"]["sample_indices"]) == set(val)
-        for fold in ("avg", "w_avg"):
-            row = rows[fold, "val"]
-            ids = row["sample_indices"]
-            assert sorted(ids) == sorted(expected[3])
-            labels = [expected[3][sample] for sample in ids]
-            np.testing.assert_array_equal(row["y_true"], y[ids])
-            np.testing.assert_array_equal(row["y_pred"], labels)
-            metrics = row["scores"]["val"]
-            assert metrics["accuracy"] == pytest.approx(accuracy_score(y[ids], labels), abs=1e-14)
-            assert metrics["balanced_accuracy"] == pytest.approx(scores[3], abs=1e-14)
-            assert metrics["f1"] == pytest.approx(f1_score(y[ids], labels, average="weighted"), abs=1e-14)
+        assert result._dagml_selection_decision
+        assert result._dagml_selection_decision["selected_candidate_id"] == "1"
+        for k, variant in ((1, "variant:v0"), (3, "variant:base")):
+            own = [r for r in entries if r["result_metadata"]["dagml_projection"]["variant_id"] == variant]
+            rows = {(row["fold_id"], row["partition"]): row for row in own}
+            assert len(rows) == len(own)
+            assert (("final", "test") in rows) == (refit and k == 3)
+            for i, (train, val) in enumerate(folds):
+                assert set(rows[str(i), "train"]["sample_indices"]) == set(train)
+                assert set(rows[str(i), "val"]["sample_indices"]) == set(val)
+            for fold in ("avg", "w_avg"):
+                row = rows[fold, "val"]
+                ids = row["sample_indices"]
+                assert sorted(ids) == sorted(expected[k])
+                labels = [expected[k][sample] for sample in ids]
+                np.testing.assert_array_equal(row["y_true"], y[ids])
+                np.testing.assert_array_equal(row["y_pred"], labels)
+                metrics = row["scores"]["val"]
+                assert metrics["accuracy"] == pytest.approx(accuracy_score(y[ids], labels), abs=1e-14)
+                assert metrics["balanced_accuracy"] == pytest.approx(scores[k], abs=1e-14)
+                assert metrics["f1"] == pytest.approx(f1_score(y[ids], labels, average="weighted"), abs=1e-14)
 
-        refit = KNeighborsClassifier(3).fit(X[:24], y[:24])
-        test = rows["final", "test"]
+        if not refit:
+            assert not result._dagml_refit_artifacts
+            assert all(row["fold_id"] != "final" for row in entries)
+            return
+        fitted = KNeighborsClassifier(3).fit(X[:24], y[:24])
+        test, = [r for r in entries if r["fold_id"] == "final" and r["partition"] == "test"]
         ids = test["sample_indices"]
         assert sorted(ids) == list(range(24, 30))
-        held_out = refit.predict(X[ids])
+        held_out = fitted.predict(X[ids])
         np.testing.assert_array_equal(test["y_true"], y[ids])
         np.testing.assert_array_equal(test["y_pred"], held_out)
         assert result.final_score == pytest.approx(balanced_accuracy_score(y[ids], held_out), abs=1e-14)
@@ -78,4 +93,4 @@ def test_repeated_classification_selects_by_sample_vote(tmp_path: Path) -> None:
 
     fresh = rng.normal(size=(7, 4))
     replay = nirs4all.predict(archive, fresh, engine="dag-ml")
-    np.testing.assert_array_equal(replay.values.ravel(), refit.predict(fresh))
+    np.testing.assert_array_equal(replay.values.ravel(), fitted.predict(fresh))

@@ -420,6 +420,26 @@ def attach_test_cohort(dataset: Any, graph: dict[str, Any], envelope: dict[str, 
         )
 
 
+def _split_host_evidence(frames: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
+    """Separate local vote and search receipts from native CLI node results."""
+    evidence = []
+    searches = []
+    native_frames = []
+    for frame in frames:
+        if frame.get("type") == "nirs4all_cv_search":
+            if frame.get("schema_version") != 1 or not isinstance(frame.get("search"), dict):
+                raise ValueError("invalid CV search sidecar")
+            searches.append(frame["search"])
+        elif frame.get("type") == "nirs4all_classification_evidence":
+            records = frame.get("records")
+            if frame.get("schema_version") != 1 or not isinstance(records, list) or not all(isinstance(record, dict) for record in records):
+                raise ValueError("invalid classification evidence sidecar")
+            evidence.extend(records)
+        else:
+            native_frames.append(frame)
+    return native_frames, evidence, searches
+
+
 def run_cv_refit_bundle_router(
     *,
     dsl: dict[str, Any],
@@ -546,7 +566,9 @@ def run_cv_refit_bundle_router(
         output = json.loads(phase["phase_output"].read_text())
         if output["phase"] != "REFIT":
             raise ValueError("selected operator CLI returned an unexpected phase")
+        _, votes, _ = _split_host_evidence(phase["results"])
         return {
+            "classification_evidence": votes,
             "returncode": 0, "stdout": phase["stdout"], "results": output["node_results"],
             "scores": output["scores"],
             "refit_artifacts": _load_subprocess_refit_artifacts(output["node_results"], phase["artifact_dir"]),
@@ -569,23 +591,7 @@ def run_cv_refit_bundle_router(
         refit=refit,
         refit_top_k=refit_top_k,
     )
-    # Host-only frames share the run-local capture file, not the coordinator
-    # protocol. Keep them out of the native NodeResult audit trail.
-    evidence = []
-    searches = []
-    native_frames = []
-    for frame in outcome["results"]:
-        if frame.get("type") == "nirs4all_cv_search":
-            if frame.get("schema_version") != 1 or not isinstance(frame.get("search"), dict):
-                raise ValueError("invalid CV search sidecar")
-            searches.append(frame["search"])
-        elif frame.get("type") == "nirs4all_classification_evidence":
-            records = frame.get("records")
-            if frame.get("schema_version") != 1 or not isinstance(records, list) or not all(isinstance(record, dict) for record in records):
-                raise ValueError("invalid classification evidence sidecar")
-            evidence.extend(records)
-        else:
-            native_frames.append(frame)
+    native_frames, evidence, searches = _split_host_evidence(outcome["results"])
     outcome["results"] = native_frames
     outcome["classification_evidence"] = evidence
     outcome["cv_searches"] = searches

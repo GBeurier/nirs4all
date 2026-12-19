@@ -245,12 +245,14 @@ def test_dagml_run_unsupported_run_option_refuses_by_default(option: dict[str, o
 def test_dagml_run_supports_persistence_options(option_name: str, tmp_path: Path) -> None:
     """Project and workspace persistence are honored by the general DAG profile."""
     option = {"project": "v1-project"} if option_name == "project" else {"workspace_path": tmp_path / "workspace"}
-    with nirs4all.run(
+    result = nirs4all.run(
         [SNV(), KFold(n_splits=3), {"model": PLSRegression(n_components=2)}],
         dataset_path("regression"),
         engine="dag-ml",
         **option,
-    ) as result:
+    )
+    assert isinstance(result, RunResult)
+    with result:
         assert result._is_dagml_engine()  # noqa: SLF001
         assert result.num_predictions > 0
 
@@ -315,34 +317,14 @@ def test_run_rejects_unknown_engine() -> None:
         ("rmse", 0),  # minimize → lowest score wins
     ],
 )
-def test_run_repetition_selects_by_metric_direction(monkeypatch: pytest.MonkeyPatch, metric: str, winner_index: int) -> None:
-    """`_run_repetition`'s multi-variant winner uses the CANONICAL metric direction (core.metrics).
+def test_run_repetition_selects_by_metric_direction(metric: str, winner_index: int) -> None:
+    """DAG-ML must maximize balanced accuracy and use the selected metric's direction."""
+    from nirs4all.pipeline.dagml.result import _select_operator_candidate
 
-    Locks #60 MUST-FIX 1: ``balanced_accuracy`` (the classification default) is HIGHER-is-better, so the
-    highest-CV variant must win. The old ``metric in ("accuracy", "r2")`` set excluded balanced_accuracy
-    and would have MINIMIZED it (picking the worst variant). Drives the selection directly with two stub
-    variants (scores 0.10 / 0.90) so it asserts the direction without needing a repetition fixture."""
-    from nirs4all.pipeline.dagml import run_paths
-    from nirs4all.pipeline.dagml import steps as dagml_steps
-
-    class _StubResult:
-        def __init__(self, score: float) -> None:
-            self._score = score
-
-        @property
-        def cv_best_score(self) -> float:
-            return self._score
-
-    stub_results = [_StubResult(0.10), _StubResult(0.90)]
-    variants = ["variant_a", "variant_b"]
-    monkeypatch.setattr(dagml_steps, "_expand_operator_generators", lambda _pipeline: variants)
-
-    def _fake_concrete(variant, *_args, **_kwargs):  # noqa: ANN001, ANN002, ANN003
-        return stub_results[variants.index(variant)]
-
-    monkeypatch.setattr(run_paths, "_run_repetition_concrete", _fake_concrete)
-
-    selected = run_paths._run_repetition(
-        ["dummy-pipeline"], spectro=None, dataset_arg="", cli="", venv_python="", run_dir=Path("."), metric=metric, task_type="classification"
-    )
-    assert selected is stub_results[winner_index], (metric, selected._score)
+    candidates = [
+        {"reports": [{"partition": "validation", "fold_id": "avg", "metrics": {metric: value}}]}
+        for value in (0.10, 0.90)
+    ]
+    decision = _select_operator_candidate(candidates, metric)
+    assert int(decision["selected_candidate_id"]) == winner_index
+    assert decision["evaluation_scope"] == "oof"

@@ -155,7 +155,7 @@ def test_overlapping_validation_keeps_native_oof_ids_and_scores_after_reload(tmp
     from sklearn.model_selection import ShuffleSplit
 
     from nirs4all.pipeline.dagml.native_results import read_native_results, write_native_results
-    from nirs4all.pipeline.dagml.run_paths import _run_repetition_concrete
+    from nirs4all.pipeline.dagml.run_paths import _run_repetition
     from tests.integration.parity import cases_aggregation_reps  # noqa: F401 - register the immutable corpus cases
     from tests.integration.parity._conformance_helpers import make_dataset
     from tests.integration.parity._registry import all_cases
@@ -163,7 +163,7 @@ def test_overlapping_validation_keeps_native_oof_ids_and_scores_after_reload(tmp
     case = next(case for case in all_cases() if case.name == "aggregation_classification_vote")
     pipeline = list(case.pipeline)
     pipeline[1] = ShuffleSplit(n_splits=5, test_size=0.25, random_state=42)
-    native = _run_repetition_concrete(pipeline, make_dataset(case).get_dataset_at(0), "", "", sys.executable,
+    native = _run_repetition(pipeline, make_dataset(case).get_dataset_at(0), "", "", sys.executable,
                                       tmp_path / "native", "balanced_accuracy", "classification")
     run_dir = write_native_results(native, native._dagml_score_set, tmp_path / "stored")
     restored = read_native_results(run_dir)
@@ -196,7 +196,7 @@ def test_real_native_vote_preserves_all_fold_and_final_arrays_without_extra_fits
     from sklearn.neighbors import KNeighborsClassifier
 
     from nirs4all.pipeline.dagml import run_paths
-    from nirs4all.pipeline.dagml.run_paths import _run_repetition_concrete
+    from nirs4all.pipeline.dagml.run_paths import _run_repetition
     from tests.integration.parity import cases_aggregation_reps  # noqa: F401 - register the immutable corpus cases
     from tests.integration.parity._conformance_helpers import make_dataset
     from tests.integration.parity._registry import all_cases
@@ -220,7 +220,7 @@ def test_real_native_vote_preserves_all_fold_and_final_arrays_without_extra_fits
 
     monkeypatch.setattr(KNeighborsClassifier, "fit", counted_fit)
     monkeypatch.setattr(run_paths, "run_cv_refit_bundle", capture_run)
-    native = _run_repetition_concrete(case.pipeline, configs.get_dataset_at(0), "", "", sys.executable,
+    native = _run_repetition(case.pipeline, configs.get_dataset_at(0), "", "", sys.executable,
                                       tmp_path / "native", "balanced_accuracy", "classification")
     assert len(native_fits) == 4  # three native CV tasks + one native REFIT, no evidence refit
     assert native_fits[-1] == 178

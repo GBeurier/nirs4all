@@ -130,7 +130,7 @@ def _ensemble_record(records: list[dict[str, Any]], weights: np.ndarray | None, 
     return {**first, "y_pred": labels.ravel().tolist(), "y_proba": None if proba is None else proba.tolist(), "classes": classes.tolist()}
 
 
-def project_vote_evidence(result: Any, records: list[dict[str, Any]], identity: Any) -> None:
+def project_vote_evidence(result: Any, records: list[dict[str, Any]], identity: Any, *, variant_id: str | None = None) -> None:
     """Fill real row arrays/probabilities before the existing aggregate-twin owner.
 
     Per-fold validation and final reports remain native. Additional fold train/
@@ -145,6 +145,8 @@ def project_vote_evidence(result: Any, records: list[dict[str, Any]], identity: 
         raise ValueError("ambiguous multi-producer classification evidence")
     folds = list(dict.fromkeys(_fold_label(record) for record in records if record["phase"] == "FIT_CV"))
     entries = result.predictions.iter_entries()
+    if variant_id is not None:
+        entries = [entry for entry in entries if entry["result_metadata"]["dagml_projection"]["variant_id"] == variant_id]
     scores = [next(entry["val_score"] for entry in entries if str(entry["fold_id"]) == fold and entry["partition"] == "val") for fold in folds]
     weights = EnsembleUtils._scores_to_weights(np.asarray(scores), higher_is_better=True) if scores else None  # noqa: SLF001 - same owner as historical fold ensembles
     for part, evidence_part in (("val", "val"), ("train", "ensemble_train"), ("test", "test")):

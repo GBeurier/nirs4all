@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import copy
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, cast
 
@@ -224,18 +224,26 @@ def _native_param_config_map_from_catalog(
 
 def _cv_materialization(
     splitter: Any, spectro: Any, identity: Any, cv_pool: list[int] | None, excluded: set[int] | None,
-    tags_by_sample: dict[int, list[str]] | None,
+    tags_by_sample: dict[int, list[str]] | None, *, grouped: bool = False,
 ) -> tuple[list[int], list[tuple[list[int], list[int]]], dict[str, Any]]:
     """Bind the owner FoldSet and its relations to the same calibration population."""
     pool = list(cv_pool) if cv_pool is not None else spectro.index_column("sample", {"partition": "train"})
-    folds = _build_folds(splitter, spectro, pool, excluded or set())
+    if grouped:
+        folds = _build_group_folds(splitter, spectro, pool)
+        if isinstance(excluded, FoldLocalExclusion):
+            folds = excluded.apply(spectro, folds)
+    else:
+        folds = _build_folds(splitter, spectro, pool, excluded or set())
     # A partial split may omit rows from every training and validation view.
     if all(len(train) + len(val) < len(pool) for train, val in folds):
         represented = fold_population(folds)
         pool = [sample for sample in pool if sample in represented]
+    groups = _split_group_grain(splitter, spectro, pool)
+    if grouped and not groups:
+        groups = _repetition_grain(spectro, pool)
     envelope = build_envelope(
         spectro, identity, sample_ints=pool, excluded_sample_ints=excluded or None,
-        tags_by_sample=tags_by_sample, group_by_sample=_split_group_grain(splitter, spectro, pool),
+        tags_by_sample=tags_by_sample, group_by_sample=groups,
     )
     return pool, folds, envelope
 
@@ -527,6 +535,9 @@ def _bind_experimental_unit_design(dsl: dict[str, Any], spectro: Any, identity: 
 class _SweepCandidate:
     """Host state retained between evaluation and DAG-ML selection."""
 
+    grouped: bool
+    defer_refit: bool = True
+    votes: list[dict[str, Any]] = field(default_factory=list)
     fit_selected: Callable[[], dict[str, Any]] | None = None
 
 
@@ -558,12 +569,17 @@ def _run_concrete_scores(
     steps, splitter = _split_pipeline(pipeline)
     if splitter is None:
         raise DagMlUnsupported("engine='dag-ml' requires a cross-validator step (e.g. KFold) in the pipeline")
+    grouped = candidate is not None and candidate.grouped
+    if grouped:
+        from .exclude import _resolve_exclude
+
+        steps, cv_pool, excluded = _resolve_exclude(steps, spectro)
     _reject_multi_model(steps)
     _assert_supported_operators(steps)
     steps = _apply_model_params(steps)
 
     identity = mint_identity(spectro)
-    pool, folds, envelope = _cv_materialization(splitter, spectro, identity, cv_pool, excluded, tags_by_sample)
+    pool, folds, envelope = _cv_materialization(splitter, spectro, identity, cv_pool, excluded, tags_by_sample, grouped=grouped)
     dsl = assemble_cv_refit_dsl(
         steps, identity, envelope, folds, dsl_id="nirs4all-pipeline", n_splits=len(folds),
         force_fitted_x_chain=getattr(spectro, "_generated_view_store", None) is not None and len(steps) == 2,
@@ -575,7 +591,7 @@ def _run_concrete_scores(
 
     # Explicit SGD warm starts require the named fold's live weights in
     # the same run. Their snapshots must never cross a run or process boundary.
-    combined_refit = refit and (candidate is None or _requests_cv_weight_transfer(pipeline))
+    combined_refit = refit and (candidate is None or not candidate.defer_refit or _requests_cv_weight_transfer(pipeline))
 
     def execute(training_ids: list[str] | None = None) -> dict[str, Any]:
         # A selected REFIT uses the same bindings and cohort, without invoking the splitter again.
@@ -602,6 +618,8 @@ def _run_concrete_scores(
         )
         if outcome["returncode"] != 0:
             _raise_run_failure(outcome, "dag-ml engine run failed")
+        if candidate is not None and candidate.grouped:
+            candidate.votes.extend(outcome.get("classification_evidence", []))
         return outcome
 
     outcome = execute()
@@ -631,7 +649,7 @@ def _run_concrete_scores(
 def _run_operator_variants(
     variants: list[list[Any]], spectro: Any, dataset_arg: str, cli: str, venv_python: str, run_dir: Path,
     metric: str, task_type: str, config_name: str, variant_config_names: list[str], is_classification: bool,
-    *, dataset_pickle: str | None, random_state: int | None, refit: bool,
+    *, dataset_pickle: str | None, random_state: int | None, refit: bool, grouped: bool = False,
     cv_pool: list[int] | None = None, excluded: set[int] | None = None, tags_by_sample: dict[int, list[str]] | None = None,
 ) -> RunResult:
     """Evaluate each configuration once and defer independent fits until selection."""
@@ -640,9 +658,9 @@ def _run_operator_variants(
     if len(variants) == 1:
         return _run_concrete(
             variants[0], spectro, dataset_arg, cli, venv_python, run_dir / "variant0", metric, task_type,
-            cv_pool, excluded, tags_by_sample, dataset_pickle, config_name, random_state, refit,
+            cv_pool, excluded, tags_by_sample, dataset_pickle, config_name, random_state, refit, grouped=grouped,
         )
-    candidates = [_SweepCandidate() for _ in variants]
+    candidates = [_SweepCandidate(grouped) for _ in variants]
     runs = [
         _run_concrete_scores(
             variant, spectro, dataset_arg, cli, venv_python, run_dir / f"variant{index}", cv_pool, excluded,
@@ -669,6 +687,12 @@ def _run_operator_variants(
         results_by_index=[run[2] for run in runs], identity=runs[0][3],
         refit_artifacts_by_index=[run[4] for run in runs], selected_index=winner,
     )
+    if grouped:
+        from .native_vote import project_vote_evidence
+
+        for index, candidate in enumerate(candidates):
+            tag = "variant:base" if index == winner else f"variant:v{index}"
+            project_vote_evidence(result, candidate.votes, runs[index][3], variant_id=tag)
     result._dagml_selection_decision = decision
     record_execution_lane(result, merge_lane_records([run[5] for run in runs]))
     return result
@@ -690,16 +714,22 @@ def _run_concrete(
     config_name: str = "",
     random_state: int | None = None,
     refit: bool = True,
+    *, grouped: bool = False,
 ) -> RunResult:
     """Run one concrete (generator-free) pipeline through dag-ml-cli; map its native scores.
 
     ``cv_pool`` is the CV sample-int universe (de-excluded pool in legacy mode, full train in opt-in
     mode); ``excluded`` is marked in the envelope only in the opt-in (``keep_in_oof=True``) mode.
     """
+    candidate = _SweepCandidate(grouped=True, defer_refit=False) if grouped else None
     scores, model_name, results, identity, refit_artifacts, lane = _run_concrete_scores(
-        pipeline, spectro, dataset_arg, cli, venv_python, run_dir, cv_pool, excluded, tags_by_sample, dataset_pickle=dataset_pickle, random_state=random_state, refit=refit, metric=metric
+        pipeline, spectro, dataset_arg, cli, venv_python, run_dir, cv_pool, excluded, tags_by_sample, dataset_pickle=dataset_pickle, random_state=random_state, refit=refit, metric=metric, candidate=candidate,
     )
     result = _scores_to_run_result(scores, spectro.name, model_name, metric, task_type, config_name=config_name, results=results, identity=identity, refit_artifacts=refit_artifacts)
+    if candidate is not None:
+        from .native_vote import project_vote_evidence
+
+        project_vote_evidence(result, candidate.votes, identity)
     record_execution_lane(result, lane)
     return result
 
@@ -883,86 +913,20 @@ def _run_source_concat_merge(
     )
 
 
-def _run_repetition(pipeline: list[Any], spectro: Any, dataset_arg: str, cli: str, venv_python: str, run_dir: Path, metric: str, task_type: str, dataset_pickle: str | None = None, config_name: str = "", random_state: int | None = None, refit: bool = True) -> RunResult:
-    """Run a REPETITION (sample-grain grouped) pipeline as ONE native dag-ml CV+refit run.
-
-    The CV universe is the repetition ROWS of the train partition (each stored row is its own
-    sample int / sample_id — repetitions are NOT collapsed). Folds are GROUP-aware
-    (:func:`_build_group_folds`): all replicates of a sample land on the same fold side, so every
-    rep row is validated exactly once (a clean OOF partition) while a group is never split. The
-    envelope carries each row's ``group_id`` (the repetition column value), and dag-ml-data's
-    ``validate_fold_set_against_sample_relations`` refuses any fold that splits a group — the
-    native group-leakage guarantee. Each rep row is scored individually (the repetition grain),
-    which is exactly what nirs4all's ``cv_best_score``/``best_rmse`` report; the sample-level
-    aggregation (the ``_agg`` twin) is a separate score nirs4all does not surface on RunResult,
-    so no aggregation reducer is needed.
-
-    Generators are expanded in Python (operator-level via ``expand_spec``; a param-level model
-    sweep also goes through ``expand_spec`` here for simplicity) and each concrete variant runs
-    through the group-aware path, selecting the best by its CV score — mirroring nirs4all.
-    """
+def _run_repetition(
+    pipeline: list[Any], spectro: Any, dataset_arg: str, cli: str, venv_python: str, run_dir: Path,
+    metric: str, task_type: str, dataset_pickle: str | None = None, config_name: str = "",
+    random_state: int | None = None, refit: bool = True, variant_config_names: list[str] | None = None,
+) -> RunResult:
+    """Keep observations grouped throughout CV and select on the raw observation grain."""
     from .steps import _expand_operator_generators
 
     variants = _expand_operator_generators(pipeline)
-    results = [
-        _run_repetition_concrete(variant, spectro, dataset_arg, cli, venv_python, run_dir / f"variant{index}", metric, task_type, dataset_pickle=dataset_pickle, config_name=config_name, random_state=random_state, refit=refit)
-        for index, variant in enumerate(variants)
-    ]
-    if len(results) == 1:
-        return results[0]
-    # Direction from the SINGLE source of truth (core.metrics), so a classification sweep ranking on
-    # `balanced_accuracy` (the default since #60) is MAXIMIZED, not minimized (which would pick the worst
-    # variant). The old `metric in ("accuracy", "r2")` set silently mis-ranked balanced_accuracy.
-    maximize = is_higher_better(metric)
-
-    def _cv_rank(result: RunResult) -> float:
-        score = result.cv_best_score
-        if score != score:  # NaN ranks last
-            return float("inf")
-        return -score if maximize else score
-
-    return min(results, key=_cv_rank)
-
-
-def _run_repetition_concrete(pipeline: Any, spectro: Any, dataset_arg: str, cli: str, venv_python: str, run_dir: Path, metric: str, task_type: str, dataset_pickle: str | None = None, config_name: str = "", random_state: int | None = None, refit: bool = True) -> RunResult:
-    """One concrete repetition variant: group-aware folds + a ``group_id``-carrying envelope."""
-    from .exclude import _resolve_exclude
-
-    steps, splitter = _split_pipeline(pipeline)
-    if splitter is None:
-        raise DagMlUnsupported("engine='dag-ml' requires a cross-validator step (e.g. KFold) in the pipeline")
-    steps, pool, excluded = _resolve_exclude(steps, spectro)
-    _assert_supported_operators(steps)
-    steps = _apply_model_params(steps)
-
-    identity = mint_identity(spectro)
-    folds = _build_group_folds(splitter, spectro, pool)
-    if isinstance(excluded, FoldLocalExclusion):
-        folds = excluded.apply(spectro, folds)
-    group_by_sample = _split_group_grain(splitter, spectro, pool) or _repetition_grain(spectro, pool)
-    envelope = build_envelope(spectro, identity, sample_ints=pool, excluded_sample_ints=excluded, group_by_sample=group_by_sample)
-    dsl = assemble_cv_refit_dsl(steps, identity, envelope, folds, dsl_id="nirs4all-pipeline", n_splits=len(folds))
-
-    import dag_ml
-
-    dsl["root_seed"] = random_state if random_state is not None else 0
-    graph = dag_ml.compile_pipeline_dsl_artifact_with_controllers(dsl, controller_manifests()).graph.to_dict()
-    outcome = run_cv_refit_bundle(
-        dsl=dsl, envelope=envelope, graph=graph, dataset_path=dataset_arg, workdir=run_dir, dagml_cli=cli, venv_python=venv_python, selection_metric=metric, dataset_pickle=dataset_pickle, dataset=spectro, random_state=random_state, refit=refit
+    result = _run_operator_variants(
+        variants, spectro, dataset_arg, cli, venv_python, run_dir, metric, task_type,
+        config_name, variant_config_names or [], "classif" in task_type, grouped=True,
+        dataset_pickle=dataset_pickle, random_state=random_state, refit=refit,
     )
-    if outcome["returncode"] != 0:
-        _raise_run_failure(outcome, "dag-ml repetition run failed")
-
-    # Thread the node results + minted identity into the projection so the strict direct-block rows
-    # (per-fold val + refit final/test) carry real y_pred/y_true/sample_indices — the same 2a-i fill the
-    # single-pipeline path does. For a SAMPLE-LEVEL-aggregation dataset (`aggregate=True`) the refit's
-    # `(test, None)` block dag-ml emits is already the aggregated sample grain (the replicates were
-    # collapsed at materialization), so this surfaces the aggregation's final-(test) y_pred at parity with
-    # legacy (Gap 2). Native measurements determine the projected rows.
-    result = _scores_to_run_result(outcome["scores"], spectro.name, _model_name(steps), metric, task_type, config_name=config_name, results=outcome["results"], identity=identity, refit_artifacts=outcome["refit_artifacts"])
-    from .native_vote import project_vote_evidence
-
-    project_vote_evidence(result, outcome.get("classification_evidence", []), identity)
     _add_explicit_aggregate_twins(result, spectro)
     _attach_repetition_prediction_context(result, spectro)
     return result
