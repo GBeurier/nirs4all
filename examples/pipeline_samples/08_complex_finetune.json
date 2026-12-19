@@ -10,7 +10,8 @@
     },
     {
       "y_processing": {
-        "class": "sklearn.preprocessing.StandardScaler"
+        "class": "sklearn.preprocessing.MinMaxScaler",
+        "params": {"feature_range": [0.1, 0.9]}
       }
     },
     {
@@ -27,17 +28,14 @@
       },
       "name": "PLS-GridTuned",
       "finetune_params": {
+        "seed": 42,
         "n_trials": 15,
         "approach": "single",
         "eval_mode": "best",
         "sampler": "grid",
         "verbose": 0,
         "model_params": {
-          "n_components": {
-            "type": "int",
-            "low": 1,
-            "high": 20
-          }
+          "n_components": [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]
         }
       }
     },
@@ -50,6 +48,7 @@
       },
       "name": "RF-RandomTuned",
       "finetune_params": {
+        "seed": 42,
         "n_trials": 20,
         "approach": "single",
         "eval_mode": "mean",
@@ -88,6 +87,7 @@
       },
       "name": "GBR-TPETuned",
       "finetune_params": {
+        "seed": 42,
         "n_trials": 30,
         "approach": "grouped",
         "eval_mode": "best",
@@ -117,6 +117,7 @@
       },
       "name": "ElasticNet-Tuned",
       "finetune_params": {
+        "seed": 42,
         "n_trials": 25,
         "approach": "single",
         "eval_mode": "best",
@@ -143,14 +144,15 @@
       },
       "name": "NICON-Tuned",
       "finetune_params": {
+        "seed": 42,
         "n_trials": 10,
         "sampler": "tpe",
         "approach": "single",
         "verbose": 0,
         "model_params": {
-          "filters_1": [8, 16, 32],
-          "filters_2": [8, 16, 32],
-          "filters_3": [8, 16, 32],
+          "filters1": [8, 16, 32],
+          "filters2": [8, 16, 32],
+          "filters3": [8, 16, 32],
           "dropout_rate": {
             "type": "float",
             "low": 0.1,
@@ -163,8 +165,7 @@
             "low": 5,
             "high": 50
           },
-          "batch_size": [16, 32, 64],
-          "verbose": 0
+          "batch_size": [16, 32, 64]
         }
       },
       "train_params": {
