@@ -17,10 +17,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   different labels to check for overlap. Compare the original specimen
   IDs with the observations and repeat calibration if they disagree.
 - Calibration checks physical labels on replayed predictions against the
-  selected rows. It refuses conflicting IDs and accepts a single native
-  regression column for a one-dimensional calibration target. Pass the
-  observation IDs as `sample_ids` to `conformal_metrics` to check row order.
-  Unlabelled truth remains positional.
+  selected rows when the replay carries labels. It refuses conflicting IDs
+  and accepts a single native regression column for a one-dimensional
+  calibration target. Pass the observation IDs as `sample_ids` to
+  `conformal_metrics` to check row order. Unlabelled truth and unlabelled
+  replayed predictions remain positional.
+- The dataset sample ID column is now always reconciled with explicit
+  `sample_ids`, and the `sample_ids`, `physical_sample_ids` and
+  `physical_sample_id` metadata keys must agree. Non-string or conflicting
+  labels are refused instead of being ignored.
 - Workspace prediction rows retain physical labels separately from numeric
   positions. Robustness reports now use the labels and no longer present
   positions as specimen IDs. This changes report metadata and fingerprints.
