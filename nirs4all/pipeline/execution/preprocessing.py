@@ -10,6 +10,7 @@ import numpy as np
 from nirs4all.data.dataset import SpectroDataset
 from nirs4all.data.types import Layout
 from nirs4all.pipeline.config.context import ExecutionContext, ExecutionPhase, MapArtifactProvider, RuntimeContext
+from nirs4all.pipeline.execution.step_artifacts import process_step_artifacts, unpack_step_artifact
 from nirs4all.pipeline.steps.step_runner import StepRunner
 
 
@@ -186,7 +187,6 @@ class FoldPreprocessing:
 
     def fit_fold(self, dataset: SpectroDataset, model_context: ExecutionContext, train_ids: Any) -> tuple[PreprocessingReplay, SpectroDataset]:
         """Return the fitted replay and the transient fold data for Methods fit inputs."""
-        from nirs4all.pipeline.execution.executor import PipelineExecutor, _StepArtifactValue
         from nirs4all.pipeline.storage.artifacts.artifact_registry import ArtifactRegistry
 
         # Only the features rewind. Keep the execution index, targets, metadata
@@ -215,7 +215,6 @@ class FoldPreprocessing:
             runtime: Any = RuntimeContext(step_runner=runner, artifact_registry=registry, phase=self.phase,
                                      pipeline_id="cv_preprocessing", pipeline_uid="cv_preprocessing", save_charts=False)
             runtime._cv_fitting = True
-            executor = PipelineExecutor(runner, save_charts=False)
             steps = replay.steps
             replay.steps = []
             for index, step in steps:
@@ -244,12 +243,14 @@ class FoldPreprocessing:
                 # Training-only row operations must never run during inference.
                 if isinstance(step, dict) and ("sample_augmentation" in step or "exclude" in step or "tag" in step):
                     continue
-                executor._process_step_artifacts(result.artifacts, runtime_context=runtime, context=context)
+                process_step_artifacts(
+                    result.artifacts, step_number=index, save_artifacts=True, runtime_context=runtime, context=context,
+                )
                 records = registry.get_artifacts_for_step("cv_preprocessing", index)
                 values = []
                 for record in records:
                     obj = registry.load_artifact(record)
-                    value = (obj.name, obj.value) if isinstance(obj, _StepArtifactValue) else (record.custom_name or record.artifact_id, obj)
+                    value = unpack_step_artifact(record.custom_name or record.artifact_id, obj)
                     values.append(value)
                     key = (index, record.source_index or 0)
                     replay.source_artifacts.setdefault(key, []).append(value)

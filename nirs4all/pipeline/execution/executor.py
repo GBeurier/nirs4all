@@ -12,6 +12,7 @@ from nirs4all.core.logging import get_logger
 from nirs4all.data.dataset import SpectroDataset
 from nirs4all.data.predictions import Predictions
 from nirs4all.pipeline.config.context import ExecutionContext
+from nirs4all.pipeline.execution.step_artifacts import process_step_artifacts, unpack_step_artifact
 from nirs4all.pipeline.steps.step_runner import StepRunner
 from nirs4all.pipeline.trace import TraceRecorder
 
@@ -46,8 +47,7 @@ class _StepArtifactNames:
 
     def get_artifacts_for_step(self, *args: Any, **kwargs: Any) -> list[tuple[str, Any]]:
         artifacts = self.provider.get_artifacts_for_step(*args, **kwargs)
-        return [(obj.name, obj.value) if isinstance(obj, _StepArtifactValue) else (artifact_id, obj)
-                for artifact_id, obj in artifacts]
+        return [unpack_step_artifact(artifact_id, obj) for artifact_id, obj in artifacts]
 
 
 class PipelineExecutor:
@@ -1349,80 +1349,18 @@ class PipelineExecutor:
         context: ExecutionContext | None = None,
         replay: Any = None,
     ) -> list[Any]:
-        """Process and persist step artifacts via WorkspaceStore.
-
-        Args:
-            artifacts: Raw artifacts from step execution
-            runtime_context: Runtime context with store reference
-            branch_id: Optional branch ID for artifact naming
-            branch_name: Optional branch name for metadata
-
-        Returns:
-            List of processed artifact metadata
-        """
-        from nirs4all.pipeline.execution.result import ArtifactMeta
-        from nirs4all.pipeline.storage.artifacts.types import ArtifactRecord
-
-        store = runtime_context.store if runtime_context else self.store
-
-        processed_artifacts: list[Any] = []
-        if replay is not None:
-            replay.artifacts[self.step_number] = [(a[1], a[0]) for a in artifacts if isinstance(a, tuple) and len(a) >= 3]
-        for artifact in artifacts:
-            if isinstance(artifact, ArtifactRecord):
-                # v2 system: ArtifactRecord from registry.register()
-                # Convert to dict for manifest storage
-                processed_artifacts.append(artifact.to_dict())
-            elif isinstance(artifact, (ArtifactMeta, dict)):
-                # Legacy: already persisted
-                meta = artifact
-                # Add branch metadata if applicable
-                if branch_id is not None and isinstance(meta, dict):
-                    meta = dict(meta)  # Copy to avoid mutation
-                    meta["branch_id"] = branch_id
-                    meta["branch_name"] = branch_name
-                processed_artifacts.append(meta)
-            elif isinstance(artifact, tuple) and len(artifact) >= 2:
-                # New: (obj, name, format_hint)
-                obj, name = artifact[0], artifact[1]
-                format_hint = artifact[2] if len(artifact) > 2 else None
-
-                registry = getattr(runtime_context, "artifact_registry", None) if runtime_context else self.artifact_registry
-                if registry is not None and self.save_artifacts and runtime_context is not None:
-                    from nirs4all.controllers.transforms.transformer import TransformerMixinController
-                    record = TransformerMixinController()._persist_transformer(
-                        runtime_context=runtime_context,
-                        transformer=_StepArtifactValue(name, obj, replay),
-                        name=name,
-                        context=context or ExecutionContext(),
-                        processing_index=runtime_context.next_processing_index(),
-                        format_hint="joblib",
-                    )
-                    processed_artifacts.append(record.to_dict())
-                    continue
-
-                # Preserve the store-only path for executors without a registry.
-                if branch_id is not None:
-                    name = f"{name}_b{branch_id}"
-
-                if store and self.save_artifacts:
-                    # Persist via WorkspaceStore
-                    artifact_id = store.save_artifact(
-                        obj=obj,
-                        operator_class=name,
-                        artifact_type="step_artifact",
-                        format=format_hint or "joblib",
-                    )
-                    meta = {
-                        "artifact_id": artifact_id,
-                        "name": name,
-                        "step_number": self.step_number,
-                        "branch_id": branch_id,
-                        "branch_name": branch_name,
-                    }
-                    processed_artifacts.append(meta)
-
-        return processed_artifacts
+        """Process artifacts with this traversal's step and persistence settings."""
+        return process_step_artifacts(
+            artifacts,
+            step_number=self.step_number,
+            save_artifacts=self.save_artifacts,
+            runtime_context=runtime_context,
+            store=self.store,
+            branch_id=branch_id,
+            branch_name=branch_name,
+            context=context,
+            replay=replay,
+        )
 
     def _extract_step_info(self, step: Any) -> tuple:
         """Extract operator information from a step for trace recording.

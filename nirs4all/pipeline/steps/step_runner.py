@@ -6,6 +6,7 @@ from nirs4all.data.dataset import SpectroDataset
 from nirs4all.data.predictions import Predictions
 from nirs4all.pipeline.config.context import ExecutionContext
 from nirs4all.pipeline.execution.result import ArtifactMeta, StepResult
+from nirs4all.pipeline.execution.step_artifacts import process_step_artifacts
 from nirs4all.pipeline.steps.parser import ParsedStep, StepParser, StepType
 from nirs4all.pipeline.steps.router import ControllerRouter
 
@@ -216,11 +217,14 @@ class StepRunner:
             # Tuple producers must register while their own branch/substep trace
             # is active, before an enclosing controller completes its trace.
             if isinstance(output_data, list) and any(isinstance(a, tuple) and len(a) >= 2 for a in output_data):
-                from nirs4all.pipeline.execution.executor import PipelineExecutor
-                executor = PipelineExecutor(self, save_artifacts=runtime_context.save_artifacts)
-                executor.step_number = runtime_context.step_number
-                output_data = executor._process_step_artifacts(output_data, runtime_context=runtime_context,
-                                                              context=updated_context, replay=replay)
+                output_data = process_step_artifacts(
+                    output_data,
+                    step_number=runtime_context.step_number,
+                    save_artifacts=runtime_context.save_artifacts,
+                    runtime_context=runtime_context,
+                    context=updated_context,
+                    replay=replay,
+                )
 
             if fitted_input is not None:
                 from nirs4all.controllers.models.base_model import BaseModelController

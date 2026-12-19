@@ -1199,12 +1199,12 @@ class BranchController(OperatorController):
         # their owner and leaves the executor with no active step to record.
         all_artifacts = list(parent_artifacts or [])
         if all_artifacts and runtime_context.artifact_registry is not None and runtime_context.save_artifacts:
-            from nirs4all.pipeline.execution.executor import PipelineExecutor
-            from nirs4all.pipeline.steps.step_runner import StepRunner
+            from nirs4all.pipeline.execution.step_artifacts import process_step_artifacts
 
-            executor = PipelineExecutor(runtime_context.step_runner or StepRunner(), save_artifacts=True)
-            executor.step_number = runtime_context.step_number
-            all_artifacts = executor._process_step_artifacts(all_artifacts, runtime_context=runtime_context, context=context)
+            all_artifacts = process_step_artifacts(
+                all_artifacts, step_number=runtime_context.step_number, save_artifacts=True,
+                runtime_context=runtime_context, context=context,
+            )
 
         # Determine CoW mode from cache config
         use_cow = self._use_cow_snapshots(runtime_context)
