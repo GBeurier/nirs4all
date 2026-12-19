@@ -1,22 +1,22 @@
 # Basic Regression Dataset Configuration
 #
 # Configuration for a typical NIR regression dataset.
-# Adjust file paths to point to your actual data files.
+# Run from the root of the Python SDK checkout.
 #
 # Usage:
 #   from nirs4all.data import DatasetConfigs
 #   config = DatasetConfigs("examples/configs/datasets/regression_basic.yaml")
 
 # Dataset name (optional - defaults to filename)
-name: wheat_protein
+name: example_regression
 
 # Training data paths
-train_x: sample_data/regression/Xcal.csv
-train_y: sample_data/regression/Ycal.csv
+train_x: examples/sample_data/regression/Xcal.csv.gz
+train_y: examples/sample_data/regression/Ycal.csv.gz
 
-# Test/validation data paths
-test_x: sample_data/regression/Xval.csv
-test_y: sample_data/regression/Yval.csv
+# Retained test data paths
+test_x: examples/sample_data/regression/Xval.csv.gz
+test_y: examples/sample_data/regression/Yval.csv.gz
 
 # Task configuration
 task_type: regression
@@ -33,15 +33,15 @@ signal_type: absorbance
 
 # Global loading parameters (applied to all files unless overridden)
 global_params:
-  # Wavelength header unit
+  # The distributed matrices have no wavelength header.
   # Options: nm, cm-1, none, text, index
-  header_unit: nm
+  header_unit: index
 
   # File format settings
-  delimiter: ","
+  delimiter: ";"
   decimal_separator: "."
-  has_header: true
+  has_header: false
 
   # Missing value handling
-  # Options: drop, fill, error
-  na_policy: drop
+  # Stop before fitting if the example contains missing values.
+  na_policy: abort

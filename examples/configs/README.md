@@ -24,44 +24,32 @@ configs/
 
 ## Usage
 
-### With Python API
+Run from the root of the Python SDK checkout. The regression example
+uses the bundled headerless, gzip-compressed CSV files. The splitter
+works on the 131 calibration samples. The final model predicts on 60
+retained test samples.
 
 ```python
-from nirs4all.pipeline import PipelineRunner, PipelineConfigs
+import nirs4all
 from nirs4all.data import DatasetConfigs
+from nirs4all.pipeline import PipelineConfigs
 
-# Load from config files
-pipeline = PipelineConfigs("examples/configs/pipelines/simple_pls.yaml", name="my_pipeline")
+pipeline = PipelineConfigs("examples/configs/pipelines/simple_pls.yaml", name="simple_pls")
 dataset = DatasetConfigs("examples/configs/datasets/regression_basic.yaml")
 
-# Run
-runner = PipelineRunner(verbose=1)
-predictions, _ = runner.run(pipeline, dataset)
-```
-
-### With CLI (coming soon)
-
-```bash
-nirs4all run --pipeline configs/pipelines/simple_pls.yaml \
-             --dataset configs/datasets/regression_basic.yaml
+with nirs4all.run(pipeline, dataset, workspace_path="workspace", verbose=1) as result:
+    print(result.best["model_name"])
+    test, = result.predictions.filter_predictions(partition="test", fold_id="final")
+    print(test["y_pred"].shape)  # (60,)
 ```
 
 ## Configuration Validation
 
-You can validate your configuration files before running:
-
-```python
-from nirs4all.config import validate_config_file
-
-is_valid, errors, warnings = validate_config_file("my_config.yaml")
-if not is_valid:
-    print("Errors:", errors)
-```
-
-Or via CLI:
+Validate the two files from the same directory.
 
 ```bash
-nirs4all config validate my_config.yaml
+nirs4all config validate examples/configs/pipelines/simple_pls.yaml
+nirs4all config validate examples/configs/datasets/regression_basic.yaml
 ```
 
 ## Key Reference
