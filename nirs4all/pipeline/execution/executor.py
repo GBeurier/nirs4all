@@ -750,8 +750,8 @@ class PipelineExecutor:
         if self.mode in ("predict", "explain"):
             self._set_cv_replay_bounds(context, runtime_context, list(range(1, len(steps) + 1)))
         elif runtime_context is not None:
+            from nirs4all.pipeline.analysis.topology import _step_is_splitter
             from nirs4all.pipeline.config.context import ExecutionPhase
-            from nirs4all.pipeline.execution.refit.executor import _step_is_splitter
 
             def needs_fold_plan(step: Any) -> bool:
                 if isinstance(step, list):

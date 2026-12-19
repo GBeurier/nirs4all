@@ -23,7 +23,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from nirs4all.core.logging import get_logger
-from nirs4all.pipeline.analysis.topology import _is_serialized_splitter, _is_splitter_instance
+from nirs4all.pipeline.analysis.topology import _step_is_splitter
 from nirs4all.pipeline.config.component_serialization import deserialize_component
 from nirs4all.pipeline.config.context import ExecutionPhase, RuntimeContext
 from nirs4all.pipeline.config.refit_params import resolve_refit_params
@@ -221,21 +221,6 @@ def execute_simple_refit(
 # ---------------------------------------------------------------------------
 # Internal helpers
 # ---------------------------------------------------------------------------
-
-def _step_is_splitter(step: Any) -> bool:
-    """Check if a step is a CV splitter.
-
-    Handles both live operator instances and serialized dict steps.
-    """
-    # Live instance (e.g., KFold(), ShuffleSplit())
-    if not isinstance(step, dict):
-        return bool(_is_splitter_instance(step))
-
-    # Dict with 'split' keyword
-    if "split" in step:
-        return True
-
-    return _is_serialized_splitter(step)
 
 class _FullTrainFoldSplitter:
     """Dummy splitter that yields a single fold with all samples in train."""

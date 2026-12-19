@@ -499,6 +499,21 @@ def _is_model_instance(obj: Any) -> bool:
     """Check if a non-dict object is a model instance (has fit + predict)."""
     return hasattr(obj, "fit") and hasattr(obj, "predict") and not _is_splitter_instance(obj)
 
+def _step_is_splitter(step: Any) -> bool:
+    """Check if a step is a CV splitter.
+
+    Handles both live operator instances and serialized dict steps.
+    """
+    # Live instance (e.g., KFold(), ShuffleSplit())
+    if not isinstance(step, dict):
+        return bool(_is_splitter_instance(step))
+
+    # Dict with 'split' keyword
+    if "split" in step:
+        return True
+
+    return _is_serialized_splitter(step)
+
 def _is_splitter_instance(obj: Any) -> bool:
     """Check if a non-dict object is a CV splitter (has split(X, ...))."""
     import inspect as _inspect

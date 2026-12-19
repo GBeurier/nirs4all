@@ -16,6 +16,7 @@ import numpy as np
 import pytest
 
 from nirs4all.data.predictions import Predictions
+from nirs4all.pipeline.analysis.topology import _step_is_splitter
 from nirs4all.pipeline.config.context import ExecutionPhase, RuntimeContext
 from nirs4all.pipeline.execution.refit.config_extractor import RefitConfig, RefitCriterion, RefitSlotPlan, parse_refit_param
 from nirs4all.pipeline.execution.refit.executor import (
@@ -27,7 +28,6 @@ from nirs4all.pipeline.execution.refit.executor import (
     _inject_best_params,
     _make_full_train_fold_step,
     _relabel_refit_predictions,
-    _step_is_splitter,
     execute_simple_refit,
 )
 from nirs4all.pipeline.storage.store_schema import (
