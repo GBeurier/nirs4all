@@ -29,14 +29,29 @@ def sequential_model_pipelines(pipeline: Any) -> list[list[Any]] | None:
     A later splitter replaces the earlier checkpoint's splitter and receives its
     own native FoldSet. Legacy duplicates that later model's four CV test rows
     under the ``final`` label; DAG keeps those CV rows and a real full-train
-    REFIT artifact instead. Branches and merges have their own execution
-    semantics and are not expanded.
+    REFIT artifact instead. A mixed join can feed independent terminal
+    estimators. Preserve the entire branch and its nested OOF contract.
     """
     if not isinstance(pipeline, list):
         return None
     steps = normalize_model_steps(pipeline)
     from nirs4all.operators.models.meta import MetaModel
     from nirs4all.operators.models.residual import ResidualModel
+
+    for index, step in enumerate(steps):
+        merge = step.get("merge") if isinstance(step, dict) else None
+        if not isinstance(merge, dict) or not {"predictions", "features"} <= merge.keys():
+            continue
+        terminals = steps[index + 1:]
+        if len(terminals) < 2 or not all(
+            isinstance(item, dict)
+            and not isinstance(item.get("model"), (MetaModel, ResidualModel))
+            and callable(getattr(item.get("model"), "fit", None))
+            and callable(getattr(item.get("model"), "predict", None))
+            for item in terminals
+        ):
+            return None
+        return [[*steps[:index + 1], terminal] for terminal in terminals]
 
     if any(isinstance(step, dict) and isinstance(step.get("model"), MetaModel) for step in steps):
         # The residual checkpoint after a sequential MetaModel does not consume
