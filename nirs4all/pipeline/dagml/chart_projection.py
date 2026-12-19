@@ -75,10 +75,26 @@ def _folds_from_scores(result: Any) -> list[tuple[list[int], list[int]]]:
     return [(group["train"], group["val"]) for group in groups.values() if "train" in group and "val" in group]
 
 
+def _apply_refit_prefix(values: np.ndarray, fitted_steps: list[tuple[str, Any]], prefix: int) -> np.ndarray:
+    """Apply the requested operators and their captured mixed feature-edge conversions."""
+    from .methods_lane import _Float64FeatureEdge
+
+    pending = prefix
+    for _, transformer in fitted_steps:
+        if not isinstance(transformer, _Float64FeatureEdge):
+            if pending == 0:
+                break
+            pending -= 1
+        values = transformer.transform(values)
+    if pending:
+        raise RuntimeError("Chart transform prefix is missing from the scored refit artifact.")
+    return values
+
+
 def _write_alternative(directory: Path, stem: str, snapshot: Any, context: Any, summary: str, image_name: str, *,
                        include_excluded: bool, source_index: int | None = None, color_column: str | None = None,
                        plotted_groups: dict[str, list[int]] | None = None, include_augmented: bool = True,
-                       processing_indices: list[int] | None = None) -> None:
+                       processing_indices: list[int] | None = None, plotted_axis: dict[str, Any] | None = None) -> None:
     """Expose exact plotted inputs without requiring interpretation of colors."""
     sample_indices = snapshot._indexer.x_indices(context.selector, include_augmented=include_augmented, include_excluded=include_excluded)
     arrays = snapshot.x(context.selector, "3d", False, include_augmented=include_augmented, include_excluded=include_excluded)
@@ -121,7 +137,8 @@ def _write_alternative(directory: Path, stem: str, snapshot: Any, context: Any, 
                                          float(value), *targets[sample].tolist(), *(colors[sample].tolist() if colors is not None else []),
                                          *(["; ".join(plotted_in[sample_id])] if plotted_groups is not None else [])])
     (directory / f"{stem}.json").write_text(json.dumps({"summary": summary, "folds": snapshot.folds,
-                                                        **({"plotted_groups": plotted_groups} if plotted_groups is not None else {})},
+                                                        **({"plotted_groups": plotted_groups} if plotted_groups is not None else {}),
+                                                        **({"feature_axis": plotted_axis} if plotted_axis is not None else {})},
                                                        indent=2), encoding="utf-8")
     excluded_table = ""
     if excluded:
@@ -150,6 +167,7 @@ def render_run_charts(result: Any, pipeline: list[Any], spectro: Any, *, origina
                       save_charts: bool, plots_visible: bool, verbose: int) -> list[str]:
     """Reuse library chart presenters on immutable snapshots of fitted DAG state."""
     from nirs4all.controllers.registry import CONTROLLER_REGISTRY
+    from nirs4all.data._features.array_storage import SharedBlocks
     from nirs4all.pipeline.config.context import ExecutionContext, RuntimeContext, StepMetadata
     from nirs4all.pipeline.steps.parser import StepParser
 
@@ -210,19 +228,20 @@ def render_run_charts(result: Any, pipeline: list[Any], spectro: Any, *, origina
         snapshot.set_folds(_folds_from_scores(result) if after_split else [])
         pending_prefix = 0 if materialized_stage is not None else (prefix - prefix_at_last_augmentation if augmentation_count else prefix)
         if pending_prefix:
-            if pending_prefix > len(fitted_steps):
-                raise RuntimeError("Chart transform prefix is missing from the scored refit artifact.")
-            values = np.asarray(snapshot.x({}, layout="2d"))
-            for _, transformer in fitted_steps[:pending_prefix]:
-                values = transformer.transform(values)
+            values = _apply_refit_prefix(np.asarray(snapshot.x({}, layout="2d")), fitted_steps, pending_prefix)
             snapshot.add_merged_features(values, processing_name=f"refit_stage_{pending_prefix}")
+            if result.execution_lane == "mixed" and values.dtype == np.float64:
+                # The standard SpectroDataset reset stores float32. Retain the
+                # detached mixed view so the image and CSV use the scored precision.
+                snapshot._features.sources[0]._storage.restore_from_shared(SharedBlocks(values[:, None, :]))  # noqa: SLF001
         parsed = StepParser().parse(step)
         context = ExecutionContext(metadata=StepMetadata(keyword=parsed.keyword, step_id=str(index)))
         exclusion_chart = parsed.keyword in {"exclusion_chart", "chart_exclusion"}
         config = step.get(parsed.keyword, {}) if isinstance(step, dict) else {}
         chart_partition = config.get("partition", "train") if exclusion_chart and isinstance(config, dict) else None
         context = context.with_partition(chart_partition if exclusion_chart else ("train" if augmentation_count else None))
-        context = context.with_processing([snapshot.features_processings(source) for source in range(snapshot.features_sources())])
+        processings = [snapshot.features_processings(source) for source in range(snapshot.features_sources())]
+        context = context.with_processing(processings)
         if processed_target and artifact and artifact["y_transform"] is not None:
             target = np.asarray(snapshot.y({})).reshape(snapshot.num_samples, -1)
             snapshot.add_processed_targets("chart_refit", artifact["y_transform"].transform(target))
@@ -230,8 +249,15 @@ def render_run_charts(result: Any, pipeline: list[Any], spectro: Any, *, origina
         controller = next(cls for cls in CONTROLLER_REGISTRY if cls.__module__.startswith("nirs4all.controllers.charts.") and cls.matches(step, parsed.operator, parsed.keyword))
         _, output = controller().execute(parsed, snapshot, context, runtime)
         color_column = parsed.keyword[5:] if parsed.keyword.startswith("fold_") and parsed.keyword != "fold_chart" else None
-        scope = ("full-training REFIT augmentation view; not out-of-fold features; observed and synthetic augmentation features"
-                 if augmentation_count else ("captured full-training REFIT transforms; not out-of-fold features" if prefix else "original observed features"))
+        if augmentation_count:
+            scope = "full-training REFIT augmentation view; not out-of-fold features; observed and synthetic augmentation features"
+        elif prefix:
+            scope = "captured full-training REFIT transforms; not out-of-fold features"
+        else:
+            scope = (
+                "observation feature views supplied to the DAG run"
+                if any(names != ["raw"] for names in processings) else "original observed features"
+            )
         if file_holdout_lowered and augmentation_count:
             scope += "; the single-file test holdout was applied before augmentation, so its rows and synthetic children were excluded from fitting"
         target_scope = "captured REFIT target transform" if processed_target else "original numeric targets"
@@ -262,14 +288,21 @@ def render_run_charts(result: Any, pipeline: list[Any], spectro: Any, *, origina
                 plotted_groups = groups_by_source[number] if groups_by_source is not None else None
                 processings_by_source = output.metadata.get("plotted_processings")
                 processing_indices = processings_by_source[number] if processings_by_source is not None else None
-                report_summary = (f"{len({sample for ids in plotted_groups.values() for sample in ids})} spectra actually plotted "
-                                  f"(max_samples={config.get('max_samples', 50)} per group); {summary}") if plotted_groups is not None else summary
+                axes_by_source = output.metadata.get("plotted_axes")
+                plotted_axis = axes_by_source[number] if axes_by_source is not None else None
+                report_summary = summary
+                if plotted_groups is not None:
+                    count = len({sample for ids in plotted_groups.values() for sample in ids})
+                    if parsed.keyword in {"augment_chart", "augmentation_chart", "augment_details_chart", "augmentation_details_chart"}:
+                        report_summary = f"{count} spectra actually plotted (max_samples={config.get('max_samples', 50)} per group); {summary}"
+                    else:
+                        report_summary = f"{count} spectra actually plotted; {summary}"
                 if processing_indices is not None:
                     report_summary += f" Processing indices shown: {processing_indices}."
                 _write_alternative(directory, stem, snapshot, context, report_summary, image_path.name,
                                    include_excluded=include_excluded, source_index=source_index, color_column=color_column,
                                    plotted_groups=plotted_groups, include_augmented=include_augmented,
-                                   processing_indices=processing_indices)
+                                   processing_indices=processing_indices, plotted_axis=plotted_axis)
                 output_paths.append(str(directory / f"{stem}.html"))
     if plots_visible:
         import matplotlib.pyplot as plt

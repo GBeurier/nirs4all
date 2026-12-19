@@ -2,8 +2,8 @@
 Generate Documentation Images
 =============================
 
-This script generates sample images for ALL visualization types in nirs4all
-and saves them to docs/source/assets/ for inclusion in RTD documentation.
+Generate documentation images and preserve the DAG chart reports in the workspace.
+Unavailable sections are reported after all requested sections have been attempted.
 
 Generated images:
 1. In-Pipeline Charts: chart_2d, chart_3d, spectral_distribution, fold_chart, y_chart, augment_chart, exclusion_chart
@@ -28,16 +28,17 @@ import matplotlib
 
 matplotlib.use('Agg')  # Non-interactive backend for saving
 import matplotlib.pyplot as plt
+from _internal.generate_all_charts import exclusion_chart_inputs
 from n4m.roles import FirstDerivative
 from sklearn.cross_decomposition import PLSRegression
+from sklearn.dummy import DummyRegressor
 from sklearn.ensemble import RandomForestClassifier, RandomForestRegressor
 from sklearn.model_selection import KFold, ShuffleSplit, StratifiedKFold
 
 # NIRS4All imports
+import nirs4all
 from nirs4all.data import DatasetConfigs
 from nirs4all.operators.transforms import SavitzkyGolay, StandardNormalVariate
-from nirs4all.pipeline import PipelineConfigs, PipelineRunner
-from nirs4all.visualization.pipeline_diagram import PipelineDiagram
 from nirs4all.visualization.predictions import PredictionAnalyzer
 
 # Paths
@@ -51,10 +52,6 @@ WORKSPACE_DIR = EXAMPLES_DIR / "workspace" / "doc_images"
 # Use regression_2 which has proper wavelength headers
 DATA_WITH_WAVELENGTHS = SAMPLE_DATA / "regression_2"
 
-# Ensure directories exist
-ASSETS_DIR.mkdir(parents=True, exist_ok=True)
-WORKSPACE_DIR.mkdir(parents=True, exist_ok=True)
-
 def save_figure(fig, name: str, dpi: int = 150):
     """Save figure to assets directory."""
     output_path = ASSETS_DIR / f"{name}.png"
@@ -62,10 +59,32 @@ def save_figure(fig, name: str, dpi: int = 150):
     plt.close(fig)
     print(f"  ✓ Saved: {output_path.name}")
 
-def copy_chart(workspace: str, output: str, name: str) -> None:
-    """Copy an in-pipeline PNG from the runner's output directory."""
-    shutil.copy(WORKSPACE_DIR / workspace / "outputs" / f"{output}.png", ASSETS_DIR / f"{name}.png")
-    print(f"  ✓ Copied: {name}.png")
+def run_pipeline(pipeline, name, workspace, dataset=None, *, save_charts=False):
+    """Run the declared pipeline and retain its captured REFIT results."""
+    if dataset is None:
+        dataset = DatasetConfigs(str(DATA_WITH_WAVELENGTHS))
+    return nirs4all.run(
+        pipeline, dataset, engine="dag-ml", name=name,
+        plots_visible=False, save_artifacts=True, save_charts=save_charts,
+        workspace_path=WORKSPACE_DIR / workspace, verbose=0,
+    )
+
+
+def copy_charts(result, names: dict[int, str]) -> None:
+    """Copy the PNG for each exact recipe step while retaining its reports."""
+    reports = [
+        Path(path)
+        for dataset in result.per_dataset.values()
+        for path in dataset["chart_reports"]
+    ]
+    for step, name in names.items():
+        matches = [report for report in reports if report.stem.startswith(f"step_{step:03d}_")]
+        if len(matches) != 1:
+            raise RuntimeError(f"Expected one DAG chart report at step {step} for {name}; found {len(matches)}")
+        report = matches[0]
+        shutil.copyfile(report.with_suffix(".png"), ASSETS_DIR / f"{name}.png")
+        print(f"  Copied {name}.png from {report}")
+
 
 # =============================================================================
 # SECTION 1: In-Pipeline Charts - Basic (with proper wavelengths)
@@ -87,25 +106,15 @@ def generate_basic_charts():
         {"model": PLSRegression(n_components=10)},
     ]
 
-    runner = PipelineRunner(
-        verbose=0,
-        plots_visible=False,
-        save_artifacts=True,
-        workspace_path=str(WORKSPACE_DIR / "basic"),
-    )
-
-    predictions, _ = runner.run(
-        PipelineConfigs(pipeline, "BasicCharts"),
-        DatasetConfigs(str(DATA_WITH_WAVELENGTHS)),
-    )
-
-    copy_chart("basic", "2D_Chart", "chart_2d")
-    copy_chart("basic", "3D_Chart", "chart_3d")
-    copy_chart("basic", "spectral_distribution_train_test", "spectral_distribution")
-    copy_chart("basic", "Y_distribution_train_test", "y_chart")
-    copy_chart("basic", "fold_visualization_3folds_train", "fold_chart")
-
-    return predictions
+    result = run_pipeline(pipeline, "BasicCharts", "basic", save_charts=True)
+    copy_charts(result, {
+        0: "chart_2d",
+        1: "chart_3d",
+        2: "spectral_distribution",
+        3: "y_chart",
+        5: "fold_chart",
+    })
+    return result.predictions
 
 # =============================================================================
 # SECTION 2: Multiple Preprocessing Chart (using feature_augmentation)
@@ -116,36 +125,15 @@ def generate_multiple_preprocessing_chart():
     print("GENERATING MULTIPLE PREPROCESSING CHART (feature_augmentation)")
     print("=" * 60)
 
-    # Use feature_augmentation to create multiple preprocessing views
-    # This generates a single chart_2d with multiple subplots (one per preprocessing)
-    pipeline = [
-        # Feature augmentation creates multiple preprocessing "views"
-        {"feature_augmentation": [
-            StandardNormalVariate,
-            FirstDerivative,
-            SavitzkyGolay,
-        ], "action": "extend"},
-
-        # chart_2d will show all processings as separate subplots
-        "chart_2d",
-
-        ShuffleSplit(n_splits=3, test_size=0.2, random_state=42),
-        {"model": PLSRegression(n_components=10)},
-    ]
-
-    runner = PipelineRunner(
-        verbose=0,
-        plots_visible=False,
-        save_artifacts=True,
-        workspace_path=str(WORKSPACE_DIR / "multi_preproc"),
-    )
-
-    predictions, _ = runner.run(
-        PipelineConfigs(pipeline, "MultiPreprocessing"),
-        DatasetConfigs(str(DATA_WITH_WAVELENGTHS)),
-    )
-
-    copy_chart("multi_preproc", "2D_Chart", "chart_2d_preprocessed")
+    # The extend recipe applies each transform independently to the raw
+    # processing. Prepare those views explicitly for the chart.
+    dataset = DatasetConfigs(str(DATA_WITH_WAVELENGTHS)).get_dataset_at(0)
+    train = dataset.x({"partition": "train"}, layout="2d")
+    spectra = dataset.x({}, layout="2d")
+    for transform in (StandardNormalVariate(), FirstDerivative(), SavitzkyGolay()):
+        dataset.add_features(transform.fit(train).transform(spectra), [type(transform).__name__], source=0)
+    result = run_pipeline(["chart_2d", DummyRegressor()], "MultiPreprocessing", "multi_preproc", dataset, save_charts=True)
+    copy_charts(result, {0: "chart_2d_preprocessed"})
 
 # =============================================================================
 # SECTION 3: Augmentation Charts (single and multiple)
@@ -173,21 +161,6 @@ def generate_augmentation_charts():
         {"model": PLSRegression(n_components=10)},
     ]
 
-    runner = PipelineRunner(
-        verbose=0,
-        plots_visible=False,
-        save_artifacts=True,
-        workspace_path=str(WORKSPACE_DIR / "augment_single"),
-    )
-
-    runner.run(
-        PipelineConfigs(pipeline_single, "SingleAugment"),
-        DatasetConfigs(str(DATA_WITH_WAVELENGTHS)),
-    )
-
-    copy_chart("augment_single", "Augmentation_Chart", "augment_chart")
-    copy_chart("augment_single", "Augmentation_Details_Chart", "augment_details_chart")
-
     # Multiple augmentations with VISIBLE differences
     pipeline_multi = [
         StandardNormalVariate(),
@@ -205,20 +178,18 @@ def generate_augmentation_charts():
         {"model": PLSRegression(n_components=10)},
     ]
 
-    runner2 = PipelineRunner(
-        verbose=0,
-        plots_visible=False,
-        save_artifacts=True,
-        workspace_path=str(WORKSPACE_DIR / "augment_multi"),
-    )
-
-    runner2.run(
-        PipelineConfigs(pipeline_multi, "MultiAugment"),
-        DatasetConfigs(str(DATA_WITH_WAVELENGTHS)),
-    )
-
-    copy_chart("augment_multi", "Augmentation_Chart", "augment_multi_chart")
-    copy_chart("augment_multi", "Augmentation_Details_Chart", "augment_multi_details_chart")
+    failures = []
+    for pipeline, name, workspace, names in (
+        (pipeline_single, "SingleAugment", "augment_single", {2: "augment_chart", 3: "augment_details_chart"}),
+        (pipeline_multi, "MultiAugment", "augment_multi", {2: "augment_multi_chart", 3: "augment_multi_details_chart"}),
+    ):
+        try:
+            result = run_pipeline(pipeline, name, workspace, save_charts=True)
+            copy_charts(result, names)
+        except Exception as error:
+            failures.append(f"{name} ({', '.join(names.values())}) failed: {error}")
+    if failures:
+        raise RuntimeError("\n".join(failures))
 
 # =============================================================================
 # SECTION 4: Exclusion Charts (with chart_2d style)
@@ -229,28 +200,17 @@ def generate_exclusion_charts():
     print("GENERATING EXCLUSION CHARTS (with visible exclusions)")
     print("=" * 60)
 
-    # Inspect the training partition alone. During CV the filter is deferred to each fold.
+    # The public DAG run requires a terminal model, which does not drive either chart.
+    dataset, exclusion = exclusion_chart_inputs(DATA_WITH_WAVELENGTHS, 0.2)
     pipeline = [
-        StandardNormalVariate(),
-        {"exclude": roles.XOutlierFilter(method='isolation_forest', contamination=0.2, seed=42)},
+        exclusion,
         "exclusion_chart",
         "chart_2d",
+        DummyRegressor(),
     ]
 
-    runner = PipelineRunner(
-        verbose=0,
-        plots_visible=False,
-        save_artifacts=True,
-        workspace_path=str(WORKSPACE_DIR / "exclusion"),
-    )
-
-    runner.run(
-        PipelineConfigs(pipeline, "ExclusionDemo"),
-        DatasetConfigs(str(DATA_WITH_WAVELENGTHS)),
-    )
-
-    copy_chart("exclusion", "exclusion_chart_train_status", "exclusion_chart")
-    copy_chart("exclusion", "2D_Chart", "chart_2d_with_exclusion")
+    result = run_pipeline(pipeline, "ExclusionDemo", "exclusion", dataset, save_charts=True)
+    copy_charts(result, {1: "exclusion_chart", 2: "chart_2d_with_exclusion"})
 
 # =============================================================================
 # SECTION 5: Pipeline Diagram with Branching
@@ -273,33 +233,10 @@ def generate_pipeline_diagram():
         {"model": RandomForestRegressor(n_estimators=10, random_state=42)},
     ]
 
-    runner = PipelineRunner(
-        verbose=0,
-        plots_visible=False,
-        save_artifacts=True,
-        workspace_path=str(WORKSPACE_DIR / "diagram"),
+    raise NotImplementedError(
+        f"pipeline_diagram.png requires measured per-node shapes for this {len(pipeline)}-step recipe. "
+        "The public DAG result currently has no execution trace accepted by PipelineDiagram.from_trace."
     )
-
-    predictions, _ = runner.run(
-        PipelineConfigs(pipeline, "BranchingPipeline"),
-        DatasetConfigs(str(DATA_WITH_WAVELENGTHS)),
-    )
-
-    # Create diagram from trace
-    print("  Generating pipeline_diagram...")
-    try:
-        trace = runner.last_execution_trace
-        if trace:
-            diagram = PipelineDiagram.from_trace(trace)
-            fig = diagram.render(show_shapes=True, title="Pipeline with Branching")
-            if fig:
-                save_figure(fig, "pipeline_diagram", dpi=200)
-        else:
-            print("    ⚠ No execution trace available")
-    except Exception as e:
-        print(f"    ⚠ Skipped pipeline_diagram: {e}")
-        import traceback
-        traceback.print_exc()
 
 # =============================================================================
 # SECTION 6: PredictionAnalyzer Charts
@@ -318,37 +255,12 @@ def generate_prediction_analyzer_charts():
         {"model": PLSRegression(n_components=10)},
     ]
 
-    runner = PipelineRunner(
-        verbose=0,
-        plots_visible=False,
-        save_artifacts=True,
-        workspace_path=str(WORKSPACE_DIR / "pred_analyzer"),
-    )
-
-    predictions, _ = runner.run(
-        PipelineConfigs(pipeline, "PredAnalyzer"),
-        DatasetConfigs(str(DATA_WITH_WAVELENGTHS)),
-    )
-
+    result = run_pipeline(pipeline, "PredAnalyzer", "pred_analyzer")
+    predictions = result.predictions
     analyzer = PredictionAnalyzer(predictions)
 
-    # plot_top_k
-    print("  Generating plot_top_k...")
-    try:
-        fig = analyzer.plot_top_k(k=3, rank_metric='rmse', rank_partition='val')
-        if fig:
-            save_figure(fig, "plot_top_k")
-    except Exception as e:
-        print(f"    ⚠ Skipped plot_top_k: {e}")
-
-    # plot_histogram
-    print("  Generating plot_histogram...")
-    try:
-        fig = analyzer.plot_histogram(display_metric='rmse', display_partition='test')
-        if fig:
-            save_figure(fig, "plot_histogram")
-    except Exception as e:
-        print(f"    ⚠ Skipped plot_histogram: {e}")
+    save_figure(analyzer.plot_top_k(k=3, rank_metric="rmse", rank_partition="val"), "plot_top_k")
+    save_figure(analyzer.plot_histogram(display_metric="rmse", display_partition="test"), "plot_histogram")
 
     print("  (heatmap.png and candlestick.png already exist in assets)")
 
@@ -366,28 +278,10 @@ def generate_classification_charts():
         {"model": RandomForestClassifier(n_estimators=50, random_state=42)},
     ]
 
-    runner = PipelineRunner(
-        verbose=0,
-        plots_visible=False,
-        save_artifacts=True,
-        workspace_path=str(WORKSPACE_DIR / "classification"),
-    )
-
-    predictions, _ = runner.run(
-        PipelineConfigs(pipeline, "ClassificationCharts"),
-        DatasetConfigs(str(SAMPLE_DATA / "classification")),
-    )
-
-    analyzer = PredictionAnalyzer(predictions)
-
-    # plot_confusion_matrix
-    print("  Generating plot_confusion_matrix...")
-    try:
-        fig = analyzer.plot_confusion_matrix(k=1, rank_partition='val')
-        if fig:
-            save_figure(fig, "plot_confusion_matrix")
-    except Exception as e:
-        print(f"    ⚠ Skipped plot_confusion_matrix: {e}")
+    dataset = DatasetConfigs(str(SAMPLE_DATA / "classification"))
+    result = run_pipeline(pipeline, "ClassificationCharts", "classification", dataset)
+    analyzer = PredictionAnalyzer(result.predictions)
+    save_figure(analyzer.plot_confusion_matrix(k=1, rank_partition="val"), "plot_confusion_matrix")
 
 # =============================================================================
 # SECTION 7: SHAP Charts
@@ -398,13 +292,6 @@ def generate_shap_charts():
     print("GENERATING SHAP CHARTS")
     print("=" * 60)
 
-    try:
-        import shap
-        print("  SHAP library available")
-    except ImportError:
-        print("  ⚠ SHAP not available, skipping SHAP charts")
-        return
-
     # Train a model for SHAP
     pipeline = [
         StandardNormalVariate(),
@@ -412,59 +299,19 @@ def generate_shap_charts():
         {"model": PLSRegression(n_components=10)},
     ]
 
-    runner = PipelineRunner(
-        verbose=0,
-        plots_visible=False,
-        save_artifacts=True,
-        workspace_path=str(WORKSPACE_DIR / "shap"),
+    result = run_pipeline(pipeline, "ShapExample", "shap")
+
+    # Explain the captured REFIT on the original held-out spectra.
+    holdout = DatasetConfigs({"test_x": str(DATA_WITH_WAVELENGTHS / "Xtest.csv")})
+    explanation = nirs4all.explain(
+        result, holdout, n_samples=50, explainer_type="auto",
+        visualizations=["spectral", "waterfall", "beeswarm"],
+        bin_size=10, bin_stride={"spectral": 5, "waterfall": 10, "beeswarm": 5},
+        bin_aggregation="sum", plots_visible=False,
+        output_dir=WORKSPACE_DIR / "shap" / "explanation",
     )
-
-    predictions, _ = runner.run(
-        PipelineConfigs(pipeline, "ShapExample"),
-        DatasetConfigs(str(DATA_WITH_WAVELENGTHS)),
-    )
-
-    # Get best prediction
-    best_prediction = predictions.top(n=1, rank_metric='rmse', rank_partition="val")[0]
-
-    # Run SHAP analysis
-    print("  Running SHAP analysis...")
-    shap_params = {
-        'n_samples': 50,
-        'explainer_type': 'auto',
-        'visualizations': ['spectral', 'waterfall', 'beeswarm'],
-        'bin_size': 10,
-        'bin_stride': 5,
-    }
-
-    try:
-        shap_results, output_dir = runner.explain(
-            best_prediction,
-            DatasetConfigs(str(DATA_WITH_WAVELENGTHS)),
-            shap_params=shap_params,
-            plots_visible=False
-        )
-
-        print(f"  SHAP output directory: {output_dir}")
-
-        # Copy generated images
-        if output_dir and Path(output_dir).exists():
-            for img_file in Path(output_dir).glob("*.png"):
-                name = img_file.stem.lower()
-                if "spectral" in name:
-                    shutil.copy(img_file, ASSETS_DIR / "shap_spectral.png")
-                    print("  ✓ Copied: shap_spectral.png")
-                elif "waterfall" in name:
-                    shutil.copy(img_file, ASSETS_DIR / "shap_waterfall.png")
-                    print("  ✓ Copied: shap_waterfall.png")
-                elif "beeswarm" in name:
-                    shutil.copy(img_file, ASSETS_DIR / "shap_beeswarm.png")
-                    print("  ✓ Copied: shap_beeswarm.png")
-
-    except Exception as e:
-        print(f"  ⚠ SHAP analysis failed: {e}")
-        import traceback
-        traceback.print_exc()
+    for kind in ("spectral", "waterfall", "beeswarm"):
+        shutil.copyfile(explanation.visualizations[kind], ASSETS_DIR / f"shap_{kind}.png")
 
 # =============================================================================
 # MAIN
@@ -477,25 +324,28 @@ def main():
     print(f"\nOutput directory: {ASSETS_DIR}")
     print(f"Data source: {DATA_WITH_WAVELENGTHS}")
 
-    # Generate all chart types
-    generate_basic_charts()
-    generate_multiple_preprocessing_chart()
-    generate_augmentation_charts()
-    generate_exclusion_charts()
-    generate_pipeline_diagram()
-    generate_prediction_analyzer_charts()
-    generate_classification_charts()
-    generate_shap_charts()
+    ASSETS_DIR.mkdir(parents=True, exist_ok=True)
+    WORKSPACE_DIR.mkdir(parents=True, exist_ok=True)
+    failed = False
+    for generate in (
+        generate_basic_charts,
+        generate_multiple_preprocessing_chart,
+        generate_augmentation_charts,
+        generate_exclusion_charts,
+        generate_pipeline_diagram,
+        generate_prediction_analyzer_charts,
+        generate_classification_charts,
+        generate_shap_charts,
+    ):
+        try:
+            generate()
+        except Exception as error:
+            print(f"{generate.__name__} failed: {error}", file=sys.stderr)
+            failed = True
 
-    print("\n" + "=" * 60)
-    print("COMPLETE!")
-    print("=" * 60)
-    print(f"\nGenerated images in: {ASSETS_DIR}")
-
-    # List generated files
-    print("\nGenerated files:")
-    for f in sorted(ASSETS_DIR.glob("*.png")):
-        print(f"  - {f.name}")
+    print(f"\nDocumentation images directory: {ASSETS_DIR}")
+    print(f"DAG chart reports directory: {WORKSPACE_DIR}")
+    return int(failed)
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

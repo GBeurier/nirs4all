@@ -2,8 +2,8 @@
 Generate All In-Pipeline Charts
 ===============================
 
-This example generates samples of ALL in-pipeline chart types available in nirs4all.
-It is designed to showcase the visualization capabilities for documentation purposes.
+Generate the available DAG-ML chart reports for these documentation recipes.
+Unavailable charts are reported after all requested sections have been attempted.
 
 Charts generated:
 1. Spectra charts (chart_2d, chart_3d)
@@ -28,18 +28,48 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 # Third-party imports
 from n4m.roles import FirstDerivative
 from sklearn.cross_decomposition import PLSRegression
+from sklearn.dummy import DummyRegressor
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.model_selection import ShuffleSplit, StratifiedKFold
 
 # NIRS4All imports
+import nirs4all
 from nirs4all.data import DatasetConfigs
 from nirs4all.operators.transforms import StandardNormalVariate
-from nirs4all.pipeline import PipelineConfigs, PipelineRunner
 
 # Configuration
 OUTPUT_DIR = Path(__file__).parent.parent / "workspace" / "examples_output" / "all_charts"
 REGRESSION_DATA = Path(__file__).parent.parent / "sample_data" / "regression"
 CLASSIFICATION_DATA = Path(__file__).parent.parent / "sample_data" / "classification"
+
+def run_charts(pipeline, dataset, name, directory):
+    result = nirs4all.run(
+        pipeline, dataset, engine="dag-ml", name=name,
+        plots_visible=False, save_artifacts=True, save_charts=True,
+        workspace_path=OUTPUT_DIR / directory, verbose=1,
+    )
+    reports = [report for dataset in result.per_dataset.values() for report in dataset["chart_reports"]]
+    if not reports:
+        raise RuntimeError(f"No DAG chart reports produced for {name}")
+    for report in reports:
+        print(f"  {report}")
+    return result.predictions
+
+
+def exclusion_chart_inputs(dataset_path, fraction):
+    """Prepare the original SNV stage for an exclusion-only report."""
+    dataset = DatasetConfigs(str(dataset_path)).get_dataset_at(0)
+    train = dataset.x({"partition": "train"}, layout="2d")
+    spectra = dataset.x({}, layout="2d")
+    # SNV uses each row's own statistics. Keep the existing observation,
+    # target, partition, and wavelength metadata alongside the scaled data.
+    dataset.replace_features(["raw"], StandardNormalVariate().fit(train).transform(spectra), ["snv"], source=0)
+    exclusion = {
+        "exclude": roles.XOutlierFilter(method="isolation_forest", contamination=fraction, seed=42),
+        "cascade_to_augmented": True,
+    }
+    return dataset, exclusion
+
 
 def run_regression_charts():
     """Generate charts for regression task."""
@@ -62,8 +92,6 @@ def run_regression_charts():
         # ============================================
         StandardNormalVariate(),
         FirstDerivative(),
-        "chart_2d",                          # 2D spectra (after preprocessing)
-        "spectral_distribution",             # Envelope (after preprocessing)
 
         # ============================================
         # SECTION 3: Augmentation
@@ -84,7 +112,7 @@ def run_regression_charts():
         ShuffleSplit(n_splits=5, test_size=0.2, random_state=42),
         "fold_chart",                        # Fold distribution (y-colored)
         "y_chart",                           # Y histogram per fold
-        "spectral_distribution",             # Envelope per fold
+        "spectral_distribution",             # Observed spectra per fold
 
         # ============================================
         # SECTION 5: Model
@@ -92,20 +120,14 @@ def run_regression_charts():
         {"model": PLSRegression(n_components=10)},
     ]
 
-    runner = PipelineRunner(
-        verbose=1,
-        plots_visible=False,
-        save_artifacts=True,
-        workspace_path=str(OUTPUT_DIR / "regression"),
-    )
-
-    predictions, per_dataset = runner.run(
-        PipelineConfigs(pipeline, "AllChartsRegression"),
-        DatasetConfigs(str(REGRESSION_DATA)),
-    )
-
-    print(f"Regression charts saved to: {OUTPUT_DIR / 'regression'}")
+    dataset = DatasetConfigs(str(REGRESSION_DATA))
+    predictions = run_charts(pipeline, dataset, "AllChartsRegression", "regression")
+    # Capture the fixed, row-local prefix separately. The complete augmentation
+    # run cannot publish charts at this intermediate stage.
+    prefix = [StandardNormalVariate(), FirstDerivative(), "chart_2d", "spectral_distribution", DummyRegressor()]
+    run_charts(prefix, dataset, "RegressionBeforeAugmentation", "regression_before_augmentation")
     return predictions
+
 
 def run_classification_charts():
     """Generate charts for classification task."""
@@ -134,31 +156,22 @@ def run_classification_charts():
         {"model": RandomForestClassifier(n_estimators=50, random_state=42)},
     ]
 
-    runner = PipelineRunner(
-        verbose=1,
-        plots_visible=False,
-        save_artifacts=True,
-        workspace_path=str(OUTPUT_DIR / "classification"),
-    )
+    return run_charts(pipeline, DatasetConfigs(str(CLASSIFICATION_DATA)), "AllChartsClassification", "classification")
 
-    predictions, per_dataset = runner.run(
-        PipelineConfigs(pipeline, "AllChartsClassification"),
-        DatasetConfigs(str(CLASSIFICATION_DATA)),
-    )
-
-    print(f"Classification charts saved to: {OUTPUT_DIR / 'classification'}")
-    return predictions
 
 def run_exclusion_charts():
     """Visualize training exclusions separately from fold-local model fitting."""
     for color, fraction in [("status", 0.05), ("y", 0.1)]:
+        dataset, exclusion = exclusion_chart_inputs(REGRESSION_DATA, fraction)
         pipeline = [
-            StandardNormalVariate(),
-            {"exclude": roles.XOutlierFilter(method="isolation_forest", contamination=fraction, seed=42)},
+            exclusion,
             {"exclusion_chart": {"color_by": color, "n_components": 2}},
+            # The public DAG run needs a terminal model. The chart uses the
+            # training exclusion snapshot and never consumes model predictions.
+            DummyRegressor(),
         ]
-        runner = PipelineRunner(plots_visible=False, save_artifacts=True, workspace_path=str(OUTPUT_DIR / "exclusions"))
-        runner.run(PipelineConfigs(pipeline, "ExclusionCharts"), DatasetConfigs(str(REGRESSION_DATA)))
+        run_charts(pipeline, dataset, "ExclusionCharts", "exclusions")
+
 
 def run_chart_options_demo():
     """Demonstrate chart options (dict syntax)."""
@@ -187,20 +200,8 @@ def run_chart_options_demo():
         {"model": PLSRegression(n_components=8)},
     ]
 
-    runner = PipelineRunner(
-        verbose=1,
-        plots_visible=False,
-        save_artifacts=True,
-        workspace_path=str(OUTPUT_DIR / "options_demo"),
-    )
+    return run_charts(pipeline, DatasetConfigs(str(REGRESSION_DATA)), "ChartOptionsDemo", "options_demo")
 
-    predictions, per_dataset = runner.run(
-        PipelineConfigs(pipeline, "ChartOptionsDemo"),
-        DatasetConfigs(str(REGRESSION_DATA)),
-    )
-
-    print(f"Options demo charts saved to: {OUTPUT_DIR / 'options_demo'}")
-    return predictions
 
 def main():
     """Run all chart generation examples."""
@@ -211,25 +212,16 @@ def main():
     # Ensure output directory exists
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 
-    # Generate all chart types
-    run_regression_charts()
-    run_classification_charts()
-    run_chart_options_demo()
-    run_exclusion_charts()
+    failed = False
+    for generate in (run_regression_charts, run_classification_charts, run_chart_options_demo, run_exclusion_charts):
+        try:
+            generate()
+        except Exception as error:
+            print(f"{generate.__name__} failed: {error}", file=sys.stderr)
+            failed = True
 
-    print("\n" + "=" * 60)
-    print("COMPLETE!")
-    print("=" * 60)
-    print(f"\nAll charts saved to: {OUTPUT_DIR}")
-    print("\nGenerated chart types:")
-    print("  - chart_2d: 2D spectra visualization")
-    print("  - chart_3d: 3D spectra visualization")
-    print("  - spectral_distribution: Envelope plots (min/max/mean/IQR)")
-    print("  - fold_chart: CV fold distribution")
-    print("  - y_chart: Target value histograms")
-    print("  - augment_chart: Augmentation overlay")
-    print("  - augment_details_chart: Augmentation details grid")
-    print("  - exclusion_chart: Excluded samples PCA scatter")
+    print(f"\nDAG chart reports directory: {OUTPUT_DIR}")
+    return int(failed)
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

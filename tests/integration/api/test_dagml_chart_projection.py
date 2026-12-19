@@ -1,6 +1,7 @@
 """Charts present captured native state without changing fits or hiding data."""
 
 import csv
+import json
 from pathlib import Path
 
 import numpy as np
@@ -83,6 +84,129 @@ def test_visible_only_chart_keeps_text_alternative_without_saving(tmp_path, monk
     assert result._dagml_score_set is not None
     assert not (tmp_path / "charts").exists()
     plt.close("all")
+
+
+def test_mixed_charts_preserve_each_refit_transform_and_its_precision(tmp_path, monkeypatch):
+    from sklearn.preprocessing import MinMaxScaler
+
+    import nirs4all
+
+    rng = np.random.default_rng(998)
+    x = rng.normal(size=(24, 13)).astype(np.float32)
+    y = x @ np.arange(1.0, 14.0)
+    forbid_pipeline_runner(monkeypatch)
+    result = nirs4all.run(
+        [MinMaxScaler(), "chart_2d", roles.FirstDerivative(), "chart_2d", KFold(3), Ridge()],
+        (x, y), engine="dag-ml", workspace_path=tmp_path, save_charts=True, save_artifacts=False, verbose=0,
+    )
+    assert result.execution_lane == "mixed"
+
+    scaled = MinMaxScaler().fit_transform(x.astype(np.float64))
+    differentiated = roles.FirstDerivative().fit_transform(scaled)
+    reports = [Path(path) for item in result.per_dataset.values() for path in item["chart_reports"]]
+    for report, expected in zip(reports, (scaled, differentiated), strict=True):
+        assert report.with_suffix(".png").is_file()
+        assert np.any(expected != expected.astype(np.float32))
+        with report.with_suffix(".csv").open() as stream:
+            values = {
+                (int(row["sample_index"]), int(row["feature_index"])): float(row["value"])
+                for row in csv.DictReader(stream)
+            }
+        actual = np.asarray([[values[sample, feature] for feature in range(x.shape[1])] for sample in range(len(x))])
+        np.testing.assert_array_equal(actual, expected)
+
+
+def test_augmented_fold_envelope_maps_compact_rows_by_id_and_preserves_wavelengths(tmp_path, monkeypatch):
+    import nirs4all
+    from nirs4all.controllers.charts.spectral_distribution import SpectralDistributionController
+    from nirs4all.data import SpectroDataset
+    from nirs4all.utils.header_units import get_axis_label
+
+    x = np.arange(120, dtype=np.float32).reshape(24, 5)
+    wavelengths = [8450.0, 8175.0, 7930.0, 7625.0, 7200.0]
+    headers = [str(value) for value in wavelengths]
+    dataset = SpectroDataset("compact_chart")
+    # Store test rows first so the train-only chart has nonzero absolute sample IDs.
+    for partition, values in (("test", x[:3]), ("train", x[3:])):
+        dataset.add_samples(values, headers=headers, header_unit="cm-1", indexes={"partition": partition})
+        dataset.add_targets(values[:, 0])
+
+    panels = []
+    render = SpectralDistributionController._plot_spectral_distribution
+
+    def observe(self, axis, train, validation, coordinates, label, *args, **kwargs):
+        panels.append((train, validation, coordinates, label))
+        return render(self, axis, train, validation, coordinates, label, *args, **kwargs)
+
+    monkeypatch.setattr(SpectralDistributionController, "_plot_spectral_distribution", observe)
+    forbid_pipeline_runner(monkeypatch)
+    result = nirs4all.run(
+        [
+            {"sample_augmentation": {
+                "transformers": [roles.GaussianNoise(sigma=0.01)],
+                "count": 1, "selection": "all", "random_state": 42,
+            }},
+            KFold(3), "spectral_distribution", Ridge(),
+        ],
+        dataset, engine="dag-ml", workspace_path=tmp_path, save_charts=True, save_artifacts=False, verbose=0,
+    )
+    report, = [Path(path) for item in result.per_dataset.values() for path in item["chart_reports"]]
+    metadata = json.loads(report.with_suffix(".json").read_text())
+    assert metadata["feature_axis"] == {"label": get_axis_label("cm-1"), "values": wavelengths}
+    assert report.with_suffix(".png").is_file()
+    expected_groups = {}
+    for index, ((train, validation), panel) in enumerate(zip(KFold(3).split(x[3:]), panels, strict=True), start=1):
+        expected_groups[f"fold_{index}_train"] = (train + 3).tolist()
+        expected_groups[f"fold_{index}_validation"] = (validation + 3).tolist()
+        np.testing.assert_array_equal(panel[0], x[train + 3])
+        np.testing.assert_array_equal(panel[1], x[validation + 3])
+        np.testing.assert_array_equal(panel[2], wavelengths)
+        assert panel[3] == get_axis_label("cm-1")
+    assert metadata["plotted_groups"] == expected_groups
+    with report.with_suffix(".csv").open() as stream:
+        rows = list(csv.DictReader(stream))
+    assert {row["synthetic"] for row in rows} == {"False"}
+    assert {int(row["sample_index"]) for row in rows} == set(range(3, len(x)))
+    for row in rows:
+        sample = int(row["sample_index"])
+        assert float(row["value"]) == x[sample, int(row["feature_index"])]
+        assert set(row["plotted_in"].split("; ")) == {group for group, ids in expected_groups.items() if sample in ids}
+
+
+def test_spectral_envelope_distinguishes_kennard_stone_validation_and_external_test(tmp_path, monkeypatch):
+    import nirs4all
+    from nirs4all.controllers.charts.spectral_distribution import SpectralDistributionController
+
+    x = np.random.default_rng(411).normal(size=(24, 5)).astype(np.float32)
+    y = x[:, 0] + x[:, 1]
+    splitter = roles.KennardStone(test_size=0.25)
+    ((train, validation),) = splitter.split(x[:18])
+    panels = {}
+    render = SpectralDistributionController._plot_spectral_distribution
+
+    def observe(self, axis, left, right, coordinates, label, title, *args, **kwargs):
+        panels[title] = left, right
+        return render(self, axis, left, right, coordinates, label, title, *args, **kwargs)
+
+    monkeypatch.setattr(SpectralDistributionController, "_plot_spectral_distribution", observe)
+    forbid_pipeline_runner(monkeypatch)
+    result = nirs4all.run(
+        [splitter, "spectral_distribution", Ridge()],
+        (x, y, {"train": 18}), engine="dag-ml", workspace_path=tmp_path,
+        save_charts=True, save_artifacts=False, verbose=0,
+    )
+    report, = [Path(path) for item in result.per_dataset.values() for path in item["chart_reports"]]
+    groups = json.loads(report.with_suffix(".json").read_text())["plotted_groups"]
+    assert set(groups) == {"fold_1_train", "fold_1_validation", "train", "test"}
+    assert set(groups["fold_1_train"]) == set(train)
+    assert set(groups["fold_1_validation"]) == set(validation)
+    assert groups["train"] == list(range(18))
+    assert groups["test"] == list(range(18, 24))
+    assert set(panels) == {"Fold 1", "Test Partition"}
+    np.testing.assert_array_equal(panels["Fold 1"][0], x[groups["fold_1_train"]])
+    np.testing.assert_array_equal(panels["Fold 1"][1], x[groups["fold_1_validation"]])
+    np.testing.assert_array_equal(panels["Test Partition"][0], x[:18])
+    np.testing.assert_array_equal(panels["Test Partition"][1], x[18:])
 
 
 def test_target_chart_after_processing_uses_captured_target_transform(tmp_path):
