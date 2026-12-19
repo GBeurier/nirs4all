@@ -213,6 +213,49 @@ def _metadata_from_prediction_record(record: Mapping[str, Any]) -> dict[str, Any
     return metadata
 
 
+def _matching_sample_ids(*sources: Any) -> tuple[str, ...] | None:
+    """Reconcile physical row labels without converting positions into identities."""
+    ids = None
+    for source in sources:
+        if source is None:
+            continue
+        if isinstance(source, (str, bytes, Mapping, set, frozenset)):
+            raise ValueError("sample_ids must be an ordered sequence")
+        try:
+            labels = tuple(source)
+        except TypeError as exc:
+            raise ValueError("sample_ids must be an ordered sequence") from exc
+        if any(not isinstance(key, str) or not key or key.strip() != key or "\x00" in key for key in labels):
+            raise ValueError("sample_ids must contain canonical non-empty strings")
+        if ids is not None and labels != ids:
+            raise ValueError("sample_ids must match prediction identities in row order")
+        ids = labels
+    return ids
+
+
+def _metadata_sample_ids(metadata: Any) -> tuple[str, ...] | None:
+    """Read identity evidence from a native result or a stored prediction."""
+    if not isinstance(metadata, Mapping):
+        return None
+    return _matching_sample_ids(*(metadata.get(key) for key in ("sample_ids", "physical_sample_ids", "physical_sample_id")))
+
+
+def _prediction_row_ids(result: PredictResult) -> tuple[str, ...] | None:
+    """Resolve labels carried by native, conformal and workspace results."""
+    indices = result.sample_indices
+    # Conformal exports historically carry physical strings in sample_indices.
+    labels = indices if indices is not None and any(isinstance(i, str) for i in indices) else None
+    ids = _matching_sample_ids(
+        result.sample_ids,
+        labels,
+        _metadata_sample_ids(result.metadata),
+        _metadata_sample_ids(result.metadata.get("result_metadata")),
+    )
+    if ids is not None and len(ids) != len(result):
+        raise ValueError("sample_ids length must match predictions")
+    return ids
+
+
 def _predict_result_result_metadata(
     result: PredictResult,
     explicit: Mapping[str, Any] | None,

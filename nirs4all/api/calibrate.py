@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, Any, Literal, cast
 
 import numpy as np
 
-from nirs4all.api.result import PredictResult
+from nirs4all.api.result import PredictResult, _matching_sample_ids, _metadata_sample_ids, _prediction_row_ids
 from nirs4all.data.config import DatasetConfigs
 from nirs4all.data.dataset import SpectroDataset
 from nirs4all.pipeline.dagml.conformal_contracts import (
@@ -313,7 +313,7 @@ def calibrate(
         if extracted.get("y_pred") is not None:
             y_pred_calibration = extracted["y_pred"]
         if extracted.get("sample_ids") is not None:
-            calibration_sample_ids = extracted["sample_ids"]
+            calibration_sample_ids = _matching_sample_ids(calibration_sample_ids, extracted["sample_ids"])
         if extracted.get("groups") is not None:
             calibration_groups = extracted["groups"]
         if extracted.get("metadata") is not None:
@@ -341,6 +341,12 @@ def calibrate(
     if missing:
         raise Nirs4AllCalibrationNotImplementedError(spec)
 
+    metadata_ids = _metadata_sample_ids(calibration_metadata)
+    if metadata_ids is not None:
+        calibration_sample_ids = _matching_sample_ids(calibration_sample_ids, metadata_ids)
+    output_ids = _matching_sample_ids(_metadata_sample_ids(prediction_metadata), _metadata_sample_ids(result_metadata))
+    if output_ids is not None:
+        prediction_sample_ids = _matching_sample_ids(prediction_sample_ids, output_ids)
     result = calibrate_replayed_predictions(
         y_true_calibration=y_true,
         y_pred_calibration=y_pred_calibration,
@@ -471,6 +477,7 @@ def predict_calibrated(
     source = load_calibrated_result(str(calibrated)) if isinstance(calibrated, (str, Path)) else calibrated
     predictions = _as_1d_float_array(y_pred, "y_pred")
     sample_ids = _normalize_prediction_sample_ids(prediction_sample_ids, predictions.size)
+    _matching_sample_ids(sample_ids, _metadata_sample_ids(result_metadata))
     calibration_replay_source = source.calibration_replay_source
     metadata = _strict_json_mapping(result_metadata, "predict_calibrated.result_metadata")
     if calibration_replay_source is not None:
@@ -497,14 +504,24 @@ def conformal_metrics(
     calibrated: CalibratedRunResult | PredictResult | str | Path,
     *,
     y_true: Any,
+    sample_ids: Any | None = None,
 ) -> dict[float, ConformalMetricSet]:
-    """Compute observed coverage, widths and interval scores for conformal predictions."""
+    """Score conformal predictions against observations in prediction order.
+
+    Pass the physical ``sample_ids`` alongside ``y_true`` to check the exact row
+    order before scoring. Without them the observations are positional.
+    """
 
     if isinstance(calibrated, PredictResult):
         if not calibrated.intervals:
             raise ValueError("PredictResult does not contain conformal intervals")
         from nirs4all.pipeline.dagml.conformal_contracts import CalibratedPredictionBlock
 
+        if sample_ids is not None:
+            expected = _prediction_row_ids(calibrated)
+            if expected is None:
+                raise ValueError("PredictResult lacks physical sample_ids for truth alignment")
+            _matching_sample_ids(expected, _normalize_prediction_sample_ids(sample_ids, len(calibrated)))
         return evaluate_conformal_prediction(
             y_true=y_true,
             prediction=CalibratedPredictionBlock(
@@ -513,6 +530,8 @@ def conformal_metrics(
             ),
         )
     source = load_calibrated_result(str(calibrated)) if isinstance(calibrated, (str, Path)) else calibrated
+    if sample_ids is not None:
+        _matching_sample_ids(source.sample_ids, sample_ids)
     return source.metrics(y_true)
 
 
@@ -525,7 +544,7 @@ def _extract_calibration_data(calibration_data: Any, spec: ConformalCalibrationS
         return {
             "calibration_replay_source": _calibration_replay_source("predict_result"),
             "y_pred": calibration_data.y_pred,
-            "sample_ids": calibration_data.sample_indices,
+            "sample_ids": _prediction_row_ids(calibration_data),
         }
     if isinstance(calibration_data, tuple):
         return _extract_tuple_calibration_data(calibration_data)
@@ -566,7 +585,7 @@ def _extract_replayed_array_calibration_data(calibration_data: Mapping[str, Any]
         "replayed-array calibration_data",
     )
     if sample_ids is None:
-        sample_ids = _extract_calibration_sample_ids_from_metadata(metadata)
+        sample_ids = _metadata_sample_ids(metadata)
     if not ("y_true" in calibration_data and y_pred is not None):
         accepted = {
             "calibration_groups",
@@ -650,17 +669,16 @@ def _extract_dataset_backed_calibration_data(
         ("sample_ids", "calibration_sample_ids", "prediction_sample_ids", "physical_sample_ids"),
         "Dataset-backed calibration_data",
     )
-    if sample_ids is None:
-        sample_id_column = _first_present(calibration_data, "sample_id_column", "physical_sample_id_column")
-        if sample_id_column is not None:
-            sample_ids = spectro.metadata_column(
-                _canonical_non_empty_string(
-                    sample_id_column,
-                    "Dataset-backed calibration_data.sample_id_column",
-                ),
-                selector_dict,
-                include_augmented=include_augmented,
-            )
+    sample_id_column = _single_mapping_alias_value(
+        calibration_data, "sample_id_column", ("sample_id_column", "physical_sample_id_column"), "Dataset-backed calibration_data"
+    )
+    if sample_id_column is not None:
+        column_ids = spectro.metadata_column(
+            _canonical_non_empty_string(sample_id_column, "Dataset-backed calibration_data.sample_id_column"),
+            selector_dict,
+            include_augmented=include_augmented,
+        )
+        sample_ids = _matching_sample_ids(sample_ids, column_ids)
     if sample_ids is None:
         raise ValueError("Dataset-backed calibration_data requires sample_ids or sample_id_column")
 
@@ -812,6 +830,9 @@ def _extract_dataset_backed_calibration_data(
             predictor_chain_id=predictor_chain_id,
             workspace_path=str(calibration_data["workspace_path"]) if calibration_data.get("workspace_path") is not None else None,
         )
+    if isinstance(calibration_predictions, PredictResult):
+        _matching_sample_ids(sample_ids, _prediction_row_ids(calibration_predictions))
+        calibration_predictions = calibration_predictions.y_pred
     if calibration_predictions is not None and replay_source is None:
         replay_source = _calibration_replay_source("dataset_y_pred", dataset_backed=True)
 
@@ -981,8 +1002,7 @@ def _predict_with_public_predict(
         kwargs["chain_id"] = chain_id
     else:
         kwargs["model"] = model
-    result = predict(**kwargs)
-    return result.y_pred
+    return predict(**kwargs)
 
 
 def _coerce_predictor_result_model(predictor_result: Any) -> Any:
@@ -1096,16 +1116,6 @@ def _single_mapping_alias_value(mapping: Mapping[str, Any], canonical: str, alia
         names = ", ".join(alias for alias, _value in present)
         raise ValueError(f"{label} accepts only one alias for {canonical}; got {names}")
     return present[0][1]
-
-
-def _extract_calibration_sample_ids_from_metadata(metadata: Any) -> Any:
-    """Extract physical sample ids from prediction metadata when present."""
-
-    if isinstance(metadata, Mapping):
-        for key in ("physical_sample_id", "physical_sample_ids", "sample_ids"):
-            if metadata.get(key) is not None:
-                return metadata[key]
-    return None
 
 
 def _as_1d_float_array(value: Any, label: str) -> np.ndarray:

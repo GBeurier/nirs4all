@@ -1342,6 +1342,62 @@ def test_public_calibrate_accepts_predict_result_when_truth_is_explicit() -> Non
     np.testing.assert_allclose(result.prediction.interval(0.8).upper, [10.4])
 
 
+@pytest.mark.parametrize("source", ["labels", "native_metadata", "stored_metadata"])
+def test_calibration_keeps_physical_ids_separate_from_positions(source: str) -> None:
+    ids = ["c1", "c2", "c3", "c4"]
+    result = PredictResult(y_pred=np.array([0.9, 2.2, 2.6, 4.3]), sample_indices=np.array([7, 2, 4, 0]))
+    if source == "labels":
+        result.sample_ids = ids
+    elif source == "native_metadata":
+        result.metadata = {"sample_ids": ids}
+    else:
+        result.metadata = {"result_metadata": {"sample_ids": ids}}
+
+    def calibrate(target, **extra):
+        return nirs4all.calibrate(result, y_true=[1, 2, 3, 4], y_pred=[10.0], prediction_sample_ids=[target], coverage=0.8, **extra)
+
+    assert calibrate("p1").artifact.calibration_cohort.sample_ids == tuple(ids)
+    with pytest.raises(ValueError, match="disjoint|overlap"):
+        calibrate("c1")
+    with pytest.raises(ValueError, match="sample_ids must match"):
+        calibrate("c1", calibration_sample_ids=["a", "b", "c", "d"])
+    result.sample_ids = ids
+    result.metadata = {"sample_ids": ids[::-1]}
+    with pytest.raises(ValueError, match="sample_ids must match"):
+        calibrate("p1")
+
+
+@pytest.mark.parametrize("source", ["predictor", "predictor_bundle"])
+def test_calibration_checks_predictor_rows_before_computing_residuals(source, monkeypatch) -> None:
+    ids = ["c1", "c2", "c3", "c4"]
+    prediction = PredictResult(y_pred=np.asarray([0.1, 0.8, 2.4, 2.7]), sample_ids=ids)
+
+    class Predictor:
+        def predict(self, X):
+            return prediction
+
+    monkeypatch.setattr(importlib.import_module("nirs4all.api.predict"), "predict", lambda **kwargs: prediction)
+    data = {
+        "dataset": _make_calibration_spectro_dataset(),
+        "selector": {"partition": "calibration"},
+        "sample_id_column": "sample_id",
+        source: Predictor() if source == "predictor" else "model.n4a",
+    }
+
+    def calibrate():
+        return nirs4all.calibrate(data, y_pred=[10.0], prediction_sample_ids=["p1"], coverage=0.8)
+
+    np.testing.assert_allclose(calibrate().prediction.interval(0.8).upper, [10.4])
+    prediction.y_pred = prediction.y_pred[::-1]
+    for wrong in (ids[::-1], ["p1", *ids[1:]], ["c2", *ids[1:]]):
+        prediction.sample_ids = wrong
+        with pytest.raises(ValueError, match="sample_ids must match"):
+            calibrate()
+    data["sample_ids"] = prediction.sample_ids = ids[::-1]
+    with pytest.raises(ValueError, match="sample_ids must match"):
+        calibrate()
+
+
 def test_public_calibrate_rejects_prediction_dict_without_physical_sample_ids() -> None:
     with pytest.raises(Nirs4AllCalibrationNotImplementedError, match="already replayed arrays"):
         nirs4all.calibrate(
@@ -1841,6 +1897,16 @@ def test_public_conformal_metrics_accepts_calibrated_result_path_and_predict_res
     assert from_result[0.8].mean_interval_score == pytest.approx(3.8)
     assert from_path[0.8].to_dict() == from_result[0.8].to_dict()
     assert from_predict[0.8].to_dict() == from_result[0.8].to_dict()
+    for source in (calibrated, bundle_path, predict_result):
+        checked = nirs4all.conformal_metrics(source, y_true=[10.1, 21.0], sample_ids=["p1", "p2"])
+        assert checked[0.8].to_dict() == from_result[0.8].to_dict()
+        with pytest.raises(ValueError, match="sample_ids must match"):
+            nirs4all.conformal_metrics(source, y_true=[21.0, 10.1], sample_ids=["p2", "p1"])
+    with pytest.raises(ValueError, match="sample_ids must match"):
+        nirs4all.predict(model=calibrated, data={"y_pred": [10.0], "sample_ids": ["c1"], "prediction_sample_ids": ["p1"]})
+    predict_result.sample_indices = np.arange(2)
+    with pytest.raises(ValueError, match="lacks physical sample_ids"):
+        nirs4all.conformal_metrics(predict_result, y_true=[10.1, 21.0], sample_ids=["0", "1"])
 
 
 def test_public_conformal_metrics_rejects_predict_result_without_intervals() -> None:

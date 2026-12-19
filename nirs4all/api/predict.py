@@ -645,7 +645,7 @@ def _predict_from_calibrated_replayed_arrays(
 
         calibrated_model = load_conformal_result_archive(model, source=source)
 
-    sample_ids = data.get("prediction_sample_ids", data.get("sample_ids"))
+    sample_ids = _extract_prediction_sample_ids(data)
     result_metadata = data.get("metadata") if isinstance(data.get("metadata"), Mapping) else None
     result = predict_calibrated(
         calibrated_model,
@@ -707,8 +707,10 @@ def _record_selected_conformal_coverages(metadata: dict[str, Any], selected_cove
 def _extract_prediction_sample_ids(data: DataSpec) -> Any:
     """Extract explicit physical sample ids for conformal prediction output."""
 
+    from nirs4all.api.result import _matching_sample_ids
+
     if isinstance(data, Mapping):
-        sample_ids = data.get("prediction_sample_ids", data.get("sample_ids"))
+        sample_ids = _matching_sample_ids(data.get("prediction_sample_ids"), data.get("sample_ids"))
         if sample_ids is not None:
             return sample_ids
     raise ValueError("conformal bundle prediction requires explicit physical sample ids: pass data={'X': X_new, 'sample_ids': [...]} or data={'y_pred': ..., 'sample_ids': [...]}")
