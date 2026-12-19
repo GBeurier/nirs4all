@@ -2,23 +2,26 @@
 
 from __future__ import annotations
 
+import copy
 from pathlib import Path
 from typing import Any
 
 from nirs4all.api.result import RunResult, _DagmlExportedModel, _DagmlNativeStackingModel
+from nirs4all.controllers.data.sample_augmentation import _augmentation_is_leakage_free
 from nirs4all.pipeline.dagml_bridge import _META_MODEL_CONTROLLER_ID, _META_MODEL_REF, _json_safe_params, _qualname, controller_manifests
 
 from .cli_runner import data_bindings_for_nodes, split_invocation_for
-from .detect import _DUPLICATION_BRANCH_CONFIG_KEYS, _branch_local_meta_model_step, _duplication_branch_bodies
+from .dataset import _dataset_inputs
+from .detect import _DUPLICATION_BRANCH_CONFIG_KEYS, _branch_local_meta_model_step, _duplication_branch_bodies, _generation_kind, _is_augmentation_step
 from .envelope import build_envelope
 from .errors import DagMlUnsupported, _raise_run_failure
 from .exclude import _resolve_tags
-from .folds import _build_folds, _split_group_grain
+from .folds import _build_folds, _split_base_samples, _split_group_grain
 from .identity import mint_identity
-from .in_process_runner import run_cv_refit_bundle_router
+from .in_process_runner import _dagml_extension_loads, in_process_enabled, run_cv_refit_bundle_router
 from .native_results import _producer_node_from_artifact_id
 from .result import _scores_to_run_result
-from .run_paths import _canonical_branch, _canonical_branch_step, _stacking_inner_cv
+from .run_paths import _apply_sample_augmentation, _augmentation_grain, _augmentation_label, _canonical_branch, _canonical_branch_step, _stacking_inner_cv
 from .steps import _is_split_step, _split_pipeline
 
 
@@ -46,7 +49,9 @@ def run_mixed_merge(
 
     from nirs4all.pipeline.config.component_serialization import serialize_component
 
-    _, splitter = _split_pipeline(pipeline)
+    # Independent augmentation adds training observations only. Even a distance
+    # splitter after this step must operate on the original observations.
+    _, splitter = _split_pipeline([step for step in pipeline if not _is_augmentation_step(step)])
     steps = [step for step in pipeline if not _is_split_step(step)]
     if splitter is None or sum(_is_split_step(step) for step in pipeline) != 1 or len(steps) < 3 or task_type != "regression":
         raise DagMlUnsupported("Mixed stacking requires regression and one CV splitter")
@@ -83,16 +88,40 @@ def run_mixed_merge(
     if capacities is not None and (not isinstance(capacities, list) or len(capacities) != len(features)
                                    or any(type(n) is not int or n < 1 for n in capacities)):
         raise DagMlUnsupported("feature_widths requires one positive per-source width for each mixed feature branch")
-    identity = mint_identity(spectro)
     pool = list(spectro.index_column("sample", {"partition": "train"}))
+    prefix = steps[:index]
+    augmentation = next((step for step in steps if _is_augmentation_step(step)), None)
+    if augmentation is not None:
+        if len(prefix) != 1 or prefix[0] is not augmentation or set(augmentation) != {"sample_augmentation"} or meta:
+            raise DagMlUnsupported("Mixed stacking requires sample_augmentation alone on raw X before ordinary branches")
+        if not _augmentation_is_leakage_free(augmentation):
+            raise DagMlUnsupported("Mixed stacking requires independent sample_augmentation without balancing")
+        # A deterministic finetune declaration may already be a native grid.
+        if any(_generation_kind(body) != "none" for body in [*branches, [final]]):
+            raise DagMlUnsupported("Mixed stacking with sample_augmentation requires fixed models without HPO or generators")
+        if spectro.features_sources() != 1 or pool != _split_base_samples(spectro):
+            raise DagMlUnsupported("Mixed stacking with sample_augmentation requires one source and unmodified training rows")
+        prefix = []
     folds = _build_folds(splitter, spectro, pool, set())
     groups = _split_group_grain(splitter, spectro, pool)
-    prefix, tags = _resolve_tags(steps[:index], spectro, pool)
+    children: list[int] = []
+    labels = None
+    if augmentation is not None:
+        if groups:
+            raise DagMlUnsupported("Mixed stacking with sample_augmentation requires ungrouped samples")
+        spectro = copy.deepcopy(spectro)
+        _apply_sample_augmentation(augmentation, spectro)
+        children, labels = _augmentation_grain(spectro, _augmentation_label(augmentation))
+        if not in_process_enabled() or not _dagml_extension_loads():
+            dataset_path, dataset_pickle = _dataset_inputs(None, spectro, workdir)
+    # One post-materialization identity for the base FoldSet, origins, resolver and scores.
+    identity = mint_identity(spectro)
+    prefix, tags = _resolve_tags(prefix, spectro, pool)
     exclusions = [step for step in prefix if isinstance(step, dict) and "exclude" in step]
     if any(set(step) != {"exclude"} for step in exclusions):
         raise DagMlUnsupported("Mixed stacking supports only training-scope exclude declarations")
     prefix = [step for step in prefix if not (isinstance(step, dict) and "exclude" in step)]
-    envelope = build_envelope(spectro, identity, sample_ints=pool, group_by_sample=groups, tags_by_sample=tags)
+    envelope = build_envelope(spectro, identity, sample_ints=pool + children, augmentation_by_sample=labels, group_by_sample=groups, tags_by_sample=tags)
     split = split_invocation_for(identity, folds, n_splits=len(folds))
     if groups:
         split["fold_set"]["sample_groups"] = {identity.to_wire(sample): group for sample, group in groups.items()}
@@ -131,6 +160,11 @@ def run_mixed_merge(
     bound = [node["id"] for node in graph["nodes"] if node["kind"] in {"model", "transform"}
              and node.get("metadata", {}).get("controller_id") != _META_MODEL_CONTROLLER_ID]
     dsl["data_bindings"] = data_bindings_for_nodes(bound, envelope)
+    if augmentation is not None:
+        # Only producers train on children. The mixed join attests exactly one
+        # OOF row per base observation and no prediction for a synthetic child.
+        terminal, = [binding for binding in dsl["data_bindings"] if binding["node_id"] == target]
+        terminal["view_policy"] = {"include_augmented_train": False}
     outcome = run_cv_refit_bundle_router(
         dsl=dsl, envelope=envelope, graph=graph, dataset_path=dataset_path, workdir=workdir, dagml_cli=cli,
         venv_python=venv_python, selection_metric=metric, dataset_pickle=dataset_pickle, dataset=spectro, random_state=random_state, refit=refit,
