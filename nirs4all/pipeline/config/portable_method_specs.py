@@ -39,6 +39,13 @@ PORTABLE_METHOD_SPECS: dict[str, PortableMethodSpec] = {
 
 
 PORTABLE_ROLE_ALIASES = {
+    # Core's distance_splitter recipe identifiers resolve to Methods roles.
+    # The qualified class spellings are wire values, never Python imports.
+    "splitters.kennard_stone": "splitters.kennard_stone",
+    "nirs4all.operators.splitters.KennardStoneSplitter": "splitters.kennard_stone",
+    "nirs4all.operators.splitters.splitters.KennardStoneSplitter": "splitters.kennard_stone",
+    "n4m.SPXY": "splitters.spxy",
+    "splitters.spxy": "splitters.spxy",
     "n4m.AomChainScores": "aom_pop.aom_chain_scores",
     "n4m.LinearRidgeGrid": "aom_pop.linear_ridge_grid",
     "n4m.ComponentwiseBoosting": "models.ensembles.componentwise_boosting",

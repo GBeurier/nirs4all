@@ -51,6 +51,25 @@ def test_portable_alias_resolves_with_methods(alias: str, expected: str) -> None
     assert deserialize_component(alias).__class__.__name__ == expected
 
 
+@pytest.mark.parametrize(
+    ("name", "method"),
+    [
+        ("splitters.kennard_stone", "splitters.kennard_stone"),
+        ("nirs4all.operators.splitters.KennardStoneSplitter", "splitters.kennard_stone"),
+        ("nirs4all.operators.splitters.splitters.KennardStoneSplitter", "splitters.kennard_stone"),
+        ("n4m.SPXY", "splitters.spxy"),
+        ("splitters.spxy", "splitters.spxy"),
+    ],
+)
+def test_core_splitter_ids_round_trip_as_methods_roles(name: str, method: str) -> None:
+    params = {"test_size": 0.3}
+    split = deserialize_component({"class": name, "params": params}, strict_imports=True)
+    canonical = deserialize_component({"class": "n4m:" + method, "params": params}, strict_imports=True)
+    assert type(split) is type(canonical)
+    assert split.get_params()["test_size"] == params["test_size"]
+    assert serialize_component(split) == serialize_component(canonical)
+
+
 def test_portable_pls_preserves_native_r_scaling_defaults() -> None:
     default = StepParser().parse({"model": {"class": "n4m.PLS", "params": {"n_components": 3}}}).operator
     override = StepParser().parse(
