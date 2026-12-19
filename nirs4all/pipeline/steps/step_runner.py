@@ -1,5 +1,5 @@
 """Step runner for executing individual pipeline steps."""
-from typing import Any, Optional
+from typing import TYPE_CHECKING, Any, Optional
 
 from nirs4all.core.logging import get_logger
 from nirs4all.data.dataset import SpectroDataset
@@ -9,6 +9,10 @@ from nirs4all.pipeline.execution.result import ArtifactMeta, StepResult
 from nirs4all.pipeline.execution.step_artifacts import process_step_artifacts
 from nirs4all.pipeline.steps.parser import ParsedStep, StepParser, StepType
 from nirs4all.pipeline.steps.router import ControllerRouter
+
+if TYPE_CHECKING:
+    from nirs4all.controllers.controller import OperatorController
+    from nirs4all.pipeline.execution.preprocessing import PreprocessingReplay
 
 logger = get_logger(__name__)
 
@@ -167,10 +171,6 @@ class StepRunner:
             )
             return StepResult(updated_context=context, artifacts=[])
 
-        from nirs4all.pipeline.execution.fitted import prepare_fitted_input
-
-        fitted_input = prepare_fitted_input(dataset, context, runtime_context)
-
         # Update context with step metadata
         if parsed_step.keyword:
             context = context.with_metadata(keyword=parsed_step.keyword)
@@ -187,48 +187,9 @@ class StepRunner:
 
         # Execute controller
         try:
-            controller_result = controller.execute(
-                step_info=parsed_step,
-                dataset=dataset,
-                context=context,
-                runtime_context=runtime_context,
-                source=-1,
-                mode=self.mode,
-                loaded_binaries=loaded_binaries,
-                prediction_store=prediction_store
+            updated_context, output_data = self._execute_controller(
+                controller, parsed_step, dataset, context, runtime_context, loaded_binaries, prediction_store, replay,
             )
-
-            # Controllers return either (context, artifacts) or (context, StepOutput)
-            if not isinstance(controller_result, tuple) or len(controller_result) != 2:
-                raise RuntimeError(
-                    "Controller returned an invalid result format. "
-                    "Expected (context, artifacts|StepOutput)."
-                )
-
-            updated_context, output_data = controller_result
-
-            # Tuple producers must register while their own branch/substep trace
-            # is active, before an enclosing controller completes its trace.
-            if isinstance(output_data, list) and any(isinstance(a, tuple) and len(a) >= 2 for a in output_data):
-                output_data = process_step_artifacts(
-                    output_data,
-                    step_number=runtime_context.step_number,
-                    save_artifacts=runtime_context.save_artifacts,
-                    runtime_context=runtime_context,
-                    context=updated_context,
-                    replay=replay,
-                )
-
-            if fitted_input is not None:
-                from nirs4all.controllers.models.base_model import BaseModelController
-                from nirs4all.controllers.models.meta_model import MetaModelController
-                from nirs4all.pipeline.execution.fitted import capture_fitted_step
-
-                capture_fitted_step(
-                    step, dataset, context, updated_context, runtime_context,
-                    prediction_store, output_data, fitted_input, replay,
-                    is_model=isinstance(controller, BaseModelController), is_meta=isinstance(controller, MetaModelController),
-                )
 
             # Log shape changes
             shape_after = (dataset.num_samples, dataset.num_features)
@@ -258,6 +219,51 @@ class StepRunner:
         finally:
             # Reset ephemeral metadata flags to prevent leakage between steps
             context.metadata.reset_ephemeral_flags()
+
+    def _execute_controller(
+        self,
+        controller: "OperatorController",
+        parsed_step: ParsedStep,
+        dataset: SpectroDataset,
+        context: ExecutionContext,
+        runtime_context: Any,
+        loaded_binaries: list[tuple[str, Any]] | None,
+        prediction_store: Predictions | None,
+        replay: "PreprocessingReplay | None",
+    ) -> tuple[ExecutionContext, Any]:
+        """Run the routed controller and register artifacts in its active trace."""
+        controller_result = controller.execute(
+            step_info=parsed_step,
+            dataset=dataset,
+            context=context,
+            runtime_context=runtime_context,
+            source=-1,
+            mode=self.mode,
+            loaded_binaries=loaded_binaries,
+            prediction_store=prediction_store
+        )
+
+        # Controllers return either (context, artifacts) or (context, StepOutput)
+        if not isinstance(controller_result, tuple) or len(controller_result) != 2:
+            raise RuntimeError(
+                "Controller returned an invalid result format. "
+                "Expected (context, artifacts|StepOutput)."
+            )
+
+        updated_context, output_data = controller_result
+
+        # Tuple producers must register while their own branch/substep trace
+        # is active, before an enclosing controller completes its trace.
+        if isinstance(output_data, list) and any(isinstance(a, tuple) and len(a) >= 2 for a in output_data):
+            output_data = process_step_artifacts(
+                output_data,
+                step_number=runtime_context.step_number,
+                save_artifacts=runtime_context.save_artifacts,
+                runtime_context=runtime_context,
+                context=updated_context,
+                replay=replay,
+            )
+        return updated_context, output_data
 
     def _subpipeline_contains_model(self, substeps: list) -> bool:
         """Check if a subpipeline contains any model substeps.

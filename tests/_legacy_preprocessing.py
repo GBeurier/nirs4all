@@ -8,6 +8,7 @@ from typing import Any, cast
 
 import numpy as np
 
+from nirs4all.controllers.controller import OperatorController
 from nirs4all.data.dataset import SpectroDataset
 from nirs4all.data.predictions import Predictions
 from nirs4all.data.types import Layout
@@ -23,7 +24,7 @@ from nirs4all.pipeline.execution.fitted import prepare_fitted_input
 from nirs4all.pipeline.execution.preprocessing import PreprocessingReplay, feature_step
 from nirs4all.pipeline.execution.result import StepResult
 from nirs4all.pipeline.execution.step_artifacts import process_step_artifacts, unpack_step_artifact
-from nirs4all.pipeline.steps.parser import StepType
+from nirs4all.pipeline.steps.parser import ParsedStep, StepType
 from nirs4all.pipeline.steps.step_runner import StepRunner
 from tests._legacy_router import LegacyControllerRouter
 
@@ -394,3 +395,31 @@ class LegacyStepRunner(StepRunner):
         finally:
             if is_container:
                 runtime_context._cv_container = previous_container
+
+    def _execute_controller(
+        self,
+        controller: OperatorController,
+        parsed_step: ParsedStep,
+        dataset: SpectroDataset,
+        context: ExecutionContext,
+        runtime_context: Any,
+        loaded_binaries: list[tuple[str, Any]] | None,
+        prediction_store: Predictions | None,
+        replay: PreprocessingReplay | None,
+    ) -> tuple[ExecutionContext, Any]:
+        """Observe the complete output before StepRunner reduces it to a StepResult."""
+        from nirs4all.controllers.models.base_model import BaseModelController
+        from nirs4all.controllers.models.meta_model import MetaModelController
+        from nirs4all.pipeline.execution.fitted import capture_fitted_step
+
+        fitted_input = prepare_fitted_input(dataset, context, runtime_context)
+        updated_context, output = super()._execute_controller(
+            controller, parsed_step, dataset, context, runtime_context, loaded_binaries, prediction_store, replay,
+        )
+        if fitted_input is not None:
+            capture_fitted_step(
+                parsed_step.original_step, dataset, context, updated_context, runtime_context,
+                prediction_store, output, fitted_input, replay,
+                is_model=isinstance(controller, BaseModelController), is_meta=isinstance(controller, MetaModelController),
+            )
+        return updated_context, output
