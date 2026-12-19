@@ -21,7 +21,7 @@ from nirs4all.core.logging import get_logger
 
 if TYPE_CHECKING:
     from nirs4all.data.predictions import Predictions
-    from nirs4all.pipeline.execution.refit.model_selector import PerModelSelection
+    from tests._legacy_refit.model_selector import PerModelSelection
 
 logger = get_logger(__name__)
 
@@ -703,8 +703,8 @@ def extract_per_model_configs(
         suffices).
     """
     from nirs4all.pipeline.analysis.topology import analyze_topology
-    from nirs4all.pipeline.execution.refit.model_selector import PerModelSelection
     from nirs4all.pipeline.storage.workspace_store import _infer_metric_ascending
+    from tests._legacy_refit.model_selector import PerModelSelection
 
     pipelines_df = _list_pipelines_in_creation_order(
         store,

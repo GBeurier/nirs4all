@@ -10,7 +10,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from nirs4all.pipeline.config.context import ExecutionPhase
-from nirs4all.pipeline.execution.refit.executor import _inject_best_params
+from tests._legacy_refit.executor import _inject_best_params
 
 
 class TestRefitSkipsFinetuneGuard:

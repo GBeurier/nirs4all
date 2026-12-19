@@ -27,8 +27,8 @@ from nirs4all.pipeline.analysis.topology import _step_is_splitter
 from nirs4all.pipeline.config.component_serialization import deserialize_component
 from nirs4all.pipeline.config.context import ExecutionPhase, RuntimeContext
 from nirs4all.pipeline.config.refit_params import resolve_refit_params
-from nirs4all.pipeline.execution.refit.config_extractor import RefitConfig
 from nirs4all.pipeline.storage.store_schema import REFIT_CONTEXT_STANDALONE
+from tests._legacy_refit.config_extractor import RefitConfig
 
 logger = get_logger(__name__)
 

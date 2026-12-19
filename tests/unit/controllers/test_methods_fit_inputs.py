@@ -407,7 +407,7 @@ def test_aom_refit_keeps_shuffled_folds(role, policy) -> None:
 
     from nirs4all.controllers.splitters.split import CrossValidatorController
     from nirs4all.pipeline.execution.preprocessing import FoldPreprocessing
-    from nirs4all.pipeline.execution.refit.executor import _make_full_train_fold_step
+    from tests._legacy_refit.executor import _make_full_train_fold_step
 
     data = _fold_data()
     data.set_folds([])

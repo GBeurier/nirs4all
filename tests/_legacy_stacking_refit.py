@@ -32,14 +32,14 @@ from nirs4all.core.metrics import infer_ascending as _infer_ascending_for_metric
 from nirs4all.pipeline.analysis.topology import PipelineTopology
 from nirs4all.pipeline.config.component_serialization import deserialize_component, serialize_component
 from nirs4all.pipeline.config.context import ExecutionPhase, RuntimeContext
-from nirs4all.pipeline.execution.refit.config_extractor import RefitConfig
-from nirs4all.pipeline.execution.refit.executor import (
+from nirs4all.pipeline.storage.store_schema import REFIT_CONTEXT_STACKING
+from tests._legacy_refit.config_extractor import RefitConfig
+from tests._legacy_refit.executor import (
     RefitResult,
     _FullTrainFoldSplitter,
     _inject_best_params,
     _step_is_splitter,
 )
-from nirs4all.pipeline.storage.store_schema import REFIT_CONTEXT_STACKING
 
 logger = get_logger(__name__)
 
@@ -1474,7 +1474,7 @@ def execute_separation_refit(
     Returns:
         A :class:`RefitResult` summarizing the refit outcome.
     """
-    from nirs4all.pipeline.execution.refit.executor import execute_simple_refit
+    from tests._legacy_refit.executor import execute_simple_refit
 
     # If the separation pipeline also has stacking (e.g., by_source with
     # inner models producing predictions merged into an outer model),
@@ -1547,7 +1547,7 @@ def execute_competing_branches_refit(
     Returns:
         A :class:`RefitResult` summarizing the refit outcome.
     """
-    from nirs4all.pipeline.execution.refit.executor import execute_simple_refit
+    from tests._legacy_refit.executor import execute_simple_refit
 
     steps = copy.deepcopy(refit_config.expanded_steps)
 
@@ -1720,7 +1720,7 @@ def _execute_per_model_competing_refit(
     Returns:
         A :class:`RefitResult` summarizing the per-model refit outcome.
     """
-    from nirs4all.pipeline.execution.refit.executor import execute_simple_refit
+    from tests._legacy_refit.executor import execute_simple_refit
 
     # Step 1: Expand named branches the same way BranchController does.
     # Each expanded variant maps to a sequential branch_id.

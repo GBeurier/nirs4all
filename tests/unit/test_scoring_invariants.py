@@ -14,13 +14,13 @@ import numpy as np
 import pytest
 
 from nirs4all.data.predictions import Predictions
-from nirs4all.pipeline.execution.refit.config_extractor import (
+from nirs4all.visualization.naming import _format_metric_display, get_metric_names
+from nirs4all.visualization.reports import TabReportManager
+from tests._legacy_refit.config_extractor import (
     RefitConfig,
     RefitCriterion,
     extract_top_configs,
 )
-from nirs4all.visualization.naming import _format_metric_display, get_metric_names
-from nirs4all.visualization.reports import TabReportManager
 
 # ---------------------------------------------------------------------------
 # 1. RMSECV = sqrt(PRESS/N) from pooled OOF predictions

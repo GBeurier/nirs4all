@@ -10,7 +10,7 @@ module selects the optimal variant per model so that the refit phase
 can replay each model's best configuration.
 
 Example:
-    >>> from nirs4all.pipeline.execution.refit.model_selector import (
+    >>> from tests._legacy_refit.model_selector import (
     ...     select_best_per_model,
     ... )
     >>> selections = select_best_per_model(predictions, topology, variant_configs)

@@ -17,9 +17,9 @@ from nirs4all.core.metrics import infer_ascending as _infer_ascending_for_metric
 from nirs4all.data.predictions import Predictions
 from nirs4all.pipeline.analysis.topology import PipelineTopology, analyze_topology
 from nirs4all.pipeline.config.context import ExecutionPhase, RuntimeContext
-from nirs4all.pipeline.execution.refit.config_extractor import RefitConfig
-from nirs4all.pipeline.execution.refit.executor import RefitResult
 from tests import _legacy_oracle
+from tests._legacy_refit.config_extractor import RefitConfig
+from tests._legacy_refit.executor import RefitResult
 from tests._legacy_stacking_refit import (
     DEFAULT_MAX_STACKING_DEPTH,
     _branch_contains_stacking,
@@ -373,7 +373,7 @@ class TestSeparationRefit:
         executor = _make_mock_executor()
 
         with patch(
-            "nirs4all.pipeline.execution.refit.executor"
+            "tests._legacy_refit.executor"
             ".execute_simple_refit"
         ) as mock_simple:
             mock_simple.return_value = RefitResult(success=True)
@@ -531,7 +531,7 @@ class TestCompetingBranchesRefit:
         topology = PipelineTopology()
 
         with patch(
-            "nirs4all.pipeline.execution.refit.executor"
+            "tests._legacy_refit.executor"
             ".execute_simple_refit"
         ) as mock_simple:
             mock_simple.return_value = RefitResult(success=True)
@@ -561,7 +561,7 @@ class TestCompetingBranchesRefit:
         topology = PipelineTopology(has_branches_without_merge=True)
 
         with patch(
-            "nirs4all.pipeline.execution.refit.executor"
+            "tests._legacy_refit.executor"
             ".execute_simple_refit"
         ) as mock_simple:
             mock_simple.return_value = RefitResult(success=True)
@@ -598,7 +598,7 @@ class TestCompetingBranchesRefit:
             "._select_winning_branch",
             return_value=1,
         ), patch(
-            "nirs4all.pipeline.execution.refit.executor"
+            "tests._legacy_refit.executor"
             ".execute_simple_refit"
         ) as mock_simple:
             mock_simple.return_value = RefitResult(success=True)
@@ -647,7 +647,7 @@ class TestCompetingBranchesRefit:
             "._select_winning_branch",
             return_value=0,
         ), patch(
-            "nirs4all.pipeline.execution.refit.executor"
+            "tests._legacy_refit.executor"
             ".execute_simple_refit"
         ) as mock_simple:
             mock_simple.return_value = RefitResult(success=True)

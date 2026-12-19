@@ -18,9 +18,9 @@ from nirs4all.api.result import (
     RunResult,
 )
 from nirs4all.data.predictions import Predictions
-from nirs4all.pipeline.execution.refit.config_extractor import RefitConfig
-from nirs4all.pipeline.execution.refit.model_selector import PerModelSelection
 from tests._legacy_oracle import HistoricalRunResult, LazyModelRefitResult
+from tests._legacy_refit.config_extractor import RefitConfig
+from tests._legacy_refit.model_selector import PerModelSelection
 
 # =========================================================================
 # Helpers
@@ -110,10 +110,10 @@ class TestLazyModelRefitResultBasicProperties:
 class TestLazyModelRefitResultLazyExecution:
     """Test that refit is triggered on first access to score/final_entry."""
 
-    @patch("nirs4all.pipeline.execution.refit.executor.execute_simple_refit")
+    @patch("tests._legacy_refit.executor.execute_simple_refit")
     def test_score_triggers_refit(self, mock_refit):
         """Accessing .score triggers the refit."""
-        from nirs4all.pipeline.execution.refit.executor import RefitResult
+        from tests._legacy_refit.executor import RefitResult
 
         mock_refit.return_value = RefitResult(
             success=True,
@@ -128,10 +128,10 @@ class TestLazyModelRefitResultLazyExecution:
         assert score == 0.42
         assert result.is_resolved
 
-    @patch("nirs4all.pipeline.execution.refit.executor.execute_simple_refit")
+    @patch("tests._legacy_refit.executor.execute_simple_refit")
     def test_final_score_triggers_refit(self, mock_refit):
         """Accessing .final_score triggers the refit."""
-        from nirs4all.pipeline.execution.refit.executor import RefitResult
+        from tests._legacy_refit.executor import RefitResult
 
         mock_refit.return_value = RefitResult(
             success=True,
@@ -143,10 +143,10 @@ class TestLazyModelRefitResultLazyExecution:
         assert result.final_score == 0.35
         assert result.is_resolved
 
-    @patch("nirs4all.pipeline.execution.refit.executor.execute_simple_refit")
+    @patch("tests._legacy_refit.executor.execute_simple_refit")
     def test_final_entry_triggers_refit(self, mock_refit):
         """Accessing .final_entry triggers the refit."""
-        from nirs4all.pipeline.execution.refit.executor import RefitResult
+        from tests._legacy_refit.executor import RefitResult
 
         mock_refit.return_value = RefitResult(
             success=True,
@@ -159,10 +159,10 @@ class TestLazyModelRefitResultLazyExecution:
         assert mock_refit.called
         assert isinstance(entry, dict)
 
-    @patch("nirs4all.pipeline.execution.refit.executor.execute_simple_refit")
+    @patch("tests._legacy_refit.executor.execute_simple_refit")
     def test_result_is_cached(self, mock_refit):
         """Second access returns cached result without re-executing."""
-        from nirs4all.pipeline.execution.refit.executor import RefitResult
+        from tests._legacy_refit.executor import RefitResult
 
         mock_refit.return_value = RefitResult(
             success=True,
@@ -180,10 +180,10 @@ class TestLazyModelRefitResultLazyExecution:
         assert mock_refit.call_count == 1
         assert score1 == score2
 
-    @patch("nirs4all.pipeline.execution.refit.executor.execute_simple_refit")
+    @patch("tests._legacy_refit.executor.execute_simple_refit")
     def test_repr_shows_resolved(self, mock_refit):
         """After refit, repr shows 'resolved'."""
-        from nirs4all.pipeline.execution.refit.executor import RefitResult
+        from tests._legacy_refit.executor import RefitResult
 
         mock_refit.return_value = RefitResult(
             success=True,
@@ -202,7 +202,7 @@ class TestLazyModelRefitResultLazyExecution:
 class TestLazyModelRefitResultErrorHandling:
     """Test behavior when refit fails or resources are destroyed."""
 
-    @patch("nirs4all.pipeline.execution.refit.executor.execute_simple_refit")
+    @patch("tests._legacy_refit.executor.execute_simple_refit")
     def test_refit_failure_returns_minimal_result(self, mock_refit):
         """When refit fails, returns a minimal ModelRefitResult with CV info."""
         mock_refit.side_effect = RuntimeError("Resources destroyed")
@@ -215,7 +215,7 @@ class TestLazyModelRefitResultErrorHandling:
         assert result.is_resolved
         assert result.cv_score == 0.5
 
-    @patch("nirs4all.pipeline.execution.refit.executor.execute_simple_refit")
+    @patch("tests._legacy_refit.executor.execute_simple_refit")
     def test_refit_failure_preserves_metric(self, mock_refit):
         """When refit fails, metric from refit_config is preserved."""
         mock_refit.side_effect = RuntimeError("Error")

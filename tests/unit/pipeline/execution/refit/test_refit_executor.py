@@ -18,8 +18,11 @@ import pytest
 from nirs4all.data.predictions import Predictions
 from nirs4all.pipeline.analysis.topology import _step_is_splitter
 from nirs4all.pipeline.config.context import ExecutionPhase, RuntimeContext
-from nirs4all.pipeline.execution.refit.config_extractor import RefitConfig, RefitCriterion, RefitSlotPlan, parse_refit_param
-from nirs4all.pipeline.execution.refit.executor import (
+from nirs4all.pipeline.storage.store_schema import (
+    REFIT_CONTEXT_STANDALONE,
+)
+from tests._legacy_refit.config_extractor import RefitConfig, RefitCriterion, RefitSlotPlan, parse_refit_param
+from tests._legacy_refit.executor import (
     RefitResult,
     _apply_params_to_model,
     _extract_aom_pipeline_splitter,
@@ -29,9 +32,6 @@ from nirs4all.pipeline.execution.refit.executor import (
     _make_full_train_fold_step,
     _relabel_refit_predictions,
     execute_simple_refit,
-)
-from nirs4all.pipeline.storage.store_schema import (
-    REFIT_CONTEXT_STANDALONE,
 )
 
 # =========================================================================
@@ -745,8 +745,8 @@ class TestOrchestratorRefitPass:
         """_execute_refit_pass dispatches stacking pipelines to execute_stacking_refit."""
         from unittest.mock import patch
 
-        from nirs4all.pipeline.execution.refit.executor import RefitResult
         from tests._legacy_orchestrator import PipelineOrchestrator
+        from tests._legacy_refit.executor import RefitResult
 
         orchestrator = PipelineOrchestrator(
             workspace_path=tmp_path / "workspace",
@@ -1274,7 +1274,7 @@ class TestExtractTopConfigs:
 
     def test_single_rmsecv_criterion(self, tmp_path):
         """Single rmsecv criterion selects best by best_val."""
-        from nirs4all.pipeline.execution.refit.config_extractor import extract_top_configs
+        from tests._legacy_refit.config_extractor import extract_top_configs
 
         store, run_id, pipeline_ids = self._setup_store_with_pipelines(tmp_path)
 
@@ -1287,7 +1287,7 @@ class TestExtractTopConfigs:
 
     def test_top_k_rmsecv(self, tmp_path):
         """top_k=2 selects two best pipelines by RMSECV."""
-        from nirs4all.pipeline.execution.refit.config_extractor import extract_top_configs
+        from tests._legacy_refit.config_extractor import extract_top_configs
 
         store, run_id, pipeline_ids = self._setup_store_with_pipelines(tmp_path)
 
@@ -1302,7 +1302,7 @@ class TestExtractTopConfigs:
 
     def test_multiple_criteria_selects_unique_models(self, tmp_path):
         """Multiple criteria select sum(top_k) unique models (no overlap)."""
-        from nirs4all.pipeline.execution.refit.config_extractor import extract_top_configs
+        from tests._legacy_refit.config_extractor import extract_top_configs
 
         store, run_id, pipeline_ids = self._setup_store_with_pipelines(tmp_path)
 
@@ -1321,7 +1321,7 @@ class TestExtractTopConfigs:
 
     def test_empty_criteria_returns_empty(self, tmp_path):
         """Empty criteria list returns empty configs."""
-        from nirs4all.pipeline.execution.refit.config_extractor import extract_top_configs
+        from tests._legacy_refit.config_extractor import extract_top_configs
 
         store, run_id, _ = self._setup_store_with_pipelines(tmp_path)
         configs = extract_top_configs(store, run_id, [], dataset_name="ds")
@@ -1330,8 +1330,8 @@ class TestExtractTopConfigs:
 
     def test_raises_on_no_completed_pipelines(self, tmp_path):
         """Raises ValueError when no completed pipelines exist."""
-        from nirs4all.pipeline.execution.refit.config_extractor import extract_top_configs
         from nirs4all.pipeline.storage.workspace_store import WorkspaceStore
+        from tests._legacy_refit.config_extractor import extract_top_configs
 
         store = WorkspaceStore(workspace_path=tmp_path / "workspace")
         run_id = store.begin_run("test", config={}, datasets=[{"name": "ds"}])
@@ -1344,7 +1344,7 @@ class TestExtractTopConfigs:
 
     def test_mean_val_fallback_without_predictions(self, tmp_path):
         """mean_val ranking falls back to rmsecv when predictions not provided."""
-        from nirs4all.pipeline.execution.refit.config_extractor import extract_top_configs
+        from tests._legacy_refit.config_extractor import extract_top_configs
 
         store, run_id, pipeline_ids = self._setup_store_with_pipelines(tmp_path)
 
@@ -1357,7 +1357,7 @@ class TestExtractTopConfigs:
 
     def test_config_has_correct_metadata(self, tmp_path):
         """Returned RefitConfig has correct metadata fields."""
-        from nirs4all.pipeline.execution.refit.config_extractor import extract_top_configs
+        from tests._legacy_refit.config_extractor import extract_top_configs
 
         store, run_id, pipeline_ids = self._setup_store_with_pipelines(tmp_path)
 
@@ -1376,7 +1376,7 @@ class TestExtractTopConfigs:
 
     def test_config_propagates_selection_metadata_hooks(self, tmp_path):
         """RefitConfig carries selection_level/evaluation_scope without changing ranking."""
-        from nirs4all.pipeline.execution.refit.config_extractor import extract_top_configs
+        from tests._legacy_refit.config_extractor import extract_top_configs
 
         store, run_id, pipeline_ids = self._setup_store_with_pipelines(tmp_path)
 
@@ -1399,7 +1399,7 @@ class TestExtractTopConfigs:
     def test_mean_val_uses_sample_scope_scores_when_requested(self, tmp_path):
         """mean_val selection can rank by sample-level fold scores."""
         from nirs4all.core import metrics as evaluator
-        from nirs4all.pipeline.execution.refit.config_extractor import extract_top_configs
+        from tests._legacy_refit.config_extractor import extract_top_configs
 
         store, run_id, pipeline_ids = self._setup_store_with_pipelines(tmp_path, n_pipelines=2)
         predictions = Predictions()
@@ -1443,7 +1443,7 @@ class TestExtractTopConfigs:
 
     def test_refit_pipelines_are_excluded_from_rmsecv_ranking(self, tmp_path):
         """Completed refit pipelines must not outrank CV pipelines by best_val=0."""
-        from nirs4all.pipeline.execution.refit.config_extractor import extract_top_configs
+        from tests._legacy_refit.config_extractor import extract_top_configs
 
         store, run_id, pipeline_ids = self._setup_store_with_pipelines(tmp_path)
 
@@ -1452,7 +1452,7 @@ class TestExtractTopConfigs:
             name="pipeline_0_refit",
             expanded_config=[
                 {"class": "sklearn.preprocessing.MinMaxScaler"},
-                {"class": "nirs4all.pipeline.execution.refit.executor._FullTrainFoldSplitter"},
+                {"class": "tests._legacy_refit.executor._FullTrainFoldSplitter"},
                 {"model": {"class": "sklearn.cross_decomposition.PLSRegression", "params": {"n_components": 5}}},
             ],
             generator_choices=[],

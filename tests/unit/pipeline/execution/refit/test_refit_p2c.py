@@ -25,14 +25,14 @@ from nirs4all.pipeline.config.context import (
     RuntimeContext,
 )
 from nirs4all.pipeline.dagml.host_container import open_n4a_source
-from nirs4all.pipeline.execution.refit.config_extractor import RefitConfig
-from nirs4all.pipeline.execution.refit.executor import (
+from nirs4all.pipeline.storage.store_schema import REFIT_CONTEXT_STANDALONE
+from nirs4all.pipeline.storage.workspace_store import WorkspaceStore
+from tests._legacy_refit.config_extractor import RefitConfig
+from tests._legacy_refit.executor import (
     _extract_cv_strategy,
     _relabel_refit_predictions,
     _step_is_splitter,
 )
-from nirs4all.pipeline.storage.store_schema import REFIT_CONTEXT_STANDALONE
-from nirs4all.pipeline.storage.workspace_store import WorkspaceStore
 
 # =========================================================================
 # Helpers

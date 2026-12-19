@@ -23,14 +23,14 @@ from nirs4all.pipeline.analysis.topology import analyze_topology
 from nirs4all.pipeline.config.context import BestChainEntry, RuntimeContext
 from nirs4all.pipeline.config.pipeline_config import PipelineConfigs
 from nirs4all.pipeline.execution.builder import ExecutorBuilder
-from nirs4all.pipeline.execution.refit import execute_simple_refit, extract_winning_config
-from nirs4all.pipeline.execution.refit.config_extractor import RefitConfig, extract_per_model_configs, extract_top_configs, parse_refit_param
-from nirs4all.pipeline.execution.refit.executor import RefitResult
 from nirs4all.pipeline.storage.artifacts.artifact_registry import ArtifactRegistry
 from nirs4all.pipeline.storage.chain_builder import ChainBuilder
 from nirs4all.pipeline.storage.workspace_store import WorkspaceStore
 from nirs4all.visualization.naming import NamingMode, get_metric_names
 from nirs4all.visualization.reports import TabReportManager
+from tests._legacy_refit import execute_simple_refit, extract_winning_config
+from tests._legacy_refit.config_extractor import RefitConfig, extract_per_model_configs, extract_top_configs, parse_refit_param
+from tests._legacy_refit.executor import RefitResult
 from tests._legacy_stacking_refit import (
     _find_branch_step,
     execute_competing_branches_refit,

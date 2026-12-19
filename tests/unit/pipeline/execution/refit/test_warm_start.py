@@ -16,7 +16,7 @@ from unittest.mock import MagicMock
 import numpy as np
 
 from nirs4all.pipeline.config.context import ExecutionPhase, RuntimeContext
-from nirs4all.pipeline.execution.refit.executor import _apply_params_to_model
+from tests._legacy_refit.executor import _apply_params_to_model
 
 # =========================================================================
 # Helpers

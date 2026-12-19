@@ -18,9 +18,9 @@ import pytest
 from nirs4all.data.predictions import Predictions
 from nirs4all.pipeline.analysis.topology import PipelineTopology, analyze_topology
 from nirs4all.pipeline.config.context import BestChainEntry, ExecutionPhase, RuntimeContext
-from nirs4all.pipeline.execution.refit.config_extractor import RefitConfig
-from nirs4all.pipeline.execution.refit.executor import RefitResult
 from nirs4all.pipeline.storage.store_schema import REFIT_CONTEXT_STACKING
+from tests._legacy_refit.config_extractor import RefitConfig
+from tests._legacy_refit.executor import RefitResult
 from tests._legacy_stacking_refit import (
     _any_branch_has_gpu_model,
     _classify_branch_type,
@@ -509,7 +509,7 @@ class TestReplaceSplitter:
 
     def test_replaces_splitter(self):
         """Replaces a splitter step with _FullTrainFoldSplitter."""
-        from nirs4all.pipeline.execution.refit.executor import _FullTrainFoldSplitter
+        from tests._legacy_refit.executor import _FullTrainFoldSplitter
 
         splitter = _DummySplitter()
         steps = [{"class": "sklearn.preprocessing.MinMaxScaler"}, splitter]

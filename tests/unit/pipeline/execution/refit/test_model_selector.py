@@ -26,7 +26,7 @@ from nirs4all.pipeline.analysis.topology import (
     PipelineTopology,
     analyze_topology,
 )
-from nirs4all.pipeline.execution.refit.model_selector import (
+from tests._legacy_refit.model_selector import (
     PerModelSelection,
     _aggregate_scores_per_variant,
     _resolve_variant_index,

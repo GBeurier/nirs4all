@@ -34,8 +34,8 @@ from nirs4all.config.cache_config import CacheConfig
 from nirs4all.core.logging import get_logger
 from nirs4all.data.predictions import Predictions
 from nirs4all.pipeline.dagml.host_container import N4aSource, open_n4a_source
-from nirs4all.pipeline.execution.refit.config_extractor import RefitConfig
-from nirs4all.pipeline.execution.refit.model_selector import PerModelSelection
+from tests._legacy_refit.config_extractor import RefitConfig
+from tests._legacy_refit.model_selector import PerModelSelection
 from tests._legacy_runner import PipelineRunner
 
 logger = get_logger(__name__)
@@ -100,8 +100,8 @@ class LazyModelRefitResult:
                 return self._result
 
             # Build a RefitConfig from the selection metadata
-            from nirs4all.pipeline.execution.refit.config_extractor import RefitConfig
-            from nirs4all.pipeline.execution.refit.executor import execute_simple_refit
+            from tests._legacy_refit.config_extractor import RefitConfig
+            from tests._legacy_refit.executor import execute_simple_refit
 
             refit_config = RefitConfig(
                 expanded_steps=self.selection.expanded_steps,

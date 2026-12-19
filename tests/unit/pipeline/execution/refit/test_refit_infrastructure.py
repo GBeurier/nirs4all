@@ -659,7 +659,7 @@ class TestExtractWinningConfig:
 
     def test_single_variant_extraction(self, tmp_path):
         """Extract config from a run with a single pipeline variant."""
-        from nirs4all.pipeline.execution.refit import extract_winning_config
+        from tests._legacy_refit import extract_winning_config
 
         store = _make_store(tmp_path)
         ids = _create_run_with_predictions(store, n_variants=1, best_variant_idx=0)
@@ -675,7 +675,7 @@ class TestExtractWinningConfig:
 
     def test_multi_variant_selects_best(self, tmp_path):
         """Extract config from a run with multiple variants -- picks the best."""
-        from nirs4all.pipeline.execution.refit import extract_winning_config
+        from tests._legacy_refit import extract_winning_config
 
         store = _make_store(tmp_path)
         ids = _create_run_with_predictions(store, n_variants=3, best_variant_idx=1)
@@ -689,7 +689,7 @@ class TestExtractWinningConfig:
 
     def test_extraction_includes_best_params(self, tmp_path):
         """Extracted config includes best_params from predictions."""
-        from nirs4all.pipeline.execution.refit import extract_winning_config
+        from tests._legacy_refit import extract_winning_config
 
         store = _make_store(tmp_path)
         ids = _create_run_with_predictions(store, n_variants=2, best_variant_idx=0)
@@ -702,7 +702,7 @@ class TestExtractWinningConfig:
 
     def test_extraction_includes_generator_choices(self, tmp_path):
         """Extracted config includes generator_choices."""
-        from nirs4all.pipeline.execution.refit import extract_winning_config
+        from tests._legacy_refit import extract_winning_config
 
         store = _make_store(tmp_path)
         ids = _create_run_with_predictions(store, n_variants=2, best_variant_idx=0)
@@ -714,7 +714,7 @@ class TestExtractWinningConfig:
 
     def test_extraction_includes_expanded_steps(self, tmp_path):
         """Extracted config includes the full expanded step list."""
-        from nirs4all.pipeline.execution.refit import extract_winning_config
+        from tests._legacy_refit import extract_winning_config
 
         store = _make_store(tmp_path)
         ids = _create_run_with_predictions(store, n_variants=2, best_variant_idx=0)
@@ -730,7 +730,7 @@ class TestExtractWinningConfig:
 
     def test_extraction_raises_on_empty_run(self, tmp_path):
         """extract_winning_config raises ValueError for empty run."""
-        from nirs4all.pipeline.execution.refit import extract_winning_config
+        from tests._legacy_refit import extract_winning_config
 
         store = _make_store(tmp_path)
         run_id = store.begin_run("empty", config={}, datasets=[])
@@ -741,7 +741,7 @@ class TestExtractWinningConfig:
 
     def test_extraction_raises_on_no_completed_pipelines(self, tmp_path):
         """extract_winning_config raises ValueError when all pipelines failed."""
-        from nirs4all.pipeline.execution.refit import extract_winning_config
+        from tests._legacy_refit import extract_winning_config
 
         store = _make_store(tmp_path)
         run_id = store.begin_run("run", config={}, datasets=[])
@@ -761,7 +761,7 @@ class TestExtractWinningConfig:
 
     def test_extraction_with_explicit_metric(self, tmp_path):
         """extract_winning_config respects explicit metric argument."""
-        from nirs4all.pipeline.execution.refit import extract_winning_config
+        from tests._legacy_refit import extract_winning_config
 
         store = _make_store(tmp_path)
         ids = _create_run_with_predictions(store, n_variants=2, best_variant_idx=0)
@@ -775,7 +775,7 @@ class TestExtractWinningConfig:
 
     def test_extraction_ignores_completed_refit_pipelines(self, tmp_path):
         """Winner selection must ignore persisted refit pipelines."""
-        from nirs4all.pipeline.execution.refit import extract_winning_config
+        from tests._legacy_refit import extract_winning_config
 
         store = _make_store(tmp_path)
         ids = _create_run_with_predictions(store, n_variants=2, best_variant_idx=0)
@@ -838,7 +838,7 @@ class TestExtractWinningConfig:
 
     def test_refit_config_dataclass(self):
         """RefitConfig dataclass works correctly."""
-        from nirs4all.pipeline.execution.refit import RefitConfig
+        from tests._legacy_refit import RefitConfig
 
         config = RefitConfig(
             expanded_steps=[{"model": "PLS"}],
@@ -860,7 +860,7 @@ class TestExtractWinningConfig:
 
     def test_refit_config_defaults(self):
         """RefitConfig uses sensible defaults."""
-        from nirs4all.pipeline.execution.refit import RefitConfig
+        from tests._legacy_refit import RefitConfig
 
         config = RefitConfig(expanded_steps=[])
 
