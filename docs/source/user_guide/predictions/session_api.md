@@ -3,11 +3,10 @@
 The Session API provides a stateful interface for multi-step machine learning workflows. Unlike the functional `nirs4all.run()` API, sessions maintain state across multiple operations, making them useful for iterative experimentation and model deployment workflows.
 
 ```{important}
-Sessions follow the package default engine, `native`. Native session state uses
-the bounded portable Core Archive V2 path and does not instantiate a
-`PipelineRunner`. That runner exists only for direct-Python rollback selected
-with `engine="legacy"`. Convert a legacy `.n4a` archive before using it on the
-default path, or select the rollback engine explicitly. See
+A session keeps the selected execution profile and its trained state. Use
+`engine="dag-ml"` for the general Python examples below. Choose
+`engine="native"` only for a supported portable pipeline. An unsupported
+archive needs explicit conversion or a new export from its producer. See
 {doc}`../../reference/native_capability_preflight`.
 ```
 
@@ -176,17 +175,17 @@ Sessions track their run history:
 result1 = session.run("sample_data/regression")
 
 # Retrain on new data
-result2 = session.retrain("sample_data/new_batch", mode="transfer")
+result2 = session.retrain("sample_data/new_batch", mode="transfer", engine="dag-ml")
 
 # Check history
 print(f"Total runs: {len(session.history)}")
 for i, entry in enumerate(session.history):
-    print(f"Run {i+1}: {entry['dataset']} -> RMSE {entry['best_score']:.4f}")
+    print(i + 1, entry["dataset"], entry.get("mode", "initial"))
 ```
 
 Each history entry records:
 - Dataset used
-- Best score achieved
+- Selected model’s test score when available
 - Number of predictions generated
 - Retrain mode (if applicable)
 
@@ -204,7 +203,7 @@ with nirs4all.session(pipeline=pipeline, name="ContextDemo", verbose=1) as sess:
 
 # Also works for resource sharing (no pipeline)
 with nirs4all.session(verbose=0, save_artifacts=False) as shared:
-    # Multiple runs share the same runner
+    # Reuse the session defaults for both runs
     r1 = nirs4all.run(pipeline1, dataset1, session=shared)
     r2 = nirs4all.run(pipeline2, dataset2, session=shared)
 ```
@@ -286,17 +285,21 @@ result = session.run("data/initial_batch/")
 # New data arrives
 new_result = session.retrain(
     dataset="data/new_batch/",
-    mode="transfer"  # or "full", "finetune"
+    mode="transfer",
+    engine="dag-ml",
 )
 
-print(f"Initial RMSE: {result.best_rmse:.4f}")
-print(f"Retrained RMSE: {new_result.best_rmse:.4f}")
+print("Last operation", session.history[-1]["mode"])
 ```
 
 Retrain modes:
 - `"full"`: Complete retraining from scratch
 - `"transfer"`: Transfer learning (keep preprocessing, retrain model)
-- `"finetune"`: Fine-tuning (update model weights incrementally)
+
+Transfer requires a recorded predictor with supported frozen preprocessing.
+A fresh fit of the captured model does not repeat the original validation
+schedule. Evaluate on separate data before comparing model performance.
+Incremental weight updates via `mode="finetune"` are unavailable.
 
 ### Multiple Sessions
 
@@ -324,24 +327,21 @@ print(f"Moisture: {moisture_pred.values[0]:.2f}%")
 Use a session without a pipeline to share resources across multiple `nirs4all.run()` calls:
 
 ```python
-# Context manager for shared runner
-with nirs4all.session(verbose=1, workspace_path="shared_workspace/") as shared:
-    # Try different pipelines with shared configuration
-    r1 = nirs4all.run(pipeline=[MinMaxScaler(), PLSRegression(5)],
-                      dataset="data/", session=shared)
-    r2 = nirs4all.run(pipeline=[MinMaxScaler(), PLSRegression(10)],
-                      dataset="data/", session=shared)
-    r3 = nirs4all.run(pipeline=[MinMaxScaler(), PLSRegression(15)],
-                      dataset="data/", session=shared)
+from sklearn.model_selection import KFold
 
-    # Compare results
-    print(f"PLS(5):  RMSE = {r1.best_rmse:.4f}")
-    print(f"PLS(10): RMSE = {r2.best_rmse:.4f}")
-    print(f"PLS(15): RMSE = {r3.best_rmse:.4f}")
+# Use identical folds for all three models
+with nirs4all.session(engine="dag-ml", verbose=1, workspace_path="shared_workspace/") as shared:
+    for components in (5, 10, 15):
+        result = nirs4all.run(
+            pipeline=[MinMaxScaler(), KFold(n_splits=3), PLSRegression(components)],
+            dataset="data/",
+            session=shared,
+        )
+        print(components, result.best["metric"], result.best["val_score"])
 ```
 
-This shares session context. A `PipelineRunner` is created only if the caller
-selects `engine="legacy"` explicitly.
+The calls share workspace settings. Each call fits its own pipeline. The
+comparison uses validation scores and leaves test data out of selection.
 
 ## API Reference
 
@@ -422,7 +422,7 @@ Retrain the pipeline on new data.
 
 **Parameters:**
 - `dataset` (str|Path|tuple|dict): New dataset
-- `mode` (str): Retrain mode - "full", "transfer", or "finetune"
+- For a captured Python pipeline, pass `engine="dag-ml"` and select `mode="full"` or a supported `mode="transfer"`. Core Archive V2 sessions are prediction-only.
 
 **Returns:** RunResult from retraining
 
@@ -458,12 +458,11 @@ Save the trained session to a `.n4a` bundle file.
 **`session.history`** → list[dict]
 - List of run history entries with dataset, scores, and metadata
 
-**`session.workspace_path`** → Path
+**`session.workspace_path`** → Path or None
 - Path to the workspace directory
 
-**`session.runner`** → PipelineRunner
-- Legacy-only rollback surface. Access is refused for native session state; it
-  is created lazily only after explicit `engine="legacy"` selection.
+**`session.execution_engine`** → str or None
+- Reports the execution profile once the session has adopted a result.
 
 ## Session Lifecycle
 

@@ -17,7 +17,7 @@ The portable part is the configuration pair below. Language wrappers should keep
 
 `N4A_ENGINE=dag-ml` selects the training backend for `nirs4all.run`. Public
 helpers that do not yet provide a DAG-ML execution path refuse the environment
-selection instead of silently switching themselves back to the legacy engine.
+selection with an error.
 
 ## 1. Describe the Dataset
 
@@ -244,40 +244,18 @@ Or set it for the process:
 N4A_ENGINE=dag-ml python train.py
 ```
 
-If the dag-ml backend is unavailable, or the requested pipeline shape is outside
-current dag-ml coverage, the request fails closed before a legacy workspace is
-created. A compatibility rollback is available only when the caller explicitly
-sets `allow_legacy_fallback=True`; it emits a structured warning and a
-process-local fallback metric.
+An unavailable backend or unsupported pipeline raises an error. The SDK
+does not retry the run with a different engine.
 
-### Require a native result during migration qualification
-
-During a native migration or a release qualification, make the fallback policy
-explicit. `allow_legacy_fallback=False` turns an unavailable or unsupported
-DAG-ML request into an error before a legacy workspace is created:
-
-```python
-result = nirs4all.run(
-    pipeline="pipeline.yaml",
-    dataset="dataset.yaml",
-    engine="dag-ml",
-    allow_legacy_fallback=False,
-    random_state=42,
-)
-```
-
-This is a qualification switch, not the package default. The default remains
-compatible with existing workflows while native coverage is expanded. A generic
-`RunResult` that does not retain a native Package/Archive artifact also refuses
-the old refit bridge by default:
+### Export the fitted model
 
 ```python
 result.export("exports/qualified-result.n4a")
 ```
 
-If compatibility with the historic `.n4a` writer is deliberately required,
-`compatibility="legacy-refit"` opts into that documented, best-effort refit.
-It is not a native export and must not be used as migration evidence.
+Export requires the fitted state captured during training. An unsupported
+result raises an error without refitting. Use an explicit retraining call
+when you want a new fit.
 
 For a currently supported end-to-end portable workflow, use the strict Methods
 lane documented in {doc}`/api/module_api`; it retains the native Package and

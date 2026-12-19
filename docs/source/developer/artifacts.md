@@ -160,9 +160,21 @@ The replay loads each step's artifact, applies transformations in order, and ave
 ### Save Pipeline Templates
 
 ```python
+from pathlib import Path
+
+import nirs4all
 from nirs4all.pipeline.storage import PipelineLibrary
 
+workspace_path = Path("workspace")
+workspace_path.mkdir(exist_ok=True)
 library = PipelineLibrary(workspace_path)
+pipeline_dict = {
+    "pipeline": [
+        {"class": "nirs4all.operators.transforms.StandardNormalVariate"},
+        {"class": "sklearn.model_selection.KFold", "params": {"n_splits": 3}},
+        {"class": "sklearn.cross_decomposition.PLSRegression", "params": {"n_components": 5}},
+    ]
+}
 
 # Save config-only template with category and tags
 library.save_template(
@@ -182,13 +194,19 @@ templates = library.list_templates(category="regression")
 for t in templates:
     print(f"{t['name']}: {t['description']}")
 
-# Load template
-config = library.load_template("baseline_pls")
-
-# Use in pipeline
-runner = PipelineRunner(workspace="./workspace")
-predictions = runner.run(config, new_dataset)
+# Fit the stored configuration on a new labelled dataset
+config = library.load_template("baseline_pls", category="regression")
+result = nirs4all.run(
+    pipeline=config,
+    dataset=new_dataset,
+    workspace_path=workspace_path,
+    engine="dag-ml",
+)
+predictions = result.predictions
 ```
+
+A template contains the configuration only. To apply a fitted model without
+training, pass its trusted archive and new features to `nirs4all.predict()`.
 
 ## Cleanup Utilities
 

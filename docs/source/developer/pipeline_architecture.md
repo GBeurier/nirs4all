@@ -11,12 +11,20 @@ The pipeline module is designed around a **layered architecture** with **separat
 
 ## Key Components
 
-### 1. PipelineRunner (`nirs4all/pipeline/runner.py`)
-**Role:** The public entry point (Facade).
-**Responsibility:**
--   Provides a simple API for users (`run()`, `predict()`, `explain()`).
--   Initializes the environment (workspace, logging).
--   Delegates work to the `Orchestrator`.
+### 1. Public training and inference
+
+Use `nirs4all.run(pipeline, dataset)` for training and
+`nirs4all.predict(model=archive, data=X_new)` for supported fitted archives.
+For a general Python training request, follow `nirs4all/api/run.py` through
+`nirs4all/pipeline/dagml/public_batch.py` into the DAG backend.
+See {doc}`architecture` for the execution profiles.
+
+```{note}
+The remaining components and routing diagram describe the historical Python
+executor and its controller registry. The examples below illustrate registry
+mechanics. A registered keyword still needs explicit support in the selected
+DAG profile before a public run can use it.
+```
 
 ### 2. PipelineOrchestrator (`nirs4all/pipeline/execution/orchestrator.py`)
 **Role:** The high-level manager.
@@ -83,13 +91,11 @@ The data flow relies on two main objects passed through the layers:
     -   `PipelineState`: Mutable state tracking (e.g., current Y-transformation).
     -   `StepMetadata`: Ephemeral flags for communication between steps.
 
-## Execution Flow Diagram
+## Historical Python Execution Flow
 
 ```{mermaid}
 graph TD
-    User -->|calls| Runner[PipelineRunner]
-    Runner -->|delegates to| Orch[PipelineOrchestrator]
-    Orch -->|loops datasets & configs| Exec[PipelineExecutor]
+    Orch[PipelineOrchestrator] -->|loops datasets & configs| Exec[PipelineExecutor]
     Exec -->|loops steps| StepRun[StepRunner]
     StepRun -->|parses| Parser[StepParser]
     Parser -->|extracts keyword| ParsedStep[ParsedStep]
@@ -186,7 +192,7 @@ Example controller priorities in the system:
 
 ### Adding a Custom Controller with Custom Keywords
 
-The system is designed to be fully extensible. You can add custom controllers with custom keywords without modifying core nirs4all code.
+This example registers a handler for a controller-level test. It does not add a DAG operation.
 
 #### Step-by-Step Guide
 
@@ -375,8 +381,10 @@ pipeline = [
 ```
 
 ### Adding a New Execution Mode
-1.  Update `PipelineRunner` to expose the mode.
-2.  Update `PipelineExecutor` / `StepRunner` if the mode requires special handling (like `predict` or `explain`).
+
+Identify the owner of the operation and its input, output and fit-scope
+contracts. Extend the public API only after the backend supports the mode.
+Test an accepted request and the corresponding unsupported case.
 
 ## Common Patterns
 
@@ -384,7 +392,7 @@ pipeline = [
 -   **Priority Pattern:** Controllers compete for steps based on priority; highest priority (lowest number) wins.
 -   **Parser Pattern:** Multiple step syntaxes are normalized to canonical `ParsedStep` format.
 -   **Builder Pattern:** `ExecutorBuilder` constructs the executor with dependencies.
--   **Facade Pattern:** `PipelineRunner` hides complexity from users.
+-   **Public API:** Use the module functions in `nirs4all.api`.
 -   **Context Object:** `ExecutionContext` encapsulates state and is immutably updated through steps.
 -   **Strategy Pattern:** Controllers implement different strategies for handling different operator types.
 

@@ -3,11 +3,11 @@
 Complete API reference for the Session class and related functions.
 
 ```{important}
-An unqualified session uses the `native` engine. Native sessions persist and
-predict from the bounded portable Core Archive V2 state; they do not construct
-or share a `PipelineRunner`. A runner is created only after explicit
-`engine="legacy"` selection. A legacy `.n4a` bundle is not silently replayed by
-the native path: convert it first or choose that rollback engine explicitly.
+Without an explicit selector, the SDK chooses an execution profile from the
+pipeline, dataset and options before training. Use `engine="dag-ml"` for
+general Python pipelines. Use `engine="native"` for a supported portable
+pipeline. Both profiles reject unsupported requests. Loaded Core Archive V2
+sessions support prediction only.
 See {doc}`../native_capability_preflight`.
 ```
 
@@ -45,7 +45,7 @@ nirs4all.session(
 **Parameters:**
 - `pipeline` (list, optional): Pipeline definition for stateful mode. If provided, the session can use `run()`, `predict()`, `retrain()`, and `save()` methods.
 - `name` (str): Session name for identification. Default: `""`.
-- `**kwargs`: Additional session/run options. Runner-specific options apply only when `engine="legacy"` is selected explicitly.
+- `**kwargs`: Defaults for the selected session profile.
 
 **Common kwargs:**
 - `verbose` (int): Verbosity level (0-3). Default: 1
@@ -140,7 +140,7 @@ Session(
 **Parameters:**
 - `pipeline` (list, optional): Pipeline definition for stateful mode. If provided, enables `run()`, `predict()`, `retrain()`, and `save()` methods.
 - `name` (str): Name for the session/pipeline. Default: `"Session"`
-- `**runner_kwargs`: Session/run options; runner-specific values are consumed only by the explicit legacy engine
+- `**runner_kwargs`: Default options for the selected session profile
 
 **Common session options:**
 - `verbose` (int): Verbosity level (0-3)
@@ -187,12 +187,7 @@ session.run(
   - Dict: `{"X": X, "y": y}`
   - DatasetConfigs object
 - `plots_visible` (bool): Whether to show plots during training. Default: False
-- `**kwargs`: Additional arguments passed to `runner.run()`
-
-**Valid kwargs:**
-- `pipeline_name` (str): Override pipeline name
-- `dataset_name` (str): Override dataset name
-- `max_generation_count` (int): Maximum generator variants to evaluate
+- `**kwargs`: Options for `nirs4all.run()`, such as `random_state` and `verbose`. Explicit values override session defaults.
 
 **Returns:**
 - RunResult object with predictions, metrics, and model references
@@ -298,8 +293,11 @@ session.retrain(
 - `mode` (str): Retrain mode. Options:
   - `"full"`: Complete retraining from scratch
   - `"transfer"`: Transfer learning (keep preprocessing, retrain model)
-  - `"finetune"`: Fine-tuning (update model weights incrementally)
-- `**kwargs`: Additional arguments for retraining
+- For a captured Python predictor, pass `engine="dag-ml"` explicitly.
+
+Incremental weight updates via `mode="finetune"` are unavailable. A captured
+winner is fitted on the new training rows. The original cross-validation
+schedule is not repeated.
 
 **Returns:**
 - RunResult from the retraining operation
@@ -317,15 +315,15 @@ session.retrain(
 # Initial training
 session = nirs4all.Session(pipeline=pipeline, name="Adaptive")
 result1 = session.run("data/batch1/")
-print(f"Initial RMSE: {result1.best_rmse:.4f}")
+print(result1.num_predictions)
 
 # New data arrives - retrain
-result2 = session.retrain("data/batch2/", mode="transfer")
-print(f"Retrained RMSE: {result2.best_rmse:.4f}")
+result2 = session.retrain("data/batch2/", mode="transfer", engine="dag-ml")
+print(result2.num_predictions)
 
 # Check history
 for i, entry in enumerate(session.history):
-    print(f"Run {i+1}: {entry.get('mode', 'run')} - {entry['best_score']:.4f}")
+    print(i + 1, entry.get("mode", "run"), entry["dataset"])
 ```
 
 ---
@@ -393,7 +391,7 @@ session.close() -> None
 - None
 
 **Behavior:**
-- Releases the PipelineRunner instance
+- Closes retained archive handles and releases temporary session resources
 - Called automatically when exiting a context manager
 - Safe to call multiple times
 
@@ -514,69 +512,29 @@ session = nirs4all.Session(pipeline=pipeline, name="Iterative")
 r1 = session.run("data/batch1/")
 
 # Run 2 (retrain)
-r2 = session.retrain("data/batch2/", mode="transfer")
+r2 = session.retrain("data/batch2/", mode="transfer", engine="dag-ml")
 
 # Check history
 print(f"Total runs: {len(session.history)}")
 for i, entry in enumerate(session.history, 1):
     mode = entry.get('mode', 'initial')
-    score = entry['best_score']
-    dataset = entry['dataset']
-    print(f"{i}. {mode}: {dataset} -> {score:.4f}")
+    print(i, mode, entry["dataset"], entry["num_predictions"])
 ```
 
 ---
 
 ### workspace_path
 
-Get the workspace path from the runner.
+For a general DAG session, `workspace_path` exposes the configured workspace
+or the artifact path recorded after training. It can be `None`.
 
-**Type:** `Optional[Path]`
-
-**Returns:**
-- Path to the workspace directory, or None if runner not yet created
-
-**Example:**
 ```python
-session = nirs4all.Session(
-    pipeline=pipeline,
-    workspace_path="my_workspace/"
-)
+from pathlib import Path
 
-print(session.workspace_path)  # Path("my_workspace/")
-
-# Access runner to ensure it's created
-runner = session.runner
-print(session.workspace_path)  # Now guaranteed to be set
-```
-
----
-
-### runner
-
-Get or create the shared PipelineRunner instance.
-
-**Type:** `PipelineRunner`
-
-**Returns:**
-- The shared PipelineRunner instance (created lazily on first access)
-
-**Behavior:**
-- The runner is created on first access with the kwargs provided to the Session constructor
-- Subsequent accesses return the same instance
-- The runner persists across multiple `run()` calls
-
-**Example:**
-```python
-session = nirs4all.Session(pipeline=pipeline, verbose=1)
-
-# Runner created on first access
-runner = session.runner
-print(type(runner))  # <class 'nirs4all.pipeline.runner.PipelineRunner'>
-
-# Same instance on subsequent access
-runner2 = session.runner
-assert runner is runner2  # True
+with nirs4all.session(engine="dag-ml", workspace_path=Path("my_workspace")) as session:
+    print(session.workspace_path)
+    result = nirs4all.run(pipeline, dataset, session=session)
+    print(session.execution_engine)
 ```
 
 ## Special Methods

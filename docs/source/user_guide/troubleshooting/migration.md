@@ -14,7 +14,10 @@ This guide helps you migrate from older versions of nirs4all to the current vers
 
 ## API Migration (v0.5 → v0.6+)
 
-nirs4all v0.6 introduced a simplified module-level API that reduces boilerplate while maintaining full functionality. The module-level API is now the only supported API.
+Version 0.6 introduced the module-level API. The classic examples below
+show historical code for comparison only. The public `PipelineRunner`
+class has been removed. Use `nirs4all.run()`, `nirs4all.predict()`,
+`nirs4all.retrain()` or a session for supported operations.
 
 ### What Changed
 
@@ -28,7 +31,7 @@ nirs4all v0.6 introduced a simplified module-level API that reduces boilerplate 
 
 ### Quick Comparison
 
-#### Classic API (Deprecated)
+#### Classic API (historical example)
 
 ```python
 from nirs4all.pipeline import PipelineRunner, PipelineConfigs
@@ -141,8 +144,8 @@ y_pred, metadata = runner.predict(source=best_prediction, dataset=new_data)
 **After:**
 ```python
 predict_result = nirs4all.predict(
-    source=result.best,
-    dataset=new_data,
+    model=result.best,
+    data=new_data,
     verbose=0
 )
 y_pred = predict_result.values
@@ -235,8 +238,7 @@ The commands return `0` for a clean conversion, `10` for best-effort completion
 with unsupported content preserved opaque, and `20` for unsupported input or a
 strict refusal. The original source remains byte-for-byte intact.
 
-The explicit `engine="legacy"` runtime remains supported for its agreed
-workflows until after R4, but it does not enable implicit DuckDB conversion.
+The retired execution selectors cannot open or convert a historical workspace.
 To roll back from R2 to R1, reinstall the signed R1 artifact and reopen the
 original source. There is no reverse conversion; retain the R2-native output at
 its separate path.
@@ -389,50 +391,33 @@ nirs4all dataset diff old_config.yaml new_config.yaml
 
 ### Impact
 
-Old predictions without the new fields will:
-- ✅ Continue to work for basic operations
-- ✅ Work with `predict()` if model folder still exists
-- ⚠️ Not support `retrain()` with mode='transfer' or 'finetune'
-- ⚠️ Not support bundle export with full artifact chain
+The old prediction database and automatic conversion during retraining
+belong to the historical API. Current prediction and retraining require
+a supported fitted source. The SDK cannot infer a missing artifact chain
+from a score or model directory.
 
 ### Migration Methods
 
-#### Automatic Migration (Recommended)
+Keep the original workspace unchanged and follow the storage conversion
+instructions above for supported formats. Verify that the converted
+workspace contains the required fitted state before relying on replay.
+If the old producer can export a supported archive, retain the original
+and test the new archive against known predictions.
+
+For a **current, trusted captured Python archive** and new labelled data,
+request retraining explicitly.
 
 ```python
-from nirs4all.database import PredictionsDB
-from nirs4all.migration import migrate_predictions
-
-db = PredictionsDB('runs/')
-results = migrate_predictions(db, dry_run=False, verbose=1)
-print(f"Migrated: {results['migrated']}")
-```
-
-#### Migration During Retrain
-
-Old predictions are automatically migrated when used:
-
-```python
-runner = PipelineRunner(save_artifacts=True, verbose=0)
-new_preds, _ = runner.retrain(
-    source=old_prediction,  # Will be migrated automatically
-    dataset=new_data,
-    mode='full'
+new_result = nirs4all.retrain(
+    source="model.n4a",
+    data=new_data,
+    mode="full",
+    engine="dag-ml",
 )
 ```
 
-### Checking Migration Status
-
-```python
-from nirs4all.database import PredictionsDB
-
-db = PredictionsDB('runs/')
-old_format = sum(1 for p in db.all() if 'trace_id' not in p)
-new_format = sum(1 for p in db.all() if 'trace_id' in p)
-
-print(f"Old format: {old_format}")
-print(f"New format: {new_format}")
-```
+See {doc}`../deployment/retrain_transfer` for the supported sources and
+the difference between full retraining and transfer.
 
 ---
 

@@ -7,8 +7,9 @@ The nirs4all serialization system distinguishes between two types of saved files
 1. **Artifacts** - Internal binary objects (models, transformers, scalers) stored in content-addressed storage
 2. **Outputs** - Human-readable files (charts, reports, CSV) stored in organized directories
 
-> **Note:** This document describes the artifacts architecture overview including
-> branching, stacking, and pipeline artifact management.
+> **Scope:** The `StepOutput` examples describe the Python controller
+> implementation. For public DAG runs, use the saving options
+> below. Storage layout depends on the selected profile.
 
 ## Architecture: "Return, Don't Save"
 
@@ -102,31 +103,25 @@ workspace/
 
 ## save_artifacts / save_charts Flag Behavior
 
-The `save_artifacts` and `save_charts` parameters in `PipelineRunner` control artifacts and outputs separately:
+For a general DAG run, request artifact persistence independently of chart
+saving. For example, keep the fitted model for replay and skip chart files.
 
 ```python
-# Save everything (default)
-runner = PipelineRunner(save_artifacts=True, save_charts=True)
+import nirs4all
 
-# Save only artifacts (models, transformers)
-runner = PipelineRunner(save_artifacts=True, save_charts=False)
-
-# Save only charts (visualizations)
-runner = PipelineRunner(save_artifacts=False, save_charts=True)
-
-# Dry run - no files saved
-runner = PipelineRunner(save_artifacts=False, save_charts=False)
+result = nirs4all.run(
+    pipeline=pipeline,
+    dataset=dataset,
+    engine="dag-ml",
+    save_artifacts=True,
+    save_charts=False,
+)
 ```
 
-When `save_artifacts=False`:
-- **Executor** skips saving artifacts to SQLite and artifacts/ directory
-- Pipeline can still run and generate predictions
-- Models won't be reloadable for predict mode or chain replay
-
-When `save_charts=False`:
-- **Executor** skips saving outputs (charts, reports)
-- Pipeline runs faster
-- No chart files created
+- `save_artifacts=False` disables the default persistence of captured models.
+  Training still runs. Other options can still write results.
+- `save_charts=True` saves charts requested by supported pipeline steps.
+  `plots_visible` controls interactive display separately.
 
 ## Code Examples
 
@@ -250,7 +245,7 @@ A: Charts are outputs meant for human viewing, not pipeline replay. They don't n
 A: Check `workspace/outputs/`.
 
 **Q: Can I disable chart saving?**
-A: Yes! Set `save_artifacts=False, save_charts=False` when creating `PipelineRunner`.
+Pass `save_charts=False` to `nirs4all.run()`. You can still save fitted artifacts.
 
 **Q: What if two pipelines generate the same chart?**
 A: Pipeline step outputs are written to `workspace/outputs/` using the returned filename hint. If you need per-run archival, export or rename them after the run.

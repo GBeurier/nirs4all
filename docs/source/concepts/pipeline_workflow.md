@@ -12,50 +12,39 @@ Transform a high-level pipeline definition into:
 
 ## Primary Execution Stack
 
-The execution engine is layered for modularity:
+`nirs4all.run()` checks the pipeline, dataset and requested profile before training.
+The general DAG profile handles supported Python pipelines. The native profile
+accepts specific portable contracts. Missing capabilities produce errors.
 
 | Component | Role |
 | --- | --- |
-| `PipelineRunner` | Top-level facade for run/predict/explain/retrain |
-| `PipelineOrchestrator` | Coordinates Cartesian product of datasets × pipeline configs |
-| `PipelineExecutor` | Executes a single pipeline on a single dataset |
-| `StepRunner` | Parses, routes, and executes individual steps |
-| `StepParser` | Normalizes raw step syntax into `ParsedStep` |
-| `ControllerRouter` | Selects the matching controller by priority |
-| `OperatorController` | Behavior adapter that executes the step |
+| `nirs4all.api.run_selection` | Selects the execution profile before fitting |
+| `nirs4all.pipeline.dagml.public_batch` | Dispatches general pipeline and dataset combinations |
+| DAG-ML | Schedules folds, evaluates variants and records selection |
+| Methods or a host controller | Fits and applies the requested operations in the assigned scope |
+| `RunResult` | Exposes general DAG predictions and supported export operations |
 
 ## End-to-End Training Flow
 
-Here's what happens when you call `nirs4all.run()`:
+A general DAG run with cross-validation and a final refit follows this sequence.
 
 ```mermaid
 sequenceDiagram
     participant U as User
-    participant R as PipelineRunner
-    participant O as PipelineOrchestrator
-    participant E as PipelineExecutor
-    participant S as StepRunner
+    participant A as nirs4all.run
+    participant D as DAG-ML
     participant C as Controller
-    participant W as WorkspaceStore
-
-    U->>R: run(pipeline, dataset)
-    R->>O: execute(...)
-    O->>W: begin_run(...)
-    O->>E: execute steps per dataset/config
-    E->>W: begin_pipeline(...)
-    loop each step
-        E->>S: execute(step, context)
-        S->>S: parse step
-        S->>S: route controller
-        S->>C: execute(...)
-        C-->>S: context updates + artifacts
-        S-->>E: StepResult
+    U->>A: Pipeline and dataset
+    A->>D: Supported training request
+    loop Each candidate and fold
+        D->>C: Fit on training IDs and predict validation IDs
+        C-->>D: Predictions
     end
-    E->>W: save chains, predictions, artifact refs
-    E->>W: complete_pipeline(...)
-    O->>W: complete_run(...)
-    O-->>R: run predictions + per-dataset outputs
-    R-->>U: RunResult
+    D->>D: Score and select
+    D->>C: Refit the winner on all training IDs
+    C-->>D: Fitted state
+    D-->>A: Training result
+    A-->>U: RunResult
 ```
 
 ## Pipeline Normalization Phase
@@ -95,21 +84,19 @@ Dataset inputs are normalized via `DatasetConfigs`, which handles:
 - Config parsing (dicts with loader settings)
 - Direct `SpectroDataset` instances
 
-Once normalized, the orchestrator operates on consistent dataset objects.
-
 ## Orchestration Topology
 
-The orchestrator executes a **Cartesian product** of each dataset with each expanded pipeline config.
-
-This allows sweep-style experiments naturally:
-- 3 datasets × 20 pipeline variants = 60 executions
-
-During this phase, the orchestrator:
-- Starts run-level persistence
-- Initializes shared runtime components
-- Manages post-run summaries
+For general batch input the SDK pairs each pipeline entry with each dataset.
+Three datasets and twenty independent entries give sixty combinations.
+DAG-ML can also evaluate multiple variants within one request.
 
 ## Context Initialization
+
+```{note}
+The following context, step processing and priority rules describe the Python
+controller registry. They are useful for reading controller code and older
+workflows. Registering a keyword alone does not enable it in a DAG request.
+```
 
 The executor initializes an `ExecutionContext` containing:
 
@@ -279,7 +266,7 @@ A robust production pattern: **train across folds first, then retrain the winner
 
 ```mermaid
 sequenceDiagram
-    participant O as Orchestrator
+    participant O as DAG-ML
     participant CV as CV Execution
     participant S as Selector/Ranker
     participant R as Refit Executor
@@ -314,9 +301,9 @@ Retrain uses a **source model/chain** plus **new data**. Modes include:
 
 - **Full retrain** — retrain all steps from scratch
 - **Transfer-style reuse** — freeze preprocessing, retrain model
-- **Fine-tune** — load model weights and continue training
 
-Per-step mode control determines whether to train or reuse artifacts.
+For a supported captured Python predictor, use `nirs4all.retrain(..., engine="dag-ml")`.
+Continuing from model weights with `mode="finetune"` is unsupported.
 
 ## Branching Workflow
 

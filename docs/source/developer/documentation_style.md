@@ -49,8 +49,8 @@ result = nirs4all.run(pipeline=branching_pipeline, dataset=...)
 `scripts/lint_inline_pipeline.py` is **advisory** (a warning, never a blocking
 gate). It uses an AST analysis and flags **only** the clear-cut simple case: a
 `pipeline`-named variable bound to a *simple* list literal that is then passed —
-positionally or by keyword — as the `pipeline` argument of `run`/`session`/
-`Session`/`PipelineRunner`. Complex/nested pipelines, reuse, and list-of-pipelines
+positionally or by keyword — as the `pipeline` argument of `run`, `session` or
+`Session`. The lint also recognizes historical `PipelineRunner` examples. Complex/nested pipelines, reuse, and list-of-pipelines
 are auto-exempt.
 
 ```bash

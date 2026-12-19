@@ -1,7 +1,7 @@
 # Runtime identity foundation: isolated candidate only
 
 This phase supplies an in-memory codec and original-source envelopes. It is
-not connected to `run`, Session, PipelineRunner, dispatch, storage or export.
+not connected to `run`, `Session`, dispatch, storage or export.
 It neither expands recipes nor claims execution support, numerical correctness,
 runtime variant binding, safety attestation, replay or ecosystem migration.
 

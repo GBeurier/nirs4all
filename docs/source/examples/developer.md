@@ -346,17 +346,17 @@ Adapt trained models to new instruments or conditions.
 [📄 View source code](https://github.com/GBeurier/nirs4all/blob/main/examples/developer/04_transfer_learning/D02_retrain_modes.py)
 
 ```python
-# Direct transfer: Apply model without adaptation
-predictions = predictor.predict(model_id, new_instrument_data)
+# Apply a fitted model without adapting it
+predictions = nirs4all.predict(model="model.n4a", data=new_instrument_data)
 
-# Retrain last layers
-predictor.retrain(
-    model_id,
-    new_data,
-    mode="finetune",      # or "head_only", "full"
-    epochs=10
+# Fit a fresh estimator on labelled data with captured preprocessing
+adapted = nirs4all.retrain(
+    source=result.best, data=new_data, mode="transfer", engine="dag-ml"
 )
 ```
+
+Transfer requires a supported recorded predictor. Continuing training from
+existing weights with `mode="finetune"` is unavailable.
 
 ### D03: PCA Geometry
 
@@ -420,16 +420,17 @@ Extend NIRS4ALL at the deepest level with custom controllers and session managem
 [📄 View source code](https://github.com/GBeurier/nirs4all/blob/main/examples/developer/06_internals/D01_session_workflow.py)
 
 ```python
-# Pipeline execution flow:
-# 1. PipelineRunner.run() creates PipelineOrchestrator
-# 2. Pipeline expands generators
-# 3. For each variant:
-#    a. Execute preprocessing steps
-#    b. Execute splitter (CV)
-#    c. For each fold:
-#       - Execute model training
-#       - Collect predictions
-# 4. Aggregate results
+import nirs4all
+from sklearn.cross_decomposition import PLSRegression
+from sklearn.model_selection import ShuffleSplit
+from sklearn.preprocessing import MinMaxScaler
+
+with nirs4all.session(
+    pipeline=[MinMaxScaler(), ShuffleSplit(n_splits=3, random_state=42), PLSRegression(10)],
+    engine="dag-ml",
+) as session:
+    result = session.run("sample_data/regression")
+    predictions = session.predict(X_new)
 ```
 
 ### D02: Custom Controllers
@@ -464,7 +465,7 @@ class MyController(OperatorController):
 
 ### D03: Cache Performance
 
-**Step-level caching and performance benchmarks.**
+**Check that step caching is refused, then compare timings and scores across repeated runs.**
 
 [📄 View source code](https://github.com/GBeurier/nirs4all/blob/main/examples/developer/06_internals/D03_cache_performance.py)
 

@@ -64,30 +64,21 @@ Here's how data flows through the system:
 flowchart TD
     A[User Intent] --> B[Pipeline Definition]
     A --> C[Dataset Definition]
-    B --> D[PipelineRunner]
+    B --> D[nirs4all.run]
     C --> D
-    D --> E[PipelineOrchestrator]
-    E --> F[PipelineExecutor]
-    F --> G[StepRunner]
-    G --> H[StepParser]
-    G --> I[ControllerRouter]
-    I --> J[OperatorController]
-    J --> K[SpectroDataset]
-    J --> L[ExecutionContext]
-    F --> M[Predictions]
-    F --> N[WorkspaceStore]
-    N --> O[store.sqlite]
-    N --> P[artifacts/]
+    D --> E[Profile selection]
+    E --> F[General DAG pipeline]
+    E --> G[Portable native pipeline]
+    F --> H[DAG-ML execution]
+    G --> H
+    H --> I[Predictions and scores]
+    H --> J[Fitted state]
+    J --> K[Supported export and replay]
 ```
 
-**What's happening here?**
-
-1. You define a pipeline and dataset
-2. The runner normalizes and expands generator variants
-3. The orchestrator coordinates execution across datasets × pipeline configs
-4. For each step, the step runner parses and routes to the appropriate controller
-5. Controllers mutate the dataset/context and emit artifacts
-6. Predictions and chains are accumulated and persisted to the workspace
+The SDK validates the requested profile before training. DAG-ML schedules the
+work. Methods and host controllers perform the supported operations on the
+assigned samples.
 
 ## Key Conceptual Objects
 
@@ -112,17 +103,9 @@ Most libraries directly execute step objects. NIRS4ALL routes steps through **co
 - **Branching and merge orchestration** — complex multi-path workflows need coordination
 - **Consistent prediction-mode behavior** — controllers know when to skip training-only steps
 
-Controller routing is priority-based: lower numeric priority wins. If multiple controllers match a step, the highest-priority one is selected.
-
-::::{admonition} Example
-:class: note
-
-When you add `PLSRegression(10)` to your pipeline:
-1. StepParser normalizes it to a `ParsedStep`
-2. ControllerRouter checks all registered controllers
-3. `SklearnModelController` matches (priority 6)
-4. Controller executes fit/predict with proper fold and partition handling
-::::
+The Python controller registry uses numeric priority to choose among matching
+handlers. An available handler alone cannot make a pipeline executable.
+The selected profile must support its inputs, training scope and output.
 
 ## Why the Dataset Abstraction Matters
 
@@ -158,17 +141,15 @@ This gives you a durable experiment memory that supports:
 
 ## High-Level Execution Story
 
-Here's what happens when you call `nirs4all.run()`:
+For a general pipeline with cross-validation and refit enabled:
 
-1. User defines a pipeline and a dataset
-2. Runner normalizes both (handles path strings, dicts, objects)
-3. Orchestrator expands generator combinations (`_or_`, `_range_`)
-4. Executor runs each pipeline variant on each dataset
-5. Step runner parses and routes each step to a controller
-6. Controllers mutate dataset/context and emit artifacts
-7. Predictions are accumulated and persisted
-8. Chains are built from execution traces
-9. Workspace stores the full run record
+1. Supply the pipeline and dataset to `nirs4all.run()`.
+2. The SDK prepares a supported DAG request.
+3. DAG-ML schedules candidate and fold work. Controllers fit each model
+   and its learned preprocessing on the assigned training rows.
+4. Validation predictions determine the winning candidate.
+5. The final fit uses the training partition. Held-out test rows stay outside
+   both selection and fitting.
 
 At the end, you get a `RunResult` with:
 - Best scores across all variants
@@ -191,24 +172,22 @@ This allows train vs predict behavior differences, fold-aware behaviors, branch-
 
 ## Relationship Between API and Internals
 
-The module-level API (`run`, `predict`, `explain`, `retrain`) is **simple by design**. Internally, these entry points call the same execution infrastructure, keeping behavior coherent across workflows.
-
-Public simplicity is achieved by internal modularity.
+Use `run` to fit a pipeline and `predict` to apply its fitted state.
+`explain` and `retrain` have their own input and capability requirements.
 
 ```python
-# Simple public API
-result = nirs4all.run(
-    pipeline=[MinMaxScaler(), PLSRegression(10)],
-    dataset="sample_data/regression",
-)
+import nirs4all
+from sklearn.cross_decomposition import PLSRegression
+from sklearn.model_selection import KFold
+from sklearn.preprocessing import MinMaxScaler
 
-# Internally, this calls:
-# - PipelineRunner.run()
-# - PipelineOrchestrator.execute()
-# - PipelineExecutor.execute()
-# - StepRunner.execute() for each step
-# - Controllers for each operator
-# - WorkspaceStore for persistence
+result = nirs4all.run(
+    pipeline=[MinMaxScaler(), KFold(n_splits=3), PLSRegression(10)],
+    dataset="sample_data/regression",
+    engine="dag-ml",
+)
+result.export("model.n4a")
+predictions = nirs4all.predict(model="model.n4a", data=X_new)
 ```
 
 ## Main Concept Diagram

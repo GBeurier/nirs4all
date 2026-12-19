@@ -2,6 +2,13 @@
 
 This document describes the runtime caching subsystem introduced to reduce memory usage and wall-clock time during pipeline execution. It covers block-based feature storage, copy-on-write branch snapshots, step-level caching, and observability tooling.
 
+```{important}
+The step cache and its tuning advice below apply to the historical Python
+executor. General DAG and portable Methods runs reject a `CacheConfig` object,
+even with step caching disabled. Omit `cache` in public `nirs4all.run()` calls.
+Array storage is a separate dataset implementation detail.
+```
+
 ## Overview
 
 The caching subsystem addresses three performance problems in pipeline execution:
@@ -40,15 +47,10 @@ cache = CacheConfig(
     log_step_memory=True,
     memory_warning_threshold_mb=3072,  # 3 GB
 )
-
-result = nirs4all.run(
-    pipeline=pipeline,
-    dataset=dataset,
-    cache=cache,
-)
 ```
 
-When no `cache=` argument is provided, `CacheConfig()` defaults are used: CoW snapshots are on, step caching is off, and observability logging is on.
+The Python executor's defaults enable copy-on-write snapshots and logging,
+with step caching disabled.
 
 ### Configuration fields
 
@@ -62,15 +64,14 @@ When no `cache=` argument is provided, `CacheConfig()` defaults are used: CoW sn
 | `log_step_memory` | `bool` | `True` | Log per-step memory stats at `verbose >= 2` |
 | `memory_warning_threshold_mb` | `int` | `3072` | RSS threshold (MB) for memory warnings |
 
-### Config flow
+### Historical configuration flow
 
 ```
-nirs4all.run(cache=CacheConfig(...))
-  -> PipelineRunner.cache_config
-    -> PipelineOrchestrator.cache_config
-      -> RuntimeContext(cache_config=, step_cache=)
-        -> PipelineExecutor (reads from runtime_context)
-        -> BranchController (reads use_cow_snapshots)
+CacheConfig
+  -> PipelineOrchestrator.cache_config
+    -> RuntimeContext(cache_config=, step_cache=)
+      -> PipelineExecutor
+      -> BranchController
 ```
 
 ---
@@ -339,13 +340,10 @@ All estimation functions are O(1) per array (read shape and dtype only). No seri
 
 ---
 
-## Architecture Diagram
+## Historical Step Cache Architecture
 
 ```
-nirs4all.run(cache=CacheConfig(...))
-  |
-  v
-PipelineRunner -------- cache_config ---------> PipelineOrchestrator
+CacheConfig ---------------------------------> PipelineOrchestrator
                                                   |
                                                   | Creates StepCache (if enabled)
                                                   | Creates RuntimeContext
@@ -430,7 +428,7 @@ CacheConfig(log_cache_stats=False, log_step_memory=False)
 
 ## Example
 
-See `examples/developer/06_internals/D03_cache_performance.py` for a runnable side-by-side comparison of cache configurations measuring wall-clock time, RSS delta, and cache hit statistics.
+See `examples/developer/06_internals/D03_cache_performance.py` for the current cache refusal and a comparison of two ordinary runs. The example records elapsed time, memory changes and scores. These timings cannot establish a step-cache speedup.
 
 ```bash
 cd examples

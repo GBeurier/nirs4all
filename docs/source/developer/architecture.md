@@ -12,65 +12,38 @@ The pipeline module is designed around a **layered architecture** with **separat
 
 ## System Overview
 
-```
-┌─────────────────────────────────────────────────────────────────┐
-│                   nirs4all.run() / PipelineRunner                │
-│                       (Public API / Facade)                     │
-└─────────────────────────────────┬───────────────────────────────┘
-                                  │
-                                  ▼
-┌─────────────────────────────────────────────────────────────────┐
-│                      PipelineOrchestrator                        │
-│              (Manages datasets × configurations)                 │
-└─────────────────────────────────┬───────────────────────────────┘
-                                  │
-                                  ▼
-┌─────────────────────────────────────────────────────────────────┐
-│                       PipelineExecutor                           │
-│                (Executes steps sequentially)                     │
-└─────────────────────────────────┬───────────────────────────────┘
-                                  │
-                                  ▼
-┌─────────────────────────────────────────────────────────────────┐
-│                         StepRunner                               │
-│              (Routes steps to controllers)                       │
-└───────────────┬─────────────────────────────────┬───────────────┘
-                │                                 │
-                ▼                                 ▼
-        ┌───────────────┐               ┌─────────────────┐
-        │   StepParser  │               │ ControllerRouter│
-        │  (Normalize)  │               │   (Dispatch)    │
-        └───────────────┘               └────────┬────────┘
-                                                 │
-                                                 ▼
-                                    ┌────────────────────────┐
-                                    │  CONTROLLER_REGISTRY   │
-                                    │    (Priority-based)    │
-                                    └────────────────────────┘
+```mermaid
+flowchart TD
+    A[nirs4all.run] --> B[Profile selection]
+    B --> C[General DAG request]
+    B --> D[Portable native request]
+    C --> E[DAG-ML]
+    D --> E
+    E --> F[Model fitting and prediction]
+    F --> G[Scores and fitted state]
 ```
 
 ## Key Components
 
-### 1. Module-Level API / PipelineRunner
+### 1. Module-Level API
 
-**Location**: `nirs4all/api/run.py`, `nirs4all/pipeline/runner.py`
-
-**Role**: The public entry point (Facade pattern). Users call `nirs4all.run()`, which delegates to `PipelineRunner` internally.
-
-**Responsibilities**:
-- Provides simple API for users (`nirs4all.run()`, `nirs4all.predict()`, `nirs4all.explain()`, `nirs4all.retrain()`)
-- Initializes the environment (workspace, logging)
-- Delegates work to the Orchestrator
+Start with `nirs4all/api/run.py` and `nirs4all/api/run_selection.py`. For
+general Python pipelines, `nirs4all/pipeline/dagml/public_batch.py` dispatches
+supported combinations to the DAG backend. The portable Methods path has
+separate input and archive contracts. See {doc}`../reference/public_interfaces`
+for the supported operations.
 
 ```python
 import nirs4all
 
-result = nirs4all.run(
-    pipeline=pipeline,
-    dataset=dataset,
-    save_artifacts=True,
-    verbose=1,
-)
+result = nirs4all.run(pipeline, dataset, engine="dag-ml")
+```
+
+```{note}
+The next sections document the earlier Python execution stack and controller
+registry for readers of existing code and reference tests. Public training
+does not delegate to that stack. Installing a controller in the registry
+does not enable its keyword in either DAG profile.
 ```
 
 ### 2. PipelineOrchestrator
@@ -174,7 +147,7 @@ A composite object containing:
 ```
 nirs4all/
 ├── pipeline/                    # Pipeline execution engine
-│   ├── runner.py                # PipelineRunner (public API)
+│   ├── dagml/                   # General DAG request and execution adapters
 │   ├── config/                  # Configuration handling
 │   │   ├── config.py            # PipelineConfigs
 │   │   ├── context.py           # ExecutionContext, RuntimeContext
@@ -268,7 +241,7 @@ Controllers implement different strategies for handling different operator types
 
 ## Extension Points
 
-The system provides multiple extension points:
+These extension points describe the Python registry. Check DAG support separately before exposing an operator through the public API.
 
 1. **Custom Controllers**: Add new controllers with `@register_controller`
 2. **Custom Keywords**: Use any non-reserved keyword in step dictionaries
@@ -284,6 +257,7 @@ The system provides multiple extension points:
 - {doc}`/examples/index` - Working examples including advanced usage
 
 **Source files:**
-- `nirs4all/pipeline/runner.py` - PipelineRunner implementation
-- `nirs4all/pipeline/execution/orchestrator.py` - Orchestrator implementation
+- `nirs4all/api/run.py` - Public training API
+- `nirs4all/pipeline/dagml/public_batch.py` - General DAG batch dispatch
+- `nirs4all/pipeline/execution/orchestrator.py` - Historical Python orchestration
 - `nirs4all/controllers/` - Controller implementations

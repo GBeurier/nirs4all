@@ -589,7 +589,7 @@ the call raises `CanonicalN4aDependencyError`.
 
 Explicitly refused rather than ignored: `random_state` (Core's producer exposes no seed),
 `tuning`, `calibration`, `terminal_predict`, sessions (`load_session` of a canonical file
-raises `NotImplementedError`), `workspace_path` and other runner options, `refit=False`,
+raises `NotImplementedError`), `workspace_path` and other host options, `refit=False`,
 `cache`/`project`/`results_path` and charts. The cross-validation, selection and refit
 configuration is whatever the recipe and Core's producer define. The profile covers native
 linear single-source regression only and makes no claim for host (Python) models.
@@ -608,7 +608,7 @@ The native lifecycle covers portable training, identity-bound prediction,
 Archive V2/V3 replay and explicit native sessions. Nested PLS-to-Ridge stacking
 requires partitioned outer CV so every sample has exactly one outer OOF row.
 Unsupported transfer, finetune, explanation, generation, archive, or workspace
-forms fail before execution and never instantiate a legacy `PipelineRunner`.
+forms fail before execution without a fallback.
 
 ### Live Methods execution observation
 
@@ -626,8 +626,7 @@ façade has been released.
 supported callback-free DAG-ML CV→REFIT→terminal-PREDICT facade. It requires
 finite prediction arrays and explicit stable identities. The opaque frozen
 receipt is process-local; Archive V2 never archives, reloads, or forges that
-terminal receipt. Unsupported shapes fail before native data execution and do
-not retry through the Python compatibility runner.
+terminal receipt. Unsupported shapes fail before native data execution without a retry.
 
 ## Studio Scientific CPython Host Boundary
 
@@ -664,9 +663,8 @@ durable result. The Studio sidecar must keep all of those responsibilities and
 invoke this callable in a fresh, isolated CPython process over bounded JSON
 stdio.
 
-Before the public runner can prepare a session, inspect its pipeline or dataset,
-write a result, or construct a `PipelineRunner`, the callable enters that private
-strict boundary. The boundary rejects direct or environment-selected `legacy`,
+The callable enters the private strict boundary before session preparation,
+pipeline or dataset inspection, or result writes. The boundary rejects direct or environment-selected `legacy`,
 the `dual` legacy oracle, and `allow_fallback=True`. The profile itself is fixed
 in package code and is not selectable through the Studio request or an
 environment variable. Public request/result contract refusals are reported as

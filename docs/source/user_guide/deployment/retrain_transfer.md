@@ -1,318 +1,123 @@
 # Retrain and Transfer Learning
 
-This guide covers retraining trained pipelines on new data, including full retrain, transfer learning, and fine-tuning modes.
-
-## Overview
-
-The retrain feature allows you to:
-
-- **Full retrain**: Train from scratch with the same pipeline structure
-- **Transfer**: Reuse preprocessing artifacts while training a new model
-- **Finetune**: Continue training an existing model with additional data
-- **Extract & Modify**: Get pipeline structure for inspection and modification
+Use `nirs4all.predict()` to apply an existing model to new features. Use
+`nirs4all.retrain()` when you have **new labelled training data**. This guide
+uses a general DAG pipeline with a captured Python estimator. Only load
+Python artifacts from a trusted producer.
 
 ## Retrain Modes
 
-| Mode | Preprocessing | Model | Use Case |
-|------|---------------|-------|----------|
-| `full` | Train new | Train new | New calibration set |
-| `transfer` | Use existing | Train new | Apply preprocessing to new domain |
-| `finetune` | Use existing | Continue training | Add more data to existing model |
+| Goal | API | Preprocessing | Final estimator |
+| --- | --- | --- | --- |
+| Predict without fitting | `predict(model=..., data=X_new)` | Apply fitted state | Apply fitted state |
+| Recalibrate on a new batch | `retrain(..., mode="full", engine="dag-ml")` | Fit again | Train a fresh estimator |
+| Keep the original preprocessing | `retrain(..., mode="transfer", engine="dag-ml")` | Freeze captured transforms | Train a fresh estimator |
 
 ## Basic Usage
 
-### Full Retrain
-
-Train everything from scratch using the same pipeline structure:
+The following example uses two labelled batches `(X_train, y_train)` and
+`(X_new, y_new)` with the same feature order, wavelength axis, units and
+target meaning. Keep any independent test samples outside both batches.
 
 ```python
 import nirs4all
+from sklearn.linear_model import Ridge
+from sklearn.model_selection import KFold
+from sklearn.preprocessing import StandardScaler
 
-# Train initial model
 result = nirs4all.run(
-    pipeline=[MinMaxScaler(), PLSRegression(10)],
-    dataset="sample_data/regression",
+    pipeline=[StandardScaler(), KFold(n_splits=3), Ridge()],
+    dataset=(X_train, y_train),
+    engine="dag-ml",
+    save_artifacts=True,
 )
-
-# Export model
-result.export("model.n4a")
-
-# Full retrain on new data
-new_result = nirs4all.retrain("model.n4a", new_data, mode="full")
-print(f"Retrained RMSE: {new_result.best_rmse:.4f}")
+archive = result.export("model.n4a")
+before = nirs4all.predict(model=archive, data=X_new)
 ```
+
+### Full Retrain
+
+Use a fresh fit when the calibration population has changed. Pass the
+selected prediction with its workspace references or the trusted archive.
+
+```python
+updated = nirs4all.retrain(
+    source=result.best,
+    data=(X_new, y_new),
+    mode="full",
+    engine="dag-ml",
+    name="new_season",
+)
+```
+
+For a captured winner this reuses the estimator configuration. It does
+not repeat the original search or cross-validation schedule. A score on
+the rows used to fit the new estimator measures training error only.
 
 ### Transfer Mode
 
-Reuse preprocessing artifacts (scalers, SNV, etc.) while training a new model:
+To preserve the original scaler, transfer the recorded preprocessing and
+fit a new Ridge model. Captured target transformations also stay frozen.
+Check that they still make sense for the new batch.
 
 ```python
-# Transfer: reuse preprocessing, train new model
-transfer_result = nirs4all.retrain("model.n4a", new_data, mode="transfer")
+adapted = nirs4all.retrain(
+    source=archive,
+    data=(X_new, y_new),
+    mode="transfer",
+    engine="dag-ml",
+)
 ```
-
-This is useful when:
-- Your preprocessing is well-optimized for the spectral domain
-- You want to apply the same preprocessing to a different target variable
-- You're doing machine/instrument transfer calibration
 
 ### Transfer with Different Model
 
-Replace the model type during transfer:
-
-```python
-from sklearn.ensemble import GradientBoostingRegressor
-
-new_model = GradientBoostingRegressor(n_estimators=100, random_state=42)
-
-transfer_result = nirs4all.retrain(
-    "model.n4a", new_data,
-    mode="transfer",
-    new_model=new_model,
-)
-```
-
-### Finetune Mode
-
-Continue training an existing model (most effective with neural networks):
-
-```python
-# Finetune: continue training with additional epochs
-finetune_result = nirs4all.retrain(
-    "model.n4a", new_data,
-    mode="finetune",
-    epochs=10,
-)
-```
-
-**Note**: Fine-tuning is most effective with neural network models. For sklearn models like PLSRegression, fine-tuning is equivalent to retraining since they don't support incremental learning.
-
-## Retrain Sources
-
-The `nirs4all.retrain()` function accepts various sources:
-
-```python
-import nirs4all
-
-# From bundle file
-nirs4all.retrain("exports/wheat_model.n4a", new_data, mode="transfer")
-
-# From chain ID (requires workspace)
-nirs4all.retrain(chain_id="abc123", data=new_data, mode="finetune")
-```
-
-## Extract and Modify
-
-Get the pipeline structure for inspection or modification:
-
-```python
-# Extract pipeline
-extracted = runner.extract(best_pred)
-
-# Inspect
-print(f"Number of steps: {len(extracted)}")
-print(f"Model step index: {extracted.model_step_index}")
-print(f"Preprocessing chain: {extracted.preprocessing_chain}")
-
-# View steps
-for i, step in enumerate(extracted.steps):
-    print(f"Step {i}: {step}")
-```
-
-### Modify and Run
+Use `new_model` only with transfer when the captured predictor has a
+supported preprocessing and final estimator boundary.
 
 ```python
 from sklearn.ensemble import RandomForestRegressor
 
-# Replace model
-extracted.set_model(RandomForestRegressor(n_estimators=100))
-
-# Run modified pipeline
-modified_preds, _ = runner.run(
-    pipeline=extracted.steps,
-    dataset=new_data,
-    pipeline_name='modified_pipeline'
+alternative = nirs4all.retrain(
+    source=archive,
+    data=(X_new, y_new),
+    mode="transfer",
+    new_model=RandomForestRegressor(n_estimators=50, random_state=42),
+    engine="dag-ml",
 )
 ```
 
-## Fine-grained Step Control
+## Retrain Sources
 
-For advanced use cases, you can control each step individually:
+- For the captured predictor above, keep its workspace and fitted artifacts
+  together when using `source=result.best`. A bare chain ID or the full
+  general `RunResult` cannot replace that prediction.
+- A generated-view archive supports prediction only. Supply the data provider
+  explicitly in a new training run.
+- Native Methods and canonical Core archives have different retraining
+  contracts. See {doc}`/reference/public_interfaces` before selecting
+  `engine="native"`. A loaded Core Archive V2 session is prediction-only.
 
-```python
-from nirs4all.pipeline import StepMode
+## Extract and Modify
 
-# Define step modes
-step_modes = [
-    StepMode(step_index=1, mode='predict'),  # Use existing scaler
-    StepMode(step_index=2, mode='predict'),  # Use existing y_processing
-    StepMode(step_index=3, mode='train'),    # Retrain preprocessing
-    # Model step will follow overall mode
-]
-
-controlled_preds, _ = runner.retrain(
-    source=best_pred,
-    dataset=new_data,
-    mode='full',
-    step_modes=step_modes,
-    dataset_name='controlled_retrain',
-    verbose=0
-)
-```
-
-### StepMode Options
-
-| Mode | Description |
-|------|-------------|
-| `'train'` | Train this step from scratch |
-| `'predict'` | Use existing artifact (no retraining) |
-| `'skip'` | Skip this step entirely |
-
-## Use Cases
-
-### 1. Seasonal Recalibration
-
-Update your model with new season's samples:
-
-```python
-# Load previous best model
-previous_model = predictions_db.get_best_for_dataset('wheat_2023')
-
-# Retrain with new season's data
-new_season = DatasetConfigs(['data/wheat_2024'])
-
-updated_preds, _ = runner.retrain(
-    source=previous_model,
-    dataset=new_season,
-    mode='full',
-    dataset_name='wheat_2024'
-)
-```
-
-### 2. Machine Transfer
-
-Apply preprocessing from reference instrument to new instrument:
-
-```python
-# Model trained on Machine A
-machine_a_model = best_prediction
-
-# New data from Machine B
-machine_b_data = DatasetConfigs(['data/machine_b'])
-
-# Transfer preprocessing, train new model for Machine B
-transfer_preds, _ = runner.retrain(
-    source=machine_a_model,
-    dataset=machine_b_data,
-    mode='transfer',
-    dataset_name='machine_b_calibration'
-)
-```
-
-### 3. Multi-target Prediction
-
-Use same preprocessing for different target variables:
-
-```python
-# Original model for protein
-protein_model = best_prediction
-
-# Same spectra, different target (moisture)
-moisture_data = DatasetConfigs({
-    'X': 'spectra.csv',
-    'Y': 'moisture_values.csv'
-})
-
-# Transfer preprocessing, train for moisture
-moisture_preds, _ = runner.retrain(
-    source=protein_model,
-    dataset=moisture_data,
-    mode='transfer',
-    dataset_name='moisture_prediction'
-)
-```
-
-### 4. A/B Testing Models
-
-Compare different models with same preprocessing:
-
-```python
-from sklearn.cross_decomposition import PLSRegression
-from sklearn.ensemble import GradientBoostingRegressor, RandomForestRegressor
-
-models = [
-    PLSRegression(n_components=10),
-    GradientBoostingRegressor(n_estimators=100),
-    RandomForestRegressor(n_estimators=100),
-]
-
-results = {}
-for model in models:
-    preds, _ = runner.retrain(
-        source=best_pred,
-        dataset=test_data,
-        mode='transfer',
-        new_model=model,
-        dataset_name=f'test_{model.__class__.__name__}'
-    )
-    best = preds.top(n=1, rank_partition="test")[0]
-    results[model.__class__.__name__] = best['rmse']
-
-print("Model Comparison:")
-for name, rmse in sorted(results.items(), key=lambda x: x[1]):
-    print(f"  {name}: RMSE = {rmse:.4f}")
-```
+Keep the original pipeline definition alongside the fitted model. The public
+API has no general equivalent of the historical `runner.extract()` or
+per-step `step_modes` overrides. Edit the definition and call
+`nirs4all.run()` to change preprocessing or compare models with the same
+cross-validation splits. Select using validation scores and reserve the
+test set for final evaluation.
 
 ## Neural Network Fine-tuning
 
-For TensorFlow/PyTorch models, fine-tuning supports additional options:
-
-```python
-finetune_preds, _ = runner.retrain(
-    source=best_nicon_model,
-    dataset=new_data,
-    mode='finetune',
-    epochs=20,
-    learning_rate=0.0001,  # Lower LR for fine-tuning
-    freeze_layers=['conv1', 'conv2'],  # Freeze early layers
-    dataset_name='finetune_nicon'
-)
-```
-
-## Best Practices
-
-1. **Validate preprocessing compatibility**: Ensure new data has same wavelength range
-2. **Check feature dimensions**: New data must have same number of features
-3. **Use transfer mode wisely**: Best when preprocessing is well-optimized
-4. **Start with full retrain**: When in doubt, retrain everything
-5. **Compare modes**: Test different modes to find what works best
+The SDK refuses `mode="finetune"`. It cannot resume optimizer state,
+continue for extra epochs or freeze selected layers through this API.
+Hyperparameter search trains new candidates.
 
 ## Troubleshooting
 
-### Missing Artifacts
-
-```python
-# Error: Artifact not found
-# Solution: Artifacts are stored automatically in store.sqlite + artifacts/
-# Ensure the workspace path is correct and artifacts/ directory is intact
-```
-
-### Feature Mismatch
-
-```python
-# Error: Feature dimension mismatch
-# Solution: Verify new data has same number of features
-print(f"Expected features: {best_pred['n_features']}")
-print(f"New data features: {new_data.shape[1]}")
-```
-
-### Mode Not Suitable
-
-```python
-# Finetune with sklearn model = just retraining
-# Use transfer or full mode instead for sklearn models
-nirs4all.retrain("model.n4a", data, mode="transfer")  # Better for sklearn
-```
+If a source cannot be resolved, verify that the recorded workspace chain
+or exported archive is available. If the feature axis has changed, check
+the original acquisition and preprocessing specifications before reuse.
+Matching the number of columns alone cannot establish wavelength alignment.
 
 ## See Also
 
@@ -324,5 +129,5 @@ nirs4all.retrain("model.n4a", data, mode="transfer")  # Better for sklearn
 ```{seealso}
 **Related Examples:**
 - [D01: Transfer Analysis](../../../examples/developer/04_transfer_learning/D01_transfer_analysis.py) - TransferPreprocessingSelector
-- [D02: Retrain Modes](../../../examples/developer/04_transfer_learning/D02_retrain_modes.py) - full, transfer, finetune modes
+- [D02: Retrain Modes](../../../examples/developer/04_transfer_learning/D02_retrain_modes.py) - full and transfer runs, and the finetune capability check
 ```

@@ -2,7 +2,10 @@
 
 **Module**: `nirs4all.config.cache_config`
 
-Configuration for step-level caching and memory optimization in pipeline execution.
+This class describes the historical Python executor's step cache. The
+following settings and benchmark results apply only to that implementation.
+General DAG and portable Methods training reject a `CacheConfig` object,
+including `CacheConfig(step_cache_enabled=False)`. Omit `cache` in public runs.
 
 ## Class Definition
 
@@ -44,59 +47,16 @@ cache = CacheConfig(
 | `log_step_memory` | `bool` | `True` | Log per-step memory stats (requires `verbose >= 2`) |
 | `memory_warning_threshold_mb` | `int` | `3072` | RSS threshold for memory warnings (MB) |
 
-## Usage
-
-### Basic Usage
-
-Enable caching with defaults:
+## Public training
 
 ```python
 import nirs4all
-from nirs4all.config.cache_config import CacheConfig
 
-result = nirs4all.run(
-    pipeline=pipeline,
-    dataset="sample_data/regression",
-    cache=CacheConfig(step_cache_enabled=True),
-    verbose=1
-)
+result = nirs4all.run(pipeline=pipeline, dataset=dataset, engine="dag-ml")
 ```
 
-### Custom Configuration
-
-Fine-tune cache behavior:
-
-```python
-cache = CacheConfig(
-    step_cache_enabled=True,
-    step_cache_max_mb=4096,          # 4 GB cache budget
-    step_cache_max_entries=500,      # More entries
-    use_cow_snapshots=True,
-    log_cache_stats=True,
-    log_step_memory=False,           # Disable per-step logging
-    memory_warning_threshold_mb=8192 # 8 GB warning threshold
-)
-
-result = nirs4all.run(
-    pipeline=pipeline,
-    dataset=dataset,
-    cache=cache,
-    verbose=1
-)
-```
-
-### Disable Caching
-
-To explicitly disable caching:
-
-```python
-cache = CacheConfig(
-    step_cache_enabled=False,
-    use_cow_snapshots=False
-)
-```
-
-Or simply omit the `cache` parameter (caching is off by default).
+There is no public replacement for configuring the old step cache. The
+constructor above is provided for interpreting existing configurations.
 
 ## Feature Details
 
@@ -203,9 +163,11 @@ WARNING: High memory usage detected (3521 MB RSS)
 
 **Note**: Actual memory usage depends on feature count and preprocessing complexity.
 
-### Typical Performance
+### Historical benchmark
 
-From `D03_cache_performance.py` benchmark (500 samples, generator-heavy pipeline):
+These figures were reported for an earlier 500-sample generator benchmark.
+The current `D03_cache_performance.py` verifies the cache refusal and measures
+two ordinary runs. These figures do not predict performance on the DAG backend.
 
 | Configuration | Time | Speedup | Memory |
 |---------------|------|---------|--------|
@@ -268,11 +230,7 @@ From `D03_cache_performance.py` benchmark (500 samples, generator-heavy pipeline
 ### Cache Architecture
 
 ```
-CacheConfig → PipelineRunner → PipelineOrchestrator → RuntimeContext
-                                                           ↓
-                                                      StepCache
-                                                           ↓
-                                                   (memory, LRU)
+CacheConfig → PipelineOrchestrator → RuntimeContext → StepCache (memory, LRU)
 ```
 
 **Key Components:**
@@ -283,7 +241,7 @@ CacheConfig → PipelineRunner → PipelineOrchestrator → RuntimeContext
 
 ### Thread Safety
 
-The cache is **not thread-safe**. Do not share `CacheConfig` instances across concurrent `nirs4all.run()` calls.
+The cache is **not thread-safe**. Do not share a step cache between concurrent executors.
 
 For parallel execution, use separate `CacheConfig` instances per process.
 

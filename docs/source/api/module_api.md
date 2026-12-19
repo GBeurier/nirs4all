@@ -93,8 +93,8 @@ prediction = estimator.predict_with_identity(
 ```
 
 The fit result retains the actual DAG-ML `TrainingResult`, `TrainingOutcome`,
-and Package V2. Export writes Archive V2 from those exact native objects; it
-does not invoke the compatibility `PipelineRunner` or refit. Unsupported
+and Package V2. Export writes Archive V2 from those exact native objects
+without refitting. Unsupported
 pipeline shapes, implicit identities, non-finite arrays, absent native
 capabilities, and non-native probability decoding fail explicitly.
 ``methods_library_path`` is an explicit deployment override. With
@@ -241,7 +241,6 @@ Execute a training pipeline on a dataset.
 result = nirs4all.run(
     pipeline,           # Pipeline definition (list, dict, path, or list of pipelines)
     dataset,            # Dataset (path, arrays, config, or list of datasets)
-    *,
     name="",            # Pipeline name for logging
     session=None,       # Optional Session for resource sharing
     verbose=1,          # Verbosity level (0-3)
@@ -249,7 +248,7 @@ result = nirs4all.run(
     save_charts=True,   # Save visualization charts
     plots_visible=False,  # Show plots interactively
     random_state=None,  # Random seed for reproducibility
-    **runner_kwargs     # Additional PipelineRunner options
+    engine="dag-ml",    # General Python pipeline
 )
 ```
 
@@ -274,8 +273,8 @@ result = nirs4all.run(
 ``engine="native"`` is currently a deliberately narrow, fail-closed route. It
 accepts a list containing one CV splitter and one supported Methods model, and
 a mapping with finite ``X``/``y`` arrays plus explicit stable ``sample_ids``.
-It returns ``NativeMethodsRunResult`` without creating a legacy
-``PipelineRunner``. Native sessions own the exact pipeline object and can be
+This profile returns ``NativeMethodsRunResult``. Native sessions own the exact
+pipeline object and can be
 used with both ``run(..., session=session)`` and ``predict(..., session=session)``.
 
 ```python
@@ -354,7 +353,7 @@ the source outcome, request, plan, selected variant and seed into the signed
 outcome diagnostics of the new result; exporting that result preserves this
 parent-child lineage in the new native archive. Archive-based retraining,
 transfer/finetuning, calibration, generic branching/stacking and explanation
-remain explicit capability refusals; none is redirected to the legacy backend.
+remain explicit capability refusals for this profile.
 
 **Example - Single pipeline:**
 
@@ -788,45 +787,26 @@ importance = explanations.get_feature_importance(top_n=20)
 
 ### nirs4all.retrain()
 
-Retrain a pipeline on new data.
-
-```python
-result = nirs4all.retrain(
-    source,             # Original trained model
-    dataset,            # New training data
-    *,
-    mode="full",        # Retrain mode
-    verbose=1,          # Verbosity level
-    **kwargs            # Additional options
-)
-```
-
-**Parameters:**
-
-| Parameter | Type | Description |
-|-----------|------|-------------|
-| `source` | `PredictionSource` | Original trained model |
-| `dataset` | `DatasetSpec` | New training data |
-| `mode` | `str` | "full", "transfer", or "finetune" |
-| `verbose` | `int` | Verbosity level |
-
-**Returns:** `RunResult` from retraining.
-
-**Example:**
+For a recorded general DAG predictor, pass the selected prediction or its
+trusted exported archive and **new labelled data**. Full retraining fits
+preprocessing and the model again. Transfer keeps supported fitted
+preprocessing and trains a new model. Neither resumes optimizer state.
 
 ```python
 import nirs4all
 
-# Original training
-result = nirs4all.run(pipeline, data_2023)
-
-# Retrain on new data
+result = nirs4all.run(pipeline, data_2023, engine="dag-ml")
 new_result = nirs4all.retrain(
     source=result.best,
-    dataset=data_2024,
-    mode="transfer"
+    data=data_2024,
+    mode="full",
+    engine="dag-ml",
 )
 ```
+
+The native Methods refit described above takes the native parent result
+and a dataset with explicit sample IDs. See the
+{doc}`retraining guide <../user_guide/deployment/retrain_transfer>` for source requirements.
 
 ### nirs4all.session()
 
@@ -836,7 +816,7 @@ Create an execution session for resource reuse.
 with nirs4all.session(
     verbose=1,
     save_artifacts=True,
-    **runner_kwargs
+    engine="dag-ml",
 ) as s:
     # Multiple runs share configuration
     result1 = nirs4all.run(pipeline1, data, session=s)
@@ -845,7 +825,7 @@ with nirs4all.session(
 
 **Parameters:**
 
-All parameters are passed to the underlying `PipelineRunner`. Common options:
+A general DAG session supplies defaults for `nirs4all.run()`. Explicit run options take precedence.
 
 | Parameter | Type | Description |
 |-----------|------|-------------|

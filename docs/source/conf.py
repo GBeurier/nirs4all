@@ -176,7 +176,6 @@ nitpick_ignore = [
     # nirs4all.pipeline.config module re-exports
     ("py:class", "ExecutionContext"),
     # nirs4all.pipeline module re-exports
-    ("py:class", "PipelineRunner"),
     ("py:class", "PipelineOrchestrator"),
     ("py:class", "Predictor"),
     ("py:class", "Explainer"),
