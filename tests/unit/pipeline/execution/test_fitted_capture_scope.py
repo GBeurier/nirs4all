@@ -7,7 +7,7 @@ from sklearn.linear_model import Ridge
 
 from nirs4all.operators.models import MetaModel
 from nirs4all.pipeline.config.context import DataSelector, ExecutionContext, PipelineState, RuntimeContext, StepMetadata
-from nirs4all.pipeline.execution.executor import PipelineExecutor
+from tests._legacy_executor import PipelineExecutor
 
 
 @pytest.mark.parametrize("fail", [False, True])

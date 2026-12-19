@@ -66,18 +66,21 @@ def test_lazy_root_preserves_public_exports(tmp_path):
         assert not hasattr(nirs4all, "PipelineRunner")
         assert CONTROLLER_REGISTRY is nirs4all.CONTROLLER_REGISTRY
         import nirs4all.pipeline as pipeline
-        for name in ("PipelineRunner", "Predictor", "Explainer", "Retrainer", "RetrainMode", "StepMode",
+        for name in ("PipelineRunner", "Predictor", "MinimalPredictor", "Explainer", "Retrainer", "RetrainMode", "StepMode",
                      "RetrainConfig", "ExtractedPipeline", "RetrainArtifactProvider"):
             assert not hasattr(pipeline, name), name
             assert name not in pipeline.__all__
         for module in ("runner", "predictor", "explainer", "retrainer"):
             assert importlib.util.find_spec(f"nirs4all.pipeline.{module}") is None, module
         import nirs4all.pipeline.execution as execution
-        assert not hasattr(execution, "PipelineOrchestrator")
-        assert "PipelineOrchestrator" not in execution.__all__
-        assert importlib.util.find_spec("nirs4all.pipeline.execution.orchestrator") is None
-        assert execution.PipelineExecutor is importlib.import_module("nirs4all.pipeline.execution.executor").PipelineExecutor
-        assert execution.ExecutorBuilder is importlib.import_module("nirs4all.pipeline.execution.builder").ExecutorBuilder
+        for name in ("PipelineOrchestrator", "PipelineExecutor", "ExecutorBuilder"):
+            assert not hasattr(execution, name), name
+            assert name not in execution.__all__
+        for module in ("orchestrator", "builder", "refit"):
+            assert importlib.util.find_spec(f"nirs4all.pipeline.execution.{module}") is None, module
+        from nirs4all.pipeline.execution import executor
+        assert not hasattr(executor, "PipelineExecutor")
+        assert executor._StepArtifactValue.__module__ == "nirs4all.pipeline.execution.executor"
         assert set(pipeline.__all__) <= set(dir(pipeline))
         for name in pipeline.__all__:
             module_name, attribute = pipeline._LAZY_EXPORTS[name]

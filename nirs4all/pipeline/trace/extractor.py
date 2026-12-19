@@ -114,7 +114,7 @@ class MinimalPipeline:
     """Minimal pipeline extracted from an execution trace.
 
     Contains only the steps needed to replay a prediction, with artifact
-    mappings for each step. Used by MinimalPredictor for efficient prediction.
+    mappings for each step.
 
     Attributes:
         trace_id: ID of the source execution trace

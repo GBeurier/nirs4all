@@ -1,17 +1,12 @@
-"""Pipeline execution module for nirs4all."""
-# Importing a result/parser must not initialize executors that import controllers
-# again. Resolve the public conveniences when used, after package initialization.
+"""Result types for controller steps."""
+
 from importlib import import_module
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
-    from .builder import ExecutorBuilder
-    from .executor import PipelineExecutor
     from .result import ArtifactMeta, StepResult
 
 _LAZY_EXPORTS = {
-    'ExecutorBuilder': ('.builder', 'ExecutorBuilder'),
-    'PipelineExecutor': ('.executor', 'PipelineExecutor'),
     'ArtifactMeta': ('.result', 'ArtifactMeta'),
     'StepResult': ('.result', 'StepResult'),
 }
@@ -33,7 +28,5 @@ def __dir__() -> list[str]:
 __all__ = [
     'StepResult',
     'ArtifactMeta',
-    'PipelineExecutor',
-    'ExecutorBuilder',
 ]
 

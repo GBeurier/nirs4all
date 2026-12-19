@@ -75,18 +75,25 @@ For deep learning models, always use the `.n4a` bundle format and ensure the tar
 
 ## Pipeline Feature Support
 
-The `.n4a` bundle format supports all nirs4all pipeline features:
+A Python host bundle records a selected fitted chain. It may also contain
+trace metadata. Inspect the exported profile and test replay in a fresh
+environment before deploying it. A trace alone cannot recreate missing
+artifacts or execute an arbitrary prefix of the training pipeline.
 
-| Feature | `.n4a` Bundle | `.n4a.py` Script |
-|---------|---------------|------------------|
-| **Linear pipelines** | ✅ Full support | ✅ Full support |
-| **CV ensemble (fold averaging)** | ✅ Full support | ✅ Full support |
-| **Weighted fold averaging** | ✅ Full support | ✅ Full support |
-| **Branching pipelines** | ✅ Full support | ❌ Not supported |
-| **Stacking (meta-models)** | ✅ Full support | ❌ Not supported |
-| **Nested branches** | ✅ Full support | ❌ Not supported |
+Use `nirs4all.predict` with the selected archive and, for archives with named
+outputs, the intended `output=`. For a trusted Python workspace, call
+`WorkspaceStore.replay_chain(chain_id, X)` with the saved chain ID. These
+operations reuse fitted state. Selecting another checkpoint requires that
+checkpoint to have been saved.
 
-The `.n4a` bundle stores the complete execution trace, enabling accurate replay of complex pipelines including branches and stacking configurations.
+For supported linear ensembles, a final refit takes precedence over individual
+folds. Regression folds are averaged. Fitted classifiers exposing `classes_`
+and predicting labels vote on each target independently. The smallest label
+wins a tie. Regenerate standalone scripts exported before 1.9 for classifier
+ensembles, since those scripts may average class IDs.
+
+Use a supported host bundle for branches or stacking. A standalone script
+cannot replay these topologies.
 
 ## Basic Export
 

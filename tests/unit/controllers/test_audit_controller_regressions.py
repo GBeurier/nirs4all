@@ -18,10 +18,10 @@ from nirs4all.data.dataset import SpectroDataset
 from nirs4all.data.predictions import Predictions
 from nirs4all.operators.data.merge import MergeConfig
 from nirs4all.pipeline.config.context import ExecutionContext, RuntimeContext
-from nirs4all.pipeline.execution.executor import PipelineExecutor
 from nirs4all.pipeline.steps.step_runner import StepRunner
 from nirs4all.pipeline.storage.artifacts.artifact_registry import ArtifactRegistry
 from tests import _legacy_oracle
+from tests._legacy_executor import PipelineExecutor
 
 
 def _context():

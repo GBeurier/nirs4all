@@ -18,9 +18,9 @@ from nirs4all.data.dataset import SpectroDataset
 from nirs4all.data.predictions import Predictions
 from nirs4all.data.types import Layout
 from nirs4all.pipeline.config.context import DataSelector, ExecutionContext, LoaderArtifactProvider, PipelineState, StepMetadata
-from nirs4all.pipeline.execution.builder import ExecutorBuilder
 from nirs4all.pipeline.explain_lineage import derive_relation_explain_lineage
 from nirs4all.pipeline.storage.artifacts.artifact_loader import ArtifactLoader
+from tests._legacy_builder import ExecutorBuilder
 
 if TYPE_CHECKING:
     from typing import Protocol

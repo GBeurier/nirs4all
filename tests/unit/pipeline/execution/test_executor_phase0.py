@@ -16,9 +16,9 @@ from nirs4all.data.raw_multisource import RawMultiSourceDataset
 from nirs4all.data.relations import RepetitionSpec
 from nirs4all.operators.data.merge import MetaFeaturePlan
 from nirs4all.pipeline.config.context import ExecutionPhase, RuntimeContext
-from nirs4all.pipeline.execution.executor import PipelineExecutor
 from nirs4all.pipeline.execution.result import StepResult
 from nirs4all.pipeline.steps.step_runner import StepRunner
+from tests._legacy_executor import PipelineExecutor
 
 
 def test_execute_passes_dataset_content_hash_to_begin_pipeline():

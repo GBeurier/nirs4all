@@ -6,10 +6,10 @@ with all necessary dependencies and configuration.
 from pathlib import Path
 from typing import Any, Optional
 
-from nirs4all.pipeline.execution.executor import PipelineExecutor
 from nirs4all.pipeline.steps.parser import StepParser
 from nirs4all.pipeline.steps.router import ControllerRouter
 from nirs4all.pipeline.steps.step_runner import StepRunner
+from tests._legacy_executor import PipelineExecutor
 
 
 class ExecutorBuilder:

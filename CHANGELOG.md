@@ -9,6 +9,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Python execution API
+
+- Use `nirs4all.run` for DAG execution and `nirs4all.predict` for a saved
+  checkpoint or a named archive output. For trusted fitted Python chains,
+  use `WorkspaceStore.replay_chain`. The Python runner, orchestrator,
+  `PipelineExecutor`, `ExecutorBuilder`, `MinimalPredictor` and the former
+  Python refit modules have been removed from the distribution.
+- Trace extraction and `MinimalArtifactProvider` remain available for lookup.
+  Arbitrary trace prefixes cannot be executed as fitted checkpoints. Save the
+  intended output explicitly before deployment. Existing serialized step values
+  retain their original import path.
+
 ### Fitted classifier replay
 
 - Check earlier predictions from classifier fold ensembles in Python workspaces,

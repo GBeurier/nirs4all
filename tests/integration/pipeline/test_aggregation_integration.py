@@ -236,8 +236,8 @@ class TestAggregationIntegration:
         dataset = dataset_config.get_dataset_at(0)
 
         # Initialize context using the executor's method
-        from nirs4all.pipeline.execution.executor import PipelineExecutor
         from nirs4all.pipeline.steps.step_runner import StepRunner
+        from tests._legacy_executor import PipelineExecutor
 
         step_runner = StepRunner()
         executor = PipelineExecutor(step_runner=step_runner)

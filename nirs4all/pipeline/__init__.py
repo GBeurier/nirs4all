@@ -7,7 +7,6 @@ Phase 5 Additions:
     - TraceBasedExtractor: Extracts minimal pipeline from execution trace
     - MinimalPipeline: Minimal pipeline ready for prediction replay
     - MinimalPipelineStep: A single step in the minimal pipeline
-    - MinimalPredictor: Executes minimal pipeline for efficient prediction
     - MinimalArtifactProvider: Provides artifacts from MinimalPipeline
 
 Phase 6 Additions:
@@ -44,7 +43,7 @@ if TYPE_CHECKING:
         keyword_registry_json,
         keyword_registry_schema_json,
     )
-    from .minimal_predictor import MinimalArtifactProvider, MinimalPredictor
+    from .minimal_predictor import MinimalArtifactProvider
     from .resolver import FoldStrategy, PredictionResolver, ResolvedPrediction, SourceType
     from .run import (
         DatasetInfo,
@@ -85,7 +84,6 @@ _LAZY_EXPORTS = {
     'keyword_registry_json': ('.keyword_registry', 'keyword_registry_json'),
     'keyword_registry_schema_json': ('.keyword_registry', 'keyword_registry_schema_json'),
     'MinimalArtifactProvider': ('.minimal_predictor', 'MinimalArtifactProvider'),
-    'MinimalPredictor': ('.minimal_predictor', 'MinimalPredictor'),
     'FoldStrategy': ('.resolver', 'FoldStrategy'),
     'PredictionResolver': ('.resolver', 'PredictionResolver'),
     'ResolvedPrediction': ('.resolver', 'ResolvedPrediction'),
@@ -144,7 +142,6 @@ __all__ = [
     "TraceBasedExtractor",
     "MinimalPipeline",
     "MinimalPipelineStep",
-    "MinimalPredictor",
     "MinimalArtifactProvider",
     "ExecutionTrace",
     "ExecutionStep",

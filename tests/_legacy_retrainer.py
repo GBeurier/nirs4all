@@ -622,8 +622,8 @@ class Retrainer:
         Returns:
             Tuple of (predictions, dataset_predictions_dict).
         """
-        from nirs4all.pipeline.execution.builder import ExecutorBuilder
         from nirs4all.pipeline.storage.artifacts.artifact_registry import ArtifactRegistry
+        from tests._legacy_builder import ExecutorBuilder
 
         store = self.runner.store
 

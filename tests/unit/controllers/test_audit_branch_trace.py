@@ -8,10 +8,11 @@ from sklearn.preprocessing import StandardScaler
 
 from nirs4all.data.dataset import SpectroDataset
 from nirs4all.pipeline.config.context import ExecutionContext, RuntimeContext
-from nirs4all.pipeline.execution.executor import PipelineExecutor, _StepArtifactValue
+from nirs4all.pipeline.execution.executor import _StepArtifactValue
 from nirs4all.pipeline.steps.step_runner import StepRunner
 from nirs4all.pipeline.storage.artifacts.artifact_registry import ArtifactRegistry
 from nirs4all.pipeline.trace.recorder import TraceRecorder
+from tests._legacy_executor import PipelineExecutor
 
 
 @pytest.mark.parametrize("nested", [False, True])

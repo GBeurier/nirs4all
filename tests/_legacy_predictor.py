@@ -29,8 +29,8 @@ from nirs4all.pipeline.config.context import (
     RuntimeContext,
     StepMetadata,
 )
-from nirs4all.pipeline.execution.builder import ExecutorBuilder
 from nirs4all.pipeline.storage.artifacts.artifact_loader import ArtifactLoader
+from tests._legacy_builder import ExecutorBuilder
 
 if TYPE_CHECKING:
     from typing import Protocol
