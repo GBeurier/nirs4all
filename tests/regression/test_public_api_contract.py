@@ -164,7 +164,7 @@ EXPECTED_SIGNATURES: dict[str, str] = {
         "prediction_sample_ids: 'Any', result_metadata: 'Mapping[str, Any] | None' = None, "
         "as_predict_result: 'bool' = True) -> 'CalibratedRunResult | PredictResult'"
     ),
-    "conformal_metrics": ("(calibrated: 'CalibratedRunResult | PredictResult | str | Path', *, y_true: 'Any') -> 'dict[float, ConformalMetricSet]'"),
+    "conformal_metrics": ("(calibrated: 'CalibratedRunResult | PredictResult | str | Path', *, y_true: 'Any', sample_ids: 'Any | None' = None) -> 'dict[float, ConformalMetricSet]'"),
     "robustness": (
         "(result: 'PredictResult | CalibratedRunResult', *, y_true: 'Any', X: 'Any | None' = None, "
         "predictor: 'Any | None' = None, predictor_bundle: 'str | Path | None' = None, "
