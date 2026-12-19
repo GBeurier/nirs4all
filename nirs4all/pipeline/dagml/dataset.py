@@ -109,29 +109,31 @@ def _wrap_in_memory_arrays(dataset: np.ndarray | tuple) -> Any:
 def _split_and_add_in_memory(spectro: Any, x: np.ndarray, y: np.ndarray | None, partition_info: dict[str, Any]) -> None:
     """Add features and targets using the same row selection for each partition.
 
-    An integer selects the first N rows. A slice, list or array selects
-    explicit indices. With only a training prefix, the remaining rows
-    form the test partition.
+    Integers select prefixes. Resolve masks, slices and negative indices in
+    the original row space before assigning any new observation IDs. A lone
+    train selector retains the suffix following its last selected source row.
     """
-    n_samples = x.shape[0]
-    partition_indices: dict[str, slice | list[Any] | np.ndarray] = {}
-    for partition_name, partition_spec in partition_info.items():
-        if isinstance(partition_spec, int):
-            partition_indices[partition_name] = slice(0, partition_spec)
-        elif isinstance(partition_spec, (slice, list, np.ndarray)):
-            partition_indices[partition_name] = partition_spec
-        else:
-            raise ValueError(f"Invalid partition spec for '{partition_name}': {partition_spec}")
+    source_rows = np.arange(x.shape[0])
+    partition_indices: dict[str, np.ndarray] = {}
+    for name, spec in partition_info.items():
+        if isinstance(spec, (int, np.integer)) and not isinstance(spec, bool):
+            if not 0 <= spec <= len(source_rows):
+                raise ValueError(f"Invalid partition size for '{name}': {spec}")
+            spec = slice(int(spec))
+        if not isinstance(spec, (slice, list, np.ndarray)):
+            raise ValueError(f"Invalid partition spec for '{name}': {spec}")
+        indices = source_rows[spec]
+        if indices.ndim != 1:
+            raise ValueError(f"Expected a one-dimensional selector for partition '{name}'")
+        partition_indices[name] = indices
 
     if "train" in partition_indices and "test" not in partition_indices:
-        train_spec = partition_indices["train"]
-        if isinstance(train_spec, slice):
-            train_end = train_spec.stop if train_spec.stop is not None else train_spec.start
-        else:
-            train_array = np.array(train_spec)
-            train_end = int(train_array.max()) + 1 if len(train_array) > 0 else 0
-        if train_end < n_samples:
-            partition_indices["test"] = slice(train_end, n_samples)
+        train_end = int(partition_indices["train"].max(initial=-1)) + 1
+        partition_indices["test"] = source_rows[train_end:]
+
+    if partition_indices and np.any(np.bincount(np.concatenate(list(partition_indices.values()))) > 1):
+        raise ValueError("A source row occurs more than once in the partition selectors. "
+                         "Use unique, disjoint rows for train and test.")
 
     for partition_name, indices_spec in partition_indices.items():
         x_partition = x[indices_spec]

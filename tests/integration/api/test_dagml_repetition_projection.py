@@ -36,6 +36,7 @@ def test_grouped_reports_preserve_observation_identity(tmp_path: Path, column: s
         [GroupKFold(3), {"model": PLSRegression(3)}], dataset, engine="dag-ml",
         workspace_path=tmp_path, save_artifacts=False, save_charts=False, verbose=0,
     )
+    assert isinstance(result, nirs4all.RunResult)
     live = result.predictions
     saved = Predictions.from_workspace(tmp_path)
     assert {row["id"]: row["step_idx"] for row in live.iter_entries()} == {row["id"]: row["step_idx"] for row in saved.iter_entries()}
@@ -66,6 +67,7 @@ def test_grouped_reports_preserve_observation_identity(tmp_path: Path, column: s
             )
             expected = np.asarray([raw_values[groups == key].mean() for key in np.unique(groups)])
             truth = np.asarray([y[ids][groups == key].mean() for key in np.unique(groups)])
+            assert isinstance(grouped, dict)
             assert grouped["aggregated"] and len(grouped["y_pred"]) == count
             np.testing.assert_allclose(np.ravel(grouped["y_pred"]), expected)
             np.testing.assert_allclose(np.ravel(grouped["y_true"]), truth)
@@ -80,4 +82,49 @@ def test_grouped_reports_preserve_observation_identity(tmp_path: Path, column: s
             1, fold_id="0", score_scope="folds", rank_metric="rmse", rank_partition="val",
             display_partition="test", display_metrics=["rmse"], by_repetition=True,
         )
+        assert isinstance(report, dict)
         np.testing.assert_allclose(report["rmse"], np.sqrt(np.mean(np.square(means))))
+
+
+@pytest.mark.parametrize("column", ["specimen", "physical_sample_id"])
+@pytest.mark.parametrize("split_first", [False, True])
+def test_external_test_rejects_repeated_training_specimen_before_fit(
+    tmp_path: Path, column: str, split_first: bool, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A distinct observation ID does not make a new physical specimen."""
+    from n4m.roles import KennardStone
+    from sklearn.linear_model import Ridge
+    from sklearn.preprocessing import StandardScaler
+
+    rng = np.random.default_rng(413)
+    groups = np.r_[np.tile(np.arange(16), 2), np.tile([0, 17, 18, 19], 2)]
+    dataset = SpectroDataset("repeated-specimen")
+    dataset.add_samples(rng.normal(size=(40, 9)), {"partition": ["train"] * 32 + ["test"] * 8})
+    dataset.add_targets(rng.normal(size=20)[groups])
+    dataset.add_metadata(groups[:, None], headers=[column])
+    dataset.set_task_type("regression")
+    if column == "specimen":
+        dataset.set_repetition(column)
+    pipeline = [StandardScaler(), Ridge()]
+    pipeline.insert(0 if split_first else 1, KennardStone(test_size=0.25))
+    monkeypatch.setattr(StandardScaler, "fit", lambda *args, **kwargs: pytest.fail("fitted on a contaminated partition"))
+    with pytest.raises(ValueError, match=rf"{column}.*train.*test"):
+        nirs4all.run(pipeline, dataset, workspace_path=tmp_path, save_charts=False, verbose=0)
+
+
+def test_file_holdout_cannot_split_a_repetition_group(tmp_path: Path) -> None:
+    import json
+
+    from sklearn.linear_model import Ridge
+
+    rng = np.random.default_rng(17)
+    dataset = SpectroDataset("holdout")
+    dataset.add_samples(rng.normal(size=(20, 6)), {"partition": "train"})
+    dataset.add_targets(np.tile(rng.normal(size=10), 2))
+    dataset.add_metadata(np.tile(np.arange(10), 2)[:, None], headers=["specimen"])
+    dataset.set_repetition("specimen")
+    dataset.set_task_type("regression")
+    fold = tmp_path / "holdout.json"
+    fold.write_text(json.dumps([{"train": list(range(10)), "val": list(range(10, 20))}]), encoding="utf-8")
+    with pytest.raises(ValueError, match="specimen.*train.*test"):
+        nirs4all.run([{"split": str(fold)}, Ridge()], dataset, workspace_path=tmp_path, save_charts=False, verbose=0)

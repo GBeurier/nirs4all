@@ -338,6 +338,25 @@ def _is_repetition_dataset(spectro: Any) -> bool:
     return bool(_repetition_column(spectro))
 
 
+def validate_repetition_holdout(spectro: Any, train_ids: list[int] | None) -> None:
+    """Reject the same physical sample on both sides of an external evaluation."""
+    from nirs4all.controllers.splitters.split import _repetition_column, split_identities
+
+    column = _repetition_column(spectro)
+    if column is None:
+        return
+    test = spectro.index_column("sample", {"partition": "test"})
+    if not test:
+        return
+    train = train_ids if train_ids is not None else spectro.index_column("sample", {"partition": "train"})
+    # Resolve both populations together. Separately encoded group IDs are local
+    # to each pool and cannot establish independence across the boundary.
+    _, keys = split_identities(spectro, [*train, *test])
+    if not set(keys[:len(train)]).isdisjoint(keys[len(train):]):
+        raise ValueError(f"Repetition column {column!r} identifies the same sample in train and test partitions. "
+                         "Keep every measurement of one physical sample in a single partition.")
+
+
 def _repetition_groups_for_pool(spectro: Any, pool: list[int]) -> np.ndarray:
     """Per-row group value for ``pool`` (the repetition column), aligned to ``pool`` order.
 
