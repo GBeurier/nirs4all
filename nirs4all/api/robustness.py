@@ -1709,11 +1709,12 @@ def load_workspace_robustness_report(workspace_path: str | Path, robustness_id: 
 
     from nirs4all.pipeline.storage.workspace_store import WorkspaceStore
 
-    store = WorkspaceStore(Path(workspace_path))
     try:
+        reader = WorkspaceStore.open_readonly(workspace_path)
+    except FileNotFoundError as exc:
+        raise KeyError(f"robustness report not found: {robustness_id}") from exc
+    with reader as store:
         report = store.load_robustness_result(robustness_id)
-    finally:
-        store.close()
     if not isinstance(report, RobustnessReport):
         raise TypeError("workspace did not return a RobustnessReport")
     return report

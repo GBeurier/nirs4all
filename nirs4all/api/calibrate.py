@@ -431,11 +431,12 @@ def load_workspace_calibrated_result(workspace_path: str | Path, conformal_id: s
 
     from nirs4all.pipeline.storage.workspace_store import WorkspaceStore
 
-    store = WorkspaceStore(Path(workspace_path))
     try:
+        reader = WorkspaceStore.open_readonly(workspace_path)
+    except FileNotFoundError as exc:
+        raise KeyError(f"conformal result not found: {conformal_id}") from exc
+    with reader as store:
         return cast(CalibratedRunResult, store.load_conformal_result(conformal_id))
-    finally:
-        store.close()
 
 
 def load_workspace_calibrated_predict_result(workspace_path: str | Path, conformal_id: str) -> PredictResult:

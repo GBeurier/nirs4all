@@ -66,3 +66,30 @@ def test_readonly_missing_workspace_is_not_created(tmp_path):
     with pytest.raises(FileNotFoundError):
         WorkspaceStore.open_readonly(absent)
     assert not absent.exists()
+
+
+@pytest.mark.parametrize(
+    ("loader_name", "message"),
+    [
+        ("load_workspace_calibrated_result", "conformal result"),
+        ("load_workspace_calibrated_predict_result", "conformal result"),
+        ("load_workspace_robustness_report", "robustness report"),
+        ("load_workspace_tuning_result", "tuning result"),
+    ],
+)
+@pytest.mark.parametrize("exists", [False, True])
+def test_public_result_lookup_does_not_initialize_storage(tmp_path, monkeypatch, loader_name, message, exists):
+    import nirs4all
+    import nirs4all.pipeline.storage.workspace_store as module
+
+    path = tmp_path / "workspace"
+    if exists:
+        with WorkspaceStore(path):
+            pass
+        (path / "artifacts").rmdir()
+        monkeypatch.setattr(module, "create_schema", lambda *args: pytest.fail("reader opened a writer"))
+    load = getattr(nirs4all, loader_name)
+    with pytest.raises(KeyError, match=f"{message} not found: unknown"):
+        load(path, "unknown")
+    assert path.exists() == exists
+    assert not (path / "artifacts").exists()

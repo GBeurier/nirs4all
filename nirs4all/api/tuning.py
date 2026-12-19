@@ -869,11 +869,12 @@ def load_workspace_tuning_result(workspace_path: str | Path, tuning_id: str) -> 
 
     from nirs4all.pipeline.storage.workspace_store import WorkspaceStore
 
-    store = WorkspaceStore(Path(workspace_path))
     try:
+        reader = WorkspaceStore.open_readonly(workspace_path)
+    except FileNotFoundError as exc:
+        raise KeyError(f"tuning result not found: {tuning_id}") from exc
+    with reader as store:
         result = store.load_tuning_result(tuning_id)
-    finally:
-        store.close()
     if not isinstance(result, TuningResult):
         raise TypeError("workspace did not return a TuningResult")
     return result
