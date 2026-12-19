@@ -201,7 +201,7 @@ def test_historical_source_concat_requires_its_raw_input_closure(tmp_path):
     # Reproduce an old producer without graph capture. Its actual training,
     # fitted objects and predictions are untouched; only capture/admission is
     # bypassed while constructing the deliberately incomplete historical file.
-    with patch("nirs4all.pipeline.execution.fitted.prepare_sequential_fitted_capture", return_value=False):
+    with patch("tests._legacy_fitted.prepare_sequential_fitted_capture", return_value=False):
         result = _legacy_oracle.run(
             [KFold(2), {"branch": {"by_source": True, "steps": [StandardNormalVariate()]}}, {"merge": "concat"}, {"model": Ridge(.2)}],
             dataset, engine="legacy", workspace_path=tmp_path / "historical", save_charts=False, verbose=0,

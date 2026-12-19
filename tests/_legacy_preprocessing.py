@@ -20,12 +20,12 @@ from nirs4all.pipeline.dagml.run_paths import (
     _dataset_y_rows,
     _separation_preproc_steps_for_branch,
 )
-from nirs4all.pipeline.execution.fitted import prepare_fitted_input
 from nirs4all.pipeline.execution.preprocessing import PreprocessingReplay, feature_step
 from nirs4all.pipeline.execution.result import StepResult
 from nirs4all.pipeline.execution.step_artifacts import process_step_artifacts, unpack_step_artifact
 from nirs4all.pipeline.steps.parser import ParsedStep, StepType
 from nirs4all.pipeline.steps.step_runner import StepRunner
+from tests._legacy_fitted import capture_fitted_step, prepare_fitted_input
 from tests._legacy_router import LegacyControllerRouter
 
 
@@ -410,7 +410,6 @@ class LegacyStepRunner(StepRunner):
         """Observe the complete output before StepRunner reduces it to a StepResult."""
         from nirs4all.controllers.models.base_model import BaseModelController
         from nirs4all.controllers.models.meta_model import MetaModelController
-        from nirs4all.pipeline.execution.fitted import capture_fitted_step
 
         fitted_input = prepare_fitted_input(dataset, context, runtime_context)
         updated_context, output = super()._execute_controller(

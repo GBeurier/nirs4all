@@ -202,7 +202,7 @@ class PipelineExecutor:
         capture_started = False
         try:
             if self.mode == "train" and self.save_artifacts and runtime_context is not None and runtime_context.artifact_registry is not None:
-                from nirs4all.pipeline.execution.fitted import prepare_sequential_fitted_capture
+                from tests._legacy_fitted import prepare_sequential_fitted_capture
 
                 previous_training = runtime_context.fitted_training_steps
                 previous_predictors = runtime_context.fitted_predictors
