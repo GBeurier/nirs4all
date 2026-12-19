@@ -1,4 +1,4 @@
-"""In-memory preprocessed data snapshots for pipeline step caching.
+"""In-memory preprocessed data snapshots for the historical test executor.
 
 Stores lightweight feature snapshots after each preprocessing step,
 keyed by ``(chain_path_hash, data_hash, selector_fingerprint)``.

@@ -23,8 +23,8 @@ import numpy as np
 import polars as pl
 import pytest
 
-from nirs4all.pipeline.storage.store_protocol import WorkspaceStoreProtocol
 from nirs4all.pipeline.storage.workspace_store import WorkspaceStore
+from tests.unit.pipeline.storage.store_protocol import WorkspaceStoreProtocol
 
 # =========================================================================
 # Fixtures

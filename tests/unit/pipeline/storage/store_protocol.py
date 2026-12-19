@@ -1,16 +1,4 @@
-"""Protocol definition for workspace storage backends.
-
-Provides a structural subtyping contract (``typing.Protocol``) that any
-storage backend must satisfy.  This enables testing with in-memory stubs
-and, in the future, swapping the database backend without changing
-consumer code.
-
-The protocol captures the *minimal* set of methods that all consumers
-depend on.  ``WorkspaceStore`` itself implements a much richer interface
-(export, replay, logging, cleanup); those additional methods are not part
-of the protocol because backend-swappability is only required for the
-core storage operations.
-"""
+"""Structural workspace storage contract used by the API tests."""
 
 from __future__ import annotations
 

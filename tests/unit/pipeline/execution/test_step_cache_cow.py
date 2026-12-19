@@ -16,7 +16,7 @@ import numpy as np
 import pytest
 
 from nirs4all.data._features.array_storage import SharedBlocks
-from nirs4all.pipeline.execution.step_cache import StepCache
+from tests._legacy_step_cache import StepCache
 
 from .cache_data import make_dataset
 

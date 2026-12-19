@@ -20,7 +20,7 @@ import threading
 
 import numpy as np
 
-from nirs4all.pipeline.execution.step_cache import CachedStepState, StepCache
+from tests._legacy_step_cache import CachedStepState, StepCache
 
 from .cache_data import make_dataset
 

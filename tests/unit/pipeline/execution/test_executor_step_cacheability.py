@@ -10,8 +10,8 @@ import pytest
 
 from nirs4all.data.dataset import SpectroDataset
 from nirs4all.pipeline.execution.executor import PipelineExecutor
-from nirs4all.pipeline.execution.step_cache import StepCache
 from nirs4all.pipeline.steps.parser import StepParser
+from tests._legacy_step_cache import StepCache
 
 
 class _DummyController:

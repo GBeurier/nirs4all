@@ -1,4 +1,4 @@
-"""SDK admission against the live Methods role manifest."""
+"""Test reference for conditional inputs in the Methods role manifest."""
 
 from __future__ import annotations
 

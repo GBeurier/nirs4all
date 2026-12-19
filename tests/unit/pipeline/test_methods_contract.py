@@ -3,7 +3,7 @@
 import pytest
 from n4m.roles import manifest
 
-from nirs4all.pipeline.dagml.methods_contract import effective_inputs, missing_inputs
+from tests.unit.pipeline.methods_contract import effective_inputs, missing_inputs
 
 
 @pytest.mark.methods
