@@ -36,8 +36,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   repetition identities across training and external testing, including
   single-fold file holdouts. Reshaping scans also checks this boundary.
   The repeated-scan examples now use independent specimens.
+- Re-run pipelines that reshaped repetitions after excluding observations.
+  Both reshapes now retain the original features, targets and metadata
+  of each surviving scan. Reshaping after augmentation is unsupported.
 - The positional YAML and dictionary loader now refuses unhandled top-level
-  `partition` rules. Earlier versions could treat all rows as training data.
+  `partition` and `partitions` rules. Earlier versions could treat all
+  rows as training data.
   Supply separate train and test files or use the IO materialization API.
 
 ### Re-evaluate separation pipelines
@@ -64,6 +68,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   its captured transforms, estimators and column order.
 
 ### Python execution API
+
+- Loading calibration, robustness or tuning results now opens the workspace
+  read-only. Missing records still raise `KeyError`. A lookup no longer
+  creates a missing store or starts array maintenance.
 
 - Use `nirs4all.run` for DAG execution and `nirs4all.predict` for a saved
   checkpoint or a named archive output. For trusted fitted Python chains,
