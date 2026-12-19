@@ -62,6 +62,29 @@ mask = roles.BandMask(mode="interp", bw_hi=20, seed=5)
 main constructor arguments are `max_components`, `operators`, `cv`, and
 optional `fold_ids`; there is no Python/Torch backend selector.
 
+## Position a split around preprocessing
+
+For a single spectral matrix, put a distance splitter at the point where it
+should measure the calibration samples. These two pipelines can select
+different validation samples.
+
+```python
+from n4m import roles
+from sklearn.linear_model import Ridge
+from sklearn.preprocessing import StandardScaler
+
+raw = [roles.SPXY(test_size=0.2), StandardScaler(), Ridge()]
+scaled = [StandardScaler(), roles.SPXY(test_size=0.2), Ridge()]
+```
+
+With `scaled`, a temporary scaler estimates the distance geometry on the
+calibration pool. Both pipelines fit the model's scaler again using only the
+training rows of each fold. A retained test set stays outside both steps.
+SPXY uses calibration targets as well as features. Kennard–Stone uses only
+features. The procedural `n4m.model_selection.splitters` versions of these
+two holdouts accept the same placements. A shuffled `KFold` with a fixed seed
+ignores feature values, so moving it across the scaler keeps its row IDs.
+
 ## Recipe: Merge Two Sources
 
 ```python

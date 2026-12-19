@@ -329,13 +329,14 @@ def _uses_split_features(splitter: Any) -> bool:
 def _with_distance_prefix(splitter: Any, prefix: list[Any]) -> Any:
     """Keep the ordered X steps for distances and leave the full model pipeline intact."""
     from n4m import roles
-    from n4m.model_selection.splitters import KennardStone
+    from n4m.model_selection.splitters import SPXY, KennardStone
 
     operator = splitter.splitter if isinstance(splitter, DagMlSplitStep) else splitter
-    if type(operator) is KennardStone:
-        # The procedural alias returns a single pair. The role exposes the
-        # same Methods split through the iterable contract used by the SDK.
-        operator = roles.KennardStone(**operator.get_params())
+    # Procedural Methods holdouts return one pair. Their role equivalents
+    # yield pairs and accept the SDK's single-target vector for SPXY.
+    role = {KennardStone: roles.KennardStone, SPXY: roles.SPXY}.get(type(operator))
+    if role is not None:
+        operator = role(**operator.get_params())
         splitter = replace(splitter, splitter=operator) if isinstance(splitter, DagMlSplitStep) else operator
     if not _uses_split_features(splitter):
         return splitter

@@ -9,6 +9,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+from n4m.model_selection.splitters import SPXY as ProceduralSPXY
 from n4m.roles import SNV, SPXY
 from nirs4all_core import native_workspace
 from sklearn.cross_decomposition import PLSRegression
@@ -35,8 +36,9 @@ def _spxy_reference(x: np.ndarray, y: np.ndarray) -> tuple[np.ndarray, np.ndarra
     return np.asarray(train), np.flatnonzero(available)
 
 
+@pytest.mark.parametrize("procedural", [False, True], ids=["role", "procedural"])
 @pytest.mark.parametrize("position", ["before-scaler", "after-scaler", "between-snv-and-scaler"])
-def test_host_workspace_spxy_split_position(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, position: str) -> None:
+def test_host_workspace_spxy_split_position(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, position: str, procedural: bool) -> None:
     """Keep calibration design separate from learning and replay from the committed state."""
     monkeypatch.setenv("N4A_DAGML_INPROCESS", "1")
     project = tmp_path / "source"
@@ -47,7 +49,7 @@ def test_host_workspace_spxy_split_position(tmp_path: Path, monkeypatch: pytest.
     row_ids = mint_identity(_materialize_dataset(dataset)).observation_ids()
     calibration, test = np.arange(24), np.arange(24, 29)
 
-    split = SPXY(test_size=0.3)
+    split = ProceduralSPXY(test_size=0.3) if procedural else SPXY(test_size=0.3)
     matrix = x.astype(np.float64)
     if position == "between-snv-and-scaler":
         steps = [SNV(), split, StandardScaler()]
