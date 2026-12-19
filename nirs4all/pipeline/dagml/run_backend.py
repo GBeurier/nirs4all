@@ -441,7 +441,7 @@ def run_via_dagml(
     # `random_state` is THREADED down to cli_runner, which puts it in the PER-CALL child env dict only
     # (no os.environ mutation → no leak / concurrency hazard) so the adapter seeds the same way at startup.
     if random_state is not None:
-        from nirs4all.pipeline.runner import init_global_random_state
+        from nirs4all.pipeline.random_state import init_global_random_state
 
         init_global_random_state(random_state)
 
@@ -636,9 +636,9 @@ def run_via_dagml(
             attach_target_missing_predictions(result, prediction_spectro, target_missing)
         workspace_path = None
         if save_artifacts or project is not None or "workspace_path" in effective_runner_kwargs or (requested_charts and save_charts):
-            from nirs4all.pipeline.runner import _get_default_workspace_path
+            from nirs4all.workspace import get_active_workspace
 
-            workspace_path = Path(effective_runner_kwargs.get("workspace_path") or _get_default_workspace_path())
+            workspace_path = Path(effective_runner_kwargs.get("workspace_path") or get_active_workspace())
         if requested_charts:
             from .chart_projection import render_run_charts
 

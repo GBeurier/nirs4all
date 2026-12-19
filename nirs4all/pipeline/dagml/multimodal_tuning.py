@@ -44,7 +44,7 @@ def _evaluate_host_task(
     model_store: dict[Any, Any], view_store: Any, operator_seed: int,
 ) -> dict[str, Any]:
     """Apply the same per-task seed and native task mapping in either host process."""
-    from nirs4all.pipeline.runner import init_global_random_state
+    from nirs4all.pipeline.random_state import init_global_random_state
 
     try:
         task_seed = int(tcv1_sha256({
@@ -154,7 +154,7 @@ def run_multimodal_tuning(pipeline: Any, cohort: Any, tuning: Any, *, run_option
             raise ValueError("nested local HPO requires complete targets and sources with missing_source_policy='error'")
         model_controls["finetune_params"] = local_params
     parallel_candidates = spec.n_jobs != 1
-    from nirs4all.pipeline.runner import init_global_random_state
+    from nirs4all.pipeline.random_state import init_global_random_state
 
     operator_seed = run_options.get("random_state")
     if operator_seed is None:

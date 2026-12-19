@@ -13,7 +13,7 @@ import cloudpickle
 
 def execute(request: dict[str, Any], input_stream: Any, output_stream: Any) -> None:
     """Own one provider copy and all fitted candidate state until a stop frame."""
-    from nirs4all.pipeline.runner import init_global_random_state
+    from nirs4all.pipeline.random_state import init_global_random_state
 
     from .generated_views import GeneratedViewStore
     from .multimodal_tuning import _evaluate_host_task

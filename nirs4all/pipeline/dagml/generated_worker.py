@@ -18,7 +18,7 @@ import cloudpickle
 
 def execute(request: dict[str, Any]) -> dict[str, Any]:
     """Run one campaign with a worker-local view store and resource context."""
-    from nirs4all.pipeline.runner import init_global_random_state
+    from nirs4all.pipeline.random_state import init_global_random_state
 
     from .generated_views import GeneratedViewStore
     from .in_process_runner import _load_dataset, run_cv_refit_bundle

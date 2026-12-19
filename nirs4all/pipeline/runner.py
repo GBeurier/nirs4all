@@ -22,6 +22,7 @@ from nirs4all.pipeline.config.pipeline_config import PipelineConfigs
 from nirs4all.pipeline.execution.orchestrator import PipelineOrchestrator
 from nirs4all.pipeline.explainer import Explainer
 from nirs4all.pipeline.predictor import Predictor
+from nirs4all.pipeline.random_state import init_global_random_state
 from nirs4all.pipeline.retrainer import ExtractedPipeline, Retrainer, StepMode
 from nirs4all.visualization.display import show_figures as show_registered_figures
 
@@ -29,65 +30,6 @@ if TYPE_CHECKING:
     from nirs4all.pipeline.bundle import BundleLoader
     from nirs4all.pipeline.storage.library import PipelineLibrary
 
-def _get_default_workspace_path() -> Path:
-    """Get the default workspace path.
-
-    Uses the workspace module's get_active_workspace() which checks:
-    1. Explicitly set workspace via set_active_workspace()
-    2. NIRS4ALL_WORKSPACE environment variable
-    3. ./workspace in current working directory
-
-    Returns:
-        Default workspace path.
-    """
-    from nirs4all.workspace import get_active_workspace
-    return get_active_workspace()
-
-def init_global_random_state(seed: int | None = None):
-    """Initialize global random state for reproducibility.
-
-    Sets random seeds for numpy, Python's random module, TensorFlow, PyTorch, and sklearn
-    to ensure reproducible results across runs.
-
-    Args:
-        seed: Random seed value. If None, uses default seed of 42 for TensorFlow and PyTorch.
-    """
-    import os
-    import random
-
-    if seed is not None:
-        np.random.seed(seed)
-        random.seed(seed)
-        os.environ['PYTHONHASHSEED'] = str(seed)
-
-    try:
-        import tensorflow as tf
-        tf.random.set_seed(seed if seed is not None else 42)
-    except ImportError:
-        pass
-
-    try:
-        import torch
-        torch.manual_seed(seed if seed is not None else 42)
-        if torch.cuda.is_available():
-            torch.cuda.manual_seed_all(seed if seed is not None else 42)
-            torch.backends.cudnn.deterministic = True
-            torch.backends.cudnn.benchmark = False
-        os.environ['CUBLAS_WORKSPACE_CONFIG'] = ':4096:8'
-    except ImportError:
-        pass
-
-    try:
-        from sklearn.utils import check_random_state
-        _ = check_random_state(seed)
-    except ImportError:
-        pass
-
-    # First-time imports of optional frameworks can consume NumPy/Python RNG
-    # draws. Leave both public generators at the requested seed after setup.
-    if seed is not None:
-        np.random.seed(seed)
-        random.seed(seed)
 
 class PipelineRunner:
     """Main pipeline execution interface.
@@ -195,7 +137,9 @@ class PipelineRunner:
         self.random_state = random_state
 
         if workspace_path is None:
-            workspace_path = _get_default_workspace_path()
+            from nirs4all.workspace import get_active_workspace
+
+            workspace_path = get_active_workspace()
         self.workspace_path = Path(workspace_path)
 
         self.verbose = verbose

@@ -277,7 +277,7 @@ def main(argv: list[str]) -> int:
     # alone (an unseeded run, as before).
     seed = os.environ.get("N4A_RANDOM_STATE")
     if seed is not None:
-        from nirs4all.pipeline.runner import init_global_random_state
+        from nirs4all.pipeline.random_state import init_global_random_state
 
         init_global_random_state(int(seed))
     capture = os.environ.get("N4A_DAGML_RESULT_CAPTURE")

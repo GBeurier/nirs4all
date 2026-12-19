@@ -6,7 +6,8 @@ import numpy as np
 import pytest
 
 from nirs4all.pipeline.config.context import ExecutionContext
-from nirs4all.pipeline.runner import PipelineRunner, init_global_random_state
+from nirs4all.pipeline.random_state import init_global_random_state
+from nirs4all.pipeline.runner import PipelineRunner
 
 
 def test_init_global_random_state_controls_entropy():

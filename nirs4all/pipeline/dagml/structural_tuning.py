@@ -636,11 +636,11 @@ def _train_selected_structure(
                             tuning_profile="structural_torch_cpu_v1" if prepared.get("torch_topology") else "structural_ridge_pls_v1")
         _attach_export_spec(result, pipeline, dataset_input, run_options.get("name", ""), prepared["operator_seed"])
         if run_options.get("save_artifacts") or run_options.get("project") is not None or "workspace_path" in run_options:
-            from nirs4all.pipeline.runner import _get_default_workspace_path
+            from nirs4all.workspace import get_active_workspace
 
             from .workspace_projection import publish_workspace_result
 
-            workspace = Path(run_options.get("workspace_path") or _get_default_workspace_path())
+            workspace = Path(run_options.get("workspace_path") or get_active_workspace())
             if run_options.get("save_artifacts"):
                 result._dagml_results_dir = write_native_results(result, result._dagml_score_set, workspace / "native_results")
             publish_workspace_result(result, pipeline, dataset, workspace, name=run_options.get("name", ""),
