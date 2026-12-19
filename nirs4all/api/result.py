@@ -1749,6 +1749,8 @@ class RunResult:
     # projection time so the native-results writer (P3 Slice 2b-i, OFF by default) can persist it
     # VERBATIM. In-memory metadata only; ``None`` for a legacy result.
     _dagml_score_set: dict[str, Any] | None = field(default=None, repr=False)
+    # Native selection across separately evaluated concrete configurations.
+    _dagml_selection_decision: dict[str, Any] | None = field(default=None, init=False, repr=False)
     # Scheduler-selected generated views, validated by the native DAG-ML
     # binding before optional results persistence. A static run leaves it None.
     _dagml_generated_view_manifest: dict[str, Any] | None = field(default=None, repr=False)

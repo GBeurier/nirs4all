@@ -124,6 +124,7 @@ def run_generated_subprocess(
     random_state: int | None,
     refit: bool,
     refit_top_k: int,
+    training_sample_ids: list[str] | None = None,
 ) -> dict[str, Any]:
     """Transfer the PLAN provider and return the child's native CV/refit outcome.
 
@@ -155,6 +156,7 @@ def run_generated_subprocess(
             "random_state": random_state,
             "refit": refit,
             "refit_top_k": refit_top_k,
+            "training_sample_ids": training_sample_ids,
             "resources": current_execution_resources(),
         }
         # The cohort also belongs to the public result. Its temporary parent

@@ -96,7 +96,7 @@ def test_native_refit_noop_is_not_serialized_as_pls_fit_metadata() -> None:
 def test_public_dispatch_routes_proven_refit_noop_without_mutating_config(monkeypatch: pytest.MonkeyPatch) -> None:
     """The accepted key reaches native lowering unchanged and retains its legacy hash."""
 
-    from nirs4all.pipeline.dagml import run_backend
+    from nirs4all.pipeline.dagml import run_backend, run_paths
 
     class FakeSpectro:
         name = "regression"
@@ -128,8 +128,8 @@ def test_public_dispatch_routes_proven_refit_noop_without_mutating_config(monkey
     monkeypatch.setattr(run_backend, "_resolve_exclude", lambda steps, _spectro: (steps, [0, 1, 2, 3], set()))
     monkeypatch.setattr(run_backend, "_resolve_tags", lambda steps, _spectro, _cv_pool: (steps, {}))
     monkeypatch.setattr(run_backend, "_expand_operator_generators", lambda steps: [steps])
-    monkeypatch.setattr(run_backend, "_run_concrete_scores", fake_run_concrete_scores)
-    monkeypatch.setattr(run_backend, "_scores_to_run_result", fake_scores_to_run_result)
+    monkeypatch.setattr(run_paths, "_run_concrete_scores", fake_run_concrete_scores)
+    monkeypatch.setattr(run_paths, "_scores_to_run_result", fake_scores_to_run_result)
 
     result = run_backend._dispatch_run(
         pipeline,

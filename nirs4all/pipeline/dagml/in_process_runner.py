@@ -114,6 +114,7 @@ def run_cv_refit_bundle(
     random_state: int | None = None,
     refit: bool = True,
     refit_top_k: int = 1,
+    training_sample_ids: list[str] | None = None,
 ) -> dict[str, Any]:
     """Run a CV+refit bundle IN-PROCESS; return ``{returncode, stdout, results, scores}``.
 
@@ -194,19 +195,28 @@ def run_cv_refit_bundle(
             observer.task(progress_bundle, progress_folds, task, node, completed=True)
         return result
 
-    bridge_args: tuple[Any, ...] = (
+    bridge_args = (
         json.dumps(dsl), json.dumps(envelope),
-        json.dumps(controller_manifests(dsl)),
-        op_callback, selection_metric, json.dumps(current_execution_resources().to_contract()),
-        refit, refit_top_k,
+        json.dumps(controller_manifests(dsl)), op_callback,
     )
+    resources = json.dumps(current_execution_resources().to_contract())
     # Native selection must use the same seed as the signed compiled campaign.
     root_seed = dsl.get("root_seed")
     if root_seed is None:
         root_seed = random_state if random_state is not None else 0
-    bridge_args += (view_store, root_seed)
     try:
-        payload = json.loads(dag_ml_ext.run_cv_refit_in_process(*bridge_args))
+        if training_sample_ids is None:
+            payload = json.loads(dag_ml_ext.run_cv_refit_in_process(
+                *bridge_args, selection_metric, resources, refit, refit_top_k, view_store, root_seed,
+            ))
+        else:
+            # Operator selection already has validation evidence. Run only the chosen fit.
+            payload = json.loads(dag_ml_ext.execute_phase_in_process(
+                *bridge_args, "REFIT", training_sample_ids=training_sample_ids, resource_limits_json=resources,
+                **({"view_callback": view_store} if view_store is not None else {}),
+            ))
+            if payload["phase"] != "REFIT":
+                raise ValueError("selected operator returned an unexpected phase")
     except dag_ml_ext.DagMlRuntimeError:
         if cancelled is not None:
             raise cancelled from None
@@ -223,6 +233,7 @@ def run_cv_refit_bundle(
             dataset._dagml_generated_view_manifest = manifest
     node_results = payload.get("node_results", [])
     from .native_vote import collect_vote_evidence
+    from .node_runner import collect_cv_searches
 
     outcome = {
         "returncode": 0,
@@ -235,6 +246,7 @@ def run_cv_refit_bundle(
         "selected_refit_variant_ids": payload.get("selected_refit_variant_ids", []),
         "generated_view_manifest": payload.get("generated_view_manifest"),
         "classification_evidence": collect_vote_evidence(store),
+        "cv_searches": collect_cv_searches(store) if not refit else [],
         # The fitted REFIT estimators the run produced, captured HOST-SIDE from the live `store` the
         # op_callback closed over (P3 Slice 2c-i, D1 — zero ABI change). The store STILL holds the REFIT
         # estimators keyed by the artifact-handle ints, and each REFIT NodeResult carries those same
@@ -426,6 +438,7 @@ def run_cv_refit_bundle_router(
     random_state: int | None = None,
     refit: bool = True,
     refit_top_k: int = 1,
+    training_sample_ids: list[str] | None = None,
 ) -> dict[str, Any]:
     """Route CV/refit to the direct binding, static CLI, or generated Python worker.
 
@@ -468,6 +481,10 @@ def run_cv_refit_bundle_router(
                 metadata = dict(node.get("metadata") or {})
                 metadata["nirs4all_pipeline_fold_set"] = fold_set
                 node["metadata"] = metadata
+    if training_sample_ids is not None:
+        # AOM can consume the projected training folds on the host. The owner
+        # phase still receives a concrete recipe without another split.
+        dsl = {key: value for key, value in dsl.items() if key != "split_invocation"}
     view_store = getattr(dataset, "_generated_view_store", None)
     if view_store is not None and not _dagml_extension_loads():
         raise NotImplementedError("generated data views require the DAG-ML Python binding")
@@ -485,7 +502,7 @@ def run_cv_refit_bundle_router(
             fold_feature_views=fold_feature_views,
             random_state=random_state,
             refit=refit,
-            refit_top_k=refit_top_k,
+            refit_top_k=refit_top_k, training_sample_ids=training_sample_ids,
         )
     if active_diagram_trace() is not None:
         raise NotImplementedError("Measured diagrams require the in-process DAG-ML binding")
@@ -500,6 +517,7 @@ def run_cv_refit_bundle_router(
             workdir=workdir, venv_python=venv_python,
             selection_metric=selection_metric, sample_metadata=sample_metadata,
             random_state=random_state, refit=refit, refit_top_k=refit_top_k,
+            training_sample_ids=training_sample_ids,
         )
 
     # Subprocess branch (Mechanism A): either in-process was disabled or its extension did not load.
@@ -514,6 +532,25 @@ def run_cv_refit_bundle_router(
             f"did not load and the dag-ml-cli binary was not found at {dagml_cli} "
             "(build it: cargo build -p dag-ml-cli --release)"
         )
+
+    if training_sample_ids is not None:
+        from .cli_runner import run_refit_phase_cli
+
+        phase = run_refit_phase_cli(
+            dsl=dsl, envelope=envelope, graph=graph, training_sample_ids=training_sample_ids,
+            dataset_path=dataset_path, workdir=workdir, dagml_cli=dagml_cli, venv_python=venv_python,
+            dataset_pickle=dataset_pickle, sample_metadata=sample_metadata, random_state=random_state,
+        )
+        if phase["returncode"]:
+            return phase
+        output = json.loads(phase["phase_output"].read_text())
+        if output["phase"] != "REFIT":
+            raise ValueError("selected operator CLI returned an unexpected phase")
+        return {
+            "returncode": 0, "stdout": phase["stdout"], "results": output["node_results"],
+            "scores": output["scores"],
+            "refit_artifacts": _load_subprocess_refit_artifacts(output["node_results"], phase["artifact_dir"]),
+        }
 
     from .cli_runner import run_cv_refit_bundle as _subprocess_run_cv_refit_bundle
 
@@ -535,9 +572,14 @@ def run_cv_refit_bundle_router(
     # Host-only frames share the run-local capture file, not the coordinator
     # protocol. Keep them out of the native NodeResult audit trail.
     evidence = []
+    searches = []
     native_frames = []
     for frame in outcome["results"]:
-        if frame.get("type") == "nirs4all_classification_evidence":
+        if frame.get("type") == "nirs4all_cv_search":
+            if frame.get("schema_version") != 1 or not isinstance(frame.get("search"), dict):
+                raise ValueError("invalid CV search sidecar")
+            searches.append(frame["search"])
+        elif frame.get("type") == "nirs4all_classification_evidence":
             records = frame.get("records")
             if frame.get("schema_version") != 1 or not isinstance(records, list) or not all(isinstance(record, dict) for record in records):
                 raise ValueError("invalid classification evidence sidecar")
@@ -546,6 +588,7 @@ def run_cv_refit_bundle_router(
             native_frames.append(frame)
     outcome["results"] = native_frames
     outcome["classification_evidence"] = evidence
+    outcome["cv_searches"] = searches
     # Lift the native ScoreSet from the bundle the CLI wrote, so the outcome shape matches the
     # in-process branch (the call sites read outcome["scores"], not bundle.json). Only on success;
     # a non-zero returncode is handled by the caller's guard before scores are ever consumed.

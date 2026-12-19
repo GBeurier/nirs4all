@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 import numpy as np
+import pytest
 
 import nirs4all.api  # noqa: F401 - initialize API exports before importing the result module
 from nirs4all.pipeline.dagml.identity import IdentityMap
-from nirs4all.pipeline.dagml.result import _project_operator_sweep, _scores_to_run_result
+from nirs4all.pipeline.dagml.result import _project_operator_sweep, _scores_to_run_result, _select_operator_candidate
 
 
 def _operator_sweep_score(metric: str, value: float) -> dict:
@@ -27,6 +30,34 @@ def _operator_sweep_score(metric: str, value: float) -> dict:
             )
         ]
     }
+
+
+def test_native_selection_uses_sample_oof_only_and_breaks_ties_in_expansion_order() -> None:
+    scores = [_operator_sweep_score("rmse", 1 if i in (2, 10) else 5) for i in range(12)]
+    for i, score in enumerate(scores):
+        for report in score["reports"]:
+            if report["partition"] != "validation":
+                report["metrics"]["rmse"] = float(i)
+        score["reports"].insert(0, {**score["reports"][1], "level": "group", "metrics": {"rmse": float(i)}})
+    assert int(_select_operator_candidate(scores, "rmse")["selected_candidate_id"]) == 2
+
+
+@pytest.mark.parametrize("error", ["no_validation", "multiple_folds", "duplicate_avg", "nonfinite", "mixed_producers"])
+def test_operator_selection_refuses_ambiguous_evidence(error: str) -> None:
+    score = _operator_sweep_score("rmse", 1)
+    reports = score["reports"]
+    if error == "no_validation":
+        del reports[:2]
+    elif error == "multiple_folds":
+        reports[1]["fold_id"] = "fold1"
+    elif error == "duplicate_avg":
+        reports.append(dict(reports[1]))
+    elif error == "nonfinite":
+        reports[1]["metrics"]["rmse"] = np.nan
+    else:
+        reports[1]["producer_node"] = "different"
+    with pytest.raises(ValueError, match="validation"):
+        _select_operator_candidate([score], "rmse")
 
 
 def test_operator_sweep_maximizes_regression_r2() -> None:
@@ -89,7 +120,7 @@ def test_projection_keeps_task_metrics_and_native_variant_identity_without_rewri
 
 
 def test_classification_projection_does_not_publish_regression_metrics() -> None:
-    scores = {"reports": [{"partition": "validation", "fold_id": "fold0", "variant_id": "variant:base",
+    scores: dict[str, Any] = {"reports": [{"partition": "validation", "fold_id": "fold0", "variant_id": "variant:base",
                             "metrics": {"accuracy": 0.8, "balanced_accuracy": 0.7, "rmse": 0.3, "rmse:y": 0.3}}]}
     result = _scores_to_run_result(scores, "dataset", "Classifier", metric="accuracy", task_type="multiclass_classification")
     for row in result.predictions.filter_predictions(load_arrays=True):
@@ -200,7 +231,7 @@ def test_scores_to_run_result_carries_variant_node_results_for_attestation_audit
             }
         ]
     }
-    variant_frames = {
+    variant_frames: dict[str, list[dict[str, Any]]] = {
         "variant:base": [
             {
                 "lineage": {
@@ -344,10 +375,11 @@ def test_partial_truth_keeps_ordered_masks_in_direct_and_aggregate_rows() -> Non
     block = {"producer_node": "model", "partition": "validation", "fold_id": "fold0", "values": [[1.0], [5.0]], "target_names": ["water"]}
     units = [{"level": "sample", "id": name} for name in ("b", "a")]
     target = {"level": "sample", "unit_ids": units, "values": [[777.0], [0.0]], "target_names": ["water"], "validity_masks": [[False], [True]]}
-    for key, fields in [
+    formats: list[tuple[str, dict[str, Any]]] = [
         ("predictions", {"sample_ids": ["a", "b"]}),
         ("aggregated_predictions", {"level": "sample", "unit_ids": units[::-1]}),
-    ]:
+    ]
+    for key, fields in formats:
         direct = {**target, "unit_ids": units[::-1], "values": [[0.0], [777.0]], "validity_masks": [[True], [False]]}
         frame = {key: [{**block, **fields}], "regression_targets": [direct if key == "predictions" else target]}
         with _scores_to_run_result({"reports": [report]}, "dataset", "model", producer="model", results=[frame], identity=identity) as result:

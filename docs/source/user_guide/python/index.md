@@ -75,11 +75,13 @@ from sklearn.preprocessing import StandardScaler
 
 raw = [roles.SPXY(test_size=0.2), StandardScaler(), Ridge()]
 scaled = [StandardScaler(), roles.SPXY(test_size=0.2), Ridge()]
+between = [StandardScaler(), roles.SPXY(test_size=0.2), roles.MSC(), Ridge()]
 ```
 
 With `scaled`, a temporary scaler estimates the distance geometry on the
-calibration pool. Both pipelines fit the model's scaler again using only the
-training rows of each fold. A retained test set stays outside both steps.
+calibration pool. In `between`, only the scaler contributes to that geometry.
+All three pipelines fit the model's preprocessing on the training rows of each
+fold. A retained test set stays outside both steps.
 SPXY uses calibration targets as well as features. Kennard–Stone uses only
 features. The procedural `n4m.model_selection.splitters` versions of these
 two holdouts accept the same placements. A shuffled `KFold` with a fixed seed
@@ -135,6 +137,30 @@ pipeline = [
 ```
 
 See {doc}`/reference/nodes/generators`.
+
+## Select a model by validation score
+
+```python
+from sklearn.linear_model import Ridge
+from sklearn.model_selection import KFold
+
+pipeline = [
+    KFold(3, shuffle=True, random_state=42),
+    {"model": Ridge, "_zip_": {"alpha": [100.0, 0.1, 10.0]}},
+]
+```
+
+DAG-ML ranks these configurations by their out-of-fold scores. Each prediction
+row carries its own configuration and sample IDs. Only the winner receives a
+final fit. Pass `refit=False` to compare candidates without fitting a final model.
+If you reserve a separate test set, its scores never decide the winner.
+
+An explicit SGD transfer from a named fold ties the final fit to the same live
+run as that fold. Each configuration requesting this transfer completes its own
+fit before selection. The result retains only the selected final estimator.
+For model-local optimization, the selected configuration runs a fresh search
+within the final training population. Its archive keeps the outer-fold searches
+and the final search separately.
 
 ## Recipe: Session for Multiple Runs
 

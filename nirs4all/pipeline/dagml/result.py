@@ -774,14 +774,32 @@ def _variant_cv_score(scores: dict[str, Any], metric: str) -> float:
     (the single concrete path emits exactly one, ``variant_id`` ``None``); when there is NO avg (a
     single-split splitter — KennardStone / SPXY ``n_splits=1`` — emits just the one validation fold), it
     falls back to that SOLE ``(validation, fold)`` report, so a no-avg sweep still ranks on a real CV
-    score instead of defaulting to variant 0. Returns NaN only when the run produced no validation score.
+    score. Ambiguous or missing evidence cannot select a model.
     """
-    avg = next((report for report in scores.get("reports", []) if report.get("partition") == "validation" and report.get("fold_id") == "macro"), None)
-    if avg is None:
-        avg = next((report for report in scores.get("reports", []) if report.get("partition") == "validation" and report.get("fold_id") == "avg"), None)
-    if avg is None:
-        avg = next((report for report in scores.get("reports", []) if report.get("partition") == "validation" and report.get("fold_id") != "avg"), None)
-    return float(avg["metrics"].get(metric, float("nan"))) if avg is not None else float("nan")
+    validation = [report for report in scores["reports"] if report["partition"] == "validation"]
+    sample = [report for report in validation if report.get("level", "sample") == "sample"]
+    eligible = sample or validation
+    aggregates = [report for report in eligible if report.get("fold_id") in ("macro", "avg")]
+    candidates = aggregates or [report for report in eligible if report.get("fold_id") not in (None, "w_avg")]
+    if len(candidates) != 1 or len({report.get("producer_node") for report in eligible}) != 1:
+        raise ValueError("operator selection requires one validation aggregate or a single validation fold per producer")
+    score = candidates[0]["metrics"].get(metric)
+    if score is None or not np.isfinite(score):
+        raise ValueError(f"operator selection requires finite validation {metric}")
+    return float(score)
+
+
+def _select_operator_candidate(scores: list[dict[str, Any]], metric: str) -> dict[str, Any]:
+    """Rank comparable validation measurements in DAG-ML, breaking ties in expansion order."""
+    import dag_ml
+
+    width = len(str(len(scores)))
+    return dag_ml.select_candidate(
+        {"id": "select:operator", "evaluation_scope": "oof", "require_finite": True,
+         "metric": {"name": metric, "objective": "maximize" if is_higher_better(metric) else "minimize"}},
+        [{"candidate_id": str(index).zfill(width), "metrics": {metric: _variant_cv_score(score, metric)}}
+         for index, score in enumerate(scores)],
+    )
 
 
 def _project_operator_sweep(
@@ -798,51 +816,16 @@ def _project_operator_sweep(
     selected_index: int | None = None,
     emit_all_refits: bool = False,
 ) -> RunResult:
-    """Combine each operator-expanded variant's single-variant ScoreSet into ONE per-variant projection.
+    """Project native results by expansion ID, preserving every candidate's own arrays and labels.
 
-    Each variant ran as its own concrete dag-ml run, so its ScoreSet carries the native single-producer
-    tagging (``variant:base`` on the per-fold / refit reports, ``variant_id = None`` on the cross-fold
-    ``avg``). To feed the shared per-variant projection (:func:`_scores_to_run_result`), we synthesize the
-    multi-variant ScoreSet that native generation would have emitted: the CV WINNER (best ``metric`` —
-    accuracy MAXIMIZED for classification, rmse MINIMIZED for regression, matching nirs4all's get_best /
-    the native SELECT direction) keeps ALL its reports (incl. the refit ``(final/test, None)`` and the
-    ``None``-tagged avg — only the winner refits); every LOSER keeps only its VALIDATION reports, re-tagged
-    with a distinct ``variant_id`` (its avg re-tagged too, so it no longer claims the winner's ``None`` avg).
-    With ``emit_all_refits``, losers also retain their own final/test reports and prediction arrays.
-
-    Each variant's rows are labeled by its OWN ``variant_id`` via the ``variant_config_names`` /
-    ``variant_model_names`` maps — the winner gets ITS expansion ``config_name`` (+ ``_refit``) and ITS
-    ``model_name`` (a multi-MODEL ``_or_`` sweep carries a different model per variant; the winner's
-    final/best rows must show the WINNING model, not the first variant's).
-
-    ``results_by_index`` (+ ``identity``) FILLS the per-sample y_pred/y_true/sample_indices on each
-    variant's direct-block rows (2a-ii): ``results_by_index[i]`` is variant ``i``'s OWN per-node
-    ``NodeResult`` frames (``_run_concrete_scores``'s ``outcome["results"]``; ``identity`` is shared — all
-    variants ran on the same dataset). We re-key them by the SAME synthetic ``variant_id`` tag we stamp on
-    the reports below (winner ``"variant:base"``, losers ``"variant:v{index}"``), so the projection reads a
-    row's arrays from THAT variant's own blocks (winner: its fold-val + refit final/test; a loser: its
-    fold-val rows — every operator variant ran fully, so its validation blocks exist). NO cross-variant
-    y_pred leakage: a variant's blocks are looked up by its tag only. Omitted (rep-fusion sweep) → every
-    row stays score-only (empty arrays), unchanged.
-
-    ``refit_artifacts_by_index`` (P3 Slice 2c-i) is each variant's captured fitted REFIT estimators
-    (``_run_concrete_scores``'s ``outcome["refit_artifacts"]``); ONLY the WINNER's are forwarded for native
-    persistence — the projection refits + describes the winner, so the losers' refit models are not
-    surfaced. ``None`` (rep-fusion sweep) → no artifacts persisted. ``emit_all_refits`` preserves
-    each checkpoint's final/test rows while export still targets the selected model artifact.
+    A single-producer sweep carries only the selected REFIT. Checkpoint
+    campaigns may explicitly preserve other fitted outputs as well.
     """
     scores_by_variant = [scores for scores, _ in variant_scores]
     model_names = [name for _, name in variant_scores]
-    cv_scores = [_variant_cv_score(scores, metric) for scores in scores_by_variant]
-    maximize = is_higher_better(metric)
-
-    def _rank(index: int) -> float:
-        score = cv_scores[index]
-        if score != score:  # NaN ranks last
-            return float("inf")
-        return -score if maximize else score
-
-    winner_index = selected_index if selected_index is not None else min(range(len(scores_by_variant)), key=_rank)
+    if selected_index is None:
+        selected_index = int(_select_operator_candidate(scores_by_variant, metric)["selected_candidate_id"])
+    winner_index = selected_index
     if winner_index not in range(len(scores_by_variant)):
         raise ValueError(f"selected variant index {winner_index} is outside the operator sweep")
     # Winner first, then the losers in expand order — the projection iterates / labels by variant_id, so
@@ -872,15 +855,7 @@ def _project_operator_sweep(
         for report in scores_by_variant[index].get("reports", []):
             partition, fold_id = report.get("partition"), report.get("fold_id")
             entry = dict(report)
-            # Re-tag by variant_id so each variant's rows are distinct AND each variant carries its OWN
-            # test / refit-train (a LOSER must show ITS real held-out test + refit-train under ITS
-            # config_name, never the winner's). Every variant ran fully via _run_concrete here, so each has
-            # its own `(final, None)` / `(test, None)`; we KEEP them, re-tagged, so the projection scopes
-            # them per-variant. The winner keeps the native single-producer tagging (`variant:base` on
-            # folds/final/test, the avg's native `None`); a loser is re-tagged on ALL its reports (its avg
-            # too, so it no longer claims the winner's `None` avg). The projection still emits the
-            # standalone `_refit` rows for the WINNER only — a loser's `(final, *)` feeds only its
-            # ensemble-train block, not standalone-refit rows.
+            # Keep each producer's aggregates and raw blocks under its own variant tag.
             if is_winner:
                 entry["variant_id"] = None if (partition == "validation" and fold_id == "avg") else variant_tag
             else:
@@ -899,11 +874,6 @@ def _project_operator_sweep(
         results_by_variant=results_by_variant or None,
         identity=identity,
         identities_by_variant=identities_by_variant or None,
-        # Persist ONLY the WINNER's fitted REFIT estimators (the variant the projection refits + describes).
-        # Every operator-expanded variant refits in its own in-process run (its own store), but the
-        # standalone-refit rows — and therefore the model the RunResult describes — are the winner's, so the
-        # losers' refit models are not surfaced and not persisted. ``None`` (rep-fusion sweep, no capture)
-        # falls back to no artifacts.
         refit_artifacts=refit_artifacts_by_index[winner_index] if refit_artifacts_by_index is not None else None,
         emit_all_refits=emit_all_refits,
     )

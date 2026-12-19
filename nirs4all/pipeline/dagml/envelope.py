@@ -692,16 +692,13 @@ def build_fold_set(identity: IdentityMap, folds: list[tuple[list[int], list[int]
     Samples the run holds out for a missing target (``identity.target_missing``) are declared in
     ``target_missing_sample_ids``: outside the CV universe, never trained, validated or scored.
     """
-    from .folds import FoldLocalFolds
+    from .folds import FoldLocalFolds, fold_population
 
     # A resampled split can omit a filtered row from every validation set.
     # Preserve its identity for the independent refit decision without adding
     # it to any training or validation view.
-    seen: set[int] = set(folds.dropped) if isinstance(folds, FoldLocalFolds) else set()
     validation_counts: dict[int, int] = {}
-    for train_ints, validation_ints in folds:
-        for sample_int in (*train_ints, *validation_ints):
-            seen.add(sample_int)
+    for _, validation_ints in folds:
         for sample_int in validation_ints:
             validation_counts[sample_int] = validation_counts.get(sample_int, 0) + 1
     # The CV pool drives the REFIT (FullTrain) materialization ORDER: dag-ml preserves the host order of
@@ -711,7 +708,7 @@ def build_fold_set(identity: IdentityMap, folds: list[tuple[list[int], list[int]
     # lands late) would feed a fixed-seed RF/GBR a different bootstrap draw and diverge the refit model.
     # Same SET as fold-first-seen, just the storage ORDER. Per-fold training uses each fold's own
     # train_sample_ids (unchanged); OOF coverage reads sample_ids as a set (order-insensitive).
-    pool: list[int] = sorted(seen)
+    pool = sorted(fold_population(folds))
     is_oof_partition = len(validation_counts) == len(pool) and all(count == 1 for count in validation_counts.values())
     fold_set: dict[str, Any] = {
         "id": set_id,

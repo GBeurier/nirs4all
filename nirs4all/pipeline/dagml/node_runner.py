@@ -1394,6 +1394,14 @@ def _ordered_finetune_params(metadata: dict[str, Any]) -> dict[str, Any]:
     return finetune_params
 
 
+def collect_cv_searches(store: MutableMapping[Any, Any]) -> list[dict[str, Any]]:
+    """Return the candidate's fold-local search receipts without its estimators or caches."""
+    return [
+        evidence for key, evidence in store.items()
+        if isinstance(key, tuple) and len(key) == 5 and key[0] == "host_hpo_evidence" and key[3] == "FIT_CV"
+    ]
+
+
 def _attach_search_evidence(estimator: Any, store: MutableMapping[Any, Any], node_id: str, variant: str, task: dict[str, Any]) -> None:
     prefix = ("host_hpo_evidence", node_id, variant)
     key = (*prefix, task["phase"], task.get("fold_id"))

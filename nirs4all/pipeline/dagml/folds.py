@@ -456,6 +456,15 @@ class FoldLocalFolds(list[tuple[list[int], list[int]]]):
         self.dropped: set[int] = set()
 
 
+def fold_population(folds: list[tuple[list[int], list[int]]]) -> set[int]:
+    """Return all represented samples, including fold-local drops eligible for refit."""
+    seen = set(folds.dropped) if isinstance(folds, FoldLocalFolds) else set()
+    for training, validation in folds:
+        seen.update(training)
+        seen.update(validation)
+    return seen
+
+
 def _build_folds(splitter: Any, spectro: Any, pool: list[int], excluded: set[int]) -> list[tuple[list[int], list[int]]]:
     """Split ``pool`` over the REAL X/y and drop ``excluded`` from each fold's TRAIN, keeping it in VALIDATION.
 

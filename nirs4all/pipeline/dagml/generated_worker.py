@@ -40,7 +40,7 @@ def execute(request: dict[str, Any]) -> dict[str, Any]:
             dataset=dataset, fold_children=fold_children, fold_feature_views=fold_feature_views,
             selection_metric=request["selection_metric"], sample_metadata=request["sample_metadata"],
             random_state=request["random_state"], refit=request["refit"],
-            refit_top_k=request["refit_top_k"],
+            refit_top_k=request["refit_top_k"], training_sample_ids=request.get("training_sample_ids"),
         )
     finally:
         reset_execution_resources(token)

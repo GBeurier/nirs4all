@@ -239,6 +239,7 @@ def run_cv_refit_lane(
     refit: bool,
     refit_top_k: int,
     run_callback: Callable[[], dict[str, Any]],
+    training_sample_ids: list[str] | None = None,
 ) -> dict[str, Any]:
     """Bind each operator once. Host-only campaigns keep the DAG host registry."""
     from n4m.roles import NativeSelector, NativeTransformer
@@ -287,7 +288,8 @@ def run_cv_refit_lane(
 
     observer = execution_progress()
     if observer is not None:
-        observer.emit(f"{spectro.name}: Native Methods cross-validation and refit are running")
+        activity = "selected refit" if training_sample_ids is not None else "cross-validation and refit"
+        observer.emit(f"{spectro.name}: Native Methods {activity} in progress")
     outcome = _run_native_methods(
         steps=roles,
         declarations=declarations,
@@ -297,7 +299,7 @@ def run_cv_refit_lane(
         identity=identity,
         selection_metric=selection_metric,
         refit=refit,
-        refit_top_k=refit_top_k,
+        refit_top_k=refit_top_k, training_sample_ids=training_sample_ids,
     )
     if observer is not None:
         observer.emit(f"{spectro.name}: Native Methods computation completed; publishing predictions")
@@ -347,6 +349,8 @@ def _run_native_methods(
     }
     operands, bindings = dataset_operands(spectro, identity, sample_ids, x.shape[1], steps, declarations)
     native_dsl, graph, heads = _native_dsl(dsl, steps, envelope, hosts, bindings)
+    if training_sample_ids is not None:
+        native_dsl.pop("split_invocation", None)
     test_ids = resolver.partition_wire_ids("test")
     if test_ids:
         from .in_process_runner import attach_test_cohort
@@ -364,6 +368,7 @@ def _run_native_methods(
     inputs = {f"{head}.x": raw for head in heads}
     methods = importlib.import_module("nirs4all_core.methods")
     from .mixed import HostOperators
+    from .node_runner import collect_cv_searches
 
     host = HostOperators(graph, resolver) if hosts else None
     payload_json, payloads = methods.run_cv_refit_methods_in_process(
@@ -391,6 +396,7 @@ def _run_native_methods(
         "variant_catalog": payload.get("variant_catalog", []),
         "selected_refit_variant_ids": payload.get("selected_refit_variant_ids", []),
         "classification_evidence": host.evidence() if host else [],
+        "cv_searches": collect_cv_searches(host.store) if host and not refit else [],
         "execution_lane": lane_record(MIXED_LANES if host and host.calls else NATIVE_METHODS_LANE),
         "refit_artifacts": _host_refit_artifacts(node_results, payloads, graph, resolver, host),
     }

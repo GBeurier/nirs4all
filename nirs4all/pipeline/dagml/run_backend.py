@@ -78,7 +78,7 @@ from .folds import _build_folds, _build_group_folds, _is_repetition_dataset, _re
 from .methods_lane import NATIVE_METHODS_LANE, lane_record, merge_lane_records, record_execution_lane, result_lane_record
 from .methods_operands import USED_METHODS_STEP
 from .native_results import native_results_enabled, write_native_results
-from .result import _project_operator_sweep, _scores_to_run_result, _variant_cv_score
+from .result import _project_operator_sweep, _variant_cv_score
 from .run_paths import (
     _FUSION_MERGE_NODE_ID,
     _augmentation_is_leakage_free,
@@ -95,10 +95,10 @@ from .run_paths import (
     _run_checkpoint_before_duplication_branch,
     _run_checkpoint_inside_duplication_feature_merge,
     _run_concrete,
-    _run_concrete_scores,
     _run_duplication_branch,
     _run_native_generation,
     _run_native_operator_generation,
+    _run_operator_variants,
     _run_rep_fusion,
     _run_rep_to_sources_by_source,
     _run_repetition,
@@ -1419,7 +1419,6 @@ def _dispatch_run(
         or detected_by_source_concat is not None
         or detected_by_source_distinct_concat is not None
         or detected_by_source_stacking is not None
-        or detected_rep_fusion is not None
         or detected_source_concat is not None
     ):
         raise DagMlUnsupported("refit=False with branch, source fusion, or stacking requires CV-only lowering for that composition")
@@ -1449,7 +1448,7 @@ def _dispatch_run(
             config_name=config_name,
             variant_config_names=variant_config_names,
             is_classification=is_classification,
-            random_state=random_state,
+            random_state=random_state, refit=refit,
         )
 
     # REPETITIONS (sample-grain grouping): when the dataset declares a repetition column, several stored
@@ -1849,49 +1848,19 @@ def _dispatch_run(
                 refit=refit,
                 refit_top_k=refit_top_k,
             )
-        except _OperatorLoweringUnsupported:
+        except _OperatorLoweringUnsupported as exc:
             if refit_top_k > 1:
                 raise DagMlUnsupported("refit top_k>1 requires a natively lowered operator sweep") from None
-            pass  # lowering-unsupported generator → fall through to the Python expand path (stays on dag-ml)
+            from nirs4all.core.logging import get_logger
+
+            get_logger(__name__).info("DAG-ML will evaluate expanded configurations separately: %s", exc)
 
     if refit_top_k > 1:
         raise DagMlUnsupported("refit top_k>1 requires a natively lowered operator sweep")
 
-    # Expand operator-level generators (_or_/_cartesian_/param-keyed _range_/_grid_/...) into concrete,
-    # flat pipelines of live operator instances (nirs4all's own serialize → expand → deserialize +
-    # flatten) and run each through the verified single-variant dag-ml path to get its native ScoreSet.
-    # A single variant maps straight through; a sweep COMBINES every variant's ScoreSet into one
-    # per-variant projection (legacy num_predictions parity) — selecting the best by CV (mirroring
-    # nirs4all) and emitting the winner's refit rows only.
-    variants = _expand_operator_generators(list(pipeline))
-    variant_runs = [
-        _run_concrete_scores(variant, spectro, dataset_arg, cli, venv_python or sys.executable, base_dir / f"variant{index}", cv_pool, excluded, tags_by_sample, dataset_pickle=host_pickle, random_state=random_state, refit=refit, metric=metric)
-        for index, variant in enumerate(variants)
-    ]
-    lane = merge_lane_records([run[5] for run in variant_runs])
-    if len(variant_runs) == 1:
-        # SINGLE concrete pipeline: thread the node results + minted identity into the projection so the
-        # strict direct-block rows (per-fold val + refit final/test) carry real y_pred/y_true/sample_indices
-        # (2a-i), plus the captured fitted REFIT estimators (2c-i) for native model-artifact persistence.
-        # Native measurements determine the projected rows.
-        scores, model_name, results, identity, refit_artifacts, _lane = variant_runs[0]
-        result = _scores_to_run_result(scores, spectro.name, model_name, metric, task_type, config_name=config_name, results=results, identity=identity, refit_artifacts=refit_artifacts)
-        record_execution_lane(result, lane)
-        return result
-
-    # Operator SWEEP (2a-ii): thread EACH variant's own node results + the (shared) identity into the
-    # per-variant projection so every variant's direct-block rows carry ITS OWN y_pred/y_true/sample_indices
-    # (winner: fold-val + refit final/test; losers: fold-val — every operator variant ran fully). The
-    # projection re-keys the results by the synthetic variant tag it stamps on the reports, so a row's
-    # arrays come from its own variant's blocks (NO cross-variant leakage). All variants ran on the same
-    # `spectro`, so the identity is identical — take the first. The aggregated avg/w_avg rows stay
-    # score-only (deferred to 2a-iii). Native measurements determine the projected rows.
-    variant_scores = [(scores, model_name) for scores, model_name, _results, _identity, _artifacts, _lane in variant_runs]
-    results_by_index = [results for _scores, _model_name, results, _identity, _artifacts, _lane in variant_runs]
-    refit_artifacts_by_index = [artifacts for _scores, _model_name, _results, _identity, artifacts, _lane in variant_runs]
-    identity = variant_runs[0][3]
-    result = _project_operator_sweep(
-        variant_scores, spectro.name, metric, task_type, is_classification, variant_config_names, results_by_index=results_by_index, identity=identity, refit_artifacts_by_index=refit_artifacts_by_index
+    return _run_operator_variants(
+        _expand_operator_generators(list(pipeline)), spectro, dataset_arg, cli, venv_python or sys.executable,
+        base_dir, metric, task_type, config_name, variant_config_names or [], is_classification,
+        cv_pool=cv_pool, excluded=excluded, tags_by_sample=tags_by_sample,
+        dataset_pickle=host_pickle, random_state=random_state, refit=refit,
     )
-    record_execution_lane(result, lane)
-    return result

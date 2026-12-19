@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import copy
 from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, cast
 
@@ -30,7 +31,7 @@ from .detect import _is_augmentation_step, _is_constrained_operator_generator, _
 from .envelope import build_envelope, build_fold_set
 from .errors import DagMlUnsupported, _raise_run_failure, _reject_multi_model
 from .exclude import FoldLocalExclusion
-from .folds import FoldLocalFolds, _build_folds, _build_group_folds, _is_repetition_dataset, _repetition_grain, _split_base_samples, _split_group_grain
+from .folds import FoldLocalFolds, _build_folds, _build_group_folds, _is_repetition_dataset, _repetition_grain, _split_base_samples, _split_group_grain, fold_population
 from .identity import mint_identity
 from .in_process_runner import run_cv_refit_bundle_router as run_cv_refit_bundle
 from .methods_lane import HOST_CALLBACK_LANE, lane_record, merge_lane_records, record_execution_lane, run_cv_refit_lane
@@ -221,6 +222,24 @@ def _native_param_config_map_from_catalog(
     return matched
 
 
+def _cv_materialization(
+    splitter: Any, spectro: Any, identity: Any, cv_pool: list[int] | None, excluded: set[int] | None,
+    tags_by_sample: dict[int, list[str]] | None,
+) -> tuple[list[int], list[tuple[list[int], list[int]]], dict[str, Any]]:
+    """Bind the owner FoldSet and its relations to the same calibration population."""
+    pool = list(cv_pool) if cv_pool is not None else spectro.index_column("sample", {"partition": "train"})
+    folds = _build_folds(splitter, spectro, pool, excluded or set())
+    # A partial split may omit rows from every training and validation view.
+    if all(len(train) + len(val) < len(pool) for train, val in folds):
+        represented = fold_population(folds)
+        pool = [sample for sample in pool if sample in represented]
+    envelope = build_envelope(
+        spectro, identity, sample_ints=pool, excluded_sample_ints=excluded or None,
+        tags_by_sample=tags_by_sample, group_by_sample=_split_group_grain(splitter, spectro, pool),
+    )
+    return pool, folds, envelope
+
+
 def _run_native_generation(
     pipeline: list[Any],
     spectro: Any,
@@ -261,9 +280,7 @@ def _run_native_generation(
     steps = _apply_plain_model_params(steps)
 
     identity = mint_identity(spectro)
-    pool = list(cv_pool) if cv_pool is not None else spectro.index_column("sample", {"partition": "train"})
-    folds = _build_folds(splitter, spectro, pool, excluded or set())
-    envelope = build_envelope(spectro, identity, sample_ints=pool, excluded_sample_ints=excluded or None, tags_by_sample=tags_by_sample, group_by_sample=_split_group_grain(splitter, spectro, pool))
+    pool, folds, envelope = _cv_materialization(splitter, spectro, identity, cv_pool, excluded, tags_by_sample)
     dsl = assemble_cv_refit_dsl(steps, identity, envelope, folds, dsl_id="nirs4all-pipeline", n_splits=len(folds))
 
     def run_callback() -> dict[str, Any]:
@@ -399,9 +416,7 @@ def _run_native_operator_generation(
         _assert_supported_operators([step for step in steps if not (isinstance(step, dict) and GENERATION_KEYWORDS & set(step))])
 
         identity = mint_identity(spectro)
-        pool = list(cv_pool) if cv_pool is not None else spectro.index_column("sample", {"partition": "train"})
-        folds = _build_folds(splitter, spectro, pool, excluded or set())
-        envelope = build_envelope(spectro, identity, sample_ints=pool, excluded_sample_ints=excluded or None, tags_by_sample=tags_by_sample, group_by_sample=_split_group_grain(splitter, spectro, pool))
+        pool, folds, envelope = _cv_materialization(splitter, spectro, identity, cv_pool, excluded, tags_by_sample)
 
         # The DSL carries the lowered Generator on the transform position. A FLAT-SINGLE bare `_or_` lowers
         # via the compat fusion (assemble_cv_refit_dsl → pipeline_to_dsl); a CONSTRAINED `_or_`-pick /
@@ -508,6 +523,13 @@ def _bind_experimental_unit_design(dsl: dict[str, Any], spectro: Any, identity: 
     apply_experimental_unit_contract(dsl, spectro, identity, pool, target_values=targets["values"], target_names=names)
 
 
+@dataclass
+class _SweepCandidate:
+    """Host state retained between evaluation and DAG-ML selection."""
+
+    fit_selected: Callable[[], dict[str, Any]] | None = None
+
+
 def _run_concrete_scores(
     pipeline: Any,
     spectro: Any,
@@ -522,6 +544,7 @@ def _run_concrete_scores(
     random_state: int | None = None,
     refit: bool = True,
     metric: str = "rmse",
+    candidate: _SweepCandidate | None = None,
 ) -> tuple[dict[str, Any], str, list[dict[str, Any]], Any, list[dict[str, Any]], dict[str, Any]]:
     """Run one concrete (generator-free) pipeline; return ``(scores, model_name, results, identity, refit_artifacts, lane)``.
 
@@ -540,35 +563,115 @@ def _run_concrete_scores(
     steps = _apply_model_params(steps)
 
     identity = mint_identity(spectro)
-    pool = list(cv_pool) if cv_pool is not None else spectro.index_column("sample", {"partition": "train"})
-    folds = _build_folds(splitter, spectro, pool, excluded or set())
-    envelope = build_envelope(spectro, identity, sample_ints=pool, excluded_sample_ints=excluded or None, tags_by_sample=tags_by_sample, group_by_sample=_split_group_grain(splitter, spectro, pool))
+    pool, folds, envelope = _cv_materialization(splitter, spectro, identity, cv_pool, excluded, tags_by_sample)
     dsl = assemble_cv_refit_dsl(
         steps, identity, envelope, folds, dsl_id="nirs4all-pipeline", n_splits=len(folds),
         force_fitted_x_chain=getattr(spectro, "_generated_view_store", None) is not None and len(steps) == 2,
     )
 
-    def run_callback() -> dict[str, Any]:
-        import dag_ml
-
-
-        _bind_experimental_unit_design(dsl, spectro, identity, pool)
-        manifests = controller_manifests(dsl)
-        dsl["root_seed"] = random_state if random_state is not None else 0
-        graph = dag_ml.compile_pipeline_dsl_artifact_with_controllers(dsl, manifests).graph.to_dict()
-        return run_cv_refit_bundle(
-            dsl=dsl, envelope=envelope, graph=graph, dataset_path=dataset_arg, workdir=run_dir, dagml_cli=cli, venv_python=venv_python, selection_metric=metric, dataset_pickle=dataset_pickle, dataset=spectro, random_state=random_state, refit=refit
-        )
-
     dsl["root_seed"] = random_state if random_state is not None else 0
-    outcome = run_cv_refit_lane(
-        steps=steps, dsl=dsl, envelope=envelope, spectro=spectro, identity=identity, excluded=excluded,
-        selection_metric=metric, refit=refit, refit_top_k=1, run_callback=run_callback,
-    )
-    if outcome["returncode"] != 0:
-        _raise_run_failure(outcome, "dag-ml engine run failed")
 
+    from .training_controls import _requests_cv_weight_transfer
+
+    # Explicit SGD warm starts require the named fold's live weights in
+    # the same run. Their snapshots must never cross a run or process boundary.
+    combined_refit = refit and (candidate is None or _requests_cv_weight_transfer(pipeline))
+
+    def execute(training_ids: list[str] | None = None) -> dict[str, Any]:
+        # A selected REFIT uses the same bindings and cohort, without invoking the splitter again.
+        phase_dsl = dsl.copy()
+        phase_envelope = envelope.copy()
+        fit = training_ids is not None or combined_refit
+
+        def run_callback() -> dict[str, Any]:
+            import dag_ml
+
+            _bind_experimental_unit_design(phase_dsl, spectro, identity, pool)
+            manifests = controller_manifests(phase_dsl)
+            graph = dag_ml.compile_pipeline_dsl_artifact_with_controllers(phase_dsl, manifests).graph.to_dict()
+            return run_cv_refit_bundle(
+                dsl=phase_dsl, envelope=phase_envelope, graph=graph, dataset_path=dataset_arg,
+                workdir=run_dir if training_ids is None else run_dir / "selected_refit",
+                dagml_cli=cli, venv_python=venv_python, selection_metric=metric, dataset_pickle=dataset_pickle,
+                dataset=spectro, random_state=random_state, refit=fit, training_sample_ids=training_ids,
+            )
+
+        outcome = run_cv_refit_lane(
+            steps=steps, dsl=phase_dsl, envelope=phase_envelope, spectro=spectro, identity=identity, excluded=excluded,
+            selection_metric=metric, refit=fit, refit_top_k=1, run_callback=run_callback, training_sample_ids=training_ids,
+        )
+        if outcome["returncode"] != 0:
+            _raise_run_failure(outcome, "dag-ml engine run failed")
+        return outcome
+
+    outcome = execute()
+    if candidate is not None and refit and not combined_refit:
+        searches = outcome.get("cv_searches", [])
+
+        def fit_selected() -> dict[str, Any]:
+            # Match DAG-ML's FullTrain order and its independent, full-fit exclusion.
+            # A resampled FoldSet can cover only a subset of the input pool.
+            ordered = dsl["split_invocation"]["fold_set"]["sample_ids"]
+            omitted = {identity.to_wire(sample) for sample in excluded or ()}
+            fitted = execute([sample for sample in ordered if sample not in omitted])
+            if searches:
+                # The final search is independent. Retain the winning recipe's
+                # outer fold histories for the fitted object and archive.
+                for artifact in fitted["refit_artifacts"]:
+                    estimator = artifact["estimator"]
+                    history = getattr(estimator, "_nirs4all_host_hpo_history", [])
+                    if history:
+                        estimator._nirs4all_host_hpo_history = [*searches, *history]
+            return fitted
+
+        candidate.fit_selected = fit_selected
     return outcome["scores"], _model_name(steps), outcome["results"], identity, outcome["refit_artifacts"], outcome["execution_lane"]
+
+
+def _run_operator_variants(
+    variants: list[list[Any]], spectro: Any, dataset_arg: str, cli: str, venv_python: str, run_dir: Path,
+    metric: str, task_type: str, config_name: str, variant_config_names: list[str], is_classification: bool,
+    *, dataset_pickle: str | None, random_state: int | None, refit: bool,
+    cv_pool: list[int] | None = None, excluded: set[int] | None = None, tags_by_sample: dict[int, list[str]] | None = None,
+) -> RunResult:
+    """Evaluate each configuration once and defer independent fits until selection."""
+    from .result import _select_operator_candidate
+
+    if len(variants) == 1:
+        return _run_concrete(
+            variants[0], spectro, dataset_arg, cli, venv_python, run_dir / "variant0", metric, task_type,
+            cv_pool, excluded, tags_by_sample, dataset_pickle, config_name, random_state, refit,
+        )
+    candidates = [_SweepCandidate() for _ in variants]
+    runs = [
+        _run_concrete_scores(
+            variant, spectro, dataset_arg, cli, venv_python, run_dir / f"variant{index}", cv_pool, excluded,
+            tags_by_sample, dataset_pickle=dataset_pickle, random_state=random_state, refit=refit, metric=metric,
+            candidate=candidates[index],
+        )
+        for index, variant in enumerate(variants)
+    ]
+    decision = _select_operator_candidate([run[0] for run in runs], metric)
+    winner = int(decision["selected_candidate_id"])
+    fit_selected = candidates[winner].fit_selected
+    if fit_selected is not None:
+        fitted = fit_selected()
+        scores, name, frames, identity, _, lane = runs[winner]
+        terminal = fitted["scores"]["reports"]
+        if not terminal or any(row["partition"] not in {"final", "test"} or row.get("fold_id") is not None for row in terminal):
+            raise ValueError("selected operator REFIT must return only final and test measurements")
+        runs[winner] = (
+            {**scores, "reports": [*scores["reports"], *terminal]}, name, [*frames, *fitted["results"]],
+            identity, fitted["refit_artifacts"], merge_lane_records([lane, fitted["execution_lane"]]),
+        )
+    result = _project_operator_sweep(
+        [(run[0], run[1]) for run in runs], spectro.name, metric, task_type, is_classification, variant_config_names,
+        results_by_index=[run[2] for run in runs], identity=runs[0][3],
+        refit_artifacts_by_index=[run[4] for run in runs], selected_index=winner,
+    )
+    result._dagml_selection_decision = decision
+    record_execution_lane(result, merge_lane_records([run[5] for run in runs]))
+    return result
 
 
 def _run_concrete(
@@ -1132,115 +1235,29 @@ def _run_rep_fusion(
     variant_config_names: list[str] | None = None,
     is_classification: bool = False,
     random_state: int | None = None,
+    refit: bool = True,
 ) -> RunResult:
-    """Run a ``rep_to_sources`` / ``rep_to_pp`` pipeline as ONE native dag-ml CV+refit run (S7).
-
-    REP FUSION is a one-time host RESHAPE feeding an already-native multimodal path:
-
-    * ``rep_to_sources`` — each replicate becomes a feature SOURCE, so the reshaped dataset is
-      MULTI-SOURCE; the envelope auto-emits a ``feature_block_set`` (S3 early fusion), and an MB-PLS
-      model takes the per-source block list (S5 intermediate fusion) — both already native.
-    * ``rep_to_pp`` — each replicate becomes a PROCESSING layer, so the reshaped dataset is
-      single-source with N stacked layers; the FLAT_2D materialization hstacks them by processing
-      order (the feature-axis concat S6 already does), which the legacy ``tabular_numeric`` path runs.
-
-    The reshaped dataset lives only in host memory (the on-disk dataset has no such structure), so it
-    is PICKLED for the adapter (the same mechanism ``sample_augmentation`` uses) — the adapter resolves
-    the exact reshaped sources/processings, identity-keyed by the physical sample_id.
-
-    LEAKAGE: after the reshape the unit of analysis is the physical SAMPLE (N reps → N sources/layers
-    of ONE sample), so folds/OOF are over SAMPLES — distinct from a plain repetition dataset (#21,
-    rep-grain). A sample's N source-blocks (or N processing layers) all ride ONE row and therefore the
-    SAME fold side by construction; per-source / per-layer preprocessing fits on fold-train only (the
-    per-block X-chain, like the multi-source path). No cross-sample mixing.
-
-    GENERATORS — an ``_or_`` / ``_cartesian_`` sweep INSIDE the rep-fusion body (e.g.
-    ``[{"rep_to_pp": ...}, {"_or_": [SNV, MSC]}, splitter, model]``) is expanded in Python (the body
-    minus the reshape step via ``expand_spec``), each concrete variant runs through the reshaped
-    early-fusion path returning its raw native ScoreSet, and the per-variant projection (#55,
-    :func:`~nirs4all.pipeline.dagml.result._project_operator_sweep`) combines them into the FULL legacy
-    per-variant table — selecting the CV winner, projecting EVERY variant's CV rows (legacy
-    num_predictions parity) under its OWN ``config_name`` / ``model_name``, and refitting the winner
-    only. ``variant_config_names`` is the ordered legacy per-variant config names (derived by the caller
-    from the FULL pipeline — the reshape step IS part of the legacy config-name hash — in ``expand_spec``
-    order). A single (non-sweep) variant maps straight through the winner-only projection, byte-identical
-    to the pre-#55 shape.
-    """
+    """Reshape once before CV so all repetitions of a sample stay on the same side of each fold."""
     import pickle
 
+    from .in_process_runner import _dagml_extension_loads, in_process_enabled
     from .steps import _expand_operator_generators
 
     body = [step for step in pipeline if not _is_rep_fusion_step(step)]
     variants = _expand_operator_generators(body)
-    run_dir.mkdir(parents=True, exist_ok=True)
-    variant_scores = [
-        _run_rep_fusion_concrete_scores(variant, rep_step, spectro, dataset_arg, cli, venv_python, run_dir / f"variant{index}", metric, pickle, random_state=random_state)
-        for index, variant in enumerate(variants)
-    ]
-    if len(variant_scores) == 1:
-        scores, model_name, refit_artifacts = variant_scores[0]
-        return _scores_to_run_result(scores, spectro.name, model_name, metric, task_type, config_name=config_name, refit_artifacts=refit_artifacts)
-
-    # A sweep INSIDE the rep-fusion body: combine every reshaped-variant's ScoreSet into the full
-    # per-variant legacy table (#55) — same machinery the main operator-sweep path uses. `_project_operator_sweep`
-    # consumes score/model pairs, so split off the per-variant refit_artifacts and thread them as a separate by-index
-    # list (the projection persists the WINNER's model artifacts only).
-    sweep_scores = [(scores, model_name) for scores, model_name, _artifacts in variant_scores]
-    refit_artifacts_by_index = [artifacts for _scores, _model_name, artifacts in variant_scores]
-    return _project_operator_sweep(sweep_scores, spectro.name, metric, task_type, is_classification, variant_config_names or [], refit_artifacts_by_index=refit_artifacts_by_index)
-
-
-def _run_rep_fusion_concrete_scores(body: Any, rep_step: dict[str, Any], spectro: Any, dataset_arg: str, cli: str, venv_python: str, run_dir: Path, metric: str, pickle: Any, random_state: int | None = None) -> tuple[dict[str, Any], str, list[dict[str, Any]]]:
-    """One concrete rep-fusion variant: reshape a fresh dataset copy, run the sample-grain CV+refit, return raw scores.
-
-    Returns ``(scores, model_name, refit_artifacts)`` — the raw native ScoreSet + the model
-    label + the captured fitted REFIT estimators
-    (``outcome["refit_artifacts"]``, P3 Slice 2c-i) — so a sweep inside the body can COMBINE every variant's
-    ScoreSet into one per-variant projection (legacy num_predictions parity) AND persist the winner's model
-    artifacts, exactly like :func:`_run_concrete_scores` on the main path. The single-variant caller wraps
-    this through :func:`_scores_to_run_result` (winner-only projection).
-    """
-    import copy
-
-    steps, splitter = _split_pipeline(body)
-    if splitter is None:
-        raise DagMlUnsupported("engine='dag-ml' requires a cross-validator step (e.g. KFold) in the pipeline")
-    _assert_supported_operators(steps)
-    steps = _apply_model_params(steps)
-
-    # Reshape a FRESH copy per variant so each variant's pickled dataset is independent (and the
-    # caller's spectro stays the original rep dataset, unmutated, for any later use).
     reshaped = copy.deepcopy(spectro)
     _reshape_for_rep_fusion(rep_step, reshaped)
-
-    identity = mint_identity(reshaped)
-    # The reshape leaves every physical sample in `partition: train` (the splitter follows the reshape),
-    # so the CV universe is the full reshaped sample set. Folds are sample-grain — a sample's N
-    # source-blocks / processing-layers ride ONE row, so they cannot split across the fold boundary.
-    pool = reshaped.index_column("sample", {"partition": "train"})
-    folds = _build_folds(splitter, reshaped, pool, set())
-    envelope = build_envelope(reshaped, identity, sample_ints=pool, group_by_sample=_split_group_grain(splitter, reshaped, pool))
-    dsl = assemble_cv_refit_dsl(steps, identity, envelope, folds, dsl_id="nirs4all-pipeline", n_splits=len(folds))
-
-    import dag_ml
-
-    dsl["root_seed"] = random_state if random_state is not None else 0
-    graph = dag_ml.compile_pipeline_dsl_artifact_with_controllers(dsl, controller_manifests()).graph.to_dict()
-
-    run_dir.mkdir(parents=True, exist_ok=True)
-    pickle_path = run_dir / "reshaped_dataset.pkl"
-    pickle_path.write_bytes(pickle.dumps(reshaped))
-
-    outcome = run_cv_refit_bundle(
-        dsl=dsl, envelope=envelope, graph=graph, dataset_path=dataset_arg, workdir=run_dir, dagml_cli=cli, venv_python=venv_python, selection_metric=metric, dataset_pickle=str(pickle_path), dataset=reshaped, random_state=random_state
+    dataset_pickle = None
+    if not in_process_enabled() or not _dagml_extension_loads():
+        run_dir.mkdir(parents=True, exist_ok=True)
+        path = run_dir / "reshaped_dataset.pkl"
+        path.write_bytes(pickle.dumps(reshaped))
+        dataset_pickle = str(path)
+    return _run_operator_variants(
+        variants, reshaped, dataset_arg, cli, venv_python, run_dir, metric, task_type,
+        config_name, variant_config_names or [], is_classification,
+        dataset_pickle=dataset_pickle, random_state=random_state, refit=refit,
     )
-    if outcome["returncode"] != 0:
-        _raise_run_failure(outcome, "dag-ml rep-fusion run failed")
-
-    # Legacy labels the model by the model step's own name/class only — the rep_to_sources / rep_to_pp
-    # reshape is a dataset transform, NOT part of the model_name. Emit the bare `_model_name` (e.g.
-    # "PLSRegression"), matching legacy get_models() exactly (no "rep_to_sources_" / "rep_to_pp_" prefix).
-    return outcome["scores"], _model_name(steps), outcome["refit_artifacts"]
 
 
 def _apply_sample_augmentation(aug_step: dict[str, Any], spectro: Any, context: Any | None = None) -> None:

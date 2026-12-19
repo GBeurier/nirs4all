@@ -17,6 +17,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   holdouts and the iterable roles work with this ordering.
 - The Python SDK uses Core 0.10 and requires DAG-ML 0.12.1 or later in the
   0.12 series for ordered selection of all nested outputs.
+- Expanded model and preprocessing sweeps use DAG-ML validation selection.
+  Independent final fits run only for the winner. Explicit fold-weight transfer
+  keeps each requested fit in its originating run. Repetition reshapes now
+  support CV-only evaluation and expose identity-aligned predictions.
+- Partial shuffle splits bind the final training population to the rows
+  represented in the folds. Flattened processing blocks carry the physical
+  coordinates of each block.
 
 ### Re-evaluate separation pipelines
 

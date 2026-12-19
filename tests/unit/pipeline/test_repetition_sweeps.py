@@ -62,23 +62,27 @@ def test_repetition_combines_neighboring_preprocessing_and_model_sweeps(monkeypa
 def test_repetition_fusion_expands_model_sweeps_and_keeps_variant_names(monkeypatch, tmp_path, fusion):
     observed = []
 
-    def concrete(body, *args, **kwargs):
-        steps, _ = _split_pipeline(body)
-        nc = _apply_model_params(steps)[0]["model"].n_components
-        observed.append(nc)
-        return {"nc": nc}, "PLSRegression", []
+    original = SimpleNamespace(name="fusion")
+    reshaped = []
 
-    def project(scores, name, metric, task, classification, names, **kwargs):
+    def reshape(step, dataset):
+        assert dataset is not original
+        reshaped.append(dataset)
+
+    def project(variants, dataset, dataset_arg, cli, venv_python, run_dir, metric, task, config_name, names, *args, **kwargs):
+        assert len(reshaped) == 1 and dataset is reshaped[0]
         assert names == ["one", "two", "three"]
-        assert [score[0]["nc"] for score in scores] == [1, 2, 3]
+        for body in variants:
+            steps, _ = _split_pipeline(body)
+            observed.append(_apply_model_params(steps)[0]["model"].n_components)
         return "projected"
 
-    monkeypatch.setattr(run_paths, "_run_rep_fusion_concrete_scores", concrete)
-    monkeypatch.setattr(run_paths, "_project_operator_sweep", project)
+    monkeypatch.setattr(run_paths, "_reshape_for_rep_fusion", reshape)
+    monkeypatch.setattr(run_paths, "_run_operator_variants", project)
     rep_step = {fusion: "sample"}
     result = run_paths._run_rep_fusion(
         [rep_step, KFold(2), {"model": PLSRegression(), "_range_": [1, 3, 1], "param": "n_components"}],
-        rep_step, SimpleNamespace(name="fusion"), "", "", "", tmp_path, "rmse", "regression",
+        rep_step, original, "", "", "", tmp_path, "rmse", "regression",
         variant_config_names=["one", "two", "three"],
     )
     assert observed == [1, 2, 3]

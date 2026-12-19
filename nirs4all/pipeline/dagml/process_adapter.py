@@ -214,7 +214,13 @@ def _build_handler() -> NodeHandler:
         else:
             result = run_node(task, resolver, nodes.__getitem__, store, edges, y_transform_node, sample_metadata,
                               graph_metadata=graph.get("metadata"))
-        _capture_vote_sidecar(task, store, os.environ.get("N4A_DAGML_RESULT_CAPTURE"))
+        capture = os.environ.get("N4A_DAGML_RESULT_CAPTURE")
+        _capture_vote_sidecar(task, store, capture)
+        if capture and task["phase"] == "FIT_CV":
+            key = ("host_hpo_evidence", task["node_plan"]["node_id"], task.get("variant_id") or "base", "FIT_CV", task.get("fold_id"))
+            if key in store:
+                with open(capture, "a", encoding="utf-8") as stream:
+                    _emit(stream, {"type": "nirs4all_cv_search", "schema_version": 1, "search": store[key]})
         _capture_refit_sidecar(result, store, os.environ.get("N4A_DAGML_REFIT_ARTIFACT_DIR"))
         return result
 
