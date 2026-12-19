@@ -2840,6 +2840,8 @@ class BranchController(OperatorController):
         """
         from nirs4all.pipeline.steps.step_runner import StepRunner
 
+        parent_runner: StepRunner | None = runtime_context.step_runner
+        runner_type = type(parent_runner) if parent_runner is not None else StepRunner
         worker_args = []
         for chunk in branch_chunks:
             runtime_context_copy = copy.copy(runtime_context)
@@ -2848,9 +2850,9 @@ class BranchController(OperatorController):
             runtime_context_copy.best_refit_chains = None  # Parent collects winners after joining.
             runtime_context_copy.current_context = None
             runtime_context_copy.trace_recorder = None
-            runtime_context_copy.step_runner = StepRunner(
-                mode=runtime_context.step_runner.mode if runtime_context.step_runner else "train",
-                verbose=runtime_context.step_runner.verbose if runtime_context.step_runner else 0,
+            runtime_context_copy.step_runner = runner_type(
+                mode=parent_runner.mode if parent_runner is not None else "train",
+                verbose=parent_runner.verbose if parent_runner is not None else 0,
                 show_spinner=False,
             )
             dataset_copy = copy.deepcopy(dataset)

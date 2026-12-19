@@ -376,7 +376,7 @@ class TestBranchMultiplication:
 
         # Mock context copy method
         for i, item in enumerate(existing + new):
-            mock_ctx = Mock()
+            mock_ctx = Mock(custom={})
             mock_selector = Mock()
             mock_selector.branch_id = None
             mock_selector.branch_name = None

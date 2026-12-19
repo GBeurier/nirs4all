@@ -139,7 +139,7 @@ class TestMultiplyBranchContexts:
         """Test that multiply creates all combinations."""
         # Create mock contexts
         def make_context(branch_id, branch_name):
-            ctx = Mock()
+            ctx = Mock(custom={})
             ctx.selector = Mock()
             ctx.selector.branch_path = [branch_id]
             ctx.selector.with_branch = Mock(return_value=Mock())
