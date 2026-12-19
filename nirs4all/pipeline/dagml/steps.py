@@ -7,7 +7,7 @@ concrete pipelines — the step-shaping helpers the run paths share.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 from .errors import DagMlUnsupported
@@ -15,7 +15,7 @@ from .errors import DagMlUnsupported
 
 @dataclass(frozen=True)
 class DagMlSplitStep:
-    """Internal dag-ml split step with explicit group-resolution options."""
+    """Internal split step with group options and an X-only view for distances."""
 
     splitter: Any
     group_by: Any = None
@@ -24,6 +24,7 @@ class DagMlSplitStep:
     group_required: bool | None = None
     aggregation: str = "mean"
     y_aggregation: Any = None
+    distance_prefix: tuple[Any, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -315,6 +316,30 @@ def _is_split_step(step: Any) -> bool:
     return _has_split_method(step)
 
 
+def _with_distance_prefix(splitter: Any, prefix: list[Any]) -> Any:
+    """Keep the ordered X steps for distances and leave the full model pipeline intact."""
+    from n4m import roles
+    from n4m.model_selection.splitters import KennardStone
+    from sklearn import model_selection
+
+    operator = splitter.splitter if isinstance(splitter, DagMlSplitStep) else splitter
+    if type(operator) is KennardStone:
+        # The procedural alias returns a single pair. The role exposes the
+        # same Methods split through the iterable contract used by the SDK.
+        operator = roles.KennardStone(**operator.get_params())
+        splitter = replace(splitter, splitter=operator) if isinstance(splitter, DagMlSplitStep) else operator
+    # Built-in sklearn CV policies use row counts, labels and groups. Any
+    # custom splitter may inspect X, including subclasses of those policies.
+    if getattr(model_selection, type(operator).__name__, None) is type(operator):
+        return splitter
+    transforms = tuple(step for step in prefix if not (isinstance(step, dict) and ("y_processing" in step or "tag" in step)))
+    if not transforms:
+        return splitter
+    if isinstance(splitter, DagMlSplitStep):
+        return replace(splitter, distance_prefix=transforms)
+    return DagMlSplitStep(splitter, distance_prefix=transforms)
+
+
 def _split_pipeline(pipeline: list[Any]) -> tuple[list[Any], Any]:
     """Separate the cross-validator step (the object exposing ``.split``) from the operator steps.
 
@@ -326,6 +351,7 @@ def _split_pipeline(pipeline: list[Any]) -> tuple[list[Any], Any]:
     """
     splitter_step: Any | None = None
     splitter_original: Any | None = None
+    prefix = []
     for step in pipeline:
         if isinstance(step, DagMlSplitStep):
             splitter_step = step
@@ -340,9 +366,12 @@ def _split_pipeline(pipeline: list[Any]) -> tuple[list[Any], Any]:
             splitter_step = step
             splitter_original = step
             break
+        if step is not None:
+            prefix.append(step)
     steps = [step for step in pipeline if step is not splitter_original and step is not None]
-    splitter = splitter_step
-    return steps, splitter
+    if splitter_step is not None and not isinstance(splitter_step, (FrozenDagMlSplitStep, FoldFileDagMlSplitStep)):
+        splitter_step = _with_distance_prefix(splitter_step, prefix)
+    return steps, splitter_step
 
 
 def _taggers_from_step(step: Any) -> list[tuple[str, Any]] | None:

@@ -134,31 +134,38 @@ available in {doc}`/reference/pipeline_syntax`.
 
 ## Execution Order
 
-When `nirs4all.run()` is called, steps execute in the order they appear.
-A typical sequence looks like this:
+A splitter can go before, between or after preprocessing steps. For a
+distance-based splitter such as Kennard–Stone, the steps **before** the
+splitter define the coordinates used to choose the validation samples.
 
+```python
+from n4m import roles
+from nirs4all.operators.transforms import StandardNormalVariate
+from sklearn.cross_decomposition import PLSRegression
+
+# Select by distance between raw spectra.
+raw = [roles.KennardStone(test_size=0.3), StandardNormalVariate(),
+       {"model": PLSRegression(n_components=10)}]
+
+# Select by distance between normalized spectra.
+normalized = [StandardNormalVariate(), roles.KennardStone(test_size=0.3),
+              {"model": PLSRegression(n_components=10)}]
 ```
- 1. Preprocessing transforms (modify X)
- 2. Y-processing (modify y)
- 3. Splitter (write fold indices)
- 4. For each fold:
-      a. Fit transforms on train subset, apply to train + val (+ test)
-      b. Fit model on train subset
-      c. Predict on val and test subsets
-      d. Store per-fold predictions and metrics
- 5. Pool out-of-fold predictions and rank variants
- 6. Refit the best variant on the full training set
-```
 
-Pre-splitter transforms are fitted once on the whole training partition.
-Post-splitter transforms are fitted per fold. Placing a transform before or
-after the splitter changes whether it sees all training data or only one
-fold's training subset.
+Both models use SNV. The validation samples can differ. Adding a smoother
+after the splitter changes the model inputs while preserving the split.
+A fixed fold assignment or an index-based KFold does not depend on X.
 
-:::{note}
-Steps before the splitter are executed once. Steps after the splitter are
-executed K times (once per fold). The splitter itself runs once.
-:::
+For supported single-source pipelines, split design uses only calibration
+rows. A learned scaler before Kennard–Stone temporarily uses the calibration
+features, including the rows that will become validation samples. The SDK
+discards that state. Place the scaler after the splitter if those statistics
+must play no part in selecting samples.
+
+For each fold, the model pipeline fits its preprocessing on that fold's
+training rows and applies it to validation and test rows. A grouped inner
+search redesigns its split within the outer training rows. Unsupported
+distance transformations raise an error instead of silently using raw X.
 
 ---
 

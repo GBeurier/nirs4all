@@ -31,6 +31,7 @@ from nirs4all.pipeline.dagml.folds import FoldLocalFolds
 from nirs4all.pipeline.dagml.identity import mint_identity
 from nirs4all.pipeline.dagml.in_process_runner import in_process_enabled
 from tests import _legacy_oracle
+from tests._runner_guard import forbid_pipeline_runner
 
 from ._datasets import PARSER_FIXTURES, dataset_path
 
@@ -2009,7 +2010,7 @@ def test_build_folds_rejects_group_required_splitter_loud() -> None:
 
 
 def _host_split_oof_and_test(dataset, make_splitter, n_components: int = 5) -> tuple[float, float]:
-    """Direct host-split (the same `_build_folds`) + per-fold sklearn OOF + final-test, sample-aligned.
+    """Direct split on normalized spectra + per-fold sklearn OOF + final-test, sample-aligned.
 
     Mirrors `run_via_dagml`'s pipeline (SNV → PLS) per fold; every X/y read is by sample int via
     `x_rows`/re-keyed `y` so the baseline never falls into the storage-vs-request order trap. Returns
@@ -2021,13 +2022,9 @@ def _host_split_oof_and_test(dataset, make_splitter, n_components: int = 5) -> t
     from sklearn.pipeline import make_pipeline
 
     from nirs4all.operators.transforms.scalers import StandardNormalVariate
-    from nirs4all.pipeline.dagml.run_backend import _build_folds
 
     train = [int(s) for s in dataset.index_column("sample", {"partition": "train"})]
     test = [int(s) for s in dataset.index_column("sample", {"partition": "test"})]
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore")
-        folds = _build_folds(make_splitter(), dataset, train, set())
 
     def xof(ids):
         return np.asarray(dataset.x_rows(ids, layout="2d"))
@@ -2037,6 +2034,13 @@ def _host_split_oof_and_test(dataset, make_splitter, n_components: int = 5) -> t
         stored = dataset.index_column("sample", {"sample": ids})
         row = {int(s): r for r, s in enumerate(stored)}
         return block[[row[int(s)] for s in ids]].ravel()
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        op = make_splitter()
+        coordinates = StandardNormalVariate().transform(xof(train))
+        targets = {"y": yof(train)} if isinstance(op, (roles.SPXY, roles.SPXYFold)) else {}
+        folds = [([train[i] for i in fit], [train[i] for i in val]) for fit, val in op.split(coordinates, **targets)]
 
     acc: dict[int, float] = {}
     cnt: dict[int, int] = {}
@@ -4438,7 +4442,7 @@ def test_no_splitter_uses_explicit_full_training_without_fabricated_cv(monkeypat
     import nirs4all
     from nirs4all.pipeline.dagml.full_train import NoSplitEvaluationWarning
 
-    monkeypatch.setattr("nirs4all.pipeline.PipelineRunner.run", lambda *args, **kwargs: pytest.fail("legacy execution"))
+    forbid_pipeline_runner(monkeypatch)
     with pytest.warns(NoSplitEvaluationWarning, match="No splitter"):
         result = nirs4all.run(
             [PLSRegression(n_components=5)], dataset_path("regression"),
@@ -4802,7 +4806,7 @@ def test_dagml_result_export_uses_captured_refit_without_results_path(tmp_path: 
     X = np.asarray(dataset.x({"partition": "test"}, layout="2d"))[:5]
     expected = np.asarray(result._dagml_refit_artifacts[0]["estimator"].predict(X)).ravel()
     monkeypatch.setattr(PLSRegression, "fit", lambda *args, **kwargs: pytest.fail("export/replay cannot fit"))
-    monkeypatch.setattr("nirs4all.pipeline.PipelineRunner.run", lambda *args, **kwargs: pytest.fail("legacy rerun"))
+    forbid_pipeline_runner(monkeypatch)
     archive = result.export(tmp_path / "model.n4a")
     np.testing.assert_array_equal(nirs4all.predict(archive, X).y_pred, expected)
     exported = result.export_model(tmp_path / "model.joblib")

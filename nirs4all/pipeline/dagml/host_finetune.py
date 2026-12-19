@@ -230,7 +230,9 @@ def attach_host_finetune_splitter(pipeline: list[Any]) -> list[Any]:
     if splitter is None:
         return pipeline
     split_options = {}
+    distance_prefix = ()
     if isinstance(splitter, DagMlSplitStep):
+        distance_prefix = splitter.distance_prefix
         split_options = {key: getattr(splitter, key) for key in (
             "group_by", "legacy_group", "ignore_repetition", "group_required", "aggregation", "y_aggregation",
         )}
@@ -242,6 +244,13 @@ def attach_host_finetune_splitter(pipeline: list[Any]) -> list[Any]:
     for step in pipeline:
         config = step.get("finetune_params") if isinstance(step, dict) else None
         if isinstance(config, dict) and is_host_finetune(config) and config.get("approach", "grouped") == "grouped":
+            if distance_prefix and "distance_prefix_json" not in context:
+                # This metadata is captured before the main run strips charts
+                # and unwraps preprocessing. Keep only the unfitted declarations.
+                from .run_backend import _strip_chart_steps, _unwrap_preprocessing_steps
+
+                prefix = _unwrap_preprocessing_steps(_strip_chart_steps(list(distance_prefix)))
+                context["distance_prefix_json"] = json.dumps(serialize_component(prefix))
             result.append({**step, "finetune_params": {**config, "__dagml_inner_splitter": context}})
         else:
             result.append(step)
@@ -260,7 +269,8 @@ def scoped_inner_cv(config: dict[str, Any], resolver: Any, train_ids: list[str])
 
     splitter = deserialize_component(json.loads(context["operator_json"]))
     if context["options"]:
-        splitter = DagMlSplitStep(splitter=splitter, **context["options"])
+        prefix = deserialize_component(json.loads(context["distance_prefix_json"])) if "distance_prefix_json" in context else ()
+        splitter = DagMlSplitStep(splitter=splitter, distance_prefix=tuple(prefix), **context["options"])
     pool = [resolver._identity.to_int(sample) for sample in train_ids]  # noqa: SLF001
     dataset = resolver._dataset  # noqa: SLF001
     folds = _build_folds(splitter, dataset, pool, set())

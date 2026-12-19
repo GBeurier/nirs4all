@@ -12,17 +12,66 @@ from typing import Any
 
 import numpy as np
 
+from .errors import DagMlUnsupported
 from .steps import DagMlSplitStep, FoldFileDagMlSplitStep, FrozenDagMlSplitStep
 
 
-def _pool_features(spectro: Any, pool: list[int]) -> np.ndarray:
+def _distance_transform(step: Any, features: np.ndarray) -> np.ndarray:
+    """Compute one X-only step for partitioning, without sharing state with the model."""
+    from n4m import roles
+    from n4m.transform.scatter import SNV
+    from n4m.transform.smoothing import SavitzkyGolay as MethodsSavitzkyGolay
+    from sklearn.base import clone
+    from sklearn.preprocessing import MaxAbsScaler, MinMaxScaler, RobustScaler, StandardScaler
+
+    from nirs4all.operators.transforms import SavitzkyGolay, StandardNormalVariate
+
+    stateless = (SavitzkyGolay, SNV, MethodsSavitzkyGolay)
+    scalers = (StandardScaler, MinMaxScaler, MaxAbsScaler, RobustScaler)
+    if isinstance(step, type) and step in (*stateless, *scalers, StandardNormalVariate, roles.SNV, roles.SavitzkyGolay):
+        step = step()
+    if type(step) in scalers:
+        # Estimate only the partitioner's geometry on the calibration pool.
+        # Neither the temporary scaler nor its matrix reaches model training.
+        return np.asarray(clone(step).fit_transform(features if step.copy else features.copy()))
+    # The role instances require fitted width state. Use their stateless Methods
+    # kernels with the same parameters, and refuse any unrepresentable policy.
+    if type(step) is roles.SNV:
+        params = step.get_params()
+        if params.pop("zero_spread") != "unscaled":
+            raise DagMlUnsupported("Split distances require SNV zero_spread='unscaled'")
+        step = SNV(**params)
+    elif type(step) is roles.SavitzkyGolay:
+        step = MethodsSavitzkyGolay(**step.get_params())
+    elif isinstance(step, roles.NativeTransformer) and step._method_id.startswith("preprocessing."):
+        if "required" in step.input_requirements().values():
+            raise DagMlUnsupported("Split preprocessing requires an X-only transform")
+        return np.asarray(clone(step).fit_transform(features))
+    elif type(step) not in stateless and not (type(step) is StandardNormalVariate and step.axis == 1):
+        raise DagMlUnsupported(
+            "Split distances require X-only Methods preprocessing, row-wise SNV, Savitzky-Golay or a supported sklearn scaler. "
+            "Place the splitter before unsupported preprocessing to fit it within each fold."
+        )
+    return np.asarray(step.transform(features))
+
+
+def _pool_features(spectro: Any, pool: list[int], split_step: DagMlSplitStep | None = None) -> np.ndarray:
     """Real X for the CV pool, in ``pool`` order — what a distance/clustering splitter needs.
 
     ``x_rows`` addresses each stored row by its own sample int and returns rows in request order
     (identity-keyed, never positional), so the matrix aligns to ``pool`` exactly — the same float32
     spectra the legacy :class:`CrossValidatorController` feeds ``splitter.split``.
     """
-    return np.asarray(spectro.x_rows(pool, layout="2d"))
+    # A row-wise transform must not mix columns of different sources.
+    prefix = split_step.distance_prefix if split_step is not None else ()
+    if prefix and spectro.n_sources != 1:
+        raise DagMlUnsupported("Preprocessing before the split requires a single spectral source")
+    features = np.asarray(spectro.x_rows(pool, layout="2d"))
+    for step in prefix:
+        features = _distance_transform(step, features)
+        if features.ndim != 2 or len(features) != len(pool):
+            raise DagMlUnsupported("Split preprocessing must preserve calibration rows")
+    return features
 
 
 def _pool_targets(spectro: Any, pool: list[int]) -> np.ndarray:
@@ -170,7 +219,7 @@ def _split_pool(splitter: Any, spectro: Any, pool: list[int]) -> list[tuple[Any,
 
     from nirs4all.data.multimodal import MultimodalSpectroDataset
 
-    features = spectro.split_features(splitter, pool) if isinstance(spectro, MultimodalSpectroDataset) else _pool_features(spectro, pool)
+    features = spectro.split_features(splitter, pool) if isinstance(spectro, MultimodalSpectroDataset) else _pool_features(spectro, pool, split_step)
     needs_y, _ = _needs(splitter)
     kwargs: dict[str, Any] = {}
     op = splitter
@@ -337,7 +386,7 @@ def _build_group_folds(splitter: Any, spectro: Any, pool: list[int]) -> list[tup
     if groups is None:
         groups = _repetition_groups_for_pool(spectro, pool)
     splitter = _splitter_operator(splitter)
-    features = _pool_features(spectro, pool)
+    features = _pool_features(spectro, pool, split_step)
     needs_y, _ = _needs(splitter)
 
     op = splitter
