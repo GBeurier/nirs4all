@@ -772,26 +772,17 @@ class OptunaManager:
         if sampler_type not in VALID_SAMPLERS:
             raise ValueError(f"Unknown sampler '{sampler_type}'. Valid: {sorted(VALID_SAMPLERS)}")
 
-        if sampler_type == "grid":
-            is_grid_suitable = self._is_grid_search_suitable(finetune_params)
-            if is_grid_suitable:
-                search_space = self._create_grid_search_space(finetune_params)
-                return GridSampler(search_space, seed=seed)
-            else:
-                logger.warning("Grid sampler requested but parameters are not all categorical. Using TPE.")
-                return TPESampler(seed=seed)
+        if sampler_type in {"auto", "grid"}:
+            if self._is_grid_search_suitable(finetune_params):
+                return GridSampler(self._create_grid_search_space(finetune_params), seed=seed)
+            if sampler_type == "grid":
+                raise ValueError("Optuna grid requires explicit categorical choices for each sampled parameter. Use lists or select sampler='auto'.")
         elif sampler_type == "random":
             return RandomSampler(seed=seed)
         elif sampler_type == "cmaes":
             return CmaEsSampler(seed=seed)
         elif sampler_type == "binary":
             return BinarySearchSampler(seed=seed)
-        elif sampler_type == "auto":
-            is_grid_suitable = self._is_grid_search_suitable(finetune_params)
-            if is_grid_suitable:
-                search_space = self._create_grid_search_space(finetune_params)
-                return GridSampler(search_space, seed=seed)
-            return TPESampler(seed=seed)
         return TPESampler(seed=seed)
 
     def _run_single_optimization(

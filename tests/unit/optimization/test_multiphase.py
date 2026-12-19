@@ -168,13 +168,10 @@ class TestCreateSampler:
         sampler = manager._create_sampler("grid", fp, seed=42)
         assert isinstance(sampler, GridSampler)
 
-    def test_grid_sampler_falls_back_to_tpe(self, manager):
-        """Grid sampler with continuous params should fall back to TPE."""
-        from optuna.samplers import TPESampler
-
-        fp = {"model_params": {"x": ("float", 0, 1)}}
-        sampler = manager._create_sampler("grid", fp, seed=42)
-        assert isinstance(sampler, TPESampler)
+    def test_grid_phase_refuses_non_categorical_training_controls(self, manager):
+        fp = {"model_params": {"x": [1, 2]}, "train_params": {"epochs": ("int", 1, 5)}}
+        with pytest.raises(ValueError, match="grid requires explicit categorical choices"):
+            manager._create_sampler("grid", fp, seed=42)
 
     def test_auto_selects_grid_for_categorical(self, manager):
         from optuna.samplers import GridSampler

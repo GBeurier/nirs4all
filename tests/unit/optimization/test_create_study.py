@@ -51,14 +51,13 @@ class TestCreateStudySamplers:
         study = manager._create_study(fp)
         assert isinstance(study.sampler, GridSampler)
 
-    def test_grid_sampler_falls_back_to_tpe_for_continuous(self, manager):
-        """Grid sampler should fall back to TPE when params are continuous."""
+    def test_grid_sampler_refuses_continuous_ranges(self, manager):
         fp = {
             "sampler": "grid",
             "model_params": {"alpha": ("float", 0.01, 1.0)},
         }
-        study = manager._create_study(fp)
-        assert isinstance(study.sampler, TPESampler)
+        with pytest.raises(ValueError, match="grid requires explicit categorical choices"):
+            manager._create_study(fp)
 
     def test_auto_sampler_selects_grid_for_categorical(self, manager):
         """Auto sampler should select grid when all params are categorical."""
