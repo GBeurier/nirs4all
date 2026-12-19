@@ -56,6 +56,34 @@ def _distance_transform(step: Any, features: np.ndarray) -> np.ndarray:
     return np.asarray(step.transform(features))
 
 
+def _metadata_split_features(criterion: dict[str, Any], features: np.ndarray, spectro: Any, pool: list[int]) -> np.ndarray:
+    """Apply X-only design transforms on calibration rows, then select outputs in pool order."""
+    from .identity import mint_identity
+    from .run_paths import _branch_metadata, _separation_preproc_steps_for_branch
+
+    key = str(criterion["by_metadata"])
+    metadata, _ = _branch_metadata(spectro, mint_identity(spectro), "by_metadata", key)
+    labels = np.asarray([metadata[key][int(sample)] for sample in pool])
+    output = None
+    for value in dict.fromkeys(labels):
+        transformed = features
+        for operator in _separation_preproc_steps_for_branch(criterion["steps"], value):
+            transformed = _distance_transform(operator, transformed)
+            if transformed.ndim != 2 or len(transformed) != len(pool):
+                raise DagMlUnsupported("Split preprocessing must preserve calibration rows")
+        if output is None:
+            output = np.empty_like(transformed)
+        elif transformed.shape != output.shape:
+            raise DagMlUnsupported("Split preprocessing branches require matching feature widths")
+        elif not np.can_cast(transformed.dtype, output.dtype):
+            output = output.astype(np.result_type(transformed, output))
+        selected = labels == value
+        output[selected] = transformed[selected]
+    if output is None:
+        raise DagMlUnsupported("Split preprocessing requires calibration rows")
+    return output
+
+
 def _pool_features(spectro: Any, pool: list[int], split_step: DagMlSplitStep | None = None) -> np.ndarray:
     """Real X for the CV pool, in ``pool`` order — what a distance/clustering splitter needs.
 
@@ -68,6 +96,10 @@ def _pool_features(spectro: Any, pool: list[int], split_step: DagMlSplitStep | N
     if prefix and spectro.n_sources != 1:
         raise DagMlUnsupported("Preprocessing before the split requires a single spectral source")
     features = np.asarray(spectro.x_rows(pool, layout="2d"))
+    if len(prefix) == 2 and isinstance(prefix[0], dict) and prefix[1] == {"merge": "concat"}:
+        criterion = prefix[0].get("branch")
+        if isinstance(criterion, dict) and set(criterion) == {"by_metadata", "steps"}:
+            return _metadata_split_features(criterion, features, spectro, pool)
     for step in prefix:
         features = _distance_transform(step, features)
         if features.ndim != 2 or len(features) != len(pool):

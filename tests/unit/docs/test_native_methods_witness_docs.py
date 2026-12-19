@@ -99,9 +99,10 @@ def test_installed_methods_evidence_and_r2_release_record_are_published() -> Non
 
     assert "`test_terminal_predict_lowerer.py`" in compatibility
     assert "`test_native_methods_witness.py`" in compatibility
-    assert "| → fail closed (`EXPECTED_REFUSAL`) | **0**" in compatibility
-    assert "| → run native on dag-ml | **95**" in compatibility
-    assert "`refit_params_use_all_partitions`" in compatibility
+    meter = json.loads(PACKAGED_LEDGER.read_text(encoding="utf-8"))["coverage_meter"]
+    assert f"| → fail closed (`EXPECTED_REFUSAL`) | **{meter['refusal']}**" in compatibility
+    assert f"| → run native on dag-ml | **{meter['native']}**" in compatibility
+    assert f"| `NUM_PREDICTIONS_DIVERGENCE` parity-notes (PASS) | **{meter['num_predictions_divergence']}**" in compatibility
     assert "`refit_params_use_all_partitions`" in compatibility
 
     assert "process-local live Methods execution observation" in changelog

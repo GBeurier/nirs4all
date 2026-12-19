@@ -43,11 +43,13 @@ def _tuning(directory: Path, *, resume: bool = False, n_trials: int = 4) -> dict
 
 
 def _run(cohort: MultimodalDataset, tuning: dict[str, Any], workspace: Path, *, pipeline: list[Any] | None = None) -> Any:
-    return nirs4all.run(
+    result = nirs4all.run(
         _pipeline() if pipeline is None else pipeline, cohort, tuning=tuning,
         engine="dag-ml", refit=True, save_artifacts=True, save_charts=False,
         random_state=19, verbose=0, workspace_path=workspace,
     )
+    assert isinstance(result, nirs4all.RunResult) and result._dagml_score_set is not None
+    return result
 
 
 def _forbid_fit(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -63,7 +65,6 @@ def _forbid_fit(monkeypatch: pytest.MonkeyPatch) -> None:
 @pytest.fixture(autouse=True)
 def native_scheduler_only(monkeypatch: pytest.MonkeyPatch) -> None:
     forbid_pipeline_runner(monkeypatch)
-    monkeypatch.setattr("nirs4all.pipeline.dagml.run_paths._run_model_on_precomputed_matrix", lambda *a, **k: pytest.fail("Python CV loop executed"))
 
 
 def test_late_search_tunes_real_branches_and_returns_meta_ensemble(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -35,7 +35,6 @@ def native_only(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("N4A_DAGML_INPROCESS", "1")
     monkeypatch.delenv("N4A_ENGINE", raising=False)
     forbid_pipeline_runner(monkeypatch)
-    monkeypatch.setattr("nirs4all.pipeline.dagml.run_paths._run_model_on_precomputed_matrix", lambda *a, **k: pytest.fail("host CV execution"))
 
 
 def _run(pipeline: Any, cohort: Any, root: Path, tuning: dict[str, Any] | None = None) -> Any:

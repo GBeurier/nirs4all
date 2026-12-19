@@ -44,18 +44,19 @@ def _recipe(late: bool) -> tuple[list[Any], Any, dict[str, Any]]:
 
 
 def _run(pipeline: list[Any], cohort: Any, space: dict[str, Any], workspace: Path, **tuning: Any) -> Any:
-    return nirs4all.run(
+    result = nirs4all.run(
         pipeline, cohort, tuning={"engine": "n4m", "sampler": "random", "seed": 19,
                                  "n_trials": 2, "space": space, **tuning},
         engine="dag-ml", workspace_path=workspace, save_charts=False,
         verbose=0, random_state=19, refit=True, save_artifacts=True,
     )
+    assert isinstance(result, nirs4all.RunResult) and result._dagml_score_set is not None
+    return result
 
 
 @pytest.fixture(autouse=True)
 def native_scheduler_only(monkeypatch: pytest.MonkeyPatch) -> None:
     forbid_pipeline_runner(monkeypatch)
-    monkeypatch.setattr("nirs4all.pipeline.dagml.run_paths._run_model_on_precomputed_matrix", lambda *a, **k: pytest.fail("Python CV loop executed"))
 
 
 @pytest.mark.parametrize("fixed_alpha", [None, 3.0])

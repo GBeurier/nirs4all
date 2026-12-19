@@ -18,6 +18,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The Python SDK uses Core 0.10 and requires DAG-ML 0.12.1 or later in the
   0.12 series for ordered selection of all nested outputs.
 
+### Re-evaluate separation pipelines
+
+- Re-run preprocessing branches merged by row before a downstream model.
+  Earlier Python filters could route validation and test rows using their own
+  targets. Distinct filter and tag chains now require target-free routing.
+  The fitted predicate and transforms travel with the exported predictor
+  when their owners support serialization.
+- Metadata routing now uses DAG-ML for training, validation and explicit
+  refit. Overlapping validation splits count each identity once in the
+  aggregate score. Provide the routing column when predicting new rows.
+  SPXY can run before the branch or after the X-only feature merge.
+
 ### Re-evaluate prediction-feature stacks
 
 - Re-run regression pipelines using duplication `merge="all"` or a branch-local

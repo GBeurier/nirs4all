@@ -1,0 +1,104 @@
+"""Fold-local filter and tag routing, including target-free archive replay."""
+
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import pytest
+from dag_ml import DagMlRuntimeError
+from n4m import roles
+from sklearn.linear_model import Ridge
+from sklearn.model_selection import KFold
+from sklearn.preprocessing import MinMaxScaler, StandardScaler
+
+import nirs4all
+from nirs4all.api.result import RunResult
+from nirs4all.operators.filters.base import SampleFilter
+from nirs4all.operators.filters.native import NativeRoleFilter
+
+
+class _AboveMean(SampleFilter):
+    def fit(self, X: np.ndarray, y: np.ndarray | None = None) -> "_AboveMean":
+        self.cutoff_ = X[:, 0].mean()
+        return self
+
+    def get_mask(self, X: np.ndarray, y: np.ndarray | None = None) -> np.ndarray:
+        assert y is None
+        return np.asarray(X[:, 0] > self.cutoff_)
+
+
+class _UsesResponse(SampleFilter):
+    def get_mask(self, X: np.ndarray, y: np.ndarray | None = None) -> np.ndarray:
+        if y is None:
+            raise ValueError("This predicate needs responses")
+        return y > 0
+
+
+def _pipeline(predicate: SampleFilter, by_tag: bool) -> list[Any]:
+    # A true tag denotes a rejected row, the inverse of a true keep mask.
+    passing = [StandardScaler(), roles.SNV()]
+    failing = [MinMaxScaler()]
+    if by_tag:
+        branch = {"by_tag": "flag", "steps": {False: passing, True: failing}}
+    else:
+        branch = {"by_filter": predicate, "names": ["high", "low"], "steps": {"high": passing, "low": failing}}
+    tags = [{"tag": predicate}] if by_tag else []
+    return [*tags, KFold(3), {"branch": branch}, {"merge": "concat"}, {"model": Ridge()}]
+
+
+@pytest.mark.parametrize("by_tag", [False, True])
+@pytest.mark.parametrize("native", [False, True])
+def test_target_free_routing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, by_tag: bool, native: bool) -> None:
+    """Both fitted scalers see all rows of the fold's training population."""
+    monkeypatch.setenv("N4A_DAGML_INPROCESS", "1")
+    rng = np.random.default_rng(42)
+    X = rng.normal(size=(30, 5)).astype("f")
+    y = (X @ np.arange(1, 6) + rng.normal(size=30)).astype("f")
+    fresh = rng.normal(size=(11, 5)).astype("f")[::-1].copy()
+    predicate = NativeRoleFilter(roles.SpectralQualityFilter(max_value=1.5), tag_name="flag") if native else _AboveMean(tag_name="flag")
+
+    def oracle(train: np.ndarray, query: np.ndarray) -> np.ndarray:
+        scaled = StandardScaler().fit(X[train])
+        snv = roles.SNV().fit(scaled.transform(X[train]))
+        bounded = MinMaxScaler().fit(X[train])
+
+        def features(rows: np.ndarray) -> np.ndarray:
+            mask = rows.max(axis=1) <= 1.5 if native else rows[:, 0] > X[train, 0].mean()
+            return np.asarray(np.where(mask[:, None], snv.transform(scaled.transform(rows)), bounded.transform(rows)))
+
+        return np.asarray(Ridge().fit(features(X[train]), y[train]).predict(features(query)))
+
+    archive = tmp_path / "routed.n4a"
+    result = nirs4all.run(_pipeline(predicate, by_tag), (X, y, {"train": 24}), workspace_path=tmp_path, save_charts=False, verbose=0)
+    assert isinstance(result, RunResult)
+    with result:
+        assert result._dagml_score_set
+        assert len(result._dagml_refit_artifacts) == 1
+        rows = {(row["fold_id"], row["partition"]): row for row in result.predictions.to_dicts()}
+        for i, (train, validation) in enumerate(KFold(3).split(X[:24])):
+            row = rows[str(i), "val"]
+            ids = row["sample_indices"]
+            assert sorted(ids) == sorted(validation)
+            np.testing.assert_allclose(np.ravel(row["y_pred"]), oracle(train, X[ids]), rtol=0, atol=1e-5)
+        test = rows["final", "test"]
+        ids = test["sample_indices"]
+        assert sorted(ids) == list(range(24, 30))
+        np.testing.assert_allclose(np.ravel(test["y_pred"]), oracle(np.arange(24), X[ids]), rtol=0, atol=1e-5)
+        result.export(archive)
+
+    expected = oracle(np.arange(24), fresh)
+
+    def forbid_fit(*args: Any, **kwargs: Any) -> None:
+        pytest.fail("Archive prediction attempted to fit a predicate, transform or model")
+
+    for operator in (type(predicate), StandardScaler, MinMaxScaler, Ridge):
+        monkeypatch.setattr(operator, "fit", forbid_fit)
+    np.testing.assert_allclose(np.ravel(nirs4all.predict(archive, fresh).y_pred), expected, rtol=0, atol=1e-5)
+
+
+@pytest.mark.parametrize("by_tag", [False, True])
+def test_distinct_chains_cannot_route_using_held_out_targets(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, by_tag: bool) -> None:
+    monkeypatch.setenv("N4A_DAGML_INPROCESS", "1")
+    X = np.random.default_rng(42).normal(size=(30, 5))
+    with pytest.raises(DagMlRuntimeError, match="without targets"):
+        nirs4all.run(_pipeline(_UsesResponse(tag_name="flag"), by_tag), (X, X[:, 0], {"train": 24}), workspace_path=tmp_path, verbose=0)

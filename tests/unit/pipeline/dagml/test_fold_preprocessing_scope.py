@@ -2,110 +2,66 @@
 
 from __future__ import annotations
 
-from typing import Any, ClassVar
+from collections import Counter
+from typing import Any
 
 import numpy as np
 import pytest
-from sklearn.base import BaseEstimator, TransformerMixin
 from sklearn.linear_model import Ridge
 from sklearn.model_selection import KFold
 from sklearn.preprocessing import StandardScaler
 
 import nirs4all
+from nirs4all.data import SpectroDataset
 from nirs4all.operators.models import MetaModel
-from nirs4all.pipeline.dagml import run_paths
 
 
-class RecordingTransform(TransformerMixin, BaseEstimator):
-    fits: ClassVar[list[tuple[tuple[float, ...], tuple[float, ...]]]] = []
+@pytest.mark.parametrize("separate", [False, True], ids=["linear", "metadata"])
+def test_fold_and_refit_populations_survive_validation_perturbation(monkeypatch, tmp_path, separate: bool) -> None:
+    """Observe the actual controller fits, including both branches and the full-train refit."""
+    X = np.column_stack((np.arange(8.0), np.arange(8.0) ** 2))
+    y = X[:, 0].copy() + 10
+    train = np.arange(6)
+    folds = list(KFold(3).split(X[train]))
+    fits: list[tuple[tuple[float, float], ...]] = []
+    fit = StandardScaler.fit
 
-    def fit(self, X: np.ndarray, y: np.ndarray) -> RecordingTransform:
-        self.fits.append((tuple(X[:, 0]), tuple(np.asarray(y).ravel())))
-        self.mean_ = X.mean(axis=0)
-        return self
+    def observe(scaler, X, y, **kwargs):
+        fits.append(tuple(sorted(zip(X[:, 0], np.ravel(y), strict=True))))
+        return fit(scaler, X, y, **kwargs)
 
-    def transform(self, X: np.ndarray) -> np.ndarray:
-        return np.asarray(X - self.mean_)
-
-
-class FoldData:
-    name = "fold-scope"
-
-    def __init__(self) -> None:
-        self.X = np.column_stack((np.arange(7.0), np.arange(7.0) ** 2))
-        self.targets = (np.arange(7.0) + 10).reshape(-1, 1)
-
-    def x_rows(self, samples: list[int], layout: str = "2d") -> np.ndarray:
-        return self.X[samples]
-
-    def y(self, selector: dict[str, Any], include_augmented: bool = False) -> np.ndarray:
-        return self.targets[sorted(selector["sample"])]
-
-    def index_column(self, column: str, selector: dict[str, Any]) -> list[int]:
-        if "sample" in selector:
-            return sorted(selector["sample"])
-        if not selector:
-            return list(range(7))
-        return list(range(6)) if selector["partition"] == "train" else [6]
-
-    def metadata_column(self, column: str, selector: dict[str, Any]) -> np.ndarray:
-        return np.asarray(["a", "b", "a", "b", "a", "b", "a"])
-
-
-@pytest.fixture
-def fold_scope(monkeypatch: pytest.MonkeyPatch) -> tuple[FoldData, list[tuple[list[int], list[int]]]]:
-    data = FoldData()
-    folds = [(train.tolist(), val.tolist()) for train, val in KFold(3).split(data.X[:6])]
-    RecordingTransform.fits.clear()
-    monkeypatch.setattr(run_paths, "_build_folds", lambda *_args: folds)
-    return data, folds
-
-
-def _run_preprocessed_matrix(data: FoldData, folds: list[tuple[list[int], list[int]]]):
-    return run_paths._run_model_on_precomputed_matrix(
-        data.X[:6], data.X[6:], data.targets[:6], data.targets[6:], list(range(6)), [6], folds,
-        Ridge(), data, "rmse", "regression", "scope", branch_id=None, branch_name="",
-        include_refit=True, preprocessing=[RecordingTransform(), StandardScaler()],
-    )
-
-
-def test_matrix_preprocessing_fits_fold_train_only_and_refit_once(fold_scope: Any) -> None:
-    data, folds = fold_scope
-    result = _run_preprocessed_matrix(data, folds)
-    assert RecordingTransform.fits[:3] == [
-        (tuple(data.X[train, 0]), tuple(data.targets[train].ravel())) for train, _ in folds
-    ]
-    assert RecordingTransform.fits[3:] == [(tuple(data.X[:6, 0]), tuple(data.targets[:6].ravel()))]
-    result.close()
-
-
-def test_validation_changes_do_not_change_first_fold_preprocessing_fit(fold_scope: Any) -> None:
-    data, folds = fold_scope
-    first = _run_preprocessed_matrix(data, folds)
-    initial_fit = RecordingTransform.fits[0]
-    first.close()
-    data.X[folds[0][1], :] += 1000
-    data.targets[folds[0][1]] += 2000
-    RecordingTransform.fits.clear()
-    second = _run_preprocessed_matrix(data, folds)
-    assert RecordingTransform.fits[0] == initial_fit
-    second.close()
-
-
-def test_separation_preprocessing_is_fitted_again_for_each_fold(fold_scope: Any) -> None:
-    data, folds = fold_scope
-    branch = {"branch": {"by_metadata": "group", "steps": [RecordingTransform()]}}
-    pipeline = [KFold(3), branch, {"merge": "concat"}, {"model": Ridge()}]
-    result = run_paths._run_separation_preproc_concat(
-        pipeline, branch, [RecordingTransform()], [{"model": Ridge()}], data, "rmse", "regression",
-    )
-    expected = [
-        (tuple(data.X[train, 0]), tuple(data.targets[train].ravel()))
-        for train, _ in folds for _branch in range(2)
-    ]
-    assert RecordingTransform.fits[:6] == expected
-    assert RecordingTransform.fits[6:] == [(tuple(data.X[:6, 0]), tuple(data.targets[:6].ravel()))] * 2
-    result.close()
+    monkeypatch.setattr(StandardScaler, "fit", observe)
+    monkeypatch.setenv("N4A_DAGML_INPROCESS", "1")
+    for run in ("original", "perturbed"):
+        if run == "perturbed":
+            validation = folds[0][1]
+            X[validation] += 1000
+            y[validation] += 2000
+        data = SpectroDataset("fold-scope")
+        data.add_samples(X, {"partition": ["train"] * 6 + ["test"] * 2})
+        data.add_targets(y)
+        data.add_metadata(np.asarray([["a"], ["b"]] * 4), headers=["group"])
+        data.set_task_type("regression")
+        body = [StandardScaler(), StandardScaler(with_mean=False)]
+        steps = [{"branch": {"by_metadata": "group", "steps": body}}, {"merge": "concat"}] if separate else body
+        fits.clear()
+        result = nirs4all.run([KFold(3), *steps, {"model": Ridge()}], data, workspace_path=tmp_path / run, verbose=0)
+        assert isinstance(result, nirs4all.RunResult)
+        with result:
+            assert result._dagml_score_set
+        expected = []
+        for ids in [*(a for a, _ in folds), train]:
+            raw = X[ids, 0].astype(np.float32)
+            expected.append(tuple(sorted(zip(raw, y[ids], strict=True))))
+            scaled = ((raw - raw.mean(dtype=float)) / raw.std(dtype=float)).astype(np.float32)
+            expected.append(tuple(sorted(zip(scaled, y[ids], strict=True))))
+        # Ignore execution order. Compare target-feature pairs within each fit population.
+        assert len(fits) == len(expected) * (2 if separate else 1)
+        assert Counter(tuple(target for _, target in rows) for rows in fits) == Counter(
+            tuple(target for _, target in rows) for rows in expected * (2 if separate else 1)
+        )
+        for observed, reference in zip(sorted(fits), sorted(expected * (2 if separate else 1)), strict=True):
+            np.testing.assert_allclose(observed, reference, rtol=2e-6, atol=2e-6)
 
 
 @pytest.mark.parametrize("with_meta", [False, True])

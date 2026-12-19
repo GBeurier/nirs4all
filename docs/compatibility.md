@@ -174,32 +174,46 @@ whose documented contracts require them.
 > `generator_or_count_seed` and `generator_or_weights_count_seed` run alongside
 > the deterministic `_cartesian_` count path in `SAME_WINNER_CASES`.
 >
-> `branch_separation_by_tag`, `branch_separation_by_filter`, and
-> `concat_transform_pca_svd_plsr` are no longer Tier-3 debt: the legacy oracle
-> runs, dag-ml runs natively, and the targeted parity assertions are live.
+> `concat_transform_pca_svd_plsr` runs in both the historical oracle
+> and DAG-ML. The two target-dependent separation cases are explained below.
 
 ---
 
-## §C — Orthogonal axes (NOT authority tiers; tracked so they don't pollute §B)
+## §C — Orthogonal axes
 
-### C.1 Native-coverage boundary — `EXPECTED_REFUSAL` (0)
+### C.1 Native coverage and intentional refusals
 
-Shapes the dag-ml host bridge deliberately refuses before execution make **no
-parity claim**. They are pinned by the never-xfailed
-`test_native_fallback_boundary`: a refusal outside the allowlist is a native
-coverage **regression → FAIL**; a native case still on the allowlist is a
-**stale entry → FAIL**. No entry transparently re-runs legacy. **Owner: L5/A3**
-(host-bridge serialization/runtime semantics, not a tolerance question). When
-L5 lands native coverage, the entry leaves the allowlist and the boundary test
-then demands native parity. The registered allowlist is now empty. Stateful
-concat fits within each DAG-ML training fold; a direct fold-local oracle and
-archive-replay test pin the corrected scope.
+The compatibility matrix exercises 95 historical recipes. Two recipes use
+the response to decide which transform a validation or future row receives.
+Both are intentional refusals in `test_conformance_dual_engine.py`. The tests
+keep the historical recipes intact and require the public API to reject them.
 
-Source: `test_conformance_dual_engine.py:310-326`.
-
-| Shape group | Cases |
+| Case | Unsafe decision |
 |---|---|
-| expected refusal | none |
+| `branch_separation_by_tag` | Select SNV or MSC from an outlier tag derived from the row's target |
+| `branch_separation_by_filter` | Choose one of two chains by passing the row's target to a filter |
+
+#### Preprocessing before a single downstream model
+
+With `merge="concat"`, each preprocessing chain learns from the full training
+population of its current fold. Membership selects the transformed row that
+enters the downstream model. Model-in-branch recipes have a different scope.
+
+- With `by_metadata`, provide the same column at prediction time, including
+  for a single training site. Every value must match a training partition.
+  A distance splitter before the branch sees raw calibration spectra. After
+  the merge it sees the reassembled, X-only calibration design. In both cases
+  model training fits fresh transforms within each fold.
+- With `by_filter` or `by_tag`, distinct chains require a fitted filter that
+  can route new rows with `get_mask(X)`. A true mask selects passing rows.
+  A true tag identifies flagged rows. A shared chain needs no inference
+  mask and may use a target-dependent filter for training annotations.
+  Export requires a serializable fitted filter. Methods 1.10.0
+  `XOutlierFilter` supports in-process fitting with `save_artifacts=False`
+  and refuses serialization.
+- Overlapping validation splits contribute one mean prediction per
+  observation to the aggregate validation score. Individual fold results
+  retain each appearance of that observation.
 
 `preprocessing_fit_on_all` and `preprocessing_force_layout_2d` now run native for the registered SNV cases: `fit_on_all=True` is equivalent for stateless transforms, and `force_layout='2d'` on a preprocessing step is not consumed by the legacy preprocessing controller.
 
@@ -241,9 +255,6 @@ comparison.
 `multi_source_per_source_models_stacking` keeps each model's declared source
 layout and fits its transforms on the corresponding training observations.
 The terminal estimator consumes aligned OOF predictions from those sources.
-
-**`EXPECTED_REFUSAL` has a shrink target of zero, owned by L5 — not a
-`LOCK-PYREF` tolerance gate.**
 
 ### C.2 Coverage-debt fixture skips (0)
 
@@ -321,20 +332,19 @@ for lifecycle evidence.
 
 ## §E — Coverage meter (the LOCK-DROP instrument)
 
-Counts verified against `tests/integration/parity/cases_*.py` (95 `register()`
-calls) on `1e644457`. The `EXPECTED_REFUSAL` shrink target is the LOCK-DROP D1
-gate.
+See [the packaged ledger mirror](compatibility.json) for the case lists.
+The zero-refusal migration target excludes unsafe scientific operations.
 
 | Metric | Count | Note |
 |---|---|---|
 | Registered `PipelineCase`s | **95** | `cases_*.py` `register()` calls |
 | Non-runnable (`skip_reason` set) | **0** | all registry debt closed |
 | Runnable | **95** | all registered cases run |
-| → fail closed (`EXPECTED_REFUSAL`) | **0** | registered-case target reached; broader feature audit remains open |
-| → run native on dag-ml | **95** | native reach asserted; one unseeded `_sample_` is run-only |
+| → fail closed (`EXPECTED_REFUSAL`) | **2** | target-dependent inference routes |
+| → run native on dag-ml | **93** | native reach asserted. One unseeded `_sample_` is run-only |
 | Strict-xfail (documented divergence) | **0** | no live strict xfail rows |
 | `pytest.skip` (fixture + unknown-semantics) | **0** | registry skip debt closed |
-| `NUM_PREDICTIONS_DIVERGENCE` parity-notes (PASS) | **2** | counts pinned |
+| `NUM_PREDICTIONS_DIVERGENCE` parity-notes (PASS) | **4** | counts pinned |
 | Run-only nondeterministic cases (PASS) | **1** | unseeded `_sample_`; seeded twin owns equality |
 
 > **Correction to prior counts:** registry skips, legacy-bug xfails, branch

@@ -360,8 +360,8 @@ class _PartitionedXChain:
     """Fitted branch payload behind a native feature-join data handle."""
 
     def __init__(self, branches: list[tuple[dict[str, Any], _FittedXChain]]) -> None:
-        if len(branches) < 2:
-            raise ValueError("partition feature join requires at least two fitted branches")
+        if not branches:
+            raise ValueError("partition feature join requires a fitted branch")
         self.branches = branches
 
     def metadata_key(self) -> str:
@@ -392,6 +392,8 @@ class _PartitionedXChain:
                 output = np.empty((len(sample_ids), values.shape[1]), dtype=values.dtype)
             elif values.shape[1] != output.shape[1]:
                 raise ValueError("partition feature join branches produced different feature widths")
+            elif not np.can_cast(values.dtype, output.dtype):
+                output = output.astype(np.result_type(values, output))
             output[positions] = values
             assigned[positions] = True
         if not np.all(assigned):

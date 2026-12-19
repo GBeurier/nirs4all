@@ -61,7 +61,6 @@ def test_source_models_fit_only_their_columns_and_replay_full_layout(tmp_path, m
 
     monkeypatch.setattr(StandardScaler, "fit", record)
     monkeypatch.setattr(run_paths, "run_cv_refit_bundle", observe_run)
-    monkeypatch.setattr("nirs4all.pipeline.dagml.run_paths._run_model_on_precomputed_matrix", lambda *args, **kwargs: pytest.fail("old Python CV loop"))
     forbid_pipeline_runner(monkeypatch)
     result = _run(dataset, tmp_path)
     assert len(result.runs) == 3

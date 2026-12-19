@@ -93,7 +93,6 @@ def test_native_late_fusion_preserves_raw_ranks_identity_and_inner_groups(tmp_pa
 
     monkeypatch.setattr(TensorPCA, "fit", record_fit)
     monkeypatch.setattr(run_paths, "run_cv_refit_bundle", record_campaign)
-    monkeypatch.setattr(run_paths, "_run_model_on_precomputed_matrix", lambda *args, **kwargs: pytest.fail("Python CV loop executed"))
     forbid_pipeline_runner(monkeypatch)
     result = _run(cohort, tmp_path / "training")
     assert len(campaigns) == 1

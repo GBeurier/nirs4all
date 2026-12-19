@@ -160,7 +160,6 @@ class _FitObserver:
 def native_execution_only(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("N4A_DAGML_INPROCESS", "1")
     forbid_pipeline_runner(monkeypatch)
-    monkeypatch.setattr("nirs4all.pipeline.dagml.run_paths._run_model_on_precomputed_matrix", lambda *a, **k: pytest.fail("Python CV loop executed"))
 
 
 def _source_for_refit(entries: list[dict[str, Any]], refit: dict[str, Any], fold: str) -> dict[str, Any]:

@@ -21,8 +21,7 @@ from nirs4all.api.result import RunResult
 from nirs4all.controllers.data.sample_augmentation import _augmentation_is_leakage_free as _augmentation_is_leakage_free
 from nirs4all.controllers.data.sample_augmentation import _augmentation_transformers
 from nirs4all.controllers.transforms.transformer import TransformerMixinController
-from nirs4all.core.metrics import eval_list, get_default_metrics, is_higher_better
-from nirs4all.data.ensemble_utils import EnsembleUtils
+from nirs4all.core.metrics import eval_list, is_higher_better
 from nirs4all.data.predictions import Predictions
 from nirs4all.pipeline.dagml_bridge import controller_manifests
 
@@ -2975,248 +2974,6 @@ def _dataset_y_rows(spectro: Any, sample_ints: list[int]) -> np.ndarray:
     return block[[row_of[int(sample_int)] for sample_int in sample_ints]]
 
 
-def _score_block(y_true: np.ndarray, y_pred: np.ndarray, task_type: str) -> dict[str, float]:
-    metric_task = "regression" if task_type == "regression" else task_type
-    metric_names = get_default_metrics(metric_task)
-    values = eval_list(y_true, y_pred, metric_names)
-    return {name: float(value) for name, value in zip(metric_names, values, strict=False) if value is not None}
-
-
-def _add_scored_prediction_rows(
-    predictions: Predictions,
-    *,
-    spectro: Any,
-    config_name: str,
-    step_idx: int = 0,
-    op_counter: int = 0,
-    model_name: str,
-    model_classname: str,
-    fold_id: str,
-    scores: dict[str, dict[str, float]],
-    y_by_partition: dict[str, np.ndarray],
-    pred_by_partition: dict[str, np.ndarray],
-    samples_by_partition: dict[str, list[int]],
-    metric: str,
-    task_type: str,
-    n_features: int,
-    branch_id: int | None,
-    branch_name: str,
-    weights: np.ndarray | None = None,
-) -> None:
-    score_provenance = {
-        partition: {
-            "partition": partition,
-            "fold_id": fold_id,
-            "purpose": "measurement",
-        }
-        for partition in scores
-    }
-    for partition in ("train", "val", "test"):
-        y_true = y_by_partition.get(partition)
-        y_pred = pred_by_partition.get(partition)
-        if y_true is None or y_pred is None or len(y_true) == 0 or len(y_pred) == 0:
-            continue
-        predictions.add_prediction(
-            dataset_name=spectro.name,
-            dataset_path=spectro.name,
-            config_name=config_name,
-            config_path=f"{spectro.name}/{config_name or 'config'}",
-            step_idx=step_idx,
-            op_counter=op_counter,
-            model_name=model_name,
-            model_classname=model_classname,
-            fold_id=fold_id,
-            partition=partition,
-            sample_indices=samples_by_partition.get(partition),
-            weights=weights,
-            y_true=y_true,
-            y_pred=y_pred,
-            val_score=scores.get("val", {}).get(metric),
-            test_score=scores.get("test", {}).get(metric),
-            train_score=scores.get("train", {}).get(metric),
-            metric=metric,
-            task_type=task_type,
-            n_samples=len(y_true),
-            n_features=n_features,
-            scores=scores,
-            result_metadata={"dagml_host_projection": {
-                "schema": "nirs4all.dagml-host-projection.v1",
-                "executor": "python",
-                "score_provenance": score_provenance,
-            }},
-            branch_id=branch_id,
-            branch_name=branch_name,
-        )
-
-
-def _run_model_on_precomputed_matrix(
-    X_train_all: np.ndarray,
-    X_test: np.ndarray,
-    y_train_all: np.ndarray,
-    y_test: np.ndarray,
-    train_pool: list[int],
-    test_pool: list[int],
-    folds: list[tuple[list[int], list[int]]],
-    model_template: Any,
-    spectro: Any,
-    metric: str,
-    task_type: str,
-    config_name: str,
-    *,
-    branch_id: int | None,
-    branch_name: str,
-    include_refit: bool = False,
-    preprocessing: list[Any] | None = None,
-    matrix_for_fit: Callable[[list[int]], tuple[np.ndarray, np.ndarray]] | None = None,
-) -> RunResult:
-    """Run legacy-shaped CV rows for a model over an already materialized feature matrix."""
-    train_position = {sample_int: position for position, sample_int in enumerate(train_pool)}
-    predictions = Predictions()
-    fold_models: list[Any] = []
-    fold_val_samples: list[list[int]] = []
-    fold_val_scores: list[float] = []
-    cv_refit_score: float | None = None
-    model_name = type(model_template).__name__
-    model_template = _with_fold_preprocessing(model_template, preprocessing)
-    n_features = int(X_train_all.shape[1]) if X_train_all.ndim > 1 else 1
-    fold_matrices: list[tuple[np.ndarray, np.ndarray]] = []
-
-    for fold_index, (fold_train, fold_val) in enumerate(folds):
-        train_rows = [train_position[int(sample_int)] for sample_int in fold_train]
-        val_rows = [train_position[int(sample_int)] for sample_int in fold_val]
-        fold_X, fold_test_X = matrix_for_fit(fold_train) if matrix_for_fit is not None else (X_train_all, X_test)
-        fold_matrices.append((fold_X, fold_test_X))
-        model = _clone_operator_instance(model_template)
-        model.fit(fold_X[train_rows], _dataset_y_rows(spectro, fold_train))
-        fold_models.append(model)
-        fold_val_samples.append([int(sample_int) for sample_int in fold_val])
-
-        pred_by_partition = {
-            "train": np.asarray(model.predict(fold_X[train_rows])),
-            "val": np.asarray(model.predict(fold_X[val_rows])),
-            "test": np.asarray(model.predict(fold_test_X)) if len(test_pool) else np.array([]),
-        }
-        y_by_partition = {
-            "train": _dataset_y_rows(spectro, fold_train),
-            "val": _dataset_y_rows(spectro, fold_val),
-            "test": y_test,
-        }
-        scores = {partition: _score_block(y_by_partition[partition], pred_by_partition[partition], task_type) for partition in pred_by_partition if len(y_by_partition[partition]) and len(pred_by_partition[partition])}
-        fold_val_scores.append(float(scores["val"][metric]))
-        _add_scored_prediction_rows(
-            predictions,
-            spectro=spectro,
-            config_name=config_name,
-            model_name=model_name,
-            model_classname=model_name,
-            fold_id=str(fold_index),
-            scores=scores,
-            y_by_partition=y_by_partition,
-            pred_by_partition=pred_by_partition,
-            samples_by_partition={"train": [int(sample_int) for sample_int in fold_train], "val": [int(sample_int) for sample_int in fold_val], "test": test_pool},
-            metric=metric,
-            task_type=task_type,
-            n_features=n_features,
-            branch_id=branch_id,
-            branch_name=branch_name,
-        )
-
-    if len(fold_models) > 1:
-        weights = EnsembleUtils._scores_to_weights(np.asarray(fold_val_scores, dtype=float), higher_is_better=is_higher_better(metric))
-        all_train_preds = [np.asarray(model.predict(matrices[0])) for model, matrices in zip(fold_models, fold_matrices, strict=True)]
-        all_test_preds = [np.asarray(model.predict(matrices[1])) for model, matrices in zip(fold_models, fold_matrices, strict=True)] if len(test_pool) else []
-        oof_val_preds = [
-            np.asarray(model.predict(matrices[0][[train_position[int(sample_int)] for sample_int in fold_val]]))
-            for model, fold_val, matrices in zip(fold_models, fold_val_samples, fold_matrices, strict=True)
-        ]
-        y_val_oof = np.vstack([_dataset_y_rows(spectro, fold_val) for fold_val in fold_val_samples])
-        val_samples = [sample_int for fold_val in fold_val_samples for sample_int in fold_val]
-        pred_sets = {
-            "avg": (
-                {"train": np.mean(all_train_preds, axis=0), "val": np.concatenate(oof_val_preds) if oof_val_preds else np.array([]), "test": np.mean(all_test_preds, axis=0) if all_test_preds else np.array([])},
-                None,
-            ),
-            "w_avg": (
-                {
-                    "train": np.sum([weight * pred for weight, pred in zip(weights, all_train_preds, strict=False)], axis=0),
-                    "val": np.concatenate(oof_val_preds) if oof_val_preds else np.array([]),
-                    "test": np.sum([weight * pred for weight, pred in zip(weights, all_test_preds, strict=False)], axis=0) if all_test_preds else np.array([]),
-                },
-                weights,
-            ),
-        }
-        y_by_partition = {"train": y_train_all, "val": y_val_oof, "test": y_test}
-        samples_by_partition = {"train": train_pool, "val": val_samples, "test": test_pool}
-        for fold_id, (pred_by_partition, row_weights) in pred_sets.items():
-            scores = {
-                partition: _score_block(y_by_partition[partition], pred_by_partition[partition], task_type)
-                for partition in pred_by_partition
-                if len(y_by_partition[partition]) and len(pred_by_partition[partition])
-            }
-            if fold_id == "avg":
-                cv_refit_score = scores.get("val", {}).get(metric)
-            _add_scored_prediction_rows(
-                predictions,
-                spectro=spectro,
-                config_name=config_name,
-                model_name=model_name,
-                model_classname=model_name,
-                fold_id=fold_id,
-                scores=scores,
-                y_by_partition=y_by_partition,
-                pred_by_partition=pred_by_partition,
-                samples_by_partition=samples_by_partition,
-                metric=metric,
-                task_type=task_type,
-                n_features=n_features,
-                branch_id=branch_id,
-                branch_name=branch_name,
-                weights=row_weights,
-            )
-
-    if include_refit:
-        if matrix_for_fit is not None:
-            X_train_all, X_test = matrix_for_fit(train_pool)
-        model = _clone_operator_instance(model_template)
-        model.fit(X_train_all, y_train_all)
-        pred_by_partition = {
-            "train": np.asarray(model.predict(X_train_all)),
-            "test": np.asarray(model.predict(X_test)) if len(test_pool) else np.array([]),
-        }
-        y_by_partition = {
-            "train": y_train_all,
-            "test": y_test,
-        }
-        samples_by_partition = {"train": train_pool, "test": test_pool}
-        scores = {
-            partition: _score_block(y_by_partition[partition], pred_by_partition[partition], task_type)
-            for partition in pred_by_partition
-            if len(y_by_partition[partition]) and len(pred_by_partition[partition])
-        }
-        if cv_refit_score is not None:
-            scores["val"] = {metric: cv_refit_score}
-        _add_scored_prediction_rows(
-            predictions,
-            spectro=spectro,
-            config_name=f"{config_name}_refit" if config_name else "",
-            model_name=model_name,
-            model_classname=model_name,
-            fold_id="final",
-            scores=scores,
-            y_by_partition=y_by_partition,
-            pred_by_partition=pred_by_partition,
-            samples_by_partition=samples_by_partition,
-            metric=metric,
-            task_type=task_type,
-            n_features=n_features,
-            branch_id=branch_id,
-            branch_name=branch_name,
-        )
-
-    predictions.flush()
-    return RunResult(predictions=predictions, per_dataset={spectro.name: {"engine": "dag-ml"}})
-
-
 def _separation_preproc_body_lists(steps: Any) -> list[list[Any]]:
     """Normalize shared-list or per-branch-dict preprocessing bodies."""
     if isinstance(steps, list):
@@ -3268,6 +3025,51 @@ def _branch_filter_from_spec(filter_spec: Any) -> Any:
             f"by_filter preprocessing concat expects a SampleFilter, got {type(filter_spec).__name__}"
         )
     return _clone_operator_instance(filter_obj)
+
+
+def _lower_filter_preprocessing(pipeline: list[Any], branch: dict[str, Any], body: Any) -> list[Any]:
+    """Keep the original split position when replacing a filter branch and its row concat."""
+    from nirs4all.operators.filters.native import NativeRoleFilter
+
+    from .filter_routing import make_filter_router
+    from .steps import _taggers_from_step
+
+    criterion = branch["branch"]
+    if "by_filter" in criterion:
+        predicate = _branch_filter_from_spec(criterion["by_filter"])
+        names = criterion.get("names", ["passing", "failing"])
+        if not isinstance(names, list | tuple) or len(names) != 2 or str(names[0]) == str(names[1]):
+            raise DagMlUnsupported("by_filter preprocessing concat requires exactly two distinct branch names")
+        passing, failing = map(str, names)
+    else:
+        matches = [obj for step in pipeline for name, obj in (_taggers_from_step(step) or []) if name == criterion["by_tag"]]
+        if len(matches) != 1:
+            raise DagMlUnsupported("by_tag preprocessing concat requires exactly one matching tag")
+        predicate = matches[0]
+        # A tag denotes a row flagged by the filter, i.e. a false keep mask.
+        passing, failing = "False", "True"
+
+    if isinstance(body, list):
+        # The same chain applies to every row. The filter only supplies training annotations.
+        replacement = _clean_separation_preproc_body(body)
+        if "by_filter" in criterion:
+            replacement = [{"tag": predicate}, *replacement]
+    else:
+        if isinstance(predicate, NativeRoleFilter) and predicate.role.input_requirements()["y"] == "required":
+            raise DagMlUnsupported("Distinct filter branches require an inference routing mask independent of the target")
+        replacement = [make_filter_router(
+            predicate, _separation_preproc_steps_for_branch(body, passing), _separation_preproc_steps_for_branch(body, failing),
+        )]
+
+    lowered = []
+    for step in pipeline:
+        if step is branch:
+            lowered.extend(replacement)
+        elif isinstance(step, dict) and ("merge" in step or ("tag" in step and isinstance(body, dict))):
+            continue
+        else:
+            lowered.append(step)
+    return lowered
 
 
 def _filter_y_arg(values: np.ndarray) -> np.ndarray:
@@ -3433,78 +3235,119 @@ def _separation_preproc_train_test_matrices(
     )
 
 
-def _run_separation_preproc_concat(
-    pipeline: list[Any],
-    branch_step: dict[str, Any],
-    preproc_body: Any,
-    downstream_body: list[Any],
-    spectro: Any,
-    metric: str,
-    task_type: str,
-    config_name: str = "",
-) -> RunResult:
-    """Project separation preprocessing + concat + downstream model.
+def _metadata_feature_steps(key: str, body: Any, values: list[str] | None = None) -> list[dict[str, Any]]:
+    """Learn every chain on the training fold. Metadata only selects which output each row uses."""
+    branches = []
+    for index, value in enumerate(values if values is not None else [None]):
+        steps = _supported_body_steps(body) if value is None else _separation_preproc_steps_for_branch(body, value)
+        if not steps:
+            raise DagMlUnsupported("metadata feature join requires at least one X transform per branch")
+        # Preserve the shared template IDs used by existing residual graphs.
+        prefix = "branch:metadata" if value is None else f"branch:metadata:{index}"
+        branch: dict[str, Any] = {
+            "id": "per_partition" if value is None else f"partition_{index}",
+            "steps": [_canonical_branch_step(op, f"{prefix}.node:{n}") for n, op in enumerate(steps)],
+        }
+        for step in branch["steps"]:
+            if step["kind"] != "transform":
+                raise DagMlUnsupported("metadata feature join accepts only X transforms")
+            step["metadata"] = {**step.get("metadata", {}), "nirs4all_fit_full_fold": True}
+        if value is not None:
+            branch["selector"] = {"metadata": {key: value}}
+        branches.append(branch)
+    return [
+        {"kind": "branch", "id": "branch:metadata", "mode": "by_metadata",
+         "selector": {"metadata_key": key}, "branches": branches,
+         "metadata": {"auto_separate": values is None}},
+        {"kind": "merge", "id": "merge:concat", "merge_mode": "concat",
+         "output_as": "features", "include_original_data": False},
+    ]
 
-    This path covers the legacy feature-reassembly shape where the branch applies
-    row-wise preprocessing per metadata/tag/filter partition, ``merge='concat'``
-    restores the full sample universe, and a single downstream model owns CV +
-    final refit rows.
-    """
+
+def _run_separation_preproc_concat(
+    pipeline: list[Any], branch_step: dict[str, Any], preproc_body: Any, downstream_body: list[Any],
+    spectro: Any, dataset_arg: str, cli: str, venv_python: str, run_dir: Path, metric: str, task_type: str,
+    dataset_pickle: str | None, config_name: str, random_state: int | None, refit: bool,
+) -> RunResult:
+    """Join metadata-selected features by sample identity before one native CV and REFIT model."""
+    import dag_ml
+
+    from .cli_runner import data_bindings_for_nodes, split_invocation_for
+
     _, splitter = _split_pipeline(pipeline)
     if splitter is None:
-        raise DagMlUnsupported("engine='dag-ml' requires a cross-validator step (e.g. KFold) in the pipeline")
-    if len(downstream_body) != 1:
-        raise DagMlUnsupported("separation preprocessing concat supports exactly one downstream model")
-
-    for body in _separation_preproc_body_lists(preproc_body):
+        raise DagMlUnsupported("separation preprocessing concat requires a cross-validator step")
+    bodies = _separation_preproc_body_lists(preproc_body)
+    for body in bodies:
         _clean_separation_preproc_body(body)
-    downstream_steps = _apply_model_params(downstream_body)
-    _reject_multi_model(downstream_steps)
-    _assert_supported_operators([step for body in _separation_preproc_body_lists(preproc_body) for step in body] + downstream_steps)
-    model_step = downstream_steps[0]
-    if not isinstance(model_step, dict) or "model" not in model_step:
-        raise DagMlUnsupported("separation preprocessing concat requires a downstream model")
+    downstream = _apply_model_params(downstream_body)
+    _assert_supported_operators([step for body in bodies for step in body] + downstream)
 
-    criterion = branch_step["branch"]
-    train_pool = [int(sample_int) for sample_int in spectro.index_column("sample", {"partition": "train"})]
-    test_pool = [int(sample_int) for sample_int in spectro.index_column("sample", {"partition": "test"})]
-    folds = _build_folds(splitter, spectro, train_pool, set())
-    X_train = np.asarray(spectro.x_rows(train_pool, layout="2d"))
-    X_test = np.asarray(spectro.x_rows(test_pool, layout="2d")) if test_pool else np.empty((0, X_train.shape[1]))
+    key = str(branch_step["branch"]["by_metadata"])
+    identity = mint_identity(spectro)
+    pool = list(spectro.index_column("sample", {"partition": "train"}))
+    metadata, sample_metadata = _branch_metadata(spectro, identity, "by_metadata", key)
+    if any(value is None for value in metadata[key].values()):
+        raise DagMlUnsupported(f"metadata feature join requires a value for {key!r} on every sample")
+    values = sorted({metadata[key][int(sample)] for sample in pool})
+    if not values or set(metadata[key].values()).difference(values):
+        raise DagMlUnsupported(f"metadata feature join requires a training partition for each value of {key!r}")
+    if len(values) == 1:
+        # A single site has no join. Keep its membership constraint on the fitted predictor.
+        from .node_runner import _FittedXChain, _PartitionedXChain, _PartitionJoinedEstimator
 
-    def matrix_for_fit(fit_pool: list[int]) -> tuple[np.ndarray, np.ndarray]:
-        return _separation_preproc_train_test_matrices(
-            pipeline, spectro, criterion=criterion, steps=preproc_body,
-            train_pool=train_pool, test_pool=test_pool, fit_pool=fit_pool,
+        linear = []
+        for step in pipeline:
+            if step is branch_step:
+                linear.extend(_separation_preproc_steps_for_branch(preproc_body, values[0]))
+            elif not (isinstance(step, dict) and "merge" in step):
+                linear.append(step)
+        result = _run_concrete(
+            linear, spectro, dataset_arg, cli, venv_python, run_dir, metric, task_type, dataset_pickle=dataset_pickle,
+            config_name=config_name, random_state=random_state, refit=refit,
         )
-
-    return _run_model_on_precomputed_matrix(
-        X_train,
-        X_test,
-        _dataset_y_rows(spectro, train_pool),
-        _dataset_y_rows(spectro, test_pool) if test_pool else np.empty((0, 1)),
-        train_pool,
-        test_pool,
-        folds,
-        model_step["model"],
-        spectro,
-        metric,
-        task_type,
-        config_name,
-        branch_id=None,
-        branch_name="",
-        include_refit=True,
-        matrix_for_fit=matrix_for_fit,
+        for artifact in result._dagml_refit_artifacts:
+            route = _PartitionedXChain([({"metadata": {key: values[0]}}, _FittedXChain())])
+            artifact["estimator"] = _PartitionJoinedEstimator(artifact["estimator"], route, key)
+        return result
+    folds = _build_folds(splitter, spectro, pool, set())
+    groups = _split_group_grain(splitter, spectro, pool)
+    envelope = build_envelope(spectro, identity, sample_ints=pool, group_by_sample=groups, metadata_by_sample=metadata)
+    shared = isinstance(preproc_body, list)
+    producer = "model:metadata"
+    dsl: dict[str, Any] = {
+        "id": "nirs4all-metadata-preprocessing", "root_seed": random_state if random_state is not None else 0,
+        "steps": [
+            *_metadata_feature_steps(key, preproc_body, None if shared else values),
+            _canonical_branch_step(downstream[0], producer),
+        ],
+    }
+    if shared:
+        dsl = dag_ml.fan_out_data_aware_branches(dsl, envelope).to_dict()
+    graph = dag_ml.compile_pipeline_dsl_artifact_with_controllers(dsl, controller_manifests()).graph.to_dict()
+    incoming = {edge["target"]["node_id"] for edge in graph["edges"] if edge["contract"]["kind"] == "data"}
+    roots = [node["id"] for node in graph["nodes"] if node["kind"] == "transform" and node["id"] not in incoming]
+    if len(roots) != len(values):
+        raise ValueError("metadata feature join did not preserve the training partitions")
+    dsl["data_bindings"] = data_bindings_for_nodes(roots, envelope)
+    dsl["split_invocation"] = split_invocation_for(identity, folds, n_splits=len(folds))
+    if groups:
+        dsl["split_invocation"]["fold_set"]["sample_groups"] = {
+            identity.to_wire(int(sample)): group for sample, group in groups.items()
+        }
+    outcome = run_cv_refit_bundle(
+        dsl=dsl, envelope=envelope, graph=graph, dataset_path=dataset_arg,
+        workdir=run_dir, dagml_cli=cli, venv_python=venv_python,
+        selection_metric=metric, dataset_pickle=dataset_pickle, dataset=spectro,
+        sample_metadata=sample_metadata, random_state=random_state, refit=refit,
     )
-
-
-def _with_fold_preprocessing(model: Any, preprocessing: list[Any] | None) -> Any:
-    """Keep each fitted transform attached to its fold's estimator for all replay."""
-    if not preprocessing:
-        return model
-    from sklearn.pipeline import Pipeline
-
-    return Pipeline([*((f"transform_{index}", transform) for index, transform in enumerate(preprocessing)), ("model", model)])
+    if outcome["returncode"] != 0:
+        _raise_run_failure(outcome, "dag-ml metadata feature join failed")
+    return _scores_to_run_result(
+        outcome["scores"], spectro.name, _model_name(downstream), metric, task_type,
+        producer=producer, config_name=config_name, results=outcome["results"],
+        identity=identity, refit_artifacts=outcome["refit_artifacts"],
+    )
 
 
 def _run_by_source_concat_shared_preproc(pipeline: list[Any], preproc_body: list[Any], downstream_body: list[Any], n_sources: int, spectro: Any, dataset_arg: str, cli: str, venv_python: str, run_dir: Path, metric: str, task_type: str, dataset_pickle: str | None = None, config_name: str = "", random_state: int | None = None) -> RunResult:

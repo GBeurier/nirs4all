@@ -22,7 +22,7 @@ from .folds import _build_folds, _split_group_grain
 from .identity import mint_identity
 from .in_process_runner import run_cv_refit_bundle_router as run_cv_refit_bundle
 from .result import _scores_to_run_result
-from .run_paths import _canonical_branch, _canonical_branch_step, _supported_body_steps
+from .run_paths import _canonical_branch, _canonical_branch_step, _metadata_feature_steps, _supported_body_steps
 from .steps import _is_split_step, _split_pipeline
 from .training_controls import encode_training_controls
 
@@ -212,21 +212,7 @@ def run_residual_model(
                           "prediction_feature_execution": "native_oof_v1"}},
         ]
     if metadata_branch_body is not None:
-        key, body = metadata_branch_body
-        branch_steps = [_canonical_branch_step(step, f"branch:metadata.node:{index}") for index, step in enumerate(body)]
-        for step in branch_steps:
-            if step["kind"] != "transform":
-                raise DagMlUnsupported("residual by_metadata branch accepts only X transforms")
-            step["metadata"] = {**step.get("metadata", {}), "nirs4all_fit_full_fold": True}
-        metadata_steps = [
-            {
-                "kind": "branch", "id": "branch:metadata", "mode": "by_metadata",
-                "selector": {"metadata_key": key},
-                "branches": [{"id": "per_partition", "steps": branch_steps}],
-                "metadata": {"auto_separate": True},
-            },
-            {"kind": "merge", "id": "merge:concat", "merge_mode": "concat", "output_as": "features", "include_original_data": False},
-        ]
+        metadata_steps = _metadata_feature_steps(*metadata_branch_body)
     learner_step = _canonical_branch_step({"model": operator.learner}, learner_id)
     base_branch = _canonical_branch([{"model": operator.base}], len(prediction_branch_bodies) if prediction_branch_bodies else 0)
     if prediction_branch_bodies is not None:

@@ -74,7 +74,6 @@ def _run(cohort: MultimodalDataset, workspace: Path, *, tuning: dict[str, Any] |
 @pytest.fixture(autouse=True)
 def forbid_fallback(monkeypatch):
     forbid_pipeline_runner(monkeypatch)
-    monkeypatch.setattr("nirs4all.pipeline.dagml.run_paths._run_model_on_precomputed_matrix", lambda *args, **kwargs: pytest.fail("Python fold scheduler executed"))
 
 
 def _params(task, node):

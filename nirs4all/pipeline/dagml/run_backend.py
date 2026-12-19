@@ -1330,31 +1330,12 @@ def _dispatch_run(
     detected = _detect_separation_branch(list(pipeline))
     detected_separation_preproc_concat = _detect_separation_preproc_concat(list(pipeline))
     if detected_separation_preproc_concat is not None:
-        branch, body, downstream = detected_separation_preproc_concat
-        criterion = branch["branch"]
-        if "by_filter" in criterion or "by_tag" in criterion:
-            from nirs4all.operators.filters.native import NativeRoleFilter, resolve_sample_filter
+        branch, body, _ = detected_separation_preproc_concat
+        if "by_metadata" not in branch["branch"]:
+            from .run_paths import _lower_filter_preprocessing
 
-            from .steps import _taggers_from_step
-
-            if "by_filter" in criterion:
-                predicate = resolve_sample_filter(criterion["by_filter"])
-                tag_steps = [{"tag": predicate}]
-            else:
-                # The detector has matched exactly one earlier tag declaration.
-                tag_steps = [step for step in pipeline if isinstance(step, dict) and "tag" in step]
-                predicate = next(obj for step in tag_steps for name, obj in (_taggers_from_step(step) or []) if name == criterion["by_tag"])
-            if isinstance(predicate, NativeRoleFilter) and ("by_filter" in criterion or predicate.role.input_requirements()["y"] == "required"):
-                # Never choose a preprocessing chain using a held-out response.
-                # A shared chain needs no inference mask. Keep training tags.
-                if not isinstance(body, list):
-                    raise DagMlUnsupported("Distinct filter branches require an inference routing mask independent of the target")
-                names = criterion.get("names", ["passing", "failing"])
-                if not isinstance(names, list | tuple) or len(names) != 2:
-                    raise DagMlUnsupported("by_filter preprocessing concat requires exactly two branch names")
-                splitters = [step for step in pipeline if _is_split_step(step)]
-                pipeline = [*tag_steps, *body, *splitters, *downstream]
-                detected_separation_preproc_concat = None
+            pipeline = _lower_filter_preprocessing(list(pipeline), branch, body)
+            detected_separation_preproc_concat = None
     detected_duplication = _detect_duplication_branch(list(pipeline))
     detected_stacking = _detect_stacking_branch(list(pipeline))
     detected_all_branches_metamodel = _detect_all_branches_metamodel(list(pipeline))
@@ -1429,8 +1410,7 @@ def _dispatch_run(
             )
 
     if refit is False and (
-        detected_separation_preproc_concat is not None
-        or (detected_duplication is not None and detected_duplication[1] not in ("features", "all"))
+        (detected_duplication is not None and detected_duplication[1] not in ("features", "all"))
         or (detected_stacking is not None and not any(
             isinstance(step, dict) and getattr(step.get("model"), "finetune_space", None) is not None for step in pipeline
         ))
@@ -1519,12 +1499,12 @@ def _dispatch_run(
             dataset_pickle=host_pickle, metric=metric, task_type=task_type, config_name=config_name, random_state=random_state, refit=refit,
         )
 
-    # by_metadata stateless preprocessing + concat feature reassembly + downstream model.
-    # This path projects the branch feature boundary, then scores one downstream model on the
-    # reassembled feature matrix; model-in-branch fan-out remains owned by `_run_separation_branch`.
     if detected_separation_preproc_concat is not None:
-        branch_step, preproc_body, downstream_body = detected_separation_preproc_concat
-        return _run_separation_preproc_concat(list(pipeline), branch_step, preproc_body, downstream_body, spectro, metric, task_type, config_name=config_name)
+        return _run_separation_preproc_concat(
+            list(pipeline), *detected_separation_preproc_concat, spectro, dataset_arg, cli, venv_python or sys.executable,
+            base_dir / "metadata_merge", metric, task_type, dataset_pickle=host_pickle, config_name=config_name,
+            random_state=random_state, refit=refit,
+        )
 
     # Separation branch (by_metadata/by_tag) + concat merge → ONE native fan-out run: dag-ml fans the
     # branch into one model node per partition value (discovered from the envelope metadata/tags),
