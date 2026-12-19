@@ -86,7 +86,11 @@ def _numeric_feature_axis(dataset: SpectroDataset, source_index: int) -> list[st
         coordinates = [float(value) for value in wavelengths]
     except (IndexError, ValueError, TypeError, OverflowError):
         return None
-    return [str(value) for value in coordinates] if all(math.isfinite(value) for value in coordinates) else None
+    if not all(math.isfinite(value) for value in coordinates):
+        return None
+    # Materialization uses the non-interleaved 2D layout. Each processing
+    # (including a reshaped repetition) contributes a full spectral block.
+    return [str(value) for value in coordinates] * len(dataset.features_processings(source_index))
 
 
 def _params_fingerprint(transform_id: str) -> str:

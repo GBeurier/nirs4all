@@ -91,6 +91,15 @@ def test_class_weighted_classifier_preserves_integer_labels_and_predictions(nest
     np.testing.assert_allclose(restored.fit(X, y).predict_proba(X), clone(model).fit(X, y).predict_proba(X))
 
 
+def test_flattened_processing_coordinates_match_materialized_columns():
+    dataset = SpectroDataset("two-processings")
+    spectra = np.arange(12.0).reshape(4, 3)
+    dataset.add_samples(spectra, {"partition": "train"}, headers=["1234", "1250", "1267"], header_unit="cm-1")
+    dataset.add_features([spectra + 40], ["shifted"])
+    np.testing.assert_array_equal(dataset.x_rows([1], layout="2d"), [[3, 4, 5, 43, 44, 45]])
+    assert _numeric_feature_axis(dataset, 0) == ["1234.0", "1250.0", "1267.0"] * 2
+
+
 @pytest.mark.parametrize("unit", ["nm", "cm-1"])
 def test_temperature_transform_receives_nm_from_attested_cm1_axis(unit):
     wavelengths = np.linspace(1000, 2500, 150)
