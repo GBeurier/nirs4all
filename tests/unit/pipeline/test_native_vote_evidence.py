@@ -222,8 +222,9 @@ def test_real_native_vote_preserves_all_fold_and_final_arrays_without_extra_fits
     monkeypatch.setattr(run_paths, "run_cv_refit_bundle", capture_run)
     native = _run_repetition(case.pipeline, configs.get_dataset_at(0), "", "", sys.executable,
                                       tmp_path / "native", "balanced_accuracy", "classification")
-    assert len(native_fits) == 4  # three native CV tasks + one native REFIT, no evidence refit
-    assert native_fits[-1] == 178
+    # E06 has 48 calibration specimens and 12 external specimens, each scanned three times.
+    # Each CV fit sees 32 specimens. Only REFIT sees all 48. Evidence must not refit.
+    assert native_fits == [32 * 3] * 3 + [48 * 3]
     assert native.best_score == pytest.approx(legacy.best_score, abs=1e-12)
     assert native.best_accuracy == legacy.best_accuracy
     assert native.cv_best_score == legacy.cv_best_score
