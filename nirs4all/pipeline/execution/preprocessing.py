@@ -1,16 +1,12 @@
-"""Fold-local fitting and replay of learned legacy feature preprocessing."""
-from copy import deepcopy
+"""Replay fitted feature and target transforms from stored controller artifacts."""
 from dataclasses import dataclass, field
-from pathlib import Path
-from tempfile import TemporaryDirectory
 from typing import Any, cast
 
 import numpy as np
 
 from nirs4all.data.dataset import SpectroDataset
 from nirs4all.data.types import Layout
-from nirs4all.pipeline.config.context import ExecutionContext, ExecutionPhase, MapArtifactProvider, RuntimeContext
-from nirs4all.pipeline.execution.step_artifacts import process_step_artifacts, unpack_step_artifact
+from nirs4all.pipeline.config.context import ExecutionContext, MapArtifactProvider, RuntimeContext
 from nirs4all.pipeline.steps.step_runner import StepRunner
 
 
@@ -146,125 +142,6 @@ class PreprocessingReplay:
 
 
 @dataclass
-class FoldPreprocessing:
-    """Keep raw features and stage specifications until a fold is fitted."""
-
-    dataset: SpectroDataset
-    replay: PreprocessingReplay
-    phase: ExecutionPhase = ExecutionPhase.CV
-    branches: list[tuple[int, "FoldPreprocessing | None"]] = field(default_factory=list)
-
-    @classmethod
-    def capture(cls, dataset: SpectroDataset, context: ExecutionContext) -> "FoldPreprocessing":
-        return cls(deepcopy(dataset), PreprocessingReplay.capture(dataset, context))
-
-    def raw_features(self, ids: Any, layout: str = "2d") -> np.ndarray:
-        # Rows routed by a tag or metadata have no X-only replay. Carry their
-        # identity through slicing, including the later fold-average predictions.
-        if self.replay.requires_routing:
-            return np.asarray(ids, dtype=np.intp).reshape(-1, 1)
-        # Exact child IDs must address their own rows, rather than select all
-        # siblings through the base-keyed sample selector.
-        return np.asarray(self.dataset._feature_accessor.x_rows(list(ids), cast(Layout, layout)))
-
-    def training_rows(self, local: SpectroDataset, train_ids: np.ndarray, X: np.ndarray, y: np.ndarray, layout: Layout) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
-        """Retain the requested order, then append only children created inside this fold."""
-        active = local._indexer.x_indices({"partition": "train"})
-        keep = np.isin(train_ids, active)
-        ids = train_ids[keep]
-        features, targets = X[keep], y[keep]
-        children = active[~np.isin(active, train_ids)]
-        if len(children):
-            parents = local._indexer.get_origins_for_samples(children.tolist())
-            positions = {row: i for i, row in enumerate(train_ids)}
-            targets = np.concatenate((targets, y[[positions[parent] for parent in parents]]))
-            features = np.concatenate((features, local._feature_accessor.x_rows(children.tolist(), layout)))
-            ids = np.concatenate((ids, children))
-        return keep, ids, features, targets
-
-    def prepare_fold(self, dataset: SpectroDataset, model_context: ExecutionContext, train_ids: Any) -> PreprocessingReplay:
-        return self.fit_fold(dataset, model_context, train_ids)[0]
-
-    def fit_fold(self, dataset: SpectroDataset, model_context: ExecutionContext, train_ids: Any) -> tuple[PreprocessingReplay, SpectroDataset]:
-        """Return the fitted replay and the transient fold data for Methods fit inputs."""
-        from nirs4all.pipeline.storage.artifacts.artifact_registry import ArtifactRegistry
-
-        # Only the features rewind. Keep the execution index, targets, metadata
-        # and splitter state together, including the original folds during refit.
-        local = deepcopy(dataset, {id(dataset._features): deepcopy(self.dataset._features)})
-        keep = {int(i) for i in train_ids}
-        training = local._indexer.x_indices({"partition": "train"})
-        local._indexer.mark_excluded([int(i) for i in training if i not in keep],
-                                    reason="cv_validation", cascade_to_augmented=False)
-        replay = deepcopy(self.replay)
-        replay.context.selector.layout = model_context.selector.layout
-        if "_current_source_idx" in model_context.custom:
-            replay.context.custom["_current_source_idx"] = model_context.custom["_current_source_idx"]
-        for width, branch in self.branches:
-            fitted = None
-            if branch is not None:
-                fitted, _ = branch.fit_fold(dataset, model_context.with_layout("2d"), train_ids)
-            replay.branches.append((width, fitted))
-        replay.apply_branches(local)
-        context = replay.context.copy()
-        context.state.mode = "train"
-        context.state.y_processing = model_context.state.y_processing
-        runner = StepRunner(mode="train", verbose=0, show_spinner=False)
-        with TemporaryDirectory(prefix="nirs4all-cv-preprocessing-") as directory:
-            registry = ArtifactRegistry(Path(directory), local.name, pipeline_id="cv_preprocessing")
-            runtime: Any = RuntimeContext(step_runner=runner, artifact_registry=registry, phase=self.phase,
-                                     pipeline_id="cv_preprocessing", pipeline_uid="cv_preprocessing", save_charts=False)
-            runtime._cv_fitting = True
-            steps = replay.steps
-            replay.steps = []
-            for index, step in steps:
-                if isinstance(step, dict) and "branch" in step:
-                    from nirs4all.pipeline.config.component_serialization import deserialize_component
-                    from nirs4all.pipeline.dagml.run_paths import _separation_preproc_train_test_matrices
-
-                    # Reassemble the full input by identity. The unmasked view supplies
-                    # evaluation rows, while only the fit pool contributes learned state.
-                    criterion = deserialize_component(step)["branch"]
-                    source = deepcopy(self.dataset, {id(self.dataset._features): local._features})
-                    rows = source.index_column("sample", {})
-                    features, _ = _separation_preproc_train_test_matrices(
-                        [spec for _, spec in steps], source, criterion=criterion, steps=criterion["steps"],
-                        train_pool=rows, test_pool=[], fit_pool=local._indexer.x_indices({"partition": "train"}).tolist(),
-                    )
-                    local.add_merged_features(features, "separation")
-                    continue
-                if isinstance(step, dict) and "tag" in step and any(isinstance(spec, dict) and "branch" in spec for _, spec in steps):
-                    continue
-                runtime.step_number = index
-                runtime.reset_processing_counter()
-                context = context.with_step_number(index)
-                result = runner.execute(step, local, context, runtime)
-                context = result.updated_context
-                # Training-only row operations must never run during inference.
-                if isinstance(step, dict) and ("sample_augmentation" in step or "exclude" in step or "tag" in step):
-                    continue
-                process_step_artifacts(
-                    result.artifacts, step_number=index, save_artifacts=True, runtime_context=runtime, context=context,
-                )
-                records = registry.get_artifacts_for_step("cv_preprocessing", index)
-                values = []
-                for record in records:
-                    obj = registry.load_artifact(record)
-                    value = unpack_step_artifact(record.custom_name or record.artifact_id, obj)
-                    values.append(value)
-                    key = (index, record.source_index or 0)
-                    replay.source_artifacts.setdefault(key, []).append(value)
-                if isinstance(step, dict) and "y_processing" in step:
-                    replay.target_transforms.extend(op for _, op in values)
-                else:
-                    replay.steps.append((index, step))
-                    replay.artifacts[index] = values
-        if replay.requires_routing:
-            replay.routed_features = np.asarray(local.x_rows(rows, layout=cast(Layout, replay.context.selector.layout or "2d")))
-        return replay, local
-
-
-@dataclass
 class FoldPreprocessedModel:
     """Persist a model together with its fold's fitted preprocessing."""
 
@@ -346,49 +223,3 @@ def feature_step(step: Any) -> tuple[bool, bool]:
     if not is_feature:
         return False, False
     return True, not TransformerMixinController._is_stateless(op)
-
-
-def observe_feature_step(step: Any, dataset: SpectroDataset, context: ExecutionContext, runtime: Any) -> bool:
-    """Capture stages even inside branches; return whether replay owns this stage."""
-    if runtime is None or getattr(runtime, "_cv_fitting", False):
-        return False
-    is_feature, learned = feature_step(step)
-    plan = context.custom.get("cv_preprocessing")
-    if plan is not None and isinstance(step, dict) and "merge" in step and plan.replay.steps:
-        previous = plan.replay.steps[-1][1]
-        if isinstance(previous, dict) and "branch" in previous:
-            if step["merge"] != "concat":
-                raise ValueError("Fold-local separation preprocessing requires a concat merge")
-            return True
-    if isinstance(step, dict) and "merge_sources" in step and context.custom.get("_current_source_idx") is not None and plan is not None:
-        raise ValueError("Fold-local by_source branch routing is unsupported with merge_sources; use a branch concat merge.")
-    if not is_feature or context.custom.get("in_source_branch_mode") and isinstance(step, dict) and "merge" in step:
-        return False
-    if context.state.mode in ("predict", "explain"):
-        bounds = context.custom.get("cv_replay_bounds")
-        return bool(bounds and bounds[0] <= runtime.step_number <= bounds[1])
-    if context.metadata.augment_sample or getattr(runtime, "_cv_container", False):
-        return False
-    if isinstance(step, dict) and "y_processing" in step and not learned and not (plan and any(
-        isinstance(spec, dict) and "y_processing" in spec for _, spec in plan.replay.steps
-    )):
-        # A fixed target mapping can establish the task before training.
-        return False
-    if plan is None:
-        if not learned:
-            return False
-        plan = FoldPreprocessing.capture(dataset, context)
-        plan.phase = runtime.phase
-        plan.replay.input_step = runtime.step_number
-        context.custom["cv_preprocessing"] = plan
-    if isinstance(step, dict) and "tag" in step:
-        from nirs4all.controllers.data.tag import TagController
-
-        # Expose the declared columns. Values belong to individual folds.
-        for name, _ in TagController()._parse_taggers(step["tag"]):
-            if not dataset._indexer._store.has_tag_column(name):
-                dataset.add_tag(name, dtype="bool")
-    if isinstance(step, dict) and "branch" in step:
-        plan.replay.requires_routing = True
-    plan.replay.steps.append((len(plan.replay.steps) + 1, step))
-    return True

@@ -10,6 +10,7 @@ from nirs4all.pipeline.steps.parser import StepParser
 from nirs4all.pipeline.steps.router import ControllerRouter
 from nirs4all.pipeline.steps.step_runner import StepRunner
 from tests._legacy_executor import PipelineExecutor
+from tests._legacy_preprocessing import LegacyStepRunner
 
 
 class ExecutorBuilder:
@@ -214,7 +215,7 @@ class ExecutorBuilder:
 
         # Create step runner if not provided
         if self._step_runner is None:
-            self._step_runner = StepRunner(
+            self._step_runner = LegacyStepRunner(
                 parser=StepParser(),
                 router=ControllerRouter(),
                 verbose=self._verbose,

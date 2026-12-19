@@ -2137,8 +2137,6 @@ class BranchController(OperatorController):
         shared_plan: Any = None,
     ) -> list[dict[str, Any]]:
         """Multiply existing branch contexts with new branches (for nesting)."""
-        from nirs4all.pipeline.execution.preprocessing import FoldPreprocessing
-
         result = []
         flattened_id = 0
 
@@ -2155,7 +2153,7 @@ class BranchController(OperatorController):
 
                 combined_context = child_context.copy()
                 parent_plan = parent_context.custom.get("cv_preprocessing")
-                if isinstance(parent_plan, FoldPreprocessing):
+                if parent_plan is not None:
                     # Each Cartesian path needs its parent stages, followed by
                     # the child's own stages without the common prefix.
                     path = copy.deepcopy(parent_plan)

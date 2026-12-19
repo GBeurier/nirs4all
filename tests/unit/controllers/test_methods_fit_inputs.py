@@ -122,7 +122,7 @@ def _paired_dataset(delta=0.0):
 
 
 def test_ds_training_is_independent_of_validation_reference() -> None:
-    from nirs4all.pipeline.execution.preprocessing import observe_feature_step
+    from tests._legacy_preprocessing import observe_feature_step
 
     def transformed(delta):
         data = _paired_dataset(delta)
@@ -156,7 +156,7 @@ def test_ds_cannot_skip_its_only_source() -> None:
 def test_dipls_fold_replay_keeps_primary_source() -> None:
     from sklearn.feature_selection import SelectKBest, f_regression
 
-    from nirs4all.pipeline.execution.preprocessing import FoldPreprocessing
+    from tests._legacy_preprocessing import FoldPreprocessing
 
     data = _paired_dataset()
     context = ExecutionContext(custom={"_current_source_idx": 0}).with_processing([["raw"], ["raw"]])
@@ -339,7 +339,7 @@ def test_optuna_weights_follow_trial_rows(monkeypatch) -> None:
 def test_trial_reference_uses_fold_fitted_preprocessing(monkeypatch) -> None:
     from sklearn.preprocessing import StandardScaler
 
-    from nirs4all.pipeline.execution.preprocessing import FoldPreprocessing
+    from tests._legacy_preprocessing import FoldPreprocessing
 
     data = _paired_dataset()
     context = ExecutionContext(custom={"_current_source_idx": 0}).with_partition(None).with_processing([["raw"], ["raw"]])
@@ -369,7 +369,7 @@ def test_trial_reference_uses_fold_fitted_preprocessing(monkeypatch) -> None:
 def test_nested_ds_fit_excludes_test_references(monkeypatch) -> None:
     from sklearn.feature_selection import SelectKBest, f_regression
 
-    from nirs4all.pipeline.execution.preprocessing import observe_feature_step
+    from tests._legacy_preprocessing import observe_feature_step
 
     seen = []
     fit = roles.DS.fit
@@ -406,7 +406,7 @@ def test_aom_refit_keeps_shuffled_folds(role, policy) -> None:
     from sklearn.model_selection import KFold
 
     from nirs4all.controllers.splitters.split import CrossValidatorController
-    from nirs4all.pipeline.execution.preprocessing import FoldPreprocessing
+    from tests._legacy_preprocessing import FoldPreprocessing
     from tests._legacy_refit.executor import _make_full_train_fold_step
 
     data = _fold_data()
@@ -497,7 +497,7 @@ def test_tuning_holdout_keeps_augmented_origins(monkeypatch, engine, phases, pre
     from sklearn.preprocessing import StandardScaler
 
     from nirs4all.optimization.n4m_engine import N4MFinetuneManager
-    from nirs4all.pipeline.execution.preprocessing import FoldPreprocessing
+    from tests._legacy_preprocessing import FoldPreprocessing
 
     data = _fold_data()
     data.augment_samples(data.x_rows([0, 9]), ["raw"], "copy", count=[int(i in {0, 9}) for i in range(24)])
@@ -572,7 +572,7 @@ def test_variance_selection_is_fold_local() -> None:
     from n4m.feature_selection import Selector
     from sklearn.linear_model import Ridge
 
-    from nirs4all.pipeline.execution.preprocessing import observe_feature_step
+    from tests._legacy_preprocessing import observe_feature_step
 
     def fit(delta):
         data = _fold_data()

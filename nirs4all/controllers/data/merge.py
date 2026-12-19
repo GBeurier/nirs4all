@@ -1292,8 +1292,6 @@ class MergeController(OperatorController):
 
     def _merge_fold_plans(self, dataset, context, branches, parts, info, output_as):
         """Keep selected raw feature blocks in the same order as the merge."""
-        from nirs4all.pipeline.execution.preprocessing import FoldPreprocessing
-
         prefix = context.custom.pop("cv_preprocessing", None)
         plans = [prefix] if info.get("include_original") else []
         for index in info.get("feature_branches_used", []):
@@ -1305,11 +1303,12 @@ class MergeController(OperatorController):
                 plan.replay.context.custom["_current_source_idx"] = index
                 plan.replay.context.selector.processing = child.selector.processing
             plans.append(plan)
-        if not any(plans):
+        first_plan = next((part for part in plans if part is not None), None)
+        if first_plan is None:
             return
         if output_as != "features":
             raise ValueError("Fold-local branch feature merge is unsupported for non-matrix outputs")
-        merged = FoldPreprocessing.capture(dataset, context)
+        merged = first_plan.capture(dataset, context)
         merged.replay.input_step = min(plan.replay.start_step for plan in plans if plan is not None)
         merged.replay.shared_branch_input = not info.get("source_branch_merge") and not info.get("prediction_shape")
         if info.get("prediction_shape"):

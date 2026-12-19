@@ -170,13 +170,6 @@ class StepRunner:
         from nirs4all.pipeline.execution.fitted import prepare_fitted_input
 
         fitted_input = prepare_fitted_input(dataset, context, runtime_context)
-        from nirs4all.pipeline.execution.preprocessing import observe_feature_step
-
-        if (self.mode in ("predict", "explain") or getattr(runtime_context, "_cv_planning", False)) and observe_feature_step(step, dataset, context, runtime_context):
-            return StepResult(updated_context=context, artifacts=[])
-        previous_container = getattr(runtime_context, "_cv_container", False)
-        if runtime_context is not None and parsed_step.keyword in ("feature_augmentation", "concat_transform"):
-            runtime_context._cv_container = True
 
         # Update context with step metadata
         if parsed_step.keyword:
@@ -263,8 +256,6 @@ class StepRunner:
         except Exception as e:
             raise RuntimeError(f"Step execution failed: {str(e)}") from e
         finally:
-            if runtime_context is not None:
-                runtime_context._cv_container = previous_container
             # Reset ephemeral metadata flags to prevent leakage between steps
             context.metadata.reset_ephemeral_flags()
 

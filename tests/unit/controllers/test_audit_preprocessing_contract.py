@@ -15,10 +15,10 @@ import nirs4all
 from nirs4all.data.dataset import SpectroDataset
 from nirs4all.operators.augmentation.native import NativeRoleAugmenter
 from nirs4all.pipeline.config.context import ExecutionContext, RuntimeContext
-from nirs4all.pipeline.execution.preprocessing import FoldPreprocessing
 from nirs4all.pipeline.steps.step_runner import StepRunner
 from nirs4all.utils import framework
 from tests import _legacy_oracle
+from tests._legacy_preprocessing import FoldPreprocessing
 
 
 def _dataset(sources=1):

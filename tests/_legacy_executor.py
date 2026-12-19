@@ -1219,7 +1219,7 @@ class PipelineExecutor:
 
             cached_state = step_cache.get(step_hash, pre_step_data_hash, selector)
             if cached_state is not None:
-                from nirs4all.pipeline.execution.preprocessing import observe_feature_step
+                from tests._legacy_preprocessing import observe_feature_step
                 observe_feature_step(step, dataset, context, runtime_context)
                 # Cache hit: restore and skip execution (CoW — near-free)
                 step_cache.restore(cached_state, dataset)
