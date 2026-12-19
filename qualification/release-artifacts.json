@@ -1,8 +1,8 @@
 {
   "schema_version": 1,
   "version": "1.9.0",
-  "source_sha": "d10658b749aae5995edfb458f587b123ef387d12",
-  "source_date_epoch": 1797660926,
+  "source_sha": "6ae9c42d885be211565afb5ef474256a9929d4a0",
+  "source_date_epoch": 1797663437,
   "build_requirements": [
     "build==1.6.1",
     "setuptools==84.2.1",
@@ -10,7 +10,7 @@
   ],
   "wheel": {
     "filename": "nirs4all-1.9.0-py3-none-any.whl",
-    "bytes": 3032773,
-    "sha256": "5ce3ff5b72aa25584bcdff0bab6eb6f751b6babaac7fac19d8af5bc62d3285c7"
+    "bytes": 3032492,
+    "sha256": "88fb80d70d3faf29860f1ca2aaee00226b09004962fda4c0bd590bad35e9417c"
   }
 }
