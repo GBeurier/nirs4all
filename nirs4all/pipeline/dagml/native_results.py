@@ -412,6 +412,129 @@ def _score_set_producer_nodes(score_set: dict[str, Any] | None, *, final_only: b
     return sorted(nodes)
 
 
+def _workspace_rows(result: RunResult, scores: dict[str, Any], producer: str, variant: str) -> list[dict[str, Any]]:
+    """Bind the SDK table to one producer's dense DAG prediction and target blocks."""
+    from .result import _index_sample_blocks, _scores_to_run_result
+
+    blocks = _index_sample_blocks(result._dagml_node_results)
+    remaining = {}
+    for report in scores["reports"]:
+        # DAG leaves the sole winner's cross-fold summaries untagged.
+        fold = report.get("fold_id")
+        untagged_summary = fold in ("avg", "w_avg") and report.get("variant_id") is None
+        if report.get("producer_node") != producer or not (report.get("variant_id") == variant or untagged_summary):
+            raise ValueError("Workspace results require one producer and one DAG variant")
+        # The ScoreSet also retains train_pool measurements outside the SDK table.
+        partition = report.get("partition")
+        if not isinstance(partition, str) or not isinstance(report.get("metrics"), dict):
+            raise ValueError("Missing or malformed DAG score report")
+        if partition == "train_pool":
+            continue
+        key = (producer, partition, fold)
+        if key in remaining or report.get("level") != "sample":
+            raise ValueError("Workspace results require unique sample-level reports")
+        remaining[key] = report
+
+    rows = _projection_rows(result.predictions)
+    if not rows:
+        raise ValueError("Missing workspace predictions")
+    # Project only the native reports, without fitting, arrays or scoring.
+    # This retains the exact neighbouring scopes of each row, including OOF
+    # selection on REFIT and unweighted validation on weighted test rows.
+    first = rows[0]
+    with _scores_to_run_result(scores, first["dataset"], first["model_name"], first["metric"], producer=producer) as reference:
+        by_scope = {(r["partition"], r["fold_id"]): r for r in reference.predictions.filter_predictions(load_arrays=False)}
+    indices: dict[str, int] = {}
+    for row in rows:
+        source = json.loads(row.pop("result_metadata")).get("dagml_projection")
+        if (not isinstance(source, dict) or source.get("schema") != "nirs4all.dagml-result-projection.v1"
+                or source.get("variant_id") != variant or source.get("producer_node") not in (None, producer)):
+            raise ValueError("Missing or inconsistent DAG projection identity")
+        row["variant_id"] = source["variant_id"]
+        row["scores"] = json.loads(row["scores"])
+        row["target_names"] = json.loads(row["target_names"])
+        part = row["partition"]
+        expected = by_scope.get((part, row["fold_id"]))
+        if expected is None or any(row[field] != expected.get(field) for field in ("scores", "metric", "val_score", "train_score", "test_score")):
+            raise ValueError("Workspace scores disagree with the DAG")
+        provenance = expected["result_metadata"]["dagml_projection"]["score_provenance"]
+        if source.get("score_provenance") != provenance or part not in provenance:
+            raise ValueError("Missing or inconsistent DAG score provenance")
+        ref = provenance[part]
+        key = (producer, ref["partition"], ref["fold_id"])
+        block, target = blocks.get(key, (None, None))
+        if key not in remaining or block is None or target is None:
+            raise ValueError("Missing or duplicate native workspace prediction scope")
+        report = remaining.pop(key)
+        # _index_sample_blocks checks ordered unit IDs for direct sample
+        # targets and realigns aggregate targets by their sample IDs.
+        if target.get("level") != "sample" or any(unit.get("level") != "sample" for unit in target["unit_ids"]):
+            raise ValueError("Workspace predictions require sample-level target IDs")
+        if row["task_type"] != "regression" or "validity_masks" in source or target.get("validity_masks") is not None:
+            raise ValueError("Workspace results require dense unmasked regression targets")
+        if any(row["target_names"] != owner.get("target_names") for owner in (source, block, target, report)):
+            raise ValueError("Workspace target labels disagree with the DAG")
+        count = report["row_count"]
+        if (not count or len(row["sample_ids"]) != count or row["sample_ids"] != block["sample_ids"]
+                or len(set(row["sample_indices"])) != count):
+            raise ValueError("Workspace predictions require complete and aligned sample IDs")
+        for sample, index in zip(row["sample_ids"], row["sample_indices"], strict=True):
+            if index < 0 or indices.setdefault(sample, index) != index:
+                raise ValueError("Inconsistent workspace sample indices")
+        shapes = [[count, row["target_width"]]]
+        if row["target_width"] == 1:
+            shapes.append([count])
+        for field, owner in (("y_true", target), ("y_pred", block)):
+            if row[field + "_shape"] not in shapes or not np.array_equal(row[field], np.ravel(owner["values"])):
+                raise ValueError(f"Workspace {field} disagrees with the DAG")
+        if (row["y_proba"] and row["y_proba_shape"][0] != count) or (row["weights"] and len(row["weights"]) != count):
+            raise ValueError("Workspace probabilities and weights must align with sample IDs")
+    if remaining or len(set(indices.values())) != len(indices):
+        raise ValueError("Incomplete workspace prediction coverage or ambiguous sample indices")
+    return rows
+
+
+def write_workspace_experiment(result: RunResult, destination: Path, host_refit: dict[str, Any]) -> str:
+    """Save an executed single-producer result for Core workspace import.
+
+    The caller owns the opaque host state. DAG writes the native V2 table and
+    ScoreSet separately from the SDK's model-bearing results directory.
+    """
+    import dag_ml
+    import nirs4all_core
+
+    from .node_runner import _artifact_id
+
+    scores = result._dagml_score_set
+    if not isinstance(scores, dict) or not isinstance(scores.get("reports"), list) or not scores["reports"] or len(result._dagml_refit_artifacts) != 1:
+        raise ValueError("Workspace experiments require a native ScoreSet and one REFIT artifact")
+    artifact, = result._dagml_refit_artifacts
+    producer = _producer_node_from_artifact_id(artifact.get("artifact_id"))
+    requirement = host_refit.get("requirement")
+    if not producer or not isinstance(requirement, dict) or requirement.get("node") != producer:
+        raise ValueError("Workspace host REFIT requirement does not match the producer")
+    if not all(isinstance(report, dict) for report in scores["reports"]):
+        raise ValueError("Malformed native workspace score reports")
+    finals = [r for r in scores["reports"] if r.get("partition") == "final" and r.get("fold_id") is None]
+    variant = finals[0].get("variant_id") if len(finals) == 1 else None
+    if not isinstance(variant, str) or not variant or artifact["artifact_id"] != _artifact_id(producer, variant):
+        raise ValueError("Workspace experiments require one matching DAG REFIT variant")
+    try:
+        rows = _workspace_rows(result, scores, producer, variant)
+    except (AttributeError, KeyError, TypeError) as exc:
+        raise ValueError("Malformed DAG prediction or score provenance") from exc
+    run_id = result._dagml_results_dir.name if result._dagml_results_dir is not None else _mint_run_id()
+    header = {
+        "schema_version": 2, "engine": "dag-ml", "run_id": run_id, "selected_variant_id": variant,
+        "files": {"predictions": "predictions.parquet", "score_set": "score_set.json"},
+        "score_set_hash": _score_set_hash(scores), "host_refit": host_refit,
+    }
+    with tempfile.TemporaryDirectory() as staging:
+        dag_ml.write_native_results_v2(staging, header, scores, rows)
+        nirs4all_core.save_experiment(staging, destination, run_id=run_id, winner_variant_id=variant)
+    return run_id
+
+
 def _stacking_replay_manifest(
     score_set: dict[str, Any] | None, artifact_refs: list[dict[str, Any]],
     selectors: list[dict[str, Any]] | None = None,
