@@ -7,13 +7,11 @@ from typing import TYPE_CHECKING, Any
 if TYPE_CHECKING:
     from .builder import ExecutorBuilder
     from .executor import PipelineExecutor
-    from .orchestrator import PipelineOrchestrator
     from .result import ArtifactMeta, StepResult
 
 _LAZY_EXPORTS = {
     'ExecutorBuilder': ('.builder', 'ExecutorBuilder'),
     'PipelineExecutor': ('.executor', 'PipelineExecutor'),
-    'PipelineOrchestrator': ('.orchestrator', 'PipelineOrchestrator'),
     'ArtifactMeta': ('.result', 'ArtifactMeta'),
     'StepResult': ('.result', 'StepResult'),
 }
@@ -36,7 +34,6 @@ __all__ = [
     'StepResult',
     'ArtifactMeta',
     'PipelineExecutor',
-    'PipelineOrchestrator',
     'ExecutorBuilder',
 ]
 

@@ -1,4 +1,4 @@
-"""Pipeline orchestrator for coordinating multiple pipeline executions."""
+"""Historical pipeline scheduler for regression tests only."""
 import contextlib
 import copy
 import gc

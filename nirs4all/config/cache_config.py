@@ -1,9 +1,6 @@
-"""Cache configuration for nirs4all pipeline execution.
+"""Step-level cache and memory settings for the host executor's runtime context.
 
-Provides a single, typed entry point for all cache-related settings.
-Each feature is independently toggleable for rollback without code changes.
-
-The config flows through PipelineRunner -> PipelineOrchestrator -> RuntimeContext.
+The DAG-ML run profile rejects an explicit CacheConfig.
 """
 
 from __future__ import annotations

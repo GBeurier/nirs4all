@@ -43,7 +43,7 @@ class TestRefitDefaultValues:
 
     def test_orchestrator_execute_defaults_to_refit_true(self):
         """PipelineOrchestrator.execute() has refit=True as its default."""
-        from nirs4all.pipeline.execution.orchestrator import PipelineOrchestrator
+        from tests._legacy_orchestrator import PipelineOrchestrator
 
         sig = inspect.signature(PipelineOrchestrator.execute)
         refit_param = sig.parameters["refit"]

@@ -296,13 +296,13 @@ class TestRegistryLifespan:
         variants on one dataset, then assert the constructor was called
         exactly once.
         """
-        from nirs4all.pipeline.execution.orchestrator import PipelineOrchestrator
+        from tests._legacy_orchestrator import PipelineOrchestrator
 
         with (
             patch.object(PipelineOrchestrator, "_normalize_pipeline") as mock_norm_pipe,
             patch.object(PipelineOrchestrator, "_normalize_dataset") as mock_norm_ds,
-            patch("nirs4all.pipeline.execution.orchestrator.ArtifactRegistry") as MockRegistry,
-            patch("nirs4all.pipeline.execution.orchestrator.ExecutorBuilder") as MockBuilder,
+            patch("tests._legacy_orchestrator.ArtifactRegistry") as MockRegistry,
+            patch("tests._legacy_orchestrator.ExecutorBuilder") as MockBuilder,
             patch("nirs4all.pipeline.config.context.RuntimeContext") as MockRuntimeCtx,
         ):
             # Set up mocks for a single dataset with two pipeline variants

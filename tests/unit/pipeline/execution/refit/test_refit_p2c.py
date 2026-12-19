@@ -368,7 +368,7 @@ class TestOrchestratorCleanupIntegration:
         """_execute_refit_pass contains cleanup_transient_artifacts call."""
         import inspect
 
-        from nirs4all.pipeline.execution.orchestrator import PipelineOrchestrator
+        from tests._legacy_orchestrator import PipelineOrchestrator
 
         source = inspect.getsource(PipelineOrchestrator._execute_refit_pass)
         assert "cleanup_transient_artifacts" in source

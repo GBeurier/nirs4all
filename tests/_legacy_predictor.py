@@ -36,11 +36,11 @@ if TYPE_CHECKING:
     from typing import Protocol
 
     from nirs4all.pipeline.bundle import BundleLoader
-    from nirs4all.pipeline.execution.orchestrator import PipelineOrchestrator
     from nirs4all.pipeline.resolver import ResolvedPrediction
     from nirs4all.pipeline.storage.workspace_store import WorkspaceStore
     from nirs4all.pipeline.trace import ExecutionTrace, MinimalPipeline
     from tests._legacy_explainer import Explainer
+    from tests._legacy_orchestrator import PipelineOrchestrator
 
     class _ExecutionHost(Protocol):
         """Execution resources shared by prediction, explanation and retraining."""

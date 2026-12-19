@@ -29,19 +29,12 @@ def _require_prepared_dataset_transport() -> None:
 
 
 def _materialize_dataset(dataset: Any) -> Any:
-    """Materialize the host ``SpectroDataset`` from ANY input ``nirs4all.run()`` accepts.
+    """Materialize one host dataset for a DAG run.
 
-    ``run_via_dagml`` must accept the SAME dataset arg as legacy ``run()``: a path / config dict /
-    JSON-YAML file (via :class:`DatasetConfigs`), an already-built :class:`DatasetConfigs`, a live
-    :class:`SpectroDataset` (e.g. ``nirs4all.generate.regression(...)``), a single feature array, or
-    an ``(X, y[, partition_info])`` tuple. ``DatasetConfigs`` SILENTLY SKIPS the in-memory inputs
-    (its normalizer returns ``None`` for a ``SpectroDataset`` / ``ndarray`` / ``tuple``), leaving
-    ``configs`` empty so ``get_dataset_at(0)`` raises a misleading ``IndexError`` — so those inputs
-    are wrapped HERE with the SAME normalization the legacy orchestrator uses
-    (:meth:`PipelineOrchestrator._wrap_dataset`), never handed to ``DatasetConfigs`` raw.
-
-    A list of datasets is rejected loud: the dag-ml backend runs ONE dataset (the cartesian product
-    over datasets stays a legacy-orchestrator concern).
+    The public batch dispatcher expands dataset lists before this call.
+    Paths and configuration files go through ``DatasetConfigs``. In-memory
+    arrays, tuples and live datasets use their own adapters to preserve
+    observations, targets and partition membership.
     """
     # IO owns alignment and typed raw buffers; the host adapter supplies only
     # the target/index interfaces used by the existing DAG execution path.
@@ -89,13 +82,10 @@ def _materialize_dataset(dataset: Any) -> Any:
 
 
 def _wrap_in_memory_arrays(dataset: np.ndarray | tuple) -> Any:
-    """Build a ``SpectroDataset`` from a feature array or ``(X, y[, partition_info])`` tuple.
+    """Build a ``SpectroDataset`` from a feature array or an ``(X, y[, partition_info])`` tuple.
 
-    Mirrors the legacy :meth:`PipelineOrchestrator._wrap_dataset` array/tuple branch exactly (public
-    ``add_samples`` / ``add_targets``), so the dag-ml backend materializes the IDENTICAL dataset the
-    legacy engine would for the same input. A bare array goes to the ``test`` partition (prediction
-    shape); an ``(X, y)`` tuple goes to ``train`` with targets; an optional third element is a
-    partition map (``{"train": 80}`` / explicit slices / index lists).
+    A bare array supplies test rows for prediction. A tuple supplies training
+    rows unless its third element declares explicit partitions.
     """
     from nirs4all.data.dataset import SpectroDataset
 
@@ -117,11 +107,11 @@ def _wrap_in_memory_arrays(dataset: np.ndarray | tuple) -> Any:
 
 
 def _split_and_add_in_memory(spectro: Any, x: np.ndarray, y: np.ndarray | None, partition_info: dict[str, Any]) -> None:
-    """Add ``(X, y)`` to ``spectro`` per ``partition_info`` — the legacy ``_split_and_add_data`` rules.
+    """Add features and targets using the same row selection for each partition.
 
-    ``partition_info`` values: an int (``{"train": 80}`` = first N samples), a ``slice``/list/array of
-    indices. If only ``train`` is given, the remaining rows become ``test``. Mirrors
-    :meth:`PipelineOrchestrator._split_and_add_data` so the materialized dataset is identical.
+    An integer selects the first N rows. A slice, list or array selects
+    explicit indices. With only a training prefix, the remaining rows
+    form the test partition.
     """
     n_samples = x.shape[0]
     partition_indices: dict[str, slice | list[Any] | np.ndarray] = {}

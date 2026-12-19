@@ -2,7 +2,7 @@ from pathlib import Path
 
 import pytest
 
-from nirs4all.pipeline.execution.orchestrator import PipelineOrchestrator
+from tests._legacy_orchestrator import PipelineOrchestrator
 
 
 def test_orchestrator_requires_explicit_workspace_path() -> None:

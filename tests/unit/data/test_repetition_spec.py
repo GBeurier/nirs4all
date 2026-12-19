@@ -22,7 +22,7 @@ from nirs4all.data.relations import (
     detect_repetition_mechanisms,
 )
 from nirs4all.pipeline.config.pipeline_config import PipelineConfigs
-from nirs4all.pipeline.execution.orchestrator import PipelineOrchestrator
+from tests._legacy_orchestrator import PipelineOrchestrator
 
 # ---------------------------------------------------------------------------
 # RepetitionSpec.from_config

@@ -692,7 +692,7 @@ class TestOrchestratorRefitPass:
         """PipelineOrchestrator.execute() accepts refit parameter."""
         import inspect
 
-        from nirs4all.pipeline.execution.orchestrator import PipelineOrchestrator
+        from tests._legacy_orchestrator import PipelineOrchestrator
 
         sig = inspect.signature(PipelineOrchestrator.execute)
         assert "refit" in sig.parameters
@@ -701,20 +701,20 @@ class TestOrchestratorRefitPass:
         """refit parameter defaults to True."""
         import inspect
 
-        from nirs4all.pipeline.execution.orchestrator import PipelineOrchestrator
+        from tests._legacy_orchestrator import PipelineOrchestrator
 
         sig = inspect.signature(PipelineOrchestrator.execute)
         assert sig.parameters["refit"].default is True
 
     def test_execute_refit_pass_method_exists(self):
         """_execute_refit_pass method exists on PipelineOrchestrator."""
-        from nirs4all.pipeline.execution.orchestrator import PipelineOrchestrator
+        from tests._legacy_orchestrator import PipelineOrchestrator
 
         assert hasattr(PipelineOrchestrator, "_execute_refit_pass")
 
     def test_execute_refit_pass_handles_no_completed_pipelines(self, tmp_path):
         """_execute_refit_pass warns and returns if no completed pipelines."""
-        from nirs4all.pipeline.execution.orchestrator import PipelineOrchestrator
+        from tests._legacy_orchestrator import PipelineOrchestrator
 
         orchestrator = PipelineOrchestrator(
             workspace_path=tmp_path / "workspace",
@@ -745,8 +745,8 @@ class TestOrchestratorRefitPass:
         """_execute_refit_pass dispatches stacking pipelines to execute_stacking_refit."""
         from unittest.mock import patch
 
-        from nirs4all.pipeline.execution.orchestrator import PipelineOrchestrator
         from nirs4all.pipeline.execution.refit.executor import RefitResult
+        from tests._legacy_orchestrator import PipelineOrchestrator
 
         orchestrator = PipelineOrchestrator(
             workspace_path=tmp_path / "workspace",
@@ -821,7 +821,7 @@ class TestOrchestratorRefitPass:
 
         # Should dispatch to execute_stacking_refit for stacking pipelines
         with patch(
-            "nirs4all.pipeline.execution.orchestrator.execute_stacking_refit"
+            "tests._legacy_orchestrator.execute_stacking_refit"
         ) as mock_stacking:
             mock_stacking.return_value = RefitResult(success=True, predictions_count=0)
 

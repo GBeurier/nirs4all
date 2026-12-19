@@ -959,7 +959,7 @@ class TestOrchestratorStackingDispatch:
 
     def test_stacking_pipeline_dispatches_to_stacking_refit(self, tmp_path):
         """Stacking pipeline now dispatches to execute_stacking_refit."""
-        from nirs4all.pipeline.execution.orchestrator import PipelineOrchestrator
+        from tests._legacy_orchestrator import PipelineOrchestrator
 
         orchestrator = PipelineOrchestrator(
             workspace_path=tmp_path / "workspace",
@@ -1025,7 +1025,7 @@ class TestOrchestratorStackingDispatch:
         executor = MagicMock()
 
         with patch(
-            "nirs4all.pipeline.execution.orchestrator.execute_stacking_refit"
+            "tests._legacy_orchestrator.execute_stacking_refit"
         ) as mock_stacking:
             mock_stacking.return_value = RefitResult(success=True, predictions_count=0)
 
@@ -1045,7 +1045,7 @@ class TestOrchestratorStackingDispatch:
 
     def test_accumulated_refit_uses_model_source_pipeline_identity(self, tmp_path):
         """Accumulated refit must reuse the exact winning CV variant per model."""
-        from nirs4all.pipeline.execution.orchestrator import PipelineOrchestrator
+        from tests._legacy_orchestrator import PipelineOrchestrator
 
         orchestrator = PipelineOrchestrator(
             workspace_path=tmp_path / "workspace",
@@ -1121,7 +1121,7 @@ class TestOrchestratorStackingDispatch:
             captured_configs.append(refit_config)
             return RefitResult(success=True, predictions_count=0)
 
-        with patch("nirs4all.pipeline.execution.orchestrator.execute_simple_refit", side_effect=_capture_refit):
+        with patch("tests._legacy_orchestrator.execute_simple_refit", side_effect=_capture_refit):
             result = orchestrator._execute_accumulated_refit(
                 refit_config=global_config,
                 best_refit_chains=best_refit_chains,
@@ -1147,7 +1147,7 @@ class TestOrchestratorStackingDispatch:
 
     def test_non_stacking_pipeline_uses_simple_refit(self, tmp_path):
         """Non-stacking pipeline still uses execute_simple_refit."""
-        from nirs4all.pipeline.execution.orchestrator import PipelineOrchestrator
+        from tests._legacy_orchestrator import PipelineOrchestrator
 
         orchestrator = PipelineOrchestrator(
             workspace_path=tmp_path / "workspace",
@@ -1218,7 +1218,7 @@ class TestOrchestratorStackingDispatch:
         executor = MagicMock()
 
         with patch(
-            "nirs4all.pipeline.execution.orchestrator.execute_simple_refit"
+            "tests._legacy_orchestrator.execute_simple_refit"
         ) as mock_simple:
             mock_simple.return_value = RefitResult(success=True, predictions_count=0)
 

@@ -72,6 +72,12 @@ def test_lazy_root_preserves_public_exports(tmp_path):
             assert name not in pipeline.__all__
         for module in ("runner", "predictor", "explainer", "retrainer"):
             assert importlib.util.find_spec(f"nirs4all.pipeline.{module}") is None, module
+        import nirs4all.pipeline.execution as execution
+        assert not hasattr(execution, "PipelineOrchestrator")
+        assert "PipelineOrchestrator" not in execution.__all__
+        assert importlib.util.find_spec("nirs4all.pipeline.execution.orchestrator") is None
+        assert execution.PipelineExecutor is importlib.import_module("nirs4all.pipeline.execution.executor").PipelineExecutor
+        assert execution.ExecutorBuilder is importlib.import_module("nirs4all.pipeline.execution.builder").ExecutorBuilder
         assert set(pipeline.__all__) <= set(dir(pipeline))
         for name in pipeline.__all__:
             module_name, attribute = pipeline._LAZY_EXPORTS[name]

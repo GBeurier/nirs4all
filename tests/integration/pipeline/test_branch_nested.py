@@ -18,7 +18,7 @@ from sklearn.preprocessing import MinMaxScaler, StandardScaler
 
 from nirs4all.data.dataset import SpectroDataset
 from nirs4all.pipeline.config.pipeline_config import PipelineConfigs
-from nirs4all.pipeline.execution.orchestrator import PipelineOrchestrator
+from tests._legacy_orchestrator import PipelineOrchestrator
 from tests._legacy_runner import PipelineRunner
 
 

@@ -191,12 +191,12 @@ class TestPipelineRunnerLastAggregate:
 class TestOrchestratorAggregateTracking:
     """Test that orchestrator tracks last_aggregate_column."""
 
-    def test_orchestrator_has_last_aggregate_attribute(self):
+    def test_orchestrator_has_last_aggregate_attribute(self, tmp_path):
         """Test that orchestrator has last_aggregate_column attribute."""
-        from nirs4all.pipeline.execution.orchestrator import PipelineOrchestrator
+        from tests._legacy_orchestrator import PipelineOrchestrator
 
         orchestrator = PipelineOrchestrator(
-            workspace_path="/tmp/test",
+            workspace_path=tmp_path,
             verbose=0,
             save_artifacts=False,
             save_charts=False

@@ -721,7 +721,7 @@ class TestOrchestratorDispatch:
 
     def test_branches_without_merge_dispatches_to_competing(self, tmp_path):
         """Branches without merge dispatch to competing branches refit."""
-        from nirs4all.pipeline.execution.orchestrator import PipelineOrchestrator
+        from tests._legacy_orchestrator import PipelineOrchestrator
 
         orchestrator = PipelineOrchestrator(
             workspace_path=tmp_path / "workspace",
@@ -802,7 +802,7 @@ class TestOrchestratorDispatch:
         executor = MagicMock()
 
         with patch(
-            "nirs4all.pipeline.execution.orchestrator"
+            "tests._legacy_orchestrator"
             ".execute_competing_branches_refit"
         ) as mock_competing:
             mock_competing.return_value = RefitResult(
@@ -824,7 +824,7 @@ class TestOrchestratorDispatch:
 
     def test_separation_branch_dispatches_to_separation(self, tmp_path):
         """Separation branches dispatch to separation refit."""
-        from nirs4all.pipeline.execution.orchestrator import PipelineOrchestrator
+        from tests._legacy_orchestrator import PipelineOrchestrator
 
         orchestrator = PipelineOrchestrator(
             workspace_path=tmp_path / "workspace",
@@ -902,7 +902,7 @@ class TestOrchestratorDispatch:
         executor = MagicMock()
 
         with patch(
-            "nirs4all.pipeline.execution.orchestrator"
+            "tests._legacy_orchestrator"
             ".execute_separation_refit"
         ) as mock_separation:
             mock_separation.return_value = RefitResult(
