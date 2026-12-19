@@ -6,6 +6,7 @@ for buffer/flush, ranking, filtering, and array round-trip operations.
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import cast
 
@@ -651,6 +652,56 @@ def _flush_predictions_to_store(
 
 class TestPredictionsFromWorkspacePath:
     """Test Predictions(db_path=workspace_dir)."""
+
+    @pytest.mark.parametrize("operation", ["directory", "metadata", "stats", "cli", "merge"])
+    def test_reads_leave_pending_workspace_maintenance_to_writers(self, tmp_path, capsys, operation):
+        """Neither inspection nor reading a merge source may reconcile the store."""
+        with _make_store(tmp_path) as store:
+            pipeline, chain = _setup_store_hierarchy(store)
+            _flush_predictions_to_store(store, pipeline, chain, n=3)
+            root = store.workspace_path
+        if operation == "stats":
+            detached = Predictions.from_workspace(root)
+        (root / "artifacts").rmdir()
+        database = root / "store.sqlite"
+        original = database.read_bytes()
+        pending = root / "arrays" / "_tombstones.json"
+        pending.write_text('{"pending": "2026-09-19"}')
+        before = {p.name: p.read_bytes() for p in (root / "arrays").iterdir() if p.is_file()}
+        if operation == "directory":
+            rows = Predictions.from_workspace(root, dataset_name="wheat").filter_predictions()
+            assert len(rows) == 3
+            np.testing.assert_allclose(sorted(float(row["y_pred"][0]) for row in rows), [1.1, 1.2, 1.3])
+        elif operation == "metadata":
+            rows = Predictions.from_file(root / "store.sqlite", load_arrays=False).filter_predictions()
+            assert len(rows) == 3
+            assert all(row.get("y_pred") is None or len(row["y_pred"]) == 0 for row in rows)
+        elif operation == "stats":
+            assert detached.store_stats()["tables"]["predictions"] == 3
+        elif operation == "cli":
+            from argparse import Namespace
+
+            from nirs4all.cli.commands.workspace import workspace_robustness_evidence
+
+            args = Namespace(workspace=root, dataset="wheat", id=None, ready_only=False, limit=None, json=True)
+            workspace_robustness_evidence(args)
+            assert json.loads(capsys.readouterr().out)["count"] == 3
+        else:
+            report = Predictions.merge_stores([root], tmp_path / "merged")
+            assert not report.errors
+            assert report.predictions_merged == 3
+        assert database.read_bytes() == original
+        assert not (root / "artifacts").exists()
+        assert {p.name: p.read_bytes() for p in (root / "arrays").iterdir() if p.is_file()} == before
+
+    def test_missing_workspace_cannot_masquerade_as_empty_history(self, tmp_path):
+        missing = tmp_path / "missing"
+        with pytest.raises(FileNotFoundError):
+            Predictions.from_workspace(missing)
+        assert not missing.exists()
+        report = Predictions.merge_stores([missing], tmp_path / "merged")
+        assert len(report.errors) == 1
+        assert not missing.exists()
 
     def test_predictions_from_workspace_path(self, tmp_path):
         """Predictions('/path/to/workspace') loads predictions."""

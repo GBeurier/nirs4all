@@ -233,6 +233,38 @@ metadata for scikit-learn, NumPy, SciPy and joblib. These checks cover
 specific files. They cannot establish publisher trust or reconstruct an
 arbitrary Python environment. Replay never fits the model.
 
+## Read prediction history and upgrade an older SQLite store
+
+`Predictions.from_workspace(path)` reads the existing SDK v5 database
+and closes its SQLite snapshot after loading the requested rows.
+`load_arrays=False` skips the prediction arrays. Detached `store_stats()`
+opens a new snapshot, so its counts can reflect later commits. The
+`workspace robustness evidence` command and `Predictions.merge_stores`
+also read existing sources without running maintenance. A merge writes
+to its target. Check `report.errors` for any source that could not be opened.
+
+A missing database raises `FileNotFoundError` on direct lookup. Use
+`nirs4all workspace init` to create a new store. SQLite can maintain
+coordination files while readers are active. Its snapshot covers metadata.
+Pause array compaction when reading an entire history with Parquet arrays.
+
+For an SDK SQLite store with schema 2 through 4, close all writers and
+checkpoint outstanding writes before upgrading a trusted copy. Choose a
+new destination outside the original directory. Keep the original for
+rollback and verify the upgraded history before using it.
+
+```python
+from nirs4all.data.predictions import Predictions
+from nirs4all.workspace.upgrade import upgrade_workspace_copy
+
+receipt = upgrade_workspace_copy("old-workspace", "upgraded-workspace")
+history = Predictions.from_workspace("upgraded-workspace")
+print(receipt["target_schema_version"], history.num_predictions)
+```
+
+This operation preserves the SDK layout. DuckDB and older filesystem
+workspaces require offline conversion with `nirs4all-tools`.
+
 ## Keep a private comparison copy of a v5 workspace
 
 The experimental `workspace copy-v5` command uses the native workspace

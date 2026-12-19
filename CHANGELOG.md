@@ -72,6 +72,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Loading calibration, robustness or tuning results now opens the workspace
   read-only. Missing records still raise `KeyError`. A lookup no longer
   creates a missing store or starts array maintenance.
+- Prediction history, detached statistics and merge sources now use
+  read-only SDK v5 snapshots. `Predictions.from_workspace` raises
+  `FileNotFoundError` for a missing store. Check `MergeReport.errors`
+  for unavailable sources. To read SQLite schemas 2–4, first use
+  `nirs4all.workspace.upgrade.upgrade_workspace_copy` on a closed store.
 
 - Use `nirs4all.run` for DAG execution and `nirs4all.predict` for a saved
   checkpoint or a named archive output. For trusted fitted Python chains,

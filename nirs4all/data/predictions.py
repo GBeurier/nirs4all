@@ -308,15 +308,12 @@ class Predictions:
         re-open the store (e.g. ``store_stats``).
         """
         backend = self._require_store_backend()
-        store = backend(workspace_path)
-        self._workspace_path = workspace_path
-        try:
+        with backend.open_readonly(workspace_path) as store:
+            self._workspace_path = workspace_path
             df = store.query_predictions(dataset_name=dataset_name)
             if not df.is_empty():
                 self._populate_buffer_from_store(store, df, load_arrays=load_arrays)
                 self._restore_workspace_context(store, df)
-        finally:
-            store.close()
 
     def _load_portable_parquet(self, path: Path) -> None:
         """Load a standalone .parquet file into the in-memory buffer."""
@@ -602,7 +599,7 @@ class Predictions:
     ) -> Predictions:
         """Load predictions from a workspace store.
 
-        Opens the workspace store, queries all predictions (with optional
+        Opens a read-only workspace snapshot, queries predictions (with optional
         dataset filter), loads associated arrays (y_true, y_pred), closes
         the store, and returns a pure in-memory ``Predictions`` instance.
 
@@ -618,6 +615,9 @@ class Predictions:
             A ``Predictions`` instance with the buffer populated from
             the store.  The store is closed; the instance is purely
             in-memory.
+
+        Raises:
+            FileNotFoundError: If the workspace database is missing.
 
         Example:
             >>> predictions = Predictions.from_workspace("workspace")
@@ -663,34 +663,6 @@ class Predictions:
             A ``Predictions`` instance in portable mode.
         """
         return cls(parquet_path)
-
-    @classmethod
-    def _load_from_store(
-        cls,
-        store: WorkspaceStore,
-        *,
-        dataset_name: str | None = None,
-        load_arrays: bool = True,
-    ) -> Predictions:
-        """Load predictions from an open WorkspaceStore.
-
-        Args:
-            store: An open WorkspaceStore instance.
-            dataset_name: Optional dataset name filter.
-            load_arrays: If True, load y_true/y_pred arrays.
-
-        Returns:
-            A Predictions instance with buffer populated.
-        """
-        predictions = cls()
-
-        df = store.query_predictions(dataset_name=dataset_name)
-        if df.is_empty():
-            return predictions
-
-        predictions._populate_buffer_from_store(store, df, load_arrays=load_arrays)
-        predictions._restore_workspace_context(store, df)
-        return predictions
 
     # =========================================================================
     # DATASET CONTEXT
@@ -2976,7 +2948,7 @@ class Predictions:
         """Merge predictions from multiple workspace stores into a target.
 
         Args:
-            sources: List of workspace directory paths to merge from.
+            sources: Existing workspaces to read. Unavailable sources are reported in the merge errors.
             target: Target workspace directory (created if needed).
             on_conflict: Conflict resolution strategy:
 
@@ -3002,7 +2974,7 @@ class Predictions:
             for source_path in sources:
                 src_key = str(source_path)
                 try:
-                    source_store = backend(Path(source_path))
+                    source_store = backend.open_readonly(source_path)
                 except Exception as exc:
                     report.errors.append(f"Failed to open {source_path}: {exc}")
                     continue
@@ -3217,58 +3189,23 @@ class Predictions:
         store = self._require_store()
         return cast("dict[str, dict[str, Any]]", store.compact_arrays(dataset_name))
 
-    def _find_store_db_path(self, workspace_path: Path) -> Path | None:
-        """Locate the metadata store file in a workspace directory.
-
-        Checks ``store.sqlite`` first (current engine), then
-        ``store.duckdb`` (legacy engine before migration).
-        """
-        for name in ("store.sqlite", "store.duckdb"):
-            candidate = workspace_path / name
-            if candidate.exists():
-                return candidate
-        return None
-
     def store_stats(self) -> dict[str, Any]:
-        """Combined metadata store + Parquet array storage statistics.
-
-        Works with both an attached store and in detached mode
-        (re-opens the store temporarily using ``_workspace_path``).
-
-        Returns:
-            ``{db_file_bytes, tables: {...}, arrays: {...}}``
-        """
-        # Attached mode: use existing store
+        """Get metadata and array statistics from the attached store or a fresh read-only snapshot."""
         if self._store is not None:
-            store = self._store
-            db_path = self._find_store_db_path(store.workspace_path)
-            db_bytes = db_path.stat().st_size if db_path is not None and db_path.exists() else 0
-
-            tables: dict[str, int] = {}
-            for table_name in ("runs", "pipelines", "chains", "predictions", "artifacts", "logs"):
-                df = store._fetch_pl(f"SELECT COUNT(*) AS cnt FROM {table_name}")
-                tables[table_name] = df["cnt"][0] if not df.is_empty() else 0
-
-            return {"db_file_bytes": db_bytes, "tables": tables, "arrays": store.array_store.stats()}
-
-        # Detached mode: re-open the store temporarily
+            return self._store_stats(self._store)
         if self._workspace_path is None:
             raise RuntimeError("This operation requires a workspace store (not available in portable/in-memory mode).")
+        with self._require_store_backend().open_readonly(self._workspace_path) as store:
+            return self._store_stats(store)
 
-        backend = self._require_store_backend()
-        db_path = self._find_store_db_path(self._workspace_path)
-        db_bytes = db_path.stat().st_size if db_path is not None and db_path.exists() else 0
-
-        store = backend(self._workspace_path)
-        try:
-            tables = {}
-            for table_name in ("runs", "pipelines", "chains", "predictions", "artifacts", "logs"):
-                df = store._fetch_pl(f"SELECT COUNT(*) AS cnt FROM {table_name}")
-                tables[table_name] = df["cnt"][0] if not df.is_empty() else 0
-
-            return {"db_file_bytes": db_bytes, "tables": tables, "arrays": store.array_store.stats()}
-        finally:
-            store.close()
+    @staticmethod
+    def _store_stats(store: WorkspaceStore) -> dict[str, Any]:
+        db_path = store.workspace_path / "store.sqlite"
+        tables: dict[str, int] = {}
+        for table_name in ("runs", "pipelines", "chains", "predictions", "artifacts", "logs"):
+            df = store._fetch_pl(f"SELECT COUNT(*) AS cnt FROM {table_name}")
+            tables[table_name] = df["cnt"][0] if not df.is_empty() else 0
+        return {"db_file_bytes": db_path.stat().st_size, "tables": tables, "arrays": store.array_store.stats()}
 
     def query(self, sql: str) -> pl.DataFrame:
         """Run arbitrary read-only SQL against the metadata store.

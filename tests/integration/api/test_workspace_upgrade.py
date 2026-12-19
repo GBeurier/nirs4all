@@ -9,6 +9,7 @@ import pytest
 from sklearn.linear_model import Ridge
 from sklearn.model_selection import KFold
 
+from nirs4all.data.predictions import Predictions
 from nirs4all.pipeline.storage.workspace_store import WorkspaceStore
 from nirs4all.workspace.upgrade import upgrade_workspace_copy
 
@@ -34,6 +35,9 @@ def test_upgrade_real_schema_two_then_train_and_read_committed_wal(tmp_path):
 
     source = _source(tmp_path / "source")
     original = _bytes(source)
+    with pytest.raises(RuntimeError, match="requires schema 5, got 2"):
+        Predictions.from_workspace(source)
+    assert _bytes(source) == original
     output = tmp_path / "upgraded"
     receipt = upgrade_workspace_copy(source, output)
     assert _bytes(source) == original
@@ -54,7 +58,9 @@ def test_upgrade_real_schema_two_then_train_and_read_committed_wal(tmp_path):
         run_id = writer.begin_run("After upgrade", {}, [])
         with WorkspaceStore.open_readonly(output) as reader:
             assert reader.get_run(run_id)["name"] == "After upgrade"
-            assert reader.query_predictions().height > 0
+            count = reader.query_predictions().height
+            assert count > 0
+            assert Predictions.from_workspace(output).num_predictions == count
     assert _bytes(source) == original
     # Receipt binds the completed conversion, not the workspace's future writes.
     assert receipt["store_content_sha256"] != hashlib.sha256((output / "store.sqlite").read_bytes()).hexdigest()
