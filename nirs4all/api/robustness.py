@@ -11,7 +11,7 @@ from typing import Any, Literal, cast
 
 import numpy as np
 
-from nirs4all.api.result import PredictResult, load_workspace_predict_result
+from nirs4all.api.result import PredictResult, _matching_sample_ids, _prediction_row_ids, load_workspace_predict_result
 from nirs4all.pipeline.dagml.conformal_contracts import (
     CalibratedPredictionBlock,
     CalibratedRunResult,
@@ -1894,14 +1894,11 @@ def _prediction_payload(result: PredictResult | CalibratedRunResult) -> tuple[np
             tuple(result.sample_ids),
         )
     if isinstance(result, PredictResult):
-        sample_ids: tuple[str, ...] = ()
-        if result.sample_indices is not None:
-            sample_ids = tuple(str(value) for value in result.sample_indices.tolist())
         return (
             _as_1d_float_array(result.y_pred, "y_pred"),
             result.intervals,
             result.conformal_guarantee_status,
-            sample_ids,
+            _prediction_row_ids(result) or (),
         )
     raise TypeError("robustness() requires a PredictResult or CalibratedRunResult")
 
@@ -2067,6 +2064,7 @@ def _predict_with_predictor_bundle(
     raw = predict_module.predict(model=predictor_bundle, data=data, all_predictions=False)
     if not isinstance(raw, PredictResult):
         raise TypeError("predictor_bundle replay must return a PredictResult")
+    _matching_sample_ids(sample_ids or None, _prediction_row_ids(raw))
     y_pred = _as_1d_float_array(raw.y_pred, "predictor_bundle prediction")
     if y_pred.shape[0] != expected:
         raise ValueError("predictor_bundle predictions must have the same length as the baseline predictions")

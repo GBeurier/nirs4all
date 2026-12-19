@@ -26,6 +26,25 @@ class _StringifiesAs:
         return self._value
 
 
+def test_robustness_checks_physical_order_across_frozen_replay(monkeypatch, tmp_path) -> None:
+    labels = ["berry-B", "berry-A"]
+    result = PredictResult(y_pred=np.array([1.0, 2.0]), sample_ids=labels, sample_indices=np.array([2, 7]))
+
+    def permuted(**kwargs):
+        assert kwargs["data"]["sample_ids"] == labels
+        return PredictResult(y_pred=np.array([2.5, 1.5]), metadata={"sample_ids": labels[::-1]})
+
+    monkeypatch.setattr(importlib.import_module("nirs4all.api.predict"), "predict", permuted)
+    with pytest.raises(ValueError, match="sample_ids must match"):
+        nirs4all.robustness(
+            result, y_true=[1.0, 2.0], X=np.array([[1.0], [2.0]]), predictor_bundle=tmp_path / "model.n4a",
+            scenarios=[{"kind": "spectral_offset", "severity": 0.5}],
+        )
+    result.metadata = {"sample_ids": labels[::-1]}
+    with pytest.raises(ValueError, match="sample_ids must match"):
+        nirs4all.robustness(result, y_true=[1.0, 2.0])
+
+
 def test_public_robustness_reports_point_metrics_and_slices() -> None:
     result = PredictResult(
         y_pred=np.asarray([1.0, 2.0, 4.0, 8.0], dtype=float),

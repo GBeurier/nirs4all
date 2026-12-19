@@ -193,7 +193,8 @@ def _metadata_from_prediction_record(record: Mapping[str, Any]) -> dict[str, Any
             metadata[key] = dict(value) if isinstance(value, Mapping) else value
 
     for key in ("X", "spectra"):
-        value = record.get(key)
+        # The array sidecar represents absent optional matrices with empty arrays.
+        value = _non_empty_array_or_none(record.get(key))
         if value is not None:
             metadata[key] = value
 
@@ -240,16 +241,21 @@ def _metadata_sample_ids(metadata: Any) -> tuple[str, ...] | None:
     return _matching_sample_ids(*(metadata.get(key) for key in ("sample_ids", "physical_sample_ids", "physical_sample_id")))
 
 
-def _prediction_row_ids(result: PredictResult) -> tuple[str, ...] | None:
+def _index_labels(indices: Any) -> Any:
+    """Conformal exports can carry physical strings in sample_indices."""
+    if indices is None or (isinstance(indices, np.ndarray) and indices.dtype.kind in "iu"):
+        return None
+    return indices if any(isinstance(i, str) for i in indices) else None
+
+
+def _prediction_row_ids(result: PredictResult, *evidence: Any) -> tuple[str, ...] | None:
     """Resolve labels carried by native, conformal and workspace results."""
-    indices = result.sample_indices
-    # Conformal exports historically carry physical strings in sample_indices.
-    labels = indices if indices is not None and any(isinstance(i, str) for i in indices) else None
     ids = _matching_sample_ids(
         result.sample_ids,
-        labels,
+        _index_labels(result.sample_indices),
         _metadata_sample_ids(result.metadata),
         _metadata_sample_ids(result.metadata.get("result_metadata")),
+        *evidence,
     )
     if ids is not None and len(ids) != len(result):
         raise ValueError("sample_ids length must match predictions")
@@ -259,6 +265,7 @@ def _prediction_row_ids(result: PredictResult) -> tuple[str, ...] | None:
 def _predict_result_result_metadata(
     result: PredictResult,
     explicit: Mapping[str, Any] | None,
+    sample_ids: tuple[str, ...] | None,
 ) -> dict[str, Any]:
     """Build result-level metadata for a persisted ``PredictResult``."""
 
@@ -270,6 +277,8 @@ def _predict_result_result_metadata(
     payload.pop("spectra", None)
     if explicit is not None:
         payload.update(dict(explicit))
+    if sample_ids is not None:
+        payload["sample_ids"] = list(sample_ids)
     return _strict_json_mapping(payload, "save_workspace_predict_result.result_metadata")
 
 
@@ -398,6 +407,12 @@ def save_workspace_predict_result(
         n_features = int(source.shape[1]) if source is not None and source.ndim >= 2 else 0
 
     sample_indices_array = sample_indices if sample_indices is not None else result.sample_indices
+    index_labels = _index_labels(sample_indices_array)
+    sample_ids = _prediction_row_ids(result, index_labels, _metadata_sample_ids(metadata), _metadata_sample_ids(result_metadata))
+    if index_labels is not None:
+        sample_indices_array = None
+    stored_metadata = _predict_result_result_metadata(result, result_metadata, sample_ids)
+    sample_metadata = _strict_json_mapping(metadata, "save_workspace_predict_result.metadata")
     if preprocessings is None:
         preprocessings_text = json.dumps(list(result.preprocessing_steps), sort_keys=True)
     elif isinstance(preprocessings, str):
@@ -461,11 +476,11 @@ def save_workspace_predict_result(
             fold_id="final",
             partition=partition,
             sample_indices=sample_indices_array,
-            metadata=_strict_json_mapping(metadata, "save_workspace_predict_result.metadata"),
+            metadata=sample_metadata,
             y_pred=np.asarray(result.y_pred),
             X=X_array,
             spectra=spectra_array,
-            result_metadata=_predict_result_result_metadata(result, result_metadata),
+            result_metadata=stored_metadata,
             metric=metric,
             task_type=task_type,
             n_samples=len(result),
@@ -3689,7 +3704,7 @@ class PredictResult:
         raw_intervals = record.get("intervals")
         intervals = dict(raw_intervals) if isinstance(raw_intervals, Mapping) else {}
 
-        return cls(
+        result = cls(
             y_pred=y_pred,
             metadata=_metadata_from_prediction_record(record),
             sample_indices=sample_indices,
@@ -3697,6 +3712,10 @@ class PredictResult:
             preprocessing_steps=_prediction_record_preprocessing_steps(record),
             intervals=intervals,
         )
+        sample_ids = _prediction_row_ids(result, record.get("sample_ids"))
+        if sample_ids is not None:
+            result.sample_ids = list(sample_ids)
+        return result
 
     @property
     def values(self) -> np.ndarray:

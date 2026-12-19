@@ -1205,6 +1205,37 @@ class TestResultIntegration:
         assert restored.spectral_replay_evidence_status["status"] == "ready_for_spectral_replay"
         assert restored.spectral_replay_evidence_status["has_executable_X_or_spectra"] is True
 
+    @pytest.mark.parametrize("source", ["ids", "metadata", "string_indices", "positions"])
+    def test_workspace_prediction_preserves_labels_separately_from_positions(self, tmp_path, source):
+        labels = ["berry-C", "berry-A", "berry-B"]
+        result = PredictResult(y_pred=np.array([1.2, 2.1, 3.8]), sample_indices=np.array([7, 2, 4]))
+        if source == "ids":
+            result.sample_ids = labels
+        elif source == "metadata":
+            result.metadata = {"sample_ids": labels}
+        elif source == "string_indices":
+            result.sample_indices = np.array(labels, dtype=object)
+        key = nirs4all.save_workspace_predict_result(tmp_path, result)
+        loaded = nirs4all.load_workspace_predict_result(tmp_path, key)
+        expected = None if source == "positions" else labels
+        assert loaded.sample_ids == expected
+        if source == "string_indices":
+            assert loaded.sample_indices is None
+        else:
+            np.testing.assert_array_equal(loaded.sample_indices, [7, 2, 4])
+        report = nirs4all.robustness_from_workspace_prediction(tmp_path, key, y_true=[1.0, 2.0, 4.0])
+        assert report.metadata["sample_ids"] == expected
+
+    @pytest.mark.parametrize("wrong", [["a"], ["b", "a"], ["a", ""]])
+    def test_workspace_prediction_rejects_bad_labels_before_creation(self, tmp_path, wrong):
+        result = PredictResult(y_pred=np.array([1.2, 2.1]), sample_ids=["a", "b"])
+        workspace = tmp_path / "workspace"
+        with pytest.raises(ValueError, match="sample_ids"):
+            nirs4all.save_workspace_predict_result(workspace, result, result_metadata={"sample_ids": wrong})
+        assert not workspace.exists()
+        with pytest.raises(ValueError, match="sample_ids"):
+            PredictResult.from_prediction_record({"y_pred": result.y_pred, "sample_ids": wrong, "result_metadata": {"sample_ids": ["a", "b"]}})
+
     def test_save_workspace_predict_result_metadata_is_strict_json_native(self, tmp_path):
         """Prediction workspace metadata fails closed before sidecar persistence."""
 
