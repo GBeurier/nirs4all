@@ -53,15 +53,23 @@ def test_launcher_only_skips_tabpfn_specific_environment_errors() -> None:
     assert launcher._qualification_skip_reason(DagMlRuntimeError("unrelated callback bug")) is None
 
 
-def test_legacy_qualification_reports_declared_dag_only_provider_boundary(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("engine", ["native", "dag-ml", "legacy"])
+def test_provider_profile_errors_are_never_qualification_skips(monkeypatch: pytest.MonkeyPatch, engine: str) -> None:
     launcher = _load_launcher()
     error = ValueError("DataProvider requires the general DAG-ML profile; use engine='dag-ml' or omit engine")
-
-    monkeypatch.setenv("NIRS4ALL_EXAMPLE_ENGINE", "legacy")
-    assert "DAG-ML-only" in launcher._qualification_skip_reason(error)
-
-    monkeypatch.setenv("NIRS4ALL_EXAMPLE_ENGINE", "dag-ml")
+    monkeypatch.setenv("NIRS4ALL_EXAMPLE_ENGINE", engine)
     assert launcher._qualification_skip_reason(error) is None
+
+
+def test_launcher_rejects_retired_backend_before_dataset_access(tmp_path: Path) -> None:
+    launcher = Path(__file__).resolve().parents[3] / "examples/ci_example_launcher.py"
+    example = tmp_path / "retired.py"
+    example.write_text("import nirs4all\nnirs4all.run([], 'absent-dataset')\n", encoding="utf-8")
+    env = dict(os.environ, NIRS4ALL_EXAMPLE_FAST="1", NIRS4ALL_EXAMPLE_ENGINE="legacy")
+    result = subprocess.run([sys.executable, str(launcher), str(example)], cwd=tmp_path, env=env, capture_output=True, text=True, timeout=60)
+    assert result.returncode != 0
+    assert "engine='legacy' is retired" in result.stderr
+    assert "[SKIP]" not in result.stdout
 
 
 def test_fast_launcher_can_force_backend_for_cross_engine_qualification(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -76,11 +84,12 @@ def test_fast_launcher_can_force_backend_for_cross_engine_qualification(monkeypa
 
     monkeypatch.setattr(run_api, "run", fake_run)
     monkeypatch.setattr(nirs4all, "run", fake_run)
-    monkeypatch.setenv("NIRS4ALL_EXAMPLE_ENGINE", "legacy")
+    monkeypatch.setattr(nirs4all.api, "run", fake_run)
+    monkeypatch.setenv("NIRS4ALL_EXAMPLE_ENGINE", "native")
 
     launcher._patch_nirs4all_fast_mode()
     nirs4all.run([], {})
-    assert captured["engine"] == "legacy"
+    assert captured["engine"] == "native"
 
     captured.clear()
     nirs4all.run([], {}, engine="dag-ml")
@@ -124,7 +133,7 @@ def test_example_plot_flags_generate_charts(flag: str, tmp_path: Path) -> None:
     env["MPLBACKEND"] = "Agg"
     env["NIRS4ALL_EXAMPLE_FAST"] = "1"
     env["NIRS4ALL_WORKSPACE"] = str(tmp_path)
-    env["N4A_ENGINE"] = "legacy"
+    env["N4A_ENGINE"] = "dag-ml"
 
     result = subprocess.run(
         [sys.executable, str(launcher), str(example), flag],
