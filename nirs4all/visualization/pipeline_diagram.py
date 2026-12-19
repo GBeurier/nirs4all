@@ -39,6 +39,9 @@ from matplotlib.axes import Axes
 from matplotlib.figure import Figure
 from matplotlib.patches import FancyArrowPatch, FancyBboxPatch, Rectangle
 
+from nirs4all.pipeline.dagml.diagram_trace import DiagramTrace
+from nirs4all.pipeline.dagml.diagram_trace import capture_dag_trace as capture_dag_trace
+
 
 @dataclass
 class PipelineNode:
@@ -213,6 +216,41 @@ class PipelineDiagram:
 
         plt.tight_layout()
         return fig
+
+    @classmethod
+    def from_dag_trace(cls, trace: DiagramTrace) -> "PipelineDiagram":
+        """Render native graph identities and measured REFIT views."""
+        if not trace.completed or trace.variant_id is None:
+            raise ValueError("The capture contains no completed measured DAG REFIT")
+        diagram = cls()
+        branches = {name: index for index, name in enumerate(dict.fromkeys(node.branch for node in trace.nodes if node.branch))}
+        incoming = defaultdict(list)
+        outgoing = defaultdict(list)
+        for edge in trace.edges:
+            diagram.edges.append((edge.source, edge.target))
+            incoming[edge.target].append(edge.source)
+            outgoing[edge.source].append(edge.target)
+        for index, node in enumerate(trace.nodes, start=1):
+            views = {view: trace.shapes[node.node_id, view] for view in ("fit", "test") if (node.node_id, view) in trace.shapes}
+            if "fit" not in views:
+                raise ValueError(f"No measured REFIT input for DAG node {node.node_id!r}")
+            metadata = {
+                "dag_measurements": views,
+                "dag_prediction_axes": trace.prediction_axes.get((node.node_id, "fit")),
+                "dag_source_axes": trace.source_axes_cm1 if not incoming[node.node_id] else {},
+            }
+            diagram.nodes[node.node_id] = PipelineNode(
+                node.node_id,
+                index,
+                f"{node.label} [{node.branch}]" if node.branch else node.label,
+                "preprocessing" if node.kind == "transform" else node.kind,
+                branch_id=branches.get(node.branch),
+                branch_name=node.branch or "",
+                parent_ids=incoming[node.node_id],
+                children_ids=outgoing[node.node_id],
+                metadata=metadata,
+            )
+        return diagram
 
     @classmethod
     def from_trace(
@@ -1876,6 +1914,17 @@ class PipelineDiagram:
         Returns:
             List of formatted shape strings
         """
+        if "dag_measurements" in node.metadata:
+            lines = []
+            columns = node.metadata["dag_prediction_axes"]
+            if columns:
+                lines.append(f"OOF fusion: {len(columns)} prediction columns")
+            for view, (before, after) in node.metadata["dag_measurements"].items():
+                label = "REFIT" if view == "fit" else "Test"
+                lines.append(f"{label}: {before} → {after}" if after is not None else f"{label} input: {before}")
+            for source, axis in node.metadata["dag_source_axes"].items():
+                lines.append(f"{source}: {len(axis)} source wavelengths (cm⁻¹)")
+            return lines
         shape_lines = []
 
         show_features_shape = True

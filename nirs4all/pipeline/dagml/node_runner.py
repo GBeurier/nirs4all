@@ -41,6 +41,7 @@ from sklearn.utils.metaestimators import available_if
 from nirs4all.pipeline.dagml_bridge import _META_MODEL_CONTROLLER_ID, _RESIDUAL_LEARNER_CONTROLLER_ID
 
 from .cv_weight_transfer import CVWeightTransferStore, TransferIdentity, TransferInputContract, WarmStartRequest, validate_transfer_input
+from .diagram_trace import active_diagram_trace
 from .generated_views import GeneratedTaskViews
 from .operator_routing import route_graph_node
 
@@ -1746,6 +1747,8 @@ def run_model_node(
     node_id = node_plan["node_id"]
     controller_id = node_plan["controller_id"]
     phase = task["phase"]
+    diagram = active_diagram_trace() if phase == "REFIT" else None
+    diagram_upstream = _upstream_x_chain(node_id, edges) if diagram is not None else ()
     variant_label = task.get("variant_id") or "base"
     fold_label = task.get("fold_id") or "nofold"
 
@@ -2221,7 +2224,10 @@ def run_model_node(
                 fit_options["sample_weight"] = weights
             else:
                 fit_options.update(weighted_fit_kwargs(estimator, weights))
-            estimator.fit(x_train, y_fit, **fit_options)
+            if diagram is None:
+                estimator.fit(x_train, y_fit, **fit_options)
+            else:
+                diagram.model_call(task, "fit", estimator, diagram_upstream, x_train, estimator.fit, y_fit, **fit_options)
             if weights is not None:
                 estimator._nirs4all_fit_influence = copy.deepcopy(task["fit_influence"])
         if transfer_request is not None:
@@ -2299,7 +2305,8 @@ def run_model_node(
             x = joined_chain.transform_ids(x, ids, cast(dict[str, dict[str, Any]], sample_metadata))
         return x, options
 
-    def _predict(ids: list[str], include_augmented: bool, view_partition: str, *, full_probabilities: bool = False) -> list[list[float]]:
+    def _predict(ids: list[str], include_augmented: bool, view_partition: str, *, full_probabilities: bool = False,
+                 trace_test: bool = False) -> list[list[float]]:
         features, options = _features(ids, include_augmented, view_partition)
         if missing_source and not partial_profile:
             from .source_missing import predict_present_rows
@@ -2348,7 +2355,11 @@ def run_model_node(
                             generated_views.record_model_call(
                                 "predict", "x", view_partition, ids, features, options=options,
                             )
-                    pred = np.asarray(estimator.predict(features, **options), dtype=float).reshape(len(ids), -1)
+                    if diagram is not None and trace_test:
+                        values = diagram.model_call(task, "test", estimator, diagram_upstream, features, estimator.predict, **options)
+                    else:
+                        values = estimator.predict(features, **options)
+                    pred = np.asarray(values, dtype=float).reshape(len(ids), -1)
         scaled = np.asarray(y_transform.inverse_transform(pred), dtype=float).reshape(len(ids), -1) if y_transform is not None else pred
         if partial_profile:
             assert isinstance(availability, dict)
@@ -2463,7 +2474,7 @@ def run_model_node(
                 "partition": partition,
                 "fold_id": spec_fold,
                 "sample_ids": spec_ids,
-                "values": _predict(spec_ids, spec_include_augmented, view_partition),
+                "values": _predict(spec_ids, spec_include_augmented, view_partition, trace_test=partition == "test"),
                 "target_names": names,
             }
         )
@@ -2767,6 +2778,7 @@ def run_meta_model_node(
     node_id = node_plan["node_id"]
     controller_id = node_plan["controller_id"]
     phase = task["phase"]
+    diagram = active_diagram_trace() if phase == "REFIT" else None
     variant_label = task.get("variant_id") or "base"
     fold_label = task.get("fold_id") or "nofold"
     metadata = node_lookup(node_id).get("metadata") or {}
@@ -2817,10 +2829,14 @@ def run_meta_model_node(
         )
 
     def prediction_blocks(estimator: Any, features: np.ndarray, sample_ids: list[str],
-                          partition: str, fold_id: str | None, target_names: list[str]) -> list[dict[str, Any]]:
+                          partition: str, fold_id: str | None, target_names: list[str],
+                          *, trace_specs: list[dict[str, Any]] | None = None) -> list[dict[str, Any]]:
+        values = predict_values(estimator, features)
+        if diagram is not None and trace_specs is not None:
+            diagram.fusion(task, "test", features, trace_specs, values)
         primary = _meta_prediction_block(
             node_id, phase, variant_label, fold_label, partition, fold_id, sample_ids,
-            predict_values(estimator, features), target_names,
+            values, target_names,
             producer_port="oof" if dual_probability_output else None,
         )
         if not dual_probability_output:
@@ -2923,6 +2939,10 @@ def run_meta_model_node(
 
         weights = native_fit_weights(task, resolver._dataset, resolver._identity, sample_ids)
         fit_estimator.fit(x_meta, y_meta, **weighted_fit_kwargs(fit_estimator, weights))
+    if diagram is not None:
+        if partial_profile or project_probability_columns:
+            raise ValueError("Measured fusion diagrams require unprojected prediction columns")
+        diagram.fusion(task, "fit", x_meta, oof_specs)
     if weights is not None:
         fit_estimator._nirs4all_fit_influence = copy.deepcopy(task["fit_influence"])
     source_layout = metadata.get("nirs4all_source_stacking") or {}
@@ -3009,7 +3029,9 @@ def run_meta_model_node(
         if test_specs:
             test_ids, x_test = feature_matrix(test_specs)
             target = _meta_target_block(test_ids, resolver.resolve_targets(test_ids), allow_partial=partial_profile and target_policy == "per_target")
-            fold_predictions.extend(prediction_blocks(fit_estimator, x_test, test_ids, "test", None, target["target_names"]))
+            fold_predictions.extend(prediction_blocks(
+                fit_estimator, x_test, test_ids, "test", None, target["target_names"], trace_specs=test_specs,
+            ))
             fold_targets.append(target)
             if probability_output or dual_probability_output:
                 fold_class_probabilities.append(_meta_probability_block(node_id, "test", None, test_ids, fit_estimator, x_test))

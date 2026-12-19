@@ -32,6 +32,7 @@ from typing import Any
 
 from nirs4all.pipeline.dagml_bridge import controller_manifests, named_model_input_spec
 
+from .diagram_trace import active_diagram_trace
 from .identity import mint_identity
 from .node_runner import clear_cv_weight_transfers, run_node
 from .resolver import MaterializationResolver
@@ -167,6 +168,10 @@ def run_cv_refit_bundle(
 
     observer = execution_progress()
     progress_bundle, progress_folds = observer.open_bundle(dsl, graph) if observer is not None else (0, {})
+    diagram = active_diagram_trace()
+    if diagram is not None:
+        diagram.open(graph, dsl, envelope)
+
     def op_callback(task: dict[str, Any]) -> dict[str, Any]:
         if view_store is not None and task["node_plan"]["kind"] in {"model", "tuner", "transform"} and not task.get("data_view_receipts"):
             raise ValueError("generated model or transform task is missing native data-view receipts")
@@ -206,7 +211,7 @@ def run_cv_refit_bundle(
     node_results = payload.get("node_results", [])
     from .native_vote import collect_vote_evidence
 
-    return {
+    outcome = {
         "returncode": 0,
         "stdout": "",
         "results": node_results,
@@ -225,6 +230,9 @@ def run_cv_refit_bundle(
         # sidecar, which its parent loads after CLI completion.
         "refit_artifacts": _capture_refit_artifacts(node_results, store),
     }
+    if diagram is not None:
+        diagram.completed = True
+    return outcome
 
 
 def _capture_refit_artifacts(node_results: list[dict[str, Any]], store: dict[int, Any]) -> list[dict[str, Any]]:
@@ -466,6 +474,8 @@ def run_cv_refit_bundle_router(
             refit=refit,
             refit_top_k=refit_top_k,
         )
+    if active_diagram_trace() is not None:
+        raise NotImplementedError("Measured diagrams require the in-process DAG-ML binding")
     if named_model_input_spec(dsl) is not None:
         raise NotImplementedError("named Torch requires the in-process DAG-ML binding with attested fixed-cohort views; ordinary CLI execution is unsupported")
     if view_store is not None:
