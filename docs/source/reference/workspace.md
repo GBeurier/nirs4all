@@ -179,6 +179,55 @@ write_portable_predictor_archive_v2(
 predictions = nirs4all.predict("winner.n4a", make_cohort(29, prediction=True))
 ```
 
+## Keep a Python fit and its validation results together
+
+With a Core build advertising `import_host_experiment`, a native project
+can also retain a fixed scikit-learn regressor. Use one dense source, one
+splitter and a single final refit in the current Python process. The
+following example uses 24 calibration samples and five retained test samples.
+
+```python
+import numpy as np
+from n4m.roles import SPXY
+from nirs4all_core import native_workspace
+from sklearn.cross_decomposition import PLSRegression
+from sklearn.preprocessing import StandardScaler
+import nirs4all
+
+x = np.random.default_rng(42).standard_normal((29, 7))
+y = x[:, 0] + x[:, 3] ** 2
+project = "calibration"
+native_workspace(project, "create", project_id="calibration")
+steps = [StandardScaler(), SPXY(test_size=0.3), PLSRegression(2)]
+with nirs4all.run(steps, (x, y, {"train": 24}), workspace_path=project) as fit:
+    metadata, = fit.per_dataset.values()
+    run_id = metadata["run_id"]
+
+view = native_workspace(project, "query", run_id=run_id, read_only=True)["result"]
+native_workspace(project, "backup", destination="saved-calibration", read_only=True)
+prediction = nirs4all.predict(
+    chain_id=run_id, workspace_path="saved-calibration",
+    data=x[24:], trust_host_state=True,
+)
+```
+
+SPXY uses both X and y to select validation samples within the calibration
+population. Moving SPXY before the scaler uses raw distances. Placing it
+between two transforms uses only the first for the distances. The model's
+scaler is fitted separately on the training rows of each fold. The final
+fit uses all 24 calibration rows. The five retained samples take no part
+in designing the split or fitting the model.
+
+Core commits the prediction table, DAG scores and opaque fitted archive
+in one revision. Other hosts can inspect the results and copy the project.
+Keep backups private. Only pass `trust_host_state=True` for a project from
+a trusted source since loading Python state can execute code. Replay checks
+the SDK version, archive identity and a runtime inventory including the
+interpreter, selected controller files, native libraries and distribution
+metadata for scikit-learn, NumPy, SciPy and joblib. These checks cover
+specific files. They cannot establish publisher trust or reconstruct an
+arbitrary Python environment. Replay never fits the model.
+
 ## Keep a private comparison copy of a v5 workspace
 
 The experimental `workspace copy-v5` command uses the native workspace
