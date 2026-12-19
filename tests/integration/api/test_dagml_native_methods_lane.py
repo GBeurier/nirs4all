@@ -3,11 +3,15 @@
 from __future__ import annotations
 
 import math
+import subprocess
+import sys
+from pathlib import Path
 from typing import Any
 
 import numpy as np
 import pytest
 from sklearn.model_selection import KFold, ShuffleSplit
+from sklearn.preprocessing import FunctionTransformer
 
 roles = pytest.importorskip("n4m.roles")
 methods = pytest.importorskip("nirs4all_core.methods")
@@ -21,6 +25,11 @@ pytestmark = pytest.mark.methods
 # Both lanes call the same libn4m kernels on the same float64 rows; any
 # difference beyond this bound is a lowering defect, not rounding.
 TOLERANCE = 1e-12
+
+
+class _NarrowHostTransform(FunctionTransformer):
+    def __init__(self):
+        super().__init__(np.asarray, kw_args={"dtype": "float32"})
 
 
 @pytest.fixture(scope="module")
@@ -213,6 +222,48 @@ def test_mixed_edges_fit_and_replay_once_per_controller(spectra, monkeypatch, tm
     np.testing.assert_allclose(np.ravel(nirs4all.predict(archive, test_x).y_pred), reference.predict(test_x).ravel(), rtol=TOLERANCE, atol=TOLERANCE)
 
 
+@pytest.mark.parametrize("narrow_host_output", [False, True])
+def test_mixed_cold_replay_preserves_feature_edge_precision(spectra, monkeypatch, tmp_path, narrow_host_output):
+    from sklearn.linear_model import Ridge
+    from sklearn.preprocessing import MinMaxScaler
+
+    x, y, *_ = spectra
+    x = x.astype(np.float32)
+    if narrow_host_output:
+        # A leading conversion alone cannot restore the native edge after this step.
+        transforms = [_NarrowHostTransform(), MinMaxScaler()]
+    else:
+        transforms = [MinMaxScaler()]
+    pipeline = [*transforms, roles.FirstDerivative(), KFold(3), {"model": Ridge()}]
+    workspace = tmp_path / "workspace"
+    result = run(
+        pipeline, (x, y, {"train": 45}), monkeypatch,
+        native_lane=True, save_artifacts=True, workspace_path=workspace,
+    )
+    assert result.execution_lane == "mixed"
+    final = result.best_final
+    archive = result.export(tmp_path / "mixed.n4a")
+    probe = tmp_path / "holdout.npz"
+    np.savez(probe, x=x[45:], expected=np.asarray(final["y_pred"]).ravel())
+    subprocess.run(
+        [sys.executable, "-c", """
+import sys
+import numpy as np
+import nirs4all
+
+workspace, chain_id, archive, probe, tolerance = sys.argv[1:]
+with np.load(probe) as data:
+    for model in ({"chain_id": chain_id, "workspace_path": workspace}, {"model": archive}):
+        prediction = nirs4all.predict(data=data["x"], **model)
+        assert prediction.metadata["training_performed"] is False
+        assert prediction.metadata["artifact_integrity_verified"] is True
+        np.testing.assert_allclose(prediction.flatten(), data["expected"], atol=float(tolerance), rtol=float(tolerance))
+""", str(workspace), final["chain_id"], str(archive), str(probe), str(TOLERANCE)],
+        cwd=Path(__file__).resolve().parents[3],
+        check=True,
+    )
+
+
 def test_exported_native_model_replays_like_the_callback_export(spectra, monkeypatch, tmp_path):
     X, y, _multi, _classes = spectra
     predictions = {}
@@ -339,8 +390,8 @@ def test_feature_join_replays_declared_column_order(spectra, monkeypatch, tmp_pa
     x, y = materialized_xy(x, y)
     reference = make_pipeline(make_union(roles.SNV(), second()), roles.CPPLS(n_components=3)).fit(x, y)
     np.testing.assert_allclose(result._dagml_refit_artifacts[0]["estimator"].predict(x).ravel(), reference.predict(x).ravel(), rtol=TOLERANCE, atol=TOLERANCE)
-    # The public prediction path materializes the probe via SpectroDataset.
-    expected = reference.predict(x.astype(np.float32))
+    # Mixed execution widens the SpectroDataset rows to the Core feature-edge dtype.
+    expected = reference.predict(x if mixed else x.astype(np.float32))
     archive = result.export(tmp_path / "joined.n4a")
     np.testing.assert_allclose(np.ravel(nirs4all.predict(archive, x).y_pred), expected.ravel(), rtol=TOLERANCE, atol=TOLERANCE)
 

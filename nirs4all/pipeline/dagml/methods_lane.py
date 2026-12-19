@@ -9,6 +9,7 @@ from collections.abc import Callable, Mapping
 from typing import Any
 
 import numpy as np
+from sklearn.base import BaseEstimator, TransformerMixin
 
 NATIVE_METHODS_LANE = "native_methods"
 HOST_CALLBACK_LANE = "host_callback"
@@ -493,7 +494,23 @@ def _head_node_ids(graph: Mapping[str, Any]) -> list[str]:
     return heads
 
 
-def _x_chain(graph: Mapping[str, Any], node_id: str, variant: str, states: Mapping[tuple[str, str], Any]) -> list[Any]:
+class _Float64FeatureEdge(TransformerMixin, BaseEstimator):
+    """Reproduce the mixed campaign's dense Core feature-edge dtype."""
+
+    def fit(self, X: Any, y: Any = None) -> _Float64FeatureEdge:
+        return self
+
+    def transform(self, X: Any) -> np.ndarray:
+        return np.asarray(X, dtype=np.float64)
+
+    def __sklearn_is_fitted__(self) -> bool:
+        return True
+
+
+def _x_chain(
+    graph: Mapping[str, Any], node_id: str, variant: str, states: Mapping[tuple[str, str], Any],
+    *, host_transforms: Mapping[tuple[str, str], Any] | None,
+) -> list[Any]:
     """Recover fitted transforms in declared edge and input-port order."""
     from sklearn.pipeline import FeatureUnion, make_pipeline
 
@@ -506,10 +523,17 @@ def _x_chain(graph: Mapping[str, Any], node_id: str, variant: str, states: Mappi
             branches = [(port["name"], make_pipeline(*chain(edges[current, port["name"]]))) for port in node["ports"]["inputs"]]
             return [FeatureUnion(branches)]
         source = edges.get((current, "x"))
+        # Core receives float64 at the input and widens every host transform's
+        # output before the next node. Methods outputs are already float64.
         prefix = chain(source) if source is not None else []
+        if source is None and host_transforms is not None:
+            prefix.append(_Float64FeatureEdge())
         if current == node_id or node.get("training_only"):
             return prefix
-        return [*prefix, states[current, variant]]
+        prefix.append(states[current, variant])
+        if host_transforms is not None and (current, variant) in host_transforms:
+            prefix.append(_Float64FeatureEdge())
+        return prefix
 
     return chain(node_id)
 
@@ -534,7 +558,8 @@ def _host_refit_artifacts(
     from .node_runner import _artifact_id
     from .target_capture import captured_target_transform
 
-    states: dict[tuple[str, str], Any] = dict(host.transforms) if host else {}
+    host_transforms = host.transforms if host and host.calls else None
+    states: dict[tuple[str, str], Any] = dict(host_transforms or {})
     models: list[tuple[str, str, str]] = []
     for frame in node_results:
         lineage = frame.get("lineage") or {}
@@ -549,7 +574,7 @@ def _host_refit_artifacts(
                 models.append((frame["node_id"], variant, artifact["controller_id"]))
     captured = []
     for node_id, variant, controller_id in models:
-        chain = _x_chain(graph, node_id, variant, states)
+        chain = _x_chain(graph, node_id, variant, states, host_transforms=host_transforms)
         model = states[(node_id, variant)]
         estimator = make_pipeline(*chain, model) if chain else model
         captured.append(
@@ -564,7 +589,7 @@ def _host_refit_artifacts(
         )
     if host:
         for node_id, variant, bundle in host.refits:
-            chain = _x_chain(graph, node_id, variant, states)
+            chain = _x_chain(graph, node_id, variant, states, host_transforms=host_transforms)
             if chain:
                 bundle["estimator"] = make_pipeline(*chain, bundle["estimator"])
             captured.append(bundle)
