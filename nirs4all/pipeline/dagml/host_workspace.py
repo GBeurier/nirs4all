@@ -14,9 +14,9 @@ _CODEC = "nirs4all-sdk-host-n4a.v1"
 
 
 def check_host_pipeline(pipeline: Any) -> None:
-    """Admit one fixed scikit-learn regression fit on original observations."""
+    """Admit one fixed scikit-learn fit on original observations."""
     from nirs4all_core import native_workspace_capabilities
-    from sklearn.base import BaseEstimator, is_regressor
+    from sklearn.base import BaseEstimator, is_classifier, is_regressor
 
     from .steps import _is_split_step
 
@@ -28,10 +28,11 @@ def check_host_pipeline(pipeline: Any) -> None:
     model = steps[-1]
     if isinstance(model, dict) and set(model) <= {"model", "name"}:
         model = model.get("model")
-    if not type(model).__module__.startswith("sklearn.") or not is_regressor(model):
-        raise ValueError("A native workspace host experiment requires one fixed scikit-learn regressor")
+    if not type(model).__module__.startswith("sklearn.") or not (is_regressor(model) or is_classifier(model)):
+        raise ValueError("A native workspace host experiment requires one fixed scikit-learn regressor or classifier")
     for step in steps[:-1]:
-        if not type(step).__module__.startswith(("sklearn.", "n4m.")) or not callable(getattr(step, "transform", None)) or is_regressor(step):
+        if (not type(step).__module__.startswith(("sklearn.", "n4m.")) or not callable(getattr(step, "transform", None))
+                or is_regressor(step) or is_classifier(step)):
             raise ValueError("A native workspace host experiment requires a sequence of scikit-learn or Methods transforms")
     for component in [*steps[:-1], model]:
         if isinstance(component, BaseEstimator) and any(

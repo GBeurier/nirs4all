@@ -182,7 +182,7 @@ predictions = nirs4all.predict("winner.n4a", make_cohort(29, prediction=True))
 ## Keep a Python fit and its validation results together
 
 With a Core build advertising `import_host_experiment`, a native project
-can also retain a fixed scikit-learn regressor. Use one dense source, one
+can also retain a fixed scikit-learn regressor or classifier. Use one dense source, one
 splitter and a single final refit in the current Python process. The
 following example uses 24 calibration samples and five retained test samples.
 
@@ -217,6 +217,11 @@ between two transforms uses only the first for the distances. The model's
 scaler is fitted separately on the training rows of each fold. The final
 fit uses all 24 calibration rows. The five retained samples take no part
 in designing the split or fitting the model.
+
+For classification, use one numeric target and a classification-compatible
+splitter, for example `[KFold(3), StandardScaler(), LogisticRegression()]`.
+The project stores labels and the original DAG scores. It does not expose
+class probability vectors. The final model retains its fitted class order.
 
 Core commits the prediction table, DAG scores and opaque fitted archive
 in one revision. Other hosts can inspect the results and copy the project.

@@ -490,9 +490,8 @@ def run_via_dagml(
             and generated_view_store is None):
         raise ValueError("generated data provider lost its live view store before training")
     spectro = _materialize_dataset(dataset)
-    if (native_inventory is not None and methods_model is None
-            and (generated_view_store is not None or spectro.features_sources() != 1 or "classif" in str(spectro.task_type))):
-        raise ValueError("A native workspace host experiment requires dense single-source regression")
+    if native_inventory is not None and methods_model is None and (generated_view_store is not None or spectro.features_sources() != 1):
+        raise ValueError("A native workspace host experiment requires a dense single source")
     from nirs4all.pipeline.dagml_bridge import named_model_input_spec
 
     from .named_torch import prepare_named_torch_pipeline

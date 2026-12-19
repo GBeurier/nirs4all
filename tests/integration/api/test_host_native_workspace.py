@@ -12,8 +12,10 @@ from unittest.mock import patch
 import numpy as np
 import pytest
 from nirs4all_core import native_workspace
-from sklearn.linear_model import Ridge
+from sklearn.linear_model import LogisticRegression, Ridge
+from sklearn.metrics import balanced_accuracy_score
 from sklearn.model_selection import GridSearchCV, KFold
+from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
 import nirs4all
@@ -97,7 +99,8 @@ def test_project_reopens_a_host_fit_with_explicit_trust(tmp_path: Path, monkeypa
     script = """
 import sys
 import numpy as np
-from sklearn.linear_model import Ridge
+from sklearn.linear_model import LogisticRegression, Ridge
+from sklearn.metrics import balanced_accuracy_score
 from sklearn.preprocessing import StandardScaler
 import nirs4all
 
@@ -143,3 +146,51 @@ def test_host_preflight_rejects_unsupported_profiles(tmp_path: Path, pipeline: l
     with patch.object(Ridge, "fit", side_effect=AssertionError("unexpected fit")), pytest.raises(ValueError, match="native workspace"):
         nirs4all.run(pipeline, _data(), workspace_path=workspace, engine="dag-ml", verbose=0)
     assert native_workspace(workspace, "list")["revision"] == 0
+
+
+@pytest.mark.parametrize("classes", [2, 3])
+def test_host_classification_keeps_dag_labels_and_scores(tmp_path: Path, classes: int) -> None:
+    from nirs4all.data import SpectroDataset
+
+    x = np.random.default_rng(42 + classes).normal(size=(60, 7)).astype(np.float32)
+    y = np.arange(len(x)) % classes
+    x[:, 0] += 0.6 * y
+    x[:, 1] -= 0.25 * y
+    test = np.arange(2, 60, 5)
+    train = np.setdiff1d(np.arange(len(x)), test)
+    data = SpectroDataset(f"class{classes}")
+    data.add_samples(x, {"partition": ["test" if i in test else "train" for i in range(len(x))]})
+    data.add_targets(y)
+    data.set_task_type("classification")
+    project = tmp_path / "classification"
+    native_workspace(project, "create", project_id="labels")
+    folds = KFold(3, shuffle=True, random_state=27)
+    run = nirs4all.run(
+        [folds, StandardScaler(), LogisticRegression(max_iter=1000)], data, workspace_path=project, random_state=42, verbose=0,
+    )
+    assert isinstance(run, nirs4all.RunResult)
+    with run:
+        metadata, = run.per_dataset.values()
+        run_id = metadata["run_id"]
+        stored = native_workspace(project, "query", read_only=True, run_id=run_id)["result"]
+        assert stored["score_set"] == run._dagml_score_set
+        reports = stored["score_set"]["reports"]
+        rows = stored["predictions"]
+        assert len(rows) == 17 and len(reports) == 20
+        assert all(row["task_type"] == "classification" and not row["y_proba"] and not row["y_proba_shape"] for row in rows)
+        for row in rows:
+            np.testing.assert_array_equal(row["y_true"], y[row["sample_indices"]])
+        for number, (fit, valid) in enumerate(folds.split(train)):
+            oracle = make_pipeline(StandardScaler(), LogisticRegression(max_iter=1000)).fit(x[train[fit]], y[train[fit]])
+            row, = [r for r in rows if r["partition"] == "val" and r["fold_id"] == str(number)]
+            indices = row["sample_indices"]
+            assert set(indices) == set(train[valid])
+            predicted = oracle.predict(x[indices])
+            np.testing.assert_array_equal(row["y_pred"], predicted)
+            assert row["val_score"] == pytest.approx(balanced_accuracy_score(y[indices], predicted))
+        final = make_pipeline(StandardScaler(), LogisticRegression(max_iter=1000)).fit(x[train], y[train])
+        artifact, = run._dagml_refit_artifacts
+        np.testing.assert_allclose(artifact["estimator"].predict_proba(x[test]), final.predict_proba(x[test]), rtol=1e-6, atol=1e-7)
+    with patch.object(LogisticRegression, "fit", side_effect=AssertionError("fit on replay")):
+        prediction = nirs4all.predict(chain_id=run_id, data=x[test[::-1]], workspace_path=project, trust_host_state=True)
+    np.testing.assert_array_equal(np.ravel(prediction.y_pred), final.predict(x[test[::-1]]))

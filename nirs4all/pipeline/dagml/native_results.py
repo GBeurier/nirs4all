@@ -414,6 +414,8 @@ def _score_set_producer_nodes(score_set: dict[str, Any] | None, *, final_only: b
 
 def _workspace_rows(result: RunResult, scores: dict[str, Any], producer: str, variant: str) -> list[dict[str, Any]]:
     """Bind the SDK table to one producer's dense DAG prediction and target blocks."""
+    from sklearn.base import is_classifier
+
     from .result import _index_sample_blocks, _scores_to_run_result
 
     blocks = _index_sample_blocks(result._dagml_node_results)
@@ -442,7 +444,8 @@ def _workspace_rows(result: RunResult, scores: dict[str, Any], producer: str, va
     # This retains the exact neighbouring scopes of each row, including OOF
     # selection on REFIT and unweighted validation on weighted test rows.
     first = rows[0]
-    with _scores_to_run_result(scores, first["dataset"], first["model_name"], first["metric"], producer=producer) as reference:
+    task = "classification" if is_classifier(result._dagml_refit_artifacts[0]["estimator"]) else "regression"
+    with _scores_to_run_result(scores, first["dataset"], first["model_name"], first["metric"], task_type=task, producer=producer) as reference:
         by_scope = {(r["partition"], r["fold_id"]): r for r in reference.predictions.filter_predictions(load_arrays=False)}
     indices: dict[str, int] = {}
     for row in rows:
@@ -470,8 +473,10 @@ def _workspace_rows(result: RunResult, scores: dict[str, Any], producer: str, va
         # targets and realigns aggregate targets by their sample IDs.
         if target.get("level") != "sample" or any(unit.get("level") != "sample" for unit in target["unit_ids"]):
             raise ValueError("Workspace predictions require sample-level target IDs")
-        if row["task_type"] != "regression" or "validity_masks" in source or target.get("validity_masks") is not None:
-            raise ValueError("Workspace results require dense unmasked regression targets")
+        if row["task_type"] != task or "validity_masks" in source or target.get("validity_masks") is not None:
+            raise ValueError("Workspace results require dense unmasked targets matching the fitted task")
+        if task == "classification" and (row["target_width"] != 1 or row["y_proba"] or row["y_proba_shape"]):
+            raise ValueError("Workspace classification requires a single target with labels only")
         if any(row["target_names"] != owner.get("target_names") for owner in (source, block, target, report)):
             raise ValueError("Workspace target labels disagree with the DAG")
         count = report["row_count"]
