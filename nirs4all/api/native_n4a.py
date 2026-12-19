@@ -130,7 +130,8 @@ def _load_yaml_recipe(text: str) -> Any:
                     if key in seen:
                         raise ValueError(f"duplicate key {key!r} in the YAML recipe (line {key_node.start_mark.line + 1})")
                     seen.add(key)
-            return super().construct_mapping(node, deep)
+            mapping: dict[Any, Any] = super().construct_mapping(node, deep)
+            return mapping
 
     return yaml.load(text, Loader=_StrictLoader)  # noqa: S506 - SafeLoader subclass
 

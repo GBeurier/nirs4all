@@ -244,7 +244,7 @@ class PipelineDiagram:
                 index,
                 f"{node.label} [{node.branch}]" if node.branch else node.label,
                 "preprocessing" if node.kind == "transform" else node.kind,
-                branch_id=branches.get(node.branch),
+                branch_id=branches[node.branch] if node.branch else None,
                 branch_name=node.branch or "",
                 parent_ids=incoming[node.node_id],
                 children_ids=outgoing[node.node_id],
