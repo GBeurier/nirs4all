@@ -6,8 +6,9 @@ Tests the RunResult, PredictResult, and ExplainResult dataclasses.
 
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import MagicMock, Mock
+from unittest.mock import MagicMock, Mock, patch
 
+import joblib
 import numpy as np
 import pytest
 
@@ -119,19 +120,9 @@ def mock_predictions():
 
 
 @pytest.fixture
-def mock_runner():
-    """Create a mock PipelineRunner."""
-    runner = Mock()
-    runner.workspace_path = Path("/tmp/workspace")
-    runner.export.return_value = Path("/tmp/exports/model.n4a")
-    runner.export_model.return_value = Path("/tmp/exports/model.joblib")
-    return runner
-
-
-@pytest.fixture
-def run_result(mock_predictions, mock_runner):
-    """Create a RunResult instance with mocks."""
-    return RunResult(predictions=mock_predictions, per_dataset={"wheat": {"status": "success"}}, _runner=mock_runner)
+def run_result(mock_predictions, tmp_path):
+    """Create a result pointing at a workspace without holding a connection."""
+    return RunResult(predictions=mock_predictions, per_dataset={"wheat": {"status": "success"}}, _workspace_path=tmp_path)
 
 
 # =============================================================================
@@ -147,7 +138,7 @@ class TestRunResult:
         result = RunResult(predictions=mock_predictions, per_dataset={"test": "data"})
         assert result.predictions == mock_predictions
         assert result.per_dataset == {"test": "data"}
-        assert result._runner is None
+        assert not hasattr(result, "_runner")
 
     def test_best_property(self, run_result, mock_predictions):
         """Test best property returns final entry when available."""
@@ -252,12 +243,12 @@ class TestRunResult:
         assert result.best_r2 == 0.55  # selected entry's r2, NOT the decoy 0.99
         assert result.best_accuracy == 0.20  # selected entry's accuracy, NOT the decoy 0.90
 
-    def test_artifacts_path(self, run_result):
-        """Test artifacts_path returns runner's workspace_path."""
-        assert run_result.artifacts_path == Path("/tmp/workspace")
+    def test_artifacts_path(self, run_result, tmp_path):
+        """Test artifacts_path returns the result workspace."""
+        assert run_result.artifacts_path == tmp_path
 
-    def test_artifacts_path_no_runner(self, mock_predictions):
-        """Test artifacts_path returns None when no runner."""
+    def test_artifacts_path_no_workspace(self, mock_predictions):
+        """Test artifacts_path returns None without a workspace."""
         result = RunResult(predictions=mock_predictions, per_dataset={})
         assert result.artifacts_path is None
 
@@ -301,41 +292,39 @@ class TestRunResult:
         """Test get_models delegates to predictions."""
         assert run_result.get_models() == ["PLSRegression", "RandomForest"]
 
-    def test_export(self, run_result, mock_runner, mock_predictions):
-        """Test export() delegates to runner.export()."""
+    @pytest.mark.parametrize("source", [None, {"id": "specific_model"}])
+    def test_export(self, run_result, mock_predictions, tmp_path, source):
+        """Forward the selected or explicit source to the workspace generator."""
         mock_predictions.top.return_value = [{"id": "best"}]
-        path = run_result.export("output/model.n4a")
+        output = tmp_path / "model.n4a"
+        with patch("nirs4all.pipeline.bundle.BundleGenerator.export", return_value=output) as export:
+            assert run_result.export(output, source=source) == output
+        export.assert_called_once_with(source=source or {"id": "best"}, output_path=output, format="n4a")
 
-        mock_runner.export.assert_called_with(source={"id": "best"}, output_path="output/model.n4a", format="n4a")
-        assert path == Path("/tmp/exports/model.n4a")
-
-    def test_export_with_source(self, run_result, mock_runner):
-        """Test export() with explicit source."""
-        source = {"id": "specific_model"}
-        run_result.export("output/model.n4a", source=source)
-
-        mock_runner.export.assert_called_with(source=source, output_path="output/model.n4a", format="n4a")
-
-    def test_export_no_runner(self, mock_predictions):
-        """Test export() raises when no runner or workspace path available."""
+    def test_export_no_workspace(self, mock_predictions):
+        """Test export() raises when no workspace path available."""
         result = RunResult(predictions=mock_predictions, per_dataset={})
         with pytest.raises(RuntimeError, match="no workspace path available"):
             result.export("output/model.n4a")
 
-    def test_export_no_predictions(self, mock_runner, mock_predictions):
+    def test_export_no_predictions(self, run_result, mock_predictions):
         """Test export() raises when no predictions and no source."""
         mock_predictions.top.return_value = []
-        result = RunResult(predictions=mock_predictions, per_dataset={}, _runner=mock_runner)
         with pytest.raises(ValueError, match="No predictions available"):
-            result.export("output/model.n4a")
+            run_result.export("output/model.n4a")
 
-    def test_export_model(self, run_result, mock_runner, mock_predictions):
-        """Test export_model() delegates to runner.export_model()."""
+    def test_export_model(self, run_result, mock_predictions, tmp_path):
+        """Resolve the selected model and serialize the chosen fold."""
         mock_predictions.top.return_value = [{"id": "best"}]
-        path = run_result.export_model("output/model.joblib")
-
-        mock_runner.export_model.assert_called_with(source={"id": "best"}, output_path="output/model.joblib", format=None, fold=None)
-        assert path == Path("/tmp/exports/model.joblib")
+        provider = Mock()
+        provider.get_artifacts_for_step.return_value = [("model:0", {"fold": 0}), ("model:1", {"fold": 1})]
+        resolved = SimpleNamespace(model_step_index=2, artifact_provider=provider)
+        output = tmp_path / "model.joblib"
+        with patch("nirs4all.pipeline.resolver.PredictionResolver.resolve", return_value=resolved) as resolve:
+            assert run_result.export_model(output, fold=1) == output
+        resolve.assert_called_once_with({"id": "best"}, verbose=0)
+        provider.get_artifacts_for_step.assert_called_once_with(2)
+        assert joblib.load(output) == {"fold": 1}
 
     def test_summary(self, run_result, mock_predictions):
         """Test summary() returns formatted string."""
@@ -1078,9 +1067,9 @@ class TestExplainResult:
 class TestResultIntegration:
     """Integration tests for result classes."""
 
-    def test_run_result_end_to_end(self, mock_predictions, mock_runner):
+    def test_run_result_end_to_end(self, mock_predictions):
         """Test complete RunResult workflow."""
-        result = RunResult(predictions=mock_predictions, per_dataset={"wheat": {}}, _runner=mock_runner)
+        result = RunResult(predictions=mock_predictions, per_dataset={"wheat": {}})
 
         # Access best
         assert result.best is not None

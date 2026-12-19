@@ -114,7 +114,7 @@ def test_dagml_n4a_export_rejects_workspace_selectors_before_legacy_refit(
     with pytest.raises(NotImplementedError, match=expected_fragment):
         result.export(tmp_path / "model.n4a", **kwargs)
 
-    assert result._dagml_legacy_result is None  # noqa: SLF001
+    assert not hasattr(result, "_dagml_legacy_result")
 
 
 def test_dagml_n4a_export_without_workspace_or_spec_is_structured_refusal() -> None:
@@ -210,4 +210,4 @@ def test_branch_merge_export_model_uses_native_or_refuses_without_legacy_refit(t
         assert payload["unsupported_capability"] == "dagml_native_export"
         assert "compatibility='legacy-refit'" in payload["mitigation"]
         assert not dagml_out.exists()
-    assert dagml._dagml_legacy_result is None  # noqa: SLF001
+    assert not hasattr(dagml, "_dagml_legacy_result")

@@ -90,7 +90,7 @@ def test_public_session_constructor_selects_native_or_refuses_before_legacy_runn
     dagml = Session(pipeline, engine="dag-ml")
     assert isinstance(dagml, Session)
     assert dagml._configured_engine == "dag-ml"  # noqa: SLF001
-    assert dagml._runner is None  # noqa: SLF001
+    assert not hasattr(dagml, "_runner")
     with pytest.raises(ValueError, match="explicit portable pipeline"):
         Session(engine="native")
 

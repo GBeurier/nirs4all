@@ -139,7 +139,6 @@ class TestNIRSPipelineFromResult:
                 "rmse": 0.5,
                 "r2": 0.9
             }
-            mock_result._runner = Mock()
 
             # Mock export to create a real file
             def mock_export(path, source=None):

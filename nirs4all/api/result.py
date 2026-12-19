@@ -34,28 +34,12 @@ import numpy as np
 from nirs4all.core.logging import get_logger
 
 if TYPE_CHECKING:
-    from typing import Protocol
-
     from nirs4all.api.robustness import RobustnessReport
     from nirs4all.data.predictions import Predictions
     from nirs4all.pipeline.dagml.tuning_contracts import TuningResult
     from nirs4all.pipeline.execution.refit.config_extractor import RefitConfig
     from nirs4all.pipeline.execution.refit.model_selector import PerModelSelection
     from nirs4all.pipeline.storage.workspace_store import WorkspaceStore
-
-    class _WorkspaceResources(Protocol):
-        workspace_path: Path
-
-        def close(self) -> None: ...
-
-    class _ResultOwner(_WorkspaceResources, Protocol):
-        """Storage and export operations available while a result is attached."""
-
-        @property
-        def store(self) -> WorkspaceStore: ...
-
-        def export(self, *, source: dict[str, Any], output_path: str | Path, format: str) -> Path: ...
-        def export_model(self, *, source: dict[str, Any], output_path: str | Path, format: str | None, fold: int | None) -> Path: ...
 
 
 logger = get_logger(__name__)
@@ -1908,8 +1892,6 @@ class RunResult:
 
     predictions: Predictions
     per_dataset: dict[str, Any]
-    _runner: _ResultOwner | None = field(default=None, repr=False)
-    _owns_runner: bool = field(default=True, repr=False)
     _workspace_path: Path | None = field(default=None, repr=False)
 
     # Lazy refit dependencies (set by the orchestrator when per-model
@@ -1924,7 +1906,6 @@ class RunResult:
 
     # Frozen authoring inputs used for export metadata. Exports never fit a new model.
     _dagml_export_spec: dict[str, Any] | None = field(default=None, repr=False)
-    _dagml_legacy_result: RunResult | None = field(default=None, repr=False)
 
     # The RAW native dag-ml ScoreSet (the canonical object the projection consumed), captured at
     # projection time so the native-results writer (P3 Slice 2b-i, OFF by default) can persist it
@@ -1974,31 +1955,15 @@ class RunResult:
     # --- Lifecycle ---
 
     def detach(self) -> None:
-        """Detach from the runner by closing its store and dropping the reference.
+        """Release runtime resources while keeping the captured results.
 
-        After detaching, the RunResult operates in detached mode: export
-        operations re-open the store on demand.  This releases the DB
-        connection so other processes can access the workspace.
-
-        Called automatically by :func:`nirs4all.run` for non-session runs.
+        A later export can recreate its temporary files from retained artifacts
+        without retraining. Native results also release their live handles.
         """
-        if self._runner is not None and self._owns_runner:
-            if self._workspace_path is None:
-                self._workspace_path = getattr(self._runner, "workspace_path", None)
-            self._runner.close()
-            self._runner = None
+        self.close()
 
     def close(self) -> None:
-        """Close the underlying WorkspaceStore to release DB resources.
-
-        Safe to call multiple times.  For detached results this is a no-op.
-        Session-owned runners are closed by the session. A dag-ml export bridge's
-        materialized legacy result (if any) is closed too, releasing its workspace store.
-        """
-        if self._runner is not None and self._owns_runner:
-            self._runner.close()
-        if self._dagml_legacy_result is not None:
-            self._dagml_legacy_result.close()
+        """Release temporary export files. Saved workspaces remain available."""
         if self._dagml_export_directory is not None:
             self._dagml_export_directory.cleanup()
             self._dagml_export_directory = None
@@ -2011,7 +1976,7 @@ class RunResult:
         self.close()
 
     def __del__(self) -> None:
-        """Safety net: close store if caller forgot."""
+        """Release temporary files if the caller forgot to close the result."""
         with contextlib.suppress(Exception):
             self.close()
 
@@ -2392,11 +2357,7 @@ class RunResult:
         Returns:
             Path to the workspace directory, or None if not available.
         """
-        if self._workspace_path is not None:
-            return self._workspace_path
-        if self._runner and hasattr(self._runner, "workspace_path"):
-            return self._runner.workspace_path
-        return None
+        return self._workspace_path
 
     @property
     def num_predictions(self) -> int:
@@ -2676,33 +2637,14 @@ class RunResult:
             unsupported_capability=_DAGML_EXPORT_UNSUPPORTED_CAPABILITY,
         )
 
-    def _open_store_for_export(self):
-        """Open a temporary WorkspaceStore for export operations.
-
-        Returns a context-managed store that is closed after use.
-        Works in both attached (runner alive) and detached modes.
-        """
-        # Attached mode: use runner's store directly
-        if self._runner is not None:
-            return contextlib.nullcontext(self._runner.store)
-
-        # Detached mode: open a fresh store
+    def _open_store_for_export(self) -> WorkspaceStore:
+        """Open a workspace store scoped to one export or metadata read."""
         if self._workspace_path is None:
             raise self._no_workspace_export_error()
 
         from nirs4all.pipeline.storage.workspace_store import WorkspaceStore
 
-        class _TempStore:
-            def __init__(self, path: Path):
-                self._store = WorkspaceStore(path)
-
-            def __enter__(self):
-                return self._store
-
-            def __exit__(self, *exc: object):
-                self._store.close()
-
-        return _TempStore(self._workspace_path)
+        return WorkspaceStore(self._workspace_path)
 
     def export(
         self,
@@ -2726,9 +2668,7 @@ class RunResult:
 
         >>> result.export("model.n4a")  # uses best prediction
 
-        Works in both attached (runner alive) and detached modes.
-        In detached mode, a temporary store is opened for the export
-        and closed immediately after.
+        Workspace exports open a temporary store and close it after use.
 
         **dag-ml runs (P3 — NATIVE ``.n4a``):** when the run captured EXACTLY ONE concrete model artifact in
         its native results dir (``run(engine="dag-ml", results_path=...)`` or ``$N4A_NATIVE_RESULTS``), this
@@ -2826,8 +2766,6 @@ class RunResult:
         # Store-based export path
         if chain_id is not None:
             with self._open_store_for_export() as store:
-                if store is None:
-                    raise RuntimeError("Cannot export from chain_id: no WorkspaceStore available")
                 return Path(store.export_chain(chain_id, Path(output_path), format=format))
 
         # Resolver-based path
@@ -2836,11 +2774,6 @@ class RunResult:
             if not source:
                 raise ValueError("No predictions available to export")
 
-        # Attached mode: delegate to runner
-        if self._runner is not None:
-            return Path(self._runner.export(source=source, output_path=output_path, format=format))
-
-        # Detached mode: create BundleGenerator with temporary store
         workspace_path = self._workspace_path
         if workspace_path is None:
             raise self._no_workspace_export_error()
@@ -3549,7 +3482,7 @@ class RunResult:
         """Export only the model artifact (lightweight).
 
         Unlike export() which creates a full bundle, this exports just the model.
-        Works in both attached (runner alive) and detached modes.
+        Workspace exports open a temporary store and close it after use.
 
         **dag-ml runs (P3 Slice 2c-ii — NATIVE single-model export):** when the run captured EXACTLY ONE
         concrete model artifact in its native results dir (``run(engine="dag-ml", results_path=...)`` or
@@ -3611,11 +3544,6 @@ class RunResult:
             if not source:
                 raise ValueError("No predictions available to export")
 
-        # Attached mode: delegate to runner
-        if self._runner is not None:
-            return self._runner.export_model(source=source, output_path=output_path, format=format, fold=fold)
-
-        # Detached mode: replicate runner.export_model logic with temporary store
         workspace_path = self._workspace_path
         if workspace_path is None:
             raise self._no_workspace_export_error()

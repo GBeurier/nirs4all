@@ -4792,7 +4792,9 @@ def test_subprocess_error_classification_host_propagates_vs_falls_back_by_struct
 
 @pytest.mark.skipif(not _DAGML_CLI.exists(), reason=f"dag-ml-cli binary not built at {_DAGML_CLI}")
 def test_dagml_result_export_uses_captured_refit_without_results_path(tmp_path: Path, monkeypatch) -> None:
-    """Default exports reuse the real REFIT artifact, never a legacy rerun."""
+    """Re-export after detaching reuses the captured REFIT artifact."""
+    import joblib
+
     import nirs4all
     from nirs4all.operators.transforms.scalers import StandardNormalVariate
 
@@ -4809,9 +4811,11 @@ def test_dagml_result_export_uses_captured_refit_without_results_path(tmp_path: 
     forbid_pipeline_runner(monkeypatch)
     archive = result.export(tmp_path / "model.n4a")
     np.testing.assert_array_equal(nirs4all.predict(archive, X).y_pred, expected)
+    result.detach()
     exported = result.export_model(tmp_path / "model.joblib")
     assert Path(exported).is_file()
-    assert result._dagml_legacy_result is None  # noqa: SLF001
+    np.testing.assert_array_equal(np.asarray(joblib.load(exported).predict(X)).ravel(), expected)
+    assert not hasattr(result, "_dagml_legacy_result")
     result.close()
 
 

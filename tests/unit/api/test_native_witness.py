@@ -333,6 +333,9 @@ def test_terminal_result_cannot_attest_a_forged_python_receipt_field(
     assert result.terminal_receipt is receipt
     assert result.terminal_prediction == {"sample_ids": ["predict:1"], "values": [[0.5]]}
 
+    result.detach()
+    result.detach()
+    assert lifecycle_training_result.detach_calls == 1
     result.close()
     assert lifecycle_training_result.detach_calls == 1
     assert result.terminal_receipt is receipt

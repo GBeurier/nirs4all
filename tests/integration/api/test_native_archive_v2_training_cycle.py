@@ -176,7 +176,7 @@ def test_native_archive_training_refuses_closed_session_before_runtime_or_runner
             save_charts=False,
         )
 
-    assert session._runner is None
+    assert not hasattr(session, "_runner")
     assert session.status == "closed"
 
 
@@ -251,7 +251,7 @@ def test_native_archive_training_adopts_the_result_without_pipeline_runner(
 
     assert result is sentinel
     assert adopted == [(sentinel, dataset)]
-    assert session._runner is None
+    assert not hasattr(session, "_runner")
 
 
 def test_native_archive_training_requires_unambiguous_multi_target_names() -> None:
@@ -340,6 +340,8 @@ def test_real_native_run_saves_and_replays_after_process_close(tmp_path: Path) -
         # The current Methods N4MM writer emits format 3; the container version is independent of it.
         assert descriptors[0]["format_version"] == 3
         assert nirs4all_core.read_native_package_view(archive_path)["package_schema_version"] == 2
+        result.detach()
+        assert result.native_execution_is_live is False
         result.close()
         result.close()
         assert result.native_execution_is_live is False
@@ -361,7 +363,7 @@ def test_real_native_run_saves_and_replays_after_process_close(tmp_path: Path) -
             owned_archive = owned_session._core_archive_path
             assert owned_result.native_execution_is_live is False
             assert owned_archive is not None and owned_archive.is_file()
-            assert owned_session._runner is None
+            assert not hasattr(owned_session, "_runner")
             owned_prediction = owned_session.predict(
                 {"X": prediction_features, "sample_ids": prediction_ids},
                 methods_library_path=library_path,

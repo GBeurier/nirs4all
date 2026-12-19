@@ -125,7 +125,7 @@ def test_native_export_model_exact_and_no_warning(tmp_path: Path) -> None:
     assert returned == out and out.exists()
 
     # No legacy bridge was materialized — the export was purely native (no on-demand refit).
-    assert result._dagml_legacy_result is None  # noqa: SLF001
+    assert not hasattr(result, "_dagml_legacy_result")
 
     loaded = joblib.load(out)
     actual = np.asarray(loaded.predict(_refit_x("regression")), dtype=float).ravel()
@@ -200,7 +200,7 @@ def test_no_native_dir_exports_memory_capture_without_legacy_refit(tmp_path: Pat
         _final_test_pred(result),
         atol=1e-6,
     )
-    assert result._dagml_legacy_result is None  # noqa: SLF001
+    assert not hasattr(result, "_dagml_legacy_result")
 
 
 # ---------------------------------------------------------------------------
@@ -244,7 +244,7 @@ def test_branch_run_refuses_without_legacy_refit(tmp_path: Path, monkeypatch: py
         result.export_model(out)
     _assert_export_refusal(excinfo)
     assert not out.exists()
-    assert result._dagml_legacy_result is None  # noqa: SLF001
+    assert not hasattr(result, "_dagml_legacy_result")
 
 
 # ---------------------------------------------------------------------------
@@ -311,7 +311,7 @@ def test_unloadable_artifact_refuses_without_legacy_refit(tmp_path: Path, monkey
         result.export_model(out)
     _assert_export_refusal(excinfo)
     assert not out.exists()
-    assert result._dagml_legacy_result is None  # noqa: SLF001
+    assert not hasattr(result, "_dagml_legacy_result")
 
 
 # ---------------------------------------------------------------------------
@@ -339,4 +339,4 @@ def test_non_joblib_format_refuses_without_legacy_refit(tmp_path: Path, monkeypa
         result.export_model(out, format="cloudpickle")
     _assert_export_refusal(excinfo)
     assert not out.exists()
-    assert result._dagml_legacy_result is None  # noqa: SLF001
+    assert not hasattr(result, "_dagml_legacy_result")

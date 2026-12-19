@@ -47,7 +47,7 @@ def test_native_single_model_bundle_export_never_refits_legacy(tmp_path, monkeyp
     run_module = importlib.import_module("nirs4all.api.run")
     monkeypatch.setattr(run_module, "run", lambda *_args, **_kwargs: (_ for _ in ()).throw(AssertionError("legacy run used")))
     bundle = result.export(tmp_path / "native.n4a")
-    assert result._dagml_legacy_result is None  # noqa: SLF001
+    assert not hasattr(result, "_dagml_legacy_result")
 
     dataset = dataset_path("regression")
     from nirs4all.data.config import DatasetConfigs

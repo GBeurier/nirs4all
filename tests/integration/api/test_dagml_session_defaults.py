@@ -24,7 +24,7 @@ def test_direct_run_inherits_session_options_and_explicit_false_wins(tmp_path, c
         assert second._dagml_results_dir is not None
         assert second._dagml_export_spec["random_state"] is None
         assert "Training pipeline" in capsys.readouterr().out
-        assert session._runner is None
+        assert not hasattr(session, "_runner")
 
 
 def test_explicit_false_overrides_enabled_session_persistence(tmp_path):
@@ -34,7 +34,7 @@ def test_explicit_false_overrides_enabled_session_persistence(tmp_path):
     with nirs4all.Session(save_artifacts=True, save_charts=True, workspace_path=tmp_path) as session:
         result = nirs4all.run([KFold(3), Ridge()], (X, X[:, 0] + 0.23), session=session, save_artifacts=False, save_charts=False)
         assert result._dagml_results_dir is None
-        assert session._runner is None
+        assert not hasattr(session, "_runner")
 
 
 def test_run_signature_retains_effective_default_representations():

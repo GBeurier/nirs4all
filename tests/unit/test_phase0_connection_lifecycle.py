@@ -10,13 +10,13 @@ These tests verify that:
 from __future__ import annotations
 
 from pathlib import Path
-from unittest.mock import Mock
+from tempfile import TemporaryDirectory
 
 import numpy as np
 import polars as pl
 import pytest
 
-from nirs4all.api.result import PredictResult
+from nirs4all.api.result import PredictResult, RunResult
 from nirs4all.data.predictions import Predictions
 from nirs4all.pipeline.storage.workspace_store import WorkspaceStore
 
@@ -98,124 +98,51 @@ def _add_predictions_and_flush(store: WorkspaceStore, n: int = 10, dataset_name:
 # ===========================================================================
 
 
-class TestRunResultDetach:
-    """Verify that RunResult.detach() releases the DB connection."""
+class TestRunResultLifecycle:
+    """Workspace reads and temporary exports have separate lifetimes."""
 
-    def test_detach_sets_runner_to_none(self, tmp_path: Path) -> None:
-        """After detach(), _runner is None."""
-        from nirs4all.api.result import RunResult
+    def test_chain_export_reopens_and_closes_store(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        workspace = tmp_path / "workspace"
+        with WorkspaceStore(workspace) as initial:
+            _, _, chain_id = _setup_store_hierarchy(initial)
+        result = RunResult(Predictions(), {}, _workspace_path=workspace)
+        assert not hasattr(result, "_runner")
+        opened = []
 
-        store = _make_store(tmp_path)
-        _add_predictions_and_flush(store, n=3)
-        store.close()
+        def export_chain(store, requested, output, *, format):
+            assert requested == chain_id
+            assert store._conn is not None
+            opened.append(store)
+            if len(opened) == 1:
+                raise ValueError("invalid chain")
+            return output
 
-        mock_runner = Mock()
-        mock_runner.workspace_path = tmp_path / "workspace"
-        mock_runner.close = Mock()
+        monkeypatch.setattr(WorkspaceStore, "export_chain", export_chain)
+        output = tmp_path / "model.n4a"
+        with pytest.raises(ValueError, match="invalid chain"):
+            result.export(output, chain_id=chain_id)
+        assert opened[0]._conn is None
+        result.close()
+        assert result.artifacts_path == workspace
+        assert result.export(output, chain_id=chain_id) == output
+        assert opened[1] is not opened[0]
+        assert opened[1]._conn is None
 
-        result = RunResult(
-            predictions=Predictions(),
-            per_dataset={},
-            _runner=mock_runner,
-            _owns_runner=True,
-            _workspace_path=mock_runner.workspace_path,
-        )
+    def test_context_cleans_only_temporary_exports(self, tmp_path: Path) -> None:
+        saved = tmp_path / "saved"
+        saved.mkdir()
+        directory = TemporaryDirectory(dir=tmp_path)
+        temporary = Path(directory.name)
+        with RunResult(Predictions(), {}, _dagml_results_dir=temporary, _dagml_export_directory=directory) as result:
+            assert temporary.is_dir()
+        result.close()
+        assert not temporary.exists()
+        assert result._dagml_results_dir is None
 
-        result.detach()
-
-        assert result._runner is None
-        mock_runner.close.assert_called_once()
-
-    def test_detach_preserves_workspace_path(self, tmp_path: Path) -> None:
-        """After detach(), workspace_path is still accessible."""
-        from nirs4all.api.result import RunResult
-
-        ws = tmp_path / "workspace"
-        mock_runner = Mock()
-        mock_runner.workspace_path = ws
-        mock_runner.close = Mock()
-
-        result = RunResult(
-            predictions=Predictions(),
-            per_dataset={},
-            _runner=mock_runner,
-            _owns_runner=True,
-            _workspace_path=ws,
-        )
-
-        result.detach()
-
-        assert result.artifacts_path == ws
-
-    def test_detach_is_noop_for_session_results(self) -> None:
-        """Detach is a no-op when _owns_runner is False (session mode)."""
-        from nirs4all.api.result import RunResult
-
-        mock_runner = Mock()
-        mock_runner.close = Mock()
-
-        result = RunResult(
-            predictions=Predictions(),
-            per_dataset={},
-            _runner=mock_runner,
-            _owns_runner=False,
-        )
-
-        result.detach()
-
-        # Runner should NOT be closed for session-owned results
-        mock_runner.close.assert_not_called()
-        assert result._runner is mock_runner
-
-    def test_close_after_detach_is_noop(self, tmp_path: Path) -> None:
-        """close() after detach() does not raise or double-close."""
-        from nirs4all.api.result import RunResult
-
-        mock_runner = Mock()
-        mock_runner.workspace_path = tmp_path / "workspace"
-        mock_runner.close = Mock()
-
-        result = RunResult(
-            predictions=Predictions(),
-            per_dataset={},
-            _runner=mock_runner,
-            _owns_runner=True,
-            _workspace_path=mock_runner.workspace_path,
-        )
-
-        result.detach()
-        result.close()  # Should be a no-op (_runner is None)
-
-        # close was called exactly once (by detach), not twice
-        mock_runner.close.assert_called_once()
-
-    def test_export_works_after_detach(self, tmp_path: Path) -> None:
-        """export() works in detached mode by re-opening the store."""
-        from nirs4all.api.result import RunResult
-
-        store = _make_store(tmp_path)
-        preds = _add_predictions_and_flush(store, n=3)
-
-        mock_runner = Mock()
-        mock_runner.workspace_path = tmp_path / "workspace"
-        mock_runner.close = Mock()
-
-        result = RunResult(
-            predictions=preds,
-            per_dataset={},
-            _runner=mock_runner,
-            _owns_runner=True,
-            _workspace_path=tmp_path / "workspace",
-        )
-        store.close()
-        result.detach()
-
-        # The RunResult is now detached. Export should still work by
-        # re-opening the store. We test that it doesn't raise.
-        # (Actual n4a export needs a valid chain_id and artifacts, which
-        # is an integration concern. Here we verify the store re-opening
-        # mechanism doesn't crash.)
-        assert result.artifacts_path == tmp_path / "workspace"
+        with RunResult(Predictions(), {}, _dagml_results_dir=saved) as durable:
+            assert durable._dagml_results_dir == saved
+        assert saved.is_dir()
+        assert durable._dagml_results_dir == saved
 
 
 # ===========================================================================

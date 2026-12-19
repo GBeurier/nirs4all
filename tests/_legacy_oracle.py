@@ -656,16 +656,12 @@ def run(
         result = RunResult(
             predictions=all_predictions,
             per_dataset=all_per_dataset,
-            _runner=runner,
-            _owns_runner=session is None,
             _workspace_path=runner.workspace_path,
             _per_model_selections=per_model_selections,
         )
 
-        # For non-session runs, detach from the runner immediately to release
-        # the DB connection.  Export operations will re-open the store on demand.
         if session is None:
-            result.detach()
+            runner.close()
 
         return result
 
@@ -1177,7 +1173,6 @@ def session(**options: Any):
 def retrain(path: str, data: Any) -> RunResult:
     from nirs4all.pipeline.bundle import BundleLoader
 
-    runner = PipelineRunner(verbose=0, save_artifacts=True)
-    with BundleLoader(path) as source:
-        predictions, per_dataset = runner.retrain(source=source, dataset=data, mode="full", dataset_name="retrain", verbose=0)
-    return RunResult(predictions=predictions, per_dataset=per_dataset, _runner=runner, _owns_runner=True)
+    with session(verbose=0, save_artifacts=True) as owned, BundleLoader(path) as source:
+        predictions, per_dataset = owned.runner.retrain(source=source, dataset=data, mode="full", dataset_name="retrain", verbose=0)
+        return RunResult(predictions=predictions, per_dataset=per_dataset, _workspace_path=owned.runner.workspace_path)

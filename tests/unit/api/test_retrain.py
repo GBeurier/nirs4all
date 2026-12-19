@@ -292,7 +292,7 @@ def test_session_refuses_before_constructing_runner_or_reading_training_state(
         session.retrain(_MustNotBeTouched(), mode="finetune")
 
     assert caught.value.unsupported_capability == "native_finetune_retrain"
-    assert session._runner is None
+    assert not hasattr(session, "_runner")
 
 
 def test_general_session_refuses_native_v3_refit_before_reading_state() -> None:
@@ -300,7 +300,7 @@ def test_general_session_refuses_native_v3_refit_before_reading_state() -> None:
     with pytest.raises(RtError) as caught:
         session.retrain(_MustNotBeTouched(), engine="native")
     assert caught.value.unsupported_capability == "native_refit_session"
-    assert session._runner is None
+    assert not hasattr(session, "_runner")
 
 
 @pytest.mark.parametrize("mode", ["full", "transfer"])
@@ -332,7 +332,7 @@ def test_public_retrain_refuses_native_session_sharing_before_runner(
         retrain(_MustNotBeTouched(), _MustNotBeTouched(), session=session)
 
     assert caught.value.unsupported_capability == "native_retrain_session"
-    assert session._runner is None
+    assert not hasattr(session, "_runner")
 
 
 @pytest.mark.parametrize("engine", [None, "dag-ml", "legacy"])

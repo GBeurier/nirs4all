@@ -146,7 +146,7 @@ def test_dagml_export_model_rejects_source_before_legacy_refit(tmp_path: Path, m
     with pytest.raises(NotImplementedError, match="export_model does not support an explicit source") as excinfo:
         result.export_model(tmp_path / "model.joblib", source={"prediction_id": "p0"})
 
-    assert result._dagml_legacy_result is None  # noqa: SLF001 -- no legacy refit was triggered
+    assert not hasattr(result, "_dagml_legacy_result")
     assert RtError.invalid_request(excinfo.value, verb="export").to_dict()["cause"] == "invalid_request"
 
 

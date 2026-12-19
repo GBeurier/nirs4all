@@ -62,7 +62,7 @@ def test_session_workspace_configuration_participates_without_creating_runner(tm
 
     with Session(workspace_path=tmp_path, verbose=0) as session:
         assert select_run_engine(None, *portable_request(), session=session) == "dag-ml"
-        assert session._runner is None
+        assert not hasattr(session, "_runner")
 
 
 @pytest.mark.parametrize("owner", ["native", "dag-ml"])

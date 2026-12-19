@@ -223,17 +223,6 @@ class NativeMethodsRunResult(RunResult):
             raise DagMLNativeCoverageError("strict terminal Methods result did not expose a structured prediction snapshot")
         return prediction
 
-    def detach(self) -> None:
-        """Release legacy and strict native runtime resources deterministically."""
-
-        witness = cast(_LiveMethodsWitness | _LiveMethodsTerminalWitness | None, getattr(self, "_live_witness", None))
-        if isinstance(witness, (_LiveMethodsWitness, _LiveMethodsTerminalWitness)) and type(witness) in {
-            _LiveMethodsWitness,
-            _LiveMethodsTerminalWitness,
-        }:
-            witness.detach()
-        super().detach()
-
     def close(self) -> None:
         """Close ordinary result resources and detach the strict native facade."""
 

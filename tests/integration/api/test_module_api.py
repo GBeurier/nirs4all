@@ -328,9 +328,8 @@ class TestSessionContextManager:
         import nirs4all
 
         with nirs4all.session(verbose=0) as session:
-            with pytest.raises(RuntimeError, match="retired"):
-                _ = session.runner
-            assert session._runner is None
+            assert not hasattr(session, "runner")
+            assert not hasattr(session, "_runner")
 
     def test_session_cleanup_on_exit(self):
         import nirs4all
@@ -338,7 +337,7 @@ class TestSessionContextManager:
         with nirs4all.session(verbose=0) as session:
             assert session.status == "initialized"
         assert session.status == "closed"
-        assert session._runner is None
+        assert not hasattr(session, "_runner")
 
 
 class TestResultClasses:

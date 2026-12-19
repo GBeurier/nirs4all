@@ -60,7 +60,7 @@ def test_general_session_preserves_workspace_predictions_and_captured_export(tmp
         first = session.run(data, project="acceptance")
         second = session.run(data, project="acceptance")
         assert session.execution_engine == "dag-ml"
-        assert session._runner is None
+        assert not hasattr(session, "_runner")
         assert len(session.history) == 2
         assert session.workspace_path == tmp_path
         assert first.artifacts_path == second.artifacts_path == tmp_path

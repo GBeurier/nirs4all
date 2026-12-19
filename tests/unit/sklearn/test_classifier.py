@@ -153,7 +153,6 @@ class TestNIRSPipelineClassifierFromResult:
         with patch.object(NIRSPipelineClassifier, '_from_bundle_internal_classifier', return_value=instance):
             mock_result = Mock()
             mock_result.best = {"model_name": "RandomForestClassifier", "classes": [0, 1]}
-            mock_result._runner = Mock()
             mock_result.final = None
 
             def mock_export(path, source=None):
@@ -174,7 +173,6 @@ class TestNIRSPipelineClassifierFromResult:
         with patch.object(NIRSPipelineClassifier, '_from_bundle_internal_classifier', return_value=instance):
             mock_result = Mock()
             mock_result.best = {"model_name": "SVC", "classes": [0, 1, 2]}
-            mock_result._runner = Mock()
             mock_result.final = None
 
             def mock_export(path, source=None):

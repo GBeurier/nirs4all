@@ -29,7 +29,7 @@ def test_default_dagml_bundle_export_refuses_without_materializing_legacy(tmp_pa
         result.export(tmp_path / "model.n4a")
 
     assert caught.value.unsupported_capability == "dagml_native_export"
-    assert result._dagml_legacy_result is None  # noqa: SLF001
+    assert not hasattr(result, "_dagml_legacy_result")
 
 
 def test_default_dagml_model_export_refuses_without_materializing_legacy(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -41,7 +41,7 @@ def test_default_dagml_model_export_refuses_without_materializing_legacy(tmp_pat
         result.export_model(tmp_path / "model.joblib")
 
     assert caught.value.unsupported_capability == "dagml_native_export"
-    assert result._dagml_legacy_result is None  # noqa: SLF001
+    assert not hasattr(result, "_dagml_legacy_result")
 
 
 def test_legacy_refit_rejects_the_retired_opt_in(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

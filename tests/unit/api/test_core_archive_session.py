@@ -177,7 +177,7 @@ def test_load_session_preserves_explicit_methods_runtime(tmp_path: Path, monkeyp
     monkeypatch.setattr(core_archive_replay, "validate_core_methods_archive_v2", validate)
     with load_session(path, methods_library_path=expected.methods_library_path) as loaded:
         assert loaded._core_archive_validation == expected
-        assert loaded._runner is None
+        assert not hasattr(loaded, "_runner")
     assert observed == [(path, expected.methods_library_path)]
 
 
@@ -259,7 +259,7 @@ def test_load_v2_session_validates_core_and_predicts_without_runner(
     assert result.metadata["engine"] == "core-native"
     assert second.metadata["sample_ids"] == ["sample.two", "sample.three"]
     assert session.is_trained
-    assert session._runner is None
+    assert not hasattr(session, "_runner")
     assert observed["reads"] == 1
     assert observed["read_input"] is session._n4a_source.native_package
     assert len(observed["replays"]) == 2
@@ -281,7 +281,7 @@ def test_load_v2_session_validates_core_and_predicts_without_runner(
         session.retrain(object(), engine="legacy")
     assert caught.value.cause == "unsupported_capability"
     assert caught.value.unsupported_capability == "core_archive_v2_prediction_only"
-    assert session._runner is None
+    assert not hasattr(session, "_runner")
     session.close()
     session.close()
     assert session.status == "closed"
@@ -401,7 +401,7 @@ def test_native_session_run_owns_one_validated_archive_and_releases_handles(
     assert first is results[0]
     assert first.detach_calls == 1
     assert first_archive is not None and first_archive.is_file()
-    assert native._runner is None
+    assert not hasattr(native, "_runner")
     assert observed["reads"] == 1
     native.predict(prediction, methods_library_path="/opt/lib/libn4m.so")
     native.predict(prediction, engine="native", methods_library_path="/opt/lib/libn4m.so")
@@ -412,7 +412,7 @@ def test_native_session_run_owns_one_validated_archive_and_releases_handles(
     assert first.detach_calls == 1
     with load_session(saved) as resumed:
         resumed.predict(prediction, methods_library_path="/opt/lib/libn4m.so")
-        assert resumed._runner is None
+        assert not hasattr(resumed, "_runner")
     assert observed["reads"] == 3
     assert observed["replays"] == 3
     assert len(observed["run_options"]) == 1
@@ -436,18 +436,15 @@ def test_native_session_run_owns_one_validated_archive_and_releases_handles(
     assert native._core_archive_validation is None
 
 
-@pytest.mark.parametrize("legacy_owner", ["bundle", "runner", "result"])
+@pytest.mark.parametrize("legacy_owner", ["bundle", "result"])
 def test_native_run_refuses_every_legacy_session_owner(legacy_owner: str) -> None:
     session = Session(pipeline=["native-step"])
     if legacy_owner == "bundle":
         session._bundle_path = Path("legacy.n4a")
-    elif legacy_owner == "runner":
-        session._runner = object()  # type: ignore[assignment]
     else:
         session._last_result = object()  # type: ignore[assignment]
 
-    owner_message = "PipelineRunner" if legacy_owner == "runner" else legacy_owner
-    with pytest.raises(RtError, match=rf"already owns a legacy {owner_message}") as caught:
+    with pytest.raises(RtError, match=rf"already owns a legacy {legacy_owner}") as caught:
         session.run({}, engine="native")
 
     assert caught.value.verb == "run"
@@ -455,32 +452,28 @@ def test_native_run_refuses_every_legacy_session_owner(legacy_owner: str) -> Non
     assert caught.value.unsupported_capability == "legacy_session_native_engine"
 
 
-def test_native_session_refuses_runner_and_all_explicit_legacy_top_level_paths() -> None:
+def test_native_session_refuses_all_explicit_legacy_top_level_paths() -> None:
     session = Session()
     session._core_archive_path = Path("native.n4a")
 
     legacy_calls = [
-        lambda: session.runner,
         lambda: nirs4all.run(object(), object(), engine="legacy", session=session),  # type: ignore[arg-type]
         lambda: nirs4all.predict(session=session, engine="legacy"),
         lambda: nirs4all.retrain(object(), object(), engine="legacy", session=session),  # type: ignore[arg-type]
         lambda: nirs4all.explain(object(), object(), engine="legacy", session=session),  # type: ignore[arg-type]
     ]
-    with pytest.raises(RuntimeError, match="retired"):
-        legacy_calls[0]()
-    for legacy_call in legacy_calls[1:]:
+    for legacy_call in legacy_calls:
         with pytest.raises(ValueError, match="retired"):
             legacy_call()
-    assert session._runner is None
+    assert not hasattr(session, "_runner")
 
 
-def test_retired_session_does_not_expose_a_cached_runner() -> None:
-    with pytest.raises(ValueError,match="retired"):
+def test_session_has_no_runner_api() -> None:
+    with pytest.raises(ValueError, match="retired"):
         Session(engine="legacy")
-    session=Session()
-    session._runner=object()
-    with pytest.raises(RuntimeError,match="retired"):
-        _=session.runner
+    session = Session()
+    assert not hasattr(session, "runner")
+    assert not hasattr(session, "_runner")
 
 
 def test_session_close_detaches_an_owned_native_result_once() -> None:
@@ -508,8 +501,7 @@ def test_session_close_detaches_an_owned_native_result_once() -> None:
 
     assert training_result.detach_calls == 1
     assert session.status == "closed"
-    with pytest.raises(SessionClosedError, match="Session is closed"):
-        session.runner
+    assert not hasattr(session, "runner")
     with pytest.raises(SessionClosedError, match="Session is closed"):
         session.run({})
     with pytest.raises(SessionClosedError, match="Session is closed"):
@@ -643,7 +635,7 @@ def test_v2_session_closes_reloads_and_keeps_held_source_after_path_replacement(
     with pytest.raises(ValueError, match="re-export"):
         load_session(path)
     assert observed == {"reads": 2, "replays": 3}
-    assert resumed._runner is None
+    assert not hasattr(resumed, "_runner")
     resumed.close()
     with pytest.raises(SessionClosedError):
         resumed.predict({"X": [[1.0, 2.0]], "sample_ids": ["sample.one"]})

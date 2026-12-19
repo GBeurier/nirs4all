@@ -1,6 +1,6 @@
 """Regression coverage for CV-selected refit accessors and export (API-01)."""
 
-from unittest.mock import Mock
+from unittest.mock import patch
 
 import numpy as np
 import pytest
@@ -24,15 +24,15 @@ def test_refit_accessors_and_export_share_cv_selected_model(tmp_path, per_datase
         finals.add_prediction(dataset_name="data", model_name=name, fold_id="final", partition="test", metric="rmse", val_score=val_score, test_score=test_score)
     if not per_dataset:
         cv.extend_from_list(finals.iter_entries())
-    runner = Mock()
-    runner.export.return_value = tmp_path / "model.n4a"
-    result = RunResult(cv, {"data": {"run_predictions": finals}} if per_dataset else {}, _runner=runner, _owns_runner=False)
+    result = RunResult(cv, {"data": {"run_predictions": finals}} if per_dataset else {}, _workspace_path=tmp_path)
     assert result.best["model_name"] == "selected"
     assert result.final["model_name"] == "selected"
     assert result.final_score == 0.8
     assert result.best_score == 0.8
-    result.export(tmp_path / "model.n4a")
-    assert runner.export.call_args.kwargs["source"]["model_name"] == "selected"
+    output = tmp_path / "model.n4a"
+    with patch("nirs4all.pipeline.bundle.BundleGenerator.export", return_value=output) as export:
+        assert result.export(output) == output
+    assert export.call_args.kwargs["source"]["model_name"] == "selected"
     models = result.models
     assert set(models) == {"first", "selected"}
     for name in models:

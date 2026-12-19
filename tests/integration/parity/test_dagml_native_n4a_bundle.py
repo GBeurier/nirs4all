@@ -145,7 +145,7 @@ def test_native_n4a_export_exact_and_no_warning(tmp_path: Path) -> None:
     assert returned == out and out.exists()
 
     # No legacy bridge was materialized — the export was purely native (no on-demand legacy refit).
-    assert result._dagml_legacy_result is None  # noqa: SLF001
+    assert not hasattr(result, "_dagml_legacy_result")
 
     actual = np.asarray(BundleLoader(out).predict(_refit_x("regression")), dtype=float).ravel()
     expected = _final_test_pred(result)
@@ -190,7 +190,7 @@ def test_native_n4a_export_never_refits_on_legacy(tmp_path: Path, monkeypatch: p
     out = tmp_path / "model_poisoned.n4a"
     returned = result.export(out)  # must NOT raise _LegacyEngineTouched
     assert returned == out and out.exists()
-    assert result._dagml_legacy_result is None  # noqa: SLF001 -- the bridge was never materialized
+    assert not hasattr(result, "_dagml_legacy_result")
 
     actual = np.asarray(BundleLoader(out).predict(_refit_x("regression")), dtype=float).ravel()
     assert np.allclose(actual, _final_test_pred(result), atol=1e-6)
@@ -215,7 +215,7 @@ def test_native_n4a_export_applies_y_inverse(tmp_path: Path) -> None:
 
     out = tmp_path / "model_yproc.n4a"
     result.export(out)
-    assert result._dagml_legacy_result is None  # noqa: SLF001 -- native, not the bridge
+    assert not hasattr(result, "_dagml_legacy_result")
 
     actual = np.asarray(BundleLoader(out).predict(_refit_x("regression")), dtype=float).ravel()
     assert np.allclose(actual, _final_test_pred(result), atol=1e-6), "the y inverse round-trips through the bundle"
@@ -241,18 +241,27 @@ def test_no_native_dir_n4a_persists_capture_without_legacy_refit(
     assert result._dagml_results_dir is None  # noqa: SLF001 -- no native dir was written
 
     _poison_legacy_run(monkeypatch)
+    monkeypatch.setattr(PLSRegression, "fit", lambda *args, **kwargs: pytest.fail("export cannot fit"))
     out = tmp_path / "model_memory_capture.n4a"
     returned = result.export(out)
     assert returned == out and out.exists()
     assert result._dagml_results_dir is not None  # noqa: SLF001 -- materialized only when export was requested
     native_results_dir = result._dagml_results_dir  # noqa: SLF001
-    assert result._dagml_legacy_result is None  # noqa: SLF001
+    assert not hasattr(result, "_dagml_legacy_result")
 
     actual = np.asarray(BundleLoader(out).predict(_refit_x("regression")), dtype=float).ravel()
     assert np.allclose(actual, _final_test_pred(result), atol=1e-6)
 
-    result.close()
+    result.detach()
     assert not native_results_dir.exists(), "the on-demand native-results directory is result-owned"
+    assert result._dagml_results_dir is None
+    second = result.export(tmp_path / "after_detach.n4a")
+    replay = np.asarray(BundleLoader(second).predict(_refit_x("regression")), dtype=float).ravel()
+    np.testing.assert_array_equal(replay, actual)
+    recreated = result._dagml_results_dir
+    assert recreated is not None and recreated.is_dir()
+    result.close()
+    assert not recreated.exists()
 
 
 # ---------------------------------------------------------------------------
@@ -292,7 +301,7 @@ def test_branch_fusion_n4a_export_never_refits_on_legacy(tmp_path: Path, monkeyp
     out = tmp_path / "model_branch_fusion.n4a"
     returned = result.export(out)
     assert returned == out and out.exists()
-    assert result._dagml_legacy_result is None  # noqa: SLF001 -- the bridge was never materialized
+    assert not hasattr(result, "_dagml_legacy_result")
 
     actual = np.asarray(BundleLoader(out).predict(_refit_x("regression")), dtype=float).ravel()
     y_true = _refit_y("regression")
@@ -353,7 +362,7 @@ def test_by_source_fusion_n4a_export_never_refits_on_legacy(tmp_path: Path, monk
     out = tmp_path / "model_by_source_fusion.n4a"
     returned = result.export(out)
     assert returned == out and out.exists()
-    assert result._dagml_legacy_result is None  # noqa: SLF001 -- the bridge was never materialized
+    assert not hasattr(result, "_dagml_legacy_result")
 
     actual = np.asarray(BundleLoader(out).predict(_refit_x("multi")), dtype=float).ravel()
     y_true = _refit_y("multi")
@@ -414,7 +423,7 @@ def test_branch_stacking_n4a_export_never_refits_on_legacy(tmp_path: Path, monke
     out = tmp_path / "model_branch_stacking.n4a"
     returned = result.export(out)
     assert returned == out and out.exists()
-    assert result._dagml_legacy_result is None  # noqa: SLF001 -- the bridge was never materialized
+    assert not hasattr(result, "_dagml_legacy_result")
 
     actual = np.asarray(BundleLoader(out).predict(_refit_x("regression")), dtype=float).ravel()
     y_true = _refit_y("regression")
@@ -451,4 +460,4 @@ def test_n4a_py_format_refuses_without_legacy_refit(tmp_path: Path, monkeypatch:
         result.export(out, format="n4a.py")
     _assert_export_refusal(excinfo)
     assert not out.exists()
-    assert result._dagml_legacy_result is None  # noqa: SLF001
+    assert not hasattr(result, "_dagml_legacy_result")

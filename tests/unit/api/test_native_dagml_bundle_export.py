@@ -33,4 +33,4 @@ def test_dagml_result_exports_captured_refit_without_legacy_run(tmp_path, monkey
     bundle = result.export(tmp_path / "captured.n4a")
     x_test = np.asarray([[0.5, 1.0]])
     assert np.allclose(BundleLoader(bundle).predict(x_test), estimator.predict(x_test))
-    assert result._dagml_legacy_result is None  # noqa: SLF001
+    assert not hasattr(result, "_dagml_legacy_result")

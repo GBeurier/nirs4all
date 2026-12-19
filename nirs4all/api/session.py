@@ -29,9 +29,7 @@ from typing import TYPE_CHECKING, Any, cast
 from nirs4all.pipeline.dagml.host_container import N4aSource, open_n4a_source
 
 if TYPE_CHECKING:
-    from typing import Never
-
-    from nirs4all.api.result import PredictResult, RunResult, _WorkspaceResources
+    from nirs4all.api.result import PredictResult, RunResult
     from nirs4all.pipeline.bundle import BundleLoader
     from nirs4all.pipeline.dagml.core_archive_replay import CoreArchiveValidation
 
@@ -264,7 +262,6 @@ class Session:
         self._pipeline = pipeline
         self._name = name or "Session"
         self._runner_kwargs = runner_kwargs
-        self._runner: _WorkspaceResources | None = None
         self._status = "initialized"
         self._last_result: RunResult | None = None
         self._run_history: list[dict[str, Any]] = []
@@ -312,21 +309,9 @@ class Session:
         )
 
     @property
-    def runner(self) -> "Never":
-        """The historical runner is unavailable on public sessions."""
-        self._ensure_open()
-        raise RuntimeError("PipelineRunner is retired. Use session.run() or session.predict().")
-
-    @property
     def workspace_path(self) -> Path | None:
-        """Get the workspace path from the runner.
-
-        Returns:
-            Path to the workspace directory, or None if runner not created.
-        """
-        if self._runner is not None:
-            return getattr(self._runner, 'workspace_path', None)
-        return self._runner_kwargs.get('workspace_path')
+        """Return the configured workspace or the path recorded by the last run."""
+        return self._runner_kwargs.get("workspace_path")
 
     @property
     def history(self) -> list[dict[str, Any]]:
@@ -335,14 +320,14 @@ class Session:
 
     @property
     def execution_engine(self) -> str | None:
-        """Return the existing execution owner without allocating a runner."""
+        """Return the execution owner of the current session state."""
         if self._has_native_state():
             return "native"
         if self._general_archive_path is not None:
             return "dag-ml"
         if self._last_result is not None and self._last_result.execution_engine == "dag-ml":
             return "dag-ml"
-        if self._runner is not None or self._bundle_path is not None:
+        if self._bundle_path is not None:
             return "legacy"
         return None
 
@@ -368,8 +353,6 @@ class Session:
         legacy_owner = None
         if self._bundle_path is not None:
             legacy_owner = "bundle"
-        elif self._runner is not None:
-            legacy_owner = "PipelineRunner"
         elif self._last_result is not None and not isinstance(
             self._last_result, NativeMethodsArchiveRunResult
         ):
@@ -499,7 +482,7 @@ class Session:
                 - Numpy arrays: (X, y)
                 - Dict: {"X": X, "y": y}
             plots_visible: Whether to show plots during training.
-            **kwargs: Additional arguments passed to runner.run().
+            **kwargs: Additional arguments passed to the run API.
 
         Returns:
             RunResult with predictions and metrics.
@@ -677,10 +660,7 @@ class Session:
                 unsupported_capability="core_archive_v2_prediction_only",
             )
 
-        # Decide the ADR-24 lane before inspecting source state, materializing
-        # data, or constructing the historical PipelineRunner.  A stateful
-        # Session can invoke the native adapter, but cannot share its legacy
-        # runner with that adapter.
+        # Choose the retrain lane before inspecting source state or materializing data.
         from nirs4all.api.retrain import retrain as retrain_api
         from nirs4all.api.retrain import retrain_preflight
 
@@ -722,8 +702,6 @@ class Session:
         else:
             raise ValueError("No trained model available for retraining.")
 
-        # Only the explicit rollback lane shares this Session's runner. Native
-        # replay remains independent and reaches the real DAG-ML adapter.
         result = cast(
             "RunResult",
             retrain_api(
@@ -778,7 +756,7 @@ class Session:
         """Clean up session resources.
 
         Called automatically when exiting a context manager block.
-        Closes result-owned native handles and the shared runner, drops the
+        Closes result-owned native handles, drops the
         validated Archive V2 contract cache, and terminally closes the
         session. Calling this method more than once is safe.
         """
@@ -787,9 +765,6 @@ class Session:
         if self._last_result is not None:
             with suppress(Exception):
                 self._last_result.close()
-        if self._runner is not None:
-            with suppress(Exception):
-                self._runner.close()
         if self._native_archive_directory is not None:
             with suppress(Exception):
                 self._native_archive_directory.cleanup()
@@ -799,7 +774,6 @@ class Session:
             self._n4a_source.close()
         self._bundle_loader = None
         self._n4a_source = None
-        self._runner = None
         self._native_archive_directory = None
         self._core_archive_path = None
         self._core_archive_validation = None
@@ -824,9 +798,7 @@ class Session:
             return f"Session(name='{self._name}', status='closed')"
         if self._pipeline is not None:
             return f"Session(name='{self._name}', status='{self._status}', steps={len(self._pipeline)})"
-        else:
-            status = "active" if self._runner is not None else "idle"
-            return f"Session({status}, kwargs={list(self._runner_kwargs.keys())})"
+        return f"Session(idle, kwargs={list(self._runner_kwargs.keys())})"
 
 
 def _validated_core_archive(
@@ -968,31 +940,3 @@ def session(
         yield s
     finally:
         s.close()
-
-
-def _relation_metadata_from_session_prediction(predictions: Any, runner: object) -> dict[str, Any]:
-    metadata: dict[str, Any] = {}
-    if hasattr(predictions, "filter_predictions"):
-        try:
-            rows = predictions.filter_predictions(load_arrays=False)
-        except Exception:
-            rows = []
-        for row in rows:
-            row_meta = row.get("metadata") if isinstance(row, Mapping) else None
-            if not isinstance(row_meta, Mapping):
-                continue
-            for key in ("relation_replay_manifest", "relation_materialization_manifest", "feature_lineage", "lineage_warning", "explanation_level"):
-                value = row_meta.get(key)
-                if isinstance(value, Mapping):
-                    metadata.setdefault(key, dict(value))
-                elif value is not None:
-                    metadata.setdefault(key, value)
-
-    predictor = getattr(runner, "predictor", None)
-    resolved = getattr(predictor, "_resolved", None)
-    manifest = getattr(resolved, "manifest", None)
-    if isinstance(manifest, Mapping):
-        relation = manifest.get("relation_replay_manifest")
-        if isinstance(relation, Mapping):
-            metadata.setdefault("relation_replay_manifest", dict(relation))
-    return metadata

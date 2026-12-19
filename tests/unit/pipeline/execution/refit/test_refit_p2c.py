@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from pathlib import Path
 from typing import Any
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 import numpy as np
 import pytest
@@ -512,7 +512,7 @@ class TestRunResultRefitProperties:
         result = self._make_run_result(include_refit=False)
         assert result.models == {}
 
-    def test_export_prefers_refit_entry(self):
+    def test_export_prefers_refit_entry(self, tmp_path):
         """RunResult.export() prefers the refit entry as default source."""
         from nirs4all.api.result import RunResult
 
@@ -534,15 +534,11 @@ class TestRunResultRefitProperties:
             refit_context="standalone",
         )
 
-        runner = MagicMock()
-        runner.export.return_value = Path("model.n4a")
-
-        result = RunResult(predictions=preds, per_dataset={}, _runner=runner)
-        result.export("model.n4a")
-
-        # The export call should use the refit entry
-        call_kwargs = runner.export.call_args[1]
-        assert call_kwargs["source"]["fold_id"] == "final"
+        result = RunResult(predictions=preds, per_dataset={}, _workspace_path=tmp_path)
+        output = tmp_path / "model.n4a"
+        with patch("nirs4all.pipeline.bundle.BundleGenerator.export", return_value=output) as export:
+            assert result.export(output) == output
+        assert export.call_args.kwargs["source"]["fold_id"] == "final"
 
 # =========================================================================
 # Task 2.8: Bundle export/replay for single refit model

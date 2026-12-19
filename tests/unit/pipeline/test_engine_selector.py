@@ -137,7 +137,7 @@ def test_portable_run_and_session_select_native_without_pipeline_runner(
 
     session = Session(pipeline=pipeline)
     assert session.run(dataset) is sentinel
-    assert session._runner is None
+    assert not hasattr(session, "_runner")
     assert calls == [(pipeline, dataset, None), (pipeline, dataset, session)]
 
 
@@ -190,4 +190,4 @@ def test_legacy_session_prediction_requires_explicit_selector_before_runner(monk
     with pytest.raises(RtError) as caught:
         session.predict(object())
     assert caught.value.unsupported_capability == "legacy_archive_conversion_required"
-    assert session._runner is None
+    assert not hasattr(session, "_runner")

@@ -83,7 +83,6 @@ class NIRSPipeline:
         """Private constructor - use from_result() or from_bundle() instead."""
         # Core state
         self._bundle_loader: BundleLoader | None = None
-        self._runner: Any | None = None
         self._prediction_source: dict[str, Any] | None = None
         self._is_fitted: bool = False
         self._fold: int = fold
@@ -167,7 +166,6 @@ class NIRSPipeline:
 
         # Create instance from bundle
         instance = cls._from_bundle_internal(bundle_path, fold=fold)
-        instance._runner = result._runner
         instance._prediction_source = source
         instance._export_directory = export_directory
 
