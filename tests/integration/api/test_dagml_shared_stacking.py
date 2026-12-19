@@ -6,6 +6,8 @@ from sklearn.linear_model import Ridge
 from sklearn.model_selection import KFold
 from sklearn.preprocessing import StandardScaler
 
+from tests._runner_guard import forbid_pipeline_runner
+
 
 def test_shared_stacking_prefix_equals_explicit_branch_prefixes(monkeypatch):
     import nirs4all
@@ -27,7 +29,7 @@ def test_shared_stacking_prefix_equals_explicit_branch_prefixes(monkeypatch):
         return original_fit(estimator, values, *args, **kwargs)
 
     monkeypatch.setattr(StandardScaler, "fit", fit)
-    monkeypatch.setattr("nirs4all.pipeline.PipelineRunner.run", lambda *args, **kwargs: pytest.fail("legacy execution"))
+    forbid_pipeline_runner(monkeypatch)
     shared = nirs4all.run(
         [StandardScaler(), split, {"branch": [[Ridge(1)], [Ridge(2)]]}, {"merge": "predictions"}, Ridge(0.1)],
         (X, y), save_artifacts=False,

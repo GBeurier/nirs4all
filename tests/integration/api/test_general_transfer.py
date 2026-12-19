@@ -14,6 +14,7 @@ from sklearn.preprocessing import MinMaxScaler, StandardScaler
 import nirs4all
 from nirs4all.pipeline.dagml.general_archive import load_general_archive
 from nirs4all.pipeline.dagml.host_container import open_n4a_source
+from tests._runner_guard import forbid_pipeline_runner
 
 
 @pytest.mark.parametrize("source_kind,sweep", [("prediction", False), ("bundle", False), ("prediction", True), ("bundle", True)])
@@ -44,7 +45,7 @@ def test_transfer_freezes_preprocessing_and_replays_without_fit(tmp_path, monkey
 
         monkeypatch.setattr(StandardScaler, "fit", forbid_fit)
         monkeypatch.setattr(MinMaxScaler, "fit", forbid_fit)
-        monkeypatch.setattr("nirs4all.pipeline.PipelineRunner", forbid_fit)
+        forbid_pipeline_runner(monkeypatch)
         with nirs4all.retrain(source, (new_x, new_y), mode="transfer", new_model=new_model,
                              verbose=0, save_charts=False, save_artifacts=False, results_path=tmp_path / "new") as result:
             assert result.execution_engine == "dag-ml"

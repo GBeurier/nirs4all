@@ -20,6 +20,7 @@ from sklearn.preprocessing import StandardScaler
 import nirs4all
 from nirs4all.operators.models.multimodal import MultimodalClassifier, MultimodalRegressor, TensorPCA
 from nirs4all.pipeline.dagml.multimodal_tuning import MultimodalTuningStopped
+from tests._runner_guard import forbid_pipeline_runner
 from tests.integration.api.test_multimodal_dagml import _cohort, _model
 from tests.integration.api.test_multimodal_late_fusion import _pipeline as _late_pipeline
 
@@ -208,7 +209,7 @@ def test_partial_target_archive_replays_new_ids_without_fitting(monkeypatch: pyt
     for estimator in (MultimodalRegressor, TensorPCA, Ridge, StandardScaler):
         monkeypatch.setattr(estimator, "fit", forbidden)
     monkeypatch.setattr(ColumnTransformer, "fit_transform", forbidden)
-    monkeypatch.setattr("nirs4all.pipeline.PipelineRunner.run", forbidden)
+    forbid_pipeline_runner(monkeypatch)
     replay = nirs4all.predict(archive, prediction)
     assert replay.y_pred.shape == (len(prediction), 2)
     np.testing.assert_allclose(replay.y_pred, expected, atol=1e-10, rtol=1e-10)

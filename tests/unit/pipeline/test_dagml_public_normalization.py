@@ -10,6 +10,7 @@ from sklearn.model_selection import KFold, StratifiedKFold
 from sklearn.preprocessing import StandardScaler
 
 from nirs4all.pipeline.dagml.public_normalization import normalize_model_steps
+from tests._runner_guard import forbid_pipeline_runner
 
 
 @pytest.mark.parametrize("model", [Ridge(), LogisticRegression(), PLSRegression(2), Ridge])
@@ -56,12 +57,8 @@ def test_separation_branch_only_normalizes_executable_body(selector):
 @pytest.mark.parametrize("classification", [False, True])
 def test_normalized_shorthand_executes_real_dag_without_legacy(classification, monkeypatch, tmp_path):
     import nirs4all
-    from nirs4all.pipeline.runner import PipelineRunner
 
-    def forbidden(*args, **kwargs):
-        raise AssertionError("implicit legacy execution")
-
-    monkeypatch.setattr(PipelineRunner, "run", forbidden)
+    forbid_pipeline_runner(monkeypatch)
     rng = np.random.default_rng(314159)
     X = rng.normal(size=(48, 300))
     y = X[:, 0] * 2 - X[:, 1]

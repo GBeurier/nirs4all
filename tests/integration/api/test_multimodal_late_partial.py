@@ -27,6 +27,7 @@ from nirs4all.pipeline.dagml.general_archive import load_general_archive
 from nirs4all.pipeline.dagml.host_container import BUNDLE_MANIFEST_MEMBER, open_n4a_source
 from nirs4all.pipeline.dagml.multimodal_contracts import validate_late_partial_stack
 from nirs4all.pipeline.dagml.native_results import read_native_results
+from tests._runner_guard import forbid_pipeline_runner
 from tests.integration.api.test_multimodal_late_fusion import _cohort as complete_cohort
 from tests.integration.api.test_multimodal_late_fusion import _pipeline as complete_pipeline
 from tests.unit.pipeline.dagml.host_container_helpers import reseal_host_member
@@ -159,7 +160,7 @@ def _oracle(training: Any, prediction: Any, artifacts: list[dict[str, Any]], *, 
 
 @pytest.fixture(autouse=True)
 def _no_legacy(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr("nirs4all.pipeline.PipelineRunner.run", lambda *a, **k: pytest.fail("legacy scheduler executed"))
+    forbid_pipeline_runner(monkeypatch)
 
 
 @pytest.mark.parametrize(("classification", "source_policy"), [(False, "error"), (False, "zero_with_indicator"), (True, "zero_with_indicator")])
@@ -313,16 +314,16 @@ def test_partial_archive_replays_from_fresh_installed_interpreter(classification
     clean.mkdir()
     script = textwrap.dedent("""\
         import importlib,json,pathlib,sys
+        sys.modules["nirs4all.pipeline.runner"] = sys.modules["tests._legacy_runner"] = None
         import joblib,nirs4all,dag_ml
         from sklearn.linear_model import Ridge,LogisticRegression
         from nirs4all.operators.models.multimodal import TensorPCA
-        from nirs4all.pipeline import PipelineRunner
         prefix=pathlib.Path(sys.prefix).resolve()
         for name in ('nirs4all','dag_ml','dag_ml._dag_ml','nirs4all.api.result',
                      'nirs4all.pipeline.dagml.general_replay','nirs4all.pipeline.dagml.multimodal_contracts'):
             assert pathlib.Path(importlib.import_module(name).__file__).resolve().is_relative_to(prefix),name
         def forbidden(*a,**k):raise AssertionError('FIT/HPO entered during cold PREDICT')
-        Ridge.fit=LogisticRegression.fit=TensorPCA.fit=PipelineRunner.run=forbidden
+        Ridge.fit=LogisticRegression.fit=TensorPCA.fit=forbidden
         dag_ml.run_host_hpo_search_in_process=forbidden
         replay=nirs4all.predict(sys.argv[1],joblib.load(sys.argv[2]),engine='dag-ml',verbose=0)
         assert replay.metadata['phase']=='PREDICT' and replay.metadata['training_performed'] is False

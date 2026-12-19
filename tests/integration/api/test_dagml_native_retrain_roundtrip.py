@@ -34,9 +34,9 @@ from sklearn.model_selection import ShuffleSplit
 from sklearn.preprocessing import MinMaxScaler
 
 import nirs4all
-import nirs4all.pipeline as pipeline_module
 from nirs4all.pipeline.bundle import BundleLoader
 from tests import _legacy_oracle
+from tests._runner_guard import forbid_pipeline_runner
 
 
 @pytest.fixture
@@ -113,19 +113,17 @@ def test_native_results_run_export_predict_retrain_roundtrip(regression_xy, tmp_
         "x_shape": (8, 50),
     }
 
-    def _never_runner(*args, **kwargs):
-        raise AssertionError(f"native retrain constructed PipelineRunner: {args!r} {kwargs!r}")
-
-    monkeypatch.setattr(pipeline_module, "PipelineRunner", _never_runner)
     retrain_results_path = tmp_path / "retrained-results"
-    retrained = nirs4all.retrain(
-        source=str(bundle_path),
-        data=(x[40:], y[40:]),
-        mode="full",
-        verbose=0,
-        save_artifacts=False,
-        results_path=retrain_results_path,
-    )
+    with monkeypatch.context() as native_only:
+        forbid_pipeline_runner(native_only)
+        retrained = nirs4all.retrain(
+            source=str(bundle_path),
+            data=(x[40:], y[40:]),
+            mode="full",
+            verbose=0,
+            save_artifacts=False,
+            results_path=retrain_results_path,
+        )
     assert isinstance(retrained, nirs4all.RunResult)
     assert retrained.num_predictions > 0
     assert {entry["engine"] for entry in retrained.per_dataset.values()} == {"dag-ml"}
@@ -154,8 +152,10 @@ def test_native_results_run_export_predict_retrain_roundtrip(regression_xy, tmp_
     # alongside the newly fitted native artifact. BundleLoader validates and
     # exposes it, and the exported artifact remains predict-capable.
     retrained_bundle = tmp_path / "retrained-model.n4a"
-    retrained.export(retrained_bundle)
-    loaded_retrained = BundleLoader(retrained_bundle)
+    with monkeypatch.context() as native_only:
+        forbid_pipeline_runner(native_only)
+        retrained.export(retrained_bundle)
+        loaded_retrained = BundleLoader(retrained_bundle)
     assert loaded_retrained.metadata.retrain_lineage == lineage
     retrained_prediction = _legacy_oracle.predict(retrained_bundle, x[:5], engine="legacy", verbose=0)
     assert np.all(np.isfinite(retrained_prediction.y_pred))

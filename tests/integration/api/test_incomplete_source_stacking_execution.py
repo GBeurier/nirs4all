@@ -18,6 +18,7 @@ from sklearn.preprocessing import StandardScaler
 
 import nirs4all
 from nirs4all.pipeline.dagml import node_runner
+from tests._runner_guard import forbid_pipeline_runner
 
 
 def _cohort(*, classification: bool, source_count: int = 2, prediction: bool = False,
@@ -72,7 +73,7 @@ def _run(cohort: MultimodalDataset, workspace: Path, *, tuning: dict[str, Any] |
 
 @pytest.fixture(autouse=True)
 def forbid_fallback(monkeypatch):
-    monkeypatch.setattr("nirs4all.pipeline.PipelineRunner.run", lambda *args, **kwargs: pytest.fail("legacy scheduler executed"))
+    forbid_pipeline_runner(monkeypatch)
     monkeypatch.setattr("nirs4all.pipeline.dagml.run_paths._run_model_on_precomputed_matrix", lambda *args, **kwargs: pytest.fail("Python fold scheduler executed"))
 
 

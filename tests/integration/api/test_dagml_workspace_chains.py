@@ -8,6 +8,8 @@ from sklearn.linear_model import Ridge
 from sklearn.model_selection import KFold
 from sklearn.preprocessing import StandardScaler
 
+from tests._runner_guard import forbid_pipeline_runner
+
 
 def test_general_run_populates_chain_summaries(tmp_path):
     import nirs4all
@@ -87,7 +89,7 @@ def test_public_workspace_chain_and_best_dict_replay_captured_refit(tmp_path, mo
     scaled = artifact["estimator"].predict(X.astype(np.float32))
     expected = artifact["y_transform"].inverse_transform(np.asarray(scaled, dtype=float).reshape(-1, 1)).ravel()
     monkeypatch.setattr(Ridge, "fit", lambda *args, **kwargs: pytest.fail("workspace replay fitted a model"))
-    monkeypatch.setattr("nirs4all.pipeline.PipelineRunner.predict", lambda *args, **kwargs: pytest.fail("legacy replay"))
+    forbid_pipeline_runner(monkeypatch)
     for prediction in (
         nirs4all.predict(chain_id=selected["chain_id"], workspace_path=tmp_path, data=X),
         nirs4all.predict(selected, X),

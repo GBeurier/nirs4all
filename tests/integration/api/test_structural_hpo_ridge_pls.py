@@ -29,6 +29,7 @@ from nirs4all.pipeline.dagml import node_runner
 from nirs4all.pipeline.dagml.cancellation import DagRunCancelled
 from nirs4all.pipeline.dagml.identity import mint_identity
 from nirs4all.pipeline.dagml.tuning_contracts import tcv1_sha256
+from tests._runner_guard import forbid_pipeline_runner
 
 _EXAMPLE = Path(__file__).resolve().parents[3] / "examples/user/04_models/U17_structural_hpo_ridge_pls.py"
 _SPEC = importlib.util.spec_from_file_location("structural_hpo_public_example", _EXAMPLE)
@@ -42,7 +43,7 @@ def native_execution_only(monkeypatch: pytest.MonkeyPatch) -> None:
     """A public structural search must never enter a Python scheduler or CV loop."""
     monkeypatch.setenv("N4A_DAGML_INPROCESS", "1")
     monkeypatch.delenv("N4A_ENGINE", raising=False)
-    monkeypatch.setattr("nirs4all.pipeline.PipelineRunner.run", lambda *a, **k: pytest.fail("legacy scheduler executed"))
+    forbid_pipeline_runner(monkeypatch)
     monkeypatch.setattr("nirs4all.pipeline.dagml.run_paths._run_model_on_precomputed_matrix", lambda *a, **k: pytest.fail("host CV scheduler executed"))
 
 

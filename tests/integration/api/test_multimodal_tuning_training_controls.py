@@ -16,6 +16,7 @@ from sklearn.model_selection import GroupKFold
 import nirs4all
 from nirs4all.operators.models.multimodal import TensorPCA
 from nirs4all.pipeline.dagml.multimodal_tuning import MultimodalTuningStopped
+from tests._runner_guard import forbid_pipeline_runner
 from tests.integration.api.test_multimodal_dagml import _cohort, _model
 from tests.integration.api.test_multimodal_late_fusion import _cohort as _late_cohort
 from tests.integration.api.test_multimodal_late_fusion import _pipeline as _late_pipeline
@@ -53,7 +54,7 @@ def _run(pipeline: list[Any], cohort: Any, space: dict[str, Any], workspace: Pat
 
 @pytest.fixture(autouse=True)
 def native_scheduler_only(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr("nirs4all.pipeline.PipelineRunner.run", lambda *a, **k: pytest.fail("legacy scheduler executed"))
+    forbid_pipeline_runner(monkeypatch)
     monkeypatch.setattr("nirs4all.pipeline.dagml.run_paths._run_model_on_precomputed_matrix", lambda *a, **k: pytest.fail("Python CV loop executed"))
 
 

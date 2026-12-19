@@ -37,6 +37,7 @@ from nirs4all.pipeline.dagml.resolver import MaterializationResolver
 from nirs4all.pipeline.dagml.rt import RtError
 from nirs4all.pipeline.dagml.tuning_contracts import parse_tuning_spec
 from nirs4all.pipeline.dagml_bridge import controller_manifests
+from tests._runner_guard import forbid_pipeline_runner
 from tests.integration.parity._dagml_cli import dagml_cli_path
 
 
@@ -158,7 +159,7 @@ class _FitObserver:
 @pytest.fixture(autouse=True)
 def native_execution_only(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("N4A_DAGML_INPROCESS", "1")
-    monkeypatch.setattr("nirs4all.pipeline.PipelineRunner.run", lambda *a, **k: pytest.fail("legacy scheduler executed"))
+    forbid_pipeline_runner(monkeypatch)
     monkeypatch.setattr("nirs4all.pipeline.dagml.run_paths._run_model_on_precomputed_matrix", lambda *a, **k: pytest.fail("Python CV loop executed"))
 
 

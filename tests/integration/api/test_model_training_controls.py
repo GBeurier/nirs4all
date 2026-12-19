@@ -14,6 +14,7 @@ from sklearn.preprocessing import StandardScaler
 from nirs4all.data import SpectroDataset
 from nirs4all.pipeline.dagml import training_controls as controls
 from tests import _legacy_oracle
+from tests._runner_guard import forbid_pipeline_runner
 
 
 def test_controls_merge_only_for_refit_without_mutating_graph():
@@ -169,7 +170,7 @@ def test_real_native_cv_and_refit_use_historical_parameter_precedence(tmp_path, 
         return original(self, X, y, **kwargs)
 
     monkeypatch.setattr(Ridge, "fit", record)
-    monkeypatch.setattr("nirs4all.pipeline.PipelineRunner.run", lambda *args, **kwargs: pytest.fail("legacy execution"))
+    forbid_pipeline_runner(monkeypatch)
     result = nirs4all.run(pipeline, dataset, workspace_path=tmp_path, save_charts=False, save_artifacts=False, verbose=0)
     assert fits == [(24, 3.0)] * 3 + [(36, refit_alpha)]
     monkeypatch.setattr(Ridge, "fit", original)
@@ -209,7 +210,7 @@ def test_hpo_evaluates_actual_training_overrides_and_records_refit_precedence(tm
     rng = np.random.default_rng(984)
     X = rng.normal(size=(30, 5)).astype(np.float32)
     y = (X @ np.arange(1.0, 6.0) + rng.normal(scale=0.1, size=30)).astype(np.float32)
-    monkeypatch.setattr("nirs4all.pipeline.PipelineRunner.run", lambda *args, **kwargs: pytest.fail("legacy scheduler"))
+    forbid_pipeline_runner(monkeypatch)
     result = nirs4all.run([StandardScaler(), KFold(3, shuffle=True, random_state=23), {
         "model": Ridge(), "train_params": {"tol": 0.003, "verbose": 0}, "refit_params": {"alpha": 5.0},
         "finetune_params": {"approach": "single", "sampler": "grid", "n_trials": 2, "seed": 42,
@@ -247,7 +248,7 @@ def test_nested_stacking_applies_each_branch_and_meta_control_in_native_scopes(t
         return original(self, X, y, **kwargs)
 
     monkeypatch.setattr(Ridge, "fit", record)
-    monkeypatch.setattr("nirs4all.pipeline.PipelineRunner.run", lambda *args, **kwargs: pytest.fail("legacy scheduler"))
+    forbid_pipeline_runner(monkeypatch)
     result = nirs4all.run([StandardScaler(), KFold(3, shuffle=True, random_state=23), {"branch": [
         [{"model": Ridge(11), "train_params": {"alpha": 1}, "refit_params": {"alpha": 4}}],
         [{"model": Ridge(22), "train_params": {"alpha": 2}, "refit_params": {"alpha": 5}}],

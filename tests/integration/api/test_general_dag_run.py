@@ -7,13 +7,14 @@ from sklearn.model_selection import KFold
 from sklearn.preprocessing import MinMaxScaler
 
 import nirs4all
+from tests._runner_guard import forbid_pipeline_runner
 
 
 @pytest.mark.parametrize("input_form", ["tuple", "mapping", "spectro"])
 @pytest.mark.parametrize("scale_target", [False, True])
 def test_default_general_run_accepts_historical_inputs(input_form, scale_target, monkeypatch, tmp_path):
     monkeypatch.delenv("N4A_ENGINE", raising=False)
-    monkeypatch.setattr("nirs4all.pipeline.PipelineRunner.run", lambda *args, **kwargs: pytest.fail("implicit legacy execution"))
+    forbid_pipeline_runner(monkeypatch)
     rng = np.random.default_rng(37)
     X = rng.normal(size=(24, 6))
     y = X @ np.arange(1.0, 7.0) + rng.normal(scale=0.05, size=24)
@@ -45,7 +46,7 @@ def test_general_session_preserves_workspace_predictions_and_captured_export(tmp
     from nirs4all.pipeline.storage.workspace_store import WorkspaceStore
 
     monkeypatch.delenv("N4A_ENGINE", raising=False)
-    monkeypatch.setattr("nirs4all.pipeline.PipelineRunner.run", lambda *args, **kwargs: pytest.fail("implicit legacy execution"))
+    forbid_pipeline_runner(monkeypatch)
     rng = np.random.default_rng(71)
     X = rng.normal(size=(30, 6))
     y = X @ np.arange(1.0, 7.0)

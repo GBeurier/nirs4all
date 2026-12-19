@@ -11,7 +11,6 @@ from typing import Any
 import pytest
 
 import nirs4all
-import nirs4all.pipeline as pipeline_module
 from nirs4all.api.retrain import retrain, retrain_preflight
 from nirs4all.api.retrain_capabilities import (
     require_dagml_retrain_backend,
@@ -23,6 +22,7 @@ from nirs4all.pipeline.dagml.core_archive_replay import CANONICAL_N4A_V1, CoreAr
 from nirs4all.pipeline.dagml.errors import DagMlUnavailable
 from nirs4all.pipeline.dagml.host_container import N4aSource
 from nirs4all.pipeline.dagml.rt import RtError
+from tests._runner_guard import forbid_pipeline_runner
 
 
 class _MustNotBeTouched:
@@ -38,8 +38,8 @@ class _MustNotBeTouched:
         raise AssertionError("retrain stringified input before refusing")
 
 
-def _never_runner(*args: Any, **kwargs: Any) -> None:
-    raise AssertionError(f"PipelineRunner must not be constructed: {args!r} {kwargs!r}")
+def _never_bundle(*args: Any, **kwargs: Any) -> None:
+    raise AssertionError(f"BundleLoader must not be constructed: {args!r} {kwargs!r}")
 
 
 @pytest.mark.parametrize(
@@ -64,7 +64,7 @@ def test_unsupported_retrain_selectors_refuse_before_inputs_or_runner(
     retrain_module = importlib.import_module("nirs4all.api.retrain")
     monkeypatch.delenv("N4A_ENGINE", raising=False)
     monkeypatch.delenv("N4A_RETRAIN_PLUGIN", raising=False)
-    monkeypatch.setattr(pipeline_module, "PipelineRunner", _never_runner)
+    forbid_pipeline_runner(monkeypatch)
     monkeypatch.setattr(
         retrain_module,
         "require_dagml_retrain_backend",
@@ -102,7 +102,7 @@ def test_native_backend_failure_precedes_bundle_and_data(
     """Backend availability is checked before the source archive is opened."""
     retrain_module = importlib.import_module("nirs4all.api.retrain")
     monkeypatch.delenv("N4A_ENGINE", raising=False)
-    monkeypatch.setattr(pipeline_module, "PipelineRunner", _never_runner)
+    forbid_pipeline_runner(monkeypatch)
     monkeypatch.setattr(
         retrain_module,
         "require_dagml_retrain_backend",
@@ -189,8 +189,8 @@ def test_missing_training_spec_refuses_before_run_data_or_legacy_loader(
 
     monkeypatch.delenv("N4A_ENGINE", raising=False)
     monkeypatch.setattr(retrain_module, "require_dagml_retrain_backend", lambda: None)
-    monkeypatch.setattr(pipeline_module, "PipelineRunner", _never_runner)
-    monkeypatch.setattr(bundle_module, "BundleLoader", _never_runner)
+    forbid_pipeline_runner(monkeypatch)
+    monkeypatch.setattr(bundle_module, "BundleLoader", _never_bundle)
     monkeypatch.setattr(
         run_module,
         "run",
@@ -206,7 +206,7 @@ def test_missing_training_spec_refuses_before_run_data_or_legacy_loader(
 
 @pytest.mark.parametrize("engine",["legacy","dual"])
 def test_retired_retrain_selector_never_constructs_runner(engine,monkeypatch,tmp_path):
-    monkeypatch.setattr(pipeline_module,"PipelineRunner",_never_runner)
+    forbid_pipeline_runner(monkeypatch)
     for source in ({"model_name":"PLS"},tmp_path):
         with pytest.raises(ValueError,match="retired"):
             retrain(source,object(),engine=engine)
@@ -224,7 +224,7 @@ def test_legacy_and_plugin_retrain_refuse_only_old_or_native_n4a_sources(
     source = tmp_path / name
     source.write_bytes(b"not a Core V1 container")
     monkeypatch.setattr(retrain_module, "open_n4a_source", lambda path: N4aSource(Path(path), kind, None))  # type: ignore[arg-type]
-    monkeypatch.setattr(pipeline_module,"PipelineRunner",_never_runner)
+    forbid_pipeline_runner(monkeypatch)
     calls=[]
     monkeypatch.setattr(retrain_module,"_native_full_retrain",lambda *args,**kwargs:calls.append(args))
     options={"mode":"transfer","plugin":"nirs4all-python-library"}
@@ -239,7 +239,7 @@ def test_legacy_and_plugin_retrain_refuse_only_old_or_native_n4a_sources(
 
 def test_transfer_plugin_uses_captured_dag_preprocessing(monkeypatch):
     from unittest.mock import Mock
-    monkeypatch.setattr(pipeline_module,"PipelineRunner",_never_runner)
+    forbid_pipeline_runner(monkeypatch)
     transfer=Mock()
     monkeypatch.setattr(importlib.import_module("nirs4all.api.retrain"),"_native_full_retrain",transfer)
     source,data=object(),object()
@@ -285,7 +285,7 @@ def test_session_refuses_before_constructing_runner_or_reading_training_state(
 ) -> None:
     """Session.retrain uses the same side-effect-free selector first."""
     monkeypatch.delenv("N4A_ENGINE", raising=False)
-    monkeypatch.setattr(pipeline_module, "PipelineRunner", _never_runner)
+    forbid_pipeline_runner(monkeypatch)
     session = Session()
 
     with pytest.raises(RtError) as caught:
@@ -325,7 +325,7 @@ def test_public_retrain_refuses_native_session_sharing_before_runner(
 ) -> None:
     """A module-level native call cannot silently borrow a Python Session."""
     monkeypatch.delenv("N4A_ENGINE", raising=False)
-    monkeypatch.setattr(pipeline_module, "PipelineRunner", _never_runner)
+    forbid_pipeline_runner(monkeypatch)
     session = Session()
 
     with pytest.raises(RtError) as caught:
@@ -351,8 +351,8 @@ def test_canonical_container_is_routed_by_schema_and_never_to_bundle_or_runner_l
     monkeypatch.setattr(retrain_module, "open_n4a_source", lambda path: N4aSource(path, "canonical", SimpleNamespace(close=lambda: None)))
     monkeypatch.delenv("N4A_ENGINE", raising=False)
     monkeypatch.delenv("N4A_RETRAIN_PLUGIN", raising=False)
-    monkeypatch.setattr(pipeline_module, "PipelineRunner", _never_runner)
-    monkeypatch.setattr(bundle_module, "BundleLoader", _never_runner)
+    forbid_pipeline_runner(monkeypatch)
+    monkeypatch.setattr(bundle_module, "BundleLoader", _never_bundle)
     monkeypatch.setattr(retrain_module, "require_dagml_retrain_backend", lambda: pytest.fail("canonical container probed DAG-ML"))
     monkeypatch.setattr(retrain_module, "_bundle_training_spec", lambda source: pytest.fail("canonical container read as a bundle"))
     monkeypatch.setattr(retrain_module, "_native_full_retrain", lambda *args, **options: pytest.fail("canonical container entered DAG-ML"))

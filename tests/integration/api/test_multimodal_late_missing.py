@@ -14,6 +14,7 @@ from sklearn.model_selection import GroupKFold
 import nirs4all
 from nirs4all.operators.transforms import RaggedSeriesEncoder
 from nirs4all.pipeline.dagml.multimodal_tuning import MultimodalTuningStopped
+from tests._runner_guard import forbid_pipeline_runner
 from tests.integration.api.test_multimodal_late_fusion import _pipeline
 from tests.integration.api.test_multimodal_ragged import _ragged_cohort, _replace_series
 from tests.integration.api.test_multimodal_tuning import _checkpoint, _stop_after, _tuning
@@ -41,7 +42,7 @@ def _meta(result: Any) -> Any:
 
 @pytest.fixture(autouse=True)
 def forbid_legacy(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr("nirs4all.pipeline.PipelineRunner.run", lambda *a, **k: pytest.fail("Legacy scheduler executed"))
+    forbid_pipeline_runner(monkeypatch)
 
 
 def test_late_missing_series_filters_every_native_fit_scope(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

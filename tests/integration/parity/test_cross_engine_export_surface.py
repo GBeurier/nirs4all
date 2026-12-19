@@ -31,6 +31,7 @@ import pytest
 from nirs4all.api.result import RunResult
 from nirs4all.data.predictions import Predictions
 from nirs4all.pipeline.dagml.rt import RtError
+from tests._runner_guard import forbid_pipeline_runner
 
 pytestmark = [pytest.mark.parity]
 
@@ -140,10 +141,7 @@ def test_dagml_export_model_rejects_source_before_legacy_refit(tmp_path: Path, m
     """
     result = _result(engine="dag-ml", export_spec={"pipeline": [], "dataset": object()})
 
-    def _unexpected_delegate() -> object:
-        raise AssertionError("dag-ml export_model delegate must not materialize for an explicit source= selector")
-
-    monkeypatch.setattr("nirs4all.pipeline.runner.PipelineRunner.__init__", _unexpected_delegate)
+    forbid_pipeline_runner(monkeypatch)
 
     with pytest.raises(NotImplementedError, match="export_model does not support an explicit source") as excinfo:
         result.export_model(tmp_path / "model.joblib", source={"prediction_id": "p0"})

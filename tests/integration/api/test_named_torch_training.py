@@ -28,6 +28,7 @@ from nirs4all.pipeline.dagml.host_container import BUNDLE_MANIFEST_MEMBER, open_
 from nirs4all.pipeline.dagml.named_torch_estimator import DagMLNamedTorchEstimator
 from nirs4all.pipeline.dagml.native_results import _rehydrate_artifacts, _write_model_artifacts, read_native_results
 from nirs4all.pipeline.dagml.torch_estimator import DagMLTorchEstimator
+from tests._runner_guard import forbid_pipeline_runner
 from tests.fixtures import named_torch_training as oracle
 from tests.unit.pipeline.dagml.host_container_helpers import reseal_host_member
 
@@ -245,7 +246,7 @@ def native_only(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("N4A_DAGML_INPROCESS", "1")
     monkeypatch.delenv("N4A_ENGINE", raising=False)
     monkeypatch.delenv("N4A_NATIVE_RESULTS", raising=False)
-    monkeypatch.setattr("nirs4all.pipeline.PipelineRunner.run", lambda *a, **k: pytest.fail("legacy executed"))
+    forbid_pipeline_runner(monkeypatch)
     monkeypatch.setattr(dag_ml, "run_host_hpo_search_in_process", lambda *a, **k: pytest.fail("unexpected HPO"))
 
 
@@ -561,6 +562,7 @@ def test_fresh_installed_named_archive_replay_is_prediction_only(tmp_path: Path,
         clean.mkdir()
         script = textwrap.dedent("""\
             import importlib,json,pathlib,sys,types
+            sys.modules["nirs4all.pipeline.runner"] = sys.modules["tests._legacy_runner"] = None
             import numpy as np
             import nirs4all,dag_ml
             from nirs4all_io import MultimodalDataset,TensorSource
@@ -578,11 +580,9 @@ def test_fresh_installed_named_archive_replay_is_prediction_only(tmp_path: Path,
             from nirs4all.pipeline.dagml.named_torch_estimator import DagMLNamedTorchEstimator
             from nirs4all.controllers.models.torch_model import PyTorchModelController
             from nirs4all.pipeline.dagml.fixed_cohort_views import FixedCohortViewStore
-            from nirs4all.pipeline import PipelineRunner
             def forbidden(*args,**kwargs):raise AssertionError('FIT/HPO entered during archive PREDICT')
             DagMLNamedTorchEstimator.fit=forbidden
             PyTorchModelController._train_model=forbidden
-            PipelineRunner.run=forbidden
             dag_ml.run_host_hpo_search_in_process=forbidden
             materializations=[]
             original_materialize=FixedCohortViewStore.__call__

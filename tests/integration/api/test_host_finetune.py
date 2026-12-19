@@ -8,6 +8,7 @@ from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
 from tests import _legacy_oracle
+from tests._runner_guard import forbid_pipeline_runner
 
 
 def _data():
@@ -35,7 +36,7 @@ def test_host_search_real_scores_selection_and_export(tmp_path, monkeypatch, sam
     from nirs4all.optimization.optuna import OptunaManager
 
     monkeypatch.setattr(OptunaManager, "finetune", lambda *args, **kwargs: pytest.fail("legacy optimizer execution"))
-    monkeypatch.setattr("nirs4all.pipeline.PipelineRunner.run", lambda *args, **kwargs: pytest.fail("legacy scheduler"))
+    forbid_pipeline_runner(monkeypatch)
     X, y = _data()
     result = _run(X, y, tmp_path, sampler=sampler, model_params=space)
     artifact = result._dagml_refit_artifacts[0]

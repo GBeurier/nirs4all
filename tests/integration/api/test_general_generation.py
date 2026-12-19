@@ -3,12 +3,14 @@
 import numpy as np
 import pytest
 
+from tests._runner_guard import forbid_pipeline_runner
+
 
 @pytest.fixture(autouse=True)
 def no_execution_selectors(monkeypatch):
     monkeypatch.delenv("N4A_ENGINE", raising=False)
     monkeypatch.delenv("N4A_GENERATE_PLUGIN", raising=False)
-    monkeypatch.setattr("nirs4all.pipeline.PipelineRunner.__init__", lambda *args, **kwargs: pytest.fail("legacy runner created"))
+    forbid_pipeline_runner(monkeypatch)
 
 
 @pytest.mark.parametrize("method", ["__call__", "regression", "classification"])

@@ -23,6 +23,7 @@ from nirs4all.api.result import RunResult
 from nirs4all.operators.models.multimodal import TensorPCA
 from nirs4all.pipeline.dagml.host_container import open_n4a_source
 from nirs4all.pipeline.dagml.multimodal_tuning import MultimodalTuningStopped
+from tests._runner_guard import forbid_pipeline_runner
 from tests.integration.api.test_multimodal_late_fusion import _cohort, _pipeline
 from tests.integration.api.test_multimodal_tuning import _checkpoint, _stop_after
 
@@ -61,7 +62,7 @@ def _forbid_fit(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.fixture(autouse=True)
 def native_scheduler_only(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr("nirs4all.pipeline.PipelineRunner.run", lambda *a, **k: pytest.fail("Legacy scheduler executed"))
+    forbid_pipeline_runner(monkeypatch)
     monkeypatch.setattr("nirs4all.pipeline.dagml.run_paths._run_model_on_precomputed_matrix", lambda *a, **k: pytest.fail("Python CV loop executed"))
 
 

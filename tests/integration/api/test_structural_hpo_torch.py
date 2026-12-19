@@ -27,6 +27,7 @@ from nirs4all.pipeline.dagml.general_archive import load_general_archive
 from nirs4all.pipeline.dagml.structural_tuning import _prepare_structure
 from nirs4all.pipeline.dagml.torch_estimator import DagMLTorchEstimator
 from nirs4all.pipeline.dagml.tuning_contracts import tcv1_sha256
+from tests._runner_guard import forbid_pipeline_runner
 from tests.fixtures import torch_topology_oracle as oracle
 from tests.integration.api.test_structural_hpo_preprocessing_chains import _enqueue_recipes
 
@@ -44,7 +45,7 @@ _SEARCH: ContextVar[bool] = ContextVar("torch_oracle_native_search", default=Fal
 def native_only(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("N4A_DAGML_INPROCESS", "1")
     monkeypatch.delenv("N4A_ENGINE", raising=False)
-    monkeypatch.setattr("nirs4all.pipeline.PipelineRunner.run", lambda *a, **k: pytest.fail("legacy scheduler executed"))
+    forbid_pipeline_runner(monkeypatch)
     monkeypatch.setattr("nirs4all.pipeline.dagml.run_paths._run_model_on_precomputed_matrix", lambda *a, **k: pytest.fail("host CV scheduler executed"))
 
 

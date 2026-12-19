@@ -11,6 +11,7 @@ from nirs4all.pipeline.dagml.full_train import NoSplitEvaluationWarning, run_ful
 from nirs4all.pipeline.dagml.general_replay import predict_captured_artifact
 from nirs4all.pipeline.dagml.identity import mint_identity
 from nirs4all.pipeline.dagml.native_results import read_native_results, write_native_results
+from tests._runner_guard import forbid_pipeline_runner
 
 
 @pytest.mark.parametrize("target_width", [1, 2])
@@ -40,7 +41,7 @@ def test_captured_replay_uses_native_predict_without_labels_or_fit(target_width,
     monkeypatch.setattr(Ridge, "fit", lambda *args, **kwargs: pytest.fail("prediction fitted a model"))
     monkeypatch.setattr(StandardScaler, "fit", lambda *args, **kwargs: pytest.fail("prediction fitted a transformer"))
     monkeypatch.setattr(prediction, "y", lambda *args, **kwargs: pytest.fail("prediction required labels"))
-    monkeypatch.setattr("nirs4all.pipeline.PipelineRunner.run", lambda *args, **kwargs: pytest.fail("legacy execution"))
+    forbid_pipeline_runner(monkeypatch)
     names = ["y"] if target_width == 1 else ["target_a", "target_b"]
     # A training splitter in the saved topology must not create any folds or fit.
     values, evidence = predict_captured_artifact(artifact, prediction, pipeline=[KFold(3), *pipeline], target_names=names)

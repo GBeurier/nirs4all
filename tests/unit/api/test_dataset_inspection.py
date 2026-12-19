@@ -7,6 +7,7 @@ import pandas as pd
 import pytest
 
 from nirs4all.api.dataset_inspection import dataset_statistics, inspect_format_file, preview_dataset
+from tests._runner_guard import forbid_pipeline_runner
 
 
 @pytest.mark.parametrize("values,classes", [
@@ -49,9 +50,9 @@ def _csv_dataset(tmp_path, *, width=300, sources=1, rows=150, test_rows=12, meta
 
 def test_real_native_multifile_partition_preview_and_exact_counts(tmp_path, monkeypatch):
     from nirs4all.data.config import DatasetConfigs
-    from nirs4all.pipeline.runner import PipelineRunner
+
     monkeypatch.setattr(DatasetConfigs, "__init__", lambda *a, **k: pytest.fail("CSV must not use oracle assembly"))
-    monkeypatch.setattr(PipelineRunner, "run", lambda *a, **k: pytest.fail("inspection must never fit"))
+    forbid_pipeline_runner(monkeypatch)
     config, data = _csv_dataset(tmp_path, sources=2)
     result = preview_dataset(config, max_samples=20)
     assert result["reader"]["backend"] == "nirs4all-io.native"

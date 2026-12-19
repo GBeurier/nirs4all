@@ -7,6 +7,8 @@ from sklearn.model_selection import KFold
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import RobustScaler, StandardScaler
 
+from tests._runner_guard import forbid_pipeline_runner
+
 
 @pytest.mark.parametrize("with_split", [True, False])
 def test_successive_models_preserve_prefix_and_captured_export(tmp_path, monkeypatch, with_split):
@@ -25,7 +27,7 @@ def test_successive_models_preserve_prefix_and_captured_export(tmp_path, monkeyp
         return original_split(*args, **kwargs)
 
     monkeypatch.setattr(splitter, "split", split)
-    monkeypatch.setattr("nirs4all.pipeline.PipelineRunner.run", lambda *args, **kwargs: pytest.fail("legacy execution"))
+    forbid_pipeline_runner(monkeypatch)
     pipeline = [StandardScaler(), *([splitter] if with_split else []), Ridge(0.1), RobustScaler(), Ridge(10)]
     result = nirs4all.run(pipeline, (X, y), save_artifacts=False)
     assert len(result.runs) == 2

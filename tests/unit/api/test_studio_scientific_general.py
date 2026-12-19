@@ -14,6 +14,7 @@ import nirs4all
 from nirs4all.api import studio_scientific_general as general
 from nirs4all.pipeline.config.component_serialization import serialize_component
 from nirs4all.pipeline.dagml.host_container import open_n4a_source
+from tests._runner_guard import forbid_pipeline_runner
 from tests.integration.api.test_multimodal_late_missing import _late_pipeline
 from tests.integration.api.test_multimodal_ragged import _ragged_cohort
 
@@ -42,7 +43,7 @@ def test_general_contract_executes_canonical_pipeline_and_real_workspace(tmp_pat
     # Source checkout qualification only; installed-prefix attestation is
     # independently exercised by the installed host integration gate.
     monkeypatch.setattr(general, "_ambient_runtime_preflight", lambda: None)
-    monkeypatch.setattr("nirs4all.pipeline.PipelineRunner.run", lambda *args, **kwargs: pytest.fail("implicit legacy host"))
+    forbid_pipeline_runner(monkeypatch)
     response = general.studio_scientific_job_v2(_request(tmp_path, classification))
     json.dumps(response, allow_nan=False)
     assert response["schema"] == general.STUDIO_GENERAL_RESULT_SCHEMA
@@ -61,7 +62,7 @@ def test_general_contract_executes_typed_ragged_cohort_with_missing_sources(tmp_
     from nirs4all_io import MultimodalDataset, RaggedSeriesSource
 
     monkeypatch.setattr(general, "_ambient_runtime_preflight", lambda: None)
-    monkeypatch.setattr("nirs4all.pipeline.PipelineRunner.run", lambda *args, **kwargs: pytest.fail("implicit legacy host"))
+    forbid_pipeline_runner(monkeypatch)
     cohort = _ragged_cohort(missing=True)
     request = _request(tmp_path)
     request["pipeline"] = serialize_component(_late_pipeline())

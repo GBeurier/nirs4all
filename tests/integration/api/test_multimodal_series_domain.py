@@ -12,12 +12,13 @@ from sklearn.preprocessing import StandardScaler
 
 import nirs4all
 from nirs4all.operators.transforms import RaggedSeriesEncoder
+from tests._runner_guard import forbid_pipeline_runner
 from tests.integration.api.test_multimodal_ragged import _ragged_cohort, _ragged_model, _replace_series, _run, _shorten_series
 
 
 @pytest.mark.parametrize("fusion", ["early", "intermediate"])
 def test_series_domain_survives_native_refit_export_and_replay(fusion: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    monkeypatch.setattr("nirs4all.pipeline.PipelineRunner.run", lambda *a, **k: pytest.fail("legacy scheduler executed"))
+    forbid_pipeline_runner(monkeypatch)
     model = _ragged_model(fusion=fusion)
     model.set_params(transformers__series=Pipeline([
         ("summary", RaggedSeriesEncoder(roles.RaggedSummary(include_duration=False, include_presence=False, min_observations=2, channel_bounds=(-1000000.0, 1000000.0, -1000000.0, 1000000.0)))),

@@ -12,6 +12,7 @@ from sklearn.pipeline import Pipeline, make_pipeline
 from sklearn.preprocessing import MinMaxScaler, StandardScaler
 
 from nirs4all.api.general_transfer import FrozenTransferTransform, fresh_training_estimator, transfer_training_steps
+from tests._runner_guard import forbid_pipeline_runner
 
 
 @pytest.mark.parametrize("replace", [False, True])
@@ -144,7 +145,7 @@ def test_native_full_train_hydrates_captured_state_without_legacy(tmp_path, monk
         raise AssertionError("captured preprocessing or legacy runner was fitted")
 
     monkeypatch.setattr(StandardScaler, "fit", forbid)
-    monkeypatch.setattr("nirs4all.pipeline.PipelineRunner", forbid)
+    forbid_pipeline_runner(monkeypatch)
     with nirs4all.run(steps, (x + 20, x[:, 1]), engine="dag-ml", verbose=0, save_charts=False) as result:
         exported = result.export(tmp_path / "transfer.n4a")
         monkeypatch.setattr(Ridge, "fit", forbid)

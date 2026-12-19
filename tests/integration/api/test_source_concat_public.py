@@ -8,6 +8,7 @@ from sklearn.preprocessing import MinMaxScaler, StandardScaler
 
 from nirs4all.data import SpectroDataset
 from nirs4all.pipeline.dagml.detect import _detect_by_source_distinct_preproc_concat, _detect_separation_branch
+from tests._runner_guard import forbid_pipeline_runner
 
 
 @pytest.mark.parametrize("merge", ["concat", {"sources": "concat"}])
@@ -21,7 +22,7 @@ def test_source_merge_matches_independent_fold_local_oracle(tmp_path, merge, mon
     dataset.add_targets(y)
     pipeline = [KFold(3), {"branch": {"by_source": True,
         "steps": {"source_0": [StandardScaler()], "source_1": [MinMaxScaler()]}}}, {"merge": merge}, {"model": Ridge()}]
-    monkeypatch.setattr("nirs4all.pipeline.PipelineRunner.__init__", lambda *a, **k: pytest.fail("implicit legacy execution"))
+    forbid_pipeline_runner(monkeypatch)
     result = nirs4all.run(pipeline, dataset, workspace_path=tmp_path, save_charts=False, verbose=0)
     try:
         expected_errors = []

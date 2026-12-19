@@ -8,6 +8,7 @@ import pytest
 
 from nirs4all.api.explain import explain, explain_preflight
 from nirs4all.pipeline.dagml.rt import RtError
+from tests._runner_guard import forbid_pipeline_runner
 
 
 class _FakeRunner:
@@ -63,16 +64,12 @@ def test_explain_explicit_native_refuses_before_runner_or_session_access(monkeyp
     monkeypatch.delenv("N4A_EXPLAIN_PLUGIN", raising=False)
     explain_module = importlib.import_module("nirs4all.api.explain")
 
-    class _RunnerMustNotBeConstructed:
-        def __init__(self, **kwargs):
-            raise AssertionError("native explain refusal constructed PipelineRunner")
-
     class _SessionMustNotBeRead:
         @property
         def runner(self):
             raise AssertionError("native explain refusal read Session.runner")
 
-    monkeypatch.setattr("nirs4all.pipeline.PipelineRunner", _RunnerMustNotBeConstructed)
+    forbid_pipeline_runner(monkeypatch)
 
     with pytest.raises(RtError) as caught:
         explain(

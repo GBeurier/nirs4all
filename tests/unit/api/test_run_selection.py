@@ -9,6 +9,7 @@ from sklearn.model_selection import KFold
 from sklearn.preprocessing import MinMaxScaler
 
 from nirs4all.api.run_selection import select_run_engine
+from tests._runner_guard import forbid_pipeline_runner
 
 
 @pytest.fixture(autouse=True)
@@ -108,7 +109,7 @@ def test_portable_runtime_failure_does_not_retry_on_general_or_legacy(monkeypatc
 
     monkeypatch.setattr(native, "run_native_methods_archive", fail)
     monkeypatch.setattr(backend, "run_via_dagml", lambda *args, **kwargs: pytest.fail("runtime fallback"))
-    monkeypatch.setattr("nirs4all.pipeline.PipelineRunner.run", lambda *args, **kwargs: pytest.fail("legacy fallback"))
+    forbid_pipeline_runner(monkeypatch)
     with pytest.raises(RuntimeError, match="native witness failure"):
         nirs4all.run(*portable_request())
     assert calls == ["native"]

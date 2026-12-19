@@ -29,6 +29,7 @@ from nirs4all.operators.transforms import SNV, SavitzkyGolay
 from nirs4all.pipeline.dagml import node_runner
 from nirs4all.pipeline.dagml.cancellation import DagRunCancelled
 from nirs4all.pipeline.dagml.structural_tuning import _prepare_structure
+from tests._runner_guard import forbid_pipeline_runner
 from tests.integration.api import test_structural_hpo_ridge_pls as baseline
 
 _EXAMPLE = Path(__file__).resolve().parents[3] / "examples/user/04_models/U18_structural_hpo_preprocessing_chains.py"
@@ -43,7 +44,7 @@ _MODELS = {"Ridge": Ridge, "PLSRegression": PLSRegression}
 def native_execution_only(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("N4A_DAGML_INPROCESS", "1")
     monkeypatch.delenv("N4A_ENGINE", raising=False)
-    monkeypatch.setattr("nirs4all.pipeline.PipelineRunner.run", lambda *a, **k: pytest.fail("legacy scheduler executed"))
+    forbid_pipeline_runner(monkeypatch)
     monkeypatch.setattr("nirs4all.pipeline.dagml.run_paths._run_model_on_precomputed_matrix", lambda *a, **k: pytest.fail("host CV scheduler executed"))
 
 

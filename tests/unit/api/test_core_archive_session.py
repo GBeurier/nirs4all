@@ -14,13 +14,13 @@ import pytest
 
 import nirs4all
 import nirs4all.api as api_module
-import nirs4all.pipeline as pipeline_module
 import nirs4all.pipeline.bundle as bundle_module
 from nirs4all.api.native_archive_training import NativeMethodsArchiveRunResult
 from nirs4all.api.result import PredictResult
 from nirs4all.api.session import Session, SessionClosedError, load_session
 from nirs4all.pipeline.dagml import core_archive_replay
 from nirs4all.pipeline.dagml.rt import RtError
+from tests._runner_guard import forbid_pipeline_runner
 
 
 class _NativeFile:
@@ -161,10 +161,6 @@ def _install_core(
     )
 
 
-def _never_runner(*args: Any, **kwargs: Any) -> None:
-    raise AssertionError(f"PipelineRunner must not be constructed: {args!r} {kwargs!r}")
-
-
 def _never_bundle(*args: Any, **kwargs: Any) -> None:
     raise AssertionError(f"BundleLoader must not inspect a Core archive: {args!r} {kwargs!r}")
 
@@ -233,7 +229,7 @@ def test_load_v2_session_validates_core_and_predicts_without_runner(
         predict_methods_archive_v2_matrix=replay,
     )
     _install_core(monkeypatch, core)
-    monkeypatch.setattr(pipeline_module, "PipelineRunner", _never_runner)
+    forbid_pipeline_runner(monkeypatch)
     monkeypatch.setattr(bundle_module, "BundleLoader", _never_bundle)
 
     session = load_session(path)
@@ -333,7 +329,7 @@ def test_native_session_run_owns_one_validated_archive_and_releases_handles(
         predict_methods_archive_v2_matrix=replay,
     )
     _install_core(monkeypatch, core)
-    monkeypatch.setattr(pipeline_module, "PipelineRunner", _never_runner)
+    forbid_pipeline_runner(monkeypatch)
 
     class FakeNativeResult(NativeMethodsArchiveRunResult):
         best_score = 0.25
@@ -539,7 +535,7 @@ def test_load_v2_missing_core_fails_without_bundle_fallback(
         return real_import(name)
 
     monkeypatch.setattr(core_archive_replay.importlib, "import_module", missing_core)
-    monkeypatch.setattr(pipeline_module, "PipelineRunner", _never_runner)
+    forbid_pipeline_runner(monkeypatch)
     monkeypatch.setattr(bundle_module, "BundleLoader", _never_bundle)
 
     with pytest.raises(core_archive_replay.CoreArchiveDependencyError, match="matching nirs4all-core") as caught:
@@ -562,7 +558,7 @@ def test_load_v2_old_core_fails_without_bundle_fallback(
         "import_module",
         lambda name: old_core if name == "nirs4all_core" else real_import(name),
     )
-    monkeypatch.setattr(pipeline_module, "PipelineRunner", _never_runner)
+    forbid_pipeline_runner(monkeypatch)
     monkeypatch.setattr(bundle_module, "BundleLoader", _never_bundle)
 
     with pytest.raises(core_archive_replay.CoreArchiveDependencyError, match="file-backed .n4a container API") as caught:
@@ -605,7 +601,7 @@ def test_v2_session_closes_reloads_and_keeps_held_source_after_path_replacement(
         predict_methods_archive_v2_matrix=replay,
     )
     _install_core(monkeypatch, core)
-    monkeypatch.setattr(pipeline_module, "PipelineRunner", _never_runner)
+    forbid_pipeline_runner(monkeypatch)
     monkeypatch.setattr(bundle_module, "BundleLoader", _never_bundle)
 
     first = load_session(path)
@@ -683,7 +679,7 @@ def test_v2_session_delegates_large_cached_package_to_core_without_sdk_cap(
         predict_methods_archive_v2_matrix=replay,
     )
     _install_core(monkeypatch, core)
-    monkeypatch.setattr(pipeline_module, "PipelineRunner", _never_runner)
+    forbid_pipeline_runner(monkeypatch)
     monkeypatch.setattr(bundle_module, "BundleLoader", _never_bundle)
 
     session = load_session(path)
@@ -707,7 +703,7 @@ def test_load_v3_refuses_prediction_session_before_runner(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     path = _archive(tmp_path / "refit.n4a", 3)
-    monkeypatch.setattr(pipeline_module, "PipelineRunner", _never_runner)
+    forbid_pipeline_runner(monkeypatch)
     monkeypatch.setattr(bundle_module, "BundleLoader", _never_bundle)
 
     with pytest.raises(NotImplementedError, match="full-refit/retrain.*not a serialized-model"):

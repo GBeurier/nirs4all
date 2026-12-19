@@ -157,11 +157,11 @@ def test_public_archive_replays_reordered_raw_sources_in_fresh_process_without_f
     script = r'''
 import json
 import sys
+sys.modules["nirs4all.pipeline.runner"] = sys.modules["tests._legacy_runner"] = None
 import numpy as np
 import nirs4all
 from nirs4all_io import MultimodalDataset, TensorSource
 from nirs4all.operators.models.multimodal import MultimodalRegressor, TensorPCA
-from nirs4all.pipeline import PipelineRunner
 from sklearn.decomposition import PCA
 from sklearn.linear_model import Ridge
 from sklearn.preprocessing import OneHotEncoder, StandardScaler
@@ -171,7 +171,6 @@ def forbidden(*args, **kwargs):
 
 for cls in (MultimodalRegressor, TensorPCA, PCA, Ridge, OneHotEncoder, StandardScaler):
     cls.fit = forbidden
-PipelineRunner.run = forbidden
 payload = json.loads(open("inputs.json", encoding="utf-8").read())
 sources = {
     source["name"]: TensorSource(

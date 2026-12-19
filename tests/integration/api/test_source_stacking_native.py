@@ -8,6 +8,7 @@ from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
 from nirs4all.data import SpectroDataset
+from tests._runner_guard import forbid_pipeline_runner
 
 
 def _data(poison=False):
@@ -61,7 +62,7 @@ def test_source_models_fit_only_their_columns_and_replay_full_layout(tmp_path, m
     monkeypatch.setattr(StandardScaler, "fit", record)
     monkeypatch.setattr(run_paths, "run_cv_refit_bundle", observe_run)
     monkeypatch.setattr("nirs4all.pipeline.dagml.run_paths._run_model_on_precomputed_matrix", lambda *args, **kwargs: pytest.fail("old Python CV loop"))
-    monkeypatch.setattr("nirs4all.pipeline.PipelineRunner.run", lambda *args, **kwargs: pytest.fail("legacy execution"))
+    forbid_pipeline_runner(monkeypatch)
     result = _run(dataset, tmp_path)
     assert len(result.runs) == 3
     assert len(native_calls) == 1  # One native campaign, not a Python CV loop per source.
@@ -108,7 +109,7 @@ def test_source_models_fit_only_their_columns_and_replay_full_layout(tmp_path, m
 
 @pytest.mark.parametrize("hpo", [False, "single", "grouped"])
 def test_outer_validation_targets_cannot_affect_source_stacking_predictions(tmp_path, monkeypatch, hpo):
-    monkeypatch.setattr("nirs4all.pipeline.PipelineRunner.run", lambda *args, **kwargs: pytest.fail("legacy execution"))
+    forbid_pipeline_runner(monkeypatch)
     before = _run(_data(), tmp_path / "before", hpo=hpo)
     after = _run(_data(poison=True), tmp_path / "after", hpo=hpo)
 
@@ -154,7 +155,7 @@ def test_classification_uses_real_source_predictions_and_native_selection(tmp_pa
         return original_run(*args, **kwargs)
 
     monkeypatch.setattr(run_paths, "run_cv_refit_bundle", observe_run)
-    monkeypatch.setattr("nirs4all.pipeline.PipelineRunner.run", lambda *args, **kwargs: pytest.fail("legacy scheduler"))
+    forbid_pipeline_runner(monkeypatch)
     result = nirs4all.run([KFold(3), {"branch": {"by_source": True, "steps": [StandardScaler(), {
         "model": LogisticRegression(), "train_params": {"C": 0.3}, "refit_params": {"C": 0.7},
     }]}}, {"merge": "predictions"}, {"model": LogisticRegression(C=2)}],

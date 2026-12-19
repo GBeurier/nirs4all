@@ -39,6 +39,7 @@ from nirs4all.data.predictions import Predictions
 from nirs4all.pipeline.dagml.rt import RtError
 from nirs4all.pipeline.dagml.target_capture import CapturedTargetTransform
 from tests import _legacy_oracle
+from tests._runner_guard import forbid_pipeline_runner
 
 from . import _conformance_helpers as H
 from ._datasets import dataset_path
@@ -108,10 +109,7 @@ def test_dagml_n4a_export_rejects_workspace_selectors_before_legacy_refit(
     """
     result = _minimal_dagml_result(export_spec={"pipeline": [], "dataset": object()})
 
-    def _unexpected_delegate() -> object:
-        raise AssertionError("dag-ml export delegate must not materialize for explicit workspace selectors")
-
-    monkeypatch.setattr("nirs4all.pipeline.runner.PipelineRunner.__init__", _unexpected_delegate)
+    forbid_pipeline_runner(monkeypatch)
 
     with pytest.raises(NotImplementedError, match=expected_fragment):
         result.export(tmp_path / "model.n4a", **kwargs)

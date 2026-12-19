@@ -22,6 +22,7 @@ from sklearn.model_selection import GroupKFold
 import nirs4all
 from nirs4all.pipeline.dagml.cancellation import DagRunCancelled
 from nirs4all.pipeline.dagml.structural_tuning import _prepare_structure
+from tests._runner_guard import forbid_pipeline_runner
 from tests.integration.api import test_methods_multimodal_u07 as fixed
 from tests.integration.api import test_structural_hpo_early_late as late
 from tests.integration.api import test_structural_hpo_preprocessing_chains as chains
@@ -32,7 +33,7 @@ from tests.integration.api import test_structural_hpo_typed_modalities as typed
 def native_execution_only(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("N4A_DAGML_INPROCESS", "1")
     monkeypatch.delenv("N4A_ENGINE", raising=False)
-    monkeypatch.setattr("nirs4all.pipeline.PipelineRunner.run", lambda *a, **k: pytest.fail("legacy scheduler executed"))
+    forbid_pipeline_runner(monkeypatch)
     monkeypatch.setattr("nirs4all.pipeline.dagml.run_paths._run_model_on_precomputed_matrix", lambda *a, **k: pytest.fail("host CV scheduler executed"))
 
 

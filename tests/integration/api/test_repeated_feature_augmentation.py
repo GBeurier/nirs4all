@@ -7,6 +7,8 @@ from sklearn.model_selection import KFold
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import MinMaxScaler, RobustScaler, StandardScaler
 
+from tests._runner_guard import forbid_pipeline_runner
+
 
 @pytest.mark.parametrize("action", ["extend", "add", "replace"])
 def test_repeated_channels_cv_and_export_match_independent_oracle(tmp_path, monkeypatch, action):
@@ -40,7 +42,7 @@ def test_repeated_channels_cv_and_export_match_independent_oracle(tmp_path, monk
         errors.extend((predicted - y[val]) ** 2)
     train_X, unseen_X = design(X, unseen)
     expected = Ridge().fit(train_X, y).predict(unseen_X)
-    monkeypatch.setattr("nirs4all.pipeline.PipelineRunner.__init__", lambda *a, **k: pytest.fail("implicit legacy execution"))
+    forbid_pipeline_runner(monkeypatch)
     result = nirs4all.run([
         {"feature_augmentation": [StandardScaler], "action": "extend"},
         {"feature_augmentation": [RobustScaler], "action": action},

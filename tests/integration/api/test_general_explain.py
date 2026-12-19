@@ -10,6 +10,7 @@ from sklearn.preprocessing import StandardScaler
 
 from nirs4all import explain
 from nirs4all.pipeline.dagml.general_archive import load_general_archive
+from tests._runner_guard import forbid_pipeline_runner
 
 
 def test_affine_explanation_does_not_certify_arbitrary_wrappers_or_clipping():
@@ -107,7 +108,7 @@ def test_captured_shap_additivity_and_no_predictor_fit(kind, tmp_path, monkeypat
         captured = load_general_archive(archive)["artifact"]["estimator"]
         expected = captured.estimator.predict_proba(X[:4])[:, output_index] if kind == "classification" else np.asarray(captured.predict(X[:4])).reshape(4, -1)[:, output_index]
         monkeypatch.setattr(Pipeline, "fit", lambda *args, **kwargs: pytest.fail("predictor retrained"))
-        monkeypatch.setattr("nirs4all.pipeline.PipelineRunner.__init__", lambda *args, **kwargs: pytest.fail("legacy runner created"))
+        forbid_pipeline_runner(monkeypatch)
         explanation = explain(
             archive, X[:4], name="samples", session=None, verbose=0, plots_visible=False,
             n_samples=4, explainer_type="auto", visualizations=[], output_index=output_index,
@@ -243,7 +244,7 @@ def test_general_explain_scientific_error_never_retries_legacy(tmp_path, monkeyp
         raise RuntimeError("scientific SHAP failure")
 
     monkeypatch.setattr(ShapAnalyzer, "explain_model", fail_once)
-    monkeypatch.setattr("nirs4all.pipeline.PipelineRunner.__init__", lambda *args, **kwargs: pytest.fail("legacy retry"))
+    forbid_pipeline_runner(monkeypatch)
     try:
         with pytest.raises(RuntimeError, match="scientific SHAP failure"):
             explain(result, X[:2], plots_visible=False, visualizations=[])

@@ -7,6 +7,7 @@ from sklearn.model_selection import KFold
 from sklearn.preprocessing import StandardScaler
 
 from nirs4all.pipeline.dagml.host_container import open_n4a_source
+from tests._runner_guard import forbid_pipeline_runner
 from tests.unit.pipeline.dagml.host_container_helpers import reseal_host_member
 
 
@@ -35,7 +36,7 @@ def test_public_general_archive_and_session_roundtrip(tmp_path, monkeypatch, sca
         expected = expected.ravel()
     monkeypatch.setattr(Ridge, "fit", lambda *args, **kwargs: pytest.fail("prediction or export retrained"))
     monkeypatch.setattr(StandardScaler, "fit", lambda *args, **kwargs: pytest.fail("prediction or export refitted transform"))
-    monkeypatch.setattr("nirs4all.pipeline.PipelineRunner.predict", lambda *args, **kwargs: pytest.fail("legacy replay"))
+    forbid_pipeline_runner(monkeypatch)
     archive = session.save(tmp_path / "captured.n4a")
     live = session.predict(new_X)
     public = nirs4all.predict(archive, new_X)

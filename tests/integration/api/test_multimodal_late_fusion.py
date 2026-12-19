@@ -18,6 +18,7 @@ from sklearn.preprocessing import FunctionTransformer, OneHotEncoder, StandardSc
 import nirs4all
 from nirs4all.operators.models.multimodal import TensorPCA
 from nirs4all.pipeline.config.component_serialization import deserialize_component, serialize_component
+from tests._runner_guard import forbid_pipeline_runner
 
 
 def _cohort(*, poison: list[int] | None = None, prediction: bool = False) -> MultimodalDataset:
@@ -93,7 +94,7 @@ def test_native_late_fusion_preserves_raw_ranks_identity_and_inner_groups(tmp_pa
     monkeypatch.setattr(TensorPCA, "fit", record_fit)
     monkeypatch.setattr(run_paths, "run_cv_refit_bundle", record_campaign)
     monkeypatch.setattr(run_paths, "_run_model_on_precomputed_matrix", lambda *args, **kwargs: pytest.fail("Python CV loop executed"))
-    monkeypatch.setattr("nirs4all.pipeline.PipelineRunner.run", lambda *args, **kwargs: pytest.fail("legacy scheduler executed"))
+    forbid_pipeline_runner(monkeypatch)
     result = _run(cohort, tmp_path / "training")
     assert len(campaigns) == 1
     assert campaigns[0]["dsl"]["inner_cv"] == {"kind": "group_kfold", "n_splits": 2}
@@ -167,7 +168,7 @@ def test_late_fusion_archive_replays_new_raw_sources_without_fit(tmp_path: Path,
 
     for cls in (Ridge, TensorPCA, OneHotEncoder, StandardScaler):
         monkeypatch.setattr(cls, "fit", forbidden)
-    monkeypatch.setattr("nirs4all.pipeline.PipelineRunner.run", forbidden)
+    forbid_pipeline_runner(monkeypatch)
     archive = meta.export(tmp_path / "raw-late-fusion.n4a")
     result.close()
     shutil.rmtree(tmp_path / "workspace")

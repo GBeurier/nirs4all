@@ -636,15 +636,9 @@ from pathlib import Path
 
 sys.path.insert(0, sys.argv[1])
 sys.path[1:1] = json.loads(sys.argv[2])
+blocked = ("nirs4all.pipeline.runner", "tests._legacy_runner")
+sys.modules.update(dict.fromkeys(blocked))
 from nirs4all.pipeline.storage import studio_run_detail_http_inputs_v1
-from nirs4all.pipeline.runner import PipelineRunner
-
-runner_constructions = []
-def forbid_runner_construction(*args, **kwargs):
-    runner_constructions.append([args, kwargs])
-    raise AssertionError("owner boundary constructed PipelineRunner")
-
-PipelineRunner.__init__ = forbid_runner_construction
 
 payload = studio_run_detail_http_inputs_v1(Path(sys.argv[3]), sys.argv[4])
 fastapi_modules = sorted(
@@ -654,7 +648,7 @@ fastapi_modules = sorted(
 print(json.dumps({
     "payload": payload,
     "fastapi_modules": fastapi_modules,
-    "runner_constructions": len(runner_constructions),
+    "runner_modules": [name for name in blocked if sys.modules[name] is not None],
 }, allow_nan=False))
 """
     completed = subprocess.run(
@@ -673,7 +667,7 @@ print(json.dumps({
     payload = fresh["payload"]
 
     assert fresh["fastapi_modules"] == []
-    assert fresh["runner_constructions"] == 0
+    assert fresh["runner_modules"] == []
     assert list(payload) == [
         "source_branch",
         "run_detail",

@@ -9,6 +9,7 @@ from sklearn.preprocessing import StandardScaler
 
 from nirs4all.data import SpectroDataset
 from nirs4all.pipeline.dagml.full_train import NoSplitEvaluationWarning, run_full_train
+from tests._runner_guard import forbid_pipeline_runner
 
 
 @pytest.mark.parametrize("has_test", [False, True])
@@ -38,7 +39,7 @@ def test_full_training_matches_one_sklearn_fit_and_retains_replay(has_test, scal
         return original_fit(model, fit_x, fit_targets, **kwargs)
 
     monkeypatch.setattr(Ridge, "fit", fit)
-    monkeypatch.setattr("nirs4all.pipeline.PipelineRunner.run", lambda *args, **kwargs: pytest.fail("legacy execution"))
+    forbid_pipeline_runner(monkeypatch)
     pipeline = [StandardScaler()]
     if scale_target:
         pipeline.append({"y_processing": StandardScaler()})

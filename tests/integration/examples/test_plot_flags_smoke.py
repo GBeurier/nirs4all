@@ -68,7 +68,6 @@ def test_fast_launcher_can_force_backend_for_cross_engine_qualification(monkeypa
     launcher = _load_launcher()
     nirs4all = importlib.import_module("nirs4all")
     run_api = importlib.import_module("nirs4all.api.run")
-    runner_module = importlib.import_module("nirs4all.pipeline.runner")
     captured: dict[str, object] = {}
 
     def fake_run(pipeline, dataset, **kwargs):
@@ -77,8 +76,6 @@ def test_fast_launcher_can_force_backend_for_cross_engine_qualification(monkeypa
 
     monkeypatch.setattr(run_api, "run", fake_run)
     monkeypatch.setattr(nirs4all, "run", fake_run)
-    monkeypatch.setattr(runner_module.PipelineRunner, "__init__", runner_module.PipelineRunner.__init__)
-    monkeypatch.setattr(runner_module.PipelineRunner, "run", runner_module.PipelineRunner.run)
     monkeypatch.setenv("NIRS4ALL_EXAMPLE_ENGINE", "legacy")
 
     launcher._patch_nirs4all_fast_mode()

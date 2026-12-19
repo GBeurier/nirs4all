@@ -17,6 +17,7 @@ from nirs4all.pipeline.bundle import write_single_model_bundle
 from nirs4all.pipeline.dagml.general_archive import load_general_archive
 from nirs4all.pipeline.dagml.host_container import BUNDLE_MANIFEST_MEMBER, open_n4a_source
 from nirs4all.pipeline.dagml.multimodal_contracts import archive_metadata
+from tests._runner_guard import forbid_pipeline_runner
 from tests.unit.pipeline.dagml.host_container_helpers import reseal_host_member
 
 
@@ -190,7 +191,7 @@ def test_native_late_missing_export_replays_new_rows_without_fit(
         for cls in (Ridge, StandardScaler, OneHotEncoder, TensorPCA, RaggedSeriesEncoder):
             monkeypatch.setattr(cls, "fit", forbidden)
         monkeypatch.setattr(DataProvider, "materialize", forbidden)
-        monkeypatch.setattr("nirs4all.pipeline.PipelineRunner.run", forbidden)
+        forbid_pipeline_runner(monkeypatch)
         if all_series_absent:
             monkeypatch.setattr(RaggedSeriesEncoder, "transform", forbidden)
         archive = child.export(tmp_path / "late-missing.n4a")

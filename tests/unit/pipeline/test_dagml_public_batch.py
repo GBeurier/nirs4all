@@ -12,6 +12,7 @@ from nirs4all.api.result import RunResult
 from nirs4all.data.predictions import Predictions
 from nirs4all.pipeline.dagml.named_stacking import NamedStackingResult
 from nirs4all.pipeline.dagml.public_batch import DagMLBatchResult, run_dagml_public
+from tests._runner_guard import forbid_pipeline_runner
 
 
 def _named_stacking_leaf(name: str, role: str, score: float) -> RunResult:
@@ -103,12 +104,8 @@ def test_batch_refuses_a_non_winner_variant_without_substituting_its_artifact(tm
 @pytest.mark.parametrize("pipeline_count,dataset_count", [(1, 2), (2, 1), (2, 2)])
 def test_cartesian_batch_runs_real_dag_and_retains_children(pipeline_count, dataset_count, tmp_path, monkeypatch):
     import nirs4all
-    from nirs4all.pipeline.runner import PipelineRunner
 
-    def forbidden(*args, **kwargs):
-        raise AssertionError("legacy batch execution")
-
-    monkeypatch.setattr(PipelineRunner, "run", forbidden)
+    forbid_pipeline_runner(monkeypatch)
     rng = np.random.default_rng(314159)
     X = rng.normal(size=(36, 12))
     y = 2 * X[:, 0] - X[:, 1]

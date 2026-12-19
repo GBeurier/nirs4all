@@ -20,6 +20,7 @@ from nirs4all.controllers.models.torch_model import PyTorchModelController
 from nirs4all.operators.models.multimodal import MultimodalRegressor
 from nirs4all.pipeline.dagml.named_torch_estimator import DagMLNamedTorchEstimator
 from nirs4all.pipeline.dagml.torch_estimator import DagMLTorchEstimator
+from tests._runner_guard import forbid_pipeline_runner
 from tests.fixtures import named_torch_nd
 from tests.integration.api.test_named_torch_training import _Observer
 
@@ -70,7 +71,7 @@ def native_only(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("N4A_DAGML_INPROCESS", "1")
     monkeypatch.delenv("N4A_ENGINE", raising=False)
     monkeypatch.delenv("N4A_NATIVE_RESULTS", raising=False)
-    monkeypatch.setattr("nirs4all.pipeline.PipelineRunner.run", lambda *a, **k: pytest.fail("legacy scheduler executed"))
+    forbid_pipeline_runner(monkeypatch)
     monkeypatch.setattr(dag_ml, "run_host_hpo_search_in_process", lambda *a, **k: pytest.fail("unexpected HPO"))
     # Reuse observation of real native tasks/receipts, replacing only its
     # independent numerical oracle with one that understands actual raw axes.
@@ -182,6 +183,7 @@ def test_four_actual_modalities_replay_in_a_fresh_installed_process(tmp_path: Pa
         clean.mkdir()
         script = textwrap.dedent("""\
             import importlib,json,pathlib,sys,types
+            sys.modules["nirs4all.pipeline.runner"] = sys.modules["tests._legacy_runner"] = None
             import nirs4all,dag_ml
             from nirs4all_io import MultimodalDataset
             prefix=pathlib.Path(sys.prefix).resolve()
@@ -196,10 +198,9 @@ def test_four_actual_modalities_replay_in_a_fresh_installed_process(tmp_path: Pa
             from nirs4all.pipeline.dagml.named_torch_estimator import DagMLNamedTorchEstimator
             from nirs4all.controllers.models.torch_model import PyTorchModelController
             from nirs4all.pipeline.dagml.fixed_cohort_views import FixedCohortViewStore
-            from nirs4all.pipeline import PipelineRunner
             def forbidden(*a,**k):raise AssertionError('FIT/HPO entered during archive prediction')
             DagMLNamedTorchEstimator.fit=forbidden;PyTorchModelController._train_model=forbidden
-            PipelineRunner.run=forbidden;dag_ml.run_host_hpo_search_in_process=forbidden
+            dag_ml.run_host_hpo_search_in_process=forbidden
             original=FixedCohortViewStore.__call__;receipts=[]
             def materialize(store,call):
                 assert call['request']['phase']=='PREDICT'

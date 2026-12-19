@@ -19,6 +19,7 @@ from nirs4all.operators.models.multimodal import MultimodalClassifier, TensorPCA
 from nirs4all.pipeline.dagml.methods_classification import classifier_recipe
 from nirs4all.pipeline.dagml.methods_multimodal import source_schemas_from_cohort
 from nirs4all.pipeline.dagml.structural_tuning import _prepare_structure
+from tests._runner_guard import forbid_pipeline_runner
 from tests.integration.api.classification_oracle import topology_probabilities
 from tests.integration.api.test_structural_hpo_preprocessing_chains import _enqueue_recipes
 
@@ -33,7 +34,7 @@ _SPEC.loader.exec_module(example)
 def native_only(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("N4A_DAGML_INPROCESS", "1")
     monkeypatch.delenv("N4A_ENGINE", raising=False)
-    monkeypatch.setattr("nirs4all.pipeline.PipelineRunner.run", lambda *a, **k: pytest.fail("legacy execution"))
+    forbid_pipeline_runner(monkeypatch)
     monkeypatch.setattr("nirs4all.pipeline.dagml.run_paths._run_model_on_precomputed_matrix", lambda *a, **k: pytest.fail("host CV execution"))
 
 

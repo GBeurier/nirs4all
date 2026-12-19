@@ -19,6 +19,7 @@ from nirs4all.pipeline.dagml.general_archive import load_general_archive
 from nirs4all.pipeline.dagml.general_workspace import load_general_workspace_chain
 from nirs4all.pipeline.dagml.host_container import open_n4a_source
 from nirs4all.pipeline.dagml.rt import RtError
+from tests._runner_guard import forbid_pipeline_runner
 
 
 @pytest.mark.parametrize("source_kind,sweep", [("prediction", False), ("prediction", True), ("bundle", True)])
@@ -40,12 +41,7 @@ def test_selected_predictor_retrains_fresh_without_search_or_legacy(tmp_path, mo
         database = Path(initial.best["workspace_path"]) / "store.sqlite"
         before = (database.read_bytes(), database.stat().st_mtime_ns, bundle.read_bytes())
 
-        import nirs4all.pipeline as pipeline_module
-
-        def forbid_legacy(*args, **kwargs):
-            raise AssertionError("full retrain constructed the legacy runner")
-
-        monkeypatch.setattr(pipeline_module, "PipelineRunner", forbid_legacy)
+        forbid_pipeline_runner(monkeypatch)
         # Native results are a new destination; library workspace writes are off.
         with nirs4all.retrain(source, (new_x, new_y), verbose=0, save_charts=False, results_path=tmp_path / "new-results", save_artifacts=False) as retrained:
             assert retrained.execution_engine == "dag-ml"

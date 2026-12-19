@@ -11,6 +11,7 @@ from sklearn.model_selection import KFold
 from sklearn.preprocessing import StandardScaler
 
 from tests import _legacy_oracle
+from tests._runner_guard import forbid_pipeline_runner
 
 
 @pytest.mark.parametrize("save_charts", [False, True, None])
@@ -31,7 +32,7 @@ def test_charts_use_captured_refit_without_extra_fits_and_supply_numeric_alterna
         return original_fit(estimator, values, *args, **kwargs)
 
     monkeypatch.setattr(StandardScaler, "fit", fit)
-    monkeypatch.setattr("nirs4all.pipeline.PipelineRunner.run", lambda *args, **kwargs: pytest.fail("legacy execution"))
+    forbid_pipeline_runner(monkeypatch)
     result = nirs4all.run(
         ["chart_2d", StandardScaler(), "chart_2d", KFold(n_splits=3), "fold_chart", "y_chart", Ridge()],
         (X, y), engine="dag-ml", workspace_path=tmp_path, save_artifacts=False,

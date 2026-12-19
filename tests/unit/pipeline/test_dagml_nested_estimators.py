@@ -15,6 +15,7 @@ from sklearn.preprocessing import StandardScaler
 from nirs4all.pipeline.dagml.operator_parameters import decode_constructor_value, encode_constructor_value
 from nirs4all.pipeline.dagml.operator_routing import route_operator
 from nirs4all.pipeline.dagml_bridge import _json_safe_params, _qualname
+from tests._runner_guard import forbid_pipeline_runner
 
 
 @pytest.mark.parametrize("model", [
@@ -72,12 +73,8 @@ def test_dataclass_constructor_parameter_roundtrips_as_its_runtime_type():
 @pytest.mark.parametrize("classification", [False, True])
 def test_public_stacking_executes_real_dag_and_captures_fitted_model(classification, monkeypatch, tmp_path):
     import nirs4all
-    from nirs4all.pipeline.runner import PipelineRunner
 
-    def forbidden(*args, **kwargs):
-        raise AssertionError("implicit legacy execution")
-
-    monkeypatch.setattr(PipelineRunner, "run", forbidden)
+    forbid_pipeline_runner(monkeypatch)
     X = np.random.default_rng(314159).normal(size=(48, 30))
     y = X[:, 0] * 2 - X[:, 1]
     model = StackingRegressor([("first", Ridge(1)), ("second", Ridge(2))], final_estimator=Ridge(0.2), cv=3)

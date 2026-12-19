@@ -9,6 +9,7 @@ import pytest
 from nirs4all.api.result import RunResult
 from nirs4all.data.predictions import Predictions
 from nirs4all.pipeline.dagml.rt import RtError
+from tests._runner_guard import forbid_pipeline_runner
 
 
 def _native_result() -> RunResult:
@@ -22,10 +23,7 @@ def _native_result() -> RunResult:
 def test_default_dagml_bundle_export_refuses_without_materializing_legacy(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     result = _native_result()
 
-    def _unexpected_delegate() -> object:
-        raise AssertionError("default export must not retrain through the legacy engine")
-
-    monkeypatch.setattr("nirs4all.pipeline.runner.PipelineRunner.__init__", _unexpected_delegate)
+    forbid_pipeline_runner(monkeypatch)
 
     with pytest.raises(RtError, match="captured native artifacts") as caught:
         result.export(tmp_path / "model.n4a")
@@ -37,10 +35,7 @@ def test_default_dagml_bundle_export_refuses_without_materializing_legacy(tmp_pa
 def test_default_dagml_model_export_refuses_without_materializing_legacy(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     result = _native_result()
 
-    def _unexpected_delegate() -> object:
-        raise AssertionError("default export_model must not retrain through the legacy engine")
-
-    monkeypatch.setattr("nirs4all.pipeline.runner.PipelineRunner.__init__", _unexpected_delegate)
+    forbid_pipeline_runner(monkeypatch)
 
     with pytest.raises(RtError, match="single replayable native joblib model") as caught:
         result.export_model(tmp_path / "model.joblib")

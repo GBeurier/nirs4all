@@ -28,6 +28,7 @@ from nirs4all.pipeline.dagml.cancellation import DagRunCancelled
 from nirs4all.pipeline.dagml.host_container import open_n4a_source
 from nirs4all.pipeline.dagml.multimodal_tuning import MultimodalTuningStopped
 from nirs4all.pipeline.dagml.native_results import read_native_results
+from tests._runner_guard import forbid_pipeline_runner
 from tests.integration.api.test_multimodal_dagml import _cohort, _model
 from tests.integration.api.test_multimodal_targets import _classification_cohort, _classifier
 from tests.integration.api.test_multimodal_tuning import _checkpoint, _tuning
@@ -56,7 +57,7 @@ def _run(provider: DataProvider, directory: Path, **kwargs: Any) -> Any:
 
 @pytest.fixture(autouse=True)
 def no_legacy_scheduler(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr("nirs4all.pipeline.PipelineRunner.run", lambda *a, **k: pytest.fail("Legacy scheduler executed"))
+    forbid_pipeline_runner(monkeypatch)
 
 
 def test_native_source_executes_once_before_grouped_fits_and_survives_archive(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -287,14 +288,13 @@ def test_generated_multimodal_archive_predicts_without_provider_or_fit(tmp_path:
     (clean / "inputs.pkl").write_bytes(pickle.dumps(prediction))
     script = """
 import pickle, sys
+sys.modules["nirs4all.pipeline.runner"] = sys.modules["tests._legacy_runner"] = None
 import numpy as np, nirs4all
 from nirs4all.operators.models.multimodal import MultimodalRegressor, TensorPCA
-from nirs4all.pipeline import PipelineRunner
 from sklearn.linear_model import Ridge
 from sklearn.preprocessing import StandardScaler
 def forbidden(*args, **kwargs): raise AssertionError('archive prediction attempted fit or legacy run')
 for cls in (MultimodalRegressor, TensorPCA, Ridge, StandardScaler): cls.fit = forbidden
-PipelineRunner.run = forbidden
 with open('inputs.pkl', 'rb') as stream: cohort = pickle.load(stream)
 result = nirs4all.predict(sys.argv[1], cohort)
 assert result.metadata['training_performed'] is False
@@ -530,15 +530,14 @@ def test_generated_views_fit_distinct_by_source_chains_on_four_modalities(
         (tmp_path / "prediction.pkl").write_bytes(pickle.dumps(prediction))
         script = """
 import pickle, sys
+sys.modules["nirs4all.pipeline.runner"] = sys.modules["tests._legacy_runner"] = None
 import numpy as np, nirs4all
-from nirs4all.pipeline import PipelineRunner
 from nirs4all.pipeline.dagml.node_runner import _SourceConcatEstimator
 from nirs4all.operators.models.multimodal import TensorPCA
 from sklearn.linear_model import Ridge
 from sklearn.preprocessing import StandardScaler
 def forbidden(*args, **kwargs): raise AssertionError('archive prediction attempted fit or legacy run')
 for cls in (_SourceConcatEstimator, TensorPCA, Ridge, StandardScaler): cls.fit = forbidden
-PipelineRunner.run = forbidden
 with open('prediction.pkl', 'rb') as stream: cohort = pickle.load(stream)
 result = nirs4all.predict(sys.argv[1], cohort)
 assert result.metadata['phase'] == 'PREDICT'

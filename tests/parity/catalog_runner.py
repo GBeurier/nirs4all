@@ -7,9 +7,10 @@ import ctypes
 import json
 import math
 import os
+import sys
 import time
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from functools import cache, partial
 from pathlib import Path
 from typing import Any
@@ -22,7 +23,6 @@ from nirs4all_core import N4mRolePipeline, methods
 
 import nirs4all
 from nirs4all.api.catalog import CatalogResult, analyze, analyze_numerical
-from nirs4all.pipeline import PipelineRunner
 from nirs4all.pipeline.dagml import in_process_runner, node_runner
 
 
@@ -270,5 +270,13 @@ def manifest() -> dict[str, Any]:
 @contextmanager
 def python_runner(runner: Path) -> Iterator[Any]:
     """Keep the public Python API and its direct binding in the same interpreter."""
-    with patch.object(PipelineRunner, "__init__", forbidden), patch.object(node_runner, "run_node", forbidden), patch.object(in_process_runner, "run_node", forbidden):
+    # Core loads this script directly without importing the SDK test package.
+    blocked = ("nirs4all.pipeline.runner", "tests._legacy_runner")
+    with ExitStack() as stack:
+        for name in blocked:
+            if module := sys.modules.get(name):
+                stack.enter_context(patch.object(module.PipelineRunner, "__init__", forbidden))
+        stack.enter_context(patch.dict(sys.modules, dict.fromkeys(blocked)))
+        stack.enter_context(patch.object(node_runner, "run_node", forbidden))
+        stack.enter_context(patch.object(in_process_runner, "run_node", forbidden))
         yield partial(invoke, runner=runner)

@@ -24,6 +24,7 @@ from sklearn.preprocessing import LabelEncoder, StandardScaler
 
 import nirs4all
 from nirs4all.operators.models.multimodal import MultimodalClassifier, MultimodalRegressor
+from tests._runner_guard import forbid_pipeline_runner
 
 
 def _cohort(*, partial: bool = False, conflicting_truth: bool = False,
@@ -133,7 +134,7 @@ def _assert_native_scopes(cohort: Any, tasks: list[dict[str, Any]], *, partial: 
 @pytest.fixture(autouse=True)
 def _native_only(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("N4A_DAGML_INPROCESS", "1")
-    monkeypatch.setattr("nirs4all.pipeline.PipelineRunner.run", lambda *a, **k: pytest.fail("legacy scheduler executed"))
+    forbid_pipeline_runner(monkeypatch)
 
 
 @pytest.mark.parametrize("split", [False, True])
@@ -207,10 +208,10 @@ def _assert_installed_replay(python: str, archive: Path, cohort: MultimodalDatas
     clean.mkdir()
     script = textwrap.dedent("""\
         import importlib, json, pathlib, sys
+        sys.modules["nirs4all.pipeline.runner"] = sys.modules["tests._legacy_runner"] = None
         import numpy as np
         import dag_ml, nirs4all
         from nirs4all_io import MultimodalDataset
-        from nirs4all.pipeline import PipelineRunner
         from sklearn.linear_model import Ridge
         from sklearn.preprocessing import StandardScaler
         prefix = pathlib.Path(sys.prefix).resolve()
@@ -223,7 +224,6 @@ def _assert_installed_replay(python: str, archive: Path, cohort: MultimodalDatas
             raise AssertionError('FIT/HPO during independent-unit archive replay')
         Ridge.fit = forbidden
         StandardScaler.fit = forbidden
-        PipelineRunner.run = forbidden
         dag_ml.run_host_hpo_search_in_process = forbidden
         cohort = MultimodalDataset.from_dict(json.loads(pathlib.Path(sys.argv[2]).read_text()))
         assert cohort.y is None and cohort.independent_unit_ids and cohort.repetition_ids

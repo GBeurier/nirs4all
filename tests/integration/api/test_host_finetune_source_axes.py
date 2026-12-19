@@ -20,6 +20,7 @@ from sklearn.preprocessing import StandardScaler
 import nirs4all
 from nirs4all.data import SpectroDataset
 from nirs4all.pipeline.dagml import host_finetune
+from tests._runner_guard import forbid_pipeline_runner
 
 
 def _spectral_data(*, unit: str = "cm-1", dense: bool = False, shift: float = 0.0) -> tuple[SpectroDataset, list[np.ndarray], list[np.ndarray]]:
@@ -64,7 +65,7 @@ def _run(pipeline: list[Any], dataset: SpectroDataset, workspace: Path) -> Any:
 @pytest.fixture(autouse=True)
 def native_only(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("N4A_DAGML_INPROCESS", "1")
-    monkeypatch.setattr("nirs4all.pipeline.PipelineRunner.run", lambda *a, **k: pytest.fail("legacy scheduler executed"))
+    forbid_pipeline_runner(monkeypatch)
     monkeypatch.setattr("nirs4all.pipeline.dagml.run_paths._run_model_on_precomputed_matrix", lambda *a, **k: pytest.fail("Python CV loop executed"))
 
 

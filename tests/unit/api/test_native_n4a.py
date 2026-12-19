@@ -31,6 +31,7 @@ from nirs4all.api.native_n4a import (
 )
 from nirs4all.pipeline.dagml.core_archive_replay import CANONICAL_N4A_V1, CoreArchiveReplayError
 from nirs4all.pipeline.dagml.rt import RtError
+from tests._runner_guard import forbid_pipeline_runner
 
 
 def _sealed_container() -> bytes:
@@ -886,7 +887,6 @@ def test_canonical_retrain_never_reaches_bundle_v3_runner_or_legacy_lanes(
     from importlib import import_module
 
     import nirs4all.api.native_training as native_training
-    import nirs4all.pipeline as pipeline_module
     import nirs4all.pipeline.bundle as bundle_module
 
     retrain_module = import_module("nirs4all.api.retrain")
@@ -898,7 +898,7 @@ def test_canonical_retrain_never_reaches_bundle_v3_runner_or_legacy_lanes(
     monkeypatch.setattr(retrain_module, "_native_full_retrain", forbidden)
     monkeypatch.setattr(retrain_module, "require_dagml_retrain_backend", forbidden)
     monkeypatch.setattr(native_training, "refit_native_methods", forbidden)
-    monkeypatch.setattr(pipeline_module, "PipelineRunner", forbidden)
+    forbid_pipeline_runner(monkeypatch)
     monkeypatch.setattr(bundle_module, "BundleLoader", forbidden)
 
     _retrain(source_archive, library)
