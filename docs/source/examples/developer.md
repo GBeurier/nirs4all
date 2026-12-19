@@ -435,33 +435,14 @@ with nirs4all.session(
 
 ### D02: Custom Controllers
 
-**Extend NIRS4ALL with custom step handlers.**
+[Run the transformer example](https://github.com/GBeurier/nirs4all/blob/main/examples/developer/06_internals/D02_custom_controllers.py)
+to see the training row count for each fold and the final refit.
+The transformer checks the feature width when it receives new spectra.
 
-[📄 View source code](https://github.com/GBeurier/nirs4all/blob/main/examples/developer/06_internals/D02_custom_controllers.py)
-
-```python
-from nirs4all.controllers import register_controller, OperatorController
-
-@register_controller
-class MyController(OperatorController):
-    priority = 50  # Lower = higher priority
-
-    @classmethod
-    def matches(cls, step, operator, keyword) -> bool:
-        return keyword == "my_custom_step"
-
-    @classmethod
-    def use_multi_source(cls) -> bool:
-        return False
-
-    @classmethod
-    def supports_prediction_mode(cls) -> bool:
-        return True  # Run during prediction
-
-    def execute(self, step_info, dataset, context, runtime_context, **kwargs):
-        # Custom logic
-        return context, output
-```
+After the run, the example registers a handler and compares the internal
+router's choice before and after registration. For a controller deployed
+as a separate worker, see [packaged Ridge](https://github.com/GBeurier/nirs4all/tree/main/examples/developer/packaged_regressor)
+and [packaged SGD](https://github.com/GBeurier/nirs4all/tree/main/examples/developer/packaged_sgd).
 
 ### D03: Cache Performance
 

@@ -289,12 +289,20 @@ workspace/store `Predictions` bridge into native `PredictResult` diagnostics.
 
 ## Custom Operators
 
-The easiest extension point is an sklearn-compatible object:
+For a Python feature transform, start with a scikit-learn estimator.
+Learn the column means on each training fold and reuse those means
+when transforming its validation rows.
 
 ```python
+import numpy as np
 from sklearn.base import BaseEstimator, TransformerMixin
+from sklearn.linear_model import Ridge
+from sklearn.model_selection import KFold
 
-class MeanCenter(BaseEstimator, TransformerMixin):
+import nirs4all
+
+
+class MeanCenter(TransformerMixin, BaseEstimator):
     def fit(self, X, y=None):
         self.mean_ = X.mean(axis=0)
         return self
@@ -302,55 +310,29 @@ class MeanCenter(BaseEstimator, TransformerMixin):
     def transform(self, X):
         return X - self.mean_
 
-pipeline = [
-    MeanCenter(),
-    {"model": model},
-]
+
+X = np.random.default_rng(42).normal(size=(30, 8))
+y = X[:, 0] + X[:, 1]
+pipeline = [MeanCenter(), KFold(n_splits=3), Ridge()]
+with nirs4all.run(
+    pipeline, (X, y), engine="dag-ml", refit=False,
+    save_artifacts=False, save_charts=False, verbose=0,
+) as result:
+    print(result.cv_best_score)
 ```
 
-For portable YAML/JSON, put the class in an importable module:
-
-```yaml
-pipeline:
-  - class: my_project.transforms.MeanCenter
-```
+This example runs in one Python process. For reuse, package the class
+in an importable module and test replay in a fresh environment with
+the required dependencies. A Python import path in YAML still requires
+Python. Use supported native operations for cross-language recipes.
 
 ## Custom Controllers
 
-Use a controller when you need a new pipeline keyword rather than a standard sklearn-style operator.
+For a model that runs in a separate worker, see the
+[packaged Ridge](https://github.com/GBeurier/nirs4all/tree/main/examples/developer/packaged_regressor) and
+[packaged SGD](https://github.com/GBeurier/nirs4all/tree/main/examples/developer/packaged_sgd) examples. Each declares its own
+controller, environment requirements and fitted-state format.
 
-```python
-from nirs4all.controllers import OperatorController, register_controller
-from nirs4all.pipeline.execution.result import StepOutput
-
-@register_controller
-class MyKeywordController(OperatorController):
-    priority = 5
-
-    @classmethod
-    def matches(cls, step, operator, keyword):
-        return keyword == "my_keyword"
-
-    @classmethod
-    def use_multi_source(cls):
-        return True
-
-    @classmethod
-    def supports_prediction_mode(cls):
-        return True
-
-    def execute(self, step_info, dataset, context, runtime_context, source=-1, mode="train", loaded_binaries=None, prediction_store=None):
-        # Update dataset/context here.
-        return context, StepOutput()
-```
-
-Then use:
-
-```python
-pipeline = [
-    {"my_keyword": {"option": 1}},
-    {"model": model},
-]
-```
-
-For internals, see {doc}`/developer/controllers` and {doc}`/developer/pipeline_architecture`.
+The Python controller registry serves internal callbacks. Registering a
+keyword there does not extend the recipe language of `nirs4all.run`.
+See {doc}`/developer/controllers` and {doc}`/developer/pipeline_architecture`.

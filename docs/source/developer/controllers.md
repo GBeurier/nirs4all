@@ -19,110 +19,33 @@ pipeline declaration. See {doc}`pipeline_architecture`.
 
 ## Controller Base Class
 
-All controllers inherit from `OperatorController`:
-
-```python
-from abc import ABC, abstractmethod
-from typing import Any, Tuple, Optional, List, TYPE_CHECKING
-
-if TYPE_CHECKING:
-    from nirs4all.pipeline.config.context import ExecutionContext, RuntimeContext
-    from nirs4all.pipeline.steps.parser import ParsedStep
-    from nirs4all.data.dataset import SpectroDataset
-
-class OperatorController(ABC):
-    """Base class for pipeline operators."""
-
-    priority: int = 100  # Lower = higher priority
-
-    @classmethod
-    @abstractmethod
-    def matches(cls, step: Any, operator: Any, keyword: str) -> bool:
-        """Check if this controller should handle the step."""
-        raise NotImplementedError
-
-    @classmethod
-    @abstractmethod
-    def use_multi_source(cls) -> bool:
-        """Check if controller supports multi-source datasets."""
-        return False
-
-    @classmethod
-    def supports_prediction_mode(cls) -> bool:
-        """Check if controller should execute during prediction."""
-        return False
-
-    @abstractmethod
-    def execute(
-        self,
-        step_info: "ParsedStep",
-        dataset: "SpectroDataset",
-        context: "ExecutionContext",
-        runtime_context: "RuntimeContext",
-        source: int = -1,
-        mode: str = "train",
-        loaded_binaries: Optional[List[Tuple[str, Any]]] = None,
-        prediction_store: Optional[Any] = None
-    ) -> Tuple["ExecutionContext", Any]:
-        """Execute the step."""
-        raise NotImplementedError
-```
+An internal `OperatorController` defines how to match a step, which
+sources it supports and what it does with its assigned data. Prediction
+support defaults to `False`. See the [method signatures](#controller-methods-reference).
 
 ## Controller Registry
 
-Controllers are registered globally using the `@register_controller` decorator:
-
-```python
-from nirs4all.controllers.registry import register_controller, CONTROLLER_REGISTRY
-
-@register_controller
-class MyController(OperatorController):
-    priority = 50
-
-    @classmethod
-    def matches(cls, step, operator, keyword):
-        return keyword == "my_keyword"
-
-    # ... rest of implementation
-```
-
-The registry automatically sorts controllers by priority and prevents duplicate registration.
+Importing a module that uses `@register_controller` adds the decorated
+class to the process-local registry. A second registration with the same
+module and class name has no effect. Use a fresh process for a test
+that changes the registry.
 
 ## Keyword System
 
 ### Keyword Types
 
-The parser recognizes three categories of keywords:
-
-1. **Reserved Keywords** (not treated as operators):
-   - `params`, `metadata`, `steps`, `name`, `finetune_params`, `train_params`, `model_params`
-
-2. **Serialization Operators** (checked first):
-   - `class`, `function`, `module`, `object`, `pipeline`, `instance`
-
-3. **Workflow Keywords**:
-   - **Priority keywords** (checked in order):
-     1. `model`
-     2. `preprocessing`
-     3. `feature_augmentation`
-     4. `y_processing`
-     5. `sample_augmentation`
-   - **Custom keywords**: Any other non-reserved key
+`StepParser` distinguishes serialization keys (such as `class`), options
+(such as `params`) and workflow keywords (such as `model`). See
+`SERIALIZATION_OPERATORS`, `RESERVED_KEYWORDS` and `WORKFLOW_KEYWORDS`
+in `nirs4all/pipeline/steps/parser.py` for the complete lists.
 
 ### Keyword Prioritization
 
-When multiple potential keywords exist in a step:
-
-```python
-# "model" wins (priority keyword)
-{"model": SVC(), "my_custom": lambda x: x}
-
-# "my_custom" is used (no priority keyword present)
-{"my_custom": lambda x: x, "params": {...}}
-
-# "class" wins (serialization operator)
-{"class": "sklearn.svm.SVC", "model": SVC()}
-```
+The parser checks serialization keys first. Otherwise, it looks for
+a workflow keyword in the order defined by `WORKFLOW_KEYWORDS`. If
+none matches, it considers the first remaining non-reserved key.
+The public DAG compiler separately checks whether it can execute the
+requested operation.
 
 ## Built-in Controllers
 
@@ -162,87 +85,41 @@ When multiple potential keywords exist in a step:
 
 ### Step-by-Step Guide
 
-1. **Create the Controller Class**
+Use the [public transformer example](../user_guide/python/index.md#custom-operators)
+to add a Python transformation. The example below is for contributors
+testing a callback inside the Python host. It reports the number of
+selected rows for a single source and leaves the dataset unchanged.
 
 ```python
-from nirs4all.controllers.controller import OperatorController
-from nirs4all.controllers.registry import register_controller
+from nirs4all.controllers import OperatorController, register_controller
 from nirs4all.pipeline.execution.result import StepOutput
 
-@register_controller
-class SmoothingController(OperatorController):
-    """Custom controller for spectral smoothing."""
 
-    priority = 45  # Between data (5) and generic (100)
+@register_controller
+class RowCountController(OperatorController):
+    priority = 45
 
     @classmethod
     def matches(cls, step, operator, keyword):
-        """Match on 'smoothing' or 'smooth' keywords."""
-        if isinstance(step, dict):
-            return 'smoothing' in step or 'smooth' in step
-        return keyword in ['smoothing', 'smooth']
+        return keyword == "row_count"
 
     @classmethod
     def use_multi_source(cls):
-        """Support multi-source datasets."""
-        return True
+        return False
 
-    @classmethod
-    def supports_prediction_mode(cls):
-        """Execute during prediction to transform new data."""
-        return True
-
-    def execute(self, step_info, dataset, context, runtime_context,
-                source=-1, mode="train", loaded_binaries=None,
-                prediction_store=None):
-        """Apply smoothing to spectral data."""
-        smoother = step_info.operator
-        params = step_info.metadata.get('params', {})
-
-        # Get current features
-        X = dataset.X
-
-        # Apply smoothing
-        if callable(smoother):
-            X_smoothed = smoother(X, **params)
-        else:
-            X_smoothed = smoother.fit_transform(X)
-
-        # Update dataset
-        dataset.X = X_smoothed
-
-        # Return updated context and empty artifacts
-        return context, StepOutput()
-```
-
-2. **Import the Module**
-
-The controller is registered when imported:
-
-```python
-# In your script or __init__.py
-import my_custom_controllers  # Registers all controllers
-```
-
-3. **Use in Pipeline**
-
-```python
-from scipy.signal import savgol_filter
-
-pipeline = [
-    {"smoothing": savgol_filter, "params": {"window": 5, "polyorder": 2}},
-    {"preprocessing": StandardScaler()},
-    {"model": PLSRegression()},
-]
+    def execute(self, step_info, dataset, context, runtime_context, **kwargs):
+        rows = dataset.x(context.selector, "2d")
+        return context, StepOutput(metadata={"row_count": len(rows)})
 ```
 
 ### Important Considerations
 
 #### Keyword Rules
 
-- **Avoid reserved keywords**: `params`, `metadata`, `steps`, `name`, `finetune_params`, `train_params`
-- **Don't use serialization keywords**: `class`, `function`, `module`, `object`, `pipeline`, `instance`
-- **Priority keywords take precedence**: If your step has `model`, that wins
+Keep callback names distinct from built-in keywords, parser options and
+serialization keys. Passing `{"row_count": True}` to `nirs4all.run` in
+the example above would raise `[run/unsupported_shape]`. A new public
+operation requires explicit support in the recipe and execution contracts.
 
 #### Priority Guidelines
 
@@ -261,73 +138,16 @@ serialization and loading contract for the chosen profile.
 
 #### Example 1: Baseline Correction
 
-```python
-@register_controller
-class BaselineCorrectionController(OperatorController):
-    priority = 40
-
-    @classmethod
-    def matches(cls, step, operator, keyword):
-        return keyword in ["baseline_correction", "baseline"]
-
-    @classmethod
-    def use_multi_source(cls):
-        return True
-
-    @classmethod
-    def supports_prediction_mode(cls):
-        return True
-
-    def execute(self, step_info, dataset, context, runtime_context,
-                source=-1, mode="train", loaded_binaries=None,
-                prediction_store=None):
-        method = step_info.metadata.get('params', {}).get('method', 'als')
-        # Apply baseline correction...
-        return context, StepOutput()
-```
-
-Usage:
-```python
-pipeline = [
-    {"baseline_correction": my_baseline_fn, "params": {"method": "als"}}
-]
-```
+[Preprocessing basics](https://github.com/GBeurier/nirs4all/blob/main/examples/user/03_preprocessing/U01_preprocessing_basics.py)
+combines `Detrend` with scatter correction and a Savitzky–Golay derivative.
+Use the Methods role for the numerical transform.
 
 #### Example 2: Outlier Detection
 
-```python
-@register_controller
-class OutlierDetectionController(OperatorController):
-    priority = 35
-
-    @classmethod
-    def matches(cls, step, operator, keyword):
-        return keyword in ["outlier_detection", "outliers"]
-
-    @classmethod
-    def use_multi_source(cls):
-        return True
-
-    @classmethod
-    def supports_prediction_mode(cls):
-        return False  # Only during training
-
-    def execute(self, step_info, dataset, context, runtime_context,
-                source=-1, mode="train", loaded_binaries=None,
-                prediction_store=None):
-        detector = step_info.operator
-        # Mark outliers in metadata...
-        return context, StepOutput()
-```
-
-Usage:
-```python
-from sklearn.ensemble import IsolationForest
-
-pipeline = [
-    {"outlier_detection": IsolationForest(), "params": {"contamination": 0.1}}
-]
-```
+[Sample filtering](https://github.com/GBeurier/nirs4all/blob/main/examples/user/05_cross_validation/U03_sample_filtering.py)
+compares several `YOutlierFilter` configurations and records exclusions.
+Keep target-based decisions within the training population. Prediction
+on new spectra must work without target values.
 
 ## Controller Methods Reference
 
@@ -372,33 +192,40 @@ Executes the step logic.
 
 ## Testing Custom Controllers
 
-Test your controller with:
+Run this after defining `RowCountController` in the same interpreter.
 
 ```python
-def test_my_controller_matches():
-    """Verify keyword matching."""
-    assert MyController.matches(
-        {"my_keyword": lambda x: x},
-        None,
-        "my_keyword"
-    )
-    assert not MyController.matches(
-        {"other": lambda x: x},
-        None,
-        "other"
-    )
+from nirs4all.pipeline.steps.parser import StepParser
+from nirs4all.pipeline.steps.router import ControllerRouter
 
-def test_my_controller_registration():
-    """Verify registration in registry."""
-    from nirs4all.controllers.registry import CONTROLLER_REGISTRY
-    assert MyController in CONTROLLER_REGISTRY
-
-def test_my_controller_priority():
-    """Verify priority ordering."""
-    from nirs4all.controllers.registry import CONTROLLER_REGISTRY
-    names = [c.__name__ for c in CONTROLLER_REGISTRY]
-    # Verify position relative to other controllers
+step = {"row_count": True}
+parsed = StepParser().parse(step)
+handler = ControllerRouter().route(parsed, step)
+assert isinstance(handler, RowCountController)
 ```
+
+This checks dispatch alone. To check selection, create a dataset with
+eight training rows and two external rows. Only the eight selected rows
+should contribute to the count.
+
+```python
+import numpy as np
+from nirs4all.data.dataset import SpectroDataset
+from nirs4all.pipeline.config.context import ExecutionContext, RuntimeContext
+
+data = SpectroDataset(name="example")
+data.add_samples(np.ones((8, 4)), {"partition": "train"})
+data.add_samples(np.zeros((2, 4)), {"partition": "test"})
+context = ExecutionContext()
+context.selector.partition = "train"
+runtime = RuntimeContext(pipeline_uid="demo", operation_count=0)
+_, out = handler.execute(parsed, data, context, runtime)
+assert out.metadata == {"row_count": 8}, out.metadata
+```
+
+For a public integration, exercise the
+real run and reopen the saved state in another process. Check predictions
+against a reference with fitting disabled during replay.
 
 ## See Also
 

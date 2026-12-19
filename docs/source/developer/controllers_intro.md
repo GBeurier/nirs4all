@@ -1,428 +1,174 @@
 # Controllers Introduction
 
-Controllers are the **behavior adapters** between abstract pipeline steps and concrete execution. They're the core extension seam of the NIRS4ALL engine, making it flexible and framework-agnostic.
+DAG-ML schedules fitting, evaluation and selection for
+`nirs4all.run`. Use `nirs4all.predict` to apply the fitted state to new
+data. Python adapters prepare inputs and call supported estimators,
+transformers and data operations within the assigned scopes.
 
 ## Controller Philosophy
 
-A step definition alone is not enough — execution requires **context-aware behavior**.
-
-Consider this pipeline step:
-
-```python
-PLSRegression(n_components=10)
-```
-
-To execute this, you need to know:
-- Are we in train mode or predict mode?
-- Which fold are we on?
-- Which partition (train/val/test)?
-- Which processing chains are active?
-- Which branch context are we in?
-- Where should artifacts be stored?
-
-Controllers provide this **context-aware behavior**, interpreting operator intent based on current execution state.
+The pipeline declares the operation and its position. DAG-ML determines
+which rows a model or transformer may fit, and which rows it may
+transform or predict. The adapter implements the operation for its
+framework while respecting that scope.
 
 ## Why Not Just Execute Directly?
 
-Many libraries directly execute step objects (`step.fit(X, y)`). NIRS4ALL routes steps through controllers because:
+Calling an estimator's `fit` on all available data skips the pipeline's
+fold boundaries. Submit the pipeline through the public entry point.
+This example runs a scaler and PLS regression inside three folds.
 
-1. **Framework diversity** — sklearn, TensorFlow, PyTorch, JAX all have different training interfaces
-2. **Keyword semantics** — `model`, `y_processing`, `branch`, `merge` need specialized handling
-3. **Mode awareness** — train vs predict vs explain have different behaviors
-4. **Branching orchestration** — parallel subflows need coordination
-5. **Artifact management** — saving and loading fitted objects requires coordination
+```python
+import numpy as np
+from sklearn.cross_decomposition import PLSRegression
+from sklearn.model_selection import KFold
+from sklearn.preprocessing import StandardScaler
 
-::::{admonition} Key Insight
-:class: tip
+import nirs4all
 
-Controllers turn a **declarative pipeline** (what you want) into an **imperative execution** (how to do it), while keeping your pipeline definitions simple and framework-agnostic.
-::::
+X = np.random.default_rng(42).normal(size=(30, 8))
+y = X[:, 0] + 0.3 * X[:, 1]
+with nirs4all.run(
+    [StandardScaler(), KFold(n_splits=3), PLSRegression(n_components=2)],
+    (X, y),
+    engine="dag-ml",
+    refit=False,
+    save_artifacts=False,
+    save_charts=False,
+    verbose=0,
+) as result:
+    print(result.cv_best_score)
+```
+
+The general `dag-ml` profile supports admitted Python estimators and
+compositions. The `native` profile requires its own portable recipe
+contract. Both reject requests outside their supported profiles.
 
 ## Controller Registration Model
 
-Controllers are registered in a **global registry** using the `@register_controller` decorator:
-
-```python
-from nirs4all.controllers import register_controller, OperatorController
-
-@register_controller
-class MyCustomController(OperatorController):
-    priority = 50  # Lower = higher priority
-
-    @classmethod
-    def matches(cls, step, operator, keyword) -> bool:
-        return isinstance(operator, MyOperatorType)
-
-    def execute(self, step_info, dataset, context, runtime_context, **kwargs):
-        # Execute the step
-        pass
-```
-
-**Matching and routing are dynamic**: a controller is selected when its `matches()` classmethod returns `True`, with `priority` deciding conflicts.
-
-This avoids hardcoded if-else execution trees and makes extension easy.
+`@register_controller` adds a Python class to the registry used by
+`ControllerRouter`. `StepRunner` uses that router for internal operations
+such as augmentation and fitted preprocessing replay. Public DAG
+lowering follows the supported recipe and adapter contracts. Registering
+a class or matching a new keyword only changes internal dispatch.
 
 ## Controller Base Contract
 
-All controllers inherit from `OperatorController` (abstract base class). The required interface:
-
-| Method | Type | Purpose |
-| --- | --- | --- |
-| `matches(step, operator, keyword)` | classmethod | Determine if this controller handles the step |
-| `use_multi_source()` | classmethod | Whether to iterate over sources |
-| `supports_prediction_mode()` | classmethod | Whether to run during prediction |
-| `execute(step_info, dataset, context, runtime_context)` | instance | Perform the step's logic |
-
-Each controller also declares a numeric `priority` (lower = higher precedence).
-
-::::{admonment} Execution Contract
-:class: note
-
-The `execute()` method:
-- **Receives**: `step_info`, `dataset`, `context`, `runtime_context`
-- **Returns**: `(context, StepOutput)` tuple
-- **Can mutate**: `dataset`, `context` (but must return updated context)
-- **Can emit**: artifacts via `runtime_context.artifact_registry`
-::::
+An internal `OperatorController` implements `matches`, `use_multi_source`
+and `execute`. It can declare prediction-mode support separately.
+`execute` receives the parsed step, dataset, execution context and runtime
+context. It returns the updated context with artifacts or a `StepOutput`.
+See [Controller System](controllers.md) for the interface.
 
 ## Controller Families
 
-NIRS4ALL includes several controller families:
-
 ### Transform Controllers
 
-Handle feature and target transformations:
-
-- **`TransformerMixinController`** (priority 10) — general feature-space transforms (SNV, MSC, StandardScaler, etc.)
-- **`YTransformerMixinController`** (priority 5) — target-side transforms (`y_processing`)
+Transform controllers handle feature and target processing. DAG model
+tasks use supported transformations scoped to their assigned rows.
 
 ### Model Controllers
 
-All inherit from `BaseModelController`:
-
-- **`SklearnModelController`** (priority 6) — sklearn-like estimators (PLSRegression, RandomForest, etc.)
-- **`TensorFlowModelController`** (priority 4) — TensorFlow models
-- **`PyTorchModelController`** (priority 4) — PyTorch models
-- **`JaxModelController`** (priority 4) — JAX models
-- **`AutoGluonModelController`** (priority 5) — AutoGluon configs
-- **`MetaModelController`** (priority 5) — stacking/meta-model behavior
+The registry recognizes model types, and some framework adapters reuse
+controller fit and predict primitives. Direct model execution through
+`StepRunner` raises an error. Submit training through `nirs4all.run`.
 
 ### Data-Flow Controllers
 
-Handle complex data transformations and routing:
-
-- **`BranchController`** (priority 5) — branch orchestration (duplication and separation branches)
-- **`MergeController`** (priority 5) — branch output reconciliation
-- **`FeatureAugmentationController`** (priority 10) — repeated preprocessing orchestration
-- **`SampleAugmentationController`** (priority 10) — synthetic sample generation
-- **`TagController`** (priority 5) — sample annotation
-- **`ExcludeController`** (priority 5) — sample exclusion
-- **`FeatureSelectionController`** (priority 5) — feature selection
-- **`ResamplerController`** (priority 5) — spectral resampling
+Host operations include augmentation, tags, exclusions and feature
+preparation. DAG-ML schedules supported branches and merges according to
+the pipeline declaration.
 
 ### Splitter Controllers
 
-Handle cross-validation fold generation:
-
-- **`CrossValidatorController`** (priority 10) — fold generation from CV splitters
-- **`FoldFileLoaderController`** (priority 9) — load folds from files
+`CrossValidatorController` and `FoldFileLoaderController` retain their
+registry matches. Run a splitter or a fold file through `nirs4all.run`.
+Direct local execution refuses both forms.
 
 ### Chart Controllers
 
-Generate diagnostic charts:
-
-- **`SpectraChartController`** — spectra visualization
-- **`YChartController`** — target distribution
-- **`FoldChartController`** — fold composition
-- **`ExclusionChartController`** — exclusion diagnostics
-- **`AugmentationChartController`** — augmentation diagnostics
-- **`SpectralDistributionController`** — spectral distribution analysis
-
-All chart controllers have priority 10.
+Chart controllers render host diagnostics. A fold chart displays the
+membership supplied by the run.
 
 ### Fallback Controller
 
-- **`DummyController`** (priority 1000) — catch-all for unhandled operators (logs a warning)
+`DummyController` logs unknown internal step matches. Unsupported public
+recipes fail at the DAG boundary.
 
 ## Controller Family Map
 
-```mermaid
-flowchart TD
-    A[Controller Registry] --> B[Transform Controllers]
-    A --> C[Model Controllers]
-    A --> D[Data Controllers]
-    A --> E[Splitter Controllers]
-    A --> F[Chart Controllers]
-    A --> G[Fallback Controller]
-
-    D --> D1[Branch]
-    D --> D2[Merge]
-    D --> D3[Feature Augmentation]
-    D --> D4[Sample Augmentation]
-    D --> D5[Tag and Exclude]
-    D --> D6[Repetition Handlers]
-
-    C --> C1[Sklearn]
-    C --> C2[TensorFlow]
-    C --> C3[PyTorch]
-    C --> C4[JAX]
-    C --> C5[AutoGluon]
-    C --> C6[MetaModel]
-```
+The [pipeline architecture](pipeline_architecture.md) traces the DAG
+scheduler, host operations and result projection.
 
 ## Controller Interaction Patterns
 
-Controllers interact with three main surfaces:
-
 ### Dataset Interaction
 
-- **Read/mutate feature processings** — add new processing chains
-- **Read/mutate folds** — set fold assignments
-- **Read/mutate exclusions** — mark samples as excluded
-- **Read/mutate target processings** — transform targets
-- **Read/mutate tags** — annotate samples
+A host operation can read or update features, targets or metadata for its
+assigned data view. Preserve row identities and their alignment.
 
 ### ExecutionContext Interaction
 
-- **Update selector state** — change partition, processing, layout, etc.
-- **Update pipeline state** — advance step number, change execution mode
-- **Update metadata flags** — track controller coordination data
-- **Update custom state** — store controller-specific data (e.g., branch paths)
+Internal operations use the context's selector for partition, processing,
+layout and branch information. DAG tasks receive their authorized views
+and fold identities through the task contract.
 
 ### Artifacts Interaction
 
-- **Emit artifacts in train mode** — save fitted models/transformers
-- **Consume artifacts in predict mode** — load fitted artifacts
+The producer persists fitted state for replay. A replay operation loads
+the captured state and applies it to new observations.
 
 ## Controller Priority Strategy
 
-Lower priority values win earlier. Use low priority for **specific behaviors** and higher priority for **generic ones**.
-
-This keeps specific handlers from being shadowed by generic ones.
-
-::::{admonition} Priority Examples
-:class: note
-
-**Specific wins over generic:**
-- `TensorFlowModelController` (priority 4) beats `SklearnModelController` (priority 6) for TensorFlow objects
-- `YTransformerMixinController` (priority 5) beats `TransformerMixinController` (priority 10) for `y_processing` keyword
-
-**Generic catches all:**
-- `DummyController` (priority 1000) catches anything unmatched
-::::
+Within the internal router, the lowest numeric priority wins. Class
+names break ties between controllers with the same priority.
 
 ## Controller Extension Pattern
 
-To add custom behavior, follow this pattern:
+(step-1-define-controller-class)=
+(step-2-implement-execute-logic)=
+(step-3-register-and-import)=
 
-### Step 1: Define Controller Class
-
-```python
-from nirs4all.controllers import register_controller, OperatorController
-
-@register_controller
-class MyCustomController(OperatorController):
-    priority = 50  # Choose appropriate priority
-
-    @classmethod
-    def matches(cls, step, operator, keyword) -> bool:
-        # Return True if this controller handles the step
-        return isinstance(operator, MyOperatorClass)
-
-    @classmethod
-    def use_multi_source(cls) -> bool:
-        # Return True if this operator should iterate over sources
-        return False
-
-    @classmethod
-    def supports_prediction_mode(cls) -> bool:
-        # Return True if this operator runs during prediction
-        return True
-```
-
-### Step 2: Implement Execute Logic
-
-```python
-    def execute(self, step_info, dataset, context, runtime_context, **kwargs):
-        # Get operator from step_info
-        operator = step_info.operator
-
-        # Get current partition and processing chains
-        selector = context.selector
-        partition = selector.partition
-
-        # Get features and targets
-        X, y = dataset.get_X_y(selector)
-
-        # Execute operator logic
-        if context.state.execution_mode == "train":
-            # Fit operator
-            operator.fit(X, y)
-
-            # Save artifact
-            artifact_id = runtime_context.artifact_registry.register(
-                operator,
-                step_index=step_info.step_index,
-                artifact_type="transform",
-            )
-        else:
-            # Load artifact
-            operator = runtime_context.artifact_loader.load_artifact(
-                step_index=step_info.step_index,
-            )
-
-        # Transform data
-        X_transformed = operator.transform(X)
-
-        # Update dataset with new processing
-        dataset.add_processing(X_transformed, processing_name=f"step_{step_info.step_index}")
-
-        # Update context selector to use new processing
-        new_selector = selector.with_processing(processing=f"step_{step_info.step_index}")
-        context = context.with_selector(new_selector)
-
-        # Return updated context and step output
-        return context, StepOutput(success=True)
-```
-
-### Step 3: Register and Import
-
-The `@register_controller` decorator automatically registers the controller. Just ensure the module is imported at runtime:
-
-```python
-# In your __init__.py or main script
-from mypackage.controllers import MyCustomController
-```
+Use an existing estimator adapter when it covers the model. For a custom
+Python transform, use the admitted sklearn contract with `fit`,
+`transform` and `get_params`, an importable class and constructor
+parameters that round-trip through the recipe. Check the real public
+training and replay paths for the intended composition.
 
 ## Controller Extension Examples
 
-### Example 1: Custom Transform Controller
+(example-1-custom-transform-controller)=
+(example-2-custom-keyword-controller)=
 
-```python
-from nirs4all.controllers import register_controller, OperatorController
-from nirs4all.operators.transforms import MyCustomTransform
+For an explicit process-worker integration, the SDK checkout includes
+two installed-package examples using a provisional worker interface.
 
-@register_controller
-class MyCustomTransformController(OperatorController):
-    priority = 15  # Higher than TransformerMixinController (10)
+- [Packaged Ridge](https://github.com/GBeurier/nirs4all/tree/main/examples/developer/packaged_regressor)
+  delegates fitting and state serialization to Methods.
+- [Packaged SGD](https://github.com/GBeurier/nirs4all/tree/main/examples/developer/packaged_sgd)
+  trains one scikit-learn estimator on successive chunks within an
+  authorized fit and stores prediction state as JSON.
 
-    @classmethod
-    def matches(cls, step, operator, keyword) -> bool:
-        return isinstance(operator, MyCustomTransform)
-
-    @classmethod
-    def supports_prediction_mode(cls) -> bool:
-        return True
-
-    def execute(self, step_info, dataset, context, runtime_context, **kwargs):
-        # Custom execution logic
-        pass
-```
-
-### Example 2: Custom Keyword Controller
-
-```python
-@register_controller
-class MyKeywordController(OperatorController):
-    priority = 10
-
-    @classmethod
-    def matches(cls, step, operator, keyword) -> bool:
-        return keyword == "my_custom_keyword"
-
-    def execute(self, step_info, dataset, context, runtime_context, **kwargs):
-        # Custom keyword behavior
-        pass
-```
-
-Now you can use:
-
-```python
-pipeline = [
-    {"my_custom_keyword": SomeOperator()},
-]
-```
+The host approves the worker's local interpreter, installation and
+module. DAG-ML binds the declaration to the model node. Worker
+installation and selection are explicit in both examples.
 
 ## Extension Quality Guidelines
 
-When extending with custom controllers:
-
-1. **Define explicit failure behavior** — don't silently fall back to generic behavior
-2. **Avoid silent fallback logic** — log warnings when behavior is ambiguous
-3. **Log enough metadata for debugging** — include step_index, operator type, keyword
-4. **Test train and predict mode separately** — ensure symmetry
-5. **Validate branch and multi-source compatibility** — if relevant to your operator
+Check feature and target alignment, fold-local fitting, and prediction
+from the saved state. Test an unsupported configuration for refusal.
+Install only worker packages you trust. Worker processes run with the
+permissions of the launching account.
 
 ## Advanced Topics
 
-<details>
-<summary><strong>Multi-Source Controllers</strong></summary>
-
-If your operator needs to iterate over sources:
-
-```python
-@classmethod
-def use_multi_source(cls) -> bool:
-    return True
-```
-
-The execution engine will call `execute()` once per source, updating `context.selector.source_index` each time.
-
-</details>
-
-<details>
-<summary><strong>Branch-Aware Controllers</strong></summary>
-
-Access branch context via:
-
-```python
-branch_id = context.custom.get("branch_id")
-branch_name = context.custom.get("branch_name")
-```
-
-Emit branch-specific artifacts:
-
-```python
-artifact_id = runtime_context.artifact_registry.register(
-    operator,
-    branch_id=branch_id,
-)
-```
-
-</details>
-
-<details>
-<summary><strong>Fold-Aware Controllers</strong></summary>
-
-Model controllers automatically get fold context:
-
-```python
-fold_id = context.selector.fold_id
-```
-
-Emit fold-specific artifacts:
-
-```python
-artifact_id = runtime_context.artifact_registry.register(
-    model,
-    fold_id=fold_id,
-)
-```
-
-</details>
+The [data workflow](../concepts/data_workflow.md) explains how datasets
+carry multiple sources and how processing state is selected. The
+[pipeline workflow](../concepts/pipeline_workflow.md) explains branch
+and fold execution.
 
 ## Next Steps
 
-Now that you understand controllers, explore:
-
-- **[Pipeline Workflow](../concepts/pipeline_workflow.md)** — See how controllers fit into execution
-- **[Data Workflow](../concepts/data_workflow.md)** — Learn how controllers interact with datasets
-
-Or dive into the [Developer Guide](index.md) for controller implementation details.
-
-```{seealso}
-**Related Examples:**
-- [D02: Custom Controllers](../../examples/developer/06_internals/D02_custom_controllers.py) - Complete guide to creating custom controllers
-- [U01: Multi-Model](../../examples/user/04_models/U01_multi_model.py) - See how model controller handles multiple models
-- [D01: Branching Basics](../../examples/developer/01_advanced_pipelines/D01_branching_basics.py) - Branch controller in action
-```
+See [Controller System](controllers.md) for registry internals and the
+[public interface reference](../reference/public_interfaces.md) for
+supported entry points.
