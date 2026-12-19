@@ -471,6 +471,11 @@ def _reject_unsupported_positional_options(config: dict[str, Any]) -> None:
     a loaded SpectroDataset, or use a pipeline splitter/FoldFileLoader.
     Key joins remain available through the explicit relation materialization API.
     """
+    if config.get("partition") is not None:
+        raise ValueError(
+            "Dataset-config partition rules are not supported by the positional loader. "
+            "Supply separate train_x/train_y and test_x/test_y inputs, or materialize the partitions with IO."
+        )
     if config.get("folds") is not None:
         raise ValueError("Dataset-config folds are not supported by the positional loader. Use dataset.set_folds() after loading, or a pipeline splitter/FoldFileLoader.")
     for key in ("shared_targets", "shared_metadata", "targets", "metadata"):

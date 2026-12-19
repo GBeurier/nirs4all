@@ -185,3 +185,23 @@ def test_io_directory_settings_do_not_scan_positional_conventions(tmp_path, monk
     import nirs4all.data.config as config_module
     monkeypatch.setattr(config_module, "parse_config", lambda *_: pytest.fail("IO owns directory conventions"))
     assert DatasetConfigs._io_config_level_settings(str(tmp_path)) == (None, None, None, None, None)
+
+
+@pytest.mark.parametrize("as_yaml", [False, True])
+@pytest.mark.parametrize("partition", [
+    {"train": [0, 2], "test": [1, 3]},
+    {"column": "set", "train_values": ["cal"], "test_values": ["val"]},
+    {"test_size": 0.25, "random_state": 123},
+])
+def test_positional_loader_never_trains_on_ignored_holdout_rows(tmp_path, as_yaml, partition):
+    import yaml
+
+    x = tmp_path / "X.csv"
+    y = tmp_path / "Y.csv"
+    x.write_text("1000;1100\n1;2\n3;4\n5;6\n7;8\n")
+    y.write_text("target\n10\n20\n30\n40\n")
+    config = {"train_x": str(x), "train_y": str(y), "partition": partition}
+    path = tmp_path / "dataset.yaml"
+    path.write_text(yaml.safe_dump(config), encoding="utf-8")
+    with pytest.raises(ValueError, match="Dataset-config partition rules are not supported"):
+        DatasetConfigs(str(path) if as_yaml else config).get_dataset_at(0)
