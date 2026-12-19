@@ -241,35 +241,23 @@ _PERSISTENCE_REJECT_MESSAGES: dict[str, str] = {
 }
 
 
-def _native_refit_enabled(refit: Any) -> bool:
-    """Normalize legacy refit spellings that resolve to native on/off semantics."""
+def _native_refit_quota(refit: Any) -> int:
+    """Resolve the single supported OOF criterion before any training."""
     if refit is True:
-        return True
-    if refit is False or refit is None or refit == {} or refit == []:
-        return False
-    if isinstance(refit, (dict, list)):
-        from nirs4all.pipeline.execution.refit.config_extractor import parse_refit_param
-
-        criteria = parse_refit_param(refit)
-        if len(criteria) == 1 and criteria[0].top_k >= 1 and criteria[0].ranking == "rmsecv":
-            # The legacy orchestrator routes this exact criterion through its
-            # ordinary RMSECV refit pass, ignoring the extra fields.
-            return True
-    raise DagMlUnsupported(f"engine='dag-ml' cannot yet honor custom refit selection {refit!r}.")
-
-
-def _native_refit_top_k(refit: Any) -> int:
-    """Return the legacy RMSECV refit quota after option preflight."""
-    if isinstance(refit, (dict, list)) and refit:
-        from nirs4all.pipeline.execution.refit.config_extractor import parse_refit_param
-
-        criteria = parse_refit_param(refit)
-        if len(criteria) == 1 and criteria[0].top_k > 1:
-            return criteria[0].top_k
-    return 1
+        return 1
+    if refit is False or refit is None or (isinstance(refit, (dict, list)) and not refit):
+        return 0
+    criterion = refit[0] if isinstance(refit, list) and len(refit) == 1 else refit
+    if isinstance(criterion, dict):
+        top_k = criterion.get("top_k", 1)
+        defaults = {"ranking": "rmsecv", "metric": "", "selection_level": None, "refit_mode": "refit_one", "reduction_plan": None}
+        if (type(top_k) is int and top_k > 0 and criterion.keys() <= defaults.keys() | {"top_k"}
+                and all(criterion.get(key, value) == value for key, value in defaults.items())):
+            return top_k
+    raise DagMlUnsupported(f"engine='dag-ml' cannot honor custom refit selection {refit!r}.")
 
 
-def _reject_unsupported_run_options(*, refit: Any, project: str | None, session: Any, cache: Any, runner_kwargs: dict[str, Any]) -> None:
+def _reject_unsupported_run_options(*, refit: Any, project: str | None, session: Any, cache: Any, runner_kwargs: dict[str, Any]) -> int:
     """Validate execution options before any operator or durable write.
 
     General sessions own DAG results without a PipelineRunner. Workspace and
@@ -277,7 +265,7 @@ def _reject_unsupported_run_options(*, refit: Any, project: str | None, session:
     Unsupported refit/cache/runner options remain explicit parity gaps, never
     invitations to run a different engine after failure.
     """
-    _native_refit_enabled(refit)
+    quota = _native_refit_quota(refit)
     if session is not None:
         session._prepare_dagml_run()
     if cache is not None:
@@ -294,6 +282,7 @@ def _reject_unsupported_run_options(*, refit: Any, project: str | None, session:
         if key in _PERSISTENCE_REJECT_MESSAGES:
             raise DagMlUnsupported(_PERSISTENCE_REJECT_MESSAGES[key])
         raise DagMlUnsupported(f"engine='dag-ml' does not yet honor the run() option {key!r}.")
+    return quota
 
 
 def preflight_dagml_backend(cli: str, *, generated_views: bool = False) -> None:
@@ -422,7 +411,7 @@ def run_via_dagml(
             parent_run = parent_store.get_run(parent_run_id)
             if parent_run is None or parent_run["status"] != "running":
                 raise ValueError("store_run_id must identify an existing running run in the supplied workspace")
-    _reject_unsupported_run_options(refit=refit, project=project, session=session, cache=cache, runner_kwargs=effective_runner_kwargs)
+    quota = _reject_unsupported_run_options(refit=refit, project=project, session=session, cache=cache, runner_kwargs=effective_runner_kwargs)
     from nirs4all.core.logging import configure_logging, get_logger
 
     configure_logging(verbose=verbose)
@@ -476,7 +465,7 @@ def run_via_dagml(
         workspace_path = Path(effective_runner_kwargs.get("workspace_path") or get_active_workspace())
         native_inventory = prepare_native_workspace(
             workspace_path, model=methods_model, pipeline=pipeline, save_artifacts=save_artifacts, project=project,
-            host_refit=_native_refit_enabled(refit) and _native_refit_top_k(refit) == 1 and venv_python is None and session is None,
+            host_refit=quota == 1 and venv_python is None and session is None,
             charts=requested_charts, separate_results=native_results_enabled(results_path),
         )
 
@@ -605,8 +594,8 @@ def run_via_dagml(
                 save_charts=save_charts,
                 plots_visible=plots_visible,
                 resolved_config_name=resolved_config_name,
-                refit=_native_refit_enabled(refit),
-                refit_top_k=_native_refit_top_k(refit),
+                refit=quota > 0,
+                refit_top_k=quota or 1,
                 holdout_train_sample_ids=holdout_train_sample_ids,
                 native_workspace=native_inventory is not None,
             )

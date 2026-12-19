@@ -338,13 +338,12 @@ def run(
 
         refit: Refit configuration. After cross-validation selects the
             winning pipeline variant(s), retrain on the full training set.
-            - ``True``: Refit top 1 by RMSECV (default).
-            - ``False`` or ``None``: Disable refit.
-            - ``dict``: Single criterion, e.g. ``{"top_k": 3, "ranking": "mean_val"}``.
-            - ``list[dict]``: Multiple criteria for union selection, e.g.
-              ``[{"top_k": 3, "ranking": "rmsecv"}, {"top_k": 1, "ranking": "mean_val"}]``.
-            Ranking methods: ``"rmsecv"`` (OOF concatenated val score),
-            ``"mean_val"`` (mean of individual fold val scores).
+            - ``True`` refits the winner selected using the validation score.
+            - ``False`` or ``None`` disables refit.
+            - A dictionary or a one-element list can request an explicit
+              quota, e.g. ``{"top_k": 2, "ranking": "rmsecv"}`` on supported
+              sweeps. This uses the pooled out-of-fold score. Custom metrics,
+              multiple criteria and mean-fold ranking are unsupported.
 
         cache: Leave unset. DAG-ML refuses historical StepCache configurations.
 

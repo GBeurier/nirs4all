@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 import numpy as np
 import pytest
 from sklearn.linear_model import Ridge
@@ -15,10 +17,8 @@ pytest.importorskip("dag_ml")
 try:
     import torch
 except ImportError:
-    torch = None
-
-
-if torch is not None:
+    pass
+else:
     class FlatOnlyModule(torch.nn.Module):
         framework = "pytorch"
 
@@ -62,6 +62,7 @@ def test_torch_force_layout_2d_matches_legacy_and_replays(tmp_path, monkeypatch,
         monkeypatch.setenv("N4A_DAGML_CLI", str(cli))
     monkeypatch.setenv("N4A_DAGML_INPROCESS", "0" if mechanism == "subprocess" else "1")
     result = nirs4all.run(pipeline, (x, y), engine="dag-ml", save_charts=False)
+    assert isinstance(result, nirs4all.RunResult)
     fitted = result._dagml_refit_artifacts[0]["estimator"]  # noqa: SLF001 - inspect refit layout
     assert fitted.model_.last_shape == (16,)
     expected = np.asarray(fitted.predict(x[:2])).reshape(-1)
@@ -88,6 +89,8 @@ def test_cv_without_refit_cli_and_in_process_have_same_native_predictions(monkey
     for mode in ("1", "0"):
         monkeypatch.setenv("N4A_DAGML_INPROCESS", mode)
         result = nirs4all.run(pipeline, (x, y), engine="dag-ml", refit=False, save_charts=False)
+        assert isinstance(result, nirs4all.RunResult)
+        assert result._dagml_score_set is not None
         reports = {report["fold_id"]: report["metrics"]["rmse"] for report in result._dagml_score_set["reports"]}  # noqa: SLF001
         rows = {
             row["fold_id"]: (np.asarray(row["sample_indices"]), np.asarray(row["y_pred"]))
@@ -123,6 +126,7 @@ def test_tensorflow_nested_compile_fit_controls_match_legacy_and_replay(tmp_path
     legacy.close()
 
     result = nirs4all.run(pipeline, (x, y), engine="dag-ml", save_charts=False)
+    assert isinstance(result, nirs4all.RunResult)
     fitted = result._dagml_refit_artifacts[0]["estimator"]  # noqa: SLF001 - inspect refit model
     assert fitted.model_.loss == "mae"
     assert len(fitted.model_.history.epoch) == 1
@@ -152,7 +156,7 @@ def test_tensorflow_json_callback_controls_match_legacy_and_replay(tmp_path, mon
         monkeypatch.setenv("N4A_DAGML_CLI", str(cli))
     monkeypatch.setenv("N4A_DAGML_INPROCESS", "0" if mechanism == "subprocess" else "1")
 
-    made: list[object] = []
+    made: list[Any] = []
     original = TensorFlowCallbackFactory.create_callbacks
 
     def record(*args, **kwargs):
@@ -182,6 +186,7 @@ def test_tensorflow_json_callback_controls_match_legacy_and_replay(tmp_path, mon
 
     made.clear()
     result = nirs4all.run(pipeline, (x, y), engine="dag-ml", workspace_path=tmp_path / f"dagml-{mechanism}", save_charts=False, verbose=0)
+    assert isinstance(result, nirs4all.RunResult)
     assert np.isfinite(result.cv_best_score)
     if mechanism == "in_process":
         assert [type(callback) for callback in made] == [tf.keras.callbacks.EarlyStopping, tf.keras.callbacks.ReduceLROnPlateau] * 3
@@ -200,12 +205,14 @@ def test_tensorflow_json_callback_controls_match_legacy_and_replay(tmp_path, mon
 def test_tensorflow_custom_callbacks_are_not_a_working_legacy_run_contract(tmp_path, monkeypatch) -> None:
     """The public legacy serializer turns callback instances into strings."""
     monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "-1")
-    tf = pytest.importorskip("tensorflow")
+    pytest.importorskip("tensorflow")
+    from tensorflow.keras.callbacks import Callback
+
     import nirs4all
     from nirs4all.operators.models.tensorflow.nicon import customizable_decon
     from nirs4all.pipeline.dagml.rt import RtError
 
-    class Probe(tf.keras.callbacks.Callback):
+    class Probe(Callback):
         pass
 
     rng = np.random.default_rng(2401)
@@ -286,6 +293,7 @@ def test_cv_without_refit_uses_native_scores_and_no_refit_artifact(monkeypatch, 
         monkeypatch.setenv("N4A_DAGML_CLI", str(cli))
     monkeypatch.setenv("N4A_DAGML_INPROCESS", "0" if mechanism == "subprocess" else "1")
     result = nirs4all.run(pipeline, (x, y), engine="dag-ml", refit=False, save_charts=False)
+    assert isinstance(result, nirs4all.RunResult)
     assert result.execution_engine == "dag-ml"
     assert result.per_dataset and all(metadata["refit_enabled"] is False for metadata in result.per_dataset.values())
     assert np.isfinite(result.cv_best_score)
@@ -324,6 +332,7 @@ def test_model_parameter_sweep_without_refit_keeps_all_cv_variants(monkeypatch, 
         monkeypatch.setenv("N4A_DAGML_CLI", str(cli))
     monkeypatch.setenv("N4A_DAGML_INPROCESS", "0" if mechanism == "subprocess" else "1")
     result = nirs4all.run(pipeline, (x, y), engine="dag-ml", refit=False, save_charts=False)
+    assert isinstance(result, nirs4all.RunResult)
     assert result._dagml_refit_artifacts == []  # noqa: SLF001
     native_cv = {
         row["config_name"]: row["val_score"]
@@ -356,6 +365,7 @@ def test_repetition_cv_without_refit_keeps_grouped_validation(monkeypatch, mecha
     monkeypatch.setenv("N4A_DAGML_INPROCESS", "0" if mechanism == "subprocess" else "1")
     dataset = DatasetConfigs(str(PARSER_FIXTURES["aggregate_mean"]), repetition="sample_id")
     result = nirs4all.run([KFold(2), Ridge(alpha=1.0)], dataset, engine="dag-ml", refit=False, save_charts=False)
+    assert isinstance(result, nirs4all.RunResult)
     assert np.isfinite(result.cv_best_score)
     assert result._dagml_refit_artifacts == []  # noqa: SLF001
     assert {row["partition"] for row in result.predictions.filter_predictions()} == {"train", "val", "test"}
@@ -386,6 +396,7 @@ def test_operator_sweep_without_refit_keeps_all_cv_variants(monkeypatch, mechani
         monkeypatch.setenv("N4A_DAGML_CLI", str(cli))
     monkeypatch.setenv("N4A_DAGML_INPROCESS", "0" if mechanism == "subprocess" else "1")
     result = nirs4all.run(pipeline, (x, y), engine="dag-ml", refit=False, save_charts=False)
+    assert isinstance(result, nirs4all.RunResult)
     assert result._dagml_refit_artifacts == []  # noqa: SLF001
     assert {row["config_name"] for row in result.predictions.filter_predictions()} == legacy_names
     assert {row["partition"] for row in result.predictions.filter_predictions()} == {"train", "val"}
@@ -416,6 +427,7 @@ def test_legacy_equivalent_refit_spellings_use_native_on_off(refit_option, enabl
     legacy.close()
 
     result = nirs4all.run(pipeline, (x, y), engine="dag-ml", refit=refit_option, save_charts=False)
+    assert isinstance(result, nirs4all.RunResult)
     native_final = sum(row["fold_id"] == "final" for row in result.predictions.filter_predictions())
     assert bool(legacy_final) is enabled
     assert bool(native_final) is enabled
@@ -447,6 +459,7 @@ def test_top_two_parameter_variants_refit_natively(tmp_path, monkeypatch, mechan
         monkeypatch.setenv("N4A_DAGML_CLI", str(cli))
     monkeypatch.setenv("N4A_DAGML_INPROCESS", "0" if mechanism == "subprocess" else "1")
     result = nirs4all.run(pipeline, (x, y), engine="dag-ml", refit={"top_k": 2}, save_charts=False)
+    assert isinstance(result, nirs4all.RunResult)
     native_final = {row["config_name"] for row in result.predictions.filter_predictions() if row["fold_id"] == "final"}
     assert native_final == legacy_final
     assert len(result._dagml_refit_artifacts) == 2  # noqa: SLF001
@@ -489,6 +502,7 @@ def test_top_two_operator_variants_refit_on_pruned_plans(tmp_path, monkeypatch, 
         monkeypatch.setenv("N4A_DAGML_CLI", str(cli))
     monkeypatch.setenv("N4A_DAGML_INPROCESS", "0" if mechanism == "subprocess" else "1")
     result = nirs4all.run(pipeline, (x, y), engine="dag-ml", refit={"top_k": 2}, save_charts=False)
+    assert isinstance(result, nirs4all.RunResult)
     native_final = {row["config_name"] for row in result.predictions.filter_predictions() if row["fold_id"] == "final"}
     assert native_final == legacy_final
     assert len(result._dagml_refit_artifacts) == 2  # noqa: SLF001
@@ -501,3 +515,22 @@ def test_top_two_operator_variants_refit_on_pruned_plans(tmp_path, monkeypatch, 
     archive = result.export(tmp_path / "top_two_operators.n4a")
     np.testing.assert_allclose(np.asarray(nirs4all.predict(archive, x[:3]).y_pred).reshape(-1), expected)
     result.close()
+
+
+@pytest.mark.parametrize("refit", [
+    {"top_k": 1.5}, {"top_k": True}, {"top_k": 0}, {"top_k": -1},
+    {"metric": "r2"}, {"selection_level": "sample"}, {"ranking": "mean_val"},
+    {"refit_mode": "refit_ensemble"}, {"reduction_plan": {}}, {"top_K": 3},
+    [{"top_k": 1}, {"top_k": 2}], ["rmsecv"],
+])
+@pytest.mark.parity
+def test_refit_selection_is_never_silently_substituted(refit, monkeypatch, tmp_path) -> None:
+    import nirs4all
+    from nirs4all.pipeline.dagml.rt import RtError
+
+    monkeypatch.setattr(Ridge, "fit", lambda *args, **kwargs: pytest.fail("fit before checking refit options"))
+    x = np.arange(60, dtype=float).reshape(12, 5)
+    workspace = tmp_path / "project"
+    with pytest.raises(RtError, match="refit selection"):
+        nirs4all.run([KFold(2), Ridge()], (x, x[:, 1]), engine="dag-ml", refit=refit, workspace_path=workspace, verbose=0)
+    assert not workspace.exists()
