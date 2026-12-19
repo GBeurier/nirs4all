@@ -19,7 +19,8 @@ from nirs4all.pipeline.analysis.topology import PipelineTopology, analyze_topolo
 from nirs4all.pipeline.config.context import ExecutionPhase, RuntimeContext
 from nirs4all.pipeline.execution.refit.config_extractor import RefitConfig
 from nirs4all.pipeline.execution.refit.executor import RefitResult
-from nirs4all.pipeline.execution.refit.stacking_refit import (
+from tests import _legacy_oracle
+from tests._legacy_stacking_refit import (
     DEFAULT_MAX_STACKING_DEPTH,
     _branch_contains_stacking,
     _select_winning_branch,
@@ -27,7 +28,6 @@ from nirs4all.pipeline.execution.refit.stacking_refit import (
     execute_separation_refit,
     execute_stacking_refit,
 )
-from tests import _legacy_oracle
 
 # =========================================================================
 # Helpers
@@ -342,7 +342,7 @@ class TestSeparationRefit:
         executor = _make_mock_executor()
 
         with patch(
-            "nirs4all.pipeline.execution.refit.stacking_refit"
+            "tests._legacy_stacking_refit"
             ".execute_stacking_refit"
         ) as mock_stacking:
             mock_stacking.return_value = RefitResult(success=True)
@@ -428,7 +428,7 @@ class TestSeparationRefit:
         executor = _make_mock_executor()
 
         with patch(
-            "nirs4all.pipeline.execution.refit.stacking_refit"
+            "tests._legacy_stacking_refit"
             ".execute_stacking_refit"
         ) as mock_stacking:
             mock_stacking.return_value = RefitResult(success=True)
@@ -594,7 +594,7 @@ class TestCompetingBranchesRefit:
         topology = PipelineTopology(has_branches_without_merge=True)
 
         with patch(
-            "nirs4all.pipeline.execution.refit.stacking_refit"
+            "tests._legacy_stacking_refit"
             "._select_winning_branch",
             return_value=1,
         ), patch(
@@ -643,7 +643,7 @@ class TestCompetingBranchesRefit:
         topology = PipelineTopology(has_branches_without_merge=True)
 
         with patch(
-            "nirs4all.pipeline.execution.refit.stacking_refit"
+            "tests._legacy_stacking_refit"
             "._select_winning_branch",
             return_value=0,
         ), patch(

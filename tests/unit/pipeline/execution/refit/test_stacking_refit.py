@@ -20,7 +20,8 @@ from nirs4all.pipeline.analysis.topology import PipelineTopology, analyze_topolo
 from nirs4all.pipeline.config.context import BestChainEntry, ExecutionPhase, RuntimeContext
 from nirs4all.pipeline.execution.refit.config_extractor import RefitConfig
 from nirs4all.pipeline.execution.refit.executor import RefitResult
-from nirs4all.pipeline.execution.refit.stacking_refit import (
+from nirs4all.pipeline.storage.store_schema import REFIT_CONTEXT_STACKING
+from tests._legacy_stacking_refit import (
     _any_branch_has_gpu_model,
     _classify_branch_type,
     _cleanup_gpu_memory,
@@ -39,7 +40,6 @@ from nirs4all.pipeline.execution.refit.stacking_refit import (
     _replace_splitter,
     execute_stacking_refit,
 )
-from nirs4all.pipeline.storage.store_schema import REFIT_CONTEXT_STACKING
 
 # =========================================================================
 # Helpers
@@ -934,7 +934,7 @@ class TestGpuDispatch:
         executor.execute.side_effect = mock_execute
 
         with patch(
-            "nirs4all.pipeline.execution.refit.stacking_refit._cleanup_gpu_memory"
+            "tests._legacy_stacking_refit._cleanup_gpu_memory"
         ) as mock_cleanup:
             execute_stacking_refit(
                 refit_config=config,
