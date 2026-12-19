@@ -861,20 +861,43 @@ def _run_repetition_concrete(pipeline: Any, spectro: Any, dataset_arg: str, cli:
     from .native_vote import project_vote_evidence
 
     project_vote_evidence(result, outcome.get("classification_evidence", []), identity)
-    _attach_repetition_prediction_context(result, spectro)
     _add_explicit_aggregate_twins(result, spectro)
+    _attach_repetition_prediction_context(result, spectro)
     return result
 
 
 def _attach_repetition_prediction_context(result: RunResult, spectro: Any) -> None:
-    """Carry dataset repetition/aggregation defaults onto the projected prediction table."""
-    if getattr(spectro, "repetition", None):
-        result.predictions.set_repetition_column(spectro.repetition)
-    result.predictions.set_aggregate_context(
-        getattr(spectro, "aggregate", None),
-        getattr(spectro, "aggregate_method", None),
+    """Join declared groups to raw predictions by observation ID in DAG order."""
+    from nirs4all.controllers.splitters.split import _repetition_column
+
+    predictions = result.predictions
+    repetition = _repetition_column(spectro)
+    aggregate = getattr(spectro, "aggregate", None)
+    predictions.set_repetition_column(repetition)
+    predictions.set_aggregate_context(
+        aggregate, getattr(spectro, "aggregate_method", None),
         bool(getattr(spectro, "aggregate_exclude_outliers", False)),
     )
+    columns = [name for name in dict.fromkeys((repetition, aggregate)) if name and name != "y" and name in spectro.metadata_columns]
+    if not columns:
+        return
+    # Match the metadata accessor's inclusion policy, so excluded rows cannot shift labels.
+    observations = spectro._indexer.x_indices({})
+    for column, values in spectro.metadata({}, columns=columns).to_dict(as_series=False).items():
+        by_id = dict(zip(observations, values, strict=True))
+        for row in predictions.iter_entries():
+            ids = row.get("sample_indices")
+            if ids is None or not len(ids):
+                continue
+            labels = [by_id[i] for i in ids]
+            if column in row["metadata"]:
+                # The DAG wire IDs already occupy physical_sample_id. Keep
+                # them intact for archive/replay and retain the dataset's
+                # homonymous labels separately for grouping only.
+                projection = row["result_metadata"]["dagml_projection"]
+                projection.setdefault("group_labels", {})[column] = labels
+            else:
+                row["metadata"][column] = labels
 
 
 def _add_explicit_aggregate_twins(result: RunResult, spectro: Any) -> None:

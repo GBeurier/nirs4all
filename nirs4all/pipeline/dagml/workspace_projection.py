@@ -48,6 +48,11 @@ def publish_workspace_result(
     template = serialize_component(pipeline)
     groups: dict[tuple[str, str, str, str], list[dict[str, Any]]] = defaultdict(list)
     for row in result.predictions.filter_predictions(load_arrays=True):
+        projection = (row.get("result_metadata") or {}).get("dagml_projection")
+        if isinstance(projection, dict):
+            # Score-only chains have no model step. Retain the report row's
+            # index independently of the chain's -1 sentinel.
+            projection["step_idx"] = row["step_idx"]
         groups[_projection_group(row, spectro.name)].append(row)
 
     with WorkspaceStore(workspace_path) as store:
@@ -55,7 +60,13 @@ def publish_workspace_result(
         run_id = store_run_id if store_run_id is not None else store.begin_run(
             name=name,
             config={"engine": result.execution_engine, "pipeline": template, "report_naming": report_naming},
-            datasets=[{"name": spectro.name, "hash": spectro.content_hash()}],
+            datasets=[{
+                "name": spectro.name, "hash": spectro.content_hash(),
+                "repetition": result.predictions.repetition_column,
+                "aggregate": result.predictions.aggregate_column,
+                "aggregate_method": result.predictions.aggregate_method,
+                "aggregate_exclude_outliers": result.predictions.aggregate_exclude_outliers,
+            }],
         )
         try:
             with store.transaction():

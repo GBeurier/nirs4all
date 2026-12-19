@@ -486,6 +486,9 @@ class Predictions:
                     best_params = None
 
             step_idx = chain_context.get("step_idx")
+            projection = result_metadata.get("dagml_projection")
+            if step_idx == -1 and isinstance(projection, dict):
+                step_idx = projection.get("step_idx", step_idx)
             if isinstance(step_idx, str):
                 step_idx = int(step_idx) if step_idx.isdigit() else 0
             elif step_idx is None:
@@ -1615,7 +1618,7 @@ class Predictions:
         if by_repetition:
             y_true, y_pred = row.get("y_true"), row.get("y_pred")
             if y_true is not None and isinstance(y_true, np.ndarray) and y_true.size > 0 and y_pred is not None and isinstance(y_pred, np.ndarray) and y_pred.size > 0:
-                metadata = row.get("metadata", {})
+                metadata = self._grouping_metadata(row, by_repetition)
                 agg_y_true, agg_y_pred, _, was_agg = self._apply_aggregation(
                     y_true,
                     y_pred,
@@ -1663,6 +1666,17 @@ class Predictions:
 
         val = row.get(partition_key)
         return float(val) if val is not None else None
+
+    @staticmethod
+    def _grouping_metadata(row: dict[str, Any], column: str) -> dict[str, Any]:
+        """Resolve an explicit group without replacing homonymous native identities."""
+        projection = (row.get("result_metadata") or {}).get("dagml_projection")
+        if isinstance(projection, dict):
+            labels = projection.get("group_labels")
+            if isinstance(labels, dict) and column in labels:
+                return labels
+        metadata: dict[str, Any] = row.get("metadata", {})
+        return metadata
 
     @staticmethod
     def _apply_aggregation(
@@ -2554,7 +2568,7 @@ class Predictions:
         possibly-aggregated ``(y_true, y_pred, was_aggregated)`` so the caller
         can thread them into the display-metrics computation.
         """
-        metadata = row.get("metadata", {})
+        metadata = self._grouping_metadata(row, by_repetition)
         agg_y_true, agg_y_pred, agg_y_proba, was_aggregated = self._apply_aggregation(
             y_true,
             y_pred,
@@ -2643,7 +2657,7 @@ class Predictions:
                 display_y_pred = display_part.get("y_pred")
                 display_y_proba = display_part.get("y_proba")
                 if by_repetition and display_y_pred is not None and isinstance(display_y_pred, np.ndarray) and display_y_pred.size > 0:
-                    display_metadata = display_part.get("metadata", {})
+                    display_metadata = self._grouping_metadata(display_part, by_repetition)
                     display_y_true, display_y_pred, display_y_proba, display_was_aggregated = self._apply_aggregation(
                         display_y_true,
                         display_y_pred,
