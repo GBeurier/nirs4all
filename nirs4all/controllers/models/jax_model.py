@@ -13,8 +13,7 @@ Lazy loading pattern: JAX is only imported when actually needed
 for training or prediction, not at module import time.
 """
 
-import copy
-from typing import TYPE_CHECKING, Any, Optional
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
@@ -31,9 +30,7 @@ JAX_AVAILABLE = is_available('jax')
 
 if TYPE_CHECKING:
     from nirs4all.data.dataset import SpectroDataset
-    from nirs4all.data.predictions import Predictions
-    from nirs4all.pipeline.config.context import ExecutionContext, RuntimeContext
-    from nirs4all.pipeline.steps.parser import ParsedStep
+    from nirs4all.pipeline.config.context import ExecutionContext
     try:
         import flax.linen as nn
         import jax
@@ -490,27 +487,3 @@ class JaxModelController(BaseModelController):
         """Process hyperparameters for JAX model tuning."""
         # JAX implementation is simple, no complex nesting needed yet
         return params
-
-    def execute(
-        self,
-        step_info: 'ParsedStep',
-        dataset: 'SpectroDataset',
-        context: 'ExecutionContext',
-        runtime_context: 'RuntimeContext',
-        source: int = -1,
-        mode: str = "train",
-        loaded_binaries: list[tuple[str, Any]] | None = None,
-        prediction_store: Any | None = None
-    ) -> tuple['ExecutionContext', Any]:
-        """Execute JAX model controller."""
-        if not JAX_AVAILABLE:
-            raise ImportError(
-                "JAX is not available. Please install with: "
-                "pip install nirs4all[jax]"
-            )
-
-        # Set layout preference (force_layout overrides preferred)
-        context = context.with_layout(self.get_effective_layout(step_info))
-
-        # Call parent execute method
-        return super().execute(step_info, dataset, context, runtime_context, source, mode, loaded_binaries, prediction_store)

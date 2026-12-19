@@ -45,9 +45,12 @@ flowchart TD
 ```
 
 The retired Python scheduler and its refit executor remain comparison
-implementations under `tests/`. `StepRunner` still executes individual
-controller steps on selected host paths. It provides parsing, controller
-routing, and step-scoped artifact handling while callers own execution scope.
+implementations under `tests/`. Use `StepRunner` for individual host
+callbacks such as augmentation, fitted transformation replay and controller
+tests. Built-in split, fold-file and model controllers refuse direct
+execution. Pass the ordered steps to `nirs4all.run` so DAG-ML owns the
+training, validation and refit populations. The splitter may precede,
+separate or follow supported feature transformations.
 
 ## Keyword and Controller System
 

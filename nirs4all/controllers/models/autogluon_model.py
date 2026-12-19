@@ -18,10 +18,8 @@ for training or prediction, not at module import time.
 """
 
 import copy
-import os
-import shutil
 import tempfile
-from typing import TYPE_CHECKING, Any, Optional
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 import pandas as pd
@@ -36,9 +34,7 @@ logger = get_logger(__name__)
 
 import contextlib
 
-from nirs4all.pipeline.config.context import ExecutionContext, RuntimeContext
-from nirs4all.pipeline.steps.parser import ParsedStep
-from nirs4all.pipeline.storage.artifacts.artifact_persistence import ArtifactMeta
+from nirs4all.pipeline.config.context import ExecutionContext
 
 # Fast availability check at module level - no imports
 AUTOGLUON_AVAILABLE = is_available('autogluon')
@@ -46,7 +42,7 @@ AUTOGLUON_AVAILABLE = is_available('autogluon')
 if TYPE_CHECKING:
     from nirs4all.data.dataset import SpectroDataset
     with contextlib.suppress(ImportError):
-        from autogluon.tabular import TabularPredictor
+        pass
 
 # Lazy-loaded module cache
 _ag_modules: dict[str, Any] = {}
@@ -619,41 +615,3 @@ class AutoGluonModelController(BaseModelController):
             filepath = filepath[:-4]
 
         return TabularPredictor.load(filepath)
-
-    def execute(
-        self,
-        step_info: ParsedStep,
-        dataset: 'SpectroDataset',
-        context: ExecutionContext,
-        runtime_context: RuntimeContext,
-        source: int = -1,
-        mode: str = "train",
-        loaded_binaries: list[tuple[str, bytes]] | None = None,
-        prediction_store: Any | None = None
-    ) -> tuple[ExecutionContext, list[ArtifactMeta]]:
-        """Execute AutoGluon model controller.
-
-        Main entry point for AutoGluon model execution in the pipeline.
-
-        Args:
-            step_info: Parsed step containing model configuration.
-            dataset (SpectroDataset): Dataset containing features and targets.
-            context (ExecutionContext): Pipeline execution context.
-            runtime_context (RuntimeContext): Runtime context.
-            source (int): Source index. Defaults to -1.
-            mode (str): Execution mode. Defaults to 'train'.
-            loaded_binaries: Pre-loaded model binaries for prediction.
-            prediction_store: Store for managing predictions.
-
-        Returns:
-            Tuple[ExecutionContext, List[ArtifactMeta]]: Updated context
-                and list of model binaries.
-        """
-        # Set layout preference (force_layout overrides preferred)
-        context = context.with_layout(self.get_effective_layout(step_info))
-
-        # Call parent execute method
-        return super().execute(
-            step_info, dataset, context, runtime_context,
-            source, mode, loaded_binaries, prediction_store
-        )

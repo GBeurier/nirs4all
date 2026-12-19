@@ -1,26 +1,21 @@
 # Controller System
 
-The controller system is the core dispatch mechanism in nirs4all. It routes pipeline steps to appropriate handlers based on keywords and operator types.
+DAG-ML schedules training and prediction. Python controllers implement
+host operations such as data augmentation and framework-specific model
+adapters. Use `nirs4all.run` to submit a training pipeline.
 
 ## Overview
 
-Every pipeline step is processed by a **controller**. The system uses a **priority-based registry** to match steps to controllers:
+For a host callback, `StepParser` produces a `ParsedStep` and
+`ControllerRouter` checks the registered controllers. The lowest priority
+number wins. Class names break ties. Matching identifies the handler and
+does not by itself authorize an execution profile.
 
-1. **StepParser** normalizes the step into a `ParsedStep`
-2. **ControllerRouter** queries all registered controllers
-3. The highest-priority matching controller executes the step
-
-```python
-# These all get routed to appropriate controllers
-pipeline = [
-    MinMaxScaler(),                         # → TransformerMixinController
-    {"y_processing": MinMaxScaler()},       # → YProcessingController
-    KFold(n_splits=5),                       # → SplitterController
-    {"branch": [[A], [B]]},                  # → BranchController
-    {"merge": "predictions"},                # → MergeController
-    PLSRegression(n_components=10),          # → ModelController
-]
-```
+For example, the registry recognizes a `KFold` splitter and an sklearn
+model. Calling either controller directly via `StepRunner` would bypass
+the graph's training scope, so those calls raise an error. To compare raw
+and preprocessed split distances, move the distance splitter in the public
+pipeline declaration. See {doc}`pipeline_architecture`.
 
 ## Controller Base Class
 
@@ -135,19 +130,19 @@ When multiple potential keywords exist in a step:
 
 | Controller | Priority | Keywords/Matches |
 |------------|----------|------------------|
-| `TransformerMixinController` | 100 | sklearn TransformerMixin objects |
-| `YProcessingController` | 50 | `y_processing` keyword |
-| `FeatureAugmentationController` | 50 | `feature_augmentation` keyword |
+| `TransformerMixinController` | 10 | sklearn TransformerMixin objects |
+| `YTransformerMixinController` | 5 | `y_processing` keyword |
+| `FeatureAugmentationController` | 10 | `feature_augmentation` keyword |
 
 ### Model Controllers
 
 | Controller | Priority | Keywords/Matches |
 |------------|----------|------------------|
-| `ModelController` | 100 | sklearn estimators, `model` keyword |
-| `TensorFlowModelController` | 30 | TensorFlow/Keras models |
-| `PyTorchModelController` | 30 | PyTorch models |
-| `JAXModelController` | 30 | JAX/Flax models |
-| `MetaModelController` | 20 | `MetaModel` instances |
+| `SklearnModelController` | 6 | sklearn estimators, `model` keyword |
+| `TensorFlowModelController` | 4 | TensorFlow/Keras models |
+| `PyTorchModelController` | 4 | PyTorch models |
+| `JaxModelController` | 4 | JAX/Flax models |
+| `MetaModelController` | 5 | `MetaModel` instances |
 
 ### Data Controllers
 
@@ -155,13 +150,13 @@ When multiple potential keywords exist in a step:
 |------------|----------|------------------|
 | `BranchController` | 5 | `branch` keyword |
 | `MergeController` | 5 | `merge`, `merge_sources`, `merge_predictions` keywords |
-| `SourceBranchController` | 5 | `source_branch` keyword |
 
 ### Splitter Controllers
 
 | Controller | Priority | Keywords/Matches |
 |------------|----------|------------------|
-| `SplitterController` | 100 | sklearn splitters (KFold, etc.) |
+| `CrossValidatorController` | 10 | Splitter objects such as KFold |
+| `FoldFileLoaderController` | 9 | Supported fold files |
 
 ## Writing Custom Controllers
 
@@ -251,17 +246,16 @@ pipeline = [
 
 #### Priority Guidelines
 
-| Priority Range | Use Case |
-|----------------|----------|
-| 1-10 | Critical operations (branch, merge) |
-| 20-50 | Specific operator types (framework-specific models) |
-| 50-80 | Custom business logic |
-| 80-100 | Generic fallbacks |
-| 1000+ | Catch-all (DummyController) |
+Choose the priority after comparing the handlers that can match the
+same input. Keep custom matching narrow and test collision cases with
+the built-in handlers.
 
 #### Prediction Mode
 
-If your controller modifies features (like preprocessing), set `supports_prediction_mode() = True` so it executes when loading bundles or running predictions.
+Declare `supports_prediction_mode()` only for callbacks that can run on
+fresh data. Persist any required fitted state, and verify that standalone
+prediction uses it without fitting. Bundle replay also requires an explicit
+serialization and loading contract for the chosen profile.
 
 ### Real-World Examples
 

@@ -9,7 +9,7 @@ import numpy as np
 import pytest
 
 from nirs4all.controllers.models.base_model import BaseModelController
-from nirs4all.controllers.models.sklearn_model import SklearnModelController
+from tests._legacy_model import SklearnModelController
 
 
 class TestBestParamsApplication:

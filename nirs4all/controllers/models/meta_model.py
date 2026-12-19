@@ -18,11 +18,10 @@ and meta-model artifact persistence with source model references.
 """
 
 import warnings
-from typing import TYPE_CHECKING, Any, Optional
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
-from nirs4all.controllers.models.stacking.classification import validate_scalar_prediction_targets
 from nirs4all.controllers.registry import register_controller
 from nirs4all.core.logging import get_logger
 from nirs4all.operators.models.meta import (
@@ -37,13 +36,9 @@ from nirs4all.operators.models.selection import (
     AllPreviousModelsSelector,
     ExplicitModelSelector,
     ModelCandidate,
-    SelectorFactory,
-    SourceModelSelector,
 )
-from nirs4all.pipeline.config.context import ExecutionPhase
-from nirs4all.pipeline.storage.artifacts.types import ArtifactType, MetaModelConfig
+from nirs4all.pipeline.storage.artifacts.types import ArtifactType
 
-from .base_model import BaseModelController
 from .sklearn_model import SklearnModelController
 from .stacking import (
     BranchFeatureAlignmentError,
@@ -73,21 +68,13 @@ from .stacking import (
     # Exceptions
     MetaModelPredictionError,
     MetaModelSerializer,
-    MissingSourceModelError,
-    ModelLevelInfo,
-    # Phase 7 - Multi-Level Stacking
     MultiLevelValidator,
     NestedBranchStackingError,
     NoSourcePredictionsError,
     ReconstructionResult,
     SourceModelReference,
-    SourcePredictionError,
-    StackingCompatibility,
     TrainingSetReconstructor,
     detect_branch_type,
-    is_stacking_compatible,
-    stacking_config_from_dict,
-    stacking_config_to_dict,
 )
 from .stacking.config import ReconstructorConfig
 from .stacking.reconstructor import aggregate_test_fold_predictions
@@ -179,7 +166,6 @@ if TYPE_CHECKING:
     from nirs4all.data.dataset import SpectroDataset
     from nirs4all.data.predictions import Predictions
     from nirs4all.pipeline.config.context import ExecutionContext, RuntimeContext
-    from nirs4all.pipeline.steps.parser import ParsedStep
     from nirs4all.pipeline.storage.artifacts.artifact_registry import ArtifactRecord
 
 @register_controller
@@ -1404,84 +1390,6 @@ class MetaModelController(SklearnModelController):
 
         return X_meta
 
-    def execute(
-        self,
-        step_info: 'ParsedStep',
-        dataset: 'SpectroDataset',
-        context: 'ExecutionContext',
-        runtime_context: 'RuntimeContext',
-        source: int = -1,
-        mode: str = "train",
-        loaded_binaries: list[tuple[str, bytes]] | None = None,
-        prediction_store: Any | None = None
-    ) -> tuple['ExecutionContext', list[Any]]:
-        """Execute meta-model controller.
-
-        Stores MetaModel operator and prediction_store in context for use by get_xy().
-        Also stores source models for artifact persistence in Phase 3.
-
-        Args:
-            step_info: Parsed step with MetaModel operator.
-            dataset: SpectroDataset.
-            context: Execution context.
-            runtime_context: Runtime context.
-            source: Data source index.
-            mode: Execution mode.
-            loaded_binaries: Pre-loaded model binaries.
-            prediction_store: Predictions store.
-
-        Returns:
-            Tuple of (updated_context, list_of_binaries).
-        """
-        # Store references for get_xy() to access using custom dict (proper pattern)
-        validate_scalar_prediction_targets(dataset)
-        context.custom['_prediction_store'] = prediction_store
-        context.custom['_runtime_context'] = runtime_context
-        context.custom['_step_info'] = step_info
-
-        # Store context in runtime_context for _persist_model access
-        runtime_context.current_context = context
-
-        # Extract and store meta operator in custom context
-        operator = step_info.operator
-        if isinstance(operator, MetaModel):
-            context.custom['meta_operator'] = operator
-
-            # Pre-compute source models for artifact persistence (Phase 3)
-            if mode == "train" and prediction_store is not None:
-                try:
-                    source_models = self._get_source_models(
-                        operator, context, prediction_store
-                    )
-                    context.custom['_source_models'] = source_models
-                except Exception:
-                    # Source models may not be available yet in early steps
-                    pass
-
-        verbose = getattr(self, 'verbose', 0)
-        if verbose > 0:
-            logger.info(f"MetaModel stacking step {context.state.step_number}")
-
-        # Set layout preference (force_layout overrides preferred)
-        context = context.with_layout(self.get_effective_layout(step_info))
-
-        # CRITICAL: Override y_processing to 'numeric' for MetaModel.
-        # MetaModel trains on unscaled predictions (X) and unscaled targets (y),
-        # so predictions are already in the original (unscaled) target space.
-        # We must prevent double inverse-transformation by setting y_processing='numeric',
-        # which tells the prediction transformer to skip inverse transform.
-        # Store original y_processing for potential restoration if needed.
-        original_y_processing = context.state.y_processing
-        if original_y_processing != 'numeric':
-            context.state.y_processing = 'numeric'
-            context.custom['_original_y_processing'] = original_y_processing
-
-        # Call parent execute (SklearnModelController.execute)
-        return SklearnModelController.execute(
-            self, step_info, dataset, context, runtime_context,
-            source, mode, loaded_binaries, prediction_store
-        )
-
     def _extract_model_config(self, step: Any, operator: Any = None) -> dict[str, Any]:
         """Extract model configuration from MetaModel step.
 
@@ -1524,79 +1432,6 @@ class MetaModelController(SklearnModelController):
     # =========================================================================
     # Phase 3: Prediction Mode Implementation
     # =========================================================================
-
-    def _execute_predict(
-        self,
-        dataset,
-        model_config,
-        context,
-        runtime_context,
-        prediction_store,
-        X_train,
-        y_train,
-        X_test,
-        y_test,
-        y_train_unscaled,
-        y_test_unscaled,
-        folds,
-        loaded_binaries,
-        mode,
-        train_sample_ids=None,
-        test_sample_ids=None
-    ):
-        """Execute meta-model prediction with dependency resolution.
-
-        In prediction mode, this method:
-        1. Loads the meta-model artifact configuration
-        2. Validates branch context matches training
-        3. Collects predictions from source models (already in prediction_store)
-        4. Constructs meta-features from source predictions
-        5. Loads meta-model binary and generates predictions
-
-        Args:
-            dataset: SpectroDataset instance.
-            model_config: Model configuration dictionary.
-            context: Execution context.
-            runtime_context: Runtime context.
-            prediction_store: Predictions storage.
-            X_train: Training features (empty in prediction mode).
-            y_train: Training targets (empty in prediction mode).
-            X_test: Test features.
-            y_test: Test targets.
-            y_train_unscaled: Unscaled training targets.
-            y_test_unscaled: Unscaled test targets.
-            folds: Cross-validation folds (unused in prediction mode).
-            train_sample_ids: List of train sample IDs (unused in prediction mode).
-            test_sample_ids: List of test sample IDs (unused in prediction mode).
-            loaded_binaries: Pre-loaded model binaries.
-            mode: Execution mode ('predict' or 'explain').
-
-        Returns:
-            Tuple of (context, binaries).
-
-        Raises:
-            MetaModelPredictionError: If prediction fails.
-        """
-        verbose = model_config.get('train_params', {}).get('verbose', 0)
-
-        if verbose > 0:
-            logger.info("MetaModel prediction mode")
-
-        # Get meta operator from context
-        meta_operator = self._resolve_predict_meta_operator(context, model_config)
-
-        # Build meta-features from current session predictions and stash them
-        X_test_meta = self._prepare_predict_meta_features(
-            dataset, context, runtime_context, prediction_store,
-            meta_operator, loaded_binaries, verbose
-        )
-
-        # Call parent's prediction execution with meta-features
-        return SklearnModelController._execute_predict(
-            self, dataset, model_config, context, runtime_context, prediction_store,
-            X_train, y_train, X_test_meta, y_test, y_train_unscaled, y_test_unscaled,
-            folds, loaded_binaries, mode
-        )
 
     def _resolve_predict_meta_operator(self, context, model_config) -> MetaModel:
         """Resolve the MetaModel operator for prediction mode.
@@ -2189,95 +2024,3 @@ class MetaModelController(SklearnModelController):
                     break
 
         return artifact_ids
-
-    def _persist_model(
-        self,
-        runtime_context: 'RuntimeContext',
-        model: Any,
-        model_id: str,
-        branch_id: int | None = None,
-        branch_name: str | None = None,
-        branch_path: list[int] | None = None,
-        fold_id: int | None = None,
-        params: dict[str, Any] | None = None,
-        custom_name: str | None = None
-    ) -> Any:
-        """Override to persist meta-model with source references.
-
-        Extends parent _persist_model to include source model dependencies
-        and stacking configuration in the artifact.
-
-        Args:
-            runtime_context: Runtime context with saver/registry instances.
-            model: Trained meta-model.
-            model_id: Unique identifier for the model.
-            branch_id: Optional branch identifier for branched pipelines.
-            branch_name: Optional branch name for branched pipelines.
-            branch_path: Optional list of branch indices for nested branching.
-            fold_id: Optional fold identifier for CV artifacts.
-            params: Optional model parameters for inspection.
-            custom_name: User-defined name for the model (e.g., "Q5_PLS_10").
-
-        Returns:
-            ArtifactMeta or ArtifactRecord for persisted model.
-        """
-        # Get context from runtime_context custom storage if available
-        context = getattr(runtime_context, 'current_context', None)
-        if context is None:
-            # Fallback to parent implementation if no context
-            return super()._persist_model(
-                runtime_context, model, model_id,
-                branch_id=branch_id,
-                branch_name=branch_name,
-                branch_path=branch_path,
-                fold_id=fold_id,
-                params=params,
-                custom_name=custom_name
-            )
-
-        # Extract meta_operator from context
-        meta_operator = context.custom.get('meta_operator')
-
-        # If not a MetaModel or no operator found, fall back to parent
-        if not isinstance(meta_operator, MetaModel):
-            return super()._persist_model(
-                runtime_context, model, model_id,
-                branch_id=branch_id,
-                branch_name=branch_name,
-                branch_path=branch_path,
-                fold_id=fold_id,
-                params=params,
-                custom_name=custom_name
-            )
-
-        # Get source models from context (stored during execute)
-        source_models = context.custom.get('_source_models', [])
-        prediction_store = context.custom.get('_prediction_store')
-
-        # If source_models weren't pre-computed, try to get them now
-        if not source_models and prediction_store is not None:
-            try:
-                source_models = self._get_source_models(
-                    meta_operator, context, prediction_store
-                )
-            except Exception:
-                source_models = []
-
-        # Get reconstruction result if available
-        reconstruction_result = context.custom.get('_reconstruction_result')
-
-        # Use meta-model specific persistence
-        return self._persist_meta_model(
-            runtime_context=runtime_context,
-            model=model,
-            model_id=model_id,
-            meta_operator=meta_operator,
-            source_models=source_models,
-            reconstruction_result=reconstruction_result,
-            context=context,
-            branch_id=branch_id,
-            branch_name=branch_name,
-            branch_path=branch_path,
-            fold_id=fold_id,
-            custom_name=custom_name
-        )

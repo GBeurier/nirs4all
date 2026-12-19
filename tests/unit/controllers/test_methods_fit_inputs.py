@@ -9,6 +9,7 @@ from nirs4all.controllers.models.base_model import n4m_fit_inputs
 from nirs4all.controllers.models.sklearn_model import SklearnModelController
 from nirs4all.controllers.transforms.transformer import TransformerMixinController
 from nirs4all.data.dataset import SpectroDataset
+from nirs4all.optimization.optuna import OptunaManager
 from nirs4all.pipeline.config.context import DataSelector, ExecutionContext, RuntimeContext
 from nirs4all.pipeline.steps.parser import StepParser
 from tests import _legacy_oracle
@@ -304,7 +305,7 @@ def test_optuna_supplies_feature_groups(approach, phases) -> None:
     config = {"model_instance": roles.GroupSparsePLS(), "fit_inputs": {"feature_groups": np.repeat(np.arange(4), 4).tolist()}}
     controller = SklearnModelController()
     controller.verbose = 0
-    results = controller.optuna_manager.finetune(
+    results = OptunaManager().finetune(
         data, config, data.x({}), data.y({}), None, None, data.folds if approach != "single" else [], tuning, ExecutionContext(), controller,
     )
     for result in results if isinstance(results, list) else [results]:
@@ -325,7 +326,7 @@ def test_optuna_weights_follow_trial_rows(monkeypatch) -> None:
     monkeypatch.setattr(weighted, "fit", capture)
     controller = SklearnModelController()
     controller.verbose = 0
-    controller.optuna_manager.finetune(
+    OptunaManager().finetune(
         data, {"model_instance": weighted()}, data.x({}), data.y({}), None, None, data.folds,
         {"approach": "grouped", "n_trials": 1, "model_params": {"n_components": [1]}}, ExecutionContext(), controller,
     )
@@ -356,7 +357,7 @@ def test_trial_reference_uses_fold_fitted_preprocessing(monkeypatch) -> None:
     monkeypatch.setattr(roles.DIPLS, "fit", capture)
     controller = SklearnModelController()
     controller.verbose = 0
-    result = controller.optuna_manager.finetune(
+    result = OptunaManager().finetune(
         data, {"model_instance": roles.DIPLS()}, data.x({}, concat_source=False)[0], data.y({}), None, None, data.folds,
         {"approach": "grouped", "n_trials": 1, "model_params": {"n_components": [1]}}, context, controller,
     )
@@ -405,9 +406,9 @@ def test_aom_refit_keeps_shuffled_folds(role, policy) -> None:
     from sklearn.feature_selection import SelectKBest, f_regression
     from sklearn.model_selection import KFold
 
-    from nirs4all.controllers.splitters.split import CrossValidatorController
     from tests._legacy_preprocessing import FoldPreprocessing
     from tests._legacy_refit.executor import _make_full_train_fold_step
+    from tests._legacy_splitters import CrossValidatorController
 
     data = _fold_data()
     data.set_folds([])
@@ -527,7 +528,7 @@ def test_tuning_holdout_keeps_augmented_origins(monkeypatch, engine, phases, pre
     tuning = {"approach": "single", "n_trials": 1, "model_params": {"n_components": [1]}}
     if phases:
         tuning["phases"] = [{"n_trials": 1, "sampler": "random"}]
-    manager = controller.optuna_manager if engine == "optuna" else N4MFinetuneManager()
+    manager = OptunaManager() if engine == "optuna" else N4MFinetuneManager()
     result = manager.finetune(data, config, data.x({}), data.y({}), None, None, [], tuning, context, controller)
     assert not isinstance(result, list)
     assert np.isfinite(result.best_value)
@@ -550,7 +551,7 @@ def test_optuna_propagates_required_inputs(approach, phases, role, missing) -> N
     if phases:
         tuning["phases"] = [{"n_trials": 1, "sampler": "random"}]
     with pytest.raises(ValueError, match=f"requires Methods fit input '{missing}'"):
-        controller.optuna_manager.finetune(
+        OptunaManager().finetune(
             data, {"model_instance": role()}, data.x({}), data.y({}), None, None, data.folds if approach != "single" else [], tuning, ExecutionContext(), controller,
         )
 
@@ -624,7 +625,7 @@ def test_tuning_holdout_keeps_physical_samples(monkeypatch, engine) -> None:
     data.set_folds(_fold_data().folds)
     controller = SklearnModelController()
     controller.verbose = 0
-    manager = controller.optuna_manager if engine == "optuna" else N4MFinetuneManager()
+    manager = OptunaManager() if engine == "optuna" else N4MFinetuneManager()
     seen = []
     train = controller._train_model
 

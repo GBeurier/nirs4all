@@ -59,8 +59,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Arbitrary trace prefixes cannot be executed as fitted checkpoints. Save the
   intended output explicitly before deployment. Existing serialized step values
   retain their original import path.
+- Run splitters, fold files, model fitting and tuning through
+  `nirs4all.run`. Direct `StepRunner` calls to these built-in controllers
+  now fail before fitting. The removed controller loop could choose
+  hyperparameters using the same validation rows it later scored.
+  Re-evaluate results from that low-level interface.
 
-### Fitted classifier replay
+### Fitted transform and classifier replay
+
+- Check predictions from chains with multiple target transformations.
+  Python bundle readers and newly generated scripts now undo every stage
+  in reverse order. Older exports could return values in an intermediate
+  scale. Regenerate affected standalone scripts from the saved chain.
+- Saved feature steps must provide `transform`, and target steps must provide
+  `inverse_transform`. Previously an unsupported feature step could be
+  skipped by the reader or fitted on incoming data by a standalone script.
+  Replace transductive transforms such as MDS before training a deployable
+  pipeline. Discard predictions affected by either behavior.
 
 - Check earlier predictions from classifier fold ensembles in Python workspaces,
   host bundles and standalone scripts. Earlier readers could average numeric

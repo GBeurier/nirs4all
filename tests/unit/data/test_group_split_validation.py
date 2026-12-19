@@ -22,6 +22,7 @@ from nirs4all.pipeline.config.context import (
     StepMetadata,
 )
 from nirs4all.pipeline.steps.parser import ParsedStep, StepType
+from tests._legacy_splitters import CrossValidatorController as LegacyCrossValidatorController
 
 
 def make_step_info(operator, step=None):
@@ -248,7 +249,7 @@ class TestGroupSplitExecution:
 
     def test_spxyfold_without_groups_executes(self):
         dataset = make_dataset()
-        controller = CrossValidatorController()
+        controller = LegacyCrossValidatorController()
 
         _, step_output = controller.execute(
             step_info=make_step_info(roles.SPXYFold(n_splits=4), {"split": roles.SPXYFold(n_splits=4)}),
@@ -263,7 +264,7 @@ class TestGroupSplitExecution:
 
     def test_required_splitter_without_repetition_or_group_by_errors(self):
         dataset = make_dataset()
-        controller = CrossValidatorController()
+        controller = LegacyCrossValidatorController()
 
         with pytest.raises(ValueError, match="requires an effective group"):
             controller.execute(
@@ -278,7 +279,7 @@ class TestGroupSplitExecution:
         dataset = make_dataset()
         dataset.set_repetition("sample_id")
         step = {"split": GroupKFold(n_splits=4)}
-        controller = CrossValidatorController()
+        controller = LegacyCrossValidatorController()
 
         with pytest.warns(UserWarning, match="only the configured dataset repetition"):
             _, step_output = controller.execute(
@@ -302,7 +303,7 @@ class TestGroupSplitExecution:
     def test_required_splitter_with_group_by_only_executes(self):
         dataset = make_dataset()
         step = {"split": GroupKFold(n_splits=4), "group_by": "batch"}
-        controller = CrossValidatorController()
+        controller = LegacyCrossValidatorController()
 
         _, step_output = controller.execute(
             step_info=make_step_info(step["split"], step),
@@ -330,7 +331,7 @@ class TestGroupSplitExecution:
             "split": GroupShuffleSplit(n_splits=3, test_size=0.5, random_state=42),
             "group_by": "batch",
         }
-        controller = CrossValidatorController()
+        controller = LegacyCrossValidatorController()
 
         _, step_output = controller.execute(
             step_info=make_step_info(step["split"], step),
@@ -354,7 +355,7 @@ class TestGroupSplitExecution:
         dataset = make_dataset()
         dataset.set_repetition("sample_id")
         step = {"split": GroupKFold(n_splits=2), "group_by": "batch"}
-        controller = CrossValidatorController()
+        controller = LegacyCrossValidatorController()
 
         _, step_output = controller.execute(
             step_info=make_step_info(step["split"], step),
@@ -392,7 +393,7 @@ class TestGroupSplitExecution:
         dataset = make_dataset()
         dataset.set_repetition("sample_id")
         step = {"split": KFold(n_splits=4, shuffle=False)}
-        controller = CrossValidatorController()
+        controller = LegacyCrossValidatorController()
 
         _, step_output = controller.execute(
             step_info=make_step_info(step["split"], step),
@@ -415,7 +416,7 @@ class TestGroupSplitExecution:
     def test_optional_splitter_with_group_by_only_executes_via_wrapper(self):
         dataset = make_dataset()
         step = {"split": KFold(n_splits=4, shuffle=False), "group_by": "batch"}
-        controller = CrossValidatorController()
+        controller = LegacyCrossValidatorController()
 
         _, step_output = controller.execute(
             step_info=make_step_info(step["split"], step),
@@ -443,7 +444,7 @@ class TestGroupSplitExecution:
         splitter.aom_group_by = "batch"
         splitter.aom_aggregation = "mean"
         step = {"split": splitter, "group_by": "batch"}
-        controller = CrossValidatorController()
+        controller = LegacyCrossValidatorController()
 
         controller.execute(
             step_info=make_step_info(splitter, step),
@@ -469,7 +470,7 @@ class TestGroupSplitExecution:
         dataset = make_dataset()
         dataset.set_repetition("sample_id")
         step = {"split": KFold(n_splits=2, shuffle=False), "group_by": "batch"}
-        controller = CrossValidatorController()
+        controller = LegacyCrossValidatorController()
 
         _, step_output = controller.execute(
             step_info=make_step_info(step["split"], step),
@@ -494,7 +495,7 @@ class TestGroupSplitExecution:
         dataset = make_dataset()
         dataset.set_repetition("sample_id")
         step = {"split": KFold(n_splits=2, shuffle=False), "group_by": "batch"}
-        controller = CrossValidatorController()
+        controller = LegacyCrossValidatorController()
 
         controller.execute(
             step_info=make_step_info(step["split"], step),
@@ -529,7 +530,7 @@ class TestGroupSplitExecution:
     def test_group_by_must_exist_in_metadata(self):
         dataset = make_dataset()
         step = {"split": GroupKFold(n_splits=4), "group_by": "missing"}
-        controller = CrossValidatorController()
+        controller = LegacyCrossValidatorController()
 
         with pytest.raises(ValueError, match="Grouping column 'missing' not found in metadata"):
             controller.execute(
@@ -543,7 +544,7 @@ class TestGroupSplitExecution:
     def test_required_splitter_with_legacy_group_alias_warns_and_executes(self):
         dataset = make_dataset()
         step = {"split": GroupKFold(n_splits=4), "group": "batch"}
-        controller = CrossValidatorController()
+        controller = LegacyCrossValidatorController()
 
         with pytest.warns(DeprecationWarning, match="Use 'group_by' instead"):
             _, step_output = controller.execute(
@@ -567,7 +568,7 @@ class TestGroupSplitExecution:
     def test_prediction_mode_still_creates_dummy_folds(self):
         dataset = make_dataset()
         step = {"split": GroupKFold(n_splits=4), "group_by": "batch"}
-        controller = CrossValidatorController()
+        controller = LegacyCrossValidatorController()
 
         _, step_output = controller.execute(
             step_info=make_step_info(step["split"], step),

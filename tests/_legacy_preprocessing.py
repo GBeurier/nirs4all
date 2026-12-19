@@ -25,6 +25,7 @@ from nirs4all.pipeline.execution.result import StepResult
 from nirs4all.pipeline.execution.step_artifacts import process_step_artifacts, unpack_step_artifact
 from nirs4all.pipeline.steps.parser import StepType
 from nirs4all.pipeline.steps.step_runner import StepRunner
+from tests._legacy_router import LegacyControllerRouter
 
 
 @dataclass
@@ -356,6 +357,10 @@ def _separation_preproc_train_test_matrices(
 
 class LegacyStepRunner(StepRunner):
     """Observe historical fold plans before delegating regular step execution."""
+
+    def __init__(self, **kwargs: Any) -> None:
+        # Branch workers construct the runner directly, outside the builder.
+        super().__init__(router=LegacyControllerRouter(), **kwargs)
 
     def execute(
         self,

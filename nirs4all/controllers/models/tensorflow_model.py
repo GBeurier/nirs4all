@@ -17,22 +17,18 @@ for training or prediction, not at module import time.
 from __future__ import annotations
 
 import contextlib
-from typing import TYPE_CHECKING, Any, Optional
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
 if TYPE_CHECKING:
     from nirs4all.data.dataset import SpectroDataset
-    from nirs4all.data.predictions import Predictions
-    from nirs4all.pipeline.config.context import ExecutionContext, RuntimeContext
-    from nirs4all.pipeline.steps.parser import ParsedStep
     with contextlib.suppress(ImportError):
-        from tensorflow import keras
+        pass
 
 from nirs4all.controllers.registry import register_controller
 from nirs4all.core.logging import get_logger
 from nirs4all.core.task_type import TaskType
-from nirs4all.pipeline.storage.artifacts.artifact_persistence import ArtifactMeta
 from nirs4all.utils.backend import is_available, is_gpu_available, require_backend
 
 from ..models.base_model import BaseModelController
@@ -636,52 +632,3 @@ class TensorFlowModelController(BaseModelController):
                 tf_params[key] = value
 
         return tf_params if tf_params else params
-
-    def execute(
-        self,
-        step_info: ParsedStep,
-        dataset: SpectroDataset,
-        context: ExecutionContext,
-        runtime_context: RuntimeContext,
-        source: int = -1,
-        mode: str = "train",
-        loaded_binaries: list[tuple[str, Any]] | None = None,
-        prediction_store: Any | None = None
-    ) -> tuple[ExecutionContext, Any]:
-        """Execute TensorFlow model training, finetuning, or prediction.
-
-        Sets the preferred data layout to '3d_transpose' for TensorFlow Conv1D models,
-        then delegates to the base class execute method.
-
-        Args:
-            step_info: Parsed step containing model configuration and operator.
-            dataset: SpectroDataset with features, targets, and fold information.
-            context: Execution context with step_id, processing history, partition info.
-            runtime_context: Runtime context managing execution state.
-            source: Data source index (default: -1 for primary source).
-            mode: Execution mode - 'train', 'finetune', 'predict', or 'explain'.
-            loaded_binaries: Optional list of (name, bytes) tuples for prediction mode,
-                containing serialized model and preprocessing artifacts.
-            prediction_store: External Predictions storage instance for managing
-                prediction results across pipeline steps.
-
-        Returns:
-            Tuple of (updated_context, list_of_artifact_metadata) where:
-            - updated_context: Context dict with added model information
-            - artifact_metadata: List of serialized binary artifacts for persistence
-
-        Raises:
-            ImportError: If TensorFlow is not installed.
-        """
-        if not TENSORFLOW_AVAILABLE:
-            raise ImportError(
-                "TensorFlow is not available. Please install with: "
-                "pip install nirs4all[tensorflow] or pip install nirs4all[gpu]"
-            )
-
-        # Set layout preference for TensorFlow models (force_layout overrides preferred)
-        context = context.with_layout(self.get_effective_layout(step_info))
-
-        # Call parent execute method
-        return super().execute(step_info, dataset, context, runtime_context, source, mode, loaded_binaries, prediction_store)
-

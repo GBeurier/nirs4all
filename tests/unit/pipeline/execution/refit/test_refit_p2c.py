@@ -747,7 +747,7 @@ class TestBaseModelControllerRefitDispatch:
         """In predict mode, train() checks for refit artifact before fold iteration."""
         import inspect
 
-        from nirs4all.controllers.models.base_model import BaseModelController
+        from tests._legacy_model import LegacyBaseModelController as BaseModelController
 
         # Inspect the predict-mode dispatch helper (where both the refit check and
         # the fold loop live) rather than a single public method, so the ordering
@@ -766,7 +766,7 @@ class TestBaseModelControllerRefitDispatch:
         """launch_training tries get_refit_artifact before get_artifacts_for_step."""
         import inspect
 
-        from nirs4all.controllers.models.base_model import BaseModelController
+        from tests._legacy_model import LegacyBaseModelController as BaseModelController
 
         # Inspect the predict-mode model-load helper (which holds both
         # get_refit_artifact and the get_artifacts_for_step fallback, in that order)

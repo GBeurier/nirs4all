@@ -4,10 +4,9 @@ This module provides a builder pattern for constructing PipelineExecutor instanc
 with all necessary dependencies and configuration.
 """
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any
 
 from nirs4all.pipeline.steps.parser import StepParser
-from nirs4all.pipeline.steps.router import ControllerRouter
 from nirs4all.pipeline.steps.step_runner import StepRunner
 from tests._legacy_executor import PipelineExecutor
 from tests._legacy_preprocessing import LegacyStepRunner
@@ -217,7 +216,6 @@ class ExecutorBuilder:
         if self._step_runner is None:
             self._step_runner = LegacyStepRunner(
                 parser=StepParser(),
-                router=ControllerRouter(),
                 verbose=self._verbose,
                 mode=self._mode,
                 show_spinner=self._show_spinner,

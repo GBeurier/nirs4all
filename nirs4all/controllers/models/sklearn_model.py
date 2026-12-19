@@ -13,16 +13,15 @@ Matches any sklearn model object (estimators with fit/predict methods).
 import contextlib
 import copy
 import inspect
-from typing import TYPE_CHECKING, Any, Optional
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
-from sklearn.base import BaseEstimator, ClassifierMixin, is_classifier, is_regressor
+from sklearn.base import BaseEstimator, ClassifierMixin, is_classifier
 from sklearn.metrics import mean_squared_error
 
 from nirs4all.controllers.registry import register_controller
 from nirs4all.core.exceptions import MethodsFitInputError
 from nirs4all.core.logging import get_logger
-from nirs4all.pipeline.storage.artifacts.artifact_persistence import ArtifactMeta
 
 from ..models.base_model import BaseModelController, n4m_fit_inputs
 from .factory import ModelFactory
@@ -52,8 +51,7 @@ def _reset_gpu_memory() -> bool:
 
 if TYPE_CHECKING:
     from nirs4all.data.dataset import SpectroDataset
-    from nirs4all.pipeline.config.context import ExecutionContext, RuntimeContext
-    from nirs4all.pipeline.steps.parser import ParsedStep
+    from nirs4all.pipeline.config.context import ExecutionContext
 
 @register_controller
 class SklearnModelController(BaseModelController):
@@ -734,46 +732,3 @@ class SklearnModelController(BaseModelController):
                         setattr(model, attr, getattr(source_model, attr))
             return model
         return model
-
-    def execute(
-        self,
-        step_info: 'ParsedStep',
-        dataset: 'SpectroDataset',
-        context: 'ExecutionContext',
-        runtime_context: 'RuntimeContext',
-        source: int = -1,
-        mode: str = "train",
-        loaded_binaries: list[tuple[str, bytes]] | None = None,
-        prediction_store: Any | None = None
-    ) -> tuple['ExecutionContext', list['ArtifactMeta']]:
-        """Execute sklearn model controller with score management.
-
-        Main entry point for sklearn model execution in the pipeline. Sets the
-        preferred data layout to '2d' and delegates to parent execute method.
-
-        Args:
-            step_info: Parsed step containing model configuration and operator.
-            dataset (SpectroDataset): Dataset containing features and targets.
-            context (ExecutionContext): Pipeline execution context with state info.
-            runtime_context (RuntimeContext): Runtime context managing execution state.
-            source (int): Source index for multi-source pipelines. Defaults to -1.
-            mode (str): Execution mode ('train' or 'predict'). Defaults to 'train'.
-            loaded_binaries (Optional[List[Tuple[str, bytes]]]): Pre-loaded model
-                binaries for prediction mode. Defaults to None.
-            prediction_store (Optional[Any]): Store for managing predictions.
-                Defaults to None.
-
-        Returns:
-            Tuple[ExecutionContext, List[Tuple[str, bytes]]]: Updated context and
-                list of model binaries (name, serialized_model) for persistence.
-
-        Note:
-            - Automatically sets context['layout'] = '2d' for sklearn compatibility
-            - Inherits full training, evaluation, and prediction logic from BaseModelController
-            - Respects force_layout if specified in step configuration
-        """
-        # Set layout preference for sklearn models (force_layout overrides preferred)
-        context = context.with_layout(self.get_effective_layout(step_info))
-
-        # Call parent execute method
-        return super().execute(step_info, dataset, context, runtime_context, source, mode, loaded_binaries, prediction_store)

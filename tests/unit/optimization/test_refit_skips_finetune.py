@@ -20,7 +20,7 @@ class TestRefitSkipsFinetuneGuard:
         """BUG-4 regression: base_model.execute must check is_refit before finetuning."""
         import inspect
 
-        from nirs4all.controllers.models.base_model import BaseModelController
+        from tests._legacy_model import LegacyBaseModelController as BaseModelController
 
         # Inspect the WHOLE controller class source (not just execute) so this
         # guard survives method extraction: the refit dispatch gate may live in

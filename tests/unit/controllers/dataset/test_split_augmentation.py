@@ -15,10 +15,10 @@ import pytest
 from sklearn.model_selection import GroupKFold, KFold, StratifiedKFold
 
 from nirs4all.controllers.models.sklearn_model import SklearnModelController
-from nirs4all.controllers.splitters.split import CrossValidatorController
 from nirs4all.data.dataset import SpectroDataset
 from nirs4all.pipeline.config.context import DataSelector, ExecutionContext, PipelineState, RuntimeContext, StepMetadata
 from nirs4all.pipeline.steps.parser import ParsedStep, StepType
+from tests._legacy_splitters import CrossValidatorController
 
 
 def make_step_info(operator, step=None):

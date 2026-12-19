@@ -13,13 +13,13 @@ from sklearn.model_selection import KFold
 from nirs4all.controllers.models.meta_model import MetaModelController
 from nirs4all.controllers.models.stacking.exceptions import MaxStackingLevelExceededError
 from nirs4all.controllers.models.stacking.reconstructor import TrainingSetReconstructor
-from nirs4all.controllers.splitters.fold_file_loader import FoldFileLoaderController
 from nirs4all.data import SpectroDataset
 from nirs4all.operators.filters.metadata import MetadataFilter
 from nirs4all.operators.models.meta import CoverageStrategy, MetaModel, StackingConfig
 from nirs4all.operators.models.meta import TestAggregation as Aggregation
 from nirs4all.pipeline.config.context import ExecutionContext
 from tests import _legacy_oracle
+from tests._legacy_splitters import FoldFileLoaderController
 
 
 def _dataset():

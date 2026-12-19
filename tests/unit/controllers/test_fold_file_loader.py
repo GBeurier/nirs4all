@@ -13,12 +13,18 @@ from unittest.mock import MagicMock, patch
 
 import numpy as np
 import pytest
+from sklearn.model_selection import KFold
 
 from nirs4all.controllers.splitters.fold_file_loader import (
     FoldFileLoaderController,
     FoldFileParser,
 )
+from nirs4all.controllers.splitters.split import CrossValidatorController
 from nirs4all.data.dataset import SpectroDataset
+from nirs4all.pipeline.steps.parser import StepParser
+from nirs4all.pipeline.steps.router import ControllerRouter
+from tests._legacy_splitters import FoldFileLoaderController as LegacyFoldFileLoaderController
+from tests._legacy_splitters import legacy_splitter
 
 
 class TestFoldFileParser:
@@ -259,6 +265,24 @@ class TestFoldFileLoaderController:
             keyword="split"
         )
 
+    @pytest.mark.parametrize(
+        ("operator", "controller_type"),
+        [(KFold(n_splits=2), CrossValidatorController), ("missing.csv", FoldFileLoaderController)],
+    )
+    @pytest.mark.parametrize("mode", ["train", "predict", "explain"])
+    def test_registered_splitters_refuse_local_execution(self, operator, controller_type, mode, dataset, context, runtime_context):
+        step = {"split": operator}
+        parsed = StepParser().parse(step)
+        controller = ControllerRouter().route(parsed, step)
+        assert type(controller) is controller_type
+        witness = legacy_splitter(controller_type)
+        assert witness is not controller_type and issubclass(witness, controller_type)
+        assert legacy_splitter(witness) is witness
+
+        with pytest.raises(NotImplementedError, match=r"nirs4all\.run.*dag-ml"):
+            controller.execute(parsed, dataset, context, runtime_context, mode=mode)
+        assert dataset.num_folds == 0
+
     def test_execute_loads_folds_from_csv(self, dataset, context, runtime_context, tmp_path):
         """Test execute() loads folds from CSV and sets on dataset."""
         # Create a fold file
@@ -278,7 +302,7 @@ class TestFoldFileLoaderController:
         step_info.original_step = {"split": str(csv_path)}
 
         # Execute
-        controller = FoldFileLoaderController()
+        controller = LegacyFoldFileLoaderController()
         new_context, output = controller.execute(
             step_info=step_info,
             dataset=dataset,
@@ -299,7 +323,7 @@ class TestFoldFileLoaderController:
         step_info.operator = "nonexistent.csv"
         step_info.original_step = {"split": "nonexistent.csv"}
 
-        controller = FoldFileLoaderController()
+        controller = LegacyFoldFileLoaderController()
         with pytest.raises(ValueError, match="Failed to parse fold file"):
             controller.execute(
                 step_info=step_info,
@@ -327,7 +351,7 @@ class TestFoldFileLoaderController:
         step_info.operator = str(csv_path)
         step_info.original_step = {"split": str(csv_path)}
 
-        controller = FoldFileLoaderController()
+        controller = LegacyFoldFileLoaderController()
 
         # Should not raise since it's < 10% missing (1 out of 11 total IDs)
         new_context, output = controller.execute(
@@ -364,7 +388,7 @@ class TestFoldFileLoaderController:
         step_info.operator = str(csv_path)
         step_info.original_step = {"split": str(csv_path)}
 
-        controller = FoldFileLoaderController()
+        controller = LegacyFoldFileLoaderController()
 
         # Should raise since >10% of sample IDs are missing
         with pytest.raises(ValueError, match="sample IDs not in dataset"):
@@ -385,7 +409,6 @@ class TestFoldFileLoaderController:
 
     def test_priority_higher_than_cross_validator(self):
         """Test that FoldFileLoaderController has higher priority than CrossValidatorController."""
-        from nirs4all.controllers.splitters.split import CrossValidatorController
         assert FoldFileLoaderController.priority < CrossValidatorController.priority
 
 class TestFoldConfigSchema:
