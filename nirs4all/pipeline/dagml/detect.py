@@ -1256,10 +1256,15 @@ def _detect_branch_only_model_comparison(pipeline: list[Any]) -> tuple[list[Any]
         ):
             return None
         if any(isinstance(step, dict) and "model" in step for step in body[:-1]):
-            return None
+            # Independent checkpoints only. Models consuming earlier predictions
+            # must stay with the stacking router.
+            from nirs4all.operators.models.meta import MetaModel
+
+            if any(isinstance(step, dict) and (set(step) - {"model", "name"} or isinstance(step.get("model"), MetaModel)) for step in body):
+                return None
     branch_index = next(index for index, step in enumerate(pipeline) if step is branch_step)
     prefix = pipeline[:branch_index]
-    if any(isinstance(step, dict) and not ("preprocessing" in step and len(step) == 1) for step in prefix):
+    if any(isinstance(step, dict) and set(step) not in ({"preprocessing"}, {"y_processing"}) and not _is_split_step(step) for step in prefix):
         return None
     if pipeline[-1] is not branch_step:
         return None

@@ -429,3 +429,47 @@ def test_by_source_operator_product_refits_two_ranked_variants(monkeypatch: pyte
     assert final_variants == set(selected)
     assert all(sum(variant_id in artifact["artifact_id"] for artifact in native._dagml_refit_artifacts) == 2 for variant_id in selected)
     native.close()
+
+
+def test_named_branches_share_one_split_and_export_the_selected_checkpoint(tmp_path, monkeypatch):
+    """Two sibling regressors in the same branch remain distinct candidates."""
+    from tests._runner_guard import forbid_pipeline_runner
+
+    forbid_pipeline_runner(monkeypatch)
+    rng = np.random.default_rng(42)
+    x = rng.normal(size=(60, 6)).astype(np.float32)
+    y = (x @ np.arange(1.0, 7.0)).astype(np.float32)
+    splitter = KFold(3, shuffle=True)
+    split = splitter.split
+    calls = []
+
+    def capture(*args, **kwargs):
+        calls.append(1)
+        return split(*args, **kwargs)
+
+    monkeypatch.setattr(splitter, "split", capture)
+    pipeline = [
+        {"y_processing": StandardScaler()}, splitter,
+        {"branch": {
+            "linear": [StandardScaler(), {"model": Ridge(100), "name": "weak"}, {"model": Ridge(0.01), "name": "strong"}],
+            "other": [{"model": Ridge(1000), "name": "baseline"}],
+        }},
+    ]
+    result = nirs4all.run(pipeline, (x, y), workspace_path=tmp_path, save_artifacts=False, save_charts=False, verbose=0)
+    assert len(calls) == 1
+    assert next(iter(result.per_dataset.values()))["selected_branch"] == "linear"
+    rows = result.predictions.filter_predictions(load_arrays=True)
+    for fold in range(3):
+        validation = [r for r in rows if r["partition"] == "val" and str(r["fold_id"]) == str(fold)]
+        assert {(r["branch_name"], r["model_name"]) for r in validation} == {("linear", "weak"), ("linear", "strong"), ("other", "baseline")}
+        assert len({tuple(r["sample_indices"]) for r in validation}) == 1
+    archive = result.export(tmp_path / "best.n4a")
+    target = StandardScaler()
+    scaled_y = target.fit_transform(y.astype(float)[:, None]).ravel()
+    fitted = make_pipeline(StandardScaler(), Ridge(0.01)).fit(x, scaled_y)
+    expected = target.inverse_transform(fitted.predict(x).astype(float)[:, None]).ravel()
+    monkeypatch.setattr(Ridge, "fit", lambda *args, **kwargs: pytest.fail("unexpected refit"))
+    actual = np.ravel(nirs4all.predict(archive, x).y_pred)
+    final, = [r for r in rows if r["partition"] == "train" and r["fold_id"] == "final" and r["model_name"] == "strong"]
+    np.testing.assert_array_equal(actual, np.ravel(final["y_pred"]))
+    np.testing.assert_allclose(actual, expected, atol=1e-5)

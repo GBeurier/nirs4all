@@ -1229,40 +1229,55 @@ def _dispatch_run(
     if comparison is not None:
         if _is_repetition_dataset(spectro):
             raise DagMlUnsupported("branch-only model comparison on repetition datasets requires grouped folds")
+        from .sequential_models import sequential_model_pipelines, share_model_folds
+
         prefix, branches, branch_names = comparison
         predictions = Predictions()
-        branch_results: dict[str, RunResult] = {}
-        for index, (body, branch_name) in enumerate(zip(branches, branch_names, strict=True)):
+        checkpoints: list[list[Any]] = []
+        branch_indices: list[int] = []
+        for index, body in enumerate(branches):
+            steps = [*prefix, *body]
+            children = sequential_model_pipelines(steps) or [steps]
+            checkpoints.extend(children)
+            branch_indices.extend([index] * len(children))
+
+        # Build a common FoldSet once. All candidate scores then refer to
+        # the same rows, including when a splitter has mutable random state.
+        branch_results: list[RunResult] = []
+        for candidate, steps in enumerate(share_model_folds(checkpoints, spectro)):
+            index = branch_indices[candidate]
+            branch_name = branch_names[index]
             branch_result = _dispatch_run(
-                [*prefix, *body], spectro, base_dir / f"branch_{index}", dataset_arg,
+                steps, spectro, base_dir / f"branch_{index}_{candidate}", dataset_arg,
                 host_pickle, cli, venv_python, name=name, random_state=random_state,
                 save_charts=save_charts, plots_visible=plots_visible,
                 resolved_config_name=config_name,
                 refit=refit,
             )
-            branch_results[branch_name] = branch_result
+            branch_results.append(branch_result)
             for row in branch_result.predictions.filter_predictions(load_arrays=True):
                 row["branch_id"] = index
                 row["branch_name"] = branch_name
                 predictions.extend_from_list([row])
         predictions.flush()
         result = RunResult(predictions=predictions, per_dataset={spectro.name: {"engine": "dag-ml", "refit_enabled": refit}})
-        record_execution_lane(result, merge_lane_records([result_lane_record(branch) for branch in branch_results.values()]))
+        record_execution_lane(result, merge_lane_records([result_lane_record(branch) for branch in branch_results]))
         import dag_ml
 
         candidates = []
-        for branch_name, branch_result in branch_results.items():
+        for candidate, branch_result in enumerate(branch_results):
             score_row = branch_result.cv_best
             score = score_row.get("val_score") if score_row else None
             if score is not None:
-                candidates.append({"candidate_id": branch_name, "metrics": {metric: float(score)}})
+                candidates.append({"candidate_id": str(candidate), "metrics": {metric: float(score)}})
         decision = dag_ml.select_candidate(
             {"id": "select:branch_export", "metric": {"name": metric, "objective": _metric_objective(metric)}},
             candidates,
         ) if len(candidates) == len(branch_results) else None
-        selected_branch = decision["selected_candidate_id"] if decision is not None else None
-        replay_source = branch_results.get(selected_branch) if isinstance(selected_branch, str) else None
-        if replay_source is not None:
+        if decision is not None:
+            selected = int(decision["selected_candidate_id"])
+            selected_branch = branch_names[branch_indices[selected]]
+            replay_source = branch_results[selected]
             result._dagml_score_set = replay_source._dagml_score_set  # noqa: SLF001 - native result persistence contract
             result._dagml_refit_artifacts = replay_source._dagml_refit_artifacts  # noqa: SLF001
             result.per_dataset[spectro.name]["selected_branch"] = selected_branch
