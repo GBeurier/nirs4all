@@ -9,7 +9,7 @@ global_params:
   delimiter: ','
   has_header: true
   header_unit: nm
-  na_policy: remove
+  na_policy: remove_sample
 train_x: sample_datasets/D04_stratified_partition/data.csv
 partition:
   train: 70%

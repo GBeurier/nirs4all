@@ -9,7 +9,7 @@ global_params:
   delimiter: ;
   has_header: true
   header_unit: nm
-  na_policy: remove
+  na_policy: remove_sample
 variations:
 - name: raw
   description: Raw spectral data

@@ -1,9 +1,8 @@
 """
 Verification script for dataset configuration testing.
 
-This script loads each YAML configuration and verifies that the corresponding
-synthetic dataset can be loaded correctly. It reports successes, failures,
-and any issues found.
+Check the generated train/test matrices and the positional loader's explicit
+refusals. Category G has its own relation-table tests.
 
 Usage:
     python -m examples.scripts.verify_test_datasets [--configs-dir PATH] [--verbose]
@@ -13,11 +12,23 @@ from __future__ import annotations
 
 import argparse
 import traceback
+from contextlib import chdir
 from dataclasses import dataclass, field
 from pathlib import Path
 
 import numpy as np
 import yaml
+
+_PARTITION_REFUSAL = "Dataset-config partition rules are not supported by the positional loader"
+_EXPECTED_REFUSALS = {
+    "C02_combined_single": _PARTITION_REFUSAL,
+    "D01_column_partition": _PARTITION_REFUSAL,
+    "D02_percentage_partition": _PARTITION_REFUSAL,
+    "D03_index_partition": _PARTITION_REFUSAL,
+    "D04_stratified_partition": _PARTITION_REFUSAL,
+    "D05_custom_folds": "Dataset-config folds are not supported by the positional loader",
+    "F04_variations_separate": "variation_mode='separate' with multiple variations is not supported by DatasetConfigs",
+}
 
 
 def _category_key(name: str) -> str:
@@ -40,6 +51,7 @@ class VerificationResult:
     n_test_samples: int = 0
     n_features: int = 0
     skipped: bool = False
+    expected_refusal: str | None = None
     errors: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
 
@@ -72,12 +84,16 @@ class DatasetVerifier:
 
             if result.skipped:
                 status = "\033[94mSKIP\033[0m"
+            elif result.expected_refusal:
+                status = "\033[92mREFUSED\033[0m"
             elif result.success:
                 status = "\033[92mPASS\033[0m"
             else:
                 status = "\033[91mFAIL\033[0m"
             print(f"[{status}] {result.name}")
 
+            if result.expected_refusal:
+                print(f"       {result.expected_refusal}")
             if result.loads_correctly and self.verbose:
                 print(f"       train={result.n_train_samples}, test={result.n_test_samples}, features={result.n_features}")
             for err in result.errors:
@@ -99,59 +115,53 @@ class DatasetVerifier:
 
             result.config_valid = True
 
-            if isinstance(raw_config, dict) and raw_config.get("experimental_relation_pipeline") is True:
+            if _category_key(name) == "G" and isinstance(raw_config, dict) and raw_config.get("experimental_relation_pipeline") is True:
                 result.success = True
                 result.skipped = True
                 result.warnings.append(
-                    "Experimental relation config: skipped legacy DatasetConfigs loading; "
-                    "covered by tests/unit/data/test_config_loading.py relation-table smoke."
+                    "Experimental relation config, skipped by the positional loader verifier. "
+                    "See the relation-table tests in tests/unit/data/test_config_loading.py."
                 )
                 return result
 
             # Step 2: Try to load the dataset
             from nirs4all.data import DatasetConfigs
 
-            # Resolve relative paths by changing to configs directory
-            configs = DatasetConfigs(str(config_path))
-
-            # Get the dataset
-            dataset = configs.get_dataset_at(0)
-            result.loads_correctly = True
-
-            # Step 3: Verify data shapes
-            X_train = dataset.x({"partition": "train"}, layout="2d")
-            assert isinstance(X_train, np.ndarray)
-            dataset.y({"partition": "train"})
-
-            result.n_train_samples = X_train.shape[0] if X_train is not None else 0
-            result.n_features = X_train.shape[1] if X_train is not None and X_train.ndim == 2 else 0
-
-            # Check for test data
+            # Generated paths start at the common root of sample_configs and sample_datasets.
+            config_path = config_path.resolve()
+            root = config_path.parents[2] if config_path.parent.parent.name == "sample_configs" else Path.cwd()
+            refusal = _EXPECTED_REFUSALS.get(name)
             try:
-                X_test = dataset.x({"partition": "test"}, layout="2d")
-                assert isinstance(X_test, np.ndarray)
-                dataset.y({"partition": "test"})
-                result.n_test_samples = X_test.shape[0] if X_test is not None else 0
-            except Exception:
-                result.n_test_samples = 0
-                result.warnings.append("No test partition found")
-
-            # Validate we have data
-            if result.n_train_samples == 0:
-                result.errors.append("No training samples loaded")
-                result.success = False
-            elif result.n_features == 0:
-                result.errors.append("No features loaded")
-                result.success = False
-            else:
+                with chdir(root):
+                    dataset = DatasetConfigs(str(config_path)).get_dataset_at(0)
+            except ValueError as exc:
+                if not refusal or not str(exc).startswith(refusal):
+                    raise
+                result.expected_refusal = refusal
                 result.success = True
+                return result
+            if refusal:
+                result.errors.append(f"Unexpectedly loaded a config that should raise ValueError: {refusal}")
+                return result
 
-            # Check for expected sample counts based on generation
+            # Step 3: Check both partitions, including target availability.
             expected_train, expected_test = (144, 36) if name == "E06_repeated_classification" else (48, 12)
-            if result.n_train_samples != expected_train:
-                result.warnings.append(f"Expected {expected_train} train samples, got {result.n_train_samples}")
-            if result.n_test_samples != expected_test and result.n_test_samples > 0:
-                result.warnings.append(f"Expected {expected_test} test samples, got {result.n_test_samples}")
+            width = 400 if name == "F05_variations_concat" else 200
+            for partition, rows in (("train", expected_train), ("test", expected_test)):
+                selector = {"partition": partition}
+                x = dataset.x(selector, layout="2d")
+                y = dataset.y(selector)
+                for label, values, shape in (("X", x, (rows, width)), ("y", y, (rows, 1))):
+                    if np.shape(values) != shape:
+                        result.errors.append(f"Expected {partition} {label} shape {shape}, got {np.shape(values)}")
+                    elif not np.isfinite(values).all():
+                        result.errors.append(f"Non-finite {partition} {label} values")
+                if partition == "train":
+                    result.n_train_samples, result.n_features = x.shape
+                else:
+                    result.n_test_samples = x.shape[0]
+            result.loads_correctly = not result.errors
+            result.success = result.loads_correctly
 
         except yaml.YAMLError as e:
             result.errors.append(f"YAML parsing error: {e}")
@@ -168,13 +178,14 @@ class DatasetVerifier:
 
     def print_summary(self) -> None:
         """Print verification summary."""
-        passed = sum(1 for r in self.results if r.success and not r.skipped)
+        passed = sum(1 for r in self.results if r.success and r.loads_correctly)
+        refused = sum(1 for r in self.results if r.expected_refusal)
         skipped = sum(1 for r in self.results if r.skipped)
         failed = sum(1 for r in self.results if not r.success)
         total = len(self.results)
 
         print(f"\n{'=' * 60}")
-        print(f"Verification Summary: {passed}/{total} passed, {skipped} skipped, {failed} failed")
+        print(f"Verification Summary: {passed}/{total} passed, {refused} expected refusals, {skipped} skipped, {failed} failed")
         print(f"{'=' * 60}")
 
         if failed:
@@ -190,18 +201,20 @@ class DatasetVerifier:
         for r in self.results:
             cat = _category_key(r.name)
             if cat not in categories:
-                categories[cat] = {"passed": 0, "skipped": 0, "total": 0}
+                categories[cat] = {"passed": 0, "refused": 0, "skipped": 0, "total": 0}
             categories[cat]["total"] += 1
             if r.skipped:
                 categories[cat]["skipped"] += 1
+            elif r.expected_refusal:
+                categories[cat]["refused"] += 1
             elif r.success:
                 categories[cat]["passed"] += 1
 
         print("\nBy category:")
         for cat in sorted(categories.keys()):
             info = categories[cat]
-            status = "\033[92mOK\033[0m" if info["passed"] + info["skipped"] == info["total"] else "\033[91mFAIL\033[0m"
-            print(f"  {cat}: {info['passed']} passed, {info['skipped']} skipped / {info['total']} {status}")
+            status = "\033[92mOK\033[0m" if info["passed"] + info["refused"] + info["skipped"] == info["total"] else "\033[91mFAIL\033[0m"
+            print(f"  {cat}: {info['passed']} passed, {info['refused']} refused, {info['skipped']} skipped / {info['total']} {status}")
 
 
 def main() -> None:

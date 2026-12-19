@@ -9,7 +9,7 @@ global_params:
   delimiter: ','
   has_header: true
   header_unit: nm
-  na_policy: remove
+  na_policy: remove_sample
 train_x: sample_datasets/D01_column_partition/data.csv
 partition:
   column: partition

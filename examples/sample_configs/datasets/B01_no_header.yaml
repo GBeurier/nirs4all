@@ -9,7 +9,7 @@ global_params:
   delimiter: ;
   has_header: false
   header_unit: index
-  na_policy: remove
+  na_policy: remove_sample
 train_x: sample_datasets/B01_no_header/Xcal.csv
 train_y: sample_datasets/B01_no_header/Ycal.csv
 test_x: sample_datasets/B01_no_header/Xval.csv

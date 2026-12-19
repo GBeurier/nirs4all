@@ -9,7 +9,7 @@ global_params:
   delimiter: ;
   has_header: true
   header_unit: nm
-  na_policy: remove
+  na_policy: remove_sample
 sources:
 - name: source1
   train_x: sample_datasets/E03_shared_targets/source1_train.csv
@@ -18,9 +18,9 @@ sources:
   train_x: sample_datasets/E03_shared_targets/source2_train.csv
   test_x: sample_datasets/E03_shared_targets/source2_test.csv
 shared_targets:
-  path: sample_datasets/E03_shared_targets/Y_train.csv
-  link_by: sample_id
-train_y: sample_datasets/E03_shared_targets/Y_train.csv
-test_y: sample_datasets/E03_shared_targets/Y_test.csv
+- path: sample_datasets/E03_shared_targets/Y_train.csv
+  partition: train
+- path: sample_datasets/E03_shared_targets/Y_test.csv
+  partition: test
 train_group: sample_datasets/E03_shared_targets/metadata_train.csv
 test_group: sample_datasets/E03_shared_targets/metadata_test.csv

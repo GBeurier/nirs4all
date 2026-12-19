@@ -67,6 +67,7 @@ class DatasetSpec:
     skip_rows: int = 0
     # Multi-source
     multi_source: bool = False
+    shared_targets: bool = False
     sources: list[dict[str, Any]] | None = None
     # Partition
     partition_method: str | None = None
@@ -132,9 +133,8 @@ class TestDatasetGenerator:
         dataset_dir = self.datasets_dir / spec.name
         dataset_dir.mkdir(parents=True, exist_ok=True)
 
-        # Repetition fixtures must reproduce across processes without Python's salted hash.
-        seed = [self.seed, *spec.name.encode()] if spec.repetition else self.seed + hash(spec.name) % 10000
-        rng = np.random.default_rng(seed)
+        # Give each fixture a stable stream independent of process and registration order.
+        rng = np.random.default_rng([self.seed, *spec.name.encode()])
 
         # Generate synthetic data
         wavelengths = np.linspace(spec.wavelength_start, spec.wavelength_end, spec.n_features)
@@ -490,8 +490,7 @@ class TestDatasetGenerator:
         # Handle compression
         if spec.compression == "gzip" or path.suffix == ".gz":
             actual_path = path if path.suffix == ".gz" else Path(str(path) + ".gz")
-            with gzip.open(actual_path, "wt", encoding=spec.encoding) as f:
-                f.write(content)
+            actual_path.write_bytes(gzip.compress(content.encode(spec.encoding), mtime=0))
         else:
             with open(path, "w", encoding=spec.encoding) as f:
                 f.write(content)
@@ -533,8 +532,9 @@ class TestDatasetGenerator:
         if spec.encoding != "utf-8":
             global_params["encoding"] = spec.encoding
 
-        # Keep the original presets unchanged outside the repeated-scan fixtures.
-        global_params["na_policy"] = "remove_sample" if spec.repetition else "remove"
+        if spec.skip_rows:
+            global_params["skiprows"] = spec.skip_rows
+        global_params["na_policy"] = "remove_sample"
 
         config["global_params"] = global_params
 
@@ -618,14 +618,14 @@ class TestDatasetGenerator:
             sources.append(source_entry)
 
         config["sources"] = sources
-        config["shared_targets"] = {
-            "path": f"{rel_path}/Y_train{ext}",
-            "link_by": "sample_id",
-        }
-
-        # Add train_y/test_y for backward compatibility
-        config["train_y"] = f"{rel_path}/Y_train{ext}"
-        config["test_y"] = f"{rel_path}/Y_test{ext}"
+        if spec.shared_targets:
+            config["shared_targets"] = [
+                {"path": f"{rel_path}/Y_{partition}{ext}", "partition": partition}
+                for partition in ("train", "test")
+            ]
+        else:
+            config["train_y"] = f"{rel_path}/Y_train{ext}"
+            config["test_y"] = f"{rel_path}/Y_test{ext}"
         config["train_group"] = f"{rel_path}/metadata_train{ext}"
         config["test_group"] = f"{rel_path}/metadata_test{ext}"
 
@@ -935,6 +935,7 @@ class TestDatasetGenerator:
             category="E",
             description="Multi-source with shared targets file",
             multi_source=True,
+            shared_targets=True,
             sources=[
                 {"name": "source1", "range": (0, 100)},
                 {"name": "source2", "range": (100, 200)},
