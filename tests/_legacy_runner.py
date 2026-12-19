@@ -14,11 +14,11 @@ from nirs4all.data.dataset import SpectroDataset
 from nirs4all.data.predictions import Predictions
 from nirs4all.pipeline.config.pipeline_config import PipelineConfigs
 from nirs4all.pipeline.execution.orchestrator import PipelineOrchestrator
-from nirs4all.pipeline.explainer import Explainer
-from nirs4all.pipeline.predictor import Predictor
 from nirs4all.pipeline.random_state import init_global_random_state
-from nirs4all.pipeline.retrainer import ExtractedPipeline, Retrainer, StepMode
 from nirs4all.visualization.display import show_figures as show_registered_figures
+from tests._legacy_explainer import Explainer
+from tests._legacy_predictor import Predictor
+from tests._legacy_retrainer import ExtractedPipeline, Retrainer, StepMode
 
 if TYPE_CHECKING:
     from nirs4all.pipeline.bundle import BundleLoader

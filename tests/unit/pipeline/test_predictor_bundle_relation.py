@@ -11,7 +11,7 @@ from nirs4all.data.relation_replay_manifest import build_relation_replay_manifes
 from nirs4all.data.relations import RepetitionSpec
 from nirs4all.pipeline.bundle.generator import bundle_manifest_member, json_member, model_artifact_member
 from nirs4all.pipeline.dagml.host_container import write_host_container
-from nirs4all.pipeline.predictor import Predictor
+from tests._legacy_predictor import Predictor
 
 
 class _LengthModel:

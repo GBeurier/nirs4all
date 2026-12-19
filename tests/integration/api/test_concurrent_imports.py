@@ -66,8 +66,12 @@ def test_lazy_root_preserves_public_exports(tmp_path):
         assert not hasattr(nirs4all, "PipelineRunner")
         assert CONTROLLER_REGISTRY is nirs4all.CONTROLLER_REGISTRY
         import nirs4all.pipeline as pipeline
-        assert not hasattr(pipeline, "PipelineRunner")
-        assert importlib.util.find_spec("nirs4all.pipeline.runner") is None
+        for name in ("PipelineRunner", "Predictor", "Explainer", "Retrainer", "RetrainMode", "StepMode",
+                     "RetrainConfig", "ExtractedPipeline", "RetrainArtifactProvider"):
+            assert not hasattr(pipeline, name), name
+            assert name not in pipeline.__all__
+        for module in ("runner", "predictor", "explainer", "retrainer"):
+            assert importlib.util.find_spec(f"nirs4all.pipeline.{module}") is None, module
         assert set(pipeline.__all__) <= set(dir(pipeline))
         for name in pipeline.__all__:
             module_name, attribute = pipeline._LAZY_EXPORTS[name]

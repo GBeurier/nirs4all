@@ -1,4 +1,4 @@
-"""Pipeline predictor - Handles prediction mode execution.
+"""Historical pipeline predictor for the test oracle. Handles prediction mode execution.
 
 This module provides the Predictor class for running predictions using trained
 pipelines on new datasets.
@@ -37,10 +37,10 @@ if TYPE_CHECKING:
 
     from nirs4all.pipeline.bundle import BundleLoader
     from nirs4all.pipeline.execution.orchestrator import PipelineOrchestrator
-    from nirs4all.pipeline.explainer import Explainer
     from nirs4all.pipeline.resolver import ResolvedPrediction
     from nirs4all.pipeline.storage.workspace_store import WorkspaceStore
     from nirs4all.pipeline.trace import ExecutionTrace, MinimalPipeline
+    from tests._legacy_explainer import Explainer
 
     class _ExecutionHost(Protocol):
         """Execution resources shared by prediction, explanation and retraining."""

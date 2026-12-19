@@ -4,8 +4,8 @@ import numpy as np
 
 from nirs4all.data.relation_replay_manifest import build_relation_replay_manifest
 from nirs4all.pipeline.explain_lineage import derive_relation_explain_lineage
-from nirs4all.pipeline.explainer import Explainer
 from nirs4all.pipeline.resolver import ResolvedPrediction
+from tests._legacy_explainer import Explainer
 
 
 def _per_source_aggregate_manifest(headers: list[str] | None = None) -> dict:

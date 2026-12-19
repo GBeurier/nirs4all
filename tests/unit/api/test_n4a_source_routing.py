@@ -265,8 +265,8 @@ def test_full_retrain_shares_source_and_accepts_training_spec_above_old_cap(stor
 
 
 def test_predictor_and_resolver_borrow_an_existing_loader(storage, monkeypatch):
-    from nirs4all.pipeline.predictor import Predictor
     from nirs4all.pipeline.resolver import PredictionResolver, ResolvedPrediction
+    from tests._legacy_predictor import Predictor
 
     path, _, opened = storage
     resolved = ResolvedPrediction()

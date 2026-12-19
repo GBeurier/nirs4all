@@ -10,7 +10,8 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from nirs4all.pipeline.retrainer import (
+from nirs4all.pipeline.trace import ExecutionStep, ExecutionTrace
+from tests._legacy_retrainer import (
     ExtractedPipeline,
     RetrainArtifactProvider,
     RetrainConfig,
@@ -18,7 +19,6 @@ from nirs4all.pipeline.retrainer import (
     RetrainMode,
     StepMode,
 )
-from nirs4all.pipeline.trace import ExecutionStep, ExecutionTrace
 
 
 class TestRetrainMode:

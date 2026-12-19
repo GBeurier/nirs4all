@@ -1,4 +1,4 @@
-"""Pipeline explainer - Handles SHAP explanation generation.
+"""Historical pipeline explainer for the test oracle. Handles SHAP explanation generation.
 
 This module provides the Explainer class for generating model explanations
 using SHAP (SHapley Additive exPlanations) on trained pipelines.
@@ -26,7 +26,7 @@ if TYPE_CHECKING:
     from typing import Protocol
 
     from nirs4all.pipeline.bundle import BundleLoader
-    from nirs4all.pipeline.predictor import _ReplayHost
+    from tests._legacy_predictor import _ReplayHost
 
     class _ExplanationHost(_ReplayHost, Protocol):
         save_artifacts: bool

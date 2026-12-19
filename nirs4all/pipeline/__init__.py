@@ -15,13 +15,6 @@ Phase 6 Additions:
     - BundleLoader: Loads and predicts from exported bundles
     - BundleFormat: Enumeration of supported bundle formats
     - BundleMetadata: Bundle metadata structure
-
-Phase 7 Additions:
-    - Retrainer: Handles retraining with full/transfer/finetune modes
-    - RetrainMode: Enumeration of retrain modes
-    - StepMode: Per-step mode override for fine-grained control
-    - ExtractedPipeline: Extracted pipeline for inspection/modification
-    - RetrainArtifactProvider: Artifact provider respecting retrain modes
 """
 
 # Keep package initialization free of child imports: API and storage clients
@@ -42,7 +35,6 @@ if TYPE_CHECKING:
         LoaderArtifactProvider,
         MapArtifactProvider,
     )
-    from .explainer import Explainer
     from .keyword_registry import (
         KEYWORD_REGISTRY_SCHEMA_ID,
         KEYWORD_REGISTRY_SCHEMA_VERSION,
@@ -53,16 +45,7 @@ if TYPE_CHECKING:
         keyword_registry_schema_json,
     )
     from .minimal_predictor import MinimalArtifactProvider, MinimalPredictor
-    from .predictor import Predictor
     from .resolver import FoldStrategy, PredictionResolver, ResolvedPrediction, SourceType
-    from .retrainer import (
-        ExtractedPipeline,
-        RetrainArtifactProvider,
-        RetrainConfig,
-        Retrainer,
-        RetrainMode,
-        StepMode,
-    )
     from .run import (
         DatasetInfo,
         Run,
@@ -94,7 +77,6 @@ _LAZY_EXPORTS = {
     'ArtifactProvider': ('.config.context', 'ArtifactProvider'),
     'LoaderArtifactProvider': ('.config.context', 'LoaderArtifactProvider'),
     'MapArtifactProvider': ('.config.context', 'MapArtifactProvider'),
-    'Explainer': ('.explainer', 'Explainer'),
     'KEYWORD_REGISTRY_SCHEMA_ID': ('.keyword_registry', 'KEYWORD_REGISTRY_SCHEMA_ID'),
     'KEYWORD_REGISTRY_SCHEMA_VERSION': ('.keyword_registry', 'KEYWORD_REGISTRY_SCHEMA_VERSION'),
     'KEYWORD_REGISTRY_VERSION': ('.keyword_registry', 'KEYWORD_REGISTRY_VERSION'),
@@ -104,17 +86,10 @@ _LAZY_EXPORTS = {
     'keyword_registry_schema_json': ('.keyword_registry', 'keyword_registry_schema_json'),
     'MinimalArtifactProvider': ('.minimal_predictor', 'MinimalArtifactProvider'),
     'MinimalPredictor': ('.minimal_predictor', 'MinimalPredictor'),
-    'Predictor': ('.predictor', 'Predictor'),
     'FoldStrategy': ('.resolver', 'FoldStrategy'),
     'PredictionResolver': ('.resolver', 'PredictionResolver'),
     'ResolvedPrediction': ('.resolver', 'ResolvedPrediction'),
     'SourceType': ('.resolver', 'SourceType'),
-    'ExtractedPipeline': ('.retrainer', 'ExtractedPipeline'),
-    'RetrainArtifactProvider': ('.retrainer', 'RetrainArtifactProvider'),
-    'RetrainConfig': ('.retrainer', 'RetrainConfig'),
-    'Retrainer': ('.retrainer', 'Retrainer'),
-    'RetrainMode': ('.retrainer', 'RetrainMode'),
-    'StepMode': ('.retrainer', 'StepMode'),
     'DatasetInfo': ('.run', 'DatasetInfo'),
     'Run': ('.run', 'Run'),
     'RunConfig': ('.run', 'RunConfig'),
@@ -150,8 +125,6 @@ def __dir__() -> list[str]:
 
 __all__ = [
     "PipelineConfigs",
-    "Predictor",
-    "Explainer",
     "KEYWORD_REGISTRY_SCHEMA_ID",
     "KEYWORD_REGISTRY_SCHEMA_VERSION",
     "KEYWORD_REGISTRY_VERSION",
@@ -182,13 +155,6 @@ __all__ = [
     "BundleLoader",
     "BundleFormat",
     "BundleMetadata",
-    # Phase 7: Retrain & Transfer
-    "Retrainer",
-    "RetrainMode",
-    "StepMode",
-    "RetrainConfig",
-    "ExtractedPipeline",
-    "RetrainArtifactProvider",
     # Run entities
     "Run",
     "RunStatus",

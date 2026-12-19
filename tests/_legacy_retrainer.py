@@ -1,4 +1,4 @@
-"""Pipeline retrainer - Handles retraining, transfer learning, and fine-tuning.
+"""Historical pipeline retrainer for the test oracle. Handles retraining, transfer learning, and fine-tuning.
 
 This module provides the Retrainer class for retraining pipelines with different
 modes: full retrain, transfer learning (reuse preprocessing), and fine-tuning.
@@ -46,7 +46,7 @@ from nirs4all.pipeline.trace import (
 if TYPE_CHECKING:
     from typing import Protocol
 
-    from nirs4all.pipeline.predictor import _ExecutionHost
+    from tests._legacy_predictor import _ExecutionHost
 
     class _RetrainingHost(_ExecutionHost, Protocol):
         random_state: int | None
