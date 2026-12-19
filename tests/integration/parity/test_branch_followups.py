@@ -468,8 +468,21 @@ def test_named_branches_share_one_split_and_export_the_selected_checkpoint(tmp_p
     scaled_y = target.fit_transform(y.astype(float)[:, None]).ravel()
     fitted = make_pipeline(StandardScaler(), Ridge(0.01)).fit(x, scaled_y)
     expected = target.inverse_transform(fitted.predict(x).astype(float)[:, None]).ravel()
+    predict = Ridge.predict
+    replayed = []
+
+    def check_checkpoint(model, X):
+        np.testing.assert_allclose(model.coef_, fitted[-1].coef_, rtol=0, atol=1e-6)
+        np.testing.assert_allclose(model.intercept_, fitted[-1].intercept_, rtol=0, atol=1e-6)
+        replayed.append(model.alpha)
+        return predict(model, X)
+
     monkeypatch.setattr(Ridge, "fit", lambda *args, **kwargs: pytest.fail("unexpected refit"))
+    monkeypatch.setattr(Ridge, "predict", check_checkpoint)
     actual = np.ravel(nirs4all.predict(archive, x).y_pred)
+    assert replayed == [0.01]
     final, = [r for r in rows if r["partition"] == "train" and r["fold_id"] == "final" and r["model_name"] == "strong"]
-    np.testing.assert_array_equal(actual, np.ravel(final["y_pred"]))
+    # Replay batches rows in sample ID order. Float32 BLAS can round the last
+    # few rows differently, and the inverse target transform scales that error.
+    np.testing.assert_allclose(actual, np.ravel(final["y_pred"]), rtol=0, atol=4 * np.finfo(np.float32).eps * target.scale_[0])
     np.testing.assert_allclose(actual, expected, atol=1e-5)
