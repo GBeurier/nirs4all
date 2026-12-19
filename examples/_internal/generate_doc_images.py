@@ -39,6 +39,7 @@ from sklearn.model_selection import KFold, ShuffleSplit, StratifiedKFold
 import nirs4all
 from nirs4all.data import DatasetConfigs
 from nirs4all.operators.transforms import SavitzkyGolay, StandardNormalVariate
+from nirs4all.visualization.pipeline_diagram import PipelineDiagram, capture_dag_trace
 from nirs4all.visualization.predictions import PredictionAnalyzer
 
 # Paths
@@ -233,10 +234,11 @@ def generate_pipeline_diagram():
         {"model": RandomForestRegressor(n_estimators=10, random_state=42)},
     ]
 
-    raise NotImplementedError(
-        f"pipeline_diagram.png requires measured per-node shapes for this {len(pipeline)}-step recipe. "
-        "The public DAG result currently has no execution trace accepted by PipelineDiagram.from_trace."
-    )
+    with capture_dag_trace() as trace:
+        run_pipeline(pipeline, "BranchingPipeline", "diagram")
+    diagram = PipelineDiagram.from_dag_trace(trace)
+    title = f"Pipeline with Branching · REFIT ({trace.fold_count} outer folds)"
+    save_figure(diagram.render(title=title, figsize=(12, 9)), "pipeline_diagram", dpi=200)
 
 # =============================================================================
 # SECTION 6: PredictionAnalyzer Charts
