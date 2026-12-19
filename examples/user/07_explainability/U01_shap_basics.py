@@ -7,7 +7,7 @@ Understand model predictions using SHAP (SHapley Additive exPlanations).
 This tutorial covers:
 
 * Why SHAP for model interpretation
-* Running SHAP analysis with runner.explain()
+* Running SHAP analysis with nirs4all.explain()
 * Spectral, waterfall, and beeswarm visualizations
 * Binning and aggregation for spectral data
 
@@ -34,9 +34,10 @@ from sklearn.cross_decomposition import PLSRegression
 from sklearn.preprocessing import MinMaxScaler
 
 # NIRS4All imports
+import nirs4all
 from nirs4all.data import DatasetConfigs
 from nirs4all.operators.transforms import SavitzkyGolay, StandardNormalVariate
-from nirs4all.pipeline import PipelineConfigs, PipelineRunner
+from nirs4all.pipeline import PipelineConfigs
 
 # Parse command-line arguments
 parser = argparse.ArgumentParser(description='U01 SHAP Basics Example')
@@ -91,25 +92,18 @@ pipeline_config = PipelineConfigs(pipeline, "U01_SHAP")
 dataset_config = DatasetConfigs("sample_data/regression_2")
 
 print("Training model...")
-runner = PipelineRunner(
+result = nirs4all.run(
+    pipeline_config,
+    dataset_config,
+    engine="dag-ml",
     save_artifacts=True,
     save_charts=args.plots or args.show,
+    plots_visible=args.show,
     verbose=0,
 )
-predictions, _run_info = runner.run(pipeline_config, dataset_config)
 
-# Get best model
-top_results = predictions.top(
-    n=1,
-    rank_metric='rmse',
-    rank_partition="test"
-)
-assert isinstance(top_results, list)
-best_prediction = top_results[0]
-
-print(f"\nBest model: {best_prediction['model_name']}")
-test_mse = best_prediction.get('test_mse', best_prediction.get('mse'))
-print(f"Test MSE: {test_mse:.4f}" if test_mse is not None else "Test MSE: (see detailed metrics)")
+print(f"\nRefit model: {result.best_final['model_name']}")
+print(f"Held-out test RMSE: {result.best_rmse:.4f}")
 
 # =============================================================================
 # Section 3: Basic SHAP Analysis
@@ -119,26 +113,23 @@ print("Section 3: Basic SHAP Analysis")
 print("-" * 60)
 
 print("""
-Run SHAP analysis with runner.explain().
+Run SHAP analysis with nirs4all.explain().
 """)
 
 # Simple SHAP configuration
 shap_params = {
-    'n_samples': 100,  # Number of samples to explain
+    'n_samples': 100,  # Size of the SHAP background
+    'sample_indices': list(range(8)),  # Rows to explain
     'explainer_type': 'auto',  # Auto-detect best explainer
     'visualizations': ['spectral', 'waterfall'],
 }
 
 print("Running SHAP analysis (this may take a moment)...")
-shap_results, output_dir = runner.explain(
-    dict(best_prediction),
-    dataset_config,
-    shap_params=shap_params,
-    plots_visible=args.show
-)
+explanation = nirs4all.explain(result, dataset_config, plots_visible=args.show, **shap_params)
 
-print("\n✓ SHAP analysis complete")
-print(f"  Output directory: {output_dir}")
+print(f"\nSHAP analysis complete for {explanation.n_samples} rows")
+for name, path in explanation.visualizations.items():
+    print(f"  {name}: {path}")
 
 # =============================================================================
 # Section 4: Advanced SHAP Configuration
@@ -156,7 +147,8 @@ features into interpretable regions.
 # Advanced SHAP configuration with per-visualization settings
 shap_params_advanced = {
     'n_samples': 200,
-    'explainer_type': 'auto',  # Options: 'auto', 'tree', 'kernel', 'deep', 'linear'
+    'sample_indices': list(range(12)),
+    'explainer_type': 'auto',
     'visualizations': ['spectral', 'waterfall', 'beeswarm'],
 
     # Different bin sizes for each visualization
@@ -169,27 +161,24 @@ shap_params_advanced = {
     # Stride (overlap) for each visualization
     'bin_stride': {
         'spectral': 5,       # 50% overlap
-        'waterfall': 10,     # 50% overlap
+        'waterfall': 20,     # Disjoint bins preserve additivity
         'beeswarm': 20       # No overlap
     },
 
     # Aggregation method for each visualization
     'bin_aggregation': {
         'spectral': 'mean',   # Average importance
-        'waterfall': 'mean',  # Average per region
+        'waterfall': 'sum',   # Sum contributions to preserve the prediction
         'beeswarm': 'mean'    # Average importance
     }
 }
 
 print("Running advanced SHAP analysis...")
-shap_results_adv, output_dir_adv = runner.explain(
-    dict(best_prediction),
-    dataset_config,
-    shap_params=shap_params_advanced,
-    plots_visible=args.show
-)
+advanced = nirs4all.explain(result, dataset_config, plots_visible=args.show, **shap_params_advanced)
 
-print("\n✓ Advanced SHAP analysis complete")
+print(f"\nAdvanced SHAP analysis complete for {advanced.n_samples} rows")
+for name, path in advanced.visualizations.items():
+    print(f"  {name}: {path}")
 
 # =============================================================================
 # Section 5: Understanding SHAP Visualizations
@@ -231,15 +220,16 @@ print("""
 SHAP Parameter Reference:
 
   n_samples: int
-      Number of samples to explain (default: 100)
-      Higher = more accurate, slower
+      Number of background samples (default: 100)
+
+  sample_indices: list of int
+      Row indices to explain (all rows if omitted)
 
   explainer_type: str
-      'auto': Auto-detect best explainer
-      'tree': For tree-based models (RF, GBR)
-      'kernel': Universal (slower)
-      'linear': For linear models (PLS, Ridge)
-      'deep': For neural networks
+      'auto': Choose an explainer for the complete fitted predictor
+      'tree': For unchanged single-output tree predictors
+      'kernel': Model-agnostic (slower)
+      'linear': For supported linear predictors
 
   visualizations: list
       List of plots to generate:
@@ -253,11 +243,12 @@ SHAP Parameter Reference:
 
   bin_stride: int or dict
       Step between bins (overlap control)
-      stride < bin_size creates overlap
+      stride < bin_size creates overlap for overview plots
+      Waterfall bins are disjoint
 
   bin_aggregation: str or dict
       'mean': Average SHAP in bin
-      'sum': Total SHAP in bin
+      'sum': Total SHAP in bin (required for waterfall plots)
       'mean_abs': Average absolute SHAP
       'sum_abs': Total absolute SHAP
 """)
@@ -272,28 +263,22 @@ print("""
 SHAP Analysis Workflow:
 
   1. TRAIN MODEL:
-     runner = PipelineRunner(save_artifacts=True, save_charts=args.plots or args.show)
-     predictions, _ = runner.run(pipeline_config, dataset_config)
-     best = predictions.top(1)[0]
+     result = nirs4all.run(pipeline_config, dataset_config, engine="dag-ml")
 
   2. BASIC SHAP ANALYSIS:
-     shap_params = {
-         'n_samples': 100,
-         'explainer_type': 'auto',
-         'visualizations': ['spectral', 'waterfall']
-     }
-     shap_results, output_dir = runner.explain(
-         best, dataset_config, shap_params=shap_params
+     explanation = nirs4all.explain(
+         result, dataset_config, n_samples=100, sample_indices=list(range(8)),
+         visualizations=["spectral", "waterfall"], plots_visible=False,
      )
 
   3. ADVANCED CONFIGURATION:
-     shap_params = {
-         'n_samples': 200,
-         'visualizations': ['spectral', 'waterfall', 'beeswarm'],
-         'bin_size': {'spectral': 10, 'waterfall': 20},
-         'bin_stride': {'spectral': 5, 'waterfall': 10},
-         'bin_aggregation': {'spectral': 'mean', 'waterfall': 'mean'}
-     }
+     advanced = nirs4all.explain(
+         result, dataset_config, n_samples=200, sample_indices=list(range(12)),
+         visualizations=["spectral", "waterfall", "beeswarm"],
+         bin_size={"spectral": 10, "waterfall": 20},
+         bin_stride={"spectral": 5, "waterfall": 20},
+         bin_aggregation={"spectral": "mean", "waterfall": "sum"},
+     )
 
 Key Insights:
   - Spectral plot shows important wavelength regions

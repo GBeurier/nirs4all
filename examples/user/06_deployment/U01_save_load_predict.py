@@ -6,9 +6,9 @@ Save trained models and use them for prediction on new data.
 
 This tutorial covers:
 
-* Automatic model saving with PipelineRunner
+* Saving fitted DAG models to a workspace
 * Prediction with prediction entries
-* Prediction with model IDs
+* Prediction with workspace chain IDs
 * Verifying prediction consistency
 
 Prerequisites
@@ -25,6 +25,7 @@ Difficulty: ★★☆☆☆
 
 # Standard library imports
 import argparse
+from pathlib import Path
 
 # Third-party imports
 import numpy as np
@@ -34,9 +35,9 @@ from sklearn.model_selection import ShuffleSplit
 from sklearn.preprocessing import MinMaxScaler
 
 # NIRS4All imports
+import nirs4all
 from nirs4all.data import DatasetConfigs
 from nirs4all.operators.transforms import StandardNormalVariate
-from nirs4all.pipeline import PipelineConfigs, PipelineRunner
 
 # Parse command-line arguments
 parser = argparse.ArgumentParser(description='U01 Save Load Predict Example')
@@ -55,13 +56,12 @@ print("""
 Model persistence allows you to:
 
   📊 SAVE TRAINED MODELS
-     - Automatic saving with save_artifacts=True
-     - Models stored in workspace/runs/
-     - Includes preprocessing pipeline
+     - Capture refit models with save_artifacts=True and workspace_path
+     - The workspace stores the fitted preprocessing and estimator
 
   📈 LOAD AND PREDICT
      - Predict on new data with trained models
-     - Use prediction entries or model IDs
+     - Use final prediction entries or workspace chain IDs
      - Full preprocessing pipeline applied
 
   📉 USE CASES
@@ -83,43 +83,46 @@ Set save_artifacts=True to save trained models.
 """)
 
 # Define pipeline
-pipeline = [
+pipeline_steps = [
     MinMaxScaler(),
     StandardNormalVariate(),
     FirstDerivative(),
 
     ShuffleSplit(n_splits=3, test_size=0.25, random_state=42),
 
-    {"model": PLSRegression(n_components=5), "name": "PLS-5"},
-    {"model": PLSRegression(n_components=10), "name": "PLS-10"},
 ]
 
-# Create configuration objects
-pipeline_config = PipelineConfigs(pipeline, "U21_SaveLoad")
 dataset_config = DatasetConfigs("sample_data/regression")
+workspace_path = Path("workspace")
 
-# Run with saving enabled
-runner = PipelineRunner(
-    save_artifacts=True,  # <-- Key setting!
-    verbose=1
-)
-predictions, _run_info = runner.run(pipeline_config, dataset_config)
+# Give each candidate its own DAG run so each has a captured refit predictor.
+runs = [
+    nirs4all.run(
+        [*pipeline_steps, {"model": PLSRegression(n_components=n), "name": f"PLS-{n}"}],
+        dataset_config,
+        name=f"U21_SaveLoad_PLS_{n}",
+        engine="dag-ml",
+        workspace_path=workspace_path,
+        save_artifacts=True,
+        save_charts=args.plots or args.show,
+        plots_visible=args.show,
+        verbose=1,
+    )
+    for n in (5, 10)
+]
 
-# Get best model
-top_results = predictions.top(n=1, rank_partition="test")
-assert isinstance(top_results, list)
-best_prediction = top_results[0]
-model_id = best_prediction['id']
-model_name = best_prediction['model_name']
+# Rank candidates using CV validation. The final row references the saved model.
+ranked_runs = sorted(runs, key=lambda run: run.cv_best_score)
+best_prediction = ranked_runs[0].best_final
+chain_id = best_prediction["chain_id"]
 
-print(f"\nBest model: {model_name}")
-print(f"Model ID: {model_id}")
-test_mse = best_prediction.get('test_mse', best_prediction.get('mse'))
-print(f"Test MSE: {test_mse:.4f}" if test_mse is not None else "Test MSE: (see detailed metrics)")
+print(f"\nBest model: {best_prediction['model_name']}")
+print(f"Workspace chain ID: {chain_id}")
+print(f"Held-out test RMSE: {ranked_runs[0].best_rmse:.4f}")
 
 # Store reference predictions for verification
-reference_predictions = best_prediction['y_pred'][:5].flatten()
-print(f"Reference predictions (first 5): {reference_predictions}")
+reference_predictions = np.asarray(best_prediction["y_pred"]).ravel()
+print(f"Scored holdout predictions (first 5): {reference_predictions[:5]}")
 
 # =============================================================================
 # Section 3: Prediction with Prediction Entry
@@ -130,53 +133,36 @@ print("-" * 60)
 
 print("""
 Method 1: Use the prediction entry directly.
-The entry contains all info needed to reconstruct the model.
+The final entry identifies the stored refit model and its workspace.
 """)
 
-# Create predictor
-predictor = PipelineRunner()
+# Reuse the held-out spectra so replay sees the same samples as the recorded prediction.
+training_dataset = dataset_config.get_datasets()[0]
+X_holdout = training_dataset.x({"partition": "test"}, layout="2d")
 
-# Dataset for prediction (only X needed)
-prediction_dataset = DatasetConfigs({'X_test': 'sample_data/regression/Xval.csv.gz'})
-
-# Predict using the prediction entry
-new_predictions_result, _ = predictor.predict(dict(best_prediction), prediction_dataset, verbose=0)
-assert isinstance(new_predictions_result, np.ndarray)
-new_predictions = new_predictions_result
-
-print(f"New predictions shape: {new_predictions.shape}")
-print(f"New predictions (first 5): {new_predictions[:5].flatten()}")
-
-# Verify consistency
-is_identical = np.allclose(new_predictions[:5].flatten(), reference_predictions)
-print(f"Identical to training: {'YES ✓' if is_identical else 'NO ✗'}")
+prediction = nirs4all.predict(model=best_prediction, data=X_holdout)
+print(f"New predictions shape: {prediction.shape}")
+print(f"New predictions (first 5): {prediction.flatten()[:5]}")
+assert prediction.flatten().shape == reference_predictions.shape
+max_difference = np.max(np.abs(prediction.flatten() - reference_predictions))
+print(f"Largest difference from the scored holdout: {max_difference:.6g}")
 
 # =============================================================================
-# Section 4: Prediction with Model ID
+# Section 4: Prediction with Workspace Chain ID
 # =============================================================================
 print("\n" + "-" * 60)
-print("Section 4: Prediction with Model ID")
+print("Section 4: Prediction with Workspace Chain ID")
 print("-" * 60)
 
 print("""
-Method 2: Use just the model ID string.
+Method 2: Use the workspace path and chain ID.
 The system looks up the model from the artifact storage.
 """)
 
-# Create new predictor
-predictor2 = PipelineRunner(save_artifacts=False, verbose=0)
-
-# Predict using model ID
-print(f"Using model ID: {model_id}")
-id_predictions_result, _ = predictor2.predict(model_id, prediction_dataset, verbose=0)
-assert isinstance(id_predictions_result, np.ndarray)
-id_predictions = id_predictions_result
-
-print(f"Predictions (first 5): {id_predictions[:5].flatten()}")
-
-# Verify consistency
-is_identical = np.allclose(id_predictions[:5].flatten(), reference_predictions)
-print(f"Identical to training: {'YES ✓' if is_identical else 'NO ✗'}")
+replay = nirs4all.predict(chain_id=chain_id, workspace_path=workspace_path, data=X_holdout)
+print(f"Predictions (first 5): {replay.flatten()[:5]}")
+np.testing.assert_allclose(replay.y_pred, prediction.y_pred)
+print("Identical to prediction entry replay: YES")
 
 # =============================================================================
 # Section 5: Prediction on New Data
@@ -191,16 +177,11 @@ The full preprocessing pipeline is applied automatically.
 """)
 
 # Create synthetic "new" data
-np.random.seed(123)
-n_new = 10
-n_features = 2151  # Must match training data feature count
-X_new = np.random.randn(n_new, n_features)
+# Match the feature count in the original dataset.
+n_features = X_holdout.shape[1]
+X_new = np.random.default_rng(123).standard_normal((10, n_features))
 
-# Predict using tuple input
-new_data = DatasetConfigs({'X_test': X_new})
-synthetic_predictions_result, _ = predictor.predict(model_id, new_data, verbose=0)
-assert isinstance(synthetic_predictions_result, np.ndarray)
-synthetic_predictions = synthetic_predictions_result
+synthetic_predictions = nirs4all.predict(chain_id=chain_id, workspace_path=workspace_path, data=X_new)
 
 print(f"New data shape: {X_new.shape}")
 print(f"Predictions shape: {synthetic_predictions.shape}")
@@ -214,30 +195,13 @@ print("Section 6: Accessing Full Prediction Metadata")
 print("-" * 60)
 
 print("""
-Use all_predictions=True to get full Predictions object.
+Inspect PredictResult.metadata for the captured refit artifact used in replay.
 """)
 
-predictor3 = PipelineRunner(save_artifacts=False, verbose=0)
-full_predictions, preds_obj = predictor3.predict(
-    model_id,
-    prediction_dataset,
-    all_predictions=True,  # Get full metadata
-    verbose=0
-)
-
-print(f"Number of prediction entries: {preds_obj.num_predictions}")
-
-# Access prediction metadata via top()
-top_preds = preds_obj.top(1)
-assert isinstance(top_preds, list)
-if top_preds:
-    pred_entry = top_preds[0]
-    print("\nPrediction metadata:")
-    print(f"   Model: {pred_entry.get('model_name', 'N/A')}")
-    print(f"   Preprocessings: {pred_entry.get('preprocessings', 'N/A')}")
-    print(f"   Partition: {pred_entry.get('partition', 'N/A')}")
-else:
-    print("\nPrediction complete successfully")
+print(f"   Model: {replay.model_name}")
+print(f"   Artifact scope: {replay.metadata['artifact_scope']}")
+print(f"   Integrity verified: {replay.metadata['artifact_integrity_verified']}")
+print(f"   CV models available: {replay.metadata['cv_artifacts_available']}")
 
 # =============================================================================
 # Section 7: Multiple Model Predictions
@@ -250,15 +214,10 @@ print("""
 Compare predictions from different models.
 """)
 
-# Get top 3 models
-top_models = predictions.top(3)
-assert isinstance(top_models, list)
-
-print("Comparing top 3 models on new data:")
-for i, pred_entry in enumerate(top_models, 1):
-    model_predictions_result, _ = predictor.predict(dict(pred_entry), prediction_dataset, verbose=0)
-    assert isinstance(model_predictions_result, np.ndarray)
-    print(f"   {i}. {pred_entry['model_name']}: {model_predictions_result[:3].flatten()}")
+print("Comparing the saved refit models on new data:")
+for i, run in enumerate(ranked_runs, 1):
+    candidate = nirs4all.predict(model=run.best_final, data=X_new)
+    print(f"   {i}. {candidate.model_name}: {candidate.flatten()[:3]}")
 
 # =============================================================================
 # Summary
@@ -270,32 +229,23 @@ print("""
 Model Persistence Workflow:
 
   1. TRAIN WITH SAVING:
-     runner = PipelineRunner(save_artifacts=True)
-     predictions, _ = runner.run(pipeline_config, dataset_config)
+     result = nirs4all.run(pipeline, dataset, engine="dag-ml",
+                           workspace_path="workspace", save_artifacts=True)
 
-  2. GET MODEL INFO:
-     best = predictions.top(1)[0]
-     model_id = best['id']
+  2. GET THE CAPTURED REFIT:
+     final = result.best_final
 
-  3. PREDICT - Method A (Prediction Entry):
-     predictor = PipelineRunner()
-     new_preds, _ = predictor.predict(best_prediction, new_dataset)
+  3. PREDICT FROM THE FINAL ENTRY:
+     prediction = nirs4all.predict(model=final, data=X_new)
 
-  4. PREDICT - Method B (Model ID):
-     new_preds, _ = predictor.predict(model_id, new_dataset)
+  4. PREDICT FROM THE WORKSPACE CHAIN:
+     prediction = nirs4all.predict(chain_id=final["chain_id"],
+                                   workspace_path="workspace", data=X_new)
 
-  5. FULL METADATA:
-     preds, preds_obj = predictor.predict(model_id, new_dataset,
-                                          all_predictions=True)
+  5. CHECK REPLAY PROVENANCE:
+     print(prediction.metadata)
 
-Data Input Options:
-  DatasetConfigs({'X_test': 'path/to/file.csv'})  # File path
-  DatasetConfigs({'X_test': X_array})              # NumPy array
-
-Model Storage:
-  - Models saved in: workspace/runs/<run_id>/
-  - Includes: preprocessing pipeline + trained model
-  - Format: pickle/joblib
+Trusted Python-host artifacts contain the fitted preprocessing and model.
 
 Next: U02_export_bundle.py - Export portable model bundles
 """)

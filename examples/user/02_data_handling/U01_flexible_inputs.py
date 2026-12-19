@@ -2,7 +2,7 @@
 U01 - Flexible Inputs: Different Data Format Options
 =====================================================
 
-Demonstrates all possible input formats for datasets and pipelines.
+Demonstrates common input formats for datasets and pipelines.
 
 This tutorial covers:
 
@@ -38,7 +38,7 @@ from sklearn.preprocessing import StandardScaler
 # NIRS4All imports
 import nirs4all
 from nirs4all.data import DatasetConfigs, SpectroDataset
-from nirs4all.pipeline import PipelineConfigs, PipelineRunner
+from nirs4all.pipeline import PipelineConfigs
 
 # Parse command-line arguments
 parser = argparse.ArgumentParser(description='U01 Flexible Inputs Example')
@@ -77,8 +77,6 @@ print("\n" + "-" * 60)
 print("Example 1: Traditional Approach")
 print("-" * 60)
 
-runner = PipelineRunner(save_artifacts=False, save_charts=False, verbose=0)
-
 pipeline_configs = PipelineConfigs(pipeline_steps, name="traditional")
 dataset_configs = DatasetConfigs({
     "name": "traditional_dataset",
@@ -88,7 +86,9 @@ dataset_configs = DatasetConfigs({
     "test_y": y[160:]
 })
 
-result1, _ = runner.run(pipeline_configs, dataset_configs)
+result1 = nirs4all.run(
+    pipeline_configs, dataset_configs, engine="dag-ml", save_artifacts=False, save_charts=False, verbose=0,
+)
 print("   ✓ PipelineConfigs + DatasetConfigs works!")
 
 # =============================================================================
@@ -98,15 +98,16 @@ print("\n" + "-" * 60)
 print("Example 2: Direct List + Tuple (Simplest)")
 print("-" * 60)
 
-runner2 = PipelineRunner(save_artifacts=False, save_charts=False, verbose=0)
-
 # Just pass list of steps and tuple of (X, y, partition_info)
 partition_info: dict[str, Any] = {"train": 160}  # First 160 samples for training
-result2, _ = runner2.run(
+result2 = nirs4all.run(
+    engine="dag-ml",
+    save_artifacts=False,
+    save_charts=False,
+    verbose=0,
     pipeline=pipeline_steps,
     dataset=(X, y, partition_info),  # type: ignore[arg-type]
-    pipeline_name="direct",
-    dataset_name="array_data"
+    name="direct"
 )
 print("   ✓ Direct list + tuple: pipeline_steps, (X, y, {'train': 160})")
 
@@ -117,8 +118,6 @@ print("\n" + "-" * 60)
 print("Example 3: Dict Dataset Config")
 print("-" * 60)
 
-runner3 = PipelineRunner(save_artifacts=False, save_charts=False, verbose=0)
-
 dataset_dict = {
     "name": "dict_config",
     "train_x": X[:160],
@@ -127,7 +126,11 @@ dataset_dict = {
     "test_y": y[160:]
 }
 
-result3, _ = runner3.run(
+result3 = nirs4all.run(
+    engine="dag-ml",
+    save_artifacts=False,
+    save_charts=False,
+    verbose=0,
     pipeline=pipeline_steps,
     dataset=dataset_dict
 )
@@ -140,8 +143,6 @@ print("\n" + "-" * 60)
 print("Example 4: SpectroDataset Object")
 print("-" * 60)
 
-runner4 = PipelineRunner(save_artifacts=False, save_charts=False, verbose=0)
-
 # Create SpectroDataset manually
 dataset = SpectroDataset(name="custom_spectro")
 dataset.add_samples(X[:160], indexes={"partition": "train"})
@@ -149,7 +150,11 @@ dataset.add_targets(y[:160])
 dataset.add_samples(X[160:], indexes={"partition": "test"})
 dataset.add_targets(y[160:])
 
-result4, _ = runner4.run(
+result4 = nirs4all.run(
+    engine="dag-ml",
+    save_artifacts=False,
+    save_charts=False,
+    verbose=0,
     pipeline=pipeline_steps,
     dataset=dataset
 )
@@ -162,18 +167,20 @@ print("\n" + "-" * 60)
 print("Example 5: Custom Train/Test Indices")
 print("-" * 60)
 
-runner5 = PipelineRunner(save_artifacts=False, save_charts=False, verbose=0)
-
 # Use explicit slices
 partition_advanced = {
     "train": slice(0, 150),
     "test": slice(150, 200)
 }
 
-result5, _ = runner5.run(
+result5 = nirs4all.run(
+    engine="dag-ml",
+    save_artifacts=False,
+    save_charts=False,
+    verbose=0,
     pipeline=pipeline_steps,
     dataset=(X, y, partition_advanced),  # type: ignore[arg-type]
-    dataset_name="custom_split"
+    name="custom_split"
 )
 print("   ✓ Custom indices with slices: {'train': slice(0, 150), 'test': slice(150, 200)}")
 
@@ -184,26 +191,28 @@ print("\n" + "-" * 60)
 print("Example 6: Pipeline with CV")
 print("-" * 60)
 
-runner6 = PipelineRunner(save_artifacts=False, save_charts=False, verbose=0)
-
 # Pipeline with embedded cross-validation
 
-result6, _ = runner6.run(
+result6 = nirs4all.run(
+    engine="dag-ml",
+    save_artifacts=False,
+    save_charts=False,
+    verbose=0,
     pipeline=[
         {"preprocessing": StandardScaler()},
         KFold(n_splits=3, shuffle=True, random_state=42),
         {"model": Ridge(alpha=1.0)}
     ],
     dataset=(X, y, {"train": 160}),  # type: ignore[arg-type]
-    pipeline_name="cv_pipeline"
+    name="cv_pipeline"
 )
 print("   ✓ Pipeline with KFold cross-validation embedded")
 
 # =============================================================================
-# Section 8: Using nirs4all.run() Directly
+# Section 8: Direct Arrays without a Holdout
 # =============================================================================
 print("\n" + "-" * 60)
-print("Example 7: Using nirs4all.run()")
+print("Example 7: Direct (X, y) tuple")
 print("-" * 60)
 
 result7 = nirs4all.run(
@@ -213,8 +222,10 @@ result7 = nirs4all.run(
         KFold(n_splits=3, shuffle=True, random_state=42),
         {"model": Ridge(alpha=1.0)}
     ],
-    dataset=(X, y, {"train": 160}),  # type: ignore[arg-type]
-    name="nirs4all_run",
+    dataset=(X, y),
+    name="array_cross_validation",
+    save_artifacts=False,
+    save_charts=False,
     verbose=0
 )
 print("   ✓ nirs4all.run() with direct array input")
@@ -261,8 +272,7 @@ Partition Info Options:
 Key Takeaways:
   • No need to wrap in PipelineConfigs/DatasetConfigs
   • Direct numpy array support for quick experiments
-  • All formats work with nirs4all.run() and PipelineRunner.run()
-  • Old code still works (backward compatible)
+  • Use nirs4all.run() for each input form shown above
 
 Next: U02_multi_datasets.py - Analyzing multiple datasets
 """)

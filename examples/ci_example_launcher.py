@@ -206,15 +206,6 @@ def _qualification_skip_reason(exc: BaseException) -> str | None:
                 f"TabPFN model access is unavailable ({cls.__name__}). "
                 "Configure TABPFN_TOKEN or a local model cache to run this optional example"
             )
-        if (
-            os.environ.get(ENGINE_ENV, "").strip() == "legacy"
-            and cls is ValueError
-            and message == "DataProvider requires the general DAG-ML profile; use engine='dag-ml' or omit engine"
-        ):
-            return (
-                "DataProvider is an explicitly DAG-ML-only capability. "
-                "Run this example with NIRS4ALL_EXAMPLE_ENGINE=dag-ml"
-            )
         # DAG-ML callbacks cross the native boundary, which preserves the
         # third-party diagnostic but not the original Python exception type.
         if cls.__name__ == "DagMlRuntimeError" and cls.__module__ == "_dag_ml" and "TabPFN requires a one-time license acceptance" in message:
@@ -255,12 +246,11 @@ def _optimize_dataset_spec(dataset: Any) -> Any:
 
 def _patch_nirs4all_fast_mode(*, plots: bool = False) -> None:
     import nirs4all
-    from nirs4all.pipeline.runner import PipelineRunner
+    import nirs4all.api
+
     run_api = importlib.import_module("nirs4all.api.run")
 
     original_run = run_api.run
-    original_pr_init = PipelineRunner.__init__
-    original_pr_run = PipelineRunner.run
 
     def fast_run(pipeline: Any, dataset: Any, **kwargs: Any) -> Any:
         # An explicit tuning spec binds axes to this exact graph and cohort.
@@ -277,32 +267,14 @@ def _patch_nirs4all_fast_mode(*, plots: bool = False) -> None:
             kwargs.setdefault("engine", qualification_engine)
 
         kwargs.setdefault("verbose", 0)
-        # Spinner controls belong to the legacy PipelineRunner below. Native
-        # profiles validate the public run options before starting any FIT.
         if not plots:
             kwargs.setdefault("plots_visible", False)
             kwargs.setdefault("save_charts", False)
         return original_run(pipeline, dataset, **kwargs)
 
-    def fast_pr_init(self: Any, *args: Any, **kwargs: Any) -> None:
-        kwargs.setdefault("verbose", 0)
-        kwargs.setdefault("show_spinner", False)
-        kwargs.setdefault("show_progress_bar", False)
-        if not plots:
-            kwargs.setdefault("plots_visible", False)
-            kwargs.setdefault("save_charts", False)
-        original_pr_init(self, *args, **kwargs)
-
-    def fast_pr_run(self: Any, pipeline: Any, dataset: Any, *args: Any, **kwargs: Any) -> Any:
-        pipeline = _optimize_pipeline_spec(pipeline)
-        dataset = _optimize_dataset_spec(dataset)
-        kwargs["max_generation_count"] = min(int(kwargs.get("max_generation_count", 10000)), 128)
-        return original_pr_run(self, pipeline, dataset, *args, **kwargs)
-
     run_api.run = fast_run  # type: ignore[attr-defined]
+    nirs4all.api.run = fast_run
     nirs4all.run = fast_run
-    PipelineRunner.__init__ = fast_pr_init  # type: ignore[method-assign]
-    PipelineRunner.run = fast_pr_run  # type: ignore[method-assign]
 
 def main() -> int:
     _force_utf8_io()

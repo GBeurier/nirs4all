@@ -4,8 +4,7 @@ Pipeline Samples Test Runner
 =============================
 
 This script loads and executes all pipeline sample definitions (JSON/YAML)
-from the pipeline_samples directory to verify they work correctly and
-do not trigger the DummyController.
+from the pipeline_samples directory to verify their DAG-ML execution.
 
 Usage:
     cd examples/pipeline_samples
@@ -22,7 +21,7 @@ Usage:
 
 Features Tested:
 - All 10 pipeline sample files (JSON and YAML)
-- Proper controller routing (no DummyController warnings)
+- Public DAG-ML execution
 - Successful prediction generation
 - Error reporting for failed pipelines
 
@@ -43,9 +42,9 @@ import yaml
 # Ensure we can import nirs4all
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
 
+from nirs4all import run
 from nirs4all.core.logging import get_logger
 from nirs4all.data import DatasetConfigs
-from nirs4all.pipeline import PipelineConfigs, PipelineRunner
 
 logger = get_logger(__name__)
 
@@ -207,15 +206,12 @@ def run_pipeline_test(
         os.chdir(examples_dir)
 
         try:
-            # Create configuration objects
-            pipeline_config = PipelineConfigs(
-                pipeline_steps,
-                name=f"Test_{pipeline_name}"
-            )
             dataset_config = DatasetConfigs(dataset_path)
-
-            # Run pipeline
-            runner = PipelineRunner(
+            run_result = run(
+                pipeline_steps,
+                dataset_config,
+                name=f"Test_{pipeline_name}",
+                engine="dag-ml",
                 workspace_path="workspace/pipeline_samples_test",
                 save_artifacts=False,
                 save_charts=False,
@@ -223,7 +219,7 @@ def run_pipeline_test(
                 plots_visible=False,
             )
 
-            predictions, _ = runner.run(pipeline_config, dataset_config)
+            predictions = run_result.predictions
 
             # Check results
             result.num_predictions = predictions.num_predictions if predictions else 0

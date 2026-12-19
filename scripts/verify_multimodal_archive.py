@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import importlib
 import importlib.metadata
 import json
 import os
@@ -45,8 +46,8 @@ def main() -> None:
     from sklearn.preprocessing import OneHotEncoder, StandardScaler
 
     import nirs4all
+    import nirs4all.api
     from nirs4all.operators.models import MultimodalClassifier, MultimodalRegressor, TensorPCA
-    from nirs4all.pipeline.runner import PipelineRunner
 
     dataset = MultimodalDataset.from_dict(json.loads(args.dataset.read_text()))
     expected_report = json.loads(args.expected.read_text())
@@ -56,11 +57,13 @@ def main() -> None:
         raise AssertionError("archive replay attempted training")
 
     with ExitStack() as patches:
+        # Cover the public training entry point and its aliases, as well as direct estimator fits.
+        for module in (nirs4all, nirs4all.api, importlib.import_module("nirs4all.api.run")):
+            patches.enter_context(patch.object(module, "run", forbidden))
         for operator in (MultimodalRegressor, MultimodalClassifier, TensorPCA, PCA, Ridge, LogisticRegression, roles.MBPLS, StandardScaler, OneHotEncoder, ColumnTransformer):
             for method in ("fit", "fit_transform", "partial_fit"):
                 if hasattr(operator, method):
                     patches.enter_context(patch.object(operator, method, forbidden))
-        patches.enter_context(patch.object(PipelineRunner, "run", forbidden))
         prediction = nirs4all.predict(args.archive, dataset, verbose=0)
     actual = np.asarray(prediction.y_pred)
     assert actual.shape == expected.shape, (actual.shape, expected.shape)
