@@ -127,8 +127,11 @@ def main(workspace_path: str | Path | None = None) -> dict[str, Any]:
             y_pred=[12.0, 13.0],
             prediction_sample_ids=["pls-pred-003", "pls-pred-004"],
         )
+        observations = {"pls-pred-003": 12.2, "pls-pred-004": 12.8}
+        observed = list(observations.values())
+        metrics = nirs4all.conformal_metrics(replayed_prediction, y_true=observed, sample_ids=list(observations))
         robustness_report = replayed_prediction.robustness(
-            y_true=[12.2, 12.8],
+            y_true=observed,
             scenarios=[
                 nirs4all.RobustnessScenarioSpec(kind="observed"),
                 nirs4all.RobustnessScenarioSpec(kind="prediction_bias", severity=0.1),
@@ -151,6 +154,7 @@ def main(workspace_path: str | Path | None = None) -> dict[str, Any]:
         print(f"  workspace: {workspace}")
         print(f"  best params: {result.run.tuning_best_params}")
         print(f"  conformal fingerprint: {restored_conformal.fingerprint}")
+        print(f"  observed coverage at 80%: {metrics[0.8].observed_coverage:.2f}")
         print(f"  robustness fingerprint: {restored_robustness.fingerprint}")
         print(f"  robustness summary rows: {len(robustness_report.summary_rows())}")
 

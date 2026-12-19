@@ -7,6 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.10.0] — 2026-12-19
+
+### Prediction identities and calibration
+
+- **Recheck earlier conformal results** if replayed predictions could be
+  out of order or a specimen could occur in both calibration and prediction.
+  Earlier SDKs could discard labels when collecting predictions or use
+  different labels to check for overlap. Compare the original specimen
+  IDs with the observations and repeat calibration if they disagree.
+- Calibration checks physical labels on replayed predictions against the
+  selected rows. It refuses conflicting IDs and accepts a single native
+  regression column for a one-dimensional calibration target. Pass the
+  observation IDs as `sample_ids` to `conformal_metrics` to check row order.
+  Unlabelled truth remains positional.
+- Workspace prediction rows retain physical labels separately from numeric
+  positions. Robustness reports now use the labels and no longer present
+  positions as specimen IDs. This changes report metadata and fingerprints.
+  Old rows lacking labels cannot recover them from positions. Audits of
+  saved point predictions can run without a feature matrix. Spectral
+  perturbations still require the matrix and a frozen predictor.
+
 ## [1.9.0] — 2026-12-19
 
 ### Split placement and mixed execution

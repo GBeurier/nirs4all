@@ -1690,12 +1690,26 @@ print(status["status"], status["coverage"], status["effective_engine"])
 print(status["calibration_replay_source"]["kind"])
 ```
 
-When observed targets are available for a prediction cohort, use
-`conformal_metrics()` to compute diagnostics. These are empirical diagnostics on
-the supplied cohort, not a renewed finite-sample guarantee:
+(calibration-row-identity)=
+#### Calibration row identity
+
+Keep the physical specimen labels with both observations and predictions.
+The calibration and prediction populations must be disjoint. A numeric
+`sample_indices` vector identifies positions only. For dataset replay, return
+predictions in the order selected by the dataset. The SDK checks labels on
+a `PredictResult` against the requested rows. Conflicting labels, including
+a permutation of the same specimens, stop calibration before scoring.
+An array without labels must already follow the selected order.
+
+When observed targets arrive, pass their IDs from the observation table
+alongside the targets. SDK 1.10 checks that order against the prediction
+cohort. Omitting `sample_ids` uses positional order. The metrics describe
+the observed cohort and provide no new guarantee of future coverage.
 
 ```python
-metrics = nirs4all.conformal_metrics(predict_result, y_true=y_observed)
+metrics = nirs4all.conformal_metrics(
+    predict_result, y_true=y_observed, sample_ids=observed_sample_ids
+)
 m90 = metrics[0.9]
 print(m90.observed_coverage, m90.coverage_gap, m90.mean_width)
 ```
