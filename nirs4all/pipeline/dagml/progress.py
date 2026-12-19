@@ -128,9 +128,13 @@ class ExecutionProgress:
             self.emit(f"{self.dataset}: preparing {self.total_variants} pipeline variants")
 
     @_telemetry_safe(lambda observer: (observer.bundle, {}))
-    def open_bundle(self, dsl: dict[str, Any], graph: dict[str, Any]) -> tuple[int, dict[str, int]]:
+    def open_bundle(self, dsl: dict[str, Any], graph: dict[str, Any], *, refit_only: bool = False) -> tuple[int, dict[str, int]]:
         with self.lock:
             self.bundle += 1
+            if refit_only:
+                # A deferred winner REFIT contributes no CV fits. Keep the
+                # dispatch's observed fold and model counts for its denominator.
+                return self.bundle, {}
             fold_set = (dsl.get("split_invocation") or {}).get("fold_set") or {}
             folds = fold_set.get("folds") or []
             labels = {str(fold["fold_id"]): index + 1 for index, fold in enumerate(folds)}

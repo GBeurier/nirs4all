@@ -66,7 +66,14 @@ def declared_fold_sets(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
     original = in_process_runner.run_cv_refit_bundle
 
     def spy(**kwargs: Any) -> Any:
-        captured.append(kwargs["dsl"]["split_invocation"]["fold_set"])
+        training_ids = kwargs.get("training_sample_ids")
+        if training_ids is None:
+            captured.append(kwargs["dsl"]["split_invocation"]["fold_set"])
+        else:
+            # A selected sweep winner is fitted without rerunning the splitter.
+            assert "split_invocation" not in kwargs["dsl"]
+            assert training_ids == captured[-1]["sample_ids"]
+            assert set(training_ids).isdisjoint(captured[-1]["target_missing_sample_ids"])
         return original(**kwargs)
 
     monkeypatch.setattr(in_process_runner, "run_cv_refit_bundle", spy)

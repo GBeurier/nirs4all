@@ -169,7 +169,7 @@ def run_cv_refit_bundle(
     from .progress import execution_progress
 
     observer = execution_progress()
-    progress_bundle, progress_folds = observer.open_bundle(dsl, graph) if observer is not None else (0, {})
+    progress_bundle, progress_folds = observer.open_bundle(dsl, graph, refit_only=training_sample_ids is not None) if observer is not None else (0, {})
     diagram = active_diagram_trace()
     if diagram is not None:
         diagram.open(graph, dsl, envelope)
