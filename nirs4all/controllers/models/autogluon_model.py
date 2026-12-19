@@ -45,7 +45,6 @@ AUTOGLUON_AVAILABLE = is_available('autogluon')
 
 if TYPE_CHECKING:
     from nirs4all.data.dataset import SpectroDataset
-    from nirs4all.pipeline.runner import PipelineRunner
     with contextlib.suppress(ImportError):
         from autogluon.tabular import TabularPredictor
 

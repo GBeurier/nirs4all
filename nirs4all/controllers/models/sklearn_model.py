@@ -53,7 +53,6 @@ def _reset_gpu_memory() -> bool:
 if TYPE_CHECKING:
     from nirs4all.data.dataset import SpectroDataset
     from nirs4all.pipeline.config.context import ExecutionContext, RuntimeContext
-    from nirs4all.pipeline.runner import PipelineRunner
     from nirs4all.pipeline.steps.parser import ParsedStep
 
 @register_controller

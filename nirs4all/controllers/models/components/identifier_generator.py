@@ -15,8 +15,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Optional
 
 if TYPE_CHECKING:
-    from nirs4all.pipeline.config.context import ExecutionContext
-    from nirs4all.pipeline.runner import PipelineRunner
+    from nirs4all.pipeline.config.context import ExecutionContext, RuntimeContext
 
 @dataclass
 class ModelIdentifiers:
@@ -195,7 +194,7 @@ class ModelIdentifierGenerator:
     def generate(
         self,
         model_config: dict[str, Any],
-        runner: 'PipelineRunner',
+        runner: 'RuntimeContext',
         context: 'ExecutionContext',
         fold_idx: int | None = None
     ) -> ModelIdentifiers:
@@ -203,7 +202,7 @@ class ModelIdentifierGenerator:
 
         Args:
             model_config: Model configuration dictionary
-            runner: Pipeline runner for operation counter
+            runner: Runtime context providing the operation counter
             context: Execution context with step_number
             fold_idx: Optional fold index for cross-validation
 
