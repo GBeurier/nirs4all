@@ -230,7 +230,7 @@ def _matching_sample_ids(*sources: Any) -> tuple[str, ...] | None:
             raise ValueError("sample_ids must contain canonical non-empty strings")
         if ids is not None and labels != ids:
             raise ValueError("sample_ids must match prediction identities in row order")
-        ids = labels
+        ids = tuple(str(key) for key in labels)
     return ids
 
 
@@ -254,7 +254,7 @@ def _prediction_row_ids(result: PredictResult, *evidence: Any) -> tuple[str, ...
         result.sample_ids,
         _index_labels(result.sample_indices),
         _metadata_sample_ids(result.metadata),
-        _metadata_sample_ids(result.metadata.get("result_metadata")),
+        _metadata_sample_ids((result.metadata or {}).get("result_metadata")),
         *evidence,
     )
     if ids is not None and len(ids) != len(result):

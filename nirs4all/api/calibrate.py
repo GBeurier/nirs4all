@@ -327,6 +327,12 @@ def calibrate(
     if calibration_replay_source is None:
         calibration_replay_source = _calibration_replay_source("explicit_replayed_arrays")
 
+    if isinstance(y_pred_calibration, PredictResult):
+        calibration_sample_ids = _matching_sample_ids(calibration_sample_ids, _prediction_row_ids(y_pred_calibration))
+        # Native regression archives return a column even for a scalar target.
+        values = np.asarray(y_pred_calibration.y_pred)
+        y_pred_calibration = values[:, 0] if values.ndim == 2 and values.shape[1] == 1 and y_true is not None and np.ndim(y_true) == 1 else values
+
     missing = [
         name
         for name, value in (
@@ -543,8 +549,7 @@ def _extract_calibration_data(calibration_data: Any, spec: ConformalCalibrationS
     if isinstance(calibration_data, PredictResult):
         return {
             "calibration_replay_source": _calibration_replay_source("predict_result"),
-            "y_pred": calibration_data.y_pred,
-            "sample_ids": _prediction_row_ids(calibration_data),
+            "y_pred": calibration_data,
         }
     if isinstance(calibration_data, tuple):
         return _extract_tuple_calibration_data(calibration_data)
@@ -830,9 +835,6 @@ def _extract_dataset_backed_calibration_data(
             predictor_chain_id=predictor_chain_id,
             workspace_path=str(calibration_data["workspace_path"]) if calibration_data.get("workspace_path") is not None else None,
         )
-    if isinstance(calibration_predictions, PredictResult):
-        _matching_sample_ids(sample_ids, _prediction_row_ids(calibration_predictions))
-        calibration_predictions = calibration_predictions.y_pred
     if calibration_predictions is not None and replay_source is None:
         replay_source = _calibration_replay_source("dataset_y_pred", dataset_backed=True)
 

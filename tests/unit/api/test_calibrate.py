@@ -1367,7 +1367,7 @@ def test_calibration_keeps_physical_ids_separate_from_positions(source: str) -> 
         calibrate("p1")
 
 
-@pytest.mark.parametrize("source", ["predictor", "predictor_bundle"])
+@pytest.mark.parametrize("source", ["predictor", "predictor_bundle", "predictor_result", "predictor_chain_id"])
 def test_calibration_checks_predictor_rows_before_computing_residuals(source, monkeypatch) -> None:
     ids = ["c1", "c2", "c3", "c4"]
     prediction = PredictResult(y_pred=np.asarray([0.1, 0.8, 2.4, 2.7]), sample_ids=ids)
@@ -1381,7 +1381,13 @@ def test_calibration_checks_predictor_rows_before_computing_residuals(source, mo
         "dataset": _make_calibration_spectro_dataset(),
         "selector": {"partition": "calibration"},
         "sample_id_column": "sample_id",
-        source: Predictor() if source == "predictor" else "model.n4a",
+        "workspace_path": "calibration-workspace",
+        source: {
+            "predictor": Predictor(),
+            "predictor_bundle": "model.n4a",
+            "predictor_result": {"id": "pred-77", "model_name": "PLSRegression", "chain_id": "chain-77"},
+            "predictor_chain_id": "chain-77",
+        }[source],
     }
 
     def calibrate():
