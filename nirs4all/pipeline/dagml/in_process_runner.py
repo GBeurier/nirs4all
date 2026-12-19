@@ -532,7 +532,13 @@ def run_cv_refit_bundle_router(
     outcome["mixed_columns"] = bundle.get("metadata", {}).get("mixed_columns", {})
     outcome["residual_gates"] = bundle.get("metadata", {}).get("residual_gates", [])
     outcome["variant_catalog"] = bundle.get("metadata", {}).get("variant_catalog", [])
-    outcome["selected_refit_variant_ids"] = bundle.get("metadata", {}).get("selected_refit_variant_ids", [])
+    # A single CLI winner lives on ExecutionBundle itself. Only a top-k
+    # refit writes the ordered list to metadata.
+    primary = bundle.get("selected_variant_id")
+    outcome["selected_refit_variant_ids"] = (
+        [primary] if refit_top_k == 1 and primary is not None
+        else bundle.get("metadata", {}).get("selected_refit_variant_ids", [])
+    )
     # The adapter serializes its fitted REFIT models to this run's private artifact directory.
     # Only descriptors in the captured native results can select files for loading.
     outcome["refit_artifacts"] = _load_subprocess_refit_artifacts(native_frames, Path(workdir) / "refit_artifacts") if outcome["returncode"] == 0 else []
