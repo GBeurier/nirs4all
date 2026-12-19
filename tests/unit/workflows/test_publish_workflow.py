@@ -99,6 +99,22 @@ def test_release_build_checks_final_citations_even_on_dry_runs(tmp_path: Path, v
         assert ".zenodo.json" in result.stdout
 
 
+@pytest.mark.parametrize("project", ["packaged_regressor", "packaged_sgd"])
+def test_worker_examples_target_the_current_sdk_series(project: str) -> None:
+    """The isolated worker resolver must be able to install the released SDK."""
+    from packaging.requirements import Requirement
+    from packaging.specifiers import SpecifierSet
+    from packaging.version import Version
+
+    from nirs4all import __version__
+
+    manifest = PYPROJECT_PATH.parent / "examples" / "developer" / project / "pyproject.toml"
+    dependencies = tomllib.loads(manifest.read_text(encoding="utf-8"))["project"]["dependencies"]
+    sdk, = [req for req in map(Requirement, dependencies) if req.name == "nirs4all"]
+    version = Version(__version__)
+    assert sdk.specifier == SpecifierSet(f">={version.major}.{version.minor},<{version.major}.{version.minor + 1}")
+
+
 def test_release_metadata_closes_the_published_v1_stack_and_legal_files() -> None:
     """The base wheel owns Studio's full V1 runtime and dual-license notices."""
 
