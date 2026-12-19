@@ -1,0 +1,145 @@
+"""Dense Python host REFIT and validation evidence in the same Core transaction."""
+
+from __future__ import annotations
+
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+from typing import Any
+from unittest.mock import patch
+
+import numpy as np
+import pytest
+from nirs4all_core import native_workspace
+from sklearn.linear_model import Ridge
+from sklearn.model_selection import GridSearchCV, KFold
+from sklearn.preprocessing import StandardScaler
+
+import nirs4all
+from nirs4all.pipeline.dagml import host_workspace
+from nirs4all.pipeline.dagml.native_workspace_projection import NativeWorkspacePublicationError
+
+
+def _data() -> tuple[np.ndarray, np.ndarray]:
+    x = np.random.default_rng(42).standard_normal((29, 7))
+    return x, x[:, 0] + x[:, 3] ** 2
+
+
+def test_project_reopens_a_host_fit_with_explicit_trust(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("N4A_DAGML_INPROCESS", "1")
+    project = tmp_path / "source"
+    created = native_workspace(project, "create", project_id="trial")
+    x, y = _data()
+    sizes = []
+    fit = Ridge.fit
+
+    def track(model: Ridge, X: np.ndarray, *args: Any, **kwargs: Any) -> Any:
+        sizes.append(len(X))
+        return fit(model, X, *args, **kwargs)
+
+    monkeypatch.setattr(Ridge, "fit", track)
+    trained = nirs4all.run(
+        [StandardScaler(), KFold(3), Ridge()], (x, y, {"train": 24}),
+        workspace_path=project, save_artifacts=True, save_charts=False, verbose=0,
+    )
+    assert isinstance(trained, nirs4all.RunResult)
+    with trained as result:
+        metadata, = result.per_dataset.values()
+        assert metadata["workspace_id"] == created["workspace_id"]
+        assert metadata["workspace_revision"] == 1
+        run_id = metadata["run_id"]
+        final, = [r for r in result.predictions.filter_predictions(partition="test", load_arrays=True) if r["fold_id"] == "final"]
+        expected = np.ravel(final["y_pred"])
+        query = native_workspace(project, "query", read_only=True, run_id=run_id)["result"]
+        assert query["score_set"] == result._dagml_score_set
+        assert query["manifest"]["selected_variant_id"] == "variant:base"
+        for row in query["predictions"]:
+            assert row["variant_id"] == "variant:base"
+            np.testing.assert_allclose(row["y_true"], y[row["sample_indices"]], atol=1e-6)
+    assert sizes == [16, 16, 16, 24]
+    for fold_id, (train, valid) in enumerate(KFold(3).split(x[:24])):
+        scale = StandardScaler().fit(x[train])
+        model = Ridge()
+        fit(model, scale.transform(x[train]), y[train])
+        row, = [r for r in query["predictions"] if r["partition"] == "val" and r["fold_id"] == str(fold_id)]
+        assert row["sample_indices"] == valid.tolist()
+        np.testing.assert_allclose(row["y_pred"], model.predict(scale.transform(x[valid])), atol=1e-6)
+    assert not (project / "store.sqlite").exists()
+    assert not (project / "native_results").exists()
+    backup = tmp_path / "backup"
+    native_workspace(project, "backup", destination=str(backup))
+    shutil.rmtree(project)
+    inspect = nirs4all.inspect_n4a
+
+    def swapped(*args: Any, **kwargs: Any) -> Any:
+        inventory = inspect(*args, **kwargs)
+        for document in inventory["documents"]:
+            if document["role"] == "bundle_manifest":
+                document["json"]["dagml_artifact_id"] = "artifact:another-producer"
+        return inventory
+
+    with patch("joblib.load", side_effect=AssertionError("unapproved load")):
+        with patch.object(nirs4all, "inspect_n4a", swapped), pytest.raises(ValueError, match="run and artifact"):
+            nirs4all.predict(chain_id=run_id, workspace_path=backup, data=x[24:], trust_host_state=True)
+        with pytest.raises(ValueError, match="trust_host_state"):
+            nirs4all.predict(chain_id=run_id, workspace_path=backup, data=x[24:])
+        with pytest.raises(ValueError, match="dag-ml"):
+            nirs4all.predict(chain_id=run_id, workspace_path=backup, data=x[24:], engine="native", trust_host_state=True)
+        installation = host_workspace.installation()
+        wrong = tmp_path / "different"
+        wrong.write_text("changed")
+        installation["components"][0]["path"] = str(wrong)
+        with patch.object(host_workspace, "installation", return_value=installation), pytest.raises(RuntimeError, match="runtime_inventory_mismatch"):
+            nirs4all.predict(chain_id=run_id, workspace_path=backup, data=x[24:], trust_host_state=True)
+
+    np.save(tmp_path / "x.npy", x[24:][::-1])
+    script = """
+import sys
+import numpy as np
+from sklearn.linear_model import Ridge
+from sklearn.preprocessing import StandardScaler
+import nirs4all
+
+def forbidden(*args, **kwargs):
+    raise AssertionError('fit during prediction')
+
+Ridge.fit = StandardScaler.fit = forbidden
+result = nirs4all.predict(chain_id=sys.argv[1], workspace_path='backup', trust_host_state=True, data=np.load('x.npy'))
+np.save('pred.npy', result.y_pred)
+"""
+    subprocess.run([sys.executable, "-B", "-c", script, run_id], cwd=tmp_path, check=True, timeout=120)
+    np.testing.assert_allclose(np.load(tmp_path / "pred.npy").ravel(), expected[::-1], atol=1e-6)
+    assert native_workspace(backup, "list")["revision"] == 1
+
+
+def test_concurrent_commit_preserves_the_completed_host_fit(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    project = tmp_path / "project"
+    native_workspace(project, "create", project_id="trial")
+    x, y = _data()
+    publish = host_workspace.publish
+
+    def compete(*args: Any) -> None:
+        native_workspace(project, "register", artifact_id="other", controller="other",
+                         requirements=[{"runtime": "python", "node": "other", "lock_sha256": "1" * 64}])
+        publish(*args)
+
+    monkeypatch.setattr(host_workspace, "publish", compete)
+    with pytest.raises(NativeWorkspacePublicationError, match="revision_conflict") as raised:
+        nirs4all.run([KFold(3), Ridge()], (x, y, {"train": 24}), workspace_path=project, verbose=0)
+    with raised.value.result as result, patch.object(Ridge, "fit", side_effect=AssertionError("repeated fit")):
+        assert result.export(tmp_path / "recovered.n4a").is_file()
+    catalog = native_workspace(project, "list")
+    assert catalog["revision"] == 1 and not catalog["result"]["runs"]
+
+@pytest.mark.parametrize("pipeline", [
+    [KFold(3), GridSearchCV(Ridge(), {"alpha": [1., 2.]})],
+    [KFold(3), {"y_processing": StandardScaler()}, Ridge()],
+    [KFold(3), KFold(2), Ridge()],
+])
+def test_host_preflight_rejects_unsupported_profiles(tmp_path: Path, pipeline: list[Any]) -> None:
+    workspace = tmp_path / "workspace"
+    native_workspace(workspace, "create", project_id="trial")
+    with patch.object(Ridge, "fit", side_effect=AssertionError("unexpected fit")), pytest.raises(ValueError, match="native workspace"):
+        nirs4all.run(pipeline, _data(), workspace_path=workspace, engine="dag-ml", verbose=0)
+    assert native_workspace(workspace, "list")["revision"] == 0

@@ -475,7 +475,8 @@ def run_via_dagml(
 
         workspace_path = Path(effective_runner_kwargs.get("workspace_path") or get_active_workspace())
         native_inventory = prepare_native_workspace(
-            workspace_path, model=methods_model, save_artifacts=save_artifacts, project=project,
+            workspace_path, model=methods_model, pipeline=pipeline, save_artifacts=save_artifacts, project=project,
+            host_refit=_native_refit_enabled(refit) and _native_refit_top_k(refit) == 1 and venv_python is None and session is None,
             charts=requested_charts, separate_results=native_results_enabled(results_path),
         )
 
@@ -489,6 +490,9 @@ def run_via_dagml(
             and generated_view_store is None):
         raise ValueError("generated data provider lost its live view store before training")
     spectro = _materialize_dataset(dataset)
+    if (native_inventory is not None and methods_model is None
+            and (generated_view_store is not None or spectro.features_sources() != 1 or "classif" in str(spectro.task_type))):
+        raise ValueError("A native workspace host experiment requires dense single-source regression")
     from nirs4all.pipeline.dagml_bridge import named_model_input_spec
 
     from .named_torch import prepare_named_torch_pipeline
@@ -666,9 +670,15 @@ def run_via_dagml(
         if native_inventory is not None:
             from .native_workspace_projection import publish_native_workspace_result
 
-            if workspace_path is None or not isinstance(result, MethodsMultimodalRunResult):
+            assert workspace_path is not None
+            if methods_model is None:
+                from .host_workspace import publish
+
+                publish(workspace_path, native_inventory, result)
+            elif isinstance(result, MethodsMultimodalRunResult):
+                publish_native_workspace_result(workspace_path, native_inventory, result)
+            else:
                 raise RuntimeError("Expected a complete Methods multimodal result for native workspace publication")
-            publish_native_workspace_result(workspace_path, native_inventory, result)
         else:
             if methods_multimodal and save_artifacts:
                 assert workspace_path is not None
@@ -1306,9 +1316,9 @@ def _dispatch_run(
             # The opt-in unsplit legacy path uses the held-out test rows as validation.
             # Give the native stack a deterministic, training-only fold set instead.
             inner_splitter = KFold(2, shuffle=True, random_state=random_state if random_state is not None else 0)
-            candidate = [inner_splitter, *pipeline]
-            if _detect_sequential_metamodel(candidate) is not None:
-                pipeline = candidate
+            training_stack = [inner_splitter, *pipeline]
+            if _detect_sequential_metamodel(training_stack) is not None:
+                pipeline = training_stack
 
     if not any(_is_split_step(step) for step in pipeline):
         from .full_train import run_full_train

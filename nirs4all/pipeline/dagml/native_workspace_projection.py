@@ -8,6 +8,7 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
+from nirs4all.api.result import RunResult
 from nirs4all.operators.models.multimodal import MultimodalRegressor
 
 from .methods_multimodal import MethodsMultimodalRunResult
@@ -16,21 +17,30 @@ from .methods_multimodal import MethodsMultimodalRunResult
 class NativeWorkspacePublicationError(RuntimeError):
     """Core publication failed after training. The completed result remains exportable."""
 
-    def __init__(self, message: str, result: MethodsMultimodalRunResult) -> None:
+    def __init__(self, message: str, result: RunResult) -> None:
         super().__init__(message)
         self.result = result
 
 
 def prepare_native_workspace(
-    path: Path, *, model: Any, save_artifacts: bool | None, project: str | None, charts: bool, separate_results: bool,
+    path: Path, *, model: Any, pipeline: Any, host_refit: bool, save_artifacts: bool | None, project: str | None, charts: bool, separate_results: bool,
 ) -> dict[str, Any] | None:
     """Identify a Core project and measure the local controller before training."""
     from nirs4all.workspace.compat import NATIVE_WORKSPACE_FORMAT, inspect_workspace_format
 
     if not (path / "catalog.sqlite").exists() or inspect_workspace_format(path).format != NATIVE_WORKSPACE_FORMAT:
         return None
-    if not isinstance(model, MultimodalRegressor) or not save_artifacts or project is not None or charts or separate_results:
-        raise ValueError("A native workspace requires Methods multimodal regression with save_artifacts=True, without SDK project tags, chart steps or separate results")
+    if not save_artifacts or project is not None or charts or separate_results:
+        raise ValueError("A native workspace requires save_artifacts=True, without SDK project tags, chart steps or separate results")
+    if not isinstance(model, MultimodalRegressor):
+        from nirs4all_core import native_workspace
+
+        from .host_workspace import check_host_pipeline, installation
+
+        if not host_refit:
+            raise ValueError("A native workspace host experiment requires one local REFIT")
+        check_host_pipeline(pipeline)
+        return native_workspace(path, "runtime_inventory", installation=installation(), read_only=True)
 
     return _measure_runtime(path)
 

@@ -80,6 +80,7 @@ def predict(
     data: DataSpec | None = None,
     *,
     chain_id: str | None = None,
+    trust_host_state: bool = False,
     workspace_path: str | Path | None = None,
     name: str = "prediction_dataset",
     output: str | None = None,
@@ -132,9 +133,11 @@ def predict(
             - Dict: ``{"X": X, "metadata": meta}``
             - SpectroDataset instance
 
-        chain_id: Chain identifier in the workspace store.
-            When provided, uses the fast store-based replay path.
+        chain_id: Chain identifier in the workspace store or a native project host run ID.
             Mutually exclusive with ``model``.
+
+        trust_host_state: Explicitly allow Python code execution from a trusted native
+            project's fitted host archive. Requires chain_id and workspace_path.
 
         workspace_path: Workspace root directory.  Required when using
             ``chain_id`` outside a session.  Ignored when a ``session``
@@ -242,6 +245,22 @@ def predict(
         raise ValueError("'data' is required.")
     if output is not None and (not isinstance(output, str) or not output):
         raise ValueError("output= must be a nonempty named output string")
+
+    if trust_host_state:
+        if trust_host_state is not True or not chain_id or workspace_path is None or session is not None:
+            raise ValueError("Trusted host replay requires an explicit chain_id and workspace_path without a session")
+        if (requested_engine is not None or os.environ.get("N4A_ENGINE")) and engine != "dag-ml":
+            raise ValueError("Python host state requires the dag-ml engine")
+        if any((output, all_predictions, coverage is not None, save_to_workspace, workspace_metadata, workspace_result_metadata, runner_kwargs)):
+            raise ValueError("Native project host replay supports only the final prediction")
+        from nirs4all.pipeline.dagml.host_workspace import predict_host_refit
+
+        return predict_host_refit(Path(workspace_path), chain_id, data)
+    if chain_id and workspace_path is not None and (Path(workspace_path) / "catalog.sqlite").exists():
+        from nirs4all.workspace.compat import NATIVE_WORKSPACE_FORMAT, inspect_workspace_format
+
+        if inspect_workspace_format(Path(workspace_path)).format == NATIVE_WORKSPACE_FORMAT:
+            raise ValueError("Native projects require profile-specific replay. Only trusted Python REFIT runs accept trust_host_state=True.")
 
     # Tools workspace conversion preserves results and pipeline metadata, but
     # does not create a fitted predictor for new samples.  Identify this exact
