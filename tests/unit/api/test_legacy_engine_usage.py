@@ -1,4 +1,4 @@
-"""CUT-002 visibility contract for explicitly selected legacy-bearing engines."""
+"""Rejected selectors must fail before dispatch or data access."""
 
 from __future__ import annotations
 
@@ -9,12 +9,8 @@ from typing import Any
 import pytest
 
 from nirs4all.api.session import Session
-from nirs4all.pipeline.engine import (
-    LEGACY_USAGE_COUNTER_ENV_VAR,
-    ExecutionProfileError,
-    LegacyEngineUsageWarning,
-    get_legacy_engine_usage_counts,
-)
+from nirs4all.pipeline.engine import ExecutionProfileError
+from tests._runner_guard import forbid_pipeline_runner
 
 run_api = importlib.import_module("nirs4all.api.run")
 predict_api = importlib.import_module("nirs4all.api.predict")
@@ -23,7 +19,7 @@ native_training = importlib.import_module("nirs4all.api.native_archive_training"
 
 @pytest.fixture(autouse=True)
 def _isolate_engine_default(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Legacy telemetry tests select their own engine independently of suite defaults."""
+    """Check the same selectors regardless of the suite default."""
     monkeypatch.delenv("N4A_ENGINE", raising=False)
 
 
@@ -31,28 +27,22 @@ class _StoppedBeforeExecution(RuntimeError):
     """Sentinel proving a dispatch boundary was reached without real work."""
 
 
-def _legacy_warnings(caught: list[warnings.WarningMessage]) -> list[LegacyEngineUsageWarning]:
-    return [warning.message for warning in caught if isinstance(warning.message, LegacyEngineUsageWarning)]
-
-
 @pytest.mark.parametrize("engine", ["legacy", "dual"])
-@pytest.mark.parametrize("count", ["0", "1"])
-def test_retired_selectors_never_start_or_count(monkeypatch, engine, count):
-    from nirs4all.pipeline import PipelineRunner
-
-    monkeypatch.setenv(LEGACY_USAGE_COUNTER_ENV_VAR, count)
-    monkeypatch.setattr(PipelineRunner, "__init__", lambda *a, **k: pytest.fail("runner constructed"))
-    baseline = get_legacy_engine_usage_counts()
+@pytest.mark.parametrize("ambient", [False, True])
+def test_retired_selectors_never_start(monkeypatch: pytest.MonkeyPatch, engine: str, ambient: bool) -> None:
+    forbid_pipeline_runner(monkeypatch)
+    if ambient:
+        monkeypatch.setenv("N4A_ENGINE", engine)
+    selected = None if ambient else engine
     for call in (
-        lambda: run_api.run([], object(), engine=engine),
-        lambda: Session(engine=engine),
-        lambda: Session().run(object(), engine=engine),
-        lambda: Session().predict(object(), engine=engine),
-        lambda: predict_api.predict(engine=engine),
+        lambda: run_api.run([], object(), engine=selected),
+        lambda: Session(engine=selected),
+        lambda: Session().run(object(), engine=selected),
+        lambda: Session().predict(object(), engine=selected),
+        lambda: predict_api.predict(engine=selected),
     ):
         with pytest.raises(ExecutionProfileError):
             call()
-    assert get_legacy_engine_usage_counts() == baseline
 
 
 def test_native_defaults_and_strict_preflight_are_silent_and_never_fallback(
@@ -62,17 +52,11 @@ def test_native_defaults_and_strict_preflight_are_silent_and_never_fallback(
         def __getattribute__(self, name: str) -> Any:
             raise AssertionError(f"input was inspected through {name}")
 
-    monkeypatch.setenv(LEGACY_USAGE_COUNTER_ENV_VAR, "1")
-    baseline = get_legacy_engine_usage_counts()
-
     def fail_native(*_args: Any, **_kwargs: Any) -> None:
         raise _StoppedBeforeExecution("native failure")
 
-    def legacy_runner_forbidden(**_kwargs: Any) -> None:
-        raise AssertionError("native exception reached PipelineRunner")
-
     monkeypatch.setattr(native_training, "run_native_methods_archive", fail_native)
-    monkeypatch.setattr(run_api, "PipelineRunner", legacy_runner_forbidden)
+    forbid_pipeline_runner(monkeypatch)
 
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
@@ -96,5 +80,4 @@ def test_native_defaults_and_strict_preflight_are_silent_and_never_fallback(
             )
 
     assert error.value.code == "legacy_execution_forbidden"
-    assert _legacy_warnings(caught) == []
-    assert get_legacy_engine_usage_counts() == baseline
+    assert not caught

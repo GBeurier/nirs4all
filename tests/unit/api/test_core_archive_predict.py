@@ -14,6 +14,7 @@ import pytest
 from nirs4all.api.result import PredictResult
 from nirs4all.pipeline.dagml import core_archive_replay
 from nirs4all.pipeline.dagml.rt import RtError
+from tests._runner_guard import forbid_pipeline_runner
 from tests.unit.api.test_core_archive_session import _NativePackage, _open_native, _open_native_package
 from tests.unit.pipeline.dagml.host_container_helpers import write_host_bundle
 
@@ -109,10 +110,6 @@ def _package(
     }
 
 
-def _never_runner(*args: Any, **kwargs: Any) -> None:
-    raise AssertionError(f"PipelineRunner must not be constructed: {args!r} {kwargs!r}")
-
-
 def test_predict_replays_core_v2_without_constructing_pipeline_runner(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -166,7 +163,7 @@ def test_predict_replays_core_v2_without_constructing_pipeline_runner(
         return real_import(name)
 
     monkeypatch.setattr(core_archive_replay.importlib, "import_module", fake_import)
-    monkeypatch.setattr(predict_module, "PipelineRunner", _never_runner)
+    forbid_pipeline_runner(monkeypatch)
 
     result = predict_module.predict(
         model=path,
@@ -327,11 +324,7 @@ def test_core_v2_cross_link_refusal_never_falls_back_to_pipeline_runner(
         return real_import(name)
 
     monkeypatch.setattr(core_archive_replay.importlib, "import_module", fake_import)
-    monkeypatch.setattr(predict_module, "PipelineRunner", _never_runner)
-    monkeypatch.setattr(
-        "nirs4all.pipeline.PipelineRunner.__init__",
-        lambda *args, **kwargs: pytest.fail("legacy model replay must not run"),
-    )
+    forbid_pipeline_runner(monkeypatch)
 
     with pytest.raises(core_archive_replay.CoreArchiveReplayError, match="replay failed"):
         predict_module.predict(
@@ -360,11 +353,7 @@ def test_recognized_v2_missing_core_wheel_fails_without_legacy_fallback(
         return real_import(name)
 
     monkeypatch.setattr(core_archive_replay.importlib, "import_module", missing_core)
-    monkeypatch.setattr(predict_module, "PipelineRunner", _never_runner)
-    monkeypatch.setattr(
-        "nirs4all.pipeline.PipelineRunner.__init__",
-        lambda *args, **kwargs: pytest.fail("legacy model replay must not run"),
-    )
+    forbid_pipeline_runner(monkeypatch)
 
     with pytest.raises(core_archive_replay.CoreArchiveReplayError, match="matching nirs4all-core"):
         predict_module.predict(
@@ -387,7 +376,7 @@ def test_recognized_v2_old_core_wheel_fails_without_pipeline_runner(
         "import_module",
         lambda name: old_core if name == "nirs4all_core" else importlib.import_module(name),
     )
-    monkeypatch.setattr(predict_module, "PipelineRunner", _never_runner)
+    forbid_pipeline_runner(monkeypatch)
 
     with pytest.raises(core_archive_replay.CoreArchiveReplayError, match="too old"):
         predict_module.predict(
@@ -414,7 +403,7 @@ def test_invalid_core_v3_fails_closed_before_native_replay(
         "import_module",
         lambda name: core if name == "nirs4all_core" else importlib.import_module(name),
     )
-    monkeypatch.setattr(predict_module, "PipelineRunner", _never_runner)
+    forbid_pipeline_runner(monkeypatch)
     monkeypatch.setattr(
         predict_module.NativeMethodsRefitResult,
         "from_package_json",
@@ -435,7 +424,7 @@ def test_non_core_archive_requires_explicit_legacy_rollback(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     path = write_host_bundle(tmp_path / "legacy.n4a")
-    monkeypatch.setattr(predict_module, "PipelineRunner", _never_runner)
+    forbid_pipeline_runner(monkeypatch)
 
     with pytest.raises(RtError, match="requires conversion") as caught:
         predict_module.predict(model=path, data=np.asarray([[1.0]]))

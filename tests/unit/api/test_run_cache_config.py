@@ -16,6 +16,7 @@ from nirs4all.data.dataset import SpectroDataset
 from nirs4all.data.predictions import Predictions
 from nirs4all.pipeline.dagml.tuning_contracts import DagMLTuningNotImplementedError
 from tests import _legacy_oracle
+from tests._runner_guard import forbid_pipeline_runner
 
 
 class _DummyRunner:
@@ -319,8 +320,7 @@ def test_run_tuning_keyword_is_reserved_and_fail_closed(monkeypatch):
     """run(tuning=...) should fail before legacy runner kwargs can absorb it."""
     run_module = importlib.import_module("nirs4all.api.run")
 
-    _DummyRunner.instances.clear()
-    monkeypatch.setattr(run_module, "PipelineRunner", _DummyRunner)
+    forbid_pipeline_runner(monkeypatch)
 
     with pytest.raises(DagMLTuningNotImplementedError, match=r"run\(tuning=\.\.\.\)") as excinfo:
         run_module.run(
@@ -342,15 +342,13 @@ def test_run_tuning_keyword_is_reserved_and_fail_closed(monkeypatch):
     assert "linear compile→tune→refit→RunResult orchestration" in excinfo.value.available_internal
     assert "public run(tuning=...) single-estimator/linear array subset" in excinfo.value.available_internal
     assert "public run(tuning=...) resume integration for broader pipeline shapes" in excinfo.value.missing_gates
-    assert _DummyRunner.instances == []
 
 
 def test_run_tuning_single_estimator_array_subset_executes_without_legacy_runner(monkeypatch):
     """The first public run(tuning=...) subset routes through the native single-estimator lane."""
     run_module = importlib.import_module("nirs4all.api.run")
 
-    _DummyRunner.instances.clear()
-    monkeypatch.setattr(run_module, "PipelineRunner", _DummyRunner)
+    forbid_pipeline_runner(monkeypatch)
 
     result = run_module.run(
         pipeline=[{"model": _RunTuningEstimator(alpha=1.0)}],
@@ -376,7 +374,6 @@ def test_run_tuning_single_estimator_array_subset_executes_without_legacy_runner
         verbose=0,
     )
 
-    assert _DummyRunner.instances == []
     assert result.tuning_best_params == {"alpha": 0.2}
     assert result.tuning_best_value == pytest.approx(0.2)
     assert result.best["model_name"] == "RunTuningWinner"
@@ -387,8 +384,7 @@ def test_run_tuning_force_params_enqueue_first_public_trial(monkeypatch):
     """force_params should traverse the public run(tuning=...) subset."""
     run_module = importlib.import_module("nirs4all.api.run")
 
-    _DummyRunner.instances.clear()
-    monkeypatch.setattr(run_module, "PipelineRunner", _DummyRunner)
+    forbid_pipeline_runner(monkeypatch)
 
     result = run_module.run(
         pipeline=[{"model": _RunTuningEstimator(alpha=1.0)}],
@@ -407,7 +403,6 @@ def test_run_tuning_force_params_enqueue_first_public_trial(monkeypatch):
         verbose=0,
     )
 
-    assert _DummyRunner.instances == []
     assert result.tuning_best_params == {"alpha": 0.2}
     assert result.tuning_result.trials[0].params == {"alpha": 0.2}
     assert result.tuning_result.trials[0].value == pytest.approx(0.2)
@@ -417,8 +412,7 @@ def test_run_tuning_score_data_can_use_temporary_conformal_dev_metric(monkeypatc
     """R10: tuning can score candidates with a temporary dev conformal calibrator."""
     run_module = importlib.import_module("nirs4all.api.run")
 
-    _DummyRunner.instances.clear()
-    monkeypatch.setattr(run_module, "PipelineRunner", _DummyRunner)
+    forbid_pipeline_runner(monkeypatch)
 
     result = run_module.run(
         pipeline=[{"model": _RunTuningEstimator(alpha=1.0)}],
@@ -444,7 +438,6 @@ def test_run_tuning_score_data_can_use_temporary_conformal_dev_metric(monkeypatc
         verbose=0,
     )
 
-    assert _DummyRunner.instances == []
     assert result.tuning_best_params == {"alpha": 0.2}
     assert result.tuning_best_value == pytest.approx(0.4)
     assert result.tuning_result.trials[0].diagnostics["metric"] == "conformal_mean_width"
@@ -457,8 +450,7 @@ def test_run_tuning_linear_transformer_chain_executes_without_legacy_runner(monk
     """The public subset accepts a linear transformer→estimator chain."""
     run_module = importlib.import_module("nirs4all.api.run")
 
-    _DummyRunner.instances.clear()
-    monkeypatch.setattr(run_module, "PipelineRunner", _DummyRunner)
+    forbid_pipeline_runner(monkeypatch)
 
     result = run_module.run(
         pipeline=[
@@ -487,7 +479,6 @@ def test_run_tuning_linear_transformer_chain_executes_without_legacy_runner(monk
         verbose=0,
     )
 
-    assert _DummyRunner.instances == []
     assert result.tuning_best_params == {"model.alpha": 0.2}
     [entry] = result.filter(fold_id="final")
     np.testing.assert_allclose(entry["y_pred"], [30.2, 40.2])
@@ -498,8 +489,7 @@ def test_run_tuning_public_steps_mapping_executes_without_legacy_runner(monkeypa
     """The public subset accepts the documented {'steps': [...]} pipeline mapping."""
     run_module = importlib.import_module("nirs4all.api.run")
 
-    _DummyRunner.instances.clear()
-    monkeypatch.setattr(run_module, "PipelineRunner", _DummyRunner)
+    forbid_pipeline_runner(monkeypatch)
 
     result = run_module.run(
         pipeline={
@@ -531,7 +521,6 @@ def test_run_tuning_public_steps_mapping_executes_without_legacy_runner(monkeypa
         verbose=0,
     )
 
-    assert _DummyRunner.instances == []
     assert result.tuning_best_params == {"ridge.alpha": 0.2}
     [entry] = result.filter(fold_id="final")
     np.testing.assert_allclose(entry["y_pred"], [30.2, 40.2])
@@ -542,8 +531,7 @@ def test_run_tuning_public_pipeline_mapping_executes_without_legacy_runner(monke
     """The public subset also accepts the legacy {'pipeline': [...]} wrapper."""
     run_module = importlib.import_module("nirs4all.api.run")
 
-    _DummyRunner.instances.clear()
-    monkeypatch.setattr(run_module, "PipelineRunner", _DummyRunner)
+    forbid_pipeline_runner(monkeypatch)
 
     result = run_module.run(
         pipeline={
@@ -575,7 +563,6 @@ def test_run_tuning_public_pipeline_mapping_executes_without_legacy_runner(monke
         verbose=0,
     )
 
-    assert _DummyRunner.instances == []
     assert result.tuning_best_params == {"ridge.alpha": 0.2}
     [entry] = result.filter(fold_id="final")
     np.testing.assert_allclose(entry["y_pred"], [30.2, 40.2])
@@ -586,8 +573,7 @@ def test_run_tuning_pipeline_mapping_rejects_ambiguous_steps_and_pipeline(monkey
     """Pipeline wrapper mappings must not contain both 'steps' and 'pipeline'."""
     run_module = importlib.import_module("nirs4all.api.run")
 
-    _DummyRunner.instances.clear()
-    monkeypatch.setattr(run_module, "PipelineRunner", _DummyRunner)
+    forbid_pipeline_runner(monkeypatch)
 
     with pytest.raises(ValueError, match="either 'steps' or 'pipeline', not both"):
         run_module.run(
@@ -608,15 +594,13 @@ def test_run_tuning_pipeline_mapping_rejects_ambiguous_steps_and_pipeline(monkey
             },
             verbose=0,
         )
-    assert _DummyRunner.instances == []
 
 
 def test_run_tuning_sklearn_pipeline_accepts_dotted_space_paths(monkeypatch):
     """sklearn Pipeline objects can use nirs4all dotted tuning paths."""
     run_module = importlib.import_module("nirs4all.api.run")
 
-    _DummyRunner.instances.clear()
-    monkeypatch.setattr(run_module, "PipelineRunner", _DummyRunner)
+    forbid_pipeline_runner(monkeypatch)
 
     result = run_module.run(
         pipeline=Pipeline(
@@ -646,7 +630,6 @@ def test_run_tuning_sklearn_pipeline_accepts_dotted_space_paths(monkeypatch):
         verbose=0,
     )
 
-    assert _DummyRunner.instances == []
     assert result.tuning_best_params == {"ridge.alpha": 0.2}
     [entry] = result.filter(fold_id="final")
     np.testing.assert_allclose(entry["y_pred"], [30.2, 40.2])
@@ -657,8 +640,7 @@ def test_run_tuning_sklearn_like_step_tuples_execute_without_legacy_runner(monke
     """sklearn-like (name, step) tuples use the same dotted tuning paths."""
     run_module = importlib.import_module("nirs4all.api.run")
 
-    _DummyRunner.instances.clear()
-    monkeypatch.setattr(run_module, "PipelineRunner", _DummyRunner)
+    forbid_pipeline_runner(monkeypatch)
 
     result = run_module.run(
         pipeline=[
@@ -686,7 +668,6 @@ def test_run_tuning_sklearn_like_step_tuples_execute_without_legacy_runner(monke
         verbose=0,
     )
 
-    assert _DummyRunner.instances == []
     assert result.tuning_best_params == {"ridge.alpha": 0.2}
     [entry] = result.filter(fold_id="final")
     np.testing.assert_allclose(entry["y_pred"], [30.2, 40.2])
@@ -697,8 +678,7 @@ def test_run_tuning_sklearn_class_mapping_steps_execute_without_legacy_runner(mo
     """sklearn class-path mappings are accepted for the linear native subset."""
     run_module = importlib.import_module("nirs4all.api.run")
 
-    _DummyRunner.instances.clear()
-    monkeypatch.setattr(run_module, "PipelineRunner", _DummyRunner)
+    forbid_pipeline_runner(monkeypatch)
 
     result = run_module.run(
         pipeline=[
@@ -726,7 +706,6 @@ def test_run_tuning_sklearn_class_mapping_steps_execute_without_legacy_runner(mo
         verbose=0,
     )
 
-    assert _DummyRunner.instances == []
     assert result.tuning_best_params == {"scale.with_mean": False, "ridge.alpha": 0.2}
     [entry] = result.filter(fold_id="final")
     np.testing.assert_allclose(entry["y_pred"], [6.2, 8.2])
@@ -737,8 +716,7 @@ def test_run_tuning_explicit_sklearn_string_steps_execute_without_legacy_runner(
     """Explicit sklearn.* string steps are accepted without enabling short aliases."""
     run_module = importlib.import_module("nirs4all.api.run")
 
-    _DummyRunner.instances.clear()
-    monkeypatch.setattr(run_module, "PipelineRunner", _DummyRunner)
+    forbid_pipeline_runner(monkeypatch)
 
     result = run_module.run(
         pipeline=[("dummy", "sklearn.dummy.DummyRegressor")],
@@ -763,7 +741,6 @@ def test_run_tuning_explicit_sklearn_string_steps_execute_without_legacy_runner(
         verbose=0,
     )
 
-    assert _DummyRunner.instances == []
     assert result.tuning_best_params == {"dummy.strategy": "mean"}
     [entry] = result.filter(fold_id="final")
     np.testing.assert_allclose(entry["y_pred"], [15.0, 15.0])
@@ -774,8 +751,7 @@ def test_run_tuning_direct_sklearn_string_model_executes_without_legacy_runner(m
     """A direct sklearn.* string model is accepted in the native tuning subset."""
     run_module = importlib.import_module("nirs4all.api.run")
 
-    _DummyRunner.instances.clear()
-    monkeypatch.setattr(run_module, "PipelineRunner", _DummyRunner)
+    forbid_pipeline_runner(monkeypatch)
 
     result = run_module.run(
         pipeline="sklearn.dummy.DummyRegressor",
@@ -800,7 +776,6 @@ def test_run_tuning_direct_sklearn_string_model_executes_without_legacy_runner(m
         verbose=0,
     )
 
-    assert _DummyRunner.instances == []
     assert result.tuning_best_params == {"strategy": "mean"}
     [entry] = result.filter(fold_id="final")
     np.testing.assert_allclose(entry["y_pred"], [15.0, 15.0])
@@ -811,8 +786,7 @@ def test_run_tuning_declarative_sklearn_class_pipeline_executes_without_legacy_r
     """A fully declarative sklearn class-path linear pipeline stays native."""
     run_module = importlib.import_module("nirs4all.api.run")
 
-    _DummyRunner.instances.clear()
-    monkeypatch.setattr(run_module, "PipelineRunner", _DummyRunner)
+    forbid_pipeline_runner(monkeypatch)
 
     result = run_module.run(
         pipeline={
@@ -842,7 +816,6 @@ def test_run_tuning_declarative_sklearn_class_pipeline_executes_without_legacy_r
         verbose=0,
     )
 
-    assert _DummyRunner.instances == []
     assert result.tuning_best_params == {"scale.with_mean": False, "ridge.alpha": 0.0}
     [entry] = result.filter(fold_id="final")
     np.testing.assert_allclose(entry["y_pred"], [6.0, 8.0], atol=1e-12)
@@ -853,8 +826,7 @@ def test_run_tuning_direct_declarative_sklearn_class_model_executes_without_lega
     """A single declarative sklearn class-path model can be tuned natively."""
     run_module = importlib.import_module("nirs4all.api.run")
 
-    _DummyRunner.instances.clear()
-    monkeypatch.setattr(run_module, "PipelineRunner", _DummyRunner)
+    forbid_pipeline_runner(monkeypatch)
 
     result = run_module.run(
         pipeline={"name": "ridge", "class": "sklearn.linear_model.Ridge", "params": {"fit_intercept": False}},
@@ -879,7 +851,6 @@ def test_run_tuning_direct_declarative_sklearn_class_model_executes_without_lega
         verbose=0,
     )
 
-    assert _DummyRunner.instances == []
     assert result.tuning_best_params == {"ridge.alpha": 0.0}
     [entry] = result.filter(fold_id="final")
     np.testing.assert_allclose(entry["y_pred"], [6.0, 8.0], atol=1e-12)
@@ -890,8 +861,7 @@ def test_run_tuning_sklearn_string_model_mapping_with_params_executes_without_le
     """A final {'model': 'sklearn.*', 'params': ...} mapping stays native."""
     run_module = importlib.import_module("nirs4all.api.run")
 
-    _DummyRunner.instances.clear()
-    monkeypatch.setattr(run_module, "PipelineRunner", _DummyRunner)
+    forbid_pipeline_runner(monkeypatch)
 
     result = run_module.run(
         pipeline={
@@ -924,7 +894,6 @@ def test_run_tuning_sklearn_string_model_mapping_with_params_executes_without_le
         verbose=0,
     )
 
-    assert _DummyRunner.instances == []
     assert result.tuning_best_params == {"ridge.alpha": 0.0}
     [entry] = result.filter(fold_id="final")
     np.testing.assert_allclose(entry["y_pred"], [6.0, 8.0], atol=1e-12)
@@ -935,8 +904,7 @@ def test_run_tuning_direct_sklearn_string_model_mapping_with_params_executes_wit
     """A direct {'model': 'sklearn.*', 'params': ...} mapping stays native."""
     run_module = importlib.import_module("nirs4all.api.run")
 
-    _DummyRunner.instances.clear()
-    monkeypatch.setattr(run_module, "PipelineRunner", _DummyRunner)
+    forbid_pipeline_runner(monkeypatch)
 
     result = run_module.run(
         pipeline={
@@ -965,7 +933,6 @@ def test_run_tuning_direct_sklearn_string_model_mapping_with_params_executes_wit
         verbose=0,
     )
 
-    assert _DummyRunner.instances == []
     assert result.tuning_best_params == {"ridge.alpha": 0.0}
     [entry] = result.filter(fold_id="final")
     np.testing.assert_allclose(entry["y_pred"], [6.0, 8.0], atol=1e-12)
@@ -976,8 +943,7 @@ def test_run_tuning_sklearn_string_transform_mapping_with_params_executes_withou
     """A preprocessing {'transform': 'sklearn.*', 'params': ...} mapping stays native."""
     run_module = importlib.import_module("nirs4all.api.run")
 
-    _DummyRunner.instances.clear()
-    monkeypatch.setattr(run_module, "PipelineRunner", _DummyRunner)
+    forbid_pipeline_runner(monkeypatch)
 
     result = run_module.run(
         pipeline={
@@ -1011,7 +977,6 @@ def test_run_tuning_sklearn_string_transform_mapping_with_params_executes_withou
         verbose=0,
     )
 
-    assert _DummyRunner.instances == []
     assert result.tuning_best_params == {"scale.with_mean": False, "ridge.alpha": 0.2}
     [entry] = result.filter(fold_id="final")
     np.testing.assert_allclose(entry["y_pred"], [6.2, 8.2])
@@ -1022,8 +987,7 @@ def test_run_tuning_linear_passthrough_steps_execute_without_legacy_runner(monke
     """Explicit passthrough preprocessing steps stay in the native linear subset."""
     run_module = importlib.import_module("nirs4all.api.run")
 
-    _DummyRunner.instances.clear()
-    monkeypatch.setattr(run_module, "PipelineRunner", _DummyRunner)
+    forbid_pipeline_runner(monkeypatch)
 
     result = run_module.run(
         pipeline=[
@@ -1052,7 +1016,6 @@ def test_run_tuning_linear_passthrough_steps_execute_without_legacy_runner(monke
         verbose=0,
     )
 
-    assert _DummyRunner.instances == []
     assert result.tuning_best_params == {"ridge.alpha": 0.2}
     [entry] = result.filter(fold_id="final")
     np.testing.assert_allclose(entry["y_pred"], [3.2, 4.2])
@@ -1063,8 +1026,7 @@ def test_run_tuning_rejects_stringified_structured_passthrough_step_without_lega
     """Structured passthrough requires a literal JSON string value, not __str__."""
     run_module = importlib.import_module("nirs4all.api.run")
 
-    _DummyRunner.instances.clear()
-    monkeypatch.setattr(run_module, "PipelineRunner", _DummyRunner)
+    forbid_pipeline_runner(monkeypatch)
 
     with pytest.raises(DagMLTuningNotImplementedError, match=r"run\(tuning=\.\.\.\) is reserved") as excinfo:
         run_module.run(
@@ -1088,15 +1050,13 @@ def test_run_tuning_rejects_stringified_structured_passthrough_step_without_lega
 
     assert isinstance(excinfo.value.__cause__, TypeError)
     assert "preprocessing steps must expose transform()" in str(excinfo.value.__cause__)
-    assert _DummyRunner.instances == []
 
 
 def test_run_tuning_can_search_preprocessing_passthrough_without_legacy_runner(monkeypatch):
     """A named preprocessing step can be toggled to passthrough by the tuning space."""
     run_module = importlib.import_module("nirs4all.api.run")
 
-    _DummyRunner.instances.clear()
-    monkeypatch.setattr(run_module, "PipelineRunner", _DummyRunner)
+    forbid_pipeline_runner(monkeypatch)
 
     result = run_module.run(
         pipeline=[
@@ -1124,7 +1084,6 @@ def test_run_tuning_can_search_preprocessing_passthrough_without_legacy_runner(m
         verbose=0,
     )
 
-    assert _DummyRunner.instances == []
     assert result.tuning_best_params == {"scale": "passthrough", "ridge.alpha": 0.2}
     [entry] = result.filter(fold_id="final")
     np.testing.assert_allclose(entry["y_pred"], [3.2, 4.2])
@@ -1137,8 +1096,7 @@ def test_run_tuning_can_search_structured_preprocessing_passthrough_without_lega
 
     run_module = importlib.import_module("nirs4all.api.run")
 
-    _DummyRunner.instances.clear()
-    monkeypatch.setattr(run_module, "PipelineRunner", _DummyRunner)
+    forbid_pipeline_runner(monkeypatch)
 
     result = run_module.run(
         pipeline=[
@@ -1169,7 +1127,6 @@ def test_run_tuning_can_search_structured_preprocessing_passthrough_without_lega
     )
     restored = nirs4all.load_workspace_tuning_result(tmp_path / "workspace", "structured-passthrough-tune")
 
-    assert _DummyRunner.instances == []
     assert result.tuning_best_params == {"scale": {"kind": "passthrough"}, "ridge.alpha": 0.2}
     assert restored.to_dict() == result.tuning_result.to_dict()
     [entry] = result.filter(fold_id="final")
@@ -1181,8 +1138,7 @@ def test_run_tuning_score_data_transports_explicit_identities(monkeypatch):
     """score_data ids/groups/metadata should reach compatible predict() methods."""
     run_module = importlib.import_module("nirs4all.api.run")
 
-    _DummyRunner.instances.clear()
-    monkeypatch.setattr(run_module, "PipelineRunner", _DummyRunner)
+    forbid_pipeline_runner(monkeypatch)
 
     result = run_module.run(
         pipeline=[{"model": _RunTuningIdentityAwareEstimator(alpha=0.0)}],
@@ -1212,7 +1168,6 @@ def test_run_tuning_score_data_transports_explicit_identities(monkeypatch):
         verbose=0,
     )
 
-    assert _DummyRunner.instances == []
     assert result.tuning_best_params == {"alpha": 5.0}
 
 
@@ -1220,8 +1175,7 @@ def test_run_tuning_score_data_tuple_transports_explicit_identities(monkeypatch)
     """score_data tuples can carry X/y plus prediction identities in fixed order."""
     run_module = importlib.import_module("nirs4all.api.run")
 
-    _DummyRunner.instances.clear()
-    monkeypatch.setattr(run_module, "PipelineRunner", _DummyRunner)
+    forbid_pipeline_runner(monkeypatch)
 
     result = run_module.run(
         pipeline=[{"model": _RunTuningIdentityAwareEstimator(alpha=0.0)}],
@@ -1245,7 +1199,6 @@ def test_run_tuning_score_data_tuple_transports_explicit_identities(monkeypatch)
         verbose=0,
     )
 
-    assert _DummyRunner.instances == []
     assert result.tuning_best_params == {"alpha": 5.0}
 
 
@@ -1253,8 +1206,7 @@ def test_run_tuning_score_data_json_array_transports_explicit_identities(monkeyp
     """score_data JSON arrays use the same positional contract as tuples."""
     run_module = importlib.import_module("nirs4all.api.run")
 
-    _DummyRunner.instances.clear()
-    monkeypatch.setattr(run_module, "PipelineRunner", _DummyRunner)
+    forbid_pipeline_runner(monkeypatch)
 
     result = run_module.run(
         pipeline=[{"model": _RunTuningIdentityAwareEstimator(alpha=0.0)}],
@@ -1278,7 +1230,6 @@ def test_run_tuning_score_data_json_array_transports_explicit_identities(monkeyp
         verbose=0,
     )
 
-    assert _DummyRunner.instances == []
     assert result.tuning_best_params == {"alpha": 5.0}
 
 
@@ -1286,8 +1237,7 @@ def test_run_tuning_score_data_spectro_dataset_mapping_transports_identities(mon
     """score_data can select an explicit SpectroDataset scoring cohort."""
     run_module = importlib.import_module("nirs4all.api.run")
 
-    _DummyRunner.instances.clear()
-    monkeypatch.setattr(run_module, "PipelineRunner", _DummyRunner)
+    forbid_pipeline_runner(monkeypatch)
 
     result = run_module.run(
         pipeline=[{"model": _RunTuningIdentityAwareEstimator(alpha=0.0)}],
@@ -1311,7 +1261,6 @@ def test_run_tuning_score_data_spectro_dataset_mapping_transports_identities(mon
         verbose=0,
     )
 
-    assert _DummyRunner.instances == []
     assert result.tuning_best_params == {"alpha": 5.0}
 
 
@@ -1321,8 +1270,7 @@ def test_run_tuning_typed_score_data_spectro_dataset_transports_identities(monke
 
     run_module = importlib.import_module("nirs4all.api.run")
 
-    _DummyRunner.instances.clear()
-    monkeypatch.setattr(run_module, "PipelineRunner", _DummyRunner)
+    forbid_pipeline_runner(monkeypatch)
 
     score_dataset = _make_run_tuning_spectro_dataset_with_metadata(
         name="typed-score",
@@ -1355,7 +1303,6 @@ def test_run_tuning_typed_score_data_spectro_dataset_transports_identities(monke
         verbose=0,
     )
 
-    assert _DummyRunner.instances == []
     assert result.tuning_best_params == {"alpha": 0.0}
 
 
@@ -1363,8 +1310,7 @@ def test_run_tuning_dataset_and_score_data_config_paths_transport_identities(tmp
     """dataset and score_data can use explicit config/path-backed selected cohorts."""
     run_module = importlib.import_module("nirs4all.api.run")
 
-    _DummyRunner.instances.clear()
-    monkeypatch.setattr(run_module, "PipelineRunner", _DummyRunner)
+    forbid_pipeline_runner(monkeypatch)
 
     fit_config = _write_run_tuning_dataset_config(
         tmp_path,
@@ -1413,7 +1359,6 @@ def test_run_tuning_dataset_and_score_data_config_paths_transport_identities(tmp
         verbose=0,
     )
 
-    assert _DummyRunner.instances == []
     # Explicit regression preserves the observed numeric target 5.0; it must
     # not be label-encoded to zero even when this selected cohort is constant.
     from nirs4all.api.dataset_inspection import load_dataset_for_analysis
@@ -1502,8 +1447,7 @@ def test_run_tuning_score_data_tuple_or_list_rejects_ambiguous_extra_fields() ->
 def test_run_tuning_score_data_rejects_ambiguous_aliases(monkeypatch) -> None:
     run_module = importlib.import_module("nirs4all.api.run")
 
-    _DummyRunner.instances.clear()
-    monkeypatch.setattr(run_module, "PipelineRunner", _DummyRunner)
+    forbid_pipeline_runner(monkeypatch)
 
     base_tuning = {
         "engine": "optuna",
@@ -1591,8 +1535,7 @@ def test_run_tuning_dataset_tuple_transports_explicit_fit_identities(monkeypatch
     """Tuple datasets can carry X/y plus fit identities in fixed order."""
     run_module = importlib.import_module("nirs4all.api.run")
 
-    _DummyRunner.instances.clear()
-    monkeypatch.setattr(run_module, "PipelineRunner", _DummyRunner)
+    forbid_pipeline_runner(monkeypatch)
 
     result = run_module.run(
         pipeline=[{"model": _RunTuningFitIdentityAwareEstimator(alpha=0.0)}],
@@ -1616,7 +1559,6 @@ def test_run_tuning_dataset_tuple_transports_explicit_fit_identities(monkeypatch
         verbose=0,
     )
 
-    assert _DummyRunner.instances == []
     assert result.tuning_best_params == {"alpha": 5.0}
 
 
@@ -1624,8 +1566,7 @@ def test_run_tuning_dataset_json_array_transports_explicit_fit_identities(monkey
     """JSON array datasets use the same positional contract as tuples."""
     run_module = importlib.import_module("nirs4all.api.run")
 
-    _DummyRunner.instances.clear()
-    monkeypatch.setattr(run_module, "PipelineRunner", _DummyRunner)
+    forbid_pipeline_runner(monkeypatch)
 
     result = run_module.run(
         pipeline=[{"model": _RunTuningFitIdentityAwareEstimator(alpha=0.0)}],
@@ -1649,7 +1590,6 @@ def test_run_tuning_dataset_json_array_transports_explicit_fit_identities(monkey
         verbose=0,
     )
 
-    assert _DummyRunner.instances == []
     assert result.tuning_best_params == {"alpha": 5.0}
 
 
@@ -1657,8 +1597,7 @@ def test_run_tuning_spectro_dataset_mapping_transports_selected_fit_identities(m
     """SpectroDataset support requires an explicit selector and identity columns."""
     run_module = importlib.import_module("nirs4all.api.run")
 
-    _DummyRunner.instances.clear()
-    monkeypatch.setattr(run_module, "PipelineRunner", _DummyRunner)
+    forbid_pipeline_runner(monkeypatch)
 
     result = run_module.run(
         pipeline=[{"model": _RunTuningFitIdentityAwareEstimator(alpha=0.0)}],
@@ -1682,7 +1621,6 @@ def test_run_tuning_spectro_dataset_mapping_transports_selected_fit_identities(m
         verbose=0,
     )
 
-    assert _DummyRunner.instances == []
     assert result.tuning_best_params == {"alpha": 5.0}
 
 
@@ -1809,8 +1747,7 @@ def test_run_tuning_score_data_rejects_misaligned_identities() -> None:
 def test_run_tuning_winner_accepts_physical_sample_id_alias(monkeypatch):
     run_module = importlib.import_module("nirs4all.api.run")
 
-    _DummyRunner.instances.clear()
-    monkeypatch.setattr(run_module, "PipelineRunner", _DummyRunner)
+    forbid_pipeline_runner(monkeypatch)
 
     result = run_module.run(
         pipeline=[{"model": _RunTuningEstimator(alpha=1.0)}],
@@ -1841,8 +1778,7 @@ def test_run_tuning_winner_accepts_physical_sample_id_alias(monkeypatch):
 def test_run_tuning_winner_rejects_ambiguous_aliases(monkeypatch):
     run_module = importlib.import_module("nirs4all.api.run")
 
-    _DummyRunner.instances.clear()
-    monkeypatch.setattr(run_module, "PipelineRunner", _DummyRunner)
+    forbid_pipeline_runner(monkeypatch)
 
     with pytest.raises(ValueError, match="winner features"):
         run_module.run(
@@ -1899,8 +1835,7 @@ def test_run_tuning_winner_spectro_dataset_mapping_projects_selected_cohort(monk
     """winner can select an explicit SpectroDataset cohort for projection/calibration."""
     run_module = importlib.import_module("nirs4all.api.run")
 
-    _DummyRunner.instances.clear()
-    monkeypatch.setattr(run_module, "PipelineRunner", _DummyRunner)
+    forbid_pipeline_runner(monkeypatch)
 
     result = run_module.run(
         pipeline=[{"model": _RunTuningEstimator(alpha=1.0)}],
@@ -1928,7 +1863,6 @@ def test_run_tuning_winner_spectro_dataset_mapping_projects_selected_cohort(monk
         verbose=0,
     )
 
-    assert _DummyRunner.instances == []
     assert result.best["model_name"] == "SpectroWinner"
     assert result.best["metadata"]["physical_sample_id"] == ["train-a", "train-b"]
     assert result.best["metadata"]["group"] == ["train-g1", "train-g2"]
@@ -1942,8 +1876,7 @@ def test_run_tuning_typed_winner_spectro_dataset_projects_selected_cohort(monkey
 
     run_module = importlib.import_module("nirs4all.api.run")
 
-    _DummyRunner.instances.clear()
-    monkeypatch.setattr(run_module, "PipelineRunner", _DummyRunner)
+    forbid_pipeline_runner(monkeypatch)
 
     winner_dataset = _make_run_tuning_spectro_dataset_with_metadata(
         name="typed-winner",
@@ -1980,7 +1913,6 @@ def test_run_tuning_typed_winner_spectro_dataset_projects_selected_cohort(monkey
         verbose=0,
     )
 
-    assert _DummyRunner.instances == []
     assert result.best["model_name"] == "TypedSpectroWinner"
     assert result.best["metadata"]["physical_sample_id"] == ["winner-a", "winner-b"]
     assert result.best["metadata"]["group"] == ["winner-g1", "winner-g2"]
@@ -1992,8 +1924,7 @@ def test_run_tuning_winner_config_path_projects_selected_cohort(tmp_path, monkey
     """winner can select an explicit config/path-backed cohort for projection."""
     run_module = importlib.import_module("nirs4all.api.run")
 
-    _DummyRunner.instances.clear()
-    monkeypatch.setattr(run_module, "PipelineRunner", _DummyRunner)
+    forbid_pipeline_runner(monkeypatch)
 
     winner_config = _write_run_tuning_dataset_config(
         tmp_path,
@@ -2031,7 +1962,6 @@ def test_run_tuning_winner_config_path_projects_selected_cohort(tmp_path, monkey
         verbose=0,
     )
 
-    assert _DummyRunner.instances == []
     assert result.best["model_name"] == "ConfigPathWinner"
     assert result.best["metadata"]["physical_sample_id"] == ["winner-a", "winner-b"]
     assert result.best["metadata"]["group"] == ["winner-g1", "winner-g2"]
@@ -2100,8 +2030,7 @@ def test_run_tuning_can_return_integrated_conformal_result(tmp_path, monkeypatch
 
     run_module = importlib.import_module("nirs4all.api.run")
 
-    _DummyRunner.instances.clear()
-    monkeypatch.setattr(run_module, "PipelineRunner", _DummyRunner)
+    forbid_pipeline_runner(monkeypatch)
 
     result = run_module.run(
         pipeline=[{"model": _RunTuningEstimator(alpha=1.0)}],
@@ -2136,7 +2065,6 @@ def test_run_tuning_can_return_integrated_conformal_result(tmp_path, monkeypatch
         verbose=0,
     )
 
-    assert _DummyRunner.instances == []
     assert isinstance(result, nirs4all.TunedSingleEstimatorConformalResult)
     assert result.run.tuning_best_params == {"alpha": 0.2}
     assert result.run.best["model_name"] == "RunTuningCalibratedWinner"
@@ -2156,8 +2084,7 @@ def test_run_tuning_workspace_conformal_reload_preserves_winner_calibration_not_
 
     run_module = importlib.import_module("nirs4all.api.run")
 
-    _DummyRunner.instances.clear()
-    monkeypatch.setattr(run_module, "PipelineRunner", _DummyRunner)
+    forbid_pipeline_runner(monkeypatch)
 
     result = run_module.run(
         pipeline=[{"model": _RunTuningEstimator(alpha=1.0)}],
@@ -2194,7 +2121,6 @@ def test_run_tuning_workspace_conformal_reload_preserves_winner_calibration_not_
 
     restored = nirs4all.load_workspace_calibrated_result(tmp_path / "workspace", "run-wide-calibrated-conformal")
 
-    assert _DummyRunner.instances == []
     assert isinstance(result, nirs4all.TunedSingleEstimatorConformalResult)
     np.testing.assert_allclose(result.calibrated.interval(0.8).lower, [-8.8, -7.8])
     np.testing.assert_allclose(result.calibrated.interval(0.8).upper, [10.8, 11.8])
@@ -2223,8 +2149,7 @@ def test_run_tuning_accepts_top_level_calibration_alias(monkeypatch):
 
     run_module = importlib.import_module("nirs4all.api.run")
 
-    _DummyRunner.instances.clear()
-    monkeypatch.setattr(run_module, "PipelineRunner", _DummyRunner)
+    forbid_pipeline_runner(monkeypatch)
 
     result = run_module.run(
         pipeline=[{"model": _RunTuningEstimator(alpha=1.0)}],
@@ -2255,7 +2180,6 @@ def test_run_tuning_accepts_top_level_calibration_alias(monkeypatch):
         verbose=0,
     )
 
-    assert _DummyRunner.instances == []
     assert isinstance(result, nirs4all.TunedSingleEstimatorConformalResult)
     assert result.run.best["model_name"] == "TopLevelCalibrationWinner"
     assert result.calibrated.conformal_guarantee_status is not None
@@ -2299,8 +2223,7 @@ def test_run_top_level_calibration_rejects_nested_duplicate() -> None:
 def test_run_tuning_calibration_rejects_manual_calibration_data(monkeypatch) -> None:
     run_module = importlib.import_module("nirs4all.api.run")
 
-    _DummyRunner.instances.clear()
-    monkeypatch.setattr(run_module, "PipelineRunner", _DummyRunner)
+    forbid_pipeline_runner(monkeypatch)
 
     base_tuning = {
         "engine": "optuna",
@@ -2356,8 +2279,7 @@ def test_run_tuning_spectro_winner_can_chain_integrated_conformal_result(tmp_pat
 
     run_module = importlib.import_module("nirs4all.api.run")
 
-    _DummyRunner.instances.clear()
-    monkeypatch.setattr(run_module, "PipelineRunner", _DummyRunner)
+    forbid_pipeline_runner(monkeypatch)
 
     result = run_module.run(
         pipeline=[{"model": _RunTuningEstimator(alpha=1.0)}],
@@ -2393,7 +2315,6 @@ def test_run_tuning_spectro_winner_can_chain_integrated_conformal_result(tmp_pat
         verbose=0,
     )
 
-    assert _DummyRunner.instances == []
     assert isinstance(result, nirs4all.TunedSingleEstimatorConformalResult)
     assert result.run.best["model_name"] == "SpectroCalibratedWinner"
     assert result.run.best["metadata"]["physical_sample_id"] == ["train-a", "train-b"]
@@ -2413,8 +2334,7 @@ def test_run_tuning_single_estimator_array_subset_persists_workspace_result(tmp_
 
     run_module = importlib.import_module("nirs4all.api.run")
 
-    _DummyRunner.instances.clear()
-    monkeypatch.setattr(run_module, "PipelineRunner", _DummyRunner)
+    forbid_pipeline_runner(monkeypatch)
 
     result = run_module.run(
         pipeline=[{"model": _RunTuningEstimator(alpha=1.0)}],
@@ -2440,7 +2360,6 @@ def test_run_tuning_single_estimator_array_subset_persists_workspace_result(tmp_
     )
     restored = nirs4all.load_workspace_tuning_result(tmp_path / "workspace", "run-tuning-main")
 
-    assert _DummyRunner.instances == []
     assert result.tuning_id == "run-tuning-main"
     assert result.tuning_best_params == {"alpha": 0.2}
     assert restored.to_dict() == result.tuning_result.to_dict()
@@ -2451,8 +2370,7 @@ def test_run_tuning_workspace_tuning_id_alias_is_fail_closed(tmp_path, monkeypat
 
     run_module = importlib.import_module("nirs4all.api.run")
 
-    _DummyRunner.instances.clear()
-    monkeypatch.setattr(run_module, "PipelineRunner", _DummyRunner)
+    forbid_pipeline_runner(monkeypatch)
 
     base_tuning = {
         "engine": "optuna",
@@ -2498,8 +2416,7 @@ def test_run_tuning_single_estimator_resume_reuses_workspace_result(tmp_path, mo
     """resume=True should reload the completed TuningResult instead of reoptimizing."""
     run_module = importlib.import_module("nirs4all.api.run")
 
-    _DummyRunner.instances.clear()
-    monkeypatch.setattr(run_module, "PipelineRunner", _DummyRunner)
+    forbid_pipeline_runner(monkeypatch)
 
     tuning = {
         "engine": "optuna",
@@ -2533,7 +2450,6 @@ def test_run_tuning_single_estimator_resume_reuses_workspace_result(tmp_path, mo
         verbose=0,
     )
 
-    assert _DummyRunner.instances == []
     assert first.tuning_best_params == {"alpha": 0.2}
     assert resumed.tuning_id == "resume-tune-main"
     assert resumed.tuning_best_params == {"alpha": 0.2}

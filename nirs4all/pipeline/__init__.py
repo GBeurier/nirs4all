@@ -42,7 +42,6 @@ if TYPE_CHECKING:
         LoaderArtifactProvider,
         MapArtifactProvider,
     )
-    from .engine import DualRunMismatchError, DualRunUnsupported
     from .explainer import Explainer
     from .keyword_registry import (
         KEYWORD_REGISTRY_SCHEMA_ID,
@@ -96,8 +95,6 @@ _LAZY_EXPORTS = {
     'ArtifactProvider': ('.config.context', 'ArtifactProvider'),
     'LoaderArtifactProvider': ('.config.context', 'LoaderArtifactProvider'),
     'MapArtifactProvider': ('.config.context', 'MapArtifactProvider'),
-    'DualRunMismatchError': ('.engine', 'DualRunMismatchError'),
-    'DualRunUnsupported': ('.engine', 'DualRunUnsupported'),
     'Explainer': ('.explainer', 'Explainer'),
     'KEYWORD_REGISTRY_SCHEMA_ID': ('.keyword_registry', 'KEYWORD_REGISTRY_SCHEMA_ID'),
     'KEYWORD_REGISTRY_SCHEMA_VERSION': ('.keyword_registry', 'KEYWORD_REGISTRY_SCHEMA_VERSION'),
@@ -156,8 +153,6 @@ def __dir__() -> list[str]:
 __all__ = [
     "PipelineConfigs",
     "PipelineRunner",
-    "DualRunUnsupported",
-    "DualRunMismatchError",
     "Predictor",
     "Explainer",
     "KEYWORD_REGISTRY_SCHEMA_ID",

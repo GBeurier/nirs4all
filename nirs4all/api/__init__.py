@@ -39,7 +39,6 @@ For more examples, see the examples/Q40_new_api.py file.
 """
 
 # Result classes (Phase 1)
-from ..pipeline.engine import DualRunMismatchError, DualRunUnsupported
 from ..pipeline.keyword_registry import (
     get_keyword_registry,
     get_keyword_registry_schema,
@@ -214,8 +213,6 @@ __all__ = [
     "STUDIO_SCIENTIFIC_RESULT_SCHEMA",
     "MAX_STUDIO_SCIENTIFIC_REQUEST_BYTES",
     "MAX_STUDIO_SCIENTIFIC_RESPONSE_BYTES",
-    "DualRunUnsupported",
-    "DualRunMismatchError",
     "calibrate",
     "attach_calibrated_result_to_bundle",
     "export_calibrated_result",

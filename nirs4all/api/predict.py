@@ -42,7 +42,6 @@ import numpy as np
 
 from nirs4all.data import DatasetConfigs
 from nirs4all.data.dataset import SpectroDataset
-from nirs4all.pipeline import PipelineRunner as PipelineRunner
 from nirs4all.pipeline.dagml.host_container import N4aSource, open_n4a_source
 from nirs4all.pipeline.dagml.rt import RtError
 from nirs4all.pipeline.engine import resolve_engine

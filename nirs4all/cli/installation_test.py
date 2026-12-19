@@ -132,9 +132,10 @@ def test_installation() -> bool:
     # Test nirs4all itself
     logger.info("\nNIRS4ALL Components:")
     try:
-        # Test core pipeline components
-        from nirs4all.pipeline.runner import PipelineRunner
-        logger.success("  nirs4all.pipeline.runner: OK")
+        from nirs4all import predict, run
+        if not callable(run) or not callable(predict):
+            raise ImportError("Expected callable nirs4all.run and nirs4all.predict")
+        logger.success("  nirs4all.run and nirs4all.predict: OK")
 
         from nirs4all.data.dataset import SpectroDataset
         logger.success("  nirs4all.dataset.dataset: OK")

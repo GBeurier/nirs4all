@@ -168,6 +168,7 @@ def _inspect(archive: Path, library: str, expected: dict[str, Any], *, steps: in
 
 _REPLAY = r'''
 import hashlib, importlib, json, pathlib, sys
+sys.modules["nirs4all.pipeline.runner"] = None
 import nirs4all, dag_ml
 archive, library = sys.argv[1:3]
 data = json.loads(sys.stdin.read())
@@ -180,7 +181,6 @@ training = importlib.import_module("nirs4all.api.native_archive_training")
 training.run_native_methods_archive = forbidden
 run = importlib.import_module("nirs4all.api.run")
 run.run = forbidden
-if hasattr(run, "PipelineRunner"): run.PipelineRunner = forbidden
 nirs4all.run = forbidden
 try:
     from n4m.roles import RolePipeline

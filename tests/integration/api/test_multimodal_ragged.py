@@ -20,6 +20,7 @@ from nirs4all.operators.transforms import RaggedSeriesEncoder
 from nirs4all.pipeline.dagml.host_container import open_n4a_source
 from nirs4all.pipeline.dagml.multimodal_tuning import MultimodalTuningStopped
 from tests import _legacy_oracle
+from tests._runner_guard import forbid_pipeline_runner
 from tests.integration.api.test_multimodal_dagml import _cohort, _model
 from tests.integration.api.test_multimodal_tuning import _checkpoint, _stop_after, _tuning
 
@@ -86,7 +87,7 @@ def _shorten_series(cohort: MultimodalDataset, row: int) -> MultimodalDataset:
 
 @pytest.fixture(autouse=True)
 def native_scheduler_only(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr("nirs4all.pipeline.PipelineRunner.run", lambda *a, **k: pytest.fail("Legacy scheduler executed"))
+    forbid_pipeline_runner(monkeypatch)
 
 
 @pytest.mark.parametrize("fusion", ["early", "intermediate"])
@@ -350,9 +351,6 @@ def test_ragged_late_fusion_preserves_inner_groups_and_replays_new_lengths(tmp_p
 
 
 def test_raw_multimodal_prediction_refuses_legacy_runner_before_construction(monkeypatch: pytest.MonkeyPatch) -> None:
-    import importlib
-
-    predict_module = importlib.import_module("nirs4all.api.predict")
-    monkeypatch.setattr(predict_module, "PipelineRunner", lambda *a, **k: pytest.fail("Raw modalities reached the legacy runner"))
+    monkeypatch.setattr(_legacy_oracle, "PipelineRunner", lambda *a, **k: pytest.fail("Raw modalities reached the legacy runner"))
     with pytest.raises(TypeError, match="captured DAG-ML artifact"):
         _legacy_oracle.predict({"pipeline_id": "legacy"}, _ragged_cohort(prediction=True), engine="legacy")

@@ -19,8 +19,7 @@ from sklearn.cross_decomposition import PLSRegression
 from sklearn.model_selection import KFold
 
 from nirs4all.pipeline.dagml.errors import DagMlUnsupported
-from nirs4all.pipeline.engine import DualRunMismatchError, DualRunUnsupported
-from tests._legacy_oracle import _dual_comparison_report, _resolve_dual_tolerances
+from tests._legacy_oracle import DualRunMismatchError, DualRunUnsupported, _dual_comparison_report, _resolve_dual_tolerances
 
 try:
     importlib.import_module("dag_ml._dag_ml")
@@ -737,18 +736,15 @@ def test_dual_refuses_native_results_environment_before_any_dispatch(monkeypatch
     assert not native_results.exists()
 
 
-def test_dual_errors_are_reexported_by_public_namespaces() -> None:
+def test_dual_errors_are_private_to_the_regression_oracle() -> None:
     import nirs4all
     import nirs4all.api
     import nirs4all.pipeline
 
-    assert nirs4all.DualRunUnsupported is DualRunUnsupported
-    assert nirs4all.DualRunMismatchError is DualRunMismatchError
-    assert nirs4all.api.DualRunUnsupported is DualRunUnsupported
-    assert nirs4all.api.DualRunMismatchError is DualRunMismatchError
-    assert nirs4all.pipeline.DualRunUnsupported is DualRunUnsupported
-    assert nirs4all.pipeline.DualRunMismatchError is DualRunMismatchError
-    assert {"DualRunUnsupported", "DualRunMismatchError"} <= set(nirs4all.api.__all__)
+    for namespace in (nirs4all, nirs4all.api, nirs4all.pipeline):
+        for exception in (DualRunMismatchError, DualRunUnsupported):
+            assert exception.__name__ not in namespace.__all__
+            assert not hasattr(namespace, exception.__name__)
 
 
 @pytest.mark.skipif(

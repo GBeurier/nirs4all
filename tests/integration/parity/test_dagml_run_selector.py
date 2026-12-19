@@ -22,6 +22,7 @@ from nirs4all.data.predictions import Predictions
 from nirs4all.operators.transforms import StandardNormalVariate as SNV
 from nirs4all.pipeline.dagml.rt import RtError
 from nirs4all.pipeline.engine import ExecutionProfileError, resolve_engine
+from tests._runner_guard import forbid_pipeline_runner
 
 pytestmark = [pytest.mark.parity]
 
@@ -79,16 +80,11 @@ def test_runtime_dagml_cli_discovery_matches_parity_helper(monkeypatch: pytest.M
 
 def test_default_general_run_dispatches_to_dagml(monkeypatch: pytest.MonkeyPatch) -> None:
     """A non-portable plain ``run()`` selects the general DAG without constructing the legacy runner."""
-    run_module = importlib.import_module("nirs4all.api.run")
     native_module = importlib.import_module("nirs4all.api.native_archive_training")
     run_backend = importlib.import_module("nirs4all.pipeline.dagml.run_backend")
     sentinel = object()
 
-    class LegacyPathReached:
-        def __init__(self, *_args: object, **_kwargs: object) -> None:
-            raise AssertionError("default general DAG run constructed PipelineRunner")
-
-    monkeypatch.setattr(run_module, "PipelineRunner", LegacyPathReached)
+    forbid_pipeline_runner(monkeypatch)
     monkeypatch.setattr(native_module, "run_native_methods_archive", lambda *_args, **_kwargs: pytest.fail("general request selected Archive V2"))
     monkeypatch.setattr(run_backend, "run_via_dagml", lambda *_args, **_kwargs: sentinel)
     monkeypatch.delenv("N4A_ENGINE", raising=False)
@@ -97,15 +93,10 @@ def test_default_general_run_dispatches_to_dagml(monkeypatch: pytest.MonkeyPatch
 
 def test_default_general_dataset_selects_dagml_without_legacy(monkeypatch: pytest.MonkeyPatch) -> None:
     """A DatasetConfigs request selects dag-ml directly, never by post-failure fallback."""
-    run_module = importlib.import_module("nirs4all.api.run")
     run_backend = importlib.import_module("nirs4all.pipeline.dagml.run_backend")
     sentinel = object()
 
-    class LegacyPathReached:
-        def __init__(self, *_args: object, **_kwargs: object) -> None:
-            raise AssertionError("default general DAG run constructed PipelineRunner")
-
-    monkeypatch.setattr(run_module, "PipelineRunner", LegacyPathReached)
+    forbid_pipeline_runner(monkeypatch)
     monkeypatch.setattr(run_backend, "run_via_dagml", lambda *_args, **_kwargs: sentinel)
     monkeypatch.delenv("N4A_ENGINE", raising=False)
     case = _case("baseline_vertical_slice")

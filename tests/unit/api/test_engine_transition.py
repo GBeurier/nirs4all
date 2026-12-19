@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import importlib
 from types import SimpleNamespace
 
 import numpy as np
@@ -25,6 +24,7 @@ from nirs4all.pipeline.dagml.native_archive_replay import (
 )
 from nirs4all.pipeline.dagml.rt import RtError
 from nirs4all.pipeline.engine import ExecutionProfileError, resolve_engine
+from tests._runner_guard import forbid_pipeline_runner
 from tests.unit.api.test_core_archive_predict import _package
 from tests.unit.api.test_native_archive_session import _native_archive
 
@@ -85,11 +85,7 @@ def test_run_native_executes_the_methods_subset_without_constructing_a_legacy_ru
 ) -> None:
     """The public native lane delegates to the Archive V2 trainer only."""
 
-    def legacy_runner(*_args, **_kwargs):  # noqa: ANN002, ANN003
-        raise AssertionError("run(engine='native') constructed a legacy PipelineRunner")
-
-    run_module = importlib.import_module("nirs4all.api.run")
-    monkeypatch.setattr(run_module, "PipelineRunner", legacy_runner)
+    forbid_pipeline_runner(monkeypatch)
     observed: dict[str, object] = {}
     expected = object()
 
@@ -205,11 +201,7 @@ def test_run_native_attaches_identity_bound_conformal_calibration_without_legacy
     _patch_live_witness(monkeypatch)
     monkeypatch.setattr("nirs4all.api.native_training.compile_methods_conformal_calibration_replay", compile_calibration)
     monkeypatch.setattr("nirs4all.api.native_training.validate_native_methods_package", lambda package: package)
-    monkeypatch.setattr(
-        importlib.import_module("nirs4all.api.run"),
-        "PipelineRunner",
-        lambda *_args, **_kwargs: (_ for _ in ()).throw(AssertionError("native calibration constructed a legacy runner")),
-    )
+    forbid_pipeline_runner(monkeypatch)
 
     result = run(
         [{"split": "stub"}, {"model": "stub"}],
@@ -531,14 +523,6 @@ def test_retrain_in_memory_native_results_fail_closed_before_execution(
     assert caught.value.unsupported_capability == "dagml_full_retrain_source"
 
 
-def _forbid_legacy_runner(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(
-        importlib.import_module("nirs4all.api.predict"),
-        "PipelineRunner",
-        lambda *_args, **_kwargs: (_ for _ in ()).throw(AssertionError("legacy runner constructed")),
-    )
-
-
 def _record_core_replay(monkeypatch: pytest.MonkeyPatch, observed: dict[str, object]) -> None:
     """Replace Core's Package V2 replay of the one opened native container with a recording double."""
 
@@ -557,7 +541,7 @@ def test_predict_native_archive_is_explicit_and_never_constructs_a_legacy_runner
     archive = _native_archive(tmp_path, monkeypatch)
     observed: dict[str, object] = {}
     _record_core_replay(monkeypatch, observed)
-    _forbid_legacy_runner(monkeypatch)
+    forbid_pipeline_runner(monkeypatch)
 
     result = predict(
         model=archive,
@@ -596,12 +580,7 @@ def test_predict_native_refit_result_is_direct_and_never_constructs_a_legacy_run
         )()
 
     monkeypatch.setattr(result, "predict", native_predict)
-    predict_module = importlib.import_module("nirs4all.api.predict")
-    monkeypatch.setattr(
-        predict_module,
-        "PipelineRunner",
-        lambda *_args, **_kwargs: (_ for _ in ()).throw(AssertionError("legacy runner constructed")),
-    )
+    forbid_pipeline_runner(monkeypatch)
     prediction = predict(
         model=result,
         data={"X": np.asarray([[2.0]]), "sample_ids": ["p1"]},
@@ -625,12 +604,7 @@ def test_predict_native_run_result_is_direct_and_never_constructs_a_legacy_runne
             return np.asarray([[4.0]])
 
     result._native_estimator = Estimator()  # noqa: SLF001
-    predict_module = importlib.import_module("nirs4all.api.predict")
-    monkeypatch.setattr(
-        predict_module,
-        "PipelineRunner",
-        lambda *_args, **_kwargs: (_ for _ in ()).throw(AssertionError("legacy runner constructed")),
-    )
+    forbid_pipeline_runner(monkeypatch)
 
     prediction = predict(
         model=result,
@@ -649,12 +623,7 @@ def test_explain_native_run_result_refuses_before_constructing_a_legacy_runner(
 
     result = object.__new__(NativeMethodsRunResult)
     result.per_dataset = {}
-    explain_module = importlib.import_module("nirs4all.pipeline")
-    monkeypatch.setattr(
-        explain_module,
-        "PipelineRunner",
-        lambda *_args, **_kwargs: (_ for _ in ()).throw(AssertionError("legacy runner constructed")),
-    )
+    forbid_pipeline_runner(monkeypatch)
 
     with pytest.raises(ValueError, match="General explain requires a captured"):
         explain(model=result, data={"X": np.asarray([[2.0]])})

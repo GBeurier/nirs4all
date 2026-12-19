@@ -1,13 +1,31 @@
 """VIZ-10: installation smoke success requires the mandatory sklearn lane."""
 
 import builtins
+import subprocess
+import sys
 from importlib.metadata import PackageNotFoundError
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
 
 from nirs4all.cli import installation_test
+from tests._runner_guard import forbid_pipeline_runner
+
+
+def test_public_api_imports_without_pipeline_runner():
+    """Require the actual package under test to load without the historical runner."""
+    source = Path(installation_test.__file__).resolve().parents[2]
+    script = """
+import sys
+sys.path.insert(0, sys.argv[1])
+sys.modules["nirs4all.pipeline.runner"] = None
+import nirs4all
+for name in ("run", "predict", "session", "retrain", "explain", "generate"):
+    assert callable(getattr(nirs4all, name)), name
+"""
+    subprocess.run([sys.executable, "-IB", "-c", script, str(source)], check=True)
 
 
 @pytest.mark.parametrize('required_passes', [False, True])
@@ -48,6 +66,7 @@ def test_integration_never_counts_optional_skips_as_required_success(monkeypatch
 @pytest.mark.parametrize("failure", [None, "missing", "incompatible", "broken"])
 def test_installation_checks_active_wheel_requirements_and_bindings(monkeypatch, failure):
     """Check that the wheel's active requirements control the outcome."""
+    forbid_pipeline_runner(monkeypatch)
     requirements = ["nirs4all-core>=0.9,<0.10", "PyWavelets>=1.4", 'torch>=2.1; extra == "torch"']
     monkeypatch.setattr(installation_test, "check_dependency", lambda *args: (False, "Not installed"))
     monkeypatch.setattr(installation_test, "logger", MagicMock())

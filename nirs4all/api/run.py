@@ -24,7 +24,6 @@ import numpy as np
 from nirs4all.data import DatasetConfigs
 from nirs4all.data.dataset import SpectroDataset
 from nirs4all.pipeline import PipelineConfigs
-from nirs4all.pipeline import PipelineRunner as PipelineRunner
 from nirs4all.pipeline.engine import (
     resolve_engine,
 )
@@ -241,8 +240,7 @@ def _run_strict_product(
     This private boundary deliberately does not extend the frozen public
     :func:`run` signature.  Studio passes its closed request here so direct,
     ambient, dual-oracle, and fallback legacy paths are rejected before
-    :func:`run` can prepare a session, inspect inputs, write results, or build
-    a :class:`~nirs4all.pipeline.PipelineRunner`.
+    :func:`run` can prepare a session, inspect inputs or write results.
 
     Raises:
         ExecutionProfileError: If the request could execute legacy code.
@@ -280,14 +278,11 @@ def run(
     terminal_predict: Mapping[str, Any] | None = None,
     results_path: str | Path | None = None,
     allow_fallback: bool = False,
-    # All other PipelineRunner options
     **runner_kwargs: Any,
 ) -> "RunResult | TunedSingleEstimatorConformalResult":
     """Execute a training pipeline on a dataset.
 
     This is the primary entry point for training ML pipelines on NIRS data.
-    It provides a simpler interface than creating PipelineRunner and config
-    objects directly.
 
     Args:
         pipeline: Pipeline definition. Can be:
@@ -640,7 +635,7 @@ def run(
     # Keep main's published extended Methods lane alongside the V1 Core-archive minimum. The latter
     # remains the default for plain portable PLS requests; only capabilities it does not represent
     # (nested PLS→Ridge, controller-owned tuning/calibration, terminal predict, native sessions) enter
-    # the richer lane. Both paths are strict and callback-free, and neither can reach PipelineRunner.
+    # the richer lane. Both paths are strict and callback-free.
     from .native_session import NativeMethodsSession
 
     native_methods_session = isinstance(session, NativeMethodsSession)

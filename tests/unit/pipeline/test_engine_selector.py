@@ -18,6 +18,7 @@ from nirs4all.pipeline.engine import (
     ExecutionProfileError,
     resolve_engine,
 )
+from tests._runner_guard import forbid_pipeline_runner
 
 
 def test_defaults_to_native(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -118,15 +119,11 @@ def test_portable_run_and_session_select_native_without_pipeline_runner(
     sentinel = object()
     calls: list[tuple[object, object, object]] = []
 
-    class LegacyPathReached:
-        def __init__(self, *_args: object, **_kwargs: object) -> None:
-            raise AssertionError("default native run constructed PipelineRunner")
-
     def native_run(pipeline: object, dataset: object, **kwargs: object) -> object:
         calls.append((pipeline, dataset, kwargs.get("session")))
         return sentinel
 
-    monkeypatch.setattr(run_module, "PipelineRunner", LegacyPathReached)
+    forbid_pipeline_runner(monkeypatch)
     monkeypatch.setattr(native_module, "run_native_methods_archive", native_run)
 
     from sklearn.cross_decomposition import PLSRegression
@@ -149,11 +146,7 @@ def test_explicit_native_refuses_unsupported_shape_without_pipeline_runner(
 ) -> None:
     run_module = importlib.import_module("nirs4all.api.run")
 
-    class LegacyPathReached:
-        def __init__(self, *_args: object, **_kwargs: object) -> None:
-            raise AssertionError("unsupported native run constructed PipelineRunner")
-
-    monkeypatch.setattr(run_module, "PipelineRunner", LegacyPathReached)
+    forbid_pipeline_runner(monkeypatch)
     with pytest.raises(TypeError, match="requires a list pipeline"):
         run_module.run({"legacy": "shape"}, object(), engine="native")
 
@@ -164,11 +157,7 @@ def test_predict_defaults_to_core_v2_and_legacy_archive_refuses_without_runner(
     predict_module = importlib.import_module("nirs4all.api.predict")
     replay_module = importlib.import_module("nirs4all.pipeline.dagml.core_archive_replay")
 
-    class LegacyPathReached:
-        def __init__(self, *_args: object, **_kwargs: object) -> None:
-            raise AssertionError("default native prediction constructed PipelineRunner")
-
-    monkeypatch.setattr(predict_module, "PipelineRunner", LegacyPathReached)
+    forbid_pipeline_runner(monkeypatch)
     native_source = N4aSource(Path("portable.n4a"), "native", None, 2, object())
     monkeypatch.setattr(predict_module, "open_n4a_source", lambda _path: native_source)
     monkeypatch.setattr(

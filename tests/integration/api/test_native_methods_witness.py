@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import importlib
 import json
 import os
 from importlib.metadata import requires, version
@@ -24,6 +23,7 @@ from nirs4all.pipeline.dagml.native_archive_replay import (
     validate_methods_archive_v2,
 )
 from nirs4all.pipeline.dagml.native_client import DagMLNativeCoverageError
+from tests._runner_guard import forbid_pipeline_runner
 
 _REQUIRE_N4M = os.environ.get("NIRS4ALL_REQUIRE_N4M") == "1"
 
@@ -181,9 +181,6 @@ def test_installed_terminal_predict_is_callback_free_and_archives_without_a_rece
                 },
             )
 
-    def legacy_runner_reached(*_args: object, **_kwargs: object) -> object:
-        raise AssertionError("strict terminal prediction constructed a legacy PipelineRunner")
-
     def generic_methods_training_reached(*_args: object, **_kwargs: object) -> object:
         raise AssertionError("strict terminal prediction selected generic Methods training")
 
@@ -196,8 +193,7 @@ def test_installed_terminal_predict_is_callback_free_and_archives_without_a_rece
         assert "op_callback" not in kwargs
         return native_terminal_predict(*args, **kwargs)
 
-    run_module = importlib.import_module("nirs4all.api.run")
-    monkeypatch.setattr(run_module, "PipelineRunner", legacy_runner_reached)
+    forbid_pipeline_runner(monkeypatch)
     monkeypatch.setattr(
         native_training.DagMLNativeClient,
         "execute_methods_training",

@@ -26,6 +26,7 @@ from nirs4all.api.native_archive_training import (
 from nirs4all.api.session import Session, SessionClosedError
 from nirs4all.operators.transforms import SavitzkyGolay, StandardNormalVariate
 from nirs4all.pipeline.dagml.core_archive_replay import CoreArchiveReplayError
+from tests._runner_guard import forbid_pipeline_runner
 
 _REQUIRE_ENV = "NIRS4ALL_REQUIRE_NATIVE_ARCHIVE_V2"
 _LIBRARY_ENV = "NIRS4ALL_CORE_LIVE_METHODS_LIBRARY"
@@ -83,10 +84,6 @@ def test_native_archive_training_refuses_a_missing_runtime_before_pipeline_runne
     native_module = importlib.import_module("nirs4all.api.native_archive_training")
     run_module = importlib.import_module("nirs4all.api.run")
 
-    class LegacyPathReached:
-        def __init__(self, *_args: object, **_kwargs: object) -> None:
-            raise AssertionError("native preflight constructed PipelineRunner")
-
     real_import = native_module.importlib.import_module
 
     def unavailable(name: str, package: str | None = None) -> object:
@@ -94,7 +91,7 @@ def test_native_archive_training_refuses_a_missing_runtime_before_pipeline_runne
             raise ModuleNotFoundError(name)
         return real_import(name, package)
 
-    monkeypatch.setattr(run_module, "PipelineRunner", LegacyPathReached)
+    forbid_pipeline_runner(monkeypatch)
     monkeypatch.setattr(native_module.importlib, "import_module", unavailable)
     with pytest.raises(NativeArchiveTrainingError, match="matching dag-ml and nirs4all-core"):
         run_module.run(_pipeline(), _dataset())
@@ -107,11 +104,7 @@ def test_native_archive_training_lowers_defaults_and_refuses_unsupported_pipelin
     run_module = importlib.import_module("nirs4all.api.run")
     lowerer = importlib.import_module("nirs4all.pipeline.dagml.raw_training_lowerer")
 
-    class LegacyPathReached:
-        def __init__(self, *_args: object, **_kwargs: object) -> None:
-            raise AssertionError("unsupported native preprocessing constructed PipelineRunner")
-
-    monkeypatch.setattr(run_module, "PipelineRunner", LegacyPathReached)
+    forbid_pipeline_runner(monkeypatch)
     monkeypatch.setattr(native_module, "_require_archive_runtime", lambda: (object(), object()))
     monkeypatch.setattr(native_module, "_resolve_methods_library_path", lambda _path: "/opt/lib/libn4m.so")
 
@@ -165,13 +158,9 @@ def test_native_archive_training_refuses_closed_session_before_runtime_or_runner
     native_module = importlib.import_module("nirs4all.api.native_archive_training")
     run_module = importlib.import_module("nirs4all.api.run")
 
-    class LegacyPathReached:
-        def __init__(self, *_args: object, **_kwargs: object) -> None:
-            raise AssertionError("closed native Session constructed PipelineRunner")
-
     session = Session()
     session.close()
-    monkeypatch.setattr(run_module, "PipelineRunner", LegacyPathReached)
+    forbid_pipeline_runner(monkeypatch)
     monkeypatch.setattr(
         native_module,
         "_require_archive_runtime",
@@ -196,10 +185,6 @@ def test_native_archive_training_adopts_the_result_without_pipeline_runner(
 ) -> None:
     native_module = importlib.import_module("nirs4all.api.native_archive_training")
     run_module = importlib.import_module("nirs4all.api.run")
-
-    class LegacyPathReached:
-        def __init__(self, *_args: object, **_kwargs: object) -> None:
-            raise AssertionError("native Session adoption constructed PipelineRunner")
 
     prepared = type(
         "Prepared",
@@ -242,7 +227,7 @@ def test_native_archive_training_adopts_the_result_without_pipeline_runner(
     sentinel = object()
     adopted: list[tuple[object, object]] = []
     session = Session()
-    monkeypatch.setattr(run_module, "PipelineRunner", LegacyPathReached)
+    forbid_pipeline_runner(monkeypatch)
     monkeypatch.setattr(native_module, "_require_archive_runtime", lambda: (dag_ml, core))
     monkeypatch.setattr(native_module, "_resolve_methods_library_path", lambda _: "/opt/lib/libn4m.so")
     monkeypatch.setattr(native_module, "lower_raw_array_training_contracts", lambda *_args, **_kwargs: contracts)
@@ -325,19 +310,12 @@ def test_real_native_run_saves_and_replays_after_process_close(tmp_path: Path) -
     if not library_path.is_file():
         pytest.fail(f"{_LIBRARY_ENV} does not identify a file: {library_path}")
 
-    run_module = importlib.import_module("nirs4all.api.run")
-
-    class LegacyPathReached:
-        def __init__(self, *_args: object, **_kwargs: object) -> None:
-            raise AssertionError("native Archive V2 lifecycle constructed PipelineRunner")
-
     prediction_features = [[8.0, 5.0, 9.0, 14.0], [-1.0, 4.0, 2.0, 7.0]]
     prediction_ids = ["predict.z", "predict.a"]
     training_dataset = _multi_target_dataset()
     public_pipeline = _portable_roadmap_pipeline()
-    original_runner = getattr(run_module, "PipelineRunner")
-    setattr(run_module, "PipelineRunner", LegacyPathReached)
-    try:
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        forbid_pipeline_runner(monkeypatch)
         result = cast(
             NativeMethodsArchiveRunResult,
             nirs4all.run(
@@ -405,8 +383,6 @@ def test_real_native_run_saves_and_replays_after_process_close(tmp_path: Path) -
             rtol=0.0,
             atol=0.0,
         )
-    finally:
-        setattr(run_module, "PipelineRunner", original_runner)
 
     revalidation_archive = tmp_path / "native-methods-v2-revalidation.n4a"
     shutil.copyfile(archive_path, revalidation_archive)
@@ -431,19 +407,11 @@ def test_real_native_run_saves_and_replays_after_process_close(tmp_path: Path) -
 
     child = textwrap.dedent(
         """
-        import importlib
         import json
         import os
+        import sys
 
-        class LegacyPathReached:
-            def __init__(self, *_args, **_kwargs):
-                raise AssertionError("fresh Archive V2 replay constructed PipelineRunner")
-
-        run_module = importlib.import_module("nirs4all.api.run")
-        predict_module = importlib.import_module("nirs4all.api.predict")
-        run_module.PipelineRunner = LegacyPathReached
-        predict_module.PipelineRunner = LegacyPathReached
-
+        sys.modules["nirs4all.pipeline.runner"] = None
         import nirs4all
 
         data = {

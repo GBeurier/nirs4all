@@ -33,10 +33,6 @@ from nirs4all.config.cache_config import CacheConfig
 from nirs4all.data.predictions import Predictions
 from nirs4all.pipeline import PipelineRunner
 from nirs4all.pipeline.dagml.host_container import N4aSource, open_n4a_source
-from nirs4all.pipeline.engine import (
-    DualRunMismatchError,
-    DualRunUnsupported,
-)
 
 _DUAL_COMPATIBILITY_LEDGER_RESOURCE = "compatibility_ledger.json"
 _DUAL_MAX_LEDGER_BYTES = 256 * 1024
@@ -47,6 +43,22 @@ _DUAL_MAX_FOLDS = 20
 _DUAL_MAX_COMPONENTS = 64
 _DUAL_MAX_ITERATIONS = 1_000
 _DUAL_MAX_MISMATCHES = 256
+
+
+class DualRunUnsupported(NotImplementedError):
+    """The strict side-by-side oracle cannot prove support for a requested run.
+
+    Only the private regression oracle performs dual runs.
+    """
+
+
+class DualRunMismatchError(RuntimeError):
+    """The native and explicit legacy oracle legs disagreed."""
+
+    def __init__(self, report: Mapping[str, Any]) -> None:
+        self.report = dict(report)
+        mismatches = self.report.get("mismatches", [])
+        super().__init__(f"engine='dual' detected {len(mismatches)} native/legacy mismatch(es): {mismatches}")
 
 
 def _resolve_dual_tolerances() -> dict[str, dict[str, Any]]:
