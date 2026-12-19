@@ -38,6 +38,7 @@ def test_bad_parent_is_rejected_before_operator_fit(tmp_path, monkeypatch):
 
 def test_cancellation_stops_before_next_native_fit_and_preserves_parent(tmp_path, monkeypatch):
     import nirs4all
+    from nirs4all.pipeline.dagml.cancellation import DagRunCancelled
     from nirs4all.pipeline.storage.workspace_store import WorkspaceStore
 
     with WorkspaceStore(tmp_path) as store:
@@ -51,7 +52,7 @@ def test_cancellation_stops_before_next_native_fit_and_preserves_parent(tmp_path
 
     monkeypatch.setattr(Ridge, "fit", fit)
     X = np.arange(60, dtype=float).reshape(20, 3)
-    with pytest.raises(Exception, match="cancelled"):
+    with pytest.raises(DagRunCancelled, match="cancelled"):
         nirs4all.run(
             [KFold(n_splits=3), Ridge()], (X, X[:, 0]), workspace_path=tmp_path,
             store_run_id=parent, should_stop=lambda: bool(fitted),
@@ -63,6 +64,27 @@ def test_cancellation_stops_before_next_native_fit_and_preserves_parent(tmp_path
     fitted.clear()
     nirs4all.run([KFold(n_splits=2), Ridge()], (X, X[:, 0]), save_artifacts=False)
     assert len(fitted) == 3  # cancellation context was reset after the failed invocation
+
+
+@pytest.mark.parametrize("cancel", [True, False])
+def test_native_callback_preserves_only_typed_cancellation(tmp_path, monkeypatch, cancel):
+    from dag_ml import DagMlRuntimeError
+
+    import nirs4all
+    from nirs4all.pipeline.dagml.cancellation import DagRunCancelled
+
+    monkeypatch.setenv("N4A_DAGML_INPROCESS", "1")
+    error = (DagRunCancelled if cancel else ValueError)("DAG run cancelled by caller")
+
+    def fail_fit(*args, **kwargs):
+        raise error
+
+    monkeypatch.setattr(Ridge, "fit", fail_fit)
+    X = np.arange(60, dtype=float).reshape(20, 3)
+    with pytest.raises(DagRunCancelled if cancel else DagMlRuntimeError, match="cancelled") as raised:
+        nirs4all.run([KFold(2), Ridge()], (X, X[:, 0]), workspace_path=tmp_path)
+    if cancel:
+        assert raised.value is error
 
 
 def test_canonical_serialized_pipeline_preserves_splitter_and_scientific_output():

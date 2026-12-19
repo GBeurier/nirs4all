@@ -32,6 +32,7 @@ from typing import Any
 
 from nirs4all.pipeline.dagml_bridge import controller_manifests, named_model_input_spec
 
+from .cancellation import DagRunCancelled
 from .diagram_trace import active_diagram_trace
 from .identity import mint_identity
 from .node_runner import clear_cv_weight_transfers, run_node
@@ -172,15 +173,23 @@ def run_cv_refit_bundle(
     if diagram is not None:
         diagram.open(graph, dsl, envelope)
 
+    cancelled: DagRunCancelled | None = None
+
     def op_callback(task: dict[str, Any]) -> dict[str, Any]:
+        nonlocal cancelled
         if view_store is not None and task["node_plan"]["kind"] in {"model", "tuner", "transform"} and not task.get("data_view_receipts"):
             raise ValueError("generated model or transform task is missing native data-view receipts")
         generated_views = view_store.bind_task(task) if view_store is not None and task.get("data_view_receipts") else None
         node = nodes[task["node_plan"]["node_id"]]
         if observer is not None:
             observer.task(progress_bundle, progress_folds, task, node, completed=False)
-        result = run_node(task, resolver, nodes.__getitem__, store, edges, y_transform_node, sample_metadata, generated_views,
-                          graph_metadata=graph.get("metadata"))
+        try:
+            result = run_node(task, resolver, nodes.__getitem__, store, edges, y_transform_node, sample_metadata, generated_views,
+                              graph_metadata=graph.get("metadata"))
+        except DagRunCancelled as exc:
+            # The native bridge wraps Python callback failures in DagMlRuntimeError.
+            cancelled = exc
+            raise
         if observer is not None:
             observer.task(progress_bundle, progress_folds, task, node, completed=True)
         return result
@@ -198,6 +207,10 @@ def run_cv_refit_bundle(
     bridge_args += (view_store, root_seed)
     try:
         payload = json.loads(dag_ml_ext.run_cv_refit_in_process(*bridge_args))
+    except dag_ml_ext.DagMlRuntimeError:
+        if cancelled is not None:
+            raise cancelled from None
+        raise
     finally:
         clear_cv_weight_transfers(store)
     if view_store is not None:
