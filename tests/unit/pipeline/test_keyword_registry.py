@@ -63,8 +63,8 @@ _VALID_INVALIDATIONS = {
     "mode_dependent",
     "not_applicable",
 }
-_VALID_ENGINE_SUPPORT = {"supported", "partial", "planned", "unsupported", "legacy_fallback", "not_applicable"}
-EXPECTED_PUBLISHED_REGISTRY_SHA256 = "dd448a70cfe8c2d5493d3955ce884c48f08f7aa2c45f242df291e2d8a967ce06"
+_VALID_ENGINE_SUPPORT = {"supported", "partial", "planned", "unsupported", "not_applicable"}
+EXPECTED_PUBLISHED_REGISTRY_SHA256 = "3a235192bd6041018d42e0cebf3a23fe39c178a33c3c4bb6b1953b3499ddf343"
 
 
 def _entries_by_id() -> dict[str, KeywordEntry]:
@@ -76,7 +76,7 @@ def test_registry_document_has_versioned_stable_shape() -> None:
 
     assert registry["schema_id"] == KEYWORD_REGISTRY_SCHEMA_ID
     assert registry["schema_version"] == KEYWORD_REGISTRY_SCHEMA_VERSION == 1
-    assert registry["registry_version"] == KEYWORD_REGISTRY_VERSION == "1.0.3"
+    assert registry["registry_version"] == KEYWORD_REGISTRY_VERSION == "1.1.0"
     assert registry["scope"] == "lifecycle-v1"
     assert registry["entries"]
     assert public_get_keyword_registry() == registry
@@ -98,6 +98,7 @@ def test_registry_entries_have_unique_ids_and_valid_closed_fields() -> None:
         assert entry["invalidates_calibration"] in _VALID_INVALIDATIONS
         assert entry["summary"].strip()
         assert entry["docs_anchor"].strip()
+        assert set(entry["engine_support"]) <= {"dag-ml", "native", "optuna", "n4m"}
         assert set(entry["engine_support"].values()) <= _VALID_ENGINE_SUPPORT
         for alias in entry["aliases"]:
             assert set(alias) == {"kind", "name", "canonical", "mode"}
@@ -148,6 +149,21 @@ def test_keyword_registry_schema_validates_published_registry() -> None:
     assert json.loads(keyword_registry_schema_json(indent=None)) == schema
 
 
+@pytest.mark.parametrize("engine", ["legacy", "dual"])
+def test_retired_execution_backends_are_rejected_by_published_schemas(engine: str) -> None:
+    registry = get_keyword_registry()
+    entry = next(entry for entry in registry["entries"] if entry["id"] == "run.engine")
+    assert not jsonschema.Draft202012Validator(entry["value_schema"]).is_valid(engine)
+
+    entry["engine_support"][engine] = "supported"
+    assert not jsonschema.Draft202012Validator(get_keyword_registry_schema()).is_valid(registry)
+
+
+def test_published_schema_rejects_retired_fallback_support_state() -> None:
+    schema = get_keyword_registry_schema()["$defs"]["engine_support"]
+    assert not jsonschema.Draft202012Validator(schema).is_valid({"dag-ml": "legacy_fallback"})
+
+
 def test_supported_model_step_metadata_remains_reserved_without_driving_parser() -> None:
     entries = get_keyword_registry()["entries"]
     described_reserved_tokens = {entry["token"] for entry in entries if entry["surface"] == "pipeline_step" and entry["status"] == "supported"}
@@ -172,8 +188,8 @@ def test_tuning_continuation_and_training_parameter_scopes_are_unambiguous() -> 
     assert dag_hpo["status"] == "partial"
     assert dag_hpo["engine_support"]["dag-ml"] == "partial"
     assert continuation["canonical_term"] == "continuation_training"
-    assert continuation["status"] == "partial"
-    assert continuation["engine_support"] == {"legacy": "partial", "dag-ml": "unsupported"}
+    assert continuation["status"] == "planned"
+    assert continuation["engine_support"] == {"dag-ml": "unsupported", "native": "unsupported"}
     assert trial_params["lifecycle_stage"] == "trial_fit"
     assert training_params["lifecycle_stage"] == "fit"
     assert refit_params["lifecycle_stage"] == "refit"
@@ -190,8 +206,8 @@ def test_execution_engine_and_optimizer_engines_are_distinct() -> None:
     assert execution_engine["engine_support"]["dag-ml"] == "partial"
     assert local_driver["canonical_term"] == "hpo_or_generation_driver"
     assert dag_optimizer["canonical_term"] == "optimizer_engine"
-    assert execution_engine["value_schema"]["enum"] == [None, "legacy", "dag-ml", "native", "dual"]
-    assert execution_engine["engine_support"]["dual"] == "partial"
+    assert execution_engine["value_schema"]["enum"] == [None, "dag-ml", "native"]
+    assert execution_engine["engine_support"]["native"] == "partial"
     assert local_driver["value_schema"]["enum"] == ["optuna", "n4m", "dag-ml", "grid"]
     assert local_driver["status"] == "partial"
     assert local_driver["engine_support"]["n4m"] == "partial"
@@ -380,8 +396,8 @@ def test_partial_hpo_behaviors_and_dag_training_limits_are_not_overclaimed() -> 
     entries = _entries_by_id()
 
     assert entries["pipeline.step.finetune_params"]["engine_support"]["dag-ml"] == "partial"
-    assert "deterministic model_params grids/ranges" in entries["pipeline.step.finetune_params"]["summary"]
-    assert "scoped host Optuna" in entries["pipeline.step.finetune_params"]["summary"]
+    assert "deterministic model_params grids and ranges" in entries["pipeline.step.finetune_params"]["summary"]
+    assert "scoped host Optuna and n4m" in entries["pipeline.step.finetune_params"]["summary"]
     assert entries["pipeline.step.finetune_params.n_trials"]["engine_support"]["dag-ml"] == "partial"
     assert entries["pipeline.step.finetune_params.pruner"]["engine_support"]["dag-ml"] == "unsupported"
     assert entries["pipeline.step.finetune_params.approach"]["engine_support"]["dag-ml"] == "partial"
@@ -513,7 +529,7 @@ def test_planned_conformal_v1_uses_physical_samples_and_multi_coverage_sugar() -
     assert coverage_shapes[1]["uniqueItems"] is True
     assert entries["calibrate.coverage"]["invalidates_calibration"] == "extends_existing"
     assert entries["calibrate.group_by"]["status"] == "partial"
-    assert entries["calibrate.group_by"]["engine_support"] == {"dag-ml": "partial", "legacy": "unsupported"}
+    assert entries["calibrate.group_by"]["engine_support"] == {"dag-ml": "partial"}
     assert "prediction_groups or prediction_metadata" in entries["calibrate.group_by"]["summary"]
     assert "Unseen or missing prediction groups fail closed" in entries["calibrate.group_by"]["summary"]
     assert entries["calibrate.prediction_groups"]["status"] == "partial"
@@ -523,11 +539,11 @@ def test_planned_conformal_v1_uses_physical_samples_and_multi_coverage_sugar() -
     assert "non-'group' calibrate.group_by keys" in entries["calibrate.prediction_metadata"]["summary"]
     assert entries["calibrate.multi_target"]["status"] == "partial"
     assert entries["calibrate.multi_target"]["value_schema"]["enum"] == ["marginal", "joint_max"]
-    assert entries["calibrate.multi_target"]["engine_support"] == {"dag-ml": "partial", "legacy": "unsupported"}
+    assert entries["calibrate.multi_target"]["engine_support"] == {"dag-ml": "partial"}
     assert "two-dimensional y_true/y_pred arrays" in entries["calibrate.multi_target"]["summary"]
     assert "max(abs residual) across targets" in entries["calibrate.multi_target"]["summary"]
     assert entries["predict.coverage"]["status"] == "partial"
-    assert entries["predict.coverage"]["engine_support"] == {"dag-ml": "partial", "legacy": "unsupported"}
+    assert entries["predict.coverage"]["engine_support"] == {"dag-ml": "partial"}
     assert entries["predict.coverage"]["invalidates_calibration"] == "not_applicable"
     predict_coverage_shapes = entries["predict.coverage"]["value_schema"]["oneOf"]
     assert predict_coverage_shapes[0]["type"] == "number"
@@ -540,7 +556,7 @@ def test_planned_conformal_v1_uses_physical_samples_and_multi_coverage_sugar() -
     assert entries["predict.all_predictions"]["value_schema"] == {"type": "boolean"}
     assert entries["predict.all_predictions"]["changes"] == ["prediction_entries"]
     assert entries["predict.all_predictions"]["invalidates_calibration"] == "not_applicable"
-    assert entries["predict.all_predictions"]["engine_support"] == {"legacy": "supported", "dag-ml": "partial"}
+    assert entries["predict.all_predictions"]["engine_support"] == {"dag-ml": "partial"}
     assert "all_predictions=True remains fail-closed" in entries["predict.all_predictions"]["summary"]
     calibration_selector_schema = entries["calibrate.calibration_data.selector"]["value_schema"]
     assert calibration_selector_schema["$ref"] == "#/$defs/json_native_mapping"
@@ -558,7 +574,7 @@ def test_planned_conformal_v1_uses_physical_samples_and_multi_coverage_sugar() -
         "workspace_prediction_id",
     ]
     assert entries["predict.save_to_workspace"]["invalidates_calibration"] == "not_applicable"
-    assert entries["predict.save_to_workspace"]["engine_support"] == {"legacy": "supported", "dag-ml": "partial"}
+    assert entries["predict.save_to_workspace"]["engine_support"] == {"dag-ml": "partial"}
     assert "does not persist conformal artifacts" in entries["predict.save_to_workspace"]["summary"]
     assert entries["predict.workspace_metadata"]["changes"] == ["prediction_sample_metadata"]
     predict_workspace_metadata_schema = entries["predict.workspace_metadata"]["value_schema"]

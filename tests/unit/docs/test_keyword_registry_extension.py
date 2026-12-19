@@ -38,8 +38,10 @@ def test_keyword_registry_extension_writes_static_json_artifact(tmp_path) -> Non
     tuning_summary_schema = json.loads((tmp_path / "html" / "_static" / "tuning-summary.schema.json").read_text(encoding="utf-8"))
     assert payload["schema_id"] == "https://nirs4all.org/schemas/keyword-effects/v1"
     assert any(entry["id"] == "robustness.scenarios.kind" for entry in payload["entries"])
-    assert hashlib.sha256(raw_payload.encode("utf-8")).hexdigest() == "dd448a70cfe8c2d5493d3955ce884c48f08f7aa2c45f242df291e2d8a967ce06"
+    assert hashlib.sha256(raw_payload.encode("utf-8")).hexdigest() == "3a235192bd6041018d42e0cebf3a23fe39c178a33c3c4bb6b1953b3499ddf343"
     entries = {entry["id"]: entry for entry in payload["entries"]}
+    assert entries["run.engine"]["value_schema"]["enum"] == [None, "dag-ml", "native"]
+    assert schema["$defs"]["engine_support"]["propertyNames"]["enum"] == ["dag-ml", "native", "optuna", "n4m"]
     refit_params = entries["pipeline.step.refit_params"]
     assert refit_params["engine_support"]["dag-ml"] == "partial"
     assert "exact {'use_all_partitions': True} PLSRegression no-op" in refit_params["summary"]

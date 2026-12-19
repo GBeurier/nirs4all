@@ -36,11 +36,9 @@ Statuses are contractual:
   proven for every relevant model or engine;
 - **planned** means the syntax is reserved for the roadmap and is not executable.
 
-In the generated `Engine support` column, `legacy`, `dag-ml`, `native`, and `dual` name
-execution backends; `optuna` and `n4m` name optimizer engines. An entry can list
-both namespaces when the effect crosses that boundary. `legacy fallback` means
-that selecting DAG-ML currently delegates the supported shape to the legacy
-runtime instead of executing the feature natively.
+In the generated `Engine support` column, `dag-ml` and `native` name execution
+backends. `optuna` and `n4m` name optimizer engines. An entry can list both
+kinds of engine when a feature involves both execution and optimization.
 
 ```{keyword-effects}
 ```
@@ -173,7 +171,9 @@ This model-local API is separate from the full multimodal `tuning` API.
 
 The same token has two independent scopes:
 
-- `run(engine="dag-ml" | "native")` selects the **pipeline execution backend**;
+- `run(engine="dag-ml" | "native")` selects the **pipeline execution backend**.
+  With `engine=None`, the SDK uses `N4A_ENGINE` when set or selects a profile
+  from the input contract.
 - `finetune_params["engine"]` selects the **model-local HPO/generation
   driver**:
   - `"optuna"` or `"n4m"` request adaptive optimization;
@@ -1273,12 +1273,10 @@ calibration and Studio forms remain planned lanes for native training.
 (continuation-training-retrain-finetune)=
 ### Continuation training: `retrain(mode="finetune")`
 
-This public mode requests continuation from an existing predictor's weights; it
-never requests HPO. Its current registry status is **partial**: the legacy API
-accepts the mode, but continuation of the original weights is not yet proven
-uniformly across model families. DAG-ML retraining does not support it yet.
+The registry reserves this mode for continuation from an existing predictor's
+weights. Its status is **planned**. The current DAG-ML and native retraining
+profiles refuse it. Model-local HPO fits a new estimator.
 
-Do not present a successful prediction as evidence that weights were resumed.
 Capability tests must demonstrate that the starting weights were loaded and
 updated before this status becomes `supported`.
 
