@@ -15,8 +15,8 @@ from sklearn.preprocessing import MinMaxScaler, StandardScaler
 
 from nirs4all.data.dataset import SpectroDataset
 from nirs4all.pipeline.config.pipeline_config import PipelineConfigs
-from nirs4all.pipeline.runner import PipelineRunner
 from nirs4all.utils.memory import format_bytes, get_process_rss_mb
+from tests._legacy_runner import PipelineRunner
 
 pytestmark = [pytest.mark.stress, pytest.mark.sklearn]
 

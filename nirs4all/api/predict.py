@@ -695,51 +695,6 @@ def _extract_prediction_sample_ids(data: DataSpec) -> Any:
     raise ValueError("conformal bundle prediction requires explicit physical sample ids: pass data={'X': X_new, 'sample_ids': [...]} or data={'y_pred': ..., 'sample_ids': [...]}")
 
 
-def _predict_from_chain(
-    chain_id: str,
-    data: DataSpec,
-    workspace_path: str | Path | None,
-    session: Session | None,
-    verbose: int,
-    **runner_kwargs: Any,
-) -> PredictResult:
-    """Replay a stored chain on new data via WorkspaceStore."""
-    from nirs4all.pipeline.storage.chain_replay import replay_chain
-    from nirs4all.pipeline.storage.workspace_store import WorkspaceStore
-
-    # Resolve workspace path
-    if session is not None:
-        ws_path = session.runner.workspace_path
-    elif workspace_path is not None:
-        ws_path = Path(workspace_path)
-    else:
-        ws_path = Path("workspace")
-
-    # Get X from data
-    X = _extract_X(data)
-
-    # Open store, replay, and fetch chain metadata in one session
-    store = WorkspaceStore(ws_path)
-    try:
-        y_pred = replay_chain(store, chain_id=chain_id, X=X)
-        chain_info = store.get_chain(chain_id)
-        model_name = chain_info.get("model_class", "") if chain_info else ""
-        relation_replay_manifest = chain_info.get("relation_replay_manifest") if isinstance(chain_info, Mapping) else None
-    finally:
-        store.close()
-
-    metadata: dict[str, Any] = {"chain_id": chain_id}
-    if isinstance(relation_replay_manifest, Mapping):
-        metadata["relation_replay_manifest"] = dict(relation_replay_manifest)
-
-    return PredictResult(
-        y_pred=y_pred,
-        metadata=metadata,
-        model_name=model_name,
-        preprocessing_steps=[],
-    )
-
-
 def _extract_X(data: DataSpec) -> np.ndarray:
     """Extract feature matrix X from various data formats.
 

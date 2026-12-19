@@ -18,7 +18,7 @@ from sklearn.preprocessing import StandardScaler
 from nirs4all.data.config import DatasetConfigs
 from nirs4all.data.dataset import SpectroDataset
 from nirs4all.pipeline.config.pipeline_config import PipelineConfigs
-from nirs4all.pipeline.runner import PipelineRunner
+from tests._legacy_runner import PipelineRunner
 
 
 @pytest.fixture

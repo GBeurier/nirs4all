@@ -13,6 +13,8 @@ import pytest
 from sklearn.model_selection import KFold, ShuffleSplit
 from sklearn.preprocessing import FunctionTransformer
 
+from tests._runner_guard import forbid_pipeline_runner
+
 roles = pytest.importorskip("n4m.roles")
 methods = pytest.importorskip("nirs4all_core.methods")
 if not hasattr(methods, "run_cv_refit_methods_in_process"):
@@ -187,7 +189,6 @@ def test_mixed_edges_fit_and_replay_once_per_controller(spectra, monkeypatch, tm
     from sklearn.pipeline import make_pipeline
     from sklearn.preprocessing import StandardScaler
 
-    from nirs4all.pipeline import PipelineRunner
     from nirs4all.pipeline.dagml import in_process_runner
 
     callback = in_process_runner.run_node
@@ -198,7 +199,7 @@ def test_mixed_edges_fit_and_replay_once_per_controller(spectra, monkeypatch, tm
         return callback(task, *args, **kwargs)
 
     monkeypatch.setattr(in_process_runner, "run_node", count)
-    monkeypatch.setattr(PipelineRunner, "__init__", lambda *_a, **_k: pytest.fail("legacy runner"))
+    forbid_pipeline_runner(monkeypatch)
     X, y, *_ = spectra
 
     def operations():
@@ -284,7 +285,6 @@ def test_mixed_torch_model_receives_selected_columns(spectra, monkeypatch):
     torch = pytest.importorskip("torch")
     from sklearn.preprocessing import StandardScaler
 
-    from nirs4all.pipeline import PipelineRunner
     from nirs4all.pipeline.dagml import in_process_runner
 
     callback = in_process_runner.run_node
@@ -295,7 +295,7 @@ def test_mixed_torch_model_receives_selected_columns(spectra, monkeypatch):
         return callback(task, *args, **kwargs)
 
     monkeypatch.setattr(in_process_runner, "run_node", count)
-    monkeypatch.setattr(PipelineRunner, "__init__", lambda *_a, **_k: pytest.fail("legacy runner"))
+    forbid_pipeline_runner(monkeypatch)
     X, y, *_ = spectra
     model = torch.nn.Sequential(torch.nn.Linear(8, 1))
     result = run(
@@ -329,13 +329,12 @@ def test_methods_metadata_projects_onto_each_fold(spectra, monkeypatch):
 def test_catalog_session_public_prediction_and_fresh_fit(spectra, monkeypatch):
     from nirs4all_io import Dataset, MultimodalDataset, TensorSource
 
-    from nirs4all.pipeline import PipelineRunner
     from nirs4all.pipeline.dagml import in_process_runner, node_runner
 
     def forbidden(*args, **kwargs):
         pytest.fail("pure Methods operation entered Python execution")
 
-    monkeypatch.setattr(PipelineRunner, "__init__", forbidden)
+    forbid_pipeline_runner(monkeypatch)
     for module in (node_runner, in_process_runner):
         monkeypatch.setattr(module, "run_node", forbidden)
     x, y, *_ = spectra
@@ -506,8 +505,6 @@ def test_captured_pipeline_retrains_without_fitting_methods_in_python(spectra, m
     from sklearn.linear_model import Ridge
     from sklearn.preprocessing import StandardScaler
 
-    from nirs4all.pipeline import PipelineRunner
-
     x, y, *_ = spectra
     model = Ridge() if host else roles.CPPLS(n_components=3)
     steps = [roles.SNV(), StandardScaler(), roles.VarianceFilter(top_k=8)]
@@ -517,7 +514,7 @@ def test_captured_pipeline_retrains_without_fitting_methods_in_python(spectra, m
     def forbidden(*args, **kwargs):
         pytest.fail("captured Methods operator fitted in Python")
 
-    monkeypatch.setattr(PipelineRunner, "__init__", forbidden)
+    forbid_pipeline_runner(monkeypatch)
     for cls in (roles.SNV, roles.CPPLS, roles.VarianceFilter):
         monkeypatch.setattr(cls, "fit", forbidden)
     refit = nirs4all.retrain(archive, (x, -y), engine="dag-ml", verbose=0, save_artifacts=False)

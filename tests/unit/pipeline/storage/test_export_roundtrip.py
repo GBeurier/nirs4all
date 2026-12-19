@@ -11,8 +11,9 @@ from unittest.mock import MagicMock, patch
 import numpy as np
 import pytest
 
-from nirs4all.api.predict import _extract_X, _predict_from_chain, predict
+from nirs4all.api.predict import _extract_X, predict
 from nirs4all.api.result import PredictResult
+from tests._legacy_oracle import _predict_from_chain
 
 
 class TestExtractX:

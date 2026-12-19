@@ -13,10 +13,6 @@ from typing import TYPE_CHECKING, Any, Optional, Union, cast
 import numpy as np
 
 from nirs4all.core.logging import get_logger
-
-if TYPE_CHECKING:
-    from nirs4all.pipeline.bundle import BundleLoader
-    from nirs4all.pipeline.runner import PipelineRunner
 from nirs4all.data.config import DatasetConfigs
 from nirs4all.data.dataset import SpectroDataset
 from nirs4all.data.predictions import Predictions
@@ -25,6 +21,17 @@ from nirs4all.pipeline.config.context import DataSelector, ExecutionContext, Loa
 from nirs4all.pipeline.execution.builder import ExecutorBuilder
 from nirs4all.pipeline.explain_lineage import derive_relation_explain_lineage
 from nirs4all.pipeline.storage.artifacts.artifact_loader import ArtifactLoader
+
+if TYPE_CHECKING:
+    from typing import Protocol
+
+    from nirs4all.pipeline.bundle import BundleLoader
+    from nirs4all.pipeline.predictor import _ReplayHost
+
+    class _ExplanationHost(_ReplayHost, Protocol):
+        save_artifacts: bool
+        _capture_model: bool
+
 
 logger = get_logger(__name__)
 
@@ -36,7 +43,7 @@ class Explainer:
     and generating SHAP explanations with visualizations.
 
     Attributes:
-        runner: Parent PipelineRunner instance.
+        runner: Execution host for model capture and explanation.
         pipeline_uid: Unique identifier for the pipeline.
         artifact_loader: Loader for trained model artifacts.
         config_path: Path to the pipeline configuration.
@@ -44,11 +51,11 @@ class Explainer:
         captured_model: Tuple of (model, controller) captured during replay.
     """
 
-    def __init__(self, runner: "PipelineRunner"):
+    def __init__(self, runner: "_ExplanationHost"):
         """Initialize explainer.
 
         Args:
-            runner: Parent PipelineRunner instance.
+            runner: Execution host for model capture and explanation.
         """
         self.runner = runner
         self.pipeline_uid: str | None = None

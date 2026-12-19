@@ -849,7 +849,7 @@ class TestRunnerRefitParameter:
         """PipelineRunner.run() accepts refit parameter."""
         import inspect
 
-        from nirs4all.pipeline.runner import PipelineRunner
+        from tests._legacy_runner import PipelineRunner
 
         sig = inspect.signature(PipelineRunner.run)
         assert "refit" in sig.parameters
@@ -858,7 +858,7 @@ class TestRunnerRefitParameter:
         """PipelineRunner.run() defaults refit to True."""
         import inspect
 
-        from nirs4all.pipeline.runner import PipelineRunner
+        from tests._legacy_runner import PipelineRunner
 
         sig = inspect.signature(PipelineRunner.run)
         assert sig.parameters["refit"].default is True

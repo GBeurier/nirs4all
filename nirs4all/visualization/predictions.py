@@ -86,8 +86,9 @@ class PredictionAnalyzer:
         >>> print(analyzer.get_cache_stats())
         >>>
         >>> # Reuse one aggregation mode across plots when desired
-        >>> runner = PipelineRunner()
-        >>> predictions, _ = runner.run(pipeline, DatasetConfigs({"train_x": path, "aggregate": "sample_id"}))
+        >>> import nirs4all
+        >>> result = nirs4all.run(pipeline, DatasetConfigs({"train_x": path, "aggregate": "sample_id"}))
+        >>> predictions = result.predictions
         >>> analyzer = PredictionAnalyzer(predictions, default_aggregate=True)
         >>> fig = analyzer.plot_top_k(k=5)  # Aggregated by the repetition column
         >>> saver = PredictionAnalyzer(predictions, output_dir="workspace/figures")

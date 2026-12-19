@@ -175,14 +175,14 @@ class TestPipelineRunnerLastAggregate:
 
     def test_last_aggregate_none_before_run(self):
         """Test that last_aggregate is None before any run."""
-        from nirs4all.pipeline import PipelineRunner
+        from tests._legacy_runner import PipelineRunner
 
         runner = PipelineRunner(save_artifacts=False, save_charts=False, verbose=0)
         assert runner.last_aggregate is None
 
     def test_last_aggregate_none_when_not_set(self):
         """Test that last_aggregate is None when dataset has no aggregate."""
-        from nirs4all.pipeline import PipelineRunner
+        from tests._legacy_runner import PipelineRunner
 
         runner = PipelineRunner(save_artifacts=False, save_charts=False, verbose=0)
         # Before running, _last_aggregate_column should be None

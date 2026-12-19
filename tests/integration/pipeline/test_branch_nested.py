@@ -19,7 +19,7 @@ from sklearn.preprocessing import MinMaxScaler, StandardScaler
 from nirs4all.data.dataset import SpectroDataset
 from nirs4all.pipeline.config.pipeline_config import PipelineConfigs
 from nirs4all.pipeline.execution.orchestrator import PipelineOrchestrator
-from nirs4all.pipeline.runner import PipelineRunner
+from tests._legacy_runner import PipelineRunner
 
 
 def create_test_dataset(n_samples: int = 96, n_features: int = 40) -> SpectroDataset:

@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import importlib
 import json
 import sys
 from types import SimpleNamespace
@@ -15,6 +14,7 @@ from nirs4all.pipeline.dagml.native_archive_replay import (
     NativeArchivePrediction,
     NativeArchiveReplayError,
 )
+from tests._runner_guard import forbid_pipeline_runner
 from tests.unit.api.test_core_archive_session import _open_native, _open_native_package
 
 
@@ -158,15 +158,6 @@ def _old_sdk_zip_bundle(tmp_path):
     return archive
 
 
-def _forbid_legacy_replay(monkeypatch: pytest.MonkeyPatch) -> None:
-    # ``nirs4all.api.predict`` as an attribute is the exported function, so resolve the module explicitly.
-    predict_module = importlib.import_module("nirs4all.api.predict")
-    monkeypatch.setattr(
-        "nirs4all.pipeline.PipelineRunner.__init__",
-        lambda **_kwargs: pytest.fail("an archive was reinterpreted by the legacy bundle lane"),
-    )
-
-
 @pytest.mark.parametrize("environment_value", ["native", " NATIVE "])
 def test_native_environment_selects_archive_prediction(
     monkeypatch: pytest.MonkeyPatch,
@@ -185,7 +176,7 @@ def test_native_environment_selects_archive_prediction(
 
     monkeypatch.setenv("N4A_ENGINE", environment_value)
     monkeypatch.setattr("nirs4all.pipeline.dagml.core_archive_replay.predict_core_methods_archive_v2", replay)
-    _forbid_legacy_replay(monkeypatch)
+    forbid_pipeline_runner(monkeypatch)
 
     result = predict(
         model=str(archive),
@@ -206,7 +197,7 @@ def test_native_environment_never_reinterprets_an_invalid_archive_as_legacy(
     from nirs4all.pipeline.dagml.core_archive_replay import CoreArchiveReplayError
 
     monkeypatch.setenv("N4A_ENGINE", "native")
-    _forbid_legacy_replay(monkeypatch)
+    forbid_pipeline_runner(monkeypatch)
 
     declared = _native_archive(tmp_path, monkeypatch)
     monkeypatch.setattr(
@@ -219,7 +210,7 @@ def test_native_environment_never_reinterprets_an_invalid_archive_as_legacy(
     # The installed Core, not a double, refuses a real old SDK ZIP bundle; no reader or converter exists for it.
     monkeypatch.undo()
     monkeypatch.setenv("N4A_ENGINE", "native")
-    _forbid_legacy_replay(monkeypatch)
+    forbid_pipeline_runner(monkeypatch)
     pytest.importorskip("nirs4all_core")
     with pytest.raises(ValueError, match="n4a unsupported format.*re-export it with the current nirs4all"):
         predict(model=str(_old_sdk_zip_bundle(tmp_path)), data={"X": np.asarray([[1.0]]), "sample_ids": ["p1"]})

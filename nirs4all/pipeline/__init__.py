@@ -74,7 +74,6 @@ if TYPE_CHECKING:
         get_metric_info,
         is_better_score,
     )
-    from .runner import PipelineRunner
     from .storage.library import PipelineLibrary
     from .trace import (
         ExecutionStep,
@@ -125,7 +124,6 @@ _LAZY_EXPORTS = {
     'generate_run_id': ('.run', 'generate_run_id'),
     'get_metric_info': ('.run', 'get_metric_info'),
     'is_better_score': ('.run', 'is_better_score'),
-    'PipelineRunner': ('.runner', 'PipelineRunner'),
     'PipelineLibrary': ('.storage.library', 'PipelineLibrary'),
     'ExecutionStep': ('.trace', 'ExecutionStep'),
     'ExecutionTrace': ('.trace', 'ExecutionTrace'),
@@ -152,7 +150,6 @@ def __dir__() -> list[str]:
 
 __all__ = [
     "PipelineConfigs",
-    "PipelineRunner",
     "Predictor",
     "Explainer",
     "KEYWORD_REGISTRY_SCHEMA_ID",

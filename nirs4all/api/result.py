@@ -34,12 +34,29 @@ import numpy as np
 from nirs4all.core.logging import get_logger
 
 if TYPE_CHECKING:
+    from typing import Protocol
+
     from nirs4all.api.robustness import RobustnessReport
     from nirs4all.data.predictions import Predictions
-    from nirs4all.pipeline import PipelineRunner
     from nirs4all.pipeline.dagml.tuning_contracts import TuningResult
     from nirs4all.pipeline.execution.refit.config_extractor import RefitConfig
     from nirs4all.pipeline.execution.refit.model_selector import PerModelSelection
+    from nirs4all.pipeline.storage.workspace_store import WorkspaceStore
+
+    class _WorkspaceResources(Protocol):
+        workspace_path: Path
+
+        def close(self) -> None: ...
+
+    class _ResultOwner(_WorkspaceResources, Protocol):
+        """Storage and export operations available while a result is attached."""
+
+        @property
+        def store(self) -> WorkspaceStore: ...
+
+        def export(self, *, source: dict[str, Any], output_path: str | Path, format: str) -> Path: ...
+        def export_model(self, *, source: dict[str, Any], output_path: str | Path, format: str | None, fold: int | None) -> Path: ...
+
 
 logger = get_logger(__name__)
 
@@ -1855,7 +1872,7 @@ class RunResult:
     """Result from nirs4all.run().
 
     Provides convenient access to predictions, best model, and artifacts.
-    Wraps the raw (predictions, per_dataset) tuple returned by PipelineRunner.run().
+    Collects predictions and per-dataset information from a completed run.
 
     Attributes:
         predictions: Predictions object containing all pipeline results.
@@ -1891,7 +1908,7 @@ class RunResult:
 
     predictions: Predictions
     per_dataset: dict[str, Any]
-    _runner: PipelineRunner | None = field(default=None, repr=False)
+    _runner: _ResultOwner | None = field(default=None, repr=False)
     _owns_runner: bool = field(default=True, repr=False)
     _workspace_path: Path | None = field(default=None, repr=False)
 

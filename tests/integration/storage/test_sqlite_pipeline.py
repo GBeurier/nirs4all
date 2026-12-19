@@ -22,9 +22,9 @@ from sklearn.model_selection import KFold
 from sklearn.preprocessing import MinMaxScaler, StandardScaler
 
 from nirs4all.pipeline.config.pipeline_config import PipelineConfigs
-from nirs4all.pipeline.runner import PipelineRunner
 from nirs4all.pipeline.storage.chain_builder import ChainBuilder
 from nirs4all.pipeline.storage.workspace_store import WorkspaceStore
+from tests._legacy_runner import PipelineRunner
 
 
 @pytest.fixture

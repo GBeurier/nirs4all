@@ -22,9 +22,6 @@ from typing import TYPE_CHECKING, Any, Optional, Union
 import numpy as np
 
 from nirs4all.core.logging import get_logger
-
-if TYPE_CHECKING:
-    from nirs4all.pipeline.runner import PipelineRunner
 from nirs4all.data.config import DatasetConfigs
 from nirs4all.data.dataset import SpectroDataset
 from nirs4all.data.predictions import Predictions
@@ -45,6 +42,19 @@ from nirs4all.pipeline.trace import (
     StepExecutionMode,
     TraceBasedExtractor,
 )
+
+if TYPE_CHECKING:
+    from typing import Protocol
+
+    from nirs4all.pipeline.predictor import _ExecutionHost
+
+    class _RetrainingHost(_ExecutionHost, Protocol):
+        random_state: int | None
+        save_artifacts: bool
+        plots_visible: bool
+
+        def run(self, *, pipeline: list[Any], dataset: DatasetConfigs, pipeline_name: str) -> tuple[Predictions, dict[str, Any]]: ...
+
 
 logger = get_logger(__name__)
 
@@ -316,15 +326,15 @@ class Retrainer:
         - finetune: Continue training existing model
 
     Attributes:
-        runner: Parent PipelineRunner instance
+        runner: Execution host for retraining
         resolver: Prediction resolver for loading sources
     """
 
-    def __init__(self, runner: 'PipelineRunner'):
+    def __init__(self, runner: '_RetrainingHost'):
         """Initialize retrainer.
 
         Args:
-            runner: Parent PipelineRunner instance
+            runner: Execution host for retraining
         """
         self.runner = runner
         self.resolver = PredictionResolver(

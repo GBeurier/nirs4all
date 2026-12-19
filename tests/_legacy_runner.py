@@ -1,10 +1,4 @@
-"""Pipeline runner - Main entry point for pipeline execution.
-
-This module provides the PipelineRunner class, which serves as the main interface
-for executing ML pipelines on spectroscopic datasets. It delegates execution to
-PipelineOrchestrator and provides prediction/explanation capabilities via
-Predictor and Explainer classes.
-"""
+"""Historical SDK execution for regression oracles only."""
 from __future__ import annotations
 
 import logging

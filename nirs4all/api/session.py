@@ -2,12 +2,11 @@
 Session context manager for nirs4all API.
 
 A Session maintains shared resources across multiple nirs4all operations,
-including a reusable PipelineRunner instance, consistent workspace paths,
-and shared logging configuration.
+including consistent workspace paths and shared logging configuration.
 
 Two usage patterns:
 
-1. Context manager for shared runner (resource reuse):
+1. Context manager for workspace and configuration reuse:
     >>> with nirs4all.session(verbose=2, save_artifacts=True) as s:
     ...     r1 = nirs4all.run(pipeline1, data1, session=s)
     ...     r2 = nirs4all.run(pipeline2, data2, session=s)
@@ -30,8 +29,9 @@ from typing import TYPE_CHECKING, Any, cast
 from nirs4all.pipeline.dagml.host_container import N4aSource, open_n4a_source
 
 if TYPE_CHECKING:
-    from nirs4all.api.result import PredictResult, RunResult
-    from nirs4all.pipeline import PipelineRunner
+    from typing import Never
+
+    from nirs4all.api.result import PredictResult, RunResult, _WorkspaceResources
     from nirs4all.pipeline.bundle import BundleLoader
     from nirs4all.pipeline.dagml.core_archive_replay import CoreArchiveValidation
 
@@ -182,7 +182,7 @@ class Session:
     A session can be used in two modes:
 
     1. **Resource sharing mode** (no pipeline):
-       Share a PipelineRunner across multiple nirs4all.run() calls.
+       Share workspace and configuration across multiple nirs4all.run() calls.
 
     2. **Stateful pipeline mode** (with pipeline):
        Manage a single pipeline's lifecycle: train, predict, save, load.
@@ -200,7 +200,6 @@ class Session:
         status: Current session status ('initialized', 'trained', 'error',
             or 'closed').
         is_trained: Whether the pipeline has been trained.
-        runner: The shared PipelineRunner instance.
         workspace_path: Path to the workspace directory.
 
     Example (resource sharing):
@@ -257,7 +256,7 @@ class Session:
             pipeline: Optional pipeline definition for stateful mode.
                 If provided, enables run(), predict(), save() methods.
             name: Name for the session/pipeline.
-            **runner_kwargs: Arguments to pass to PipelineRunner.
+            **runner_kwargs: Default execution and workspace options.
                 Common options: verbose, save_artifacts, workspace_path,
                 random_state, plots_visible, etc.
         """
@@ -265,7 +264,7 @@ class Session:
         self._pipeline = pipeline
         self._name = name or "Session"
         self._runner_kwargs = runner_kwargs
-        self._runner: PipelineRunner | None = None
+        self._runner: _WorkspaceResources | None = None
         self._status = "initialized"
         self._last_result: RunResult | None = None
         self._run_history: list[dict[str, Any]] = []
@@ -313,7 +312,7 @@ class Session:
         )
 
     @property
-    def runner(self) -> "PipelineRunner":
+    def runner(self) -> "Never":
         """The historical runner is unavailable on public sessions."""
         self._ensure_open()
         raise RuntimeError("PipelineRunner is retired. Use session.run() or session.predict().")
@@ -971,7 +970,7 @@ def session(
         s.close()
 
 
-def _relation_metadata_from_session_prediction(predictions: Any, runner: "PipelineRunner") -> dict[str, Any]:
+def _relation_metadata_from_session_prediction(predictions: Any, runner: object) -> dict[str, Any]:
     metadata: dict[str, Any] = {}
     if hasattr(predictions, "filter_predictions"):
         try:

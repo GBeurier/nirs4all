@@ -20,7 +20,7 @@ from sklearn.model_selection import ShuffleSplit
 from nirs4all.data.dataset import SpectroDataset
 from nirs4all.operators.transforms import StandardNormalVariate
 from nirs4all.pipeline.config.pipeline_config import PipelineConfigs
-from nirs4all.pipeline.runner import PipelineRunner
+from tests._legacy_runner import PipelineRunner
 
 # Mark all tests in this module as sklearn-only (no deep learning dependencies)
 pytestmark = pytest.mark.sklearn

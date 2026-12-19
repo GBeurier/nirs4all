@@ -61,11 +61,13 @@ def test_lazy_root_preserves_public_exports(tmp_path):
             module_name, attribute = nirs4all._LAZY_EXPORTS[name]
             expected = getattr(importlib.import_module(module_name, 'nirs4all'), attribute)
             assert getattr(nirs4all, name) is expected, name
-        from nirs4all import run, predict, PipelineRunner, CONTROLLER_REGISTRY
+        from nirs4all import run, predict, CONTROLLER_REGISTRY
         assert run is nirs4all.run and predict is nirs4all.predict
-        assert PipelineRunner is nirs4all.PipelineRunner
+        assert not hasattr(nirs4all, "PipelineRunner")
         assert CONTROLLER_REGISTRY is nirs4all.CONTROLLER_REGISTRY
         import nirs4all.pipeline as pipeline
+        assert not hasattr(pipeline, "PipelineRunner")
+        assert importlib.util.find_spec("nirs4all.pipeline.runner") is None
         assert set(pipeline.__all__) <= set(dir(pipeline))
         for name in pipeline.__all__:
             module_name, attribute = pipeline._LAZY_EXPORTS[name]

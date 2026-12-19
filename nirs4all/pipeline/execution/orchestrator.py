@@ -117,7 +117,7 @@ class PipelineOrchestrator:
         if workspace_path is None:
             raise ValueError(
                 "workspace_path must be provided explicitly to PipelineOrchestrator. "
-                "Use PipelineRunner for CLI/default workspace resolution."
+                "Pass workspace_path or use nirs4all.run() for the default workspace."
             )
         self.workspace_path = Path(workspace_path)
 
@@ -158,7 +158,7 @@ class PipelineOrchestrator:
         # Legacy compatibility: runs_dir for predictor/explainer modes
         self.runs_dir = self.workspace_path
 
-        # Cache configuration (set by PipelineRunner before execute())
+        # Cache configuration supplied before execute()
         self.cache_config: Any = None
 
         # Per-model selections from refit (populated by _execute_per_model_refit)

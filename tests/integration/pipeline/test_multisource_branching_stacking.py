@@ -19,7 +19,8 @@ from sklearn.preprocessing import MinMaxScaler
 
 from nirs4all.data import DatasetConfigs
 from nirs4all.operators.transforms import SavitzkyGolay, StandardNormalVariate
-from nirs4all.pipeline import PipelineConfigs, PipelineRunner
+from nirs4all.pipeline import PipelineConfigs
+from tests._legacy_runner import PipelineRunner
 from tests.fixtures.data_generators import TestDataManager
 
 

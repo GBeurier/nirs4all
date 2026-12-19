@@ -12,7 +12,8 @@ from sklearn.model_selection import KFold
 from sklearn.preprocessing import StandardScaler
 
 from nirs4all.data import DatasetConfigs
-from nirs4all.pipeline import PipelineConfigs, PipelineRunner
+from nirs4all.pipeline import PipelineConfigs
+from tests._legacy_runner import PipelineRunner
 
 
 class TestFlexibleInputsIntegration:

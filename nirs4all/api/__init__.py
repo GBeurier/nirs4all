@@ -2,7 +2,7 @@
 NIRS4All API Module - High-level functional interface.
 
 This module provides the primary public API for nirs4all, offering
-simple function-based entry points that wrap the underlying PipelineRunner.
+function-based entry points for DAG and native execution.
 
 Public API:
     run(pipeline, dataset, **kwargs) -> RunResult

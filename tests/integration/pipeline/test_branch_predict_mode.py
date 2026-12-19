@@ -22,7 +22,7 @@ from nirs4all.data.dataset import SpectroDataset
 from nirs4all.data.predictions import Predictions
 from nirs4all.pipeline.config.pipeline_config import PipelineConfigs
 from nirs4all.pipeline.execution.orchestrator import PipelineOrchestrator
-from nirs4all.pipeline.runner import PipelineRunner
+from tests._legacy_runner import PipelineRunner
 
 
 def create_simple_dataset(n_samples: int = 100, n_features: int = 50) -> SpectroDataset:

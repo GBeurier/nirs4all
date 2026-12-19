@@ -16,7 +16,7 @@ from sklearn.preprocessing import MinMaxScaler, StandardScaler
 
 from nirs4all.config.cache_config import CacheConfig
 from nirs4all.data.dataset import SpectroDataset
-from nirs4all.pipeline.runner import PipelineRunner
+from tests._legacy_runner import PipelineRunner
 
 pytestmark = [pytest.mark.sklearn]
 

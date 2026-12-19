@@ -19,10 +19,10 @@ from nirs4all.api.predict import (
     DataSpec,
     ModelSpec,
     _extract_prediction_sample_ids,
+    _extract_X,
     _is_conformal_attached_bundle_request,
     _maybe_publish_predict_result,
     _normalize_requested_coverages,
-    _predict_from_chain,
     _record_selected_conformal_coverages,
     _select_materialized_intervals,
 )
@@ -31,8 +31,8 @@ from nirs4all.api.run import _is_single_dataset, _is_single_pipeline, _normalize
 from nirs4all.api.session import Session
 from nirs4all.config.cache_config import CacheConfig
 from nirs4all.data.predictions import Predictions
-from nirs4all.pipeline import PipelineRunner
 from nirs4all.pipeline.dagml.host_container import N4aSource, open_n4a_source
+from tests._legacy_runner import PipelineRunner
 
 _DUAL_COMPATIBILITY_LEDGER_RESOURCE = "compatibility_ledger.json"
 _DUAL_MAX_LEDGER_BYTES = 256 * 1024
@@ -686,7 +686,7 @@ def run(
             runner_kwargs=runner_kwargs,
         )
         tolerances = _resolve_dual_tolerances()
-        expected_folds = pipeline[0].get_n_splits()  # type: ignore[index,union-attr]
+        expected_folds = pipeline[0].get_n_splits()
         expected_sample_count = cast(tuple[np.ndarray, np.ndarray], dataset)[0].shape[0]
         try:
             native_pipeline = copy.deepcopy(pipeline)
@@ -774,6 +774,8 @@ def predict(
     **runner_kwargs: Any,
 ) -> PredictResult:
     """Run a historical bundle or chain for parity only."""
+    if data is None:
+        raise ValueError("Prediction requires data")
     runner_kwargs.pop("engine", None)
     with ExitStack() as stack:
         source = stack.enter_context(open_n4a_source(Path(model))) if isinstance(model, (str, Path)) else None
@@ -912,6 +914,51 @@ def _predict_from_conformal_attached_model_bundle(
     return result
 
 
+def _predict_from_chain(
+    chain_id: str,
+    data: DataSpec,
+    workspace_path: str | Path | None,
+    session: Session | None,
+    verbose: int,
+    **runner_kwargs: Any,
+) -> PredictResult:
+    """Replay a stored chain on new data via WorkspaceStore."""
+    from nirs4all.pipeline.storage.chain_replay import replay_chain
+    from nirs4all.pipeline.storage.workspace_store import WorkspaceStore
+
+    # Resolve workspace path
+    if session is not None:
+        ws_path: Path = session.runner.workspace_path
+    elif workspace_path is not None:
+        ws_path = Path(workspace_path)
+    else:
+        ws_path = Path("workspace")
+
+    # Get X from data
+    X = _extract_X(data)
+
+    # Open store, replay, and fetch chain metadata in one session
+    store = WorkspaceStore(ws_path)
+    try:
+        y_pred = replay_chain(store, chain_id=chain_id, X=X)
+        chain_info = store.get_chain(chain_id)
+        model_name = chain_info.get("model_class", "") if chain_info else ""
+        relation_replay_manifest = chain_info.get("relation_replay_manifest") if isinstance(chain_info, Mapping) else None
+    finally:
+        store.close()
+
+    metadata: dict[str, Any] = {"chain_id": chain_id}
+    if isinstance(relation_replay_manifest, Mapping):
+        metadata["relation_replay_manifest"] = dict(relation_replay_manifest)
+
+    return PredictResult(
+        y_pred=y_pred,
+        metadata=metadata,
+        model_name=model_name,
+        preprocessing_steps=[],
+    )
+
+
 def _predict_from_model(
     model: ModelSpec,
     data: DataSpec,
@@ -933,6 +980,7 @@ def _predict_from_model(
             raise ValueError("unsupported .n4a source; re-export old SDK ZIP bundles with current nirs4all")
         # Use session runner if provided, otherwise create new
         owns_runner = session is None
+        runner: PipelineRunner
         if session is not None:
             runner = session.runner
         else:

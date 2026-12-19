@@ -452,13 +452,12 @@ class PipelineLibrary:
 
         readme += "## Usage\n\n"
         readme += "```python\n"
-        readme += "from nirs4all.pipeline import PipelineRunner, PipelineLibrary\n\n"
+        readme += "import nirs4all\nfrom nirs4all.pipeline import PipelineLibrary\n\n"
         readme += "# Load template from library\n"
         readme += "library = PipelineLibrary(workspace_path)\n"
-        readme += f"pipeline_config = library.load_template('{name}')\n\n"
+        readme += f"pipeline_config = library.load_template({name!r})\n\n"
         readme += "# Run with your dataset\n"
-        readme += "runner = PipelineRunner(workspace_path=workspace_path)\n"
-        readme += "results = runner.run(pipeline_config, dataset)\n"
+        readme += "results = nirs4all.run(pipeline_config, dataset, workspace_path=workspace_path)\n"
         readme += "```\n\n"
 
         if notes:

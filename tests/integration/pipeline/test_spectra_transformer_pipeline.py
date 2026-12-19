@@ -14,7 +14,7 @@ from sklearn.preprocessing import StandardScaler
 
 from nirs4all.data import DatasetConfigs
 from nirs4all.operators.base import SpectraTransformerMixin
-from nirs4all.pipeline import PipelineRunner
+from tests._legacy_runner import PipelineRunner
 from tests.fixtures.data_generators import TestDataManager
 
 

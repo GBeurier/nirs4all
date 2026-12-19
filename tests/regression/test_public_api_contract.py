@@ -337,7 +337,6 @@ EXPECTED_PACKAGE_ALL: list[str] = [
     "OrderedSearchSpaceSpec",
     "ParameterPatch",
     "PipelineConfigs",
-    "PipelineRunner",
     "PredictResult",
     "ROBUSTNESS_EXECUTABLE_MODES",
     "ROBUSTNESS_MODES",

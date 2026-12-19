@@ -13,6 +13,7 @@ from nirs4all.operators.models import MetaModel, StackingConfig, TestAggregation
 from nirs4all.pipeline.bundle import BundleGenerator, BundleLoader
 from nirs4all.pipeline.storage.workspace_store import WorkspaceStore
 from tests import _legacy_oracle
+from tests._legacy_runner import PipelineRunner
 
 from ._cold_replay import run_cold_replay
 
@@ -101,7 +102,7 @@ def test_sequential_meta_cv_and_final_cold_exact_heldout_function(tmp_path, prof
                 arrays.update(probabilities=probabilities[index], classes=fitted.classes_, raw_classes=raw_vocabulary)
             np.savez(tmp_path / f"{index}.npz", **arrays)
             # Preserve the requested held-out partition while reusing a single captured CV model.
-            runner = nirs4all.PipelineRunner(workspace_path=workspace, save_charts=False, verbose=0)
+            runner = PipelineRunner(workspace_path=workspace, save_charts=False, verbose=0)
             predicted, produced = runner.predict(row, dataset, verbose=0)
             np.testing.assert_allclose(np.asarray(predicted).ravel(), expected[index].ravel(), rtol=1e-5, atol=1e-8)
             assert any(str(item["fold_id"]) == str(row["fold_id"]) and item["partition"] == "test"

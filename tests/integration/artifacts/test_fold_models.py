@@ -18,11 +18,11 @@ from sklearn.preprocessing import StandardScaler
 
 from nirs4all.data.dataset import SpectroDataset
 from nirs4all.pipeline.config.pipeline_config import PipelineConfigs
-from nirs4all.pipeline.runner import PipelineRunner
 from nirs4all.pipeline.storage.artifacts import generate_artifact_id_v3
 from nirs4all.pipeline.storage.artifacts.artifact_loader import ArtifactLoader
 from nirs4all.pipeline.storage.artifacts.artifact_registry import ArtifactRegistry
 from nirs4all.pipeline.storage.artifacts.types import ArtifactType
+from tests._legacy_runner import PipelineRunner
 
 
 def make_v3_id(pipeline_id: str, step: int, fold_id=None, operator: str = "Model"):

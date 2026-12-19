@@ -25,7 +25,7 @@ from nirs4all.data.dataset import SpectroDataset
 from nirs4all.operators.data.merge import BranchPredictionConfig, MergeConfig
 from nirs4all.operators.transforms import SavitzkyGolay, StandardNormalVariate
 from nirs4all.pipeline.config.pipeline_config import PipelineConfigs
-from nirs4all.pipeline.runner import PipelineRunner
+from tests._legacy_runner import PipelineRunner
 
 
 def create_test_dataset(

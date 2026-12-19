@@ -20,7 +20,8 @@ from sklearn.preprocessing import MinMaxScaler
 
 from nirs4all.core.logging import reset_logging
 from nirs4all.data import DatasetConfigs, SpectroDataset
-from nirs4all.pipeline import PipelineConfigs, PipelineRunner
+from nirs4all.pipeline import PipelineConfigs
+from tests._legacy_runner import PipelineRunner
 
 
 class TestFoldFileLoadingIntegration:

@@ -30,7 +30,6 @@ Public API (recommended)::
     nirs4all.generate(n_samples, ...)            - Generate synthetic NIRS data
 
 Classes (for advanced usage):
-    nirs4all.PipelineRunner    - Direct runner access
     nirs4all.PipelineConfigs   - Pipeline configuration
     nirs4all.DatasetConfigs    - Dataset configuration (from nirs4all.data)
 
@@ -203,7 +202,6 @@ if TYPE_CHECKING:
     # Core pipeline components - for advanced usage
     from .pipeline import (
         PipelineConfigs,
-        PipelineRunner,
         Run,
         RunConfig,
         RunStatus,
@@ -361,7 +359,6 @@ _LAZY_EXPORTS = {
     'CONTROLLER_REGISTRY': ('.controllers', 'CONTROLLER_REGISTRY'),
     'register_controller': ('.controllers', 'register_controller'),
     'PipelineConfigs': ('.pipeline', 'PipelineConfigs'),
-    'PipelineRunner': ('.pipeline', 'PipelineRunner'),
     'Run': ('.pipeline', 'Run'),
     'RunConfig': ('.pipeline', 'RunConfig'),
     'RunStatus': ('.pipeline', 'RunStatus'),
@@ -529,7 +526,6 @@ __all__ = [
     # Synthetic data generation
     "generate",
     # Pipeline components (advanced usage)
-    "PipelineRunner",
     "PipelineConfigs",
     "Run",
     "RunStatus",

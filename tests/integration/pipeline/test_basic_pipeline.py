@@ -21,8 +21,9 @@ from sklearn.svm import SVR
 from nirs4all.data import DatasetConfigs
 from nirs4all.data.predictions import Predictions
 from nirs4all.operators.transforms import StandardNormalVariate
-from nirs4all.pipeline import PipelineConfigs, PipelineRunner
+from nirs4all.pipeline import PipelineConfigs
 from nirs4all.visualization.predictions import PredictionAnalyzer
+from tests._legacy_runner import PipelineRunner
 from tests.fixtures.data_generators import TestDataManager
 
 

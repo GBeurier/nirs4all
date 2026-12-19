@@ -472,8 +472,7 @@ class TestPackageExports:
         assert hasattr(nirs4all, 'PredictResult')
         assert hasattr(nirs4all, 'ExplainResult')
 
-        # Legacy (backward compat)
-        assert hasattr(nirs4all, 'PipelineRunner')
+        assert not hasattr(nirs4all, 'PipelineRunner')
         assert hasattr(nirs4all, 'PipelineConfigs')
 
     def test_api_module_imports(self):

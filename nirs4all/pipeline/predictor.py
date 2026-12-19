@@ -18,12 +18,6 @@ from typing import TYPE_CHECKING, Any, Optional, Union
 import numpy as np
 
 from nirs4all.core.logging import Nirs4allLogger, get_logger
-
-if TYPE_CHECKING:
-    from nirs4all.pipeline.bundle import BundleLoader
-    from nirs4all.pipeline.resolver import ResolvedPrediction
-    from nirs4all.pipeline.runner import PipelineRunner
-    from nirs4all.pipeline.trace import ExecutionTrace, MinimalPipeline
 from nirs4all.data.config import DatasetConfigs
 from nirs4all.data.dataset import SpectroDataset
 from nirs4all.data.predictions import Predictions
@@ -37,6 +31,39 @@ from nirs4all.pipeline.config.context import (
 )
 from nirs4all.pipeline.execution.builder import ExecutorBuilder
 from nirs4all.pipeline.storage.artifacts.artifact_loader import ArtifactLoader
+
+if TYPE_CHECKING:
+    from typing import Protocol
+
+    from nirs4all.pipeline.bundle import BundleLoader
+    from nirs4all.pipeline.execution.orchestrator import PipelineOrchestrator
+    from nirs4all.pipeline.explainer import Explainer
+    from nirs4all.pipeline.resolver import ResolvedPrediction
+    from nirs4all.pipeline.storage.workspace_store import WorkspaceStore
+    from nirs4all.pipeline.trace import ExecutionTrace, MinimalPipeline
+
+    class _ExecutionHost(Protocol):
+        """Execution resources shared by prediction, explanation and retraining."""
+
+        orchestrator: PipelineOrchestrator
+        workspace_path: Path
+        save_charts: bool
+        continue_on_error: bool
+        show_spinner: bool
+        _figure_refs: list[Any]
+
+        @property
+        def store(self) -> WorkspaceStore: ...
+
+    class _ReplayHost(_ExecutionHost, Protocol):
+        mode: str
+        target_model: dict[str, Any] | None
+        explainer: Explainer
+
+    class _PredictionHost(_ReplayHost, Protocol):
+        verbose: int
+        plots_visible: bool
+
 
 logger: Nirs4allLogger = get_logger(__name__)
 
@@ -62,7 +89,7 @@ class Predictor:
     3. Execute only those steps, significantly reducing prediction time.
 
     Attributes:
-        runner: Parent PipelineRunner instance.
+        runner: Execution host for prediction replay.
         pipeline_uid: Unique identifier for the pipeline.
         artifact_loader: Loader for trained model artifacts.
         config_path: Path to the pipeline configuration.
@@ -70,11 +97,11 @@ class Predictor:
         use_minimal_pipeline: Whether to use minimal pipeline execution.
     """
 
-    def __init__(self, runner: PipelineRunner, use_minimal_pipeline: bool = True):
+    def __init__(self, runner: _PredictionHost, use_minimal_pipeline: bool = True):
         """Initialize predictor.
 
         Args:
-            runner: Parent PipelineRunner instance.
+            runner: Execution host for prediction replay.
             use_minimal_pipeline: If True, use minimal pipeline execution when
                 execution traces are available.
         """

@@ -33,7 +33,7 @@ class TestRefitDefaultValues:
 
     def test_pipeline_runner_run_defaults_to_refit_true(self):
         """PipelineRunner.run() has refit=True as its default."""
-        from nirs4all.pipeline.runner import PipelineRunner
+        from tests._legacy_runner import PipelineRunner
 
         sig = inspect.signature(PipelineRunner.run)
         refit_param = sig.parameters["refit"]
@@ -90,7 +90,7 @@ class TestRefitEnabledCondition:
 class TestRefitParameterFlow:
     """Verify that the refit parameter flows through to the orchestrator."""
 
-    @patch("nirs4all.pipeline.runner.PipelineOrchestrator")
+    @patch("tests._legacy_runner.PipelineOrchestrator")
     def test_runner_passes_refit_to_orchestrator(self, MockOrchestrator):
         """PipelineRunner.run() passes refit to orchestrator.execute()."""
         mock_orch = MagicMock()
@@ -102,7 +102,7 @@ class TestRefitParameterFlow:
         mock_orch._figure_refs = []
         MockOrchestrator.return_value = mock_orch
 
-        from nirs4all.pipeline.runner import PipelineRunner
+        from tests._legacy_runner import PipelineRunner
 
         runner = PipelineRunner(verbose=0)
         # Override orchestrator with our mock
@@ -114,7 +114,7 @@ class TestRefitParameterFlow:
         call_kwargs = mock_orch.execute.call_args
         assert call_kwargs.kwargs.get("refit") is True or call_kwargs[1].get("refit") is True
 
-    @patch("nirs4all.pipeline.runner.PipelineOrchestrator")
+    @patch("tests._legacy_runner.PipelineOrchestrator")
     def test_runner_passes_explicit_refit_false(self, MockOrchestrator):
         """PipelineRunner.run(refit=False) passes False to orchestrator."""
         mock_orch = MagicMock()
@@ -126,7 +126,7 @@ class TestRefitParameterFlow:
         mock_orch._figure_refs = []
         MockOrchestrator.return_value = mock_orch
 
-        from nirs4all.pipeline.runner import PipelineRunner
+        from tests._legacy_runner import PipelineRunner
 
         runner = PipelineRunner(verbose=0)
         runner.orchestrator = mock_orch
@@ -136,7 +136,7 @@ class TestRefitParameterFlow:
         call_kwargs = mock_orch.execute.call_args
         assert call_kwargs.kwargs.get("refit") is False or call_kwargs[1].get("refit") is False
 
-    @patch("nirs4all.pipeline.runner.PipelineOrchestrator")
+    @patch("tests._legacy_runner.PipelineOrchestrator")
     def test_runner_passes_explicit_refit_none(self, MockOrchestrator):
         """PipelineRunner.run(refit=None) passes None to orchestrator."""
         mock_orch = MagicMock()
@@ -148,7 +148,7 @@ class TestRefitParameterFlow:
         mock_orch._figure_refs = []
         MockOrchestrator.return_value = mock_orch
 
-        from nirs4all.pipeline.runner import PipelineRunner
+        from tests._legacy_runner import PipelineRunner
 
         runner = PipelineRunner(verbose=0)
         runner.orchestrator = mock_orch
