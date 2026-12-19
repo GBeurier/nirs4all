@@ -2955,49 +2955,6 @@ def _duplication_branch_names(pipeline: list[Any], count: int) -> list[str]:
     return [f"branch_{index}" for index in range(count)]
 
 
-def _prediction_rows_without_refit(result: RunResult) -> list[dict[str, Any]]:
-    """Copy prediction rows, excluding standalone refit rows legacy does not emit for merge='all'."""
-    rows: list[dict[str, Any]] = []
-    for row in result.predictions.filter_predictions(load_arrays=True):
-        if str(row.get("fold_id")) == "final":
-            continue
-        rows.append(dict(row))
-    return rows
-
-
-def _combine_duplication_merge_all_rows(
-    branch_results: list[RunResult],
-    branch_names: list[str],
-    downstream_result: RunResult,
-    downstream_model_name: str,
-    dataset_name: str,
-) -> RunResult:
-    """Compose legacy-shaped rows for duplication ``merge='all'``.
-
-    Legacy reports every branch-local model block, then the downstream model trained on
-    ``[branch_features..., branch_predictions...]``. The native transformer supplies the same downstream
-    design matrix; this helper mirrors the legacy bookkeeping by retaining branch model rows separately.
-    """
-    combined_rows: list[dict[str, Any]] = []
-    for branch_index, (branch_result, branch_name) in enumerate(zip(branch_results, branch_names, strict=True)):
-        for row in _prediction_rows_without_refit(branch_result):
-            row["branch_id"] = branch_index
-            row["branch_name"] = branch_name
-            combined_rows.append(row)
-
-    for row in _prediction_rows_without_refit(downstream_result):
-        row["model_name"] = downstream_model_name
-        row["model_classname"] = downstream_model_name
-        row["branch_id"] = None
-        row["branch_name"] = ""
-        combined_rows.append(row)
-
-    predictions = Predictions()
-    predictions.extend_from_list(combined_rows)
-    predictions.flush()
-    return RunResult(predictions=predictions, per_dataset={dataset_name: {"engine": "dag-ml"}})
-
-
 def _clone_operator_instance(operator: Any) -> Any:
     """Clone sklearn-style operators, falling back to deepcopy for local estimators."""
     import copy
@@ -3023,34 +2980,6 @@ def _score_block(y_true: np.ndarray, y_pred: np.ndarray, task_type: str) -> dict
     metric_names = get_default_metrics(metric_task)
     values = eval_list(y_true, y_pred, metric_names)
     return {name: float(value) for name, value in zip(metric_names, values, strict=False) if value is not None}
-
-
-def _transform_branch_matrix(spectro: Any, sample_ints: list[int], transforms: list[Any]) -> np.ndarray:
-    current = np.asarray(spectro.x_rows(sample_ints, layout="2d"))
-    for transform in transforms:
-        current = np.asarray(transform.transform(current))
-    return current
-
-
-def _fit_global_branch_transforms(branch: list[Any], spectro: Any, train_pool: list[int]) -> tuple[list[Any], Any, np.ndarray]:
-    """Fit branch transforms on full train, matching legacy branch-row bookkeeping for merge='all'."""
-    current = np.asarray(spectro.x_rows(train_pool, layout="2d"))
-    y_train = _dataset_y_rows(spectro, train_pool)
-    transforms: list[Any] = []
-    model = None
-    for step in _supported_body_steps([part for part in branch if not _is_split_step(part)]):
-        if isinstance(step, dict) and "model" in step:
-            model = step["model"]
-            break
-        if isinstance(step, dict):
-            raise DagMlUnsupported(f"unsupported duplication merge='all' branch step {sorted(step)}")
-        transform = _clone_operator_instance(step)
-        transform.fit(current, y_train)
-        current = np.asarray(transform.transform(current))
-        transforms.append(transform)
-    if model is None:
-        raise DagMlUnsupported("duplication merge='all' requires every branch to contain a branch-local model")
-    return transforms, model, current
 
 
 def _add_scored_prediction_rows(
@@ -3118,32 +3047,6 @@ def _add_scored_prediction_rows(
             branch_id=branch_id,
             branch_name=branch_name,
         )
-
-
-def _run_duplication_merge_all_branch_result(
-    branch: list[Any],
-    branch_index: int,
-    branch_name: str,
-    splitter: Any,
-    spectro: Any,
-    metric: str,
-    task_type: str,
-    config_name: str,
-) -> RunResult:
-    """Project branch rows with preprocessing fitted only on each fold's train."""
-    train_pool = [int(sample_int) for sample_int in spectro.index_column("sample", {"partition": "train"})]
-    test_pool = [int(sample_int) for sample_int in spectro.index_column("sample", {"partition": "test"})]
-    folds = _build_folds(splitter, spectro, train_pool, set())
-    model_step, X_train, X_test, preprocessing = _prepare_named_branch_feature_matrix(branch, spectro, train_pool, test_pool)
-    return _run_model_on_precomputed_matrix(
-        X_train, X_test,
-        _dataset_y_rows(spectro, train_pool),
-        _dataset_y_rows(spectro, test_pool) if test_pool else np.empty((0, 1)),
-        train_pool, test_pool, folds, model_step["model"], spectro,
-        metric, task_type, config_name,
-        branch_id=branch_index, branch_name=branch_name,
-        preprocessing=preprocessing,
-    )
 
 
 def _run_model_on_precomputed_matrix(
@@ -3595,26 +3498,6 @@ def _run_separation_preproc_concat(
     )
 
 
-def _as_prediction_matrix(values: Any) -> np.ndarray:
-    """Model predictions as a 2D feature block."""
-    arr = np.asarray(values, dtype=float)
-    return arr.reshape(arr.shape[0], -1) if arr.ndim > 1 else arr.reshape(-1, 1)
-
-
-def _branch_transform_operator(step: dict[str, Any]) -> Any:
-    """Instantiate the structured branch transform dictionaries this compatibility path supports."""
-    if "concat_transform" not in step:
-        raise DagMlUnsupported(
-            "named MetaModel prediction-feature stack supports branch dict steps only for "
-            f"`concat_transform` or `model`, got {sorted(step)}"
-        )
-    from nirs4all.pipeline.dagml.operator_routing import route_operator
-    from nirs4all.pipeline.dagml_bridge import _lower_concat_transform
-
-    lowered = _lower_concat_transform(step)
-    return route_operator("transform", lowered["class"], lowered.get("params") or {})
-
-
 def _with_fold_preprocessing(model: Any, preprocessing: list[Any] | None) -> Any:
     """Keep each fitted transform attached to its fold's estimator for all replay."""
     if not preprocessing:
@@ -3622,345 +3505,6 @@ def _with_fold_preprocessing(model: Any, preprocessing: list[Any] | None) -> Any
     from sklearn.pipeline import Pipeline
 
     return Pipeline([*((f"transform_{index}", transform) for index, transform in enumerate(preprocessing)), ("model", model)])
-
-
-def _prepare_named_branch_feature_matrix(branch: list[Any], spectro: Any, train_pool: list[int], test_pool: list[int]) -> tuple[dict[str, Any], np.ndarray, np.ndarray, list[Any]]:
-    """Keep raw rows and unfitted branch transforms until the fold is selected."""
-    current_train = np.asarray(spectro.x_rows(train_pool, layout="2d"))
-    current_test = np.asarray(spectro.x_rows(test_pool, layout="2d")) if test_pool else np.empty((0, current_train.shape[1]))
-    model_steps: list[dict[str, Any]] = []
-    preprocessing: list[Any] = []
-
-    for step in _supported_body_steps([part for part in branch if not _is_split_step(part)]):
-        if isinstance(step, dict) and "model" in step:
-            model_steps.append(step)
-            continue
-        if model_steps:
-            raise DagMlUnsupported("named MetaModel prediction-feature stack does not support branch transforms after a branch model")
-        transform = _branch_transform_operator(step) if isinstance(step, dict) else _clone_operator_instance(step)
-        preprocessing.append(transform)
-
-    if len(model_steps) != 1:
-        raise DagMlUnsupported("named MetaModel prediction-feature stack requires exactly one model per branch")
-    return model_steps[0], current_train, current_test, preprocessing
-
-
-def _project_cv_model_rows(
-    predictions: Predictions,
-    *,
-    X_train_all: np.ndarray,
-    X_test: np.ndarray,
-    train_pool: list[int],
-    test_pool: list[int],
-    folds: list[tuple[list[int], list[int]]],
-    model_template: Any,
-    model_name: str,
-    model_classname: str,
-    step_idx: int,
-    branch_id: int | None,
-    branch_name: str,
-    spectro: Any,
-    metric: str,
-    task_type: str,
-    config_name: str,
-    preprocessing: list[Any] | None = None,
-) -> dict[str, Any]:
-    """Emit legacy CV/avg/w_avg rows and return OOF/test features for downstream stacking."""
-    train_position = {sample_int: position for position, sample_int in enumerate(train_pool)}
-    model_template = _with_fold_preprocessing(model_template, preprocessing)
-    y_train_all = _dataset_y_rows(spectro, train_pool)
-    y_test = _dataset_y_rows(spectro, test_pool) if test_pool else np.empty((0, 1))
-    fold_models: list[Any] = []
-    fold_val_samples: list[list[int]] = []
-    fold_val_scores: list[float] = []
-    oof_predictions: np.ndarray | None = None
-    test_predictions: list[np.ndarray] = []
-    n_features = int(X_train_all.shape[1]) if X_train_all.ndim > 1 else 1
-
-    for fold_index, (fold_train, fold_val) in enumerate(folds):
-        train_rows = [train_position[int(sample_int)] for sample_int in fold_train]
-        val_rows = [train_position[int(sample_int)] for sample_int in fold_val]
-        model = _clone_operator_instance(model_template)
-        model.fit(X_train_all[train_rows], _dataset_y_rows(spectro, fold_train))
-        fold_models.append(model)
-        fold_val_samples.append([int(sample_int) for sample_int in fold_val])
-
-        pred_by_partition = {
-            "train": np.asarray(model.predict(X_train_all[train_rows])),
-            "val": np.asarray(model.predict(X_train_all[val_rows])),
-            "test": np.asarray(model.predict(X_test)) if len(test_pool) else np.array([]),
-        }
-        y_by_partition = {
-            "train": _dataset_y_rows(spectro, fold_train),
-            "val": _dataset_y_rows(spectro, fold_val),
-            "test": y_test,
-        }
-        scores = {partition: _score_block(y_by_partition[partition], pred_by_partition[partition], task_type) for partition in pred_by_partition if len(y_by_partition[partition]) and len(pred_by_partition[partition])}
-        fold_val_scores.append(float(scores["val"][metric]))
-        val_matrix = _as_prediction_matrix(pred_by_partition["val"])
-        if oof_predictions is None:
-            oof_predictions = np.full((len(train_pool), val_matrix.shape[1]), np.nan, dtype=float)
-        oof_predictions[val_rows, :] = val_matrix
-        if len(test_pool):
-            test_predictions.append(_as_prediction_matrix(pred_by_partition["test"]))
-
-        _add_scored_prediction_rows(
-            predictions,
-            spectro=spectro,
-            config_name=config_name,
-            step_idx=step_idx,
-            model_name=model_name,
-            model_classname=model_classname,
-            fold_id=str(fold_index),
-            scores=scores,
-            y_by_partition=y_by_partition,
-            pred_by_partition=pred_by_partition,
-            samples_by_partition={"train": [int(sample_int) for sample_int in fold_train], "val": [int(sample_int) for sample_int in fold_val], "test": test_pool},
-            metric=metric,
-            task_type=task_type,
-            n_features=n_features,
-            branch_id=branch_id,
-            branch_name=branch_name,
-        )
-
-    if oof_predictions is None:
-        raise DagMlUnsupported("named MetaModel prediction-feature stack produced no OOF predictions")
-
-    weights = EnsembleUtils._scores_to_weights(np.asarray(fold_val_scores, dtype=float), higher_is_better=is_higher_better(metric))
-    all_train_preds = [_as_prediction_matrix(model.predict(X_train_all)) for model in fold_models]
-    all_test_preds = [_as_prediction_matrix(model.predict(X_test)) for model in fold_models] if len(test_pool) else []
-    val_samples = [sample_int for fold_val in fold_val_samples for sample_int in fold_val]
-    val_rows_in_fold_order = [train_position[int(sample_int)] for sample_int in val_samples]
-    val_pred_oof = oof_predictions[val_rows_in_fold_order]
-    y_val_oof = np.vstack([_dataset_y_rows(spectro, fold_val) for fold_val in fold_val_samples])
-    selection_score = float(_score_block(y_val_oof, val_pred_oof, task_type)[metric])
-
-    avg_pred_by_partition = {
-        "train": np.mean(all_train_preds, axis=0),
-        "val": val_pred_oof,
-        "test": np.mean(all_test_preds, axis=0) if all_test_preds else np.array([]),
-    }
-    w_avg_pred_by_partition = {
-        "train": np.sum([weight * pred for weight, pred in zip(weights, all_train_preds, strict=False)], axis=0),
-        "val": val_pred_oof,
-        "test": np.sum([weight * pred for weight, pred in zip(weights, all_test_preds, strict=False)], axis=0) if all_test_preds else np.array([]),
-    }
-    y_by_partition = {"train": y_train_all, "val": y_val_oof, "test": y_test}
-    samples_by_partition = {"train": train_pool, "val": val_samples, "test": test_pool}
-    for fold_id, pred_by_partition, row_weights in (("avg", avg_pred_by_partition, None), ("w_avg", w_avg_pred_by_partition, weights)):
-        scores = {
-            partition: _score_block(y_by_partition[partition], pred_by_partition[partition], task_type)
-            for partition in pred_by_partition
-            if len(y_by_partition[partition]) and len(pred_by_partition[partition])
-        }
-        _add_scored_prediction_rows(
-            predictions,
-            spectro=spectro,
-            config_name=config_name,
-            step_idx=step_idx,
-            model_name=model_name,
-            model_classname=model_classname,
-            fold_id=fold_id,
-            scores=scores,
-            y_by_partition=y_by_partition,
-            pred_by_partition=pred_by_partition,
-            samples_by_partition=samples_by_partition,
-            metric=metric,
-            task_type=task_type,
-            n_features=n_features,
-            branch_id=branch_id,
-            branch_name=branch_name,
-            weights=row_weights,
-        )
-
-    test_mean = np.mean(all_test_preds, axis=0) if all_test_preds else np.empty((0, oof_predictions.shape[1]))
-    return {
-        "model_name": model_name,
-        "branch_id": branch_id,
-        "branch_name": branch_name,
-        "selection_score": selection_score,
-        "oof": oof_predictions,
-        "test": test_mean,
-    }
-
-
-def _run_named_metamodel_feature_stack(
-    pipeline: list[Any],
-    branch_names: list[str],
-    branches: list[list[Any]],
-    meta_step: dict[str, Any],
-    prediction_configs: list[dict[str, Any]],
-    downstream_step: dict[str, Any],
-    spectro: Any,
-    metric: str,
-    task_type: str,
-    config_name: str = "",
-) -> RunResult:
-    """Project the legacy CV-only named-branch MetaModel → prediction-feature stack surface.
-
-    This path is intentionally a host-side compatibility projection: legacy fits named branch
-    preprocessing on the full train pool, trains branch-local models by CV, trains a branch-local
-    ``MetaModel`` from each branch model's OOF predictions, selects the best model per requested branch
-    by validation RMSE, and finally trains a downstream estimator on those selected OOF features. The
-    legacy refit pass skips named-dict stacking, so the result contains no ``fold_id="final"`` rows.
-    """
-    if task_type != "regression":
-        raise DagMlUnsupported("named MetaModel prediction-feature stack currently supports regression only")
-    _, splitter = _split_pipeline(pipeline)
-    if splitter is None:
-        raise DagMlUnsupported("engine='dag-ml' requires a cross-validator step (e.g. KFold) in the pipeline")
-
-    train_pool = [int(sample_int) for sample_int in spectro.index_column("sample", {"partition": "train"})]
-    test_pool = [int(sample_int) for sample_int in spectro.index_column("sample", {"partition": "test"})]
-    folds = _build_folds(splitter, spectro, train_pool, set())
-    branch_step_idx = next(index for index, step in enumerate(pipeline) if isinstance(step, dict) and "branch" in step) + 1
-    meta_step_idx = pipeline.index(meta_step) + 1
-    downstream_step_idx = pipeline.index(downstream_step) + 1
-    predictions = Predictions()
-    results_by_branch: dict[int, list[dict[str, Any]]] = {}
-
-    for branch_index, (branch_name, branch) in enumerate(zip(branch_names, branches, strict=True)):
-        model_step, X_branch_train, X_branch_test, preprocessing = _prepare_named_branch_feature_matrix(branch, spectro, train_pool, test_pool)
-        base_model_name = _model_name([model_step])
-        base_result = _project_cv_model_rows(
-            predictions,
-            X_train_all=X_branch_train,
-            X_test=X_branch_test,
-            train_pool=train_pool,
-            test_pool=test_pool,
-            folds=folds,
-            model_template=model_step["model"],
-            model_name=base_model_name,
-            preprocessing=preprocessing,
-            model_classname=type(model_step["model"]).__name__,
-            step_idx=branch_step_idx,
-            branch_id=branch_index,
-            branch_name=branch_name,
-            spectro=spectro,
-            metric=metric,
-            task_type=task_type,
-            config_name=config_name,
-        )
-
-        meta_operator = meta_step["model"]
-        meta_model_name = str(meta_step.get("name") or getattr(meta_operator, "name", None) or "MetaModel")
-        meta_result = _project_cv_model_rows(
-            predictions,
-            X_train_all=base_result["oof"],
-            X_test=base_result["test"],
-            train_pool=train_pool,
-            test_pool=test_pool,
-            folds=folds,
-            model_template=meta_operator.model,
-            model_name=meta_model_name,
-            model_classname=type(meta_operator).__name__,
-            step_idx=meta_step_idx,
-            branch_id=branch_index,
-            branch_name=branch_name,
-            spectro=spectro,
-            metric=metric,
-            task_type=task_type,
-            config_name=config_name,
-        )
-        results_by_branch[branch_index] = [base_result, meta_result]
-
-    selected_results: list[dict[str, Any]] = []
-    for prediction_config in prediction_configs:
-        branch_index = int(prediction_config["branch"])
-        candidates = sorted(results_by_branch[branch_index], key=lambda result: str(result["model_name"]))
-        reverse = is_higher_better(str(prediction_config.get("metric", metric)))
-        selected_results.append(sorted(candidates, key=lambda result: float(result["selection_score"]), reverse=reverse)[0])
-
-    X_downstream_train = np.concatenate([result["oof"] for result in selected_results], axis=1)
-    X_downstream_test = np.concatenate([result["test"] for result in selected_results], axis=1) if test_pool else np.empty((0, X_downstream_train.shape[1]))
-    _project_cv_model_rows(
-        predictions,
-        X_train_all=X_downstream_train,
-        X_test=X_downstream_test,
-        train_pool=train_pool,
-        test_pool=test_pool,
-        folds=folds,
-        model_template=downstream_step["model"],
-        model_name=_model_name([downstream_step]),
-        model_classname=type(downstream_step["model"]).__name__,
-        step_idx=downstream_step_idx,
-        branch_id=None,
-        branch_name="",
-        spectro=spectro,
-        metric=metric,
-        task_type=task_type,
-        config_name=config_name,
-    )
-
-    predictions.flush()
-    run_result = RunResult(predictions=predictions, per_dataset={spectro.name: {"engine": "dag-ml"}})
-    run_result._dagml_score_set = None  # noqa: SLF001 - this path mirrors legacy rows without a Rust ScoreSet.
-    run_result._dagml_refit_artifacts = []  # noqa: SLF001
-    return run_result
-
-
-def _run_duplication_merge_all_downstream_result(
-    branches: list[list[Any]],
-    splitter: Any,
-    model_step: dict[str, Any],
-    spectro: Any,
-    metric: str,
-    task_type: str,
-    config_name: str,
-) -> RunResult:
-    """Run downstream model rows over native-built ``merge='all'`` features + branch predictions."""
-    train_pool = [int(sample_int) for sample_int in spectro.index_column("sample", {"partition": "train"})]
-    test_pool = [int(sample_int) for sample_int in spectro.index_column("sample", {"partition": "test"})]
-    folds = _build_folds(splitter, spectro, train_pool, set())
-    train_position = {sample_int: position for position, sample_int in enumerate(train_pool)}
-
-    feature_train_parts: list[np.ndarray] = []
-    feature_test_parts: list[np.ndarray] = []
-    prediction_train_parts: list[np.ndarray] = []
-    prediction_test_parts: list[np.ndarray] = []
-    for branch in branches:
-        transforms, model_template, X_branch_train = _fit_global_branch_transforms(branch, spectro, train_pool)
-        X_branch_test = _transform_branch_matrix(spectro, test_pool, transforms) if test_pool else np.empty((0, X_branch_train.shape[1]))
-        feature_train_parts.append(X_branch_train)
-        feature_test_parts.append(X_branch_test)
-
-        oof_predictions = np.full((len(train_pool), 1), np.nan, dtype=float)
-        test_predictions: list[np.ndarray] = []
-        for fold_train, fold_val in folds:
-            train_rows = [train_position[int(sample_int)] for sample_int in fold_train]
-            val_rows = [train_position[int(sample_int)] for sample_int in fold_val]
-            model = _clone_operator_instance(model_template)
-            model.fit(X_branch_train[train_rows], _dataset_y_rows(spectro, fold_train))
-            oof_predictions[val_rows, :] = np.asarray(model.predict(X_branch_train[val_rows])).reshape(len(val_rows), -1)
-            if len(test_pool):
-                test_predictions.append(np.asarray(model.predict(X_branch_test)).reshape(len(test_pool), -1))
-
-        column_means = np.nanmean(oof_predictions, axis=0)
-        column_means = np.where(np.isnan(column_means), 0.0, column_means)
-        missing_rows, missing_cols = np.where(np.isnan(oof_predictions))
-        if len(missing_rows):
-            oof_predictions[missing_rows, missing_cols] = column_means[missing_cols]
-        prediction_train_parts.append(oof_predictions)
-        prediction_test_parts.append(np.mean(test_predictions, axis=0) if test_predictions else np.empty((0, oof_predictions.shape[1])))
-
-    X_train_all = np.concatenate([*feature_train_parts, *prediction_train_parts], axis=1)
-    X_test = np.concatenate([*feature_test_parts, *prediction_test_parts], axis=1) if test_pool else np.empty((0, X_train_all.shape[1]))
-    return _run_model_on_precomputed_matrix(
-        X_train_all,
-        X_test,
-        _dataset_y_rows(spectro, train_pool),
-        _dataset_y_rows(spectro, test_pool) if test_pool else np.empty((0, 1)),
-        train_pool,
-        test_pool,
-        folds,
-        model_step["model"],
-        spectro,
-        metric,
-        task_type,
-        config_name,
-        branch_id=None,
-        branch_name="",
-    )
 
 
 def _run_by_source_concat_shared_preproc(pipeline: list[Any], preproc_body: list[Any], downstream_body: list[Any], n_sources: int, spectro: Any, dataset_arg: str, cli: str, venv_python: str, run_dir: Path, metric: str, task_type: str, dataset_pickle: str | None = None, config_name: str = "", random_state: int | None = None) -> RunResult:
@@ -4405,7 +3949,7 @@ def _run_by_source_stacking_branch(
 
 
 def _run_duplication_branch_feature_merge(pipeline: list[Any], branches: list[list[Any]], merge_mode: str, spectro: Any, dataset_arg: str, cli: str, venv_python: str, run_dir: Path, metric: str, task_type: str, dataset_pickle: str | None, config_name: str, random_state: int | None, refit: bool = True) -> RunResult:
-    """Run legacy duplication ``merge=features``/``merge=all`` through one concrete native model."""
+    """Keep predictions in a nested DAG join whenever they become features."""
     if merge_mode not in ("features", "all"):
         raise DagMlUnsupported("engine='dag-ml' supports duplication branch feature merge only for merge='features' or merge='all'")
     _, splitter = _split_pipeline(pipeline)
@@ -4421,13 +3965,13 @@ def _run_duplication_branch_feature_merge(pipeline: list[Any], branches: list[li
         )
         return downstream_result
 
-    branch_names = _duplication_branch_names(pipeline, len(branches))
-    branch_results = [
-        _run_duplication_merge_all_branch_result(branch, index, branch_names[index], splitter, spectro, metric, task_type, config_name)
-        for index, branch in enumerate(branches)
-    ]
-    downstream_result = _run_duplication_merge_all_downstream_result(branches, splitter, model_step, spectro, metric, task_type, config_name)
-    return _combine_duplication_merge_all_rows(branch_results, branch_names, downstream_result, _model_name([model_step]), spectro.name)
+    from .mixed_merge import run_mixed_merge
+
+    return run_mixed_merge(
+        pipeline, spectro, dataset_arg, cli, venv_python, run_dir,
+        dataset_pickle=dataset_pickle, metric=metric, task_type=task_type, config_name=config_name,
+        random_state=random_state, refit=refit, features_first=True,
+    )
 
 
 def _run_duplication_branch(pipeline: list[Any], branches: list[list[Any]], aggregate: str, spectro: Any, dataset_arg: str, cli: str, venv_python: str, run_dir: Path, metric: str, task_type: str, dataset_pickle: str | None = None, config_name: str = "", random_state: int | None = None, refit: bool = True) -> RunResult:
@@ -4524,246 +4068,6 @@ def _uses_named_duplication_branch(pipeline: list[Any]) -> bool:
     return isinstance(raw_branch, dict) and all(isinstance(body, list) for body in raw_branch.values())
 
 
-def _score_prediction_block(y_true: Any, y_pred: Any, task_type: str) -> dict[str, float]:
-    """Evaluate one prediction block using the same metric bundle as legacy prediction rows."""
-    from nirs4all.core import metrics as evaluator
-
-    values = evaluator.eval_multi(np.asarray(y_true, dtype=float).ravel(), np.asarray(y_pred, dtype=float).ravel(), task_type)
-    return {name: float(value) for name, value in values.items()}
-
-
-def _branch_sklearn_pipeline(branch: list[Any]) -> Any:
-    """Clone a branch body into a sklearn estimator pipeline for compatibility-row scoring."""
-    from sklearn.base import clone
-    from sklearn.pipeline import make_pipeline
-
-    operators: list[Any] = []
-    for step in _supported_body_steps([part for part in branch if not _is_split_step(part)]):
-        if isinstance(step, dict) and "model" in step:
-            operators.append(clone(step["model"]))
-        elif isinstance(step, dict):
-            raise DagMlUnsupported(f"named stacking projection does not support structured branch step {sorted(step)!r}")
-        else:
-            operators.append(clone(step))
-    if not operators:
-        raise DagMlUnsupported("named stacking projection requires non-empty branch bodies")
-    return make_pipeline(*operators) if len(operators) > 1 else operators[0]
-
-
-def _mean_prediction_score(y_true: np.ndarray, predictions: list[np.ndarray], task_type: str) -> dict[str, float]:
-    """Score the per-sample mean of a fold-model prediction ensemble."""
-    return _score_prediction_block(y_true, np.mean(np.stack(predictions, axis=0), axis=0), task_type)
-
-
-def _emit_named_stacking_row(
-    predictions: Predictions,
-    *,
-    dataset_name: str,
-    config_name: str,
-    model_name: str,
-    fold_id: str,
-    partition: str,
-    metric: str,
-    task_type: str,
-    scores: dict[str, dict[str, float]],
-    branch_id: int | None = None,
-) -> None:
-    """Add one score-only row in the legacy branch-stacking table shape."""
-    predictions.add_prediction(
-        dataset_name=dataset_name,
-        config_name=config_name,
-        model_name=model_name,
-        fold_id=fold_id,
-        partition=partition,
-        metric=metric,
-        task_type=task_type,
-        scores=scores,
-        train_score=scores.get("train", {}).get(metric),
-        val_score=scores.get("val", {}).get(metric),
-        test_score=scores.get("test", {}).get(metric),
-        branch_id=branch_id,
-    )
-
-
-def _cv_only_stacking_score_set(scores: dict[str, Any] | None) -> dict[str, Any] | None:
-    """Return a ScoreSet with only CV validation reports for legacy no-refit stacking surfaces."""
-    if scores is None:
-        return None
-    projected = dict(scores)
-    projected["reports"] = [report for report in scores.get("reports", []) if report.get("partition") == "validation"]
-    return projected
-
-
-def _named_dict_stacking_legacy_projection(
-    *,
-    pipeline: list[Any],
-    branches: list[list[Any]],
-    meta_learner: Any,
-    spectro: Any,
-    folds: list[tuple[list[int], list[int]]],
-    metric: str,
-    task_type: str,
-    config_name: str,
-    scores: dict[str, Any] | None,
-) -> RunResult:
-    """Project named-dict duplication stacking as legacy's CV-only branch table.
-
-    Legacy treats a named-dict duplication branch followed by ``{"merge": "predictions"}`` as stacking
-    during CV, but its refit pass only recognizes list-form duplication branches and therefore skips the
-    final refit. The public table is consequently 3 base branch models plus the downstream Ridge
-    meta-learner, each with 3 folds x train/val/test and avg/w_avg x train/val/test rows, and no
-    ``fold_id="final"`` rows. This historical oracle is retained for its dedicated regression tests;
-    production dispatch never calls it. Named and list-form stacking now share native nested
-    scheduling and captured final artifacts instead of this historical local execution.
-
-    The meta rows are computed only from validation OOF branch predictions. Held-out test branch
-    predictions are used as prediction inputs for scoring, never as training data.
-    """
-    from sklearn.base import clone
-    from sklearn.model_selection import LeaveOneOut, cross_val_predict
-
-    if task_type != "regression":
-        raise DagMlUnsupported("named stacking projection currently supports regression parity only")
-
-    pool = [int(sample) for sample in spectro.index_column("sample", {"partition": "train"})]
-    test_ids = [int(sample) for sample in spectro.index_column("sample", {"partition": "test"})]
-
-    def x(sample_ids: list[int]) -> np.ndarray:
-        return np.asarray(spectro.x({"sample": sample_ids}, layout="2d"))
-
-    def y(sample_ids: list[int]) -> np.ndarray:
-        return np.asarray(spectro.y({"sample": sample_ids}), dtype=float).ravel()
-
-    y_pool = y(pool)
-    y_test = y(test_ids)
-    branch_records: list[dict[str, Any]] = []
-
-    for branch_index, branch in enumerate(branches):
-        fold_records: list[dict[str, Any]] = []
-        pool_predictions: list[np.ndarray] = []
-        test_predictions: list[np.ndarray] = []
-        val_true: list[np.ndarray] = []
-        val_pred: list[np.ndarray] = []
-        for train_ids, val_ids in folds:
-            estimator = _branch_sklearn_pipeline(branch)
-            estimator.fit(x(train_ids), y(train_ids))
-            record: dict[str, Any] = {}
-            for partition, sample_ids in (("train", train_ids), ("val", val_ids), ("test", test_ids)):
-                y_true = y(sample_ids)
-                y_pred = np.asarray(estimator.predict(x(sample_ids)), dtype=float).ravel()
-                record[partition] = {"y_true": y_true, "y_pred": y_pred, "scores": _score_prediction_block(y_true, y_pred, task_type)}
-            fold_records.append(record)
-            pool_predictions.append(np.asarray(estimator.predict(x(pool)), dtype=float).ravel())
-            test_predictions.append(record["test"]["y_pred"])
-            val_true.append(record["val"]["y_true"])
-            val_pred.append(record["val"]["y_pred"])
-        avg_scores = {
-            "train": _mean_prediction_score(y_pool, pool_predictions, task_type),
-            "val": _score_prediction_block(np.concatenate(val_true), np.concatenate(val_pred), task_type),
-            "test": _mean_prediction_score(y_test, test_predictions, task_type),
-        }
-        branch_records.append(
-            {
-                "branch_id": branch_index,
-                "model_name": _model_name(branch),
-                "folds": fold_records,
-                "avg_scores": avg_scores,
-                "pool_predictions": pool_predictions,
-                "test_predictions": test_predictions,
-            }
-        )
-
-    meta_fold_records: list[dict[str, Any]] = []
-    meta_pool_predictions: list[np.ndarray] = []
-    meta_test_predictions: list[np.ndarray] = []
-    meta_val_true: list[np.ndarray] = []
-    meta_val_pred: list[np.ndarray] = []
-
-    for fold_index, (train_ids, val_ids) in enumerate(folds):
-        x_meta_val = np.column_stack([record["folds"][fold_index]["val"]["y_pred"] for record in branch_records])
-        x_meta_train = np.column_stack([record["folds"][fold_index]["train"]["y_pred"] for record in branch_records])
-        x_meta_test = np.column_stack([record["folds"][fold_index]["test"]["y_pred"] for record in branch_records])
-        x_meta_pool = np.column_stack([record["pool_predictions"][fold_index] for record in branch_records])
-        y_meta_val = y(val_ids)
-
-        direct_meta = clone(meta_learner)
-        direct_meta.fit(x_meta_val, y_meta_val)
-        # Validation rows must remain out-of-fold. Substituting an in-sample
-        # direct_meta.predict(x_meta_val) score here leaks the validation target
-        # into the public leaderboard and can promote the meta-learner unfairly.
-        if len(y_meta_val) > 1:
-            meta_fold_val_pred = np.asarray(cross_val_predict(clone(meta_learner), x_meta_val, y_meta_val, cv=LeaveOneOut()), dtype=float).ravel()
-        else:
-            meta_fold_val_pred = np.asarray(direct_meta.predict(x_meta_val), dtype=float).ravel()
-
-        train_pred = np.asarray(direct_meta.predict(x_meta_train), dtype=float).ravel()
-        test_pred = np.asarray(direct_meta.predict(x_meta_test), dtype=float).ravel()
-        pool_pred = np.asarray(direct_meta.predict(x_meta_pool), dtype=float).ravel()
-        record = {
-            "train": {"y_true": y(train_ids), "y_pred": train_pred, "scores": _score_prediction_block(y(train_ids), train_pred, task_type)},
-            "val": {"y_true": y_meta_val, "y_pred": meta_fold_val_pred, "scores": _score_prediction_block(y_meta_val, meta_fold_val_pred, task_type)},
-            "test": {"y_true": y_test, "y_pred": test_pred, "scores": _score_prediction_block(y_test, test_pred, task_type)},
-        }
-        meta_fold_records.append(record)
-        meta_pool_predictions.append(pool_pred)
-        meta_test_predictions.append(test_pred)
-        meta_val_true.append(y_meta_val)
-        meta_val_pred.append(meta_fold_val_pred)
-
-    meta_avg_scores = {
-        "train": _mean_prediction_score(y_pool, meta_pool_predictions, task_type),
-        "val": _score_prediction_block(np.concatenate(meta_val_true), np.concatenate(meta_val_pred), task_type),
-        "test": _mean_prediction_score(y_test, meta_test_predictions, task_type),
-    }
-
-    projected = Predictions()
-    all_records = [
-        *branch_records,
-        {
-            "branch_id": None,
-            "model_name": type(meta_learner).__name__,
-            "folds": meta_fold_records,
-            "avg_scores": meta_avg_scores,
-        },
-    ]
-    for model_record in all_records:
-        for fold_index, fold_record in enumerate(model_record["folds"]):
-            fold_scores = {partition: fold_record[partition]["scores"] for partition in ("train", "val", "test")}
-            for partition in ("train", "val", "test"):
-                _emit_named_stacking_row(
-                    projected,
-                    dataset_name=spectro.name,
-                    config_name=config_name,
-                    model_name=model_record["model_name"],
-                    fold_id=str(fold_index),
-                    partition=partition,
-                    metric=metric,
-                    task_type=task_type,
-                    scores=fold_scores,
-                    branch_id=model_record["branch_id"],
-                )
-        for fold_id in ("avg", "w_avg"):
-            for partition in ("train", "val", "test"):
-                _emit_named_stacking_row(
-                    projected,
-                    dataset_name=spectro.name,
-                    config_name=config_name,
-                    model_name=model_record["model_name"],
-                    fold_id=fold_id,
-                    partition=partition,
-                    metric=metric,
-                    task_type=task_type,
-                    scores=model_record["avg_scores"],
-                    branch_id=model_record["branch_id"],
-                )
-
-    projected.flush()
-    run_result = RunResult(predictions=projected, per_dataset={spectro.name: {"engine": "dag-ml"}})
-    run_result._dagml_score_set = _cv_only_stacking_score_set(scores)  # noqa: SLF001
-    run_result._dagml_refit_artifacts = []  # noqa: SLF001
-    return run_result
-
-
 def _stacking_model_metadata(pipeline: list[Any]) -> dict[str, Any]:
     """Retain model-step controls when extracting the bare meta estimator."""
     from nirs4all.pipeline.dagml_bridge import _step_to_dsl
@@ -4827,6 +4131,7 @@ def _assemble_stacking_dsl(
     source_layout: dict[str, Any] | None = None,
     prediction_aggregations: list[dict[str, Any]] | None = None,
     selection_metric: str = "rmse",
+    branch_meta_step: dict[str, Any] | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any], list[str]]:
     """Declare the same nested OOF graph for concrete runs and whole-stack HPO."""
     partial_profile = source_layout is not None and source_layout.get("schema") == "nirs4all.source-stacking-layout.v4"
@@ -5054,6 +4359,11 @@ def _assemble_stacking_dsl(
             _step_to_dsl(configured)["metadata"], nirs4all_stack_search_steps=inner_steps,
         )
 
+    if branch_meta_step is not None:
+        from .named_stacking import add_branch_meta_models
+
+        add_branch_meta_models(canonical_dsl, branch_meta_step["model"].model)
+
     _bind_experimental_unit_design(canonical_dsl, spectro, identity, pool)
     manifests = controller_manifests(canonical_dsl)
     canonical_dsl["root_seed"] = random_state if random_state is not None else 0
@@ -5063,7 +4373,10 @@ def _assemble_stacking_dsl(
     ):
         raise DagMlUnsupported("MetaModel tuning requires training-only transforms")
     model_ids = [node["id"] for node in graph["nodes"] if node["kind"] == "model"]
-    base_model_ids = [model_id for model_id in model_ids if model_id != _META_NODE_ID]
+    base_model_ids = [
+        node["id"] for node in graph["nodes"] if node["kind"] == "model"
+        and node.get("metadata", {}).get("controller_id") != _META_MODEL_CONTROLLER_ID
+    ]
     if not base_model_ids:
         raise DagMlUnsupported("stacking compile produced no base model node")
     if _META_NODE_ID not in model_ids:
@@ -5081,7 +4394,7 @@ def _assemble_stacking_dsl(
     return canonical_dsl, graph, base_model_ids
 
 
-def _run_stacking_branch(pipeline: list[Any], branches: list[list[Any]], meta_learner: Any, spectro: Any, dataset_arg: str, cli: str, venv_python: str, run_dir: Path, metric: str, task_type: str, dataset_pickle: str | None = None, config_name: str = "", random_state: int | None = None, source_layout: dict[str, Any] | None = None, refit: bool = True, prediction_aggregations: list[dict[str, Any]] | None = None, downstream_meta_steps: list[dict[str, Any]] | None = None, meta_per_branch: bool = False) -> RunResult:
+def _run_stacking_branch(pipeline: list[Any], branches: list[list[Any]], meta_learner: Any, spectro: Any, dataset_arg: str, cli: str, venv_python: str, run_dir: Path, metric: str, task_type: str, dataset_pickle: str | None = None, config_name: str = "", random_state: int | None = None, source_layout: dict[str, Any] | None = None, refit: bool = True, prediction_aggregations: list[dict[str, Any]] | None = None, downstream_meta_steps: list[dict[str, Any]] | None = None, meta_per_branch: bool = False, branch_meta_step: dict[str, Any] | None = None) -> RunResult:
     """Run a duplication branch + ``{"merge": "predictions"}`` + meta-model as ONE native dag-ml run (#10).
 
     Lowers each inner sub-pipeline to a canonical duplication branch (``mode: "duplication"`` — each base
@@ -5133,7 +4446,7 @@ def _run_stacking_branch(pipeline: list[Any], branches: list[list[Any]], meta_le
         branches, meta_learner, spectro, identity, pool, folds, envelope,
         task_type=task_type, random_state=random_state, group_by_sample=group_by_sample, source_layout=source_layout,
         prediction_aggregations=prediction_aggregations,
-        selection_metric=metric,
+        selection_metric=metric, branch_meta_step=branch_meta_step,
     )
     stacking_source_ports: dict[str, dict[str, str]] = {
         _META_NODE_ID: canonical_dsl["steps"][1].get("source_ports", {}),
@@ -5343,14 +4656,14 @@ def _run_stacking_branch(pipeline: list[Any], branches: list[list[Any]], meta_le
     # List form exposes the ensemble; named form also exposes each base producer.
     model_label = f"MetaModel_{type(final_meta_learner).__name__}"
     result: RunResult
-    if named_duplication or meta_per_branch:
+    if named_duplication or meta_per_branch or branch_meta_step is not None:
         from .named_stacking import project_named_stacking
 
         result = project_named_stacking(
             outcome, branches=branches, branch_names=_duplication_branch_names(pipeline, len(branches)),
             base_model_ids=base_model_ids, meta_node_id=_META_NODE_ID, meta_learner=meta_learner,
             spectro=spectro, identity=identity, metric=metric, task_type=task_type, config_name=config_name,
-            pipeline=pipeline, random_state=random_state, meta_per_branch=meta_per_branch,
+            pipeline=pipeline, random_state=random_state, meta_per_branch=meta_per_branch, branch_meta_step=branch_meta_step,
         )
     else:
         referenced_meta_nodes = {

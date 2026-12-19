@@ -97,7 +97,6 @@ from .run_paths import (
     _run_concrete,
     _run_concrete_scores,
     _run_duplication_branch,
-    _run_named_metamodel_feature_stack,
     _run_native_generation,
     _run_native_operator_generation,
     _run_rep_fusion,
@@ -1431,12 +1430,11 @@ def _dispatch_run(
 
     if refit is False and (
         detected_separation_preproc_concat is not None
-        or (detected_duplication is not None and detected_duplication[1] != "features")
+        or (detected_duplication is not None and detected_duplication[1] not in ("features", "all"))
         or (detected_stacking is not None and not any(
             isinstance(step, dict) and getattr(step.get("model"), "finetune_space", None) is not None for step in pipeline
         ))
         or detected_proba_stacking is not None
-        or detected_named_metamodel_stack is not None
         or detected_by_source is not None
         or detected_by_source_concat is not None
         or detected_by_source_distinct_concat is not None
@@ -1743,22 +1741,16 @@ def _dispatch_run(
             meta_per_branch=True,
         )
 
-    # Named duplication branches with a branch-local MetaModel, a structured per-branch best-by-RMSE
-    # prediction merge into features, and one downstream estimator. Legacy emits a CV-only row table
-    # (named-dict stacking skips refit), so this path projects that exact surface and no final rows.
     if detected_named_metamodel_stack is not None:
-        branch_names, branches, meta_step, prediction_configs, downstream_step = detected_named_metamodel_stack
-        return _run_named_metamodel_feature_stack(
-            list(pipeline),
-            branch_names,
-            branches,
-            meta_step,
-            prediction_configs,
-            downstream_step,
-            spectro,
-            metric,
-            task_type,
-            config_name=config_name,
+        _, branches, meta_step, prediction_configs, downstream_step = detected_named_metamodel_stack
+        if task_type != "regression":
+            raise DagMlUnsupported("named MetaModel prediction-feature stack currently supports regression only")
+        selectors = [{**item, "branch": f"branch_{item['branch']}"} for item in prediction_configs]
+        return _run_stacking_branch(
+            list(pipeline), branches, downstream_step["model"], spectro, dataset_arg, cli,
+            venv_python or sys.executable, base_dir / "named_feature_stack", metric, task_type,
+            dataset_pickle=host_pickle, config_name=config_name, random_state=random_state, refit=refit,
+            branch_meta_step=meta_step, prediction_aggregations=selectors,
         )
 
     # A STACKING merge that is NOT the handled shape above (a per-branch predictions config, a missing /

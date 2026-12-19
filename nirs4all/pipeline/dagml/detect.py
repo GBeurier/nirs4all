@@ -1798,9 +1798,8 @@ def _detect_named_metamodel_feature_stack(pipeline: list[Any]) -> tuple[list[str
     ``{"merge": {"predictions": [{"branch": i, "select": "best", "metric": "rmse"}, ...], "output_as": "features"}} +``
     ``{"model": Ridge-like estimator}``
 
-    Legacy emits CV-only rows for branch-local base models, branch-local ``MetaModel`` rows, and the
-    downstream estimator; its refit skips named-dict stacking, so there must be no native final rows.
-    Anything outside that contract returns ``None`` and stays on the explicit fallback boundary.
+    DAG selects between the base and meta producers inside each training scope.
+    Each producer retains its own fitted state when REFIT is requested.
     """
     branch_steps = [step for step in pipeline if _is_duplication_branch_step(step)]
     merge_steps = [(step, config) for step in pipeline if (config := _structured_prediction_feature_merge(step)) is not None]
@@ -1850,8 +1849,7 @@ def _detect_stacking_branch(pipeline: list[Any]) -> tuple[list[list[Any]], Any] 
     * a missing downstream model, more than one branch/merge/model, or a model BEFORE the merge;
     * a top-level operator/transform/``tag``/``y_processing``/``exclude`` beside the branch (only each
       branch body is lowered, so a top-level step would be silently dropped) — out-of-scope follow-up;
-    * named-dict duplication branches are admitted only for this default stacking shape; the runner requests
-      dag-ml's CV-only stacking policy and projects the legacy no-refit row surface;
+    * structured branch-local selection uses its own detector and native nested stacking plan;
     * a sub-pipeline without a model (the base level needs a model to produce OOF);
     * a MetaModel carrying unhandled options (non-default source_models/use_proba/selector/finetune/config);
     * a meta-model step carrying a generator (``{"model": Ridge(), "alpha": {"_range_": [...]}}``):

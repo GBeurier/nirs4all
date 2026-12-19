@@ -8,15 +8,16 @@ from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
 
-def _run(X, y, monkeypatch, named=True):
+def _run(X, y, named=True):
     import nirs4all
 
-    monkeypatch.setattr("nirs4all.pipeline.dagml.run_paths._named_dict_stacking_legacy_projection", lambda **kwargs: pytest.fail("local stacking executed"))
     branches = {"low": [Ridge(.1)], "high": [Ridge(100)]}
-    return nirs4all.run([
+    result = nirs4all.run([
         StandardScaler(), ShuffleSplit(n_splits=3, test_size=.25, random_state=42),
         {"branch": branches if named else list(branches.values())}, {"merge": "predictions"}, Ridge(),
     ], (X, y), save_artifacts=False)
+    assert result._dagml_score_set is not None
+    return result
 
 
 def _independent_nested_prediction(X, y, training, predicted):
@@ -49,7 +50,7 @@ def test_resampled_stacking_refit_coverage_is_separate_and_exportable(tmp_path, 
     rng = np.random.default_rng(641)
     X = rng.normal(size=(36, 5))
     y = X @ np.arange(1., 6.)
-    result = _run(X, y, monkeypatch, named)
+    result = _run(X, y, named)
     meta = result.runs[-1] if named else result
     evidence = next(iter(result.per_dataset.values()))["stacking_evaluation"]
     assert evidence["outer_partition_mode"] == "resampled"
@@ -91,15 +92,15 @@ def test_resampled_stacking_refit_coverage_is_separate_and_exportable(tmp_path, 
     result.close()
 
 
-def test_resampled_stacking_outer_target_poison_does_not_enter_its_model(monkeypatch):
+def test_resampled_stacking_outer_target_poison_does_not_enter_its_model():
     rng = np.random.default_rng(642)
     X = rng.normal(size=(36, 5))
     y = X @ np.arange(1., 6.)
     first_validation = next(ShuffleSplit(n_splits=3, test_size=.25, random_state=42).split(X))[1]
-    before = _run(X, y, monkeypatch)
+    before = _run(X, y)
     poisoned = y.copy()
     poisoned[first_validation] += 10000
-    after = _run(X, poisoned, monkeypatch)
+    after = _run(X, poisoned)
     left = before.runs[-1].predictions.filter_predictions(fold_id="0", partition="val", load_arrays=True)[0]
     right = after.runs[-1].predictions.filter_predictions(fold_id="0", partition="val", load_arrays=True)[0]
     assert set(left["sample_indices"]) == set(first_validation)

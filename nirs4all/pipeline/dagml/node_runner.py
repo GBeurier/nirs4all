@@ -444,6 +444,9 @@ class _FixedWidthBranch:
 class _PredictionFeatureChain:
     """Opaque data-edge payload for a native, identity-keyed prediction matrix."""
 
+    # Existing serialized joins place prediction columns first.
+    features_first = False
+
     def __init__(self, primary: dict[str, Any], off_fold: dict[str, Any] | None = None) -> None:
         self.branches: list[_FittedXChain | _FixedWidthBranch] = []
         self.columns = tuple(primary["columns"])
@@ -469,9 +472,12 @@ class _PredictionFeatureChain:
             raise ValueError("prediction feature join requires unique aligned sample IDs")
         try:
             predictions = np.stack([self.rows[sample_id] for sample_id in sample_ids])
-            return np.hstack([predictions, *(chain.transform(X) for chain in self.branches)]) if self.branches else predictions
         except KeyError as error:
             raise ValueError(f"prediction feature join has no attested row for {error.args[0]!r}") from error
+        if not self.branches:
+            return predictions
+        features = [chain.transform(X) for chain in self.branches]
+        return np.hstack([*features, predictions] if self.features_first else [predictions, *features])
 
 
 class _PartitionJoinedEstimator:
@@ -1144,6 +1150,8 @@ def _run_prediction_feature_join_node(
     if not isinstance(primary, dict):
         raise ValueError("prediction feature join is missing its native sample-keyed matrix")
     joined = _PredictionFeatureChain(primary, task.get("prediction_feature_off_fold_matrix"))
+    if metadata.get("nirs4all_features_first"):
+        joined.features_first = True
     for port in metadata.get("branch_data_inputs", []):
         name = port["input_name"]
         reference = task["input_handles"].get(f"data:{name}")
@@ -2585,6 +2593,8 @@ def run_model_node(
         if phase == "REFIT":
             estimator._nirs4all_mixed_columns = joined_chain.columns
             estimator._nirs4all_mixed_branches = joined_chain.branches
+            if joined_chain.features_first:
+                estimator._nirs4all_features_first = True
     if target_domain is not None:
         result["lineage"]["target_domain"] = copy.deepcopy(target_domain)
     if generated_views is not None:
@@ -2815,6 +2825,16 @@ def run_meta_model_node(
     metadata = node_lookup(node_id).get("metadata") or {}
     source_order = metadata.get("prediction_source_order")
     source_ports = metadata.get("prediction_source_ports") or {}
+    # Explicit sources enumerate candidates. DAG has already selected one producer
+    # per branch using this fit's inner reports. Preserve the requested branch order.
+    selected_branches = metadata.get("nirs4all_selected_branches")
+    if selected_branches:
+        delivered = {spec["producer_node"] for spec in prediction_inputs.values()}
+        by_branch = {node_lookup(source)["metadata"]["dsl_branch"]: source for source in delivered}
+        if (not source_order or len(by_branch) != len(delivered) or set(by_branch) != set(selected_branches)
+                or not delivered.issubset(source_order)):
+            raise ValueError("Selected stacking inputs must identify one declared producer per branch")
+        source_order = [by_branch[branch] for branch in selected_branches]
     project_probability_columns = bool(metadata.get("nirs4all_use_proba"))
 
     def ordered_specs(suffix: str | None) -> list[dict[str, Any]]:
@@ -2990,6 +3010,8 @@ def run_meta_model_node(
     if phase == "REFIT":
         _attach_search_evidence(fit_estimator, model_store, node_id, variant_label, task)
         model_store[artifact_handle] = {"estimator": fit_estimator, "y_transform": None, "target_decoder": resolver.target_decoder()}
+        if selected_branches:
+            model_store[artifact_handle]["stacking_sources"] = source_order
         if metadata.get("nirs4all_stack_fold_capture"):
             model_store[artifact_handle]["fold_estimators"] = {
                 key[3]: value for key, value in model_store.items()

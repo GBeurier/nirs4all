@@ -227,7 +227,15 @@
       "disposition": "pass_parity_note",
       "authoritative_engine": "dag-ml",
       "tolerance_band": "n/a_semantic",
-      "mechanism": "named branch selection is scored over the complete identity-disjoint OOF vector after fold-local preprocessing, not legacy global preprocessing or held-out test targets"
+      "mechanism": "DAG selects each branch's base or meta producer inside outer training and scores disjoint outer predictions. The fitted downstream estimator retains the exact REFIT column order."
+    },
+    {
+      "case": "branch_dup_merge_all",
+      "tier": 2,
+      "disposition": "pass_parity_note",
+      "authoritative_engine": "dag-ml",
+      "tolerance_band": "n/a_semantic",
+      "mechanism": "DAG joins fold-local branch features with nested OOF predictions. The historical witness pooled predictions across outer folds and imputed missing rows."
     },
     {
       "case": "multi_source_per_source_models_stacking",

@@ -18,6 +18,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The Python SDK uses Core 0.10 and requires DAG-ML 0.12.1 or later in the
   0.12 series for ordered selection of all nested outputs.
 
+### Re-evaluate prediction-feature stacks
+
+- Re-run regression pipelines using duplication `merge="all"` or a branch-local
+  `MetaModel` followed by a best-by-RMSE feature merge. Earlier validation
+  predictions could depend on held-out labels through another fold.
+  DAG-ML now trains upstream models and selects branch outputs inside each
+  outer training fold. Predictions, scores and row counts can change.
+- The downstream estimator is the default output of these two profiles.
+  Export a specific fitted producer through `result.runs`. Prediction uses
+  its captured transforms, estimators and column order.
+
 ### Python execution API
 
 - Use `nirs4all.run` for DAG execution and `nirs4all.predict` for a saved

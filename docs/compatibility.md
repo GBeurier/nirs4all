@@ -207,15 +207,40 @@ Source: `test_conformance_dual_engine.py:310-326`.
 
 `branch_dup_two_way_merge_features` now runs native by lowering the duplication branch to a fold-local feature-merge transformer before the downstream model.
 
-Default stacking now runs native. List-branch stacking keeps the explicit full-coverage OOF/refit contract; named-dict default stacking (`branch_dup_three_way_merge_predictions`) uses dag-ml's explicit CV-only stacking policy and projects legacy's no-refit row surface.
+### Stacking and prediction features
 
-`branch_dup_named_with_metamodel` now runs native with the legacy-compatible CV-only row surface: branch preprocessing is fit on the full train pool, branch-local base and `Ridge_MetaModel` rows are projected per branch, the structured best-by-RMSE prediction merge becomes OOF feature columns, and the downstream Ridge emits no `final` rows, matching legacy.
+DAG-ML builds inner out-of-fold (OOF) predictions using only the training
+observations of each outer fold. It fits branch transforms separately for each
+training population. An outer validation observation never contributes a target
+to the models or the branch selection used to predict it.
 
-`branch_dup_merge_all` now runs native with combined branch feature blocks plus branch prediction columns for the downstream model, and legacy-compatible branch/downstream row projection.
+- Named stacking (`branch_dup_three_way_merge_predictions`) exposes separate
+  branch and terminal results from one DAG run.
+- In `branch_dup_named_with_metamodel`, each branch trains a base estimator
+  and a local `MetaModel`. The structured `select="best"` merge compares their
+  validation RMSE within the current training scope. The final Ridge model
+  receives one column per selected branch, in selector order.
+- In `branch_dup_merge_all`, the downstream model receives all transformed
+  feature blocks, then all branch prediction columns. With overlapping outer
+  splits, a separate partitioned inner pass supplies complete OOF inputs for
+  the final fit. Its scores do not enter outer validation.
+
+The two prediction-feature profiles above support regression. The downstream
+model is the default export. To inspect or export a branch, select its producer
+view in `result.runs`. A saved model uses its fitted producers and the columns
+chosen during REFIT. Prediction does not repeat model selection or training.
+
+Re-evaluate earlier runs of these two profiles before relying on their
+validation scores. A training column could depend on an outer validation
+target through another fold. Correcting this changes scores, predictions and
+the number of reported rows. The historical fixtures remain available for
+comparison.
 
 `multi_source_sources_concat_then_rf` now runs native by preserving the legacy source-concat storage boundary: upstream stateless transforms run per source, the merged block replaces source 0, and non-zero sources remain visible to downstream materialization.
 
-`multi_source_per_source_models_stacking` now runs native by replaying legacy's by-source source-layout contract for `{"merge": "predictions"}`: source branches mutate the layout cumulatively, the post-merge Ridge trains on the 10,755-column source layout, and the public result preserves legacy's CV-only/no-final rows.
+`multi_source_per_source_models_stacking` keeps each model's declared source
+layout and fits its transforms on the corresponding training observations.
+The terminal estimator consumes aligned OOF predictions from those sources.
 
 **`EXPECTED_REFUSAL` has a shrink target of zero, owned by L5 — not a
 `LOCK-PYREF` tolerance gate.**

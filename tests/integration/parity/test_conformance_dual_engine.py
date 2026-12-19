@@ -196,7 +196,8 @@ NUM_PREDICTIONS_DIVERGENCE: dict[str, _NumPredDivergence] = {
 
 STACKING_SEMANTIC_DIVERGENCE: dict[str, dict[str, Any]] = {
     "branch_dup_three_way_merge_predictions": {"legacy": 60, "dagml": 67, "source_layout": False},
-    "branch_dup_named_with_metamodel": {"legacy": 75, "dagml": 75, "named_oof": True},
+    "branch_dup_named_with_metamodel": {"legacy": 75, "dagml": 52, "named_oof": True},
+    "branch_dup_merge_all": {"legacy": 45, "dagml": 36, "merge_all": True},
     "multi_source_per_source_models_stacking": {"legacy": 90, "dagml": 67, "source_layout": True},
 }
 
@@ -441,7 +442,12 @@ def _assert_stacking_semantic_contract(
     else:
         assert len(legacy_cv) == expected["legacy"]
     assert legacy.num_predictions == len(legacy_cv) + len(legacy_final)
-    assert legacy_final
+    if expected.get("merge_all"):
+        # The historical witness fails its merge REFIT. Keep its original CV
+        # baseline intact and check real, independently replayable DAG captures.
+        assert not legacy_final
+    else:
+        assert legacy_final
     assert all(row.get("refit_context") == "stacking" for row in legacy_final)
     assert not {row["pipeline_uid"] for row in legacy_cv} & {row["pipeline_uid"] for row in legacy_final}
     assert not {row["model_artifact_id"] for row in legacy_cv} & {row["model_artifact_id"] for row in legacy_final}
@@ -459,11 +465,34 @@ def _assert_stacking_semantic_contract(
     H.assert_native_score_evidence(dagml)
     rows = dagml.predictions.filter_predictions(load_arrays=True)
 
-    if expected.get("named_oof"):
-        # Named selection has no historical refit row. Its public avg validation
-        # score must be the metric over the complete, identity-disjoint OOF
-        # vector, not the first outer fold and never the held-out test target.
-        selected = dagml.best
+    if expected.get("named_oof") or expected.get("merge_all"):
+        # Both former host shortcuts stitched globally scored OOF columns into
+        # outer training. The fold intervention and independent numerical oracle
+        # in test_branch_merge_fold_scope qualify the replacement algorithm.
+        assert dagml.num_predictions == expected["dagml"]
+        assert dagml.best["model_name"] == "Ridge"
+        assert not dagml.best["branch_name"]
+        assert dagml.best["fold_id"] == "final"
+        assert len(dagml.runs) == (5 if expected.get("named_oof") else 3)
+        for index, child in enumerate(dagml.runs):
+            assert all(info["stacking_oof_execution"] == "nested_oof_v1" for info in child.per_dataset.values())
+            final, = child.predictions.filter_predictions(partition="test", fold_id="final", load_arrays=True)
+            indices = final["sample_indices"]
+            selector = {"sample": indices, "processing": [["raw"]]}
+            np.testing.assert_array_equal(raw_dataset._indexer.x_indices(selector), indices)
+            raw = raw_dataset.x(selector, layout="2d")
+            assert len(raw) == 59
+            archive = dagml.export(tmp_path / f"native-{index}.n4a", source=final)
+            with BundleLoader(archive) as loader:
+                np.testing.assert_allclose(np.asarray(loader.predict(raw[::-1])).ravel(),
+                                           np.asarray(final["y_pred"]).ravel()[::-1], rtol=1e-7, atol=1e-8)
+        if expected.get("merge_all"):
+            assert dagml.best["n_features"] == 2 * raw.shape[1] + 2
+            assert {row["branch_name"] for row in rows} == {"snv_plsr", "msc_pls", None}
+            return
+
+        # The full OOF validation score is independent of the retained test.
+        selected = dagml.cv_best
         fold_rows = [
             row for row in rows
             if row.get("model_name") == selected.get("model_name")
@@ -478,9 +507,8 @@ def _assert_stacking_semantic_contract(
             - np.asarray(row["y_pred"], dtype=float).ravel()
             for row in fold_rows
         ])
-        assert float(selected["val_score"]) == float(np.sqrt(np.mean(residuals ** 2)))
-        assert not any(row.get("fold_id") == "final" for row in rows)
-        assert {row.get("branch_name") for row in rows} == {"pls_latent", "rf_path", ""}
+        assert float(selected["val_score"]) == pytest.approx(float(np.sqrt(np.mean(residuals ** 2))), rel=1e-13)
+        assert {row.get("branch_name") for row in rows} == {"pls_latent", "rf_path", None}
         return
 
     final_rows = [row for row in rows if row.get("fold_id") == "final"]
@@ -642,6 +670,7 @@ def test_dual_engine_conformance(case: PipelineCase, tmp_path: Path) -> None:
         data = dataset.get_dataset_at(0)
         train, test = {"partition": "train"}, {"partition": "test"}
         x, xt = data.x(train, layout="2d"), data.x(test, layout="2d")
+        assert isinstance(x, np.ndarray) and isinstance(xt, np.ndarray)
         y, yt = data.y(train).ravel(), data.y(test).ravel()
         ids = data.index_column("sample", test)
         H.assert_native_score_evidence(dagml)
@@ -736,8 +765,8 @@ def test_dual_engine_conformance(case: PipelineCase, tmp_path: Path) -> None:
         y = data.y(train).ravel()
         ids = data.index_column("sample", test)
         for result, dtype in ((legacy, np.float32), (dagml, np.float64)):
-            x = data.x(train, layout="2d").astype(dtype)
-            xt = data.x(test, layout="2d").astype(dtype)
+            x = np.asarray(data.x(train, layout="2d"), dtype=dtype)
+            xt = np.asarray(data.x(test, layout="2d"), dtype=dtype)
             transforms = [StandardNormalVariate(), FirstDerivative()]
             if case.name == "generator_or_multistep_pick":
                 transforms.append(roles.Detrend())

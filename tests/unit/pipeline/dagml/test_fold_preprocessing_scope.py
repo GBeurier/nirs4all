@@ -11,7 +11,8 @@ from sklearn.linear_model import Ridge
 from sklearn.model_selection import KFold
 from sklearn.preprocessing import StandardScaler
 
-from nirs4all.data.predictions import Predictions
+import nirs4all
+from nirs4all.operators.models import MetaModel
 from nirs4all.pipeline.dagml import run_paths
 
 
@@ -24,7 +25,7 @@ class RecordingTransform(TransformerMixin, BaseEstimator):
         return self
 
     def transform(self, X: np.ndarray) -> np.ndarray:
-        return X - self.mean_
+        return np.asarray(X - self.mean_)
 
 
 class FoldData:
@@ -91,17 +92,6 @@ def test_validation_changes_do_not_change_first_fold_preprocessing_fit(fold_scop
     second.close()
 
 
-def test_duplication_branch_preprocessing_fits_each_fold_only(fold_scope: Any) -> None:
-    data, folds = fold_scope
-    result = run_paths._run_duplication_merge_all_branch_result(
-        [RecordingTransform(), {"model": Ridge()}], 0, "branch", KFold(3), data, "rmse", "regression", "scope",
-    )
-    assert RecordingTransform.fits == [
-        (tuple(data.X[train, 0]), tuple(data.targets[train].ravel())) for train, _ in folds
-    ]
-    result.close()
-
-
 def test_separation_preprocessing_is_fitted_again_for_each_fold(fold_scope: Any) -> None:
     data, folds = fold_scope
     branch = {"branch": {"by_metadata": "group", "steps": [RecordingTransform()]}}
@@ -118,19 +108,35 @@ def test_separation_preprocessing_is_fitted_again_for_each_fold(fold_scope: Any)
     result.close()
 
 
-def test_named_branch_keeps_transform_unfitted_until_fold_training(fold_scope: Any) -> None:
-    data, folds = fold_scope
-    model, X, X_test, preprocessing = run_paths._prepare_named_branch_feature_matrix(
-        [RecordingTransform(), {"model": Ridge()}], data, list(range(6)), [6],
-    )
-    assert RecordingTransform.fits == []
-    predictions = Predictions()
-    run_paths._project_cv_model_rows(
-        predictions, X_train_all=X, X_test=X_test, train_pool=list(range(6)), test_pool=[6],
-        folds=folds, model_template=model["model"], preprocessing=preprocessing,
-        model_name="Ridge", model_classname="Ridge", step_idx=1, branch_id=0,
-        branch_name="branch", spectro=data, metric="rmse", task_type="regression", config_name="scope",
-    )
-    assert RecordingTransform.fits == [
-        (tuple(data.X[train, 0]), tuple(data.targets[train].ravel())) for train, _ in folds
-    ]
+@pytest.mark.parametrize("with_meta", [False, True])
+def test_branch_transform_fits_only_declared_training_populations(monkeypatch, tmp_path, with_meta: bool) -> None:
+    """Observe outer, nested and REFIT fits through the actual public controller."""
+    X = np.column_stack((np.arange(16.0), np.arange(16.0) ** 2))
+    fits: list[frozenset[int]] = []
+    fit = StandardScaler.fit
+
+    def record_fit(estimator, X, *args, **kwargs):
+        fits.append(frozenset(map(int, X[:, 0])))
+        return fit(estimator, X, *args, **kwargs)
+
+    monkeypatch.setattr(StandardScaler, "fit", record_fit)
+    monkeypatch.setenv("N4A_DAGML_INPROCESS", "1")
+    branches = {"scaled": [StandardScaler(), {"model": Ridge()}], "raw": [{"model": Ridge()}]}
+    merge = [
+        {"model": MetaModel(Ridge())},
+        {"merge": {"predictions": [{"branch": i, "select": "best", "metric": "rmse"} for i in range(2)], "output_as": "features"}},
+    ] if with_meta else [{"merge": "all"}]
+    pipeline = [KFold(3), {"branch": branches}, *merge, {"model": Ridge()}]
+    result = nirs4all.run(pipeline, (X, X[:, 0] + 10, {"train": 12}), workspace_path=tmp_path, verbose=0)
+    assert isinstance(result, nirs4all.RunResult)
+    try:
+        assert result._dagml_score_set
+        train = frozenset(range(12))
+        outer = [frozenset(rows) for rows, _ in KFold(3).split(X[:12])]
+        assert train in fits
+        for scope in outer:
+            assert scope in fits
+            assert any(fit_ids < scope for fit_ids in fits)
+        assert all(ids == train or any(ids <= scope for scope in outer) for ids in fits)
+    finally:
+        result.close()

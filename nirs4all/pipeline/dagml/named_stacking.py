@@ -30,11 +30,67 @@ class NamedStackingResult(DagMLBatchResult):
         return self._source_run(source).export_model(output_path, format=format, fold=fold, compatibility=compatibility)
 
 
+def add_branch_meta_models(dsl: dict[str, Any], learner: Any) -> None:
+    """Expose both levels of every branch to DAG's fold-local best selector."""
+    from nirs4all.pipeline.dagml_bridge import _META_MODEL_CONTROLLER_ID, _META_MODEL_REF, _json_safe_params, _qualname
+
+    from .errors import DagMlUnsupported
+
+    duplication, terminal = dsl["steps"]
+    selected = [selector["branch"] for selector in terminal["selectors"]]
+    if len(set(selected)) != len(selected):
+        raise DagMlUnsupported("Prediction-feature selection requires distinct branches")
+    candidates = []
+    for index, branch in enumerate(duplication["branches"]):
+        steps = branch["steps"]
+        models = [step["id"] for step in steps if step["kind"] == "model"]
+        if len(models) != 1 or steps[-1]["kind"] != "model":
+            raise DagMlUnsupported("Branch-local MetaModel requires one terminal base estimator per branch")
+        producer = f"branch:{index}.meta"
+        steps.append({
+            "kind": "merge_model", "id": producer, "sources": models, "include_original_data": False,
+            "operator": {"class": _qualname(learner), "ref": _META_MODEL_REF}, "params": _json_safe_params(learner),
+            "metadata": {
+                **{k: v for k, v in terminal["metadata"].items() if k.startswith("stacking_")},
+                "controller_id": _META_MODEL_CONTROLLER_ID,
+            },
+        })
+        if branch["id"] in selected:
+            candidates.extend([models[0], producer])
+    # Without explicit sources only the last producer in each branch is eligible.
+    terminal["sources"] = candidates
+    terminal["metadata"]["nirs4all_selected_branches"] = selected
+
+
+def _branch_stack_captures(
+    artifacts: dict[str, dict[str, Any]], base_ids: list[str], terminal: str,
+) -> dict[str, dict[str, Any]]:
+    """Close each branch and the exact REFIT column selection over raw inputs."""
+    from nirs4all.api.result import _DagmlExportedModel, _DagmlNativeStackingModel
+
+    def member(node: str) -> _DagmlExportedModel:
+        artifact = artifacts[node]
+        return _DagmlExportedModel(artifact["estimator"], artifact.get("y_transform"))
+
+    members: dict[str, Any] = {node: member(node) for node in base_ids}
+    for node in base_ids:
+        producer = node.split(".node:")[0] + ".meta"
+        members[producer] = _DagmlNativeStackingModel([members[node]], member(producer))
+    sources = artifacts[terminal]["stacking_sources"]
+    members[terminal] = _DagmlNativeStackingModel([members[node] for node in sources], member(terminal))
+    return {
+        node: {**artifacts[node], "estimator": model, "y_transform": None}
+        for node, model in members.items() if node not in base_ids
+    }
+
+
 def project_named_stacking(
     outcome: dict[str, Any], *, branches: list[list[Any]], branch_names: list[str],
     base_model_ids: list[str], meta_node_id: str, meta_learner: Any,
     spectro: Any, identity: Any, metric: str, task_type: str, config_name: str,
     pipeline: list[Any], random_state: int | None, meta_per_branch: bool = False,
+    branch_meta_step: dict[str, Any] | None = None,
+    meta_captures: list[dict[str, Any]] | None = None, meta_width: int | None = None,
 ) -> NamedStackingResult:
     """Project real producer scores/arrays and bind only that producer's capture."""
     from .envelope import target_names
@@ -44,7 +100,17 @@ def project_named_stacking(
     from .steps import _model_name, _split_pipeline
 
     captures = outcome["refit_artifacts"]
-    _, splitter = _split_pipeline(pipeline)
+    by_node: dict[str, dict[str, Any]] = {}
+    for artifact in captures:
+        node = _producer_node_from_artifact_id(artifact.get("artifact_id"))
+        if not node or node in by_node:
+            raise ValueError("Named stacking requires one identified REFIT per producer")
+        by_node[node] = artifact
+    if branch_meta_step is not None:
+        if captures:
+            by_node.update(_branch_stack_captures(by_node, base_model_ids, meta_node_id))
+        meta_captures = [by_node[meta_node_id]] if captures else []
+    steps, splitter = _split_pipeline(pipeline)
     children = []
     outer_fold_ids = {
         str(report["fold_id"]) for report in outcome["scores"].get("reports", [])
@@ -58,17 +124,21 @@ def project_named_stacking(
         if len(producers) != 1:
             raise ValueError(f"Named stacking branch {index} must identify exactly one model producer")
         views.append((producers[0], _model_name(branch), index, branch_names[index], [splitter, *branch]))
+        if branch_meta_step is not None:
+            views.append((f"branch:{index}.meta", _model_name([branch_meta_step]), index, branch_names[index],
+                          [splitter, *branch, branch_meta_step]))
     meta_label = f"MetaModel_{type(meta_learner).__name__}" if meta_per_branch else type(meta_learner).__name__
+    if meta_captures is not None:
+        meta_label = _model_name(steps[-1:])
     if meta_per_branch:
         views.extend((meta_node_id, meta_label, index, name, pipeline) for index, name in enumerate(branch_names))
     else:
         views.append((meta_node_id, meta_label, None, None, pipeline))
     for producer, label, branch_id, branch_name, training_pipeline in views:
-        own_captures = captures if producer == meta_node_id else [
-            artifact for artifact in captures if _producer_node_from_artifact_id(artifact.get("artifact_id")) == producer
-        ]
-        if producer != meta_node_id and captures and len(own_captures) != 1:
-            raise ValueError(f"Named stacking producer {producer!r} does not identify one REFIT artifact")
+        if producer == meta_node_id:
+            own_captures = captures if meta_captures is None else meta_captures
+        else:
+            own_captures = [by_node[producer]] if captures else []
         child = _scores_to_run_result(
             outcome["scores"], spectro.name, label, metric, task_type,
             producer=producer, config_name=config_name, results=outcome["results"],
@@ -77,7 +147,9 @@ def project_named_stacking(
         child._dagml_target_names = target_names(spectro)
         _attach_export_spec(child, training_pipeline, spectro, config_name, random_state)
         for row in child.predictions._buffer:
-            stacking_role = "meta" if producer == meta_node_id else "base"
+            stacking_role = "meta" if producer == meta_node_id or producer.endswith(".meta") else "base"
+            if producer == meta_node_id and meta_width is not None:
+                row["n_features"] = meta_width
             row["branch_id"] = branch_id
             row["branch_name"] = branch_name
             row["stacking_role"] = stacking_role
@@ -87,6 +159,10 @@ def project_named_stacking(
             metadata["stacking_oof_execution"] = "nested_oof_v1"
         children.append(child)
     combined = NamedStackingResult(children)
+    if meta_captures is not None:
+        # Branch models are inspectable inputs. The authored downstream model
+        # is the deployable output, even when a branch has a better score.
+        combined._dagml_selected_run = children[-1]
     combined._dagml_score_set = outcome["scores"]
     combined._dagml_refit_artifacts = captures
     combined._dagml_node_results = outcome["results"]

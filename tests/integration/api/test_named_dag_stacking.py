@@ -7,14 +7,15 @@ from sklearn.model_selection import KFold
 from sklearn.preprocessing import StandardScaler
 
 
-def _run(X, y, monkeypatch):
+def _run(X, y):
     import nirs4all
 
-    monkeypatch.setattr("nirs4all.pipeline.dagml.run_paths._named_dict_stacking_legacy_projection", lambda **kwargs: pytest.fail("local stacking projection executed"))
-    return nirs4all.run(
+    result = nirs4all.run(
         [StandardScaler(), KFold(3), {"branch": {"low": [Ridge(0.1)], "high": [Ridge(100)]}}, {"merge": "predictions"}, Ridge(1)],
         (X, y), save_artifacts=False,
     )
+    assert result._dagml_score_set is not None
+    return result
 
 
 def test_named_stacking_preserves_model_views_and_selected_exports(tmp_path, monkeypatch):
@@ -23,8 +24,7 @@ def test_named_stacking_preserves_model_views_and_selected_exports(tmp_path, mon
     rng = np.random.default_rng(618)
     X = rng.normal(size=(36, 5))
     y = X @ np.arange(1.0, 6.0)
-    result = _run(X, y, monkeypatch)
-    assert result._dagml_score_set is not None
+    result = _run(X, y)
     assert len(result.runs) == 3
     assert len(result._dagml_refit_artifacts) == 3
     assert {row["branch_name"] for row in result.predictions.filter_predictions()} == {"low", "high", None}
@@ -46,14 +46,14 @@ def test_named_stacking_preserves_model_views_and_selected_exports(tmp_path, mon
     result.close()
 
 
-def test_named_stacking_outer_targets_do_not_leak(monkeypatch):
+def test_named_stacking_outer_targets_do_not_leak():
     rng = np.random.default_rng(619)
     X = rng.normal(size=(36, 5))
     y = X @ np.arange(1.0, 6.0)
-    before = _run(X, y, monkeypatch)
+    before = _run(X, y)
     changed = y.copy()
     changed[:12] += 10000
-    after = _run(X, changed, monkeypatch)
+    after = _run(X, changed)
 
     def outer_meta(result):
         rows = result.runs[-1].predictions.filter_predictions(partition="val", load_arrays=True)
@@ -64,13 +64,12 @@ def test_named_stacking_outer_targets_do_not_leak(monkeypatch):
     after.close()
 
 
-def test_named_stacking_double_digit_branches_keep_numeric_identity(monkeypatch):
+def test_named_stacking_double_digit_branches_keep_numeric_identity():
     import nirs4all
 
     rng = np.random.default_rng(620)
     X = rng.normal(size=(24, 3))
     y = X @ np.array([1.0, 2.0, 3.0])
-    monkeypatch.setattr("nirs4all.pipeline.dagml.run_paths._named_dict_stacking_legacy_projection", lambda **kwargs: pytest.fail("local stacking projection executed"))
     branches = {f"alias-{index}": [Ridge(alpha=index + 0.1)] for index in range(11)}
     result = nirs4all.run([KFold(3), {"branch": branches}, {"merge": "predictions"}, Ridge()], (X, y), save_artifacts=False)
     for index, child in enumerate(result.runs[:-1]):
