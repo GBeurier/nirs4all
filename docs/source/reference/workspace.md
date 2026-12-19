@@ -236,7 +236,7 @@ arbitrary Python environment. Replay never fits the model.
 ## Keep a private comparison copy of a v5 workspace
 
 The experimental `workspace copy-v5` command uses the native workspace
-support in the Core 0.9 wheel installed with SDK 1.8. The wheel's dispatcher
+support in the Core 0.10 wheel installed with SDK 1.9. The wheel's dispatcher
 can copy and inspect a project without a separate CLI. Stop all writers first,
 including processes updating arrays. Choose a trusted local store and a
 new destination outside it. Keep the source for rollback.
@@ -456,8 +456,8 @@ of archive metadata.
 
 ## Run a mixed regression DAG in a native project
 
-`MixedProcessHost` is an experimental Linux CPU client for Python SDK 1.8,
-R SDK 0.10, Core 0.9 and DAG-ML 0.12. Start with a **separate native project**.
+`MixedProcessHost` is an experimental Linux CPU client for Python SDK 1.9,
+R SDK 0.11, Core 0.10 and DAG-ML 0.12 (at least 0.12.1). Start with a **separate native project**.
 Inspection is inert. Calling `train` or `predict` starts trusted local processes.
 Only use tools, controller modules, package digests and immutable installations
 you approve independently. The launchers isolate package paths and working
@@ -607,7 +607,7 @@ includes the wheel from `examples/developer/packaged_regressor`.
 
 ## Read an individual validation prediction without workers
 
-Core 0.9 retains selected out-of-fold and test aggregates separately from
+Core 0.10 retains selected out-of-fold and test aggregates separately from
 trained state when it imports a training pair. Reopen the project or a
 backup with the Core CLI. No model package, Python controller or R runtime
 is needed for this read. Keep the saved revision and run ID with the result.

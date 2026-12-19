@@ -64,7 +64,7 @@ NIRS4ALL bridges the gap between spectroscopic data and machine learning by prov
 - **Rich Visualizations** — Performance heatmaps, candlestick plots, SHAP explanations
 - **Model Deployment** — Export trained pipelines as portable `.n4a` bundles
 - **sklearn Compatible** — `NIRSPipeline` wrapper for SHAP, cross-validation, and more
-- **Stable API Contracts** — Public API signatures, result schemas, and workspace storage format are stable since v0.9.0
+- **Versioned contracts** — Check the changelog for Python API changes and the workspace guide for supported storage and migration profiles
 
 <div align="center">
 <img src="docs/source/assets/heatmap.png" width="400" alt="Performance Heatmap">
@@ -426,7 +426,7 @@ If you use NIRS4ALL in your research, please cite:
   author = {Gregory Beurier and Denis Cornet and Lauriane Rouan},
   title = {NIRS4ALL: Open spectroscopy for everyone},
   url = {https://github.com/GBeurier/nirs4all},
-  version = {1.8.0},
+  version = {1.9.0},
   year = {2026},
 }
 ```

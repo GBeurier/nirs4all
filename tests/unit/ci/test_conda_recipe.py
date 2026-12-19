@@ -35,8 +35,8 @@ def test_update_pins_release_and_run_ranges_together(recipe: tuple[Path, dict]) 
     updated = path.read_text()
     assert f'{{% set version = "{tool["read_version"]()}" %}}' in updated
     assert "sha256: " + "a" * 64 in updated
-    assert "dag-ml >=0.12,<0.13" in updated
-    assert "nirs4all-core >=0.9,<0.10" in updated
+    assert "dag-ml >=0.12.1,<0.13" in updated
+    assert "nirs4all-core >=0.10,<0.11" in updated
     assert updated.split("  run_constrained:")[1] == original.split("  run_constrained:")[1]
     tool["main"]()
     assert path.read_text() == updated

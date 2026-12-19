@@ -27,7 +27,7 @@ FILES = (
 def prepare(repository: Path, modules: Path, output: Path) -> Path:
     """Create a fresh adapter directory without changing the Git checkout or installed packages."""
     modules = modules.resolve(strict=True)
-    for name, series in (("dag-ml-wasm", "0.12"), ("@nirs4all/methods", "1.10"), ("nirs4all", "0.9")):
+    for name, series in (("dag-ml-wasm", "0.12"), ("@nirs4all/methods", "1.10"), ("nirs4all", "0.10")):
         metadata = json.loads((modules / name / "package.json").read_bytes())
         if metadata["name"] != name or not metadata["version"].startswith(series + "."):
             raise ValueError(f"U15 requires {name} {series}.x")

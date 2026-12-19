@@ -344,10 +344,10 @@ version when this profile was introduced.
 Use `engine` to select the execution route in `nirs4all.run(...)`. An explicit
 `native_profile` requires a standalone run with `engine="native"`.
 
-The SDK 1.8 base installation includes the strict Archive V2 path. Its native
-dependencies are `dag-ml>=0.12,<0.13`, `dag-ml-data>=0.3,<0.4`,
+The SDK 1.9 base installation includes the strict Archive V2 path. Its native
+dependencies are `dag-ml>=0.12.1,<0.13`, `dag-ml-data>=0.3,<0.4`,
 `nirs4all-io>=0.6,<0.7`, `nirs4all-formats>=0.5,<0.6`,
-`nirs4all-core>=0.9,<0.10`, `nirs4all-methods>=1.10,<1.11` and
+`nirs4all-core>=0.10,<0.11`, `nirs4all-methods>=1.10,<1.11` and
 `pls4all>=1.10,<1.11`. The `nirs4all[native]` compatibility extra repeats
 the Core, Methods and pls4all requirements for existing deployment commands.
 

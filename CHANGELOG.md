@@ -7,7 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
-## [Unreleased]
+## [1.9.0] — 2026-12-19
+
+### Split placement and mixed execution
+
+- Choose raw or preprocessed calibration distances by placing Kennard–Stone
+  or regression SPXY before, between or after supported transforms. The model
+  fits its preprocessing on each training fold. Both procedural Methods
+  holdouts and the iterable roles work with this ordering.
+- The Python SDK uses Core 0.10 and requires DAG-ML 0.12.1 or later in the
+  0.12 series for ordered selection of all nested outputs.
 
 ### Python execution API
 

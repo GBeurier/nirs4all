@@ -15,18 +15,22 @@ tool = runpy.run_path(str(Path(__file__).resolve().parents[3] / "scripts/prepare
 @pytest.fixture
 def modules(tmp_path: Path) -> Path:
     root = tmp_path / "installed"
-    for name, version in (("dag-ml-wasm", "0.12.0"), ("nirs4all", "0.9.0"), ("@nirs4all/methods", "1.10.0")):
+    for name, version in (("dag-ml-wasm", "0.12.1"), ("nirs4all", "0.10.0"), ("@nirs4all/methods", "1.10.0")):
         folder = root / name
         folder.mkdir(parents=True)
         (folder / "package.json").write_text(json.dumps({"name": name, "version": version}))
     return root
 
 
-def test_preparation_refuses_mismatched_runtime_and_existing_output(tmp_path: Path, modules: Path) -> None:
+def test_preparation_refuses_existing_output(tmp_path: Path, modules: Path) -> None:
     with pytest.raises(FileExistsError):
         tool["prepare"](tmp_path, modules, modules)
-    (modules / "dag-ml-wasm/package.json").write_text('{"name":"dag-ml-wasm","version":"0.11.0"}')
-    with pytest.raises(ValueError, match="dag-ml-wasm"):
+
+
+@pytest.mark.parametrize(("name", "version"), [("dag-ml-wasm", "0.11.0"), ("nirs4all", "0.9.0")])
+def test_preparation_refuses_mismatched_runtime(tmp_path: Path, modules: Path, name: str, version: str) -> None:
+    (modules / name / "package.json").write_text(json.dumps({"name": name, "version": version}))
+    with pytest.raises(ValueError, match=name):
         tool["prepare"](tmp_path, modules, tmp_path / "stage")
     assert not (tmp_path / "stage").exists()
 
