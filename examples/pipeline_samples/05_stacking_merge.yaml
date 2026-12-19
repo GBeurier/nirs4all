@@ -80,8 +80,19 @@ pipeline:
               alpha: 1.0
           name: Ridge-Strong
 
-  # Step 5: Merge predictions for stacking
-  # Select best models from each branch for the meta-learner
+  # Step 5: Stack the out-of-fold predictions within each branch.
+  - model:
+      class: nirs4all.operators.models.MetaModel
+      params:
+        model:
+          class: sklearn.linear_model.Ridge
+          params:
+            alpha: 0.5
+        source_models: all
+    name: Branch-Ridge
+
+  # Step 6: Keep one PLS candidate, two RF candidates and all Ridge
+  # candidates in declaration order, including their branch-local stack.
   - merge:
       predictions:
         - branch: 0  # pls_branch
@@ -93,23 +104,20 @@ pipeline:
           metric: rmse
         - branch: 2  # ridge_branch
           select: all
+          metric: rmse
       features:
         - 0  # Include features from pls_branch
       output_as: features
       on_missing: warn
 
-  # Step 6: Meta-learner trained on stacked predictions
+  # Step 7: Fit two independent meta-learners on the same outer folds.
+  # Each receives the six OOF predictions and the PLS branch features.
   - model:
-      class: nirs4all.operators.models.MetaModel
+      class: sklearn.linear_model.Ridge
       params:
-        model:
-          class: sklearn.linear_model.Ridge
-          params:
-            alpha: 0.5
-        source_models: all
+        alpha: 0.5
     name: Meta-Ridge
 
-  # Step 7: Another meta-learner for comparison
   - model:
       class: sklearn.ensemble.RandomForestRegressor
       params:
