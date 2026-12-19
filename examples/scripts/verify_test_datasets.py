@@ -147,8 +147,7 @@ class DatasetVerifier:
                 result.success = True
 
             # Check for expected sample counts based on generation
-            expected_train = 48
-            expected_test = 12
+            expected_train, expected_test = (144, 36) if name == "E06_repeated_classification" else (48, 12)
             if result.n_train_samples != expected_train:
                 result.warnings.append(f"Expected {expected_train} train samples, got {result.n_train_samples}")
             if result.n_test_samples != expected_test and result.n_test_samples > 0:

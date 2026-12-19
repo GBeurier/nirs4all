@@ -1,0 +1,20 @@
+# Three-class voting across repeated scans of a specimen
+#
+# Auto-generated test configuration
+
+name: E06_repeated_classification
+task_type: multiclass_classification
+signal_type: absorbance
+global_params:
+  delimiter: ;
+  has_header: true
+  header_unit: nm
+  na_policy: remove_sample
+train_x: sample_datasets/E06_repeated_classification/Xcal.csv
+train_y: sample_datasets/E06_repeated_classification/Ycal.csv
+test_x: sample_datasets/E06_repeated_classification/Xval.csv
+test_y: sample_datasets/E06_repeated_classification/Yval.csv
+train_group: sample_datasets/E06_repeated_classification/Mcal.csv
+test_group: sample_datasets/E06_repeated_classification/Mval.csv
+repetition: sample_id
+repetition_method: vote

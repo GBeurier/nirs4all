@@ -204,3 +204,17 @@ def test_full_processing_replacement_can_change_width_and_names():
     assert dataset.features_processings(0) == names
     assert dataset._indexer.df["processings"].to_list() == [names] * 6
     np.testing.assert_array_equal(dataset.x({}, layout="3d"), np.stack(replacement, axis=1))
+
+
+@pytest.mark.parametrize("layout", ["sources", "preprocessings"])
+def test_explicit_reshape_refuses_cross_partition_specimens_without_mutation(layout: str) -> None:
+    dataset = SpectroDataset()
+    partitions = ["train", "test", "train", "test", "train", "train"]
+    dataset.add_samples(np.arange(18).reshape(6, 3), {"partition": partitions})
+    dataset.add_targets(np.array([0.1, 0.2, 0.3, 0.1, 0.2, 0.3]))
+    dataset.add_metadata(pd.DataFrame({"sid": ["a", "b", "c", "a", "b", "c"]}))
+    before = dataset.x({}).copy()
+    with pytest.raises(ValueError, match="repetition group.*partitions"):
+        getattr(dataset, f"reshape_reps_to_{layout}")(RepetitionConfig(column="sid"))
+    np.testing.assert_array_equal(dataset.x({}), before)
+    assert dataset._indexer.df["partition"].to_list() == partitions

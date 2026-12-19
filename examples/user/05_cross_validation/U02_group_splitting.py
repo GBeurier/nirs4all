@@ -47,6 +47,10 @@ parser.add_argument('--plots', action='store_true', help='Save plots')
 parser.add_argument('--show', action='store_true', help='Display plots interactively')
 args = parser.parse_args()
 
+# Each specimen has three scans and a single class. The external test set
+# contains different specimens from those used to design the CV folds.
+dataset_path = "sample_datasets/E06_repeated_classification"
+
 # =============================================================================
 # Section 1: Why Group Splitting?
 # =============================================================================
@@ -93,18 +97,18 @@ All samples from the same group stay together.
 result_groupkfold = nirs4all.run(
     engine="dag-ml",
     pipeline=[
-        # Visualize samples by Sample_ID before split
-        "fold_Sample_ID",
+        # Visualize samples by sample_id before split
+        "fold_sample_id",
 
         # GroupKFold with group parameter
-        {"split": GroupKFold(n_splits=3), "group": "Sample_ID"},
+        {"split": GroupKFold(n_splits=3), "group": "sample_id"},
 
         # Visualize after split - groups respected!
-        "fold_Sample_ID",
+        "fold_sample_id",
 
         {"model": RandomForestClassifier(n_estimators=50, random_state=42)},
     ],
-    dataset="sample_data/classification",
+    dataset=dataset_path,
     name="GroupKFold",
     verbose=1,
     save_charts=args.plots or args.show,
@@ -112,7 +116,7 @@ result_groupkfold = nirs4all.run(
 )
 
 print(f"\nGroupKFold CV balanced accuracy {result_groupkfold.cv_best_score:.1%}")
-print("Note: Each validation fold holds out complete Sample_ID groups.")
+print("Note: Each validation fold holds out complete sample_id groups.")
 
 # =============================================================================
 # Section 3: StratifiedGroupKFold - Groups + Stratification
@@ -131,15 +135,15 @@ StratifiedGroupKFold combines:
 result_strat_group = nirs4all.run(
     engine="dag-ml",
     pipeline=[
-        "fold_Sample_ID",
+        "fold_sample_id",
 
         {"split": StratifiedGroupKFold(n_splits=3, shuffle=True, random_state=42),
-         "group": "Sample_ID"},
+         "group": "sample_id"},
 
         "fold_chart",
         {"model": RandomForestClassifier(n_estimators=50, random_state=42)},
     ],
-    dataset="sample_data/classification",
+    dataset=dataset_path,
     name="StratifiedGroupKFold",
     verbose=1,
     save_charts=args.plots or args.show,
@@ -171,15 +175,15 @@ How it works:
 result_auto = nirs4all.run(
     engine="dag-ml",
     pipeline=[
-        "fold_Sample_ID",
+        "fold_sample_id",
 
         # KFold automatically respects repetition groups!
         KFold(n_splits=3, shuffle=True, random_state=42),
 
-        "fold_Sample_ID",
+        "fold_sample_id",
         {"model": RandomForestClassifier(n_estimators=50, random_state=42)},
     ],
-    dataset=DatasetConfigs("sample_data/classification", repetition="Sample_ID"),
+    dataset=DatasetConfigs(dataset_path, repetition="sample_id"),
     name="AutoGroup_KFold",
     verbose=1,
     save_charts=args.plots or args.show,
@@ -211,7 +215,7 @@ result_shuffle_group = nirs4all.run(
         "fold_chart",
         {"model": RandomForestClassifier(n_estimators=50, random_state=42)},
     ],
-    dataset=DatasetConfigs("sample_data/classification", repetition="Sample_ID"),
+    dataset=DatasetConfigs(dataset_path, repetition="sample_id"),
     name="AutoGroup_Shuffle",
     verbose=1,
     save_charts=args.plots or args.show,
@@ -242,7 +246,7 @@ result_strat_auto = nirs4all.run(
         "fold_chart",
         {"model": RandomForestClassifier(n_estimators=50, random_state=42)},
     ],
-    dataset=DatasetConfigs("sample_data/classification", repetition="Sample_ID"),
+    dataset=DatasetConfigs(dataset_path, repetition="sample_id"),
     name="AutoGroup_Stratified",
     verbose=1,
     save_charts=args.plots or args.show,
@@ -272,7 +276,7 @@ result_no_group = nirs4all.run(
         KFold(n_splits=3, shuffle=True, random_state=42),  # No group awareness
         {"model": RandomForestClassifier(n_estimators=50, random_state=42)},
     ],
-    dataset="sample_data/classification",
+    dataset=dataset_path,
     name="NoGroup",
     verbose=0
 )
@@ -286,7 +290,7 @@ result_with_group = nirs4all.run(
         KFold(n_splits=3, shuffle=True, random_state=42),
         {"model": RandomForestClassifier(n_estimators=50, random_state=42)},
     ],
-    dataset=DatasetConfigs("sample_data/classification", repetition="Sample_ID"),
+    dataset=DatasetConfigs(dataset_path, repetition="sample_id"),
     name="WithGroup",
     verbose=0
 )
@@ -310,19 +314,19 @@ print("""
 Group Splitting Methods:
 
   RECOMMENDED: Use repetition in DatasetConfigs (group by specimen):
-    DatasetConfigs("path", repetition="Sample_ID")
+    DatasetConfigs("path", repetition="sample_id")
     # These splitters respect the repetition groups:
     KFold(n_splits=3)
     ShuffleSplit(n_splits=5)
     StratifiedKFold(n_splits=3)
 
   NATIVE GROUP SPLITTERS (still work with explicit "group" parameter):
-    {"split": GroupKFold(n_splits=3), "group": "Sample_ID"}
-    {"split": StratifiedGroupKFold(n_splits=3), "group": "Sample_ID"}
+    {"split": GroupKFold(n_splits=3), "group": "sample_id"}
+    {"split": StratifiedGroupKFold(n_splits=3), "group": "sample_id"}
 
   ADDITIONAL GROUPING (combine with repetition):
     {"split": KFold(n_splits=3), "group_by": ["Year", "Location"]}
-    # Groups by (Sample_ID, Year, Location) tuples
+    # Groups by (sample_id, Year, Location) tuples
 
   OPT-OUT of repetition grouping:
     {"split": KFold(n_splits=3), "ignore_repetition": True}
@@ -338,7 +342,7 @@ When to Use Group Splitting:
   ✓ Batch effects by sample source
 
 Visualization:
-  "fold_Sample_ID" - Visualize samples by Sample_ID column
+  "fold_sample_id" - Visualize samples by sample_id column
   "fold_chart"     - Visualize train/test split
 
 Next: U03_sample_filtering.py - Filter samples in pipeline

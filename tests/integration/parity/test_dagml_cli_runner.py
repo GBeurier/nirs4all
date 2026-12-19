@@ -2804,8 +2804,8 @@ def test_repetition_classification_vote_aggregation_executes_without_fallback() 
     from nirs4all.pipeline.dagml.run_backend import run_via_dagml
 
     configs = DatasetConfigs(
-        dataset_path("classification"),
-        repetition="Sample_ID",
+        dataset_path("repeated_classification"),
+        repetition="sample_id",
         aggregate=True,
         aggregate_method="vote",
         task_type="multiclass_classification",

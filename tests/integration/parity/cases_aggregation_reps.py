@@ -4,11 +4,8 @@ These are the cases the dag-ml-data schema extensions (`MetadataSchema`,
 `GroupSpec`, repetition invariants per ADR-05) must support. Without them
 the bridge cannot reproduce nirs4all's per-sample aggregation semantics.
 
-The fixtures `aggregate_mean` (E04) and `aggregate_outliers` (E05) ship
-pre-configured repetition columns. Pure-corpus cases that synthesize reps
-via `dataset_kwargs` use the `regression_2` corpus with a placeholder
-metadata column — those carry `skip_reason` until the fixture's column
-name is locked.
+E04, E05 and E06 keep all three scans of a specimen in one partition.
+The private gold comparison retains the original inputs separately.
 """
 
 from __future__ import annotations
@@ -133,11 +130,11 @@ register(
             "sklearn_model",
             "classification_model",
         ),
-        dataset_key="classification",
+        dataset_key="repeated_classification",
         pipeline_factory=_factory_classification_vote_aggregation,
         dataset_kwargs={
-            "repetition": "Sample_ID",
-            "aggregate": "Sample_ID",
+            "repetition": "sample_id",
+            "aggregate": "sample_id",
             "aggregate_method": "vote",
             "task_type": "multiclass_classification",
         },
@@ -161,8 +158,8 @@ register(
     PipelineCase(
         name="rep_to_sources_basic",
         description="rep_to_sources: each repetition group becomes a separate source. "
-        "Then SNV applied per generated source → PLSR. Legacy cv_best_score double-counts "
-        "overlapping rep folds; conformance pins that as dag-ml-authoritative non-equivalence.",
+        "Apply SNV to the joined scans before PLSR. The historical controller "
+        "normalized only the first scan.",
         keywords=("rep_to_sources", "model"),
         capabilities=(
             "preprocessing_transform",
@@ -193,8 +190,8 @@ register(
     PipelineCase(
         name="rep_to_pp_basic",
         description="rep_to_pp: each repetition becomes a preprocessing variant. "
-        "Combined with `_or_` over preprocessing choices. Legacy cv_best_score double-counts "
-        "overlapping rep folds; conformance pins that as dag-ml-authoritative non-equivalence.",
+        "Compare SNV and MSC over the joined scans. The historical controller "
+        "passed raw data to both models.",
         keywords=("rep_to_pp", "_or_", "model"),
         capabilities=(
             "preprocessing_transform",

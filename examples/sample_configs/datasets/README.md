@@ -1,6 +1,6 @@
 # Test Dataset Configurations
 
-This folder contains 34 YAML configuration files covering dataset loading and relation-contract scenarios in nirs4all. The first 30 configs target the legacy `DatasetConfigs` loader with matching synthetic datasets in `../sample_datasets/`. Category G contains experimental heterogeneous repetition contracts backed by `../sample_data/heterogeneous/`.
+This folder contains 35 YAML configuration files covering dataset loading and relation-contract scenarios in nirs4all. Categories A–F contain 31 configurations for `DatasetConfigs` with matching synthetic datasets in `../../sample_datasets/`. Category G contains experimental heterogeneous repetition contracts backed by `../../sample_data/heterogeneous/`.
 
 ## Overview
 
@@ -10,7 +10,7 @@ This folder contains 34 YAML configuration files covering dataset loading and re
 | B | 5 | Loading parameters (headers, signal types) |
 | C | 5 | File structure variations |
 | D | 5 | Partition & split strategies |
-| E | 5 | Multi-source & aggregation |
+| E | 6 | Multi-source & aggregation |
 | F | 5 | Task types & feature variations |
 | G | 4 | Experimental source-aware repetitions |
 
@@ -81,8 +81,11 @@ Multi-instrument datasets and sample aggregation.
 | `E01_dual_source` | `sources: [NIR, MIR]` | Two spectral sources (NIR + MIR) |
 | `E02_nir_markers` | `sources: [NIR, markers]` | NIR spectra + auxiliary marker features |
 | `E03_shared_targets` | `shared_targets.path`, `shared_targets.link_by` | Multiple sources sharing one target file |
-| `E04_aggregate_mean` | `aggregation.column`, `aggregation.method: "mean"` | Aggregate replicate spectra by sample ID |
-| `E05_aggregate_outliers` | `aggregation.exclude_outliers: true` | Aggregation with Hotelling T² outlier removal |
+| `E04_aggregate_mean` | `repetition: sample_id`, `repetition_method: mean` | Mean aggregation across repeated scans |
+| `E05_aggregate_outliers` | `repetition_exclude_outliers: true` | Mean aggregation with outlier exclusion enabled |
+| `E06_repeated_classification` | `repetition: sample_id`, `repetition_method: vote` | Three-class voting across repeated scans |
+
+E04–E06 contain three independently noisy scans per specimen. Each `sample_id` has one target and belongs to exactly one partition. E04 and E05 each contain 16 training specimens and 4 test specimens (48 and 12 scans). E06 contains 48 training specimens and 12 test specimens (144 and 36 scans). The dominant constituent determines the class.
 
 ### Multi-Source File Naming
 

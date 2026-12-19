@@ -187,7 +187,7 @@
       "disposition": "pass_parity_note",
       "authoritative_engine": "dag-ml",
       "tolerance_band": "n/a_semantic",
-      "mechanism": "legacy double-counts overlapping repetition OOF folds; dag-ml scores each reshaped sample once"
+      "mechanism": "legacy normalized only the first scan. DAG-ML applies the selected preprocessing to the joined scans"
     },
     {
       "case": "rep_to_pp_basic",
@@ -195,7 +195,7 @@
       "disposition": "pass_parity_note",
       "authoritative_engine": "dag-ml",
       "tolerance_band": "n/a_semantic",
-      "mechanism": "legacy double-counts overlapping repetition OOF folds; dag-ml scores each reshaped sample once"
+      "mechanism": "legacy passed raw scans to both preprocessing candidates. DAG-ML applies the selected preprocessing to the joined scans"
     },
     {
       "case": "generator_or_models_pls_ridge",

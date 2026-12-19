@@ -1,5 +1,5 @@
 """
-Generate 30 test datasets with matching YAML configurations.
+Generate test datasets with matching YAML configurations.
 
 This script generates synthetic NIRS datasets covering all DatasetConfig schema options,
 along with YAML configuration files that can load them. The datasets are designed to test
@@ -13,7 +13,7 @@ Categories:
     B: Loading Parameters (5 configs)
     C: File Structures (5 configs)
     D: Partition & Split Strategies (5 configs)
-    E: Multi-Source & Aggregation (5 configs)
+    E: Multi-Source & Aggregation (6 configs)
     F: Task Types & Variations (5 configs)
 """
 
@@ -31,6 +31,8 @@ import pandas as pd
 import yaml
 
 from nirs4all.synthesis import DatasetExporter, ExportConfig, SyntheticDatasetBuilder
+
+_SCANS_PER_SPECIMEN = 3
 
 
 @dataclass
@@ -83,7 +85,7 @@ class DatasetSpec:
     extra_config: dict[str, Any] = field(default_factory=dict)
 
 class TestDatasetGenerator:
-    """Generates all 30 test datasets with matching YAML configs."""
+    """Generates all test datasets with matching YAML configs."""
 
     def __init__(
         self,
@@ -103,7 +105,7 @@ class TestDatasetGenerator:
             print(msg)
 
     def register_all_specs(self) -> None:
-        """Register all 30 dataset specifications."""
+        """Register all dataset specifications."""
         self._register_category_a()  # File formats & delimiters
         self._register_category_b()  # Loading parameters
         self._register_category_c()  # File structures
@@ -119,7 +121,7 @@ class TestDatasetGenerator:
         self.configs_dir.mkdir(parents=True, exist_ok=True)
 
         for i, spec in enumerate(self.specs, 1):
-            self.log(f"[{i:02d}/30] Generating {spec.name}...")
+            self.log(f"[{i:02d}/{len(self.specs)}] Generating {spec.name}...")
             self._generate_dataset(spec)
 
         self.log(f"\nGenerated {len(self.specs)} datasets in {self.datasets_dir}")
@@ -130,7 +132,9 @@ class TestDatasetGenerator:
         dataset_dir = self.datasets_dir / spec.name
         dataset_dir.mkdir(parents=True, exist_ok=True)
 
-        rng = np.random.default_rng(self.seed + hash(spec.name) % 10000)
+        # Repetition fixtures must reproduce across processes without Python's salted hash.
+        seed = [self.seed, *spec.name.encode()] if spec.repetition else self.seed + hash(spec.name) % 10000
+        rng = np.random.default_rng(seed)
 
         # Generate synthetic data
         wavelengths = np.linspace(spec.wavelength_start, spec.wavelength_end, spec.n_features)
@@ -162,11 +166,15 @@ class TestDatasetGenerator:
         rng: np.random.Generator,
     ) -> tuple[np.ndarray, np.ndarray, dict[str, np.ndarray]]:
         """Generate synthetic spectral data."""
-        n_samples = spec.n_samples
+        scans = _SCANS_PER_SPECIMEN if spec.repetition else 1
+        if spec.n_samples % scans or spec.n_train % scans:
+            raise ValueError("Both partitions must contain complete specimens")
+        n_samples = spec.n_samples // scans
         n_features = len(wavelengths)
 
         # Generate base spectra using simplified physics
-        n_components = 4
+        dominant_component = spec.repetition and spec.task_type == "multiclass"
+        n_components = spec.n_classes if dominant_component else 4
         concentrations = rng.dirichlet([1.0] * n_components, size=n_samples)
 
         # Create absorption profiles for each component
@@ -181,10 +189,13 @@ class TestDatasetGenerator:
         # Beer-Lambert law: A = C @ epsilon
         X = concentrations @ component_spectra
 
-        # Add baseline and noise
+        # A specimen shares its composition and baseline, with independent scan noise.
         baseline = rng.normal(0, 0.01, (n_samples, 1)) * np.linspace(0, 1, n_features)
+        X = X + baseline
+        if spec.repetition:
+            X = np.repeat(X, scans, axis=0)
         noise = rng.normal(0, 0.005, X.shape)
-        X = X + baseline + noise
+        X = X + noise
 
         # Scale to reasonable absorbance range
         X = X * 0.5 + 0.5
@@ -196,6 +207,8 @@ class TestDatasetGenerator:
         elif spec.task_type == "binary":
             threshold = np.median(concentrations[:, 0])
             y = (concentrations[:, 0] > threshold).astype(int)
+        elif dominant_component:
+            y = np.argmax(concentrations, axis=1)
         else:  # multiclass
             y = np.digitize(concentrations[:, 0], np.linspace(0, 1, spec.n_classes + 1)[1:-1]).astype(np.float64)
 
@@ -205,10 +218,9 @@ class TestDatasetGenerator:
         metadata["group"] = np.array([f"group_{i % 5}" for i in range(n_samples)])
 
         if spec.repetition:
-            # Create repeated measurements
-            n_unique = n_samples // 3
-            metadata["sample_id"] = np.array([f"sample_{i % n_unique:04d}" for i in range(n_samples)])
-            metadata["rep"] = np.array([f"rep_{i // n_unique}" for i in range(n_samples)])
+            y = np.repeat(y, scans)
+            metadata = {key: np.repeat(values, scans) for key, values in metadata.items()}
+            metadata["rep"] = np.tile([f"rep_{i}" for i in range(scans)], n_samples)
 
         return X, y, metadata
 
@@ -223,9 +235,15 @@ class TestDatasetGenerator:
         rng: np.random.Generator,
     ) -> None:
         """Export to standard Xcal/Ycal/Xval/Yval structure."""
-        indices = rng.permutation(len(X))
-        train_idx = indices[:spec.n_train]
-        test_idx = indices[spec.n_train:]
+        if spec.repetition:
+            sample_ids = metadata["sample_id"]
+            specimens = rng.permutation(np.unique(sample_ids))
+            train = np.isin(sample_ids, specimens[:spec.n_train // _SCANS_PER_SPECIMEN])
+            train_idx, test_idx = np.flatnonzero(train), np.flatnonzero(~train)
+        else:
+            indices = rng.permutation(len(X))
+            train_idx = indices[:spec.n_train]
+            test_idx = indices[spec.n_train:]
 
         # Create column headers
         if spec.header_unit == "nm":
@@ -515,8 +533,8 @@ class TestDatasetGenerator:
         if spec.encoding != "utf-8":
             global_params["encoding"] = spec.encoding
 
-        # NA policy uses valid values: 'remove', 'abort', 'auto'
-        global_params["na_policy"] = "remove"
+        # Keep the original presets unchanged outside the repeated-scan fixtures.
+        global_params["na_policy"] = "remove_sample" if spec.repetition else "remove"
 
         config["global_params"] = global_params
 
@@ -883,7 +901,7 @@ class TestDatasetGenerator:
         ))
 
     def _register_category_e(self) -> None:
-        """Category E: Multi-Source & Aggregation (5 configs)."""
+        """Category E: Multi-Source & Aggregation (6 configs)."""
 
         # E01: Dual NIR sources
         self.specs.append(DatasetSpec(
@@ -947,6 +965,22 @@ class TestDatasetGenerator:
             repetition_method="mean",
             include_metadata=True,
             extra_config={"repetition_exclude_outliers": True},
+        ))
+
+        # E06: Three scans per specimen, classified by the dominant component.
+        self.specs.append(DatasetSpec(
+            name="E06_repeated_classification",
+            category="E",
+            description="Three-class voting across repeated scans of a specimen",
+            n_samples=180,
+            n_train=144,
+            n_test=36,
+            task_type="multiclass",
+            n_classes=3,
+            repetition=True,
+            repetition_column="sample_id",
+            repetition_method="vote",
+            include_metadata=True,
         ))
 
     def _register_category_f(self) -> None:

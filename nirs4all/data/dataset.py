@@ -1076,6 +1076,13 @@ class SpectroDataset:
                 "has valid values. [Error: REP-E002]"
             )
 
+        # The rebuilt sample inherits its first row's partition. Check before
+        # truncation or padding so no test spectrum can become a training feature.
+        partitions = self._indexer.get_column_values("partition")
+        if partitions and any(len({partitions[row] for row in rows}) > 1 for rows in groups.values()):
+            raise ValueError("A repetition group spans multiple partitions. "
+                             "Assign every measurement of each specimen to the same partition before reshaping.")
+
         # Get counts per group
         counts = {k: len(v) for k, v in groups.items()}
         unique_counts = set(counts.values())

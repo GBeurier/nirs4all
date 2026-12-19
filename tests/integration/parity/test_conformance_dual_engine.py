@@ -82,7 +82,7 @@ class _LegacyCvScoreDivergence(TypedDict):
 # (rep_to_sources_basic and rep_to_pp_basic were here too — dag-ml is authoritative for the sample-grain
 #  rep-fusion score. They moved to LEGACY_CV_SCORE_DIVERGENCE, where the conformance body pins the exact
 #  legacy-bug scalar and dag-ml scalar as a PASSING parity-note instead of expecting the engines to converge
-#  on legacy's double-counted cv_best_score.)
+#  on the historical preprocessing error.)
 # (baseline_savgol_rf_kfold, baseline_detrend_firstderiv_gbr, generator_log_range_alpha were
 #  here too — the dtype-pin + refit-row-order fix converged them to Δ=0.0 / Δ≈1.3e-7; entries
 #  removed from KNOWN_DIVERGENCES, see the notes there.)
@@ -205,24 +205,19 @@ STACKING_SEMANTIC_DIVERGENCE: dict[str, dict[str, Any]] = {
 # ---------------------------------------------------------------------------
 # INTENTIONAL native-vs-legacy cv_best_score divergences for rep-fusion shapes.
 #
-# These no-test-set rep_to_sources / rep_to_pp cases produce no final test score,
-# so the only score scalar is cv_best_score. Legacy computes that scalar from
-# overlapping ShuffleSplit rep-fold rows and double-counts repeated physical
-# samples; dag-ml scores the reshaped physical-sample OOF exactly once. The
-# dag-ml value is the authoritative contract. This is NOT a runtime fix target
-# and NOT a strict-xfail: the conformance body pins the exact legacy-bug scalar,
-# the exact dag-ml scalar, and the matching non-score structure as a passing
-# compatibility note.
+# These historical CV-only scores use six distinct validation specimens.
+# The difference comes from which scan blocks received preprocessing.
+# The disjoint E04 fixture also checks repeated visits and external prediction.
 LEGACY_CV_SCORE_DIVERGENCE: dict[str, _LegacyCvScoreDivergence] = {
     "rep_to_sources_basic": {
         "legacy": 6.673486795441247,
         "dagml": 6.190624012206827,
-        "reason": "legacy double-counts overlapping rep-fusion OOF folds; dag-ml scores each reshaped sample once",
+        "reason": "SNV reached only the first scan in the historical executor",
     },
     "rep_to_pp_basic": {
         "legacy": 6.1427143240770405,
         "dagml": 6.190624012206827,
-        "reason": "legacy double-counts overlapping rep-fusion OOF folds; dag-ml scores each reshaped sample once",
+        "reason": "both candidates used the raw scan matrix in the historical executor",
     },
 }
 
@@ -718,13 +713,15 @@ def test_dual_engine_conformance(case: PipelineCase, tmp_path: Path) -> None:
         return
 
     if case.name in LEGACY_CV_SCORE_DIVERGENCE:
-        # Rep-fusion no-test-set shapes: legacy's cv_best_score is a known legacy bug
-        # (double-counted overlapping repetition folds). Assert that bug explicitly and
-        # keep the rest of the public contract live, instead of strict-xfailing.
-        _assert_legacy_cv_score_divergence(legacy, dagml, case, LEGACY_CV_SCORE_DIVERGENCE[case.name])
+        from ._repetition_reference import assert_repetition_holdout
+
         H.assert_native_score_evidence(dagml)
-        H.assert_runresult_contract(legacy, dagml, case)
-        H.assert_y_pred_parity(legacy, dagml, case)
+        assert legacy.get_models() == dagml.get_models()
+        assert legacy.get_datasets() == dagml.get_datasets()
+        assert legacy.best["metric"] == dagml.best["metric"] == "rmse"
+        profile = "historical_first_scan" if case.name == "rep_to_sources_basic" else "historical_raw"
+        assert_repetition_holdout(legacy, profile=profile)
+        assert_repetition_holdout(dagml, profile="joined")
         return
 
     # NATIVE: the real both-engines-agree contract. For a KNOWN_DIVERGENCES case
@@ -833,3 +830,19 @@ def _assert_cartesian_selection(case: PipelineCase, dataset: Any, legacy: Any, d
     observed = H._final_test_pred_by_sample(dagml)
     assert set(observed) == set(ids)
     np.testing.assert_allclose([observed[i].item() for i in ids], expected, atol=1e-8, rtol=0)
+
+@pytest.mark.parametrize("case", [c for c in all_cases() if c.name in LEGACY_CV_SCORE_DIVERGENCE], ids=lambda c: c.name)
+def test_historical_repetition_preprocessing(case: PipelineCase, tmp_path: Path) -> None:
+    """Keep the original CV-only comparison separate from the disjoint holdout."""
+    from nirs4all.data import DatasetConfigs
+
+    from ._datasets import historical_fusion_calibration
+
+    dataset = DatasetConfigs(historical_fusion_calibration(tmp_path), **case.dataset_kwargs)
+    run = H.dual_engine_runner(case, dataset)
+    assert run["dagml_native"]
+    legacy, dagml = run["legacy"], run["dag-ml"]
+    _assert_legacy_cv_score_divergence(legacy, dagml, case, LEGACY_CV_SCORE_DIVERGENCE[case.name])
+    H.assert_native_score_evidence(dagml)
+    H.assert_runresult_contract(legacy, dagml, case)
+    H.assert_y_pred_parity(legacy, dagml, case)

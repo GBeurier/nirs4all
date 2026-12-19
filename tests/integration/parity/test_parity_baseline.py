@@ -26,10 +26,24 @@ from nirs4all.data import DatasetConfigs
 from tests import _legacy_oracle
 
 from . import _oracle
-from ._datasets import dataset_path
+from ._datasets import dataset_path, historical_fusion_calibration
 from ._registry import PipelineCase, all_cases
 
 pytestmark = [pytest.mark.parity]
+
+
+def _historical_dataset(case: PipelineCase, tmp_path: Path) -> DatasetConfigs:
+    """Keep the original gold tied to the exact input used to capture it."""
+    if case.name == "aggregation_classification_vote":
+        # These visualization groups crossed the chronological holdout.
+        options = {**case.dataset_kwargs, "repetition": "Sample_ID", "aggregate": "Sample_ID"}
+        return DatasetConfigs(dataset_path("classification"), **options)
+    if case.name in {"rep_to_sources_basic", "rep_to_pp_basic"}:
+        return DatasetConfigs(historical_fusion_calibration(tmp_path), **case.dataset_kwargs)
+    path = Path(dataset_path(case.dataset_key))
+    if case.dataset_key in {"aggregate_mean", "aggregate_outliers"}:
+        path = Path(__file__).parent / "fixtures" / "overlapping_repetitions" / path.name
+    return DatasetConfigs(str(path), **case.dataset_kwargs)
 
 
 def test_every_runnable_case_has_committed_baseline() -> None:
@@ -57,7 +71,7 @@ def test_legacy_gold_baseline(case: PipelineCase, request: pytest.FixtureRequest
     fingerprint = _oracle.pipeline_fingerprint(pipeline)
 
     if request.config.getoption("--parity-capture"):
-        dataset = DatasetConfigs(dataset_path(case.dataset_key), **case.dataset_kwargs)
+        dataset = _historical_dataset(case, tmp_path)
         # ENGINE PINNED TO LEGACY: the gold is the LEGACY oracle (ADR-01). The pin is
         # kept explicit (independent of the DEFAULT engine) so that if the default is
         # ever flipped to dag-ml, an unqualified ``nirs4all.run`` cannot capture a
@@ -79,7 +93,7 @@ def test_legacy_gold_baseline(case: PipelineCase, request: pytest.FixtureRequest
             f"recapture with --parity-capture"
         )
 
-    dataset = DatasetConfigs(dataset_path(case.dataset_key), **case.dataset_kwargs)
+    dataset = _historical_dataset(case, tmp_path)
     # ENGINE PINNED TO LEGACY (matches the legacy-pinned capture above): the gold
     # is the LEGACY oracle. The pin is kept explicit (independent of the DEFAULT
     # engine) so that if the default is ever flipped to dag-ml, an unqualified run
@@ -137,7 +151,7 @@ def test_legacy_gold_baseline(case: PipelineCase, request: pytest.FixtureRequest
         assert gold["num_predictions"] == 90
         assert observed["models"] == gold["models"]
         assert observed["datasets"] == gold["datasets"]
-        assert_source_local_stacking_profile(result, DatasetConfigs(dataset_path(case.dataset_key), **case.dataset_kwargs))
+        assert_source_local_stacking_profile(result, _historical_dataset(case, tmp_path))
         return
     if "nondeterministic" in case.tags:
         # Unseeded generator cases have no stable numeric observation by

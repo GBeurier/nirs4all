@@ -44,6 +44,7 @@ PARSER_FIXTURES: dict[str, Path] = {
     "nir_markers": _SAMPLE_DATASETS / "E02_nir_markers",
     "aggregate_mean": _SAMPLE_DATASETS / "E04_aggregate_mean",
     "aggregate_outliers": _SAMPLE_DATASETS / "E05_aggregate_outliers",
+    "repeated_classification": _SAMPLE_DATASETS / "E06_repeated_classification",
     "custom_folds": _SAMPLE_DATASETS / "D05_custom_folds",
     # Single-source regression corpus carrying a per-sample `group` metadata column — the
     # partition key a by_metadata separation branch fans out on.
@@ -74,3 +75,25 @@ def dataset_path(key: str) -> str:
 def known_keys() -> list[str]:
     """Stable sorted list of all dataset keys (used for registry validation)."""
     return sorted({*DATASETS.keys(), *PARSER_FIXTURES.keys()})
+
+
+def historical_fusion_calibration(tmp_path: Path) -> str:
+    """Reproduce the 20-specimen historical CV input without claiming a holdout.
+
+    Each specimen had its first observation in calibration. The old reshape
+    therefore assigned all 20 units to training, including the 12 measurements
+    found in the second file. Keep their original order for the frozen check.
+    """
+    source = Path(__file__).parent / "fixtures" / "overlapping_repetitions" / "E04_aggregate_mean"
+    dest = tmp_path / source.name
+    dest.mkdir()
+    for block in ("M", "X", "Y"):
+        calibration = (source / f"{block}cal.csv").read_bytes().splitlines(keepends=True)
+        other = (source / f"{block}val.csv").read_bytes().splitlines(keepends=True)
+        assert calibration[0] == other[0]
+        if block == "M":
+            ids = {row.split(b";")[0] for row in calibration[1:]}
+            assert len(ids) == 20
+            assert all(row.split(b";")[0] in ids for row in other[1:])
+        (dest / f"{block}cal.csv").write_bytes(b"".join(calibration + other[1:]))
+    return str(dest)
