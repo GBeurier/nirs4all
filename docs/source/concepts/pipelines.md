@@ -77,9 +77,7 @@ from sklearn.model_selection import ShuffleSplit
 ShuffleSplit(n_splits=5, test_size=0.2)
 ```
 
-The splitter writes fold indices into the dataset. Subsequent model steps
-iterate over those folds. If no splitter is specified, nirs4all uses a
-default strategy.
+See [Execution Order](#execution-order) for how preprocessing affects the split.
 
 ### Models -- train a predictor
 
@@ -163,7 +161,9 @@ discards that state. Place the learned transform after the splitter if those sta
 must play no part in selecting samples.
 
 For each fold, the model pipeline fits its preprocessing on that fold's
-training rows and applies it to validation and test rows. A grouped inner
+training rows and applies it to validation and test rows. Augmented copies
+follow their training parent and cannot change which original samples enter
+validation. A grouped inner
 search redesigns its split within the outer training rows. Unsupported
 distance transformations raise an error instead of silently using raw X.
 

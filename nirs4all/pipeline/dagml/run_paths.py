@@ -1982,9 +1982,28 @@ def _run_augmentation(pipeline: list[Any], spectro: Any, dataset_arg: str, cli: 
             metric, task_type, config_name, random_state, refit,
         )
 
-    # Legacy accepts the splitter before augmentation. Native folds are built on
-    # base sample ids independently of its position, so route it after the last
-    # augmentation while preserving the order of all data-changing steps.
+    # Materialization can change X in place or defer learned transforms until
+    # fold training. Design distance splits now, before either can change the
+    # coordinates. Only original calibration rows can own a fold. A synthetic
+    # child always follows its training parent.
+    from .steps import _uses_split_features
+
+    if base_folds_override is None:
+        design = [
+            step for step in pipeline
+            if not _is_augmentation_step(step) and not (isinstance(step, dict) and "model" in step)
+        ]
+        _, original_split = _split_pipeline(design)
+        if _uses_split_features(original_split):
+            original_pool = _split_base_samples(spectro)
+            base_folds_override = (
+                _build_group_folds(original_split, spectro, original_pool)
+                if _is_repetition_dataset(spectro)
+                else _build_folds(original_split, spectro, original_pool, set())
+            )
+
+    # Keep the splitter on the post-augmentation execution path. Its original
+    # partition, when sensitive to X, was captured before reordering.
     last_aug = max(index for index, step in enumerate(pipeline) if _is_augmentation_step(step))
     early_splitters = [index for index, step in enumerate(pipeline[:last_aug]) if _is_split_step(step)]
     if early_splitters:

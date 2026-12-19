@@ -225,3 +225,31 @@ def test_pca_split_geometry_preserves_fold_local_components(tmp_path: Path, befo
     row, = result.predictions.filter_predictions(partition="val")
     np.testing.assert_array_equal(row["sample_indices"], validation)
     np.testing.assert_allclose(row["y_pred"], expected, atol=1e-5, rtol=0)
+
+
+@pytest.mark.parametrize("order", ["split-first", "snv-first", "scaler-first", "split-last"])
+def test_split_design_excludes_augmentation_children_without_moving_preprocessing(tmp_path: Path, order: str) -> None:
+    rng = np.random.default_rng(42)
+    x = rng.normal(size=(50, 12)).astype(np.float32)
+    y = (x[:, 1] + x[:, 2]).astype(np.float32)
+    x[40:] *= 100
+    ks = roles.KennardStone(test_size=0.25)
+    snv = StandardNormalVariate()
+    scaler = StandardScaler()
+    augment = {"sample_augmentation": {"transformers": [roles.GaussianNoise(sigma=0.01)], "count": 1, "selection": "all", "random_state": 42}}
+    prefix, coordinates = {
+        "split-first": ([ks, snv, augment], x[:40]),
+        "snv-first": ([snv, ks, augment], snv.transform(x[:40])),
+        "scaler-first": ([scaler, ks, augment], StandardScaler().fit_transform(x[:40])),
+        "split-last": ([scaler, augment, ks], StandardScaler().fit_transform(x[:40])),
+    }[order]
+    ((train, validation),) = ks.split(coordinates)
+    result = nirs4all.run(
+        [*prefix, Ridge()], (x, y, {"train": 40}), workspace_path=tmp_path, save_artifacts=False, save_charts=False, verbose=0,
+    )
+    row, = result.predictions.filter_predictions(partition="val")
+    np.testing.assert_array_equal(row["sample_indices"], validation)
+    heldout = result.predictions.filter_predictions(partition="test")
+    assert heldout
+    for row in heldout:
+        np.testing.assert_array_equal(row["sample_indices"], np.arange(40, 50))

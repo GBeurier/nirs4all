@@ -316,11 +316,20 @@ def _is_split_step(step: Any) -> bool:
     return _has_split_method(step)
 
 
+def _uses_split_features(splitter: Any) -> bool:
+    """Built-in sklearn CV policies use counts, labels and groups. Subclasses may inspect X."""
+    from sklearn import model_selection
+
+    if splitter is None or isinstance(splitter, (FrozenDagMlSplitStep, FoldFileDagMlSplitStep)):
+        return False
+    operator = splitter.splitter if isinstance(splitter, DagMlSplitStep) else splitter
+    return getattr(model_selection, type(operator).__name__, None) is not type(operator)
+
+
 def _with_distance_prefix(splitter: Any, prefix: list[Any]) -> Any:
     """Keep the ordered X steps for distances and leave the full model pipeline intact."""
     from n4m import roles
     from n4m.model_selection.splitters import KennardStone
-    from sklearn import model_selection
 
     operator = splitter.splitter if isinstance(splitter, DagMlSplitStep) else splitter
     if type(operator) is KennardStone:
@@ -328,9 +337,7 @@ def _with_distance_prefix(splitter: Any, prefix: list[Any]) -> Any:
         # same Methods split through the iterable contract used by the SDK.
         operator = roles.KennardStone(**operator.get_params())
         splitter = replace(splitter, splitter=operator) if isinstance(splitter, DagMlSplitStep) else operator
-    # Built-in sklearn CV policies use row counts, labels and groups. Any
-    # custom splitter may inspect X, including subclasses of those policies.
-    if getattr(model_selection, type(operator).__name__, None) is type(operator):
+    if not _uses_split_features(splitter):
         return splitter
     transforms = tuple(step for step in prefix if not (isinstance(step, dict) and ("y_processing" in step or "tag" in step)))
     if not transforms:
