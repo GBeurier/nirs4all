@@ -18,7 +18,7 @@ This directory contains 10 comprehensive pipeline definitions (JSON and YAML) th
 | `06_generator_syntax.json` | JSON | _range_, _or_, _log_range_, _grid_ generators |
 | `07_concat_transform.yaml` | YAML | concat_transform for multi-view feature fusion |
 | `08_complex_finetune.json` | JSON | Advanced finetune_params, train_params, hyperband |
-| `09_filters_splits.yaml` | YAML | sample_filter, group splits, metadata_partitioner |
+| `09_filters_splits.yaml` | YAML | Fold-local exclusion, KFold, optional SPXY |
 | `10_complete_all_features.json` | JSON | All features combined in a single pipeline |
 
 ## Feature Coverage
@@ -53,9 +53,12 @@ This directory contains 10 comprehensive pipeline definitions (JSON and YAML) th
 - ✅ GroupKFold, SPXYGFold, KFold, ShuffleSplit
 
 ### Filtering
-- ✅ `sample_filter` with filters list
-- ✅ YOutlierFilter, SpectralQualityFilter
-- ✅ mode (any/all), report
+Sample 09 uses `exclude` with YOutlierFilter and SpectralQualityFilter.
+With `mode: any`, either filter can exclude a training row. With
+`keep_in_oof: true`, both models keep the same validation IDs.
+The regression dataset already provides a separate test partition.
+To design a validation split by spectral and target distances, replace
+KFold with the commented SPXY declaration. The test set remains separate.
 
 ### Metadata
 - ✅ `metadata_partitioner` with column, branches, default

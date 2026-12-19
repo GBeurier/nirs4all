@@ -1,10 +1,10 @@
 # Pipeline 9: Filters, Group Splits, and Metadata Partitioning
 #
 # Features covered:
-# - sample_filter with multiple filter types
+# - Fold-local exclusion with two sample filters
 # - Split with group parameter (GroupKFold, SPXYGroupFold) - syntax demonstration
 # - metadata_partitioner for per-group processing - syntax demonstration
-# - Custom splitters (SPXYGroupFold, KennardStone)
+# - SPXY as an alternative to KFold
 # - Chart visualization steps
 #
 # This pipeline demonstrates data quality control and metadata-aware processing.
@@ -16,30 +16,24 @@ pipeline:
   # Step 1: Visualize raw data
   - chart_2d
 
-  # Step 2: Sample filtering for quality control
-  - sample_filter:
-      filters:
-        # Remove samples with Y outliers (IQR method)
-        - class: n4m:filters.y_outlier
-          params:
-            method: iqr
-            threshold: 1.5
+  # Step 2: Fit both filters on each fold's training rows. Exclude a row
+  # from that fit if either filter flags it. Keep every validation and test row.
+  - exclude:
+      - class: n4m:filters.y_outlier
+        params:
+          method: iqr
+          threshold: 1.5
+      - class: n4m:filters.spectral_quality
+        params:
+          max_nan_ratio: 0.1
+          max_zero_ratio: 0.3
+          min_variance: 1.0e-6
+          max_value: 4.0
+          min_value: -0.5
+    mode: any
+    keep_in_oof: true
 
-        # Remove samples with spectral quality issues
-        - class: n4m:filters.spectral_quality
-          params:
-            max_nan_ratio: 0.1
-            max_zero_ratio: 0.3
-            min_variance: 1.0e-6
-            max_value: 4.0
-            min_value: -0.5
-
-      # Mode: all (all filters must agree), any (at least one), or vote
-      mode: any
-      # Generate filtering report
-      report: true
-
-  # Step 3: Visualize filtered data with excluded samples highlighted
+  # Step 3: Highlight exclusions from the full training fit used for refitting.
   - chart_2d:
       include_excluded: true
       highlight_excluded: true
@@ -51,11 +45,11 @@ pipeline:
   - y_processing:
       class: sklearn.preprocessing.StandardScaler
 
-  # Step 6: Train/test split with SPXY algorithm
-  # For grouped splits, add: group: Sample_ID
-  - class: n4m:splitters.spxy
-    params:
-      test_size: 0.2
+  # Step 6: The regression example already supplies an independent test set.
+  # For a single SPXY validation split, replace the KFold step below with:
+  # - class: n4m:splitters.spxy
+  #   params:
+  #     test_size: 0.2
   # Alternative with groups (requires dataset with metadata):
   # - split:
   #     class: n4m:splitters.spxy_g_fold
@@ -64,8 +58,7 @@ pipeline:
   #       test_size: 0.2
   #   group: Sample_ID
 
-  # Step 7: Cross-validation split
-  # For grouped splits, add: group: Sample_ID
+  # Cross-validation uses the training partition only.
   - class: sklearn.model_selection.KFold
     params:
       n_splits: 3
@@ -78,7 +71,7 @@ pipeline:
   #       n_splits: 3
   #   group: Sample_ID
 
-  # Step 8: Spectral preprocessing
+  # Step 7: Spectral preprocessing
   # For datasets with metadata, use metadata_partitioner instead:
   # - metadata_partitioner:
   #     column: variety
@@ -91,7 +84,7 @@ pipeline:
   #       - class: n4m:preprocessing.baselines.detrend
   - class: nirs4all.operators.transforms.StandardNormalVariate
 
-  # Step 9: Final models
+  # Step 8: Fit both model checkpoints on the same folds
   - model:
       class: sklearn.cross_decomposition.PLSRegression
       params:

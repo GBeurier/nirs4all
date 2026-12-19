@@ -83,19 +83,29 @@ def sequential_model_pipelines(pipeline: Any) -> list[list[Any]] | None:
     if len(model_positions) < 2:
         return None
     exclude_positions = [index for index, step in enumerate(steps) if isinstance(step, dict) and "exclude" in step]
-    if exclude_positions and not (
-        len(model_positions) == 2
-        and len(exclude_positions) == 1
-        and model_positions[0] < exclude_positions[0] < model_positions[1]
-        and all(
-            index == exclude_positions[0] or _is_split_step(step)
-            for index, step in enumerate(steps)
-            if index not in model_positions
+    if exclude_positions:
+        from .run_backend import _is_chart_step
+
+        # A leading fold-local filter preserves every validation ID. Each
+        # model applies its training mask to the same unfiltered partition.
+        leading_filter = (
+            len(exclude_positions) == 1
+            and all(_is_chart_step(step) for step in steps[:exclude_positions[0]])
+            and steps[exclude_positions[0]].get("keep_in_oof") is True
         )
-    ):
-        # Host SampleFilters currently see the original X. Do not reorder an
-        # intervening transform across exclusion without a fold-local view.
-        return None
+        between_models = (
+            len(model_positions) == 2
+            and len(exclude_positions) == 1
+            and model_positions[0] < exclude_positions[0] < model_positions[1]
+            and all(
+                index == exclude_positions[0] or _is_split_step(step)
+                for index, step in enumerate(steps)
+                if index not in model_positions
+            )
+        )
+        if not (leading_filter or between_models):
+            # Filters see original X. Do not reorder an intervening transform.
+            return None
     prefix: list[Any] = []
     children = []
     for step in steps:
@@ -144,7 +154,8 @@ def _share_model_folds(pipelines: list[list[Any]], spectro: Any) -> list[list[An
         original = split_steps[0]
         # A splitter instance can be explicitly reused after a new transform.
         # Only checkpoints with the same X prefix may reuse the partition.
-        _, splitter = _split_pipeline(_unwrap_preprocessing_steps(_strip_chart_steps(pipeline)))
+        geometry = _unwrap_preprocessing_steps(_strip_chart_steps(pipeline))
+        _, splitter = _split_pipeline([step for step in geometry if not (isinstance(step, dict) and "exclude" in step and step.get("keep_in_oof") is True)])
         wrapper = splitter if isinstance(splitter, DagMlSplitStep) else DagMlSplitStep(splitter=splitter)
         key = id(original), tuple(map(id, wrapper.distance_prefix))
         if key not in captured:
