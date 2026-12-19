@@ -1,0 +1,152 @@
+"""Public Methods campaigns published directly to existing Core projects."""
+
+from __future__ import annotations
+
+import json
+import shutil
+import sys
+from pathlib import Path
+from typing import Any
+from unittest.mock import patch
+
+import dag_ml
+import n4m
+import numpy as np
+import pytest
+from nirs4all_core import native_workspace
+from nirs4all_core.methods import multimodal
+
+import nirs4all
+from nirs4all.api.portable_archive import read_portable_predictor_archive_v2, write_portable_predictor_archive_v2
+from nirs4all.pipeline.dagml import methods_multimodal
+from nirs4all.pipeline.dagml.native_workspace_projection import NativeWorkspacePublicationError
+from tests.integration.api.test_methods_multimodal_u07 import example
+
+
+def test_native_methods_project_reopens_and_predicts_without_training(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    project = tmp_path / "project"
+    created = native_workspace(project, "create", project_id="trial")
+    monkeypatch.setattr("nirs4all.workspace.get_active_workspace", lambda: project)
+    outcomes = {}
+    for revision in (1, 2):
+        pipeline = example.make_pipeline(backend="methods")
+        if revision == 1:
+            pipeline[-1].pop("_grid_")
+        options: dict[str, Any] = {"workspace_path": project} if revision == 1 else {}
+        trained = nirs4all.run(pipeline, example.make_cohort(), engine="dag-ml", verbose=0, random_state=17, **options)
+        assert isinstance(trained, methods_multimodal.MethodsMultimodalRunResult)
+        result = trained
+        outcome = result._methods_multimodal_outcome.to_dict()
+        metadata, = result.per_dataset.values()
+        assert metadata["run_id"] == outcome["run_id"]
+        assert metadata["workspace_id"] == created["workspace_id"]
+        assert metadata["workspace_revision"] == revision
+        outcomes[metadata["run_id"]] = outcome
+        result.close()
+    assert len(outcomes) == 2
+    assert len({o["training_request_fingerprint"] for o in outcomes.values()}) == 2
+    assert not (project / "store.sqlite").exists()
+    assert not (project / "native_results").exists()
+
+    backup = tmp_path / "backup"
+    native_workspace(project, "backup", destination=str(backup), read_only=True)
+    shutil.rmtree(project)
+    restored = backup.rename(tmp_path / "moved")
+    catalog = native_workspace(restored, "list", read_only=True)
+    assert catalog["revision"] == 2
+    assert {row["run_id"] for row in catalog["result"]["runs"]} == outcomes.keys()
+    installation: dict[str, Any] = {
+        "runtime": "python", "executable": str(Path(sys.executable).resolve()),
+        "components": [
+            {"id": "controller", "path": multimodal.__file__},
+            {"id": "n4m", "path": n4m.library_path()},
+            {"id": "sdk-controller", "path": methods_multimodal.__file__},
+            {"id": "dag-ml", "path": dag_ml._dag_ml.__file__},
+        ],
+    }
+    for entry in catalog["result"]["runs"]:
+        run_id = entry["run_id"]
+        outcome = outcomes[run_id]
+        inventory, = entry["inventories"]
+        verified = native_workspace(restored, "verify_installations", read_only=True, run_id=run_id, installations=[installation])
+        assert verified["result"]["installation_indices"] == dict.fromkeys(entry["predictor_node_ids"], 0)
+        assert entry["requirements"] == [{"runtime": "python", "node": node, "lock_sha256": inventory["lock_sha256"]}
+                                          for node in entry["predictor_node_ids"]]
+        assert native_workspace(restored, "query", read_only=True, run_id=run_id)["result"]["score_set"] == outcome["score_set"]
+        observed = native_workspace(restored, "query_observations", read_only=True, run_id=run_id)["result"]
+        assert observed["blocks"] == outcome["oof_averages"] + outcome["ensemble_averages"]
+
+    for component in ("sdk-controller", "dag-ml"):
+        changed = [dict(item, path=__file__) if item["id"] == component else item for item in installation["components"]]
+        with pytest.raises(RuntimeError, match="runtime_inventory_mismatch"):
+            native_workspace(restored, "verify_installations", read_only=True, run_id=run_id,
+                             installations=[{**installation, "components": changed}])
+
+    exported = tmp_path / "export"
+    native_workspace(restored, "export_training", read_only=True, run_id=metadata["run_id"], destination=str(exported))
+    assert json.loads((exported / "training_request.json").read_text()) == result.methods_multimodal_training_request
+    archive = tmp_path / "winner.n4a"
+    prediction = example.make_cohort(29, prediction=True)
+    with patch.object(dag_ml, "execute_training", side_effect=AssertionError("unexpected training")), \
+            patch.object(n4m.MultimodalPipeline, "fit", side_effect=AssertionError("unexpected fit")):
+        write_portable_predictor_archive_v2(
+            archive, archive_id="archive:restored",
+            outcome=dag_ml.TrainingOutcome.from_path(str(exported / "outcome.json")),
+            package=dag_ml.PortablePredictorPackage.from_path(str(exported / "package.json")),
+        )
+        expected = nirs4all.predict(result.export(tmp_path / "original.n4a"), prediction, verbose=0)
+        np.testing.assert_array_equal(nirs4all.predict(archive, prediction, verbose=0).y_pred, expected.y_pred)
+
+
+def test_native_project_rejects_unsupported_projection_before_fit(tmp_path: Path) -> None:
+    project = tmp_path / "project"
+    native_workspace(project, "create", project_id="trial")
+    before = native_workspace(project, "list", read_only=True)
+    with patch("nirs4all.pipeline.dagml.run_backend._dispatch_run", side_effect=AssertionError("unexpected execution")):
+        for backend, options in (("sklearn", {}), ("methods", {"save_artifacts": False}), ("methods", {"project": "another"})):
+            with pytest.raises(ValueError, match="native workspace"):
+                nirs4all.run(example.make_pipeline(backend=backend), example.make_cohort(), engine="dag-ml", verbose=0, workspace_path=project, **options)
+        with patch.object(n4m, "library_path", return_value=""), pytest.raises(ValueError, match="loaded Methods library"):
+            nirs4all.run(example.make_pipeline(backend="methods"), example.make_cohort(), engine="dag-ml", verbose=0, workspace_path=project)
+    assert native_workspace(project, "list", read_only=True) == before
+    assert not (project / "store.sqlite").exists()
+    assert not (project / "native_results").exists()
+
+
+@pytest.mark.parametrize("conflict", ["revision_conflict", "workspace_identity_mismatch", "inventory_changed"])
+def test_publication_conflict_retains_the_completed_result(tmp_path: Path, conflict: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    project = tmp_path / "project"
+    original = native_workspace(project, "create", project_id="trial")
+    execute = dag_ml.execute_training
+    if conflict == "inventory_changed":
+        # Simulate updating just the measured SDK file, without altering the installed package.
+        controller = tmp_path / "controller.py"
+        shutil.copyfile(methods_multimodal.__file__, controller)
+        monkeypatch.setattr(methods_multimodal, "__file__", str(controller))
+
+    def concurrent_write(*args: Any, **kwargs: Any) -> Any:
+        training = execute(*args, **kwargs)
+        if conflict == "revision_conflict":
+            native_workspace(project, "register", artifact_id="external", controller="external",
+                             requirements=[{"runtime": "python", "node": "other", "lock_sha256": "1" * 64}])
+        elif conflict == "workspace_identity_mismatch":
+            project.rename(tmp_path / "original")
+            replacement = native_workspace(project, "create", project_id="trial")
+            assert original["workspace_id"] != replacement["workspace_id"]
+            assert original["revision"] == replacement["revision"]
+        else:
+            controller.write_text("# Updated SDK controller", encoding="utf-8")
+        return training
+
+    pipeline = example.make_pipeline(backend="methods")
+    pipeline[-1].pop("_grid_")
+    with patch.object(dag_ml, "execute_training", side_effect=concurrent_write) as trained, pytest.raises(NativeWorkspacePublicationError, match=conflict) as error:
+        nirs4all.run(pipeline, example.make_cohort(), engine="dag-ml", workspace_path=project, verbose=0)
+    trained.assert_called_once()
+    catalog = native_workspace(project, "list", read_only=True)
+    assert catalog["revision"] == (1 if conflict == "revision_conflict" else 0)
+    assert not catalog["result"]["runs"]
+    with patch.object(dag_ml, "execute_training", side_effect=AssertionError("unexpected training")):
+        result = error.value.result
+        package = read_portable_predictor_archive_v2(result.export(tmp_path / "recovered.n4a"))
+        assert package.to_dict()["package_fingerprint"] == result._methods_multimodal_package.to_dict()["package_fingerprint"]

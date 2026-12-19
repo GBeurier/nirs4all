@@ -1,0 +1,96 @@
+"""Publish completed Methods training directly through Core's project contract."""
+
+from __future__ import annotations
+
+import json
+import sys
+import tempfile
+from pathlib import Path
+from typing import Any
+
+from nirs4all.operators.models.multimodal import MultimodalRegressor
+
+from .methods_multimodal import MethodsMultimodalRunResult
+
+
+class NativeWorkspacePublicationError(RuntimeError):
+    """Core publication failed after training. The completed result remains exportable."""
+
+    def __init__(self, message: str, result: MethodsMultimodalRunResult) -> None:
+        super().__init__(message)
+        self.result = result
+
+
+def prepare_native_workspace(
+    path: Path, *, model: Any, save_artifacts: bool | None, project: str | None, charts: bool, separate_results: bool,
+) -> dict[str, Any] | None:
+    """Identify a Core project and measure the local controller before training."""
+    from nirs4all.workspace.compat import NATIVE_WORKSPACE_FORMAT, inspect_workspace_format
+
+    if not (path / "catalog.sqlite").exists() or inspect_workspace_format(path).format != NATIVE_WORKSPACE_FORMAT:
+        return None
+    if not isinstance(model, MultimodalRegressor) or not save_artifacts or project is not None or charts or separate_results:
+        raise ValueError("A native workspace requires Methods multimodal regression with save_artifacts=True, without SDK project tags, chart steps or separate results")
+
+    return _measure_runtime(path)
+
+
+def _measure_runtime(path: Path) -> dict[str, Any]:
+    """Measure files selected by the loaded Python modules in this process."""
+    import dag_ml._dag_ml as dag_native
+    import n4m
+    from nirs4all_core import native_workspace
+    from nirs4all_core.methods import multimodal
+
+    from . import methods_multimodal
+
+    library = Path(n4m.library_path())
+    if not library.is_absolute() or not library.is_file():
+        raise ValueError("A native workspace requires the absolute path of the loaded Methods library")
+    installation = {
+        "runtime": "python",
+        "executable": str(Path(sys.executable).resolve(strict=True)),
+        "components": [
+            {"id": "controller", "path": str(Path(multimodal.__file__).resolve(strict=True))},
+            {"id": "n4m", "path": str(library.resolve(strict=True))},
+            {"id": "sdk-controller", "path": str(Path(methods_multimodal.__file__).resolve(strict=True))},
+            {"id": "dag-ml", "path": str(Path(dag_native.__file__).resolve(strict=True))},
+        ],
+    }
+    return native_workspace(path, "runtime_inventory", installation=installation, read_only=True)
+
+
+def publish_native_workspace_result(path: Path, measured: dict[str, Any], result: MethodsMultimodalRunResult) -> None:
+    """Let Core validate the signed request and linked DAG roots in one append."""
+    from nirs4all_core import native_workspace
+
+    from .cancellation import check_cancellation
+
+    inventory = measured["result"]
+    package = result._methods_multimodal_package
+    requirements = [
+        {"node": node, "runtime": "python", "lock_sha256": inventory["lock_sha256"]}
+        for node in package.to_dict()["predictor_node_ids"]
+    ]
+    with tempfile.TemporaryDirectory(prefix="n4a-training-") as directory:
+        root = Path(directory)
+        request_path, outcome_path, package_path = root / "request.json", root / "outcome.json", root / "package.json"
+        request_path.write_text(json.dumps(result.methods_multimodal_training_request, allow_nan=False), encoding="utf-8")
+        outcome_path.write_text(result._methods_multimodal_outcome.json(), encoding="utf-8")
+        package_path.write_text(package.json(), encoding="utf-8")
+        check_cancellation()
+        try:
+            current = _measure_runtime(path)
+            if current["result"] != inventory:
+                raise RuntimeError("inventory_changed: the measured runtime changed during training")
+            # Core checks both preconditions on the same catalog connection.
+            receipt = native_workspace(
+                path, "import_training", workspace_id=measured["workspace_id"], expected_revision=measured["revision"],
+                training_request=str(request_path),
+                outcome=str(outcome_path), package=str(package_path), requirements=requirements, inventories=[inventory],
+            )
+        except (RuntimeError, ValueError, OSError) as exc:
+            raise NativeWorkspacePublicationError(str(exc), result) from exc
+    for metadata in result.per_dataset.values():
+        metadata.update(run_id=receipt["result"]["run_id"], workspace_path=str(path), workspace_id=receipt["workspace_id"],
+                        workspace_revision=receipt["revision"], workspace_schema=receipt["schema"])

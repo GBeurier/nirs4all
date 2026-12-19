@@ -13,6 +13,7 @@ import math
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, cast
+from uuid import uuid4
 
 import numpy as np
 from sklearn.compose import ColumnTransformer
@@ -491,7 +492,7 @@ def _prepare_methods_regression(pipeline: Any, spectro: Any, *, random_state: in
     }
 
 
-def run_methods_multimodal(pipeline: Any, spectro: Any, *, name: str, random_state: int | None, refit: bool) -> MethodsMultimodalRunResult:
+def run_methods_multimodal(pipeline: Any, spectro: Any, *, name: str, random_state: int | None, refit: bool, native_workspace: bool = False) -> MethodsMultimodalRunResult:
     """Execute the common native CV/SELECT/REFIT campaign with raw-source callbacks."""
     from .raw_training_lowerer import _data_contracts_from_campaign, _output_request_for_node, _training_influence_manifest
     from .resources import current_execution_resources
@@ -517,12 +518,13 @@ def run_methods_multimodal(pipeline: Any, spectro: Any, *, name: str, random_sta
     return execute_methods_training(
         spectro=spectro, identity=identity, envelope=envelope, request=request, data_envelopes=data_envelopes,
         influence=influence, output=output, name=name, binding_source_ids=prepared["binding_source_ids"],
+        execution_id=f"methods.multimodal.{uuid4().hex}" if native_workspace else "methods.multimodal",
     )
 
 
 def execute_methods_training(*, spectro: Any, identity: Any, envelope: dict[str, Any], request: dict[str, Any],
                              data_envelopes: dict[str, Any], influence: dict[str, Any], output: dict[str, Any],
-                             name: str, binding_source_ids: list[str]) -> MethodsMultimodalRunResult:
+                             name: str, binding_source_ids: list[str], execution_id: str = "methods.multimodal") -> MethodsMultimodalRunResult:
     """Capture the same complete portable winner for fixed and structural campaigns."""
     from .result import _scores_to_run_result
 
@@ -545,11 +547,11 @@ def execute_methods_training(*, spectro: Any, identity: Any, envelope: dict[str,
 
     try:
         training = native.execute_training(request, data_envelopes, envelope["coordinator_relations"], influence, callback,
-                                           artifact_callback=controller.artifact, outcome_id="outcome:methods.multimodal",
-                                           run_id="run:methods.multimodal", bundle_id="bundle:methods.multimodal")
+                                           artifact_callback=controller.artifact, outcome_id=f"outcome:{execution_id}",
+                                           run_id=f"run:{execution_id}", bundle_id=f"bundle:{execution_id}")
         outcome = training.outcome
         document = outcome.to_dict()
-        package = training.export_portable_predictor_package("predictor:methods.multimodal", fitted_artifact_mode="portable_required", artifact_load_mode="native_portable")
+        package = training.export_portable_predictor_package(f"predictor:{execution_id}", fitted_artifact_mode="portable_required", artifact_load_mode="native_portable")
         for average in document.get("oof_averages", []):
             frames.append({"aggregated_predictions": [average["predictions"]], "regression_targets": [average["y_true"]]})
         by_variant: dict[Any, list[Any]] = {}

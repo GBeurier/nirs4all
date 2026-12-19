@@ -370,6 +370,8 @@ def run_via_dagml(
     The Rust in-process/CLI runtime is chosen by the execution router. The
     public API supplies save_artifacts=True by default: persist captured models
     under workspace/native_results and exact predictions in WorkspaceStore.
+    Existing Core projects instead receive the linked DAG training artifacts
+    directly for supported Methods multimodal regression campaigns.
     False omits fitted model persistence; an explicitly requested workspace or
     project still receives metadata/arrays. None is the internal direct-call
     memory-only mode. An explicit results_path
@@ -458,9 +460,24 @@ def run_via_dagml(
     pipeline = deserialize_component(pipeline)
     from .methods_multimodal import methods_model_in_pipeline
 
-    if (methods_model_in_pipeline(pipeline) is not None
+    methods_model = methods_model_in_pipeline(pipeline)
+    if (methods_model is not None
             and (results_path is not None or session is not None or venv_python is not None)):
         raise ValueError("Methods multimodal uses public result.export('.n4a') in the current native Python runtime; results_path, session and venv_python are unsupported")
+
+    requested_charts = isinstance(pipeline, list) and any(_is_chart_step(step) for step in pipeline)
+    workspace_path = None
+    native_inventory = None
+    if save_artifacts or project is not None or "workspace_path" in effective_runner_kwargs or (requested_charts and save_charts):
+        from nirs4all.workspace import get_active_workspace
+
+        from .native_workspace_projection import prepare_native_workspace
+
+        workspace_path = Path(effective_runner_kwargs.get("workspace_path") or get_active_workspace())
+        native_inventory = prepare_native_workspace(
+            workspace_path, model=methods_model, save_artifacts=save_artifacts, project=project,
+            charts=requested_charts, separate_results=native_results_enabled(results_path),
+        )
 
     # Materialize the host dataset from ANY input legacy `run()` accepts (path / config /
     # DatasetConfigs / live SpectroDataset / (X, y) tuple / array) — DatasetConfigs alone silently
@@ -489,7 +506,6 @@ def run_via_dagml(
 
         if not in_process_enabled() or not _dagml_extension_loads():
             raise NotImplementedError("named Torch requires the in-process DAG-ML binding with attested fixed-cohort views; ordinary CLI execution is unsupported")
-    requested_charts = isinstance(pipeline, list) and any(_is_chart_step(step) for step in pipeline)
     chart_pre_holdout_spectro = None
     if requested_charts and (save_charts or plots_visible):
         from .steps import FoldFileDagMlSplitStep, _is_split_step, _split_pipeline
@@ -589,6 +605,7 @@ def run_via_dagml(
                 refit=_native_refit_enabled(refit),
                 refit_top_k=_native_refit_top_k(refit),
                 holdout_train_sample_ids=holdout_train_sample_ids,
+                native_workspace=native_inventory is not None,
             )
         if generated_view_store is not None:
             manifest = getattr(spectro, "_dagml_generated_view_manifest", None)
@@ -634,11 +651,6 @@ def run_via_dagml(
             _attach_export_spec(result, pipeline, dataset, name, random_state)
         if target_missing is not None:
             attach_target_missing_predictions(result, prediction_spectro, target_missing)
-        workspace_path = None
-        if save_artifacts or project is not None or "workspace_path" in effective_runner_kwargs or (requested_charts and save_charts):
-            from nirs4all.workspace import get_active_workspace
-
-            workspace_path = Path(effective_runner_kwargs.get("workspace_path") or get_active_workspace())
         if requested_charts:
             from .chart_projection import render_run_charts
 
@@ -651,21 +663,28 @@ def run_via_dagml(
             )
             for metadata in result.per_dataset.values():
                 metadata["chart_reports"] = chart_paths
-        if methods_multimodal and save_artifacts:
-            assert workspace_path is not None
-            result.export(workspace_path / "native_results" / "methods_multimodal.n4a")
-        elif save_artifacts and result._dagml_score_set is not None and not native_results_enabled(results_path):
-            assert workspace_path is not None
-            result._dagml_results_dir = write_native_results(result, result._dagml_score_set, workspace_path / "native_results")
-        # Explicit native output remains independent of the workspace option.
-        # The writer verifies real ScoreSet provenance; host-only paths must
-        # not fabricate one to make an unsupported export look portable.
-        if native_results_enabled(results_path):
-            result._dagml_results_dir = write_native_results(result, result._dagml_score_set, results_path)  # noqa: SLF001
-        if workspace_path is not None:
-            from .workspace_projection import publish_workspace_result
+        if native_inventory is not None:
+            from .native_workspace_projection import publish_native_workspace_result
 
-            publish_workspace_result(result, pipeline, spectro, workspace_path, name=name, project=project, report_naming=report_naming, store_run_id=parent_run_id)
+            if workspace_path is None or not isinstance(result, MethodsMultimodalRunResult):
+                raise RuntimeError("Expected a complete Methods multimodal result for native workspace publication")
+            publish_native_workspace_result(workspace_path, native_inventory, result)
+        else:
+            if methods_multimodal and save_artifacts:
+                assert workspace_path is not None
+                result.export(workspace_path / "native_results" / "methods_multimodal.n4a")
+            elif save_artifacts and result._dagml_score_set is not None and not native_results_enabled(results_path):
+                assert workspace_path is not None
+                result._dagml_results_dir = write_native_results(result, result._dagml_score_set, workspace_path / "native_results")
+            # Explicit native output remains independent of the workspace option.
+            # The writer verifies real ScoreSet provenance; host-only paths must
+            # not fabricate one to make an unsupported export look portable.
+            if native_results_enabled(results_path):
+                result._dagml_results_dir = write_native_results(result, result._dagml_score_set, results_path)  # noqa: SLF001
+            if workspace_path is not None:
+                from .workspace_projection import publish_workspace_result
+
+                publish_workspace_result(result, pipeline, spectro, workspace_path, name=name, project=project, report_naming=report_naming, store_run_id=parent_run_id)
         if session is not None:
             session._adopt_dagml_result(result, dataset)
         from nirs4all.visualization.naming import get_metric_names
@@ -1017,6 +1036,7 @@ def _dispatch_run(
     refit: bool = True,
     refit_top_k: int = 1,
     holdout_train_sample_ids: list[int] | None = None,
+    native_workspace: bool = False,
 ) -> RunResult:
     """Route the materialized run to the matching native dag-ml path and map its scores.
 
@@ -1043,7 +1063,7 @@ def _dispatch_run(
     if methods_model_in_pipeline(pipeline) is not None:
         if refit_top_k != 1 or holdout_train_sample_ids is not None:
             raise ValueError("Methods multimodal profile supports one full REFIT and explicit IO train/test partitions")
-        return run_methods_multimodal(pipeline, spectro, name=name, random_state=random_state, refit=refit)
+        return run_methods_multimodal(pipeline, spectro, name=name, random_state=random_state, refit=refit, native_workspace=native_workspace)
 
     pipeline, finetune_overrides = _lower_public_finetune_params(pipeline)
     refit_params_noop = _is_supported_native_refit_params_noop(pipeline)

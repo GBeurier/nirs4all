@@ -3,7 +3,8 @@
 **Version**: 5.0
 **Status**: Implemented
 
-This document describes the nirs4all workspace structure, which uses a hybrid SQLite + Parquet storage backend.
+The SDK v5 store uses SQLite and Parquet. To publish a supported Methods
+campaign directly to a shared Core project, see [Native project training](#native-project-training).
 
 ## Design Principles
 
@@ -84,6 +85,99 @@ source remains intact; no rename or `.bak` copy is performed. Keep it for R1
 rollback and retain the new R2-native output separately.
 
 ---
+
+## Native project training
+
+Create a project once with Core. For a four-source early-fusion Ridge
+campaign, use the pipeline and IO cohort from
+`examples/user/02_data_handling/U07_multimodal.py`. The example's
+`GroupKFold(3)` and optional model grid are supported. Run the following
+after defining `make_pipeline` and `make_cohort` from that example.
+
+```python
+import nirs4all
+from nirs4all_core import native_workspace
+from nirs4all.pipeline.dagml.native_workspace_projection import NativeWorkspacePublicationError
+
+project = "trial"
+native_workspace(project, "create", project_id="trial")
+try:
+    result = nirs4all.run(make_pipeline(backend="methods"), make_cohort(),
+                          engine="dag-ml", workspace_path=project, random_state=17)
+except NativeWorkspacePublicationError as error:
+    error.result.export("recovered.n4a")  # Optional local export without another fit
+    raise
+metadata, = result.per_dataset.values()
+run_id = metadata["run_id"]
+observations = native_workspace(project, "query_observations", read_only=True,
+                                run_id=run_id, expected_revision=metadata["workspace_revision"])
+native_workspace(project, "backup", destination="trial-backup", read_only=True)
+```
+
+An existing native project can also be the active workspace. A new
+directory passed directly to `run` still uses SDK v5. Keep
+`save_artifacts=True` and full refit enabled. The native route refuses SDK
+project tags, chart steps and separate result directories. Use this route
+for individual DAG regression campaigns. Classification and global
+`tuning=` are outside this profile.
+
+Each campaign gets a fresh DAG run ID. Use the training request fingerprint
+to distinguish signed inputs. The request and plan labels can repeat.
+Core stores the request, outcome, predictor package, scores and selected
+aggregate observations in one append. No SDK store or second archive is
+written automatically. Keep projects and backups private.
+
+The SDK rechecks the runtime inventory immediately before import. Use a
+Core build that accepts `workspace_id` on `import_training`. Core verifies
+the original project identity on the same catalog connection used for
+publication. A different project gives `workspace_identity_mismatch` even
+at the same revision. Keep the directory and measured files stable during
+the operation. Core checks the original revision in the write transaction. A competing
+commit causes `revision_conflict`. Inspect the catalog before retrying.
+The exception retains the completed result for explicit export.
+
+To check the recorded files on a trusted host, supply the same component
+IDs and their local paths. The inventory includes Python, the Core and SDK
+controllers, the loaded Methods library and the DAG-ML native extension.
+It does not cover every Python dependency or recreate the environment.
+
+```python
+import sys
+import n4m
+from dag_ml import _dag_ml
+from nirs4all_core.methods import multimodal
+from nirs4all.pipeline.dagml import methods_multimodal
+
+installation = {
+    "runtime": "python", "executable": sys.executable,
+    "components": [
+        {"id": "controller", "path": multimodal.__file__},
+        {"id": "n4m", "path": n4m.library_path()},
+        {"id": "sdk-controller", "path": methods_multimodal.__file__},
+        {"id": "dag-ml", "path": _dag_ml.__file__},
+    ],
+}
+checked = native_workspace(project, "verify_installations", read_only=True,
+                           run_id=run_id, installations=[installation])
+```
+
+To predict from a backup in a compatible, trusted environment, export
+the retained pair to a new directory and use the SDK Archive V2 route.
+Here `run_id` is the earlier ID, also available through Core's `list`.
+
+```python
+import dag_ml
+from nirs4all.api.portable_archive import write_portable_predictor_archive_v2
+
+native_workspace("trial-backup", "export_training", read_only=True,
+                 run_id=run_id, destination="retained")
+write_portable_predictor_archive_v2(
+    "winner.n4a", archive_id="archive:trial",
+    outcome=dag_ml.TrainingOutcome.from_path("retained/outcome.json"),
+    package=dag_ml.PortablePredictorPackage.from_path("retained/package.json"),
+)
+predictions = nirs4all.predict("winner.n4a", make_cohort(29, prediction=True))
+```
 
 ## Keep a private comparison copy of a v5 workspace
 
