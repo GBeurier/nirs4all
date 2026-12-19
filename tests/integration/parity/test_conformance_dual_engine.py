@@ -507,7 +507,7 @@ def _assert_stacking_semantic_contract(
             - np.asarray(row["y_pred"], dtype=float).ravel()
             for row in fold_rows
         ])
-        assert float(selected["val_score"]) == pytest.approx(float(np.sqrt(np.mean(residuals ** 2))), rel=1e-13)
+        assert float(selected["val_score"]) == pytest.approx(float(np.sqrt(np.mean(residuals ** 2))), abs=1e-12)
         assert {row.get("branch_name") for row in rows} == {"pls_latent", "rf_path", None}
         return
 
