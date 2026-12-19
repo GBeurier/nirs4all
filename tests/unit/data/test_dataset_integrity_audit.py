@@ -218,3 +218,25 @@ def test_explicit_reshape_refuses_cross_partition_specimens_without_mutation(lay
         getattr(dataset, f"reshape_reps_to_{layout}")(RepetitionConfig(column="sid"))
     np.testing.assert_array_equal(dataset.x({}), before)
     assert dataset._indexer.df["partition"].to_list() == partitions
+
+
+@pytest.mark.parametrize("layout", ["sources", "preprocessings"])
+@pytest.mark.parametrize("column", ["y", "sid"])
+def test_reshape_never_reintroduces_an_excluded_spectrum(layout: str, column: str) -> None:
+    dataset = SpectroDataset("repetitions")
+    dataset.add_samples(np.arange(15).reshape(5, 3), {"partition": "train"})
+    dataset.add_targets(np.array([99., 10., 10., 20., 20.]))
+    dataset.add_metadata(pd.DataFrame({"sid": ["excluded", "a", "a", "b", "b"]}))
+    dataset._indexer.mark_excluded([0])
+    getattr(dataset, f"reshape_reps_to_{layout}")(RepetitionConfig(column=column))
+    assert dataset.metadata_column("sid").tolist() == ["a", "b"]
+    np.testing.assert_array_equal(dataset.y({"y": "raw"}).ravel(), [10., 20.])
+    np.testing.assert_array_equal(dataset.x({}, layout="2d"), np.arange(3, 15).reshape(2, 6))
+
+
+def test_reshape_refuses_augmented_observations_before_mutation() -> None:
+    dataset = _dataset(augmented=True)
+    before = dataset.x({}).copy()
+    with pytest.raises(ValueError, match="before data augmentation"):
+        dataset.reshape_reps_to_sources(RepetitionConfig(column="sid"))
+    np.testing.assert_array_equal(dataset.x({}), before)

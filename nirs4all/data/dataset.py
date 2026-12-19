@@ -992,7 +992,7 @@ class SpectroDataset:
 
     # ========== Repetition Transformation Methods ==========
 
-    def _get_sample_groups(self, column: str) -> dict[Any, list[int]]:
+    def _get_sample_groups(self, column: str, *, storage_rows: np.ndarray | None = None) -> dict[Any, list[int]]:
         """Get sample groups by a metadata column or target values.
 
         Groups samples by the unique values in the specified column, returning
@@ -1003,6 +1003,7 @@ class SpectroDataset:
             column: Column name to group by. Special values:
                 - "y": Group by target values (y_true)
                 - Any other string: Metadata column name
+            storage_rows: Base row IDs to retain when grouping for a reshape.
 
         Returns:
             Dict mapping group keys (sample IDs) to lists of row indices.
@@ -1030,24 +1031,29 @@ class SpectroDataset:
                     "Cannot group by 'y': no target values available. "
                     "Add targets first using add_targets(). [Error: REP-E003]"
                 )
-            groups: dict[Any, list[int]] = defaultdict(list)
-            for idx, val in enumerate(y):
-                # Use tuple for array values (multi-output), else raw value
-                key = tuple(val) if hasattr(val, '__iter__') and not isinstance(val, str) else val
-                groups[key].append(idx)
-            return dict(groups)
+            values = y if storage_rows is None else y[storage_rows]
         else:
-            # Group by metadata column
             if column not in self.metadata_columns:
                 raise ValueError(
                     f"Column '{column}' not found in metadata. "
                     f"Available columns: {self.metadata_columns}. [Error: REP-E001]"
                 )
-            col_values = self.metadata_column(column)
-            groups = defaultdict(list)
-            for idx, val in enumerate(col_values):
-                groups[val].append(idx)
-            return dict(groups)
+            values = self.metadata_column(column) if storage_rows is None else self._metadata.get_column(column, storage_rows)
+
+        groups: dict[Any, list[int]] = defaultdict(list)
+        for index, value in enumerate(values):
+            key = tuple(value) if hasattr(value, "__iter__") and not isinstance(value, str) else value
+            groups[key].append(index if storage_rows is None else int(storage_rows[index]))
+        return dict(groups)
+
+    def _reshape_groups(self, config: "RepetitionConfig") -> tuple[dict[Any, list[int]], int]:
+        """Keep storage IDs aligned across features, targets, metadata and partitions."""
+        column = config.resolve_column(self.aggregate)
+        if len(self._indexer.x_indices({}, include_augmented=False, include_excluded=True)) != self.num_samples:
+            raise ValueError("Reshape physical repetitions before data augmentation")
+        rows = self._indexer.x_indices({}, include_augmented=False)
+        groups = self._get_sample_groups(column, storage_rows=rows)
+        return self._validate_repetition_groups(groups, config)
 
     def _validate_repetition_groups(
         self,
@@ -1167,12 +1173,7 @@ class SpectroDataset:
             >>> dataset.reshape_reps_to_sources(config)
             >>> # Result: 4 sources × (30 samples, 1 pp, 500 features)
         """
-        # Resolve column
-        column = config.resolve_column(self.aggregate)
-
-        # Get and validate groups
-        groups = self._get_sample_groups(column)
-        groups, n_reps = self._validate_repetition_groups(groups, config)
+        groups, n_reps = self._reshape_groups(config)
 
         n_unique = len(groups)
         n_existing_sources = self.n_sources
@@ -1257,12 +1258,7 @@ class SpectroDataset:
             >>> dataset.reshape_reps_to_preprocessings(config)
             >>> # Result: 1 source × (30 samples, 4 pp, 500 features)
         """
-        # Resolve column
-        column = config.resolve_column(self.aggregate)
-
-        # Get and validate groups
-        groups = self._get_sample_groups(column)
-        groups, n_reps = self._validate_repetition_groups(groups, config)
+        groups, n_reps = self._reshape_groups(config)
 
         n_unique = len(groups)
         n_existing_sources = self.n_sources

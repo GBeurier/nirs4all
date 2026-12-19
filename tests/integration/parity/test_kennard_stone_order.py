@@ -253,3 +253,41 @@ def test_split_design_excludes_augmentation_children_without_moving_preprocessin
     assert heldout
     for row in heldout:
         np.testing.assert_array_equal(row["sample_indices"], np.arange(40, 50))
+
+
+def test_train_only_repetition_design_uses_exact_preceding_transforms(tmp_path: Path) -> None:
+    """Changing the design matrix changes membership, never the fit population."""
+    from nirs4all.data import SpectroDataset
+
+    rng = np.random.default_rng(413)
+    unit = np.tile(np.arange(16), 2)
+    x = ((rng.normal(size=(16, 9))[unit] + 0.1 * rng.normal(size=(32, 9))) * np.geomspace(1, 60, 9)).astype(np.float32)
+    y = (rng.normal(size=16)[unit] * 4).astype(np.float32)
+    dataset = SpectroDataset("interleaved")
+    dataset.add_samples(x, {"partition": "train"})
+    dataset.add_targets(y)
+    dataset.add_metadata(((7 * unit + 2) % 23)[:, None], headers=["specimen"])
+    dataset.set_task_type("regression")
+    dataset.set_repetition("specimen")
+
+    scaled = StandardScaler().fit_transform(x)
+    projected = PCA(n_components=3, svd_solver="full").fit_transform(scaled)
+    memberships: set[frozenset[int]] = set()
+    for position, design in enumerate((x, scaled, projected)):
+        means = (design[:16] + design[16:]) / 2
+        (_, held), = roles.KennardStone(test_size=0.25).split(means)
+        memberships.add(frozenset(held))
+        pipeline = [StandardScaler(), PCA(n_components=3, svd_solver="full"), Ridge(alpha=4.0)]
+        pipeline.insert(position, roles.KennardStone(test_size=0.25))
+        result = nirs4all.run(pipeline, dataset, workspace_path=tmp_path / str(position), save_charts=False, verbose=0)
+        assert isinstance(result, RunResult)
+        with result:
+            training, = result.predictions.filter_predictions(partition="train", fold_id="0")
+            validation, = result.predictions.filter_predictions(partition="val", fold_id="0")
+            train, valid = np.asarray(training["sample_indices"]), np.asarray(validation["sample_indices"])
+            np.testing.assert_array_equal(np.sort(valid), np.flatnonzero(np.isin(unit, held)))
+            np.testing.assert_array_equal(np.sort(train), np.flatnonzero(~np.isin(unit, held)))
+            model = make_pipeline(StandardScaler(), PCA(n_components=3, svd_solver="full"), Ridge(alpha=4.0))
+            expected = model.fit(x[train], y[train]).predict(x[valid])
+            np.testing.assert_allclose(np.ravel(validation["y_pred"]), expected, rtol=0, atol=1e-5)
+    assert len(memberships) == 3
