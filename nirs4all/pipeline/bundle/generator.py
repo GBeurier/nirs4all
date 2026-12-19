@@ -1236,39 +1236,6 @@ def get_fold_artifacts(step_index: int) -> List[Tuple[int, Any]]:
 
 {fitted_folds}
 
-def _apply_y_inverse_transform(y_pred: np.ndarray, y_processing_step_idx: Optional[int]) -> np.ndarray:
-    """Apply inverse transform to predictions if y_processing was used.
-
-    Args:
-        y_pred: Model predictions (possibly in scaled space)
-        y_processing_step_idx: Step index of y_processing transformer, or None
-
-    Returns:
-        Predictions in original scale (inverse transformed if applicable)
-    """
-    if y_processing_step_idx is None:
-        return y_pred
-
-    # Get the y_processing transformer
-    step_artifacts = get_step_artifacts(y_processing_step_idx)
-
-    if not step_artifacts:
-        return y_pred
-
-    # Apply inverse_transform from each y_processing artifact
-    y_current = y_pred
-    for _, transformer in step_artifacts:
-        if hasattr(transformer, 'inverse_transform'):
-            # Ensure proper shape for inverse_transform
-            if y_current.ndim == 1:
-                y_current = y_current.reshape(-1, 1)
-                y_current = transformer.inverse_transform(y_current)
-                y_current = y_current.ravel()
-            else:
-                y_current = transformer.inverse_transform(y_current)
-
-    return y_current
-
 def predict(X: np.ndarray) -> np.ndarray:
     """
     Run prediction on input data.
@@ -1287,7 +1254,7 @@ def predict(X: np.ndarray) -> np.ndarray:
     if SOURCE_ARTIFACT_KEYS and sources is None:
         raise ValueError("This predictor requires a list of source arrays")
     X_current = X.copy() if sources is None else np.hstack(sources)
-    y_processing_step_idx = None  # Track y_processing step for inverse_transform
+    target_transformers: list[Any] = []
 
     # Get sorted step indices
     step_indices = sorted(set(
@@ -1302,14 +1269,14 @@ def predict(X: np.ndarray) -> np.ndarray:
 
         # Handle y_processing - skip but track for inverse_transform
         if op_type == "y_processing":
-            y_processing_step_idx = step_idx
+            target_transformers.extend(t for _, t in get_step_artifacts(step_idx))
             continue
 
         source_keys = SOURCE_ARTIFACT_KEYS.get(step_idx)
         if source_keys:
             for source_idx, keys in source_keys.items():
                 for key in keys:
-                    sources[source_idx] = load_artifact(key).transform(sources[source_idx])
+                    sources[source_idx] = fitted_transform(load_artifact(key))(sources[source_idx])
             X_current = np.hstack(sources)
             continue
 
@@ -1334,33 +1301,26 @@ def predict(X: np.ndarray) -> np.ndarray:
             if fold_artifacts:
                 models = [model for _, model in fold_artifacts]
                 if len(models) == 1:
-                    return _apply_y_inverse_transform(models[0].predict(X_current), y_processing_step_idx)
+                    return restore_targets(models[0].predict(X_current), target_transformers)
                 weights = np.asarray([FOLD_WEIGHTS.get(i, 1.0) for i, _ in fold_artifacts]) if FOLD_WEIGHTS else None
                 y_pred = combine_fitted_folds(models, [model.predict(X_current) for model in models], weights)
-                return _apply_y_inverse_transform(y_pred, y_processing_step_idx)
+                return restore_targets(y_pred, target_transformers)
             else:
                 # Single model
                 _, model = step_artifacts[0]
                 y_pred = model.predict(X_current)
-                return _apply_y_inverse_transform(y_pred, y_processing_step_idx)
+                return restore_targets(y_pred, target_transformers)
 
         elif op_type == "feature_augmentation":
             # Feature augmentation: apply each transformer and concatenate with original
             feature_channels = [X_current]
-            for key, transformer in step_artifacts:
-                if hasattr(transformer, 'transform'):
-                    X_transformed = transformer.transform(X_current)
-                    feature_channels.append(X_transformed)
+            for _, transformer in step_artifacts:
+                feature_channels.append(fitted_transform(transformer)(X_current))
             X_current = np.hstack(feature_channels)
 
         else:
-            # Preprocessing step - transform X
-            for key, transformer in step_artifacts:
-                if hasattr(transformer, 'transform'):
-                    X_current = transformer.transform(X_current)
-                elif hasattr(transformer, 'fit_transform'):
-                    # Some transformers only have fit_transform
-                    X_current = transformer.fit_transform(X_current)
+            for _, transformer in step_artifacts:
+                X_current = fitted_transform(transformer)(X_current)
 
     raise RuntimeError("No model step found in pipeline")
 

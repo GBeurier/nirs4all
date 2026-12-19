@@ -37,6 +37,7 @@ from typing import TYPE_CHECKING, Any, Optional, Union, cast
 
 import numpy as np
 
+from nirs4all.data.fitted_folds import fitted_transform, restore_targets
 from nirs4all.utils.transform_output import normalize_transform_output
 
 if TYPE_CHECKING:
@@ -832,7 +833,7 @@ class BundleLoader:
         """
         X_current = X.copy()
         model_step = self.metadata.model_step_index if self.metadata else None
-        y_processing_step_idx = None  # Track y_processing step for inverse_transform
+        target_transformers: list[Any] = []
 
         cv_start = self._cv_preprocessing_start(model_step, branch_path)
         # Get steps up to model from trace
@@ -855,16 +856,17 @@ class BundleLoader:
             if op_type == "meta_model":
                 # Stacking: get predictions from source models first
                 y_pred = self._predict_meta_model(X_current, step, branch_path)
-                return self._apply_y_inverse_transform(y_pred, y_processing_step_idx, branch_path)
+                return restore_targets(y_pred, target_transformers)
 
             elif op_type in ("model",):
                 # Regular model step - may have CV folds
                 y_pred = self._predict_model_step(X_current, step_idx, branch_path)
-                return self._apply_y_inverse_transform(y_pred, y_processing_step_idx, branch_path)
+                return restore_targets(y_pred, target_transformers)
 
             elif op_type == "y_processing":
                 # y_processing transforms targets, not features - skip but track for inverse
-                y_processing_step_idx = step_idx
+                assert self.artifact_provider is not None
+                target_transformers.extend(t for _, t in self.artifact_provider.get_artifacts_for_step(step_idx, branch_path))
                 continue
 
             elif cv_start is not None and model_step is not None and cv_start <= step_idx <= model_step:
@@ -1080,52 +1082,9 @@ class BundleLoader:
             if isinstance(transformer, _StepArtifactValue) and transformer.replay is not None:
                 return np.asarray(transformer.replay.transform(X))
         for _, transformer in artifacts:
-            if hasattr(transformer, 'transform'):
-                X = normalize_transform_output(transformer.transform(X), type(transformer).__name__)
+            X = normalize_transform_output(fitted_transform(transformer)(X), type(transformer).__name__)
 
         return X
-
-    def _apply_y_inverse_transform(
-        self,
-        y_pred: np.ndarray,
-        y_processing_step_idx: int | None,
-        branch_path: list[int] | None = None
-    ) -> np.ndarray:
-        """Apply inverse transform to predictions if y_processing was used.
-
-        Args:
-            y_pred: Model predictions (possibly in scaled space)
-            y_processing_step_idx: Step index of y_processing transformer, or None
-            branch_path: Optional branch path filter
-
-        Returns:
-            Predictions in original scale (inverse transformed if applicable)
-        """
-        if y_processing_step_idx is None:
-            return y_pred
-
-        # Get the y_processing transformer
-        assert self.artifact_provider is not None
-        artifacts = self.artifact_provider.get_artifacts_for_step(
-            y_processing_step_idx, branch_path
-        )
-
-        if not artifacts:
-            return y_pred
-
-        # Apply inverse_transform from each y_processing artifact
-        y_current = y_pred
-        for _, transformer in artifacts:
-            if hasattr(transformer, 'inverse_transform'):
-                # Ensure proper shape for inverse_transform
-                if y_current.ndim == 1:
-                    y_current = y_current.reshape(-1, 1)
-                    y_current = transformer.inverse_transform(y_current)
-                    y_current = y_current.ravel()
-                else:
-                    y_current = transformer.inverse_transform(y_current)
-
-        return y_current
 
     def _transform_feature_augmentation(
         self,
@@ -1160,9 +1119,8 @@ class BundleLoader:
 
         # Apply each transformer to original X and collect results
         for _, transformer in artifacts:
-            if hasattr(transformer, 'transform'):
-                X_transformed = normalize_transform_output(transformer.transform(X), type(transformer).__name__)
-                feature_channels.append(X_transformed)
+            X_transformed = normalize_transform_output(fitted_transform(transformer)(X), type(transformer).__name__)
+            feature_channels.append(X_transformed)
 
         # Concatenate all feature channels horizontally
         return np.hstack(feature_channels)
@@ -1181,7 +1139,7 @@ class BundleLoader:
         """
         X_current = X.copy()
         model_step = self.metadata.model_step_index if self.metadata else None
-        y_processing_step_idx = None  # Track y_processing step for inverse_transform
+        target_transformers: list[Any] = []
 
         # Get sorted step indices
         step_indices = set()
@@ -1204,7 +1162,8 @@ class BundleLoader:
 
             # Handle y_processing - skip but track for inverse_transform
             if op_type == "y_processing":
-                y_processing_step_idx = step_idx
+                assert self.artifact_provider is not None
+                target_transformers.extend(t for _, t in self.artifact_provider.get_artifacts_for_step(step_idx))
                 continue
 
             assert self.artifact_provider is not None
@@ -1230,9 +1189,9 @@ class BundleLoader:
                     if isinstance(transformer, _StepArtifactValue) and transformer.replay is not None:
                         X_current = np.asarray(transformer.replay.transform(X_current))
                         break
-                    X_current = np.asarray(normalize_transform_output(transformer.transform(X_current), type(transformer).__name__))
+                    X_current = np.asarray(normalize_transform_output(fitted_transform(transformer)(X_current), type(transformer).__name__))
                 y_pred = self._predict_model_step(X_current, step_idx)
-                return self._apply_y_inverse_transform(y_pred, y_processing_step_idx)
+                return restore_targets(y_pred, target_transformers)
             elif cv_start is not None and model_step is not None and cv_start <= step_idx < model_step:
                 continue
             elif op_type == "feature_augmentation":

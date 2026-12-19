@@ -4148,6 +4148,7 @@ class WorkspaceStore:
         target_transformers: list[Any] = []
         X_current = X.copy()
 
+        from nirs4all.data.fitted_folds import combine_fitted_folds, fitted_transform, restore_targets
         from nirs4all.pipeline.execution.preprocessing import FoldPreprocessedModel
 
         models = {key: self.load_artifact(artifact_id) for key, artifact_id in fold_artifacts.items()}
@@ -4164,13 +4165,6 @@ class WorkspaceStore:
         cv_start = next((model.preprocessing.start_step for model in models.values()
                          if isinstance(model, FoldPreprocessedModel)), None)
 
-        def _restore_targets(prediction: Any) -> np.ndarray:
-            values = np.asarray(prediction)
-            original_shape = values.shape
-            for transformer in reversed(target_transformers):
-                values = np.asarray(transformer.inverse_transform(values.reshape(-1, 1) if values.ndim == 1 else values))
-            return cast(np.ndarray, values.reshape(original_shape))
-
         def _transform_with_optional_wavelengths(transformer: Any, X_in: np.ndarray) -> np.ndarray:
             """Use the same numeric output contract as training, including sparse outputs."""
             from nirs4all.utils.transform_output import normalize_transform_output
@@ -4178,20 +4172,21 @@ class WorkspaceStore:
             def normalize(output: Any) -> np.ndarray:
                 return cast(np.ndarray, np.asarray(normalize_transform_output(output, type(transformer).__name__)))
 
+            transform = fitted_transform(transformer)
             if wavelengths is None:
-                return normalize(transformer.transform(X_in))
+                return normalize(transform(X_in))
 
             supports_wavelengths = False
             try:
-                params = inspect.signature(transformer.transform).parameters
+                params = inspect.signature(transform).parameters
                 supports_wavelengths = "wavelengths" in params or any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values())
             except (TypeError, ValueError):
                 supports_wavelengths = False
 
             if supports_wavelengths or hasattr(transformer, "_requires_wavelengths"):
-                return normalize(transformer.transform(X_in, wavelengths=wavelengths))
+                return normalize(transform(X_in, wavelengths=wavelengths))
 
-            return normalize(transformer.transform(X_in))
+            return normalize(transform(X_in))
 
         for position, step in enumerate(steps):
             idx = step["step_idx"]
@@ -4201,14 +4196,12 @@ class WorkspaceStore:
                 refit_artifact_id = fold_artifacts.get("fold_final") or fold_artifacts.get("final")
                 if refit_artifact_id:
                     model = models["fold_final"] if "fold_final" in models else models["final"]
-                    return _restore_targets(model.predict(X_current))
-
-                from nirs4all.data.fitted_folds import combine_fitted_folds
+                    return restore_targets(model.predict(X_current), target_transformers)
 
                 if not models:
                     raise RuntimeError("Chain has no fold model artifacts")
                 fitted = list(models.values())
-                return _restore_targets(combine_fitted_folds(fitted, [model.predict(X_current) for model in fitted]))
+                return restore_targets(combine_fitted_folds(fitted, [model.predict(X_current) for model in fitted]), target_transformers)
 
             if cv_start is not None and cv_start <= idx <= model_step_idx and idx not in target_steps:
                 # The fitted fold model owns these stages and expects their raw input.

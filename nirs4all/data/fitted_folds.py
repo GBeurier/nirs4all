@@ -1,12 +1,33 @@
-"""Combine fitted host predictions in SDK readers and standalone exports.
+"""Replay fitted host transforms and combine fold predictions in SDK readers and standalone exports.
 
 This module also ships verbatim in generated scripts. Use only NumPy and
 the standard library, without SDK imports.
 """
 
+from collections.abc import Callable
 from typing import Any
 
 import numpy as np
+
+
+def fitted_transform(transformer: Any) -> Callable[..., Any]:
+    """Require an out-of-sample transform before applying a saved feature step."""
+    transform: Callable[..., Any] | None = getattr(transformer, "transform", None)
+    if not callable(transform):
+        raise TypeError(f"{type(transformer).__name__} has no callable transform for prediction")
+    return transform
+
+
+def restore_targets(prediction: Any, transformers: list[Any]) -> np.ndarray:
+    """Undo every fitted target transformation in reverse order, preserving output shape."""
+    values = np.asarray(prediction)
+    shape = values.shape
+    for transformer in reversed(transformers):
+        inverse = getattr(transformer, "inverse_transform", None)
+        if not callable(inverse):
+            raise TypeError(f"{type(transformer).__name__} has no callable inverse_transform for prediction")
+        values = np.asarray(inverse(values.reshape(-1, 1) if values.ndim == 1 else values))
+    return values.reshape(shape)
 
 
 def _validated_weights(weights: np.ndarray, count: int, *, voting: bool) -> np.ndarray:
