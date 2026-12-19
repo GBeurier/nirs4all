@@ -1,6 +1,6 @@
 # Public execution matrix
 
-The Python SDK 1.9 series uses Core 0.10, DAG-ML 0.12 (at least 0.12.1), DAG-ML-Data 0.3,
+The Python SDK 1.10 series uses Core 0.10, DAG-ML 0.12 (at least 0.12.1), DAG-ML-Data 0.3,
 IO 0.6, Formats 0.5 and Methods 1.10. See {ref}`native-runtime-setup` for
 native executables and the [workspace guide](workspace.md#run-a-mixed-regression-dag-in-a-native-project)
 for the optional R 0.11 host.
@@ -11,6 +11,11 @@ its own contract. Check the named witnesses before combining features.
 
 ## Installed release checks
 
+- The [1.9.0 release](https://github.com/GBeurier/nirs4all/actions/runs/50474614634)
+  matched the qualified Python wheel. Its [coordinated rebuild](https://github.com/GBeurier/nirs4all-ecosystem/actions/runs/50459138356)
+  passed all 1,698 parity cases. Recheck earlier conformal intervals if the
+  order or identity of calibration predictions could differ from the selected rows.
+  See the [calibration contract](pipeline_keywords.md#calibration-row-identity).
 - The [1.8.0 package workflow](https://github.com/GBeurier/nirs4all/actions/runs/50360817506)
   compared the wheel hash with the qualified build and checked a fresh PyPI
   installation. The [macOS check](https://github.com/GBeurier/nirs4all/actions/runs/50358751513)

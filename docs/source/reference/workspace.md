@@ -268,7 +268,7 @@ workspaces require offline conversion with `nirs4all-tools`.
 ## Keep a private comparison copy of a v5 workspace
 
 The experimental `workspace copy-v5` command uses the native workspace
-support in the Core 0.10 wheel installed with SDK 1.9. The wheel's dispatcher
+support in the Core 0.10 wheel installed with SDK 1.10. The wheel's dispatcher
 can copy and inspect a project without a separate CLI. Stop all writers first,
 including processes updating arrays. Choose a trusted local store and a
 new destination outside it. Keep the source for rollback.
@@ -488,7 +488,7 @@ of archive metadata.
 
 ## Run a mixed regression DAG in a native project
 
-`MixedProcessHost` is an experimental Linux CPU client for Python SDK 1.9,
+`MixedProcessHost` is an experimental Linux CPU client for Python SDK 1.10,
 R SDK 0.11, Core 0.10 and DAG-ML 0.12 (at least 0.12.1). Start with a **separate native project**.
 Inspection is inert. Calling `train` or `predict` starts trusted local processes.
 Only use tools, controller modules, package digests and immutable installations

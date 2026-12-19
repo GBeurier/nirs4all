@@ -56,7 +56,7 @@ See {doc}`/reference/public_interfaces` for the nirs4all Python functions and th
 (native-runtime-setup)=
 ## Native runtime setup
 
-The Python SDK 1.9 series uses Core 0.10, DAG-ML 0.12 (at least 0.12.1), DAG-ML Data 0.3,
+The Python SDK 1.10 series uses Core 0.10, DAG-ML 0.12 (at least 0.12.1), DAG-ML Data 0.3,
 IO 0.6, Formats 0.5 and Methods 1.10. Installing `nirs4all` brings in these
 Python dependencies, including `nirs4all-methods` (import `n4m`) and `pls4all`.
 

@@ -44,7 +44,7 @@ The public Python API runs the supported pipeline/dataset contracts. The CLI pro
 | `nirs4all.save_workspace_predict_result(...)` | Publish a public prediction result through the workspace prediction store | Workspace path + `PredictResult` + optional `X`/`spectra` evidence | Stored prediction id, with arrays and result metadata reloadable by the workspace prediction helpers |
 | `nirs4all.load_workspace_predict_result(...)` | Load a workspace prediction row through the public prediction surface | Workspace path + prediction id | `PredictResult` with arrays, sample ids, model metadata and replay provenance accessors |
 | `nirs4all.load_workspace_predict_results(...)` | Load workspace prediction rows through the public prediction surface | Workspace path + optional dataset name | `list[PredictResult]` preserving arrays, sample ids, model metadata and replay provenance accessors |
-| `nirs4all.conformal_metrics(...)` | Compute empirical conformal diagnostics | Calibrated result or conformal `PredictResult` + observed targets | `dict[coverage, ConformalMetricSet]` |
+| `nirs4all.conformal_metrics(...)` | Compute empirical conformal diagnostics | Calibrated result or conformal `PredictResult`, observed targets and optional ordered `sample_ids` | `dict[coverage, ConformalMetricSet]` |
 | `nirs4all.robustness(...)` | Produce an audit-only robustness/generalization report | Replayed predictions + observed targets + scenarios/slices | `RobustnessReport` |
 | `nirs4all.robustness_from_workspace_prediction(...)` | Compute robustness directly from one stored prediction row | Workspace path + prediction id + observed targets | `RobustnessReport`, optionally persisted back to the same workspace |
 | `nirs4all.ROBUSTNESS_MODES` / `ROBUSTNESS_EXECUTABLE_MODES` | Discover reserved robustness modes and the subset executable today | None | Tuples aligned with runtime validation and registry schema |
@@ -344,7 +344,7 @@ version when this profile was introduced.
 Use `engine` to select the execution route in `nirs4all.run(...)`. An explicit
 `native_profile` requires a standalone run with `engine="native"`.
 
-The SDK 1.9 base installation includes the strict Archive V2 path. Its native
+The SDK 1.10 base installation includes the strict Archive V2 path. Its native
 dependencies are `dag-ml>=0.12.1,<0.13`, `dag-ml-data>=0.3,<0.4`,
 `nirs4all-io>=0.6,<0.7`, `nirs4all-formats>=0.5,<0.6`,
 `nirs4all-core>=0.10,<0.11`, `nirs4all-methods>=1.10,<1.11` and

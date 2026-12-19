@@ -14,7 +14,7 @@ projections; raw N-D encoders and licensed MATLAB are separate profiles.
 
 ## Prepare the runtime
 
-Use Python SDK 1.9, DAG-ML `>=0.12.1,<0.13`, Core 0.10 and Methods 1.10 (ABI 2.31).
+Use Python SDK 1.10, DAG-ML `>=0.12.1,<0.13`, Core 0.10 and Methods 1.10 (ABI 2.31).
 The installed Linux CPU test used Node 22 and GNU Octave 10.3. You need
 the Methods 1.10 headers and generated export header for your platform.
 Build the two MEX files against the same library used at runtime.
