@@ -185,3 +185,23 @@ def test_custom_splitter_receives_only_its_declared_prefix() -> None:
     _, split = _split_pipeline([MinMaxScaler(copy=False), Probe(), StandardNormalVariate()])
     assert _build_folds(split, data, ids, set()) == [(ids[:-2], ids[-2:])]
     np.testing.assert_array_equal(data.x_rows(ids, layout="2d"), x)
+
+
+def test_repeated_splitter_object_observes_each_checkpoint_geometry() -> None:
+    """Checkpoints sharing a splitter share its fold only for the same coordinates."""
+    from nirs4all.pipeline.dagml.sequential_models import sequential_model_pipelines, share_model_folds
+
+    data = DatasetConfigs(dataset_path("regression")).get_dataset_at(0)
+    ids = np.asarray(data.index_column("sample", {"partition": "train"}))
+    x = data.x_rows(ids.tolist(), layout="2d")
+    ks = roles.KennardStone(test_size=0.3)
+    snv = StandardNormalVariate()
+    children = sequential_model_pipelines([ks, Ridge(), {"preprocessing": snv}, "chart_2d", ks, Ridge(), Ridge(alpha=2)])
+    assert children is not None
+    first, second, third = share_model_folds(children, data)
+    assert second[-2] is third[-2]
+    ((_, raw),) = ks.split(x)
+    ((_, normalized),) = ks.split(snv.transform(x))
+    assert set(raw) != set(normalized)
+    np.testing.assert_array_equal(first[0].folds[0][1], ids[raw])
+    np.testing.assert_array_equal(second[-2].folds[0][1], ids[normalized])

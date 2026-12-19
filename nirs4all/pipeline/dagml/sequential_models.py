@@ -127,8 +127,9 @@ def share_model_folds(pipelines: list[list[Any]], spectro: Any) -> list[list[Any
 
 def _share_model_folds(pipelines: list[list[Any]], spectro: Any) -> list[list[Any]]:
     from .folds import _build_folds, _build_group_folds, _is_repetition_dataset
+    from .run_backend import _strip_chart_steps, _unwrap_preprocessing_steps
 
-    captured: dict[int, FrozenDagMlSplitStep] = {}
+    captured: dict[tuple[int, tuple[int, ...]], FrozenDagMlSplitStep] = {}
     result = []
     pool = [int(sample) for sample in spectro.index_column("sample", {"partition": "train"})]
     for pipeline in pipelines:
@@ -141,11 +142,13 @@ def _share_model_folds(pipelines: list[list[Any]], spectro: Any) -> list[list[An
             result.append(pipeline)
             continue
         original = split_steps[0]
-        key = id(original)
+        # A splitter instance can be explicitly reused after a new transform.
+        # Only checkpoints with the same X prefix may reuse the partition.
+        _, splitter = _split_pipeline(_unwrap_preprocessing_steps(_strip_chart_steps(pipeline)))
+        wrapper = splitter if isinstance(splitter, DagMlSplitStep) else DagMlSplitStep(splitter=splitter)
+        key = id(original), tuple(map(id, wrapper.distance_prefix))
         if key not in captured:
-            _, splitter = _split_pipeline(pipeline)
             folds = _build_group_folds(splitter, spectro, pool) if _is_repetition_dataset(spectro) else _build_folds(splitter, spectro, pool, set())
-            wrapper = splitter if isinstance(splitter, DagMlSplitStep) else DagMlSplitStep(splitter=splitter)
             # Preserve the original operator object, not dataclasses.asdict's
             # recursive deep copy of mutable/user-provided splitter state.
             fields = {name: getattr(wrapper, name) for name in DagMlSplitStep.__dataclass_fields__}
