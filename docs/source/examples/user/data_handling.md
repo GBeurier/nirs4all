@@ -79,6 +79,25 @@ result = nirs4all.run(
 {"train": list(range(150)), "test": list(range(150, 200))}
 ```
 
+Each integer selects a prefix. For a 160/40 split of 200 rows, use
+`{"train": 160}`. Two integer prefixes would overlap. A slice, integer
+index list or boolean mask selects rows in the original array. Negative
+indices count from the end. Each position may appear only once across
+all selectors.
+
+With only a train selector, rows after the largest selected position
+form the implicit test set. Gaps before that position stay unused.
+For a noncontiguous split, pass both masks explicitly.
+
+```python
+train = np.arange(len(X)) % 5 != 0
+partition_info = {"train": train, "test": ~train}
+```
+
+This tuple syntax applies to in-memory arrays. When loading positional
+files, supply `train_x`, `train_y`, `test_x` and `test_y` separately.
+The positional loader rejects a top-level row partition rule.
+
 ### Dictionary Configuration
 
 ```python

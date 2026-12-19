@@ -25,6 +25,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   represented in the folds. Flattened processing blocks carry the physical
   coordinates of each block.
 
+### Check the independence of earlier test results
+
+- Re-run evaluations that used an implicit test set after a boolean mask,
+  an open-ended slice or negative row indices. The SDK now resolves the
+  original row positions before building datasets. It rejects duplicate
+  positions within or across partitions. Earlier runs could assign new
+  identities to copies of the same row and report optimistic scores.
+- Keep each specimen in a single partition. The SDK now refuses shared
+  repetition identities across training and external testing, including
+  single-fold file holdouts. Reshaping scans also checks this boundary.
+  The repeated-scan examples now use independent specimens.
+- The positional YAML and dictionary loader now refuses unhandled top-level
+  `partition` rules. Earlier versions could treat all rows as training data.
+  Supply separate train and test files or use the IO materialization API.
+
 ### Re-evaluate separation pipelines
 
 - Re-run preprocessing branches merged by row before a downstream model.

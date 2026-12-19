@@ -8,6 +8,17 @@ If you only need safe splitting and one reported prediction per material, start
 with dataset `repetition: Sample_ID` and {doc}`/user_guide/data/aggregation`.
 The nodes here instead **reshape** repeated measurements into input blocks.
 
+Declare identifiers that refer to the same physical specimen throughout
+the study. A specimen shared by training and external test rows invalidates
+an independent evaluation. Split the specimens before assigning rows to
+partitions. A reshape refuses any group spanning multiple partitions,
+even if the grouping column is specified only in the reshape step.
+
+For the dense early-fusion PLS profile, a transform after
+`rep_to_sources` or `rep_to_pp` sees one vector containing the joined
+scans. SNV therefore normalizes this whole vector. For per-source
+processing, give each source its own explicit path.
+
 ## Choose where repetitions belong
 
 ```{figure} /assets/guide/repetitions.svg

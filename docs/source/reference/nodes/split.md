@@ -127,6 +127,25 @@ A splitter creates validation cohorts within the training partition. It does not
 
 Randomly splitting replicate scans can put the same material in both training and validation. The resulting score estimates recognition of another scan of known material rather than generalization to new material. Group identifiers belong to metadata and must resolve to the observations being split.
 
+## Choose the input to a distance-based split
+
+Kennard–Stone and regression SPXY use the calibration features available at
+the splitter. In the following Python examples, `split` is an instance of
+either role and `model` is the final estimator.
+
+| Pipeline order | Features used to choose validation samples |
+| --- | --- |
+| `[split, SNV(), StandardScaler(), model]` | Original spectra |
+| `[SNV(), split, StandardScaler(), model]` | Spectra normalized per row |
+| `[SNV(), StandardScaler(), split, model]` | Normalized and column-scaled spectra |
+
+The calibration design may use statistics of the calibration population.
+SPXY also uses calibration targets. The design never includes the external
+test set. For prediction, the model's preprocessing is fitted separately
+on each training fold. Only the explicit final fit uses the full eligible
+calibration population. Keep an independent test set when reporting
+generalization after selecting a design.
+
 ## Grouped evaluation requirements
 
 ::::{tab-set}
