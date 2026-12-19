@@ -14,13 +14,13 @@ from __future__ import annotations
 from unittest.mock import MagicMock, patch
 
 from nirs4all.api.result import (
-    LazyModelRefitResult,
     ModelRefitResult,
     RunResult,
 )
 from nirs4all.data.predictions import Predictions
 from nirs4all.pipeline.execution.refit.config_extractor import RefitConfig
 from nirs4all.pipeline.execution.refit.model_selector import PerModelSelection
+from tests._legacy_oracle import HistoricalRunResult, LazyModelRefitResult
 
 # =========================================================================
 # Helpers
@@ -236,7 +236,7 @@ class TestRunResultModelsLazy:
     def test_models_returns_lazy_when_selections_set(self):
         """When per-model selections are available, models returns lazy results."""
         preds = Predictions()
-        result = RunResult(
+        result = HistoricalRunResult(
             predictions=preds,
             per_dataset={},
         )
@@ -296,7 +296,7 @@ class TestRunResultModelsLazy:
     def test_models_multiple_selections(self):
         """Multiple model selections produce multiple lazy results."""
         preds = Predictions()
-        result = RunResult(predictions=preds, per_dataset={})
+        result = HistoricalRunResult(predictions=preds, per_dataset={})
         result._per_model_selections = {
             "PLS": _make_selection(best_score=0.3),
             "Ridge": _make_selection(best_score=0.4),

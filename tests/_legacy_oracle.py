@@ -7,11 +7,13 @@ import importlib.resources
 import json
 import math
 import tempfile
+import threading
 import time
 from collections.abc import Mapping
 from contextlib import ExitStack, contextmanager
+from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, Protocol, cast
 
 import numpy as np
 
@@ -26,13 +28,208 @@ from nirs4all.api.predict import (
     _record_selected_conformal_coverages,
     _select_materialized_intervals,
 )
-from nirs4all.api.result import PredictResult, RunResult
+from nirs4all.api.result import ModelRefitResult, PredictResult, RunResult
 from nirs4all.api.run import _is_single_dataset, _is_single_pipeline, _normalize_to_list
-from nirs4all.api.session import Session
 from nirs4all.config.cache_config import CacheConfig
+from nirs4all.core.logging import get_logger
 from nirs4all.data.predictions import Predictions
 from nirs4all.pipeline.dagml.host_container import N4aSource, open_n4a_source
+from nirs4all.pipeline.execution.refit.config_extractor import RefitConfig
+from nirs4all.pipeline.execution.refit.model_selector import PerModelSelection
 from tests._legacy_runner import PipelineRunner
+
+logger = get_logger(__name__)
+
+
+class _HistoricalSession(Protocol):
+    """Only historical fixtures supply a runner-backed session."""
+
+    runner: PipelineRunner
+
+
+class LazyModelRefitResult:
+    """Lazy per-model refit result that triggers refit on first access.
+
+    Wraps a :class:`PerModelSelection` and defers the actual refit
+    execution until a property requiring the result (e.g. ``.score``,
+    ``.final_entry``, ``.export()``) is accessed.
+
+    After the first access, the result is cached so subsequent accesses
+    return instantly.
+
+    If the underlying resources (artifact registry, step cache) have
+    been destroyed by the time of access, the lazy refit re-executes
+    from scratch.
+
+    Attributes:
+        model_name: Name of the model.
+        selection: The PerModelSelection metadata from the CV phase.
+    """
+
+    def __init__(
+        self,
+        model_name: str,
+        selection: PerModelSelection,
+        refit_config: RefitConfig,
+        dataset: Any,
+        context: Any,
+        runtime_context: Any,
+        artifact_registry: Any,
+        executor: Any,
+        prediction_store: Any,
+    ) -> None:
+        self.model_name = model_name
+        self.selection = selection
+        self._refit_config = refit_config
+        self._dataset = dataset
+        self._context = context
+        self._runtime_context = runtime_context
+        self._artifact_registry = artifact_registry
+        self._executor = executor
+        self._prediction_store = prediction_store
+        self._result: ModelRefitResult | None = None
+        self._lock = threading.Lock()
+
+    def _execute_refit(self) -> ModelRefitResult:
+        """Execute the refit and return a ModelRefitResult.
+
+        Thread-safe: uses a lock to prevent concurrent refits.
+        """
+        with self._lock:
+            if self._result is not None:
+                return self._result
+
+            # Build a RefitConfig from the selection metadata
+            from nirs4all.pipeline.execution.refit.config_extractor import RefitConfig
+            from nirs4all.pipeline.execution.refit.executor import execute_simple_refit
+
+            refit_config = RefitConfig(
+                expanded_steps=self.selection.expanded_steps,
+                best_params=self.selection.best_params,
+                variant_index=self.selection.variant_index,
+                metric=self._refit_config.metric,
+                selection_score=self.selection.best_score,
+            )
+
+            # Create a fresh prediction store for capturing refit predictions
+            from nirs4all.data.predictions import Predictions
+
+            refit_predictions = Predictions()
+
+            try:
+                refit_result = execute_simple_refit(
+                    refit_config=refit_config,
+                    dataset=self._dataset,
+                    context=self._context,
+                    runtime_context=self._runtime_context,
+                    artifact_registry=self._artifact_registry,
+                    executor=self._executor,
+                    prediction_store=refit_predictions,
+                )
+            except Exception:
+                logger.warning(f"Lazy refit for model '{self.model_name}' failed. Resources may have been destroyed.")
+                # Return a minimal result with just the CV info
+                self._result = ModelRefitResult(
+                    model_name=self.model_name,
+                    cv_score=self.selection.best_score,
+                    metric=self._refit_config.metric,
+                )
+                return self._result
+
+            # Build ModelRefitResult from the refit output
+            final_entries = refit_predictions.iter_entries(fold_id="final")
+            final_entry = final_entries[0] if final_entries else {}
+
+            self._result = ModelRefitResult(
+                model_name=self.model_name,
+                final_entry=final_entry,
+                cv_entry={},
+                final_score=refit_result.test_score,
+                cv_score=self.selection.best_score,
+                metric=refit_result.metric,
+            )
+            return self._result
+
+    def _ensure_result(self) -> ModelRefitResult:
+        """Ensure the refit has been executed and return the result."""
+        if self._result is None:
+            return self._execute_refit()
+        return self._result
+
+    @property
+    def score(self) -> float | None:
+        """Get the refit model's test score (triggers refit on first access)."""
+        return self._ensure_result().final_score
+
+    @property
+    def final_score(self) -> float | None:
+        """Get the refit model's test score (triggers refit on first access)."""
+        return self._ensure_result().final_score
+
+    @property
+    def final_entry(self) -> dict[str, Any]:
+        """Get the refit prediction entry (triggers refit on first access)."""
+        return self._ensure_result().final_entry
+
+    @property
+    def cv_entry(self) -> dict[str, Any]:
+        """Get the best CV prediction entry."""
+        return self._ensure_result().cv_entry
+
+    @property
+    def cv_score(self) -> float | None:
+        """Get the best CV validation score (does not trigger refit)."""
+        return self.selection.best_score
+
+    @property
+    def metric(self) -> str:
+        """Get the metric name (does not trigger refit)."""
+        return self._refit_config.metric
+
+    @property
+    def is_resolved(self) -> bool:
+        """Check if the refit has already been executed."""
+        return self._result is not None
+
+    def __repr__(self) -> str:
+        status = "resolved" if self.is_resolved else "pending"
+        return f"LazyModelRefitResult(model='{self.model_name}', status={status})"
+
+
+@dataclass
+class HistoricalRunResult(RunResult):
+    """Test witness for the removed lazy refit API."""
+
+    # Lazy refit dependencies (set by the orchestrator when per-model
+    # selections are available so that ``models`` returns lazy results)
+    _per_model_selections: dict[str, PerModelSelection] | None = field(default=None, repr=False)
+    _refit_config: RefitConfig | None = field(default=None, repr=False)
+    _refit_dataset: Any = field(default=None, repr=False)
+    _refit_context: Any = field(default=None, repr=False)
+    _refit_runtime_context: Any = field(default=None, repr=False)
+    _refit_artifact_registry: Any = field(default=None, repr=False)
+    _refit_executor: Any = field(default=None, repr=False)
+
+    @property
+    def models(self) -> dict[str, Any]:
+        if self._per_model_selections is not None and self._refit_config is not None:
+            result: dict[str, ModelRefitResult | LazyModelRefitResult] = {}
+            for model_name, selection in self._per_model_selections.items():
+                result[model_name] = LazyModelRefitResult(
+                    model_name=model_name,
+                    selection=selection,
+                    refit_config=self._refit_config,
+                    dataset=self._refit_dataset,
+                    context=self._refit_context,
+                    runtime_context=self._refit_runtime_context,
+                    artifact_registry=self._refit_artifact_registry,
+                    executor=self._refit_executor,
+                    prediction_store=self.predictions,
+                )
+            return result
+
+        return super().models
+
 
 _DUAL_COMPATIBILITY_LEDGER_RESOURCE = "compatibility_ledger.json"
 _DUAL_MAX_LEDGER_BYTES = 256 * 1024
@@ -221,7 +418,7 @@ def _require_dual_supported_request(
     save_charts: bool,
     plots_visible: bool,
     project: str | None,
-    session: Session | None,
+    session: _HistoricalSession | None,
     cache: Any | None,
     results_path: str | Path | None,
     allow_fallback: bool,
@@ -653,7 +850,7 @@ def run(
                 project_id = store.get_or_create_project(project)
                 store.set_run_project(run_id, project_id)
 
-        result = RunResult(
+        result = HistoricalRunResult(
             predictions=all_predictions,
             per_dataset=all_per_dataset,
             _workspace_path=runner.workspace_path,
@@ -761,7 +958,7 @@ def predict(
     name: str = "prediction_dataset",
     output: str | None = None,
     all_predictions: bool = False,
-    session: Session | None = None,
+    session: _HistoricalSession | None = None,
     verbose: int = 0,
     coverage: float | list[float] | tuple[float, ...] | None = None,
     save_to_workspace: bool = False,
@@ -793,8 +990,8 @@ def predict(
                 data=data,
                 name=name,
                 save_to_workspace=save_to_workspace,
-                workspace_path=workspace_path,
-                session=session,
+                workspace_path=session.runner.workspace_path if session else workspace_path,
+                session=None,
                 workspace_metadata=workspace_metadata,
                 workspace_result_metadata=workspace_result_metadata,
             )
@@ -821,8 +1018,8 @@ def predict(
                 data=data,
                 name=name,
                 save_to_workspace=save_to_workspace,
-                workspace_path=workspace_path,
-                session=session,
+                workspace_path=session.runner.workspace_path if session else workspace_path,
+                session=None,
                 workspace_metadata=workspace_metadata,
                 workspace_result_metadata=workspace_result_metadata,
                 chain_id=chain_id,
@@ -846,8 +1043,8 @@ def predict(
             data=data,
             name=name,
             save_to_workspace=save_to_workspace,
-            workspace_path=workspace_path,
-            session=session,
+            workspace_path=session.runner.workspace_path if session else workspace_path,
+            session=None,
             workspace_metadata=workspace_metadata,
             workspace_result_metadata=workspace_result_metadata,
         )
@@ -859,7 +1056,7 @@ def _predict_from_conformal_attached_model_bundle(
     data: DataSpec,
     name: str,
     all_predictions: bool,
-    session: Session | None,
+    session: _HistoricalSession | None,
     verbose: int,
     workspace_path: str | Path | None,
     coverage: float | list[float] | tuple[float, ...],
@@ -914,7 +1111,7 @@ def _predict_from_chain(
     chain_id: str,
     data: DataSpec,
     workspace_path: str | Path | None,
-    session: Session | None,
+    session: _HistoricalSession | None,
     verbose: int,
     **runner_kwargs: Any,
 ) -> PredictResult:
@@ -960,7 +1157,7 @@ def _predict_from_model(
     data: DataSpec,
     name: str,
     all_predictions: bool,
-    session: Session | None,
+    session: _HistoricalSession | None,
     verbose: int,
     workspace_path: str | Path | None = None,
     source: N4aSource | None = None,

@@ -58,9 +58,11 @@ EXPECTED_SIGNATURES: dict[str, str] = {
         "dict[str, typing.Any] | str | pathlib.Path | "
         "nirs4all.pipeline.config.pipeline_config.PipelineConfigs], "
         "dataset: Union[str, pathlib.Path, numpy.ndarray, tuple[numpy.ndarray, ...], "
+        "tuple[numpy.ndarray, numpy.ndarray, dict[str, Any]], "
         "dict[str, Any], nirs4all.data.dataset.SpectroDataset, nirs4all.data.config.DatasetConfigs, "
         "ForwardRef('MultimodalDataset'), ForwardRef('DataProvider'), "
-        "list[Union[str, pathlib.Path, numpy.ndarray, tuple[numpy.ndarray, ...], dict[str, Any], "
+        "list[Union[str, pathlib.Path, numpy.ndarray, tuple[numpy.ndarray, ...], "
+        "tuple[numpy.ndarray, numpy.ndarray, dict[str, Any]], dict[str, Any], "
         "nirs4all.data.dataset.SpectroDataset, nirs4all.data.config.DatasetConfigs, "
         "ForwardRef('MultimodalDataset'), ForwardRef('DataProvider')]]], *, "
         "name: str = '', session: nirs4all.api.session.Session | None = None, "
@@ -77,7 +79,7 @@ EXPECTED_SIGNATURES: dict[str, str] = {
     ),
     "predict": (
         "(model: 'ModelSpec | None' = None, data: 'DataSpec | None' = None, *, "
-        "chain_id: 'str | None' = None, workspace_path: 'str | Path | None' = None, "
+        "chain_id: 'str | None' = None, trust_host_state: 'bool' = False, workspace_path: 'str | Path | None' = None, "
         "name: 'str' = 'prediction_dataset', output: 'str | None' = None, "
         "all_predictions: 'bool' = False, "
         "session: 'Session | None' = None, verbose: 'int' = 0, "
@@ -477,7 +479,6 @@ EXPECTED_API_ALL: list[str] = [
     "FinetuneEvalMode",
     "FinetunePruner",
     "FinetuneSampler",
-    "LazyModelRefitResult",
     "MAX_STUDIO_SCIENTIFIC_REQUEST_BYTES",
     "MAX_STUDIO_SCIENTIFIC_RESPONSE_BYTES",
     "ModelRefitResult",

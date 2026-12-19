@@ -22,7 +22,6 @@ import copy
 import hashlib
 import json
 import math
-import threading
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -37,8 +36,6 @@ if TYPE_CHECKING:
     from nirs4all.api.robustness import RobustnessReport
     from nirs4all.data.predictions import Predictions
     from nirs4all.pipeline.dagml.tuning_contracts import TuningResult
-    from nirs4all.pipeline.execution.refit.config_extractor import RefitConfig
-    from nirs4all.pipeline.execution.refit.model_selector import PerModelSelection
     from nirs4all.pipeline.storage.workspace_store import WorkspaceStore
 
 
@@ -1702,155 +1699,6 @@ class ModelRefitResult:
     metric: str = ""
 
 
-class LazyModelRefitResult:
-    """Lazy per-model refit result that triggers refit on first access.
-
-    Wraps a :class:`PerModelSelection` and defers the actual refit
-    execution until a property requiring the result (e.g. ``.score``,
-    ``.final_entry``, ``.export()``) is accessed.
-
-    After the first access, the result is cached so subsequent accesses
-    return instantly.
-
-    If the underlying resources (artifact registry, step cache) have
-    been destroyed by the time of access, the lazy refit re-executes
-    from scratch.
-
-    Attributes:
-        model_name: Name of the model.
-        selection: The PerModelSelection metadata from the CV phase.
-    """
-
-    def __init__(
-        self,
-        model_name: str,
-        selection: PerModelSelection,
-        refit_config: RefitConfig,
-        dataset: Any,
-        context: Any,
-        runtime_context: Any,
-        artifact_registry: Any,
-        executor: Any,
-        prediction_store: Any,
-    ) -> None:
-        self.model_name = model_name
-        self.selection = selection
-        self._refit_config = refit_config
-        self._dataset = dataset
-        self._context = context
-        self._runtime_context = runtime_context
-        self._artifact_registry = artifact_registry
-        self._executor = executor
-        self._prediction_store = prediction_store
-        self._result: ModelRefitResult | None = None
-        self._lock = threading.Lock()
-
-    def _execute_refit(self) -> ModelRefitResult:
-        """Execute the refit and return a ModelRefitResult.
-
-        Thread-safe: uses a lock to prevent concurrent refits.
-        """
-        with self._lock:
-            if self._result is not None:
-                return self._result
-
-            # Build a RefitConfig from the selection metadata
-            from nirs4all.pipeline.execution.refit.config_extractor import RefitConfig
-            from nirs4all.pipeline.execution.refit.executor import execute_simple_refit
-
-            refit_config = RefitConfig(
-                expanded_steps=self.selection.expanded_steps,
-                best_params=self.selection.best_params,
-                variant_index=self.selection.variant_index,
-                metric=self._refit_config.metric,
-                selection_score=self.selection.best_score,
-            )
-
-            # Create a fresh prediction store for capturing refit predictions
-            from nirs4all.data.predictions import Predictions
-
-            refit_predictions = Predictions()
-
-            try:
-                refit_result = execute_simple_refit(
-                    refit_config=refit_config,
-                    dataset=self._dataset,
-                    context=self._context,
-                    runtime_context=self._runtime_context,
-                    artifact_registry=self._artifact_registry,
-                    executor=self._executor,
-                    prediction_store=refit_predictions,
-                )
-            except Exception:
-                logger.warning(f"Lazy refit for model '{self.model_name}' failed. Resources may have been destroyed.")
-                # Return a minimal result with just the CV info
-                self._result = ModelRefitResult(
-                    model_name=self.model_name,
-                    cv_score=self.selection.best_score,
-                    metric=self._refit_config.metric,
-                )
-                return self._result
-
-            # Build ModelRefitResult from the refit output
-            final_entries = refit_predictions.iter_entries(fold_id="final")
-            final_entry = final_entries[0] if final_entries else {}
-
-            self._result = ModelRefitResult(
-                model_name=self.model_name,
-                final_entry=final_entry,
-                cv_entry={},
-                final_score=refit_result.test_score,
-                cv_score=self.selection.best_score,
-                metric=refit_result.metric,
-            )
-            return self._result
-
-    def _ensure_result(self) -> ModelRefitResult:
-        """Ensure the refit has been executed and return the result."""
-        if self._result is None:
-            return self._execute_refit()
-        return self._result
-
-    @property
-    def score(self) -> float | None:
-        """Get the refit model's test score (triggers refit on first access)."""
-        return self._ensure_result().final_score
-
-    @property
-    def final_score(self) -> float | None:
-        """Get the refit model's test score (triggers refit on first access)."""
-        return self._ensure_result().final_score
-
-    @property
-    def final_entry(self) -> dict[str, Any]:
-        """Get the refit prediction entry (triggers refit on first access)."""
-        return self._ensure_result().final_entry
-
-    @property
-    def cv_entry(self) -> dict[str, Any]:
-        """Get the best CV prediction entry."""
-        return self._ensure_result().cv_entry
-
-    @property
-    def cv_score(self) -> float | None:
-        """Get the best CV validation score (does not trigger refit)."""
-        return self.selection.best_score
-
-    @property
-    def metric(self) -> str:
-        """Get the metric name (does not trigger refit)."""
-        return self._refit_config.metric
-
-    @property
-    def is_resolved(self) -> bool:
-        """Check if the refit has already been executed."""
-        return self._result is not None
-
-    def __repr__(self) -> str:
-        status = "resolved" if self.is_resolved else "pending"
-        return f"LazyModelRefitResult(model='{self.model_name}', status={status})"
-
-
 @dataclass
 class RunResult:
     """Result from nirs4all.run().
@@ -1893,16 +1741,6 @@ class RunResult:
     predictions: Predictions
     per_dataset: dict[str, Any]
     _workspace_path: Path | None = field(default=None, repr=False)
-
-    # Lazy refit dependencies (set by the orchestrator when per-model
-    # selections are available so that ``models`` returns lazy results)
-    _per_model_selections: dict[str, PerModelSelection] | None = field(default=None, repr=False)
-    _refit_config: RefitConfig | None = field(default=None, repr=False)
-    _refit_dataset: Any = field(default=None, repr=False)
-    _refit_context: Any = field(default=None, repr=False)
-    _refit_runtime_context: Any = field(default=None, repr=False)
-    _refit_artifact_registry: Any = field(default=None, repr=False)
-    _refit_executor: Any = field(default=None, repr=False)
 
     # Frozen authoring inputs used for export metadata. Exports never fit a new model.
     _dagml_export_spec: dict[str, Any] | None = field(default=None, repr=False)
@@ -2281,40 +2119,10 @@ class RunResult:
         return float("nan")
 
     @property
-    def models(self) -> dict[str, ModelRefitResult | LazyModelRefitResult]:
-        """Get per-model refit results.
-
-        When per-model selections are available (set by the orchestrator),
-        returns :class:`LazyModelRefitResult` instances that defer the
-        actual refit until a property requiring the result is accessed.
-
-        When per-model selections are not available, falls back to
-        the eager approach using already-executed refit entries.
-
-        Returns:
-            Dictionary mapping model name to :class:`ModelRefitResult`
-            or :class:`LazyModelRefitResult`.
-        """
-        # Lazy path: per-model selections were stored by the orchestrator
-        if self._per_model_selections is not None and self._refit_config is not None:
-            result: dict[str, ModelRefitResult | LazyModelRefitResult] = {}
-            for model_name, selection in self._per_model_selections.items():
-                result[model_name] = LazyModelRefitResult(
-                    model_name=model_name,
-                    selection=selection,
-                    refit_config=self._refit_config,
-                    dataset=self._refit_dataset,
-                    context=self._refit_context,
-                    runtime_context=self._refit_runtime_context,
-                    artifact_registry=self._refit_artifact_registry,
-                    executor=self._refit_executor,
-                    prediction_store=self.predictions,
-                )
-            return result
-
-        # Eager fallback: use already-executed refit entries
+    def models(self) -> dict[str, ModelRefitResult]:
+        """Read completed per-model refits without scheduling any training."""
         refit_predictions = self._refit_predictions()
-        result = {}
+        result: dict[str, ModelRefitResult] = {}
         for model_name in refit_predictions.get_models():
             ranked = cast(list[dict[str, Any]], refit_predictions.top(n=1, score_scope="refit", model_name=model_name))
             if ranked:

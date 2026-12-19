@@ -88,7 +88,6 @@ from .public_results import open_experiment, save_experiment
 from .public_tuning import generate_variants, load_native_tuning, resume_native_tuning, tune_native
 from .result import (
     ExplainResult,
-    LazyModelRefitResult,
     ModelRefitResult,
     PredictResult,
     RunResult,
@@ -323,6 +322,5 @@ __all__ = [
     "RobustnessScenarioSpec",
     "RobustnessSliceResult",
     "ModelRefitResult",
-    "LazyModelRefitResult",
     "Nirs4AllCalibrationNotImplementedError",
 ]
