@@ -247,8 +247,11 @@ pub mod n4a;
 pub mod n4a_file;
 #[path = "../../rust/nirs4all/src/n4a_native_package.rs"]
 pub mod n4a_native_package;
+#[path = "../../rust/nirs4all/src/n4a_onnx_linear.rs"]
+pub mod n4a_onnx_linear;
 #[path = "../../rust/nirs4all/src/n4a_physical.rs"]
 pub mod n4a_physical;
+mod onnx_linear;
 // Compile the shared report-only inspector; no host/JS exports or native loader.
 #[path = "../../rust/nirs4all/src/n4a_owner.rs"]
 pub mod n4a_owner;

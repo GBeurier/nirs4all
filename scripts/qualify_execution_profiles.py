@@ -90,17 +90,20 @@ CORE_INPUTS = [
     "bindings/python/src/nirs4all_core/_topology.py",
     "bindings/python/src/nirs4all_core/_native_pipeline.py",
     "bindings/python/src/nirs4all_core/_conformal.py",
+    "bindings/python/src/nirs4all_core/onnx_linear.py",
     "bindings/wasm/src/capability-profiles.js",
     "bindings/wasm/src/index.js",
     "bindings/wasm/src/index.d.ts",
     "bindings/wasm/src/browser-native-pipeline.js",
     "bindings/wasm/src/conformal.js",
+    "bindings/wasm/src/onnx-linear.js",
     "bindings/rust/nirs4all/src/capability_profiles_data.rs",
     "bindings/rust/nirs4all/src/lib.rs",
     "bindings/rust/nirs4all/src/pipeline_workflow.rs",
     "bindings/rust/nirs4all/src/native_pipeline_contract.rs",
     "bindings/rust/nirs4all/src/conformal.rs",
     "bindings/rust/nirs4all/src/conformal_json.rs",
+    "bindings/rust/nirs4all/src/n4a_onnx_linear.rs",
     "bindings/matlab/+nirs4all/executionProfiles.m",
     "bindings/matlab/+nirs4all/executionProfilesJson.m",
     "bindings/matlab/+nirs4all/capabilityManifest.m",
@@ -393,7 +396,8 @@ def qualify(args: argparse.Namespace) -> dict[str, Any]:
     payload = generator.build_payload(generator.load_registry())
     step = new_step("registry_exact_set", meta, "all-hosts", None, python)
     problems = []
-    expected_profiles = ["native-workflow", "native-conformal", "native-methods-package", "native-n4a-canonical", "n4a-container"]
+    expected_profiles = ["native-workflow", "native-conformal", "native-methods-package", "native-n4a-canonical", "n4a-container",
+                         "onnx-linear-regression"]
     if [p["id"] for p in payload["profiles"]] != expected_profiles:
         problems.append("profile set is not exactly " + ", ".join(expected_profiles))
     if [p["version"] for p in payload["profiles"]] != [1] * len(expected_profiles) or payload["version"] != 1:
@@ -415,7 +419,13 @@ def qualify(args: argparse.Namespace) -> dict[str, Any]:
     # 3. Python structural tests (TOML owner vs host data vs live manifests vs entrypoint sources).
     command = [python, "-m", "unittest", "-v", *PY_TEST_FILES]
     step = new_step("python_metadata_tests", meta, "python", command, python)
-    result = run(command, cwd=ROOT, env=python_env())
+    # Check the same consumers as the generator, including explicit worktrees.
+    metadata_env = python_env()
+    if r_required:
+        metadata_env["NIRS4ALL_PROFILE_R_ROOT"] = str(r_root.resolve())
+    if web_required:
+        metadata_env["NIRS4ALL_PROFILE_WEB_ROOT"] = str(web_root.resolve())
+    result = run(command, cwd=ROOT, env=metadata_env)
     steps.append(step_from_tests(step, result, parse_unittest(result["output"])))
 
     # 4. Python removed-API refusal: probe the real facades.

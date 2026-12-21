@@ -63,6 +63,9 @@ def build_go_reader(root):
 
 def required_cells():
     """Define the denominator independently of the hosts and collected results."""
+    import onnx_linear
+
+    yield from onnx_linear.expected_observations()
     for host in ("python", "r", "octave", "js"):
         for case in ("valid", "unicode"):
             yield "u07", host, "predict", case, "passed"
@@ -193,6 +196,10 @@ def require_complete(observations, *, example=None, client=None):
 
 
 def run_example(name, *, client=None, go_reader=None):
+    if name == "onnx_linear":
+        import onnx_linear
+
+        return onnx_linear.run()
     if name == "weighted_pls":
         import weighted_pls
 
@@ -312,6 +319,8 @@ def main():
         )
     }
     files["workflow_dense.json"] = conformal.FIXTURE
+    for source in ("onnx_linear.py", "onnx_linear.mjs"):
+        files[source] = Path(__file__).with_name(source)
     files["standalone_prediction.json"] = (
         Path(__file__).resolve().parents[1] / "fixtures" / "standalone_prediction.json"
     )
@@ -342,6 +351,7 @@ def main():
                 "NIRS4ALL_CORE_CLI",
                 "N4M_LIBRARY_PATH",
                 "NIRS4ALL_RAGGED_NODE",
+                "NIRS4ALL_ORT_JS",
                 "NIRS4ALL_METHODS_JS",
             )
         }
@@ -358,7 +368,7 @@ def main():
     require_complete(observations)
     # A missing consumer result must fail even if another replaces it and
     # the number of observations is unchanged.
-    for example in ("u07", "standalone_workspace", "score_links", "stacking", "weighted_pls"):
+    for example in ("u07", "standalone_workspace", "score_links", "stacking", "weighted_pls", "onnx_linear"):
         rows = observations[example]
         for damaged in (rows[:-1], [*rows[:-1], rows[0]]):
             with TestCase().assertRaisesRegex(

@@ -65,7 +65,8 @@ const localRegistry: Promise<unknown> = localImplementationRegistry();
 const proxy: UpstreamProxy = methods;
 const allProxyKeys: string[] = [formats.key, io.key, datasets.key, dagMl.key, dagMlData.key, proxy.key];
 const profiles: ExecutionProfiles = executionProfiles();
-const profileIds: readonly ('native-workflow' | 'native-conformal' | 'native-n4a-canonical' | 'n4a-container')[] = profiles.profiles.map((item) => item.id);
+const profileIds: readonly ('native-workflow' | 'native-conformal' | 'native-methods-package'
+  | 'native-n4a-canonical' | 'n4a-container' | 'onnx-linear-regression')[] = profiles.profiles.map((item) => item.id);
 
 const loaders: Promise<unknown>[] = [
   importUpstream('methods'),

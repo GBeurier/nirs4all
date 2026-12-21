@@ -1,8 +1,7 @@
 """Native execution-profile capability manifest for custom hosts.
 
-Only the supported profiles (``native-workflow``, ``native-conformal``, the
-canonical V1 ``.n4a`` profile ``native-n4a-canonical`` and the owner-neutral
-storage profile ``n4a-container``) are published. The data is generated from ``compat/capabilities.toml``.
+The generated registry in ``compat/capabilities.toml`` lists each supported
+operation, its public entrypoints and its runtime requirements per surface.
 """
 
 from __future__ import annotations

@@ -39,11 +39,9 @@ as `nirs4all`.
 
 ## Native conformal and workflow routes (current)
 
-The supported contracts are the five execution profiles at version 1
-(`native-workflow@1`, `native-conformal@1`, `native-methods-package@1`,
-`native-n4a-canonical@1` and `n4a-container@1`); this section describes the
-workflow and conformal routes (see [`EXECUTION_PROFILES.md`](EXECUTION_PROFILES.md) and
-`compat/capabilities.toml`); no artifact manifest is published. A binding keeps
+The [execution profiles](EXECUTION_PROFILES.md) describe all six contracts,
+including [ONNX linear regression](EXECUTION_PROFILES.md#onnx-linear-regression-profile).
+This section covers workflow and conformal routes. A binding keeps
 every algorithm upstream: the supported conformal routes call the native DAG-ML
 implementation (directly, through the Core CLI, or in WASM) and never compute
 quantiles, intervals or coverage locally. What each `native-conformal@1` route

@@ -7,7 +7,7 @@ release gate or a statement about any deployed package.
 
 ## Supported set
 
-Exactly five profiles, all at version 1:
+Exactly six profiles, all at version 1:
 
 | Profile | Content type | Owner of the content type |
 | --- | --- | --- |
@@ -16,6 +16,7 @@ Exactly five profiles, all at version 1:
 | `native-methods-package@1` | `dagml.portable_predictor_package` (Package V2 root artifact `model`) and `dagml.portable_refit_package` (Package V3 root artifact `full_refit`), both carried in a Core V1 container (`nirs4all.n4a.container.v1`) that requires the `native-methods-package@1` feature | `dag-ml` (carried by `nirs4all-core`) |
 | `native-n4a-canonical@1` | `nirs4all.n4a.container.v1` (raw canonical `.n4a` archive bytes) and the input IO record `nirs4all.dataset.v1` | `nirs4all-core`, `nirs4all-io` |
 | `n4a-container@1` | `nirs4all.n4a.container.v1` (raw canonical `.n4a` archive bytes holding opaque owner or host members) | `nirs4all-core` |
+| `onnx-linear-regression@1` | `nirs4all.onnx-linear.v1` (root descriptor of the model artifact in a Core V1 container, stored beside the admitted ONNX graph) | `nirs4all-core` |
 
 ### Native Methods Package profile
 
@@ -68,6 +69,49 @@ canonical native action. The profile is source-declared and its common
 write/read/update/refusal gate over `tests/parity/fixtures/n4a_host_opaque_v1`
 is pending a first executed run; the JavaScript/WASM and MATLAB/Octave entries
 name the agreed symbols that those host files must define.
+
+### ONNX linear regression profile
+
+`onnx-linear-regression@1` packs one fitted ONNX linear regression graph in
+a Core V1 container. DAG-ML validates the graph before packing or execution.
+It accepts ONNX IR 8 with one `ai.onnx.ml` opset 1 `LinearRegressor`,
+optionally preceded by a `Scaler`. Both preserve row order. Input and output
+are rank-two float32 tensors with the same dynamic batch dimension. The
+profile requires the canonical encoding of its admitted fields. It excludes
+initializers, functions, external data and alternative graph shapes.
+
+| Action | Python | JavaScript/WASM | Rust (`onnx-linear` feature) |
+| --- | --- | --- | --- |
+| `write` | `write_onnx_linear` | `writeOnnxLinear` | `n4a_onnx_linear::write` |
+| `inspect` | `inspect_onnx_linear` | `inspectOnnxLinear` | `n4a_onnx_linear::inspect` |
+| `predict` | `predict_onnx_linear` | `predictOnnxLinear` | unsupported |
+
+- `write` packs the graph bytes unchanged. Core owns the archive descriptor
+  and binds the graph digest to ordered feature and target names and to the
+  caller's input and output representations. The model fingerprint is the
+  SHA-256 of `model/descriptor.json`. Its graph digest covers `model/graph.onnx`.
+- `input_representation` and `output_representation` describe the actual
+  training scales. A standardized response remains standardized. Only the
+  exporter knows the external transformations or measurement units. The
+  archive never applies a host-side inverse transformation.
+- `inspect` verifies the archive and the graph and loads no execution runtime.
+- `predict` returns point values for one finite dense float32 matrix. Python
+  takes an `onnxruntime` module and checks that the session uses only
+  `CPUExecutionProvider`. JavaScript requests only `wasm` from the supplied
+  `onnxruntime-web` module. The JS receipt records that request. It cannot
+  independently attest the runtime. Neither host retries with another provider.
+- Input order must match the archive. A mismatch raises `invalid_feature_order`
+  or `input_representation_mismatch`. Supply one distinct sample ID per row.
+  The result carries both axes, the output representation, the graph and
+  container digests, the model fingerprint and the reported runtime version.
+- Rust bundles no ONNX runtime. It can prepare a plan and check an output, but
+  the caller owns execution, so no Rust prediction is claimed.
+
+Every other operation is explicitly unsupported. Reading bytes through
+`n4a-container@1` grants no execution. Admission under `native-n4a-canonical@1`
+is independent. MATLAB/Octave declares no entrypoint and R does not federate
+this profile. The [cross-host example](../tests/parity/workflows/README.md#exchange-onnx-linear-models)
+compares both writers and predicts from the other host's archive against sklearn.
 
 ### Canonical V1 `.n4a` profile
 
@@ -159,7 +203,7 @@ Payload fields:
   keys), `runtime_requirements` (per surface), `content_types[]`
   (`schema`, `owner`, `carried_in`), `content_routes[]` (`operation`, `surface`, `route`, `entrypoint`, `carries`, optional `schema`/`fields`/`cli_command`, and for archive transfers `mechanism`, `archive_schema_version`, `calibration_in_archive`), `operations` and `limits`.
 - `operations`: for each of `compile`, `fit`, `predict`, `import`, `export`,
-  `produce`, `inspect`, `calibrate`, `retrain` and each runtime surface, either `{status: "supported", entrypoints: [{symbol,
+  `produce`, `inspect`, `calibrate`, `retrain`, `read`, `write`, `update` and each runtime surface, either `{status: "supported", entrypoints: [{symbol,
   source}]}` or `{status: "unsupported", reason}`. `unsupported` means *not
   claimed by the profile*; it is a scope statement with a reason, not proof that
   no code exists.
@@ -170,9 +214,12 @@ Payload fields:
   and need a Methods native library; the canonical profile needs the Python
   native extension (no CLI) and, on MATLAB/Octave, the CLI with the `n4a-*`
   commands. The Rust library API takes the libn4m path directly and needs no CLI.
+  The ONNX linear profile needs no Methods library and no CLI; only its `predict`
+  needs the caller's ONNX runtime module.
 - `external_federation[]`: the `r` record (`core_runtime_surface: false`,
   `status: "externally-federated"`) pointing to `nirs4all-r` contracts, evidence
-  and entrypoints, restricted to the profiles above. R levels, fixtures and
+  and entrypoints, restricted to the first five profiles above; it excludes
+  `onnx-linear-regression@1`. R levels, fixtures and
   numerics are owned and evidenced by `nirs4all-r`.
 
 ## Ownership and generation

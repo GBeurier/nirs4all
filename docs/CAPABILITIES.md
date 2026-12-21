@@ -8,10 +8,8 @@ This page reports, honestly, what each language binding of the nirs4all aggregat
 `metadata` → `plan` → `execute-local` → `execute-remote` → `parity-validated`.
 
 The machine-readable registry is
-[`compat/capabilities.toml`](../compat/capabilities.toml). It declares exactly
-five supported execution profiles at version 1: `native-workflow@1`,
-`native-conformal@1`, `native-methods-package@1`, `native-n4a-canonical@1` and
-`n4a-container@1`; see [`EXECUTION_PROFILES.md`](EXECUTION_PROFILES.md). The product paths below
+[`compat/capabilities.toml`](../compat/capabilities.toml). It declares
+six [execution profiles](EXECUTION_PROFILES.md) at version 1. The product paths below
 have separate native execution and cold-replay gates and are not exhaustive of
 the public API. The registry is a metadata contract, not numerical
 certification.
@@ -118,6 +116,7 @@ generated from `compat/capabilities.toml` by
 | `native-methods-package@1` | Methods Package V2/V3 scientific closure carried by the neutral Core V1 container (`nirs4all.n4a.container.v1`, feature `native-methods-package@1`): import/export (read/write) and predict on Python, JavaScript/WASM and Rust; MATLAB/Octave declares no entrypoint (its general Package V2/V3 read/replay is not admitted). Package V3 execution is not claimed on JavaScript/WASM. DAG-ML Package V2/V3 payload schemas and the Methods ABI/wire formats are independent of the container |
 | `native-n4a-canonical@1` | canonical V1 `.n4a` actions produce, inspect, predict, calibrate (Rust only) and retrain; stays closed and separate from the Methods Package feature |
 | `n4a-container@1` | owner-neutral storage: inspect, read, write and update of opaque members; no execution |
+| `onnx-linear-regression@1` | Pack and inspect one fitted linear ONNX graph in Python, JS or Rust. Predict through a caller-supplied runtime in Python or JS. |
 
 Each operation is `supported` with entrypoints or `unsupported` with a reason
 (`unsupported` means not claimed). The R product is recorded as an externally

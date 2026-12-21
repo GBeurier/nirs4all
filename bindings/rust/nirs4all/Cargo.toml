@@ -1,6 +1,6 @@
 [package]
 name = "nirs4all"
-version = "0.10.0"
+version = "0.11.0"
 edition.workspace = true
 rust-version = "1.89"
 license.workspace = true
@@ -70,6 +70,7 @@ path = "src/lib.rs"
 # crate; it pulls in NO extra compiled dependency (the Rust binding delegates to
 # the datasets host at runtime, it never vendors the datasets crate).
 default = ["methods-dynamic"]
+onnx-linear = ["dag_ml_core/onnx-linear"]
 datasets = []
 # Methods runtime: exactly one of the next two features. n4m 0.7 stops the build
 # with a compile error when neither or both are enabled (Cargo unifies features
@@ -87,17 +88,17 @@ methods-linked = ["n4m/linked"]
 [dependencies]
 base64 = "0.23"
 crc32fast = "1.5"
-dag_ml_crate = { package = "dag-ml", version = "0.12" }
-dag_ml_core = { package = "dag-ml-core", version = "0.12" }
-dag_ml_results = { package = "dag-ml-results", version = "0.12" }
+dag_ml_crate = { package = "dag-ml", version = "0.13" }
+dag_ml_core = { package = "dag-ml-core", version = "0.13" }
+dag_ml_results = { package = "dag-ml-results", version = "0.13" }
 dag_ml_data_crate = { package = "dag-ml-data", version = "0.3.2" }
 dag_ml_data_provider_crate = { package = "dag-ml-data-provider", version = "0.3" }
 libloading = { version = "0.8", optional = true }
 n4m = { version = "0.7", default-features = false }
 nirs4all_formats_crate = { package = "nirs4all-formats", version = "0.5", default-features = false }
-nirs4all_io_crate = { package = "nirs4all-io", version = "0.6" }
-nirs4all-io-core = "0.6"
-nirs4all_io_dagml = { package = "nirs4all-io-dagml", version = "0.6" }
+nirs4all_io_crate = { package = "nirs4all-io", version = "0.7" }
+nirs4all-io-core = "0.7"
+nirs4all_io_dagml = { package = "nirs4all-io-dagml", version = "0.7" }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
 # Maintained API-compatible YAML implementation; avoids unmaintained unsafe-libyaml.

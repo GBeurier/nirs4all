@@ -113,8 +113,9 @@ assert(strcmp(profiles.schema, 'nirs4all-core.execution-profiles.v1'));
 assert(profiles.version == 1);
 assert(isequal(profiles.runtime_surfaces(:)', {'python', 'javascript_wasm', 'rust', 'matlab_octave'}));
 profileList = profiles.profiles;
-expectedIds = {'native-workflow', 'native-conformal', 'native-methods-package', ...
+federatedIds = {'native-workflow', 'native-conformal', 'native-methods-package', ...
     'native-n4a-canonical', 'n4a-container'};
+expectedIds = [federatedIds, {'onnx-linear-regression'}];
 assert(numel(profileList) == numel(expectedIds));
 for profileIdx = 1:numel(expectedIds)
     if iscell(profileList), item = profileList{profileIdx}; else, item = profileList(profileIdx); end
@@ -177,7 +178,13 @@ assert(~any(strcmp(nirs4all.runtimeSurfaces(), 'r')));
 federation = profiles.external_federation;
 if iscell(federation), federation = federation{1}; else, federation = federation(1); end
 assert(strcmp(federation.surface, 'r') && federation.core_runtime_surface == false);
-assert(isequal(federation.profiles(:)', expectedIds));
+assert(isequal(federation.profiles(:)', federatedIds));
+if iscell(profileList), linear = profileList{6}; else, linear = profileList(6); end
+assert(linear.version == 1 && isequal(linear.surfaces(:)', surfaces(1:3)));
+for opIdx = 1:numel(allOperations)
+    entry = linear.operations.(allOperations{opIdx}).matlab_octave;
+    assert(strcmp(entry.status, U) && ~isempty(entry.reason) && ~isfield(entry, 'entrypoints'));
+end
 % The removed capability APIs no longer exist in this package.
 removed = {'runtimeContracts', 'artifactContracts', 'controllerCapabilities', 'requiredKeywordRegistryEntries'};
 for removedIdx = 1:numel(removed)

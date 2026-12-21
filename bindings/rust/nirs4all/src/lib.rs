@@ -33,6 +33,8 @@ pub mod multimodal_workflow;
 pub mod n4a;
 pub mod n4a_file;
 pub mod n4a_native_package;
+#[cfg(feature = "onnx-linear")]
+pub mod n4a_onnx_linear;
 pub use n4a_native_package::{LoadedNativePackage, NativePackageReference};
 #[cfg(feature = "methods-dynamic")]
 mod methods_raw;
@@ -934,11 +936,12 @@ mod tests {
     const METHODS_PACKAGE: &str = "native-methods-package";
     const CANONICAL: &str = "native-n4a-canonical";
     const STORAGE: &str = "n4a-container";
-    const METHODS_PACKAGE_SURFACES: [&str; 3] = ["python", "javascript_wasm", "rust"];
+    const ONNX_LINEAR: &str = "onnx-linear-regression";
+    const PACKAGE_SURFACES: [&str; 3] = ["python", "javascript_wasm", "rust"];
 
     fn expected_surfaces(profile_id: &str) -> &'static [&'static str] {
-        if profile_id == METHODS_PACKAGE {
-            &METHODS_PACKAGE_SURFACES
+        if matches!(profile_id, METHODS_PACKAGE | ONNX_LINEAR) {
+            &PACKAGE_SURFACES
         } else {
             &SURFACES
         }
@@ -949,6 +952,9 @@ mod tests {
         const S: &str = "supported";
         const U: &str = "unsupported";
         match (profile_id, operation) {
+            (ONNX_LINEAR, "write" | "inspect") => [S, S, S, U],
+            (ONNX_LINEAR, "predict") => [S, S, U, U],
+            (ONNX_LINEAR, _) => [U, U, U, U],
             // Owner-neutral storage executes nothing: only inspect, read, write and update exist.
             (STORAGE, "inspect" | "read" | "write" | "update") => [S, S, S, S],
             (STORAGE, _) => [U, U, U, U],
@@ -1032,7 +1038,8 @@ mod tests {
                 "native-conformal",
                 METHODS_PACKAGE,
                 CANONICAL,
-                STORAGE
+                STORAGE,
+                ONNX_LINEAR
             ]
         );
 
@@ -1206,8 +1213,8 @@ mod tests {
         }
         // workflow: compile, fit, predict; conformal: fit, predict; methods package: predict,
         // import, export; canonical: produce, inspect, predict, calibrate, retrain;
-        // storage: inspect, read, write, update. Every declared Rust source entry is checked above.
-        assert_eq!(checked, 17);
+        // storage: inspect, read, write, update. ONNX linear: inspect and write.
+        assert_eq!(checked, 19);
     }
 
     #[test]

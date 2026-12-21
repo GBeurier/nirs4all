@@ -391,6 +391,25 @@ valid but absent profile or ID returns null. The catalogue requires 25
 observations for this scenario. The complete run shares one build of the Go
 example across the ragged, classification and standalone scenarios.
 
+## Exchange ONNX linear models
+
+Install the Python SDK with its `onnx` extra and `onnxruntime-web@1.23.2`
+in the Node client. Use an installed Core wheel and npm package.
+
+```bash
+export NIRS4ALL_ORT_JS="$client/node_modules/onnxruntime-web/dist/ort.node.min.mjs"
+python tests/parity/workflows/qualify.py --example onnx_linear
+```
+
+The Python SDK exports two fitted, two-target Ridge models, one of them
+preceded by a StandardScaler. Node packs the same graphs through the Core
+writer. Each runtime predicts from the other writer's archive. The test
+requires byte equality, graph and container hashes, exact row and target
+order, and agreement with the fitted sklearn pipeline to an absolute
+tolerance of `3e-5` on three unseen rows. Both readers must refuse a
+permutation of the features. The scenario covers dense float32 point
+predictions on ORT CPU and ORT Web WASM. It does not exercise retraining.
+
 ## Combined check
 
 With the U07 fixture and environment above, run
@@ -402,7 +421,7 @@ no SDK path, compiler path or Methods library at runtime.
 For a machine-readable receipt, add `WORKFLOW_EVIDENCE=/new/path/report.json`.
 The parent must exist. The runner records only the named cases and
 never overwrites an existing file. Its index in `qualify.py` requires all
-355 observations, including the expected refusals. It checks that a missing
+367 observations, including the expected refusals. It checks that a missing
 observation fails even if another result replaces it.
 
 | Input | Operations | Required observations |
@@ -427,6 +446,7 @@ observation fails even if another result replaces it.
 | Linked Ridge experiment | Core CLI, Python, Node, Go, R and Octave query one backed-up SDK run and preserve its score links | 6 |
 | Nested OOF regression stack | Six hosts fit and cold-predict the Ridge stack. Core CLI checks the retained-Test intervention | 13 |
 | Identity-weighted PLS | Six hosts verify weighted OOF and cold refit, then refuse a missing training weight | 18 |
+| ONNX linear | SDK export, Node write, two directed predictions and two refused feature orders for each of two fitted models | 12 |
 | Standalone workspace | R, Octave and Go append the shared prediction fixture. R, Octave, Go and Node list, read and verify its backup. R appends a host record, and Core Python, R and Node read it and check two absent lookups from a backup | 25 |
 
 For the grouped regression case, each specimen has two nonadjacent visits.

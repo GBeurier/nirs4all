@@ -23,6 +23,18 @@ on:
         description: Published IO version
         type: string
         required: true
+      methods:
+        description: Published Methods version
+        type: string
+        required: true
+      methods_r_sha256:
+        description: SHA-256 of the published Methods R source archive
+        type: string
+        required: true
+      methods_matlab_sha256:
+        description: SHA-256 of the published Methods MATLAB/Octave archive
+        type: string
+        required: true
 
 permissions:
   contents: read
@@ -37,17 +49,23 @@ jobs:
       R_VERSION: ${{ inputs.r }}
       DAG_VERSION: ${{ inputs.dag }}
       IO_VERSION: ${{ inputs.io }}
-      METHODS_VERSION: "1.10.0"
+      METHODS_VERSION: ${{ inputs.methods }}
+      METHODS_R_SHA256: ${{ inputs.methods_r_sha256 }}
+      METHODS_MATLAB_SHA256: ${{ inputs.methods_matlab_sha256 }}
+      CUDA_VISIBLE_DEVICES: ""
       CARGO_PROFILE_DEV_DEBUG: "0"
       CARGO_INCREMENTAL: "0"
     steps:
       - name: Require exact released versions in the qualified series
         run: |
-          [[ $CORE_VERSION =~ ^0\.10\.[0-9]+$ ]]
-          [[ $SDK_VERSION =~ ^1\.10\.[0-9]+$ ]]
-          [[ $R_VERSION =~ ^0\.11\.[0-9]+$ ]]
-          [[ $DAG_VERSION =~ ^0\.12\.[1-9][0-9]*$ ]]
-          [[ $IO_VERSION =~ ^0\.6\.[1-9][0-9]*$ ]]
+          [[ $CORE_VERSION =~ ^0\.11\.(0|[1-9][0-9]*)$ ]]
+          [[ $SDK_VERSION =~ ^1\.11\.(0|[1-9][0-9]*)$ ]]
+          [[ $R_VERSION =~ ^0\.12\.(0|[1-9][0-9]*)$ ]]
+          [[ $DAG_VERSION =~ ^0\.13\.(0|[1-9][0-9]*)$ ]]
+          [[ $IO_VERSION =~ ^0\.7\.(0|[1-9][0-9]*)$ ]]
+          [[ $METHODS_VERSION =~ ^1\.10\.[1-9][0-9]*$ ]]
+          [[ $METHODS_R_SHA256 =~ ^[[:xdigit:]]{64}$ ]]
+          [[ $METHODS_MATLAB_SHA256 =~ ^[[:xdigit:]]{64}$ ]]
       - uses: actions/checkout@v7.0.0
         with:
           persist-credentials: false
@@ -87,9 +105,9 @@ jobs:
         run: |
           "$PYTHON" -m pip install --report evidence/pip.json \
             --only-binary=nirs4all,nirs4all-core,dag-ml,dag-ml-data,nirs4all-io,nirs4all-formats,nirs4all-methods,pls4all \
-            "nirs4all==$SDK_VERSION" "nirs4all-core==$CORE_VERSION" "dag-ml==$DAG_VERSION" \
+            "nirs4all[onnx]==$SDK_VERSION" "nirs4all-core==$CORE_VERSION" "dag-ml==$DAG_VERSION" \
             "nirs4all-io==$IO_VERSION" "nirs4all-methods==$METHODS_VERSION" "pls4all==$METHODS_VERSION" \
-            dag-ml-data==0.3.1 nirs4all-formats==0.5.0 pytest
+            dag-ml-data==0.3.2 nirs4all-formats==0.5.0 pytest
           "$PYTHON" -m pip check
           library=$("$PYTHON" -I -c 'from pathlib import Path; import n4m; print(Path(n4m.__file__).parent / "lib/libn4m.so")')
           echo "N4M_LIBRARY_PATH=$library" >> "$GITHUB_ENV"
@@ -97,7 +115,7 @@ jobs:
           mkdir "$NODE_CLIENT"
           npm install --prefix "$NODE_CLIENT" --ignore-scripts --no-fund --no-audit --save-exact \
             "nirs4all@$CORE_VERSION" "@nirs4all/io-wasm@$IO_VERSION" "@nirs4all/methods@$METHODS_VERSION" \
-            "dag-ml-wasm@$DAG_VERSION" dag-ml-data-wasm@0.3.1
+            "dag-ml-wasm@$DAG_VERSION" dag-ml-data-wasm@0.3.2 onnxruntime-web@1.23.2
           npm ls --prefix "$NODE_CLIENT" --depth=0 > evidence/npm.txt
       - name: Install the released CLI with its packaged lock
         run: |
@@ -114,6 +132,8 @@ jobs:
                   raise SystemExit(f"The published CLI lock disagrees with {key}")
           PY
           echo "NIRS4ALL_CORE_CLI=$RUNNER_TEMP/core/bin/nirs4all-core-archive" >> "$GITHUB_ENV"
+          cargo install dag-ml-cli --version "=$DAG_VERSION" --locked --debug --root "$RUNNER_TEMP/dag"
+          echo "NIRS4ALL_DAGML_CLI=$RUNNER_TEMP/dag/bin/dag-ml-cli" >> "$GITHUB_ENV"
       - name: Install R and Octave against the same Methods library
         run: |
           mkdir -p "$R_LIBS_USER" "$RUNNER_TEMP/bindings"
@@ -122,8 +142,8 @@ jobs:
           methods="https://github.com/GBeurier/nirs4all-methods/releases/download/v$METHODS_VERSION"
           curl -fsSLO --retry 3 "$methods/n4m_$METHODS_VERSION.tar.gz"
           curl -fsSLO --retry 3 "$methods/nirs4all-methods-matlab-octave-$METHODS_VERSION.zip"
-          echo "061506c18196e7964787759381599e6df01a111a0efd1bdd563f5a0219bfd61e  n4m_$METHODS_VERSION.tar.gz" | sha256sum --check
-          echo "be2c1982f365c418f10a63c98e837aa5f9e54f246a32b17b8b89ec8b3ea1627d  nirs4all-methods-matlab-octave-$METHODS_VERSION.zip" | sha256sum --check
+          printf '%s  %s\n' "$METHODS_R_SHA256" "n4m_$METHODS_VERSION.tar.gz" | sha256sum --check
+          printf '%s  %s\n' "$METHODS_MATLAB_SHA256" "nirs4all-methods-matlab-octave-$METHODS_VERSION.zip" | sha256sum --check
           sha256sum *.zip *.tar.gz >> "$GITHUB_WORKSPACE/evidence/sources.txt"
           unzip -q "nirs4all-matlab-octave-$CORE_VERSION.zip"
           unzip -q "nirs4all-methods-matlab-octave-$METHODS_VERSION.zip"
@@ -131,12 +151,19 @@ jobs:
           export N4M_INCLUDE_DIR="$PWD/n4m/src/vendor/cpp/include" N4M_GENERATED_DIR="$PWD/n4m/src/vendor/generated"
           export N4M_LIB_DIR="$(dirname "$N4M_LIBRARY_PATH")"
           N4M_R_LINK_PREBUILT=1 R CMD INSTALL -l "$R_LIBS_USER" n4m
+          for archive in "dagml_$DAG_VERSION.tar.gz" "nirs4allio_$IO_VERSION.tar.gz" \
+                         dagmldata_0.3.2.tar.gz nirs4allformats_0.5.0.tar.gz; do
+            curl -fsSLO --retry 3 "https://gbeurier.r-universe.dev/src/contrib/$archive"
+            sha256sum "$archive" >> "$GITHUB_WORKSPACE/evidence/sources.txt"
+          done
+          R CMD INSTALL -l "$R_LIBS_USER" dagmldata_0.3.2.tar.gz nirs4allformats_0.5.0.tar.gz \
+            "dagml_$DAG_VERSION.tar.gz" "nirs4allio_$IO_VERSION.tar.gz"
           R CMD INSTALL -l "$R_LIBS_USER" "$GITHUB_WORKSPACE/clients/r"
           echo "NIRS4ALL_MATLAB=$PWD/nirs4all" >> "$GITHUB_ENV"
           cd "nirs4all-methods-matlab-octave-$METHODS_VERSION"
           CC=gcc CXX=g++ octave-cli -qf --eval "build_mex('n4m_multimodal_pipeline_mex')"
           echo "NIRS4ALL_METHODS_MATLAB=$PWD" >> "$GITHUB_ENV"
-      - name: Check all directed workflows and the SDK Store v5 copy
+      - name: Check all directed workflows and the installed native workspace
         run: bash tests/parity/workflows/installed.sh "$PWD/evidence"
       - uses: actions/upload-artifact@v7.0.1
         if: always()

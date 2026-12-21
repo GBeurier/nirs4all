@@ -1985,6 +1985,308 @@ pub(crate) const EXECUTION_PROFILES_JSON: &str = r######"
         "Container content has no intrinsic cap: the zip-stored.v1 profile uses ZIP64 exactly where a value requires it, and only an optional working-memory budget, allocator failure, ZIP and host representation limits and integrity checks refuse. This is source support, not a huge-file, Windows, browser or MATLAB qualification.",
         "R is an external federation owned by nirs4all-r over the n4a-write, n4a-read and n4a-inspect CLI commands; it is not a Core runtime surface."
       ]
+    },
+    {
+      "id": "onnx-linear-regression",
+      "version": 1,
+      "title": "Closed ONNX linear regression archive (write, inspect, predict)",
+      "surfaces": [
+        "python",
+        "javascript_wasm",
+        "rust"
+      ],
+      "dependencies": [
+        "dag_ml"
+      ],
+      "runtime_requirements": {
+        "python": [
+          "nirs4all-core native extension (nirs4all_core._native); no CLI and no Methods library",
+          "NumPy and a caller-supplied onnxruntime module (ort argument) with CPUExecutionProvider for predict; write and inspect need neither"
+        ],
+        "javascript_wasm": [
+          "The Core WASM bridge only, with no Methods, DAG-ML or IO WASM builds, no native library path and no CLI",
+          "A caller-supplied onnxruntime-web module (ort option) with the wasm execution provider for predict; write and inspect do not need it"
+        ],
+        "rust": [
+          "The onnx-linear Cargo feature, off by default; no ONNX runtime, no Methods library and no CLI"
+        ]
+      },
+      "content_types": [
+        {
+          "schema": "nirs4all.onnx-linear.v1",
+          "owner": "nirs4all-core",
+          "carried_in": "root descriptor model/descriptor.json of the single model artifact in a Core V1 container (nirs4all.n4a.container.v1), stored beside the exact admitted graph bytes model/graph.onnx; the predict entrypoint requires the onnx-linear-regression@1 feature"
+        }
+      ],
+      "content_routes": [],
+      "operations": {
+        "compile": {
+          "python": {
+            "status": "unsupported",
+            "reason": "the graph is admitted inside write, inspect and predict; no separate compile entrypoint is claimed"
+          },
+          "javascript_wasm": {
+            "status": "unsupported",
+            "reason": "the graph is admitted inside write, inspect and predict; no separate compile entrypoint is claimed"
+          },
+          "rust": {
+            "status": "unsupported",
+            "reason": "the graph is admitted inside write, inspect and predict; no separate compile entrypoint is claimed"
+          },
+          "matlab_octave": {
+            "status": "unsupported",
+            "reason": "no MATLAB/Octave entrypoint is claimed for ONNX linear regression archives"
+          }
+        },
+        "fit": {
+          "python": {
+            "status": "unsupported",
+            "reason": "this profile packs an existing graph and trains nothing; fit is not claimed"
+          },
+          "javascript_wasm": {
+            "status": "unsupported",
+            "reason": "this profile packs an existing graph and trains nothing; fit is not claimed"
+          },
+          "rust": {
+            "status": "unsupported",
+            "reason": "this profile packs an existing graph and trains nothing; fit is not claimed"
+          },
+          "matlab_octave": {
+            "status": "unsupported",
+            "reason": "no MATLAB/Octave entrypoint is claimed for ONNX linear regression archives"
+          }
+        },
+        "predict": {
+          "python": {
+            "status": "supported",
+            "entrypoints": [
+              {
+                "symbol": "predict_onnx_linear",
+                "source": "bindings/python/src/nirs4all_core/onnx_linear.py"
+              }
+            ]
+          },
+          "javascript_wasm": {
+            "status": "supported",
+            "entrypoints": [
+              {
+                "symbol": "predictOnnxLinear",
+                "source": "bindings/wasm/src/onnx-linear.js"
+              }
+            ]
+          },
+          "rust": {
+            "status": "unsupported",
+            "reason": "the caller owns execution of a prepared plan; Rust bundles no ONNX runtime and claims no prediction entrypoint"
+          },
+          "matlab_octave": {
+            "status": "unsupported",
+            "reason": "no MATLAB/Octave entrypoint is claimed for ONNX linear regression archives"
+          }
+        },
+        "import": {
+          "python": {
+            "status": "unsupported",
+            "reason": "not an operation of the onnx-linear-regression profile: inspect reports the admitted archive and predict consumes it directly"
+          },
+          "javascript_wasm": {
+            "status": "unsupported",
+            "reason": "not an operation of the onnx-linear-regression profile: inspect reports the admitted archive and predict consumes it directly"
+          },
+          "rust": {
+            "status": "unsupported",
+            "reason": "not an operation of the onnx-linear-regression profile: inspect reports the admitted archive and predict consumes it directly"
+          },
+          "matlab_octave": {
+            "status": "unsupported",
+            "reason": "no MATLAB/Octave entrypoint is claimed for ONNX linear regression archives"
+          }
+        },
+        "export": {
+          "python": {
+            "status": "unsupported",
+            "reason": "the archive bytes are returned by write; no separate export entrypoint is claimed"
+          },
+          "javascript_wasm": {
+            "status": "unsupported",
+            "reason": "the archive bytes are returned by write; no separate export entrypoint is claimed"
+          },
+          "rust": {
+            "status": "unsupported",
+            "reason": "the archive bytes are returned by write; no separate export entrypoint is claimed"
+          },
+          "matlab_octave": {
+            "status": "unsupported",
+            "reason": "no MATLAB/Octave entrypoint is claimed for ONNX linear regression archives"
+          }
+        },
+        "produce": {
+          "python": {
+            "status": "unsupported",
+            "reason": "this profile packs an existing graph and trains nothing; native model production belongs to native-n4a-canonical"
+          },
+          "javascript_wasm": {
+            "status": "unsupported",
+            "reason": "this profile packs an existing graph and trains nothing; native model production belongs to native-n4a-canonical"
+          },
+          "rust": {
+            "status": "unsupported",
+            "reason": "this profile packs an existing graph and trains nothing; native model production belongs to native-n4a-canonical"
+          },
+          "matlab_octave": {
+            "status": "unsupported",
+            "reason": "no MATLAB/Octave entrypoint is claimed for ONNX linear regression archives"
+          }
+        },
+        "inspect": {
+          "python": {
+            "status": "supported",
+            "entrypoints": [
+              {
+                "symbol": "inspect_onnx_linear",
+                "source": "bindings/python/src/nirs4all_core/onnx_linear.py"
+              }
+            ]
+          },
+          "javascript_wasm": {
+            "status": "supported",
+            "entrypoints": [
+              {
+                "symbol": "inspectOnnxLinear",
+                "source": "bindings/wasm/src/onnx-linear.js"
+              }
+            ]
+          },
+          "rust": {
+            "status": "supported",
+            "entrypoints": [
+              {
+                "symbol": "inspect",
+                "source": "bindings/rust/nirs4all/src/n4a_onnx_linear.rs"
+              }
+            ]
+          },
+          "matlab_octave": {
+            "status": "unsupported",
+            "reason": "no MATLAB/Octave entrypoint is claimed for ONNX linear regression archives"
+          }
+        },
+        "calibrate": {
+          "python": {
+            "status": "unsupported",
+            "reason": "this profile returns point predictions; calibration is not claimed"
+          },
+          "javascript_wasm": {
+            "status": "unsupported",
+            "reason": "this profile returns point predictions; calibration is not claimed"
+          },
+          "rust": {
+            "status": "unsupported",
+            "reason": "this profile returns point predictions; calibration is not claimed"
+          },
+          "matlab_octave": {
+            "status": "unsupported",
+            "reason": "no MATLAB/Octave entrypoint is claimed for ONNX linear regression archives"
+          }
+        },
+        "retrain": {
+          "python": {
+            "status": "unsupported",
+            "reason": "this profile packs an existing graph and trains nothing; retraining is not claimed"
+          },
+          "javascript_wasm": {
+            "status": "unsupported",
+            "reason": "this profile packs an existing graph and trains nothing; retraining is not claimed"
+          },
+          "rust": {
+            "status": "unsupported",
+            "reason": "this profile packs an existing graph and trains nothing; retraining is not claimed"
+          },
+          "matlab_octave": {
+            "status": "unsupported",
+            "reason": "no MATLAB/Octave entrypoint is claimed for ONNX linear regression archives"
+          }
+        },
+        "read": {
+          "python": {
+            "status": "unsupported",
+            "reason": "reading members of an arbitrary container is declared only by n4a-container"
+          },
+          "javascript_wasm": {
+            "status": "unsupported",
+            "reason": "reading members of an arbitrary container is declared only by n4a-container"
+          },
+          "rust": {
+            "status": "unsupported",
+            "reason": "reading members of an arbitrary container is declared only by n4a-container"
+          },
+          "matlab_octave": {
+            "status": "unsupported",
+            "reason": "no MATLAB/Octave entrypoint is claimed for ONNX linear regression archives"
+          }
+        },
+        "write": {
+          "python": {
+            "status": "supported",
+            "entrypoints": [
+              {
+                "symbol": "write_onnx_linear",
+                "source": "bindings/python/src/nirs4all_core/onnx_linear.py"
+              }
+            ]
+          },
+          "javascript_wasm": {
+            "status": "supported",
+            "entrypoints": [
+              {
+                "symbol": "writeOnnxLinear",
+                "source": "bindings/wasm/src/onnx-linear.js"
+              }
+            ]
+          },
+          "rust": {
+            "status": "supported",
+            "entrypoints": [
+              {
+                "symbol": "write",
+                "source": "bindings/rust/nirs4all/src/n4a_onnx_linear.rs"
+              }
+            ]
+          },
+          "matlab_octave": {
+            "status": "unsupported",
+            "reason": "no MATLAB/Octave entrypoint is claimed for ONNX linear regression archives"
+          }
+        },
+        "update": {
+          "python": {
+            "status": "unsupported",
+            "reason": "updating a container from a base is declared only by n4a-container; pack a changed graph with write"
+          },
+          "javascript_wasm": {
+            "status": "unsupported",
+            "reason": "updating a container from a base is declared only by n4a-container; pack a changed graph with write"
+          },
+          "rust": {
+            "status": "unsupported",
+            "reason": "updating a container from a base is declared only by n4a-container; pack a changed graph with write"
+          },
+          "matlab_octave": {
+            "status": "unsupported",
+            "reason": "no MATLAB/Octave entrypoint is claimed for ONNX linear regression archives"
+          }
+        }
+      },
+      "limits": [
+        "Not general ONNX support. DAG-ML admits one closed graph shape: a single ai.onnx.ml LinearRegressor, optionally preceded by one Scaler, with one float32 input and one float32 output. Any other graph, operator, field or encoding is refused.",
+        "write packs an existing admitted graph with caller-declared feature names, target names, input representation and output representation. inspect verifies the archive and graph without loading an execution runtime. Predictions retain the declared output scale.",
+        "predict returns point values for one finite dense float32 matrix. Core checks the feature order, input representation, sample labels and the full output shape; the caller supplies the runtime. Python runs ONNX Runtime with CPUExecutionProvider only and JavaScript runs onnxruntime-web with the wasm provider only, with no provider fallback.",
+        "Rust declares write and inspect only, behind the onnx-linear Cargo feature. It bundles no ONNX runtime; execution of a prepared plan is owned by the caller and is not claimed.",
+        "The receipt labels a host-reported output. It does not attest the runtime, authenticate the publisher or prove execution.",
+        "The archive is admitted by its own Core owner check, separate from native-n4a-canonical; neither admission grants the other. Reading its members as opaque bytes belongs to n4a-container and grants no prediction.",
+        "The profile id and version, the descriptor schema nirs4all.onnx-linear.v1, the container schema nirs4all.n4a.container.v1, the ONNX IR and operator set versions, the ONNX runtime version and the package releases are independent compatibility dimensions.",
+        "Supported means the entrypoint exists in the host source. Source support and executed qualification are separate statements. MATLAB/Octave declares no entrypoint and R does not federate this profile."
+      ]
     }
   ],
   "external_federation": [

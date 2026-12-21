@@ -87,12 +87,14 @@ export interface ProfileContentRoute {
 }
 
 export interface ExecutionProfile {
-  id: 'native-workflow' | 'native-conformal' | 'native-n4a-canonical' | 'n4a-container';
+  id: 'native-workflow' | 'native-conformal' | 'native-methods-package'
+    | 'native-n4a-canonical' | 'n4a-container' | 'onnx-linear-regression';
   version: 1;
   title: string;
   surfaces: readonly RuntimeSurface[];
   dependencies: readonly string[];
-  runtime_requirements: Readonly<Record<RuntimeSurface, readonly string[]>>;
+  runtime_requirements: Readonly<Record<Exclude<RuntimeSurface, 'matlab_octave'>, readonly string[]>
+    & { matlab_octave?: readonly string[] }>;
   content_types: readonly ProfileContentType[];
   content_routes: readonly ProfileContentRoute[];
   operations: Readonly<Record<ProfileOperation, Readonly<Record<RuntimeSurface, ProfileOperationEntry>>>>;
@@ -682,6 +684,8 @@ export { robustness } from './robustness.js';
 
 export { N4aContainer, inspectN4aBytes, openN4aContainer, predictN4aNative, produceN4aNative, retrainN4aNative, writeN4aContainer, writeN4aStream } from './n4a.js';
 export { inspectN4aContainer, N4aInspectionSession } from './n4a-inspection.js';
+export { writeOnnxLinear, inspectOnnxLinear, predictOnnxLinear } from './onnx-linear.js';
+export type { OnnxLinearAxes, OnnxLinearInput, OnnxLinearInspection, OnnxLinearOrt, OnnxLinearPrediction } from './onnx-linear.js';
 export type { N4aInspectionDocument, N4aInspectionPort, N4aInspectionArtifact, N4aOwnerPreview } from './n4a-inspection.js';
 export type { N4aBytes, N4aChunkStream, N4aContainerView, N4aMemberBytes, N4aMemoryOptions, N4aOpenOptions, N4aPrediction, N4aProduction, N4aRuntimeOptions, N4aRandomAccessSource, N4aSink, N4aSource, N4aTrainOptions, N4aView, N4aWriteOptions, N4aWriteReceipt, N4aWriteResult, PredictN4aOptions, ProduceN4aOptions } from './n4a.js';
 

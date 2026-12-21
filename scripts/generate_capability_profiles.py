@@ -67,7 +67,11 @@ CANONICAL_PROFILE = "native-n4a-canonical"
 # Owner-neutral storage of arbitrary opaque members: it reads, writes and updates bytes and executes nothing.
 STORAGE_PROFILE = "n4a-container"
 NATIVE_PACKAGE_PROFILE = "native-methods-package"
-SUPPORTED_PROFILES = ("native-workflow", "native-conformal", NATIVE_PACKAGE_PROFILE, CANONICAL_PROFILE, STORAGE_PROFILE)
+# One closed ONNX linear graph in a Core V1 container, with its own owner admission.
+ONNX_LINEAR_PROFILE = "onnx-linear-regression"
+# The profiles R federates. A new Core profile is never federated implicitly.
+FEDERATED_PROFILES = ("native-workflow", "native-conformal", NATIVE_PACKAGE_PROFILE, CANONICAL_PROFILE, STORAGE_PROFILE)
+SUPPORTED_PROFILES = (*FEDERATED_PROFILES, ONNX_LINEAR_PROFILE)
 PROFILE_VERSION = 1
 # The canonical V1 `.n4a` actions. They are declared only by the canonical profile; the
 # envelope/V2 profiles declare them as explicit unsupported cells. Conversely the canonical
@@ -77,6 +81,14 @@ NON_CANONICAL_OPERATIONS = ("compile", "fit", "import", "export")
 # Declared by the storage profile only; its `inspect` is the owner-neutral view of any container.
 STORAGE_ONLY_OPERATIONS = ("read", "write", "update")
 STORAGE_OPERATIONS = ("inspect", *STORAGE_ONLY_OPERATIONS)
+# The complete claim of the ONNX linear profile. Its `write` packs one admitted graph, unlike the
+# storage `write` of arbitrary members. Rust ships no ONNX runtime, so it claims no prediction.
+ONNX_LINEAR_CLAIMS = {
+    "write": ("python", "javascript_wasm", "rust"),
+    "inspect": ("python", "javascript_wasm", "rust"),
+    "predict": ("python", "javascript_wasm"),
+}
+ONNX_LINEAR_CONTENT = ("nirs4all.onnx-linear.v1", "nirs4all-core")
 
 
 ROUTE_KINDS = ("public_return", "cli_response", "archive_transfer")
@@ -127,9 +139,28 @@ def _validate_routes(pid: str, item: dict[str, Any], ops_out: dict[str, Any]) ->
     return routes
 
 
+def _require_no_aliases(pid: str, ops_out: dict[str, Any]) -> None:
+    """Refuse one symbol under two operations of the same surface."""
+
+    owners: dict[tuple[str, str], str] = {}
+    for operation, row in ops_out.items():
+        for surface, cell in row.items():
+            for entry in cell.get("entrypoints", []):
+                key = (surface, entry["symbol"])
+                _require(owners.setdefault(key, operation) == operation,
+                         f"{pid}: {surface} symbol {entry['symbol']} cannot serve both {owners[key]} and {operation}")
+
+
 def _validate_operation_groups(pid: str, ops_out: dict[str, Any]) -> None:
     """Keep the canonical V1 actions and the envelope/V2 operations apart; no operation aliases another."""
 
+    if pid == ONNX_LINEAR_PROFILE:
+        for operation, row in ops_out.items():
+            claimed = tuple(surface for surface, cell in row.items() if cell["status"] == "supported")
+            expected = ONNX_LINEAR_CLAIMS.get(operation, ())
+            _require(claimed == expected, f"{pid}.{operation}: must be supported on exactly {expected}, found {claimed}")
+        _require_no_aliases(pid, ops_out)
+        return
     if pid == STORAGE_PROFILE:
         for operation, row in ops_out.items():
             if operation in STORAGE_OPERATIONS:
@@ -141,7 +172,7 @@ def _validate_operation_groups(pid: str, ops_out: dict[str, Any]) -> None:
         return
     for operation in STORAGE_ONLY_OPERATIONS:
         for surface, cell in ops_out[operation].items():
-            _require(cell["status"] == "unsupported", f"{pid}.{operation}.{surface}: {operation} is declared only by {STORAGE_PROFILE}")
+            _require(cell["status"] == "unsupported", f"{pid}.{operation}.{surface}: {operation} of a container is declared only by {STORAGE_PROFILE}")
     if pid != CANONICAL_PROFILE:
         for operation in CANONICAL_OPERATIONS:
             for surface, cell in ops_out[operation].items():
@@ -150,13 +181,7 @@ def _validate_operation_groups(pid: str, ops_out: dict[str, Any]) -> None:
     for operation in NON_CANONICAL_OPERATIONS:
         for surface, cell in ops_out[operation].items():
             _require(cell["status"] == "unsupported", f"{pid}.{operation}.{surface}: {operation} is not a canonical V1 action and must not alias one")
-    owners: dict[tuple[str, str], str] = {}
-    for operation, row in ops_out.items():
-        for surface, cell in row.items():
-            for entry in cell.get("entrypoints", []):
-                key = (surface, entry["symbol"])
-                _require(owners.setdefault(key, operation) == operation,
-                         f"{pid}: {surface} symbol {entry['symbol']} cannot serve both {owners[key]} and {operation}")
+    _require_no_aliases(pid, ops_out)
     for operation in ("produce", "inspect", "predict", "retrain"):
         _require(any(cell["status"] == "supported" for cell in ops_out[operation].values()),
                  f"{pid}.{operation}: at least one surface must declare a real entrypoint")
@@ -186,6 +211,12 @@ def build_payload(caps: dict[str, Any]) -> dict[str, Any]:
                  f"{pid}: every surface needs non-empty runtime requirements")
         for content in item["content_types"]:
             _require(set(content) == {"schema", "owner", "carried_in"}, f"{pid}: content type fields")
+        contents = [(content["schema"], content["owner"]) for content in item["content_types"]]
+        if pid == ONNX_LINEAR_PROFILE:
+            _require(contents == [ONNX_LINEAR_CONTENT], f"{pid}: content type must be exactly {ONNX_LINEAR_CONTENT}")
+        else:
+            _require(ONNX_LINEAR_CONTENT[0] not in {schema for schema, _ in contents},
+                     f"{pid}: {ONNX_LINEAR_CONTENT[0]} is declared only by {ONNX_LINEAR_PROFILE}")
 
         ops_in = item["operations"]
         _require(set(ops_in) == set(operations), f"{pid}: operations must be exactly {operations}")
@@ -231,7 +262,7 @@ def build_payload(caps: dict[str, Any]) -> dict[str, Any]:
     for item in caps["external_federation"]:
         _require(item["surface"] not in surfaces, f"{item['surface']}: external surface must not be a Core runtime surface")
         _require(item["core_runtime_surface"] is False, f"{item['surface']}: core_runtime_surface must be false")
-        _require(tuple(item["profiles"]) == SUPPORTED_PROFILES, f"{item['surface']}: federates exactly the supported profiles")
+        _require(tuple(item["profiles"]) == FEDERATED_PROFILES, f"{item['surface']}: federates exactly {FEDERATED_PROFILES}")
         for entry in item["entrypoints"]:
             _require(entry["profile"] in item["profiles"], f"{item['surface']}: entrypoint profile not federated")
             _require(entry["operation"] in operations, f"{item['surface']}: bad entrypoint operation")

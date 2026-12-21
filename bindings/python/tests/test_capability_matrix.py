@@ -3,7 +3,7 @@
 ``compat/capabilities.toml`` is the single owner of the supported native
 execution profiles (``native-workflow@1``, ``native-conformal@1``,
 ``native-methods-package@1``, the canonical V1 ``.n4a`` profile
-``native-n4a-canonical@1`` and ``n4a-container@1``). These
+``native-n4a-canonical@1``, ``n4a-container@1`` and ``onnx-linear-regression@1``). These
 tests parse that owner file, rebuild the payload with the generator, and compare
 it structurally with the data embedded in every distributable host, with the
 manifests the hosts actually return, and with the source files that define each
@@ -20,6 +20,7 @@ import ast
 import copy
 import importlib.util
 import json
+import os
 import re
 import unittest
 from pathlib import Path
@@ -35,17 +36,23 @@ except ModuleNotFoundError:  # pragma: no cover - local Python < 3.11 fallback
 ROOT = Path(__file__).resolve().parents[3]
 CAPABILITIES = ROOT / "compat/capabilities.toml"
 OPERATORS_DOC = ROOT / "docs/OPERATORS.md"
-R_SIBLING = ROOT.parent / "nirs4all-r"
-WEB_SIBLING = ROOT.parent / "nirs4all-web"
+R_SIBLING = Path(os.environ.get("NIRS4ALL_PROFILE_R_ROOT", ROOT.parent / "nirs4all-r"))
+WEB_SIBLING = Path(os.environ.get("NIRS4ALL_PROFILE_WEB_ROOT", ROOT.parent / "nirs4all-web"))
 
 EXPECTED_SURFACES = ("python", "javascript_wasm", "rust", "matlab_octave")
 EXPECTED_OPERATIONS = ("compile", "fit", "predict", "import", "export", "produce", "inspect", "calibrate", "retrain", "read", "write", "update")
 CANONICAL = "native-n4a-canonical"
 STORAGE = "n4a-container"
 NATIVE_PACKAGE = "native-methods-package"
-EXPECTED_PROFILE_IDS = ("native-workflow", "native-conformal", NATIVE_PACKAGE, CANONICAL, STORAGE)
-# MATLAB/Octave declares no entrypoint in the native package profile, so its surfaces are explicit.
-EXPECTED_PROFILE_SURFACES = {NATIVE_PACKAGE: ("python", "javascript_wasm", "rust")}
+ONNX_LINEAR = "onnx-linear-regression"
+# R federates exactly these five profiles; the ONNX linear profile is Core only.
+FEDERATED_PROFILE_IDS = ("native-workflow", "native-conformal", NATIVE_PACKAGE, CANONICAL, STORAGE)
+EXPECTED_PROFILE_IDS = (*FEDERATED_PROFILE_IDS, ONNX_LINEAR)
+# MATLAB/Octave declares no entrypoint in these profiles, so their surfaces are explicit.
+EXPECTED_PROFILE_SURFACES = {
+    NATIVE_PACKAGE: ("python", "javascript_wasm", "rust"),
+    ONNX_LINEAR: ("python", "javascript_wasm", "rust"),
+}
 CANONICAL_ACTIONS = ("produce", "inspect", "calibrate", "retrain")
 STORAGE_ONLY = ("read", "write", "update")
 S, U = "supported", "unsupported"
@@ -101,6 +108,13 @@ EXPECTED_STATUS = {
         "write": (S, S, S, S),
         "update": (S, S, S, S),
     },
+    # Rust packs and inspects; executing a prepared plan is owned by the caller.
+    ONNX_LINEAR: {
+        **{action: (U, U, U, U) for action in ("compile", "fit", "import", "export", "produce", "calibrate", "retrain", "read", "update")},
+        "write": (S, S, S, U),
+        "inspect": (S, S, S, U),
+        "predict": (S, S, U, U),
+    },
 }
 # Exact entrypoint symbols per surface (None = unsupported); a tuple lists several symbols.
 EXPECTED_SYMBOLS = {
@@ -135,6 +149,9 @@ EXPECTED_SYMBOLS = {
     (STORAGE, "read"): ("N4aContainer.member", "openN4aContainer", "open_owned_n4a_bytes", "n4aRead"),
     (STORAGE, "write"): ("write_n4a_container", "writeN4aContainer", "write_n4a_bytes", "n4aWrite"),
     (STORAGE, "update"): ("write_n4a_container", "writeN4aContainer", "write_n4a_update", "n4aWrite"),
+    (ONNX_LINEAR, "write"): ("write_onnx_linear", "writeOnnxLinear", "write", None),
+    (ONNX_LINEAR, "inspect"): ("inspect_onnx_linear", "inspectOnnxLinear", "inspect", None),
+    (ONNX_LINEAR, "predict"): ("predict_onnx_linear", "predictOnnxLinear", None, None),
 }
 # Per-surface runtime requirements, exact. JS/WASM runs in the browser: no native library path, no CLI.
 _LIBRARY_CLI = (
@@ -192,7 +209,29 @@ EXPECTED_REQUIREMENTS[STORAGE] = {
         "nirs4all-core-archive CLI with the n4a-write, n4a-read and n4a-inspect commands (cli argument or NIRS4ALL_CORE_CLI); no Methods library",
     ],
 }
+EXPECTED_REQUIREMENTS[ONNX_LINEAR] = {
+    "python": [
+        "nirs4all-core native extension (nirs4all_core._native); no CLI and no Methods library",
+        "NumPy and a caller-supplied onnxruntime module (ort argument) with CPUExecutionProvider for predict; write and inspect need neither",
+    ],
+    "javascript_wasm": [
+        "The Core WASM bridge only, with no Methods, DAG-ML or IO WASM builds, no native library path and no CLI",
+        "A caller-supplied onnxruntime-web module (ort option) with the wasm execution provider for predict; write and inspect do not need it",
+    ],
+    "rust": ["The onnx-linear Cargo feature, off by default; no ONNX runtime, no Methods library and no CLI"],
+}
 EXPECTED_CONTENT_TYPES = {
+    ONNX_LINEAR: [
+        {
+            "schema": "nirs4all.onnx-linear.v1",
+            "owner": "nirs4all-core",
+            "carried_in": (
+                "root descriptor model/descriptor.json of the single model artifact in a Core V1 container "
+                "(nirs4all.n4a.container.v1), stored beside the exact admitted graph bytes model/graph.onnx; the predict "
+                "entrypoint requires the onnx-linear-regression@1 feature"
+            ),
+        },
+    ],
     NATIVE_PACKAGE: [
         {
             "schema": "dagml.portable_predictor_package",
@@ -471,6 +510,21 @@ class RegistryOwnerTests(unittest.TestCase):
                 {"profile": CANONICAL, "operation": "fit", "symbol": "nirs4all_n4a_produce"}),
             "R canonical action on the workflow profile": lambda c: c["external_federation"][0]["entrypoints"].append(
                 {"profile": "native-workflow", "operation": "produce", "symbol": "nirs4all_n4a_produce"}),
+            "ONNX linear prediction claimed on Rust": lambda c: _claim(
+                c["execution_profile"][5]["operations"]["predict"]["rust"], "prepare", "bindings/rust/nirs4all/src/n4a_onnx_linear.rs"),
+            "ONNX linear generic read": lambda c: _claim(
+                c["execution_profile"][5]["operations"]["read"]["python"], "open_n4a_container", "bindings/python/src/nirs4all_core/_n4a.py"),
+            "ONNX linear training": lambda c: _claim(
+                c["execution_profile"][5]["operations"]["fit"]["python"], "write_onnx_linear", "bindings/python/src/nirs4all_core/onnx_linear.py"),
+            "ONNX linear inspect aliasing write": lambda c: c["execution_profile"][5]["operations"]["inspect"]["python"].update(
+                entrypoints=[{"symbol": "write_onnx_linear", "source": "bindings/python/src/nirs4all_core/onnx_linear.py"}]),
+            "ONNX linear content type drift": lambda c: c["execution_profile"][5]["content_types"][0].__setitem__(
+                "schema", "nirs4all.n4a.container.v1"),
+            "ONNX linear content type on another profile": lambda c: c["execution_profile"][3]["content_types"].append(
+                copy.deepcopy(c["execution_profile"][5]["content_types"][0])),
+            "R federates the ONNX linear profile": lambda c: c["external_federation"][0]["profiles"].append(ONNX_LINEAR),
+            "R entrypoint on the ONNX linear profile": lambda c: c["external_federation"][0]["entrypoints"].append(
+                {"profile": ONNX_LINEAR, "operation": "inspect", "symbol": "nirs4all_n4a_inspect"}),
         }
         for label, change in cases.items():
             with self.subTest(case=label):
@@ -531,6 +585,7 @@ class ExecutionProfileContentTests(unittest.TestCase):
         self.assertEqual(_profile(payload, NATIVE_PACKAGE)["content_routes"], [])
         self.assertEqual(_profile(payload, CANONICAL)["content_routes"], [])
         self.assertEqual(_profile(payload, STORAGE)["content_routes"], [])
+        self.assertEqual(_profile(payload, ONNX_LINEAR)["content_routes"], [])
         routes = _profile(payload, "native-conformal")["content_routes"]
         actual = [
             (r["operation"], r["surface"], r["route"], r["carries"], r.get("schema"), tuple(r["fields"]) if "fields" in r else None)
@@ -777,8 +832,8 @@ class ExecutionProfileContentTests(unittest.TestCase):
                             self.assertTrue(source.exists(), source)
                             self.assertTrue(_defines(source, entry["symbol"]))
                             checked += 1
-        # 75 supported entrypoints declared by the five-profile registry (generated fixture count).
-        self.assertEqual(checked, 75)
+        # 83 supported entrypoints declared by the six-profile registry (generated fixture count).
+        self.assertEqual(checked, 83)
 
     def test_r_is_externally_federated_and_never_a_core_runtime_surface(self) -> None:
         payload = _owner_payload()
@@ -790,7 +845,7 @@ class ExecutionProfileContentTests(unittest.TestCase):
             ("r", "nirs4all-r", "nirs4all", "externally-federated"),
         )
         self.assertIs(record["core_runtime_surface"], False)
-        self.assertEqual(tuple(record["profiles"]), EXPECTED_PROFILE_IDS)
+        self.assertEqual(tuple(record["profiles"]), FEDERATED_PROFILE_IDS)
         self.assertEqual(
             {(entry["profile"], entry["operation"]) for entry in record["entrypoints"]},
             {(pid, op) for pid in EXPECTED_PROFILE_IDS[:2] for op in ("fit", "predict", "import", "export")}
@@ -859,7 +914,7 @@ class ExecutionProfileContentTests(unittest.TestCase):
 
     def test_web_snapshot_agrees_when_the_web_checkout_is_present(self) -> None:
         target = WEB_SIBLING / GENERATOR.WEB_TARGET
-        if not target.exists():
+        if not target.exists() and "NIRS4ALL_PROFILE_WEB_ROOT" not in os.environ:
             self.skipTest(f"unavailable: no Web snapshot at {target}")
         payload = _owner_payload()
         text = target.read_text(encoding="utf-8")
@@ -873,7 +928,7 @@ class ExecutionProfileContentTests(unittest.TestCase):
         self.assertEqual(text, GENERATOR.render_web(GENERATOR.canonical_text(payload)))
 
     def test_external_r_checkout_agrees_when_present(self) -> None:
-        if not (R_SIBLING / "DESCRIPTION").exists():
+        if not (R_SIBLING / "DESCRIPTION").exists() and "NIRS4ALL_PROFILE_R_ROOT" not in os.environ:
             self.skipTest(f"unavailable: no sibling nirs4all-r checkout at {R_SIBLING}")
         payload = _owner_payload()
         record, = payload["external_federation"]
@@ -951,7 +1006,8 @@ class HostDataAndApiTests(unittest.TestCase):
              "produceN4aNative", "inspectN4aBytes", "predictN4aNative", "retrainN4aNative",
              "openN4aContainer", "writeN4aContainer",
              "readPortableArchiveV2", "writeNativePredictorPackage", "writeNativeRefitPackage",
-             "replayMethodsArchiveV2"},
+             "replayMethodsArchiveV2",
+             "writeOnnxLinear", "inspectOnnxLinear", "predictOnnxLinear"},
         )
 
     def test_python_returns_independent_deep_copies(self) -> None:

@@ -1,6 +1,6 @@
 """Python surface for the nirs4all-core aggregate distribution."""
 
-__version__ = "0.10.0"
+__version__ = "0.11.0"
 
 from . import methods
 from ._archive import (
@@ -98,6 +98,7 @@ from ._upstreams import (
 )
 from ._workflow import Workflow, export, load, predict, retrain, run
 from ._workspace import Workspace, import_workspace, open_workspace, save_workspace
+from .onnx_linear import inspect_onnx_linear, predict_onnx_linear, write_onnx_linear
 
 dag_ml = LazyUpstream("dag_ml")
 dag_ml_data = LazyUpstream("dag_ml_data")
@@ -153,6 +154,7 @@ __all__ = [
     "import_workspace",
     "inspect_methods_archive_v2_predictors",
     "inspect_n4a_bytes",
+    "inspect_onnx_linear",
     "io",
     "load",
     "load_browser_tuning",
@@ -177,6 +179,7 @@ __all__ = [
     "predict_methods_archive_v2_matrix",
     "predict_multimodal_archive",
     "predict_n4a_native",
+    "predict_onnx_linear",
     "prepare_python_runtime",
     "prepare_r_runtime",
     "produce_n4a_native",
@@ -216,4 +219,5 @@ __all__ = [
     "write_n4a_file",
     "write_native_predictor_package",
     "write_native_refit_package",
+    "write_onnx_linear",
 ]

@@ -30,6 +30,8 @@ pub enum N4aError {
     Memory(String),
     Physical(String),
     Manifest(String),
+    /// An admitted artifact cannot be used with the supplied request or runtime result.
+    Request(String),
     Integrity(String),
     UnsupportedFormat(String),
 }
@@ -39,6 +41,7 @@ impl fmt::Display for N4aError {
             Self::Memory(s) => write!(f, "n4a memory refusal: {s}"),
             Self::Physical(s) => write!(f, "n4a physical refusal: {s}"),
             Self::Manifest(s) => write!(f, "n4a manifest refusal: {s}"),
+            Self::Request(s) => write!(f, "n4a request refusal: {s}"),
             Self::Integrity(s) => write!(f, "n4a integrity refusal: {s}"),
             Self::UnsupportedFormat(s) => write!(f, "n4a unsupported format: {s}"),
         }

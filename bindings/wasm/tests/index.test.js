@@ -121,6 +121,7 @@ test('public V1 WASM surface exports expected names', () => {
       'inspectMethodsArchiveV2Predictors',
       'inspectN4aBytes',
       'inspectN4aContainer',
+      'inspectOnnxLinear',
       'io',
       'loadDagMl',
       'loadArchiveV2Native',
@@ -147,6 +148,7 @@ test('public V1 WASM surface exports expected names', () => {
       'openN4aContainer',
       'portableClassNames',
       'predictN4aNative',
+      'predictOnnxLinear',
       'produceN4aNative',
       'readPortableArchiveV2',
       'replayMethodsArchiveV2',
@@ -156,6 +158,7 @@ test('public V1 WASM surface exports expected names', () => {
       'upstreams',
       'writeN4aContainer',
       'writeN4aStream',
+      'writeOnnxLinear',
       'calibrateNativePackage',
       'writeNativePredictorPackage',
       'writeNativeRefitPackage',
@@ -399,10 +402,15 @@ const READ_PROFILES = () => JSON.parse(readFileSync(profilesFixtureUrl, 'utf8'))
 const CANONICAL = 'native-n4a-canonical';
 const CONTAINER = 'n4a-container';
 const NATIVE_PACKAGE = 'native-methods-package';
-const PROFILE_IDS = ['native-workflow', 'native-conformal', NATIVE_PACKAGE, CANONICAL, CONTAINER];
+const ONNX_LINEAR = 'onnx-linear-regression';
+const R_PROFILE_IDS = ['native-workflow', 'native-conformal', NATIVE_PACKAGE, CANONICAL, CONTAINER];
+const PROFILE_IDS = [...R_PROFILE_IDS, ONNX_LINEAR];
 const SURFACES = ['python', 'javascript_wasm', 'rust', 'matlab_octave'];
-// MATLAB/Octave declares no entrypoint in the native package profile, so its profile surfaces are explicit.
-const PROFILE_SURFACES = { [NATIVE_PACKAGE]: ['python', 'javascript_wasm', 'rust'] };
+// The native package and ONNX profiles declare no MATLAB/Octave entrypoints.
+const PROFILE_SURFACES = {
+  [NATIVE_PACKAGE]: ['python', 'javascript_wasm', 'rust'],
+  [ONNX_LINEAR]: ['python', 'javascript_wasm', 'rust'],
+};
 const surfacesOf = (id) => PROFILE_SURFACES[id] ?? SURFACES;
 const OPERATIONS = ['compile', 'fit', 'predict', 'import', 'export', 'produce', 'inspect', 'calibrate', 'retrain', 'read', 'write', 'update'];
 const S = 'supported';
@@ -410,7 +418,7 @@ const U = 'unsupported';
 // Exact operation declaration, statuses in SURFACES order.
 // The canonical V1 actions are explicit unsupported cells in the older profiles; the canonical
 // profile declares compile/fit/import/export unsupported (no aliases) and calibration on Rust only.
-// read/write/update (and the owner-neutral inspect) belong to the n4a-container storage profile alone.
+// Arbitrary-container read/write/update and owner-neutral inspection belong to n4a-container.
 const NO_CANONICAL = { produce: [U, U, U, U], inspect: [U, U, U, U], calibrate: [U, U, U, U], retrain: [U, U, U, U] };
 const NO_STORAGE = { read: [U, U, U, U], write: [U, U, U, U], update: [U, U, U, U] };
 const EXPECTED_STATUS = {
@@ -428,6 +436,10 @@ const EXPECTED_STATUS = {
     produce: [U, U, U, U], inspect: [S, S, S, S], calibrate: [U, U, U, U], retrain: [U, U, U, U],
     read: [S, S, S, S], write: [S, S, S, S], update: [S, S, S, S],
   },
+  [ONNX_LINEAR]: {
+    compile: [U, U, U, U], fit: [U, U, U, U], predict: [S, S, U, U], import: [U, U, U, U], export: [U, U, U, U],
+    ...NO_CANONICAL, ...NO_STORAGE, inspect: [S, S, S, U], write: [S, S, S, U],
+  },
 };
 const EXPECTED_WASM_SYMBOLS = {
   'native-workflow': {
@@ -440,6 +452,7 @@ const EXPECTED_WASM_SYMBOLS = {
   [NATIVE_PACKAGE]: { predict: ['replayMethodsArchiveV2'], import: ['readPortableArchiveV2'], export: ['writeNativePredictorPackage', 'writeNativeRefitPackage'] },
   [CANONICAL]: { predict: ['predictN4aNative'], produce: ['produceN4aNative'], inspect: ['inspectN4aBytes'], retrain: ['retrainN4aNative'] },
   [CONTAINER]: { inspect: ['openN4aContainer'], read: ['openN4aContainer'], write: ['writeN4aContainer'], update: ['writeN4aContainer'] },
+  [ONNX_LINEAR]: { predict: ['predictOnnxLinear'], inspect: ['inspectOnnxLinear'], write: ['writeOnnxLinear'] },
 };
 const profileById = (profiles, id) => profiles.profiles.find((item) => item.id === id);
 
@@ -461,7 +474,7 @@ test('execution profiles equal the generated TOML-owner fixture and the manifest
 test('exactly the native profiles are supported, with version 1 and their content types', () => {
   const profiles = executionProfiles();
   assert.deepEqual(profiles.profiles.map((item) => item.id), PROFILE_IDS);
-  assert.deepEqual(profiles.profiles.map((item) => item.version), [1, 1, 1, 1, 1]);
+  assert.deepEqual(profiles.profiles.map((item) => item.version), [1, 1, 1, 1, 1, 1]);
   assert.deepEqual(profileById(profiles, 'native-workflow').content_types, [
     { schema: 'nirs4all.native-pipeline.v1', owner: 'nirs4all-core', carried_in: 'native pipeline JSON envelope' },
   ]);
@@ -520,7 +533,7 @@ test('supported WASM entrypoints are real exports with the declared symbols', ()
       }
     }
   }
-  assert.equal(checked, 21);
+  assert.equal(checked, 24);
 });
 
 test('browser requirements name WASM builds only and every surface has its own requirements', () => {
@@ -533,7 +546,7 @@ test('browser requirements name WASM builds only and every surface has its own r
     assert.equal(profile.runtime_requirements.rust.some((row) => row.includes('CLI') && !row.includes('no CLI')), false);
     // The envelope/V2 profiles shell out to the CLI on Python and MATLAB/Octave; the canonical profile
     // uses the Python native extension (no CLI) and the CLI only on MATLAB/Octave; so does n4a-container.
-    const cliSurfaces = profile.id === NATIVE_PACKAGE ? [] : [CANONICAL, CONTAINER].includes(profile.id) ? ['matlab_octave'] : ['python', 'matlab_octave'];
+    const cliSurfaces = [NATIVE_PACKAGE, ONNX_LINEAR].includes(profile.id) ? [] : [CANONICAL, CONTAINER].includes(profile.id) ? ['matlab_octave'] : ['python', 'matlab_octave'];
     for (const surface of cliSurfaces) {
       assert.ok(profile.runtime_requirements[surface].some((row) => row.includes('nirs4all-core-archive CLI')), surface);
     }
@@ -608,6 +621,24 @@ test('R is externally federated, outside the Core runtime surfaces, and referenc
   assert.equal(r.core_runtime_surface, false);
   assert.equal(r.status, 'externally-federated');
   assert.equal(r.repository, 'nirs4all-r');
-  assert.deepEqual(r.profiles, PROFILE_IDS);
-  assert.ok(r.entrypoints.every((entry) => PROFILE_IDS.includes(entry.profile)));
+  assert.deepEqual(r.profiles, R_PROFILE_IDS);
+  assert.ok(r.entrypoints.every((entry) => R_PROFILE_IDS.includes(entry.profile)));
+});
+
+test('ONNX linear prediction requires a caller runtime and rejects unsupported byte buffers', async () => {
+  const profile = profileById(executionProfiles(), ONNX_LINEAR);
+  assert.deepEqual(profile.content_types.map(({ schema, owner }) => [schema, owner]), [
+    ['nirs4all.onnx-linear.v1', 'nirs4all-core'],
+  ]);
+  assert.match(profile.runtime_requirements.javascript_wasm.join(' '), /caller-supplied onnxruntime-web.*wasm execution provider/);
+  const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+  assert.equal(pkg.dependencies?.['onnxruntime-web'], undefined);
+  assert.ok(!pkg.peerDependencies?.['onnxruntime-web'] || pkg.peerDependenciesMeta?.['onnxruntime-web']?.optional === true);
+
+  const bytes = new Uint8Array();
+  const axes = { featureNames: ['x'], targetNames: ['y'], inputRepresentation: 'raw' };
+  const input = { ...axes, values: new Float32Array([1]), shape: [1, 1], sampleIds: ['sample'] };
+  await assert.rejects(() => nirs4all.predictOnnxLinear(bytes, input), /explicit onnxruntime-web/);
+  await assert.rejects(() => nirs4all.writeOnnxLinear(new Uint8Array(new SharedArrayBuffer(1)), axes), /non-shared Uint8Array/);
+  await assert.rejects(() => nirs4all.inspectOnnxLinear(new Float32Array(1)), /non-shared Uint8Array/);
 });

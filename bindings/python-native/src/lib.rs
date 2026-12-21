@@ -10,6 +10,7 @@
 #![allow(clippy::useless_conversion)] // PyO3's exported-function wrapper converts PyErr to itself.
 
 mod methods;
+mod onnx_linear;
 #[cfg(all(target_os = "linux", target_endian = "little"))]
 mod shared_signal;
 use std::borrow::Cow;
@@ -1735,6 +1736,7 @@ fn write_n4a_file<'py>(
 #[pymodule]
 fn _native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     methods::register(module)?;
+    onnx_linear::register(module)?;
     #[cfg(all(target_os = "linux", target_endian = "little"))]
     shared_signal::register(module)?;
     module.add_function(wrap_pyfunction!(execute_archive_command, module)?)?;
