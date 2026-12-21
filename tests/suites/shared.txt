@@ -835,3 +835,6 @@ tests/unit/pipeline/test_repetition_sweeps.py
 tests/unit/pipeline/test_source_stacking_lowering.py
 tests/unit/pipeline/test_source_stacking_upstream.py
 tests/unit/pipeline/test_stacking_model_metadata.py
+tests/unit/test_scoring_invariants.py::test_refit_oof_score_uses_inputs_for_requested_classification_metric
+tests/unit/test_scoring_invariants.py::test_refit_oof_scores_follow_producer_chain_when_entries_are_reordered
+tests/unit/test_scoring_invariants.py::test_refit_rmsecv_pools_cells_across_reordered_non_contiguous_folds

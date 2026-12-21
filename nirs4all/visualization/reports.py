@@ -7,6 +7,7 @@ using pre-calculated metrics and statistics from the evaluator module.
 
 import csv
 import io
+import json
 import os
 from typing import Any, Optional, Union
 
@@ -83,26 +84,24 @@ class TabReportManager:
                 y_true = np.array(entry['y_true'])
                 y_pred = np.array(entry['y_pred'])
 
-                # Calculate raw (non-aggregated) metrics
+                labels = evaluator.prediction_classes(entry)
+                scores = entry.get("scores") or {}
+                if isinstance(scores, str):
+                    scores = json.loads(scores)
                 partitions_data[partition_name] = TabReportManager._calculate_partition_data(
-                    y_true, y_pred, task_type
+                    y_true, y_pred, task_type, probabilities=entry.get("y_proba"), class_labels=labels,
+                    stored_scores=scores.get(partition_name),
                 )
-
-                # Calculate aggregated metrics if requested
                 if effective_aggregate:
-                    agg_result = TabReportManager._aggregate_predictions(
-                        y_true=y_true,
-                        y_pred=y_pred,
-                        aggregate=effective_aggregate,
-                        metadata=entry.get('metadata', {}),
-                        partition_name=partition_name,
-                        method=aggregate_method,
-                        exclude_outliers=aggregate_exclude_outliers
+                    from nirs4all.data.predictions import Predictions
+
+                    truth, predicted, probabilities, aggregated = Predictions._apply_aggregation(
+                        y_true, y_pred, entry.get("y_proba"), entry.get("metadata") or {}, effective_aggregate,
+                        partition_name, aggregate_method, aggregate_exclude_outliers, class_labels=labels,
                     )
-                    if agg_result is not None:
-                        agg_y_true, agg_y_pred = agg_result
+                    if aggregated and truth is not None and predicted is not None:
                         aggregated_partitions_data[partition_name] = TabReportManager._calculate_partition_data(
-                            agg_y_true, agg_y_pred, task_type
+                            truth, predicted, task_type, probabilities=probabilities, class_labels=labels,
                         )
 
         # Generate formatted string (matching PredictionHelpers format)
@@ -503,7 +502,7 @@ class TabReportManager:
             {
                 "truth": row.get("y_true"), "predicted": row.get("y_pred"),
                 "probabilities": row.get("y_proba"), "sample_ids": row.get("sample_indices"),
-                "class_labels": row.get("class_labels", (row.get("result_metadata") or {}).get("class_labels")),
+                "class_labels": evaluator.prediction_classes(row),
                 "score": row.get("val_score"),
             }
             for row in TabReportManager._validation_folds(producer)
@@ -534,34 +533,20 @@ class TabReportManager:
         Returns:
             Aggregated score or ``None`` if aggregation is not possible.
         """
-        try:
-            producer = TabReportManager._producer_partitions(entry, pred_index, cv=False)
-            test_entry = producer.get((entry.get("fold_id", ""), "test"))
+        from nirs4all.data.predictions import Predictions
 
-            if test_entry is None:
-                return None
-
-            y_true = np.array(test_entry["y_true"])
-            y_pred = np.array(test_entry["y_pred"])
-            metadata = test_entry.get("metadata", {})
-
-            agg_result = TabReportManager._aggregate_predictions(
-                y_true=y_true,
-                y_pred=y_pred,
-                aggregate=aggregate,
-                metadata=metadata,
-                partition_name="test",
-                method=aggregate_method,
-                exclude_outliers=aggregate_exclude_outliers,
-            )
-            if agg_result is None:
-                return None
-
-            agg_y_true, agg_y_pred = agg_result
-            result = evaluator.eval(agg_y_true, agg_y_pred, metric)
-            return result if isinstance(result, float) else None
-        except Exception:
+        producer = TabReportManager._producer_partitions(entry, pred_index, cv=False)
+        test_entry = producer.get((entry.get("fold_id", ""), "test"))
+        if test_entry is None or test_entry.get("y_true") is None or test_entry.get("y_pred") is None:
             return None
+        labels = evaluator.prediction_classes(test_entry)
+        truth, predicted, probabilities, aggregated = Predictions._apply_aggregation(
+            np.asarray(test_entry["y_true"]), np.asarray(test_entry["y_pred"]), test_entry.get("y_proba"),
+            test_entry.get("metadata") or {}, aggregate, "test", aggregate_method, aggregate_exclude_outliers, class_labels=labels,
+        )
+        if aggregated and truth is not None and predicted is not None:
+            return evaluator.prediction_scores(truth, predicted, [metric], probabilities=probabilities, class_labels=labels)[metric]
+        return None
 
     @staticmethod
     def _resolve_cv_config_name(config_name: str) -> str:
@@ -677,41 +662,10 @@ class TabReportManager:
         """
         from nirs4all.data.predictions import Predictions
 
-        # Determine group IDs
-        if aggregate == 'y':
-            group_ids = y_true
-        else:
-            if aggregate not in metadata:
-                logger.debug(
-                    f"Aggregation column '{aggregate}' not found in metadata for partition '{partition_name}'. "
-                    f"Available columns: {list(metadata.keys())}. Skipping aggregation."
-                )
-                return None
-            group_ids = np.asarray(metadata[aggregate])
-
-        if len(group_ids) != len(y_pred):
-            logger.debug(
-                f"Aggregation column '{aggregate}' length ({len(group_ids)}) doesn't match "
-                f"predictions length ({len(y_pred)}) for partition '{partition_name}'. Skipping aggregation."
-            )
-            return None
-
-        try:
-            result = Predictions.aggregate(
-                y_pred=y_pred,
-                group_ids=group_ids,
-                y_true=y_true,
-                method=method or "mean",
-                exclude_outliers=exclude_outliers
-            )
-            agg_y_true = result.get('y_true')
-            agg_y_pred = result.get('y_pred')
-            if agg_y_true is None or agg_y_pred is None:
-                return None
-            return agg_y_true, agg_y_pred
-        except Exception as e:
-            logger.debug(f"Aggregation failed for partition '{partition_name}': {e}")
-            return None
+        truth, prediction, _, aggregated = Predictions._apply_aggregation(
+            y_true, y_pred, None, metadata, aggregate, partition_name, method, exclude_outliers,
+        )
+        return (truth, prediction) if aggregated and truth is not None and prediction is not None else None
 
     @staticmethod
     def _get_task_type_from_entry(entry: dict[str, Any]) -> TaskType:
@@ -875,33 +829,33 @@ class TabReportManager:
                 f"{data.get('median', ''):.3f}" if data.get('median') is not None else '',
                 f"{data.get('min', ''):.3f}" if data.get('min') is not None else '',
                 f"{data.get('max', ''):.3f}" if data.get('max') is not None else '',
-                f"{data.get('sd', ''):.3f}" if data.get('sd') else '',
-                f"{data.get('cv', ''):.3f}" if data.get('cv') else '',
+                f"{data.get('sd', ''):.3f}" if data.get('sd') is not None else '',
+                f"{data.get('cv', ''):.3f}" if data.get('cv') is not None else '',
                 f"{data.get('r2', ''):.3f}" if data.get('r2') else '',
-                f"{data.get('rmse', ''):.3f}" if data.get('rmse') else '',
-                f"{data.get('mse', ''):.3f}" if data.get('mse') else '',
-                f"{data.get('sep', ''):.3f}" if data.get('sep') else '',
-                f"{data.get('mae', ''):.3f}" if data.get('mae') else '',
+                f"{data.get('rmse', ''):.3f}" if data.get('rmse') is not None else '',
+                f"{data.get('mse', ''):.3f}" if data.get('mse') is not None else '',
+                f"{data.get('sep', ''):.3f}" if data.get('sep') is not None else '',
+                f"{data.get('mae', ''):.3f}" if data.get('mae') is not None else '',
                 f"{data.get('rpd', ''):.2f}" if data.get('rpd') and data.get('rpd') != float('inf') else '',
-                f"{data.get('bias', ''):.3f}" if data.get('bias') else '',
-                f"{data.get('consistency', ''):.1f}" if data.get('consistency') else ''
+                f"{data.get('bias', ''):.3f}" if data.get('bias') is not None else '',
+                f"{data.get('consistency', ''):.1f}" if data.get('consistency') is not None else ''
             ]
         else:  # Classification
             row = [
                 display_name,
                 str(data.get('nsample', '')),
                 str(n_features) if n_features > 0 else '',
-                f"{data.get('accuracy', ''):.3f}" if data.get('accuracy') else '',
-                f"{data.get('balanced_accuracy', ''):.3f}" if data.get('balanced_accuracy') else '',
-                f"{data.get('precision', ''):.3f}" if data.get('precision') else '',
-                f"{data.get('balanced_precision', ''):.3f}" if data.get('balanced_precision') else '',
-                f"{data.get('recall', ''):.3f}" if data.get('recall') else '',
-                f"{data.get('balanced_recall', ''):.3f}" if data.get('balanced_recall') else '',
+                f"{data.get('accuracy', ''):.3f}" if data.get('accuracy') is not None else '',
+                f"{data.get('balanced_accuracy', ''):.3f}" if data.get('balanced_accuracy') is not None else '',
+                f"{data.get('precision', ''):.3f}" if data.get('precision') is not None else '',
+                f"{data.get('balanced_precision', ''):.3f}" if data.get('balanced_precision') is not None else '',
+                f"{data.get('recall', ''):.3f}" if data.get('recall') is not None else '',
+                f"{data.get('balanced_recall', ''):.3f}" if data.get('balanced_recall') is not None else '',
                 f"{data.get('f1', ''):.3f}" if data.get('f1') else '',
-                f"{data.get('specificity', ''):.3f}" if data.get('specificity') else ''
+                f"{data.get('specificity', ''):.3f}" if data.get('specificity') is not None else ''
             ]
             if is_binary:
-                row.append(f"{data.get('roc_auc', ''):.3f}" if data.get('roc_auc') else '')
+                row.append(f"{data.get('roc_auc', ''):.3f}" if data.get('roc_auc') is not None else '')
 
         return row
 
@@ -1015,16 +969,16 @@ class TabReportManager:
                 f"{data.get('median', ''):.3f}" if data.get('median') is not None else '',
                 f"{data.get('min', ''):.3f}" if data.get('min') is not None else '',
                 f"{data.get('max', ''):.3f}" if data.get('max') is not None else '',
-                f"{data.get('sd', ''):.3f}" if data.get('sd') else '',
-                f"{data.get('cv', ''):.3f}" if data.get('cv') else '',
+                f"{data.get('sd', ''):.3f}" if data.get('sd') is not None else '',
+                f"{data.get('cv', ''):.3f}" if data.get('cv') is not None else '',
                 f"{data.get('r2', ''):.3f}" if data.get('r2') else '',
-                f"{data.get('rmse', ''):.3f}" if data.get('rmse') else '',
-                f"{data.get('mse', ''):.3f}" if data.get('mse') else '',
-                f"{data.get('sep', ''):.3f}" if data.get('sep') else '',
-                f"{data.get('mae', ''):.3f}" if data.get('mae') else '',
+                f"{data.get('rmse', ''):.3f}" if data.get('rmse') is not None else '',
+                f"{data.get('mse', ''):.3f}" if data.get('mse') is not None else '',
+                f"{data.get('sep', ''):.3f}" if data.get('sep') is not None else '',
+                f"{data.get('mae', ''):.3f}" if data.get('mae') is not None else '',
                 f"{data.get('rpd', ''):.2f}" if data.get('rpd') and data.get('rpd') != float('inf') else '',
-                f"{data.get('bias', ''):.3f}" if data.get('bias') else '',
-                f"{data.get('consistency', ''):.1f}" if data.get('consistency') else '',
+                f"{data.get('bias', ''):.3f}" if data.get('bias') is not None else '',
+                f"{data.get('consistency', ''):.1f}" if data.get('consistency') is not None else '',
                 aggregated_label if is_aggregated else ''
             ]
         else:  # Classification
@@ -1032,17 +986,17 @@ class TabReportManager:
                 display_name,
                 data.get('nsample', ''),
                 n_features if n_features > 0 else '',
-                f"{data.get('accuracy', ''):.3f}" if data.get('accuracy') else '',
-                f"{data.get('balanced_accuracy', ''):.3f}" if data.get('balanced_accuracy') else '',
-                f"{data.get('precision', ''):.3f}" if data.get('precision') else '',
-                f"{data.get('balanced_precision', ''):.3f}" if data.get('balanced_precision') else '',
-                f"{data.get('recall', ''):.3f}" if data.get('recall') else '',
-                f"{data.get('balanced_recall', ''):.3f}" if data.get('balanced_recall') else '',
+                f"{data.get('accuracy', ''):.3f}" if data.get('accuracy') is not None else '',
+                f"{data.get('balanced_accuracy', ''):.3f}" if data.get('balanced_accuracy') is not None else '',
+                f"{data.get('precision', ''):.3f}" if data.get('precision') is not None else '',
+                f"{data.get('balanced_precision', ''):.3f}" if data.get('balanced_precision') is not None else '',
+                f"{data.get('recall', ''):.3f}" if data.get('recall') is not None else '',
+                f"{data.get('balanced_recall', ''):.3f}" if data.get('balanced_recall') is not None else '',
                 f"{data.get('f1', ''):.3f}" if data.get('f1') else '',
-                f"{data.get('specificity', ''):.3f}" if data.get('specificity') else ''
+                f"{data.get('specificity', ''):.3f}" if data.get('specificity') is not None else ''
             ]
             if is_binary:
-                row.append(f"{data.get('roc_auc', ''):.3f}" if data.get('roc_auc') else '')
+                row.append(f"{data.get('roc_auc', ''):.3f}" if data.get('roc_auc') is not None else '')
             row.append(aggregated_label)
 
         return row
@@ -1051,7 +1005,11 @@ class TabReportManager:
     def _calculate_partition_data(
         y_true: np.ndarray,
         y_pred: np.ndarray,
-        task_type: str
+        task_type: str,
+        *,
+        probabilities: np.ndarray | None = None,
+        class_labels: Any = None,
+        stored_scores: dict[str, float] | None = None,
     ) -> dict[str, Any]:
         """Calculate metrics and statistics for a single partition."""
         # Get descriptive statistics for y_true
@@ -1065,17 +1023,13 @@ class TabReportManager:
         else:  # multiclass_classification
             metric_names = ['accuracy', 'balanced_accuracy', 'precision', 'balanced_precision', 'recall', 'balanced_recall', 'f1', 'specificity']
 
-        metrics_list = evaluator.eval_list(y_true, y_pred, metric_names)
-
-        # Combine stats and metrics into a single dict
-        partition_data: dict[str, Any] = {}
-        if stats:
-            partition_data.update(stats)
-
-        # Convert metrics list to dictionary
-        if metrics_list and len(metrics_list) == len(metric_names):
-            metrics_dict = dict(zip(metric_names, metrics_list, strict=False))
-            partition_data.update(metrics_dict)
+        partition_data: dict[str, Any] = dict(stats)
+        partition_data.update(evaluator.prediction_scores(
+            y_true, y_pred, metric_names, probabilities=probabilities, class_labels=class_labels,
+            multiclass=task_type.lower() == "multiclass_classification",
+        ))
+        if "roc_auc" in metric_names and partition_data["roc_auc"] is None and stored_scores:
+            partition_data["roc_auc"] = stored_scores.get("roc_auc", stored_scores.get("auc"))
 
         # Add additional regression-specific calculations
         if task_type.lower() == 'regression':

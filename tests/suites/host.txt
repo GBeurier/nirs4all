@@ -1052,6 +1052,7 @@ tests/unit/test_artifact_registry_cache.py::TestCacheKeyCleanup
 tests/unit/test_artifact_registry_cache.py::TestGetByChainAndData
 tests/unit/test_artifact_registry_cache.py::TestGetByChainUnchanged
 tests/unit/test_bench_engine_perf.py
+tests/unit/test_classification_evidence.py
 tests/unit/test_conftest_fixtures.py
 tests/unit/test_execution_phase.py
 tests/unit/test_phase0_connection_lifecycle.py

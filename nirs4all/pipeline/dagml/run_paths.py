@@ -22,7 +22,7 @@ from nirs4all.api.result import RunResult
 from nirs4all.controllers.data.sample_augmentation import _augmentation_is_leakage_free as _augmentation_is_leakage_free
 from nirs4all.controllers.data.sample_augmentation import _augmentation_transformers
 from nirs4all.controllers.transforms.transformer import TransformerMixinController
-from nirs4all.core.metrics import eval_list, is_higher_better
+from nirs4all.core.metrics import is_higher_better, prediction_classes, prediction_scores
 from nirs4all.data.predictions import Predictions
 from nirs4all.pipeline.dagml_bridge import controller_manifests
 
@@ -1098,38 +1098,24 @@ def _aggregate_entry_payload(
         if y_proba_candidate.size > 0:
             y_proba = y_proba_candidate
 
-    try:
-        aggregate_result = Predictions.aggregate(
-            y_pred=y_pred,
-            group_ids=group_ids,
-            y_true=y_true,
-            y_proba=y_proba,
-            method=method,
-            exclude_outliers=exclude_outliers,
-        )
-    except Exception:
-        return None
-
+    classes = prediction_classes(entry)
+    aggregate_result = Predictions.aggregate(
+        y_pred=y_pred,
+        group_ids=group_ids,
+        y_true=y_true,
+        y_proba=y_proba,
+        class_labels=classes,
+        method=method,
+        exclude_outliers=exclude_outliers,
+    )
     agg_y_true = aggregate_result.get("y_true")
     agg_y_pred = aggregate_result.get("y_pred")
     if agg_y_true is None or agg_y_pred is None or len(agg_y_true) == 0:
         return None
-    classes = (entry.get("result_metadata") or {}).get("classification_evidence", {}).get("classes")
-    if y_proba is not None and classes is not None:
-        # The aggregation owner returns probability-column positions. Their
-        # explicit classifier labels, not positional integers, are the targets.
-        agg_y_pred = np.asarray(classes)[np.asarray(agg_y_pred, dtype=int)]
-
-    try:
-        metric_values = eval_list(agg_y_true, agg_y_pred, metric_names)
-    except Exception:
-        return None
-
-    scores = {
-        metric_name: float(value)
-        for metric_name, value in zip(metric_names, metric_values, strict=False)
-        if value is not None
-    }
+    values = prediction_scores(
+        agg_y_true, agg_y_pred, metric_names, probabilities=aggregate_result.get("y_proba"), class_labels=classes,
+    )
+    scores = {name: value for name, value in values.items() if value is not None}
     primary_metric = entry.get("metric") or "rmse"
     return (
         np.asarray(agg_y_true),

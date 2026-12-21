@@ -21,7 +21,7 @@ from __future__ import annotations
 import contextlib
 import json
 import warnings
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -1591,7 +1591,7 @@ class Predictions:
             y_true, y_pred = row.get("y_true"), row.get("y_pred")
             if y_true is not None and isinstance(y_true, np.ndarray) and y_true.size > 0 and y_pred is not None and isinstance(y_pred, np.ndarray) and y_pred.size > 0:
                 metadata = self._grouping_metadata(row, by_repetition)
-                agg_y_true, agg_y_pred, _, was_agg = self._apply_aggregation(
+                agg_y_true, agg_y_pred, agg_proba, was_agg = self._apply_aggregation(
                     y_true,
                     y_pred,
                     row.get("y_proba"),
@@ -1600,13 +1600,12 @@ class Predictions:
                     row.get("model_name", ""),
                     repetition_method,
                     repetition_exclude_outliers,
+                    class_labels=evaluator.prediction_classes(row),
                 )
                 if was_agg and agg_y_true is not None and agg_y_pred is not None:
-                    try:
-                        result = evaluator.eval(agg_y_true, agg_y_pred, metric)
-                        return float(result) if isinstance(result, (int, float)) else None
-                    except Exception:
-                        return None
+                    return evaluator.prediction_scores(
+                        agg_y_true, agg_y_pred, [metric], probabilities=agg_proba, class_labels=evaluator.prediction_classes(row),
+                    )[metric]
             # Fall through to non-aggregated path if aggregation fails
 
         # Pre-computed scores dict
@@ -1630,14 +1629,10 @@ class Predictions:
         # Compute from arrays
         y_true, y_pred = row.get("y_true"), row.get("y_pred")
         if y_true is not None and isinstance(y_true, np.ndarray) and y_true.size > 0 and y_pred is not None and isinstance(y_pred, np.ndarray) and y_pred.size > 0:
-            try:
-                result = evaluator.eval(y_true, y_pred, metric)
-                return float(result) if isinstance(result, (int, float)) else None
-            except Exception:
-                return None
-
-        val = row.get(partition_key)
-        return float(val) if val is not None else None
+            return evaluator.prediction_scores(
+                y_true, y_pred, [metric], probabilities=row.get("y_proba"), class_labels=evaluator.prediction_classes(row),
+            )[metric]
+        return None
 
     @staticmethod
     def _grouping_metadata(row: dict[str, Any], column: str) -> dict[str, Any]:
@@ -1660,6 +1655,8 @@ class Predictions:
         model_name: str = "",
         repetition_method: str | None = None,
         repetition_exclude_outliers: bool = False,
+        *,
+        class_labels: Sequence[object] | None = None,
     ) -> tuple[np.ndarray | None, np.ndarray | None, np.ndarray | None, bool]:
         """Apply aggregation to predictions by a group column.
 
@@ -1667,6 +1664,7 @@ class Predictions:
             y_true: True values array.
             y_pred: Predicted values array.
             y_proba: Optional class probabilities.
+            class_labels: Class IDs in probability column order.
             metadata: Metadata dict containing group column.
             by_repetition: Group column name or ``"y"``.
             model_name: Model name for warning messages.
@@ -1709,6 +1707,7 @@ class Predictions:
             y_pred=y_pred,
             group_ids=group_ids,
             y_proba=y_proba,
+            class_labels=class_labels,
             y_true=y_true,
             method=repetition_method or "mean",
             exclude_outliers=repetition_exclude_outliers,
@@ -2300,16 +2299,14 @@ class Predictions:
             if isinstance(partition, str):
                 partition = [partition]
             for p in partition:
-                if "partitions" in entry and p in entry["partitions"]:
-                    y_true = entry["partitions"][p].get("y_true")
-                    y_pred = entry["partitions"][p].get("y_pred")
-                else:
-                    y_true = entry.get("y_true")
-                    y_pred = entry.get("y_pred")
+                source = entry.get("partitions", {}).get(p, entry)
+                y_true, y_pred = source.get("y_true"), source.get("y_pred")
                 if y_true is not None and y_pred is not None:
-                    computed = evaluator.eval_list(y_true, y_pred, metrics=metrics)
+                    computed = evaluator.prediction_scores(
+                        y_true, y_pred, metrics, probabilities=source.get("y_proba"), class_labels=evaluator.prediction_classes(source),
+                    )
                     scores_str += f" [{p}]: "
-                    scores_str += ", ".join(f"[{k}:{v:.4f}]" for k, v in zip(metrics, computed, strict=False))
+                    scores_str += ", ".join(f"[{k}:{v:.4f}]" if v is not None else f"[{k}:N/A]" for k, v in computed.items())
 
         metric_str = entry.get("metric", "N/A")
         test_score = entry.get("test_score")
@@ -2353,6 +2350,8 @@ class Predictions:
         method: str = "mean",
         exclude_outliers: bool = False,
         outlier_threshold: float = 0.95,
+        *,
+        class_labels: Sequence[object] | None = None,
     ) -> dict[str, Any]:
         """Aggregate predictions by group.
 
@@ -2367,6 +2366,7 @@ class Predictions:
             method: ``"mean"``, ``"median"``, or ``"vote"``.
             exclude_outliers: If ``True``, exclude outliers per group.
             outlier_threshold: Confidence level for outlier detection.
+            class_labels: Class IDs in probability column order.
 
         Returns:
             Dict with ``y_pred``, ``group_ids``, ``group_sizes`` and
@@ -2397,11 +2397,13 @@ class Predictions:
             if valid:
                 group_sizes[idx] += 1
 
-        is_classification = y_proba is not None and y_proba.size > 0
+        is_classification = y_proba is not None and np.size(y_proba) > 0
 
         if is_classification:
             y_proba = np.asarray(y_proba)
-            if y_proba.ndim == 1:
+            if y_proba.ndim not in (1, 2) or len(y_proba) != len(y_pred):
+                raise ValueError("Class probabilities must have one row per prediction")
+            if y_proba.ndim == 1 or y_proba.shape[1] == 1:
                 y_proba = np.column_stack([1 - y_proba, y_proba])
             n_classes = y_proba.shape[1]
             aggregated_proba = np.zeros((n_groups, n_classes))
@@ -2411,7 +2413,15 @@ class Predictions:
             for g in range(n_groups):
                 if group_sizes[g] > 0:
                     aggregated_proba[g] /= group_sizes[g]
-            aggregated_pred = np.argmax(aggregated_proba, axis=1).astype(float)
+            from dag_ml import probability_classes
+
+            positions = probability_classes(aggregated_proba)
+            if class_labels is None:
+                aggregated_pred = np.asarray(positions, dtype=float)
+            else:
+                if len(class_labels) != n_classes or len(set(class_labels)) != n_classes:
+                    raise ValueError("class_labels must identify each probability column exactly once")
+                aggregated_pred = np.asarray(class_labels)[positions]
         else:
             unique_preds = np.unique(y_pred[valid_mask])
             is_likely_classification = len(unique_preds) <= 20 and np.allclose(y_pred[valid_mask], np.round(y_pred[valid_mask]))
@@ -2550,6 +2560,7 @@ class Predictions:
             row.get("model_name", ""),
             repetition_method,
             repetition_exclude_outliers,
+            class_labels=evaluator.prediction_classes(row),
         )
         if was_aggregated:
             enriched["y_true"] = agg_y_true
@@ -2562,26 +2573,15 @@ class Predictions:
             entry_partition = row.get("partition", "")
             stored_metric = row.get("metric", "")
             if stored_metric and agg_y_true is not None and agg_y_pred is not None:
-                try:
-                    raw_score = evaluator.eval(agg_y_true, agg_y_pred, stored_metric)
-                    agg_score = raw_score if isinstance(raw_score, float) else float(next(iter(raw_score.values())))
-                    score_key = f"{entry_partition}_score"
-                    if score_key in enriched:
-                        enriched[score_key] = agg_score
-                    # Update scores dict so display metrics also read aggregated values
-                    sc = enriched.get("scores")
-                    if isinstance(sc, str):
-                        try:
-                            sc = json.loads(sc)
-                        except (json.JSONDecodeError, TypeError):
-                            sc = {}
-                    if isinstance(sc, dict):
-                        if entry_partition not in sc:
-                            sc[entry_partition] = {}
-                        sc[entry_partition][stored_metric] = agg_score
-                        enriched["scores"] = sc
-                except Exception:
-                    pass
+                agg_score = evaluator.prediction_scores(
+                    agg_y_true, agg_y_pred, [stored_metric], probabilities=agg_y_proba, class_labels=evaluator.prediction_classes(row),
+                )[stored_metric]
+                enriched[f"{entry_partition}_score"] = agg_score
+                # A presentation query must not overwrite the producer's scores.
+                scores = enriched.get("scores") or {}
+                if isinstance(scores, str):
+                    scores = json.loads(scores)
+                enriched["scores"] = {**scores, entry_partition: {stored_metric: agg_score}}
 
         return y_true, y_pred, was_aggregated
 
@@ -2617,56 +2617,26 @@ class Predictions:
         # need to fall back to array computation, fetch the correct
         # partition's arrays so we don't compute metrics on the wrong data.
         entry_partition = row.get("partition", "")
-        display_y_true = y_true
-        display_y_pred = y_pred
-        display_was_aggregated = was_aggregated
+        source = enriched if entry_partition == display_partition else self.get_entry_partitions(row).get(display_partition)
+        labels = evaluator.prediction_classes(source) if source is not None else None
+        proba = source.get("y_proba") if source is not None else None
         if entry_partition != display_partition:
-            display_y_true = display_y_pred = None
-            display_was_aggregated = False
-            display_part = self.get_entry_partitions(row).get(display_partition)
-            if display_part is not None:
-                display_y_true = display_part.get("y_true")
-                display_y_pred = display_part.get("y_pred")
-                display_y_proba = display_part.get("y_proba")
-                if by_repetition and display_y_pred is not None and isinstance(display_y_pred, np.ndarray) and display_y_pred.size > 0:
-                    display_metadata = self._grouping_metadata(display_part, by_repetition)
-                    display_y_true, display_y_pred, display_y_proba, display_was_aggregated = self._apply_aggregation(
-                        display_y_true,
-                        display_y_pred,
-                        display_y_proba,
-                        display_metadata,
-                        by_repetition,
-                        row.get("model_name", ""),
-                        repetition_method,
-                        repetition_exclude_outliers,
-                    )
-
-        for m in display_metrics:
-            # If aggregation changed the display arrays, always recalculate.
-            if (
-                display_was_aggregated
-                and display_y_true is not None
-                and isinstance(display_y_true, np.ndarray)
-                and display_y_true.size > 0
-                and display_y_pred is not None
-                and isinstance(display_y_pred, np.ndarray)
-                and display_y_pred.size > 0
-            ):
-                try:
-                    enriched[m] = evaluator.eval(display_y_true, display_y_pred, m)
-                except Exception:
-                    enriched[m] = None
-            # Try pre-computed scores
-            elif isinstance(scores_dict, dict) and display_partition in scores_dict and m in scores_dict[display_partition]:
-                enriched[m] = scores_dict[display_partition][m]
-            # Compute from arrays (use display_partition arrays)
-            elif display_y_true is not None and isinstance(display_y_true, np.ndarray) and display_y_true.size > 0 and display_y_pred is not None and isinstance(display_y_pred, np.ndarray) and display_y_pred.size > 0:
-                try:
-                    enriched[m] = evaluator.eval(display_y_true, display_y_pred, m)
-                except Exception:
-                    enriched[m] = None
-            else:
-                enriched[m] = None
+            y_true = source.get("y_true") if source is not None else None
+            y_pred = source.get("y_pred") if source is not None else None
+            was_aggregated = False
+            if by_repetition and source is not None and y_pred is not None and np.size(y_pred):
+                y_true, y_pred, proba, was_aggregated = self._apply_aggregation(
+                    y_true, y_pred, proba, self._grouping_metadata(source, by_repetition),
+                    by_repetition, row.get("model_name", ""), repetition_method, repetition_exclude_outliers,
+                    class_labels=labels,
+                )
+        stored = scores_dict.get(display_partition, {}) if isinstance(scores_dict, dict) and not was_aggregated else {}
+        missing = [metric for metric in display_metrics if metric not in stored]
+        computed = {}
+        if missing and y_true is not None and np.size(y_true) and y_pred is not None and np.size(y_pred):
+            computed = evaluator.prediction_scores(y_true, y_pred, missing, probabilities=proba, class_labels=labels)
+        for metric in display_metrics:
+            enriched[metric] = stored.get(metric, computed.get(metric))
 
     def _enrich_result(
         self,

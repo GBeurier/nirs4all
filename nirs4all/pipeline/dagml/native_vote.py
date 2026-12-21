@@ -13,7 +13,7 @@ from typing import Any
 import numpy as np
 from sklearn.base import is_classifier
 
-from nirs4all.core.metrics import eval_list
+from nirs4all.core.metrics import prediction_scores
 from nirs4all.data.ensemble_utils import EnsembleUtils
 
 EVIDENCE_KEY = "classification_evidence"
@@ -192,8 +192,8 @@ def project_vote_evidence(result: Any, records: list[dict[str, Any]], identity: 
         if key[0] != "final" and key[1] != "val":
             names = list((entry.get("scores") or {}).get(key[1], {})) or [entry["metric"]]
             names = [name for name in names if ":" not in name]
-            values = eval_list(y_true, y_pred, names)
-            display_scores = {name: float(value) for name, value in zip(names, values, strict=True) if value is not None}
+            values = prediction_scores(y_true, y_pred, names, probabilities=entry["y_proba"], class_labels=metadata["classification_evidence"]["classes"])
+            display_scores = {name: float(value) for name, value in values.items() if value is not None}
             entry.setdefault("scores", {})[key[1]] = display_scores
-            entry[f"{key[1]}_score"] = display_scores[entry["metric"]]
+            entry[f"{key[1]}_score"] = display_scores.get(entry["metric"])
             metadata["score_origin"] = "library_classifier_presentation"

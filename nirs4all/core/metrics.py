@@ -1,8 +1,9 @@
 """SDK names and presentation for Core's aligned diagnostic reports."""
 
 import json
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from functools import cached_property
+from typing import Any
 
 import dag_ml
 import numpy as np
@@ -71,7 +72,7 @@ _METRIC_NAMES = {
     name: entry["canonical_name"] for entry in _METRICS
     for name in (entry["canonical_name"], *entry["aliases"])
 }
-_REGRESSION_OUTPUTS = frozenset(entry["canonical_name"] for entry in _METRICS if "descriptive_regression" in entry)
+_OPERANDS = {entry["canonical_name"]: entry["diagnostic_operand"] for entry in _METRICS}
 HIGHER_IS_BETTER_METRICS = frozenset(
     name for entry in _METRICS if entry["objective"] == "maximize"
     for name in (entry["canonical_name"], *entry["aliases"])
@@ -151,7 +152,7 @@ class _Evaluation:
         self.class_labels = class_labels
         self.multiclass = multiclass
         requested = {_METRIC_NAMES.get(name.lower()) for name in names}
-        self.decisions_only = not requested.intersection({"roc_auc", "log_loss"})
+        self.decisions_only = all(_OPERANDS.get(name) != "probabilities" for name in requested if name is not None)
         self.scalar = next(iter(requested)) if len(requested) == 1 else None
         self.truth = np.asanyarray(y_true)
         self.predicted = np.asanyarray(y_pred)
@@ -189,12 +190,12 @@ class _Evaluation:
 
         key = name.lower()
         canonical = _METRIC_NAMES.get(key)
-        if canonical is None or canonical in ("rmsecv", "rmsep", "rpiq"):
+        if canonical is None or _OPERANDS[canonical] is None:
             raise ValueError(f"Unsupported metric: {key}")
         if not self.truth.size or not self.predicted.size:
             return float("nan")
         try:
-            if canonical in _REGRESSION_OUTPUTS:
+            if _OPERANDS[canonical] == "target_cells":
                 if canonical == "pearson_r" and len(self.truth) < 2:
                     raise ValueError("Pearson correlation requires at least two observations")
                 return self.regression[canonical]
@@ -308,6 +309,54 @@ def eval_list(y_true: np.ndarray, y_pred: np.ndarray, metrics: list[str], *, cla
             scores.append(None)
 
     return scores
+
+def prediction_classes(row: Mapping[str, Any]) -> Sequence[object] | None:
+    """Read the classifier column order from SDK records or controller evidence."""
+    metadata = row.get("result_metadata") or {}
+    evidence = metadata.get("classification_evidence") or {}
+    orders = [order for order in (row.get("class_labels"), metadata.get("class_labels"), evidence.get("classes")) if order is not None]
+    if any(not np.array_equal(orders[0], order) for order in orders[1:]):
+        raise ValueError("Conflicting class orders for one prediction")
+    return orders[0] if orders else None
+
+
+def prediction_scores(
+    y_true: np.ndarray,
+    y_pred: np.ndarray,
+    metrics: Sequence[str],
+    *,
+    probabilities: np.ndarray | None = None,
+    class_labels: Sequence[object] | None = None,
+    multiclass: bool = False,
+) -> dict[str, float | None]:
+    """Score paired SDK prediction arrays using the declared operand of each metric.
+
+    The controller may return decisions that differ from a probability argmax.
+    Keep those decisions for label metrics. Missing probability evidence makes
+    probability scores unavailable even for numeric binary labels.
+    """
+    from nirs4all_core import classification_diagnostics
+
+    results: dict[str, float | None] = dict.fromkeys(metrics)
+    groups: dict[str, dict[str, str]] = {}
+    for name in metrics:
+        canonical = _METRIC_NAMES.get(name.lower())
+        if canonical is not None and (operand := _OPERANDS[canonical]) is not None:
+            groups.setdefault(operand, {})[name] = canonical
+    for operand, names in groups.items():
+        if operand == "target_cells":
+            results.update(zip(names, eval_list(y_true, y_pred, list(names)), strict=True))
+            continue
+        data = probabilities if operand == "probabilities" else y_pred
+        if data is None or not np.size(data):
+            continue
+        values = classification_diagnostics(
+            y_true, data, class_labels=class_labels, multiclass=multiclass,
+            prediction_kind="probabilities" if operand == "probabilities" else "labels",
+        )
+        results.update({name: values[canonical] for name, canonical in names.items()})
+    return results
+
 
 def get_available_metrics(task_type: str) -> list:
     """
