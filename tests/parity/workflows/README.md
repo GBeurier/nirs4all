@@ -47,6 +47,25 @@ search path. The test compares the full result and verifies the exported
 bytes. This separate check does not imply that either reader can execute
 the Python model.
 
+The installed gate also runs [a native snapshot exchange](native_snapshot.py).
+Python fits the shared dense PLS fixture once, saves a native experiment and
+packs and unpacks the whole project as `.n4w`. The installed Python, R and
+Octave handles query the same restored project. Node reads the exact
+archive members through `openWorkspace` and replays with Methods WASM.
+All four readers check the same five prediction rows and replay 12 fresh
+samples in explicit order against the original native model's predictions.
+The Node test rejects a corrupted member and disables Methods FIT during
+replay. A separate calibrated snapshot reuses the fitted model with a
+synthetic calibration cohort and checks the installed Python, R, Octave and
+Node/WASM handles against `predict_calibrated`. The two coverages, 0.8 and 0.999,
+exercise finite bounds and the unbounded small-sample policy on the same
+ordered input. Each host checks the tagged interval cells and their row and
+target alignment, including absence of bounds on unbounded cells. Node obtains
+the conformal presentation from the native WASM bridge and also checks the
+model archive and calibration identities against the Core oracle.
+A missing client fails the gate. Evidence is written to
+`native-snapshot.json` and `native-snapshot.log`.
+
 After publication, run [Installed Linux workflow parity](../../../.github/workflows/installed-parity.yml)
 from the Core revision that contains the tests to qualify. Supply the five
 exact release versions without tag prefixes. The expanded tests require
@@ -94,6 +113,25 @@ installation because candidate and release builds can have the same version.
   required <- c("nirs4all_native_workspace", "nirs4all_native_workspace_capabilities")
   stopifnot(all(required %in% getNamespaceExports("nirs4all")))'
 ```
+
+### Run the native snapshot case independently
+
+With the installed environment configured, set the two Node module paths
+as the installed runner does and run the case from the Core root.
+
+```sh
+export NIRS4ALL_RAGGED_NODE="$NODE_CLIENT/node_modules/nirs4all/src/index.js"
+export NIRS4ALL_METHODS_JS="$NODE_CLIENT/node_modules/@nirs4all/methods/dist/index.js"
+CUDA_VISIBLE_DEVICES='' "$PYTHON" -I tests/parity/workflows/native_snapshot.py /path/to/evidence.json
+```
+
+This case needs the native workspace handles in Python Core, the R SDK
+and the installed Core Octave package. Use a matching Core CLI with
+`pack`, `unpack` and calibrated `predict_matrix`, the Methods library
+selected by `N4M_LIBRARY_PATH`, and the installed DAG Python writer
+`write_native_results_v2` for the calibrated experiment closure. These are
+the same clients and libraries selected by `installed.sh`. The case runs
+locally with no runtime downloads. Its WASM check runs in Node.
 
 ### Installed Node client
 

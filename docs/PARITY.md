@@ -33,7 +33,7 @@ refusals. The Python SDK re-exports Core's `run_multimodal`. Its generic
 | Artifact or interface | Tested direction and boundary |
 |---|---|
 | [Native workspace](native_workspace.md) | Python creates the project, R appends and backs it up, Octave restores it. Octave, Node and Go query both runs. |
-| SDK Store v5 | R copies a closed store. Octave refuses native prediction on the opaque copy and restores matching SQL rows and sidecars from backup. |
+| [Native project snapshot](workspace-session-bridge.md) | Python, R, Octave and Node/WASM replay a fitted Methods experiment and verify ordered sample identities. A second experiment checks both finite and unbounded conformal intervals. |
 | Dense JSON and YAML | R, Octave, Node and Chromium consume four paired definitions. Python, R, Node and Octave refuse duplicate split keys. |
 | [Native .n4a actions](n4a_native_actions.md) | Native Rust exchanges a standardized two-target Ridge model with WASM in Node and separately in Chromium 160. Both directions cover fresh prediction and explicit retraining. A separate Chromium probe observed zero estimator fits across four cold prediction sessions. |
 | PLS | Python replays a DAG-ML 0.3.23 package preserved inside a current V1 container. Calibration uses a separate fresh model. R replays N4ME and role PLS Package V2/V3 with Python absent from PATH. |
