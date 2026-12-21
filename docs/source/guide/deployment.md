@@ -18,10 +18,12 @@ Imagine standardization learned training mean 4 and scale 1.633 for one feature.
 | Native pipeline JSON | Recipe, result and learned role-node state | You will reload the finite recipe from {doc}`start` |
 | Model archive `.n4a` | Complete supported fitted predictor and input schema | You will deploy a supported archive profile |
 | Workflow export | Workflow choices, outcome and model transport | You will continue that product's workflow |
-| Workspace snapshot `.n4w` | Experiments, metadata, predictions and models | You will relocate the full scientific record |
+| Native Core workspace archive `.n4w` | One project revision, its catalog and retained objects | You will relocate the project with its recorded experiment evidence |
 | Host model bundle | Python/R/JS library-specific state | Your consumer has the compatible host libraries |
 
-The filename is a useful label, but the producing API defines the artifact. A JSON recipe has no fitted coefficients. A workspace snapshot is more than a single predictor.
+The producing API defines the artifact. Pick the fitted model archive for
+standalone deployment. Use the {doc}`workspace relocation exercise <interop>`
+to pack a native project and reopen it in a new directory.
 
 ## Step 2 · Close the producer and reload
 

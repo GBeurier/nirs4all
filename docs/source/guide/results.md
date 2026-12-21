@@ -209,17 +209,33 @@ This is an example reporting template, not a measured experimental result. Suppl
 
 ## Workspaces and sessions
 
-A **workspace** stores runs, metadata, predictions and models. A **session** keeps execution or loaded-predictor resources open. Use public export/import APIs to relocate a workspace, and close results/sessions after use. The {doc}`interoperability exercise <interop>` shows native model and workspace relocation separately.
+A native Core **project** stores a catalog and the objects retained for its
+runs. A workspace **session** replays a run's fitted Methods predictor. Use
+`Workspace.export(destination)` to pack the pinned project as a native
+`.n4w` and import it into a fresh directory. See the
+{doc}`interoperability exercise <interop>` for the relocation workflow.
 
-The nirs4all Python library stores workspace metadata in SQLite and predictions in Parquet, alongside saved artifacts. The native result directory and a browser workflow record have different layouts. Use the loader corresponding to the producer API; changing an extension does not convert a workspace into a model.
+```{dropdown} Advanced: inspect and replay a native workspace
 
-```{dropdown} Advanced: portable workspace readers and their requirements
+In Python, use `nirs4all_core.open_workspace(path)`,
+`save_workspace(experiments, destination)` or
+`import_workspace(archive, destination)`. Each accepts an optional `cli=`.
+`runs()` exposes native `run_id` values. `query_predictions(run_id)` returns
+the native prediction blocks with their original array values, shape fields
+such as `y_pred_shape`, ordered `sample_ids` and `target_names`.
 
-Core exposes `save_workspace`, `open_workspace` and `import_workspace`. Its `Workspace` queries `runs()` and `query_predictions(native_run_id)` and opens a closeable native prediction session with `session(native_run_id)`. Export creates an immutable `.n4w` snapshot.
+For replay, open `workspace.session(run_id)` and call
+`session.predict(X, sample_ids=ids)`. Its prediction dictionary includes
+`y_pred`, `shape`, `sample_ids`, `intervals`, `metadata` and `model_name`.
+Pass `methods_library_path=` when creating the session to select the Methods
+library explicitly. Close the parent workspace with `close()` when finished.
 
-R uses `nirs4all_workspace_*` functions. Octave exposes `Workspace.runs`, `.predictions`, `.session`, `.export` and `.close`. These bridges require a Python executable with the `nirs4all-core` and `nirs4all` packages installed. Browser `openWorkspace(indexBytes, members)` validates hashes and native experiments; it does not become a SQLite engine.
-
-Workspace loading checks file inventories and relationships between scores, prediction arrays and selected models. Active journals or changed links can be refused. Consult {doc}`/reference/workspace` and {doc}`/reference/storage` for exact layouts and validation rules.
+Each read submits `expected_workspace_id` and `expected_revision` to Core
+and requires a match on both. R
+`nirs4all_workspace_*` functions and MATLAB/Octave workspace methods use
+the Core CLI. The browser's `openWorkspace(indexBytes, members)` validates raw
+inventory hashes and native experiment closures, treating the SQLite catalog
+as opaque bytes.
 ```
 
 **Checkpoint:** write a report naming the ranking metric, validation data, winner and saved predictor. Continue to {doc}`deployment`.

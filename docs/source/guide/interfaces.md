@@ -30,7 +30,7 @@ Several languages use the package name `nirs4all`. The table shows where to get 
 | Calibrate and audit | `calibrate`, `robustness` | `nirs4all_calibrate`, `nirs4all_robustness` | `calibrate`, `robustness` | `nirs4all.calibrate`, `nirs4all.robustness` |
 | Raw multimodal predictor | `MultimodalPredictor` | `nirs4all_multimodal_*` | `MultimodalPredictor` | `nirs4all.MultimodalPredictor` |
 | Native CPU multimodal | `run_multimodal`, `NativeMultimodal` | `nirs4all_run_multimodal`, `nirs4all_native_multimodal_export/load` | Node `runMultimodal`, `NativeMultimodal` | `nirs4all.runMultimodal`, `nirs4all.NativeMultimodal` |
-| Snapshot of a Python experiment workspace | `save_workspace`, `open_workspace`, `import_workspace` | `nirs4all_open_workspace`, `nirs4all_import_workspace` | `openWorkspace` (hashed bytes and native experiments) | `nirs4all.Workspace`, `Workspace.importSnapshot` |
+| Native Core project and workspace archive | `save_workspace`, `open_workspace`, `import_workspace` | `nirs4all_open_workspace`, `nirs4all_import_workspace` | Browser `openWorkspace(indexBytes, members)` reads extracted archive bytes | `nirs4all.openWorkspace`, `nirs4all.importWorkspace` |
 
 R also has a distinct local `nirs4all_run(X, y, …)` workflow. Its inputs and fitted object are not interchangeable with `nirs4all_native_run(dataset, archive, …)`. JavaScript `tuneBrowser` uses a browser-native initial-full-refit package; native CPU tuning uses its own archive contract. Consult {doc}`deployment` before transporting either.
 
@@ -56,13 +56,14 @@ See {doc}`/reference/public_interfaces` for the nirs4all Python functions and th
 (native-runtime-setup)=
 ## Native runtime setup
 
-The Python SDK 1.10 series uses Core 0.10, DAG-ML 0.12 (at least 0.12.1), DAG-ML Data 0.3,
-IO 0.6, Formats 0.5 and Methods 1.10. Installing `nirs4all` brings in these
-Python dependencies, including `nirs4all-methods` (import `n4m`) and `pls4all`.
+The Python SDK 1.11 series requires Core 0.11, DAG-ML 0.13, DAG-ML Data 0.3,
+IO 0.7, Formats 0.5 and Methods 1.10 (at least 1.10.1). Installing `nirs4all`
+brings in these Python dependencies, including `nirs4all-methods` (import
+`n4m`) and `pls4all`.
 
 | Linux CPU operation | What to configure |
 |---|---|
-| Copy a closed SDK v5 workspace and inspect the native project | Use the SDK's `nirs4all workspace` commands and the Core wheel's built-in dispatcher. |
+| Query, replay or pack a native Core project | Use a Core runtime with native workspace support. For replay, provide the matching Methods library. |
 | Train or predict with `nirs4all.run_multimodal` and `NativeMultimodal` | Use the same dispatcher and identify the Methods shared library. |
 | Run Python and R controllers together with `MixedProcessHost` | Supply absolute paths to both executables below and prepare the approved worker installations in the {doc}`workspace guide </reference/workspace>`. |
 
@@ -78,15 +79,19 @@ Leave `NIRS4ALL_CORE_CLI` unset to use the wheel's dispatcher. Setting it
 to the absolute path of `nirs4all-core-archive` selects a separate Core
 process. The SDK's `nirs4all` command and the two Rust executables are
 installed independently. To build the released CLI series with Cargo,
-use a current stable Rust toolchain.
+use a current stable Rust toolchain and the matching package series.
 
 ```bash
-cargo install nirs4all --version '~0.10' --locked --bin nirs4all-core-archive
-cargo install dag-ml-cli --version '~0.12.1' --locked
+cargo install nirs4all --version '~0.11' --locked --bin nirs4all-core-archive
+cargo install dag-ml-cli --version '~0.13' --locked
 ```
 
 With Cargo's bin directory on `PATH`, check `nirs4all-core-archive workspace-capabilities`
 and look for `--controller-adapter` in `dag-ml-cli execute-training --help`.
+The {doc}`workspace relocation exercise <interop>` requires a Core build whose
+workspace capabilities include `pack`, `unpack` and `predict_matrix`. These
+are native Core workspace operations exposed through Python's
+`nirs4all_core.native_workspace` and the Core CLI's `workspace` command.
 
 ## Package snapshot on 8 October 2026
 
@@ -198,9 +203,9 @@ starts; consult {doc}`pipelines` and {doc}`/reference/native_capability_prefligh
 | Finite native `run_pipeline` | `outcome`, effective plan and per-node refit artifacts | `NativePipeline.export` package JSON |
 | Browser `runBrowserPipeline` | Training outcome, native role artifacts and replay lineage | Exact `model.export()` text |
 | Python `nirs4all.run` | `RunResult`, ranked predictions and selected models | Model exports and saved sessions from the Python library |
-| Workspace query | Run metadata, arrays, experiments and saved models | `.n4w` snapshot or the workspace directory |
+| Native workspace query | Run metadata and native prediction blocks with ordered identities and shape fields | Native project directory or a packed revision in a `.n4w` archive |
 
 Do not infer a reader from a filename extension. `ridge.native.json` is a
-pipeline package, `model.n4a` is a model archive and `snapshot.n4w` is a workspace
-snapshot. Their load functions validate different envelopes. See
-{doc}`deployment` for the lifecycle and {doc}`languages` for exact call signatures.
+pipeline package, `model.n4a` is a model archive and `snapshot.n4w` is a
+packed Core project revision. See {doc}`deployment` for the model lifecycle
+and {doc}`interop` for the workspace host calls.
