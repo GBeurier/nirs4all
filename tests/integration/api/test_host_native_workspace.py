@@ -17,7 +17,7 @@ from sklearn.linear_model import LogisticRegression, Ridge
 from sklearn.metrics import balanced_accuracy_score
 from sklearn.model_selection import GridSearchCV, KFold
 from sklearn.pipeline import make_pipeline
-from sklearn.preprocessing import StandardScaler
+from sklearn.preprocessing import Binarizer, StandardScaler
 
 import nirs4all
 from nirs4all.pipeline.dagml import host_workspace
@@ -247,9 +247,20 @@ def test_concurrent_commit_preserves_the_completed_host_fit(tmp_path: Path, monk
     catalog = native_workspace(project, "list")
     assert catalog["revision"] == 1 and not catalog["result"]["runs"]
 
+class _UnmeasuredRidge(Ridge):
+    """Local component absent from the pinned sklearn runtime."""
+
+
 @pytest.mark.parametrize("pipeline", [
     [KFold(3), GridSearchCV(Ridge(), {"alpha": [1., 2.]})],
-    [KFold(3), {"y_processing": StandardScaler()}, Ridge()],
+    [KFold(3), {"y_processing": Ridge()}, Ridge()],
+    [KFold(3), {"y_processing": Binarizer()}, Ridge()],
+    [KFold(3), {"y_processing": make_pipeline(StandardScaler())}, Ridge()],
+    *[
+        [KFold(3), {"branch": [[{"model": member}], [{"model": Ridge()}]]},
+         {"merge": {"predictions": [{"branch": 0}, {"branch": 1}]}}, {"model": Ridge()}]
+        for member in (GridSearchCV(Ridge(), {"alpha": [1., 2.]}), _UnmeasuredRidge())
+    ],
     [KFold(3), KFold(2), Ridge()],
 ])
 def test_host_preflight_rejects_unsupported_profiles(tmp_path: Path, pipeline: list[Any]) -> None:

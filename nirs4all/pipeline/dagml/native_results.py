@@ -414,11 +414,20 @@ def _workspace_rows(result: RunResult, scores: dict[str, Any], producer: str, va
     """Bind the SDK table to one producer's dense DAG prediction and target blocks."""
     from sklearn.base import is_classifier
 
+    from .node_runner import _artifact_id
     from .result import _index_sample_blocks, _scores_to_run_result
 
-    blocks = _index_sample_blocks(result._dagml_node_results, unique_scopes=True)
+    frames = result._dagml_node_results
+    artifacts = result._dagml_refit_artifacts
+    if len(artifacts) > 1:
+        # A stack's base folds have their own scopes, including nested OOF.
+        # Only the terminal produces the public table. Retain the full ScoreSet.
+        frames = [frame for frame in frames or [] if frame.get("result", frame).get("node_id") == producer]
+    blocks = _index_sample_blocks(frames, unique_scopes=True)
     remaining = {}
     for report in scores["reports"]:
+        if len(artifacts) > 1 and report.get("producer_node") != producer:
+            continue
         # DAG leaves the sole winner's cross-fold summaries untagged.
         fold = report.get("fold_id")
         untagged_summary = fold in ("avg", "w_avg") and report.get("variant_id") is None
@@ -442,7 +451,8 @@ def _workspace_rows(result: RunResult, scores: dict[str, Any], producer: str, va
     # This retains the exact neighbouring scopes of each row, including OOF
     # selection on REFIT and unweighted validation on weighted test rows.
     first = rows[0]
-    task = "classification" if is_classifier(result._dagml_refit_artifacts[0]["estimator"]) else "regression"
+    terminal, = [item for item in artifacts if item["artifact_id"] == _artifact_id(producer, variant)]
+    task = "classification" if is_classifier(terminal["estimator"]) else "regression"
     with _scores_to_run_result(scores, first["dataset"], first["model_name"], first["metric"], task_type=task, producer=producer) as reference:
         by_scope = {(r["partition"], r["fold_id"]): r for r in reference.predictions.filter_predictions(load_arrays=False)}
     indices: dict[str, int] = {}
@@ -508,8 +518,10 @@ def _workspace_rows(result: RunResult, scores: dict[str, Any], producer: str, va
     return rows
 
 
-def write_workspace_experiment(result: RunResult, destination: Path, host_refit: dict[str, Any]) -> str:
-    """Save an executed single-producer result for Core workspace import.
+def write_workspace_experiment(
+    result: RunResult, destination: Path, host_refit: dict[str, Any], *, replay: dict[str, Any] | None = None,
+) -> str:
+    """Save an executed terminal result for Core workspace import.
 
     The caller owns the opaque host state. DAG writes the native V2 table and
     ScoreSet separately from the SDK's model-bearing results directory.
@@ -520,18 +532,25 @@ def write_workspace_experiment(result: RunResult, destination: Path, host_refit:
     from .node_runner import _artifact_id
 
     scores = result._dagml_score_set
-    if not isinstance(scores, dict) or not isinstance(scores.get("reports"), list) or not scores["reports"] or len(result._dagml_refit_artifacts) != 1:
+    artifacts = result._dagml_refit_artifacts
+    if not isinstance(scores, dict) or not isinstance(scores.get("reports"), list) or not scores["reports"] or not artifacts:
         raise ValueError("Workspace experiments require a native ScoreSet and one REFIT artifact")
-    artifact, = result._dagml_refit_artifacts
-    producer = _producer_node_from_artifact_id(artifact.get("artifact_id"))
+    if replay is None:
+        if len(artifacts) != 1:
+            raise ValueError("Workspace experiments require a native ScoreSet and one REFIT artifact")
+        producer = _producer_node_from_artifact_id(artifacts[0].get("artifact_id"))
+    else:
+        producer = replay.get("producer_node")
     requirement = host_refit.get("requirement")
     if not producer or not isinstance(requirement, dict) or requirement.get("node") != producer:
         raise ValueError("Workspace host REFIT requirement does not match the producer")
     if not all(isinstance(report, dict) for report in scores["reports"]):
         raise ValueError("Malformed native workspace score reports")
-    finals = [r for r in scores["reports"] if r.get("partition") == "final" and r.get("fold_id") is None]
-    variant = finals[0].get("variant_id") if len(finals) == 1 else None
-    if not isinstance(variant, str) or not variant or artifact["artifact_id"] != _artifact_id(producer, variant):
+    variants = {r.get("variant_id") for r in scores["reports"] if r.get("producer_node") == producer
+                and r.get("partition") in ("final", "test") and r.get("fold_id") is None}
+    variant = next(iter(variants)) if len(variants) == 1 else None
+    if (not isinstance(variant, str) or not variant
+            or not any(a["artifact_id"] == _artifact_id(producer, variant) for a in artifacts)):
         raise ValueError("Workspace experiments require one matching DAG REFIT variant")
     try:
         rows = _workspace_rows(result, scores, producer, variant)
@@ -544,6 +563,8 @@ def write_workspace_experiment(result: RunResult, destination: Path, host_refit:
         "score_set_hash": _score_set_hash(scores), "host_refit": host_refit,
         "score_links": "dag-ml.score-links.v1",
     }
+    if replay is not None:
+        header["stacking_replay"] = replay
     with tempfile.TemporaryDirectory() as staging:
         dag_ml.write_native_results_v2(staging, header, scores, rows)
         nirs4all_core.save_experiment(staging, destination, run_id=run_id, winner_variant_id=variant)

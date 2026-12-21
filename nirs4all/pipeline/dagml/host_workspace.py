@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import sys
 import tempfile
 from pathlib import Path
@@ -14,10 +15,11 @@ _CODEC = "nirs4all-sdk-host-n4a.v1"
 
 
 def check_host_pipeline(pipeline: Any) -> None:
-    """Admit one fixed scikit-learn fit on original observations."""
+    """Check host prerequisites. The DAG owns branch and merge validation."""
     from nirs4all_core import native_workspace_capabilities
     from sklearn.base import BaseEstimator, is_classifier, is_regressor
 
+    from .detect import _duplication_branch_bodies
     from .steps import _is_split_step
 
     if "import_host_experiment" not in native_workspace_capabilities()["operations"]:
@@ -25,20 +27,37 @@ def check_host_pipeline(pipeline: Any) -> None:
     steps = [step for step in pipeline if not _is_split_step(step)] if isinstance(pipeline, list) else []
     if not steps or len(steps) + 1 != len(pipeline):
         raise ValueError("A native workspace host experiment requires one splitter")
-    model = steps[-1]
-    if isinstance(model, dict) and set(model) <= {"model", "name"}:
-        model = model.get("model")
-    if not type(model).__module__.startswith("sklearn.") or not (is_regressor(model) or is_classifier(model)):
-        raise ValueError("A native workspace host experiment requires one fixed scikit-learn regressor or classifier")
-    for step in steps[:-1]:
-        if (not type(step).__module__.startswith(("sklearn.", "n4m.")) or not callable(getattr(step, "transform", None))
-                or is_regressor(step) or is_classifier(step)):
-            raise ValueError("A native workspace host experiment requires a sequence of scikit-learn or Methods transforms")
-    for component in [*steps[:-1], model]:
+
+    def check_component(step: Any, *, model: bool = False) -> None:
+        target = isinstance(step, dict) and set(step) == {"y_processing"}
+        if isinstance(step, dict) and "model" in step and set(step) <= {"model", "name"}:
+            component, model = step["model"], True
+        else:
+            component = step["y_processing"] if target else step
+        module = type(component).__module__
+        if model:
+            if not module.startswith("sklearn.") or not (is_regressor(component) or is_classifier(component)):
+                raise ValueError("A native workspace host experiment requires fixed scikit-learn estimators")
+        elif (not module.startswith(("sklearn.", "n4m.")) or not callable(getattr(component, "transform", None))
+              or is_regressor(component) or is_classifier(component)
+              or (target and not callable(getattr(component, "inverse_transform", None)))):
+            raise ValueError("A native workspace host experiment requires transforms and invertible target processing")
         if isinstance(component, BaseEstimator) and any(
             isinstance(value, BaseEstimator) for value in component.get_params(deep=True).values()
         ):
             raise ValueError("A native workspace host experiment requires fixed components without nested estimators")
+
+    check_component(steps[-1], model=True)
+    for step in steps[:-1]:
+        if isinstance(step, dict) and set(step) == {"merge"}:
+            continue
+        bodies = _duplication_branch_bodies(step)
+        if bodies is None:
+            check_component(step)
+        else:
+            for body in bodies:
+                for member in body:
+                    check_component(member)
 
 
 def installation() -> dict[str, Any]:
@@ -70,16 +89,52 @@ def installation() -> dict[str, Any]:
     }
 
 
-def _check_archive(path: Path, run_id: str, artifact_id: str) -> None:
+def _check_archive(path: Path, run_id: str, artifact_id: str, *, replay: dict[str, Any] | None = None) -> None:
     """Check the inert SDK manifest before accepting or loading the fitted state."""
     from nirs4all import inspect_n4a
 
     inventory = inspect_n4a(path, include_host_json=True)
     manifests = [d["json"] for d in inventory["documents"] if d["role"] == "bundle_manifest"]
-    if (len(manifests) != 1 or manifests[0].get("source_type") != "dagml_native"
-            or manifests[0].get("dagml_run_id") != run_id or manifests[0].get("dagml_artifact_count") != 1
-            or manifests[0].get("dagml_artifact_id") != artifact_id):
+    manifest = manifests[0] if len(manifests) == 1 else {}
+    if manifest.get("source_type") != "dagml_native" or manifest.get("dagml_run_id") != run_id:
         raise ValueError("Python REFIT archive does not identify this run and artifact")
+    if replay is None:
+        if (manifest.get("dagml_artifact_count") != 1 or manifest.get("dagml_artifact_id") != artifact_id
+                or "dagml_stacking_replay" in manifest):
+            raise ValueError("Python REFIT archive does not identify this run and artifact")
+        return
+    bases = replay.get("base_producers")
+    if (not isinstance(bases, list) or not bases
+            or manifest.get("dagml_native_export_shape") != "branch_stacking_predictions"
+            or manifest.get("dagml_artifact_count") != len(bases) + 1
+            or manifest.get("dagml_stacking_base_count") != len(bases)
+            or manifest.get("dagml_stacking_meta_artifact_id") != artifact_id
+            or replay.get("meta_artifact_id") != artifact_id
+            or manifest.get("dagml_stacking_replay") != replay):
+        raise ValueError("Python REFIT archive does not identify the captured stacking dependencies")
+
+
+def _terminal(result: RunResult) -> tuple[dict[str, Any], dict[str, Any] | None]:
+    """Resolve the actual exported terminal and retain its ordered feature construction."""
+    from .native_results import _producer_node_from_artifact_id
+
+    artifacts = result._dagml_refit_artifacts
+    if len(artifacts) == 1:
+        return artifacts[0], None
+    if not artifacts or result._dagml_results_dir is None:
+        raise ValueError("Missing captured REFIT artifacts")
+    manifest = json.loads((result._dagml_results_dir / "manifest.json").read_bytes())
+    replay = manifest.get("stacking_replay")
+    if not isinstance(replay, dict) or replay.get("schema_version") != 1:
+        raise ValueError("Workspace publication requires one captured terminal model")
+    by_id = {a["artifact_id"]: a for a in artifacts}
+    terminal = by_id[replay["meta_artifact_id"]]
+    dependencies = [*replay["base_producers"], {"artifact_id": terminal["artifact_id"], "producer_node": replay["producer_node"]}]
+    if (len(by_id) != len(artifacts) or len(dependencies) != len(artifacts)
+            or set(by_id) != {item["artifact_id"] for item in dependencies}
+            or any(_producer_node_from_artifact_id(item["artifact_id"]) != item["producer_node"] for item in dependencies)):
+        raise ValueError("Incomplete or ambiguous captured stacking dependencies")
+    return terminal, replay
 
 
 def publish(path: Path, measured: dict[str, Any], result: RunResult) -> None:
@@ -94,11 +149,11 @@ def publish(path: Path, measured: dict[str, Any], result: RunResult) -> None:
 
     check_cancellation()
     try:
-        artifact, = result._dagml_refit_artifacts
-        node = _producer_node_from_artifact_id(artifact["artifact_id"])
         with tempfile.TemporaryDirectory(prefix="n4a-host-refit-") as directory:
             root = Path(directory)
             archive = result.export(root / "model.n4a")
+            artifact, replay = _terminal(result)
+            node = _producer_node_from_artifact_id(artifact["artifact_id"])
             with archive.open("rb") as stream:
                 digest = hashlib.file_digest(stream, "sha256").hexdigest()
             descriptor = {
@@ -107,8 +162,8 @@ def publish(path: Path, measured: dict[str, Any], result: RunResult) -> None:
                 "requirement": {"node": node, "runtime": "python", "lock_sha256": measured["result"]["lock_sha256"]},
             }
             experiment = root / "experiment"
-            run_id = write_workspace_experiment(result, experiment, descriptor)
-            _check_archive(archive, run_id, artifact["artifact_id"])
+            run_id = write_workspace_experiment(result, experiment, descriptor, replay=replay)
+            _check_archive(archive, run_id, artifact["artifact_id"], replay=replay)
             archive.rename(experiment / "host_state")
             current = native_workspace(path, "runtime_inventory", installation=installation(), read_only=True)
             if current["result"] != measured["result"]:
@@ -151,5 +206,6 @@ def predict_host_refit(path: Path, run_id: str, data: Any) -> PredictResult:
         if experiment.view["manifest"]["host_refit"] != refit:
             raise ValueError("Workspace experiment host REFIT descriptor mismatch")
         archive = root / "host_state"
-        _check_archive(archive, run_id, _artifact_id(refit["requirement"]["node"], entry["winner_variant_id"]))
+        _check_archive(archive, run_id, _artifact_id(refit["requirement"]["node"], entry["winner_variant_id"]),
+                       replay=experiment.view["manifest"].get("stacking_replay"))
         return predict(model=archive, data=data, engine="dag-ml")

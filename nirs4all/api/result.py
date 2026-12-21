@@ -3223,6 +3223,7 @@ class RunResult:
             if any(name is not None for name in source_names) and any(name is None for name in source_names):
                 raise ValueError("raw stacking archive is missing a base source binding")
             replay = cast(Mapping[str, Any], native_manifest["stacking_replay"])
+            provenance["dagml_stacking_replay"] = copy.deepcopy(dict(replay))
             stacked_model = _DagmlNativeStackingModel(
                 base_members, meta_member, cast(list[str], source_names) if all(source_names) else None,
                 cast(list[dict[str, Any]] | None, replay.get("reduction_groups")),
