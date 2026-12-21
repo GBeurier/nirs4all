@@ -213,6 +213,19 @@ test('workspace exposes verified host results and refuses host execution', { ski
   assert.deepEqual(evidence.read('host_state'), new Uint8Array(members[objectPath(sha256)]));
   assert.throws(() => evidence.read('model.n4a'), /Model not retained/);
   const view = JSON.parse(new TextDecoder().decode(evidence.read('result_view.json')));
+  const lineage = view.manifest.refit_lineage;
+  assert.equal(record.validation_level, lineage
+    ? 'native_results_and_unmeasured_host_refit'
+    : 'native_results_and_opaque_host_bytes');
+  if (lineage) {
+    assert.equal(lineage.phase, 'REFIT');
+    assert.equal(lineage.node_id, record.host_refit.requirement.node);
+    assert.equal(lineage.variant_id, record.winner_variant_id);
+    assert.equal(lineage.controller_id, record.host_refit.controller_id);
+    assert.equal(lineage.controller_version, record.host_refit.controller_version);
+    assert.equal(view.predictions.some(row => row.fold_id === 'final'
+      && row.score_links?.[row.partition]?.report.producer_node === lineage.node_id), false);
+  }
   assert.deepEqual(workspace.predictions(run), view.predictions);
   assert.ok(view.predictions.some(row => Object.keys(row.score_links ?? {}).length));
   assert.deepEqual(workspace.compare(run).map(({ isWinner, ...report }) => report), view.score_set.reports);
@@ -231,11 +244,31 @@ test('workspace exposes verified host results and refuses host execution', { ski
 
   const bad = structuredClone(index);
   const badRecord = bad.catalog.runs.find(item => item.run_id === run);
+  badRecord.validation_level = lineage
+    ? 'native_results_and_opaque_host_bytes'
+    : 'native_results_and_unmeasured_host_refit';
+  await assert.rejects(openWorkspace(indexBytesFor(bad), members), /host refit differs/);
+  badRecord.validation_level = record.validation_level;
   badRecord.host_refit.requirement.node = 'other';
   await assert.rejects(openWorkspace(indexBytesFor(bad), members), /host refit differs/);
   badRecord.host_refit.requirement.node = record.host_refit.requirement.node;
   badRecord.members.host_state = record.members['result_view.json'];
   await assert.rejects(openWorkspace(indexBytesFor(bad), members), /host refit differs/);
+  if (lineage) {
+    const changed = structuredClone(index);
+    const changedMembers = { ...members };
+    const entry = changed.catalog.runs.find(item => item.run_id === run);
+    const experiment = JSON.parse(members[objectPath(entry.sha256)]);
+    view.manifest.refit_lineage.controller_version += '-different';
+    const manifest = retainObject(changed, changedMembers, indexBytesFor(view.manifest));
+    entry.members['results/manifest.json'] = manifest;
+    experiment.results['manifest.json'] = manifest.sha256;
+    entry.members['result_view.json'] = retainObject(changed, changedMembers, indexBytesFor(view));
+    experiment.result_view_sha256 = entry.members['result_view.json'].sha256;
+    entry.members['experiment.json'] = retainObject(changed, changedMembers, indexBytesFor(experiment));
+    entry.sha256 = entry.members['experiment.json'].sha256;
+    await assert.rejects(openWorkspace(indexBytesFor(changed), changedMembers), /host refit differs/);
+  }
   const corrupt = { ...members, [objectPath(sha256)]: state };
   await assert.rejects(openWorkspace(indexBytes, corrupt), /integrity/);
 });

@@ -57,10 +57,20 @@ async function openSnapshotExperiment(record, inventory) {
   }
   const view = await openExperiment(subset['experiment.json'], resultMembers);
   const manifest = JSON.parse(decoder.decode(subset['results/manifest.json']));
+  const unmeasured = Object.hasOwn(manifest, 'refit_lineage');
+  const lineage = manifest.refit_lineage;
+  const hostLevel = unmeasured
+    ? 'native_results_and_unmeasured_host_refit'
+    : 'native_results_and_opaque_host_bytes';
   if (host !== Object.hasOwn(manifest, 'host_refit') || (host && (
     !matchesHostRefit(manifest.host_refit, record.host_refit)
+    || (unmeasured && (!isObject(lineage) || lineage.schema !== 'dag-ml.refit-lineage.v1'
+      || lineage.phase !== 'REFIT' || lineage.variant_id !== view.winnerVariantId
+      || lineage.node_id !== record.host_refit.requirement.node
+      || lineage.controller_id !== record.host_refit.controller_id
+      || lineage.controller_version !== record.host_refit.controller_version))
     || descriptors.host_state.sha256 !== record.host_refit.sha256
-    || record.validation_level !== 'native_results_and_opaque_host_bytes'
+    || record.validation_level !== hostLevel
   ))) throw new TypeError('Workspace host refit differs from experiment');
   const paths = experimentMemberPaths(view);
   if (host) paths.push('host_state');

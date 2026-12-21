@@ -199,3 +199,125 @@ def test_host_refit_is_bound_to_the_experiment_and_never_executed(
         )
     assert not (tmp_path / "bad").exists()
     assert not marker.exists()
+
+
+def test_unmeasured_host_refit_requires_selected_lineage_before_commit(tmp_path):
+    root = tmp_path / "workspace"
+    project = native_workspace(root, "create", project_id="unmeasured")
+    run_id, winner, producer = "run:opaque-unmeasured", "variant:winner", "model:terminal"
+    state_path = tmp_path / "controller.py"
+    executed = tmp_path / "executed"
+    state = f"open({str(executed)!r},'w').close()".encode()
+    state_path.write_bytes(state)
+    installation = {
+        "runtime": "python",
+        "executable": os.path.realpath(sys.executable),
+        "components": [{"id": "controller", "path": str(state_path)}],
+    }
+    lock = native_workspace(root, "runtime_inventory", installation=installation)["result"]
+    refit = {
+        "sha256": hashlib.sha256(state).hexdigest(),
+        "codec": "test-inert",
+        "controller_id": "test:controller",
+        "controller_version": "1.0.0",
+        "requirement": {"node": producer, "runtime": "python", "lock_sha256": lock["lock_sha256"]},
+    }
+    lineage = {
+        "schema": "dag-ml.refit-lineage.v1",
+        "record_id": "lineage:terminal:REFIT:winner",
+        "run_id": "run:publisher-dag",
+        "node_id": producer,
+        "phase": "REFIT",
+        "controller_id": refit["controller_id"],
+        "controller_version": refit["controller_version"],
+        "variant_id": winner,
+        "params_fingerprint": "a" * 64,
+        "artifact": {
+            "id": "artifact:terminal:refit:winner",
+            "kind": "mock_model",
+            "controller_id": refit["controller_id"],
+        },
+    }
+    key = {
+        "producer_node": producer, "producer_port": "oof", "variant_id": winner,
+        "partition": "validation", "fold_id": "fold:0", "level": "sample",
+    }
+    scores = {
+        "schema_version": 2, "plan_id": "plan:opaque", "selection_metric": "rmse",
+        "reports": [{**key, "row_count": 2, "target_width": 1, "target_names": ["y"], "metrics": {"rmse": 0.5}}],
+    }
+    row = {
+        "dataset": "example", "config_name": "base", "variant_id": winner, "model_name": "terminal",
+        "partition": "val", "fold_id": "fold:0", "refit_context": "",
+        "sample_indices": [0, 1], "sample_ids": ["b", "a"],
+        "y_true": [1.0, 2.0], "y_pred": [1.5, 1.5], "y_true_shape": [2], "y_pred_shape": [2],
+        "y_proba": [], "y_proba_shape": [], "weights": [], "arrays_present": True,
+        "val_score": 0.5, "test_score": None, "train_score": None,
+        "scores": {"val": {"rmse": 0.5}}, "metric": "rmse", "task_type": "regression",
+        "target_width": 1, "target_names": ["y"],
+        "score_links": {"val": {"report": key, "purpose": "measurement"}},
+    }
+    manifest = {
+        "schema_version": 2, "engine": "dag-ml", "run_id": run_id, "selected_variant_id": winner,
+        "files": {"score_set": "score_set.json", "predictions": "predictions.parquet"},
+        "score_set_hash": hashlib.sha256(json.dumps(scores, sort_keys=True, separators=(",", ":")).encode()).hexdigest(),
+        "score_links": "dag-ml.score-links.v1", "refit_lineage": lineage,
+    }
+
+    def prepare(name, descriptor):
+        triple = tmp_path / f"results-{name}"
+        triple.mkdir()
+        dag_ml.write_native_results_v2(triple, {**manifest, "host_refit": descriptor}, scores, [row])
+        source = tmp_path / name
+        save_experiment(triple, source, run_id=run_id, winner_variant_id=winner)
+        (source / "host_state").write_bytes(state)
+        return source
+
+    def publish(source):
+        return native_workspace(
+            root, "import_host_experiment", artifact=str(source),
+            workspace_id=project["workspace_id"], expected_revision=project["revision"],
+        )
+
+    empty = native_workspace(root, "list", read_only=True)
+    for name, descriptor in (
+        ("wrong-controller", {**refit, "controller_id": "test:another"}),
+        ("wrong-version", {**refit, "controller_version": "2.0.0"}),
+        ("wrong-producer", {**refit, "requirement": {**refit["requirement"], "node": "model:another"}}),
+    ):
+        source = prepare(name, descriptor)
+        with pytest.raises(RuntimeError, match="host_refit_lineage_mismatch"):
+            publish(source)
+        assert native_workspace(root, "list", read_only=True) == empty
+        assert not list((root / "objects").iterdir())
+
+    wrong_winner = prepare("wrong-winner", refit)
+    index_path = wrong_winner / "experiment.json"
+    index = json.loads(index_path.read_bytes())
+    index["winner_variant_id"] = "variant:other"
+    index_path.write_text(json.dumps(index), encoding="utf-8")
+    with pytest.raises(RuntimeError, match="native result identity disagrees with experiment"):
+        publish(wrong_winner)
+    assert native_workspace(root, "list", read_only=True) == empty
+    assert not list((root / "objects").iterdir())
+
+    source = prepare("valid-unmeasured", refit)
+    published = publish(source)
+    assert published["revision"] == project["revision"] + 1
+    [entry] = native_workspace(root, "list", read_only=True)["result"]["runs"]
+    assert entry["host_refit"] == refit
+    assert entry["model_retained"]
+    assert entry["validation_level"] == "native_results_and_unmeasured_host_refit"
+    view = open_workspace_experiment(root, run_id, expected_revision=published["revision"])
+    assert view.winner_variant_id == winner and view.model_archive is None
+    assert view.view["manifest"]["refit_lineage"] == lineage
+    assert view.view["score_set"] == scores
+    [validation] = view.predictions()
+    assert validation["partition"] == "val" and validation["fold_id"] == "fold:0"
+    assert validation["sample_ids"] == ["b", "a"]
+    assert validation["y_pred"] == [1.5, 1.5]
+    assert validation["test_score"] is None and validation["train_score"] is None
+    destination = tmp_path / "export-unmeasured"
+    native_workspace(root, "export_run", read_only=True, run_id=run_id, destination=str(destination))
+    assert (destination / "host_state").read_bytes() == state
+    assert not executed.exists()

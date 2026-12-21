@@ -901,8 +901,8 @@ native_workspace("fruit", "export_run", run_id=run_id, destination="results-only
 A host publishing a single fitted predictor can put a `host_refit` object
 in the DAG results manifest. It contains `codec`, `sha256`, `controller_id`,
 `controller_version` and a single `requirement` with `node`, `runtime` and
-`lock_sha256`. The requirement identifies a producer of the selected
-variant with a `final` report and a null fold ID in the original ScoreSet.
+`lock_sha256`. With linked results the requirement identifies a producer of
+the selected variant with a measured full-training or held-out output.
 The host writes the exact bytes beside
 `experiment.json` as `host_state`. This form excludes a second native model.
 
@@ -918,6 +918,16 @@ committing one run. The catalog reports `model_retained=true` and
 `validation_level=native_results_and_opaque_host_bytes`. Both backup and
 `export_run` include the fitted bytes. Treat these exports as private.
 `import_experiment` refuses this profile to prevent losing the state.
+
+A stack fitted without a held-out partition may have no terminal REFIT
+prediction. In that case the DAG manifest can supply a
+`dag-ml.refit-lineage.v1` record under `refit_lineage`. It links one
+actual artifact to the controller, selected variant and measured validation
+folds. The catalog reports `native_results_and_unmeasured_host_refit`.
+The validation rows remain out-of-fold measurements. No terminal score or
+prediction is created. The lineage run ID belongs to the underlying execution,
+may be reused by an engine, and is separate from the workspace run ID.
+Pin the workspace identity, revision and experiment digest for replay.
 
 Queries require no controller. Use `plan_installations` and
 `verify_installations` before explicit replay in a trusted host.

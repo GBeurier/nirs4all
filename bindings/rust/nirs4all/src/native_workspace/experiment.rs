@@ -88,9 +88,18 @@ impl HostRefit {
         identifier(&state.controller_id)?;
         identifier(&state.controller_version)?;
         super::requirement_nodes(std::slice::from_ref(&state.requirement))?;
-        if !verified
+        let producer = &state.requirement.node;
+        if verified.native.manifest.get("refit_lineage").is_some() {
+            if verified
+                .native
+                .refit_lineage_controller(producer, &verified.winner_variant_id)
+                != Some((&state.controller_id, &state.controller_version))
+            {
+                return Err("host_refit_lineage_mismatch".into());
+            }
+        } else if !verified
             .native
-            .has_refit_output(&state.requirement.node, &verified.winner_variant_id)
+            .has_refit_output(producer, &verified.winner_variant_id)
         {
             return Err("host_refit_producer_mismatch".into());
         }
@@ -241,7 +250,11 @@ fn catalog_entry(
             "controller_id":state.controller_id, "controller_version":state.controller_version
         }});
         entry["requirements"] = json!([state.requirement]);
-        entry["validation_level"] = json!("native_results_and_opaque_host_bytes");
+        entry["validation_level"] = if verified.native.manifest.get("refit_lineage").is_some() {
+            json!("native_results_and_unmeasured_host_refit")
+        } else {
+            json!("native_results_and_opaque_host_bytes")
+        };
     }
     entry
 }
