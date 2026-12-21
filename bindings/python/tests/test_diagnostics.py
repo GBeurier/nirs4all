@@ -1,0 +1,244 @@
+"""Cross-owner conformance through the public Core diagnostics facade."""
+
+import importlib.util
+import math
+
+import n4a
+import nirs4all_core
+import pytest
+
+pytestmark = pytest.mark.skipif(
+    any(importlib.util.find_spec(package) is None for package in ("numpy", "n4m", "dag_ml")),
+    reason="Optional NumPy, Methods and DAG-ML diagnostics dependencies required",
+)
+
+
+def test_diagnostics_are_reexported_by_n4a():
+    assert n4a.regression_diagnostics is nirs4all_core.regression_diagnostics
+    assert n4a.classification_diagnostics is nirs4all_core.classification_diagnostics
+
+
+def test_regression_reduces_target_metrics_uniformly_and_preserves_signed_ties():
+    # In the first target the rank-2 ties reverse with the two extreme ranks.
+    truth = [[1, 100], [2, 200], [2, 300], [3, 400]]
+    predicted = [[3, 110], [2, 220], [2, 330], [1, 440]]
+    result = n4a.regression_diagnostics(truth, predicted)
+    assert result == pytest.approx(
+        {
+            "bias": 12.5,
+            "consistency": (-1 + 1 - math.sqrt(0.06)) / 2,
+            "explained_variance": (-3 + 0.99) / 2,
+            "mae": 13,
+            "mape": (2 / 3 + 0.1) / 2,
+            "max_error": 21,
+            "median_ae": 13,
+            "mse": 376,
+            "nmae": (1 / 2 + 25 / 300) / 2,
+            "nmse": (4 + 0.06) / 2,
+            "nrmse": (math.sqrt(2) / 2 + math.sqrt(750) / 300) / 2,
+            "pearson_r": 0,
+            "r2": (-3 + 0.94) / 2,
+            "rmse": (math.sqrt(2) + math.sqrt(750)) / 2,
+            "rpd": (0.5 + 10) / 2,
+            "sep": (math.sqrt(2) + math.sqrt(125)) / 2,
+            "spearman_r": 0,
+        },
+        abs=1e-14,
+    )
+    reversed_ranks = n4a.regression_diagnostics([1, 2, 2, 3], [[3], [2], [2], [1]])
+    assert reversed_ranks["spearman_r"] == pytest.approx(-1)
+    assert reversed_ranks["pearson_r"] == pytest.approx(-1)
+
+
+@pytest.mark.parametrize("predicted", [[2, 2, 2], [1, 2, 3]], ids=["exact", "imperfect"])
+def test_regression_constant_target_keeps_undefined_metrics(predicted):
+    result = n4a.regression_diagnostics([2, 2, 2], predicted)
+    for name in ("pearson_r", "spearman_r"):
+        assert math.isnan(result[name])
+    for name in ("nmse", "nmae", "nrmse"):
+        assert result[name] == math.inf
+    assert result["consistency"] == 0
+    assert result["r2"] == (predicted == [2, 2, 2])
+    assert result["explained_variance"] == result["r2"]
+
+
+@pytest.mark.parametrize("label_type", ["utf8", "signed-unsigned"])
+def test_classification_hard_labels_preserve_order_and_exact_identities(label_type):
+    import numpy as np
+
+    if label_type == "utf8":
+        low, high = "Thé vert n° 12", "抹茶"
+        truth = np.array([low, low, high, high], dtype=object)
+        predicted = [low, high, high, high]
+    else:
+        low, high = (1 << 63) - 2, (1 << 63) - 1
+        truth = np.array([low, low, high, high], dtype=np.int64)
+        predicted = np.array([low, high, high, high], dtype=np.uint64)
+    result = n4a.classification_diagnostics(truth, predicted)
+    # Confusion matrix in sorted class order is [[1, 1], [0, 2]].
+    assert result == pytest.approx(
+        {
+            "accuracy": 3 / 4,
+            "balanced_accuracy": 3 / 4,
+            "cohen_kappa": 1 / 2,
+            "f1": 11 / 15,
+            "f1_macro": 11 / 15,
+            "f1_micro": 3 / 4,
+            "hamming_loss": 1 / 4,
+            "jaccard": 7 / 12,
+            "matthews_corrcoef": 1 / math.sqrt(3),
+            "precision": 5 / 6,
+            "precision_macro": 5 / 6,
+            "precision_micro": 3 / 4,
+            "recall": 3 / 4,
+            "recall_macro": 3 / 4,
+            "recall_micro": 3 / 4,
+            "specificity": 1 / 2,
+        }
+    )
+
+
+def test_classification_single_label_reports_undefined_kappa():
+    result = n4a.classification_diagnostics(["thé", "thé"], ["thé", "thé"])
+    assert result["accuracy"] == 1
+    assert result["matthews_corrcoef"] == 0
+    assert math.isnan(result["cohen_kappa"])
+
+
+def test_probabilities_use_explicit_column_order_and_first_maximum():
+    result = n4a.classification_diagnostics(
+        ["vert", "noir", "noir", "vert"],
+        [[0.5, 0.5], [0.4, 0.6], [0.1, 0.9], [0.8, 0.2]],
+        prediction_kind="probabilities",
+        class_labels=["vert", "noir"],
+    )
+    assert result["accuracy"] == 1
+    assert result["roc_auc"] == 1
+    assert result["log_loss"] == pytest.approx(-math.log(0.5 * 0.6 * 0.9 * 0.8) / 4)
+
+
+def test_probability_vocabulary_keeps_an_unobserved_column():
+    truth = ["noir", "vert", "noir", "vert"]
+    probabilities = [[0.25, 0.25, 0.5], [0.5, 0.4, 0.1], [0.1, 0.2, 0.7], [0.3, 0.5, 0.2]]
+    result = n4a.classification_diagnostics(
+        truth,
+        probabilities,
+        prediction_kind="probabilities",
+        class_labels=["autre", "vert", "noir"],
+    )
+    assert result["accuracy"] == 3 / 4
+    assert result["balanced_accuracy"] == 3 / 4
+    assert result["recall_macro"] == 1 / 2  # The predicted-only label adds a zero.
+    assert result["log_loss"] == pytest.approx(-math.log(0.5 * 0.4 * 0.7 * 0.5) / 4)
+    with pytest.raises(ValueError, match="vocabulary"):
+        n4a.classification_diagnostics(truth, probabilities, prediction_kind="probabilities")
+
+
+def test_raw_binary_scores_support_negative_values_and_half_credit_for_ties():
+    result = n4a.classification_diagnostics(
+        ["vert", "noir", "noir", "vert"],
+        [-3.0, -1.0, -1.0, -1.0],
+        prediction_kind="binary_scores",
+        class_labels=["vert", "noir"],
+    )
+    # Each positive wins one pair and ties one pair with a negative.
+    assert result == {"roc_auc": 3 / 4}
+
+
+@pytest.mark.parametrize("role", ["regression", "classification"])
+@pytest.mark.parametrize("operand", ["truth", "prediction"])
+def test_masks_are_refused_before_array_conversion(role, operand):
+    import numpy as np
+
+    fn = getattr(n4a, f"{role}_diagnostics")
+    observed = [1, 2, 2]
+    masked = np.ma.array(observed, mask=[False, True, False])
+    args = (masked, observed) if operand == "truth" else (observed, masked)
+    with pytest.raises(ValueError, match="observed rows"):
+        fn(*args)
+
+
+@pytest.mark.parametrize("value", [0.25, math.nan, math.inf, -math.inf])
+@pytest.mark.parametrize("operand", ["truth", "prediction"])
+def test_hard_labels_refuse_continuous_or_nonfinite_values(value, operand):
+    args = ([0, value], [0, 1]) if operand == "truth" else ([0, 1], [0, value])
+    with pytest.raises(ValueError, match="finite integers or strings"):
+        n4a.classification_diagnostics(*args)
+
+
+@pytest.mark.parametrize("as_array", [False, True], ids=["list", "object-array"])
+def test_classification_refuses_mixed_label_types_before_casting(as_array):
+    import numpy as np
+
+    labels = [1, "thé"]
+    if as_array:
+        labels = np.array(labels, dtype=object)
+    with pytest.raises(ValueError, match="integers or strings|different types"):
+        n4a.classification_diagnostics(labels, labels)
+
+
+def test_classification_refuses_different_label_families():
+    with pytest.raises(ValueError, match="different types"):
+        n4a.classification_diagnostics([1, 2], ["1", "2"])
+
+
+def test_classification_refuses_byte_labels_mixed_with_unicode():
+    import numpy as np
+
+    with pytest.raises(ValueError, match="integers or strings"):
+        n4a.classification_diagnostics(np.array([b"a", b"b"]), np.array(["a", "b"]))
+
+
+@pytest.mark.parametrize("as_array", [False, True], ids=["list", "object-array"])
+def test_integral_float_labels_do_not_round_neighboring_integer_identities(as_array):
+    import numpy as np
+
+    low, high = 1 << 53, (1 << 53) + 1
+    truth = [low, high, 0.0]
+    predicted = [high, low, 0.0]
+    if as_array:
+        truth = np.array(truth, dtype=object)
+        predicted = np.array(predicted, dtype=object)
+    assert n4a.classification_diagnostics(truth, predicted)["accuracy"] == pytest.approx(1 / 3)
+
+
+@pytest.mark.parametrize(
+    ("role", "truth", "predicted", "message"),
+    [
+        ("regression", [], [], "non-empty"),
+        ("regression", [1, 2], [1], "Length mismatch"),
+        ("regression", [[1, 2], [2, 3]], [1, 2], "Target shape mismatch"),
+        ("regression", [1, 2], [[[1]], [[2]]], "vector or matrix"),
+        ("classification", [1, 2], [1], "Length mismatch"),
+        ("classification", [1, 2], [[1, 2], [2, 1]], "one class label"),
+        ("classification", [[1, 2], [2, 1]], [1, 2], "one class label"),
+    ],
+)
+def test_invalid_shapes_are_refused(role, truth, predicted, message):
+    with pytest.raises(ValueError, match=message):
+        getattr(n4a, f"{role}_diagnostics")(truth, predicted)
+
+
+@pytest.mark.parametrize(
+    ("kind", "predicted", "message"),
+    [
+        ("probabilities", [[0.4, 0.4], [0.3, 0.7]], "sum to 1"),
+        ("probabilities", [[-0.1, 1.1], [0.3, 0.7]], "finite and in"),
+        ("probabilities", [[math.nan, math.nan], [0.3, 0.7]], "finite and in"),
+        ("binary_scores", [[0.4, 0.6], [0.3, 0.7]], "one column"),
+        ("binary_scores", [0, -math.inf], "NaN or Inf"),
+    ],
+)
+def test_scores_refuse_invalid_numeric_contracts(kind, predicted, message):
+    from n4m import N4MError
+
+    with pytest.raises((ValueError, N4MError), match=message):
+        n4a.classification_diagnostics(["a", "b"], predicted, prediction_kind=kind)
+
+
+@pytest.mark.parametrize("invalid", [math.nan, math.inf, -math.inf])
+def test_regression_refuses_nonfinite_values(invalid):
+    from n4m import N4MError
+
+    with pytest.raises((ValueError, N4MError)):
+        n4a.regression_diagnostics([1, 2], [1, invalid])
