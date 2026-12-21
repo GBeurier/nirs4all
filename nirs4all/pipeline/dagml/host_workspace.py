@@ -613,6 +613,7 @@ def _named_outputs(path: Path, run_id: str, winner: str, lock: str) -> list[dict
     from nirs4all import __version__
 
     from .attested_by_source import validate_source_archive_before_model
+    from .general_archive import initial_refit_package
     from .host_container import open_n4a_source
 
     with open_n4a_source(path) as source:
@@ -623,26 +624,40 @@ def _named_outputs(path: Path, run_id: str, winner: str, lock: str) -> list[dict
                 or manifest.get("dagml_native_export_shape") != "independent_by_source_multi"
                 or topology.get("kind") != "independent_by_source" or "dagml_selected_source" in manifest):
             raise ValueError("Python REFIT archive does not identify this independent output set")
+        initial = initial_refit_package(archive, manifest)
         capture = validate_source_archive_before_model(archive, manifest)
-    if (not capture or capture["captures"][0]["outcome"]["selected_variant_id"] != winner
-            or manifest["dagml_artifact_count"] != len(capture["sidecars"])):
-        raise ValueError("Independent source capture does not identify this selection")
-    sidecars = {item["artifact_id"]: item for item in capture["sidecars"]}
-    outputs = []
-    for item in topology["ranked_outputs"]:
-        ranked = capture["captures"][item["rank"] - 1]
-        package = ranked["package"]
-        binding, = [b for b in package["output_bindings"] if b["binding_id"] == item["output_id"]]
-        controller_id = sidecars[item["artifact_id"]]["controller_id"]
+
+    outputs: list[dict[str, Any]] = []
+
+    def bind(package: dict[str, Any], item: dict[str, Any], variant: str, binding: dict[str, Any], artifact: str, controller_id: str) -> None:
         version = package["effective_plan"]["controller_manifests"][controller_id]["controller_version"]
         if version != __version__:
             raise ValueError("Independent source controller version differs from the Python SDK")
         outputs.append({
-            "output_binding_id": item["output_binding_id"], "artifact_id": item["artifact_id"],
-            "variant_id": ranked["outcome"]["selected_variant_id"], "producer_port": binding["port_name"],
+            "output_binding_id": item["output_binding_id"], "artifact_id": artifact,
+            "variant_id": variant, "producer_port": binding["port_name"],
             "controller_id": controller_id, "controller_version": version,
             "requirement": {"node": binding["node_id"], "runtime": "python", "lock_sha256": lock},
         })
+
+    if initial is not None:
+        if initial["variant_id"] != winner:
+            raise ValueError("Independent initial REFIT belongs to a different variant")
+        records = {a["record"]["node_id"]: a["record"] for a in initial["artifacts"]}
+        bindings = {b["node_id"]: b for b in initial["outputs"]}
+        for item in topology["outputs"]:
+            node = item["producer_node"]
+            bind(initial, item, winner, bindings[node], item["dagml_artifact_id"], records[node]["controller_id"])
+    else:
+        if (not capture or capture["captures"][0]["outcome"]["selected_variant_id"] != winner
+                or manifest["dagml_artifact_count"] != len(capture["sidecars"])):
+            raise ValueError("Independent source capture does not identify this selection")
+        sidecars = {item["artifact_id"]: item for item in capture["sidecars"]}
+        for item in topology["ranked_outputs"]:
+            ranked = capture["captures"][item["rank"] - 1]
+            binding, = [b for b in ranked["package"]["output_bindings"] if b["binding_id"] == item["output_id"]]
+            artifact = item["artifact_id"]
+            bind(ranked["package"], item, ranked["outcome"]["selected_variant_id"], binding, artifact, sidecars[artifact]["controller_id"])
     return outputs
 
 
@@ -778,7 +793,7 @@ def publish(path: Path, measured: dict[str, Any], result: RunResult, header: dic
         with tempfile.TemporaryDirectory(prefix="n4a-host-refit-") as directory:
             root = Path(directory)
             retained: list[Any] = []
-            named = bool(result._dagml_source_training_captures)
+            named = bool(result._dagml_source_training_captures) or result._dagml_initial_full_refit_package is not None
             archive = result._dagml_native_export_bundle(root / "model.n4a", "n4a", independent_outputs=named, retain=retained.append)
             if archive is None or len(retained) != 1:
                 raise ValueError("Workspace publication requires a replayable terminal REFIT")

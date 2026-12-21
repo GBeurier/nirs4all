@@ -2,27 +2,65 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+from collections.abc import Mapping
+from typing import Any
 
 import numpy as np
 
+from nirs4all.data.multimodal import MultimodalSpectroDataset
+
+from .dataset import _materialize_dataset
 from .envelope import build_prediction_envelope
 from .general_replay import _prediction_content_fingerprint
 from .identity import mint_identity
 from .node_runner import _build_result, _stable_handle, _train_predict_ids
 
-if TYPE_CHECKING:
-    from collections.abc import Mapping
+
+def _replay_sources(model: Any, data: Any) -> tuple[Any, list[np.ndarray]]:
+    """Keep named source buffers typed while preparing the prediction envelope."""
+    if isinstance(data, Mapping) and "sources" in data:
+        from nirs4all_io import MultimodalDataset, TensorSource
+
+        blocks = model._source_blocks(data)
+        ids = data["sample_ids"]
+        sources = {
+            name: TensorSource(values, ids, representation_id="tabular_numeric")
+            for name, values in zip(model.source_ids, blocks, strict=True)
+        }
+        return MultimodalSpectroDataset(MultimodalDataset(sources, sample_ids=ids, partitions=["predict"] * len(ids))), blocks
+
+    spectro = _materialize_dataset(data)
+    if isinstance(spectro, MultimodalSpectroDataset):
+        axes = getattr(model, "feature_axes_cm1", (None,) * len(model.source_ids))
+        expected_axes = dict(zip(model.source_ids, axes, strict=True))
+        named_sources = {}
+        for name, source in spectro.cohort.sources.items():
+            if not isinstance(source.values, np.ndarray) or not np.all(source.presence_mask):
+                raise ValueError(f"named source {name!r} requires a complete dense input")
+            item: dict[str, Any] = {"sample_ids": source.sample_ids, "values": source.values}
+            if expected_axes.get(name) is not None:
+                coordinates = (source.axis_coordinates or {}).get("wavelength")
+                unit = (source.axis_units or {}).get("wavelength")
+                if coordinates is None or unit not in ("cm-1", "nm"):
+                    raise ValueError(f"named source {name!r} requires a spectral axis in nm or cm-1")
+                axis = np.asarray(coordinates, dtype=float)
+                if np.any(axis <= 0):
+                    raise ValueError(f"named source {name!r} requires positive spectral coordinates")
+                item["feature_axis_cm1"] = 10_000_000.0 / axis if unit == "nm" else axis
+            named_sources[name] = item
+        return spectro, model._source_blocks({"sample_ids": spectro.sample_ids, "sources": named_sources})
+    return spectro, model._source_blocks(np.asarray(spectro.x({}, layout="2d")))
 
 
 def predict_initial_refit_output(
-    package: dict[str, Any], model: Any, spectro: Any, topology: Mapping[str, Any],
-    output_binding_id: str, target_names: list[str],
+    package: dict[str, Any], model: Any, data: Any, topology: Mapping[str, Any],
+    output_binding_id: str, target_names: list[str], *, sample_ids: list[str] | None = None,
 ) -> tuple[np.ndarray, dict[str, Any]]:
     """Run a fresh PREDICT cohort against a no-splitter REFIT package and its host sidecars."""
     import dag_ml
 
-    identity = mint_identity(spectro)
+    spectro, blocks = _replay_sources(model, data)
+    identity = mint_identity(spectro, sample_ids=sample_ids)
     storage_ids = identity.observation_ids()
     if not storage_ids:
         raise ValueError("initial full-refit replay requires prediction rows")
@@ -45,7 +83,6 @@ def predict_initial_refit_output(
         }
         for artifact in package["artifacts"] if artifact["load_mode"] == "host_sidecar"
     }
-    blocks = model._source_blocks(np.asarray(spectro.x({}, layout="2d")))  # noqa: SLF001 -- captured source topology
     positions = {sample_id: index for index, sample_id in enumerate(storage_ids)}
 
     def callback(task: dict[str, Any]) -> dict[str, Any]:
@@ -94,4 +131,5 @@ def predict_initial_refit_output(
         "phase": "PREDICT", "package_fingerprint": package["package_fingerprint"],
         "replay_outcome": replay["replay_outcome"], "sample_ids": storage_ids,
         "target_names": target_names, "cross_validation": False, "training_performed": False,
+        **({"source_sample_ids": storage_ids} if isinstance(spectro, MultimodalSpectroDataset) else {}),
     }

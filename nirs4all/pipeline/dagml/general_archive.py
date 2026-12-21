@@ -166,6 +166,62 @@ def _read_general_archive(
     }
 
 
+def initial_refit_package(archive: HostContainer, manifest: dict[str, Any]) -> dict[str, Any] | None:
+    """Verify a no-split source package and bind every output before model hydration."""
+    names = archive.namelist()
+    package_ref = manifest.get("dagml_initial_full_refit_package_ref")
+    if package_ref is not None:
+        if not isinstance(package_ref, dict) or package_ref.get("path") != "dagml_initial_full_refit_package.json":
+            raise ValueError("general archive has an invalid initial full-refit package reference")
+        package_member = package_ref["path"]
+        if package_member not in names:
+            raise ValueError("general archive initial full-refit package is missing")
+        if archive.digest(package_member).removeprefix("sha256:") != package_ref.get("sha256"):
+            raise ValueError("general archive initial full-refit package fingerprint mismatch")
+        initial_package = archive.read_json(package_member)
+        if not isinstance(initial_package, dict):
+            raise ValueError("general archive initial full-refit package must be an object")
+        from dag_ml import DagMlError, InitialFullRefitPackage
+
+        try:
+            InitialFullRefitPackage(initial_package)
+        except DagMlError as exc:
+            raise ValueError(f"general archive initial full-refit package is invalid: {exc}") from exc
+    else:
+        if "dagml_initial_full_refit_package.json" in names:
+            raise ValueError("general archive has an undeclared initial full-refit package")
+        return None
+
+    topology = manifest.get("dagml_independent_output_topology")
+    if (manifest.get("dagml_native_export_shape") != "independent_by_source_multi"
+            or "dagml_source_training_capture_ref" in manifest or "dagml_source_training_capture.json" in names
+            or not isinstance(topology, dict) or topology.get("schema_id") != "dag-ml.host_independent_outputs.v1"
+            or topology.get("kind") != "independent_by_source" or topology.get("input_relation") != "aligned_rows"
+            or "ranked_outputs" in topology):
+        raise ValueError("archive has an invalid initial full-refit topology")
+    entries = topology.get("outputs")
+    outputs = {item["node_id"]: item["output_id"] for item in initial_package["outputs"]}
+    artifacts = {item["record"]["node_id"]: item["record"]["artifact"]["id"] for item in initial_package["artifacts"]}
+    nodes = initial_package["effective_plan"]["graph_plan"]["graph"]["nodes"]
+    sources = {node["id"]: node.get("metadata", {}).get("source_index") for node in nodes}
+    if (not isinstance(entries, list) or len(entries) < 2 or len(entries) != manifest.get("dagml_artifact_count")
+            or len(outputs) != len(initial_package["outputs"]) or len(artifacts) != len(initial_package["artifacts"])
+            or len(entries) != len(outputs) or outputs.keys() != artifacts.keys()):
+        raise ValueError("archive initial full-refit package requires one output per source")
+    source_ids: set[str] = set()
+    for index, item in enumerate(entries):
+        node = item.get("producer_node") if isinstance(item, dict) else None
+        source_id = item.get("source_id") if isinstance(item, dict) else None
+        if (not isinstance(node, str) or node not in outputs or type(sources.get(node)) is not int or sources[node] != index
+                or not isinstance(source_id, str) or not source_id.strip() or source_id in source_ids
+                or type(item.get("source_index")) is not int or item["source_index"] != index
+                or item.get("output_binding_id") != f"output:source_{index}"
+                or item.get("dagml_output_id") != outputs[node] or item.get("dagml_artifact_id") != artifacts[node]):
+            raise ValueError("archive independent outputs disagree with its initial full-refit package")
+        source_ids.add(source_id)
+    return initial_package
+
+
 def _load_verified_archive(
     archive: HostContainer, *, live_model: Any = None,
 ) -> tuple[Any, dict[str, Any], str, str, str | None, dict[str, Any] | None]:
@@ -178,25 +234,7 @@ def _load_verified_archive(
         manifest = archive.bundle_manifest
         if not isinstance(manifest, dict) or manifest.get("source_type") != "dagml_native":
             raise ValueError("archive is not a captured DAG host-model archive")
-        initial_package = None
-        package_ref = manifest.get("dagml_initial_full_refit_package_ref")
-        if package_ref is not None:
-            if not isinstance(package_ref, dict) or package_ref.get("path") != "dagml_initial_full_refit_package.json":
-                raise ValueError("general archive has an invalid initial full-refit package reference")
-            package_member = package_ref["path"]
-            if package_member not in names:
-                raise ValueError("general archive initial full-refit package is missing")
-            if archive.digest(package_member).removeprefix("sha256:") != package_ref.get("sha256"):
-                raise ValueError("general archive initial full-refit package fingerprint mismatch")
-            initial_package = archive.read_json(package_member)
-            if not isinstance(initial_package, dict):
-                raise ValueError("general archive initial full-refit package must be an object")
-            from dag_ml import DagMlError, InitialFullRefitPackage
-
-            try:
-                InitialFullRefitPackage(initial_package)
-            except DagMlError as exc:
-                raise ValueError(f"general archive initial full-refit package is invalid: {exc}") from exc
+        initial_package = initial_refit_package(archive, manifest)
         from .multimodal_contracts import late_partial_archive_contract, named_archive_artifact, validate_dependencies
 
         named_origin = named_archive_artifact(manifest)
@@ -342,18 +380,6 @@ def predict_general_archive(
             except (TypeError, ValueError) as exc:
                 raise ValueError("archive has an invalid independent-source spectral axis") from exc
         initial_package = loaded.get("initial_full_refit_package")
-        if initial_package is not None:
-            from dag_ml import InitialFullRefitPackage
-
-            InitialFullRefitPackage(initial_package)
-            output_by_node = {binding["node_id"]: binding["output_id"] for binding in initial_package["outputs"]}
-            artifact_by_node = {item["record"]["node_id"]: item["record"]["artifact"]["id"] for item in initial_package["artifacts"]}
-            if len(output_by_node) != len(initial_package["outputs"]) or any(
-                item.get("dagml_output_id") != output_by_node.get(item.get("producer_node"))
-                or item.get("dagml_artifact_id") != artifact_by_node.get(item.get("producer_node"))
-                for item in named_outputs
-            ) or len(artifact_by_node) != len(initial_package["artifacts"]):
-                raise ValueError("archive independent outputs disagree with its initial full-refit package")
         model = loaded["artifact"]["estimator"]
         manifest_axes = tuple(
             tuple(item["feature_axis_cm1"]) if isinstance(item.get("feature_axis_cm1"), list) else None
@@ -392,7 +418,7 @@ def predict_general_archive(
                   "pipeline": [{"model": adapter}]}
     source_sample_ids = None
     sample_ids = None
-    if isinstance(data, Mapping) and isinstance(named_outputs, list):
+    if initial_package is None and isinstance(data, Mapping) and isinstance(named_outputs, list):
         if output is None:
             raise ValueError("archive has multiple named outputs; pass output= to nirs4all.predict")
         model = loaded["artifact"]["estimator"]
@@ -401,7 +427,7 @@ def predict_general_archive(
         data = model.model.aligned_source_matrix(named_data)
         source_sample_ids = list(named_data["sample_ids"])
         sample_ids = source_sample_ids
-    elif isinstance(data, Mapping) and "sample_ids" in data:
+    elif isinstance(data, Mapping) and "sample_ids" in data and (initial_package is None or "sources" not in data):
         if "X" not in data or set(data) - {"X", "y", "metadata", "sample_ids"}:
             raise ValueError("explicit sample_ids for dense host prediction require an X array with optional y or metadata")
         sample_ids = data["sample_ids"]
@@ -418,8 +444,8 @@ def predict_general_archive(
         assert isinstance(loaded["artifact"]["estimator"], _NamedOutputAdapter)
         values, metadata = predict_initial_refit_output(
             initial_package, loaded["artifact"]["estimator"].model,
-            _materialize_dataset(data), topology, output,
-            loaded["manifest"].get("target_names", ["y"]),
+            data, topology, output,
+            loaded["manifest"].get("target_names", ["y"]), sample_ids=sample_ids,
         )
     else:
         values, metadata = predict_captured_artifact(
