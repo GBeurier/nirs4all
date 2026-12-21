@@ -84,8 +84,35 @@ def _shape_to_list(arr: np.ndarray | None) -> list[int] | None:
     return list(arr.shape)
 
 
-def prediction_records_to_table(records: list[dict[str, Any]]) -> pa.Table:
-    """Convert a list of record dicts to a PyArrow Table."""
+def _int64_indices(indices: Any) -> list[int] | None:
+    """Return sample indices unchanged, refusing values int64 cannot represent."""
+    if indices is None:
+        return None
+    array = np.asarray(indices)
+    if array.size == 0:
+        return []  # Absent indices arrive as an empty array with NumPy's default float dtype.
+    if array.dtype.kind not in "iu" or int(array.max()) > np.iinfo(np.int64).max:
+        raise ValueError("sample indices must have an integer dtype and fit signed int64")
+    return [int(value) for value in array.ravel()]
+
+
+def prediction_records_to_table(records: list[dict[str, Any]], *, preserve_axes: bool = False) -> pa.Table:
+    """Convert a list of record dicts to a PyArrow Table.
+
+    Args:
+        records: Prediction records with NumPy arrays.
+        preserve_axes: Record the exact ``y_true``/``y_pred`` shapes, including
+            vectors and single-column matrices, and store ``sample_indices`` as
+            int64. The default keeps the historical flat single-target layout
+            and int32 indices.
+
+    Returns:
+        One row per record.
+
+    Raises:
+        ValueError: If ``preserve_axes`` is set and sample indices are not
+            integers representable as int64.
+    """
     columns: dict[str, list] = {field.name: [] for field in LABEL_PREDICTION_SCHEMA}
     has_labels = False
 
@@ -108,13 +135,15 @@ def prediction_records_to_table(records: list[dict[str, Any]]) -> pa.Table:
         weights = rec.get("weights")
 
         for field, values in (("y_true", y_true), ("y_pred", y_pred)):
-            encoded = encode_target_labels(values) if classification_task(rec.get("task_type")) else None
+            encoded = encode_target_labels(values, preserve_axes=preserve_axes) if classification_task(rec.get("task_type")) else None
+            # Retain historical flat single-target reads; multi-output
+            # targets require explicit axes to keep samples distinguishable.
+            shape = list(np.shape(values)) if values is not None else None
+            if not preserve_axes and shape is not None and (len(shape) < 2 or shape[1] <= 1):
+                shape = None
             columns[f"{field}_labels"].append(encoded)
             has_labels = has_labels or encoded is not None
             columns[field].append(None if encoded is not None else _arr_to_list(values))
-            # Retain historical flat single-target reads; multi-output
-            # targets require explicit axes to keep samples distinguishable.
-            shape = list(np.shape(values)) if values is not None and np.ndim(values) > 1 and np.shape(values)[1] > 1 else None
             columns[f"{field}_shape"].append(shape)
         columns["y_proba"].append(_arr_to_list(y_proba))
         columns["y_proba_shape"].append(_shape_to_list(y_proba))
@@ -122,7 +151,7 @@ def prediction_records_to_table(records: list[dict[str, Any]]) -> pa.Table:
         columns["X_shape"].append(_shape_to_list(X))
         columns["spectra"].append(_arr_to_list(spectra))
         columns["spectra_shape"].append(_shape_to_list(spectra))
-        columns["sample_indices"].append(_arr_to_list(sample_indices, dtype="int"))
+        columns["sample_indices"].append(_int64_indices(sample_indices) if preserve_axes else _arr_to_list(sample_indices, dtype="int"))
         columns["weights"].append(_arr_to_list(weights))
 
         # Serialize per-sample metadata as JSON string
@@ -139,5 +168,7 @@ def prediction_records_to_table(records: list[dict[str, Any]]) -> pa.Table:
             columns["result_metadata"].append(None)
 
     schema = LABEL_PREDICTION_SCHEMA if has_labels else PREDICTION_SCHEMA
+    if preserve_axes:
+        schema = schema.set(schema.get_field_index("sample_indices"), pa.field("sample_indices", pa.list_(pa.int64())))
     arrays = [pa.array(columns[field.name], type=field.type) for field in schema]
     return pa.table(arrays, schema=schema)

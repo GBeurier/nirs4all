@@ -16,15 +16,15 @@ def classification_task(task_type: Any) -> bool:
     return isinstance(task_type, str) and task_type in {"classification", "binary_classification", "multiclass_classification"}
 
 
-def encode_target_labels(values: np.ndarray | None) -> str | None:
+def encode_target_labels(values: np.ndarray | None, *, preserve_axes: bool = False) -> str | None:
     """Encode homogeneous string/int64 labels without floating-point conversion."""
     if values is None:
         return None
     array = np.asarray(values)
     if array.dtype.kind == "f":
         return None  # Preserve existing numeric classification storage.
-    if array.ndim not in (1, 2) or array.size > 16_777_216:
-        raise ValueError("classification label arrays must be bounded vectors or matrices")
+    if array.ndim not in (1, 2):
+        raise ValueError("classification label arrays must be vectors or matrices")
     labels = [value.item() if isinstance(value, np.generic) else value for value in array.ravel()]
     if array.dtype.kind == "U" or labels and all(type(value) is str for value in labels):
         label_type = "str"
@@ -37,7 +37,7 @@ def encode_target_labels(values: np.ndarray | None) -> str | None:
     vocabulary = sorted(set(labels))
     positions = {label: index for index, label in enumerate(vocabulary)}
     # Retain historical flat mono-y reads, including an input column vector.
-    shape = [len(array)] if array.ndim == 2 and array.shape[1] == 1 else list(array.shape)
+    shape = [len(array)] if not preserve_axes and array.ndim == 2 and array.shape[1] == 1 else list(array.shape)
     return json.dumps({"schema_version": 1, "label_type": label_type, "vocabulary": vocabulary,
                        "indices": [positions[label] for label in labels], "shape": shape},
                       ensure_ascii=True, separators=(",", ":"))
@@ -78,10 +78,10 @@ def decode_target_array(row: dict[str, Any], field: str) -> np.ndarray | None:
         raise ValueError("classification vocabulary integer exceeds int64")
     if vocabulary != sorted(set(vocabulary)):
         raise ValueError("classification vocabulary must be sorted and unique")
-    if not isinstance(shape, list) or len(shape) not in (1, 2) or any(type(size) is not int or not 0 <= size <= 16_777_216 for size in shape):
+    if not isinstance(shape, list) or len(shape) not in (1, 2) or any(type(size) is not int or size < 0 for size in shape):
         raise ValueError("invalid classification label shape")
     count = shape[0] if len(shape) == 1 else shape[0] * shape[1]
-    if count > 16_777_216 or not isinstance(indices, list) or len(indices) != count:
+    if not isinstance(indices, list) or len(indices) != count:
         raise ValueError("classification label shape or size differs from its indices")
     if any(type(index) is not int or not 0 <= index < len(vocabulary) for index in indices):
         raise ValueError("classification label index outside vocabulary")
