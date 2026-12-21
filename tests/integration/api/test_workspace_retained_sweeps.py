@@ -70,8 +70,8 @@ def test_retained_sweep_publishes_all_candidates_and_replays_only_winner(tmp_pat
 
             with pytest.raises(ValueError, match="no retained workspace REFIT"):
                 nirs4all.predict(model=loser, data=x[30:], trust_host_state=True)
-            with pytest.raises(ValueError, match="trust_host_state"):
-                nirs4all.predict(model=sdk_final, data=x[30:])
+            live = nirs4all.predict(model=sdk_final, data=x[30:])
+            np.testing.assert_allclose(live.y_pred.ravel(), np.ravel(sdk_final["y_pred"]), rtol=0, atol=1e-8)
 
         assert len(rows) == len(original) == row_count
         variants = {row["variant_id"] for row in rows}
@@ -98,3 +98,7 @@ def test_retained_sweep_publishes_all_candidates_and_replays_only_winner(tmp_pat
         )
         assert prediction.sample_ids == sample_ids
         np.testing.assert_allclose(prediction.y_pred.ravel(), final["y_pred"][::-1], rtol=0, atol=1e-8)
+
+    with patch("joblib.load", side_effect=AssertionError("cold replay must require explicit trust")):
+        with pytest.raises(ValueError, match="trust_host_state"):
+            nirs4all.predict(model=sdk_final, data=x[30:])
