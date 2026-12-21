@@ -242,3 +242,21 @@ def test_regression_refuses_nonfinite_values(invalid):
 
     with pytest.raises((ValueError, N4MError)):
         n4a.regression_diagnostics([1, 2], [1, invalid])
+
+
+def test_multioutput_classification_pools_only_aligned_hard_labels():
+    truth = [["a", "b"], ["b", "b"], ["a", "b"]]
+    labels = [["a", "b"], ["a", "a"], ["a", "b"]]
+    report = n4a.classification_diagnostics(truth, labels)
+    assert report["accuracy"] == pytest.approx(4 / 6)
+    assert report["balanced_accuracy"] == pytest.approx((2 / 2 + 2 / 4) / 2)
+    assert "roc_auc" not in report
+    score, _ = n4a.validation_diagnostics(
+        [{"truth": truth, "predicted": labels, "sample_ids": [13, 8, 2]}],
+        task="classification", metric="balanced_accuracy",
+    )
+    assert score == report["balanced_accuracy"]
+    with pytest.raises(ValueError, match="one class label"):
+        n4a.classification_diagnostics(truth, [[1, 0], [1, 0], [1, 0]], prediction_kind="probabilities")
+    with pytest.raises(ValueError, match="one class label"):
+        n4a.classification_diagnostics(truth, [["a", "a", "b"]] * 3)

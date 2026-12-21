@@ -116,8 +116,9 @@ def classification_diagnostics(
 ) -> dict[str, float]:
     """Evaluate aligned labels, class probabilities or a binary decision score.
 
-    Supply the class order in ``class_labels``
-    when it differs from sorted observed labels or a class is unobserved.
+    Equal-shape hard-label matrices pool independent target cells using a
+    shared label vocabulary. Score columns require one observed target.
+    Supply the class order in ``class_labels`` when it differs from sorted observed labels or a class is unobserved.
     A single score column addresses the second of two classes. Raw scores
     supply AUC only. Probability decisions use DAG-ML's first maximum rule.
     Use ``decisions_only`` for a report without rank or log-loss calculations.
@@ -127,9 +128,13 @@ def classification_diagnostics(
     import numpy as np
     from n4m import roles
 
-    truth = _labels(_matrix(y_true, "y_true", labels=True))
+    targets = _matrix(y_true, "y_true", labels=True)
     predictions = _matrix(y_pred, "y_pred", labels=prediction_kind == "labels")
-    _check_rows(truth, predictions)
+    _check_rows(targets, predictions)
+    if prediction_kind == "labels" and targets.shape == predictions.shape and targets.shape[1] > 1:
+        targets = targets.reshape(-1, 1)
+        predictions = predictions.reshape(-1, 1)
+    truth = _labels(targets)
     if class_labels is not None:
         labels = _labels(_matrix(class_labels, "class_labels", labels=True))
         positions = {label: i for i, label in enumerate(labels)}
@@ -146,7 +151,13 @@ def classification_diagnostics(
         truth = encode(truth)
     scores = {}
     if prediction_kind == "labels":
-        guesses = _labels(predictions)
+        try:
+            guesses = _labels(predictions)
+        except ValueError as exc:
+            if predictions.shape[1] == 1 and predictions.dtype.kind == "f" and np.isfinite(predictions).all():
+                domain = "multiclass" if np.unique(truth).size > 2 else "binary"
+                raise ValueError(f"Classification metrics can't handle a mix of {domain} and continuous targets. {exc}") from exc
+            raise
         if class_labels is None:
             truth, guesses = _encode(truth, guesses)
         else:
