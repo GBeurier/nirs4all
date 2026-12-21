@@ -30,7 +30,7 @@ def describe_run(
                     "repetition": data.repetition_column, "aggregate": data.aggregate_column,
                     "aggregate_method": data.aggregate_method, "aggregate_exclude_outliers": data.aggregate_exclude_outliers},
         "provenance": {key: metadata[key] for key in (
-            "execution_profile", "evaluation", "execution_lane", "refit_enabled", "fold_file_holdout",
+            "execution_profile", "evaluation", "execution_lane", "refit_enabled", "fold_file_holdout", "output_role",
             "relation_replay_manifest", "relation_materialization_manifest", "retrain_lineage", "tuning_profile",
         ) if key in metadata},
     }

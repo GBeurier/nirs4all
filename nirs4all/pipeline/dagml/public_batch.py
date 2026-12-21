@@ -103,6 +103,8 @@ class DagMLBatchResult(RunResult):
 
     _dagml_selection_decision: dict[str, Any]
     _dagml_selected_run: RunResult
+    _dagml_checkpoint_score_sets: list[dict[str, Any] | None]
+    unranked: bool = False
 
     def __init__(self, results: list[RunResult]) -> None:
         self._batch_results = tuple(results)
@@ -133,12 +135,16 @@ class DagMLBatchResult(RunResult):
     @property
     def cv_best(self) -> dict[str, Any]:
         """Use the core's CV winner when this batch is a generated campaign."""
+        if self.unranked:
+            return {}
         selected = getattr(self, "_dagml_selected_run", None)
         return selected.cv_best if selected is not None else super().cv_best
 
     @property
     def best_final(self) -> dict[str, Any]:
         """Never rerank generated refits on their held-out test scores."""
+        if self.unranked:
+            return {}
         selected: RunResult | None = getattr(self, "_dagml_selected_run", None)
         if selected is not None:
             return selected.best_final
@@ -151,6 +157,8 @@ class DagMLBatchResult(RunResult):
         return super().best_final
 
     def _source_run(self, source: dict[str, Any] | None, chain_id: str | None = None) -> RunResult:
+        if self.unranked and source is None and chain_id is None:
+            raise ValueError("Independent outputs require an explicit source or retained chain_id")
         selected = self.best if source is None else source
         identifier = selected.get("id") or selected.get("prediction_id")
         if chain_id is not None:
@@ -161,6 +169,8 @@ class DagMLBatchResult(RunResult):
             raise ValueError("Cannot identify the source run for this batch export")
         if len(matches) != 1:
             raise ValueError("Batch export must identify exactly one source run")
+        if any(info.get("output_role") == "checkpoint" for info in matches[0].per_dataset.values()):
+            raise ValueError("An intermediate checkpoint has no exportable REFIT")
         return matches[0]
 
     def export(
@@ -177,6 +187,8 @@ class DagMLBatchResult(RunResult):
                 chain_id,
                 compatibility=compatibility,
             )
+        if chain_id is not None and selected._workspace_path is not None:
+            return selected.export(output_path, format, source=source, chain_id=chain_id, compatibility=compatibility)
         _validate_leaf_export_selection(selected, source, chain_id)
         return selected.export(output_path, format, compatibility=compatibility)
 
@@ -219,9 +231,15 @@ def run_dagml_public(pipeline: Any, dataset: Any, **options: Any) -> RunResult:
         from nirs4all.pipeline.config.component_serialization import deserialize_component
 
         from .dataset import _materialize_dataset
+        from .independent_outputs import independent_outputs, run_outputs
+        from .run_backend import _normalize_public_pipeline_input
         from .sequential_models import sequential_model_pipelines, share_model_folds
 
-        successive = sequential_model_pipelines(deserialize_component(single_pipeline))
+        runtime = deserialize_component(_normalize_public_pipeline_input(single_pipeline))
+        outputs = independent_outputs(runtime)
+        if outputs:
+            return run_outputs(outputs, single_dataset, child_options)
+        successive = sequential_model_pipelines(runtime)
         if successive is None:
             return run_via_dagml(single_pipeline, single_dataset, **child_options)
         spectro = _materialize_dataset(single_dataset)

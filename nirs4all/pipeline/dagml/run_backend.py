@@ -38,7 +38,6 @@ from nirs4all.data.predictions import Predictions
 from .dataset import _DATASET_TRANSPORT_PREPARED, _dataset_inputs, _materialize_dataset, _reloadable_path
 from .detect import (
     _detect_all_branches_metamodel,
-    _detect_branch_only_model_comparison,
     _detect_by_source_auto_models,
     _detect_by_source_branch,
     _detect_by_source_concat_shared_preproc,
@@ -111,6 +110,8 @@ from .steps import _expand_operator_generators, _is_split_step
 
 if TYPE_CHECKING:
     from nirs4all.pipeline.config.pipeline_config import PipelineConfigs
+
+    from .independent_outputs import Output
 
 
 def _default_dagml_cli() -> Path:
@@ -355,14 +356,13 @@ def run_via_dagml(
     save_artifacts: bool | None = None,
     report_naming: str = "nirs",
     resolved_config_name: str | None = None,
+    output: Output | None = None,
 ) -> RunResult:
     """Execute a general pipeline and project its scored results.
 
     The Rust in-process/CLI runtime is chosen by the execution router. The
-    public API supplies save_artifacts=True by default: persist captured models
-    under workspace/native_results and exact predictions in WorkspaceStore.
-    Existing Core projects instead receive the linked DAG training artifacts
-    directly for supported Methods multimodal regression campaigns.
+    public API supplies save_artifacts=True by default. Core receives the
+    experiment, exact predictions and supported fitted model together.
     False omits fitted model persistence; an explicitly requested workspace or
     project still receives metadata/arrays. None is the internal direct-call
     memory-only mode. An explicit results_path
@@ -641,6 +641,9 @@ def run_via_dagml(
         from .methods_multimodal import MethodsMultimodalRunResult
 
         methods_multimodal = isinstance(result, MethodsMultimodalRunResult)
+        if output is not None:
+            output.describe(result)
+            pipeline = output.steps
         if generated_view_store is None and not methods_multimodal:
             _attach_export_spec(result, pipeline, dataset, name, random_state)
         if target_missing is not None:
@@ -1204,62 +1207,6 @@ def _dispatch_run(
             cli, venv_python or sys.executable, base_dir / "checkpoint_merge",
             metric, task_type, host_pickle, config_name, random_state, refit,
         )
-    comparison = _detect_branch_only_model_comparison(pipeline)
-    if comparison is not None:
-        if _is_repetition_dataset(spectro):
-            raise DagMlUnsupported("branch-only model comparison on repetition datasets requires grouped folds")
-        from .sequential_models import sequential_model_pipelines, share_model_folds
-
-        prefix, branches, branch_names = comparison
-        predictions = Predictions()
-        checkpoints: list[list[Any]] = []
-        branch_indices: list[int] = []
-        for index, body in enumerate(branches):
-            steps = [*prefix, *body]
-            children = sequential_model_pipelines(steps) or [steps]
-            checkpoints.extend(children)
-            branch_indices.extend([index] * len(children))
-
-        # Build a common FoldSet once. All candidate scores then refer to
-        # the same rows, including when a splitter has mutable random state.
-        branch_results: list[RunResult] = []
-        for candidate, steps in enumerate(share_model_folds(checkpoints, spectro)):
-            index = branch_indices[candidate]
-            branch_name = branch_names[index]
-            branch_result = _dispatch_run(
-                steps, spectro, base_dir / f"branch_{index}_{candidate}", dataset_arg,
-                host_pickle, cli, venv_python, name=name, random_state=random_state,
-                save_charts=save_charts, plots_visible=plots_visible,
-                resolved_config_name=config_name,
-                refit=refit,
-            )
-            branch_results.append(branch_result)
-            for row in branch_result.predictions.filter_predictions(load_arrays=True):
-                row["branch_id"] = index
-                row["branch_name"] = branch_name
-                predictions.extend_from_list([row])
-        result = RunResult(predictions=predictions, per_dataset={spectro.name: {"engine": "dag-ml", "refit_enabled": refit}})
-        record_execution_lane(result, merge_lane_records([result_lane_record(branch) for branch in branch_results]))
-        import dag_ml
-
-        candidates = []
-        for candidate, branch_result in enumerate(branch_results):
-            score_row = branch_result.cv_best
-            score = score_row.get("val_score") if score_row else None
-            if score is not None:
-                candidates.append({"candidate_id": str(candidate), "metrics": {metric: float(score)}})
-        decision = dag_ml.select_candidate(
-            {"id": "select:branch_export", "metric": {"name": metric, "objective": _metric_objective(metric)}},
-            candidates,
-        ) if len(candidates) == len(branch_results) else None
-        if decision is not None:
-            selected = int(decision["selected_candidate_id"])
-            selected_branch = branch_names[branch_indices[selected]]
-            replay_source = branch_results[selected]
-            result._dagml_score_set = replay_source._dagml_score_set  # noqa: SLF001 - native result persistence contract
-            result._dagml_refit_artifacts = replay_source._dagml_refit_artifacts  # noqa: SLF001
-            result.per_dataset[spectro.name]["selected_branch"] = selected_branch
-        return result
     source_auto = _detect_by_source_auto_models(pipeline, spectro.features_sources())
     if source_auto is not None and not any(_is_split_step(step) for step in pipeline):
         if _is_repetition_dataset(spectro):
