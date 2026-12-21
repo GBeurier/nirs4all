@@ -22,6 +22,8 @@ def load_general_workspace_chain(workspace_path: str | Path, chain_id: str) -> d
     from nirs4all.pipeline.storage.store_schema import SCHEMA_VERSION
 
     root = Path(workspace_path)
+    if (root / "catalog.sqlite").exists():
+        raise ValueError("Native workspace replay requires an intact Core selection and trust_host_state=True")
     database = root / "store.sqlite"
     if not database.is_file():
         return None

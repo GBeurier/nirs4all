@@ -72,6 +72,9 @@ def test_composite_refit_publishes_scores_and_replays_from_moved_workspace(
         run_id = dataset["run_id"]
         public_rows = result.predictions.to_dicts(load_arrays=True)
         public_reports = result.to_rt_result().reports
+        if stack:
+            with patch("joblib.load", side_effect=AssertionError("stack hydrated before refusal")), pytest.raises(ValueError, match="prediction only"):
+                nirs4all.retrain(result.best, (x, y), engine="dag-ml", trust_host_state=True)
 
     permutation = np.random.default_rng(2026).permutation(np.arange(48, 64))
     backup = tmp_path / "backup"

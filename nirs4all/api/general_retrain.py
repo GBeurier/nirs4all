@@ -37,11 +37,12 @@ def captured_training_spec(
                 raise ValueError("Selected prediction has no retained workspace REFIT")
             if trust_host_state is not True:
                 raise ValueError("Retraining a Python workspace selection requires trust_host_state=True")
-            with verified_host_refit(Path(workspace), chain_id, source) as archive:
-                loaded = load_general_archive(archive)
+            with verified_host_refit(Path(workspace), chain_id, source, retrain=True) as (archive, fingerprint, locator):
+                loaded = load_general_archive(archive, expected_archive_fingerprint=fingerprint)
             estimator, target_transform = _training_components(loaded, mode)
             identity = {
                 "source_kind": "workspace_chain", "source_chain_id": chain_id,
+                "source_workspace_id": locator["workspace_id"], "source_run_sha256": locator["sha256"],
                 "source_artifact_fingerprint": loaded["archive_fingerprint"],
                 "source_integrity_verified": loaded["artifact_integrity_verified"],
             }

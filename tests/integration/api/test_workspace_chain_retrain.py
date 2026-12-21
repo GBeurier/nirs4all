@@ -64,6 +64,11 @@ def test_selected_workspace_row_retrains_only_the_intended_state(
             nirs4all.retrain({**selected, "trust_host_state": True}, new_data, **retrain_args)
         with pytest.raises(ValueError, match="trust_host_state"):
             nirs4all.predict(selected, held_out, engine="dag-ml")
+        incomplete = {key: selected[key] for key in ("workspace_path", "chain_id")}
+        with pytest.raises(ValueError, match="trust_host_state"):
+            nirs4all.retrain(incomplete, new_data, **retrain_args)
+        with pytest.raises(ValueError, match="trust_host_state"):
+            nirs4all.predict(incomplete, held_out, engine="dag-ml")
         metadata = selected["result_metadata"]
         forged = {**selected, "result_metadata": {
             **metadata, "workspace_run": {**metadata["workspace_run"], "sha256": "0" * 64},
@@ -105,6 +110,9 @@ def test_selected_workspace_row_retrains_only_the_intended_state(
             assert lineage["operation"] == "retrain"
             assert lineage["source_kind"] == "workspace_chain"
             assert lineage["source_chain_id"] == entry["run_id"]
+            assert lineage["source_workspace_id"] == catalog["workspace_id"]
+            assert lineage["source_run_sha256"] == entry["sha256"]
+            assert lineage["source_artifact_fingerprint"] == "sha256:" + entry["members"]["host_state"]["sha256"]
             assert lineage["source_integrity_verified"] is True
             assert lineage["mode"] == mode
             assert lineage["learned_state_reused"] is transfer

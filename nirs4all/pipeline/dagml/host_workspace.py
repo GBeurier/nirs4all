@@ -241,7 +241,9 @@ def workspace_selection(source: Any) -> bool:
 
 
 @contextmanager
-def verified_host_refit(path: Path, run_id: str, selection: dict[str, Any] | None = None) -> Iterator[Path]:
+def verified_host_refit(
+    path: Path, run_id: str, selection: dict[str, Any] | None = None, *, retrain: bool = False,
+) -> Iterator[tuple[Path, str, dict[str, str]]]:
     """Expose the inert, installation-bound archive for the duration of a trusted call."""
     from nirs4all_core import native_workspace, open_experiment
 
@@ -260,24 +262,28 @@ def verified_host_refit(path: Path, run_id: str, selection: dict[str, Any] | Non
             raise ValueError("Workspace experiment changed after installation verification")
         if refit.get("codec") != _CODEC or refit.get("controller_version") != __version__:
             raise ValueError("Unsupported Python host REFIT codec or SDK version")
+        locator = {"workspace_id": receipt["workspace_id"], "run_id": run_id, "sha256": entry["sha256"]}
         if selection is not None:
             metadata = selection["result_metadata"]
-            locator = {"workspace_id": receipt["workspace_id"], "run_id": run_id, "sha256": entry["sha256"]}
-            if (metadata["workspace_run"] != locator or selection.get("chain_id") != run_id
+            if (metadata["workspace_run"] != locator or selection.get("fold_id") != "final"
                     or not _is_retained_projection(entry, metadata.get("dagml_projection") or {})):
                 raise ValueError("Selected prediction does not identify this retained workspace REFIT")
         experiment = open_experiment(root)
         if experiment.view["manifest"]["host_refit"] != refit:
             raise ValueError("Workspace experiment host REFIT descriptor mismatch")
         archive = root / "host_state"
-        _check_archive(archive, run_id, _artifact_id(refit["requirement"]["node"], entry["winner_variant_id"]),
-                       replay=experiment.view["manifest"].get("stacking_replay"))
-        yield archive
+        replay = experiment.view["manifest"].get("stacking_replay")
+        if retrain and replay is not None:
+            raise ValueError("A captured stacking REFIT supports prediction only. Train its original recipe for a new stack.")
+        _check_archive(archive, run_id, _artifact_id(refit["requirement"]["node"], entry["winner_variant_id"]), replay=replay)
+        yield archive, "sha256:" + refit["sha256"], locator
 
 
 def predict_host_refit(path: Path, run_id: str, data: Any, *, selection: dict[str, Any] | None = None) -> PredictResult:
     """Replay only after the caller has explicitly trusted this project's Python state."""
-    from nirs4all import predict
+    from .general_archive import predict_general_archive
 
-    with verified_host_refit(path, run_id, selection) as archive:
-        return predict(model=archive, data=data, engine="dag-ml")
+    with verified_host_refit(path, run_id, selection) as (archive, fingerprint, _):
+        prediction = predict_general_archive(archive, data, expected_archive_fingerprint=fingerprint)
+        prediction.metadata.update(chain_id=run_id, workspace_path=str(path), artifact_scope="full_training_refit", cv_artifacts_available=False)
+        return prediction
