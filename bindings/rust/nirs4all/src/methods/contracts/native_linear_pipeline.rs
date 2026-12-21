@@ -1,7 +1,6 @@
 //! Portable request construction for the bounded single-source native linear pipeline.
 //!
-//! Moved from Core's `pipeline_workflow.rs` and the Raw, origin-enabled branch
-//! of `io_training::base_regression_training_request`. Keep the historical IDs,
+//! Shared by canonical IO training and native pipeline requests. Preserve IDs,
 //! policies, ordering and serialization: they are part of the request fingerprint.
 //! IO/Core extract facts; hosts supply catalog-derived controller manifests.
 //! This module neither accesses buffers nor configures a Methods runtime.
@@ -313,10 +312,17 @@ pub(crate) fn lower_native_pipeline(
     {
         return Err("target-bound PLAN, CV and models require a numeric target block".into());
     }
-    let mut base = base_regression_training_request(facts, refit_only)?;
-    if refit_only {
-        base.campaign.split_invocation = None;
-    }
+    let mut base = base_regression_training_request(
+        RegressionData {
+            envelope: &facts.envelope,
+            relations: &facts.relations,
+            feature_set_id: &facts.feature_set_id,
+            source_id: &facts.source_id,
+            target_names: &facts.target_names,
+        },
+        refit_only,
+        json!({"n_components": 1}),
+    )?;
     if let Some(step) = recipe.splitter() {
         if !facts.declared_folds.is_empty() {
             return Err("native splitter conflicts with declared folds".into());
@@ -515,10 +521,37 @@ pub(crate) fn lower_native_pipeline(
     Ok(request)
 }
 
-// Exact Raw/origin-enabled base policy used by the native linear producer.
-fn base_regression_training_request(
-    facts: &NativeLinearPipelineFacts,
+/// Shared inputs borrowed from a native request or an IO package provider.
+pub(crate) struct RegressionData<'a> {
+    pub envelope: &'a ExternalDataPlanEnvelope,
+    pub relations: &'a SampleRelationSet,
+    pub feature_set_id: &'a str,
+    pub source_id: &'a str,
+    pub target_names: &'a [String],
+}
+
+/// DAG-ML owns the assignment. Core retains its published fold identifiers.
+pub(crate) fn canonical_folds(
+    sample_ids: &[dag_ml_core::SampleId],
+) -> Result<dag_ml_core::FoldSet, String> {
+    let mut split = dag_ml_core::KFoldSpec {
+        n_splits: 2,
+        shuffle: false,
+        seed: None,
+    }
+    .split_in_input_order("core:canonical:two-fold", sample_ids)
+    .map_err(|error| error.to_string())?;
+    for (index, fold) in split.folds.iter_mut().enumerate() {
+        fold.fold_id = dag_ml_core::FoldId::new(format!("core.fold.{index}"))
+            .map_err(|error| error.to_string())?;
+    }
+    Ok(split)
+}
+
+pub(crate) fn base_regression_training_request(
+    facts: RegressionData<'_>,
     refit_only: bool,
+    node_params: Value,
 ) -> Result<TrainingRequest, String> {
     let mut sample_ids = Vec::new();
     let mut seen = BTreeSet::new();
@@ -536,13 +569,13 @@ fn base_regression_training_request(
                 "canonical PLS requires unaugmented, included, origin-free samples".to_string(),
             );
         }
-        let sample_id = relation.sample_id.to_string();
-        if !seen.insert(sample_id.clone()) {
+        let sample_id = &relation.sample_id;
+        if !seen.insert(sample_id) {
             return Err(format!(
                 "canonical PLS requires one relation per sample; `{sample_id}` is duplicated"
             ));
         }
-        sample_ids.push(sample_id);
+        sample_ids.push(sample_id.clone());
     }
     if !refit_only && sample_ids.len() < 4 {
         return Err(format!(
@@ -550,14 +583,7 @@ fn base_regression_training_request(
             sample_ids.len()
         ));
     }
-    let validation_0 = sample_ids.iter().step_by(2).cloned().collect::<Vec<_>>();
-    let training_0 = sample_ids
-        .iter()
-        .skip(1)
-        .step_by(2)
-        .cloned()
-        .collect::<Vec<_>>();
-    let envelope = &facts.envelope;
+    let envelope = facts.envelope;
     let relation_fingerprint = envelope
         .relation_fingerprint
         .clone()
@@ -592,7 +618,6 @@ fn base_regression_training_request(
                 .map_err(|e| e.to_string())?,
         ]
     };
-    let node_params = serde_json::json!({"n_components": 1});
     let graph: GraphSpec = serde_json::from_value(serde_json::json!({
         "id": "core-canonical-raw-pls",
         "interface": {
@@ -616,16 +641,29 @@ fn base_regression_training_request(
         "metadata": {}
     }))
     .map_err(|error| error.to_string())?;
+    let leakage = json!({
+        "split_unit": "sample",
+        "forbid_origin_cross_fold": true,
+        "allow_observation_split_with_shared_target": false,
+        "require_group_ids": false,
+        "unsafe_flags": []
+    });
+    let split_invocation = if refit_only {
+        Value::Null
+    } else {
+        let folds = canonical_folds(&sample_ids)?;
+        json!({
+            "id": folds.id,
+            "controller_id": null,
+            "leakage_policy": leakage,
+            "params": {"kind": "precomputed"},
+            "fold_set": folds
+        })
+    };
     let campaign = serde_json::from_value(serde_json::json!({
         "id": "campaign:core:canonical-raw-pls",
         "root_seed": 91,
-        "leakage_policy": {
-            "split_unit": "sample",
-            "forbid_origin_cross_fold": true,
-            "allow_observation_split_with_shared_target": false,
-            "require_group_ids": false,
-            "unsafe_flags": []
-        },
+        "leakage_policy": leakage,
         "aggregation_policy": {
             "aggregation_level": "sample",
             "method": "mean",
@@ -635,27 +673,7 @@ fn base_regression_training_request(
             "store_raw_predictions": true,
             "store_aggregated_predictions": true
         },
-        "split_invocation": {
-            "id": "core:canonical:two-fold",
-            "controller_id": null,
-            "leakage_policy": {
-                "split_unit": "sample",
-                "forbid_origin_cross_fold": true,
-                "allow_observation_split_with_shared_target": false,
-                "require_group_ids": false,
-                "unsafe_flags": []
-            },
-            "params": {"kind": "precomputed"},
-            "fold_set": {
-                "id": "core:canonical:two-fold",
-                "sample_ids": sample_ids,
-                "folds": [
-                    {"fold_id": "core.fold.0", "train_sample_ids": training_0, "validation_sample_ids": validation_0},
-                    {"fold_id": "core.fold.1", "train_sample_ids": validation_0, "validation_sample_ids": training_0}
-                ],
-                "sample_groups": {}
-            }
-        },
+        "split_invocation": split_invocation,
         "generation": {"strategy": "none", "dimensions": [], "max_variants": 1},
         "shape_plans": {
             "model:pls": {
@@ -698,7 +716,7 @@ fn base_regression_training_request(
         "artifact_policy": "serializable"
     }]))
     .map_err(|error| error.to_string())?;
-    let target_names = facts.target_names.clone();
+    let target_names = facts.target_names;
     let target_units = vec![None::<String>; target_names.len()];
     let class_labels = vec![Vec::<String>::new(); target_names.len()];
     let options = serde_json::from_value(serde_json::json!({

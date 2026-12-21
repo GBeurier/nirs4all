@@ -292,14 +292,13 @@ fn bounded_workflow_config(package: &Value) -> Result<Value, String> {
     {
         return Err(unsupported());
     }
-    let even: Vec<_> = ids.iter().step_by(2).cloned().collect();
-    let odd: Vec<_> = ids.iter().skip(1).step_by(2).cloned().collect();
-    if folds["id"] != "core:canonical:two-fold"
-        || split["id"] != "core:canonical:two-fold"
-        || folds["folds"]
-            != json!([
-            {"fold_id": "core.fold.0", "train_sample_ids": odd, "validation_sample_ids": even, "metadata": {}},
-            {"fold_id": "core.fold.1", "train_sample_ids": even, "validation_sample_ids": odd, "metadata": {}}])
+    let sample_ids: Vec<dag_ml_core::SampleId> =
+        serde_json::from_value(folds["sample_ids"].clone()).map_err(|_| unsupported())?;
+    let expected =
+        crate::methods_contracts::canonical_folds(&sample_ids).map_err(|_| unsupported())?;
+    if folds["id"] != expected.id
+        || split["id"] != expected.id
+        || folds["folds"] != json!(expected.folds)
     {
         return Err(unsupported());
     }
