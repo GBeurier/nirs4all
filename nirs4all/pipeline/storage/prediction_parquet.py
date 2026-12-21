@@ -1,0 +1,143 @@
+"""Encode portable prediction records without opening a workspace."""
+
+from __future__ import annotations
+
+import json
+import re
+from typing import Any
+
+import numpy as np
+import pyarrow as pa
+
+from nirs4all.data._predictions.target_codec import classification_task, encode_target_labels
+
+# Shared Arrow schema for all Parquet files
+PREDICTION_SCHEMA = pa.schema(
+    [
+        ("prediction_id", pa.utf8()),
+        ("dataset_name", pa.utf8()),
+        ("model_name", pa.utf8()),
+        ("fold_id", pa.utf8()),
+        ("partition", pa.utf8()),
+        ("metric", pa.utf8()),
+        ("val_score", pa.float64()),
+        ("task_type", pa.utf8()),
+        ("y_true", pa.list_(pa.float64())),
+        ("y_true_shape", pa.list_(pa.int32())),
+        ("y_pred", pa.list_(pa.float64())),
+        ("y_pred_shape", pa.list_(pa.int32())),
+        ("y_proba", pa.list_(pa.float64())),
+        ("y_proba_shape", pa.list_(pa.int32())),
+        ("X", pa.list_(pa.float64())),
+        ("X_shape", pa.list_(pa.int32())),
+        ("spectra", pa.list_(pa.float64())),
+        ("spectra_shape", pa.list_(pa.int32())),
+        ("sample_indices", pa.list_(pa.int32())),
+        ("weights", pa.list_(pa.float64())),
+        ("sample_metadata", pa.utf8()),
+        ("result_metadata", pa.utf8()),
+    ]
+)
+
+LABEL_PREDICTION_SCHEMA = PREDICTION_SCHEMA.append(pa.field("y_true_labels", pa.utf8())).append(pa.field("y_pred_labels", pa.utf8()))
+
+
+_UNSAFE_FILENAME_RE = re.compile(r'[/\\:*?"<>|\s.]+')
+
+
+def prediction_parquet_filename(dataset_name: str) -> str:
+    """Return a portable, collision-prone Parquet member name for a dataset.
+
+    Replaces any character that is invalid in filenames on Windows/Linux
+    (slashes, colons, wildcards, spaces, etc.) with underscores.  Strips
+    leading/trailing underscores to avoid hidden files or empty stems.
+    """
+    sanitized = _UNSAFE_FILENAME_RE.sub("_", dataset_name)
+    return f"{sanitized.strip('_') or 'unnamed'}.parquet"
+
+
+def _arr_to_list(arr: np.ndarray | None, dtype: str = "float") -> list | None:
+    """Convert a numpy array to a Python list for Arrow storage."""
+    if arr is None:
+        return None
+    flat = arr.flatten()
+    if dtype == "int":
+        return [int(value) for value in flat.astype(np.int32)]
+    return [float(value) for value in flat.astype(np.float64)]
+
+
+def _json_default(obj: Any) -> Any:
+    """Handle numpy scalars for json.dumps."""
+    if isinstance(obj, (np.integer,)):
+        return int(obj)
+    if isinstance(obj, (np.floating,)):
+        return float(obj)
+    if isinstance(obj, np.ndarray):
+        return obj.tolist()
+    raise TypeError(f"Object of type {type(obj).__name__} is not JSON serializable")
+
+
+def _shape_to_list(arr: np.ndarray | None) -> list[int] | None:
+    """Return the shape of an array as a list of ints, or None."""
+    if arr is None:
+        return None
+    return list(arr.shape)
+
+
+def prediction_records_to_table(records: list[dict[str, Any]]) -> pa.Table:
+    """Convert a list of record dicts to a PyArrow Table."""
+    columns: dict[str, list] = {field.name: [] for field in LABEL_PREDICTION_SCHEMA}
+    has_labels = False
+
+    for rec in records:
+        columns["prediction_id"].append(rec["prediction_id"])
+        columns["dataset_name"].append(rec["dataset_name"])
+        columns["model_name"].append(rec.get("model_name", ""))
+        columns["fold_id"].append(rec.get("fold_id", ""))
+        columns["partition"].append(rec.get("partition", ""))
+        columns["metric"].append(rec.get("metric", ""))
+        columns["val_score"].append(rec.get("val_score"))
+        columns["task_type"].append(rec.get("task_type", ""))
+
+        y_true = rec.get("y_true")
+        y_pred = rec.get("y_pred")
+        y_proba = rec.get("y_proba")
+        X = rec.get("X")
+        spectra = rec.get("spectra")
+        sample_indices = rec.get("sample_indices")
+        weights = rec.get("weights")
+
+        for field, values in (("y_true", y_true), ("y_pred", y_pred)):
+            encoded = encode_target_labels(values) if classification_task(rec.get("task_type")) else None
+            columns[f"{field}_labels"].append(encoded)
+            has_labels = has_labels or encoded is not None
+            columns[field].append(None if encoded is not None else _arr_to_list(values))
+            # Retain historical flat single-target reads; multi-output
+            # targets require explicit axes to keep samples distinguishable.
+            shape = list(np.shape(values)) if values is not None and np.ndim(values) > 1 and np.shape(values)[1] > 1 else None
+            columns[f"{field}_shape"].append(shape)
+        columns["y_proba"].append(_arr_to_list(y_proba))
+        columns["y_proba_shape"].append(_shape_to_list(y_proba))
+        columns["X"].append(_arr_to_list(X))
+        columns["X_shape"].append(_shape_to_list(X))
+        columns["spectra"].append(_arr_to_list(spectra))
+        columns["spectra_shape"].append(_shape_to_list(spectra))
+        columns["sample_indices"].append(_arr_to_list(sample_indices, dtype="int"))
+        columns["weights"].append(_arr_to_list(weights))
+
+        # Serialize per-sample metadata as JSON string
+        metadata = rec.get("sample_metadata")
+        if metadata:
+            columns["sample_metadata"].append(json.dumps(metadata, default=_json_default))
+        else:
+            columns["sample_metadata"].append(None)
+
+        result_metadata = rec.get("result_metadata")
+        if result_metadata:
+            columns["result_metadata"].append(json.dumps(result_metadata, default=_json_default))
+        else:
+            columns["result_metadata"].append(None)
+
+    schema = LABEL_PREDICTION_SCHEMA if has_labels else PREDICTION_SCHEMA
+    arrays = [pa.array(columns[field.name], type=field.type) for field in schema]
+    return pa.table(arrays, schema=schema)

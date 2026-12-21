@@ -32,7 +32,6 @@ import gc
 import json
 import logging
 import os
-import re
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -43,7 +42,14 @@ import polars as pl
 import pyarrow as pa
 import pyarrow.parquet as pq
 
-from nirs4all.data._predictions.target_codec import classification_task, decode_target_array, encode_target_labels
+from nirs4all.data._predictions.target_codec import decode_target_array
+
+from .prediction_parquet import (
+    LABEL_PREDICTION_SCHEMA,
+    PREDICTION_SCHEMA,
+    prediction_parquet_filename,
+    prediction_records_to_table,
+)
 
 try:  # POSIX advisory locking
     import fcntl
@@ -83,49 +89,6 @@ _WINDOWS_REPLACE_RETRIES = 12
 _WINDOWS_REPLACE_INITIAL_DELAY_S = 0.01
 
 # Characters invalid in filenames across platforms
-_UNSAFE_FILENAME_RE = re.compile(r'[/\\:*?"<>|\s.]+')
-
-
-def _sanitize_dataset_filename(dataset_name: str) -> str:
-    """Convert a dataset name to a safe filename (without extension).
-
-    Replaces any character that is invalid in filenames on Windows/Linux
-    (slashes, colons, wildcards, spaces, etc.) with underscores.  Strips
-    leading/trailing underscores to avoid hidden files or empty stems.
-    """
-    sanitized = _UNSAFE_FILENAME_RE.sub("_", dataset_name)
-    return sanitized.strip("_") or "unnamed"
-
-
-def _arr_to_list(arr: np.ndarray | None, dtype: str = "float") -> list | None:
-    """Convert a numpy array to a Python list for Arrow storage."""
-    if arr is None:
-        return None
-    flat = arr.flatten()
-    if dtype == "int":
-        return [int(value) for value in flat.astype(np.int32)]
-    return [float(value) for value in flat.astype(np.float64)]
-
-
-
-def _json_default(obj: Any) -> Any:
-    """Handle numpy scalars for json.dumps."""
-    if isinstance(obj, (np.integer,)):
-        return int(obj)
-    if isinstance(obj, (np.floating,)):
-        return float(obj)
-    if isinstance(obj, np.ndarray):
-        return obj.tolist()
-    raise TypeError(f"Object of type {type(obj).__name__} is not JSON serializable")
-
-
-def _shape_to_list(arr: np.ndarray | None) -> list[int] | None:
-    """Return the shape of an array as a list of ints, or None."""
-    if arr is None:
-        return None
-    return list(arr.shape)
-
-
 def _unique_metadata_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     """Reject duplicate keys at any depth before migration can lose a value."""
     obj = dict(pairs)
@@ -192,37 +155,6 @@ def _atomic_replace_with_windows_retry(tmp: Path, path: Path) -> None:
             delay = min(delay * 2, 0.25)
 
 
-# Shared Arrow schema for all Parquet files
-_PARQUET_SCHEMA = pa.schema(
-    [
-        ("prediction_id", pa.utf8()),
-        ("dataset_name", pa.utf8()),
-        ("model_name", pa.utf8()),
-        ("fold_id", pa.utf8()),
-        ("partition", pa.utf8()),
-        ("metric", pa.utf8()),
-        ("val_score", pa.float64()),
-        ("task_type", pa.utf8()),
-        ("y_true", pa.list_(pa.float64())),
-        ("y_true_shape", pa.list_(pa.int32())),
-        ("y_pred", pa.list_(pa.float64())),
-        ("y_pred_shape", pa.list_(pa.int32())),
-        ("y_proba", pa.list_(pa.float64())),
-        ("y_proba_shape", pa.list_(pa.int32())),
-        ("X", pa.list_(pa.float64())),
-        ("X_shape", pa.list_(pa.int32())),
-        ("spectra", pa.list_(pa.float64())),
-        ("spectra_shape", pa.list_(pa.int32())),
-        ("sample_indices", pa.list_(pa.int32())),
-        ("weights", pa.list_(pa.float64())),
-        ("sample_metadata", pa.utf8()),
-        ("result_metadata", pa.utf8()),
-    ]
-)
-
-_LABEL_PARQUET_SCHEMA = _PARQUET_SCHEMA.append(pa.field("y_true_labels", pa.utf8())).append(pa.field("y_pred_labels", pa.utf8()))
-
-
 class ArrayStore:
     """Parquet-backed storage for prediction arrays.
 
@@ -264,7 +196,7 @@ class ArrayStore:
 
     def _parquet_path(self, dataset_name: str) -> Path:
         """Return the Parquet file path for a given dataset."""
-        return self._arrays_dir / f"{_sanitize_dataset_filename(dataset_name)}.parquet"
+        return self._arrays_dir / prediction_parquet_filename(dataset_name)
 
     def _tombstone_path(self) -> Path:
         return self._arrays_dir / _TOMBSTONE_FILE
@@ -334,64 +266,6 @@ class ArrayStore:
         finally:
             os.close(fd)
 
-    def _records_to_table(self, records: list[dict]) -> pa.Table:
-        """Convert a list of record dicts to a PyArrow Table."""
-        columns: dict[str, list] = {field.name: [] for field in _LABEL_PARQUET_SCHEMA}
-        has_labels = False
-
-        for rec in records:
-            columns["prediction_id"].append(rec["prediction_id"])
-            columns["dataset_name"].append(rec["dataset_name"])
-            columns["model_name"].append(rec.get("model_name", ""))
-            columns["fold_id"].append(rec.get("fold_id", ""))
-            columns["partition"].append(rec.get("partition", ""))
-            columns["metric"].append(rec.get("metric", ""))
-            columns["val_score"].append(rec.get("val_score"))
-            columns["task_type"].append(rec.get("task_type", ""))
-
-            y_true = rec.get("y_true")
-            y_pred = rec.get("y_pred")
-            y_proba = rec.get("y_proba")
-            X = rec.get("X")
-            spectra = rec.get("spectra")
-            sample_indices = rec.get("sample_indices")
-            weights = rec.get("weights")
-
-            for field, values in (("y_true", y_true), ("y_pred", y_pred)):
-                encoded = encode_target_labels(values) if classification_task(rec.get("task_type")) else None
-                columns[f"{field}_labels"].append(encoded)
-                has_labels = has_labels or encoded is not None
-                columns[field].append(None if encoded is not None else _arr_to_list(values))
-                # Retain historical flat single-target reads; multi-output
-                # targets require explicit axes to keep samples distinguishable.
-                shape = list(np.shape(values)) if values is not None and np.ndim(values) > 1 and np.shape(values)[1] > 1 else None
-                columns[f"{field}_shape"].append(shape)
-            columns["y_proba"].append(_arr_to_list(y_proba))
-            columns["y_proba_shape"].append(_shape_to_list(y_proba))
-            columns["X"].append(_arr_to_list(X))
-            columns["X_shape"].append(_shape_to_list(X))
-            columns["spectra"].append(_arr_to_list(spectra))
-            columns["spectra_shape"].append(_shape_to_list(spectra))
-            columns["sample_indices"].append(_arr_to_list(sample_indices, dtype="int"))
-            columns["weights"].append(_arr_to_list(weights))
-
-            # Serialize per-sample metadata as JSON string
-            metadata = rec.get("sample_metadata")
-            if metadata:
-                columns["sample_metadata"].append(json.dumps(metadata, default=_json_default))
-            else:
-                columns["sample_metadata"].append(None)
-
-            result_metadata = rec.get("result_metadata")
-            if result_metadata:
-                columns["result_metadata"].append(json.dumps(result_metadata, default=_json_default))
-            else:
-                columns["result_metadata"].append(None)
-
-        schema = _LABEL_PARQUET_SCHEMA if has_labels else _PARQUET_SCHEMA
-        arrays = [pa.array(columns[field.name], type=field.type) for field in schema]
-        return pa.table(arrays, schema=schema)
-
     @staticmethod
     def _atomic_write_parquet(table: pa.Table, path: Path) -> None:
         """Write a Parquet table atomically via temp file + rename.
@@ -449,7 +323,7 @@ class ArrayStore:
         for rec in records:
             ds = rec["dataset_name"]
             groups.setdefault(ds, []).append(rec)
-        tables = {dataset_name: self._records_to_table(group_records) for dataset_name, group_records in groups.items()}
+        tables = {dataset_name: prediction_records_to_table(group_records) for dataset_name, group_records in groups.items()}
 
         # Clear tombstones for prediction_ids being written (handles upserts)
         written_ids = {rec["prediction_id"] for rec in records}
@@ -466,7 +340,7 @@ class ArrayStore:
             if path.exists():
                 existing = pq.read_table(path)
                 # Appending regression records must retain earlier typed labels.
-                schema = _LABEL_PARQUET_SCHEMA if any(name in {"y_true_labels", "y_pred_labels"} for name in (*existing.schema.names, *table.schema.names)) else _PARQUET_SCHEMA
+                schema = LABEL_PREDICTION_SCHEMA if any(name in {"y_true_labels", "y_pred_labels"} for name in (*existing.schema.names, *table.schema.names)) else PREDICTION_SCHEMA
                 if existing.schema != schema:
                     existing = _align_to_schema(existing, schema)
                 if table.schema != schema:

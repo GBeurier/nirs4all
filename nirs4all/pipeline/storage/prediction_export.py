@@ -35,7 +35,7 @@ def _native_frames(workspace: Path, selected: list[str] | None, export_format: s
     from nirs4all.data import Predictions
     from nirs4all.workspace.store import WorkspaceStore as NativeWorkspaceStore
 
-    from .array_store import ArrayStore
+    from .prediction_parquet import prediction_parquet_filename, prediction_records_to_table
 
     target = Predictions()
     with NativeWorkspaceStore.open_readonly(workspace) as store:
@@ -48,13 +48,12 @@ def _native_frames(workspace: Path, selected: list[str] | None, export_format: s
             if row.get(key) is not None:
                 row[key] = np.asarray(row[key])
         by_dataset.setdefault(row["dataset_name"], []).append(row)
-    writer = ArrayStore(workspace, read_only=True)
     for name in _selected_datasets(by_dataset.keys(), selected, export_format):
-        table = writer._records_to_table(by_dataset[name])
+        table = prediction_records_to_table(by_dataset[name])
         # Native rows have no per-dataset source file to measure.
         if table.nbytes > MAX_SOURCE_BYTES:
             raise ValueError("Prediction array source exceeds 64 MiB")
-        yield writer._parquet_path(name).name, pl.DataFrame(table)
+        yield prediction_parquet_filename(name), pl.DataFrame(table)
 
 
 def export_prediction_arrays(workspace_path: str, request: dict[str, Any]) -> dict[str, str]:
