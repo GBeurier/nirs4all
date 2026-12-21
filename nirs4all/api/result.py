@@ -359,9 +359,9 @@ def save_workspace_predict_result(
     ``robustness_from_workspace_prediction(...)`` can reload the same evidence
     without callers manipulating the lower-level ``Predictions`` facade.
 
-    Conformal calibration artifacts and interval guarantees remain owned by
-    ``save_workspace_calibrated_result(...)``; this helper publishes prediction
-    rows plus replay evidence/provenance.
+    The workspace prediction row supports point values and replay evidence.
+    Use ``save_workspace_calibrated_result(...)`` with the original
+    ``CalibratedRunResult`` to keep its conformal intervals and guarantee.
 
     Args:
         workspace_path: nirs4all workspace directory.
@@ -392,10 +392,21 @@ def save_workspace_predict_result(
 
     Raises:
         TypeError: If ``result`` is not a ``PredictResult``.
+        ValueError: If the result has materialized conformal intervals or claims
+            an active conformal guarantee.
     """
 
     if not isinstance(result, PredictResult):
         raise TypeError("save_workspace_predict_result() expects a PredictResult")
+
+    prediction_metadata = _metadata_mapping(result.metadata)
+    metadata_sources = (prediction_metadata, prediction_metadata.get("result_metadata"), result_metadata, metadata)
+    guarantees = (_metadata_mapping(source).get("conformal_guarantee_status") for source in metadata_sources)
+    if result.intervals or any(_metadata_mapping(guarantee).get("status") == "active" for guarantee in guarantees):
+        raise ValueError(
+            "SDK workspace prediction rows cannot preserve conformal intervals or an active guarantee. "
+            "Use save_workspace_calibrated_result() with the original CalibratedRunResult."
+        )
 
     from nirs4all.data.predictions import Predictions
     from nirs4all.pipeline.storage.workspace_store import WorkspaceStore

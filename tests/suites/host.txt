@@ -490,6 +490,7 @@ tests/unit/api/test_result.py::TestResultIntegration::test_predict_result_end_to
 tests/unit/api/test_result.py::TestResultIntegration::test_run_result_end_to_end
 tests/unit/api/test_result.py::TestResultIntegration::test_save_workspace_predict_result_metadata_is_strict_json_native
 tests/unit/api/test_result.py::TestResultIntegration::test_save_workspace_predict_result_publishes_executable_evidence
+tests/unit/api/test_result.py::TestResultIntegration::test_workspace_prediction_refuses_conformal_evidence_before_creation
 tests/unit/api/test_result.py::TestRunResult
 tests/unit/api/test_result_audit.py::test_models_pairs_refit_with_its_selected_cv_configuration
 tests/unit/api/test_result_audit.py::test_per_dataset_and_global_final_candidates_are_ranked_together

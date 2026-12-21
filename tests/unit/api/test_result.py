@@ -1204,6 +1204,29 @@ class TestResultIntegration:
         assert restored.metadata["result_metadata"]["publisher"] == "nirs4all.save_workspace_predict_result"
         assert restored.spectral_replay_evidence_status["status"] == "ready_for_spectral_replay"
         assert restored.spectral_replay_evidence_status["has_executable_X_or_spectra"] is True
+        assert restored.interval_coverages == ()
+        assert restored.conformal_guarantee_status is None
+
+    @pytest.mark.parametrize("source", ["intervals", "prediction", "nested", "result_metadata", "sample_metadata"])
+    def test_workspace_prediction_refuses_conformal_evidence_before_creation(self, tmp_path, source):
+        workspace = tmp_path / "workspace"
+        prediction = PredictResult(y_pred=np.array([1.0, 2.0]))
+        guarantee = {"conformal_guarantee_status": {"status": "active"}}
+        kwargs = {}
+        if source == "intervals":
+            prediction.intervals = {0.8: SimpleNamespace(lower=np.array([0.8, 1.8]), upper=np.array([1.2, 2.2]))}
+        elif source == "prediction":
+            prediction.metadata = guarantee
+        elif source == "nested":
+            prediction.metadata = {"result_metadata": guarantee}
+        elif source == "result_metadata":
+            kwargs["result_metadata"] = guarantee
+        else:
+            kwargs["metadata"] = guarantee
+
+        with pytest.raises(ValueError, match=r"save_workspace_calibrated_result\(\)"):
+            nirs4all.save_workspace_predict_result(workspace, prediction, **kwargs)
+        assert not workspace.exists()
 
     @pytest.mark.parametrize("source", ["ids", "metadata", "string_indices", "positions"])
     def test_workspace_prediction_preserves_labels_separately_from_positions(self, tmp_path, source):
