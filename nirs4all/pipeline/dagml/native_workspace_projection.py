@@ -23,7 +23,7 @@ class NativeWorkspacePublicationError(RuntimeError):
 
 
 def prepare_native_workspace(
-    path: Path, *, model: Any, pipeline: Any, host_refit: bool, save_artifacts: bool | None, project: str | None, charts: bool, separate_results: bool,
+    path: Path, *, model: Any, host_refit: bool, save_artifacts: bool | None, project: str | None, charts: bool, separate_results: bool,
 ) -> dict[str, Any] | None:
     """Identify a Core project and measure the local controller before training."""
     from nirs4all.workspace.compat import NATIVE_WORKSPACE_FORMAT, inspect_workspace_format
@@ -41,11 +41,10 @@ def prepare_native_workspace(
     if not isinstance(model, MultimodalRegressor):
         from nirs4all_core import native_workspace
 
-        from .host_workspace import check_host_pipeline, installation
+        from .host_workspace import installation
 
         if not host_refit:
             raise ValueError("A native workspace host experiment requires one local REFIT")
-        check_host_pipeline(pipeline)
         return native_workspace(path, "runtime_inventory", installation=installation(), read_only=True)
 
     return _measure_runtime(path)

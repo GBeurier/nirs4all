@@ -610,10 +610,13 @@ def write_workspace_experiment(
                     and r.get("partition") in ("final", "test") and r.get("fold_id") is None}
         variant = next(iter(variants)) if len(variants) == 1 else None
         if (not isinstance(variant, str) or not variant
+                or result._dagml_selected_variant_id not in (None, variant)
                 or not any(a["artifact_id"] == _artifact_id(producer, variant) for a in artifacts)):
             raise ValueError("Workspace experiments require one matching DAG REFIT variant")
     try:
-        if producer is None:
+        if producer is None or result._dagml_variant_frames or any(
+            row.get("refit_context") == "full_train" for row in result.predictions._buffer
+        ):
             rows = _report_rows(result, scores, variant)
         else:
             rows = _workspace_rows(result, scores, producer, variant)

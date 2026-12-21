@@ -20,17 +20,14 @@ _CODEC = "nirs4all-sdk-host-n4a.v1"
 
 def check_host_pipeline(pipeline: Any) -> None:
     """Check host prerequisites. The DAG owns branch and merge validation."""
-    from nirs4all_core import native_workspace_capabilities
     from sklearn.base import BaseEstimator, is_classifier, is_regressor
 
     from .detect import _duplication_branch_bodies
     from .steps import _is_split_step
 
-    if "import_host_experiment" not in native_workspace_capabilities()["operations"]:
-        raise ValueError("This native workspace requires Core support for import_host_experiment")
     steps = [step for step in pipeline if not _is_split_step(step)] if isinstance(pipeline, list) else []
-    if not steps or len(steps) + 1 != len(pipeline):
-        raise ValueError("A native workspace host experiment requires one splitter")
+    if not steps or len(steps) + 1 < len(pipeline):
+        raise ValueError("A native workspace host experiment permits at most one splitter")
 
     def check_component(step: Any, *, model: bool = False) -> None:
         target = isinstance(step, dict) and set(step) == {"y_processing"}
@@ -40,8 +37,8 @@ def check_host_pipeline(pipeline: Any) -> None:
             component = step["y_processing"] if target else step
         module = type(component).__module__
         if model:
-            if not module.startswith("sklearn.") or not (is_regressor(component) or is_classifier(component)):
-                raise ValueError("A native workspace host experiment requires fixed scikit-learn estimators")
+            if not module.startswith(("sklearn.", "n4m.")) or not (is_regressor(component) or is_classifier(component)):
+                raise ValueError("A native workspace host experiment requires a measured scikit-learn or Methods estimator")
         elif (not module.startswith(("sklearn.", "n4m.")) or not callable(getattr(component, "transform", None))
               or is_regressor(component) or is_classifier(component)
               or (target and not callable(getattr(component, "inverse_transform", None)))):

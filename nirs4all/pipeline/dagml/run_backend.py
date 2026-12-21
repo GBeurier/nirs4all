@@ -466,7 +466,7 @@ def run_via_dagml(
 
         workspace_path = Path(effective_runner_kwargs.get("workspace_path") or get_active_workspace())
         native_inventory = prepare_native_workspace(
-            workspace_path, model=methods_model, pipeline=pipeline, save_artifacts=save_artifacts, project=project,
+            workspace_path, model=methods_model, save_artifacts=save_artifacts, project=project,
             host_refit=quota == 1 and venv_python is None,
             charts=requested_charts, separate_results=native_results_enabled(results_path),
         )
@@ -600,7 +600,7 @@ def run_via_dagml(
                 refit=quota > 0,
                 refit_top_k=quota or 1,
                 holdout_train_sample_ids=holdout_train_sample_ids,
-                native_workspace=native_inventory is not None,
+                native_workspace=native_inventory is not None and bool(save_artifacts),
             )
         if generated_view_store is not None:
             manifest = getattr(spectro, "_dagml_generated_view_manifest", None)
@@ -1129,6 +1129,13 @@ def _dispatch_run(
         variant_config_names = _derive_variant_config_names(configurations, name)
         if configurations.expansion_count == 1 and resolved_config_name is None:
             config_name = configurations.names[0]
+    if native_workspace:
+        from .host_workspace import check_host_pipeline
+
+        # Inspect the concrete components from the same draw the DAG executes.
+        # Re-expanding an unseeded template here could admit a different model.
+        for resolved_steps in _expand_operator_generators(configurations or list(pipeline)):
+            check_host_pipeline(resolved_steps)
     expanded_pipeline = pipeline
     observer = execution_progress()
     if observer is not None:
