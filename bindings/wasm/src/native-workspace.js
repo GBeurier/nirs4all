@@ -1,4 +1,5 @@
 import { invoke } from './native-cli.js';
+import { experimentInspection } from './result-view.js';
 
 const schema = 'nirs4all.native-workspace.v1';
 
@@ -30,4 +31,24 @@ export async function nativeWorkspace(path, operation, options = {}) {
   const result = JSON.parse(raw);
   if (result.schema !== schema) throw new Error('Unsupported native workspace schema');
   return { ...result, toNativeJSON: () => raw };
+}
+
+/** Reopen a closed experiment's verified result view from a live Core catalog. */
+export async function openWorkspaceExperiment(path, runId, { cli, expectedRevision } = {}) {
+  const receipt = await nativeWorkspace(path, { name: 'query', run_id: runId }, {
+    cli, expectedRevision, readOnly: true,
+  });
+  const view = receipt.result;
+  if (!view?.manifest || !view.score_set || !Array.isArray(view.predictions)) {
+    throw new Error(`Workspace run '${runId}' is not a closed experiment`);
+  }
+  if (view.manifest.run_id !== runId) throw new Error('Workspace experiment run identity does not match the query');
+  return Object.freeze({
+    ...experimentInspection(view.manifest, view.score_set, view.predictions),
+    workspaceId: receipt.workspace_id,
+    workspaceRevision: receipt.revision,
+    validationLevel: 'core_workspace_projection',
+    get view() { return structuredClone(view); },
+    toNativeJSON: receipt.toNativeJSON,
+  });
 }

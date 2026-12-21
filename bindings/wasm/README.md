@@ -41,6 +41,25 @@ const dataset = decodeAssembledFull(JSON.parse(nativeRecordText));
 The owner refuses unsupported schema versions or malformed packets. The optional
 peer remains lazy; importing Core does not require IO to be installed.
 
+## Read a native workspace experiment in Node
+
+```javascript
+import { nativeWorkspace, openWorkspaceExperiment } from 'nirs4all';
+
+const catalog = await nativeWorkspace('fruit', { name: 'list' });
+const experiment = await openWorkspaceExperiment('fruit', 'batch.1', {
+  expectedRevision: catalog.revision,
+});
+const reports = experiment.compare();
+const blocks = experiment.predictions();
+```
+
+The local Core CLI verifies the stored view. The experiment exposes its
+workspace identity and revision, the original projection in `view`, and the
+exact query receipt through `toNativeJSON()`. A stale revision fails with a
+Core revision conflict. The reader uses no fitted state. Browser hosts can
+open a closed export with `openExperiment`.
+
 ## Canonical V1 `.n4a` exchange
 
 The new library actions are `produceN4aNative`, `inspectN4aBytes`,

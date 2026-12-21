@@ -1,11 +1,14 @@
-export interface NativeResultReport {
+export interface NativeScoreReport {
   variant_id?: string;
   partition: string;
   fold_id?: string | null;
   level?: string;
   metrics: Record<string, number>;
-  isWinner: boolean;
   [key: string]: unknown;
+}
+
+export interface NativeResultReport extends NativeScoreReport {
+  isWinner: boolean;
 }
 
 export interface NativePredictionRow {

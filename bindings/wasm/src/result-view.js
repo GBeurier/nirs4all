@@ -48,6 +48,38 @@ function canonical(value) {
   return JSON.stringify(value);
 }
 
+// Shared inspection of the projection after its owning transport verifies it.
+export function experimentInspection(manifest, scores, predictions) {
+  const runId = identifier(manifest.run_id, 'manifest run_id');
+  const winnerVariantId = identifier(manifest.selected_variant_id, 'manifest selected_variant_id');
+  const reports = scores.reports;
+  if (!Array.isArray(reports) || !Array.isArray(predictions)) throw new Error('Native result rows are invalid');
+  const variants = new Set([
+    ...reports.map((report) => report.variant_id).filter(Boolean),
+    ...predictions.map((row) => row.variant_id).filter(Boolean),
+  ]);
+  if (!variants.has(winnerVariantId)) throw new Error('Winner is absent from native results');
+  return {
+    unattestedDisplayFields: Object.freeze(['dataset', 'task_type']),
+    runId,
+    winnerVariantId,
+    variantIds: Object.freeze([...variants].sort()),
+    selectionMetric: scores.selection_metric ?? null,
+    compare({ variantId, partition } = {}) {
+      if (variantId !== undefined && !variants.has(variantId)) throw new RangeError(`Unknown variant: ${variantId}`);
+      return reports.filter((report) => (variantId === undefined || report.variant_id === variantId)
+        && (partition === undefined || report.partition === partition))
+        .map((report) => ({ ...structuredClone(report), isWinner: report.variant_id === winnerVariantId }));
+    },
+    predictions({ variantId, partition, foldId } = {}) {
+      if (variantId !== undefined && !variants.has(variantId)) throw new RangeError(`Unknown variant: ${variantId}`);
+      return structuredClone(predictions.filter((row) => (variantId === undefined || row.variant_id === variantId)
+        && (partition === undefined || row.partition === partition)
+        && (foldId === undefined || row.fold_id === foldId)));
+    },
+  };
+}
+
 /** Open an experiment from exact host-provided member bytes. */
 export async function openExperiment(indexBytes, members) {
   const index = parse(indexBytes, 'experiment.json');
@@ -81,14 +113,8 @@ export async function openExperiment(indexBytes, members) {
       || manifest.selected_variant_id !== index.winner_variant_id) {
     throw new Error('Native result manifest is inconsistent');
   }
-  const reports = scores.reports;
   const predictions = view.predictions;
-  if (!Array.isArray(reports) || !Array.isArray(predictions)) throw new Error('Native result rows are invalid');
-  const variants = new Set([
-    ...reports.map((report) => report.variant_id).filter(Boolean),
-    ...predictions.map((row) => row.variant_id).filter(Boolean),
-  ]);
-  if (!variants.has(index.winner_variant_id)) throw new Error('Winner is absent from native results');
+  const inspection = experimentInspection(manifest, scores, predictions);
   for (const row of predictions) {
     if (!Array.isArray(row.sample_indices) || !Array.isArray(row.sample_ids)
         || (row.sample_ids.length !== 0 && row.sample_ids.length !== row.sample_indices.length)
@@ -120,23 +146,7 @@ export async function openExperiment(indexBytes, members) {
   return Object.freeze({
     validationLevel: 'hashed_native_projection',
     modelPredictionClosure: archive !== null,
-    unattestedDisplayFields: Object.freeze(['dataset', 'task_type']),
-    runId: index.run_id,
-    winnerVariantId: index.winner_variant_id,
-    variantIds: Object.freeze([...variants].sort()),
-    selectionMetric: scores.selection_metric ?? null,
-    compare({ variantId, partition } = {}) {
-      if (variantId !== undefined && !variants.has(variantId)) throw new RangeError(`Unknown variant: ${variantId}`);
-      return reports.filter((report) => (variantId === undefined || report.variant_id === variantId)
-        && (partition === undefined || report.partition === partition))
-        .map((report) => ({ ...structuredClone(report), isWinner: report.variant_id === index.winner_variant_id }));
-    },
-    predictions({ variantId, partition, foldId } = {}) {
-      if (variantId !== undefined && !variants.has(variantId)) throw new RangeError(`Unknown variant: ${variantId}`);
-      return structuredClone(predictions.filter((row) => (variantId === undefined || row.variant_id === variantId)
-        && (partition === undefined || row.partition === partition)
-        && (foldId === undefined || row.fold_id === foldId)));
-    },
+    ...inspection,
     async predictMethods(dataset, options = {}) {
       if (archive === null) throw new Error('Experiment has no portable model archive');
       return replayMethodsArchiveV2(archive, dataset, options);

@@ -1,3 +1,5 @@
+import type { ExperimentResult, NativePredictionRow, NativeScoreReport } from './result-view.js';
+
 export interface NativeWorkspaceOptions {
   cli?: string;
   /** Defaults to true. Read-only catalog access still allows explicit exports and prediction. */
@@ -26,3 +28,25 @@ export interface NativeWorkspaceCapabilities {
 export function nativeWorkspace(path: string, operation: string | { name: string; [field: string]: unknown },
   options?: NativeWorkspaceOptions): Promise<NativeWorkspaceResponse>;
 export function nativeWorkspaceCapabilities(options?: { cli?: string }): Promise<NativeWorkspaceCapabilities>;
+
+
+export interface NativeWorkspaceExperimentView {
+  manifest: Record<string, unknown> & { run_id: string; selected_variant_id: string };
+  score_set: Record<string, unknown> & { reports: NativeScoreReport[]; selection_metric?: string | null };
+  predictions: NativePredictionRow[];
+}
+
+export interface NativeWorkspaceExperiment extends Omit<ExperimentResult,
+  'validationLevel' | 'modelPredictionClosure' | 'predictMethods'> {
+  readonly validationLevel: 'core_workspace_projection';
+  readonly workspaceId: string;
+  readonly workspaceRevision: number;
+  /** Detached copy of the exact result projection, in owner order. */
+  readonly view: NativeWorkspaceExperimentView;
+  /** Original Core query receipt. */
+  toNativeJSON(): string;
+}
+
+/** Node only. Read one closed experiment without opening its fitted state. */
+export function openWorkspaceExperiment(path: string, runId: string,
+  options?: Pick<NativeWorkspaceOptions, 'cli' | 'expectedRevision'>): Promise<NativeWorkspaceExperiment>;
