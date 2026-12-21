@@ -31,6 +31,32 @@ def _run(pipeline, data, project):
     )
 
 
+@pytest.mark.parametrize("with_cv", [True, False])
+def test_refit_false_persists_the_declared_training_scope(project, with_cv):
+    features = np.random.default_rng(42).normal(size=(30, 4))
+    target = features[:, 1] + 0.4 * features[:, 3]
+    pipeline = [KFold(3), Ridge()] if with_cv else [Ridge()]
+    with nirs4all.run(
+        pipeline, (features, target), engine="dag-ml", workspace_path=project, save_artifacts=True,
+        refit=False, save_charts=False, verbose=0,
+    ) as result, open_workspace(project) as workspace:
+        run, = workspace.runs()
+        assert run["model_retained"] is (not with_cv)
+        assert workspace.experiment(run["run_id"]).view["score_set"] == result._dagml_score_set
+        rows = workspace.query_predictions(run["run_id"])
+        summary, = workspace.score_summaries(run["run_id"])
+        if with_cv:
+            assert summary["selection_basis"] == "oof"
+            assert summary["selection_val_score"] == result.cv_best_score
+            assert not result._dagml_refit_artifacts
+            assert {row["fold_id"] for row in rows if row["partition"] == "val"} >= {"0", "1", "2"}
+            assert all(row["fold_id"] != "final" for row in rows)
+        else:
+            assert summary["selection_val_score"] is None
+            assert len(result._dagml_refit_artifacts) == 1
+            assert {(row["fold_id"], row["partition"]) for row in rows} == {("final", "train")}
+
+
 def _read_report(project, result):
     with open_workspace(project) as workspace:
         run, = workspace.runs()

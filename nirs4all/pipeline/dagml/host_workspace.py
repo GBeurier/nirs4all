@@ -53,12 +53,15 @@ _live: WeakValueDictionary[tuple[int, Path, str], LiveRefit] = WeakValueDictiona
 def check_host_pipeline(pipeline: Any) -> set[str]:
     """Return optional providers for the concrete components executed by the DAG."""
     from sklearn.base import BaseEstimator, is_classifier, is_regressor
+    from sklearn.compose import ColumnTransformer
     from sklearn.pipeline import Pipeline
 
     from nirs4all.api.general_transfer import FrozenTransferTransform
+    from nirs4all.operators.models.multimodal import MultimodalClassifier, MultimodalRegressor, TensorPCA
+    from nirs4all.operators.transforms.sequence import RaggedSeriesEncoder
     from nirs4all.pipeline.dagml_bridge import _step_to_dsl
 
-    from .detect import _duplication_branch_bodies, _is_augmentation_step
+    from .detect import _branch_body_lists, _duplication_branch_bodies, _is_augmentation_step, _is_by_source_branch_step
     from .host_dependencies import component_provider, transform_provider
     from .operator_parameters import _COMPONENT, encode_constructor_value
     from .public_normalization import normalize_model_steps
@@ -110,13 +113,39 @@ def check_host_pipeline(pipeline: Any) -> set[str]:
             component, model = step["model"], True
         else:
             component = step["y_processing"] if target else step
-        if model and type(component) is Pipeline and len(component.steps) == 2 and type(component.steps[0][1]) is FrozenTransferTransform:
+        if model and type(component) in (Pipeline, MultimodalRegressor, MultimodalClassifier):
             if model_step:
                 overrides = {key: value for key, value in step.items() if key != "model"}
                 if contains_constructor_component(encode_constructor_value(overrides)):
                     raise ValueError("A native workspace host experiment requires fixed components without nested estimators")
-            check_component(component.steps[0][1])
-            check_component(component.steps[1][1], model=True)
+            if type(component) is Pipeline:
+                for _, transform in component.steps[:-1]:
+                    check_transform(transform)
+                check_component(component.steps[-1][1], model=True)
+            else:
+                providers.add("sdk-multimodal")
+                for encoder in component.transformers.values():
+                    check_transform(encoder)
+                check_component(component.model, model=True)
+            return
+        if not model and not target and type(component) is TensorPCA:
+            providers.add("sdk-multimodal")
+            return
+        if not model and not target and type(component) is Pipeline:
+            for _, transform in component.steps:
+                check_transform(transform)
+            return
+        if not model and not target and type(component) is ColumnTransformer:
+            for _, transform, _ in component.transformers:
+                check_transform(transform)
+            check_transform(component.remainder)
+            return
+        if not model and not target and type(component) is RaggedSeriesEncoder:
+            from n4m.roles import RaggedSummary
+
+            if type(component.procedure) is not RaggedSummary:
+                raise ValueError("Workspace series encoding requires a measured Methods RaggedSummary")
+            providers.add(type(component).__module__)
             return
         if not model and type(component) is FrozenTransferTransform:
             providers.add("frozen-transfer")
@@ -152,19 +181,28 @@ def check_host_pipeline(pipeline: Any) -> set[str]:
             # Inspect the inert document before a controller can resolve it.
             raise ValueError("A native workspace host experiment requires fixed components without nested estimators")
 
+    def check_transform(transform: Any) -> None:
+        if transform is None or (isinstance(transform, str) and transform in ("passthrough", "drop")):
+            return
+        check_component(transform)
+
     check_component(steps[-1], model=True)
     for step in steps[:-1]:
         if step is None:
             continue
         if isinstance(step, dict) and set(step) == {"merge"}:
             continue
-        bodies = _duplication_branch_bodies(step)
+        if _is_by_source_branch_step(step):
+            providers.add("sdk-multimodal")
+            bodies = _branch_body_lists(step["branch"].get("steps"))
+        else:
+            bodies = _duplication_branch_bodies(step)
         if bodies is None:
             check_component(step)
         else:
             for body in bodies:
                 for member in body:
-                    check_component(member)
+                    check_component(member, model=isinstance(member, BaseEstimator) and (is_regressor(member) or is_classifier(member)))
     return providers
 
 
@@ -187,6 +225,13 @@ def installation(providers: Iterable[str] = ()) -> dict[str, Any]:
         "host-archive": general_archive.__file__, "host-workspace": __file__, "bundle-loader": loader.__file__,
     }
     extensions = set(providers)
+    if "sdk-multimodal" in extensions:
+        from nirs4all.operators.models import multimodal
+
+        from . import multimodal_contracts
+
+        files.update({"sdk-multimodal": multimodal.__file__, "sdk-multimodal-contracts": multimodal_contracts.__file__})
+        extensions.remove("sdk-multimodal")
     if "frozen-transfer" in extensions:
         from nirs4all.api import general_transfer
 

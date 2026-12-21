@@ -452,6 +452,11 @@ def run_via_dagml(
     requested_charts = isinstance(pipeline, list) and any(_is_chart_step(step) for step in pipeline)
     workspace_path = None
     native_inventory = None
+    # A CV-only campaign publishes its measurements without a fitted
+    # terminal. An unsplit pipeline still trains a final model when the
+    # caller disables post-CV refitting.
+    cv_only = quota == 0 and isinstance(pipeline, list) and any(_is_split_step(step) for step in pipeline)
+    retain_state = bool(save_artifacts) and not (methods_model is None and cv_only)
     if save_artifacts or project is not None or "workspace_path" in effective_runner_kwargs or (requested_charts and save_charts):
         from nirs4all.workspace import get_active_workspace
 
@@ -461,8 +466,8 @@ def run_via_dagml(
         if methods_model is not None and (project is not None or parent_run_id is not None):
             raise ValueError("A native workspace Methods training package cannot be attached to a Python run group")
         native_inventory = prepare_native_workspace(
-            workspace_path, model=methods_model, save_artifacts=save_artifacts,
-            host_refit=quota == 1 and venv_python is None,
+            workspace_path, model=methods_model, save_artifacts=retain_state,
+            host_refit=quota <= 1 and venv_python is None,
         )
         if parent_run_id is not None:
             from nirs4all.workspace.store import WorkspaceStore
@@ -480,8 +485,8 @@ def run_via_dagml(
             and generated_view_store is None):
         raise ValueError("generated data provider lost its live view store before training")
     spectro = _materialize_dataset(dataset)
-    if native_inventory is not None and methods_model is None and (generated_view_store is not None or spectro.features_sources() != 1):
-        raise ValueError("A native workspace host experiment requires a dense single source")
+    if native_inventory is not None and methods_model is None and generated_view_store is not None:
+        raise ValueError("Generated views require a workspace generation manifest and controller")
     from nirs4all.pipeline.dagml_bridge import named_model_input_spec
 
     from .named_torch import prepare_named_torch_pipeline
@@ -501,7 +506,7 @@ def run_via_dagml(
             raise NotImplementedError("named Torch requires the in-process DAG-ML binding with attested fixed-cohort views; ordinary CLI execution is unsupported")
     chart_pre_holdout_spectro = None
     if requested_charts and (save_charts or plots_visible):
-        from .steps import FoldFileDagMlSplitStep, _is_split_step, _split_pipeline
+        from .steps import FoldFileDagMlSplitStep, _split_pipeline
 
         split_position = next((index for index, step in enumerate(pipeline) if _is_split_step(step)), None)
         if split_position is not None and any(_is_chart_step(step) for step in pipeline[:split_position]):
@@ -599,7 +604,7 @@ def run_via_dagml(
                 refit=quota > 0,
                 refit_top_k=quota or 1,
                 holdout_train_sample_ids=holdout_train_sample_ids,
-                native_workspace=(workspace_path, native_inventory) if workspace_path is not None and native_inventory is not None and save_artifacts else None,
+                native_workspace=(workspace_path, native_inventory) if workspace_path is not None and native_inventory is not None and retain_state else None,
             )
         if generated_view_store is not None:
             manifest = getattr(spectro, "_dagml_generated_view_manifest", None)
@@ -671,7 +676,7 @@ def run_via_dagml(
                 from .host_workspace import publish, publish_report
                 from .workspace_record import describe_run
 
-                publisher = publish if save_artifacts else publish_report
+                publisher = publish if retain_state else publish_report
                 header = describe_run(result, pipeline, spectro, name=name, project=project, report_naming=report_naming,
                                       parent_run_id=parent_run_id, random_state=random_state)
                 publisher(workspace_path, native_inventory, result, header)
