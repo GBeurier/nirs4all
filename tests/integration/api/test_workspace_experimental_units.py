@@ -22,7 +22,7 @@ def test_workspace_retains_experimental_unit_scores_and_physical_sample_rows(tmp
     units = np.asarray(cohort.independent_unit_ids)
     train = np.flatnonzero(np.asarray(cohort.partitions) == "train")
     test = np.flatnonzero(np.asarray(cohort.partitions) == "test")
-    truth = np.asarray(cohort.y, dtype=np.float32).astype(np.float64).ravel()
+    truth = np.asarray(cohort.y).ravel()
     train_weights = _weight_oracle(cohort, [ids[i] for i in train])
     sources = cohort.source_values(source_names=["nir", "metadata"])
     features = np.hstack([StandardScaler().fit(x[train], sample_weight=train_weights).transform(x) for x in sources])
@@ -101,7 +101,9 @@ def test_workspace_retains_experimental_unit_scores_and_physical_sample_rows(tmp
         assert average["group"]["row_count"] == 12
         assert average["sample"]["row_count"] == 30
         group_oof = average["group"]["metrics"]["rmse"]
-        assert group_oof == pytest.approx(0.8463548051988218, abs=1e-10)
+        # Independently computed from weighted GroupKFold fits on the IO measurements.
+        assert group_oof == pytest.approx(0.8463547925303633, abs=1e-10)
+        assert average["sample"]["metrics"]["rmse"] == pytest.approx(0.9761627629466693, abs=1e-10)
         assert average["sample"]["metrics"]["rmse"] - group_oof > 0.12
         assert summary["selection_basis"] == "oof"
         assert summary["selection_val_score"] == pytest.approx(group_oof, abs=1e-10)

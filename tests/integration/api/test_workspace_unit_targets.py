@@ -90,7 +90,7 @@ def test_partial_late_targets_preserve_missing_truth_at_the_unit_level(tmp_path)
             and row["score_links"][partition]["report"]["producer_node"] == "merge:stack"
         ]
         indices, members, sample, group, unit_points, unit_truth = _check_axis(row, reports, cohort)
-        truth = np.asarray(original.y, dtype=np.float32).astype(np.float64)[indices]
+        truth = np.asarray(original.y)[indices]
         observed = mask[indices]
         points = np.asarray(row["y_pred"]).reshape(truth.shape)
         np.testing.assert_array_equal(np.asarray(row["y_true_mask"]).reshape(truth.shape), observed)

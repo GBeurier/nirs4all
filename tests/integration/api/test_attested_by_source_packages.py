@@ -172,11 +172,7 @@ def test_real_by_source_training_retains_native_packages_and_ranked_replay(tmp_p
                     assert isinstance(encoder, (StandardScaler, MinMaxScaler))
                     encoders.append(clone(encoder))
             head = Ridge(alpha=0.4) if kind == "regression" else LogisticRegression(C=0.7, max_iter=1000)
-            # Numeric public targets pass through TargetConverter's float32
-            # storage before the native resolver exposes float64 values.
             training_y = dataset.y[:72].ravel()
-            if kind == "regression":
-                training_y = training_y.astype(np.float32).astype(np.float64)
             independent = make_pipeline(*encoders, head).fit(all_sources[output["source_index"]][:72], training_y)
             reference = independent.predict(all_sources[output["source_index"]][72:])
             actual = np.asarray(replay[output["output_binding_id"]]).ravel()
@@ -364,7 +360,7 @@ def test_native_source_packages_preserve_experimental_units(tmp_path, monkeypatc
             assert isinstance(encoders[0], StandardScaler)
             head = Ridge(alpha=.4) if kind == "regression" else LogisticRegression(C=.7, max_iter=1000)
             encoder = clone(encoders[0]).fit(sources[f"sensor{output['source_index']}"].values[train], sample_weight=weights)
-            training_y = y[train].astype(np.float32).astype(np.float64) if kind == "regression" else y[train]
+            training_y = y[train]
             head.fit(encoder.transform(sources[f"sensor{output['source_index']}"].values[train]), training_y, sample_weight=weights)
             expected = head.predict(encoder.transform(sources[f"sensor{output['source_index']}"].values[~train]))
             # Public array prediction materializes float32 inputs. Match that

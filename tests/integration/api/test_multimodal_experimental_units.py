@@ -162,7 +162,7 @@ def test_public_weighted_encoders_refit_native_group_scores_and_replay(split: bo
         raw = cohort.source_values(source_names=fitted.source_names)
         encoders = [StandardScaler().fit(block[rows], sample_weight=weights) for block in raw]
         encoded_train = np.hstack([encoder.transform(block[rows]) for encoder, block in zip(encoders, raw, strict=True)])
-        truth = np.asarray(cohort.y, dtype=np.float32).astype(np.float64)
+        truth = np.asarray(cohort.y)
         oracle = Ridge(alpha=.4).fit(encoded_train, truth[rows], sample_weight=weights)
         encoded_all = np.hstack([encoder.transform(block) for encoder, block in zip(encoders, raw, strict=True)])
         expected = oracle.predict(encoded_all)
@@ -273,9 +273,7 @@ def test_partial_late_targets_consume_native_source_target_intersection_weights(
                 target_rows = np.asarray(rows)[active]
                 weights = _weight_oracle(cohort, ids, target)[active]
                 encoder = StandardScaler().fit(block[target_rows], sample_weight=weights)
-                # Public TargetConverter stores regression targets as float32;
-                # model callbacks then widen those exact stored values.
-                truth = np.asarray(cohort.y, dtype=np.float32).astype(np.float64)
+                truth = np.asarray(cohort.y)
                 head = Ridge(alpha=alpha).fit(encoder.transform(block[target_rows]), truth[target_rows, target], sample_weight=weights)
                 actual = artifact["estimator"].predict(block[target_rows])[:, target]
                 np.testing.assert_allclose(actual, head.predict(encoder.transform(block[target_rows])), rtol=1e-10, atol=1e-10)
@@ -347,7 +345,7 @@ def test_per_target_late_native_oof_weights_align_actual_observed_fit_rows(
             for target in range(2):
                 active = cohort.target_mask[fit_rows, target]
                 weights = _weight_oracle(cohort, fit_ids, target)
-                truth = np.asarray(cohort.y, dtype=np.float32).astype(np.float64)
+                truth = np.asarray(cohort.y)
                 oracle = Ridge(alpha=.4).fit(full_features[observed][active], truth[fit_rows[active], target],
                                             sample_weight=weights[active])
                 np.testing.assert_allclose(record["estimator"].predict(full_features)[:, target],

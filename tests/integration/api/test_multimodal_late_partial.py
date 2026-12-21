@@ -104,9 +104,7 @@ def _oracle(training: Any, prediction: Any, artifacts: list[dict[str, Any]], *, 
     """Refit each source independently on the captured native row intersections."""
     templates = _pipeline(classification=classification, source_policy=source_policy)[1]["branch"]["steps"]
     positions = {sample: index for index, sample in enumerate(training.sample_ids)}
-    # SpectroDataset's public target conversion stores float32; the callback
-    # promotes those stored values to float64 without recovering discarded bits.
-    target_values = np.asarray(training.y) if classification else np.asarray(training.y, dtype=np.float32).astype(float)
+    target_values = np.asarray(training.y)
     blocks = []
     by_source = {item["late_partial_refit_origin"]["source_name"]: item for item in artifacts}
     for name in training.sources:
