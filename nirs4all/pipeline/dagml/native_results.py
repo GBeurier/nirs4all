@@ -637,6 +637,10 @@ def _stacking_replay_manifest(
         return None
 
     ordered_base_refs = sorted(base_refs, key=lambda ref: str(ref.get("producer_node") or _producer_node_from_artifact_id(ref.get("artifact_id")) or ""))
+    # A probability merge declares its output on the selectors and feeds every class
+    # column to the meta-model. Only MetaModel(use_proba=True) selects one class; its
+    # selectors carry no output declaration.
+    keeps_all_classes = any(selector.get("metadata", {}).get("prediction_output") == "proba" for selector in selectors or [])
     base_producers: list[dict[str, Any]] = []
     for ref in ordered_base_refs:
         producer_node = str(ref.get("producer_node") or _producer_node_from_artifact_id(ref.get("artifact_id")) or "")
@@ -649,7 +653,7 @@ def _stacking_replay_manifest(
             "meta_feature_key": f"{producer_node}.{(source_ports or {}).get(target_node, {}).get(producer_node, 'oof')}",
             "column_block": "probability_values" if (source_ports or {}).get(target_node, {}).get(producer_node) == "proba" else "prediction_values",
             **({"column_projection": "selected_class"} if (source_ports or {}).get(target_node, {}).get(producer_node) == "proba"
-               and ref.get("late_partial_refit_origin", {}).get("class_labels") is None else {}),
+               and not keeps_all_classes and ref.get("late_partial_refit_origin", {}).get("class_labels") is None else {}),
         }
         if ref.get("branch_index") is not None:
             entry["branch_index"] = int(ref["branch_index"])
