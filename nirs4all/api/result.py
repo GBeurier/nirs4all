@@ -855,6 +855,7 @@ class _DagmlRankedIndependentSourceModels(_DagmlNativeIndependentSourceModels):
     """Replay each original native output from its verified sidecar bytes."""
 
     selected_output_binding_id: str | None = None
+    _live_members: dict[str, _DagmlExportedModel] | None = None
 
     def __init__(self, members: Any, feature_axes: Any, outputs: list[dict[str, Any]], carriers: dict[str, bytes], capture_sha256: str, source_widths: list[int]) -> None:
         super().__init__(members, None)
@@ -888,50 +889,45 @@ class _DagmlRankedIndependentSourceModels(_DagmlNativeIndependentSourceModels):
             if record.get("node_id") != native["producer_node"]:
                 raise ValueError("independent-source output uses another producer's sidecar")
 
-    def predict_output(self, binding_id: str, X: Any) -> np.ndarray:
+    def _member(self, output: dict[str, Any]) -> _DagmlExportedModel:
+        artifact_id = output["artifact_id"]
+        if self._live_members is not None:
+            return self._live_members[artifact_id]
         import io
 
         import joblib
 
+        payload = joblib.load(io.BytesIO(self.native_carriers[artifact_id]))
+        return _DagmlExportedModel(payload["estimator"], payload["y_transform"])
+
+    def predict_output(self, binding_id: str, X: Any) -> np.ndarray:
         matches = [item for item in self.native_outputs if item["output_binding_id"] == binding_id]
         if len(matches) != 1:
             raise ValueError(f"unknown named output {binding_id!r}")
         output = matches[0]
-        payload = joblib.load(io.BytesIO(self.native_carriers[output["artifact_id"]]))
-        member = _DagmlExportedModel(payload["estimator"], payload["y_transform"])
-        return np.asarray(member.predict(self._source_blocks(X)[output["source_index"]]))
+        return np.asarray(self._member(output).predict(self._source_blocks(X)[output["source_index"]]))
 
     def predict_outputs(self, X: Any) -> dict[str, np.ndarray]:
         return {name: self.predict_output(name, X) for name in self.output_binding_ids}
 
     def predict_numeric_output(self, binding_id: str, X: Any) -> np.ndarray:
         """Emit native numeric IDs; public decoding occurs after DAG validation."""
-        import io
-
-        import joblib
-
         output = next(item for item in self.native_outputs if item["output_binding_id"] == binding_id)
-        payload = joblib.load(io.BytesIO(self.native_carriers[output["artifact_id"]]))
         features = np.asarray(X) if not isinstance(X, Mapping | list | tuple) else None
         selected = getattr(self, "selected_output_binding_id", None)
         if selected == binding_id and features is not None and features.ndim == 2 and features.shape[1] == self.source_widths[output["source_index"]]:
             block = features
         else:
             block = self._source_blocks(X)[output["source_index"]]
-        return np.asarray(_DagmlExportedModel(payload["estimator"], payload["y_transform"]).predict_numeric(block))
+        return np.asarray(self._member(output).predict_numeric(block))
 
     def public_target_transform(self, binding_id: str) -> Any:
-        import io
-
-        import joblib
-
         from nirs4all.pipeline.dagml.target_capture import CapturedTargetTransform
 
         output = next(item for item in self.native_outputs if item["output_binding_id"] == binding_id)
         if output["prediction_kind"] != "class_label":
             return None
-        payload = joblib.load(io.BytesIO(self.native_carriers[output["artifact_id"]]))
-        transform = payload["y_transform"]
+        transform = self._member(output).y_transform
         return CapturedTargetTransform(None, transform.decoder) if isinstance(transform, CapturedTargetTransform) else None
 
     def predict(self, X: Any) -> np.ndarray:
@@ -947,15 +943,13 @@ class _DagmlRankedIndependentSourceModels(_DagmlNativeIndependentSourceModels):
             raise ValueError("selected source replay requires a 2D feature matrix")
         if features.shape[1] != width:
             return self.predict_output(selected, features)
-        import io
-
-        import joblib
-
-        payload = joblib.load(io.BytesIO(self.native_carriers[entry["artifact_id"]]))
-        return np.asarray(_DagmlExportedModel(payload["estimator"], payload["y_transform"]).predict(features))
+        return np.asarray(self._member(entry).predict(features))
 
 
-def _write_attested_source_bundle(result: Any, native: dict[str, Any], output_path: str | Path, selected_source: Mapping[str, Any] | None = None) -> Path:
+def _write_attested_source_bundle(
+    result: Any, native: dict[str, Any], output_path: str | Path, selected_source: Mapping[str, Any] | None = None,
+    *, retain: Callable[[Any], None] | None = None,
+) -> Path:
     """Export original execute_training captures and a bijection of their native sidecars."""
     from nirs4all.pipeline.bundle import write_single_model_bundle
     from nirs4all.pipeline.dagml.attested_by_source import validate_source_package_bindings
@@ -967,6 +961,7 @@ def _write_attested_source_bundle(result: Any, native: dict[str, Any], output_pa
     records = validate_source_package_bindings(packages, refs)
     loaded = {item["artifact_id"]: item for item in native["artifacts"]}
     carriers, sidecars, extra, outputs, members = {}, [], {}, [], []
+    live_members = {}
     public_contract = None
     source_names: list[str] | None = None
     source_widths: list[int] | None = None
@@ -996,6 +991,8 @@ def _write_attested_source_bundle(result: Any, native: dict[str, Any], output_pa
             artifact_id = by_node[binding["node_id"]]
             artifact = loaded[artifact_id]
             member = _DagmlExportedModel(artifact["estimator"], artifact["y_transform"])
+            if retain is not None:
+                live_members[artifact_id] = member
             if public_contract is not None and public_contract["label_type"] != "native_numeric":
                 actual = getattr(member.y_transform, "classes_", None)
                 labels = [value.item() if isinstance(value, np.generic) else value for value in actual] if actual is not None else None
@@ -1060,8 +1057,15 @@ def _write_attested_source_bundle(result: Any, native: dict[str, Any], output_pa
         provenance["dagml_native_export_shape"] = "independent_by_source_selected"
         provenance["dagml_selected_source"] = copy.deepcopy(selected_output)
         provenance["dagml_source_widths"] = list(model.source_widths)
-    return write_single_model_bundle(model, output_path, model_label="dagml_independent_sources", pipeline_uid=str(native["manifest"].get("run_id") or ""),
-                                    provenance=provenance, extra_members=extra, train_steps=None)
+    bundle = write_single_model_bundle(model, output_path, model_label="dagml_independent_sources",
+                                       pipeline_uid=str(native["manifest"].get("run_id") or ""), provenance=provenance,
+                                       extra_members=extra, train_steps=None)
+    if retain is not None:
+        # Keep the independent verified objects only in the live result.
+        # The archive continues to carry the original fitted sidecar bytes.
+        model._live_members = live_members
+        retain(model)
+    return bundle
 
 
 class _DagmlNativeMetadataConcatModel:
@@ -2811,7 +2815,7 @@ class RunResult:
         ):
             return None
         if (independent_outputs or selected_source is not None) and native.get("source_training_captures"):
-            return _write_attested_source_bundle(self, native, output_path, selected_source)
+            return _write_attested_source_bundle(self, native, output_path, selected_source, retain=retain)
         if independent_outputs:
             indexed = _indexed_branch_artifacts(artifacts)
             if indexed is None or len(indexed) < 2:

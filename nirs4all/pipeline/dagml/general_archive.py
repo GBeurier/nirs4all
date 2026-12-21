@@ -241,8 +241,14 @@ def _load_verified_archive(
                 if archive.size(uri) != file_ref.get("size_bytes") or archive.digest(uri) != file_ref.get("content_fingerprint"):
                     raise ValueError(f"host sidecar integrity mismatch: {uri}")
         if live_model is not None:
-            if expected is None or declared or source_capture is not None:
+            if expected is None or declared:
                 raise ValueError("Live workspace replay requires a self-contained fingerprinted model")
+            if source_capture is not None:
+                from nirs4all.api.result import _DagmlRankedIndependentSourceModels
+
+                if not isinstance(live_model, _DagmlRankedIndependentSourceModels) or live_model._live_members is None:
+                    raise ValueError("Live workspace replay requires retained independent outputs")
+                live_model.validate_source_capture(source_capture, manifest["dagml_source_training_capture_ref"]["sha256"])
             return live_model, manifest, member, fingerprint, expected, initial_package
         # AutoGluon may lazily read its directory after load; keep the verified
         # extracted files for the lifetime of the returned estimator.
@@ -394,6 +400,7 @@ def predict_general_archive(
         named_data = data
         data = model.model.aligned_source_matrix(named_data)
         source_sample_ids = list(named_data["sample_ids"])
+        sample_ids = source_sample_ids
     elif isinstance(data, Mapping) and "sample_ids" in data:
         if "X" not in data or set(data) - {"X", "y", "metadata", "sample_ids"}:
             raise ValueError("explicit sample_ids for dense host prediction require an X array with optional y or metadata")
