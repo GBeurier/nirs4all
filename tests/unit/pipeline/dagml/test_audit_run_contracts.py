@@ -270,6 +270,57 @@ def test_public_sibling_sweep_labels_every_variant(spectro: SpectroDataset, refi
         result.close()
 
 
+@pytest.mark.parametrize(
+    ("generator", "seeded_alphas", "override_alphas"),
+    [
+        ("sample", [0.639426798458, 0.0250107552227], [0.844421851525, 0.75795440294]),
+        ("weighted_or", [0.9, 0.1], [0.9, 0.5]),
+    ],
+    ids=["sample", "weighted_or"],
+)
+def test_public_random_operator_sweep_keeps_parameters_and_labels_aligned(
+    spectro: SpectroDataset, generator: str, seeded_alphas: list[float], override_alphas: list[float],
+) -> None:
+    from nirs4all import run
+    from nirs4all.pipeline.config.pipeline_config import PipelineConfigs
+
+    features = spectro.x({"partition": "train"}, layout="2d")
+    targets = spectro.y({"partition": "train"}).reshape(-1)
+    for seed, node_seed, expected_alphas in ((42, None, seeded_alphas), (17, 0, override_alphas)):
+        modifiers = {"count": 2} if node_seed is None else {"count": 2, "_seed_": node_seed}
+        model_step: dict[str, Any]
+        if generator == "sample":
+            model_step = {
+                "_sample_": {"distribution": "uniform", "from": 0, "to": 1, "num": 4},
+                "param": "alpha",
+                "model": Ridge,
+                **modifiers,
+            }
+        else:
+            model_step = {
+                "model": {"_or_": [Ridge(alpha=0.1), Ridge(alpha=0.5), Ridge(alpha=0.9)], "_weights_": [1, 2, 3], **modifiers},
+            }
+        pipeline = [KFold(3), model_step]
+        configs = PipelineConfigs(pipeline, name="seed_probe_p0", random_state=seed)
+        assert [steps[-1]["model"]["params"]["alpha"] for steps in configs.steps] == expected_alphas
+        with run(
+            pipeline, spectro, name="seed_probe", engine="dag-ml", random_state=seed, refit=False,
+            save_artifacts=False, save_charts=False, verbose=0,
+        ) as result:
+            rows = result.predictions.filter_predictions(partition="val", load_arrays=False)
+            cv_rows = [row for row in rows if str(row["fold_id"]) in {"0", "1", "2"}]
+            assert len(cv_rows) == 6
+            fold_rows = {(row["config_name"], str(row["fold_id"])): row["val_score"] for row in cv_rows}
+            assert set(fold_rows) == {(name, str(fold)) for name in configs.names for fold in range(3)}
+            for name, alpha in zip(configs.names, expected_alphas, strict=True):
+                for index, (train, validation) in enumerate(KFold(3).split(features)):
+                    predicted = Ridge(alpha=alpha).fit(features[train], targets[train]).predict(features[validation])
+                    # Keep the dataset dtype for fit and score observations in f64 as DAG-ML does.
+                    residuals = predicted.astype(np.float64) - targets[validation].astype(np.float64)
+                    rmse = np.sqrt(np.mean(residuals**2))
+                    np.testing.assert_allclose(fold_rows[name, str(index)], rmse, rtol=1e-12)
+
+
 @pytest.mark.parametrize("inside_merge", [False, True])
 def test_public_dict_split_checkpoint_branches(spectro: SpectroDataset, inside_merge: bool) -> None:
     from nirs4all import run
