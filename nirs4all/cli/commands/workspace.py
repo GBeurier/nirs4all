@@ -5,14 +5,20 @@ Provides commands for workspace initialization, run management, and
 library operations.
 """
 
+from __future__ import annotations
+
 import json
 import sys
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import numpy as np
 import polars as pl
 
 from nirs4all.core.logging import get_logger
+
+if TYPE_CHECKING:
+    from nirs4all.workspace._results import ResultKind
 
 logger = get_logger(__name__)
 
@@ -337,15 +343,49 @@ def _predict_result_payload(result) -> dict:
     }
 
 
-def workspace_tuning_list(args):
-    """List native tuning results persisted in a workspace."""
+def _history_workspace(path: str) -> Path:
+    from nirs4all.workspace.compat import is_native_project
+
+    workspace = Path(path)
+    if not is_native_project(workspace):
+        _validate_workspace_exists(workspace)
+    return workspace
+
+
+def _list_workspace_history(args, kind: ResultKind) -> list[dict]:
+    from nirs4all.workspace.compat import is_native_project
+
+    workspace = Path(args.workspace)
+    if is_native_project(workspace):
+        from nirs4all.workspace._results import list_result_rows
+
+        return list_result_rows(workspace, kind, limit=args.limit, offset=args.offset)
 
     from nirs4all.pipeline.storage.workspace_store import WorkspaceStore
 
-    workspace_path = Path(args.workspace)
-    _validate_workspace_exists(workspace_path)
-    with WorkspaceStore.open_readonly(workspace_path) as store:
-        rows = store.list_tuning_results(limit=args.limit, offset=args.offset).to_dicts()
+    _validate_workspace_exists(workspace)
+    with WorkspaceStore.open_readonly(workspace) as store:
+        list_results = {
+            "tuning": store.list_tuning_results,
+            "conformal": store.list_conformal_results,
+            "robustness": store.list_robustness_results,
+        }[kind]
+        return list_results(limit=args.limit, offset=args.offset).to_dicts()
+
+
+def _write_history_json(payload: str, output: str | None) -> None:
+    if output is None:
+        print(payload, end="")
+        return
+    target = Path(output)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(payload, encoding="utf-8")
+
+
+def workspace_tuning_list(args):
+    """List native tuning results persisted in a workspace."""
+
+    rows = _list_workspace_history(args, "tuning")
 
     if args.json:
         _print_json(rows)
@@ -366,12 +406,9 @@ def workspace_tuning_list(args):
 def workspace_tuning_show(args):
     """Show one native tuning result from a workspace."""
 
-    from nirs4all.pipeline.storage.workspace_store import WorkspaceStore
+    from nirs4all import load_workspace_tuning_result
 
-    workspace_path = Path(args.workspace)
-    _validate_workspace_exists(workspace_path)
-    with WorkspaceStore.open_readonly(workspace_path) as store:
-        result = store.load_tuning_result(args.id)
+    result = load_workspace_tuning_result(_history_workspace(args.workspace), args.id)
     payload = result.to_dict()
     if args.json:
         _print_json(payload)
@@ -391,12 +428,9 @@ def workspace_tuning_show(args):
 def workspace_tuning_export(args):
     """Export one persisted native tuning result from a workspace."""
 
-    from nirs4all.pipeline.storage.workspace_store import WorkspaceStore
+    from nirs4all import load_workspace_tuning_result
 
-    workspace_path = Path(args.workspace)
-    _validate_workspace_exists(workspace_path)
-    with WorkspaceStore.open_readonly(workspace_path) as store:
-        result = store.load_tuning_result(args.id)
+    result = load_workspace_tuning_result(_history_workspace(args.workspace), args.id)
 
     output_format = str(args.format)
     if output_format == "json":
@@ -404,23 +438,13 @@ def workspace_tuning_export(args):
     else:
         payload = result.to_summary_json(indent=None if args.compact else args.indent)
 
-    if args.output is None:
-        print(payload, end="")
-        return
-    target = Path(args.output)
-    target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(payload, encoding="utf-8")
+    _write_history_json(payload, args.output)
 
 
 def workspace_conformal_list(args):
     """List conformal calibration results persisted in a workspace."""
 
-    from nirs4all.pipeline.storage.workspace_store import WorkspaceStore
-
-    workspace_path = Path(args.workspace)
-    _validate_workspace_exists(workspace_path)
-    with WorkspaceStore.open_readonly(workspace_path) as store:
-        rows = store.list_conformal_results(limit=args.limit, offset=args.offset).to_dicts()
+    rows = _list_workspace_history(args, "conformal")
 
     if args.json:
         _print_json(rows)
@@ -441,12 +465,9 @@ def workspace_conformal_list(args):
 def workspace_conformal_show(args):
     """Show one conformal calibration result from a workspace."""
 
-    from nirs4all.pipeline.storage.workspace_store import WorkspaceStore
+    from nirs4all import load_workspace_calibrated_result
 
-    workspace_path = Path(args.workspace)
-    _validate_workspace_exists(workspace_path)
-    with WorkspaceStore.open_readonly(workspace_path) as store:
-        result = store.load_conformal_result(args.id)
+    result = load_workspace_calibrated_result(_history_workspace(args.workspace), args.id)
     if args.as_predict_result:
         prediction = result.to_predict_result()
         payload = _predict_result_payload(prediction)
@@ -479,6 +500,15 @@ def workspace_conformal_show(args):
         logger.info(f"  Tuning calibration source: {result.tuning_calibration_source.get('source')}")
 
 
+def workspace_conformal_export(args):
+    """Export one verified calibration result as JSON."""
+
+    from nirs4all import load_workspace_calibrated_result
+
+    result = load_workspace_calibrated_result(_history_workspace(args.workspace), args.id)
+    _write_history_json(result.to_json(indent=None if args.compact else args.indent), args.output)
+
+
 def workspace_conformal_predict(args):
     """Apply a persisted conformal calibrator to point predictions."""
 
@@ -489,9 +519,7 @@ def workspace_conformal_predict(args):
     if len(y_pred) != len(sample_ids):
         raise ValueError("--y-pred and --sample-ids must contain the same number of values")
 
-    workspace_path = Path(args.workspace)
-    _validate_workspace_exists(workspace_path)
-    calibrated = nirs4all.load_workspace_calibrated_result(workspace_path, args.id)
+    calibrated = nirs4all.load_workspace_calibrated_result(_history_workspace(args.workspace), args.id)
     result = nirs4all.predict_calibrated(
         calibrated,
         y_pred=y_pred,
@@ -513,12 +541,7 @@ def workspace_conformal_predict(args):
 def workspace_robustness_list(args):
     """List robustness reports persisted in a workspace."""
 
-    from nirs4all.pipeline.storage.workspace_store import WorkspaceStore
-
-    workspace_path = Path(args.workspace)
-    _validate_workspace_exists(workspace_path)
-    with WorkspaceStore.open_readonly(workspace_path) as store:
-        rows = store.list_robustness_results(limit=args.limit, offset=args.offset).to_dicts()
+    rows = _list_workspace_history(args, "robustness")
 
     if args.json:
         _print_json(rows)
@@ -538,12 +561,9 @@ def workspace_robustness_list(args):
 def workspace_robustness_show(args):
     """Show one robustness report from a workspace."""
 
-    from nirs4all.pipeline.storage.workspace_store import WorkspaceStore
+    from nirs4all import load_workspace_robustness_report
 
-    workspace_path = Path(args.workspace)
-    _validate_workspace_exists(workspace_path)
-    with WorkspaceStore.open_readonly(workspace_path) as store:
-        report = store.load_robustness_result(args.id)
+    report = load_workspace_robustness_report(_history_workspace(args.workspace), args.id)
     payload = report.to_dict()
     if args.json:
         _print_json(payload)
@@ -559,22 +579,14 @@ def workspace_robustness_show(args):
 def workspace_robustness_export(args):
     """Export one persisted robustness report from a workspace."""
 
-    from nirs4all.pipeline.storage.workspace_store import WorkspaceStore
+    from nirs4all import load_workspace_robustness_report
 
-    workspace_path = Path(args.workspace)
-    _validate_workspace_exists(workspace_path)
-    with WorkspaceStore.open_readonly(workspace_path) as store:
-        report = store.load_robustness_result(args.id)
+    report = load_workspace_robustness_report(_history_workspace(args.workspace), args.id)
 
     output_format = str(args.format)
     if output_format == "json":
         payload = report.to_json(indent=None if args.compact else args.indent)
-        if args.output is None:
-            print(payload, end="")
-            return
-        target = Path(args.output)
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(payload, encoding="utf-8")
+        _write_history_json(payload, args.output)
         return
 
     if output_format == "summary":
@@ -918,6 +930,14 @@ def add_workspace_commands(subparsers):
         help="Emit the restored calibrated prediction through the public PredictResult-compatible payload",
     )
     conformal_show_parser.set_defaults(func=workspace_conformal_show)
+
+    conformal_export_parser = conformal_subparsers.add_parser("export", help="Export one verified calibration result as JSON")
+    conformal_export_parser.add_argument("id", type=str, help="Conformal result id or result fingerprint")
+    conformal_export_parser.add_argument("--workspace", type=str, default="workspace", help="Workspace root directory (default: workspace)")
+    conformal_export_parser.add_argument("--output", "-o", help="Write the artifact to this file instead of stdout")
+    conformal_export_parser.add_argument("--indent", type=int, default=2, help="JSON indentation when not compact (default: 2)")
+    conformal_export_parser.add_argument("--compact", action="store_true", help="Emit compact JSON")
+    conformal_export_parser.set_defaults(func=workspace_conformal_export)
 
     conformal_predict_parser = conformal_subparsers.add_parser("predict", help="Apply a persisted conformal calibrator to comma-separated point predictions")
     conformal_predict_parser.add_argument("id", type=str, help="Conformal result id or result fingerprint")

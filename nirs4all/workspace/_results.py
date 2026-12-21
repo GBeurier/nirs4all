@@ -76,10 +76,83 @@ def read_result(path: str | Path, kind: ResultKind, key: str) -> dict[str, Any]:
     if record is None:
         label = "robustness report" if kind == "robustness" else f"{kind} result"
         raise KeyError(f"{label} not found: {key}")
-    document: dict[str, Any] = json.loads(record["payload_json"])
+    return _decode_result(kind, record, expected_fingerprint=key if by_fingerprint else record["fingerprint"])
+
+
+def _decode_result(kind: ResultKind, record: dict[str, Any], *, expected_fingerprint: str) -> dict[str, Any]:
+    document = json.loads(record["payload_json"])
+    if not isinstance(document, dict):
+        raise ValueError(f"invalid workspace {kind} document")
     payload = document.get("result")
     if not isinstance(payload, dict) or not isinstance(document.get("provenance"), dict):
         raise ValueError(f"invalid workspace {kind} document")
-    if payload.get("fingerprint") != record["fingerprint"] or (by_fingerprint and record["fingerprint"] != key):
+    if payload.get("fingerprint") != record["fingerprint"] or record["fingerprint"] != expected_fingerprint:
         raise ValueError(f"workspace {kind} result fingerprint mismatch")
     return document
+
+
+def list_result_rows(path: str | Path, kind: ResultKind, *, limit: int, offset: int) -> list[dict[str, Any]]:
+    """Project native history to the CLI row fields in newest-first revision order."""
+    from nirs4all_core import native_workspace
+
+    records = native_workspace(
+        path, "read_records", profile=_profile(kind), offset=max(0, offset),
+        limit=None if limit < 0 else limit, read_only=True,
+    )["result"]
+    rows = []
+    for record in records:
+        document = _decode_result(kind, record, expected_fingerprint=record["fingerprint"])
+        rows.append(_result_row(kind, record["record_id"], document))
+    return rows
+
+
+def _compact_result_json(payload: dict[str, Any]) -> str:
+    return json.dumps(payload, sort_keys=True, separators=(",", ":")) + "\n"
+
+
+def _result_row(kind: ResultKind, key: str, document: dict[str, Any]) -> dict[str, Any]:
+    payload = document["result"]
+    labels = document["labels"]
+    row = {
+        f"{kind}_id": key,
+        "name": document["name"],
+        "run_id": labels.get("run_id"),
+        "pipeline_id": labels.get("pipeline_id"),
+        "chain_id": labels.get("chain_id"),
+        "result_fingerprint": payload["fingerprint"],
+        "metadata": json.dumps(document["metadata"]),
+        "created_at": None,  # Core records have a catalogue revision but no timestamp.
+    }
+    if kind == "tuning":
+        tuning = payload["tuning"]
+        tuning_fingerprint = document["provenance"]["tuning_fingerprint"]
+        row.update(
+            tuning_fingerprint=tuning_fingerprint,
+            engine=tuning["engine"],
+            metric=tuning["metric"],
+            direction=tuning["direction"],
+            best_value=payload["best_value"],
+            n_trials=len(payload["trials"]),
+            tuning_json=json.dumps(tuning | {"fingerprint": tuning_fingerprint}),
+            result_json=_compact_result_json(payload),
+        )
+    elif kind == "conformal":
+        artifact = payload["artifact"]
+        row.update(
+            prediction_id=labels.get("prediction_id"),
+            artifact_fingerprint=artifact["fingerprint"],
+            target_name=artifact["target_name"],
+            coverages=json.dumps([interval["coverage"] for interval in payload["prediction"]["intervals"]]),
+            artifact_json=_compact_result_json(artifact),
+            result_json=_compact_result_json(payload),
+        )
+    else:
+        row.update(
+            prediction_id=labels.get("prediction_id"),
+            conformal_id=labels.get("conformal_id"),
+            mode=payload["mode"],
+            scenario_count=len(payload["scenarios"]),
+            slice_by=json.dumps(payload["slice_by"]),
+            report_json=_compact_result_json(payload),
+        )
+    return row
