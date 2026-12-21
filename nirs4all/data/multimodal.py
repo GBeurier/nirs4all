@@ -45,7 +45,10 @@ class MultimodalSpectroDataset(SpectroDataset):
             # Fit target conversion only on training rows, while preserving the
             # cohort's storage order. A prediction-only cohort uses no learned
             # target state from here: replay owns its captured label decoder.
-            self._targets.add_targets(targets, fit_indices=train_rows or None)
+            self._targets.add_targets(
+                targets, fit_indices=train_rows or None,
+                preserve_regression_precision=targets.dtype != np.float32,
+            )
         columns: dict[str, Any] = {"sample_id": list(self.sample_ids)}
         if cohort.groups is not None:
             columns["group_id"] = list(cohort.groups)

@@ -293,7 +293,10 @@ class Targets:
         """
         return self._task_type_by_processing.get(processing)
 
-    def add_targets(self, targets: np.ndarray | list | tuple, *, fit_indices: list[int] | np.ndarray | None = None) -> None:
+    def add_targets(
+        self, targets: np.ndarray | list | tuple, *, fit_indices: list[int] | np.ndarray | None = None,
+        preserve_regression_precision: bool = False,
+    ) -> None:
         """
         Add target samples. Can be called multiple times to append.
 
@@ -306,6 +309,8 @@ class Targets:
                 converter and infer the task. All rows retain their original
                 order. Classification labels outside this subset must already
                 occur in it. Only supported on the first call.
+            preserve_regression_precision: Keep typed regression measurements in
+                double precision when converting them for the DAG.
 
         Raises:
             ValueError: If processings beyond 'raw' and 'numeric' exist
@@ -352,8 +357,10 @@ class Targets:
                 # Infer from original training precision: float32 storage may
                 # round continuous measurements to apparent integer classes.
                 detected_task = detect_task_type(fit_targets)
+            dtype = np.float64 if preserve_regression_precision and self._task_type == TaskType.REGRESSION else np.float32
             numeric_fit, transformer = self._converter.convert(
                 fit_targets, task_type=self._task_type if self._task_type_forced else None,
+                numeric_dtype=dtype,
             )
             if detected_task is None and numeric_fit.size > 0:
                 detected_task = detect_task_type(numeric_fit)
@@ -362,7 +369,7 @@ class Targets:
                     for column in range(targets.shape[1]):
                         if not np.isin(targets[:, column], fit_targets[:, column]).all():
                             raise ValueError(f"Classification target column {column} contains labels absent from training; unknown held-out classes are unsupported")
-                numeric_data, _ = self._converter.convert(targets, existing_transformer=transformer)
+                numeric_data, _ = self._converter.convert(targets, existing_transformer=transformer, numeric_dtype=dtype)
             else:
                 numeric_data = numeric_fit
             # Add "raw" processing (preserves original data types)
@@ -388,7 +395,8 @@ class Targets:
             # Update numeric data using existing transformer
             numeric_data, _ = self._converter.convert(
                 targets,
-                self._processing_chain.get_transformer("numeric")
+                self._processing_chain.get_transformer("numeric"),
+                numeric_dtype=self._data["numeric"].dtype.type,
             )
             self._data["raw"] = np.vstack([self._data["raw"], targets])
             self._data["numeric"] = np.vstack([self._data["numeric"], numeric_data])

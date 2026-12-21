@@ -38,6 +38,7 @@ class NumericConverter:
     def convert(data: np.ndarray,
                 existing_transformer: TransformerMixin | None = None,
                 *, task_type: TaskType | None = None,
+                numeric_dtype: type[np.float32] | type[np.float64] = np.float32,
                 ) -> tuple[np.ndarray, TransformerMixin]:
         """
         Convert raw target data to numeric format.
@@ -52,6 +53,7 @@ class NumericConverter:
             existing_transformer (TransformerMixin, optional): Reuse existing transformer if provided (for appending data)
             task_type: Explicit task override. Regression preserves numerical values,
                 including integer-like measurements, instead of inferring class labels.
+            numeric_dtype: Storage precision for explicit regression or reuse of a fitted converter.
 
         Returns:
             Tuple[np.ndarray, TransformerMixin]: Tuple of (numeric_data, transformer)
@@ -60,7 +62,7 @@ class NumericConverter:
         - Preserves NaN values in numeric data
         - Detects classification labels (small set of integer-like values)
         - Creates column-wise transformers for mixed data types
-        - Always returns float32 dtype for consistency
+        - Defaults to float32. Typed regression inputs can request float64.
 
         Examples:
         >>> # Numeric regression data
@@ -78,7 +80,7 @@ class NumericConverter:
         # Reuse existing transformer if provided
         if existing_transformer is not None and hasattr(existing_transformer, 'transform'):
             numeric = existing_transformer.transform(data)
-            return numeric.astype(np.float32), existing_transformer
+            return numeric.astype(numeric_dtype), existing_transformer
 
         # Ensure 2D shape
         data = np.asarray(data)
@@ -87,7 +89,7 @@ class NumericConverter:
 
         if task_type == TaskType.REGRESSION:
             try:
-                numeric = data.astype(np.float32)
+                numeric = data.astype(numeric_dtype)
             except (ValueError, TypeError) as exc:
                 raise ValueError("Explicit regression targets must contain numeric values") from exc
             transformer = FunctionTransformer(validate=False)
