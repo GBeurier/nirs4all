@@ -25,7 +25,6 @@ def captured_training_spec(
     chains; caller-provided model objects or parameters are not authoritative.
     """
     from nirs4all.pipeline.dagml.general_archive import general_archive_manifest, load_general_archive
-    from nirs4all.pipeline.dagml.general_workspace import load_general_workspace_chain
     from nirs4all.pipeline.dagml.host_workspace import verified_host_refit, workspace_selection
 
     if trust_host_state and not workspace_selection(source):
@@ -49,16 +48,7 @@ def captured_training_spec(
         else:
             if not isinstance(workspace, (str, Path)) or not isinstance(chain_id, str) or not chain_id:
                 return None
-            chain = load_general_workspace_chain(workspace, chain_id)
-            if chain is None:
-                return None
-            estimator = chain["artifact"]["estimator"]
-            target_transform = chain["artifact"].get("y_transform")
-            identity = {
-                "source_kind": "workspace_chain", "source_chain_id": chain_id,
-                "source_artifact_fingerprint": chain["metadata"]["artifact_fingerprint"],
-                "source_integrity_verified": chain["metadata"]["artifact_integrity_verified"],
-            }
+            raise ValueError("Retraining requires an intact Core workspace selection and trust_host_state=True")
     elif isinstance(source, (str, Path)):
         path = Path(source)
         with open_n4a_source(path) if opened_source is None else nullcontext(opened_source) as opened:

@@ -272,6 +272,8 @@ def predict(
             workspace_path = workspace_path or model.get("workspace_path")
             if not chain_id:
                 raise ValueError("Selected prediction has no retained workspace REFIT")
+        elif model.get("chain_id") and (workspace_path is not None or model.get("workspace_path")):
+            raise ValueError("Replay requires an intact Core workspace selection and trust_host_state=True after reopening")
     native_chain = chain_id and workspace_path is not None and (Path(workspace_path) / "catalog.sqlite").exists()
     if trust_host_state or selection is not None or native_chain:
         if type(trust_host_state) is not bool or not chain_id or workspace_path is None or session is not None:
@@ -466,29 +468,6 @@ def predict(
                 model_name="MethodsN4MM",
                 preprocessing_steps=[],
             )
-
-        # A general workspace chain names a captured REFIT artifact, never an
-        # implicit legacy executor or a fabricated set of CV models. Inspect/load
-        # it only when the general profile is allowed before execution.
-        general_chain_id = chain_id or (model.get("chain_id") if isinstance(model, dict) else None)
-        if general_chain_id and (engine == "dag-ml" or (requested_engine is None and not os.environ.get("N4A_ENGINE"))):
-            from nirs4all.pipeline.dagml.general_workspace import load_general_workspace_chain, predict_general_workspace_chain
-
-            chain_workspace = workspace_path or (session.workspace_path if session is not None else None)
-            if chain_workspace is None and isinstance(model, dict):
-                chain_workspace = model.get("workspace_path")
-            loaded_chain = load_general_workspace_chain(chain_workspace or "workspace", str(general_chain_id))
-            if loaded_chain is not None:
-                if coverage is not None:
-                    raise NotImplementedError("general workspace conformal replay requires a qualified calibration sidecar")
-                if runner_kwargs:
-                    raise TypeError(f"general workspace prediction does not accept options: {sorted(runner_kwargs)}")
-                result = predict_general_workspace_chain(loaded_chain, data)
-                return _maybe_publish_predict_result(
-                    result, data=data, name=name, save_to_workspace=save_to_workspace, workspace_path=chain_workspace,
-                    session=session, workspace_metadata=workspace_metadata, workspace_result_metadata=workspace_result_metadata,
-                    chain_id=str(general_chain_id),
-                )
 
         if _is_calibrated_replayed_prediction_request(model, data):
             result = _predict_from_calibrated_replayed_arrays(
