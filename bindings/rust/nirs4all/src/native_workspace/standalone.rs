@@ -1,15 +1,21 @@
 //! Keep a DAG-ML result and optional inert host annotation in one immutable object.
-//! A host may link the retained experiment it used. This does not turn a
-//! host-declared prediction into a training fold or proof of model execution.
+//! A host may link the retained experiment it used (`source_run`). An
+//! experiment import may also declare one supplemental regression output for
+//! unlabelled rows (`experiment_output`). Neither relation turns a
+//! host-declared prediction into a training fold, a measurement or proof of
+//! model execution.
 
 use super::{digest, identifier, publish, read_object, Result};
 use dag_ml_core::standalone_prediction::{
     StandaloneClassificationPredictionV1 as Classification, StandaloneIntervalV1,
+    StandaloneRegressionPredictionBlockV1 as RegressionBlock,
     StandaloneRegressionPredictionV1 as Regression,
     STANDALONE_CLASSIFICATION_PREDICTION_PROFILE as CLASSIFICATION,
 };
+use dag_ml_results::{NativeResultsView, ScorePurpose};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
+use std::collections::BTreeSet;
 use std::path::Path;
 
 const REGRESSION: &str = "dag-ml.standalone-regression-prediction.v1";
@@ -33,6 +39,197 @@ struct SourceRun {
     sha256: String,
 }
 
+/// Points for observations without targets, produced by the final (REFIT)
+/// output of the experiment imported in the same request. The owner block
+/// carries the only arrays: physical sample IDs, the target axis and points.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Unscored {
+    prediction_id: String,
+    producer_node: String,
+    producer_port: Option<String>,
+    prediction: RegressionBlock,
+}
+
+/// Same-run relation, distinct from an external `source_run`. Core derives
+/// every field from the verified experiment it publishes with the prediction.
+/// It is a host declaration: no score, truth or replay attests the points.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ExperimentOutput {
+    run_id: String,
+    sha256: String,
+    producer_node: String,
+    producer_port: Option<String>,
+    variant_id: String,
+}
+
+impl ExperimentOutput {
+    /// Bind the output to the primary measured final row of the selected
+    /// variant, and keep the declared rows outside every measured row of it.
+    fn admit(&self, native: &NativeResultsView, ids: &[String], targets: &[String]) -> Result<()> {
+        use dag_ml_core::PredictionPartition::{Final, Test};
+        if native.manifest.get("score_links").is_none() {
+            return Err("unscored_prediction_requires_linked_results".into());
+        }
+        let mut refit = Vec::new();
+        let mut measured = BTreeSet::new();
+        for row in &native.predictions {
+            let links = row
+                .score_links
+                .as_ref()
+                .ok_or("unscored_prediction_requires_linked_results")?;
+            let primary = match row.partition.as_str() {
+                "train" => links.train.as_ref(),
+                "val" => links.val.as_ref(),
+                "test" => links.test.as_ref(),
+                _ => None,
+            }
+            .ok_or("unscored_prediction_requires_linked_results")?;
+            let report = &primary.report;
+            // An output is the exact producer and port, across all variants.
+            if report.producer_node.as_str() != self.producer_node
+                || report.producer_port != self.producer_port
+            {
+                continue;
+            }
+            if row.arrays_present {
+                match &row.sample_ids {
+                    Some(rows) if !rows.is_empty() => {
+                        measured.extend(rows.iter().map(String::as_str))
+                    }
+                    _ => return Err("unscored_prediction_measurement_ids_required".into()),
+                }
+            }
+            if row.arrays_present
+                && row.fold_id == "final"
+                && row.variant_id == self.variant_id
+                && primary.purpose == ScorePurpose::Measurement
+                && report.fold_id.is_none()
+                && report
+                    .variant_id
+                    .as_ref()
+                    .is_some_and(|id| id.as_str() == self.variant_id)
+                && matches!(
+                    (row.partition.as_str(), &report.partition),
+                    ("train", Final) | ("test", Test)
+                )
+            {
+                refit.push(row);
+            }
+        }
+        if refit.is_empty() {
+            return Err("unscored_prediction_producer_mismatch".into());
+        }
+        if refit.iter().any(|row| {
+            row.task_type != "regression"
+                || row.target_names.as_slice() != targets
+                || usize::try_from(row.target_width).ok() != Some(targets.len())
+        }) {
+            return Err("unscored_prediction_target_mismatch".into());
+        }
+        if ids.iter().any(|id| measured.contains(id.as_str())) {
+            return Err("unscored_prediction_sample_overlap".into());
+        }
+        Ok(())
+    }
+}
+
+impl Unscored {
+    /// Admit and publish the prediction object for one verified experiment.
+    /// The catalog row is written later, in the experiment's transaction.
+    pub(super) fn stage(
+        self,
+        root: &Path,
+        verified: &crate::results::ExperimentResults,
+        sha256: &str,
+    ) -> Result<Staged> {
+        identifier(&self.prediction_id)?;
+        if self.prediction.calibration.is_some() {
+            return Err("unscored_prediction_points_only".into());
+        }
+        // Owner admission checks the schema version, finite points, and the
+        // count, spelling and uniqueness of sample labels and target names.
+        let result = Regression::admit(self.prediction, None)?;
+        let block = result.prediction();
+        let (Some(ids), Some(targets)) = (&block.sample_labels, &block.target_names) else {
+            return Err("unscored_prediction_identity_required".into());
+        };
+        let output = ExperimentOutput {
+            run_id: verified.run_id.clone(),
+            sha256: sha256.to_owned(),
+            producer_node: self.producer_node,
+            producer_port: self.producer_port,
+            variant_id: verified.winner_variant_id.clone(),
+        };
+        output.admit(&verified.native, ids, targets)?;
+        Stored {
+            prediction_id: self.prediction_id,
+            result: Evidence::Regression(result),
+            annotation: None,
+            input_dataset: None,
+            source_run: None,
+            experiment_output: Some(output),
+        }
+        .stage(root)
+    }
+}
+
+/// A published prediction object and its catalog summary. Only `insert`
+/// writes SQL, inside the caller's publication transaction.
+pub(super) struct Staged {
+    prediction_id: String,
+    entry: Value,
+    source_run: Option<SourceRun>,
+    experiment_output: Option<ExperimentOutput>,
+}
+
+impl Staged {
+    pub(super) fn insert(
+        self,
+        tx: &rusqlite::Transaction<'_>,
+        next: i64,
+        expected_workspace_id: Option<&str>,
+    ) -> Result<(i64, Value)> {
+        if let Some(source) = &self.source_run {
+            // Check the retained variant in the write transaction. Later
+            // removal of the run does not erase the prediction's provenance.
+            if !tx
+                .prepare("SELECT 1 FROM workspace WHERE id=?1")?
+                .exists([expected_workspace_id])?
+            {
+                return Err("workspace_identity_mismatch".into());
+            }
+            let run = super::experiment::select_for_prediction(tx, &source.run_id)?;
+            if !super::is_experiment(&run)?
+                || run["model_retained"] != true
+                || super::reference(&run)? != source.sha256
+            {
+                return Err("prediction_source_mismatch".into());
+            }
+        }
+        if let Some(output) = &self.experiment_output {
+            // The same transaction has just inserted this exact index digest,
+            // either as the run or as its complementary retention variant.
+            let run = super::experiment::select_export(tx, &output.run_id, Some(&output.sha256))?;
+            if !super::is_experiment(&run)?
+                || super::reference(&run)? != output.sha256
+                || run["winner_variant_id"] != output.variant_id.as_str()
+            {
+                return Err("prediction_experiment_mismatch".into());
+            }
+        }
+        let revision = super::insert_entry(
+            tx,
+            next,
+            &self.prediction_id,
+            "prediction",
+            self.entry.clone(),
+        )?;
+        Ok((revision, self.entry))
+    }
+}
+
 /// An annotation may supply host presentation or provenance. Nothing here
 /// overrides the owner block or participates in interval reconstruction.
 #[derive(Serialize, Deserialize)]
@@ -52,6 +249,30 @@ struct Stored<T> {
     input_dataset: Option<Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     source_run: Option<SourceRun>,
+    // Absent from every other pathway, so their bytes and summaries are unchanged.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    experiment_output: Option<ExperimentOutput>,
+}
+
+impl Stored<Evidence> {
+    /// Publish the exact object bytes and derive the catalog summary from them.
+    fn stage(self, root: &Path) -> Result<Staged> {
+        let bytes = serde_json::to_vec(&self)?;
+        let hash = digest(&bytes);
+        publish(root, &bytes, &hash)?;
+        let entry = self.result.summary(
+            &self.prediction_id,
+            &hash,
+            self.source_run.as_ref(),
+            self.experiment_output.as_ref(),
+        );
+        Ok(Staged {
+            prediction_id: self.prediction_id,
+            entry,
+            source_run: self.source_run,
+            experiment_output: self.experiment_output,
+        })
+    }
 }
 
 // Keep the original regression bytes. Deserialization always dispatches by
@@ -64,7 +285,13 @@ enum Evidence {
 }
 
 impl Evidence {
-    fn summary(&self, id: &str, hash: &str, source: Option<&SourceRun>) -> Value {
+    fn summary(
+        &self,
+        id: &str,
+        hash: &str,
+        source: Option<&SourceRun>,
+        output: Option<&ExperimentOutput>,
+    ) -> Value {
         let (profile, fingerprint, rows, targets, coverages) = match self {
             Self::Regression(result) => {
                 let block = result.prediction();
@@ -96,6 +323,9 @@ impl Evidence {
         });
         if let Some(source) = source {
             summary["source_run"] = json!(source);
+        }
+        if let Some(output) = output {
+            summary["experiment_output"] = json!(output);
         }
         summary
     }
@@ -159,46 +389,20 @@ impl Append {
             }
             _ => return Err("unsupported_prediction_profile".into()),
         };
-        let stored = Stored {
+        // An external append can never declare a same-run experiment output.
+        let staged = Stored {
             prediction_id: self.prediction_id,
             input_dataset: result.input(self.input_dataset)?,
             result,
             annotation: self.annotation,
             source_run: self.source_run,
-        };
-        let bytes = serde_json::to_vec(&stored)?;
-        let hash = digest(&bytes);
-        publish(root, &bytes, &hash)?;
-        let entry = stored
-            .result
-            .summary(&stored.prediction_id, &hash, stored.source_run.as_ref());
-        let (tx, next) = super::publication(db, expected)?;
-        if let Some(source) = &stored.source_run {
-            // Check the retained variant in the write transaction. Later
-            // removal of the run does not erase the prediction's provenance.
-            if !tx
-                .prepare("SELECT 1 FROM workspace WHERE id=?1")?
-                .exists([expected_workspace_id])?
-            {
-                return Err("workspace_identity_mismatch".into());
-            }
-            let run = super::experiment::select_for_prediction(&tx, &source.run_id)?;
-            if !super::is_experiment(&run)?
-                || run["model_retained"] != true
-                || super::reference(&run)? != source.sha256
-            {
-                return Err("prediction_source_mismatch".into());
-            }
+            experiment_output: None,
         }
-        let revision = super::insert_entry(
-            &tx,
-            next,
-            &stored.prediction_id,
-            "prediction",
-            entry.clone(),
-        )?;
+        .stage(root)?;
+        let (tx, next) = super::publication(db, expected)?;
+        let published = staged.insert(&tx, next, expected_workspace_id)?;
         tx.commit()?;
-        Ok((revision, entry))
+        Ok(published)
     }
 }
 
@@ -233,7 +437,12 @@ pub(super) fn read(root: &Path, id: &str, entry: &Value) -> Result<Value> {
         _ => return Err("unsupported_prediction_profile".into()),
     };
     if stored.prediction_id != id
-        || &result.summary(id, super::reference(entry)?, stored.source_run.as_ref()) != entry
+        || &result.summary(
+            id,
+            super::reference(entry)?,
+            stored.source_run.as_ref(),
+            stored.experiment_output.as_ref(),
+        ) != entry
     {
         return Err("prediction_identity_mismatch".into());
     }
@@ -244,6 +453,9 @@ pub(super) fn read(root: &Path, id: &str, entry: &Value) -> Result<Value> {
     });
     if let Some(source) = stored.source_run {
         value["source_run"] = json!(source);
+    }
+    if let Some(output) = stored.experiment_output {
+        value["experiment_output"] = json!(output);
     }
     if let Some(dataset) = result.input(stored.input_dataset)? {
         value["input_dataset"] = dataset;

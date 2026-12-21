@@ -151,14 +151,18 @@ workspace_operations! {
     write "unpack" => Unpack {
         archive: PathBuf,
     },
+    // `unscored_prediction` declares the final output's points for rows
+    // without targets. It is published in the import transaction only.
     write "import_experiment" => ImportExperiment {
         artifact: PathBuf,
         companion: Option<records::Record>,
+        unscored_prediction: Option<Box<standalone::Unscored>>,
     },
     write "import_host_experiment" => ImportHostExperiment {
         artifact: PathBuf,
         workspace_id: String,
         companion: Option<records::Record>,
+        unscored_prediction: Option<Box<standalone::Unscored>>,
     },
     write "import_training" => ImportTraining(Box<training::Import>),
     read "runtime_inventory" => RuntimeInventory {
@@ -949,9 +953,17 @@ pub fn execute(root: &Path, request: &str, library: Option<&Path>) -> Result<Val
         ImportExperiment {
             artifact,
             companion,
+            unscored_prediction,
         } => {
-            let (committed, receipt) =
-                experiment::import(&mut db, root, &artifact, companion, false, expected)?;
+            let (committed, receipt) = experiment::import(
+                &mut db,
+                root,
+                &artifact,
+                companion,
+                unscored_prediction,
+                false,
+                expected,
+            )?;
             revision = committed;
             receipt
         }
@@ -959,6 +971,7 @@ pub fn execute(root: &Path, request: &str, library: Option<&Path>) -> Result<Val
             artifact,
             workspace_id,
             companion,
+            unscored_prediction,
         } => {
             if workspace_id != id {
                 return Err("workspace_identity_mismatch".into());
@@ -966,8 +979,15 @@ pub fn execute(root: &Path, request: &str, library: Option<&Path>) -> Result<Val
             if expected.is_none() {
                 return Err("revision_required".into());
             }
-            let (committed, receipt) =
-                experiment::import(&mut db, root, &artifact, companion, true, expected)?;
+            let (committed, receipt) = experiment::import(
+                &mut db,
+                root,
+                &artifact,
+                companion,
+                unscored_prediction,
+                true,
+                expected,
+            )?;
             revision = committed;
             receipt
         }

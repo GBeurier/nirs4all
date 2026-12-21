@@ -109,6 +109,10 @@ class Workspace:
         """Read the exact DAG prediction blocks without extracting a model."""
         return self._view(run_id).predictions()
 
+    def read_prediction(self, prediction_id: str) -> dict[str, Any]:
+        """Read a typed point prediction and its provenance at this revision."""
+        return self._read("read_prediction", prediction_id=prediction_id)["result"]
+
     def score_summaries(self, run_id: str) -> list[dict[str, Any]]:
         """Read descriptive fold and final scores from a linked DAG experiment."""
         return self._read("query_score_summaries", run_id=run_id)["result"]

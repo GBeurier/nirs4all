@@ -101,16 +101,25 @@ impl HostRefit {
     }
 }
 
+/// Publish one verified experiment, with an optional SDK companion record and
+/// an optional supplemental prediction for its unlabelled rows. Objects are
+/// staged first; one transaction then inserts every catalog row or none.
+/// The receipt is unchanged by a supplemental prediction, which can only raise
+/// the reported revision.
 pub(super) fn import(
     db: &mut Connection,
     root: &Path,
     source: &Path,
     companion: Option<super::records::Record>,
+    unscored: Option<Box<super::standalone::Unscored>>,
     host: bool,
     expected: Option<i64>,
 ) -> Result<(i64, Value)> {
     if companion.is_some() && super::catalog_layout(db)? == 1 {
         return Err("companion_requires_joint_publication_layout".into());
+    }
+    if unscored.is_some() && super::catalog_layout(db)? == 1 {
+        return Err("unscored_prediction_requires_joint_publication_layout".into());
     }
     regular_file(&source.join(INDEX))?;
     let index = fs::read(source.join(INDEX))?;
@@ -168,6 +177,10 @@ pub(super) fn import(
     let companion = companion
         .map(|record| record.stage_companion(root, &verified.run_id, &index_hash))
         .transpose()?;
+    // Check the declared output against the owner view of the staged bytes.
+    let prediction = unscored
+        .map(|input| input.stage(root, &verified, &index_hash))
+        .transpose()?;
     let (tx, next) = super::publication(db, expected)?;
     // Both indexes have passed the owner reader. Admit exactly one complementary
     // retention choice, only for the same byte-identical result triple and view.
@@ -180,12 +193,18 @@ pub(super) fn import(
         (verified.run_id.clone(), "run")
     };
     let revision = insert_entry(&tx, next, &key, kind, entry)?;
-    let result = match companion {
+    let supplemental = prediction
+        .map(|staged| staged.insert(&tx, next, None))
+        .transpose()?;
+    let (revision, receipt) = match companion {
         Some(staged) => staged.insert(&tx, next)?,
         None => (revision, Value::Null),
     };
     tx.commit()?;
-    Ok(result)
+    Ok((
+        supplemental.map_or(revision, |(published, _)| published.max(revision)),
+        receipt,
+    ))
 }
 
 fn complementary(first: &Value, other: &Value) -> bool {
