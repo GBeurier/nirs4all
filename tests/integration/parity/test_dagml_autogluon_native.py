@@ -101,6 +101,8 @@ def test_real_autogluon_cv_refit_and_portable_archive(tmp_path: Path, monkeypatc
     assert not source.exists()
     replay = np.asarray(nirs4all.predict(archive, x[:5]).y_pred).reshape(-1)
     if task == "classification":
-        np.testing.assert_array_equal(replay, direct)
+        # The fitted controller consumes class IDs. Public prediction decodes
+        # them back to the training labels, including after a detached replay.
+        np.testing.assert_array_equal(replay, np.unique(y)[direct.astype(np.int64)])
     else:
         np.testing.assert_allclose(replay, direct, rtol=1e-6, atol=1e-6)

@@ -12,9 +12,15 @@ from typing import Any
 import numpy as np
 import pandas as pd
 from sklearn.base import BaseEstimator
-from sklearn.utils.multiclass import type_of_target
 
+from nirs4all.core.task_type import TaskType
 from nirs4all.utils.backend import require_backend
+
+_PROBLEM_TYPES = {
+    TaskType.REGRESSION: "regression",
+    TaskType.BINARY_CLASSIFICATION: "binary",
+    TaskType.MULTICLASS_CLASSIFICATION: "multiclass",
+}
 
 
 def autogluon_step_estimator(step: dict[str, Any]) -> DagMLAutoGluonEstimator | None:
@@ -78,9 +84,32 @@ def validate_autogluon_host_step(step: dict[str, Any]) -> None:
 class DagMLAutoGluonEstimator(BaseEstimator):
     """Fit one AutoGluon predictor per DAG fold and keep its artifact replayable."""
 
-    def __init__(self, params: dict[str, Any] | None = None, fit_params: dict[str, Any] | None = None) -> None:
+    def __init__(
+        self, params: dict[str, Any] | None = None, fit_params: dict[str, Any] | None = None,
+        task_type: str | None = None,
+    ) -> None:
         self.params = params
         self.fit_params = fit_params
+        self.task_type = task_type
+
+    @property
+    def _estimator_type(self) -> str | None:
+        task = getattr(self, "task_type", None)
+        if task is None:
+            return None
+        return "classifier" if TaskType(task).is_classification else "regressor"
+
+    def __sklearn_tags__(self) -> Any:
+        from sklearn.utils import ClassifierTags, RegressorTags
+
+        tags = super().__sklearn_tags__()
+        tags.estimator_type = self._estimator_type
+        tags.target_tags.required = True
+        if tags.estimator_type == "classifier":
+            tags.classifier_tags = ClassifierTags()
+        elif tags.estimator_type == "regressor":
+            tags.regressor_tags = RegressorTags()
+        return tags
 
     def fit(self, X: Any, y: Any) -> DagMLAutoGluonEstimator:
         require_backend("autogluon", feature="AutoGluon AutoML")
@@ -90,8 +119,9 @@ class DagMLAutoGluonEstimator(BaseEstimator):
         if values.ndim > 1 and values.shape[1] != 1:
             raise ValueError("AutoGluon TabularPredictor requires one target column")
         labels = values.reshape(-1)
-        target_kind = type_of_target(labels)
-        problem_type = {"binary": "binary", "multiclass": "multiclass"}.get(target_kind, "regression")
+        if self.task_type is None:
+            raise ValueError("AutoGluon requires a declared dataset task before fitting")
+        problem_type = _PROBLEM_TYPES[TaskType(self.task_type)]
         if problem_type != "regression":
             self.classes_ = np.unique(labels)
         options = dict(self.params or {})
@@ -126,6 +156,8 @@ class DagMLAutoGluonEstimator(BaseEstimator):
     def predict_proba(self, X: Any) -> np.ndarray:
         if not hasattr(self, "predictor_"):
             raise ValueError("AutoGluon predictor is not fitted")
+        if not hasattr(self, "classes_"):
+            raise ValueError("AutoGluon regression does not produce class probabilities")
         probabilities = self.predictor_.predict_proba(pd.DataFrame(np.asarray(X)))
         if not np.array_equal(probabilities.columns, self.classes_):
             raise ValueError("AutoGluon probability columns differ from the fitted class order")

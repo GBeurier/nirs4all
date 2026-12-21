@@ -1927,9 +1927,12 @@ def run_model_node(
         model = route_graph_node(graph_node, variant_overrides=_variant_overrides(task, node_id))
         if named_input is not None and not isinstance(model, DagMLNamedTorchEstimator):
             raise ValueError("named model ports require the named Torch runtime adapter")
+        from .autogluon_estimator import DagMLAutoGluonEstimator
         from .framework_estimator import DagMLFrameworkEstimator
         from .torch_estimator import DagMLTorchEstimator
 
+        if isinstance(model, DagMLAutoGluonEstimator):
+            model.set_params(task_type=resolver._dataset.task_type)
         if isinstance(model, (DagMLTorchEstimator, DagMLFrameworkEstimator)):
             dataset = resolver._dataset
             model.set_params(
