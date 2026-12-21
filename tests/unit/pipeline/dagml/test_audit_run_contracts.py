@@ -12,8 +12,10 @@ from typing import Any
 
 import numpy as np
 import pytest
+from dag_ml import DagMlRuntimeError
 from n4m import roles
 from sklearn.cross_decomposition import PLSRegression
+from sklearn.decomposition import PCA
 from sklearn.linear_model import Ridge
 from sklearn.model_selection import GroupKFold, KFold
 from sklearn.preprocessing import MinMaxScaler, StandardScaler
@@ -27,6 +29,7 @@ from nirs4all.pipeline.dagml.dataset import _materialize_dataset
 from nirs4all.pipeline.dagml.errors import DagMlUnsupported
 from nirs4all.pipeline.dagml.folds import _build_folds, lower_fold_file_holdout
 from nirs4all.pipeline.dagml.result import _native_variant_config_map
+from nirs4all.pipeline.dagml.rt import RtError
 
 
 @pytest.fixture
@@ -224,6 +227,33 @@ def test_variant_labels_ignore_summary_and_untagged_reports(winner_name: str | N
     ]}
     expected = {"winner": "config1", "loser": "config2"} if winner_name is None else {"winner": "config2", "loser": "config1"}
     assert _native_variant_config_map(scores, ["config1", "config2"], winner_name) == expected
+
+
+@pytest.mark.parametrize("continue_on_error", [None, False], ids=["default", "explicit-false"])
+def test_public_dag_run_fails_closed(spectro: SpectroDataset, tmp_path: Path, continue_on_error: bool | None) -> None:
+    from nirs4all import run
+
+    options = {} if continue_on_error is None else {"continue_on_error": continue_on_error}
+    result = run([StandardScaler(), KFold(2), Ridge()], spectro, engine="dag-ml",
+                 save_artifacts=False, save_charts=False, workspace_path=tmp_path / "valid", **options)
+    try:
+        assert result.num_predictions > 0
+        assert np.isfinite(result.cv_best_score)
+    finally:
+        result.close()
+
+    with pytest.raises(DagMlRuntimeError, match="n_components=10"):
+        run([PCA(n_components=10), KFold(2), Ridge()], spectro, engine="dag-ml",
+            save_artifacts=False, save_charts=False, workspace_path=tmp_path / "failed", **options)
+
+
+def test_public_dag_run_refuses_continue_on_error(spectro: SpectroDataset, tmp_path: Path) -> None:
+    from nirs4all import run
+
+    with pytest.raises(RtError, match="does not yet honor.*continue_on_error"):
+        run([StandardScaler(), KFold(2), Ridge()], spectro, engine="dag-ml", continue_on_error=True,
+            save_artifacts=False, save_charts=False, workspace_path=tmp_path)
+    assert not (tmp_path / "catalog.sqlite").exists()
 
 
 def test_public_augmentation_then_plain_cv_preserves_input(spectro: SpectroDataset) -> None:

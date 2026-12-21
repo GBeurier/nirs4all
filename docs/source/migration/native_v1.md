@@ -79,6 +79,13 @@ as `source` to `result.export`. Sorting displayed measurements with `top()`
 does not select a fitted state.
 Generator and HPO variants of this no-splitter profile remain under qualification.
 
+For general DAG-ML runs, omit `continue_on_error` or pass `False`. Pipeline
+failures propagate to the caller. `True` is refused because skipping a failed
+step would change the recipe used by downstream steps. An independent batch
+raises when a child fails and returns no partial batch result. Individually
+completed child runs may already be published. Specialized execution and tuning
+profiles have their own options.
+
 Concrete pipeline chart commands are presentation-only. Spectra after a
 transform are generated from the captured full-training refit transform,
 without a new fit; they are explicitly not out-of-fold features. Saved charts

@@ -410,7 +410,8 @@ def run(
 
         **runner_kwargs: Additional options accepted by the selected controller:
             - workspace_path: Workspace root directory
-            - continue_on_error: Whether to continue on step failures
+            - continue_on_error: The general DAG-ML run accepts ``False`` as its default
+              fail-fast behavior. ``True`` is rejected. Specialized profiles have separate options.
             - show_spinner: Whether to show progress spinners
             - log_file: Whether to write logs to disk
             - log_format: Output format ("pretty", "minimal", "json")

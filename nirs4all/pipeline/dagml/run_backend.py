@@ -278,6 +278,8 @@ def _reject_unsupported_run_options(*, refit: Any, project: str | None, session:
     for key, value in runner_kwargs.items():
         if key in _HONORED_RUNNER_KWARGS:
             continue
+        if key == "continue_on_error" and value is False:
+            continue
         # DAG-ML does not create the legacy progress UI, so an explicit false
         # value is honored.  A true value remains unsupported and must not be
         # silently ignored.
