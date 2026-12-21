@@ -4095,7 +4095,14 @@ def _run_stacking_branch(pipeline: list[Any], branches: list[list[Any]], meta_le
         raise DagMlUnsupported("engine='dag-ml' requires a cross-validator step (e.g. KFold) in the pipeline")
 
     identity = mint_identity(spectro)
-    named_duplication = _uses_named_duplication_branch(pipeline)
+    # Typed source identifiers are data. A name such as "_tags_" must
+    # never be interpreted as a modifier of a user-authored branch.
+    if source_layout is not None and source_layout.get("kind") == "typed_source_blocks":
+        branch_names = [source["source_name"] for source in source_layout["sources"]]
+    elif _uses_named_duplication_branch(pipeline) or meta_per_branch or branch_meta_step is not None:
+        branch_names = _duplication_branch_names(pipeline, len(branches))
+    else:
+        branch_names = None
     # The handled shape rejects any exclude step, so the CV universe is the full train pool.
     pool = spectro.index_column("sample", {"partition": "train"})
     folds = _build_folds(splitter, spectro, pool, set())
@@ -4322,11 +4329,11 @@ def _run_stacking_branch(pipeline: list[Any], branches: list[list[Any]], meta_le
     # List form exposes the ensemble; named form also exposes each base producer.
     model_label = f"MetaModel_{type(final_meta_learner).__name__}"
     result: RunResult
-    if named_duplication or meta_per_branch or branch_meta_step is not None:
+    if branch_names is not None:
         from .named_stacking import project_named_stacking
 
         result = project_named_stacking(
-            outcome, branches=branches, branch_names=_duplication_branch_names(pipeline, len(branches)),
+            outcome, branches=branches, branch_names=branch_names,
             base_model_ids=base_model_ids, meta_node_id=_META_NODE_ID, meta_learner=meta_learner,
             spectro=spectro, identity=identity, metric=metric, task_type=task_type, config_name=config_name,
             pipeline=pipeline, random_state=random_state, meta_per_branch=meta_per_branch, branch_meta_step=branch_meta_step,
