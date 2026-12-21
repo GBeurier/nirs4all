@@ -517,6 +517,9 @@ def _workspace_rows(
             summary = fold in ("avg", "w_avg", "macro") and report.get("variant_id") is None
             if report.get("variant_id") != winner and not summary:
                 raise ValueError("Workspace results require one producer and one DAG variant")
+            if report.get("level") == "group" and report.get("grouping_key") is not None:
+                # DAG-ML checks and writes this second axis beside its physical sample block.
+                continue
             if partition != "train_pool":
                 if (partition, fold) in remaining or report.get("level") != "sample":
                     raise ValueError("Workspace results require unique sample-level reports")
@@ -646,6 +649,7 @@ def _captured_refit_lineage(result: RunResult, producer: str, variant: str) -> d
 
 def write_workspace_experiment(
     result: RunResult, destination: Path, host_refit: dict[str, Any] | None = None, *, replay: dict[str, Any] | None = None,
+    independent_units: dict[str, Any] | None = None,
 ) -> str:
     """Save the scientific result of a run for Core workspace import.
 
@@ -722,6 +726,8 @@ def write_workspace_experiment(
         "score_set_hash": _score_set_hash(scores),
         "score_links": "dag-ml.score-links.v2" if any("y_true_mask" in row for row in rows) else "dag-ml.score-links.v1",
     }
+    if independent_units is not None:
+        header.update(score_links="dag-ml.score-links.v3", independent_units=independent_units)
     if host_refit is not None:
         header["host_refit"] = host_refit
     if refit_lineage is not None:

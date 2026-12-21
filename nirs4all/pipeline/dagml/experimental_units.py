@@ -64,6 +64,15 @@ def experimental_unit_contract(dataset: Any, identity: Any, sample_ints: list[in
                               for row, mask in zip(values, masks, strict=True)]}
 
 
+def unit_policy(task_type: str) -> dict[str, Any]:
+    """Declare the same statistical axis for compilation and persisted results."""
+    if task_type not in {"classification", "regression"}:
+        raise ValueError("An independent-unit policy requires an explicit IO task")
+    return {"aggregation_level": "group", "selection_metric_level": "group",
+            "method": "vote" if task_type == "classification" else "mean",
+            "grouping_key": {"kind": "relation_metadata", "key": "independent_unit_id"}}
+
+
 def apply_experimental_unit_contract(dsl: dict[str, Any], dataset: Any, identity: Any,
                                      sample_ints: list[int], *, target_values: Any,
                                      target_names: list[str]) -> dict[str, Any] | None:
@@ -76,9 +85,7 @@ def apply_experimental_unit_contract(dsl: dict[str, Any], dataset: Any, identity
     if "experimental_unit" in metadata and metadata["experimental_unit"] != contract:
         raise ValueError("experimental-unit declaration changed before native compilation")
     metadata["experimental_unit"] = copy.deepcopy(contract)
-    policy = {"aggregation_level": "group", "selection_metric_level": "group",
-              "method": "vote" if contract["task_type"] == "classification" else "mean",
-              "grouping_key": {"kind": "relation_metadata", "key": "independent_unit_id"}}
+    policy = unit_policy(contract["task_type"])
     dsl["aggregation_policy"] = {**(dsl.get("aggregation_policy") or {}), **policy}
     selected = {dataset.cohort.sample_ids[row] for row in sample_ints}
     missing_sources = any(not present for source in dataset.cohort.sources.values()

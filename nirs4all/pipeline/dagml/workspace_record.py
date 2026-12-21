@@ -32,7 +32,17 @@ def describe_run(
     ) if key in metadata}
     if tuning is not None:
         provenance["tuning"] = tuning.to_dict()
+    extra: dict[str, Any] = {}
+    if any(report.get("grouping_key") is not None for report in (result._dagml_score_set or {}).get("reports", ())):
+        from .experimental_units import unit_policy
+
+        cohort = dataset.cohort
+        extra["independent_units"] = {
+            "policy": unit_policy(cohort.task_type),
+            "unit_by_sample": dict(zip(cohort.sample_ids, cohort.independent_unit_ids, strict=True)),
+        }
     return {
+        **extra,
         "name": name, "project": project, "parent_run_id": parent_run_id,
         "created_at": datetime.now(UTC).isoformat(),
         "config": {"engine": result.execution_engine, "pipeline": serialize_component(pipeline),
