@@ -5,7 +5,7 @@ from __future__ import annotations
 import sys
 from ctypes import CDLL
 from importlib import import_module
-from importlib.machinery import EXTENSION_SUFFIXES
+from importlib.machinery import EXTENSION_SUFFIXES, ModuleSpec, PathFinder
 from importlib.metadata import PackageNotFoundError, distribution
 from importlib.util import find_spec
 from pathlib import Path
@@ -30,6 +30,7 @@ _LIBRARIES = {
     "xgboost": ("xgboost.core", {"libxgboost.so", "libxgboost.dylib", "xgboost.dll"}),
 }
 _TRANSFORMS = "nirs4all.operators.transforms."
+_TORCH_FACTORY = "torch-factory:"
 
 
 def _transform_source(name: str) -> Path:
@@ -141,6 +142,80 @@ def _provider_files(name: str) -> dict[str, str]:
     }
 
 
+def _module_spec(name: str) -> ModuleSpec:
+    """Resolve each package on its parent's search path without executing it."""
+    parts = name.split(".")
+    if not all(part.isidentifier() for part in parts):
+        raise ValueError(f"Invalid measured module name: {name!r}")
+    search_path = None
+    for stop in range(1, len(parts) + 1):
+        qualified = ".".join(parts[:stop])
+        spec = PathFinder.find_spec(qualified, search_path)
+        if spec is None or (stop < len(parts) and spec.submodule_search_locations is None):
+            raise ValueError(f"Unmeasured installed module: {name!r}")
+        search_path = spec.submodule_search_locations
+    assert spec is not None
+    return spec
+
+
+def _matched_module_origin(name: str) -> Path:
+    source = _installed_path(_module_spec(name).origin, name)
+    loaded = sys.modules.get(name)
+    if loaded is not None and _installed_path(vars(loaded).get("__file__"), name) != source:
+        raise ValueError(f"Loaded module differs from its measured source: {name!r}")
+    return source
+
+
+def torch_factory_provider(factory_path: str) -> str:
+    """Identify the source module of a public Torch factory declaration."""
+    module, _, attribute = factory_path.rpartition(".")
+    if not module or not attribute.isidentifier() or not all(part.isidentifier() for part in module.split(".")):
+        raise ValueError("Measured Torch requires a dotted Python factory path")
+    return _TORCH_FACTORY + module
+
+
+def _torch_provider_files() -> dict[str, str]:
+    try:
+        dist = distribution("torch")
+    except PackageNotFoundError as exc:
+        raise ValueError("Measured Torch requires an installed Torch wheel") from exc
+    inventory = {file.as_posix(): dist.locate_file(file) for file in dist.files or ()}
+    metadata = [
+        path for relative, path in inventory.items()
+        if relative.endswith(".dist-info/METADATA") and relative.count("/") == 1
+    ]
+    if len(metadata) != 1:
+        raise ValueError("Measured Torch requires exactly one distribution metadata file")
+    package = _matched_module_origin("torch")
+    extension = _matched_module_origin("torch._C")
+    native_name = extension.name
+    if (package != _installed_path(inventory.get("torch/__init__.py"), "Torch package")
+            or native_name not in {f"_C{suffix}" for suffix in EXTENSION_SUFFIXES}
+            or extension != _installed_path(inventory.get(f"torch/{native_name}"), "Torch extension")):
+        raise ValueError("Torch package or extension differs from its wheel inventory")
+    if any("/lib/" in name and any(accelerator in name for accelerator in ("torch_cuda", "torch_hip", "torch_xpu")) for name in inventory):
+        raise ValueError("Measured Torch requires a CPU runtime")
+
+    files = {"torch-metadata": metadata[0], "torch-package": package, "torch-extension": extension}
+    for library in ("torch_cpu", "torch_python", "c10"):
+        candidates = [
+            inventory[f"torch/lib/{filename}"]
+            for filename in (f"lib{library}.so", f"lib{library}.dylib", f"{library}.dll")
+            if f"torch/lib/{filename}" in inventory
+        ]
+        if len(candidates) != 1:
+            raise ValueError(f"Measured Torch requires exactly one installed {library} library")
+        files[f"torch-{library}"] = candidates[0]
+    sdk = Path(__file__).resolve().parents[2]
+    files.update({
+        "sdk-named-torch": sdk / "pipeline/dagml/named_torch.py",
+        "sdk-named-torch-estimator": sdk / "pipeline/dagml/named_torch_estimator.py",
+        "sdk-torch-estimator": sdk / "pipeline/dagml/torch_estimator.py",
+        "sdk-torch-controller": sdk / "controllers/models/torch_model.py",
+    })
+    return {name: str(_installed_path(path, name)) for name, path in files.items()}
+
+
 def provider_files(names: Iterable[str]) -> dict[str, str]:
     """Return exact installed runtime files for this REFIT."""
     files = {}
@@ -149,6 +224,13 @@ def provider_files(names: Iterable[str]) -> dict[str, str]:
             files[name] = str(_transform_source(name))
         elif name in _PROFILES:
             files.update(_provider_files(name))
+        elif name == "torch":
+            files.update(_torch_provider_files())
+        elif name.startswith(_TORCH_FACTORY):
+            source = _matched_module_origin(name.removeprefix(_TORCH_FACTORY))
+            if source.suffix != ".py":
+                raise ValueError("Measured Torch factory requires an installed Python source file")
+            files[name] = str(source)
         else:
             raise ValueError(f"Unsupported booster provider: {name!r}")
     return files

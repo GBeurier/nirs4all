@@ -188,6 +188,9 @@ def check_host_pipeline(pipeline: Any) -> set[str]:
             component, model = residual_operator([step]), True
         else:
             component = step["y_processing"] if target else step
+        if model and type(component) in (DagMLNamedTorchEstimator, DagMLTorchEstimator):
+            check_torch(step if model_step else {"model": component}, component)
+            return
         if model and type(component) in (MetaModel, ResidualModel):
             overrides = {key: value for key, value in step.items() if key != "model"} if model_step else {}
             controls = {"step": overrides, "finetune_space": component.finetune_space}
@@ -298,10 +301,15 @@ def check_host_pipeline(pipeline: Any) -> set[str]:
 
     from nirs4all.operators.data.repetition import RepetitionConfig
     from nirs4all.operators.filters.native import NativeRoleFilter
+    from nirs4all.pipeline.dagml_bridge import _strict_json_safe
 
     from .detect import _detect_rep_fusion, _detect_rep_to_sources_by_source, _detect_separation_branch, _detect_separation_preproc_concat
-    from .host_dependencies import _installed_path, _transform_source
+    from .host_dependencies import _installed_path, _transform_source, torch_factory_provider
+    from .named_torch_estimator import DagMLNamedTorchEstimator
+    from .operator_parameters import decode_constructor_value
     from .steps import _taggers_from_step
+    from .torch_estimator import DagMLTorchEstimator
+    from .training_controls import apply_model_training_controls
 
     def check_inert_config(config: Any, name: str) -> None:
         encoded = encode_constructor_value(config)
@@ -311,6 +319,43 @@ def check_host_pipeline(pipeline: Any) -> set[str]:
             json.dumps(encoded, allow_nan=False)
         except (TypeError, ValueError) as exc:
             raise ValueError(f"A native workspace host experiment requires inert {name}") from exc
+
+    def check_torch(step: dict[str, Any], component: DagMLTorchEstimator) -> None:
+        # Validate raw values before the lowering can encode nested components.
+        original = component.get_params(deep=False)
+        _strict_json_safe(original, "Torch constructor parameters")
+        _strict_json_safe({key: value for key, value in step.items() if key != "model"}, "Torch step controls")
+        lowered = _step_to_dsl(step)
+        metadata = lowered.get("metadata", {})
+        if type(component) is DagMLNamedTorchEstimator and "model_input" not in lowered:
+            raise ValueError("Measured Named Torch requires the declared named input profile")
+        if lowered.get("generators") or metadata.get("nirs4all_finetune_params") is not None:
+            raise ValueError("Measured Torch requires concrete constructor and phase training controls")
+        params = decode_constructor_value(lowered["params"])
+        for phase in ("FIT_CV", "REFIT"):
+            candidate = type(component)(**params)
+            apply_model_training_controls(candidate, metadata, phase)
+            if candidate.factory_path != component.factory_path or candidate.template_blob != component.template_blob:
+                raise ValueError("Measured Torch training controls cannot replace the factory or template")
+            if candidate.device not in (None, "cpu"):
+                raise ValueError("Measured Torch requires CPU training")
+            optimizer = candidate.optimizer
+            optimizer_name = optimizer.get("type", "Adam") if isinstance(optimizer, dict) else optimizer
+            if (not isinstance(optimizer_name, str) or not optimizer_name.isidentifier()
+                    or not isinstance(candidate.loss, str) or not candidate.loss.isidentifier()):
+                raise ValueError("Measured Torch requires built-in optimizer and loss names")
+            if type(candidate) is DagMLNamedTorchEstimator:
+                candidate.validate_configuration()
+        factory, template = component.factory_path, component.template_blob
+        if (factory is None) == (template is None):
+            raise ValueError("Measured Torch requires exactly one factory or declared template")
+        if factory is not None:
+            if not isinstance(factory, str):
+                raise ValueError("Measured Torch requires a dotted Python factory path")
+            providers.add(torch_factory_provider(factory))
+        elif not isinstance(template, str) or not template:
+            raise ValueError("Measured Torch requires a declared template")
+        providers.add("torch")
 
     def measured_transform_instance(value: Any) -> Any:
         if not isinstance(value, type):
