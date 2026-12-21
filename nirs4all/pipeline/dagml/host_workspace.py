@@ -22,6 +22,16 @@ _CODEC = "nirs4all-sdk-host-n4a.v1"
 
 
 @dataclass(frozen=True)
+class RetainedExperiment:
+    """Source verified at the revision used to open a fitted model."""
+
+    workspace_id: str
+    revision: int
+    run_id: str
+    sha256: str
+
+
+@dataclass(frozen=True)
 class LiveRefit:
     """The exact fitted wrapper used to write a self-contained host archive."""
 
@@ -359,7 +369,7 @@ def workspace_selection(source: Any) -> bool:
 def verified_host_refit(
     path: Path, run_id: str, selection: dict[str, Any] | None = None, *, retrain: bool = False, live: LiveRefit | None = None,
     expected_workspace_id: str | None = None, expected_revision: int | None = None,
-) -> Iterator[tuple[Path, str, dict[str, str]]]:
+) -> Iterator[tuple[Path, str, RetainedExperiment]]:
     """Check the stored bytes against a live publication or the installed runtime."""
     from nirs4all_core import native_workspace, open_experiment
 
@@ -387,7 +397,8 @@ def verified_host_refit(
         experiment_digest = checked["result"]["package_sha256"]
     with tempfile.TemporaryDirectory(prefix="n4a-host-replay-") as directory:
         root = Path(directory) / "experiment"
-        receipt = native_workspace(path, "export_run", read_only=True, run_id=run_id, destination=str(root), **pin)
+        receipt = native_workspace(path, "export_run", read_only=True, run_id=run_id, destination=str(root),
+                                   experiment_sha256=experiment_digest, **pin)
         entry = receipt["result"]
         refit = entry.get("host_refit") or {}
         if receipt["workspace_id"] != pin["expected_workspace_id"] or entry["sha256"] != experiment_digest:
@@ -410,7 +421,7 @@ def verified_host_refit(
         if retrain and replay is not None:
             raise ValueError("A captured stacking REFIT supports prediction only. Train its original recipe for a new stack.")
         _check_archive(archive, run_id, _artifact_id(refit["requirement"]["node"], entry["winner_variant_id"]), replay=replay)
-        yield archive, "sha256:" + refit["sha256"], locator
+        yield archive, "sha256:" + refit["sha256"], RetainedExperiment(revision=receipt["revision"], **locator)
 
 
 @contextmanager
@@ -427,11 +438,12 @@ def open_host_refit(
     if not trust_host_state and live is None:
         raise ValueError("Reopening a Python workspace REFIT requires trust_host_state=True")
     with verified_host_refit(path, run_id, selection, live=live, expected_workspace_id=expected_workspace_id,
-                             expected_revision=expected_revision) as (archive, fingerprint, locator):
+                             expected_revision=expected_revision) as (archive, fingerprint, experiment):
         loaded = _read_general_archive(archive, expected_archive_fingerprint=fingerprint, live_model=live.model if live else None)
+        loaded["workspace_source"] = experiment
         loaded["source_provenance"] = {
-            "source_type": "workspace", "chain_id": run_id, "workspace_id": locator["workspace_id"],
-            "run_sha256": locator["sha256"], "artifact_fingerprint": fingerprint,
+            "source_type": "workspace", "chain_id": run_id, "workspace_id": experiment.workspace_id,
+            "run_sha256": experiment.sha256, "artifact_fingerprint": fingerprint,
             "artifact_integrity_verified": loaded["artifact_integrity_verified"],
             "artifact_scope": "full_training_refit", "cv_artifacts_available": False,
         }
@@ -441,7 +453,7 @@ def open_host_refit(
 def predict_host_refit(
     path: Path, run_id: str, data: Any, *, selection: dict[str, Any] | None = None, trust_host_state: bool = False,
     expected_workspace_id: str | None = None, expected_revision: int | None = None,
-) -> PredictResult:
+) -> tuple[PredictResult, RetainedExperiment]:
     """Replay the exact live model, or explicitly authorize loading the stored archive."""
     from .general_archive import predict_general_archive
 
@@ -449,4 +461,4 @@ def predict_host_refit(
                          expected_workspace_id=expected_workspace_id, expected_revision=expected_revision) as loaded:
         prediction = predict_general_archive(loaded["source_path"], data, expected_archive_fingerprint=loaded["archive_fingerprint"], loaded_archive=loaded)
         prediction.metadata.update(loaded["source_provenance"], workspace_path=str(path))
-        return prediction
+        return prediction, loaded["workspace_source"]

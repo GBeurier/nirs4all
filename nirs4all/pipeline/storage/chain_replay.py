@@ -58,4 +58,5 @@ def replay_chain(
         raise KeyError(f"Chain not found: {chain_id}")
     if not chain["fold_artifacts"].get("final"):
         raise ValueError(f"Chain has no retained Python host REFIT: {chain_id}")
-    return predict_host_refit(store.workspace_path, chain_id, X, trust_host_state=True, **pin).y_pred
+    prediction, _ = predict_host_refit(store.workspace_path, chain_id, X, trust_host_state=True, **pin)
+    return prediction.y_pred

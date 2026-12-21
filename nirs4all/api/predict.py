@@ -55,6 +55,8 @@ from .session import NativeArchiveSession, Session
 if TYPE_CHECKING:
     from nirs4all_io import MultimodalDataset
 
+    from nirs4all.pipeline.dagml.host_workspace import RetainedExperiment
+
 
 # Type aliases for clarity
 ModelSpec: TypeAlias = (
@@ -172,10 +174,11 @@ def predict(
             validation instead of falling back to uncalibrated prediction.
 
         save_to_workspace: If ``True``, publish the returned ``PredictResult``
-            through ``save_workspace_predict_result(...)`` and add
-            ``workspace_prediction_id`` to ``result.metadata``. This publishes
-            prediction/evidence rows only; conformal artifacts remain owned by
-            ``save_workspace_calibrated_result(...)``.
+            and add ``workspace_prediction_id`` to ``result.metadata``.
+            Workspace REFIT predictions link to the retained experiment at
+            the revision used for inference. A concurrent change raises a
+            revision conflict without publishing the prediction. Use
+            ``save_workspace_calibrated_result(...)`` to retain a calibrator.
 
         workspace_metadata: Optional sample-level metadata forwarded to the
             workspace prediction sidecar when ``save_to_workspace=True``.
@@ -282,11 +285,18 @@ def predict(
             if not trust_host_state:
                 raise RtError("predict", "unsupported_capability", "Python workspace REFIT requires the dag-ml engine")
             raise ValueError("Python host state requires the dag-ml engine")
-        if any((output, all_predictions, coverage is not None, save_to_workspace, workspace_metadata, workspace_result_metadata, runner_kwargs)):
+        if any((output, all_predictions, coverage is not None, runner_kwargs)):
             raise ValueError("Native project host replay supports only the final prediction")
+        if not save_to_workspace and (workspace_metadata or workspace_result_metadata):
+            raise ValueError("Workspace metadata requires save_to_workspace=True")
         from nirs4all.pipeline.dagml.host_workspace import predict_host_refit
 
-        return predict_host_refit(Path(workspace_path), chain_id, data, selection=selection, trust_host_state=trust_host_state)
+        prediction, experiment = predict_host_refit(Path(workspace_path), chain_id, data, selection=selection, trust_host_state=trust_host_state)
+        return _maybe_publish_predict_result(
+            prediction, data=data, name=name, save_to_workspace=save_to_workspace, workspace_path=workspace_path,
+            session=None, workspace_metadata=workspace_metadata, workspace_result_metadata=workspace_result_metadata,
+            source=experiment,
+        )
 
     # Tools workspace conversion preserves results and pipeline metadata, but
     # does not create a fitted predictor for new samples.  Identify this exact
@@ -524,7 +534,7 @@ def _maybe_publish_predict_result(
     session: Session | None,
     workspace_metadata: Mapping[str, Any] | None,
     workspace_result_metadata: Mapping[str, Any] | None,
-    chain_id: str | None = None,
+    source: RetainedExperiment | None = None,
 ) -> PredictResult:
     """Persist a prediction result when the public ``predict`` call asks for it."""
 
@@ -533,9 +543,17 @@ def _maybe_publish_predict_result(
 
     from nirs4all.pipeline.dagml.prediction_targets import prediction_vocabulary
 
-    from .result import save_workspace_predict_result
+    from ._native_prediction import save_native_prediction
 
     publish_path = _resolve_publish_workspace_path(workspace_path, session)
+    if source is not None:
+        reserved = {
+            "publisher", "workspace_id", "workspace_path", "workspace_run", "source_run", "source_type",
+            "pipeline_id", "chain_id", "run_id", "run_sha256", "artifact_fingerprint", "artifact_scope",
+            "artifact_integrity_verified", "cv_artifacts_available", "native_prediction",
+        }
+        if reserved.intersection(workspace_result_metadata or {}) or reserved.intersection(workspace_metadata or {}):
+            raise ValueError("Publication metadata cannot change the workspace prediction source")
     result_metadata = {"publisher": "nirs4all.predict"}
     if workspace_result_metadata is not None:
         result_metadata.update(dict(workspace_result_metadata))
@@ -543,7 +561,7 @@ def _maybe_publish_predict_result(
     task_type = "regression"
     if vocabulary is not None:
         task_type = "binary_classification" if len(vocabulary["class_labels"]) == 2 else "multiclass_classification"
-    prediction_id = save_workspace_predict_result(
+    prediction_id = save_native_prediction(
         publish_path,
         result,
         dataset_name=name,
@@ -553,8 +571,7 @@ def _maybe_publish_predict_result(
         model_name=result.model_name,
         task_type=task_type,
         class_vocabulary=vocabulary,
-        pipeline_id=_pipeline_id_for_chain(publish_path, chain_id) if chain_id is not None else None,
-        chain_id=chain_id,
+        source=source,
         preprocessings=result.preprocessing_steps,
     )
     result.metadata["workspace_prediction_id"] = prediction_id
@@ -573,24 +590,6 @@ def _resolve_publish_workspace_path(workspace_path: str | Path | None, session: 
     if workspace_path is not None:
         return Path(workspace_path)
     return Path("workspace")
-
-
-def _pipeline_id_for_chain(workspace_path: Path, chain_id: str | None) -> str | None:
-    """Resolve the owning pipeline for an existing chain when publishing."""
-
-    if chain_id is None:
-        return None
-    from nirs4all.pipeline.storage.workspace_store import WorkspaceStore
-
-    store = WorkspaceStore(workspace_path)
-    try:
-        chain = store.get_chain(chain_id)
-    finally:
-        store.close()
-    if isinstance(chain, Mapping):
-        pipeline_id = chain.get("pipeline_id")
-        return str(pipeline_id) if pipeline_id else None
-    return None
 
 
 def _extract_optional_replay_X(data: DataSpec) -> np.ndarray | None:

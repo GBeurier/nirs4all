@@ -39,6 +39,8 @@ from nirs4all.workspace._project import ensure_project
 if TYPE_CHECKING:
     from nirs4all_io import Dataset
 
+    from nirs4all.pipeline.dagml.host_workspace import RetainedExperiment
+
 _CLASSIFICATION_PROFILE = "dag-ml.standalone-classification-prediction.v1"
 _CLASSIFICATION_TASKS = frozenset({"classification", "binary_classification", "multiclass_classification"})
 _INPUT_SOURCES = ("X", "spectra")
@@ -79,21 +81,22 @@ def save_native_prediction(
     metadata: Mapping[str, Any] | None,
     result_metadata: Mapping[str, Any] | None,
     X: Any | None,
-    spectra: Any | None,
-    input_dataset: Dataset | None,
-    sample_indices: Any | None,
+    spectra: Any | None = None,
+    input_dataset: Dataset | None = None,
+    sample_indices: Any | None = None,
     model_name: str | None,
-    model_classname: str | None,
-    pipeline_id: str | None,
-    chain_id: str | None,
-    partition: str,
-    metric: str | None,
+    model_classname: str | None = None,
+    pipeline_id: str | None = None,
+    chain_id: str | None = None,
+    partition: str = "prediction",
+    metric: str | None = None,
     task_type: str,
     class_vocabulary: Mapping[str, Any] | None,
-    observed_class_ids: Sequence[int] | None,
-    probabilities: Mapping[str, Any] | None,
-    n_features: int | None,
+    observed_class_ids: Sequence[int] | None = None,
+    probabilities: Mapping[str, Any] | None = None,
+    n_features: int | None = None,
     preprocessings: str | Sequence[str] | None,
+    source: RetainedExperiment | None = None,
 ) -> str:
     """Append a standalone prediction, creating the Core project if needed.
 
@@ -188,12 +191,17 @@ def save_native_prediction(
     # Core JSON rounds integers outside the TCV1 range to binary64; TCV1 refuses them.
     tcv1_sha256(payload)
     prediction_id = f"sdk.prediction.{uuid4().hex}"
-    project = ensure_project(workspace_path)
+    if source is None:
+        project = ensure_project(workspace_path)
+        workspace_id, revision = project["workspace_id"], project["revision"]
+    else:
+        workspace_id, revision = source.workspace_id, source.revision
+        fields["source_run"] = {"run_id": source.run_id, "sha256": source.sha256}
     native_workspace(
         workspace_path,
         "append_prediction",
-        expected_workspace_id=project["workspace_id"],
-        expected_revision=project["revision"],
+        expected_workspace_id=workspace_id,
+        expected_revision=revision,
         prediction_id=prediction_id,
         prediction=prediction,
         annotation={"profile": _ANNOTATION_PROFILE, "payload": payload},
@@ -507,7 +515,10 @@ def _sdk_payload(record: Mapping[str, Any]) -> Mapping[str, Any] | None:
 
 def _to_predict_result(record: Mapping[str, Any]) -> PredictResult:
     payload = _sdk_payload(record)
-    return _generic_result(record) if payload is None else _sdk_result(record, payload)
+    result = _generic_result(record) if payload is None else _sdk_result(record, payload)
+    if "source_run" in record:
+        result.metadata["native_prediction"]["source_run"] = record["source_run"]
+    return result
 
 
 def _result_arrays(record: Mapping[str, Any]) -> tuple[np.ndarray, dict[str, Any], dict[str, np.ndarray]]:
