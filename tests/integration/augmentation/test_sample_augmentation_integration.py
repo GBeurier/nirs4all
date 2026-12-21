@@ -163,6 +163,7 @@ class TestSampleAugmentationIntegration:
         targets = np.asarray(dataset.y({"partition": "train"})).ravel()
         assert len(np.unique(targets)) == len(targets)
         groups = pd.read_csv(Path(dataset_folder) / "Mcal.csv.gz", sep=";")["Sample_ID"].to_numpy()
+        assert len(np.unique(groups)) < len(groups) == len(targets)
         fitted = []
         fit = Ridge.fit
 

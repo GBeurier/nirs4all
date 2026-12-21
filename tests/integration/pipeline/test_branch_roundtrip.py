@@ -213,49 +213,44 @@ class TestNumericalPrecision:
         """Create test dataset with fixed seed."""
         return create_reproducible_dataset(seed=42)
 
-    def test_branch_prediction_precision(
-        self, runner_with_save, dataset, workspace_path
-    ):
-        """Match reloaded predictions to the saved fold on the same held-out rows."""
+    def test_branch_prediction_precision(self, runner_with_save, dataset):
+        """Replay both saved branch models on the same held-out samples."""
         np.random.seed(42)
 
         pipeline = [
             ShuffleSplit(n_splits=2, test_size=0.2, random_state=42),
             {"branch": [
                 [{"class": "sklearn.preprocessing.StandardScaler"}],
+                [{"class": "sklearn.preprocessing.MinMaxScaler"}],
             ]},
             {"model": Ridge(alpha=1.0)},
         ]
 
-        predictions_train, _ = runner_with_save.run(
-            PipelineConfigs(pipeline),
-            dataset
-        )
+        predictions_train, _ = runner_with_save.run(PipelineConfigs(pipeline), dataset)
+        held_out_ids = dataset.index_column("sample", {"partition": "test"})
+        replay_positions = {sample_id: position for position, sample_id in enumerate(dataset.index_column("sample"))}
+        saved_predictions = []
 
-        # Get original predictions
-        branch_preds = predictions_train.filter_predictions(
-            branch_id=0, partition="test", load_arrays=True
-        )
-        assert len(branch_preds) > 0
+        for branch_id in (0, 1):
+            branch_preds = predictions_train.filter_predictions(branch_id=branch_id, partition="test", load_arrays=True)
+            target_pred, = [row for row in branch_preds if str(row["fold_id"]) == "0"]
+            sample_ids = target_pred["sample_indices"]
+            np.testing.assert_array_equal(sample_ids, held_out_ids)
+            saved = np.ravel(target_pred["y_pred"])
+            saved_predictions.append(saved)
 
-        target_pred = branch_preds[0]
+            y_pred_reloaded, _ = runner_with_save.predict(
+                prediction_obj=target_pred,
+                dataset=dataset,
+                dataset_name="test_roundtrip",
+            )
+            assert y_pred_reloaded is not None, "Prediction failed"
+            assert y_pred_reloaded.shape[0] == dataset.num_samples
+            assert not np.any(np.isnan(y_pred_reloaded)), "Predictions contain NaN"
+            positions = [replay_positions[sample_id] for sample_id in sample_ids]
+            np.testing.assert_allclose(np.ravel(y_pred_reloaded)[positions], saved, rtol=1e-8, atol=1e-9)
 
-        # Reload and predict
-        y_pred_reloaded, _ = runner_with_save.predict(
-            prediction_obj=target_pred,
-            dataset=dataset,
-            dataset_name="test_roundtrip"
-        )
-
-        # Check prediction succeeded and has valid values
-        assert y_pred_reloaded is not None, "Prediction failed"
-        assert y_pred_reloaded.shape[0] == dataset.num_samples, \
-            f"Expected {dataset.num_samples} predictions, got {y_pred_reloaded.shape[0]}"
-        # Ensure no NaN values
-        assert not np.any(np.isnan(y_pred_reloaded)), "Predictions contain NaN"
-        indices = np.asarray(target_pred["sample_indices"])
-        np.testing.assert_array_equal(indices, np.arange(80, 100))
-        np.testing.assert_allclose(np.ravel(y_pred_reloaded)[indices], np.ravel(target_pred["y_pred"]), rtol=1e-8, atol=1e-9)
+        assert not np.allclose(*saved_predictions, rtol=1e-8, atol=1e-9)
 
     def test_transformer_state_restoration(
         self, runner_with_save, dataset, workspace_path

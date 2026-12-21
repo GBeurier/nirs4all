@@ -140,7 +140,7 @@ class TestGroupSplitIntegration:
         assert 'val_score' in best_pred
         assert np.isfinite(best_pred['val_score'])
 
-    def test_group_kfold_no_leakage(self, test_data_with_groups):
+    def test_group_kfold_no_leakage(self, test_data_with_groups, monkeypatch):
         """Test that GroupKFold prevents data leakage from same sample."""
         dataset_folder = str(test_data_with_groups.get_temp_directory() / "classification")
 
@@ -153,6 +153,20 @@ class TestGroupSplitIntegration:
         ]
 
         groups = pd.read_csv(f"{dataset_folder}/Mcal.csv.gz", sep=";")["Sample_ID"].to_numpy()
+        dataset = DatasetConfigs(dataset_folder).get_dataset_at(0)
+        features = np.asarray(dataset.x({"partition": "train"}))
+        assert len(np.unique(groups)) < len(groups) == len(features)
+        assert len(np.unique(features, axis=0)) == len(features)
+
+        fitted_rows = []
+        fit = RandomForestClassifier.fit
+
+        def capture_fit(model, X, y, **kwargs):
+            fitted_rows.append(sorted(map(tuple, np.asarray(X))))
+            return fit(model, X, y, **kwargs)
+
+        monkeypatch.setattr(RandomForestClassifier, "fit", capture_fit)
+        expected_fit_rows = [sorted(map(tuple, features))]  # Full refit.
         with nirs4all.run(pipeline, dataset_folder, engine="dag-ml", save_artifacts=False, verbose=0) as result:
             rows = result.predictions.filter_predictions(load_arrays=True)
             validated = []
@@ -162,8 +176,10 @@ class TestGroupSplitIntegration:
                 assert len(train) and len(valid)
                 assert sorted([*train, *valid]) == list(range(len(groups)))
                 assert set(groups[train]).isdisjoint(groups[valid])
+                expected_fit_rows.append(sorted(map(tuple, features[train])))
                 validated.extend(valid)
             assert sorted(validated) == list(range(len(groups)))
+        assert sorted(fitted_rows) == sorted(expected_fit_rows)
 
     def test_group_kfold_with_preprocessing(self, test_data_with_groups):
         """Test GroupKFold with preprocessing steps."""
