@@ -88,15 +88,10 @@ impl HostRefit {
         identifier(&state.controller_id)?;
         identifier(&state.controller_version)?;
         super::requirement_nodes(std::slice::from_ref(&state.requirement))?;
-        let reports = verified.native.score_set["reports"]
-            .as_array()
-            .ok_or("missing_score_reports")?;
-        if !reports.iter().any(|r| {
-            r["variant_id"] == verified.winner_variant_id
-                && r["producer_node"] == state.requirement.node
-                && r["partition"] == "final"
-                && r["fold_id"].is_null()
-        }) {
+        if !verified
+            .native
+            .has_refit_output(&state.requirement.node, &verified.winner_variant_id)
+        {
             return Err("host_refit_producer_mismatch".into());
         }
         if !is_digest(&state.sha256) {
