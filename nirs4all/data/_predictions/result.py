@@ -22,6 +22,32 @@ from nirs4all.core.logging import get_logger
 
 logger = get_logger(__name__)
 
+
+def _has_hidden_truth(row: dict[str, Any]) -> bool:
+    projection = (row.get("result_metadata") or {}).get("dagml_projection") or {}
+    mask = projection.get("validity_masks")
+    return mask is not None and not np.asarray(mask, dtype=bool).all()
+
+
+def _linked_measurement_scores(row: dict[str, Any], partition: str) -> dict[str, float]:
+    """Find the recorded measurement for this presented partition."""
+    metadata = row.get("result_metadata") or {}
+    if ("aggregate_evidence" in metadata or row.get("partition", partition) != partition
+            or row.get("native_partition", partition) != partition):
+        return {}
+    projection = metadata.get("dagml_projection") or {}
+    link = (projection.get("score_provenance") or {}).get(partition) or {}
+    report_partitions = {"train": {"train", "final"}, "val": {"validation"}, "test": {"test"}}
+    if link.get("purpose") != "measurement" or link.get("partition") not in report_partitions.get(partition, set()):
+        return {}
+    if projection.get("producer_node") not in (None, link.get("producer_node")):
+        return {}
+    scores = row.get("scores") or {}
+    if isinstance(scores, str):
+        scores = json.loads(scores)
+    return scores.get(partition, {})
+
+
 class PredictionResult(dict):
     """
     Enhanced dictionary for a single prediction with convenience methods.
@@ -201,6 +227,9 @@ class PredictionResult(dict):
         """
         Evaluate scores for this prediction using specified metrics.
 
+        A masked native result uses its linked partition measurement.
+        Requested metrics absent from that report return ``None``.
+
         Args:
             metrics: List of metrics to compute (if None, returns all available metrics)
 
@@ -214,10 +243,20 @@ class PredictionResult(dict):
             >>> # For aggregated: scores = {"train": {"rmse": 0.5}, "val": {...}, "test": {...}}
             >>> # For single: scores = {"rmse": 0.5, "r2": 0.9}
         """
-        def evaluate(row: dict[str, Any]) -> dict[str, Any]:
+        def evaluate(row: dict[str, Any], partition: str) -> dict[str, Any]:
             truth, predicted = row.get("y_true"), row.get("y_pred")
             if truth is None or predicted is None or not np.size(truth) or not np.size(predicted):
                 return {}
+            if _has_hidden_truth(row):
+                stored = _linked_measurement_scores(row, partition)
+                if metrics is None:
+                    return stored.copy()
+                measured = {}
+                for name in metrics:
+                    base, separator, target = name.partition(":")
+                    canonical = evaluator._METRIC_NAMES.get(base.lower(), base.lower())
+                    measured[name] = stored.get(f"{canonical}{separator}{target}")
+                return measured
             task = row.get("task_type") or self.get("task_type") or "regression"
             if metrics is None and task == "regression":
                 return evaluator.eval_multi(truth, predicted, task)
@@ -235,8 +274,8 @@ class PredictionResult(dict):
 
         partitions = ("train", "val", "test")
         if all(key in self for key in partitions):
-            return {key: scores for key in partitions if self[key] is not None and (scores := evaluate(self[key]))}
-        return evaluate(self)
+            return {key: scores for key in partitions if self[key] is not None and (scores := evaluate(self[key], key))}
+        return evaluate(self, self.get("partition", "test"))
 
     def summary(self) -> str:
         """
@@ -281,6 +320,8 @@ class PredictionResult(dict):
                     'task_type': self.get('task_type', 'regression')
                 }
             }
+            if _has_hidden_truth(self):
+                best_by_partition[partition].update(self)
 
         # Generate tab report using TabReportManager
         formatted_string, _ = TabReportManager.generate_best_score_tab_report(best_by_partition)

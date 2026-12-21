@@ -18,6 +18,7 @@ import nirs4all.core.metrics as evaluator
 from nirs4all.core.logging import get_logger
 from nirs4all.core.task_detection import detect_task_type
 from nirs4all.core.task_type import TaskType
+from nirs4all.data._predictions.result import _has_hidden_truth, _linked_measurement_scores
 from nirs4all.visualization.naming import get_metric_names
 
 logger = get_logger(__name__)
@@ -88,11 +89,13 @@ class TabReportManager:
                 scores = entry.get("scores") or {}
                 if isinstance(scores, str):
                     scores = json.loads(scores)
+                partial = _has_hidden_truth(entry)
                 partitions_data[partition_name] = TabReportManager._calculate_partition_data(
                     y_true, y_pred, task_type, probabilities=entry.get("y_proba"), class_labels=labels,
                     stored_scores=scores.get(partition_name),
+                    masked_measurement=_linked_measurement_scores(entry, partition_name) if partial else None,
                 )
-                if effective_aggregate:
+                if effective_aggregate and not partial:
                     from nirs4all.data.predictions import Predictions
 
                     truth, predicted, probabilities, aggregated = Predictions._apply_aggregation(
@@ -508,6 +511,17 @@ class TabReportManager:
     def _validation_report(producer: dict[tuple, dict], metric: str, task: str) -> tuple[float | None, float | None]:
         from nirs4all_core import validation_diagnostics
 
+        validation = TabReportManager._validation_folds(producer)
+        if any(_has_hidden_truth(row) for row in validation):
+            import dag_ml
+
+            # The dense diagnostic pools cells. The linked report is reduced
+            # per target, and can supply only the separate mean of fold scores.
+            canonical = evaluator._METRIC_NAMES.get(metric.lower(), metric.lower())
+            _, _, mean = dag_ml.validation_diagnostic_plan(
+                task, metric, [_linked_measurement_scores(row, "val").get(canonical) for row in validation],
+            )
+            return None, mean
         folds = [
             {
                 "truth": row.get("y_true"), "predicted": row.get("y_pred"),
@@ -515,7 +529,7 @@ class TabReportManager:
                 "class_labels": evaluator.prediction_classes(row),
                 "score": row.get("val_score"),
             }
-            for row in TabReportManager._validation_folds(producer)
+            for row in validation
         ]
         return validation_diagnostics(folds, metric=metric, task=task)
 
@@ -548,6 +562,8 @@ class TabReportManager:
         producer = TabReportManager._producer_partitions(entry, pred_index, cv=False)
         test_entry = producer.get((entry.get("fold_id", ""), "test"))
         if test_entry is None or test_entry.get("y_true") is None or test_entry.get("y_pred") is None:
+            return None
+        if _has_hidden_truth(test_entry):
             return None
         labels = evaluator.prediction_classes(test_entry)
         truth, predicted, probabilities, aggregated = Predictions._apply_aggregation(
@@ -1021,8 +1037,11 @@ class TabReportManager:
         probabilities: np.ndarray | None = None,
         class_labels: Any = None,
         stored_scores: dict[str, float] | None = None,
+        masked_measurement: dict[str, float] | None = None,
     ) -> dict[str, Any]:
         """Calculate metrics and statistics for a single partition."""
+        if masked_measurement is not None:
+            return {"nsample": len(y_true), **masked_measurement}
         # Get descriptive statistics for y_true
         stats = evaluator.get_stats(y_true)
 
