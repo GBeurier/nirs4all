@@ -1725,13 +1725,7 @@ def load_workspace_robustness_report(workspace_path: str | Path, robustness_id: 
     if is_native_project(workspace_path):
         from nirs4all.workspace._results import read_result
 
-        document = read_result(workspace_path, "robustness", robustness_id)
-        restored = RobustnessReport.from_dict(document["result"])
-        if document["provenance"].get("mode") != restored.mode:
-            raise ValueError("workspace robustness report mode mismatch")
-        if document["provenance"].get("scenario_count") != len(restored.scenarios):
-            raise ValueError("workspace robustness report scenario count mismatch")
-        return restored
+        return read_result(workspace_path, "robustness", robustness_id)
 
     from nirs4all.pipeline.storage.workspace_store import WorkspaceStore
 

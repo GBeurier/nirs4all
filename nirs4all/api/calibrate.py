@@ -427,11 +427,7 @@ def load_workspace_calibrated_result(workspace_path: str | Path, conformal_id: s
     if is_native_project(workspace_path):
         from nirs4all.workspace._results import read_result
 
-        document = read_result(workspace_path, "conformal", conformal_id)
-        calibrated = CalibratedRunResult.from_dict(document["result"])
-        if document["provenance"].get("artifact_fingerprint") != calibrated.artifact.fingerprint:
-            raise ValueError("workspace conformal artifact fingerprint mismatch")
-        return calibrated
+        return read_result(workspace_path, "conformal", conformal_id)
 
     from nirs4all.pipeline.storage.workspace_store import WorkspaceStore
 

@@ -9,10 +9,15 @@ from __future__ import annotations
 import json
 from collections.abc import Mapping
 from pathlib import Path
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal, overload
 from uuid import uuid4
 
 from ._fields import canonical_optional_id, strict_json_mapping
+
+if TYPE_CHECKING:
+    from nirs4all.api.robustness import RobustnessReport
+    from nirs4all.pipeline.dagml.conformal_contracts import CalibratedRunResult
+    from nirs4all.pipeline.dagml.tuning_contracts import TuningResult
 
 ResultKind = Literal["tuning", "conformal", "robustness"]
 
@@ -56,12 +61,20 @@ def append_result(
     return key
 
 
-def read_result(path: str | Path, kind: ResultKind, key: str) -> dict[str, Any]:
-    """Resolve an exact ID first, then a declared fingerprint in revision order.
+@overload
+def read_result(path: str | Path, kind: Literal["tuning"], key: str) -> TuningResult: ...
 
-    Callers decode the result with the profile's verifying constructor. The
-    embedded fingerprint is mandatory and must match the catalogue claim.
-    """
+
+@overload
+def read_result(path: str | Path, kind: Literal["conformal"], key: str) -> CalibratedRunResult: ...
+
+
+@overload
+def read_result(path: str | Path, kind: Literal["robustness"], key: str) -> RobustnessReport: ...
+
+
+def read_result(path: str | Path, kind: ResultKind, key: str) -> TuningResult | CalibratedRunResult | RobustnessReport:
+    """Verify a result by exact ID or by fingerprint in revision order."""
     from nirs4all_core import native_workspace
 
     profile = _profile(kind)
@@ -76,23 +89,56 @@ def read_result(path: str | Path, kind: ResultKind, key: str) -> dict[str, Any]:
     if record is None:
         label = "robustness report" if kind == "robustness" else f"{kind} result"
         raise KeyError(f"{label} not found: {key}")
-    return _decode_result(kind, record, expected_fingerprint=key if by_fingerprint else record["fingerprint"])
+    document = _decode_result(kind, record, expected_fingerprint=key if by_fingerprint else None)
+    return _verify_result(kind, document)
 
 
-def _decode_result(kind: ResultKind, record: dict[str, Any], *, expected_fingerprint: str) -> dict[str, Any]:
+def _decode_result(kind: ResultKind, record: dict[str, Any], *, expected_fingerprint: str | None = None) -> dict[str, Any]:
     document = json.loads(record["payload_json"])
     if not isinstance(document, dict):
         raise ValueError(f"invalid workspace {kind} document")
     payload = document.get("result")
     if not isinstance(payload, dict) or not isinstance(document.get("provenance"), dict):
         raise ValueError(f"invalid workspace {kind} document")
-    if payload.get("fingerprint") != record["fingerprint"] or record["fingerprint"] != expected_fingerprint:
+    fingerprint = record["fingerprint"]
+    if payload.get("fingerprint") != fingerprint or (expected_fingerprint is not None and fingerprint != expected_fingerprint):
         raise ValueError(f"workspace {kind} result fingerprint mismatch")
     return document
 
 
+def _verify_result(kind: ResultKind, document: dict[str, Any]) -> TuningResult | CalibratedRunResult | RobustnessReport:
+    payload = document["result"]
+    provenance = document["provenance"]
+    if kind == "tuning":
+        from nirs4all.pipeline.dagml.tuning_contracts import TuningResult
+
+        study = TuningResult.from_dict(payload)
+        if provenance.get("tuning_fingerprint") != study.tuning.fingerprint:
+            raise ValueError("workspace tuning contract fingerprint mismatch")
+        if provenance.get("score_scope") != "original_objective":
+            raise ValueError("workspace tuning result has an unknown score scope")
+        return study
+
+    if kind == "conformal":
+        from nirs4all.pipeline.dagml.conformal_contracts import CalibratedRunResult
+
+        calibrated = CalibratedRunResult.from_dict(payload)
+        if provenance.get("artifact_fingerprint") != calibrated.artifact.fingerprint:
+            raise ValueError("workspace conformal artifact fingerprint mismatch")
+        return calibrated
+
+    from nirs4all.api.robustness import RobustnessReport
+
+    report = RobustnessReport.from_dict(payload)
+    if provenance.get("mode") != report.mode:
+        raise ValueError("workspace robustness report mode mismatch")
+    if provenance.get("scenario_count") != len(report.scenarios):
+        raise ValueError("workspace robustness report scenario count mismatch")
+    return report
+
+
 def list_result_rows(path: str | Path, kind: ResultKind, *, limit: int, offset: int) -> list[dict[str, Any]]:
-    """Project native history to the CLI row fields in newest-first revision order."""
+    """Verify and project one native history page in newest-first revision order."""
     from nirs4all_core import native_workspace
 
     records = native_workspace(
@@ -101,7 +147,8 @@ def list_result_rows(path: str | Path, kind: ResultKind, *, limit: int, offset: 
     )["result"]
     rows = []
     for record in records:
-        document = _decode_result(kind, record, expected_fingerprint=record["fingerprint"])
+        document = _decode_result(kind, record)
+        _verify_result(kind, document)
         rows.append(_result_row(kind, record["record_id"], document))
     return rows
 

@@ -863,13 +863,7 @@ def load_workspace_tuning_result(workspace_path: str | Path, tuning_id: str) -> 
     if is_native_project(workspace_path):
         from nirs4all.workspace._results import read_result
 
-        document = read_result(workspace_path, "tuning", tuning_id)
-        study = TuningResult.from_dict(document["result"])
-        if document["provenance"].get("tuning_fingerprint") != study.tuning.fingerprint:
-            raise ValueError("workspace tuning contract fingerprint mismatch")
-        if document["provenance"].get("score_scope") != "original_objective":
-            raise ValueError("workspace tuning result has an unknown score scope")
-        return study
+        return read_result(workspace_path, "tuning", tuning_id)
 
     from nirs4all.pipeline.storage.workspace_store import WorkspaceStore
 

@@ -19,18 +19,18 @@ def test_native_workspace_history(tmp_path, monkeypatch, capsys):
     workspace = tmp_path / "history"
     native_workspace(workspace, "create", project_id="cli-history")
 
-    def cli(*args: str, expected_exit: int = 0) -> str:
+    def cli(*args: str, error: str | None = None) -> str:
         monkeypatch.setattr(sys, "argv", ["nirs4all", "workspace", *args, "--workspace", str(workspace)])
         capsys.readouterr()
         try:
             main()
         except SystemExit as exc:
-            assert exc.code == expected_exit
+            assert exc.code == (1 if error else 0)
         else:
-            assert expected_exit == 0
+            assert error is None
         captured = capsys.readouterr()
-        if expected_exit:
-            assert "not found: missing" in captured.err
+        if error:
+            assert error in captured.err
         return captured.out
 
     assert json.loads(cli("tuning", "list", "--json")) == []
@@ -89,7 +89,7 @@ def test_native_workspace_history(tmp_path, monkeypatch, capsys):
         assert cli(kind, "export", key, "--output", str(output), *export_options) == ""
         assert output.read_text(encoding="utf-8") == original.to_json()
         missing_output = tmp_path / f"missing-{kind}.json"
-        assert cli(kind, "export", "missing", "--output", str(missing_output), expected_exit=1) == ""
+        assert cli(kind, "export", "missing", "--output", str(missing_output), error="not found: missing") == ""
         assert not missing_output.exists()
 
     newest = json.loads(cli("tuning", "list", "--json", "--limit", "1"))
@@ -108,3 +108,44 @@ def test_native_workspace_history(tmp_path, monkeypatch, capsys):
     assert applied["intervals"]["0.875"]["upper"] == [float("inf")] * 2
     assert native_workspace(workspace, "verify_objects", read_only=True)["revision"] == revision
     assert not (workspace / "store.sqlite").exists()
+
+
+    for kind, original, *_ in cases:
+        profile = f"nirs4all.python.{kind}-result.v1"
+        stored = native_workspace(workspace, "read_record", profile=profile, record_id=key, read_only=True)["result"]
+        corrupted_provenance = {
+            "tuning": ("score_scope", "other_objective", "unknown score scope"),
+            "conformal": ("artifact_fingerprint", "wrong", "artifact fingerprint mismatch"),
+            "robustness": ("scenario_count", 99, "scenario count mismatch"),
+        }[kind]
+        for field, value, error in (corrupted_provenance, ("result", None, "fingerprint mismatch")):
+            document = json.loads(stored["payload_json"])
+            if field == "result":
+                if kind == "tuning":
+                    document["result"]["optimizer"] = "different-optimizer"
+                else:
+                    document["result"]["metadata"]["altered"] = True
+            else:
+                document["provenance"][field] = value
+            corrupt_id = f"bad.{field}"
+            native_workspace(
+                workspace, "append_record", profile=profile, record_id=corrupt_id,
+                fingerprint=original.fingerprint, payload_json=json.dumps(document),
+            )
+            # Core stores host JSON opaquely, so this is a valid Core receipt
+            # whose scientific payload or provenance the SDK must reject.
+            assert cli(kind, "show", corrupt_id, "--json", error=error) == ""
+            assert cli(kind, "list", "--limit", "1", "--json", error=error) == ""
+        valid_page = json.loads(cli(kind, "list", "--limit", "1", "--offset", "2", "--json"))
+        assert valid_page[0]["result_fingerprint"] == original.fingerprint
+
+    calls = []
+
+    def track_native_workspace(path, operation, **kwargs):
+        calls.append(operation)
+        return native_workspace(path, operation, **kwargs)
+
+    monkeypatch.setattr("nirs4all_core.native_workspace", track_native_workspace)
+    tuning_page = json.loads(cli("tuning", "list", "--limit", "2", "--offset", "2", "--json"))
+    assert [row["tuning_id"] for row in tuning_page] == ["study.2", key]
+    assert [operation for operation in calls if operation != "identity"] == ["read_records"]
