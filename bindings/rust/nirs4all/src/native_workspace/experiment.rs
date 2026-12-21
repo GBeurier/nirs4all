@@ -6,8 +6,9 @@ use super::{
 };
 use crate::results::{open_experiment_results, regular_file, RESULT_FILES};
 use rusqlite::Connection;
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use serde_json::{json, Value};
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
 
@@ -66,45 +67,140 @@ fn members(with_model: bool) -> impl Iterator<Item = String> {
         .chain(RESULT_FILES.map(|name| format!("results/{name}")))
 }
 
-/// A host alone interprets the fitted state. Core binds its bytes to the
-/// manifest and checks the declared producer against the selected ScoreSet.
-#[derive(Deserialize, Serialize)]
+/// The host interprets one opaque state. A named set can retain distinct
+/// fitted variants of a producer without duplicating the archive.
+#[derive(Deserialize)]
+#[serde(untagged, deny_unknown_fields)]
+enum HostDeclaration {
+    Single {
+        codec: String,
+        sha256: String,
+        controller_id: String,
+        controller_version: String,
+        requirement: super::Requirement,
+    },
+    Named {
+        codec: String,
+        sha256: String,
+        outputs: Vec<HostOutput>,
+    },
+}
+
+#[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct HostRefit {
-    codec: String,
-    sha256: String,
+struct HostOutput {
+    output_binding_id: String,
+    artifact_id: String,
+    variant_id: String,
+    producer_port: String,
     controller_id: String,
     controller_version: String,
     requirement: super::Requirement,
 }
 
+struct HostRefit {
+    sha256: String,
+    controllers: BTreeMap<String, Value>,
+    requirements: BTreeMap<String, super::Requirement>,
+}
+
 impl HostRefit {
+    fn add_controller(
+        &mut self,
+        id: String,
+        version: String,
+        requirement: super::Requirement,
+    ) -> Result<()> {
+        identifier(&id)?;
+        identifier(&version)?;
+        super::requirement_nodes(std::slice::from_ref(&requirement))?;
+        let controller = json!({"controller_id": id, "controller_version": version});
+        let node = &requirement.node;
+        if let Some(previous) = self.controllers.get(node) {
+            if *previous != controller || self.requirements[node] != requirement {
+                return Err("host_refit_controller_mismatch".into());
+            }
+        } else {
+            self.controllers.insert(node.clone(), controller);
+            self.requirements.insert(node.clone(), requirement);
+        }
+        Ok(())
+    }
+
     fn read(verified: &crate::results::ExperimentResults) -> Result<Self> {
         if verified.model_archive.is_some() {
             return Err("ambiguous_experiment_model".into());
         }
-        let state: Self = serde_json::from_value(verified.native.manifest["host_refit"].clone())?;
-        identifier(&state.codec)?;
-        identifier(&state.controller_id)?;
-        identifier(&state.controller_version)?;
-        super::requirement_nodes(std::slice::from_ref(&state.requirement))?;
-        let producer = &state.requirement.node;
-        if verified.native.manifest.get("refit_lineage").is_some() {
-            if verified
-                .native
-                .refit_lineage_controller(producer, &verified.winner_variant_id)
-                != Some((&state.controller_id, &state.controller_version))
-            {
-                return Err("host_refit_lineage_mismatch".into());
-            }
-        } else if !verified
-            .native
-            .has_refit_output(producer, &verified.winner_variant_id)
-        {
-            return Err("host_refit_producer_mismatch".into());
-        }
-        if !is_digest(&state.sha256) {
+        let native = &verified.native;
+        let declaration = HostDeclaration::deserialize(&native.manifest["host_refit"])?;
+        let (codec, sha256) = match &declaration {
+            HostDeclaration::Single { codec, sha256, .. }
+            | HostDeclaration::Named { codec, sha256, .. } => (codec, sha256),
+        };
+        identifier(codec)?;
+        if !is_digest(sha256) {
             return Err("invalid_reference".into());
+        }
+        let mut state = Self {
+            sha256: sha256.clone(),
+            controllers: BTreeMap::new(),
+            requirements: BTreeMap::new(),
+        };
+        let unmeasured = native.manifest.get("refit_lineage").is_some();
+        let winner = &verified.winner_variant_id;
+        match declaration {
+            HostDeclaration::Single {
+                controller_id,
+                controller_version,
+                requirement,
+                ..
+            } => {
+                let producer = &requirement.node;
+                if unmeasured {
+                    if native.refit_lineage_controller(producer, winner)
+                        != Some((&controller_id, &controller_version))
+                    {
+                        return Err("host_refit_lineage_mismatch".into());
+                    }
+                } else if !native.has_refit_output(producer, winner) {
+                    return Err("host_refit_producer_mismatch".into());
+                }
+                state.add_controller(controller_id, controller_version, requirement)?;
+            }
+            HostDeclaration::Named { outputs, .. } => {
+                if unmeasured
+                    || outputs.len() < 2
+                    || !outputs.iter().any(|o| &o.variant_id == winner)
+                {
+                    return Err("invalid_host_refit_outputs".into());
+                }
+                let mut measured: BTreeSet<_> = native.linked_refit_outputs().collect();
+                let mut bindings = BTreeSet::new();
+                let mut artifacts = BTreeSet::new();
+                for output in &outputs {
+                    identifier(&output.output_binding_id)?;
+                    identifier(&output.artifact_id)?;
+                    identifier(&output.variant_id)?;
+                    identifier(&output.producer_port)?;
+                    if !bindings.insert(&output.output_binding_id)
+                        || !artifacts.insert(&output.artifact_id)
+                        || !measured.remove(&(
+                            output.requirement.node.as_str(),
+                            Some(output.producer_port.as_str()),
+                            output.variant_id.as_str(),
+                        ))
+                    {
+                        return Err("invalid_host_refit_outputs".into());
+                    }
+                }
+                for output in outputs {
+                    state.add_controller(
+                        output.controller_id,
+                        output.controller_version,
+                        output.requirement,
+                    )?;
+                }
+            }
         }
         Ok(state)
     }
@@ -245,11 +341,9 @@ fn catalog_entry(
         "unattested_display_fields": ["dataset", "task_type"]
     });
     if let Some(state) = refit {
-        entry["host_refit"] = json!(state);
-        entry["controllers"] = json!({(state.requirement.node.clone()): {
-            "controller_id":state.controller_id, "controller_version":state.controller_version
-        }});
-        entry["requirements"] = json!([state.requirement]);
+        entry["host_refit"] = verified.native.manifest["host_refit"].clone();
+        entry["controllers"] = json!(state.controllers);
+        entry["requirements"] = json!(state.requirements.into_values().collect::<Vec<_>>());
         entry["validation_level"] = if verified.native.manifest.get("refit_lineage").is_some() {
             json!("native_results_and_unmeasured_host_refit")
         } else {

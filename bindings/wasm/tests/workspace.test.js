@@ -273,6 +273,69 @@ test('workspace exposes verified host results and refuses host execution', { ski
   await assert.rejects(openWorkspace(indexBytes, corrupt), /integrity/);
 });
 
+const namedHostFixture = process.env.NIRS4ALL_WORKSPACE_NAMED_HOST_FIXTURE;
+test('workspace binds named host refits to exact measured outputs', { skip: !namedHostFixture }, async () => {
+  const { index, indexBytes, members } = snapshotInputs(namedHostFixture);
+  const record = index.catalog.runs.find(run => run.host_refit?.outputs);
+  assert.ok(record);
+  const { run_id: run, host_refit: refit } = record;
+  assert.equal(refit.outputs.length, 2);
+  const workspace = await openWorkspace(indexBytes, members);
+  const resolved = workspace.resolve(run);
+  assert.equal(resolved.modelRetained, true);
+  assert.equal(resolved.portableModelRetained, false);
+  assert.equal(createHash('sha256').update(resolved.read('host_state')).digest('hex'), refit.sha256);
+  const rows = workspace.predictions(run);
+  for (const output of refit.outputs) {
+    const matches = rows.filter(row => row.variant_id === output.variant_id
+      && row.score_links[row.partition].report.producer_node === output.requirement.node
+      && row.score_links[row.partition].report.producer_port === output.producer_port);
+    assert.equal(matches.length, 1);
+    assert.deepEqual(matches[0].sample_ids, ['b', 'a']);
+  }
+  await assert.rejects(workspace.predictMethods(run), /host_runtime_required/);
+  const exported = workspace.export();
+  const reopened = await openWorkspace(exported.indexBytes, exported.members);
+  assert.deepEqual(reopened.predictions(run), rows);
+  workspace.close();
+  reopened.close();
+
+  const catalogOnly = structuredClone(index);
+  catalogOnly.catalog.runs.find(entry => entry.run_id === run).host_refit.outputs.reverse();
+  await assert.rejects(openWorkspace(indexBytesFor(catalogOnly), members), /host refit differs/);
+
+  async function refuse(change) {
+    const forged = structuredClone(index);
+    const objects = { ...members };
+    const entry = forged.catalog.runs.find(item => item.run_id === run);
+    const view = JSON.parse(objects[objectPath(entry.members['result_view.json'].sha256)]);
+    const header = JSON.parse(objects[objectPath(entry.sha256)]);
+    change(entry.host_refit.outputs, view.predictions, entry);
+    // Rewrite the portable view and its hash inventory consistently so the
+    // test reaches declaration and output binding validation.
+    view.manifest.host_refit = entry.host_refit;
+    const manifest = retainObject(forged, objects, indexBytesFor(view.manifest));
+    const nativeView = retainObject(forged, objects, indexBytesFor(view));
+    header.results['manifest.json'] = manifest.sha256;
+    header.result_view_sha256 = nativeView.sha256;
+    const experiment = retainObject(forged, objects, indexBytesFor(header));
+    entry.members['results/manifest.json'] = manifest;
+    entry.members['result_view.json'] = nativeView;
+    entry.members['experiment.json'] = experiment;
+    entry.sha256 = experiment.sha256;
+    await assert.rejects(openWorkspace(indexBytesFor(forged), objects), /host refit differs/);
+  }
+
+  await refuse(outputs => { outputs[1].producer_port = 'other'; });
+  await refuse(outputs => { outputs[1].variant_id = 'variant:absent'; });
+  await refuse(outputs => { outputs[1].output_binding_id = outputs[0].output_binding_id; });
+  await refuse((outputs, predictions) => {
+    const row = predictions.find(item => item.variant_id === outputs[1].variant_id);
+    row.score_links[row.partition].purpose = 'model_selection';
+  });
+  await refuse((_, __, entry) => { entry.requirements[0].lock_sha256 = 'f'.repeat(64); });
+});
+
 test('workspace refuses the retired SDK index and malformed UTF-8', async () => {
   await assert.rejects(openWorkspace(indexBytesFor({ schema: 'nirs4all.workspace.v1', files: {} }), {}), /Unsupported native workspace snapshot/);
   await assert.rejects(openWorkspace(Uint8Array.of(0xff), {}), /encoded data|UTF-8/);

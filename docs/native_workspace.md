@@ -919,6 +919,25 @@ committing one run. The catalog reports `model_retained=true` and
 `export_run` include the fitted bytes. Treat these exports as private.
 `import_experiment` refuses this profile to prevent losing the state.
 
+For a package with several independently replayable fitted outputs, use
+`host_refit` with `codec`, `sha256` and an `outputs` list. Keep the package
+in a single `host_state` file. Each list item carries an `output_binding_id`,
+`artifact_id`, `variant_id`, `producer_port`, `controller_id`,
+`controller_version` and `requirement`. Its node, port and variant must
+identify a linked final training or held-out measurement. At least one
+output must belong to the selected variant. A list needs at least two
+outputs with distinct binding IDs, artifact IDs and measurement identities.
+Several ranks can reuse a producer if they agree on the controller, version
+and runtime requirement. The catalog lists that producer once. The host
+checks the bindings against the package before loading any fitted state.
+
+In linked predictions with partially observed targets, the manifest uses
+`dag-ml.score-links.v2`. When a row has a `y_true_mask`, reshape it with
+`y_true_shape` in row-major order. A false bit denotes an absent target.
+The zero at that position in `y_true` is a storage placeholder. The same
+row can contain an observed zero with a true bit. Use the linked report
+for measurements and preserve the mask when exporting raw values.
+
 A stack fitted without a held-out partition may have no terminal REFIT
 prediction. In that case the DAG manifest can supply a
 `dag-ml.refit-lineage.v1` record under `refit_lineage`. It links one

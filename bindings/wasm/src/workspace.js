@@ -17,17 +17,82 @@ function isPortableExperiment(record) {
   return record.profile === 'nirs4all.experiment.v1' && !Object.hasOwn(record, 'host_refit');
 }
 
+function matchesHostRequirement(declared, retained) {
+  return isObject(declared) && isObject(retained)
+    && Object.keys(declared).length === 3 && Object.keys(retained).length === 3
+    && ['node', 'runtime'].every(key => typeof declared[key] === 'string'
+      && !!declared[key] && declared[key] === retained[key])
+    && isDigest(declared.lock_sha256) && declared.lock_sha256 === retained.lock_sha256;
+}
+
 function matchesHostRefit(declared, retained) {
   const fields = ['codec', 'sha256', 'controller_id', 'controller_version'];
-  const requirement = ['node', 'runtime', 'lock_sha256'];
   return isObject(declared) && isObject(retained)
     && Object.keys(declared).length === 5 && Object.keys(retained).length === 5
     && fields.every(key => typeof declared[key] === 'string' && declared[key] && declared[key] === retained[key])
-    && isObject(declared.requirement) && isObject(retained.requirement)
-    && Object.keys(declared.requirement).length === 3 && Object.keys(retained.requirement).length === 3
-    && requirement.every(key => typeof declared.requirement[key] === 'string'
-      && declared.requirement[key] && declared.requirement[key] === retained.requirement[key])
-    && isDigest(declared.sha256) && isDigest(declared.requirement.lock_sha256);
+    && matchesHostRequirement(declared.requirement, retained.requirement) && isDigest(declared.sha256);
+}
+
+function matchesNamedHostRefit(declared, record, view) {
+  const retained = record.host_refit;
+  const identifier = value => typeof value === 'string' && value.length > 0 && !/[^A-Za-z0-9._:-]/u.test(value);
+  if (!isObject(declared) || !isObject(retained)
+      || Object.keys(declared).length !== 3 || Object.keys(retained).length !== 3
+      || !identifier(declared.codec) || declared.codec !== retained.codec
+      || !isDigest(declared.sha256) || declared.sha256 !== retained.sha256
+      || !Array.isArray(declared.outputs) || !Array.isArray(retained.outputs)
+      || declared.outputs.length < 2 || declared.outputs.length !== retained.outputs.length) return false;
+
+  const outputKey = (node, port, variant) => JSON.stringify([node, port, variant]);
+  const reportKey = (report) => JSON.stringify([report.producer_node, report.producer_port,
+    report.variant_id, report.partition]);
+  const reports = new Set(
+    ['final', 'test'].flatMap(partition => view.compare({ partition }))
+      .filter(report => report.fold_id == null && report.level === 'sample').map(reportKey),
+  );
+  const measured = new Set();
+  for (const row of view.predictions({ foldId: 'final' })) {
+    if (row.arrays_present !== true || (row.partition !== 'train' && row.partition !== 'test')) continue;
+    const link = row.score_links?.[row.partition];
+    const report = link?.report;
+    if (link?.purpose !== 'measurement' || !isObject(report)
+        || report.partition !== (row.partition === 'train' ? 'final' : 'test')
+        || report.fold_id != null || report.level !== 'sample'
+        || report.variant_id !== row.variant_id || !reports.has(reportKey(report))) continue;
+    measured.add(outputKey(report.producer_node, report.producer_port, report.variant_id));
+  }
+
+  const ids = ['output_binding_id', 'artifact_id', 'variant_id', 'producer_port', 'controller_id', 'controller_version'];
+  const bindings = new Set(), artifacts = new Set(), controllers = new Map();
+  let winner = false;
+  for (const [i, output] of declared.outputs.entries()) {
+    const summary = retained.outputs[i];
+    if (!isObject(output) || !isObject(summary)
+        || Object.keys(output).length !== 7 || Object.keys(summary).length !== 7
+        || !ids.every(key => identifier(output[key]) && output[key] === summary[key])
+        || !matchesHostRequirement(output.requirement, summary.requirement)
+        || !identifier(output.requirement.node) || !identifier(output.requirement.runtime)
+        || bindings.has(output.output_binding_id) || artifacts.has(output.artifact_id)
+        || !measured.delete(outputKey(output.requirement.node, output.producer_port, output.variant_id))) return false;
+    bindings.add(output.output_binding_id);
+    artifacts.add(output.artifact_id);
+    const previous = controllers.get(output.requirement.node);
+    if (previous && (previous.controller_id !== output.controller_id
+        || previous.controller_version !== output.controller_version
+        || !matchesHostRequirement(previous.requirement, output.requirement))) return false;
+    controllers.set(output.requirement.node, output);
+    if (output.variant_id === view.winnerVariantId) winner = true;
+  }
+  if (!winner || !isObject(record.controllers) || Object.keys(record.controllers).length !== controllers.size
+      || !Array.isArray(record.requirements) || record.requirements.length !== controllers.size) return false;
+  const nodes = [...controllers.keys()].sort();
+  return nodes.every((node, i) => {
+    const output = controllers.get(node);
+    const controller = record.controllers[node];
+    return isObject(controller) && Object.keys(controller).length === 2
+      && controller.controller_id === output.controller_id && controller.controller_version === output.controller_version
+      && matchesHostRequirement(output.requirement, record.requirements[i]);
+  });
 }
 
 async function openSnapshotExperiment(record, inventory) {
@@ -63,7 +128,10 @@ async function openSnapshotExperiment(record, inventory) {
     ? 'native_results_and_unmeasured_host_refit'
     : 'native_results_and_opaque_host_bytes';
   if (host !== Object.hasOwn(manifest, 'host_refit') || (host && (
-    !matchesHostRefit(manifest.host_refit, record.host_refit)
+    !(isObject(manifest.host_refit) && Object.hasOwn(manifest.host_refit, 'outputs')
+      ? !unmeasured && ['dag-ml.score-links.v1', 'dag-ml.score-links.v2'].includes(manifest.score_links)
+        && matchesNamedHostRefit(manifest.host_refit, record, view)
+      : matchesHostRefit(manifest.host_refit, record.host_refit))
     || (unmeasured && (!isObject(lineage) || lineage.schema !== 'dag-ml.refit-lineage.v1'
       || lineage.phase !== 'REFIT' || lineage.variant_id !== view.winnerVariantId
       || lineage.node_id !== record.host_refit.requirement.node

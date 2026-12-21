@@ -321,3 +321,122 @@ def test_unmeasured_host_refit_requires_selected_lineage_before_commit(tmp_path)
     native_workspace(root, "export_run", read_only=True, run_id=run_id, destination=str(destination))
     assert (destination / "host_state").read_bytes() == state
     assert not executed.exists()
+
+
+def test_named_host_refits_bind_repeated_producer_to_exact_measured_outputs(tmp_path):
+    root = tmp_path / "workspace"
+    project = native_workspace(root, "create", project_id="named-host")
+    run_id, producer = "run:named-host", "model:source"
+    winner, runner_up = "variant:winner", "variant:runner-up"
+    marker = tmp_path / "executed"
+    state = f"open({str(marker)!r},'w').close()".encode()
+    runtime = tmp_path / "controller.py"
+    runtime.write_bytes(state)
+    installation = {
+        "runtime": "python",
+        "executable": os.path.realpath(sys.executable),
+        "components": [{"id": "controller", "path": str(runtime)}],
+    }
+    lock = native_workspace(root, "runtime_inventory", installation=installation)["result"]
+    requirement = {"node": producer, "runtime": "python", "lock_sha256": lock["lock_sha256"]}
+    reports, rows, outputs = [], [], []
+    for rank, (variant, partition, role) in enumerate(
+        ((winner, "final", "train"), (runner_up, "test", "test")), start=1,
+    ):
+        key = {
+            "producer_node": producer, "producer_port": "oof", "variant_id": variant,
+            "partition": partition, "fold_id": None, "level": "sample",
+        }
+        reports.append({**key, "row_count": 2, "target_width": 1, "target_names": ["y"], "metrics": {"rmse": 0.5}})
+        rows.append({
+            "dataset": "example", "config_name": f"rank-{rank}", "variant_id": variant,
+            "model_name": "source", "partition": role, "fold_id": "final", "refit_context": "refit",
+            "sample_indices": [0, 1], "sample_ids": ["b", "a"],
+            "y_true": [1.0, 2.0], "y_pred": [1.5, 1.5], "y_true_shape": [2], "y_pred_shape": [2],
+            "y_proba": [], "y_proba_shape": [], "weights": [], "arrays_present": True,
+            "val_score": None, "test_score": 0.5 if role == "test" else None,
+            "train_score": 0.5 if role == "train" else None, "scores": {role: {"rmse": 0.5}},
+            "metric": "rmse", "task_type": "regression", "target_width": 1, "target_names": ["y"],
+            "score_links": {role: {"report": key, "purpose": "measurement"}},
+        })
+        outputs.append({
+            "output_binding_id": "output:source_0" if rank == 1 else "output:source_0:rank:2",
+            "artifact_id": f"artifact:{producer}:nirs4all:refit:{variant}",
+            "variant_id": variant, "producer_port": "oof", "controller_id": "test:controller",
+            "controller_version": "1.0.0", "requirement": requirement,
+        })
+    scores = {"schema_version": 2, "plan_id": "plan:named-host", "selection_metric": "rmse", "reports": reports}
+    state_sha256 = hashlib.sha256(state).hexdigest()
+    manifest = {
+        "schema_version": 2, "engine": "dag-ml", "run_id": run_id, "selected_variant_id": winner,
+        "files": {"score_set": "score_set.json", "predictions": "predictions.parquet"},
+        "score_set_hash": hashlib.sha256(json.dumps(scores, sort_keys=True, separators=(",", ":")).encode()).hexdigest(),
+        "score_links": "dag-ml.score-links.v1",
+    }
+
+    def prepare(name, named_outputs, *, linked=True):
+        triple = tmp_path / f"results-{name}"
+        triple.mkdir()
+        descriptor = {"codec": "test-inert", "sha256": state_sha256, "outputs": named_outputs}
+        header = {**manifest, "host_refit": descriptor}
+        if linked:
+            predictions = rows
+        else:
+            del header["score_links"]
+            predictions = [{k: v for k, v in row.items() if k != "score_links"} for row in rows]
+        dag_ml.write_native_results_v2(triple, header, scores, predictions)
+        source = tmp_path / name
+        save_experiment(triple, source, run_id=run_id, winner_variant_id=winner)
+        (source / "host_state").write_bytes(state)
+        return source
+
+    def publish(source):
+        return native_workspace(
+            root, "import_host_experiment", artifact=str(source),
+            workspace_id=project["workspace_id"], expected_revision=project["revision"],
+        )
+
+    first, second = outputs
+    empty = native_workspace(root, "list", read_only=True)
+    invalid_outputs = "invalid_host_refit_outputs"
+    mismatch = "host_refit_controller_mismatch"
+    for name, invalid, error in (
+        ("wrong-port", [first, {**second, "producer_port": "proba"}], invalid_outputs),
+        ("missing-port", [first, {k: v for k, v in second.items() if k != "producer_port"}], "HostDeclaration"),
+        ("wrong-variant", [first, {**second, "variant_id": "variant:absent"}], invalid_outputs),
+        ("duplicate-binding", [first, {**second, "output_binding_id": first["output_binding_id"]}], invalid_outputs),
+        ("duplicate-scope", [first, {**first, "output_binding_id": second["output_binding_id"],
+                                     "artifact_id": "artifact:alias"}], invalid_outputs),
+        ("duplicate-artifact", [first, {**second, "artifact_id": first["artifact_id"]}], invalid_outputs),
+        ("conflicting-controller", [first, {**second, "controller_id": "test:other-controller"}], mismatch),
+        ("conflicting-controller-version", [first, {**second, "controller_version": "2.0.0"}], mismatch),
+        ("conflicting-runtime-lock", [first, {**second, "requirement": {**requirement, "lock_sha256": "b" * 64}}], mismatch),
+        ("one-output", [first], invalid_outputs),
+        ("unlinked-report", outputs, invalid_outputs),
+    ):
+        source = prepare(name, invalid, linked=name != "unlinked-report")
+        with pytest.raises(RuntimeError, match=error):
+            publish(source)
+        assert native_workspace(root, "list", read_only=True) == empty, name
+        assert not list((root / "objects").iterdir()), name
+
+    source = prepare("valid", outputs)
+    published = publish(source)
+    assert published["revision"] == project["revision"] + 1
+    [entry] = native_workspace(root, "list", read_only=True)["result"]["runs"]
+    assert entry["model_retained"]
+    assert entry["validation_level"] == "native_results_and_opaque_host_bytes"
+    assert entry["host_refit"] == {"codec": "test-inert", "sha256": state_sha256, "outputs": outputs}
+    assert entry["requirements"] == [requirement]
+    plan = native_workspace(root, "plan_installations", read_only=True, run_id=run_id)["result"]
+    assert set(plan["controllers"]) == {producer}
+    assert plan["controllers"][producer]["controller_id"] == first["controller_id"]
+    assert plan["controllers"][producer]["controller_version"] == first["controller_version"]
+    native_workspace(root, "verify_installations", read_only=True, run_id=run_id, installations=[installation])
+    experiment = open_workspace_experiment(root, run_id, expected_revision=published["revision"])
+    assert experiment.view["score_set"] == scores
+    assert experiment.predictions() == rows
+    destination = tmp_path / "export-named"
+    native_workspace(root, "export_run", read_only=True, run_id=run_id, destination=str(destination))
+    assert (destination / "host_state").read_bytes() == state
+    assert not marker.exists()

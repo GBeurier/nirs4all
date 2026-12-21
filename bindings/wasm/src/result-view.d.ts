@@ -18,6 +18,10 @@ export interface NativePredictionRow {
   sample_indices: number[];
   sample_ids: string[] | null;
   y_true: number[];
+  /** Flat observation flags aligned with y_true and y_true_shape.
+   * A false cell stores a zero placeholder and has no observed truth.
+   */
+  y_true_mask?: boolean[];
   y_pred: number[];
   y_proba: number[];
   y_true_shape: number[];
