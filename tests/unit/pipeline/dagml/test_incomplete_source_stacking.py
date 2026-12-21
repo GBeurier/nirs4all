@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import io
+from copy import deepcopy
 from types import SimpleNamespace
 
 import joblib
@@ -14,8 +15,10 @@ from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
 from nirs4all.data.multimodal import MultimodalSpectroDataset
+from nirs4all.pipeline.dagml.identity import mint_identity
 from nirs4all.pipeline.dagml.multimodal_contracts import _late_class_labels, _late_learned_state_sha256
-from nirs4all.pipeline.dagml.node_runner import _partial_meta_feature_matrix, _PerTargetLateEstimator
+from nirs4all.pipeline.dagml.node_runner import _partial_meta_feature_matrix, _PerTargetLateEstimator, _stacking_specs
+from nirs4all.pipeline.dagml.resolver import MaterializationResolver
 from nirs4all.pipeline.dagml.source_missing import (
     build_prediction_availability,
     checked_prediction_features,
@@ -112,6 +115,83 @@ def test_full_probability_columns_and_all_absent_prediction_rows_are_features():
     ids, features = _partial_meta_feature_matrix(specs, "meta", resolver, nodes.__getitem__, availability, None)
     assert ids == ["s0", "s1"]
     np.testing.assert_array_equal(features, [[0.2, 0.3, 0.5, 1, 0.2, 0.3, 0.5, 1], [0] * 8])
+
+
+def test_owner_stacking_rows_align_signed_partial_source_features():
+    specs, nodes, _, _ = _native_meta()
+    sample_ids = ["s0", "s1", "s2"]
+    values = np.arange(6, dtype=float).reshape(3, 2)
+    labels = [0, 1, 2]
+    dataset = MultimodalSpectroDataset(MultimodalDataset(
+        {
+            "a": TensorSource(values, sample_ids, representation_id="signal_1d", presence_mask=[True, False, True]),
+            "b": TensorSource(values + 1, sample_ids, representation_id="signal_1d", presence_mask=[False, True, True]),
+        },
+        sample_ids=sample_ids, y=labels, target_names=["class"], partitions=["train"] * 3, task_type="classification",
+    ))
+    identity = mint_identity(dataset)
+    availability = build_prediction_availability(dataset, identity, [0, 1, 2], target_values=labels, classification=True)
+    first, second, third = availability["sample_ids"]
+    specs[0].update(
+        sample_ids=[first, second, third], unit_ids=["u0", "u1", "u2"],
+        values=[[0.1, 0.2, 0.7], [0, 0, 0], [0.3, 0.6, 0.1]], source_presence=[True, False, True],
+        feature_validity_masks=[[True] * 3, [False] * 3, [True] * 3],
+    )
+    specs[1].update(
+        sample_ids=[third, first, second], unit_ids=["u2", "u0", "u1"],
+        values=[[0.8, 0.1, 0.1], [0, 0, 0], [0.2, 0.5, 0.3]], source_presence=[True, False, True],
+        feature_validity_masks=[[True] * 3, [False] * 3, [True] * 3],
+    )
+    task = {
+        "prediction_inputs": {"a.proba": specs[0], "b.proba": specs[1]},
+        "stacking_features": {"oof": [{"key": "a.proba"}, {"key": "b.proba", "row_indices": [1, 2, 0]}]},
+    }
+    original = deepcopy(task)
+    ordered = _stacking_specs(task, "oof")
+    assert ordered[1]["sample_ids"] == [first, second, third]
+    assert ordered[1]["unit_ids"] == ["u0", "u1", "u2"]
+    assert ordered[1]["values"] == [[0, 0, 0], [0.2, 0.5, 0.3], [0.8, 0.1, 0.1]]
+    assert ordered[1]["source_presence"] == [False, True, True]
+    assert ordered[1]["feature_validity_masks"] == [[False] * 3, [True] * 3, [True] * 3]
+    ids, features = _partial_meta_feature_matrix(
+        ordered, "meta", MaterializationResolver(dataset, identity), nodes.__getitem__, availability, None,
+    )
+    assert ids == [first, second, third]
+    np.testing.assert_array_equal(features, [
+        [0.1, 0.2, 0.7, 1, 0, 0, 0, 0],
+        [0, 0, 0, 0, 0.2, 0.5, 0.3, 1],
+        [0.3, 0.6, 0.1, 1, 0.8, 0.1, 0.1, 1],
+    ])
+    assert task == original
+
+
+def test_owner_stacking_rows_project_multiclass_column():
+    common = {"source_port": "proba", "prediction_width": 3, "target_names": ["0.0", "1.0", "2.0"]}
+    task = {
+        "prediction_inputs": {
+            "a.proba:outer": {
+                **common, "producer_node": "a", "sample_ids": ["s0", "s1", "s2"], "unit_ids": ["u0", "u1", "u2"],
+                "values": [[0.2, 0.3, 0.5], [0.4, 0.2, 0.4], [0.7, 0.2, 0.1]],
+            },
+            "b.proba:outer": {
+                **common, "producer_node": "b", "sample_ids": ["s2", "s0", "s1"], "unit_ids": ["u2", "u0", "u1"],
+                "values": [[0.3, 0.2, 0.5], [0.1, 0.3, 0.6], [0.6, 0.3, 0.1]],
+            },
+        },
+        "stacking_features": {"outer": [
+            {"key": "a.proba:outer", "column": 0},
+            {"key": "b.proba:outer", "row_indices": [1, 2, 0], "column": 0},
+        ]},
+    }
+    original = deepcopy(task)
+    first, second = _stacking_specs(task, "outer")
+    assert first["sample_ids"] == second["sample_ids"] == ["s0", "s1", "s2"]
+    assert first["unit_ids"] == second["unit_ids"] == ["u0", "u1", "u2"]
+    assert first["prediction_width"] == second["prediction_width"] == 1
+    assert first["target_names"] == second["target_names"] == ["0.0"]
+    np.testing.assert_array_equal(first["values"], [[0.2], [0.4], [0.7]])
+    np.testing.assert_array_equal(second["values"], [[0.1], [0.6], [0.3]])
+    assert task == original
 
 
 @pytest.mark.parametrize("fault", ["reordered", "projected", "class_spelling", "fake_distribution", "source_binding"])
