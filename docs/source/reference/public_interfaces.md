@@ -71,6 +71,75 @@ The public Python API runs the supported pipeline/dataset contracts. The CLI pro
 | `nirs4all.load_session(...)` | Load an exported `.n4a` bundle for prediction | Bundle path | `Session` |
 | `nirs4all.generate(...)` | Generate synthetic NIRS data | Synthetic parameters | `SpectroDataset` or arrays |
 | `result.export(...)` | Export a trained pipeline bundle | Output path | `.n4a` path |
+| `nirs4all.export_onnx_linear(...)` | Export a fitted scikit-learn regressor to the Core ONNX profile | Estimator, ordered axes and training scales | `.n4a` bytes |
+
+## Exchange a fitted linear model with JavaScript
+
+Install `nirs4all[onnx]` for the Python example. The L5 profile
+`onnx-linear-regression@1` accepts a fitted `Ridge` or `LinearRegression`,
+optionally preceded by a fitted `StandardScaler` in a two-step pipeline.
+The model carries its feature order and response scale. Declare both scales
+as used in training. A model fitted to standardized targets returns
+standardized predictions. Core never applies an implicit inverse transform.
+
+```python
+from pathlib import Path
+
+import numpy as np
+import onnxruntime as ort
+from sklearn.linear_model import Ridge
+from sklearn.pipeline import make_pipeline
+from sklearn.preprocessing import StandardScaler
+
+import nirs4all
+import nirs4all_core as core
+
+features = ["1100 nm", "1150 nm"]
+x = np.array([[0.3, 0.4], [0.2, 0.6], [0.5, 0.7], [0.4, 0.5]], dtype=np.float32)
+model = make_pipeline(StandardScaler(), Ridge()).fit(x[:3], [8.4, 8.6, 9.1])
+archive = nirs4all.export_onnx_linear(
+    model, feature_names=features, target_names=["moisture_pct"],
+    input_representation="absorbance", output_representation="original",
+)
+Path("moisture.n4a").write_bytes(archive)
+print(core.inspect_onnx_linear(archive)["target_names"])
+prediction = core.predict_onnx_linear(
+    archive, x[3:], feature_names=features, sample_ids=["lot-4"],
+    input_representation="absorbance", ort=ort,
+)
+np.testing.assert_allclose(prediction["values"][:, 0], model.predict(x[3:]), atol=1e-5)
+print(prediction["sample_ids"], prediction["values"])
+```
+
+In Node, install `nirs4all` and `onnxruntime-web` and save this example as
+an ES module alongside the file produced above. Core can inspect the archive
+before the runtime is imported.
+
+```javascript
+import { readFile } from "node:fs/promises";
+import { inspectOnnxLinear, predictOnnxLinear } from "nirs4all";
+
+const bytes = await readFile("moisture.n4a");
+console.log(await inspectOnnxLinear(bytes));
+const ort = await import("onnxruntime-web");
+ort.env.wasm.numThreads = 1;
+const prediction = await predictOnnxLinear(bytes, {
+  values: Float32Array.of(0.4, 0.5),
+  shape: [1, 2],
+  featureNames: ["1100 nm", "1150 nm"],
+  sampleIds: ["lot-4"],
+  inputRepresentation: "absorbance",
+}, { ort });
+console.log(prediction.sample_ids, prediction.values);
+```
+
+The Python adapter uses the CPU execution provider. JavaScript requests the
+WASM provider. A changed feature order raises `invalid_feature_order` and a
+different input scale raises `input_representation_mismatch`. The conversion
+uses float32, including coefficients from a float64 fit. Check held-out
+predictions against a tolerance justified in the response units for your
+application. This profile supports inspection and point prediction only.
+Keep the training recipe and data separately for retraining or replay.
 
 ## Explicit portable RolePipeline archive transport
 
