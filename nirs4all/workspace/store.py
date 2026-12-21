@@ -569,7 +569,7 @@ class WorkspaceStore:
         return {
             "dataset": run["dataset"]["name"], "task_type": "regression", "metric": item["metric"],
             **{key: chain[key] for key in ("config_name", "model_name", "variant_id")},
-            "partition": "prediction", "refit_context": "standalone", "fold_id": "final",
+            "partition": "prediction", "refit_context": "unscored_prediction", "fold_id": "final",
             "sample_ids": labels, "sample_indices": item["sample_indices"], "target_names": targets,
             "y_pred": [value for point in prediction["points"] for value in point], "y_pred_shape": shape, "y_true": [], "y_true_shape": [],
             "y_proba": [], "y_proba_shape": [], "weights": [], "scores": {}, "score_links": {},
@@ -579,6 +579,7 @@ class WorkspaceStore:
         self, *, run_id: str | None = None, pipeline_id: str | None = None, chain_id: str | None = None,
         dataset_name: str | None = None, partition: str | None = None, fold_id: str | None = None,
         prediction_id: str | None = None, load_arrays: bool = False, presentation: bool = False, measurements_only: bool = False,
+        include_display_aliases: bool = True,
     ) -> Iterator[dict[str, Any]]:
         from nirs4all.pipeline.dagml.native_results import _restore_array
 
@@ -588,25 +589,27 @@ class WorkspaceStore:
                 if (not _matches(item["partition"], partition) or not _matches(item["fold_id"], fold_id)
                         or not _matches(item["prediction_id"], prediction_id)):
                     continue
+                role = item["partition"]
+                native_role = item["native_partition"]
+                if measurements_only and native_role == "prediction":
+                    continue
+                if not include_display_aliases and role != native_role:
+                    continue
                 if current != entry["run_id"]:
                     current = entry["run_id"]
                     blocks = self._blocks(current)
-                role = item["partition"]
-                native_role = item["native_partition"]
                 if native_role == "prediction":
                     block = self._unscored_block(entry, run, chain, item)
                 else:
                     block = blocks[_output(chain), native_role, item["fold_id"]]
                 if role != native_role and (role, native_role, block["refit_context"]) != ("val", "test", "full_train"):
                     raise ValueError("Invalid presentation alias for native prediction")
-                if measurements_only and role != native_role:
-                    continue
                 scores = block["scores"]
                 val = block.get("val_score")
                 # Only the SDK's original presentation exposes the no-split test
                 # alias. Measurements and chain summaries keep validation absent.
                 alias = block["refit_context"] == "full_train" and "test" in scores
-                if presentation and alias and not measurements_only:
+                if presentation and alias and include_display_aliases:
                     scores = {**scores, "val": scores["test"]}
                     val = block.get("test_score")
                 row = {
@@ -666,7 +669,11 @@ class WorkspaceStore:
         fold_id: str | None = None, branch_id: int | None = None, pipeline_id: str | None = None,
         run_id: str | None = None, task_type: str | None = None, limit: int | None = None, offset: int = 0,
     ) -> pl.DataFrame:
-        """List measured and unscored outputs separately by partition."""
+        """List evaluation outputs, display aliases and unscored predictions by partition.
+
+        Use ``partition="prediction"`` for the target-free outputs of a fitted
+        model or :meth:`iter_prediction_records` to enumerate measurements.
+        """
         rows = [
             row for row in self._predictions(run_id=run_id, pipeline_id=pipeline_id, dataset_name=dataset_name,
                                              partition=partition, fold_id=fold_id)
@@ -677,11 +684,13 @@ class WorkspaceStore:
 
     def _prediction_records(
         self, *, dataset_name: str | None = None, run_id: str | None = None,
-        prediction_id: str | None = None, load_arrays: bool, measurements_only: bool,
+        prediction_id: str | None = None, load_arrays: bool, measurements_only: bool = False,
+        include_display_aliases: bool = True,
     ) -> Iterator[dict[str, Any]]:
         for row in self._predictions(
             dataset_name=dataset_name, run_id=run_id, prediction_id=prediction_id,
             load_arrays=load_arrays, presentation=True, measurements_only=measurements_only,
+            include_display_aliases=include_display_aliases,
         ):
             row.pop("aggregate_view", None)
             if load_arrays:
@@ -693,19 +702,25 @@ class WorkspaceStore:
 
     def iter_prediction_records(
         self, *, dataset_name: str | None = None, run_id: str | None = None, load_arrays: bool = True,
+        measurements_only: bool = True,
     ) -> Iterator[dict[str, Any]]:
-        """Yield saved measured and unscored rows without replay or aggregation.
+        """Yield saved measurement records without replay or aggregation.
 
         Each row carries the original projection and workspace run reference.
         Sample identifiers and native array shapes are available with ``load_arrays``.
-        Display aliases such as full-training test scores shown under validation
-        are excluded. Explicit record lookup can still retrieve those aliases.
+        Set ``measurements_only=False`` to include linked unscored inference
+        (partition ``"prediction"``, refit context ``"unscored_prediction"``).
+        Both modes exclude display aliases such as full-training test scores
+        shown under validation. Explicit record lookup can retrieve those aliases.
         """
-        return self._prediction_records(dataset_name=dataset_name, run_id=run_id, load_arrays=load_arrays, measurements_only=True)
+        return self._prediction_records(
+            dataset_name=dataset_name, run_id=run_id, load_arrays=load_arrays,
+            measurements_only=measurements_only, include_display_aliases=False,
+        )
 
     def get_prediction(self, prediction_id: str, load_arrays: bool = False) -> dict[str, Any] | None:
         """Read one identified output with optional native-shaped arrays."""
-        return next(self._prediction_records(prediction_id=prediction_id, load_arrays=load_arrays, measurements_only=False), None)
+        return next(self._prediction_records(prediction_id=prediction_id, load_arrays=load_arrays), None)
 
     def load_predictions(self, target: Predictions, dataset_name: str | None, load_arrays: bool) -> None:
         """Restore the public Python presentation from each native block exactly once."""

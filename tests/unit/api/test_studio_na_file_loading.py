@@ -1,4 +1,8 @@
 """Studio run and preview use one IO assembly for missing file observations."""
+import base64
+import io
+import json
+
 import numpy as np
 import pytest
 
@@ -85,24 +89,40 @@ def test_studio_training_keeps_missing_targets_out_of_training_and_predicts_them
     from sklearn.linear_model import Ridge
 
     import nirs4all
+    from nirs4all.pipeline.storage.prediction_export import export_prediction_arrays
 
     prediction_id = predictions[0]["prediction_id"]
     path = tmp_path / "workspace"
     with WorkspaceStore.open_readonly(path) as store:
         row = store.get_prediction(prediction_id, load_arrays=True)
         assert row["y_true"] is None and not row["scores"]
+        assert row["y_proba"] is None and row["weights"] is None
+        assert row["refit_context"] == "unscored_prediction"
         assert all(row[field] is None for field in ("train_score", "val_score", "test_score"))
         assert not row["result_metadata"]["dagml_projection"]["score_provenance"]
         assert row["result_metadata"]["target_missing_prediction"]["predict_cohort_role"] == "inference"
         assert row["sample_indices"].tolist() == [3, 8]
         assert [label.rsplit(".", 1)[-1] for label in row["sample_ids"]] == ["s3", "s8"]
-        for measurement in store.iter_prediction_records():
-            if measurement["partition"] != "prediction":
-                assert set(measurement["sample_ids"]).isdisjoint(row["sample_ids"])
+        measurements = list(store.iter_prediction_records())
+        assert measurements and all(measurement["partition"] != "prediction" for measurement in measurements)
+        assert all(set(measurement["sample_ids"]).isdisjoint(row["sample_ids"]) for measurement in measurements)
+        (linked,) = [record for record in store.iter_prediction_records(measurements_only=False) if record["partition"] == "prediction"]
+        assert linked["prediction_id"] == prediction_id
+        assert linked["sample_ids"] == row["sample_ids"]
+        (summary,) = store.query_chain_summaries().to_dicts()
+        assert summary["cv_fold_count"] == 3 and np.isfinite(summary["selection_val_score"])
     observed = [i for i in range(len(features)) if i not in (3, 8)]
     oracle = Ridge().fit(features[observed].astype(np.float32), features[observed].sum(axis=1))
     expected = oracle.predict(features[[3, 8]].astype(np.float32))
     np.testing.assert_array_equal(row["y_pred"], expected)
+    import polars as pl
+
+    exported = export_prediction_arrays(str(path), {"format": "parquet", "partition": "prediction", "dataset_names": [row["dataset_name"]]})
+    (export_row,) = pl.read_parquet(io.BytesIO(base64.b64decode(exported["content_base64"]))).to_dicts()
+    assert export_row["prediction_id"] == prediction_id
+    assert json.loads(export_row["sample_metadata"])["physical_sample_id"] == row["sample_ids"]
+    assert not export_row["y_true"]
+    np.testing.assert_array_equal(export_row["y_pred"], expected)
     individual = nirs4all.load_workspace_predict_result(path, prediction_id)
     np.testing.assert_array_equal(individual.y_pred, expected)
     for dataset_name in (None, row["dataset_name"]):
