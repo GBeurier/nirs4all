@@ -438,8 +438,8 @@ def _check_workspace_block(
     # targets and realigns aggregate targets by their sample IDs.
     if target.get("level") != "sample" or any(unit.get("level") != "sample" for unit in target["unit_ids"]):
         raise ValueError("Workspace predictions require sample-level target IDs")
-    if row["task_type"] != task or "validity_masks" in source or target.get("validity_masks") is not None:
-        raise ValueError("Workspace results require dense unmasked targets matching the fitted task")
+    if row["task_type"] != task:
+        raise ValueError("Workspace results must match the fitted task")
     if task == "classification" and (row["target_width"] != 1 or row["y_proba"] or row["y_proba_shape"]):
         raise ValueError("Workspace classification requires a single target with labels only")
     if any(row["target_names"] != owner.get("target_names") for owner in (source, block, target, report)):
@@ -454,9 +454,28 @@ def _check_workspace_block(
     shapes = [[count, row["target_width"]]]
     if row["target_width"] == 1:
         shapes.append([count])
-    for field, owner in (("y_true", target), ("y_pred", block)):
-        if row[field + "_shape"] not in shapes or not np.array_equal(row[field], np.ravel(owner["values"])):
+    truth = np.asarray(target["values"])
+    mask = target.get("validity_masks")
+    if mask is not None:
+        valid = np.asarray(mask)
+        declared = np.asarray(source.get("validity_masks"))
+        if (task != "regression" or valid.dtype != np.bool_ or valid.shape != truth.shape
+                or declared.dtype != np.bool_ or list(declared.shape) != row["y_true_shape"]
+                or not np.array_equal(declared.ravel(), valid.ravel())):
+            raise ValueError("Workspace target validity disagrees with the DAG")
+        # Hidden cells are never presented to a user as measurements. The
+        # portable representation stores a finite zero with its validity bit.
+        truth = np.where(valid, truth, np.nan)
+    elif "validity_masks" in source:
+        raise ValueError("Workspace target validity disagrees with the DAG")
+    for field, values in (("y_true", truth), ("y_pred", block["values"])):
+        if row[field + "_shape"] not in shapes or not np.array_equal(
+            row[field], np.ravel(values), equal_nan=field == "y_true" and mask is not None,
+        ):
             raise ValueError(f"Workspace {field} disagrees with the DAG")
+    if mask is not None:
+        row["y_true_mask"] = valid.ravel().tolist()
+        row["y_true"] = np.where(valid, truth, 0.0).ravel().tolist()
     if (row["y_proba"] and row["y_proba_shape"][0] != count) or (row["weights"] and len(row["weights"]) != count):
         raise ValueError("Workspace probabilities and weights must align with sample IDs")
 
@@ -697,7 +716,7 @@ def write_workspace_experiment(
         "schema_version": 2, "engine": "dag-ml", "run_id": run_id, "selected_variant_id": variant,
         "files": {"predictions": "predictions.parquet", "score_set": "score_set.json"},
         "score_set_hash": _score_set_hash(scores),
-        "score_links": "dag-ml.score-links.v1",
+        "score_links": "dag-ml.score-links.v2" if any("y_true_mask" in row for row in rows) else "dag-ml.score-links.v1",
     }
     if host_refit is not None:
         header["host_refit"] = host_refit

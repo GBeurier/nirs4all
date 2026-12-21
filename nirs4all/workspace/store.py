@@ -545,6 +545,10 @@ class WorkspaceStore:
             key = output, role, row["fold_id"]
             if key in blocks:
                 raise ValueError("Ambiguous native prediction scope")
+            if row.get("y_true_mask") is not None:
+                # The native zero is a storage placeholder for hidden cells.
+                # Both OOF summaries and individual predictions expose observations.
+                row = {**row, "y_true": np.where(row["y_true_mask"], row["y_true"], np.nan).tolist()}
             blocks[key] = row
         return blocks
 
@@ -635,6 +639,8 @@ class WorkspaceStore:
                             for key, link in block["score_links"].items() if link is not None
                         },
                     }
+                    if block.get("y_true_mask") is not None:
+                        projection["validity_masks"] = np.asarray(block["y_true_mask"], dtype=bool).reshape(block["y_true_shape"]).tolist()
                     row["result_metadata"] = {
                         "dagml_projection": projection,
                         "workspace_run": {"workspace_id": self._workspace_id, "run_id": current, "sha256": entry["sha256"]},
