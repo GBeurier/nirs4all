@@ -1,138 +1,79 @@
-# Test Suite Organization
+# Test suite organization
 
-This document describes the organization of the nirs4all test suite.
+Run the full Python suite with `python -m pytest tests/`. The selectors in
+[suites](suites/) let contributors run the same tests by responsibility
+while retaining their original files, fixtures and pytest node IDs. The
+full suite remains the regression check during owner migrations.
 
-## Structure Overview
+## Choose a suite
 
+With pytest 8.2 or newer, run a selector from the repository root.
+For example, `python -m pytest @tests/suites/shared.txt` runs the Python
+references for shared behaviour. Use `--collect-only` to inspect a selection.
+
+| Selector | What it exercises |
+| --- | --- |
+| [shared.txt](suites/shared.txt) | Cross-language behaviour to reproduce through Core and each SDK, including split membership, fitted predictions, scoring and replay |
+| [host.txt](suites/host.txt) | Python APIs, controllers, third-party integrations, documentation, packaging and language-specific behaviour |
+| [owner.txt](suites/owner.txt) | References for numerical kernels, loading, data contracts and execution semantics owned upstream |
+| [legacy.txt](suites/legacy.txt) | Historical engine, storage and transition checks retained during the migration |
+| [duplicate.txt](suites/duplicate.txt) | Possible overlaps retained for comparison until the surviving test covers the same behaviour |
+
+These categories describe the main purpose of each test. A shared reference
+may still depend on Python or the historical runner. Run the corresponding
+[Core examples](https://github.com/GBeurier/nirs4all-core/tree/main/tests/parity/workflows)
+to check which clients actually reproduce it. In the Core checkout,
+`python tests/parity/workflows/qualify.py --list-examples sdk` lists the
+public Python SDK checks separately from the Core Python binding.
+
+## Preserve the Python reference
+
+The [1.10.0 tests](https://github.com/GBeurier/nirs4all/tree/1.10.0/tests)
+preserve the pre-consolidation suite. Keep those tests available when
+moving an implementation to an owner. Run the affected historical tests
+against the candidate SDK and compare the public behaviour before retiring
+a duplicate. Keep the existing tolerances, verify sample and target IDs,
+and compare fit scope before scores. Document any scientifically necessary
+difference with an independent reference. A successful refusal test only
+establishes the refusal.
+
+The [pipeline oracle](integration/parity/README.md) includes five checks
+per historical recipe. Run the following modules for construction, legacy
+execution, frozen results, admission and differential checks.
+
+```sh
+python -m pytest tests/integration/parity/test_parity_compiles.py \
+    tests/integration/parity/test_parity_smoke.py \
+    tests/integration/parity/test_parity_baseline.py \
+    tests/integration/parity/test_conformance_dual_engine.py
 ```
-tests/
-├── unit/                          # Unit tests for individual modules
-│   ├── data/                      # Tests for data module (datasets, metadata, loaders)
-│   ├── pipeline/                  # Tests for pipeline module (runner, config, serialization)
-│   ├── transforms/                # Tests for transforms module (signal, NIRS, augmentation)
-│   ├── models/                    # Tests for models module (TensorFlow, PyTorch)
-│   ├── controllers/               # Tests for controllers (augmentation, split, transformer)
-│   └── utils/                     # Tests for utilities (binning, balancing, data generation)
-├── integration/                   # Integration tests for combined functionality
-├── integration_tests/             # Full integration tests (end-to-end workflows)
-├── workspace/                     # Tests for workspace management
-└── fixtures/                      # Test data and fixtures
-    ├── datasets/                  # Sample datasets
-    └── pipelines/                 # Test pipeline configurations
-```
 
-## Test Categories
+## Add a test
 
-### Unit Tests (`tests/unit/`)
+Place unit tests in `tests/unit/`, integration tests in `tests/integration/`
+and end-to-end workflows in `tests/e2e/`. Use `tests/fixtures/` for reusable
+data and [TestDataManager](fixtures/data_generators.py) for generated data.
+Name modules `test_*.py`, classes `Test*` and functions `test_*`.
 
-Unit tests focus on testing individual components in isolation:
+Add the file to one selector. If a file spans responsibilities, use
+`path::Class`, `path::function` or a parametrized node ID on its own line.
+A file selector already includes every test in that file. Check the
+selections against full collection in the same environment. Optional
+dependencies can change which tests pytest discovers.
 
-- **`data/`** - Tests for dataset management, configuration, metadata, loaders, predictions, and header units handling
-- **`pipeline/`** - Tests for pipeline runner, configuration, serialization, binary loading, and manifest management
-- **`transforms/`** - Tests for signal processing, NIRS transformations, augmentation, and data splitters
-- **`models/`** - Tests for TensorFlow and PyTorch model implementations
-- **`controllers/`** - Tests for augmentation controllers (indexer, sample, split, transformer)
-- **`utils/`** - Tests for utility functions (binning, balancing, data generation)
-
-### Integration Tests (`tests/integration/`)
-
-Integration tests verify that multiple components work together correctly:
-
-- Augmentation integration workflows
-- Dataset augmentation end-to-end
-- Multi-component integration scenarios
-
-### Full Integration Tests (`tests/integration_tests/`)
-
-Complete end-to-end tests simulating real-world usage:
-
-- Basic pipeline workflows
-- Classification pipelines
-- Regression pipelines
-- Multi-source analysis
-- Group-based splitting
-- SHAP analysis
-- PCA analysis
-- Hyperparameter tuning
-- Sample augmentation
-- Prediction reuse
-- Resampler functionality
-
-### Workspace Tests (`tests/workspace/`)
-
-Tests for workspace management and organization:
-
-- Catalog export functionality
-- Library manager operations
-- Query and reporting features
-
-### Fixtures (`tests/fixtures/`)
-
-Reusable test data and configurations:
-
-- Sample datasets for testing
-- Pipeline configurations
-- Test data generators
-
-## Running Tests
-
-### Run All Tests
 ```bash
-pytest tests/
+set -eo pipefail
+out=$(mktemp -d)
+collect_nodes() {
+    python -m pytest -o addopts= --collect-only -q "$@" | grep '^tests/.*\.py::' | LC_ALL=C sort
+}
+collect_nodes tests/ > "$out/all"
+for suite in tests/suites/*.txt; do
+    collect_nodes "@$suite" > "$out/$(basename "$suite")"
+done
+LC_ALL=C sort "$out"/*.txt > "$out/selected"
+diff -u "$out/all" "$out/selected"
 ```
-
-### Run Unit Tests Only
-```bash
-pytest tests/unit/
-```
-
-### Run Integration Tests
-```bash
-pytest tests/integration/
-pytest tests/integration_tests/
-```
-
-### Run Specific Module Tests
-```bash
-pytest tests/unit/data/          # Data module tests
-pytest tests/unit/pipeline/      # Pipeline module tests
-pytest tests/unit/transforms/    # Transforms module tests
-pytest tests/unit/models/        # Models module tests
-pytest tests/unit/controllers/   # Controllers module tests
-pytest tests/unit/utils/         # Utilities module tests
-```
-
-### Run with Coverage
-```bash
-pytest tests/unit/ --cov=nirs4all --cov-report=html
-```
-
-### Run Specific Test File
-```bash
-pytest tests/unit/data/test_metadata.py -v
-```
-
-## Test Naming Conventions
-
-- Test files: `test_<module_name>.py`
-- Test classes: `Test<FeatureName>`
-- Test functions: `test_<specific_behavior>`
-
-## Adding New Tests
-
-When adding new tests:
-
-1. **Unit tests**: Place in appropriate subdirectory under `tests/unit/`
-2. **Integration tests**: Place in `tests/integration/` or `tests/integration_tests/`
-3. **Test fixtures**: Add to `tests/fixtures/` if data is reusable
-4. **Documentation**: Update this README if adding new test categories
-
-## Test Data Management
-
-- Use `tests/fixtures/` for shared test data
-- Keep test data minimal and focused
-- Document test data purpose and structure
-- Use `TestDataManager` from `tests/unit/utils/test_data_generator.py` for generating test data
 
 ## Continuous Integration
 
@@ -169,21 +110,6 @@ python -m pytest -n auto --dist worksteal -m "not gpu" tests/ \
   --ignore=tests/integration/pipeline/test_merge_mixed.py --ignore=tests/integration/pipeline/test_merge_per_branch.py
 python -m pytest -n 0 tests/integration/pipeline/test_merge_mixed.py tests/integration/pipeline/test_merge_per_branch.py
 ```
-
-## Test Statistics
-
-As of the last restructuring:
-- **Total tests**: 676
-- **Unit tests**: ~500
-- **Integration tests**: ~150
-- **Test files**: ~70
-
-## Key Test Files
-
-- `conftest.py` - Pytest configuration and shared fixtures
-- `run_tests.py` - Test runner script
-- `run_runner_tests.py` - Pipeline runner test script
-- `unit/utils/test_data_generator.py` - Test data generation utilities
 
 ## Migration Notes
 
