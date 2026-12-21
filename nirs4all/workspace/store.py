@@ -52,6 +52,10 @@ def _page(rows: list[dict[str, Any]], limit: int | None, offset: int) -> pl.Data
     return _frame(rows[offset:None if limit is None else offset + limit])
 
 
+class IncomparableValidationError(ValueError):
+    """The selected runs do not establish the same validation population."""
+
+
 class WorkspaceStore:
     """Inspect linked SDK runs without opening fitted objects or executing controllers."""
 
@@ -265,9 +269,14 @@ class WorkspaceStore:
         cv, final = owner["cv_scores"], owner["final_scores"]
         return {
             "run_id": run.get("parent_run_id") or run_id, "native_run_id": run_id,
+            "output_role": run["provenance"].get("output_role"),
+            "branch_id": chain.get("branch_id"), "branch_name": chain.get("branch_name"),
             "pipeline_status": "completed", "dataset_name": run["dataset"]["name"],
+            "dataset_hash": run["dataset"]["hash"],
             "validation_level": entry["validation_level"], "execution_engine": run["config"]["engine"],
             "metric": metric, "task_type": owner["task_type"], "cv_basis": owner["cv_basis"],
+            "selection_val_score": owner["selection_val_score"], "selection_basis": owner["selection_basis"],
+            "validation_fingerprint": owner["validation_fingerprint"],
             "cv_fold_count": owner["cv_fold_count"], "cv_scores": _json(cv) if cv else None,
             "cv_summary_fold_id": "macro" if owner["cv_basis"] == "macro" else None,
             "final_scores": _json(final) if final else None,
@@ -301,22 +310,27 @@ class WorkspaceStore:
         return self.query_chain_summaries(run_id, pipeline_id, chain_id, dataset_name, model_class, metric, task_type).height
 
     def query_top_chains(
-        self, metric: str | None = None, n: int = 10, offset: int = 0, score_column: str = "cv_val_score",
+        self, metric: str | None = None, n: int = 10, offset: int = 0, score_column: str = "selection_val_score",
         ascending: bool | None = None, **filters: Any,
     ) -> pl.DataFrame:
-        """Rank comparable chains on linked validation evidence at the pinned revision."""
+        """Rank comparable outputs using the same linked validation evidence as training.
+
+        The CV validation scope uses the OOF report, an explicit macro report
+        or a single validation fold. The mean per-fold loss remains available
+        as ``cv_val_score`` for descriptive reporting.
+        """
         import dag_ml
 
         from nirs4all.core.metrics import ranking_ascending
         from nirs4all.pipeline.storage.target_domain_summary import TargetDomainComparisonError, validate_comparison
 
-        if score_column != "cv_val_score":
-            raise ValueError("Chain ranking requires a validation score (cv_val_score)")
+        if score_column not in ("selection_val_score", "cv_val_score"):
+            raise ValueError("Chain ranking requires a validation score (selection_val_score)")
         if offset < 0 or n < 0:
             raise ValueError("Page offset and limit must be non-negative")
         summaries = self.query_chain_summaries(metric=metric, **filters)
         candidates = [row for row in summaries.iter_rows(named=True)
-                      if row["cv_val_score"] is not None and np.isfinite(row["cv_val_score"])]
+                      if row["output_role"] != "checkpoint" and row["selection_val_score"] is not None and np.isfinite(row["selection_val_score"])]
         if not candidates:
             return summaries.head(0)
         contexts = {}
@@ -331,13 +345,21 @@ class WorkspaceStore:
             raise ValueError("Chain ranking requires one comparable validation metric")
         if len({row["task_type"] for row in candidates}) != 1:
             raise ValueError("Chain ranking requires a comparable task type")
+        if len({(row["dataset_name"], row["dataset_hash"]) for row in candidates}) != 1:
+            raise IncomparableValidationError("Chain ranking requires one dataset. Filter by run or dataset.")
+        if len(candidates) > 1:
+            cohorts = {row["validation_fingerprint"] for row in candidates}
+            if None in cohorts or len(cohorts) != 1 or len({row["selection_basis"] for row in candidates}) != 1:
+                raise IncomparableValidationError("Chain ranking requires matching validation cohorts, folds and score definitions. Filter by run or dataset.")
+        if ascending is not None and type(ascending) is not bool:
+            raise ValueError("Chain ranking requires a boolean sort direction")
         ranking_metric, = metrics
         if ascending is None:
             ascending = ranking_ascending(ranking_metric)
         ranking = dag_ml.select_candidate(
             {"id": "select:workspace-chains", "evaluation_scope": "oof", "require_finite": True,
              "metric": {"name": ranking_metric, "objective": "minimize" if ascending else "maximize"}},
-            [{"candidate_id": row["chain_id"], "metrics": {ranking_metric: row["cv_val_score"]}} for row in candidates],
+            [{"candidate_id": row["chain_id"], "metrics": {ranking_metric: row["selection_val_score"]}} for row in candidates],
         )["ranked_candidates"]
         rows_by_id = {row["chain_id"]: row for row in candidates}
         page = [rows_by_id[entry["candidate_id"]] for entry in ranking[offset:offset + n]]
@@ -578,6 +600,8 @@ class WorkspaceStore:
                         "dagml_projection": projection,
                         "workspace_run": {"workspace_id": self._workspace_id, "run_id": current, "sha256": entry["sha256"]},
                     }
+                    if "output_role" in run["provenance"]:
+                        row["result_metadata"]["output_role"] = run["provenance"]["output_role"]
                     if alias:
                         row["result_metadata"]["evaluation"] = run["provenance"].get("evaluation")
                     if "aggregate_view" in item:
@@ -618,6 +642,8 @@ class WorkspaceStore:
         row = next(self._predictions(prediction_id=prediction_id, load_arrays=load_arrays, presentation=True), None)
         if row is not None:
             row.pop("aggregate_view", None)
+            if load_arrays:
+                row["sample_ids"] = row["sample_metadata"]["physical_sample_id"]
             for key in ("scores", "best_params"):
                 if row[key] is not None:
                     row[key] = json.loads(row[key])
