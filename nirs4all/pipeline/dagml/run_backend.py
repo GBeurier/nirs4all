@@ -663,9 +663,10 @@ def run_via_dagml(
 
             assert workspace_path is not None
             if methods_model is None:
-                from .host_workspace import publish
+                from .host_workspace import publish, publish_report
 
-                publish(workspace_path, native_inventory, result)
+                publisher = publish if save_artifacts else publish_report
+                publisher(workspace_path, native_inventory, result)
             elif isinstance(result, MethodsMultimodalRunResult):
                 publish_native_workspace_result(workspace_path, native_inventory, result)
             else:

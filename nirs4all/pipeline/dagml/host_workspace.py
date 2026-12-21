@@ -137,6 +137,28 @@ def _terminal(result: RunResult) -> tuple[dict[str, Any], dict[str, Any] | None]
     return terminal, replay
 
 
+def publish_report(path: Path, measured: dict[str, Any], result: RunResult) -> None:
+    """Keep the original score and prediction evidence without serializing Python state."""
+    from nirs4all_core import native_workspace
+
+    from .cancellation import DagRunCancelled, check_cancellation
+    from .native_results import write_workspace_experiment
+    from .native_workspace_projection import NativeWorkspacePublicationError
+
+    check_cancellation()
+    try:
+        with tempfile.TemporaryDirectory(prefix="n4a-report-") as directory:
+            experiment = Path(directory) / "experiment"
+            run_id = write_workspace_experiment(result, experiment)
+            check_cancellation()
+            receipt = native_workspace(path, "import_experiment", expected_workspace_id=measured["workspace_id"], artifact=str(experiment))
+    except DagRunCancelled:
+        raise
+    except (RuntimeError, ValueError, OSError, TypeError, KeyError) as exc:
+        raise NativeWorkspacePublicationError(str(exc), result) from exc
+    _attach_receipt(result, path, run_id, receipt)
+
+
 def publish(path: Path, measured: dict[str, Any], result: RunResult) -> None:
     """Commit a complete result only if the project and runtime still match."""
     from nirs4all_core import native_workspace
@@ -179,6 +201,10 @@ def publish(path: Path, measured: dict[str, Any], result: RunResult) -> None:
         if isinstance(exc, DagRunCancelled):
             raise
         raise NativeWorkspacePublicationError(str(exc), result) from exc
+    _attach_receipt(result, path, run_id, receipt)
+
+
+def _attach_receipt(result: RunResult, path: Path, run_id: str, receipt: dict[str, Any]) -> None:
     for metadata in result.per_dataset.values():
         metadata.update(run_id=run_id, workspace_path=str(path), workspace_id=receipt["workspace_id"],
                         workspace_revision=receipt["revision"], workspace_schema=receipt["schema"])

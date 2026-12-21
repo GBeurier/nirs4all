@@ -30,8 +30,14 @@ def prepare_native_workspace(
 
     if not (path / "catalog.sqlite").exists() or inspect_workspace_format(path).format != NATIVE_WORKSPACE_FORMAT:
         return None
-    if not save_artifacts or project is not None or charts or separate_results:
-        raise ValueError("A native workspace requires save_artifacts=True, without SDK project tags, chart steps or separate results")
+    if project is not None or charts or separate_results:
+        raise ValueError("A native workspace does not yet support SDK project tags, chart steps or separate results")
+    if not save_artifacts and model is None:
+        from nirs4all_core import native_workspace
+
+        return native_workspace(path, "list", read_only=True)
+    if not save_artifacts:
+        raise ValueError("A native workspace Methods experiment requires save_artifacts=True")
     if not isinstance(model, MultimodalRegressor):
         from nirs4all_core import native_workspace
 
