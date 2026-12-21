@@ -327,6 +327,30 @@ def _score_source(report: dict[str, Any], purpose: str = "measurement") -> dict[
     }
 
 
+def _unit_validation_key(report: dict[str, Any]) -> tuple[Any, ...]:
+    return tuple(report.get(key) for key in ("producer_node", "producer_port", "variant_id", "fold_id"))
+
+
+def unit_validation_reports(score_set: dict[str, Any]) -> dict[tuple[Any, ...], dict[str, Any]]:
+    """Index the owner's independent-unit validation reports, including untagged OOF scopes."""
+    return {
+        _unit_validation_key(report): report for report in score_set["reports"]
+        if report["partition"] == "validation" and report.get("level") == "group" and report.get("grouping_key") is not None
+    }
+
+
+def unit_validation_projection(
+    index: dict[tuple[Any, ...], dict[str, Any]], validation: dict[str, Any] | None,
+) -> dict[str, Any]:
+    """Attach the exact Group measurement beside the sample-level validation context."""
+    if not index or validation is None:
+        return {}
+    report = index.get(_unit_validation_key(validation))
+    if report is None:
+        raise ValueError("Missing independent-unit validation report for this prediction scope")
+    return {"unit_validation": {"report": _score_source(report, "model_selection"), "metrics": dict(report["metrics"])}}
+
+
 def _scores_to_run_result(
     scores: dict[str, Any] | None,
     dataset_name: str,
@@ -385,6 +409,7 @@ def _scores_to_run_result(
         and report.get("grouping_key") is None
         and (report_fold_ids is None or report.get("fold_id") is None or report.get("fold_id") in report_fold_ids)
     ]
+    unit_reports = unit_validation_reports(scores) if scores else {}
     all_untagged = all(report.get("variant_id") is None for report in reports)
 
     def _report_owner(report: dict[str, Any]) -> Any:
@@ -518,6 +543,7 @@ def _scores_to_run_result(
                 "producer_node": producer,
                 "role": "refit" if refit_context == "standalone" else "crossval",
                 "score_provenance": score_provenance,
+                **unit_validation_projection(unit_reports, score_provenance.get("val")),
                 **target_metadata,
                 **({"target_domains": domain_metadata} if domain_metadata else {}),
                 **({"target_domain_context": native_target_context} if native_target_context is not None else {}),

@@ -9,6 +9,7 @@ from sklearn.linear_model import Ridge
 from sklearn.preprocessing import StandardScaler
 
 import nirs4all
+from nirs4all.data.predictions import Predictions
 from nirs4all.pipeline.dagml.full_train import NoSplitEvaluationWarning
 from nirs4all.workspace.store import WorkspaceStore
 from tests.integration.api.test_multimodal_experimental_units import _cohort, _pipeline, _weight_oracle
@@ -33,8 +34,9 @@ def test_workspace_retains_experimental_unit_scores_and_physical_sample_rows(tmp
     with no_split, nirs4all.run(
         _pipeline(split=with_cv), cohort, engine="dag-ml", refit=True, save_artifacts=True,
         save_charts=False, verbose=0, random_state=23, workspace_path=path,
-    ):
-        pass
+    ) as result:
+        live_selection = result.cv_best_score
+        live_refit = result.best_final
 
     with open_workspace(path) as workspace:
         run, = workspace.runs()
@@ -103,7 +105,15 @@ def test_workspace_retains_experimental_unit_scores_and_physical_sample_rows(tmp
         assert average["sample"]["metrics"]["rmse"] - group_oof > 0.12
         assert summary["selection_basis"] == "oof"
         assert summary["selection_val_score"] == pytest.approx(group_oof, abs=1e-10)
+        assert live_selection == group_oof == live_refit["rank_score"]
+        loaded = Predictions.from_workspace(path)
+        for scope, fold in (("folds", "avg"), ("refit", "final")):
+            best, = loaded.top(1, score_scope=scope, fold_id=fold)
+            assert best["rank_score"] == group_oof
+            assert best["selection_level"] == "group"
+            assert best["val_score"] == average["sample"]["metrics"]["rmse"]
     else:
+        assert np.isnan(live_selection)
         assert {(r["partition"], r["fold_id"], r["level"]) for r in reports} == {
             (partition, None, level) for partition in ("final", "test") for level in ("sample", "group")
         }

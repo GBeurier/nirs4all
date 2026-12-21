@@ -548,14 +548,25 @@ class WorkspaceStore:
             return copy_general_archive(experiment / "host_state", output_path, expected_fingerprint=f"sha256:{digest}")
 
     def _blocks(self, run_id: str) -> dict[tuple[_Key, str, str], dict[str, Any]]:
+        from nirs4all_core import open_workspace_experiment
+
+        from nirs4all.pipeline.dagml.result import unit_validation_projection, unit_validation_reports
+
+        view = open_workspace_experiment(
+            self.workspace_path, run_id, expected_workspace_id=self._workspace_id, expected_revision=self._project.revision,
+        ).view
+        units = unit_validation_reports(view["score_set"]) if "independent_units" in view["manifest"] else {}
         blocks = {}
-        for row in self._project.query_predictions(run_id):
+        for row in view["predictions"]:
             role = row["partition"]
             report = row["score_links"][role]["report"]
             output = (row["variant_id"], report["producer_node"], report.get("producer_port"))
             key = output, role, row["fold_id"]
             if key in blocks:
                 raise ValueError("Ambiguous native prediction scope")
+            if units:
+                link = row["score_links"].get("val")
+                row.update(unit_validation_projection(units, link["report"] if link else None))
             if row.get("y_true_mask") is not None:
                 # The native zero is a storage placeholder for hidden cells.
                 # Both OOF summaries and individual predictions expose observations.
@@ -652,6 +663,8 @@ class WorkspaceStore:
                     }
                     if block.get("y_true_mask") is not None:
                         projection["validity_masks"] = np.asarray(block["y_true_mask"], dtype=bool).reshape(block["y_true_shape"]).tolist()
+                    if "unit_validation" in block:
+                        projection["unit_validation"] = block["unit_validation"]
                     if "output_binding_id" in chain:
                         projection["output_binding_id"] = chain["output_binding_id"]
                     row["result_metadata"] = {

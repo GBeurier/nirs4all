@@ -2065,12 +2065,14 @@ class RunResult:
         """Get the best CV validation score.
 
         Returns:
-            The val_score from the best CV entry, or NaN if unavailable.
+            The validation score used for selection, or NaN if unavailable.
+            For independent units, this is the group score. The entry's
+            physical sample score remains available as ``val_score``.
         """
         entry = self.cv_best
         if not entry:
             return float("nan")
-        score = entry.get("val_score")
+        score = entry["rank_score"] if entry.get("selection_level") == "group" else entry.get("val_score")
         if score is not None:
             return float(score)
         return float("nan")

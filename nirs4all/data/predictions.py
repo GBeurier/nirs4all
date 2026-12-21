@@ -1014,6 +1014,16 @@ class Predictions:
         partition_key = f"{rank_partition}_score" if rank_partition in ("val", "test", "train") else "val_score"
         by_rep_str = effective_by_repetition if isinstance(effective_by_repetition, str) else None
         for r in candidates:
+            projection = (r.get("result_metadata") or {}).get("dagml_projection") or {}
+            unit_validation = projection.get("unit_validation")
+            if unit_validation and (effective_scope == "refit" or (not r["is_final"] and rank_partition == "val" and not by_rep_str)):
+                # Rank on the native Group evidence. Keep val_score and all
+                # displayed arrays at the physical sample level.
+                if effective_metric not in unit_validation["metrics"]:
+                    raise ValueError(f"Independent-unit validation has no '{effective_metric}' measurement")
+                r["rank_score"] = unit_validation["metrics"][effective_metric]
+                r["selection_level"] = "group"
+                continue
             if r["is_final"]:
                 # Selecting among refit artifacts must use evidence produced
                 # before the held-out test target is observed. Native rows use
