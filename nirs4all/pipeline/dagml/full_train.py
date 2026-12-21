@@ -31,7 +31,7 @@ from .public_normalization import normalize_model_steps
 from .raw_training_lowerer import _array_content_fingerprint
 from .resolver import MaterializationResolver
 from .resources import current_execution_resources
-from .result import _index_sample_blocks, _project_truth
+from .result import _index_sample_blocks, _project_truth, _score_source
 from .steps import _apply_model_params, _assert_supported_operators, _model_name, _split_pipeline
 
 
@@ -674,13 +674,20 @@ def _project_full_train(
         if "final" not in blocks or len(blocks) != len(reports) or ("test" in blocks) != has_test:
             raise ValueError("full-training requires one unambiguous native training report per model")
         candidate_scores.append((current_id, float(blocks["test" if has_test else "final"].get(metric, float("nan")))))
+        sources = {report["partition"]: report for report in reports}
+        provenance = {"train": _score_source(sources["final"])}
         partition_scores = {"train": blocks["final"]}
         if has_test:
             partition_scores.update(val=blocks["test"], test=blocks["test"])
+            # The SDK display alias does not create another DAG measurement.
+            provenance["test"] = _score_source(sources["test"])
         for partition, native_partition in [("train", "final"), *([("val", "test"), ("test", "test")] if has_test else [])]:
             block, target = indexed[(current_id, native_partition, None)]
             if target is None:
                 raise ValueError("full-training prediction has no native target evidence")
+            report = sources[native_partition]
+            if any(report.get(key) != block.get(key) for key in ("producer_port", "prediction_id")):
+                raise ValueError("full-training report and prediction identities disagree")
             ids = block["sample_ids"]
             target_ids = [unit["id"] for unit in target["unit_ids"]]
             if ids != target_ids:
@@ -697,7 +704,8 @@ def _project_full_train(
                 metadata={"physical_sample_id": list(ids)},
                 result_metadata={"evaluation": dict(evaluation), "native_partition": native_partition, "dagml_projection": {
                     "schema": "nirs4all.dagml-result-projection.v1", "config_name": config_name,
-                    "producer_node": current_id, "role": "refit", **target_metadata,
+                    "producer_node": current_id, "role": "refit", "variant_id": report.get("variant_id"),
+                    "score_provenance": provenance, **target_metadata,
                 }},
                 y_pred=y_pred.ravel() if y_pred.shape[1] == 1 else y_pred,
                 y_true=y_true,

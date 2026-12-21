@@ -51,6 +51,11 @@ def test_projection_exposes_only_real_scores_and_marks_test_alias(has_test):
     assert {row["fold_id"] for row in rows} == {"final"}
     for row in rows:
         scope = row["result_metadata"]["evaluation"]
+        provenance = row["result_metadata"]["dagml_projection"]["score_provenance"]
+        assert set(provenance) == ({"train", "test"} if has_test else {"train"})
+        assert provenance["train"]["partition"] == "final"
+        if has_test:
+            assert provenance["test"]["partition"] == "test"
         assert scope["cross_validation"] is False
         assert scope["independent_model_selection_holdout"] is False
         assert scope["test_used_for_validation"] is has_test
@@ -68,7 +73,7 @@ def test_projection_exposes_only_real_scores_and_marks_test_alias(has_test):
         assert np.isnan(result.best_score)
 
 
-@pytest.mark.parametrize("mutation", ["validation", "fold", "duplicate", "target_identity"])
+@pytest.mark.parametrize("mutation", ["validation", "fold", "duplicate", "target_identity", "prediction_identity"])
 def test_projection_refuses_ambiguous_or_invented_evidence(mutation):
     outcome, identity = _outcome(True)
     if mutation == "validation":
@@ -77,6 +82,8 @@ def test_projection_refuses_ambiguous_or_invented_evidence(mutation):
         outcome["scores"]["reports"][0]["fold_id"] = "fold0"
     elif mutation == "duplicate":
         outcome["scores"]["reports"].append(copy.deepcopy(outcome["scores"]["reports"][0]))
+    elif mutation == "prediction_identity":
+        outcome["scores"]["reports"][0]["prediction_id"] = "another-prediction"
     else:
         outcome["node_results"][0]["regression_targets"][0]["unit_ids"].reverse()
     with pytest.raises(ValueError):

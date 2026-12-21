@@ -318,6 +318,15 @@ def _native_operator_variant_config_map(scores: dict[str, Any] | None, config_by
     return variant_config
 
 
+def _score_source(report: dict[str, Any], purpose: str = "measurement") -> dict[str, Any]:
+    """Keep the original report key, including an untagged aggregate's null variant."""
+    return {
+        "partition": report["partition"], "fold_id": report.get("fold_id"), "variant_id": report.get("variant_id"),
+        **{field: report[field] for field in ("producer_node", "producer_port", "level") if field in report},
+        "purpose": purpose,
+    }
+
+
 def _scores_to_run_result(
     scores: dict[str, Any] | None,
     dataset_name: str,
@@ -473,14 +482,9 @@ def _scores_to_run_result(
             score_dict[part] = block
             kwargs[f"{part}_score"] = block.get(metric)
             report = reports_by_key[source]
-            score_provenance[part] = {
-                # The report's own identity: an untagged report keeps a null
-                # variant even when the projection attributes it to the winner.
-                "partition": report["partition"], "fold_id": report.get("fold_id"), "variant_id": report.get("variant_id"),
-                **{field: report[field] for field in ("producer_node", "producer_port", "level") if field in report},
-                "purpose": val_purpose if part == "val" else "measurement",
-                **({"aggregation": aggregations[part]} if aggregations and part in aggregations else {}),
-            }
+            score_provenance[part] = _score_source(report, val_purpose if part == "val" else "measurement")
+            if aggregations and part in aggregations:
+                score_provenance[part]["aggregation"] = aggregations[part]
             if source in domains_by_key:
                 domain_metadata[part] = deepcopy(domains_by_key[source])
         target_metadata: dict[str, Any] = {}
@@ -753,6 +757,8 @@ def _scores_to_run_result(
     # attestations such as process-local training losses. This is the same
     # in-memory-only posture as the ScoreSet/refit artifact captures above.
     run_result._dagml_node_results = _audit_node_results(results, results_by_variant)  # noqa: SLF001
+    run_result._dagml_variant_frames = results_by_variant or None
+    run_result._dagml_selected_variant_id = selected_variant_id
     return run_result
 
 
@@ -856,7 +862,7 @@ def _project_operator_sweep(
             combined_reports.append(entry)
 
     combined_scores = {**scores_by_variant[winner_index], "reports": combined_reports}
-    return _scores_to_run_result(
+    result = _scores_to_run_result(
         combined_scores,
         dataset_name,
         model_names[winner_index],
@@ -870,3 +876,6 @@ def _project_operator_sweep(
         refit_artifacts=refit_artifacts_by_index[winner_index] if refit_artifacts_by_index is not None else None,
         emit_all_refits=emit_all_refits,
     )
+    # This projection assigned the owner's chosen candidate the base tag above.
+    result._dagml_selected_variant_id = "variant:base"
+    return result

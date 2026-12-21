@@ -1795,6 +1795,10 @@ class RunResult:
     _dagml_generated_view_manifest: dict[str, Any] | None = field(default=None, repr=False)
     _dagml_generated_prediction_contract: dict[str, Any] | None = field(default=None, repr=False)
     _dagml_node_results: list[dict[str, Any]] = field(default_factory=list, repr=False)
+    # Independent candidates can reuse the same node and fold IDs. Keep their
+    # original frame references grouped under the projected variant.
+    _dagml_variant_frames: dict[str, list[dict[str, Any]]] | None = field(default=None, init=False, repr=False)
+    _dagml_selected_variant_id: str | None = field(default=None, init=False, repr=False)
     _dagml_target_names: list[str] = field(default_factory=lambda: ["y"], repr=False)
 
     # The fitted REFIT estimators the dag-ml run produced (P3 Slice 2c-i), captured host-side from the
