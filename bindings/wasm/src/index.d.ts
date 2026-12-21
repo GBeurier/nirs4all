@@ -17,7 +17,10 @@ export function runStagedSelectionPipeline(
 ): Promise<string>;
 
 export { openExperiment } from './result-view.js';
-export type { ExperimentResult, NativePredictionRow, NativeResultReport } from './result-view.js';
+export type {
+  ExperimentResult, NativeLinkedScoreSummary, NativePredictionRow, NativeResultReport,
+  NativeResultsManifest, OofAverageBlock,
+} from './result-view.js';
 export { Workflow, run, predict, retrain, exportWorkflow, load } from './workflow.js';
 export type { WorkflowOptions, WorkflowExport, WorkflowPrediction, DagWorkflowReplayResult } from './workflow.js';
 

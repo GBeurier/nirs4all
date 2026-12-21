@@ -11,6 +11,58 @@ export interface NativeResultReport extends NativeScoreReport {
   isWinner: boolean;
 }
 
+interface GroupTargetAxis {
+  level: 'group';
+  unit_ids: Array<{ level: 'group'; id: string }>;
+  values: number[][];
+  target_names: string[];
+}
+
+/** Group points and aligned truth from DAG-ML's score-links.v3 profile. */
+export interface OofAverageBlock {
+  predictions: GroupTargetAxis & {
+    prediction_id: string | null;
+    producer_node: string;
+    producer_port?: string;
+    partition: 'train' | 'train_pool' | 'validation' | 'test' | 'final';
+    fold_id: string | null;
+  };
+  y_true: GroupTargetAxis & {
+    /** A false flag marks an unobserved cell, stored as a zero placeholder. */
+    validity_masks?: boolean[][];
+  };
+}
+
+export interface NativeResultsManifest extends Record<string, unknown> {
+  run_id: string;
+  selected_variant_id: string;
+  independent_units?: {
+    policy: {
+      aggregation_level: 'group';
+      selection_metric_level: 'group';
+      method: 'mean' | 'vote';
+      grouping_key: { kind: 'relation_metadata'; key: 'independent_unit_id' };
+    };
+    unit_by_sample: Record<string, string>;
+  };
+}
+
+export interface NativeLinkedScoreSummary {
+  variant_id: string;
+  producer_node: string;
+  producer_port: string | null;
+  metric: string;
+  task_type: string;
+  cv_basis: 'fold_mean' | 'macro' | 'none';
+  cv_fold_count: number;
+  cv_scores: Record<string, Record<string, number>>;
+  final_scores: Record<string, Record<string, number>>;
+  selection_val_score: number | null;
+  selection_basis: 'oof' | 'macro' | 'single_fold' | 'none';
+  selection_level?: 'group';
+  validation_fingerprint: string | null;
+}
+
 export interface NativePredictionRow {
   variant_id: string;
   partition: string;
@@ -27,6 +79,8 @@ export interface NativePredictionRow {
   y_true_shape: number[];
   y_pred_shape: number[];
   y_proba_shape: number[];
+  /** Group evidence alongside the original physical sample rows. */
+  independent_units?: OofAverageBlock;
   [key: string]: unknown;
 }
 

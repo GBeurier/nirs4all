@@ -129,7 +129,7 @@ async function openSnapshotExperiment(record, inventory) {
     : 'native_results_and_opaque_host_bytes';
   if (host !== Object.hasOwn(manifest, 'host_refit') || (host && (
     !(isObject(manifest.host_refit) && Object.hasOwn(manifest.host_refit, 'outputs')
-      ? !unmeasured && ['dag-ml.score-links.v1', 'dag-ml.score-links.v2'].includes(manifest.score_links)
+      ? !unmeasured && ['dag-ml.score-links.v1', 'dag-ml.score-links.v2', 'dag-ml.score-links.v3'].includes(manifest.score_links)
         && matchesNamedHostRefit(manifest.host_refit, record, view)
       : matchesHostRefit(manifest.host_refit, record.host_refit))
     || (unmeasured && (!isObject(lineage) || lineage.schema !== 'dag-ml.refit-lineage.v1'

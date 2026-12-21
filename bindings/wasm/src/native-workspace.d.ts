@@ -1,4 +1,4 @@
-import type { ExperimentResult, NativePredictionRow, NativeScoreReport } from './result-view.js';
+import type { ExperimentResult, NativeLinkedScoreSummary, NativePredictionRow, NativeResultsManifest, NativeScoreReport } from './result-view.js';
 
 export interface NativeWorkspaceOptions {
   cli?: string;
@@ -28,13 +28,15 @@ export interface NativeWorkspaceCapabilities {
 }
 
 /** Node only. Pass trusted operation JSON text to preserve numeric parameter types. */
+export function nativeWorkspace(path: string, operation: { name: 'query_score_summaries'; run_id: string },
+  options?: NativeWorkspaceOptions): Promise<NativeWorkspaceResponse & { result: NativeLinkedScoreSummary[] }>;
 export function nativeWorkspace(path: string, operation: string | { name: string; [field: string]: unknown },
   options?: NativeWorkspaceOptions): Promise<NativeWorkspaceResponse>;
 export function nativeWorkspaceCapabilities(options?: { cli?: string }): Promise<NativeWorkspaceCapabilities>;
 
 
 export interface NativeWorkspaceExperimentView {
-  manifest: Record<string, unknown> & { run_id: string; selected_variant_id: string };
+  manifest: NativeResultsManifest;
   score_set: Record<string, unknown> & { reports: NativeScoreReport[]; selection_metric?: string | null };
   predictions: NativePredictionRow[];
 }
