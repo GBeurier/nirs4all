@@ -3335,23 +3335,8 @@ def _run_by_source_auto_models(
     )
     outcome = {"returncode": 0, "scores": attested["scores"], "results": attested["results"],
                "refit_artifacts": attested["refit_artifacts"], "selected_refit_variant_ids": attested["selected_refit_variant_ids"]}
-    if outcome["returncode"] != 0:
-        _raise_run_failure(outcome, "dag-ml by_source auto model run failed")
-    winner_variant_id = next(
-        (
-            report.get("variant_id")
-            for report in (outcome["scores"] or {}).get("reports", [])
-            if report.get("partition") == "final" and report.get("fold_id") is None
-        ),
-        None,
-    )
-    if winner_variant_id is None and not refit:
-        winner_variant_id = next(
-            (report.get("variant_id") for report in (outcome["scores"] or {}).get("reports", [])
-             if report.get("partition") == "validation" and report.get("fold_id") != "avg"),
-            None,
-        )
-    results_by_variant = _frames_by_variant(outcome["results"], winner_variant_id) if winner_variant_id is not None else None
+    winner_variant_id = attested["training_outcome"]["selected_variant_id"]
+    results_by_variant = _frames_by_variant(outcome["results"], winner_variant_id)
     predictions = Predictions()
     for node in model_nodes:
         model_id = node["id"]
@@ -3380,9 +3365,10 @@ def _run_by_source_auto_models(
     from .envelope import _numeric_feature_axis
 
     result._dagml_source_feature_axes = tuple(_numeric_feature_axis(spectro, index) for index in range(n_sources))  # noqa: SLF001
-    if attested is not None:
-        result._dagml_training_outcome = attested["training_outcome"]  # noqa: SLF001
-        result._dagml_portable_predictor_package = attested["portable_package_dict"]  # noqa: SLF001
+    result._dagml_selected_variant_id = winner_variant_id  # noqa: SLF001
+    result._dagml_variant_frames = results_by_variant  # noqa: SLF001
+    result._dagml_training_outcome = attested["training_outcome"]  # noqa: SLF001
+    result._dagml_portable_predictor_package = attested["portable_package_dict"]  # noqa: SLF001
     result._dagml_source_training_captures = attested["captures"]  # noqa: SLF001
     if refit_top_k > 1:
         result.per_dataset[spectro.name]["selected_refit_variant_ids"] = outcome.get("selected_refit_variant_ids", [])

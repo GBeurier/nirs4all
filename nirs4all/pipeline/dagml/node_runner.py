@@ -1839,6 +1839,10 @@ def run_model_node(
         raise ValueError("generated data views do not yet support branch-local finetune_params")
     proba_output = (graph_node.get("metadata") or {}).get("nirs4all_prediction_output") == "proba"
     dual_probability_output = "proba" in (graph_node.get("metadata") or {}).get("auxiliary_prediction_ports", [])
+    # A host callback can be captured before the DAG scheduler normalizes
+    # its result. Identify the declared model handle in that capture too.
+    declares_oof = any(port.get("name") == "oof" and port.get("kind") == "prediction"
+                       for port in graph_node.get("ports", {}).get("outputs", []))
     residual_mode = node_plan["controller_id"] == _RESIDUAL_LEARNER_CONTROLLER_ID
     source_index = _source_index(graph_node)
     source_policy = ((graph_node.get("metadata") or {}).get("nirs4all_source_stacking") or {}).get("missing_source_policy", "error")
@@ -2513,7 +2517,7 @@ def run_model_node(
             {
                 "prediction_id": f"pred:{node_id}:{phase}:{variant_label}:{fold_label}:{partition}",
                 "producer_node": node_id,
-                **({"producer_port": "oof"} if dual_probability_output else {}),
+                **({"producer_port": "oof"} if dual_probability_output or declares_oof else {}),
                 "partition": partition,
                 "fold_id": spec_fold,
                 "sample_ids": spec_ids,

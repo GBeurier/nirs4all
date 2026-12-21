@@ -265,6 +265,8 @@ def execute_attested_by_source_cv(*, dsl: dict[str, Any], envelope: dict[str, An
     """
     from nirs4all.data.multimodal import MultimodalSpectroDataset
 
+    from .result import _frames_by_variant
+
     if not folds or len(source_names) < 2 or type(refit_top_k) is not int or refit_top_k < 1 or not refit and refit_top_k != 1:
         raise ValueError("attested source training requires CV, multiple sources and positive refit ranks")
     models = sorted([node for node in graph["nodes"] if node["kind"] == "model"], key=lambda node: node.get("metadata", {}).get("source_index", -1))
@@ -317,7 +319,7 @@ def execute_attested_by_source_cv(*, dsl: dict[str, Any], envelope: dict[str, An
     nodes = {node["id"]: node for node in graph["nodes"]}
     y_node = next((node for node in graph["nodes"] if node["kind"] == "y_transform"), None)
     captures: list[dict[str, Any]] = []
-    frames: list[dict[str, Any]] = []
+    frames_by_variant: dict[str, list[dict[str, Any]]] = {}
     artifacts: list[dict[str, Any]] = []
     scores = None
     first_training, first_package = None, None
@@ -366,7 +368,15 @@ def execute_attested_by_source_cv(*, dsl: dict[str, Any], envelope: dict[str, An
         for variant in outcome.get("variant_oof_averages", []):
             for average in variant["oof_averages"]:
                 local_frames.append({"variant_id": variant["variant_id"], "aggregated_predictions": [average["predictions"]], "regression_targets": [average["y_true"]]})
-        frames.extend(local_frames)
+        # A rank request also returns CV frames for the other candidates.
+        # Keep each retained variant's CV and REFIT together from the request
+        # that selected it. Unselected candidates come from the first request.
+        selected = outcome["selected_variant_id"]
+        scoped = _frames_by_variant(local_frames, selected)
+        if rank == 1:
+            frames_by_variant = scoped
+        else:
+            frames_by_variant[selected] = scoped[selected]
         artifacts.extend(local_artifacts)
         current = outcome["score_set"]
         if scores is None:
@@ -379,5 +389,5 @@ def execute_attested_by_source_cv(*, dsl: dict[str, Any], envelope: dict[str, An
         validate_source_package_bindings([item["package"] for item in captures], artifacts)
     return {"captures": captures, "training_result": first_training, "training_outcome": captures[0]["outcome"] if captures else outcome,
             "portable_package": first_package, "portable_package_dict": captures[0]["package"] if captures else None,
-            "scores": scores, "results": frames, "refit_artifacts": artifacts,
+            "scores": scores, "results": [frame for frames in frames_by_variant.values() for frame in frames], "refit_artifacts": artifacts,
             "selected_refit_variant_ids": [item["outcome"]["selected_variant_id"] for item in captures]}
