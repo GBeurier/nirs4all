@@ -594,6 +594,37 @@ def _residual_member_ids(replay: dict[str, Any], variant: str) -> list[str]:
     return [_artifact_id(node, variant) for node in nodes]
 
 
+def _captured_refit_lineage(result: RunResult, producer: str, variant: str) -> dict[str, Any]:
+    """Project the actual REFIT record without its runtime handles or metrics."""
+    from .node_runner import _artifact_id
+
+    frames = result._dagml_variant_frames.get(variant, []) if result._dagml_variant_frames else result._dagml_node_results
+    records = []
+    for frame in frames:
+        node = frame.get("result") if frame.get("type") == "result" else frame
+        if not node or node.get("node_id") != producer:
+            continue
+        lineage = node.get("lineage", {})
+        if lineage.get("phase") != "REFIT" or lineage.get("variant_id") != variant:
+            continue
+        if (lineage.get("node_id") != producer or lineage.get("fold_id") is not None
+                or node.get("predictions") or node.get("artifacts") != lineage.get("artifact_refs")):
+            raise ValueError("Inconsistent artifact-only REFIT lineage")
+        records.append(lineage)
+    if len(records) != 1 or len(records[0].get("artifact_refs", [])) != 1:
+        raise ValueError("An artifact-only REFIT requires a unique captured lineage and artifact")
+    record = records[0]
+    artifact = record["artifact_refs"][0]
+    if artifact["id"] != _artifact_id(producer, variant):
+        raise ValueError("Captured REFIT lineage does not name the retained artifact")
+    return {
+        "schema": "dag-ml.refit-lineage.v1", "artifact": artifact,
+        **{key: record[key] for key in (
+            "record_id", "run_id", "node_id", "phase", "controller_id", "controller_version", "variant_id", "params_fingerprint",
+        )},
+    }
+
+
 def write_workspace_experiment(
     result: RunResult, destination: Path, host_refit: dict[str, Any] | None = None, *, replay: dict[str, Any] | None = None,
 ) -> str:
@@ -614,6 +645,7 @@ def write_workspace_experiment(
     if not all(isinstance(report, dict) for report in scores["reports"]):
         raise ValueError("Malformed native workspace score reports")
     residual = replay is not None and "learner_producer_node" in replay
+    refit_lineage = None
     if host_refit is None:
         producer = None
         variants = {r["variant_id"] for r in scores["reports"] if r.get("variant_id")}
@@ -633,11 +665,20 @@ def write_workspace_experiment(
             raise ValueError("Workspace host REFIT requirement does not match the producer")
         variants = {r.get("variant_id") for r in scores["reports"] if r.get("producer_node") == producer
                     and r.get("partition") in ("final", "test") and r.get("fold_id") is None}
+        # A stack trained without a held-out partition can fit its terminal on
+        # OOF inputs without producing any terminal in-sample predictions.
+        artifact_only = not variants and replay is not None and not residual
+        if artifact_only:
+            variants = {r["variant_id"] for r in scores["reports"] if r.get("producer_node") == producer
+                        and r.get("partition") == "validation" and r.get("variant_id")
+                        and r.get("fold_id") not in (None, "avg", "w_avg", "macro")}
         # Independent campaigns can use the same local producer node. Bind
         # its selected variant before looking up the captured artifact.
         variant = result._dagml_selected_variant_id or (next(iter(variants)) if len(variants) == 1 else None)
         if not isinstance(variant, str) or not variant or variant not in variants:
             raise ValueError("Workspace experiments require one matching DAG REFIT variant")
+        if artifact_only:
+            refit_lineage = _captured_refit_lineage(result, producer, variant)
         artifact_ids = [a["artifact_id"] for a in artifacts]
         if residual and replay is not None:
             if sorted(artifact_ids) != sorted(_residual_member_ids(replay, variant)):
@@ -660,6 +701,8 @@ def write_workspace_experiment(
     }
     if host_refit is not None:
         header["host_refit"] = host_refit
+    if refit_lineage is not None:
+        header["refit_lineage"] = refit_lineage
     if replay is not None:
         header["residual_replay" if residual else "stacking_replay"] = replay
     with tempfile.TemporaryDirectory() as staging:

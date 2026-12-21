@@ -806,7 +806,14 @@ def verified_host_refit(
         if experiment.view["manifest"]["host_refit"] != refit:
             raise ValueError("Workspace experiment host REFIT descriptor mismatch")
         archive = root / "host_state"
-        replay = _composite_replay(experiment.view["manifest"])
+        manifest = experiment.view["manifest"]
+        replay = _composite_replay(manifest)
+        if "refit_lineage" in manifest:
+            from .node_runner import _artifact_id
+
+            expected = _artifact_id(refit["requirement"]["node"], entry["winner_variant_id"])
+            if replay is None or manifest["refit_lineage"]["artifact"]["id"] != expected:
+                raise ValueError("Workspace REFIT lineage does not name the captured stack")
         if retrain and replay is not None:
             raise ValueError("A captured composite REFIT supports prediction only. Train its original recipe for a new model.")
         _check_archive(archive, run_id, refit["requirement"]["node"], entry["winner_variant_id"], replay=replay)
