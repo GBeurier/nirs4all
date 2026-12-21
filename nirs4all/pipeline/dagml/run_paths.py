@@ -1774,7 +1774,6 @@ def _run_interleaved_full_train_checkpoints(
     for campaign in campaigns:
         for row in campaign.predictions.filter_predictions():
             predictions.add_prediction(**{key: value for key, value in row.items() if key in accepted_fields})
-    predictions.flush()
     selected = campaigns[selected_index]
     result = RunResult(predictions=predictions, per_dataset=copy.deepcopy(selected.per_dataset))
     result._dagml_score_set = selected._dagml_score_set
@@ -2425,7 +2424,6 @@ def _run_separation_branch(pipeline: list[Any], branch_step: dict[str, Any], bra
                 row["branch_id"] = branch_index
                 row["branch_name"] = str(((next(node for node in graph["nodes"] if node["id"] == model_id).get("metadata") or {}).get("dsl_branch_selector") or {}).get("metadata", {}).get(key, branch_index))
                 predictions.extend_from_list([row])
-        predictions.flush()
         result = RunResult(predictions=predictions, per_dataset={spectro.name: {"engine": "dag-ml"}})
         result._dagml_score_set = outcome["scores"]  # noqa: SLF001
         result._dagml_refit_artifacts = outcome["refit_artifacts"]  # noqa: SLF001
@@ -2602,7 +2600,6 @@ def _run_checkpoint_before_duplication_branch(
             if label is not None:
                 row["branch_id"], row["branch_name"] = labels[label]
             predictions.extend_from_list([row])
-    predictions.flush()
     result = RunResult(predictions=predictions, per_dataset={spectro.name: {
         "engine": "dag-ml", "refit_enabled": refit,
         "checkpoint_producers": producer_ids,
@@ -2677,7 +2674,6 @@ def _run_checkpoint_inside_duplication_feature_merge(
                 # Legacy computes the second Ridge only in its terminal branch replay.
                 continue
             predictions.extend_from_list([row])
-    predictions.flush()
     result = RunResult(predictions=predictions, per_dataset={spectro.name: {
         "engine": "dag-ml", "refit_enabled": refit, "checkpoint_producers": producer_ids,
     }})
@@ -2899,7 +2895,6 @@ def _repeat_by_source_merge_projection(result: RunResult, n_sources: int) -> Run
         for _source_index in range(n_sources):
             for row in row_group:
                 clone(row)
-    repeated.flush()
     result.predictions = repeated
     return result
 
@@ -3531,7 +3526,6 @@ def _run_by_source_auto_models(
             row["branch_id"] = index
             row["branch_name"] = name
             predictions.extend_from_list([row])
-    predictions.flush()
     result = RunResult(predictions=predictions, per_dataset={spectro.name: {
         "engine": "dag-ml", "output_topology": "independent_by_source",
     }})

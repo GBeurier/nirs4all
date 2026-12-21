@@ -487,7 +487,6 @@ def _project_full_train_separation(
             y_true=y_true.ravel() if y_true.shape[1] == 1 else y_true,
             n_samples=len(ids),
         )
-    predictions.flush()
     result = RunResult(predictions=predictions, per_dataset={dataset_name: {
         "engine": "dag-ml", "execution_profile": "full_train", "evaluation": evaluation,
     }})
@@ -625,7 +624,6 @@ def run_by_source_auto_full_train(
             row["branch_id"] = index
             row["branch_name"] = name
             predictions.extend_from_list([row])
-    predictions.flush()
     result = RunResult(predictions=predictions, per_dataset={spectro.name: {
         "engine": "dag-ml", "execution_profile": "full_train", "evaluation": evaluation,
         "output_topology": "independent_by_source",
@@ -726,7 +724,6 @@ def _project_full_train(
                 y_true=y_true,
                 n_samples=len(ids),
             )
-    predictions.flush()
     result = RunResult(predictions=predictions, per_dataset={dataset_name: {
         "engine": "dag-ml", "execution_profile": "full_train", "evaluation": evaluation,
     }})

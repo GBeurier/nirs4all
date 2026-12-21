@@ -235,4 +235,3 @@ def attach_target_missing_predictions(result: Any, spectro: Any, missing: Target
                 "test_sample_indices": list(missing.test),
             }},
         )
-    result.predictions.flush()

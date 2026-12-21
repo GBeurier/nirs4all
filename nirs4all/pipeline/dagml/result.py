@@ -737,7 +737,6 @@ def _scores_to_run_result(
             if final_test_key is not None:
                 add("final", "test", final_sources, row_config_name=refit_config_name, row_model_name=variant_model_name, refit_context="standalone", arrays=_row_arrays(variant_id, "test", None), val_purpose="model_selection")
 
-    predictions.flush()
     run_result = RunResult(predictions=predictions, per_dataset={dataset_name: {"engine": "dag-ml"}})
     # Carry the RAW native ScoreSet (the canonical object this projection consumed — verbatim
     # `outcome["scores"]` for a single/native run, or the synthesized multi-variant ScoreSet
