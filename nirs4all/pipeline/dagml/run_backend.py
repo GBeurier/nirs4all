@@ -26,7 +26,7 @@ import shutil
 import sys
 import tempfile
 from pathlib import Path
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 
 import numpy as np
 import yaml
@@ -108,6 +108,9 @@ from .run_paths import (
     _run_stacking_branch,
 )
 from .steps import _expand_operator_generators, _is_split_step
+
+if TYPE_CHECKING:
+    from nirs4all.pipeline.config.pipeline_config import PipelineConfigs
 
 
 def _default_dagml_cli() -> Path:
@@ -746,13 +749,57 @@ def _derive_config_name(pipeline: Any, name: str) -> str:
 
 
 def _derive_variant_config_names(pipeline: Any, name: str) -> list[str]:
-    """Return labels in the order of the generated steps."""
+    """Return labels in the order of the generated steps; a single configuration uses ``config_name``."""
     from nirs4all.pipeline.config.pipeline_config import PipelineConfigs
 
-    if isinstance(pipeline, PipelineConfigs):
-        return list(pipeline.names)
-    configs = PipelineConfigs(pipeline, name=f"{name}_p0" if name else "")
+    configs = pipeline if isinstance(pipeline, PipelineConfigs) else PipelineConfigs(pipeline, name=f"{name}_p0" if name else "")
     return list(configs.names) if configs.expansion_count > 1 else []
+
+
+def _rebase_configurations(configurations: PipelineConfigs, source: list[Any], current: list[Any]) -> PipelineConfigs:
+    """Carry top-level rewrites of the expanded pipeline into its already drawn configurations.
+
+    Expansion keeps one entry per top-level step, so an untouched step keeps each variant's own
+    choice at its position. Lowered steps replace or join it, and consumed steps disappear. Nothing
+    is drawn again: order, choices and labels stay those of the original expansion.
+
+    Args:
+        configurations: The configurations expanded from ``source``.
+        source: The step list that was expanded.
+        current: The same list after lowering, with untouched steps kept by identity and in order.
+
+    Returns:
+        ``configurations`` when nothing changed, otherwise a copy with the rewritten steps.
+
+    Raises:
+        DagMlUnsupported: A rewritten step carries a generator, so its choices would be lost.
+    """
+    from nirs4all.pipeline.config._generator.keywords import has_nested_generator_keywords
+    from nirs4all.pipeline.config.component_serialization import serialize_component
+
+    if len(source) == len(current) and all(before is after for before, after in zip(source, current, strict=True)):
+        return configurations
+
+    layout: list[tuple[int | None, Any]] = []
+    cursor = 0
+    for step in current:
+        position = next((index for index in range(cursor, len(source)) if source[index] is step), None)
+        if position is None:
+            layout.append((None, step))
+        else:
+            layout.append((position, None))
+            cursor = position + 1
+    kept = {position for position, _ in layout}
+    rewritten = [step for index, step in enumerate(source) if index not in kept] + [step for position, step in layout if position is None]
+    if any(has_nested_generator_keywords(step) for step in rewritten):
+        raise DagMlUnsupported("a generator inside an exclude, tag or filter-branch step cannot be combined with its fold-local lowering")
+    if any(len(steps) != len(source) for steps in configurations.steps):
+        raise DagMlUnsupported("a generator that produces whole pipelines cannot be combined with exclude, tag or filter-branch lowering")
+
+    lowered = [(position, serialize_component(step) if position is None else None) for position, step in layout]
+    rebased = copy.copy(configurations)
+    rebased.steps = [[step if position is None else steps[position] for position, step in lowered] for steps in configurations.steps]
+    return rebased
 
 
 def _native_param_variant_model_params(pipeline: Any, name: str) -> list[dict[str, Any]]:
@@ -859,8 +906,8 @@ def _strip_chart_steps(pipeline: list[Any]) -> list[Any]:
 def _unwrap_preprocessing_steps(pipeline: list[Any]) -> list[Any]:
     """Unwrap preprocessing wrappers whose legacy semantics match a bare native transform.
 
-    The caller derives ``config_name`` from the ORIGINAL (wrapped) pipeline before unwrapping, so the
-    dag-ml ``RunResult`` keeps the legacy-matching config name.
+    Concrete pipelines keep their supplied name. Sweep labels and executed variants
+    come from one expansion of the normalized pipeline.
     """
     return [step["preprocessing"] if _can_unwrap_preprocessing_step(step) else step for step in pipeline]
 
@@ -1078,6 +1125,7 @@ def _dispatch_run(
         variant_config_names = _derive_variant_config_names(configurations, name)
         if configurations.expansion_count == 1 and resolved_config_name is None:
             config_name = configurations.names[0]
+    expanded_pipeline = pipeline
     observer = execution_progress()
     if observer is not None:
         observer.configure(len(variant_config_names) or 1, spectro.name)
@@ -1268,6 +1316,9 @@ def _dispatch_run(
 
             pipeline = _lower_filter_preprocessing(list(pipeline), branch, body)
             detected_separation_preproc_concat = None
+    if configurations is not None:
+        configurations = _rebase_configurations(configurations, expanded_pipeline, pipeline)
+        expanded_pipeline = pipeline
     detected_duplication = _detect_duplication_branch(list(pipeline))
     detected_stacking = _detect_stacking_branch(list(pipeline))
     detected_all_branches_metamodel = _detect_all_branches_metamodel(list(pipeline))
@@ -1311,13 +1362,14 @@ def _dispatch_run(
             if not any(_is_split_step(step) for step in pipeline):
                 raise DagMlUnsupported("generator before sample augmentation requires a cross-validator")
             variants = _expand_operator_generators(configurations or list(pipeline))
+            variant_labels = variant_config_names or [config_name]
             captures: list[dict[str, Any]] = []
             for index, variant in enumerate(variants):
                 capture: dict[str, Any] = {}
                 _run_augmentation(
                     variant, copy.deepcopy(spectro), dataset_arg, cli, venv_python or sys.executable,
                     base_dir / f"augmentation_variant_{index}", metric, task_type,
-                    config_name=variant_config_names[index] if index < len(variant_config_names) else "",
+                    config_name=variant_labels[index],
                     random_state=random_state, capture=capture, refit=refit,
                 )
                 if not capture:
@@ -1334,7 +1386,7 @@ def _dispatch_run(
             )
             return _project_operator_sweep(
                 [(item["scores"], item["model_name"]) for item in captures],
-                spectro.name, metric, task_type, is_classification, variant_config_names,
+                spectro.name, metric, task_type, is_classification, variant_labels,
                 results_by_index=[item["results"] for item in captures],
                 identities_by_index=[item["identity"] for item in captures],
                 refit_artifacts_by_index=[item["refit_artifacts"] for item in captures],
@@ -1696,11 +1748,13 @@ def _dispatch_run(
     # in Python on the full CV train pool to get the excluded sample ints, then choose the CV universe
     # per the `keep_in_oof` mode. `cv_pool` is the sample-int universe the splitter runs over;
     # `excluded` is non-empty only in the opt-in (keep_in_oof=True) leakage-pure mode.
-    before_filters = list(pipeline)
-    pipeline, cv_pool, excluded = _resolve_exclude(before_filters, spectro)
+    pipeline, cv_pool, excluded = _resolve_exclude(list(pipeline), spectro)
     # Consume handled `tag` steps AFTER the CV universe is known: tags fit on that train pool and are
     # emitted onto relations, but do not remove samples from the splitter/model pool.
     pipeline, tags_by_sample = _resolve_tags(list(pipeline), spectro, cv_pool)
+    # Every variant trains with the filters lifted into the graph. Steps consumed above are not evaluated again.
+    if configurations is not None:
+        configurations = _rebase_configurations(configurations, expanded_pipeline, pipeline)
 
     # Param-level model sweeps (`_range_`/`_log_range_`/`_grid_` on a model step) run as ONE native
     # dag-ml run: the bridge lowers them to native `generators`, the compiler expands variants, and
@@ -1793,11 +1847,6 @@ def _dispatch_run(
         raise DagMlUnsupported("refit top_k>1 requires a natively lowered operator sweep")
 
     variants = _expand_operator_generators(configurations or list(pipeline))
-    if configurations is not None and len(before_filters) != len(pipeline):
-        from .detect import _is_exclude_step
-        from .steps import _taggers_from_step
-
-        variants = [[step for step in variant if not _is_exclude_step(step) and _taggers_from_step(step) is None] for variant in variants]
     return _run_operator_variants(
         variants, spectro, dataset_arg, cli, venv_python or sys.executable,
         base_dir, metric, task_type, config_name, variant_config_names or [], is_classification,

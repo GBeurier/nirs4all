@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import math
 import warnings
+from collections.abc import Callable
 from typing import Any
 
 import numpy as np
@@ -32,10 +33,14 @@ from n4m import roles
 from n4m.roles import FirstDerivative
 from sklearn.base import BaseEstimator, TransformerMixin
 from sklearn.cross_decomposition import PLSRegression
+from sklearn.linear_model import Ridge
 from sklearn.model_selection import KFold
+from sklearn.pipeline import make_pipeline
+from sklearn.preprocessing import MinMaxScaler, StandardScaler
 
 import nirs4all
 from nirs4all.data import DatasetConfigs
+from nirs4all.operators.filters.base import SampleFilter
 from nirs4all.operators.transforms import StandardNormalVariate as SNV
 from nirs4all.pipeline.dagml.rt import RtError
 from nirs4all.pipeline.engine import ExecutionProfileError
@@ -1067,3 +1072,164 @@ def test_zip_chain_run_native_via_expand_at_full_parity(factory: Any) -> None:
     assert native is True, "an admitted `_zip_`/`_chain_` shape runs NATIVE-via-expand on dag-ml (no legacy fallback)"
     assert_native_score_evidence(dagml)
     assert dagml.best_score == pytest.approx(legacy.best_score, abs=1e-3, rel=1e-3)
+
+
+# --------------------------------------------------------------------------- #
+# Expanded sweeps train with the filters and routed transforms lowered after the single seeded expansion.
+# --------------------------------------------------------------------------- #
+
+_TRAIN_ROWS = 48
+
+
+class _AboveTrainingMean(SampleFilter):
+    """Target-free predicate that must be fitted on each fold's training rows."""
+
+    def fit(self, X: np.ndarray, y: np.ndarray | None = None) -> _AboveTrainingMean:  # noqa: N803
+        self.cutoff_ = X[:, 0].mean()
+        return self
+
+    def get_mask(self, X: np.ndarray, y: np.ndarray | None = None) -> np.ndarray:  # noqa: N803
+        return np.asarray(X[:, 0] > self.cutoff_)
+
+
+class _CountedTag(_AboveTrainingMean):
+    """Record how often a run evaluates the tag."""
+
+    fits = 0
+
+    def fit(self, X: np.ndarray, y: np.ndarray | None = None) -> _CountedTag:  # noqa: N803
+        type(self).fits += 1
+        super().fit(X, y)
+        return self
+
+
+def _sweep_arrays() -> tuple[np.ndarray, np.ndarray]:
+    rng = np.random.default_rng(7)
+    scores = rng.normal(size=(60, 2))
+    x = scores @ rng.normal(size=(2, 20)) + 1.0 + 0.05 * rng.normal(size=(60, 20))
+    y = scores[:, 0] - 0.3 * scores[:, 1] + 0.1 * rng.normal(size=60)
+    return x.astype(np.float32), y.astype(np.float32)
+
+
+def _assert_every_variant_matches(pipeline: list[Any], oracles: list[Callable[[np.ndarray, np.ndarray], np.ndarray]]) -> None:
+    """Compare every variant's OOF rows and the selected refit with independent per-fold fits."""
+    from nirs4all.pipeline.config.pipeline_config import PipelineConfigs
+
+    names = PipelineConfigs(pipeline).names
+    assert len(set(names)) == len(oracles)
+    x, y = _sweep_arrays()
+    result = nirs4all.run(pipeline, (x, y, {"train": _TRAIN_ROWS}), engine="dag-ml", save_artifacts=False, save_charts=False, verbose=0)
+    with result:
+        rows = result.predictions.filter_predictions(load_arrays=True)
+    for name, oracle in zip(names, oracles, strict=True):
+        for fold, (train, validation) in enumerate(KFold(3).split(np.arange(_TRAIN_ROWS))):
+            (row,) = [row for row in rows if row["config_name"] == name and row["partition"] == "val" and str(row["fold_id"]) == str(fold)]
+            ids = np.asarray(row["sample_indices"], dtype=int)
+            assert sorted(ids) == sorted(validation)
+            np.testing.assert_allclose(np.ravel(row["y_pred"]), oracle(train, ids), rtol=0, atol=1e-5)
+    (final,) = [row for row in rows if row["partition"] == "test" and str(row["fold_id"]) == "final"]
+    ids = np.asarray(final["sample_indices"], dtype=int)
+    assert sorted(ids) == list(range(_TRAIN_ROWS, 60))
+    winner = oracles[names.index(final["config_name"].removesuffix("_refit"))]
+    np.testing.assert_allclose(np.ravel(final["y_pred"]), winner(np.arange(_TRAIN_ROWS), ids), rtol=0, atol=1e-5)
+
+
+@pytest.mark.parametrize("companion", ["none", "tag", "exclude"])
+def test_expanded_sweep_applies_learned_exclusion_to_every_variant(companion: str) -> None:
+    """A filter lifted into the graph reaches each variant once, whatever other sample steps were consumed."""
+
+    def lifted() -> Any:
+        return roles.YOutlierFilter(threshold=0.5)
+
+    def tails() -> Any:
+        return roles.YOutlierFilter(method="percentile", lower_percentile=10, upper_percentile=90)
+
+    companions: dict[str, list[Any]] = {"none": [], "tag": [{"tag": _CountedTag(tag_name="high")}], "exclude": [{"exclude": [tails()]}]}
+    filters = [tails, lifted] if companion == "exclude" else [lifted]
+    x, y = (values.astype(float) for values in _sweep_arrays())
+
+    def oracle(transform: type) -> Callable[[np.ndarray, np.ndarray], np.ndarray]:
+        def predict(train: np.ndarray, query: np.ndarray) -> np.ndarray:
+            def fit(rows: np.ndarray) -> np.ndarray:
+                return np.ravel(make_pipeline(transform(), roles.CPPLS(n_components=3)).fit(x[rows], y[rows]).predict(x[query]))
+
+            rows = np.asarray(train)
+            for make in filters:
+                keep = make().fit(x[rows], y[rows]).get_mask(x[rows], y[rows])
+                assert 0 < keep.sum() < len(rows)
+                rows = rows[keep]
+            # Otherwise an ignored filter could pass the comparison.
+            assert np.abs(fit(rows) - fit(np.asarray(train))).max() > 1e-4
+            return fit(rows)
+
+        return predict
+
+    _CountedTag.fits = 0
+    # `_chain_` stays off native operator-SELECT, so each choice runs as an expanded variant.
+    pipeline = [*companions[companion], {"exclude": lifted()}, {"_chain_": [roles.SNV(), roles.MSC()]}, KFold(3), {"model": roles.CPPLS(n_components=3)}]
+    _assert_every_variant_matches(pipeline, [oracle(roles.SNV), oracle(roles.MSC)])
+    assert _CountedTag.fits == (1 if companion == "tag" else 0)
+
+
+@pytest.mark.parametrize("route", ["by_filter", "by_tag", "shared_body"])
+def test_model_sweep_uses_the_lowered_filter_branch(route: str) -> None:
+    """Every model choice trains behind the fold-fitted filter branch, not the branch as it was before lowering."""
+    passing, failing = [StandardScaler(), roles.SNV()], [MinMaxScaler()]
+    predicate = _AboveTrainingMean(tag_name="flag")
+    branches: dict[str, dict[str, Any]] = {
+        "by_filter": {"by_filter": predicate, "names": ["high", "low"], "steps": {"high": passing, "low": failing}},
+        # A true tag denotes a rejected row, the inverse of a true keep mask.
+        "by_tag": {"by_tag": "flag", "steps": {False: passing, True: failing}},
+        "shared_body": {"by_filter": predicate, "steps": passing},
+    }
+    x, y = (values.astype(float) for values in _sweep_arrays())
+
+    def oracle(alpha: float) -> Callable[[np.ndarray, np.ndarray], np.ndarray]:
+        def predict(train: np.ndarray, query: np.ndarray) -> np.ndarray:
+            kept = make_pipeline(StandardScaler(), roles.SNV()).fit(x[train])
+            bounded = MinMaxScaler().fit(x[train])
+
+            def features(rows: np.ndarray) -> np.ndarray:
+                if route == "shared_body":
+                    return np.asarray(kept.transform(rows))
+                mask = rows[:, 0] > x[train, 0].mean()
+                return np.asarray(np.where(mask[:, None], kept.transform(rows), bounded.transform(rows)))
+
+            return np.ravel(Ridge(alpha=alpha).fit(features(x[train]), y[train]).predict(features(x[query])))
+
+        return predict
+
+    tags = [{"tag": predicate}] if route == "by_tag" else []
+    pipeline = [*tags, KFold(3), {"branch": branches[route]}, {"merge": "concat"}, {"model": {"_or_": [Ridge(alpha=0.1), Ridge(alpha=20.0)]}}]
+    _assert_every_variant_matches(pipeline, [oracle(0.1), oracle(20.0)])
+
+
+@pytest.mark.parametrize("refit", [False, True])
+def test_single_value_native_sweep_runs_as_one_labelled_configuration(refit: bool) -> None:
+    """A range with one value has no variant to disambiguate, including without a refit."""
+    from nirs4all.pipeline.config.pipeline_config import PipelineConfigs
+
+    x, y = _sweep_arrays()
+    pipeline = [KFold(3), {"model": PLSRegression(), "n_components": {"_range_": [2, 2, 1]}}]
+    (name,) = PipelineConfigs(pipeline).names
+    result = nirs4all.run(pipeline, (x, y), engine="dag-ml", refit=refit, save_artifacts=False, save_charts=False, verbose=0)
+    with result:
+        rows = result.predictions.filter_predictions(load_arrays=True)
+    assert {row["config_name"].removesuffix("_refit") for row in rows} == {name}
+    for fold, (train, validation) in enumerate(KFold(3).split(x)):
+        (row,) = [row for row in rows if row["partition"] == "val" and str(row["fold_id"]) == str(fold)]
+        ids = np.asarray(row["sample_indices"], dtype=int)
+        assert sorted(ids) == sorted(validation)
+        expected = PLSRegression(n_components=2).fit(x[train].astype(float), y[train]).predict(x[ids].astype(float))
+        np.testing.assert_allclose(np.ravel(row["y_pred"]), np.ravel(expected), rtol=0, atol=1e-5)
+
+
+def test_generated_exclusion_policy_is_refused() -> None:
+    """Exclusion is resolved once per run, so alternatives inside its step must not collapse into equal variants."""
+    pipeline = [
+        {"exclude": [roles.YOutlierFilter(threshold=0.5)], "keep_in_oof": {"_or_": [False, True]}},
+        KFold(3),
+        {"model": PLSRegression(n_components=2)},
+    ]
+    with pytest.raises(RtError, match="generator inside an exclude, tag or filter-branch step"):
+        nirs4all.run(pipeline, _sweep_arrays(), engine="dag-ml", save_artifacts=False, save_charts=False, verbose=0)

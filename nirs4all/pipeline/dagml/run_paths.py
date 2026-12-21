@@ -630,11 +630,9 @@ def _run_concrete_scores(
         searches = outcome.get("cv_searches", [])
 
         def fit_selected() -> dict[str, Any]:
-            # Match DAG-ML's FullTrain order and its independent, full-fit exclusion.
-            # A resampled FoldSet can cover only a subset of the input pool.
-            ordered = dsl["split_invocation"]["fold_set"]["sample_ids"]
-            omitted = {identity.to_wire(sample) for sample in excluded or ()}
-            fitted = execute([sample for sample in ordered if sample not in omitted])
+            # Supply the entire attested universe in FoldSet order. DAG-ML drops
+            # excluded samples when it builds the selected FullTrain view.
+            fitted = execute(dsl["split_invocation"]["fold_set"]["sample_ids"])
             if searches:
                 # The final search is independent. Retain the winning recipe's
                 # outer fold histories for the fitted object and archive.
