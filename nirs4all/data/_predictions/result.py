@@ -45,7 +45,7 @@ def _linked_measurement_scores(row: dict[str, Any], partition: str) -> dict[str,
     scores = row.get("scores") or {}
     if isinstance(scores, str):
         scores = json.loads(scores)
-    return scores.get(partition, {})
+    return dict(scores.get(partition, {}))
 
 
 class PredictionResult(dict):
