@@ -127,6 +127,22 @@ def run(root, env):
     negative = deepcopy(operands)
     negative["metadata"]["reliability"]["q6"] = -1
     refusals = {"missing": (missing, MISSING), "negative": (negative, NEGATIVE)}
+    fits = {"operands": (operands, (oof, final, cold))}
+    for name, updates, omitted in (
+        ("zero-role", {"q7": 0}, ()),
+        ("origin-fallback", {}, ("q1", "q3")),
+    ):
+        modified = deepcopy(operands)
+        reliability = modified["metadata"]["reliability"]
+        reliability.update(updates)
+        for sample in omitted:
+            del reliability[sample]
+        expected = oracle(
+            case, {**updates, **dict.fromkeys(omitted, weights["origin_pair"])}
+        )
+        assert np.max(np.abs(expected[2] - cold)) > 1e-3, name
+        fits[name] = (modified, expected)
+
     cli, library = os.environ["NIRS4ALL_CORE_CLI"], os.environ["N4M_LIBRARY_PATH"]
 
     def save(name, value):
@@ -150,19 +166,22 @@ def run(root, env):
         return output
 
     def fit_python(host, fitter):
-        model = fitter(operands)
-        path = (
-            save("sdk-model", model.record)
-            if host == "sdk"
-            else model.export(root / "python-model.json")
-        )
-        if host == "sdk":
-            sdk_replay = model.predict(query["x"], sample_ids=query["sample_ids"])
-            verify_cold(sdk_replay, query, cold)
-        loaded = NativePipeline.load(path)
-        save(
-            f"{host}-replay", loaded.predict(query["x"], sample_ids=query["sample_ids"])
-        )
+        for name, (operands, (_, _, expected)) in fits.items():
+            stem = host if name == "operands" else f"{host}-{name}"
+            model = fitter(operands)
+            path = (
+                save(f"{stem}-model", model.record)
+                if host == "sdk"
+                else model.export(root / f"{stem}-model.json")
+            )
+            if host == "sdk":
+                sdk_replay = model.predict(query["x"], sample_ids=query["sample_ids"])
+                verify_cold(sdk_replay, query, expected)
+            loaded = NativePipeline.load(path)
+            save(
+                f"{stem}-replay",
+                loaded.predict(query["x"], sample_ids=query["sample_ids"]),
+            )
         for name, (invalid, reason) in refusals.items():
             try:
                 fitter(invalid)
@@ -185,33 +204,35 @@ def run(root, env):
     for name, value in (
         ("data", data),
         ("recipe", recipe),
-        ("operands", operands),
         ("query", query),
+        *((name, value) for name, (value, _) in fits.items()),
         ("missing", missing),
         ("negative", negative),
     ):
         save(name, value)
     flags = ("--methods-library", library, "--source-id", "spectra")
     create = {"dataset": data, "pipeline": recipe, "operands": operands}
-    model = execute(
-        "pipeline-run",
-        save("cli-fit", create),
-        "cli-model",
-        *flags,
-        "--run-id",
-        "weighted-pls:fit",
-    )
-    loaded = execute("pipeline-load", model, "cli-loaded")
-    predict = {"model": json.loads(loaded.read_bytes()), **query}
-    execute(
-        "pipeline-predict",
-        save("cli-predict", predict),
-        "cli-replay",
-        "--methods-library",
-        library,
-        "--run-id",
-        "weighted-pls:cold",
-    )
+    for name, (fit_operands, _) in fits.items():
+        stem = "cli" if name == "operands" else f"cli-{name}"
+        model = execute(
+            "pipeline-run",
+            save(f"{stem}-fit", {**create, "operands": fit_operands}),
+            f"{stem}-model",
+            *flags,
+            "--run-id",
+            f"weighted-pls:{name}:fit",
+        )
+        loaded = execute("pipeline-load", model, f"{stem}-loaded")
+        predict = {"model": json.loads(loaded.read_bytes()), **query}
+        execute(
+            "pipeline-predict",
+            save(f"{stem}-predict", predict),
+            f"{stem}-replay",
+            "--methods-library",
+            library,
+            "--run-id",
+            f"weighted-pls:{name}:cold",
+        )
     for name, (invalid, _) in refusals.items():
         execute(
             "pipeline-run",
@@ -222,45 +243,6 @@ def run(root, env):
             f"weighted-pls:{name}",
             refuses=True,
         )
-
-    # The generic Methods role admits zero weights. Check it independently
-    # from the cross-wrapper profile and from the repeated-origin lookup.
-    for name, overrides, removed in (
-        ("zero-role", {"q7": 0}, ()),
-        (
-            "origin-fallback",
-            {"q1": weights["origin_pair"], "q3": weights["origin_pair"]},
-            ("q1", "q3"),
-        ),
-    ):
-        modified = deepcopy(operands)
-        current = modified["metadata"]["reliability"]
-        current.update(overrides)
-        for sample in removed:
-            del current[sample]
-        role_oof, role_final, role_cold = oracle(case, overrides)
-        assert np.max(np.abs(role_cold - cold)) > 1e-3, name
-        role_record = json.loads(
-            execute(
-                "pipeline-run",
-                save(name, {**create, "operands": modified}),
-                f"{name}-outcome",
-                *flags,
-                "--run-id",
-                f"weighted-pls:{name}",
-            ).read_bytes()
-        )
-        verify_fit(role_record, role_oof, role_final)
-        replay = execute(
-            "pipeline-predict",
-            save(f"{name}-query", {"model": role_record, **query}),
-            f"{name}-replay",
-            "--methods-library",
-            library,
-            "--run-id",
-            f"weighted-pls:{name}:predict",
-        )
-        verify_cold(json.loads(replay.read_bytes()), query, role_cold)
 
     fit_python("python", lambda weights: run_pipeline(data, recipe, operands=weights))
     fit_python(
@@ -296,23 +278,32 @@ def run(root, env):
 
     rows = []
     for host in ("cli", "sdk", "python", "node", "r", "octave"):
-        model = json.loads((root / f"{host}-model.json").read_bytes())
-        verify_fit(model, oof, final)
-        verify_influence(model, data, final.keys())
-        verify_cold(
-            json.loads((root / f"{host}-replay.json").read_bytes()), query, cold
-        )
+        for name, (_, (expected_oof, expected_final, expected_cold)) in fits.items():
+            stem = host if name == "operands" else f"{host}-{name}"
+            case_id = CASE if name == "operands" else f"{CASE}-{name}"
+            model = json.loads((root / f"{stem}-model.json").read_bytes())
+            verify_fit(model, expected_oof, expected_final)
+            verify_influence(model, data, expected_final.keys())
+            verify_cold(
+                json.loads((root / f"{stem}-replay.json").read_bytes()),
+                query,
+                expected_cold,
+            )
+            rows.extend(
+                {"host": host, "operation": op, "case": case_id, "outcome": "passed"}
+                for op in ("fit", "predict")
+            )
         for name, (_, reason) in refusals.items():
             assert reason in (root / f"{host}-{name}-refusal.txt").read_text(), (
                 host,
                 name,
             )
-        rows.extend(
-            {"host": host, "operation": op, "case": CASE, "outcome": outcome}
-            for op, outcome in (
-                ("fit", "passed"),
-                ("predict", "passed"),
-                ("fit", "missing_weight"),
+            rows.append(
+                {
+                    "host": host,
+                    "operation": "fit",
+                    "case": CASE,
+                    "outcome": f"{name}_weight",
+                }
             )
-        )
     return rows

@@ -5,13 +5,17 @@ const { NativePipeline, runPipeline } = await import(pathToFileURL(process.env.N
 const read = async name => readFile(`${name}.json`, 'utf8');
 const dataset = JSON.parse(await read('data'));
 const recipe = JSON.parse(await read('recipe'));
-const operands = JSON.parse(await read('operands'));
 const query = JSON.parse(await read('query'));
-const fitted = await runPipeline(dataset, recipe, { operands });
-await fitted.export('node-model.json');
-const loaded = await NativePipeline.load(await read('node-model'));
-const replay = await loaded.predict(query.x, { sampleIds: query.sample_ids });
-await writeFile('node-replay.json', JSON.stringify(replay));
+
+for (const name of ['operands', 'zero-role', 'origin-fallback']) {
+  const stem = name === 'operands' ? 'node' : `node-${name}`;
+  const operands = JSON.parse(await read(name));
+  const fitted = await runPipeline(dataset, recipe, { operands });
+  await fitted.export(`${stem}-model.json`);
+  const loaded = await NativePipeline.load(await read(`${stem}-model`));
+  const replay = await loaded.predict(query.x, { sampleIds: query.sample_ids });
+  await writeFile(`${stem}-replay.json`, JSON.stringify(replay));
+}
 
 for (const name of ['missing', 'negative']) {
   const operands = JSON.parse(await read(name));

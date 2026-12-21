@@ -88,11 +88,14 @@ def required_cells():
     for host in ("cli", "sdk", "python", "node", "r", "octave"):
         for operation in ("fit", "predict"):
             yield "stacking", host, operation, "nested-oof-ridge", "passed"
+        yield "stacking", host, "fit_scope", "retained-test-labels", "passed"
     yield "stacking", "cli", "fit_scope", "retained-test-intervention", "passed"
     for host in ("cli", "sdk", "python", "node", "r", "octave"):
-        yield "weighted_pls", host, "fit", "identity-weighted-pls", "passed"
-        yield "weighted_pls", host, "predict", "identity-weighted-pls", "passed"
-        yield "weighted_pls", host, "fit", "identity-weighted-pls", "missing_weight"
+        for suffix in ("", "-zero-role", "-origin-fallback"):
+            for operation in ("fit", "predict"):
+                yield "weighted_pls", host, operation, "identity-weighted-pls" + suffix, "passed"
+        for reason in ("missing_weight", "negative_weight"):
+            yield "weighted_pls", host, "fit", "identity-weighted-pls", reason
     for host in ("r", "octave", "node", "go"):
         for operation in ("list", "read_prediction", "verify_objects"):
             yield (
@@ -138,6 +141,8 @@ def required_cells():
         for case in ("ordered", "permuted"):
             yield "conformal", host, "metrics", case, "passed"
             yield "conformal", host, "metrics", case, "invalid_truth_ids"
+    for host in ("cli", "sdk", "python", "r", "octave", "js"):
+        yield "conformal", host, "predict", "small-sample-mixed", "passed"
     for host in ("cli", "sdk", "python", "r", "octave", "js"):
         yield "tuning_r2", host, "tune", "pooled_r2_refit", "passed"
         yield "tuning_r2", host, "tune", "heldout", "invalid_partition"

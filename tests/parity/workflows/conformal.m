@@ -5,15 +5,19 @@ model = nirs4all.loadCalibrated('calibrated.n4a');
 input = jsondecode(fileread('input.json'));
 ids = input.sample_ids;
 prediction = nirs4all.predictCalibrated(model, input.x, ids);
-metrics = nirs4all.conformalMetrics(model, prediction, input.y, ids);
-refused = '';
-try
-    nirs4all.conformalMetrics(model, prediction, input.y, flipud(ids));
-catch err
-    assert(~isempty(strfind(err.message, 'identities')), err.message);
-    refused = 'identities';
+result = struct('prediction', prediction);
+if isfield(input, 'y')
+    result.metrics = nirs4all.conformalMetrics(model, prediction, input.y, ids);
+    refused = '';
+    try
+        nirs4all.conformalMetrics(model, prediction, input.y, flipud(ids));
+    catch err
+        assert(~isempty(strfind(err.message, 'identities')), err.message);
+        refused = 'identities';
+    end
+    assert(~isempty(refused));
+    result.refused = refused;
 end
-assert(~isempty(refused));
 file = fopen('octave.json', 'w');
-fputs(file, jsonencode(struct('prediction', prediction, 'metrics', metrics, 'refused', refused)));
+fputs(file, jsonencode(result));
 assert(fclose(file) == 0);

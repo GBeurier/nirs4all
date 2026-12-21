@@ -2,13 +2,22 @@ addpath(getenv('NIRS4ALL_MATLAB'));
 dataset = fileread('data.json');
 recipe = jsondecode(fileread('recipe.json'));
 query = jsondecode(fileread('query.json'));
-fitted = nirs4all.runPipeline(dataset, recipe, 'operands', jsondecode(fileread('operands.json')));
-fitted.export('octave-model.json');
-loaded = nirs4all.NativePipeline.load('octave-model.json');
-[~, receipt] = loaded.predict(query.x, 'sampleIds', query.sample_ids);
-file = fopen('octave-replay.json', 'w');
-fprintf(file, '%s', receipt);
-fclose(file);
+for item = {'operands', 'zero-role', 'origin-fallback'}
+    name = item{1};
+    stem = 'octave';
+    if ~strcmp(name, 'operands')
+        stem = [stem '-' name];
+    end
+    path = [stem '-model.json'];
+    operands = jsondecode(fileread([name '.json']));
+    fitted = nirs4all.runPipeline(dataset, recipe, 'operands', operands);
+    fitted.export(path);
+    loaded = nirs4all.NativePipeline.load(path);
+    [~, receipt] = loaded.predict(query.x, 'sampleIds', query.sample_ids);
+    file = fopen([stem '-replay.json'], 'w');
+    fprintf(file, '%s', receipt);
+    fclose(file);
+end
 for item = {'missing', 'negative'}
     name = item{1};
     operands = jsondecode(fileread([name '.json']));

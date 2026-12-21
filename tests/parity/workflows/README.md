@@ -27,6 +27,7 @@ python tests/parity/workflows/qualify.py --example standalone_workspace
 python tests/parity/workflows/qualify.py --example score_links
 python tests/parity/workflows/qualify.py --example stacking
 python tests/parity/workflows/qualify.py --example weighted_pls
+python tests/parity/workflows/qualify.py --example conformal
 python tests/parity/workflows/qualify.py --example portable_selection
 for client in sdk python r octave js; do
     python tests/parity/workflows/qualify.py --example portable_selection --client "$client" || exit 1
@@ -89,10 +90,11 @@ from their owners' GitHub releases.
 The [installed runner](installed.sh) checks that an absent Node client fails
 at import, generates U07 and its independent reference, then runs the two
 Make targets below. It rejects skipped pytest cases. The
-`installed-workflow-evidence` artifact includes the 296 observations,
-client paths and hashes, package reports and locks, phase timings and JUnit
-reports. A failed run can leave partial diagnostics. Only a successful job
-qualifies this Linux cohort. The Node CPU and Methods WASM cases do not
+`installed-workflow-evidence` artifact includes the observations listed
+under [Combined check](#combined-check), client paths and hashes,
+package reports and locks, phase timings and JUnit reports. A failed
+run can leave partial diagnostics. Only a successful job qualifies this
+Linux cohort. The Node CPU and Methods WASM cases do not
 qualify Chromium, licensed MATLAB or mixed-runtime workers.
 
 ## Local prerequisites
@@ -354,12 +356,25 @@ the same permutation of spectra, identities and truth.
 
 Core Python, R, Octave and Node with WASM reopen the calibrated archive
 and receive only spectra and IDs for prediction. Scoring must reject a
-reversal of the truth IDs alone. The Python SDK calibrates the same
-replayed point arrays, checks the truth IDs and rejects the same reversal.
-It also verifies that positional scoring agrees when the order is correct.
-This SDK check does not reopen the native archive.
-The synthetic errors test the calculation, not statistical coverage
-on future populations.
+reversal of the truth IDs alone. The Python SDK calibrates the replayed
+point arrays without reopening the archive, checks the truth IDs and rejects
+the same reversal. It also verifies that positional scoring agrees when the
+order is correct.
+
+A separate small-sample check evaluates coverages 0.8 and 0.999 together
+on the same permuted rows. The 12 calibration residual magnitudes range
+from 1/8 through 12/8. The finite-sample rank at 0.8 is 11, so the band
+extends 11/8 on either side of the point. The rank at 0.999 is 13, so the
+band is unbounded. Python SDK calibration uses its built-in unbounded
+rule and checks signed infinite endpoints and exact point values. Core
+calibration explicitly selects `small_sample_policy="unbounded"`.
+Core CLI, Core Python, R, Octave and Node with WASM reopen
+the moved archive, check sample and target identities and the calibration
+fingerprint, and compare the point predictions and finite endpoints.
+Their unbounded cells carry the unbounded tag without numeric endpoints.
+The 20 finite-metric and truth-ID observations and the six small-sample
+prediction observations give 26 required cells. The synthetic errors
+verify the calculation.
 
 ## Linked score reports in a closed Ridge experiment
 
@@ -387,9 +402,14 @@ distinguish this result from a meta-model trained on in-sample predictions.
 
 Each fit is saved as a native JSON package and reopened for predictions on
 the same three query rows. The SDK tests its own predictor and reopens its
-saved package through Core Python. Replacing both the spectra and labels of
-the retained Test rows leaves the CLI's training scores, OOF predictions
-and fitted states identical.
+saved package through Core Python. All six clients repeat the fit after
+changing only the labels of the retained Test rows. The same independent
+oracle checks OOF, final predictions and cold replay on unchanged queries.
+Fold membership and recorded fit influence must match the baseline.
+A separate CLI retrain changes both the retained Test spectra and labels
+and checks that training scores, OOF predictions and fitted states remain
+identical. The six baseline fits, six cold predictions, six label-only
+interventions and one CLI retrain intervention give 19 required cells.
 
 ## Identity-weighted PLS
 
@@ -401,10 +421,17 @@ training rows and supplies large weights on Test rows. Two training rows
 share an origin whose weight conflicts with their row-specific weights.
 The independent weighted cross-moment oracle checks out-of-fold
 predictions, full-training refit and cold replay. Fit influence is checked
-separately for every fold, model selection and refit. Each client refuses
-a missing training weight and a negative training weight. Two additional
-Core CLI runs check the shared origin weight when both row-specific
-overrides are absent and a zero weight through the generic Methods role.
+separately for every fold, model selection and refit. Each client repeats
+the fit and cold replay on two independent interventions through the
+generic Methods role. One assigns zero weight to `q7`. The other omits
+the physical overrides for `q1` and `q3`, so their shared `origin_pair`
+supplies both weights. Each intervention must move a cold prediction by
+more than 0.001 from the positive-weight baseline. Every fitted package
+is reloaded before predicting the same three cold sample IDs in order.
+Each client also refuses a missing or negative training weight with the
+expected diagnostic. The CLI must leave the requested output path absent.
+Three fits, three replays and two refusals per client
+give 48 required cells.
 
 ## Standalone prediction workspace
 
@@ -459,7 +486,7 @@ no SDK path, compiler path or Methods library at runtime.
 For a machine-readable receipt, add `WORKFLOW_EVIDENCE=/new/path/report.json`.
 The parent must exist. The runner records only the named cases and
 never overwrites an existing file. Its index in `qualify.py` requires all
-367 observations, including the expected refusals. It checks that a missing
+409 observations, including the expected refusals. It checks that a missing
 observation fails even if another result replaces it.
 
 | Input | Operations | Required observations |
@@ -480,10 +507,10 @@ observation fails even if another result replaces it.
 | SPXY | Five clients verify split geometry and fitted predictions before and after standardization and between SNV and standardization | 15 |
 | Portable sweep | Five clients each select and score the same candidate bank from JSON and YAML inputs | 10 |
 | Bounded native HPO | Six clients verify pooled OOF R² maximization, replay the full refit and refuse a Test row | 12 |
-| Split conformal | Five clients verify metrics in two orders and reject reversed truth IDs in both orders | 20 |
+| Split conformal | Five clients verify metrics and refuse reversed truth IDs in two orders. Six clients predict finite and unbounded bands together on the permuted rows | 26 |
 | Linked Ridge experiment | Core CLI, Python, Node, Go, R and Octave query one backed-up SDK run and preserve its score links | 6 |
-| Nested OOF regression stack | Six hosts fit and cold-predict the Ridge stack. Core CLI checks the retained-Test intervention | 13 |
-| Identity-weighted PLS | Six hosts verify weighted OOF and cold refit, then refuse a missing training weight | 18 |
+| Nested OOF regression stack | Six hosts fit, cold-predict and repeat after changing retained Test labels. Core CLI also retrains after changing their spectra and labels | 19 |
+| Identity-weighted PLS | Six hosts fit and replay positive, zero and origin-fallback weights, and refuse missing and negative weights | 48 |
 | ONNX linear | SDK export, Node write, two directed predictions and two refused feature orders for each of two fitted models | 12 |
 | Standalone workspace | R, Octave and Go append the shared prediction fixture. R, Octave, Go and Node list, read and verify its backup. R appends a host record, and Core Python, R and Node read it and check two absent lookups from a backup | 25 |
 

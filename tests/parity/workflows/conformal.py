@@ -2,7 +2,10 @@
 
 import json
 import math
+import os
+import subprocess
 import tempfile
+from fractions import Fraction
 from pathlib import Path
 from unittest import TestCase
 
@@ -16,6 +19,7 @@ FIXTURE = (
     / "bindings/matlab/tests/fixtures/workflow_dense.json"
 )
 COVERAGES = (0.6, 0.8)
+SMALL_SAMPLE_COVERAGES = (0.8, 0.999)
 # Twelve calibration scores 1/8 through 12/8, in nonmonotone order.
 CAL_ERRORS = np.array([4, -1, 11, -9, 8, 3, 5, -12, -6, 10, 7, -2]) / 8
 # Miss on both sides at both levels, away from floating-point boundaries.
@@ -140,6 +144,111 @@ def check_sdk(calibration, ids, points, truth):
     return [float(measured[level].mean_interval_score) for level in COVERAGES]
 
 
+def small_sample(root, archive, sdk_data, features, ids, points, rows):
+    """Check finite-sample rank exhaustion in the same prediction as a finite band."""
+    root.mkdir()
+    moved = root / "calibrated.n4a"
+    moved.write_bytes(archive.read_bytes())
+    request = root / "input.json"
+    request.write_text(json.dumps({"x": rows, "sample_ids": ids}, allow_nan=False))
+    (root / "predict.json").write_text(json.dumps(features, allow_nan=False))
+
+    ranks = [
+        math.ceil((len(CAL_ERRORS) + 1) * Fraction(str(coverage)))
+        for coverage in SMALL_SAMPLE_COVERAGES
+    ]
+    assert ranks == [11, 13] and ranks[0] <= len(CAL_ERRORS) < ranks[1]
+    radius = np.sort(np.abs(CAL_ERRORS))[ranks[0] - 1]
+    expected = np.column_stack((points - radius, points + radius))
+
+    sdk = nirs4all.calibrate(
+        calibration_data=sdk_data,
+        y_pred=points,
+        prediction_sample_ids=ids,
+        coverage=SMALL_SAMPLE_COVERAGES,
+    )
+    assert list(sdk.sample_ids) == ids
+    assert sdk.prediction.coverages == SMALL_SAMPLE_COVERAGES
+    np.testing.assert_array_equal(sdk.prediction.y_pred, points)
+    band = sdk.prediction.interval(SMALL_SAMPLE_COVERAGES[0])
+    np.testing.assert_allclose(
+        np.column_stack((band.lower, band.upper)), expected, rtol=1e-10, atol=1e-11
+    )
+    unbounded = sdk.prediction.interval(SMALL_SAMPLE_COVERAGES[1])
+    assert unbounded.lower.shape == unbounded.upper.shape == points.shape
+    assert np.isneginf(unbounded.lower).all() and np.isposinf(unbounded.upper).all()
+
+    model = core.load_calibrated(moved)
+    cli_output = root / "cli.json"
+    subprocess.run(
+        [
+            os.environ["NIRS4ALL_CORE_CLI"],
+            "conformal-predict",
+            "--input",
+            request,
+            "--archive",
+            moved,
+            "--methods-library",
+            os.environ["N4M_LIBRARY_PATH"],
+            "--run-id",
+            "conformal:small-sample",
+            "--output",
+            cli_output,
+        ],
+        check=True,
+    )
+    clients = [
+        ("cli", {"prediction": json.loads(cli_output.read_bytes())}),
+        ("python", {"prediction": model.predict(rows, sample_ids=ids)}),
+        *workspace.portable_clients(root, "conformal"),
+    ]
+    for host, result in clients:
+        prediction = result["prediction"]
+        block = prediction["interval_block"]
+        point_prediction = prediction["point_prediction"]
+        assert prediction["sample_ids"] == block["sample_ids"] == ids, host
+        assert (
+            np.atleast_1d(point_prediction["target_names"]).tolist()
+            == model.calibration["target_names"]
+        ), host
+        assert (
+            block["calibration_fingerprint"]
+            == model.calibration["calibration_fingerprint"]
+        ), host
+        np.testing.assert_allclose(
+            np.asarray(point_prediction["values"]).reshape(-1),
+            points,
+            rtol=1e-10,
+            atol=1e-11,
+            err_msg=host,
+        )
+        finite, unbounded = block["intervals"]
+        assert (finite["coverage"], unbounded["coverage"]) == SMALL_SAMPLE_COVERAGES
+        cells = np.asarray(finite["cells"], dtype=object).reshape(-1)
+        assert len(cells) == len(ids) and all(
+            cell["status"] == "finite" for cell in cells
+        ), host
+        np.testing.assert_allclose(
+            [[cell["lower"], cell["upper"]] for cell in cells],
+            expected,
+            rtol=1e-10,
+            atol=1e-11,
+            err_msg=host,
+        )
+        assert np.asarray(unbounded["cells"], dtype=object).reshape(-1).tolist() == [
+            {"status": "unbounded"}
+        ] * len(ids), host
+    return [
+        {
+            "host": host,
+            "operation": "predict",
+            "case": "small-sample-mixed",
+            "outcome": "passed",
+        }
+        for host in ("sdk", *(name for name, _ in clients))
+    ]
+
+
 def run():
     observations = []
     with tempfile.TemporaryDirectory() as tmp:
@@ -156,6 +265,14 @@ def run():
         }
         archive = base / "calibrated.n4a"
         core.calibrate(train, calibration, coverages=COVERAGES, archive=archive)
+        small_sample_archive = base / "small-sample.n4a"
+        core.calibrate(
+            train,
+            calibration,
+            coverages=SMALL_SAMPLE_COVERAGES,
+            small_sample_policy="unbounded",
+            archive=small_sample_archive,
+        )
         features = cohort("test.", -0.07)
         test = features["dataset"]
         original_ids = test["sample_ids"]
@@ -219,4 +336,16 @@ def run():
                     }
                 )
                 observations.append({**base_record, "outcome": "invalid_truth_ids"})
+            if case == "permuted":
+                observations.extend(
+                    small_sample(
+                        base / "small-sample",
+                        small_sample_archive,
+                        sdk_data,
+                        features,
+                        ids,
+                        points,
+                        rows,
+                    )
+                )
     return observations

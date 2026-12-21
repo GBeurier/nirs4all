@@ -152,12 +152,12 @@ def run(root, env):
     data, stack = case["dataset"], case["stack"]
     cli, library = os.environ["NIRS4ALL_CORE_CLI"], os.environ["N4M_LIBRARY_PATH"]
 
-    def save(name, value):
+    def save(root, name, value):
         path = root / name
         path.write_text(json.dumps(value, allow_nan=False), encoding="utf-8")
         return path
 
-    def execute(operation, request, name, *flags):
+    def execute(root, operation, request, name, *flags):
         output = root / name
         subprocess.run(
             [cli, operation, "--input", request, "--output", output, *flags],
@@ -167,83 +167,134 @@ def run(root, env):
         )
         return output
 
-    fit_request = save("fit.json", {"dataset": data, "stack": stack})
-    save("data.json", data)
-    save("stack.json", stack)
-    save("query.json", query)
     method_flags = ("--methods-library", library)
-    cli_model = execute(
-        "pipeline-run",
-        fit_request,
-        "cli-model.json",
-        *method_flags,
-        "--source-id",
-        "spectra",
-        "--run-id",
-        "stacking:cli",
-    )
-    loaded = execute("pipeline-load", cli_model, "cli-loaded.json")
-    cli_record = json.loads(loaded.read_bytes())
-    execute(
-        "pipeline-predict",
-        save("cli-predict.json", {"model": cli_record, **query}),
-        "cli-replay.json",
-        *method_flags,
-        "--run-id",
-        "stacking:cli:cold",
-    )
 
-    python_model = run_pipeline(data, stack=stack)
-    python_saved = python_model.export(root / "python-model.json")
-    save(
-        "python-replay.json",
-        NativePipeline.load(python_saved).predict(
-            query["x"], sample_ids=query["sample_ids"]
-        ),
-    )
-
-    sdk = nirs4all.run(
-        {"stack": stack}, data, engine="native", methods_library_path=library, verbose=0
-    )
-    sdk_saved = save("sdk-model.json", sdk.record)
-    verify_cold(
-        sdk.predict(query["x"], sample_ids=query["sample_ids"]), query, expected_cold
-    )
-    save(
-        "sdk-replay.json",
-        NativePipeline.load(sdk_saved).predict(
-            query["x"], sample_ids=query["sample_ids"]
-        ),
-    )
-
-    visitor_env = dict(
-        env,
-        N4M_LIBRARY_PATH=library,
-        NIRS4ALL_RAGGED_NODE=os.environ["NIRS4ALL_RAGGED_NODE"],
-    )
-    for host, exe, flags, suffix in (
-        ("r", os.environ.get("RSCRIPT", "Rscript"), ("--vanilla",), "R"),
-        ("octave", os.environ.get("OCTAVE", "octave-cli"), ("-qf",), "m"),
-        ("node", "node", (), "mjs"),
-    ):
-        executable = shutil.which(exe)
-        assert executable, exe
-        subprocess.run(
-            [executable, *flags, HERE / f"stacking.{suffix}"],
-            cwd=root,
-            env=visitor_env,
-            check=True,
+    def exercise(root, data, run_id):
+        fit_request = save(root, "fit.json", {"dataset": data, "stack": stack})
+        save(root, "data.json", data)
+        save(root, "stack.json", stack)
+        save(root, "query.json", query)
+        cli_model = execute(
+            root,
+            "pipeline-run",
+            fit_request,
+            "cli-model.json",
+            *method_flags,
+            "--source-id",
+            "spectra",
+            "--run-id",
+            f"{run_id}:cli",
+        )
+        loaded = execute(root, "pipeline-load", cli_model, "cli-loaded.json")
+        cli_record = json.loads(loaded.read_bytes())
+        execute(
+            root,
+            "pipeline-predict",
+            save(root, "cli-predict.json", {"model": cli_record, **query}),
+            "cli-replay.json",
+            *method_flags,
+            "--run-id",
+            f"{run_id}:cli:cold",
         )
 
-    rows = []
-    for host in ("cli", "sdk", "python", "node", "r", "octave"):
-        record = json.loads((root / f"{host}-model.json").read_bytes())
-        replay = json.loads((root / f"{host}-replay.json").read_bytes())
-        verify_fit(record, case, expected_oof, expected_final)
-        verify_cold(replay, query, expected_cold)
-        rows.extend(
-            {"host": host, "operation": op, "case": CASE, "outcome": "passed"}
-            for op in ("fit", "predict")
+        python_model = run_pipeline(data, stack=stack)
+        python_saved = python_model.export(root / "python-model.json")
+        save(
+            root,
+            "python-replay.json",
+            NativePipeline.load(python_saved).predict(
+                query["x"], sample_ids=query["sample_ids"]
+            ),
+        )
+
+        sdk = nirs4all.run(
+            {"stack": stack},
+            data,
+            engine="native",
+            methods_library_path=library,
+            verbose=0,
+        )
+        sdk_saved = save(root, "sdk-model.json", sdk.record)
+        verify_cold(
+            sdk.predict(query["x"], sample_ids=query["sample_ids"]),
+            query,
+            expected_cold,
+        )
+        save(
+            root,
+            "sdk-replay.json",
+            NativePipeline.load(sdk_saved).predict(
+                query["x"], sample_ids=query["sample_ids"]
+            ),
+        )
+
+        visitor_env = dict(
+            env,
+            N4M_LIBRARY_PATH=library,
+            NIRS4ALL_RAGGED_NODE=os.environ["NIRS4ALL_RAGGED_NODE"],
+        )
+        for host, exe, flags, suffix in (
+            ("r", os.environ.get("RSCRIPT", "Rscript"), ("--vanilla",), "R"),
+            ("octave", os.environ.get("OCTAVE", "octave-cli"), ("-qf",), "m"),
+            ("node", "node", (), "mjs"),
+        ):
+            executable = shutil.which(exe)
+            assert executable, exe
+            subprocess.run(
+                [executable, *flags, HERE / f"stacking.{suffix}"],
+                cwd=root,
+                env=visitor_env,
+                check=True,
+            )
+
+        records = {}
+        for host in ("cli", "sdk", "python", "node", "r", "octave"):
+            record = json.loads((root / f"{host}-model.json").read_bytes())
+            replay = json.loads((root / f"{host}-replay.json").read_bytes())
+            verify_fit(record, case, expected_oof, expected_final)
+            verify_cold(replay, query, expected_cold)
+            records[host] = record["training_outcome"]
+        return cli_record, records
+
+    cli_record, baseline = exercise(root, data, "stacking")
+    rows = [
+        {"host": host, "operation": op, "case": CASE, "outcome": "passed"}
+        for host in baseline
+        for op in ("fit", "predict")
+    ]
+
+    label_only = deepcopy(data)
+    ds = label_only["dataset"]
+    test_rows = [
+        i for i, role in enumerate(ds["partitions"]["values"]) if role == "test"
+    ]
+    assert test_rows
+    for i in test_rows:
+        target = ds["y"]["values"][i]
+        ds["y"]["values"][i] = -50000 - i
+        assert target != ds["y"]["values"][i]
+    intervention = root / "retained-test-labels"
+    intervention.mkdir()
+    _, changed_outcomes = exercise(
+        intervention, label_only, "stacking:retained-test-labels"
+    )
+    for host, outcome in changed_outcomes.items():
+        normal = baseline[host]
+        assert (
+            outcome["effective_plan"]["fold_set"]["folds"]
+            == normal["effective_plan"]["fold_set"]["folds"]
+        ), host
+        assert (
+            outcome["training_influence"]["entries"]
+            == normal["training_influence"]["entries"]
+        ), host
+        rows.append(
+            {
+                "host": host,
+                "operation": "fit_scope",
+                "case": "retained-test-labels",
+                "outcome": "passed",
+            }
         )
 
     altered = deepcopy(data)
@@ -252,9 +303,12 @@ def run(root, env):
         if role == "test":
             ds["sources"][0]["array"]["values"][i] = [1000 + i, -2000, 3000]
             ds["y"]["values"][i] = -50000 - i
-    request = save("test-intervention.json", {"model": cli_record, "dataset": altered})
+    request = save(
+        root, "test-intervention.json", {"model": cli_record, "dataset": altered}
+    )
     changed = json.loads(
         execute(
+            root,
             "pipeline-retrain",
             request,
             "test-intervention-result.json",
