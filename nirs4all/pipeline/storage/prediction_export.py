@@ -10,8 +10,6 @@ from contextlib import closing
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from .workspace_store import WorkspaceStore
-
 if TYPE_CHECKING:
     import polars as pl
 
@@ -59,31 +57,10 @@ def _native_frames(workspace: Path, selected: list[str] | None, export_format: s
         yield writer._parquet_path(name).name, pl.DataFrame(table)
 
 
-def _legacy_frames(workspace: Path, selected: list[str] | None, export_format: str) -> Generator[tuple[str, pl.DataFrame], None, None]:
-    import polars as pl
-
-    if not (workspace / "store.sqlite").is_file():
-        raise ValueError("not_found: Prediction results store does not exist")
-    with WorkspaceStore(workspace, read_only=True) as store:
-        live = store._fetch_pl("SELECT prediction_id, dataset_name FROM predictions")
-        for name in _selected_datasets(live["dataset_name"].to_list(), selected, export_format):
-            source = store.array_store._parquet_path(name)
-            if source.is_symlink() or source.parent.is_symlink() or not source.resolve().is_relative_to(workspace.resolve()):
-                raise ValueError("Unsafe prediction array file")
-            if not source.is_file():
-                raise ValueError(f"not_found: Prediction arrays missing for dataset {name}")
-            if source.stat().st_size > MAX_SOURCE_BYTES:
-                raise ValueError("Prediction array source exceeds 64 MiB")
-            ids = live.filter(pl.col("dataset_name") == name)["prediction_id"].to_list()
-            frame = pl.read_parquet(source)
-            yield source.name, frame.filter(pl.col("prediction_id").is_in(ids) & (pl.col("dataset_name") == name))
-
-
 def export_prediction_arrays(workspace_path: str, request: dict[str, Any]) -> dict[str, str]:
     """Export selected live prediction rows as self-describing Parquet or ZIP.
 
-    Read the native SDK presentation at one pinned Core revision. The legacy
-    store likewise uses a committed snapshot and omits deleted prediction arrays.
+    Read the SDK presentation at one pinned Core revision.
     """
     if set(request) - {"dataset_names", "format", "partition", "model_name"}:
         raise ValueError("Unknown prediction export fields")
@@ -99,11 +76,10 @@ def export_prediction_arrays(workspace_path: str, request: dict[str, Any]) -> di
     import polars as pl
 
     workspace = Path(workspace_path)
-    frames = _native_frames if (workspace / "catalog.sqlite").exists() else _legacy_frames
     members: list[tuple[str, bytes]] = []
     seen_paths: set[str] = set()
     total = 0
-    with closing(frames(workspace, selected, export_format)) as datasets:
+    with closing(_native_frames(workspace, selected, export_format)) as datasets:
         for index, (member, frame) in enumerate(datasets):
             for field in ("partition", "model_name"):
                 if field in request:

@@ -10,7 +10,16 @@ from nirs4all.api.result import RunResult
 from nirs4all.data.predictions import Predictions
 
 from .errors import DagMlExportRefusal
-from .workspace_projection import _projection_group
+
+
+def _projection_group(row: dict[str, Any], dataset_name: str) -> tuple[str, str, str, str]:
+    """Resolve native source identity without interpreting user-facing names."""
+    metadata = row.get("result_metadata") or {}
+    source = metadata.get("dagml_projection") if isinstance(metadata, dict) else None
+    if isinstance(source, dict) and source.get("schema") == "nirs4all.dagml-result-projection.v1":
+        return (str(row.get("dataset_name", dataset_name)), str(source["config_name"]),
+                str(source.get("variant_id") or ""), str(source.get("producer_node") or ""))
+    return str(row.get("dataset_name", dataset_name)), str(row.get("config_name", "")), "", ""
 
 
 def _projection_identity(row: dict[str, Any]) -> tuple[str, str, str, str, str, str, str] | None:

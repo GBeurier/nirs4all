@@ -1,7 +1,7 @@
 """Storage and persistence layer for pipeline artifacts and results.
 
 This module handles all I/O operations including:
-- SQLite-backed workspace storage (WorkspaceStore)
+- Core project access (WorkspaceStore)
 - Chain construction from execution traces (ChainBuilder)
 - Chain replay for prediction from stored chains
 - Pipeline artifact storage (binary models, scalers, etc.)
@@ -31,12 +31,3 @@ __all__ = [
     "workspace_store_read_contract",
     "workspace_store_results_summary_contract",
 ]
-
-# Inversion of control: register WorkspaceStore as the data layer's store backend so
-# nirs4all.data.predictions can open stores from a path without importing the pipeline
-# layer. This keeps the dependency direction correct (pipeline -> data); the data layer
-# only holds a TYPE_CHECKING reference to WorkspaceStore. See Predictions.register_store_backend.
-from nirs4all.data.predictions import Predictions as _Predictions
-
-_Predictions.register_store_backend(WorkspaceStore)
-del _Predictions
