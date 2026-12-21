@@ -241,6 +241,21 @@ Use `model.retrain(dataset, 'operands', freshOperands)` for a new campaign.
 `model.exportAffine()` returns N4MM bytes for eligible scalar stacks.
 A terminal operation returns a struct with result blocks.
 
+Set `NIRS4ALL_CORE_CLI` to read a closed experiment from a live native
+workspace. The reader needs no Methods library or fitted state.
+
+```matlab
+catalog = nirs4all.nativeWorkspace('fruit', 'list', struct(), 'readOnly', true);
+[experiment, raw] = nirs4all.openWorkspaceExperiment('fruit', 'batch.1', ...
+    'expectedRevision', catalog.revision);
+reports = nirs4all.resultCompare(experiment);
+predictions = nirs4all.resultPredictions(experiment);
+```
+
+`experiment.view` holds the Core projection, and a stale revision raises
+Core's `revision_conflict`. Keep `raw` when you need the exact receipt or
+integer precision beyond MATLAB or Octave's decoded numeric range.
+
 For a typed chart, set `N4M_EXPECTED_LIBRARY_SHA256` and call
 `nirs4all.runProcedureCharts([], [], X, ids, 'operation', op)`.
 The operation can carry keyed targets, paired data, independent references
