@@ -2565,41 +2565,54 @@ def _canonical_branch(branch_body: list[Any], branch_index: int) -> dict[str, An
 
 
 def _run_checkpoint_before_duplication_branch(
-    pipeline: list[Any], branches: list[list[Any]], first_model: dict[str, Any], last_model: dict[str, Any],
+    pipeline: list[Any], branches: list[list[Any]], first_model: dict[str, Any] | None, last_model: dict[str, Any],
     spectro: Any, dataset_arg: str, cli: str, venv_python: str, run_dir: Path,
     metric: str, task_type: str, dataset_pickle: str | None, config_name: str,
     random_state: int | None, refit: bool,
 ) -> RunResult:
-    """Run the prior checkpoint and each branch model in one native DAG campaign."""
+    """Run the optional prior checkpoint and all branch models in one native campaign."""
     import dag_ml
 
     from .cli_runner import data_bindings_for_nodes, split_invocation_for
 
-    _, splitter = _split_pipeline(pipeline)
+    operators, splitter = _split_pipeline(pipeline)
     identity = mint_identity(spectro)
     pool = list(spectro.index_column("sample", {"partition": "train"}))
     folds = _build_folds(splitter, spectro, pool, set())
     envelope = build_envelope(spectro, identity, sample_ints=pool,
                               group_by_sample=_split_group_grain(splitter, spectro, pool))
     prior_id = "model:checkpoint_before_branch"
-    canonical_dsl: dict[str, Any] = {
-        "id": "nirs4all-checkpoint-duplication",
-        "steps": [
+    dsl: dict[str, Any] = {"id": "nirs4all-checkpoint-duplication", "root_seed": random_state if random_state is not None else 0}
+    if first_model is not None:
+        dsl["steps"] = [
             _canonical_branch_step(first_model, prior_id),
             {"kind": "branch", "mode": "duplication", "branches": [
                 _canonical_branch([*body, last_model], index) for index, body in enumerate(branches)
             ]},
-        ],
-    }
-    canonical_dsl["root_seed"] = random_state if random_state is not None else 0
-    graph = dag_ml.compile_pipeline_dsl_artifact_with_controllers(canonical_dsl, controller_manifests()).graph.to_dict()
-    producer_ids = [node["id"] for node in graph["nodes"] if node["kind"] == "model"]
-    if len(producer_ids) != len(branches) + 1 or producer_ids[0] != prior_id:
+        ]
+    else:
+        # Preserve the shared terminal in the request. DAG-ML owns its expansion
+        # and the producer identities used by CV, refit and export.
+        dsl["pipeline"] = [
+            *[_canonical_branch_step(step, f"transform:prefix.{i}") for i, step in enumerate(_supported_body_steps(operators[:-2]))],
+            {"branch": {"branches": [_canonical_branch(body, index) for index, body in enumerate(branches)]}},
+            _branch_compat_step(last_model),
+        ]
+    graph = dag_ml.compile_pipeline_dsl_artifact_with_controllers(dsl, controller_manifests()).graph.to_dict()
+    names = _duplication_branch_names(pipeline, len(branches))
+    labels = {f"branch_{i}": (i, name) for i, name in enumerate(names)}
+    producers = {node["id"]: node["metadata"].get("dsl_branch") for node in graph["nodes"] if node["kind"] == "model"}
+    producer_ids = list(producers)
+    inputs = {edge["target"]["node_id"] for edge in graph["edges"] if edge["contract"]["kind"] == "data"}
+    if (len(producers) != len(branches) + int(first_model is not None)
+            or {label for label in producers.values() if label is not None} != set(labels)
+            or (first_model is not None and prior_id not in producers)
+            or any(producer not in inputs for producer in producers if producer != prior_id)):
         raise DagMlUnsupported("checkpoint branch compilation did not preserve every model producer")
-    canonical_dsl["data_bindings"] = data_bindings_for_nodes(producer_ids, envelope)
-    canonical_dsl["split_invocation"] = split_invocation_for(identity, folds, n_splits=len(folds))
+    dsl["data_bindings"] = data_bindings_for_nodes(producer_ids, envelope)
+    dsl["split_invocation"] = split_invocation_for(identity, folds, n_splits=len(folds))
     outcome = run_cv_refit_bundle(
-        dsl=canonical_dsl, envelope=envelope, graph=graph, dataset_path=dataset_arg,
+        dsl=dsl, envelope=envelope, graph=graph, dataset_path=dataset_arg,
         workdir=run_dir, dagml_cli=cli, venv_python=venv_python,
         selection_metric=metric, dataset_pickle=dataset_pickle, dataset=spectro,
         random_state=random_state, refit=refit,
@@ -2608,8 +2621,8 @@ def _run_checkpoint_before_duplication_branch(
         _raise_run_failure(outcome, "dag-ml checkpoint branch run failed")
 
     predictions = Predictions()
-    for index, producer in enumerate(producer_ids):
-        model_name = _model_name([first_model if index == 0 else last_model])
+    for producer, label in producers.items():
+        model_name = _model_name([first_model if producer == prior_id else last_model])
         frames = [frame for frame in outcome["results"]
                   if (frame.get("result") if frame.get("type") == "result" else frame).get("node_id") == producer]
         projected = _scores_to_run_result(
@@ -2618,9 +2631,8 @@ def _run_checkpoint_before_duplication_branch(
             identity=identity, refit_artifacts=outcome["refit_artifacts"],
         )
         for row in projected.predictions.filter_predictions(load_arrays=True):
-            if index:
-                row["branch_id"] = index - 1
-                row["branch_name"] = f"branch_{index - 1}"
+            if label is not None:
+                row["branch_id"], row["branch_name"] = labels[label]
             predictions.extend_from_list([row])
     predictions.flush()
     result = RunResult(predictions=predictions, per_dataset={spectro.name: {
@@ -2926,12 +2938,14 @@ def _repeat_by_source_merge_projection(result: RunResult, n_sources: int) -> Run
 
 def _duplication_branch_names(pipeline: list[Any], count: int) -> list[str]:
     """Recover legacy branch labels for named duplication branch rows."""
-    config_keys = {"parallel", "n_jobs", "mode", "strategy", "merge", "output_as", "aggregate", "branch_type", "preserve_branch_context"}
-    branch_spec = next((step.get("branch") for step in pipeline if isinstance(step, dict) and "branch" in step), None)
-    if isinstance(branch_spec, dict) and not ({"by_metadata", "by_tag", "by_source"} & set(branch_spec)):
-        names = [str(name) for name in branch_spec if name not in config_keys and not str(name).startswith("_")]
-        if len(names) == count:
-            return names
+    from .detect import _named_duplication_branch_parts
+
+    branch_step = next((step for step in pipeline if isinstance(step, dict) and "branch" in step), {})
+    named = _named_duplication_branch_parts(branch_step, minimum=1)
+    if named is not None:
+        if len(named[0]) != count:
+            raise DagMlUnsupported("named branch count does not match the compiled producers")
+        return named[0]
     return [f"branch_{index}" for index in range(count)]
 
 

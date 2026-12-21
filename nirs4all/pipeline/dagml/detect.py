@@ -1178,7 +1178,7 @@ def _detect_by_source_distinct_preproc_concat(pipeline: list[Any], n_sources: in
 _DUPLICATION_BRANCH_CONFIG_KEYS = frozenset({"parallel", "n_jobs"})
 
 
-def _duplication_branch_bodies(step: Any) -> list[list[Any]] | None:
+def _duplication_branch_bodies(step: Any, *, minimum: int = 2) -> list[list[Any]] | None:
     """The ordered duplication branch bodies for list or named-dict syntax, else ``None``.
 
     Legacy ``BranchController._detect_branch_mode`` treats list syntax and dict syntax without any
@@ -1189,19 +1189,10 @@ def _duplication_branch_bodies(step: Any) -> list[list[Any]] | None:
     if not isinstance(step, dict):
         return None
     branch = step.get("branch")
-    if isinstance(branch, list) and len(branch) >= 2 and all(isinstance(sub, list) for sub in branch):
+    if isinstance(branch, list) and len(branch) >= minimum and all(isinstance(sub, list) for sub in branch):
         return branch
-    if isinstance(branch, dict):
-        if any(key in branch for key in ("by_source", "by_tag", "by_metadata", "by_filter")):
-            return None
-        bodies = [
-            steps if isinstance(steps, list) else [steps]
-            for name, steps in branch.items()
-            if isinstance(name, str) and not name.startswith("_") and name not in _DUPLICATION_BRANCH_CONFIG_KEYS
-        ]
-        if len(bodies) >= 2:
-            return bodies
-    return None
+    named = _named_duplication_branch_parts(step, minimum=minimum)
+    return named[1] if named is not None else None
 
 
 def _is_duplication_branch_step(step: Any) -> bool:
@@ -1209,18 +1200,32 @@ def _is_duplication_branch_step(step: Any) -> bool:
     return _duplication_branch_bodies(step) is not None
 
 
-def _detect_checkpoint_before_duplication_branch(pipeline: list[Any]) -> tuple[list[list[Any]], dict[str, Any], dict[str, Any]] | None:
-    """Two independent model checkpoints around a feature-only duplication branch."""
-    if len(pipeline) != 4 or not _is_split_step(pipeline[0]):
+def _detect_checkpoint_before_duplication_branch(pipeline: list[Any]) -> tuple[list[list[Any]], dict[str, Any] | None, dict[str, Any]] | None:
+    """Bind the host estimators of a feature branch with an optional earlier checkpoint."""
+    if len(pipeline) < 3 or not isinstance(pipeline[-2], dict) or set(pipeline[-2]) != {"branch"}:
         return None
-    first, branch_step, last = pipeline[1:]
-    if not (isinstance(first, dict) and _model_step_is_plain_estimator(first)):
-        return None
+    branch_step, last = pipeline[-2:]
     if not (isinstance(last, dict) and _model_step_is_plain_estimator(last)):
         return None
-    branches = _duplication_branch_bodies(branch_step)
-    if branches is None or len(branches) < 2:
+    prefix = pipeline[:-2]
+    if sum(_is_split_step(step) for step in prefix) != 1:
         return None
+    first = None
+    if len(prefix) == 2 and _is_split_step(prefix[0]) and isinstance(prefix[1], dict) and _model_step_is_plain_estimator(prefix[1]):
+        first = prefix[1]
+    elif set(last) - {"model", "name"} or any(
+        not _is_split_step(step) and not (hasattr(step, "transform") and not hasattr(step, "predict")) for step in prefix
+    ):
+        return None
+    branches = _duplication_branch_bodies(branch_step, minimum=1)
+    if branches is None:
+        return None
+    from nirs4all.pipeline.config.component_serialization import deserialize_component
+
+    branches = [
+        [deserialize_component(step) if isinstance(step, dict) and "class" in step and set(step) <= {"class", "params"} else step for step in body]
+        for body in branches
+    ]
     if any(not body or any(not (hasattr(step, "fit") and hasattr(step, "transform") and not hasattr(step, "predict")) for step in body) for body in branches):
         return None
     return branches, first, last
@@ -1772,7 +1777,7 @@ def _structured_prediction_feature_merge(step: Any) -> list[dict[str, Any]] | No
     return out
 
 
-def _named_duplication_branch_parts(step: dict[str, Any]) -> tuple[list[str], list[list[Any]]] | None:
+def _named_duplication_branch_parts(step: dict[str, Any], *, minimum: int = 2) -> tuple[list[str], list[list[Any]]] | None:
     """Ordered branch names + bodies for legacy named-dict duplication syntax."""
     branch = step.get("branch")
     if not isinstance(branch, dict) or any(key in branch for key in ("by_source", "by_tag", "by_metadata", "by_filter")):
@@ -1784,7 +1789,7 @@ def _named_duplication_branch_parts(step: dict[str, Any]) -> tuple[list[str], li
             continue
         names.append(name)
         bodies.append(body if isinstance(body, list) else [body])
-    if len(bodies) < 2:
+    if len(bodies) < minimum:
         return None
     return names, bodies
 
