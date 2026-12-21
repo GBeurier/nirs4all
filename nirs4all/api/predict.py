@@ -285,13 +285,14 @@ def predict(
             if not trust_host_state:
                 raise RtError("predict", "unsupported_capability", "Python workspace REFIT requires the dag-ml engine")
             raise ValueError("Python host state requires the dag-ml engine")
-        if any((output, all_predictions, coverage is not None, runner_kwargs)):
+        if any((all_predictions, coverage is not None, runner_kwargs)):
             raise ValueError("Native project host replay supports only the final prediction")
         if not save_to_workspace and (workspace_metadata or workspace_result_metadata):
             raise ValueError("Workspace metadata requires save_to_workspace=True")
         from nirs4all.pipeline.dagml.host_workspace import predict_host_refit
 
-        prediction, experiment = predict_host_refit(Path(workspace_path), chain_id, data, selection=selection, trust_host_state=trust_host_state)
+        prediction, experiment = predict_host_refit(Path(workspace_path), chain_id, data, selection=selection,
+                                                     trust_host_state=trust_host_state, output=output)
         return _maybe_publish_predict_result(
             prediction, data=data, name=name, save_to_workspace=save_to_workspace, workspace_path=workspace_path,
             session=None, workspace_metadata=workspace_metadata, workspace_result_metadata=workspace_result_metadata,
@@ -550,7 +551,7 @@ def _maybe_publish_predict_result(
         reserved = {
             "publisher", "workspace_id", "workspace_path", "workspace_run", "source_run", "source_type",
             "pipeline_id", "chain_id", "run_id", "run_sha256", "artifact_fingerprint", "artifact_scope",
-            "artifact_integrity_verified", "cv_artifacts_available", "native_prediction",
+            "artifact_integrity_verified", "cv_artifacts_available", "native_prediction", "selected_output", "output_binding_id",
         }
         if reserved.intersection(workspace_result_metadata or {}) or reserved.intersection(workspace_metadata or {}):
             raise ValueError("Publication metadata cannot change the workspace prediction source")

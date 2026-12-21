@@ -197,6 +197,8 @@ def save_native_prediction(
     else:
         workspace_id, revision = source.workspace_id, source.revision
         fields["source_run"] = {"run_id": source.run_id, "sha256": source.sha256}
+        if source.output_binding_id is not None:
+            fields["source_run"]["output_binding_id"] = source.output_binding_id
     native_workspace(
         workspace_path,
         "append_prediction",
