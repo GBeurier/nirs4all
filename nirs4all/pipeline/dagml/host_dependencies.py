@@ -9,7 +9,7 @@ from importlib.machinery import EXTENSION_SUFFIXES, ModuleSpec, PathFinder
 from importlib.metadata import PackageNotFoundError, distribution
 from importlib.util import find_spec
 from pathlib import Path
-from types import ModuleType
+from types import FunctionType, ModuleType
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
@@ -31,6 +31,32 @@ _LIBRARIES = {
 }
 _TRANSFORMS = "nirs4all.operators.transforms."
 _TORCH_FACTORY = "torch-factory:"
+_FRAMEWORK_FACTORIES = {
+    f"nirs4all.operators.models.{framework}.nicon.{factory}": framework
+    for framework in ("jax", "tensorflow")
+    for factory in ("customizable_decon", "customizable_decon_classification")
+}
+_FRAMEWORK_WHEELS = {
+    "tensorflow": {
+        "tensorflow-cpu": ("tensorflow", "tensorflow.python._pywrap_tensorflow_internal"),
+        "keras": ("keras", "keras.src.saving.keras_saveable", "keras.src.saving.saving_lib", "keras.src.saving.serialization_lib"),
+        "h5py": ("h5py", "h5py.h5f"),
+        "optree": ("optree", "optree._C"),
+        "ml-dtypes": ("ml_dtypes", "ml_dtypes._ml_dtypes_ext"),
+    },
+    "jax": {
+        "jax": ("jax", "jax._src.nn.initializers"),
+        "jaxlib": ("jaxlib", "jaxlib._jax"),
+        "flax": ("flax", "flax.linen.module", "flax.linen.linear", "flax.linen.dtypes", "flax.training.train_state"),
+        "optax": ("optax",),
+        "cloudpickle": ("cloudpickle", "cloudpickle.cloudpickle"),
+        "ml-dtypes": ("ml_dtypes", "ml_dtypes._ml_dtypes_ext"),
+    },
+}
+_FRAMEWORK_LIBRARIES = {
+    "tensorflow": ("tensorflow-cpu", ("tensorflow/libtensorflow_cc.so.2", "tensorflow/libtensorflow_framework.so.2")),
+    "jax": ("jaxlib", ("jaxlib/libjax_common.so",)),
+}
 
 
 def _transform_source(name: str) -> Path:
@@ -210,6 +236,74 @@ def torch_factory_provider(factory_path: str) -> str:
     return _TORCH_FACTORY + module
 
 
+def framework_factory_provider(model: Any) -> tuple[str, str] | None:
+    """Admit only the installed SDK Decon factory functions."""
+    if not isinstance(model, FunctionType):
+        return None
+    module = model.__module__
+    path = f"{module}.{model.__qualname__}"
+    framework = _FRAMEWORK_FACTORIES.get(path)
+    if framework is None:
+        return None
+    source = _matched_module_origin(module)
+    installed = Path(__file__).resolve().parents[2] / "operators" / "models" / framework / "nicon.py"
+    loaded = sys.modules.get(module)
+    if (source != _installed_path(installed, module)
+            or _installed_path(model.__code__.co_filename, module) != source
+            or loaded is None or vars(loaded).get(model.__name__) is not model
+            or getattr(model, "framework", None) != framework):
+        raise ValueError(f"Unmeasured SDK neural factory: {path}")
+    return framework, path
+
+
+def _framework_provider_files(framework: str) -> dict[str, str]:
+    """Pin the wheel modules and native CPU runtime of the closed factory profile."""
+    files: dict[str, Path] = {}
+    library_dist, libraries = _FRAMEWORK_LIBRARIES[framework]
+    for name, modules in _FRAMEWORK_WHEELS[framework].items():
+        try:
+            dist = distribution(name)
+        except PackageNotFoundError as exc:
+            raise ValueError(f"Measured {framework} requires the installed {name} wheel") from exc
+        inventory = {file.as_posix(): dist.locate_file(file) for file in dist.files or ()}
+        metadata = [path for relative, path in inventory.items() if relative.endswith(".dist-info/METADATA") and relative.count("/") == 1]
+        if len(metadata) != 1:
+            raise ValueError(f"Measured {framework} requires one metadata file for {name}")
+        files[f"{framework}-{name}-metadata"] = _installed_path(metadata[0], name)
+        for module in modules:
+            origin = _matched_module_origin(module)
+            stem = Path(*module.split("."))
+            relative = stem / origin.name if origin.name == "__init__.py" else stem.with_name(origin.name)
+            if origin != _installed_path(inventory.get(relative.as_posix()), module):
+                raise ValueError(f"Measured framework module {module} differs from its wheel inventory")
+            files[f"{framework}-{module}"] = origin
+        if name == library_dist:
+            for library in libraries:
+                files[f"{framework}-{Path(library).name}"] = _installed_path(inventory.get(library), library)
+
+    if framework == "tensorflow":
+        import keras
+        import tensorflow
+
+        if keras.backend.backend() != "tensorflow" or tensorflow.test.is_built_with_cuda() or tensorflow.test.is_built_with_rocm():
+            raise ValueError("Measured TensorFlow requires the CPU TensorFlow wheel and the Keras TensorFlow backend")
+    else:
+        import jax
+
+        if jax.config.jax_platforms != "cpu":
+            raise ValueError("Measured JAX requires JAX_PLATFORMS=cpu")
+    sdk = Path(__file__).resolve().parents[2]
+    for rel in (
+        "pipeline/dagml/framework_estimator.py", "controllers/models/factory.py",
+        "pipeline/dagml_bridge.py", "pipeline/dagml/training_controls.py",
+        f"operators/models/{framework}/nicon.py", f"controllers/models/{framework}_model.py",
+        f"controllers/models/{framework}/data_prep.py", "utils/backend.py",
+        "controllers/models/tensorflow/config.py" if framework == "tensorflow" else "controllers/models/jax_wrapper.py",
+    ):
+        files[f"{framework}-sdk-{rel.replace('/', '-')}"] = _installed_path(sdk / rel, rel)
+    return {key: str(path) for key, path in files.items()}
+
+
 def _torch_provider_files() -> dict[str, str]:
     try:
         dist = distribution("torch")
@@ -264,6 +358,8 @@ def provider_files(names: Iterable[str]) -> dict[str, str]:
             files.update(_torch_provider_files())
         elif name == "autogluon":
             files.update(_autogluon_provider_files())
+        elif name in _FRAMEWORK_WHEELS:
+            files.update(_framework_provider_files(name))
         elif name.startswith(_TORCH_FACTORY):
             source = _matched_module_origin(name.removeprefix(_TORCH_FACTORY))
             if source.suffix != ".py":

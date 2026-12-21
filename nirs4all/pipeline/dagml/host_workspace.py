@@ -203,6 +203,9 @@ def check_host_pipeline(pipeline: Any, *, n_sources: int = 1) -> set[str]:
         if model and type(component) in (DagMLNamedTorchEstimator, DagMLTorchEstimator):
             check_torch(step if model_step else {"model": component}, component)
             return
+        if model_step and (factory := framework_factory_provider(component)) is not None:
+            check_framework_factory(step, *factory)
+            return
         if model and type(component) is TransformedTargetRegressor:
             if component.func is not None or component.inverse_func is not None:
                 raise ValueError("A native workspace TransformedTargetRegressor requires an explicit transformer and no callbacks")
@@ -345,7 +348,8 @@ def check_host_pipeline(pipeline: Any, *, n_sources: int = 1) -> set[str]:
         _detect_separation_branch,
         _detect_separation_preproc_concat,
     )
-    from .host_dependencies import _installed_path, _transform_source, torch_factory_provider
+    from .framework_estimator import DagMLFrameworkEstimator
+    from .host_dependencies import _installed_path, _transform_source, framework_factory_provider, torch_factory_provider
     from .named_torch_estimator import DagMLNamedTorchEstimator
     from .operator_parameters import decode_constructor_value
     from .steps import _taggers_from_step
@@ -397,6 +401,37 @@ def check_host_pipeline(pipeline: Any, *, n_sources: int = 1) -> set[str]:
         elif not isinstance(template, str) or not template:
             raise ValueError("Measured Torch requires a declared template")
         providers.add("torch")
+
+    def check_framework_factory(step: dict[str, Any], framework: str, factory_path: str) -> None:
+        _strict_json_safe({key: value for key, value in step.items() if key != "model"}, "neural factory controls")
+        lowered = _step_to_dsl(step)
+        metadata = lowered.get("metadata", {})
+        if (lowered.get("generators") or metadata.get("nirs4all_finetune_params") is not None
+                or contains_constructor_component(lowered)):
+            raise ValueError("Measured neural factories require concrete inert parameters")
+        params = decode_constructor_value(lowered["params"])
+
+        def fixed_option(value: Any) -> bool:
+            if isinstance(value, (tuple, list)):
+                return all(fixed_option(item) for item in value)
+            return type(value) in (type(None), bool, int, float, str)
+
+        for phase in ("FIT_CV", "REFIT"):
+            candidate = DagMLFrameworkEstimator(**params)
+            apply_model_training_controls(candidate, metadata, phase)
+            if (candidate.framework != framework or candidate.factory_path != factory_path or candidate.template_blob is not None):
+                raise ValueError("Measured neural training controls cannot replace the factory")
+            if (not all(fixed_option(option) for option in (candidate.factory_params or {}).values())
+                    or not isinstance(candidate.optimizer, str) or not candidate.optimizer.isidentifier()
+                    or candidate.loss is not None and (not isinstance(candidate.loss, str) or not candidate.loss.isidentifier())
+                    or candidate.metrics is not None and (
+                        not isinstance(candidate.metrics, (tuple, list))
+                        or any(not isinstance(metric, str) or not metric.isidentifier() for metric in candidate.metrics)
+                    )
+                    or any(value is not None for value in (candidate.compile_params, candidate.fit_params,
+                                                           candidate.early_stopping, candidate.reduce_lr_on_plateau_params))):
+                raise ValueError("Measured neural factories require inert model options and built-in training controls")
+        providers.add(framework)
 
     def measured_transform_instance(value: Any) -> Any:
         if not isinstance(value, type):
