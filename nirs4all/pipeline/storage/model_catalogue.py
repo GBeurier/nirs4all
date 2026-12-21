@@ -1,61 +1,94 @@
-"""Bounded, transactional model metadata reads owned by the workspace library."""
+"""Read the model catalogue from a pinned, read-only Core workspace."""
 
 from __future__ import annotations
 
 import json
-import sqlite3
 from pathlib import Path
 from typing import Any
 
-from nirs4all.pipeline.storage.store_queries import GET_CHAIN, build_chain_summary_query
-from nirs4all.pipeline.storage.store_schema import SCHEMA_VERSION
+from nirs4all.workspace.store import WorkspaceStore
 
 
-def read_model_catalogue(workspace_path: str | Path, *, max_models: int | None = None) -> list[dict[str, Any]]:
-    """Read chain summaries and metadata without opening a writable store.
+def _retained_replay(store: WorkspaceStore, chain: dict[str, Any]) -> dict[str, Any] | None:
+    digest = chain["fold_artifacts"].get("final")
+    if digest is None:
+        return None
 
-    One read-only transaction includes committed WAL data while another owner
-    uses the workspace. Unsupported schemas are refused without migrations,
-    model deserialization or array reconciliation. SQLite may maintain its
-    coordination files; persisted data is never written by this reader.
-    The existing chain-summary SQL remains the source of score meaning.
+    chain_id = chain["chain_id"]
+    rows = store.get_chain_predictions(chain_id, fold_id="final").to_dicts()
+    # Use the actual final test descriptor when it exists. Full-train
+    # experiments may also have an SDK display alias for that same row.
+    (terminal,) = [row for row in rows if row["partition"] == "test"] or [
+        row for row in rows if row["partition"] == "train"
+    ]
+    prediction = store.get_prediction(terminal["prediction_id"])
+    if prediction is None:
+        raise RuntimeError("Model catalogue final prediction is missing")
+    metadata = prediction["result_metadata"]
+    return {
+        "runtime": "python",
+        "artifact_scope": "full_training_refit",
+        "artifact_fingerprint": f"sha256:{digest}",
+        "cv_artifacts_available": False,
+        "target_names": metadata["dagml_projection"]["target_names"],
+        "selection": {
+            "prediction_id": prediction["prediction_id"],
+            "chain_id": chain_id,
+            "fold_id": "final",
+            "workspace_path": str(store.workspace_path),
+            "result_metadata": metadata,
+        },
+    }
+
+
+def read_model_catalogue(
+    workspace_path: str | Path, *, max_models: int | None = None,
+    expected_workspace_id: str | None = None, expected_revision: int | None = None,
+) -> list[dict[str, Any]]:
+    """Read linked native summaries and replay descriptors without hydrating a model.
 
     Args:
-        workspace_path: Workspace directory holding ``store.sqlite``.
-        max_models: Optional host-supplied bound on the number of chains; ``None``
-            reads every chain. A catalogue larger than the bound is refused, never truncated.
+        workspace_path: Existing Core project directory.
+        max_models: Optional positive host limit. A larger catalogue is refused
+            before reading individual replay descriptors.
+        expected_workspace_id: Optional workspace identity, paired with a revision.
+        expected_revision: Optional pinned revision, paired with a workspace identity.
 
     Returns:
-        One ``{"summary", "chain"}`` record per chain.
+        One record with a descriptive `summary` and `chain` per recorded
+        output. Only a retained Python REFIT carries a `chain["replay"]`
+        selection. Historical fitted-step records are unavailable.
     """
+    from nirs4all.workspace._project import project_pin
+
     if max_models is not None and (type(max_models) is not int or max_models < 1):
         raise ValueError("max_models must be a positive integer or None")
-    database = Path(workspace_path) / "store.sqlite"
-    if not database.is_file():
-        raise FileNotFoundError(f"WorkspaceStore database not found: {database}")
-    connection = sqlite3.connect(f"{database.resolve().as_uri()}?mode=ro", uri=True)
-    connection.row_factory = sqlite3.Row
-    try:
-        connection.execute("BEGIN")
-        version = connection.execute("PRAGMA user_version").fetchone()[0]
-        if version != SCHEMA_VERSION:
-            raise RuntimeError(f"Model catalogue requires WorkspaceStore schema {SCHEMA_VERSION}, got {version}")
-        query, params = build_chain_summary_query()
-        cursor = connection.execute(query, params)
-        rows = cursor.fetchall() if max_models is None else cursor.fetchmany(max_models + 1)
-        if max_models is not None and len(rows) > max_models:
+    project_pin(expected_workspace_id, expected_revision)
+    with WorkspaceStore.open_readonly(workspace_path) as store:
+        store.check_identity(expected_workspace_id, expected_revision)
+        summaries = store.query_chain_summaries().to_dicts()
+        if max_models is not None and len(summaries) > max_models:
             raise ValueError(f"Model catalogue exceeds the host bound of {max_models} models")
         result = []
-        for row in rows:
-            summary = dict(row)
-            raw_chain = connection.execute(GET_CHAIN, [summary["chain_id"]]).fetchone()
-            if raw_chain is None:
-                raise RuntimeError("Model catalogue chain is missing")
-            chain = dict(raw_chain)
-            for field in ("steps", "fold_artifacts", "shared_artifacts", "branch_path", "relation_replay_manifest"):
-                value = chain.get(field)
-                chain[field] = json.loads(value) if value is not None else None
-            result.append({"summary": summary, "chain": chain})
+        for summary in sorted(summaries, key=lambda row: row["chain_id"]):
+            chain = store.get_chain(summary["chain_id"])
+            pipeline = store.get_pipeline(summary["pipeline_id"])
+            run = store.get_run(summary["native_run_id"])
+            if chain is None or pipeline is None or run is None:
+                raise RuntimeError("Model catalogue chain is missing its native descriptor")
+            replay = _retained_replay(store, chain)
+            created_at = pipeline["created_at"]
+            branch_path = chain["branch_path"]
+            result.append({
+                "summary": {**summary, "created_at": created_at},
+                "chain": {
+                    **chain,
+                    "created_at": created_at,
+                    "branch_path": json.loads(branch_path) if branch_path is not None else None,
+                    "steps": None,
+                    "fold_strategy": "refit_only" if replay is not None else "score_only",
+                    "relation_replay_manifest": run["summary"].get("relation_replay_manifest"),
+                    "replay": replay,
+                },
+            })
         return result
-    finally:
-        connection.close()
