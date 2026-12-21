@@ -73,7 +73,7 @@ jobs:
       - name: Install published Core and Methods for mandatory portable, role and selector checks
         run: |
           export CARGO_TARGET_DIR="$RUNNER_TEMP/r-owner-build"
-          cargo install nirs4all --version '~0.10' --locked --debug --bin nirs4all-core-archive
+          cargo install nirs4all --version '~0.11' --locked --debug --bin nirs4all-core-archive
           cargo install dag-ml-cli --version '~0.13.0' --locked --debug
           echo "NIRS4ALL_DAGML_CLI=$(command -v dag-ml-cli)" >> "$GITHUB_ENV"
           echo "NIRS4ALL_REQUIRE_R_REPLAY=1" >> "$GITHUB_ENV"

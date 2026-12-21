@@ -18,6 +18,12 @@ nirs4all_native_workspace(path, operation, fields = list(), read_only = FALSE,
     to require the revision returned by a previous call. Omit it for
     \code{create} and \code{copy_sdk_v5}. On \code{revision_conflict},
     inspect the new revision before deciding whether to retry.
+    Use \code{append_prediction} with \code{prediction_id} and a
+    \code{prediction} list containing \code{schema_version = 1L} and
+    \code{points} as a list of rows. Optional \code{sample_labels} and
+    \code{target_names} are ordered lists of unique text labels.
+    \code{read_prediction} takes the same identifier and returns the
+    points and any intervals derived from the declared calibration.
     For append supply
     \code{run_id}, \code{recipe_id} and \code{artifact}, the path to a
     \code{nirs4all_native_multimodal_export} file. For backup supply

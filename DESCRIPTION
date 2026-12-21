@@ -39,7 +39,7 @@ Suggests: dagml (>= 0.13.0), dagmldata (>= 0.3.0), glmnet, mlr3,
     parsnip, pls, processx, R6, ranger, rpart, testthat, torch, xgboost
 Additional_repositories: https://gbeurier.r-universe.dev
 Encoding: UTF-8
-SystemRequirements: nirs4all-core-archive (>= 0.10.0) for portable execution,
+SystemRequirements: nirs4all-core-archive (>= 0.11.0) for portable execution,
     native workspace v1 and archive workflows. Native ZIP archive replay
     (POSIX) also requires dag-ml-cli (>= 0.13.0). Optional SDK snapshot
     access requires Python >= 3.11 with nirs4all-core >= 0.10.0 and the

@@ -30,7 +30,7 @@
     input <- file.path(directory, "input.json")
     payload <- if (inherits(record, "nirs4all_native_json")) as.character(record) else
       jsonlite::toJSON(record, auto_unbox = TRUE, null = "null", digits = I(17L), force = TRUE)
-    writeLines(payload, input)
+    writeLines(enc2utf8(payload), input, useBytes = TRUE)
     args <- c(args, "--input", input)
   }
   for (name in names(flags)) {
@@ -43,7 +43,7 @@
   if (!identical(status, 0L) || !file.exists(output))
     stop(paste(readLines(file.path(directory, "log"), warn = FALSE),
                collapse = "\n"), call. = FALSE)
-  native_json <- paste(readLines(output, warn = FALSE), collapse = "\n")
+  native_json <- paste(readLines(output, warn = FALSE, encoding = "UTF-8"), collapse = "\n")
   result <- jsonlite::fromJSON(native_json, simplifyVector = FALSE, bigint_as_char = TRUE)
   attr(result, "native_json") <- native_json
   result

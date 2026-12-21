@@ -26,7 +26,7 @@ declaration and all RDS refit files, or a previous import.}
 \item{expected_sha256}{Required lowercase SHA-256 from a trusted source.
 A digest supplied by an unknown sender cannot establish trust.}
 \item{workdir}{New directory to retain the extracted files for prediction.}
-\item{core_cli}{Path to the Core 0.10 archive executable.}
+\item{core_cli}{Path to the Core 0.11 archive executable.}
 }
 \details{
 The worker records the R version, platform, learner class and prediction method namespaces,

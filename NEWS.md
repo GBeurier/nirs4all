@@ -1,5 +1,10 @@
 # nirs4all 0.12.0
 
+- The native CLI now targets Core 0.11. Use `append_prediction` and
+  `read_prediction` for standalone regression predictions, including
+  host-declared split-conformal intervals. Native workflow and archive
+  responses preserve UTF-8 labels even in the C locale.
+
 - `nirs4all_from_formats()` requires the optional `nirs4allformats` and
   `nirs4allio` packages. Install both before converting spectral files or
   decoded Formats datasets. IO now validates and assembles the rectangular

@@ -47,4 +47,30 @@ if (identical(Sys.getenv("NIRS4ALL_TEST_NATIVE_WORKSPACE"), "1")) {
                 read_only = TRUE), silent = TRUE), "try-error"))
     message("PASS native workspace single requirement and read-only access")
   })
+
+  local({
+    locale <- Sys.getlocale("LC_CTYPE")
+    on.exit(Sys.setlocale("LC_CTYPE", locale))
+    stopifnot(identical(Sys.setlocale("LC_CTYPE", "C"), "C"))
+    root <- tempfile("workspace utf8 ")
+    on.exit(unlink(root, recursive = TRUE), add = TRUE)
+    sample_label <- "Th\u00e9 vert n\u00b0 12"
+    target <- "Temp\u00e9rature"
+    prediction <- list(
+      schema_version = 1L, target_names = list(target),
+      sample_labels = list(sample_label), points = list(list(12.5))
+    )
+    nirs4all_native_workspace(root, "create", list(project_id = "utf8"))
+    nirs4all_native_workspace(root, "append_prediction",
+                              list(prediction_id = "p1", prediction = prediction))
+    read <- nirs4all_native_workspace(root, "read_prediction",
+                                      list(prediction_id = "p1"), read_only = TRUE)
+    native_json <- attr(read, "native_json")
+    stopifnot(identical(read$result$prediction$sample_labels, list(sample_label)),
+              identical(read$result$prediction$target_names, list(target)),
+              identical(Encoding(native_json), "UTF-8"),
+              grepl(sample_label, native_json, fixed = TRUE, useBytes = TRUE),
+              grepl(target, native_json, fixed = TRUE, useBytes = TRUE))
+    message("PASS native workspace UTF-8 prediction labels under LC_CTYPE=C")
+  })
 }

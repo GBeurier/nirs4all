@@ -39,7 +39,7 @@
     stop(.nirs4all_n4a_condition(paste0(operation, " refused (", status, "): ", detail),
                                  operation, detail))
   }
-  native_json <- paste(readLines(output, warn = FALSE), collapse = "\n")
+  native_json <- paste(readLines(output, warn = FALSE, encoding = "UTF-8"), collapse = "\n")
   report <- jsonlite::fromJSON(native_json, simplifyVector = FALSE, bigint_as_char = TRUE)
   attr(report, "native_json") <- native_json
   report
