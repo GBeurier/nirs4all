@@ -75,9 +75,11 @@ fn describe(
     mut visit: impl FnMut(&Path, &str) -> Result<()>,
 ) -> Result<Value> {
     let db = Connection::open_with_flags(catalog, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
-    if db.query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))? != 1 {
-        return Err("unsupported_workspace_version".into());
-    }
+    let entries = if super::catalog_layout(&db)? == 1 {
+        super::SINGLE_ENTRY_TABLE
+    } else {
+        super::ENTRIES_TABLE
+    };
     // The catalog must enforce unique IDs and contain just the owner tables.
     // In particular, do not install triggers supplied by an archive.
     let journal: String = db.query_row("PRAGMA journal_mode", [], |row| row.get(0))?;
@@ -86,7 +88,7 @@ fn describe(
         .query_map([], |row| row.get::<_, String>(0))?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     if journal != "delete"
-        || schema != [super::ENTRIES_TABLE, super::WORKSPACE_TABLE]
+        || schema != [entries, super::WORKSPACE_TABLE]
         || db.query_row("SELECT count(*) FROM workspace", [], |row| {
             row.get::<_, i64>(0)
         })? != 1

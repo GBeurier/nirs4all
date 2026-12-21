@@ -23,10 +23,23 @@ use std::path::{Path, PathBuf};
 pub(crate) const SCHEMA: &str = "nirs4all.native-workspace.v1";
 const CATALOG: &str = "catalog.sqlite";
 const WORKSPACE_TABLE: &str = "CREATE TABLE workspace(id TEXT PRIMARY KEY, project TEXT NOT NULL)";
-const ENTRIES_TABLE: &str = "CREATE TABLE entries(
+const SINGLE_ENTRY_TABLE: &str = "CREATE TABLE entries(
             revision INTEGER PRIMARY KEY, id TEXT UNIQUE NOT NULL, kind TEXT NOT NULL,
             metadata TEXT NOT NULL
          )";
+// One public revision names one committed publication. A run and its
+// companion record have distinct kinds but become visible together.
+const ENTRIES_TABLE: &str = "CREATE TABLE entries(
+            revision INTEGER NOT NULL, id TEXT UNIQUE NOT NULL, kind TEXT NOT NULL,
+            metadata TEXT NOT NULL, PRIMARY KEY(revision, kind)
+         )";
+
+fn catalog_layout(db: &Connection) -> Result<i64> {
+    match db.query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))? {
+        version @ (1 | 2) => Ok(version),
+        _ => Err("unsupported_workspace_version".into()),
+    }
+}
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
 #[derive(Deserialize)]
@@ -292,7 +305,7 @@ fn create(root: &Path, project: &str, allow_existing_directory: bool) -> Result<
     };
     let stage = tempfile::tempdir_in(parent)?;
     let db = Connection::open(stage.path().join(CATALOG))?;
-    db.execute_batch("BEGIN; PRAGMA user_version=1;")?;
+    db.execute_batch("BEGIN; PRAGMA user_version=2;")?;
     db.execute_batch(WORKSPACE_TABLE)?;
     db.execute_batch(ENTRIES_TABLE)?;
     db.execute(
@@ -512,12 +525,15 @@ fn checked_revision(db: &Connection, expected: Option<i64>) -> Result<i64> {
 
 // Take the writer lock only after staging. A competing writer cannot advance
 // the catalog between the comparison and publication, even for a multi-row import.
-fn publication(db: &mut Connection, expected: Option<i64>) -> Result<rusqlite::Transaction<'_>> {
+fn publication(
+    db: &mut Connection,
+    expected: Option<i64>,
+) -> Result<(rusqlite::Transaction<'_>, i64)> {
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    if expected.is_some() {
-        checked_revision(&tx, expected)?;
-    }
-    Ok(tx)
+    let revision = checked_revision(&tx, expected)?
+        .checked_add(1)
+        .ok_or("revision_overflow")?;
+    Ok((tx, revision))
 }
 
 fn insert(
@@ -528,14 +544,15 @@ fn insert(
     expected: Option<i64>,
 ) -> Result<i64> {
     identifier(id)?;
-    let tx = publication(db, expected)?;
-    let revision = insert_entry(&tx, id, kind, metadata)?;
+    let (tx, next) = publication(db, expected)?;
+    let revision = insert_entry(&tx, next, id, kind, metadata)?;
     tx.commit()?;
     Ok(revision)
 }
 
 fn insert_entry(
     tx: &rusqlite::Transaction<'_>,
+    next: i64,
     id: &str,
     kind: &str,
     metadata: Value,
@@ -560,10 +577,10 @@ fn insert_entry(
         return Ok(revision);
     }
     tx.execute(
-        "INSERT INTO entries(id,kind,metadata) VALUES(?1,?2,?3)",
-        params![id, kind, metadata.to_string()],
+        "INSERT INTO entries(revision,id,kind,metadata) VALUES(?1,?2,?3,?4)",
+        params![next, id, kind, metadata.to_string()],
     )?;
-    Ok(tx.last_insert_rowid())
+    Ok(next)
 }
 
 // IO owns scientific content identity. The optional object digest protects
@@ -724,7 +741,7 @@ fn remove_run(
     expected: Option<i64>,
 ) -> Result<(i64, Value)> {
     let previous = expected.ok_or("revision_required")?;
-    let tx = publication(db, expected)?;
+    let (tx, revision) = publication(db, Some(previous))?;
     if !tx
         .prepare("SELECT 1 FROM workspace WHERE id=?1")?
         .exists([workspace_id])?
@@ -740,7 +757,6 @@ fn remove_run(
         ));
     }
     let entry = lookup(&tx, run_id, "run")?;
-    let revision = previous.checked_add(1).ok_or("revision_overflow")?;
     let mut receipt = json!({
         "run_id":run_id, "profile":entry["profile"], "sha256":reference(&entry)?,
         "removed_revision":revision
@@ -796,9 +812,7 @@ pub fn execute(root: &Path, request: &str, library: Option<&Path>) -> Result<Val
         OpenFlags::SQLITE_OPEN_READ_ONLY
     };
     let mut db = Connection::open_with_flags(root.join(CATALOG), flags)?;
-    if db.query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))? != 1 {
-        return Err("unsupported_workspace_version".into());
-    }
+    catalog_layout(&db)?;
     if !write {
         db.execute_batch("BEGIN")?;
     }
@@ -1045,8 +1059,8 @@ pub fn execute(root: &Path, request: &str, library: Option<&Path>) -> Result<Val
         QueryPredictions(query) => query.page(db, root, &id, revision)?,
         AppendRecord(record) => {
             let staged = record.stage(root)?;
-            let tx = publication(&mut db, expected)?;
-            let (committed, entry) = staged.insert(&tx)?;
+            let (tx, next) = publication(&mut db, expected)?;
+            let (committed, entry) = staged.insert(&tx, next)?;
             tx.commit()?;
             revision = committed;
             entry

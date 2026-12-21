@@ -243,13 +243,20 @@ references = [
 `import_experiment` and `import_host_experiment` also accept one complete
 record in `companion`. Its references must include the imported run and the
 SHA-256 of its `experiment.json`. Core publishes both entries in a single
-transaction and returns the companion summary and its revision. Failure to
+transaction. The new run and record share the next revision. The response
+includes the companion summary, and retrying an identical publication
+returns the original revision. Attaching a new record to an existing run
+uses the next revision. Failure to
 resolve any reference leaves neither new entry visible. Without a companion
 the result is null and the revision identifies the run entry.
 
-Use Core 0.11 or later for a project containing host records. Core 0.10
-refuses `list` and `backup` with `unsupported_entry` when it encounters a
-record. It cannot produce a complete backup of such a project.
+Use Core 0.11 or later for a new project or a project containing host
+records. The private catalog layout in new projects permits a run and a
+record at the same revision. Core 0.11 also reads and writes single entries
+in the original native catalog layout. It refuses joint publication there
+with `companion_requires_joint_publication_layout`. Opening a project never
+upgrades its layout. Core 0.10 refuses the new layout and cannot produce a
+complete backup of a project containing records.
 
 ### Store standalone regression predictions
 

@@ -533,7 +533,7 @@ def test_unknown_run_profile_never_exports_an_incomplete_backup(tmp_path):
     future = {"profile": "future.v1", "run_id": "unavailable", "sha256": "a" * 64}
     with sqlite3.connect(root / "catalog.sqlite") as db:
         db.execute(
-            "INSERT INTO entries(id,kind,metadata) VALUES('unavailable','run',?)",
+            "INSERT INTO entries(revision,id,kind,metadata) VALUES(1,'unavailable','run',?)",
             [json.dumps(future)],
         )
     db.close()
@@ -543,6 +543,27 @@ def test_unknown_run_profile_never_exports_an_incomplete_backup(tmp_path):
     with pytest.raises(RuntimeError, match="unsupported_run_profile"):
         native_workspace(root, "backup", destination=str(tmp_path / "saved"))
     assert not (tmp_path / "saved").exists()
+
+
+def test_single_entry_catalog_keeps_its_layout_and_refuses_companions(tmp_path):
+    root = tmp_path / "single"
+    native_workspace(root, "create", project_id="single")
+    # Private catalog layout shipped by Core 0.10.0. No automatic rewrites.
+    with sqlite3.connect(root / "catalog.sqlite") as db:
+        db.executescript("""DROP TABLE entries;
+            PRAGMA user_version=1;
+            CREATE TABLE entries(
+            revision INTEGER PRIMARY KEY, id TEXT UNIQUE NOT NULL, kind TEXT NOT NULL,
+            metadata TEXT NOT NULL
+         );""")
+    db.close()
+    record = {"profile": "trial.v1", "record_id": "trial", "fingerprint": "a", "payload_json": "{}"}
+    assert native_workspace(root, "append_record", **record)["revision"] == 1
+    before = (root / "catalog.sqlite").read_bytes()
+    with pytest.raises(RuntimeError, match="companion_requires_joint_publication_layout"):
+        native_workspace(root, "import_experiment", artifact=str(tmp_path / "absent"), companion=record)
+    native_workspace(root, "pack", read_only=True, destination=str(tmp_path / "saved.n4w"))
+    assert (root / "catalog.sqlite").read_bytes() == before
 
 
 def test_companion_identity_conflict_rolls_back_new_run(tmp_path):
@@ -582,15 +603,24 @@ def test_companion_identity_conflict_rolls_back_new_run(tmp_path):
             assert native_workspace(root, "list")["revision"] == 0
             committed = native_workspace(root, "import_experiment", expected_revision=0, **request)
             before = native_workspace(root, "list")
-            assert before["revision"] == 2
+            assert committed["revision"] == before["revision"] == 1
             assert before["result"]["records"] == [committed["result"]]
             assert committed["result"]["references"] == companion["references"]
             assert native_workspace(root, "import_experiment", **request) == committed
             assert native_workspace(root, "list") == before
+            # Adding a companion later is a new transaction, even if the
+            # identical experiment is already present and keeps its revision.
+            second = tmp_path / "existing"
+            native_workspace(second, "create", project_id="existing")
+            native_workspace(second, "import_experiment", artifact=str(artifact))
+            second_commit = native_workspace(second, "import_experiment", expected_revision=1, **request)
+            assert second_commit["revision"] == 2
+            assert native_workspace(second, "import_experiment", **request) == second_commit
+            assert native_workspace(second, "list")["result"] == before["result"]
         else:
             with pytest.raises(RuntimeError, match="revision_conflict"):
                 native_workspace(
-                    root, "import_experiment", expected_revision=1, **request
+                    root, "import_experiment", expected_revision=0, **request
                 )
             with pytest.raises(RuntimeError, match="identity_conflict"):
                 native_workspace(root, "import_experiment", **request)
@@ -602,6 +632,7 @@ def test_companion_identity_conflict_rolls_back_new_run(tmp_path):
     native_workspace(root, "remove_run", workspace_id=before["workspace_id"],
                      run_id=entry["run_id"], expected_revision=before["revision"])
     after = native_workspace(root, "list")
+    assert after["revision"] == 2
     assert after["result"]["removed_runs"][0]["sha256"] == entry["sha256"]
     assert after["result"]["records"] == before["result"]["records"]
     with pytest.raises(RuntimeError, match="unknown_entry"):

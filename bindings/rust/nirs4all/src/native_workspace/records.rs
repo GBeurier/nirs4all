@@ -40,7 +40,7 @@ pub(super) struct Staged {
 impl Staged {
     /// Validate dependencies against the same transaction that publishes the
     /// record. A companion may refer to a run just inserted by that transaction.
-    pub(super) fn insert(self, tx: &rusqlite::Transaction<'_>) -> Result<(i64, Value)> {
+    pub(super) fn insert(self, tx: &rusqlite::Transaction<'_>, next: i64) -> Result<(i64, Value)> {
         for dependency in self.references {
             let (entry, expected) = match dependency {
                 Reference::Run { run_id, sha256 } => {
@@ -63,7 +63,7 @@ impl Staged {
                 return Err("record_reference_mismatch".into());
             }
         }
-        let revision = super::insert_entry(tx, &self.key, "record", self.entry.clone())?;
+        let revision = super::insert_entry(tx, next, &self.key, "record", self.entry.clone())?;
         Ok((revision, self.entry))
     }
 }

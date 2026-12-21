@@ -109,6 +109,9 @@ pub(super) fn import(
     host: bool,
     expected: Option<i64>,
 ) -> Result<(i64, Value)> {
+    if companion.is_some() && super::catalog_layout(db)? == 1 {
+        return Err("companion_requires_joint_publication_layout".into());
+    }
     regular_file(&source.join(INDEX))?;
     let index = fs::read(source.join(INDEX))?;
     let declared: Value = serde_json::from_slice(&index)?;
@@ -165,7 +168,7 @@ pub(super) fn import(
     let companion = companion
         .map(|record| record.stage_companion(root, &verified.run_id, &index_hash))
         .transpose()?;
-    let tx = super::publication(db, expected)?;
+    let (tx, next) = super::publication(db, expected)?;
     // Both indexes have passed the owner reader. Admit exactly one complementary
     // retention choice, only for the same byte-identical result triple and view.
     let entry = catalog_entry(&verified, &index_hash, inventory, refit);
@@ -176,9 +179,9 @@ pub(super) fn import(
     } else {
         (verified.run_id.clone(), "run")
     };
-    let revision = insert_entry(&tx, &key, kind, entry)?;
+    let revision = insert_entry(&tx, next, &key, kind, entry)?;
     let result = match companion {
-        Some(staged) => staged.insert(&tx)?,
+        Some(staged) => staged.insert(&tx, next)?,
         None => (revision, Value::Null),
     };
     tx.commit()?;
