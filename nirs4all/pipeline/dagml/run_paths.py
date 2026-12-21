@@ -13,7 +13,7 @@ import copy
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 
 import numpy as np
 from sklearn.base import BaseEstimator, RegressorMixin, TransformerMixin
@@ -38,6 +38,9 @@ from .methods_lane import HOST_CALLBACK_LANE, lane_record, merge_lane_records, r
 from .resolver import ordered_fold_children
 from .result import _frames_by_variant, _native_variant_config_map, _project_operator_sweep, _scores_to_run_result
 from .steps import _apply_model_params, _apply_plain_model_params, _assert_supported_operators, _is_split_step, _model_name, _split_pipeline, _supported_body_steps
+
+if TYPE_CHECKING:
+    from nirs4all.pipeline.config.pipeline_config import PipelineConfigs
 
 _operator_is_stateless = TransformerMixinController._is_stateless
 
@@ -914,14 +917,14 @@ def _run_source_concat_merge(
 
 
 def _run_repetition(
-    pipeline: list[Any], spectro: Any, dataset_arg: str, cli: str, venv_python: str, run_dir: Path,
+    pipeline: list[Any] | PipelineConfigs, spectro: Any, dataset_arg: str, cli: str, venv_python: str, run_dir: Path,
     metric: str, task_type: str, dataset_pickle: str | None = None, config_name: str = "",
     random_state: int | None = None, refit: bool = True, variant_config_names: list[str] | None = None,
 ) -> RunResult:
     """Keep observations grouped throughout CV and select on the raw observation grain."""
     from .steps import _expand_operator_generators
 
-    variants = _expand_operator_generators(pipeline)
+    variants = _expand_operator_generators(pipeline, random_state=random_state)
     result = _run_operator_variants(
         variants, spectro, dataset_arg, cli, venv_python, run_dir, metric, task_type,
         config_name, variant_config_names or [], "classif" in task_type, grouped=True,
@@ -1172,7 +1175,7 @@ def _reshape_for_rep_fusion(rep_step: dict[str, Any], spectro: Any) -> None:
 
 
 def _run_rep_fusion(
-    pipeline: list[Any],
+    pipeline: list[Any] | PipelineConfigs,
     rep_step: dict[str, Any],
     spectro: Any,
     dataset_arg: str,
@@ -1193,8 +1196,10 @@ def _run_rep_fusion(
     from .in_process_runner import _dagml_extension_loads, in_process_enabled
     from .steps import _expand_operator_generators
 
-    body = [step for step in pipeline if not _is_rep_fusion_step(step)]
-    variants = _expand_operator_generators(body)
+    variants = [
+        [step for step in variant if not _is_rep_fusion_step(step)]
+        for variant in _expand_operator_generators(pipeline, random_state=random_state)
+    ]
     reshaped = copy.deepcopy(spectro)
     _reshape_for_rep_fusion(rep_step, reshaped)
     dataset_pickle = None

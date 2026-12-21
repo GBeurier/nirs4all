@@ -8,9 +8,12 @@ concrete pipelines — the step-shaping helpers the run paths share.
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from .errors import DagMlUnsupported
+
+if TYPE_CHECKING:
+    from nirs4all.pipeline.config.pipeline_config import PipelineConfigs
 
 
 @dataclass(frozen=True)
@@ -512,66 +515,22 @@ def _contains_serialized_component(value: Any) -> bool:
     return False
 
 
-# Step keywords whose value is the operator a top-level param-keyed sweep targets (mirrors the
-# generator core's ``_OPERATOR_WRAPPER_KEYS``). When the step carries a top-level generator keyword
-# (``_range_``/``_grid_``/…) over such an operator, the operator must be a ``{"class": …}`` dict for
-# ``expand_spec``'s ``_normalize_param_sweep``/``_normalize_param_grid`` to expand it.
-_OPERATOR_WRAPPER_KEYS = ("model", "y_processing")
+def _expand_operator_generators(
+    pipeline: list[Any] | PipelineConfigs, *, random_state: int | None = None,
+) -> list[list[Any]]:
+    """Materialize the same ordered configurations used for labels and selection."""
+    from nirs4all.pipeline.config.component_serialization import deserialize_component
+    from nirs4all.pipeline.config.pipeline_config import PipelineConfigs
 
-
-def _wrap_param_keyed_operator(step: Any) -> Any:
-    """Wrap a bare-string operator into a ``{"class": …}`` dict for a top-level param-keyed sweep.
-
-    The canonical generator dialect places the generator keyword at the TOP level of the step dict
-    beside ``param`` (the attribute) and ``model`` (the operator), e.g.
-    ``{"_range_": [5, 25, 5], "param": "n_components", "model": PLSRegression}``. After
-    ``serialize_component`` the operator is a bare string (``"sklearn…PLSRegression"``), but
-    ``expand_spec``'s sweep/grid normalizers only fire on a ``{"class": …}`` dict (or a top-level
-    ``class`` key) — a bare string is left unexpanded (1 variant), then ``clone`` crashes on the
-    class. Wrapping the string in ``{"class": …}`` routes the sweep through the same nested-form
-    expansion the list-form already uses. Steps without a top-level generator are returned unchanged.
-    """
-    from nirs4all.pipeline.config._generator.keywords import GENERATION_KEYWORDS
-
-    if not isinstance(step, dict) or not (GENERATION_KEYWORDS & set(step)):
-        return step
-    wrapped = dict(step)
-    for opkw in _OPERATOR_WRAPPER_KEYS:
-        operator = wrapped.get(opkw)
-        if isinstance(operator, str):
-            wrapped[opkw] = {"class": operator}
-    return wrapped
-
-
-def _expand_operator_generators(pipeline: list[Any]) -> list[list[Any]]:
-    """Expand operator-level generators into concrete, flat pipelines of live operator instances.
-
-    Mirrors nirs4all's production expansion (``PipelineConfigs``): ``serialize_component`` the
-    pipeline to its canonical form FIRST so a bare-class/instance operator and the param-keyed sweep
-    dialect (``_range_``/``_log_range_``/``_grid_``/``_zip_``/``_sample_`` beside ``param``/``model``)
-    normalize and expand identically to legacy; then ``deserialize_component`` each variant back to
-    live instances and flatten any nested sub-pipeline lists (``_cartesian_``/``_or_``+``pick``). The
-    result is what ``_run_concrete`` expects — a flat ``[transform…, splitter, model]`` list with no
-    nested lists and no bare classes — so the bridge lowers it cleanly instead of crashing on a
-    ``clone(<class>)`` or a ``builtins.list`` intermediate step.
-
-    A generator-free pipeline made of live operators is returned unchanged (one variant of the original
-    live operators). A generator-free pipeline that still carries serialized ``{"class": ...}`` or
-    class-path string refs is deserialized once so Studio/editor canonical payloads reach the same live
-    splitter/model shape as direct Python callers.
-    """
-    from nirs4all.pipeline.config._generator.keywords import has_nested_generator_keywords
-    from nirs4all.pipeline.config.component_serialization import deserialize_component, serialize_component
-    from nirs4all.pipeline.config.generator import expand_spec
-
-    if not has_nested_generator_keywords(pipeline):
-        if _contains_serialized_component(pipeline):
-            return [_flatten_steps(deserialize_component(pipeline))]
+    if isinstance(pipeline, PipelineConfigs):
+        configs = pipeline
+    elif PipelineConfigs._has_gen_keys(pipeline):
+        configs = PipelineConfigs(pipeline, random_state=random_state)
+    elif _contains_serialized_component(pipeline):
+        return [_flatten_steps(deserialize_component(pipeline))]
+    else:
         return [pipeline]
-
-    serialized = serialize_component(pipeline)
-    normalized = [_wrap_param_keyed_operator(step) for step in serialized]
-    return [_flatten_steps(deserialize_component(variant)) for variant in expand_spec(normalized)]
+    return [_flatten_steps(deserialize_component(steps)) for steps in configs.steps]
 
 
 def _model_name(steps: list[Any]) -> str:

@@ -253,8 +253,8 @@ def run_dagml_public(pipeline: Any, dataset: Any, **options: Any) -> RunResult:
         if isinstance(runtime_steps, list) and (has_residual_choices or (
             PipelineConfigs._has_gen_keys(runtime_steps) and not any(_is_split_step(step) for step in runtime_steps)
         )):
-            variants = expand_full_train_variants(runtime_steps, name=pipeline_name)
-        if has_residual_choices or len(variants) > 1:
+            variants = expand_full_train_variants(runtime_steps, name=pipeline_name, random_state=options.get("random_state"))
+        if variants:
             pipeline_entries.extend((steps, pipeline_name, variant_name) for steps, variant_name in variants)
         else:
             pipeline_entries.append((single_pipeline, pipeline_name, None))
@@ -273,7 +273,10 @@ def run_dagml_public(pipeline: Any, dataset: Any, **options: Any) -> RunResult:
         if dispatches:
             observer.plan_dispatches(dispatches * len(datasets))
     if len(pipeline_entries) == len(datasets) == 1 and not residual_choice_campaign:
-        return run_child(pipelines[0], datasets[0], options)
+        entry, _, resolved_name = pipeline_entries[0]
+        if resolved_name is not None:
+            options = {**options, "resolved_config_name": resolved_name}
+        return run_child(entry, datasets[0], options)
     if not pipelines or not datasets:
         raise ValueError("A batch requires at least one pipeline and one dataset")
     results: list[RunResult] = []

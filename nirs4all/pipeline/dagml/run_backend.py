@@ -717,39 +717,7 @@ def _attach_export_spec(result: RunResult, pipeline: Any, dataset: Any, name: st
 
 
 def _derive_config_name(pipeline: Any, name: str) -> str:
-    """Derive the canonical legacy ``config_name`` for a genuinely-CONCRETE pipeline (else ``""``).
-
-    Legacy does NOT use the raw ``name`` as ``config_name`` — :class:`PipelineConfigs` derives it as
-    ``"{label}_{display_hash}"`` per expanded variant, where ``label`` is the per-pipeline name
-    ``run()`` builds (``"{name}_p0"`` for a named single pipeline, the literal ``"config"`` when the
-    name is empty) and ``display_hash`` is the 8-char hash of the SERIALIZED expanded steps. We REUSE
-    that exact mechanism (no hand-rolled hash) by constructing a ``PipelineConfigs`` from the pipeline +
-    the same ``"{name}_p0"`` label and reading its canonical ``.names[0]``. The refit ``_refit`` suffix
-    is applied downstream in :func:`~nirs4all.pipeline.dagml.result._scores_to_run_result` (the standalone
-    refit rows), matching legacy ``"{cv_config_name}_refit"``.
-
-    SCOPE — a genuinely-single CONCRETE pipeline only (NO generator of ANY kind). A GENERATOR / SWEEP
-    pipeline yields a WINNER-ONLY projection on the dag-ml backend and is NOT cleanly variant-mappable
-    (dag-ml's native generation / the Python ``_expand_*`` path normalize + order variants differently
-    from ``PipelineConfigs.expand_spec_with_choices``, and the per-variant display hash diverges), so it
-    returns ``""`` rather than ship a wrong ``config_name`` (per-variant generator config_names are the
-    sweep work, #55).
-
-    Generator detection is ROUTING-ALIGNED, not based on ``PipelineConfigs.expansion_count``:
-    ``expansion_count`` MISSES a native sibling-param sweep — ``{"model": M(), "p": {"_range_"/"_grid_":
-    …}}`` routes to ``_run_native_generation`` / the ``_expand_operator_generators`` path, yet
-    ``PipelineConfigs`` does not always expand the sibling-param into >1 variant (e.g. ``_grid_`` keeps
-    ``expansion_count == 1``), so gating on it would emit the WRONG single ``"{name}_p0_{template_hash}"``
-    for a sweep. Instead we blank when EITHER the dag-ml router classifies a generator
-    (:func:`~nirs4all.pipeline.dagml.detect._generation_kind` != ``"none"`` — covers the native
-    ``param_model`` sweep) OR any generator keyword is present anywhere
-    (:func:`~nirs4all.pipeline.config._generator.keywords.has_nested_generator_keywords` — covers
-    ``_or_`` / ``_range_`` / ``_grid_`` / ``_cartesian_`` / param-keyed and the operator-expand path).
-    Only a pipeline both routers call generator-free derives a real name.
-
-    Any derivation failure (an exotic pipeline form ``PipelineConfigs`` rejects) also returns ``""`` so a
-    label is dropped rather than wrong.
-    """
+    """Derive a single display label only for a concrete pipeline."""
     try:
         from nirs4all.pipeline.config._generator.keywords import has_nested_generator_keywords
         from nirs4all.pipeline.config.pipeline_config import PipelineConfigs
@@ -778,76 +746,39 @@ def _derive_config_name(pipeline: Any, name: str) -> str:
 
 
 def _derive_variant_config_names(pipeline: Any, name: str) -> list[str]:
-    """Derive the ORDERED legacy per-variant ``config_name``s for a SWEEP pipeline (#55), else ``[]``.
+    """Return labels in the order of the generated steps."""
+    from nirs4all.pipeline.config.pipeline_config import PipelineConfigs
 
-    For a generator / sweep, legacy assigns each EXPANDED variant its own ``"{label}_{display_hash}"``
-    (``label`` = ``"config"`` unnamed / ``"{name}_p0"`` named), in :class:`PipelineConfigs` expand order.
-    We REUSE that exact mechanism (no hand-rolled hash) — ``PipelineConfigs(steps).names`` IS that ordered
-    list. The per-variant projection (:func:`~nirs4all.pipeline.dagml.result._scores_to_run_result`) maps
-    these onto the CV variants positionally (the winner takes index 0 + the ``"_refit"`` suffix on its
-    refit rows), so a sweep carries the legacy SET + count of config names with a legacy-correct winner
-    label. Returns ``[]`` for a non-generator pipeline (the single path uses :func:`_derive_config_name`)
-    or any underivable form, so the projection falls back to the blank ``config_name`` rather than guess.
-    """
-    try:
-        from nirs4all.pipeline.config.pipeline_config import PipelineConfigs
-
-        if isinstance(pipeline, PipelineConfigs):
-            return list(pipeline.names)  # a pre-built PipelineConfigs already carries its per-variant names.
-        steps = PipelineConfigs._load_steps(pipeline)  # noqa: SLF001 - reuse the exact legacy step-loading.
-        label = "" if name == "" else f"{name}_p0"  # "" → the literal "config" prefix (unnamed legacy default).
-        configs = PipelineConfigs(steps, name=label)
-        if configs.expansion_count <= 1:
-            return []  # not a multi-variant sweep — the single derived config_name path applies.
-        return list(configs.names)
-    except Exception:  # noqa: BLE001 - an underivable pipeline drops the labels rather than emit wrong ones.
-        return []
+    if isinstance(pipeline, PipelineConfigs):
+        return list(pipeline.names)
+    configs = PipelineConfigs(pipeline, name=f"{name}_p0" if name else "")
+    return list(configs.names) if configs.expansion_count > 1 else []
 
 
 def _native_param_variant_model_params(pipeline: Any, name: str) -> list[dict[str, Any]]:
-    """The per-variant MODEL ``params`` dicts aligned 1:1 with :func:`_derive_variant_config_names`.
+    """Match native winners to the parameters of the already labelled variants."""
+    from nirs4all.pipeline.config.pipeline_config import PipelineConfigs
 
-    For a NON-degenerate model param sweep (``_grid_``), legacy expands EACH grid variant into its own
-    concrete model with that variant's specific params and selects the TRUE CV-best — so the winner's
-    ``config_name`` is the WINNING variant's name, NOT ``names[0]``. The native dag-ml run likewise refits
-    the true CV-best but emits an OPAQUE variant hash with no params in the reports, so the host recovers
-    the winning variant by CONTENT: it matches the winner's refit model params against THIS ordered list
-    of per-variant model params (the same :class:`PipelineConfigs` expansion ``_derive_variant_config_names``
-    reads ``.names`` from, so element ``i`` is variant ``names[i]``'s model params).
+    from .steps import _RESERVED_STEP_KEYS
 
-    Each entry combines the variant's serialized model ``params`` with non-reserved sibling parameters (``{"class", "params"}`` form —
-    :func:`~nirs4all.pipeline.config.component_serialization.serialize_component` is what ``PipelineConfigs``
-    stores), so a content match is an exact swept-param-value comparison. Returns ``[]`` for a non-sweep
-    pipeline or any underivable form (the caller then falls back to the positional ``names[0]`` pairing).
-    """
-    try:
-        from nirs4all.pipeline.config.pipeline_config import PipelineConfigs
-
-        from .steps import _RESERVED_STEP_KEYS
-
-        if isinstance(pipeline, PipelineConfigs):
-            configs = pipeline
-        else:
-            steps = PipelineConfigs._load_steps(pipeline)  # noqa: SLF001 - reuse the exact legacy step-loading.
-            label = "" if name == "" else f"{name}_p0"
-            configs = PipelineConfigs(steps, name=label)
-        if configs.expansion_count <= 1:
-            return []
-        params_per_variant: list[dict[str, Any]] = []
-        for variant_steps in configs.steps:
-            model_params: dict[str, Any] = {}
-            for step in variant_steps:
-                if isinstance(step, dict) and "model" in step:
-                    model = step["model"]
-                    # PipelineConfigs stores the expanded model as the serialized {"class", "params"} dict.
-                    model_params = dict(model["params"]) if isinstance(model, dict) and isinstance(model.get("params"), dict) else (model.get_params() if hasattr(model, "get_params") else {})
-                    # Expanded sibling sweeps override the model's serialized defaults.
-                    model_params.update({key: value for key, value in step.items() if key not in _RESERVED_STEP_KEYS})
-                    break
-            params_per_variant.append(model_params)
-        return params_per_variant
-    except Exception:  # noqa: BLE001 - an underivable pipeline drops the param recovery (positional fallback).
+    configs = pipeline if isinstance(pipeline, PipelineConfigs) else PipelineConfigs(pipeline, name=f"{name}_p0" if name else "")
+    if configs.expansion_count <= 1:
         return []
+    params_per_variant: list[dict[str, Any]] = []
+    for steps in configs.steps:
+        params: dict[str, Any] = {}
+        for step in steps:
+            if isinstance(step, dict) and "model" in step:
+                model = step["model"]
+                if isinstance(model, dict) and isinstance(model.get("params"), dict):
+                    params.update(model["params"])
+                elif hasattr(model, "get_params"):
+                    params.update(model.get_params())
+                # Expanded sibling sweeps override the model's serialized defaults.
+                params.update({key: value for key, value in step.items() if key not in _RESERVED_STEP_KEYS})
+                break
+        params_per_variant.append(params)
+    return params_per_variant
 
 
 def _can_unwrap_preprocessing_step(step: Any) -> bool:
@@ -1085,20 +1016,6 @@ def _dispatch_run(
             f"engine='dag-ml' rejected invalid train_params/refit_params declarations: {exc}"
         ) from exc
     config_name = resolved_config_name if resolved_config_name is not None else _derive_config_name(pipeline, name)
-    # The ordered legacy per-variant config names for a SWEEP (empty for a single concrete pipeline). The
-    # native-generation and operator-expand paths below project EVERY variant's CV rows (legacy
-    # num_predictions parity), labeling them with these (the winner takes index 0 + the "_refit" suffix).
-    variant_config_names = _derive_variant_config_names(pipeline, name)
-    from .progress import execution_progress
-
-    observer = execution_progress()
-    if observer is not None:
-        observer.configure(len(variant_config_names) or 1, spectro.name)
-    # The per-variant MODEL params aligned 1:1 with `variant_config_names` — the native param-sweep path
-    # matches the winner's refit model params against these to recover the WINNING variant's config_name
-    # (a non-degenerate `_grid_` selects the true CV-best, not index 0). Empty for a non-sweep pipeline.
-    variant_model_params = _native_param_variant_model_params(pipeline, name)
-
     from .host_finetune import attach_host_finetune_splitter
 
     pipeline = attach_host_finetune_splitter(pipeline)
@@ -1141,15 +1058,29 @@ def _dispatch_run(
 
     # Lower supported step-local NA replacement to a preceding native transform,
     # then unwrap equivalent `{"preprocessing": op}` wrappers before dispatch.
-    # Other unproven wrappers stay as dicts and still fall back loudly. `config_name` / `variant_config_names`
-    # / `variant_model_params` were derived from the ORIGINAL pipeline above, so the dag-ml RunResult keeps
-    # the legacy-matching name; `_attach_export_spec` likewise sees the original.
     pipeline = _strip_chart_steps(list(pipeline))
     from .public_normalization import normalize_model_steps
 
     pipeline = normalize_model_steps(pipeline)
     pipeline = _lower_step_na_replacement(list(pipeline))
     pipeline = _unwrap_preprocessing_steps(list(pipeline))
+
+    from nirs4all.pipeline.config.pipeline_config import PipelineConfigs
+
+    from .progress import execution_progress
+
+    # Anonymous draws must also be shared. Repeating an expansion with the same
+    # options would draw new entropy and label different models than we train.
+    configurations = None
+    variant_config_names: list[str] = []
+    if PipelineConfigs._has_gen_keys(pipeline):
+        configurations = PipelineConfigs(pipeline, name=f"{name}_p0" if name else "", random_state=random_state)
+        variant_config_names = _derive_variant_config_names(configurations, name)
+        if configurations.expansion_count == 1 and resolved_config_name is None:
+            config_name = configurations.names[0]
+    observer = execution_progress()
+    if observer is not None:
+        observer.configure(len(variant_config_names) or 1, spectro.name)
     if getattr(spectro, "_generated_view_store", None) is not None:
         from .generated_views import qualified_generated_by_source_pipeline, qualified_generated_model_pipeline
 
@@ -1379,7 +1310,7 @@ def _dispatch_run(
                 raise DagMlUnsupported("generator before sample augmentation requires finite operator choices")
             if not any(_is_split_step(step) for step in pipeline):
                 raise DagMlUnsupported("generator before sample augmentation requires a cross-validator")
-            variants = _expand_operator_generators(list(pipeline))
+            variants = _expand_operator_generators(configurations or list(pipeline))
             captures: list[dict[str, Any]] = []
             for index, variant in enumerate(variants):
                 capture: dict[str, Any] = {}
@@ -1437,7 +1368,7 @@ def _dispatch_run(
     # (returns None) and falls through to the bridge's fail-loud path naming #31.
     if detected_rep_fusion is not None:
         return _run_rep_fusion(
-            list(pipeline),
+            configurations or list(pipeline),
             detected_rep_fusion,
             spectro,
             dataset_arg,
@@ -1488,7 +1419,7 @@ def _dispatch_run(
                 base_dir / "augment", metric, task_type, config_name=config_name, random_state=random_state, refit=refit,
             )
         return _run_repetition(
-            list(pipeline), spectro, dataset_arg, cli, venv_python or sys.executable, base_dir / "repetition", metric, task_type, dataset_pickle=host_pickle, config_name=config_name, random_state=random_state, refit=refit,
+            configurations or list(pipeline), spectro, dataset_arg, cli, venv_python or sys.executable, base_dir / "repetition", metric, task_type, dataset_pickle=host_pickle, config_name=config_name, random_state=random_state, refit=refit,
             variant_config_names=variant_config_names,
         )
 
@@ -1765,7 +1696,8 @@ def _dispatch_run(
     # in Python on the full CV train pool to get the excluded sample ints, then choose the CV universe
     # per the `keep_in_oof` mode. `cv_pool` is the sample-int universe the splitter runs over;
     # `excluded` is non-empty only in the opt-in (keep_in_oof=True) leakage-pure mode.
-    pipeline, cv_pool, excluded = _resolve_exclude(list(pipeline), spectro)
+    before_filters = list(pipeline)
+    pipeline, cv_pool, excluded = _resolve_exclude(before_filters, spectro)
     # Consume handled `tag` steps AFTER the CV universe is known: tags fit on that train pool and are
     # emitted onto relations, but do not remove samples from the splitter/model pool.
     pipeline, tags_by_sample = _resolve_tags(list(pipeline), spectro, cv_pool)
@@ -1790,7 +1722,7 @@ def _dispatch_run(
             dataset_pickle=host_pickle,
             config_name=config_name,
             variant_config_names=variant_config_names,
-            variant_model_params=variant_model_params,
+            variant_model_params=_native_param_variant_model_params(configurations, name) if configurations is not None else [],
             random_state=random_state,
             refit=refit,
             refit_top_k=refit_top_k,
@@ -1860,8 +1792,14 @@ def _dispatch_run(
     if refit_top_k > 1:
         raise DagMlUnsupported("refit top_k>1 requires a natively lowered operator sweep")
 
+    variants = _expand_operator_generators(configurations or list(pipeline))
+    if configurations is not None and len(before_filters) != len(pipeline):
+        from .detect import _is_exclude_step
+        from .steps import _taggers_from_step
+
+        variants = [[step for step in variant if not _is_exclude_step(step) and _taggers_from_step(step) is None] for variant in variants]
     return _run_operator_variants(
-        _expand_operator_generators(list(pipeline)), spectro, dataset_arg, cli, venv_python or sys.executable,
+        variants, spectro, dataset_arg, cli, venv_python or sys.executable,
         base_dir, metric, task_type, config_name, variant_config_names or [], is_classification,
         cv_pool=cv_pool, excluded=excluded, tags_by_sample=tags_by_sample,
         dataset_pickle=host_pickle, random_state=random_state, refit=refit,
