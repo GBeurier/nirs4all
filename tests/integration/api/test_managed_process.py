@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import sys
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -113,6 +114,15 @@ def test_managed_training_backup_and_replay(tmp_path: Path, stack: bool) -> None
         if node in values:
             expected = Ridge(alpha=alpha).fit(data.sources["nir"].values, data.y).predict(fresh.sources["nir"].values)
             np.testing.assert_allclose(values[node], expected.ravel(), rtol=0, atol=1e-10)
+    if stack and sys.platform == "linux" and sys.byteorder == "little":
+        mapped = tmp_path / "mapped"
+        predicted = cold.predict(backup, workdir=mapped, transport="sealed_memfd_v1", **fields)
+        assert predicted["outputs"] == loaded["outputs"]
+        log = (mapped / "r/role/lifecycle.jsonl").read_text().splitlines()
+        predictions = {event["node_id"]: event for event in map(json.loads, log) if event["operation"] == "PREDICT"}
+        assert predictions.keys() == {R_NODE, META}
+        assert predictions[R_NODE]["transport"]["copied_bytes"] == 0
+        assert "transport" not in predictions[META]
 
 
 @pytest.mark.parametrize("streaming", [

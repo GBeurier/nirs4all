@@ -13,11 +13,11 @@ import shlex
 import signal
 import subprocess
 import time
-from contextlib import suppress
+from contextlib import AbstractContextManager, nullcontext, suppress
 from copy import deepcopy
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any, Literal
 
 import dag_ml
 import numpy as np
@@ -41,6 +41,9 @@ from .methods_multimodal import (
 from .methods_process import _check_data
 from .raw_replay_lowerer import _source_outcome_fingerprint
 from .worker_environment import controlled_environment, controlled_python
+
+if TYPE_CHECKING:
+    from nirs4all_core.shared_signal import PublishedSignal
 
 Document = dict[str, Any]
 R_CONTROLLER = "controller:methods.r.regression"
@@ -121,7 +124,8 @@ def prepare_mixed_regression(
     campaign["metadata"]["external_test_cohort_fingerprint"] = envelope.get("predict_cohort", {}).get("cohort_fingerprint")
     python, = graph["nodes"]
     binding, = campaign["data_bindings"][python["id"]]
-    nir = binding["source_ids"][python["operator"]["recipe"]["source_order"].index("nir")]
+    # The binding names the complete cohort, independently of encoder order.
+    nir = binding["source_ids"][list(cohort.sources).index("nir")]
     outputs = [_output_request_for_node(graph)]
     manifests = [prepared["manifest"]]
 
@@ -215,8 +219,26 @@ def _component(spec: Document, runtime: str, name: str) -> Path:
     return Path(component["path"])
 
 
+def _publish_nir(cohort: MultimodalDataset) -> AbstractContextManager[PublishedSignal]:
+    """Bind the physical NIR rows before creating a replay work directory."""
+    from nirs4all_core.shared_signal import publish_signal
+
+    from .envelope import source_ids
+
+    nir = cohort.sources.get("nir")
+    if (not isinstance(nir, TensorSource) or nir.axes != ("sample", "wavelength")
+            or nir.axis_units != {"wavelength": "nm"} or not nir.axis_coordinates or "wavelength" not in nir.axis_coordinates):
+        raise ValueError("Sealed NIR replay requires a dense signal with wavelengths in nm")
+    if tuple(nir.sample_ids) != tuple(cohort.sample_ids) or not np.all(nir.presence_mask):
+        raise ValueError("Sealed NIR replay requires every source row in cohort order")
+    source_id = source_ids(MultimodalSpectroDataset(cohort))[list(cohort.sources).index("nir")]
+    return publish_signal(nir.values, source_id=source_id, sample_ids=nir.sample_ids,
+                          wavelengths=tuple(nir.axis_coordinates["wavelength"]))
+
+
 def _r_payload(
     cohort: MultimodalDataset, nodes: list[Document], graph: Document, source_ids: list[str], manifest: Document, trusted: Document,
+    lease: PublishedSignal | None = None,
 ) -> Document:
     """Project one bound complete NIR block, also allowing downstream OOF roles."""
     ids = {node["node_id"] for node in nodes}
@@ -228,12 +250,13 @@ def _r_payload(
     if (binding["metadata"]["source_index"] != {source_id: index} or name != "nir" or not isinstance(source, TensorSource)
             or source.axes != ("sample", "wavelength") or source.axis_units != {"wavelength": "nm"}
             or source.axis_coordinates is None or not np.all(source.presence_mask)
-            or source.values.dtype.kind not in "fiu" or not np.isfinite(source.values).all()):
+            or source.values.dtype.kind not in "fiu" or (lease is None and not np.isfinite(source.values).all())):
         raise ValueError("Expected one complete bound nir source with wavelengths in nm")
     payload = {
         "signed": manifest, "trusted": trusted, "source_id": source_id,
         "operators": {n["id"]: n["operator"] for n in graph["nodes"] if n["id"] in ids},
-        "sample_ids": source.sample_ids, "x": source.values.tolist(),
+        "sample_ids": source.sample_ids,
+        **({"x": source.values.tolist()} if lease is None else {"x_lease": lease.descriptor}),
         "wavelengths": np.asarray(source.axis_coordinates["wavelength"]).tolist(), "target_names": ["y"],
     }
     if cohort.y is not None:
@@ -271,10 +294,10 @@ def _launcher(folder: Path, command: list[str]) -> Path:
     return path
 
 
-def _run_dag(command: list[str | Path], workdir: Path, env: dict[str, str]) -> None:
+def _run_dag(command: list[str | Path], workdir: Path, env: dict[str, str], *, pass_fds: tuple[int, ...] = ()) -> None:
     """Run the CLI and its controller workers in a private POSIX session."""
     check_cancellation()
-    process = subprocess.Popen(command, cwd=workdir, env=env, start_new_session=True)
+    process = subprocess.Popen(command, cwd=workdir, env=env, start_new_session=True, pass_fds=pass_fds)
     try:
         while True:
             try:
@@ -379,34 +402,57 @@ class MixedProcessHost:
     def predict(
         self, workspace: Path, *, expected_revision: int, workdir: Path, run_id: str, package_sha256: str,
         cohort: MultimodalDataset, envelopes: Document | None = None,
+        transport: Literal["inline", "sealed_memfd_v1"] = "inline",
     ) -> Document:
-        """Load a pinned package into fresh, target-free workers without training."""
-        self._start(workdir)
-        fields: Document = {"cli": self.core_cli, "read_only": True, "run_id": run_id, "expected_revision": expected_revision}
-        bound = native_workspace(workspace, "verify_installations", installations=self.installations, **fields)["result"]
-        if bound["package_sha256"] != package_sha256 or bound["requirements"] != sorted(self.requirements, key=lambda row: row["node"]):
-            raise ValueError("Stored package or runtime requirements differ from local approval")
-        folder = workdir / "transfer"
-        entry = native_workspace(workspace, "export_training", destination=str(folder), **fields)["result"]
-        if entry["sha256"] != package_sha256:
-            raise ValueError("Workspace package changed during export")
-        package = json.loads((folder / "package.json").read_bytes())
-        if any(o["target_names"] != ["y"] or o["prediction_kind"] != "regression_point" for o in package["output_bindings"]):
-            raise ValueError("Expected point regression outputs for y")
-        if envelopes is None:
-            envelopes = _methods_prediction_envelopes(MultimodalSpectroDataset(cohort), package)
-        replay = dag_ml.sign_training_replay_request({
-            "schema_version": 1, "request_id": "replay:mixed", "phase": "PREDICT", "request_fingerprint": "0" * 64,
-            "source_outcome_fingerprint": _source_outcome_fingerprint(package), "data_envelope_keys": sorted(envelopes),
-            "output_binding_ids": [b["binding_id"] for b in package["output_bindings"]],
-        }).to_dict()
-        _write(workdir / "request.json", replay)
-        return self._execute(workdir, cohort, bound, package["effective_plan"], envelopes,
-                             {"envelopes": envelopes, "package": package}, ["run-process-loaded-predictor-replay"], package=package)
+        """Load a pinned package into fresh, target-free workers without training.
+
+        On little-endian Linux, ``sealed_memfd_v1`` publishes one immutable
+        copy of the complete f64 NIR matrix for all approved Python and R
+        controllers and their discovery probes. Other modalities, predictions
+        and fitted state retain their usual transport. The work directory
+        records the copy cost separately from the durable model.
+        """
+        if transport not in ("inline", "sealed_memfd_v1"):
+            raise ValueError(f"Unknown mixed prediction transport: {transport}")
+        if transport == "sealed_memfd_v1" and (self.modules or cohort.y is not None or cohort.target_names):
+            raise ValueError("Sealed NIR replay requires a target-free cohort and only the built-in Python and R controllers")
+        check_cancellation()
+        with _publish_nir(cohort) if transport == "sealed_memfd_v1" else nullcontext() as lease:
+            self._start(workdir)
+            fields: Document = {"cli": self.core_cli, "read_only": True, "run_id": run_id, "expected_revision": expected_revision}
+            bound = native_workspace(workspace, "verify_installations", installations=self.installations, **fields)["result"]
+            if bound["package_sha256"] != package_sha256 or bound["requirements"] != sorted(self.requirements, key=lambda row: row["node"]):
+                raise ValueError("Stored package or runtime requirements differ from local approval")
+            folder = workdir / "transfer"
+            entry = native_workspace(workspace, "export_training", destination=str(folder), **fields)["result"]
+            if entry["sha256"] != package_sha256:
+                raise ValueError("Workspace package changed during export")
+            package = json.loads((folder / "package.json").read_bytes())
+            if any(o["target_names"] != ["y"] or o["prediction_kind"] != "regression_point" for o in package["output_bindings"]):
+                raise ValueError("Expected point regression outputs for y")
+            if envelopes is None:
+                envelopes = _methods_prediction_envelopes(MultimodalSpectroDataset(cohort), package)
+            replay = dag_ml.sign_training_replay_request({
+                "schema_version": 1, "request_id": "replay:mixed", "phase": "PREDICT", "request_fingerprint": "0" * 64,
+                "source_outcome_fingerprint": _source_outcome_fingerprint(package), "data_envelope_keys": sorted(envelopes),
+                "output_binding_ids": [b["binding_id"] for b in package["output_bindings"]],
+            }).to_dict()
+            _write(workdir / "request.json", replay)
+            result = self._execute(workdir, cohort, bound, package["effective_plan"], envelopes,
+                                   {"envelopes": envelopes, "package": package}, ["run-process-loaded-predictor-replay"],
+                                   package=package, lease=lease)
+        if lease is not None:
+            manifest = json.loads(lease.descriptor)["tensor"]
+            _write(workdir / "transport.json", {
+                "profile": transport, "source": "nir", "tensor_fingerprint": manifest["tensor_fingerprint"],
+                "payload_bytes": manifest["data_bytes"], "publication_copy_bytes": manifest["data_bytes"], "released": True,
+            })
+        return result
 
     def _execute(
         self, workdir: Path, cohort: MultimodalDataset, bound: Document, plan: Document, envelopes: Document, files: Document,
         args: list[str], *, request: Document | None = None, package: Document | None = None,
+        lease: PublishedSignal | None = None,
     ) -> Document:
         groups: dict[str, list[Document]] = {}
         for node_id, controller in bound["controllers"].items():
@@ -436,7 +482,7 @@ class MixedProcessHost:
         graph = plan["graph_plan"]["graph"]
         if (self.modules or len(r_roles) > 1) and graph["edges"]:
             raise ValueError("Installed regressors require independent fixed models")
-        data = cohort.to_dict()
+        data = cohort.to_dict() if lease is None else cohort.to_dict(borrowed_sources=("nir",))
         trusted = {PYTHON_CONTROLLER: manifest_for_host()}
         trusted.update({key: r_regression_manifest(name=name) for key, name in r_roles.items()})
         adapters = {}
@@ -460,6 +506,8 @@ class MixedProcessHost:
         py, = groups[PYTHON_CONTROLLER]
         py_id = py["node_id"]
         operator, = (node for node in graph["nodes"] if node["id"] == py_id)
+        if lease is not None and "nir" not in operator["operator"]["recipe"]["source_order"]:
+            raise ValueError("Sealed NIR replay requires a common bound source on every controller")
         binding, = py["data_bindings"]
         spec = installation(py)
         python = workdir / "python"
@@ -468,6 +516,7 @@ class MixedProcessHost:
             "training": request is not None, "dataset": data, "manifest": trusted[PYTHON_CONTROLLER],
             "graph": {"nodes": [operator], "edges": []}, "source_ids": binding["source_ids"],
             "params": {} if request is not None else {py_id: py.get("params", {})}, "envelopes": {py_id + ".x": envelopes[py_id + ".x"]},
+            **({"nir_lease": lease.descriptor} if lease is not None else {}),
         })
         prefix = controlled_python(spec["executable"], _component(spec, "python", "site-packages"))
         adapters[PYTHON_CONTROLLER] = _launcher(python, [*prefix, "nirs4all.pipeline.dagml.methods_process", config])
@@ -475,7 +524,7 @@ class MixedProcessHost:
             r = workdir / ("r" if name is None else f"r-{name}")
             r.mkdir(mode=0o700)
             nodes = groups[controller]
-            payload = _r_payload(cohort, nodes, graph, source_ids, plan["controller_manifests"][controller], trusted[controller])
+            payload = _r_payload(cohort, nodes, graph, source_ids, plan["controller_manifests"][controller], trusted[controller], lease)
             adapters[controller] = _launcher(r, _r_command(installation(nodes[0]), r, self.core_cli, payload))
         if package is not None:
             files["trusted-controllers"] = [trusted[key] for key in sorted(trusted)]
@@ -486,5 +535,6 @@ class MixedProcessHost:
         for key, value in files.items():
             args.extend([f"--{key}", _write(workdir / f"{key}.json", value)])
         output = workdir / "result.json"
-        _run_dag([self.dagml_cli, *args, "--request", workdir / "request.json", "--output", output], workdir, env)
+        _run_dag([self.dagml_cli, *args, "--request", workdir / "request.json", "--output", output], workdir, env,
+                 pass_fds=(lease.fd,) if lease is not None else ())
         return dict(json.loads(output.read_bytes()))

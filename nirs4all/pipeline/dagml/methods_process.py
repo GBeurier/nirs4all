@@ -42,7 +42,9 @@ def _artifact(controller: Any, task: dict[str, Any]) -> dict[str, Any]:
     raise ValueError("Unsupported artifact operation for this worker")
 
 
-def serve(controller: Any, infile: TextIO, outfile: TextIO, *, lifecycle: Path | None = None) -> None:
+def serve(
+    controller: Any, infile: TextIO, outfile: TextIO, *, lifecycle: Path | None = None, borrowed_source: str | None = None,
+) -> None:
     """Close native handles on EOF, failure and normal shutdown."""
     def emit(message: dict[str, Any]) -> None:
         print(json.dumps(message, allow_nan=False, separators=(",", ":")), file=outfile, flush=True)
@@ -62,7 +64,8 @@ def serve(controller: Any, infile: TextIO, outfile: TextIO, *, lifecycle: Path |
                 ready = True
                 emit({"type": "ack", "schema_version": 1, "status": "initialized"})
             elif kind == "task" and frame["task"]["phase"] in phases:
-                emit({"type": "result", "schema_version": 1, "result": controller.operator(frame["task"])})
+                options = {"borrowed_source": borrowed_source} if borrowed_source is not None else {}
+                emit({"type": "result", "schema_version": 1, "result": controller.operator(frame["task"], **options)})
             elif kind == "portable_artifact":
                 emit({"type": kind, "schema_version": 1, "result": _artifact(controller, frame["task"])})
             elif kind == "close":
@@ -212,8 +215,14 @@ def _run_worker(path: Path, mode: str, adapter_id: str, factory: Callable[[dict[
     # Native libraries can write directly to fd 1. Reserve its original pipe for JSONL.
     with os.fdopen(os.dup(sys.stdout.fileno()), "w", encoding="utf-8") as protocol:
         os.dup2(sys.stderr.fileno(), sys.stdout.fileno())
-        controller = factory(json.loads(path.read_text(encoding="utf-8")))
-        serve(controller, sys.stdin, protocol, lifecycle=path.with_name("lifecycle.json"))
+        config = json.loads(path.read_text(encoding="utf-8"))
+        controller = factory(config)
+        if "nir_lease" in config:
+            # Only the worker process owns this inherited fd. The controller
+            # retains an independent mapping for the lifetime of its arrays.
+            os.close(json.loads(config["nir_lease"])["fd"])
+        serve(controller, sys.stdin, protocol, lifecycle=path.with_name("lifecycle.json"),
+              borrowed_source="nir" if "nir_lease" in config else None)
 
 
 def _methods_controller(config: dict[str, Any]) -> Any:
@@ -222,10 +231,33 @@ def _methods_controller(config: dict[str, Any]) -> Any:
 
     if config["manifest"] != manifest_for_host():
         raise ValueError("Worker Methods manifest differs from the trusted installation")
-    cohort = MultimodalDataset.from_dict(config["dataset"])
+    data = config["dataset"]
+    if "nir_lease" in config:
+        from nirs4all_core.shared_signal import map_signal
+
+        if config["training"] or data["y"] is not None or data["target_names"]:
+            raise ValueError("Sealed signals require target-free replay")
+        # Binding IDs follow cohort order, even when encoders use a subset.
+        (index, nir), = [(i, s) for i, s in enumerate(data["sources"]) if s["name"] == "nir"]
+        if nir["axes"] != ["sample", "wavelength"] or nir["axis_units"] != {"wavelength": "nm"}:
+            raise ValueError("Sealed signals require wavelengths in nm")
+        mapped = map_signal(config["nir_lease"], source_id=config["source_ids"][index], sample_ids=data["sample_ids"],
+                            wavelengths=nir["axis_coordinates"]["wavelength"])
+        descriptor = json.loads(config["nir_lease"])
+        cohort = MultimodalDataset.from_dict(data, borrowed_sources={"nir": mapped})
+    else:
+        cohort = MultimodalDataset.from_dict(data)
     _check_data(cohort, config["envelopes"], config["training"])
-    return controller_for_graph(config["graph"], cohort, allow_fit=config["training"], node_params=config["params"],
-                                binding_source_ids=config["source_ids"], binding_controller_id=PYTHON_CONTROLLER)
+    controller = controller_for_graph(config["graph"], cohort, allow_fit=config["training"], node_params=config["params"],
+                                      binding_source_ids=config["source_ids"], binding_controller_id=PYTHON_CONTROLLER)
+    if "nir_lease" in config:
+        if controller.sources["nir"]["values"].ctypes.data != mapped.ctypes.data:
+            raise ValueError("Sealed NIR mapping was copied during controller setup")
+        controller.audit.append({
+            "operation": "map_readonly", "profile": descriptor["profile"], "payload_bytes": mapped.nbytes,
+            "copied_bytes": 0, "tensor_fingerprint": descriptor["tensor"]["tensor_fingerprint"],
+        })
+    return controller
 
 
 if __name__ == "__main__":

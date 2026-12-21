@@ -649,6 +649,31 @@ def test_named_r_models_sign_independent_controllers(tmp_path: Path) -> None:
     assert not (tmp_path / "unexpected").exists()
 
 
+def test_sealed_prediction_refuses_before_creating_a_worker_directory(tmp_path: Path) -> None:
+    """Unsupported transports, scopes and layouts must not start a replay."""
+    from nirs4all.pipeline.dagml.mixed_process import MixedProcessHost
+    from tests.integration.api.test_methods_multimodal_u07 import example
+
+    host = MixedProcessHost(tmp_path / "core", tmp_path / "dag", [], [])
+    work = tmp_path / "workers"
+    fields = {"expected_revision": 0, "workdir": work, "run_id": "run", "package_sha256": "0" * 64}
+    cohort = example.make_cohort(31, prediction=True)
+    with pytest.raises(ValueError, match="Unknown mixed prediction transport"):
+        host.predict(tmp_path, cohort=cohort, transport="automatic", **fields)
+    with pytest.raises(ValueError, match="target-free"):
+        host.predict(tmp_path, cohort=example.make_cohort(31), transport="sealed_memfd_v1", **fields)
+    custom = MixedProcessHost(tmp_path / "core", tmp_path / "dag", [], [], {"custom": "extra"})
+    with pytest.raises(ValueError, match="built-in"):
+        custom.predict(tmp_path, cohort=cohort, transport="sealed_memfd_v1", **fields)
+    data = cohort.to_dict()
+    nir, = [source for source in data["sources"] if source["name"] == "nir"]
+    nir["presence_mask"]["values"][0] = False
+    masked = MultimodalDataset.from_dict(data)
+    with pytest.raises(ValueError, match="every source row"):
+        host.predict(tmp_path, cohort=masked, transport="sealed_memfd_v1", **fields)
+    assert not work.exists()
+
+
 @pytest.mark.skipif("NIRS4ALL_MIXED_RUNTIMES" not in os.environ, reason="requires approved Core provider installations")
 def test_independent_r_installations_replay_by_node(tmp_path: Path) -> None:
     """Two locked R distributions can share a DAG but cannot share a controller."""
@@ -703,3 +728,35 @@ def test_independent_r_installations_replay_by_node(tmp_path: Path) -> None:
         expected = fitted.predict(fresh.sources["nir"].values)
         np.testing.assert_allclose(actual[node], expected.ravel(), rtol=0, atol=1e-10)
     assert not np.allclose(actual[R_NODE], actual[named])
+
+    if sys.platform == "linux" and sys.byteorder == "little":
+        mapped = project.parent / "sealed"
+        predicted = host(named).predict(
+            project, expected_revision=saved["revision"], workdir=mapped, run_id=saved["result"]["run_id"],
+            package_sha256=saved["result"]["sha256"], cohort=fresh, transport="sealed_memfd_v1",
+        )
+        shared = _prediction_values(predicted, fresh)
+        assert shared.keys() == actual.keys() == {py_node, R_NODE, named}
+        for node in actual:
+            np.testing.assert_array_equal(shared[node], actual[node])
+        receipt = json.loads((mapped / "transport.json").read_bytes())
+        assert receipt["payload_bytes"] == receipt["publication_copy_bytes"] == fresh.sources["nir"].values.nbytes
+        assert receipt["released"] is True
+        worker = json.loads((mapped / "python/worker.json").read_bytes())
+        signal, = [source for source in worker["dataset"]["sources"] if source["name"] == "nir"]
+        assert set(signal["array"]) == {"shape", "dtype"}
+        assert worker["dataset"]["y"] is None
+        manifest = json.loads(worker["nir_lease"])["tensor"]
+        assert manifest["observation_ids"] == list(fresh.sample_ids)
+        assert manifest["tensor_fingerprint"] == receipt["tensor_fingerprint"]
+        events = json.loads((mapped / "python/lifecycle.json").read_bytes())
+        reports = [next(event for event in events if event["operation"] == "map_readonly")]
+        for folder in ("r", "r-reference"):
+            events = [json.loads(line) for line in (mapped / folder / "role/lifecycle.jsonl").read_text().splitlines()]
+            assert [event["operation"] for event in events] == ["hydrate", "PREDICT", "dispose", "release"]
+            reports.append(events[1]["transport"])
+        for report in reports:
+            assert report["profile"] == "sealed_memfd_v1"
+            assert report["payload_bytes"] == receipt["payload_bytes"] and report["copied_bytes"] == 0
+            assert report["tensor_fingerprint"] == receipt["tensor_fingerprint"]
+        assert "nir_lease" not in (mapped / "transfer/package.json").read_text()
