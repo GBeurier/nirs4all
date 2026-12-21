@@ -650,6 +650,7 @@ tests/unit/ci/test_prepare_octave_example_runtime.py
 tests/unit/ci/test_prepare_u15_capture.py
 tests/unit/ci/test_publish_recovery_workflow.py
 tests/unit/ci/test_run_full_dagml_pytest.py
+tests/unit/ci/test_smoke_installed_package.py
 tests/unit/cli/commands/test_audit_workspace_dataset.py
 tests/unit/cli/commands/test_workflow_publication.py
 tests/unit/cli/test_audit_installation_test.py

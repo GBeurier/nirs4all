@@ -1,4 +1,4 @@
-"""Check the built SDK's installed origins, dependencies and native ABI."""
+"""Check the built SDK's source inventory, installed origins, dependencies and native ABI."""
 
 from __future__ import annotations
 
@@ -8,10 +8,24 @@ import hashlib
 import importlib
 import json
 import tomllib
-from importlib.metadata import requires, version
+from importlib.metadata import distribution, requires, version
 from pathlib import Path
 
 from packaging.requirements import Requirement
+
+
+def check_installed_sdk_sources(source: Path) -> None:
+    """Reject stale Python files recorded by the SDK wheel."""
+    installed = distribution("nirs4all").files
+    if installed is None:
+        raise SystemExit("SDK wheel is missing its installed file inventory")
+    extra = sorted(
+        entry.as_posix()
+        for entry in installed
+        if entry.parts[:1] == ("nirs4all",) and entry.suffix == ".py" and not (source / entry).is_file()
+    )
+    if extra:
+        raise SystemExit("SDK wheel contains Python files absent from its source tree:\n" + "\n".join(extra))
 
 
 def main() -> None:
@@ -19,6 +33,7 @@ def main() -> None:
     parser.add_argument("--source-root", type=Path, required=True)
     args = parser.parse_args()
     source = args.source_root.resolve()
+    check_installed_sdk_sources(source)
     assignments = ast.parse((source / "nirs4all/__init__.py").read_text(encoding="utf-8"))
     expected = next(
         ast.literal_eval(node.value)
