@@ -29,6 +29,11 @@ for (name in jsonlite::read_json("scope-cases.json")) {
                                     read_text("scope-pipeline.json"), policies,
                                     run_id = paste0("run:scope:r:", name))
   nirs4all_native_multimodal_export(result, sprintf("scope-r-%s.json", name))
+  if (name == "target_refit") {
+    model <- nirs4all_native_multimodal_load("scope-r-target_refit.json")
+    prediction <- nirs4all_multimodal_predict(model, inputs$fresh)
+    writeBin(charToRaw(attr(prediction, "native_json")), "refit-r.json")
+  }
 }
 for (name in jsonlite::read_json("scope-refusals.json")) {
   refusal <- tryCatch(

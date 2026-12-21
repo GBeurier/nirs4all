@@ -8,12 +8,6 @@ from collections import Counter
 from pathlib import Path
 from unittest import TestCase
 
-import conformal
-import kennard_stone
-import raw_u07
-import u07_selection
-import workspace
-
 
 def required_cells():
     """Define the denominator independently of the hosts and collected results."""
@@ -68,6 +62,7 @@ def required_cells():
             if profile == "ragged":
                 yield profile, host, "fit_scope", "heldout", "passed"
                 yield profile, host, "fit_scope", "grouped", "passed"
+                yield profile, host, "fit_scope", "target_refit", "passed"
                 for case in ("cross_fold", "cross_test"):
                     yield profile, host, "fit_scope", case, "invalid_origin"
 
@@ -88,28 +83,98 @@ def multimodal_cells(profile):
         yield profile, "workspace", "predict", f"r:{case}", "passed"
 
 
-def require_complete(observations):
-    expected = Counter(required_cells())
+def require_complete(observations, *, example=None, client=None):
+    expected = Counter(
+        cell
+        for cell in required_cells()
+        if (example is None or cell[0] == example)
+        and (client is None or cell[1] == client)
+    )
     actual = Counter(
         (profile, row["host"], row["operation"], row["case"], row["outcome"])
         for profile, rows in observations.items()
         for row in rows
     )
-    if expected != actual:
+    if not expected or expected != actual:
         raise AssertionError(
             f"Missing required observations {expected - actual}. "
             f"Unexpected observations {actual - expected}."
         )
 
 
+def run_example(name, *, client=None):
+    if name in ("ragged", "classification"):
+        import workspace
+
+        return workspace.run(include_go=True, classifier=name == "classification")
+    if name == "u07":
+        import raw_u07
+        import u07_selection
+
+        root = Path(os.environ["NIRS4ALL_MULTIMODAL_FIXTURE"])
+        source = Path(os.environ["NIRS4ALL_SDK_SOURCE"]) / u07_selection.EXAMPLE
+        return raw_u07.main() + u07_selection.run(root, source)
+    if name == "conformal":
+        import conformal
+
+        return conformal.run()
+    import kennard_stone
+
+    if name == "portable_selection":
+        return kennard_stone.run_portable_selection(client=client)
+    return {
+        "kennard_stone": kennard_stone.run,
+        "spxy": kennard_stone.run_spxy,
+    }[name]()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument(
+    examples = sorted({cell[0] for cell in required_cells()})
+    hosts = sorted({cell[1] for cell in required_cells()})
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument(
+        "--list-examples",
+        nargs="?",
+        const="all",
+        choices=["all", *hosts],
+        help="List expected checks by client without loading the clients",
+    )
+    mode.add_argument(
+        "--example",
+        choices=examples,
+        help="Run one example across its required clients",
+    )
+    mode.add_argument(
         "--output", type=Path, help="New file for synthetic workflow evidence"
     )
+    parser.add_argument(
+        "--client",
+        choices=sorted(
+            {h for p, h, *_ in required_cells() if p == "portable_selection"}
+        ),
+        help="Run the portable selection example through just this client",
+    )
     args = parser.parse_args()
+    if args.client and args.example != "portable_selection":
+        parser.error("--client requires --example portable_selection")
+    if args.list_examples:
+        print("client\texample\toperation\tcase\texpected")
+        for profile, host, *fields in sorted(required_cells()):
+            if args.list_examples in ("all", host):
+                print(host, profile, *fields, sep="\t")
+        return
     if not __debug__:
         raise RuntimeError("The workflow comparators require enabled Python assertions")
+    if args.example:
+        rows = run_example(args.example, client=args.client)
+        require_complete({args.example: rows}, example=args.example, client=args.client)
+        print(f"Verified {len(rows)} observations for {args.example}")
+        return
+
+    import conformal
+    import u07_selection
+
     root = Path(os.environ["NIRS4ALL_MULTIMODAL_FIXTURE"])
     files = {
         name: root / name
@@ -152,13 +217,7 @@ def main():
         key: hashlib.sha256(path.read_bytes()).hexdigest()
         for key, path in files.items()
     }
-    observations = {"ragged": workspace.run(include_go=True), "u07": raw_u07.main()}
-    observations["classification"] = workspace.run(include_go=True, classifier=True)
-    observations["u07"].extend(u07_selection.run(root, files["u07_example"]))
-    observations["kennard_stone"] = kennard_stone.run()
-    observations["spxy"] = kennard_stone.run_spxy()
-    observations["portable_selection"] = kennard_stone.run_portable_selection()
-    observations["conformal"] = conformal.run()
+    observations = {name: run_example(name) for name in examples}
     require_complete(observations)
     # A missing consumer result must fail even if another replaces it and
     # the number of observations is unchanged.

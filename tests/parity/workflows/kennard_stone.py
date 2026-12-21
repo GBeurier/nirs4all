@@ -105,7 +105,7 @@ def sdk_selection(recipe, matrix, targets, train, validation, scores, tolerances
     return variants
 
 
-def run_portable_selection():
+def run_portable_selection(*, client=None):
     """Evaluate the same fixed PLS sweep from the two original recipe files."""
     import nirs4all_core
     from scipy.signal import savgol_filter
@@ -192,15 +192,22 @@ def run_portable_selection():
             recipe = root / recipe_name
             shutil.copyfile(HERE.parent / "fixtures" / recipe_name, recipe)
             (root / "dataset.json").write_text(json.dumps(dataset, allow_nan=False))
-            sdk = sdk_selection(
-                recipe, matrix, targets, train, validation, scores, tolerances
-            )
-            observe("sdk", representation, recipe, sdk, sdk)
-            core = nirs4all_core.run_portable_pipeline(recipe, dataset)
-            for host, result in [
-                ("python", core),
-                *workspace.portable_clients(root, "kennard_stone", recipe_name),
-            ]:
+            if client in (None, "sdk"):
+                sdk = sdk_selection(
+                    recipe, matrix, targets, train, validation, scores, tolerances
+                )
+                observe("sdk", representation, recipe, sdk, sdk)
+            results = []
+            if client in (None, "python"):
+                core = nirs4all_core.run_portable_pipeline(recipe, dataset)
+                results.append(("python", core))
+            if client not in ("python", "sdk"):
+                results.extend(
+                    workspace.portable_clients(
+                        root, "kennard_stone", recipe_name, client=client
+                    )
+                )
+            for host, result in results:
                 assert result["split"] == reference["split"]
                 assert result["evaluation"] == {
                     "scope": "selection_validation",

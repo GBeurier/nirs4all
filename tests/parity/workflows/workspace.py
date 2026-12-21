@@ -252,7 +252,7 @@ def client_environment(root):
     return env
 
 
-def portable_clients(root, script, recipe_name=None):
+def portable_clients(root, script, recipe_name=None, *, client=None):
     """Run matching R, Octave and Node adapters with Python absent from PATH."""
     env = client_environment(root)
     lib = os.environ["N4M_LIBRARY_PATH"]
@@ -269,6 +269,8 @@ def portable_clients(root, script, recipe_name=None):
         ),
         ("js", "node", [HERE / f"{script}.mjs"]),
     ):
+        if client is not None and client != host:
+            continue
         executable = shutil.which(exe)
         assert executable, exe
         paths = dict(env, N4M_LIBRARY_PATH=lib, N4M_LIB_PATH=lib)
@@ -446,7 +448,7 @@ def exercise_directions(root, env, observations):
         ]
     fit_scope.prepare(root)
     run_direction_clients(root, env, "reopen")
-    observations.extend(fit_scope.verify(root, HOSTS, features))
+    observations.extend(fit_scope.verify(root, HOSTS, features, check_refit))
     for host, producer in itertools.product(HOSTS, repeat=2):
         append_and_check(
             path,
@@ -698,14 +700,32 @@ def verify(root, readers, env):
     return observations
 
 
-def replay_oracle(record):
-    x, y, mask = features()
+def replay_oracle(record, training=None, alphas=(1.0, 1.0)):
+    x, y, mask = features() if training is None else training
     scaler = StandardScaler().fit(x)
     z = scaler.transform(x)
     query = z if record is None else scaler.transform(encode(record))
     return [
-        Ridge(1.0).fit(z[fit], y[fit, t]).predict(query) for t, fit in enumerate(mask.T)
+        Ridge(alphas[t]).fit(z[fit], y[fit, t]).predict(query)
+        for t, fit in enumerate(mask.T)
     ]
+
+
+def check_refit(root, host, training, winners):
+    """Compare each reloaded export with a full fit of each target's CV winner."""
+    model = fit_scope.read(root, f"scope-{host}-target_refit")
+    sources = [
+        target["model"]["package"]["training_outcome"]
+        for target in model["target_models"]
+    ]
+    query = fit_scope.read(root, "predict-fresh")
+    check_replay(
+        fit_scope.read(root, f"refit-{host}"),
+        query["dataset"],
+        ["protein", "moisture"],
+        replay_oracle(query, training, winners),
+        sources,
+    )
 
 
 def check_replay(prediction, ds, names, expected, sources):

@@ -1,5 +1,39 @@
 # Shared CPU workflow tests
 
+## Example catalogue by client
+
+Run these commands from the Core root. Listing checks uses only the Python
+standard library. Each row gives the client, example, operation, case and
+expected result. The same index checks the observations during execution.
+
+```sh
+python tests/parity/workflows/qualify.py --list-examples
+python tests/parity/workflows/qualify.py --list-examples sdk
+python tests/parity/workflows/qualify.py --list-examples r
+```
+
+Use `sdk` for the public Python SDK, `python` for Core Python and `core` for
+the direct U07 controller. R and Octave use `r` and `octave`. JavaScript
+has two paths, `js` for the WASM cases and `node` for native CPU workflows.
+`workspace` identifies direct workspace replay and `go` the Go reader.
+An absent entry means this suite makes no claim for that client.
+
+With the dependencies below, run a whole example or exercise each client
+independently on the same JSON and YAML recipes and Python reference.
+
+```sh
+python tests/parity/workflows/qualify.py --example ragged
+python tests/parity/workflows/qualify.py --example portable_selection
+for client in sdk python r octave js; do
+    python tests/parity/workflows/qualify.py --example portable_selection --client "$client" || exit 1
+done
+```
+
+Only `portable_selection` supports independent client runs so far. The
+other examples run all their listed participants together. Only the full
+check can write release evidence. Keep language-specific controllers,
+serialization and API tests in the relevant SDK or binding suite.
+
 ## Installed Linux release check
 
 The installed gate also runs [a Python host experiment](host_experiment.py).
@@ -32,7 +66,7 @@ from their owners' GitHub releases.
 The [installed runner](installed.sh) checks that an absent Node client fails
 at import, generates U07 and its independent reference, then runs the two
 Make targets below. It rejects skipped pytest cases. The
-`installed-workflow-evidence` artifact includes the 276 observations,
+`installed-workflow-evidence` artifact includes the 280 observations,
 client paths and hashes, package reports and locks, phase timings and JUnit
 reports. A failed run can leave partial diagnostics. Only a successful job
 qualifies this Linux cohort. The Node CPU and Methods WASM cases do not
@@ -269,7 +303,7 @@ no SDK path, compiler path or Methods library at runtime.
 For a machine-readable receipt, add `WORKFLOW_EVIDENCE=/new/path/report.json`.
 The parent must exist. The runner records only the named cases and
 never overwrites an existing file. Its index in `qualify.py` requires all
-276 observations, including the expected refusals. It checks that a missing
+280 observations, including the expected refusals. It checks that a missing
 observation fails even if another result replaces it.
 
 | Input | Operations | Required observations |
@@ -285,6 +319,7 @@ observation fails even if another result replaces it.
 | Classification observations | Binary and three-class targets queried by four readers from a model-free backup | 8 |
 | Fit scope | Four hosts check masked labels on two tasks and held-out rows on regression | 12 |
 | Repeated observations | Four hosts fit six pairs of visits and refuse a shared origin crossing a fold or the test boundary | 12 |
+| Target-specific refit | Four hosts select different winners for two targets, reload their exports and predict four unseen samples | 4 |
 | Kennard-Stone | Five clients verify four split designs and one validation-label intervention | 25 |
 | SPXY | Five clients verify split geometry and fitted predictions before and after standardization and between SNV and standardization | 15 |
 | Portable sweep | Five clients each select and score the same candidate bank from JSON and YAML inputs | 10 |
@@ -295,6 +330,13 @@ The comparator checks declared folds, fitted origins, sample identities and targ
 masks. It independently fits a scaler on each training fold, trains two Ridge
 candidates on observed targets and checks their scores and the selected OOF
 predictions. Only an explicit origin-boundary error counts as `invalid_origin`.
+
+In `target_refit`, increasing one observed moisture value by five changes the
+winning Ridge penalty for moisture from 0.1 to 5.0. Protein keeps 0.1.
+Each client reloads its own export. The comparator checks sample and target
+identities, prediction-only lineage and fresh predictions against independent
+full-training sklearn fits with each target's observation mask. Both absolute
+and relative prediction tolerances are 2e-8.
 
 The receipt includes input digests, fit evidence with scopes and masks,
 reader response digests, exact source outcome references and ordered predictions. `invalid_predictor` records

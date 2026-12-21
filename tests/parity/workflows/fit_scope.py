@@ -47,6 +47,11 @@ def prepare(root):
         grouped["origin_ids"] = [f"specimen{i % 6}" for i in range(12)]
         grouped["fold_ids"] = ["fold" + "011001"[i % 6] for i in range(12)]
         records["grouped"] = grouped
+        # A single observed moisture change reverses its candidate ranking.
+        # Protein must retain its own winner despite sharing the same folds.
+        refit = deepcopy(grouped)
+        refit["dataset"]["y"]["values"][1][1] += 5.0
+        records["target_refit"] = refit
         refusals["cross_fold"] = deepcopy(grouped)
         refusals["cross_fold"]["fold_ids"][6] = "fold1"
         held = deepcopy(grouped)
@@ -64,7 +69,7 @@ def prepare(root):
 
 
 def fit_python(root):
-    from nirs4all_core import run_multimodal
+    from nirs4all_core import NativeMultimodal, run_multimodal
 
     for case in read(root, "scope-cases"):
         model = run_multimodal(
@@ -73,7 +78,10 @@ def fit_python(root):
             read(root, "policies"),
             run_id=f"run:scope:python:{case}",
         )
-        model.export(root / f"scope-python-{case}.json")
+        path = model.export(root / f"scope-python-{case}.json")
+        if case == "target_refit":
+            result = NativeMultimodal.load(path).predict(read(root, "predict-fresh"))
+            (root / "refit-python.json").write_text(json.dumps(result, allow_nan=False))
     for case in read(root, "scope-refusals"):
         with TestCase().assertRaises(ValueError) as refusal:
             run_multimodal(
@@ -101,12 +109,13 @@ def compare(before, after):
     assert state == after["execution_bundle"]["raw_artifact_payloads"], "refit state"
 
 
-def check_grouped(root, targets, features):
+def check_grouped(data, targets, features):
     """Independently reproduce both CV candidates with train-only scaling."""
-    data = read(root, "scope-grouped")
     ids = data["dataset"]["sample_ids"]
     groups = dict(zip(ids, data["origin_ids"], strict=True))
     x, y, mask = features
+    alphas = (5.0, 0.1)
+    winners = []
     for t, target in enumerate(targets):
         folds = target["effective_plan"]["fold_set"]["folds"]
         assert len(folds) == 2
@@ -133,7 +142,7 @@ def check_grouped(root, targets, features):
                 assert record["group_ids"] == sorted(origins)
             z = StandardScaler().fit(x[train]).transform(x)
             fit = train[mask[train, t]]
-            for candidate, alpha in enumerate((5.0, 0.1)):
+            for candidate, alpha in enumerate(alphas):
                 estimator = Ridge(alpha).fit(z[fit], y[fit, t])
                 predictions[candidate, valid] = estimator.predict(z[valid])
         observed = mask[:, t]
@@ -150,6 +159,7 @@ def check_grouped(root, targets, features):
             sorted(scores.values()), sorted(rmse), rtol=2e-8, atol=2e-8
         )
         assert min(scores, key=scores.get) == target["selected_variant_id"]
+        winners.append(alphas[rmse.argmin()])
         (avg,) = [
             a for a in target["oof_averages"] if a["predictions"]["fold_id"] == "avg"
         ]
@@ -166,9 +176,10 @@ def check_grouped(root, targets, features):
             rtol=2e-8,
             atol=2e-8,
         )
+    return winners
 
 
-def verify(root, hosts, features):
+def verify(root, hosts, features, check_refit):
     cases = read(root, "scope-cases")
     dataset = read(root, "scope-base")["dataset"]
     ids = dataset["sample_ids"]
@@ -193,13 +204,23 @@ def verify(root, hosts, features):
                 "outcome": "invalid_origin",
             }
         for case in cases[1:]:
-            if case == "grouped":
-                check_grouped(root, outcomes(host, case), features())
+            if case in ("grouped", "target_refit"):
+                data = read(root, f"scope-{case}")
+                x, y, mask = features()
+                if case == "target_refit":
+                    y[1, 1] += 5.0
+                winners = check_grouped(data, outcomes(host, case), (x, y, mask))
+                if case == "target_refit":
+                    assert winners == [0.1, 5.0]
+                    check_refit(root, host, (x, y, mask), winners)
+                else:
+                    assert winners == [0.1, 0.1]
                 yield {
                     "host": host,
                     "operation": "fit_scope",
                     "case": case,
                     "outcome": "passed",
+                    "selected_alphas": winners,
                 }
                 continue
             for i, (before, after) in enumerate(

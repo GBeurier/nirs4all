@@ -45,6 +45,11 @@ if (action === 'fit') {
       readFileSync('scope-pipeline.json', 'utf8'), readJson('policies.json'),
       { io, runId: `run:scope:node:${name}` });
     await model.export(resolve(`scope-node-${name}.json`));
+    if (name === 'target_refit') {
+      const restored = await NativeMultimodal.load(readFileSync('scope-node-target_refit.json', 'utf8'));
+      const result = await restored.predict(readJson('predict-fresh.json'), { io, runId: 'run:node:refit:fresh' });
+      writeFileSync('refit-node.json', JSON.stringify(result), { flag: 'wx' });
+    }
   }
   for (const name of readJson('scope-refusals.json')) {
     try {

@@ -40,6 +40,14 @@ switch getenv('NIRS4ALL_RAGGED_ACTION')
             model = nirs4all.runMultimodal(fileread(['scope-' cases{k} '.json']), ...
                 fileread('scope-pipeline.json'), policies, 'runId', ['run:scope:octave:' cases{k}]);
             model.export(['scope-octave-' cases{k} '.json']);
+            if strcmp(cases{k}, 'target_refit')
+                model = nirs4all.NativeMultimodal.load('scope-octave-target_refit.json');
+                [~, raw] = model.predict(records{2}, 'runId', 'run:octave:refit:fresh');
+                file = fopen('refit-octave.json', 'wb');
+                assert(file >= 0);
+                fprintf(file, '%s', raw);
+                assert(fclose(file) == 0);
+            end
         end
         refusals = jsondecode(fileread('scope-refusals.json'));
         for k = 1:numel(refusals)
