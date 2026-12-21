@@ -68,7 +68,7 @@ def test_composite_refit_publishes_scores_and_replays_from_moved_workspace(
     ) as result:
         (dataset,) = result.per_dataset.values()
         assert dataset["workspace_id"] == created["workspace_id"]
-        assert dataset["workspace_revision"] == created["revision"] + 2
+        assert dataset["workspace_revision"] == created["revision"] + 1
         run_id = dataset["run_id"]
         public_rows = result.predictions.to_dicts(load_arrays=True)
         public_reports = result.to_rt_result().reports

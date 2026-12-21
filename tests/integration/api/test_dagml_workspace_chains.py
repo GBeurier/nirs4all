@@ -108,25 +108,34 @@ def test_public_workspace_chain_and_best_dict_replay_captured_refit(tmp_path, mo
 
 
 def test_corrupted_workspace_artifact_is_rejected_before_deserialization(tmp_path, monkeypatch):
-    import sqlite3
+    import hashlib
 
     import joblib
+    from nirs4all_core import native_workspace
 
     import nirs4all
 
     X = np.arange(120.0).reshape(30, 4)
-    result = nirs4all.run([KFold(3), Ridge()], (X, X[:, 0] + 0.12), workspace_path=tmp_path)
-    connection = sqlite3.connect(f"{(tmp_path / 'store.sqlite').as_uri()}?mode=ro&immutable=1", uri=True)
-    try:
-        relative = connection.execute("SELECT artifact_path FROM artifacts").fetchone()[0]
-    finally:
-        connection.close()
-    path = tmp_path / "artifacts" / relative
+    native_workspace(tmp_path, "create", project_id="corrupt-chain", allow_existing_directory=True)
+    with nirs4all.run(
+        [KFold(3), Ridge()], (X, X[:, 0] + 0.12), workspace_path=tmp_path, save_artifacts=True, save_charts=False,
+    ) as result:
+        selected = result.best
+
+    catalog = native_workspace(tmp_path, "list", read_only=True)
+    (entry,) = catalog["result"]["runs"]
+    assert entry["run_id"] == selected["chain_id"]
+    digest = entry["members"]["host_state"]["sha256"]
+    path = tmp_path / "objects" / digest
+    assert hashlib.sha256(path.read_bytes()).hexdigest() == digest
+    verified = nirs4all.predict(selected, X, trust_host_state=True)
+    assert verified.metadata["artifact_integrity_verified"] is True
     path.write_bytes(b"corrupted fitted payload")
     monkeypatch.setattr(joblib, "load", lambda *args, **kwargs: pytest.fail("unverified pickle loaded"))
-    with pytest.raises(ValueError, match="fingerprint mismatch"):
-        nirs4all.predict(result.best, X)
-    result.close()
+    before = _workspace_files(tmp_path)
+    with pytest.raises(RuntimeError, match=r"\bobject_integrity\b"):
+        nirs4all.predict(selected, X, trust_host_state=True)
+    assert _workspace_files(tmp_path) == before
 
 
 def test_portable_native_selection_never_deserializes_general_workspace(tmp_path, monkeypatch):
@@ -143,112 +152,173 @@ def test_portable_native_selection_never_deserializes_general_workspace(tmp_path
     result.close()
 
 
-def test_repeated_array_and_file_replay_never_mutates_persisted_workspace_data(tmp_path, monkeypatch):
+def _workspace_files(workspace):
     import hashlib
+
+    return {
+        path.relative_to(workspace).as_posix(): (path.stat().st_mtime_ns, hashlib.sha256(path.read_bytes()).hexdigest())
+        for path in workspace.rglob("*") if path.is_file()
+    }
+
+
+def _append_concurrent_record(native_workspace, workspace, identity):
+    import hashlib
+
+    payload = '{"actor":"concurrent writer"}'
+    return native_workspace(
+        workspace, "append_record", profile="nirs4all.test.writer.v1", record_id="concurrent-writer", payload_json=payload,
+        fingerprint=hashlib.sha256(payload.encode()).hexdigest(),
+        expected_workspace_id=identity["workspace_id"], expected_revision=identity["revision"],
+    )
+
+
+def test_repeated_array_and_file_replay_never_mutates_persisted_workspace_data(tmp_path, monkeypatch):
+    import joblib
+    from nirs4all_core import native_workspace
 
     import nirs4all
     from nirs4all.api.dataset_inspection import load_prediction_file
     from nirs4all.pipeline.storage.model_catalogue import read_model_catalogue
-    from nirs4all.pipeline.storage.workspace_store import WorkspaceStore
+    from nirs4all.workspace.store import WorkspaceStore
 
     rng = np.random.default_rng(123)
     X = rng.normal(size=(30, 5))
     workspace = tmp_path / "workspace"
-    result = nirs4all.run(
+    native_workspace(workspace, "create", project_id="repeat-chain")
+    with nirs4all.run(
         [StandardScaler(), KFold(3), Ridge()], (X, X @ np.arange(1.0, 6.0)),
-        workspace_path=workspace, save_artifacts=True,
-    )
-    selected = result.best
-    result.close()
+        workspace_path=workspace, save_artifacts=True, save_charts=False,
+    ) as result:
+        selected = result.best
+
     csv = tmp_path / "prediction.csv"
     np.savetxt(csv, X, delimiter=",")
     dataset, _, _ = load_prediction_file(csv, params={"has_header": False, "delimiter": ","})
 
-    def snapshot():
-        return {
-            path.relative_to(workspace).as_posix(): (path.stat().st_mtime_ns, hashlib.sha256(path.read_bytes()).hexdigest())
-            for path in workspace.rglob("*") if path.is_file() and path.name not in {"store.sqlite-wal", "store.sqlite-shm"}
-        }
+    store_init = WorkspaceStore.__init__
 
-    before = snapshot()
+    def read_only_store(self, path, *, read_only=False):
+        assert read_only, "Prediction and catalogue inspection must open a read-only store"
+        return store_init(self, path, read_only=read_only)
+
+    def verify_catalogue_without_hydration():
+        with monkeypatch.context() as scoped:
+            scoped.setattr(joblib, "load", lambda *args, **kwargs: pytest.fail("catalogue inspection hydrated state"))
+            return read_model_catalogue(workspace)
+
+    before = _workspace_files(workspace)
+    assert "catalog.sqlite" in before and "store.sqlite" not in before
     assert not any(name.endswith(("-wal", "-shm", "-journal")) for name in before)
-    catalogue = read_model_catalogue(workspace)
-    monkeypatch.setattr(WorkspaceStore, "__init__", lambda *args, **kwargs: pytest.fail("prediction opened a writable store"))
+    pinned = native_workspace(workspace, "identity", read_only=True)
+    monkeypatch.setattr(WorkspaceStore, "__init__", read_only_store)
     monkeypatch.setattr(Ridge, "fit", lambda *args, **kwargs: pytest.fail("prediction fitted a model"))
+    catalogue = verify_catalogue_without_hydration()
+    (model,) = catalogue
+    assert model["summary"]["chain_id"] == model["chain"]["chain_id"] == selected["chain_id"]
     predictions = []
     for data in (X, dataset, X, dataset):
-        predictions.append(nirs4all.predict(selected, data).y_pred)
-        assert snapshot() == before
-        assert read_model_catalogue(workspace) == catalogue
+        predictions.append(nirs4all.predict(selected, data, trust_host_state=True))
+        assert verify_catalogue_without_hydration() == catalogue
+        assert native_workspace(workspace, "identity", read_only=True) == pinned
+        assert _workspace_files(workspace) == before
     for prediction in predictions[1:]:
-        np.testing.assert_array_equal(prediction, predictions[0])
+        np.testing.assert_array_equal(prediction.y_pred, predictions[0].y_pred)
+    for first, repeated in zip(predictions[:2], predictions[2:], strict=True):
+        assert len(set(first.sample_ids)) == len(X)
+        assert repeated.sample_ids == first.sample_ids
 
 
-@pytest.mark.parametrize("writer_state", ["idle", "committed", "uncommitted"])
+@pytest.mark.parametrize("writer_state", ["idle", "committed", "reserved"])
 def test_workspace_replay_reads_committed_snapshot_with_active_writer(tmp_path, monkeypatch, writer_state):
     import sqlite3
+    from contextlib import closing
+
+    import joblib
+    from nirs4all_core import native_workspace
 
     import nirs4all
-    from nirs4all.pipeline.dagml.general_workspace import load_general_workspace_chain
+    from nirs4all.pipeline.storage.model_catalogue import read_model_catalogue
 
     X = np.arange(120.0).reshape(30, 4)
-    result = nirs4all.run([KFold(3), Ridge()], (X, X[:, 0] + 0.12), workspace_path=tmp_path)
-    selected = result.best
-    result.close()
-    expected = nirs4all.predict(selected, X).y_pred
+    native_workspace(tmp_path, "create", project_id="locked-chain", allow_existing_directory=True)
+    with nirs4all.run(
+        [KFold(3), Ridge()], (X, X[:, 0] + 0.12), workspace_path=tmp_path, save_artifacts=True, save_charts=False,
+    ) as result:
+        selected = result.best
+    expected = nirs4all.predict(selected, X, trust_host_state=True)
+    original = native_workspace(tmp_path, "list", read_only=True)
+    if writer_state == "committed":
+        commit = _append_concurrent_record(native_workspace, tmp_path, original)
+        assert commit["revision"] == original["revision"] + 1
+    committed = native_workspace(tmp_path, "list", read_only=True)
+    assert committed["result"]["runs"] == original["result"]["runs"]
+
     monkeypatch.setattr(Ridge, "fit", lambda *args, **kwargs: pytest.fail("workspace replay fitted a model"))
-    writer = sqlite3.connect(tmp_path / "store.sqlite")
-    try:
-        writer.execute("PRAGMA journal_mode=WAL")
-        original_name = writer.execute("SELECT model_name FROM chains WHERE chain_id = ?", [selected["chain_id"]]).fetchone()[0]
+    with closing(sqlite3.connect(tmp_path / "catalog.sqlite", timeout=0)) as writer:
         if writer_state != "idle":
-            writer.execute("UPDATE chains SET model_name = ? WHERE chain_id = ?", ["concurrent-name", selected["chain_id"]])
-            if writer_state == "committed":
-                writer.commit()
-        wal = tmp_path / "store.sqlite-wal"
-        assert wal.exists(), "Exercise a real SQLite WAL, not a dummy journal"
-        wal_before = wal.read_bytes()
-        loaded = load_general_workspace_chain(tmp_path, selected["chain_id"])
-        assert loaded is not None
-        assert loaded["chain"]["model_name"] == ("concurrent-name" if writer_state == "committed" else original_name)
-        np.testing.assert_array_equal(nirs4all.predict(selected, X).y_pred, expected)
-        assert wal.read_bytes() == wal_before, "Prediction must not commit or checkpoint the writer"
-    finally:
-        writer.close()
+            # Use only the database locking primitive: all catalog reads and
+            # publications use the Core owner API.
+            writer.execute("BEGIN IMMEDIATE")
+
+        def verify_writer_lock():
+            with closing(sqlite3.connect(tmp_path / "catalog.sqlite", timeout=0)) as contender:
+                with pytest.raises(sqlite3.OperationalError, match="locked"):
+                    contender.execute("BEGIN IMMEDIATE")
+
+        if writer_state != "idle":
+            verify_writer_lock()
+        before = _workspace_files(tmp_path)
+        with monkeypatch.context() as scoped:
+            scoped.setattr(joblib, "load", lambda *args, **kwargs: pytest.fail("read-only catalogue hydrated state"))
+            (model,) = read_model_catalogue(tmp_path)
+        assert model["summary"]["chain_id"] == model["chain"]["chain_id"] == selected["chain_id"]
+        actual = nirs4all.predict(selected, X, trust_host_state=True)
+        np.testing.assert_array_equal(actual.y_pred, expected.y_pred)
+        assert actual.sample_ids == expected.sample_ids
+        assert native_workspace(tmp_path, "list", read_only=True) == committed
+        assert _workspace_files(tmp_path) == before
+        if writer_state != "idle":
+            assert writer.in_transaction
+            verify_writer_lock()
 
 
-def test_workspace_replay_keeps_one_snapshot_during_concurrent_commit(tmp_path, monkeypatch):
-    import sqlite3
+def test_workspace_replay_refuses_stale_snapshot_during_concurrent_commit(tmp_path, monkeypatch):
+    import joblib
+    import nirs4all_core
 
     import nirs4all
-    from nirs4all.pipeline.dagml.general_workspace import load_general_workspace_chain
-    from nirs4all.pipeline.storage.store_queries import GET_CHAIN
 
+    native_workspace = nirs4all_core.native_workspace
     X = np.arange(120.0).reshape(30, 4)
-    result = nirs4all.run([KFold(3), Ridge()], (X, X[:, 0] + 0.12), workspace_path=tmp_path)
-    chain_id = result.best["chain_id"]
-    result.close()
-    writer = sqlite3.connect(tmp_path / "store.sqlite")
-    writer.execute("PRAGMA journal_mode=WAL")
-    original_connect = sqlite3.connect
-    committed = []
+    native_workspace(tmp_path, "create", project_id="stale-chain", allow_existing_directory=True)
+    with nirs4all.run(
+        [KFold(3), Ridge()], (X, X[:, 0] + 0.12), workspace_path=tmp_path, save_artifacts=True, save_charts=False,
+    ) as result:
+        selected = result.best
+    original = native_workspace(tmp_path, "list", read_only=True)
+    commits = []
+    attempted_exports = []
 
-    class ConcurrentCommitConnection(sqlite3.Connection):
-        def execute(self, sql, parameters=()):
-            cursor = super().execute(sql, parameters)
-            if sql == GET_CHAIN:
-                # Remove the artifact record after replay has read the chain.
-                # A transaction must still see the matching earlier artifact.
-                writer.execute("DELETE FROM artifacts")
-                writer.commit()
-                committed.append(True)
-            return cursor
+    def commit_after_verification(path, operation, **fields):
+        if operation == "export_run":
+            attempted_exports.append((fields["expected_workspace_id"], fields["expected_revision"]))
+        response = native_workspace(path, operation, **fields)
+        if operation == "verify_installations":
+            assert response["revision"] == original["revision"]
+            assert fields["run_id"] == selected["chain_id"]
+            commits.append(_append_concurrent_record(native_workspace, tmp_path, response))
+        return response
 
-    monkeypatch.setattr(sqlite3, "connect", lambda *args, **kwargs: original_connect(*args, factory=ConcurrentCommitConnection, **kwargs))
-    try:
-        loaded = load_general_workspace_chain(tmp_path, chain_id)
-        assert committed == [True]
-        assert loaded is not None and loaded["metadata"]["artifact_integrity_verified"]
-        assert writer.execute("SELECT COUNT(*) FROM artifacts").fetchone()[0] == 0
-    finally:
-        writer.close()
+    monkeypatch.setattr(nirs4all_core, "native_workspace", commit_after_verification)
+    monkeypatch.setattr(joblib, "load", lambda *args, **kwargs: pytest.fail("stale snapshot reached unpickling"))
+    with pytest.raises(RuntimeError, match="revision_conflict"):
+        nirs4all.predict(selected, X, trust_host_state=True)
+
+    (commit,) = commits
+    assert commit["revision"] == original["revision"] + 1
+    assert attempted_exports == [(original["workspace_id"], original["revision"])]
+    current = native_workspace(tmp_path, "list", read_only=True)
+    assert current["revision"] == commit["revision"]
+    assert current["result"]["runs"] == original["result"]["runs"]
+    record = native_workspace(tmp_path, "read_record", read_only=True, profile="nirs4all.test.writer.v1", record_id="concurrent-writer")
+    assert json.loads(record["result"]["payload_json"]) == {"actor": "concurrent writer"}
