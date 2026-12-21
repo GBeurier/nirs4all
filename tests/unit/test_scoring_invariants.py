@@ -141,6 +141,82 @@ def test_rmsecv_pooled_differs_from_fold_averaged():
     assert computed == pytest.approx(pooled_rmsecv, rel=1e-10)
     assert computed != pytest.approx(mean_of_folds_rmse, rel=1e-3)
 
+
+@pytest.mark.parametrize(("refit_chain", "expected"), [
+    ("new-refit-chain", (None, None, None, None)),
+    ("second-cv-chain", (4.0, 4.0, 2.25, 2.375)),
+])
+def test_refit_oof_scores_follow_producer_chain_when_entries_are_reordered(refit_chain, expected):
+    """Only scores from a resolved CV producer may annotate a refit."""
+    common = {"dataset_name": "grain", "model_name": "PLS", "step_idx": 4}
+    definitions = [
+        ("first-cv-chain", [101, 9], 1.0, 0.25, 0.375),
+        ("second-cv-chain", [55, 27], 4.0, 2.25, 2.375),
+    ]
+    rows = []
+    for chain_id, sample_ids, error, ens_score, weighted_score in definitions:
+        rows.extend({
+            **common, "config_name": "cfg", "chain_id": chain_id, "fold_id": fold_id,
+            "partition": "val", "sample_indices": [sample_id],
+            "y_true": np.array([3.0]), "y_pred": np.array([3.0 + error]), "val_score": error,
+        } for fold_id, sample_id in zip(("fold:8", "fold:2"), sample_ids, strict=True))
+        rows.extend({
+            **common, "config_name": "cfg", "chain_id": chain_id, "fold_id": fold_id,
+            "partition": "test", "test_score": score,
+        } for fold_id, score in (("avg", ens_score), ("w_avg", weighted_score)))
+
+    scores = []
+    for entries in (rows, list(reversed(rows))):
+        predictions = Predictions()
+        predictions.extend_from_list(entries)
+        refit = {**common, "config_name": "cfg_refit", "fold_id": "final", "chain_id": refit_chain}
+        TabReportManager.enrich_refit_entries([refit], TabReportManager._build_prediction_index(predictions), metric="rmse")
+        scores.append(tuple(refit[name] for name in ("rmsecv", "mf_val", "ens_test", "w_ens_test")))
+    assert scores == [expected, expected]
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_refit_rmsecv_pools_cells_across_reordered_non_contiguous_folds(reverse):
+    """The historical RMSECV diagnostic pools paired cells across complete targets."""
+    common = {"dataset_name": "grain", "model_name": "PLS", "chain_id": "selected"}
+    folds = [
+        ("fold:11", [101, 9], np.array([[10.0, 20.0], [30.0, 40.0]]), np.array([[2.0, 0.0], [0.0, 0.0]])),
+        ("fold:3", [55], np.array([[50.0, 60.0]]), np.array([[0.0, 6.0]])),
+    ]
+    rows = []
+    for fold_id, ids, truth, residuals in reversed(folds) if reverse else folds:
+        order = slice(None, None, -1 if reverse else 1)
+        rows.append({
+            **common, "config_name": "cfg", "fold_id": fold_id, "partition": "val",
+            "sample_indices": ids[order], "y_true": truth[order], "y_pred": (truth + residuals)[order],
+        })
+    predictions = Predictions()
+    predictions.extend_from_list(rows)
+    refit = {**common, "config_name": "cfg_refit", "fold_id": "final", "test_score": 0.0}
+    TabReportManager.enrich_refit_entries([refit], TabReportManager._build_prediction_index(predictions), metric="rmse")
+    expected = (40.0 / 6) ** 0.5
+    assert refit["rmsecv"] == pytest.approx(expected)
+    assert f"{expected:.4f}" in TabReportManager.generate_per_model_summary([refit], metric="rmse")
+
+
+@pytest.mark.parametrize(("metric", "expected"), [("accuracy", 0.75), ("balanced_accuracy", 0.5), ("roc_auc", 1.0)])
+def test_refit_oof_score_uses_inputs_for_requested_classification_metric(metric, expected):
+    """Pooled rank metrics need scores even when all hard predictions are tied."""
+    common = {"dataset_name": "grain", "model_name": "Classifier", "task_type": "binary_classification"}
+    predictions = Predictions()
+    for fold_id, ids, truth, scores in [
+        ("fold:11", [101, 9, 55], [0, 1, 0], np.array([0.3, 0.49, 0.1])),
+        ("fold:3", [27], [0], np.array([0.2])),
+    ]:
+        predictions.add_prediction(
+            **common, config_name="cfg", fold_id=fold_id, partition="val", sample_indices=ids,
+            y_true=np.array(truth), y_pred=np.zeros(len(ids), dtype=int),
+            y_proba=np.column_stack((1.0 - scores, scores)), metric=metric,
+        )
+    refit = {**common, "config_name": "cfg_refit", "fold_id": "final"}
+    TabReportManager.enrich_refit_entries([refit], TabReportManager._build_prediction_index(predictions), metric=metric)
+    assert refit["rmsecv"] == pytest.approx(expected)
+
 # ---------------------------------------------------------------------------
 # 2. No double-sqrt bug: _fmt() only formats, never transforms
 # ---------------------------------------------------------------------------

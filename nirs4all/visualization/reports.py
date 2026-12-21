@@ -360,33 +360,25 @@ class TabReportManager:
                 ``_build_prediction_index``.
             metric: Metric name (for sign-consistency check context).
         """
-        oof_index = pred_index.get("oof_preds", {})
-
-        # -- Check 1: OOF index completeness --
+        fold_counts: dict[str, int] = {}
         for entry in entries:
-            dataset_name = entry.get("dataset_name")
+            producer = TabReportManager._producer_partitions(entry, pred_index, cv=True)
+            rows = TabReportManager._validation_folds(producer)
+            if not rows:
+                continue
             config_name = entry.get("config_name", "")
             model_name = entry.get("model_name")
-            step_idx = entry.get("step_idx", 0)
-            chain_id = entry.get("chain_id")
-            branch_id = entry.get("branch_id") if chain_id is None else None
+            fold_counts[f"{config_name}/{model_name}"] = len(rows)
             expected_n = entry.get("n_samples", 0)
-
-            oof_key = (dataset_name, config_name, model_name, step_idx, chain_id or branch_id)
-            oof_preds = oof_index.get(oof_key, [])
-
-            # Resolve CV config for refit entries
-            if not oof_preds and entry.get("fold_id") == "final":
-                cv_config = TabReportManager._resolve_cv_config_name(config_name)
-                oof_preds = oof_index.get((dataset_name, cv_config, model_name, step_idx, chain_id or branch_id), [])
-
-            if oof_preds and expected_n > 0:
-                total_oof = sum(len(np.asarray(p.get("y_true", [])).ravel()) for p in oof_preds)
-                if total_oof < expected_n:
+            if expected_n > 0:
+                ids = [row.get("sample_indices") for row in rows]
+                total = (len({item for indices in ids if indices is not None for item in indices})
+                         if all(indices is not None and len(indices) for indices in ids)
+                         else sum(len(row["y_true"]) for row in rows if row.get("y_true") is not None))
+                if total < expected_n:
                     logger.warning(
                         f"[Consistency] OOF predictions for '{model_name}' (config='{config_name}'): "
-                        f"union covers {total_oof}/{expected_n} samples. "
-                        f"Some folds may have missing predictions."
+                        f"union covers {total}/{expected_n} samples. Some folds may have missing predictions."
                     )
 
         # -- Check 2: Score sign consistency --
@@ -407,26 +399,6 @@ class TabReportManager:
                 )
 
         # -- Check 3: Fold count mismatch --
-        fold_counts: dict[str, int] = {}
-        for entry in entries:
-            config_name = entry.get("config_name", "")
-            dataset_name = entry.get("dataset_name", "")
-            model_name = entry.get("model_name")
-            step_idx = entry.get("step_idx", 0)
-            chain_id = entry.get("chain_id")
-            branch_id = entry.get("branch_id") if chain_id is None else None
-
-            oof_key = (dataset_name, config_name, model_name, step_idx, chain_id or branch_id)
-            oof_preds = oof_index.get(oof_key, [])
-
-            if not oof_preds and entry.get("fold_id") == "final":
-                cv_config = TabReportManager._resolve_cv_config_name(config_name)
-                oof_preds = oof_index.get((dataset_name, cv_config, model_name, step_idx, chain_id or branch_id), [])
-
-            if oof_preds:
-                label = f"{config_name}/{model_name}"
-                fold_counts[label] = len(oof_preds)
-
         if fold_counts:
             unique_counts = set(fold_counts.values())
             if len(unique_counts) > 1:
@@ -464,114 +436,79 @@ class TabReportManager:
             metric: Metric name (e.g. ``"rmse"``).
         """
         for entry in refit_entries:
-            task_type = entry.get("task_type", "regression")
-
-            rmsecv = TabReportManager._compute_oof_cv_metric_indexed(
-                entry, pred_index, metric, task_type
+            producer = TabReportManager._producer_partitions(entry, pred_index, cv=True)
+            entry["rmsecv"], entry["mf_val"] = TabReportManager._validation_report(
+                producer, metric, entry.get("task_type", "regression")
             )
-            entry["rmsecv"] = rmsecv
-
-            ens_test, w_ens_test = TabReportManager._compute_ensemble_test_scores_indexed(
-                entry, pred_index,
-            )
-            entry["ens_test"] = ens_test
-            entry["w_ens_test"] = w_ens_test
-
-            mf_val = TabReportManager._compute_mf_val_indexed(entry, pred_index)
-            entry["mf_val"] = mf_val
+            entry["ens_test"] = producer.get(("avg", "test"), {}).get("test_score")
+            entry["w_ens_test"] = producer.get(("w_avg", "test"), {}).get("test_score")
 
     @staticmethod
     def _build_prediction_index(predictions: Any) -> dict[str, Any]:
-        """Build an index of predictions for O(1) lookups.
+        """Index all partitions of each producer together, including both ensembles.
 
-        Performs a single linear scan of the prediction buffer and builds
-        multiple hash-map indices keyed by composite tuples.  This replaces
-        repeated O(N) scans with O(1) dict lookups, which is critical when
-        generating per-model summary reports with many refit entries.
-
-        Branch disambiguation uses ``chain_id`` (preferred) with a fallback
-        to ``branch_id`` so that stacking pipelines with multiple branches
-        are correctly separated in the index.
-
-        Args:
-            predictions: ``Predictions`` instance whose entries will be
-                scanned.
-
-        Returns:
-            Dictionary containing the following index maps:
-
-            - ``partitions``: maps ``(dataset, config, model, fold, step)``
-              to ``{partition_name: entry}``.  Used for quick partition
-              lookups (train/val/test) of a specific fold.
-            - ``oof_preds``: maps ``(dataset, config, model, step, chain_id)``
-              to a list of val-partition entries for individual CV folds
-              (excludes avg/w_avg/final).  Used for pooled OOF metric
-              computation (RMSECV).
-            - ``test_preds``: maps ``(dataset, config, model, step, chain_id)``
-              to a list of test-partition entries for individual CV folds
-              (excludes final/avg/w_avg).  Used for mean-fold test score
-              computation.
-            - ``w_avg``: maps ``(dataset, config, model, step, chain_id)``
-              to ``{partition_name: entry}`` for the ``w_avg`` virtual fold.
-            - ``predictions``: the original ``Predictions`` object (kept for
-              downstream callers that need filter methods).
+        Refit and CV can have different execution IDs. Preserve every populated
+        identifier so that missing provenance cannot make insertion order
+        decide which chain supplies a score.
         """
-        partitions_index: dict[tuple, dict[str, dict]] = {}
-        oof_index: dict[tuple, list] = {}
-        test_index: dict[tuple, list] = {}
-        w_avg_index: dict[tuple, dict[str, dict]] = {}
-
+        partitions: dict[tuple, dict[tuple, dict[tuple, dict]]] = {}
         for row in predictions.iter_entries():
-            dataset_name = row.get("dataset_name")
-            config_name = row.get("config_name", "")
-            model_name = row.get("model_name")
-            fold_id = row.get("fold_id", "")
-            step_idx = row.get("step_idx", 0)
-            partition = row.get("partition")
+            kind = row.get("partition")
+            if kind not in ("train", "val", "test"):
+                continue
+            key = (row.get("dataset_name"), row.get("config_name", ""), row.get("model_name"), row.get("step_idx", 0))
+            identity = TabReportManager._producer_identity(row)
+            producer = partitions.setdefault(key, {}).setdefault(identity, {})
+            slot = (row.get("fold_id"), kind)
+            if slot in producer:
+                raise ValueError(f"Ambiguous {kind} predictions for {key} at fold {slot[0]}")
+            producer[slot] = row
+        return {"partitions": partitions}
 
-            # Use chain_id for branch disambiguation (preferred), fallback to branch_id
-            chain_id = row.get("chain_id")
-            branch_id = row.get("branch_id") if chain_id is None else None
+    @staticmethod
+    def _producer_identity(entry: dict) -> tuple:
+        return (entry.get("pipeline_id"), entry.get("pipeline_uid"), entry.get("chain_id"),
+                entry.get("branch_id"), tuple(entry.get("branch_path") or ()),
+                entry.get("preprocessings"), entry.get("target_processing"))
 
-            # Index for get_entry_partitions
-            key = (dataset_name, config_name, model_name, fold_id, step_idx)
-            if key not in partitions_index:
-                partitions_index[key] = {}
-            if partition in ("train", "val", "test") and partition not in partitions_index[key]:
-                partitions_index[key][partition] = row
+    @staticmethod
+    def _producer_partitions(entry: dict, pred_index: dict, *, cv: bool) -> dict[tuple, dict]:
+        """Resolve one receipt, never combine partitions from different producers."""
+        config = entry.get("config_name", "")
+        if cv and entry.get("fold_id") == "final":
+            config = TabReportManager._resolve_cv_config_name(config)
+        key = (entry.get("dataset_name"), config, entry.get("model_name"), entry.get("step_idx", 0))
+        choices = pred_index["partitions"].get(key, {})
+        identity = TabReportManager._producer_identity(entry)
+        matches = [
+            rows for candidate, rows in choices.items()
+            if all(wanted in (None, "", ()) or actual == wanted
+                   for wanted, actual in zip(identity, candidate, strict=True))
+            and (not cv or any(fold != "final" for fold, _ in rows))
+        ]
+        return matches[0] if len(matches) == 1 else {}
 
-            # Index for get_oof_predictions (val partition, exclude avg/w_avg)
-            # Include chain_id for branch disambiguation
-            if partition == "val" and fold_id not in ("avg", "w_avg", "final", None, ""):
-                oof_key = (dataset_name, config_name, model_name, step_idx, chain_id or branch_id)
-                if oof_key not in oof_index:
-                    oof_index[oof_key] = []
-                oof_index[oof_key].append(row)
+    @staticmethod
+    def _validation_folds(producer: dict[tuple, dict]) -> list[dict]:
+        return [
+            row for (fold, partition), row in producer.items()
+            if partition == "val" and fold not in (None, "", "avg", "w_avg", "final")
+        ]
 
-            # Index for test predictions (test partition, exclude final/avg/w_avg)
-            # Include chain_id for branch disambiguation
-            if partition == "test" and fold_id not in ("final", "avg", "w_avg", None, ""):
-                test_key = (dataset_name, config_name, model_name, step_idx, chain_id or branch_id)
-                if test_key not in test_index:
-                    test_index[test_key] = []
-                test_index[test_key].append(row)
+    @staticmethod
+    def _validation_report(producer: dict[tuple, dict], metric: str, task: str) -> tuple[float | None, float | None]:
+        from nirs4all_core import validation_diagnostics
 
-            # Index for w_avg fold entries (for w_avg enrichment)
-            # Include chain_id for branch disambiguation
-            if fold_id == "w_avg" and partition in ("train", "val", "test"):
-                w_avg_key = (dataset_name, config_name, model_name, step_idx, chain_id or branch_id)
-                if w_avg_key not in w_avg_index:
-                    w_avg_index[w_avg_key] = {}
-                if partition not in w_avg_index[w_avg_key]:
-                    w_avg_index[w_avg_key][partition] = row
-
-        return {
-            "partitions": partitions_index,
-            "oof_preds": oof_index,
-            "test_preds": test_index,
-            "w_avg": w_avg_index,
-            "predictions": predictions,
-        }
+        folds = [
+            {
+                "truth": row.get("y_true"), "predicted": row.get("y_pred"),
+                "probabilities": row.get("y_proba"), "sample_ids": row.get("sample_indices"),
+                "class_labels": row.get("class_labels", (row.get("result_metadata") or {}).get("class_labels")),
+                "score": row.get("val_score"),
+            }
+            for row in TabReportManager._validation_folds(producer)
+        ]
+        return validation_diagnostics(folds, metric=metric, task=task)
 
     @staticmethod
     def _compute_aggregated_test_score_indexed(
@@ -598,15 +535,8 @@ class TabReportManager:
             Aggregated score or ``None`` if aggregation is not possible.
         """
         try:
-            dataset_name = entry.get("dataset_name")
-            config_name = entry.get("config_name", "")
-            model_name = entry.get("model_name")
-            fold_id = entry.get("fold_id", "")
-            step_idx = entry.get("step_idx", 0)
-
-            key = (dataset_name, config_name, model_name, fold_id, step_idx)
-            partitions = pred_index["partitions"].get(key, {})
-            test_entry = partitions.get("test")
+            producer = TabReportManager._producer_partitions(entry, pred_index, cv=False)
+            test_entry = producer.get((entry.get("fold_id", ""), "test"))
 
             if test_entry is None:
                 return None
@@ -716,240 +646,9 @@ class TabReportManager:
         metric: str = "rmse",
         task_type: str = "regression",
     ) -> float | None:
-        """Compute the pooled out-of-fold cross-validation metric.
-
-        Collects all individual-fold validation predictions for the pipeline
-        configuration that produced *entry*, concatenates them into a single
-        pool, and computes the metric over the pooled set.
-
-        For regression this yields RMSECV (Predicted Residual Error Sum of
-        Squares):  ``RMSECV = sqrt( sum((y_true - y_pred)^2) / N )``,
-        where the sum runs over all OOF samples across all folds.
-
-        For classification the pooled OOF labels are passed to the standard
-        metric evaluator (e.g. balanced accuracy computed on all OOF
-        predictions at once).
-
-        For refit entries (``fold_id="final"``), the method resolves the
-        original CV config name via ``_resolve_cv_config_name`` to find
-        the matching CV fold predictions.  Branch disambiguation uses
-        ``chain_id`` (preferred) or ``branch_id``.
-
-        Args:
-            entry: Refit prediction entry (must contain ``dataset_name``,
-                ``config_name``, ``model_name``, ``step_idx``).
-            pred_index: Pre-built prediction index from
-                ``_build_prediction_index``.
-            metric: Metric name (e.g., ``"rmse"``, ``"balanced_accuracy"``).
-            task_type: ``"regression"`` or ``"classification"``.
-
-        Returns:
-            Pooled OOF CV metric value, or ``None`` if no OOF predictions
-            are available for this entry.
-        """
-        try:
-            oof_index = pred_index.get("oof_preds", {})
-
-            dataset_name = entry.get("dataset_name")
-            config_name = entry.get("config_name", "")
-            model_name = entry.get("model_name")
-            fold_id = entry.get("fold_id", "")
-            step_idx = entry.get("step_idx", 0)
-            is_refit = fold_id == "final"
-
-            # Get chain_id for branch disambiguation (fallback to branch_id)
-            chain_id = entry.get("chain_id")
-            branch_id = entry.get("branch_id") if chain_id is None else None
-
-            # Use the pre-built OOF index (including step_idx and chain_id for branch disambiguation)
-            oof_key = (dataset_name, config_name, model_name, step_idx, chain_id or branch_id)
-            oof_preds = oof_index.get(oof_key, [])
-
-            # For refit entries, resolve original CV config_name and fall back
-            # without chain_id (refit gets a new chain_id per execution pass).
-            if is_refit and not oof_preds:
-                cv_config = TabReportManager._resolve_cv_config_name(config_name)
-                # Try exact match first (with chain_id)
-                oof_preds = oof_index.get((dataset_name, cv_config, model_name, step_idx, chain_id or branch_id), [])
-                # Fall back: match without chain_id (refit always gets a fresh chain_id)
-                if not oof_preds:
-                    for k, v in oof_index.items():
-                        if k[0] == dataset_name and k[1] == cv_config and k[2] == model_name and k[3] == step_idx:
-                            oof_preds = v
-                            break
-
-            if not oof_preds:
-                return None
-
-            # Collect all y_true and y_pred from all folds
-            y_true_arrays = []
-            y_pred_arrays = []
-            y_proba_arrays = []
-
-            for fold_pred in oof_preds:
-                y_true = fold_pred.get("y_true")
-                y_pred = fold_pred.get("y_pred")
-                y_proba = fold_pred.get("y_proba")
-
-                if y_true is not None and y_pred is not None:
-                    y_true_flat = y_true.ravel() if hasattr(y_true, 'ravel') else np.asarray(y_true).ravel()
-                    y_pred_flat = y_pred.ravel() if hasattr(y_pred, 'ravel') else np.asarray(y_pred).ravel()
-                    y_true_arrays.append(y_true_flat)
-                    y_pred_arrays.append(y_pred_flat)
-
-                    if y_proba is not None:
-                        y_proba_arrays.append(y_proba)
-
-            if not y_true_arrays:
-                return None
-
-            all_y_true = np.concatenate(y_true_arrays)
-            all_y_pred = np.concatenate(y_pred_arrays)
-            all_y_proba = np.concatenate(y_proba_arrays) if y_proba_arrays else None
-
-            # Compute metric based on task type
-            if task_type == "regression":
-                # RMSECV for regression
-                squared_errors = (all_y_true - all_y_pred) ** 2
-                press = np.sum(squared_errors)
-                mse = press / len(all_y_true)
-                return float(np.sqrt(mse))
-            else:
-                # Classification: use evaluator to compute metric
-                result = evaluator.eval(
-                    y_true=all_y_true,
-                    y_pred=all_y_pred,
-                    metric=metric,
-                )
-                return float(result) if isinstance(result, (int, float)) else None
-
-        except Exception:
-            return None
-
-    @staticmethod
-    def _compute_ensemble_test_scores_indexed(
-        entry: dict,
-        pred_index: dict,
-    ) -> tuple[float | None, float | None]:
-        """Look up ensemble test scores (Ens_Test and W_Ens_Test) from CV phase.
-
-        Retrieves the ``test_score`` from the ``fold_id="avg"`` entry
-        (Ens_Test: RMSE of averaged fold predictions on test) and from
-        the ``fold_id="w_avg"`` entry (W_Ens_Test: RMSE of quality-weighted
-        averaged fold predictions on test).
-
-        For refit entries (``fold_id="final"``), the original CV config
-        name is resolved via ``_resolve_cv_config_name``.
-
-        Args:
-            entry: Refit prediction entry.
-            pred_index: Pre-built prediction index from
-                ``_build_prediction_index``.
-
-        Returns:
-            Tuple of ``(ens_test, w_ens_test)``.
-            Returns ``(None, None)`` if lookup fails.
-        """
-        try:
-            partitions_index = pred_index.get("partitions", {})
-            w_avg_index = pred_index.get("w_avg", {})
-
-            dataset_name = entry.get("dataset_name")
-            config_name = entry.get("config_name", "")
-            model_name = entry.get("model_name")
-            fold_id = entry.get("fold_id", "")
-            step_idx = entry.get("step_idx", 0)
-            is_refit = fold_id == "final"
-
-            chain_id = entry.get("chain_id")
-            branch_id = entry.get("branch_id") if chain_id is None else None
-
-            # Resolve CV config name for refit entries
-            cv_config = config_name
-            if is_refit:
-                cv_config = TabReportManager._resolve_cv_config_name(config_name)
-
-            # --- Ens_Test: avg fold's test_score ---
-            avg_key = (dataset_name, cv_config, model_name, "avg", step_idx)
-            avg_parts = partitions_index.get(avg_key, {})
-            avg_test_entry = avg_parts.get("test")
-            ens_test = avg_test_entry.get("test_score") if avg_test_entry else None
-
-            # --- W_Ens_Test: w_avg fold's test_score ---
-            w_avg_key = (dataset_name, cv_config, model_name, step_idx, chain_id or branch_id)
-            w_avg_parts = w_avg_index.get(w_avg_key, {})
-            # Fall back: match without chain_id
-            if not w_avg_parts:
-                for k, v in w_avg_index.items():
-                    if k[0] == dataset_name and k[1] == cv_config and k[2] == model_name and k[3] == step_idx:
-                        w_avg_parts = v
-                        break
-            w_avg_test_entry = w_avg_parts.get("test")
-            w_ens_test = w_avg_test_entry.get("test_score") if w_avg_test_entry else None
-
-            return ens_test, w_ens_test
-
-        except Exception:
-            return None, None
-
-    @staticmethod
-    def _compute_mf_val_indexed(
-        entry: dict,
-        pred_index: dict,
-    ) -> float | None:
-        """Compute MF_Val: arithmetic mean of per-fold validation scores.
-
-        Looks up individual-fold validation predictions for the pipeline
-        that produced *entry* and computes the arithmetic mean of their
-        ``val_score`` values.
-
-        For refit entries (``fold_id="final"``), the original CV config
-        name is resolved via ``_resolve_cv_config_name``.
-
-        Args:
-            entry: Refit prediction entry.
-            pred_index: Pre-built prediction index from
-                ``_build_prediction_index``.
-
-        Returns:
-            Mean of per-fold val_scores, or ``None`` if unavailable.
-        """
-        try:
-            oof_index = pred_index.get("oof_preds", {})
-
-            dataset_name = entry.get("dataset_name")
-            config_name = entry.get("config_name", "")
-            model_name = entry.get("model_name")
-            fold_id = entry.get("fold_id", "")
-            step_idx = entry.get("step_idx", 0)
-            is_refit = fold_id == "final"
-
-            chain_id = entry.get("chain_id")
-            branch_id = entry.get("branch_id") if chain_id is None else None
-
-            oof_key = (dataset_name, config_name, model_name, step_idx, chain_id or branch_id)
-            oof_preds = oof_index.get(oof_key, [])
-
-            if is_refit and not oof_preds:
-                cv_config = TabReportManager._resolve_cv_config_name(config_name)
-                oof_preds = oof_index.get((dataset_name, cv_config, model_name, step_idx, chain_id or branch_id), [])
-                if not oof_preds:
-                    for k, v in oof_index.items():
-                        if k[0] == dataset_name and k[1] == cv_config and k[2] == model_name and k[3] == step_idx:
-                            oof_preds = v
-                            break
-
-            if not oof_preds:
-                return None
-
-            val_scores = [p.get("val_score") for p in oof_preds if p.get("val_score") is not None]
-            if not val_scores:
-                return None
-
-            return float(np.mean(val_scores))
-
-        except Exception:
-            return None
+        """Read the paired-observation validation diagnostic for one producer."""
+        producer = TabReportManager._producer_partitions(entry, pred_index, cv=True)
+        return TabReportManager._validation_report(producer, metric, task_type)[0]
 
     @staticmethod
     def _aggregate_predictions(
