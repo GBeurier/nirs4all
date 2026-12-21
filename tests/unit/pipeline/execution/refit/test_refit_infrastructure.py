@@ -1,7 +1,7 @@
 """Tests for refit infrastructure (Tasks 2.1, 2.2, 2.3).
 
 Covers:
-- Task 2.1: refit_context column, fold_id="final", schema migration
+- Task 2.1: refit_context column, fold_id="final", legacy schema refusal
 - Task 2.2: refit_params keyword parsing and resolve_refit_params
 - Task 2.3: Winning configuration extraction (extract_winning_config)
 """
@@ -399,52 +399,20 @@ class TestRefitContextColumn:
         assert agg["cv_fold_count"][0] == 1
         store.close()
 
-    def test_schema_migration_adds_refit_context(self):
-        """Migration adds refit_context to existing databases."""
+    def test_predictions_without_refit_context_are_not_upgraded(self):
+        """An old predictions table keeps its existing columns and rows."""
         conn = sqlite3.connect(":memory:")
         try:
-            # Simulate old schema without refit_context
-            old_ddl = """
-            CREATE TABLE IF NOT EXISTS runs (
-                run_id TEXT PRIMARY KEY,
-                name TEXT NOT NULL
-            );
-            CREATE TABLE IF NOT EXISTS predictions (
-                prediction_id TEXT PRIMARY KEY,
-                pipeline_id TEXT NOT NULL,
-                fold_id TEXT NOT NULL,
-                partition TEXT NOT NULL,
-                val_score REAL,
-                metric TEXT NOT NULL,
-                task_type TEXT NOT NULL
-            );
-            CREATE TABLE IF NOT EXISTS artifacts (
-                artifact_id TEXT PRIMARY KEY,
-                artifact_path TEXT NOT NULL,
-                content_hash TEXT NOT NULL,
-                operator_class TEXT,
-                artifact_type TEXT,
-                format TEXT DEFAULT 'joblib',
-                size_bytes INTEGER,
-                ref_count INTEGER DEFAULT 1,
-                created_at TIMESTAMP DEFAULT current_timestamp
-            );
-            """
-            for stmt in old_ddl.strip().split(";"):
-                stmt = stmt.strip()
-                if stmt:
-                    conn.execute(stmt)
+            conn.execute("CREATE TABLE predictions (prediction_id TEXT PRIMARY KEY, fold_id TEXT NOT NULL)")
+            conn.execute("INSERT INTO predictions VALUES ('pr1', 'final')")
+            conn.commit()
 
-            # Insert old-format data
-            conn.execute("INSERT INTO runs (run_id, name) VALUES ('r1', 'old_run')")
+            with pytest.raises(RuntimeError, match="schema version 0 is unsupported"):
+                create_schema(conn)
 
-            # Now run the migration
-            from nirs4all.pipeline.storage.store_schema import _migrate_schema
-            _migrate_schema(conn)
-
-            # Check column was added
-            columns = {row[1] for row in conn.execute("PRAGMA table_info('predictions')").fetchall()}
-            assert "refit_context" in columns
+            assert conn.execute("SELECT * FROM predictions").fetchall() == [("pr1", "final")]
+            assert [row[1] for row in conn.execute("PRAGMA table_info('predictions')")] == ["prediction_id", "fold_id"]
+            assert conn.execute("PRAGMA user_version").fetchone()[0] == 0
         finally:
             conn.close()
 

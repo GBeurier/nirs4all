@@ -83,14 +83,14 @@ class TestCacheKeySchema:
         assert "idx_artifacts_dataset_hash" in index_names
 
 # =========================================================================
-# Schema migration tests
+# Earlier schema refusal
 # =========================================================================
 
-class TestCacheKeyMigration:
-    """Verify schema migration adds cache key columns to existing databases."""
+class TestCacheKeySchemaBoundary:
+    """Keep earlier databases with no cache keys intact."""
 
-    def test_migration_adds_cache_key_columns(self):
-        """Calling create_schema on a database without cache key columns adds them."""
+    def test_unversioned_database_without_cache_keys_is_refused(self):
+        """A missing workspace version must never trigger implicit DDL."""
         conn = sqlite3.connect(":memory:")
         # Create old schema without cache key columns
         conn.execute("""
@@ -198,7 +198,7 @@ class TestCacheKeyMigration:
             )
         """)
 
-        # Insert an artifact before migration
+        # Preserve the old row and the schema byte for byte.
         conn.execute(
             "INSERT INTO artifacts "
             "(artifact_id, artifact_path, content_hash, operator_class, "
@@ -207,24 +207,14 @@ class TestCacheKeyMigration:
             "'transformer', 'joblib', 512)"
         )
 
-        # Run migration
-        create_schema(conn)
-
-        # Verify columns were added
-        result = conn.execute("PRAGMA table_info('artifacts')").fetchall()
-        columns = [row[1] for row in result]
-        assert "chain_path_hash" in columns
-        assert "input_data_hash" in columns
-        assert "dataset_hash" in columns
-
-        # Verify old data is preserved with NULL cache keys
-        row = conn.execute(
-            "SELECT chain_path_hash, input_data_hash, dataset_hash "
-            "FROM artifacts WHERE artifact_id = 'old_art'"
-        ).fetchone()
-        assert row[0] is None
-        assert row[1] is None
-        assert row[2] is None
+        before = list(conn.iterdump())
+        with pytest.raises(RuntimeError, match="schema version 0 is unsupported"):
+            create_schema(conn)
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 0
+        assert list(conn.iterdump()) == before
+        columns = {row[1] for row in conn.execute("PRAGMA table_info('artifacts')")}
+        assert {"chain_path_hash", "input_data_hash", "dataset_hash"}.isdisjoint(columns)
+        assert conn.execute("SELECT content_hash FROM artifacts WHERE artifact_id = 'old_art'").fetchone() == ("oldhash",)
 
         conn.close()
 

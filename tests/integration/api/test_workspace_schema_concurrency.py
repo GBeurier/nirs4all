@@ -101,7 +101,7 @@ def test_failed_view_upgrade_rolls_back_the_previous_definition(tmp_path):
 
 
 @pytest.mark.parametrize("journal_mode", ["wal", "delete"])
-def test_schema_upgrade_preserves_callers_uncommitted_transaction(tmp_path, journal_mode):
+def test_refused_schema_preserves_callers_uncommitted_transaction(tmp_path, journal_mode):
     from nirs4all.pipeline.storage.store_schema import SCHEMA_VERSION, create_schema
     path = tmp_path / "store.sqlite"
     _seed_database(path)
@@ -110,8 +110,11 @@ def test_schema_upgrade_preserves_callers_uncommitted_transaction(tmp_path, jour
         caller.execute("BEGIN")
         caller.execute("INSERT INTO runs(run_id, name) VALUES ('uncommitted', 'caller')")
         caller.execute(f"PRAGMA user_version = {SCHEMA_VERSION - 1}")
-        create_schema(caller)
+        with pytest.raises(RuntimeError, match="unsupported"):
+            create_schema(caller)
         assert caller.in_transaction
+        assert caller.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION - 1
+        assert caller.execute("SELECT run_id FROM runs").fetchall() == [("uncommitted",)]
         with closing(sqlite3.connect(path)) as observer:
             assert observer.execute("SELECT COUNT(*) FROM runs").fetchone()[0] == 0
         caller.rollback()

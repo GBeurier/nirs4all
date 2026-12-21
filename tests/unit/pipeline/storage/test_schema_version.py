@@ -1,15 +1,12 @@
-"""Schema-version stamping tests for the SQLite workspace store.
-
-Validates that :func:`create_schema` stamps ``PRAGMA user_version`` with
-``SCHEMA_VERSION`` on a fresh database, re-stamps and migrates a legacy
-(pre-versioning) database without data loss, and refuses to touch a database
-whose schema version is newer than this library understands.
-"""
+"""Fresh schema initialization and compatibility guards for SQLite workspaces."""
 
 from __future__ import annotations
 
 import sqlite3
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from pathlib import Path
+from threading import Barrier
 
 import pytest
 
@@ -36,41 +33,38 @@ def test_fresh_store_stamps_schema_version(tmp_path: Path) -> None:
         store.close()
 
 
-def test_legacy_db_is_migrated_and_restamped() -> None:
-    """A pre-versioning DB (user_version 0) migrates and re-stamps, data intact."""
-    conn = sqlite3.connect(":memory:")
-    try:
-        # Build an initial schema and seed a row.
+@pytest.mark.parametrize("old_version", [0, 1, SCHEMA_VERSION - 1])
+def test_old_db_is_refused_without_mutation(tmp_path: Path, old_version: int) -> None:
+    """Older stamps and nonempty unversioned stores leave the database untouched."""
+    path = tmp_path / "store.sqlite"
+    with closing(sqlite3.connect(path)) as conn:
+        conn.execute("CREATE TABLE runs (run_id TEXT PRIMARY KEY, name TEXT NOT NULL)")
+        conn.execute("INSERT INTO runs (run_id, name) VALUES ('r1', 'old_run')")
+        conn.execute(f"PRAGMA user_version = {old_version}")
+        conn.commit()
+        original = path.read_bytes()
+        original_files = set(tmp_path.iterdir())
+        with pytest.raises(RuntimeError, match=rf"schema version {old_version} is unsupported"):
+            create_schema(conn)
+        assert _user_version(conn) == old_version
+        assert conn.execute("SELECT * FROM runs").fetchall() == [("r1", "old_run")]
+        assert conn.execute("PRAGMA journal_mode").fetchone()[0] == "delete"
+        assert conn.execute("PRAGMA foreign_keys").fetchone()[0] == 0
+        assert not conn.in_transaction
+        assert path.read_bytes() == original
+        assert set(tmp_path.iterdir()) == original_files
+
+
+def test_fresh_schema_has_relation_metadata_columns() -> None:
+    """Fresh schemas contain all relation replay and prediction metadata."""
+    with closing(sqlite3.connect(":memory:")) as conn:
         create_schema(conn)
-        conn.execute("INSERT INTO runs (run_id, name) VALUES ('r1', 'legacy_run')")
 
-        # Simulate a legacy / pre-versioning database.
-        conn.execute("PRAGMA user_version = 0")
-        assert _user_version(conn) == 0
+        chain_columns = {row[1] for row in conn.execute("PRAGMA table_info('chains')")}
+        assert {"relation_replay_manifest", "relation_replay_version", "relation_replay_fingerprint"} <= chain_columns
 
-        # Re-running create_schema must migrate and re-stamp without error.
-        create_schema(conn)
-
-        assert _user_version(conn) == SCHEMA_VERSION
-        count = conn.execute("SELECT COUNT(*) FROM runs WHERE run_id = 'r1'").fetchone()[0]
-        assert count == 1
-    finally:
-        conn.close()
-
-
-def test_v1_relation_metadata_columns_are_added() -> None:
-    """A schema-v1 DB gains relation replay and prediction metadata columns."""
-    conn = sqlite3.connect(":memory:")
-    try:
-        create_schema(conn)
-        conn.execute("DROP VIEW IF EXISTS v_chain_summary")
-
-        missing_chain_cols = [
-            "relation_replay_manifest",
-            "relation_replay_version",
-            "relation_replay_fingerprint",
-        ]
-        missing_prediction_cols = [
+        prediction_columns = {row[1] for row in conn.execute("PRAGMA table_info('predictions')")}
+        assert {
             "prediction_scope",
             "prediction_level",
             "evaluation_scope",
@@ -83,24 +77,42 @@ def test_v1_relation_metadata_columns_are_added() -> None:
             "unit_id",
             "row_id",
             "sample_influence_weight",
-        ]
-        for table, columns in (("chains", missing_chain_cols), ("predictions", missing_prediction_cols)):
-            for column in columns:
-                try:
-                    conn.execute(f"ALTER TABLE {table} DROP COLUMN {column}")
-                except sqlite3.OperationalError as exc:
-                    pytest.skip(f"SQLite build does not support this DROP COLUMN migration fixture: {exc}")
-
-        conn.execute("PRAGMA user_version = 1")
-        create_schema(conn)
-
-        chain_columns = {row[1] for row in conn.execute("PRAGMA table_info('chains')").fetchall()}
-        prediction_columns = {row[1] for row in conn.execute("PRAGMA table_info('predictions')").fetchall()}
-        assert set(missing_chain_cols) <= chain_columns
-        assert set(missing_prediction_cols) <= prediction_columns
+        } <= prediction_columns
         assert _user_version(conn) == SCHEMA_VERSION
-    finally:
-        conn.close()
+
+
+def test_fresh_schema_preserves_callers_transaction(tmp_path: Path) -> None:
+    path = tmp_path / "store.sqlite"
+    with closing(sqlite3.connect(path)) as caller:
+        caller.execute("BEGIN")
+        create_schema(caller)
+        assert caller.in_transaction
+        assert _user_version(caller) == SCHEMA_VERSION
+        caller.execute("INSERT INTO runs (run_id, name) VALUES ('new', 'new run')")
+        with closing(sqlite3.connect(path)) as reader:
+            assert _user_version(reader) == 0
+            assert reader.execute("SELECT name FROM sqlite_schema").fetchall() == []
+        caller.rollback()
+        assert _user_version(caller) == 0
+        assert caller.execute("SELECT name FROM sqlite_schema").fetchall() == []
+
+
+def test_parallel_initializers_open_a_fresh_database(tmp_path: Path) -> None:
+    path = tmp_path / "store.sqlite"
+    start = Barrier(4)
+
+    def initialize() -> None:
+        with closing(sqlite3.connect(path, isolation_level=None)) as conn:
+            start.wait(timeout=10)
+            create_schema(conn)
+            assert _user_version(conn) == SCHEMA_VERSION
+            assert conn.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
+            assert conn.execute("SELECT COUNT(*) FROM v_chain_summary").fetchone()[0] == 0
+
+    with ThreadPoolExecutor(max_workers=4) as executor:
+        initializers = [executor.submit(initialize) for _ in range(4)]
+        for initializer in initializers:
+            initializer.result(timeout=15)
 
 
 def test_forward_incompatible_db_is_refused() -> None:
