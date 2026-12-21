@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import inspect
-import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -20,6 +19,7 @@ from nirs4all.pipeline.dagml.conformal_contracts import (
     ConformalMethod,
     ConformalMetricSet,
     ConformalMultiTarget,
+    apply_conformal_artifact_to_predictions,
     calibrate_replayed_predictions,
     conformal_guarantee_status,
     evaluate_conformal_prediction,
@@ -32,6 +32,7 @@ from nirs4all.pipeline.dagml.conformal_store import (
     load_conformal_result_store,
     save_conformal_result_store,
 )
+from nirs4all.workspace._fields import strict_json_mapping as _strict_json_mapping
 
 if TYPE_CHECKING:
     from nirs4all.pipeline.dagml.host_container import N4aSource
@@ -41,39 +42,6 @@ CONFORMAL_CALIBRATION_METHODS: tuple[ConformalMethod, ...] = ("split_absolute_re
 CONFORMAL_CALIBRATION_UNITS: tuple[ConformalUnit, ...] = ("physical_sample",)
 CONFORMAL_MULTI_TARGET_POLICIES: tuple[ConformalMultiTarget, ...] = ("marginal", "joint_max")
 CONFORMAL_EXECUTABLE_MULTI_TARGET_POLICIES: tuple[ConformalMultiTarget, ...] = ("marginal", "joint_max")
-
-
-def _strict_json_mapping(payload: Mapping[str, Any] | None, label: str) -> dict[str, Any]:
-    """Return a strict JSON-native mapping without Python object stringification."""
-
-    if payload is None:
-        return {}
-    if not isinstance(payload, Mapping):
-        raise ValueError(f"{label} must be a mapping")
-    normalized: dict[str, Any] = {}
-    for key, value in payload.items():
-        if not isinstance(key, str) or not key.strip() or key != key.strip() or "\x00" in key:
-            raise ValueError(f"{label} keys must be canonical non-empty strings")
-        if key in normalized:
-            raise ValueError(f"{label} contains duplicate keys")
-        normalized[key] = _strict_json_value(value, f"{label}[{key}]")
-    return normalized
-
-
-def _strict_json_value(value: Any, label: str) -> Any:
-    if value is None or isinstance(value, (str, bool)):
-        return value
-    if isinstance(value, (int, float)):
-        if not math.isfinite(float(value)):
-            raise ValueError(f"{label} must be JSON-native and finite")
-        return value
-    if isinstance(value, (bytes, tuple, set, frozenset)):
-        raise ValueError(f"{label} must be JSON-native")
-    if isinstance(value, Mapping):
-        return _strict_json_mapping(value, label)
-    if isinstance(value, list):
-        return [_strict_json_value(item, f"{label}[{index}]") for index, item in enumerate(value)]
-    raise ValueError(f"{label} must be JSON-native")
 
 
 def _canonical_non_empty_string(value: Any, label: str) -> str:
@@ -420,6 +388,19 @@ def save_workspace_calibrated_result(
 ) -> str:
     """Persist a calibrated conformal result in a nirs4all workspace."""
 
+    from nirs4all.workspace.compat import is_native_project
+
+    if is_native_project(workspace_path):
+        from nirs4all.workspace._results import append_result
+
+        if not isinstance(result, CalibratedRunResult):
+            raise TypeError("save_conformal_result expects a CalibratedRunResult")
+        return append_result(
+            workspace_path, "conformal", conformal_id, result.to_dict(), name=name, metadata=metadata,
+            labels={"run_id": run_id, "pipeline_id": pipeline_id, "chain_id": chain_id, "prediction_id": prediction_id},
+            provenance={"artifact_fingerprint": result.artifact.fingerprint},
+        )
+
     from nirs4all.pipeline.storage.workspace_store import WorkspaceStore
 
     store = WorkspaceStore(Path(workspace_path))
@@ -440,6 +421,17 @@ def save_workspace_calibrated_result(
 
 def load_workspace_calibrated_result(workspace_path: str | Path, conformal_id: str) -> CalibratedRunResult:
     """Load a verified calibrated conformal result from a nirs4all workspace."""
+
+    from nirs4all.workspace.compat import is_native_project
+
+    if is_native_project(workspace_path):
+        from nirs4all.workspace._results import read_result
+
+        document = read_result(workspace_path, "conformal", conformal_id)
+        calibrated = CalibratedRunResult.from_dict(document["result"])
+        if document["provenance"].get("artifact_fingerprint") != calibrated.artifact.fingerprint:
+            raise ValueError("workspace conformal artifact fingerprint mismatch")
+        return calibrated
 
     from nirs4all.pipeline.storage.workspace_store import WorkspaceStore
 
@@ -475,15 +467,20 @@ def predict_calibrated(
     *,
     y_pred: Any,
     prediction_sample_ids: Any,
+    prediction_groups: Any | None = None,
+    prediction_metadata: Any | None = None,
     result_metadata: Mapping[str, Any] | None = None,
     as_predict_result: bool = True,
 ) -> CalibratedRunResult | PredictResult:
     """Apply an existing conformal calibrator to already computed predictions."""
 
     source = load_calibrated_result(str(calibrated)) if isinstance(calibrated, (str, Path)) else calibrated
-    predictions = _as_1d_float_array(y_pred, "y_pred")
-    sample_ids = _normalize_prediction_sample_ids(prediction_sample_ids, predictions.size)
-    _matching_sample_ids(sample_ids, _metadata_sample_ids(result_metadata))
+    prediction = apply_conformal_artifact_to_predictions(
+        source.artifact, y_pred, groups=prediction_groups, metadata=prediction_metadata,
+        target_shape=source.prediction.y_pred.shape[1:],
+    )
+    sample_ids = _normalize_prediction_sample_ids(prediction_sample_ids, len(prediction.y_pred))
+    _matching_sample_ids(sample_ids, _metadata_sample_ids(prediction_metadata), _metadata_sample_ids(result_metadata))
     calibration_replay_source = source.calibration_replay_source
     metadata = _strict_json_mapping(result_metadata, "predict_calibrated.result_metadata")
     if calibration_replay_source is not None:
@@ -497,13 +494,25 @@ def predict_calibrated(
     metadata["source_calibrated_result_fingerprint"] = source.fingerprint
     result = CalibratedRunResult(
         artifact=source.artifact,
-        prediction=source.artifact.calibrator.apply_block(predictions),
+        prediction=prediction,
         sample_ids=sample_ids,
         metadata=metadata,
     )
     if not as_predict_result:
         return result
     return cast(PredictResult, result.to_predict_result())
+
+
+def _align_single_target_axis(value: Any, shape: tuple[int, ...], label: str) -> Any:
+    """Translate only between a vector and a column with the same row count."""
+    input_shape = np.shape(value)
+    if (len(input_shape) == 1 and shape == (*input_shape, 1)) or (
+        len(shape) == 1 and input_shape == (*shape, 1)
+    ):
+        from nirs4all.pipeline.dagml.conformal_contracts import _as_conformal_observation_array
+
+        return _as_conformal_observation_array(value, label).reshape(shape)
+    return value
 
 
 def conformal_metrics(
@@ -516,24 +525,31 @@ def conformal_metrics(
 
     Pass the physical ``sample_ids`` alongside ``y_true`` to check the exact row
     order before scoring. Without them the observations are positional.
+    For a single-target ``PredictResult``, vectors and singleton columns
+    are interchangeable when they contain the same rows.
     """
 
     if isinstance(calibrated, PredictResult):
         if not calibrated.intervals:
             raise ValueError("PredictResult does not contain conformal intervals")
-        from nirs4all.pipeline.dagml.conformal_contracts import CalibratedPredictionBlock
+        from nirs4all.pipeline.dagml.conformal_contracts import CalibratedPredictionBlock, ConformalIntervalBlock
 
         if sample_ids is not None:
             expected = _prediction_row_ids(calibrated)
             if expected is None:
                 raise ValueError("PredictResult lacks physical sample_ids for truth alignment")
-            _matching_sample_ids(expected, _normalize_prediction_sample_ids(sample_ids, len(calibrated)))
+            observed = _normalize_prediction_sample_ids(sample_ids, len(calibrated))
+            if observed != expected and set(observed) != set(expected):
+                raise ValueError("PredictResult lacks physical sample_ids for one or more supplied truth rows")
+            _matching_sample_ids(expected, observed)
+        values = calibrated.y_pred
+        interval = next(iter(calibrated.intervals.values()))
+        if isinstance(interval, ConformalIntervalBlock):
+            values = _align_single_target_axis(values, interval.lower.shape, "y_pred")
+        prediction = CalibratedPredictionBlock(y_pred=values, intervals=calibrated.intervals)
         return evaluate_conformal_prediction(
-            y_true=y_true,
-            prediction=CalibratedPredictionBlock(
-                y_pred=np.asarray(calibrated.y_pred, dtype=float).reshape(-1),
-                intervals=calibrated.intervals,
-            ),
+            y_true=_align_single_target_axis(y_true, prediction.y_pred.shape, "y_true"),
+            prediction=prediction,
         )
     source = load_calibrated_result(str(calibrated)) if isinstance(calibrated, (str, Path)) else calibrated
     if sample_ids is not None:
@@ -1118,15 +1134,6 @@ def _single_mapping_alias_value(mapping: Mapping[str, Any], canonical: str, alia
         names = ", ".join(alias for alias, _value in present)
         raise ValueError(f"{label} accepts only one alias for {canonical}; got {names}")
     return present[0][1]
-
-
-def _as_1d_float_array(value: Any, label: str) -> np.ndarray:
-    array = np.asarray(value, dtype=float)
-    if array.ndim != 1:
-        raise ValueError(f"{label} must be a one-dimensional array")
-    if not np.all(np.isfinite(array)):
-        raise ValueError(f"{label} must contain only finite values")
-    return array
 
 
 def _normalize_prediction_sample_ids(sample_ids: Any, expected_size: int) -> tuple[str, ...]:

@@ -895,14 +895,11 @@ def calibrate_replayed_predictions(
         target_name=target_name,
         predictor_fingerprint=predictor_fingerprint,
     )
-    predictions = _as_conformal_target_array(y_pred, "y_pred", spec=spec)
-    sample_ids = _normalize_sample_ids(prediction_sample_ids, _n_prediction_rows(predictions))
-    prediction_group_keys = _normalize_prediction_group_keys(
-        spec.group_by,
-        groups=prediction_groups,
-        metadata=prediction_metadata,
-        expected_size=_n_prediction_rows(predictions),
+    prediction = apply_conformal_artifact_to_predictions(
+        artifact, y_pred, groups=prediction_groups, metadata=prediction_metadata,
+        target_shape=np.shape(y_pred_calibration)[1:],
     )
+    sample_ids = _normalize_sample_ids(prediction_sample_ids, len(prediction.y_pred))
     metadata: dict[str, Any] = {
         **dict(result_metadata or {}),
         "conformal_guarantee_status": conformal_guarantee_status(
@@ -915,11 +912,7 @@ def calibrate_replayed_predictions(
         metadata["calibration_replay_source"] = dict(calibration_replay_source)
     return CalibratedRunResult(
         artifact=artifact,
-        prediction=apply_conformal_artifact_to_predictions(
-            artifact,
-            predictions,
-            group_keys=prediction_group_keys,
-        ),
+        prediction=prediction,
         sample_ids=sample_ids,
         metadata=metadata,
     )
@@ -930,10 +923,21 @@ def apply_conformal_artifact_to_predictions(
     y_pred: Any,
     *,
     group_keys: Sequence[str] = (),
+    groups: Any | None = None,
+    metadata: Any | None = None,
+    target_shape: tuple[int, ...] | None = None,
 ) -> CalibratedPredictionBlock:
     """Apply a conformal artifact to predictions, including grouped calibrators."""
 
     predictions = _as_conformal_target_array(y_pred, "y_pred", spec=artifact.spec)
+    if target_shape is not None and predictions.shape[1:] != target_shape:
+        raise ValueError("prediction target width must match the calibrated targets")
+    if group_keys and (groups is not None or metadata is not None):
+        raise ValueError("provide either encoded group_keys or row-aligned group evidence")
+    if not group_keys and artifact.spec.group_by:
+        group_keys = _normalize_prediction_group_keys(
+            artifact.spec.group_by, groups=groups, metadata=metadata, expected_size=len(predictions),
+        )
     if not artifact.spec.group_by:
         if group_keys:
             raise ValueError("prediction group_keys require a grouped conformal artifact")
@@ -1143,6 +1147,7 @@ class CalibratedRunResult:
                 "calibrated_result_fingerprint": self.fingerprint,
             },
             sample_indices=np.asarray(self.sample_ids, dtype=object),
+            sample_ids=list(self.sample_ids),
             model_name=self.artifact.target_name or "",
             intervals=self.prediction.intervals,
         )

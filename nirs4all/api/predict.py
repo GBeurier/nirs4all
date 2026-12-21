@@ -651,6 +651,8 @@ def _predict_from_calibrated_replayed_arrays(
         calibrated_model,
         y_pred=data["y_pred"],
         prediction_sample_ids=sample_ids,
+        prediction_groups=data.get("groups"),
+        prediction_metadata=data.get("prediction_metadata"),
         result_metadata=result_metadata,
         as_predict_result=True,
     )

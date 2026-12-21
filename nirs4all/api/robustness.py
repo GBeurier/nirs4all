@@ -1685,6 +1685,19 @@ def save_workspace_robustness_report(
 ) -> str:
     """Persist a robustness/generalization report in a nirs4all workspace."""
 
+    from nirs4all.workspace.compat import is_native_project
+
+    if is_native_project(workspace_path):
+        from nirs4all.workspace._results import append_result
+
+        if not isinstance(report, RobustnessReport):
+            raise TypeError("save_robustness_result expects a RobustnessReport")
+        return append_result(
+            workspace_path, "robustness", robustness_id, report.to_dict(), name=name, metadata=metadata,
+            labels={"run_id": run_id, "pipeline_id": pipeline_id, "chain_id": chain_id, "conformal_id": conformal_id, "prediction_id": prediction_id},
+            provenance={"mode": report.mode, "scenario_count": len(report.scenarios)},
+        )
+
     from nirs4all.pipeline.storage.workspace_store import WorkspaceStore
 
     store = WorkspaceStore(Path(workspace_path))
@@ -1706,6 +1719,19 @@ def save_workspace_robustness_report(
 
 def load_workspace_robustness_report(workspace_path: str | Path, robustness_id: str) -> RobustnessReport:
     """Load a verified robustness/generalization report from a nirs4all workspace."""
+
+    from nirs4all.workspace.compat import is_native_project
+
+    if is_native_project(workspace_path):
+        from nirs4all.workspace._results import read_result
+
+        document = read_result(workspace_path, "robustness", robustness_id)
+        restored = RobustnessReport.from_dict(document["result"])
+        if document["provenance"].get("mode") != restored.mode:
+            raise ValueError("workspace robustness report mode mismatch")
+        if document["provenance"].get("scenario_count") != len(restored.scenarios):
+            raise ValueError("workspace robustness report scenario count mismatch")
+        return restored
 
     from nirs4all.pipeline.storage.workspace_store import WorkspaceStore
 

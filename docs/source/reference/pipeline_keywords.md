@@ -1886,6 +1886,15 @@ already materialized coverages. The supplied prediction `sample_ids` are
 required for non-empty predictions and must be non-empty canonical strings,
 unique and disjoint from the calibration cohort embedded in the conformal
 artifact.
+For a grouped calibrator, pass `prediction_groups` or row-aligned
+`prediction_metadata` to `predict_calibrated()`. In the `predict()` mapping,
+`data["groups"]` supplies explicit groups and `data["prediction_metadata"]`
+supplies columns such as instrument IDs. `data["metadata"]` is reserved for
+result annotations. Align all row data to `sample_ids` in prediction order.
+When scoring a `PredictResult`, `conformal_metrics(..., sample_ids=...)`
+checks the order of the supplied observations. A single target can be a
+vector or a one-column matrix. Multiple target columns keep both axes.
+
 Applying the calibrator preserves the source result's `calibration_replay_source`
 inside the generated `conformal_guarantee_status`; user metadata cannot replace
 that provenance or the generated guarantee status.
