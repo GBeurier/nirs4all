@@ -20,8 +20,9 @@ Usage:
      "_requires_": [["B", "D"]]}
 """
 
-from collections.abc import Callable
-from typing import Any, Optional, Union
+from typing import Any
+
+import dag_ml
 
 
 def apply_mutex_constraint(
@@ -52,33 +53,10 @@ def apply_mutex_constraint(
     if not mutex_groups:
         return combinations
 
-    result = []
-    for combo in combinations:
-        if _satisfies_mutex(combo, mutex_groups):
-            result.append(combo)
-    return result
+    if not combinations:
+        return []
+    return _filter_with_owner(combinations, "_mutex_", mutex_groups)
 
-def _satisfies_mutex(
-    combo: list[Any],
-    mutex_groups: list[list[Any]]
-) -> bool:
-    """Check if a combination satisfies all mutex constraints.
-
-    Args:
-        combo: A single combination to check.
-        mutex_groups: List of mutex groups.
-
-    Returns:
-        True if combo satisfies all mutex constraints.
-    """
-    combo_set = {_normalize_item(item) for item in combo}
-
-    for mutex_group in mutex_groups:
-        mutex_set = {_normalize_item(item) for item in mutex_group}
-        # If all items from mutex group are in combo, it violates the constraint
-        if mutex_set.issubset(combo_set):
-            return False
-    return True
 
 def apply_requires_constraint(
     combinations: list[list[Any]],
@@ -107,37 +85,10 @@ def apply_requires_constraint(
     if not requires_groups:
         return combinations
 
-    result = []
-    for combo in combinations:
-        if _satisfies_requires(combo, requires_groups):
-            result.append(combo)
-    return result
+    if not combinations:
+        return []
+    return _filter_with_owner(combinations, "_requires_", [group for group in requires_groups if len(group) >= 2])
 
-def _satisfies_requires(
-    combo: list[Any],
-    requires_groups: list[list[Any]]
-) -> bool:
-    """Check if a combination satisfies all requires constraints.
-
-    Args:
-        combo: A single combination to check.
-        requires_groups: List of requirement pairs [A, B] where A requires B.
-
-    Returns:
-        True if combo satisfies all requires constraints.
-    """
-    combo_set = {_normalize_item(item) for item in combo}
-
-    for requires_pair in requires_groups:
-        if len(requires_pair) < 2:
-            continue
-        # First item requires subsequent items
-        trigger = _normalize_item(requires_pair[0])
-        required = {_normalize_item(item) for item in requires_pair[1:]}
-
-        if trigger in combo_set and not required.issubset(combo_set):
-            return False
-    return True
 
 def apply_exclude_constraint(
     combinations: list[list[Any]],
@@ -160,18 +111,30 @@ def apply_exclude_constraint(
     if not exclude_combos:
         return combinations
 
-    # Normalize exclude patterns for comparison
-    exclude_normalized = [
-        frozenset(_normalize_item(item) for item in exc)
-        for exc in exclude_combos
-    ]
+    return _filter_with_owner(combinations, "_exclude_", exclude_combos)
 
-    result = []
-    for combo in combinations:
-        combo_normalized = frozenset(_normalize_item(item) for item in combo)
-        if combo_normalized not in exclude_normalized:
-            result.append(combo)
-    return result
+
+def _filter_with_owner(
+    combinations: list[list[Any]], keyword: str, groups: list[list[Any]]
+) -> list[list[Any]]:
+    """Project Python comparison values without projecting the objects themselves."""
+    ids: dict[Any, int] = {}
+
+    def encode(items: list[Any]) -> list[int]:
+        return [ids.setdefault(_normalize_item(item), len(ids)) for item in items]
+
+    tokens = [encode(combo) for combo in combinations]
+    plan = dag_ml.OrderedTemplate({"_or_": tokens, keyword: [encode(group) for group in groups]}, profile="ordered-python-v1")
+    # The owner filters by value, so every occurrence of the same encoded row
+    # has the same outcome. Select original rows in their original order.
+    size = plan.total_count
+    admitted = {
+        tuple(variant["value"])
+        for start in range(0, size, 256)
+        for variant in plan.page(start, min(start + 256, size))["variants"]
+    }
+    return [combo for combo, token in zip(combinations, tokens, strict=True) if tuple(token) in admitted]
+
 
 def apply_all_constraints(
     combinations: list[list[Any]],

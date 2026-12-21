@@ -5,7 +5,12 @@ for reproducible pipeline generation.
 """
 
 import random
-from typing import Optional, TypeVar
+from math import isfinite
+from numbers import Real
+from operator import index
+from typing import TypeVar
+
+import dag_ml
 
 T = TypeVar('T')
 
@@ -17,16 +22,16 @@ def sample_with_seed(
 ) -> list[T]:
     """Sample k items from population with optional seed for reproducibility.
 
-    This function wraps Python's random sampling functions to provide
-    deterministic behavior when a seed is specified. The function uses
-    `random.sample` for unweighted sampling and `random.choices` for
-    weighted sampling.
+    Unweighted draws use Python's `random.sample`. Weighted draws use the
+    ordered DAG-ML profile to select occurrences without replacement, with
+    uniform draws once no positive weights remain. An active weighted draw
+    requires a built-in int with magnitude at most 2**64 - 1 or None.
+    Boolean, float and string seeds are refused for weighted draws.
 
     Args:
         population: List of items to sample from.
         k: Number of items to sample.
-        seed: Optional random seed for reproducibility. If None, uses
-            current random state (non-deterministic).
+        seed: Optional random seed for reproducibility. None uses fresh entropy.
         weights: Optional list of weights for weighted random selection.
             Must have the same length as population. If None, uniform
             sampling is used.
@@ -35,16 +40,16 @@ def sample_with_seed(
         List of k sampled items from population.
 
     Raises:
-        ValueError: If k is larger than population size (for unweighted sampling).
-        ValueError: If weights length doesn't match population length.
+        ValueError: If weights length does not match, or an active weighted
+            draw has an unsupported seed or invalid weights.
 
     Examples:
         >>> sample_with_seed(["A", "B", "C", "D"], 2, seed=42)
-        ['D', 'A']  # Deterministic result with seed=42
+        ['A', 'D']
         >>> sample_with_seed(["A", "B", "C"], 2, seed=42)
-        ['C', 'A']  # Same seed produces same sequence
+        ['C', 'A']
         >>> sample_with_seed(["A", "B", "C"], 5, seed=42)  # k > len(population)
-        ['A', 'B', 'C']  # Returns all items (capped at population size)
+        ['C', 'A', 'B']
     """
     if not population:
         return []
@@ -55,72 +60,31 @@ def sample_with_seed(
     if k <= 0:
         return []
 
-    rng = random.Random(seed) if seed is not None else random.Random()
-
-    if weights is not None:
-        if len(weights) != len(population):
-            raise ValueError(
-                f"Weights length ({len(weights)}) must match "
-                f"population length ({len(population)})"
-            )
-        # Use choices for weighted sampling (with replacement by default)
-        # For unique samples, we need a different approach
-        return _weighted_sample_without_replacement(population, k, weights, rng)
-    else:
-        return rng.sample(population, k)
-
-def _weighted_sample_without_replacement(
-    population: list[T],
-    k: int,
-    weights: list[float],
-    rng: random.Random
-) -> list[T]:
-    """Sample k items without replacement using weights.
-
-    Uses a sequential selection approach where after each selection,
-    the weight is set to 0 and remaining weights are renormalized.
-
-    Args:
-        population: List of items to sample from.
-        k: Number of items to sample.
-        weights: List of weights for each item.
-        rng: Random number generator instance.
-
-    Returns:
-        List of k unique sampled items.
-    """
-    if k >= len(population):
+    if weights is None:
+        return random.Random(seed).sample(population, k)
+    if len(weights) != len(population):
+        raise ValueError(
+            f"Weights length ({len(weights)}) must match "
+            f"population length ({len(population)})"
+        )
+    if k == len(population):
         return list(population)
+    if any(isinstance(weight, bool) or not isinstance(weight, Real) for weight in weights):
+        raise ValueError("Weights must be numeric")
+    try:
+        numeric_weights = [float(weight) for weight in weights]
+    except OverflowError as error:
+        raise ValueError("Weights must be finite") from error
+    if not all(map(isfinite, numeric_weights)):
+        raise ValueError("Weights must be finite")
 
-    # Make a copy of weights to modify
-    remaining_weights = list(weights)
-    remaining_indices = list(range(len(population)))
-    selected = []
+    plan = dag_ml.OrderedTemplate(
+        {"_or_": list(range(len(population))), "count": index(k), "_weights_": numeric_weights},
+        profile="ordered-python-v1",
+        seed=seed,
+    )
+    return [population[variant["value"]] for variant in plan.page()["variants"]]
 
-    for _ in range(k):
-        if not remaining_indices:
-            break
-
-        # Normalize weights
-        total = sum(remaining_weights[i] for i in remaining_indices)
-        if total <= 0:
-            # All remaining weights are 0, fall back to uniform
-            idx = rng.choice(remaining_indices)
-        else:
-            # Weighted selection
-            r = rng.random() * total
-            cumulative = 0.0
-            idx = remaining_indices[0]
-            for i in remaining_indices:
-                cumulative += remaining_weights[i]
-                if cumulative >= r:
-                    idx = i
-                    break
-
-        selected.append(population[idx])
-        remaining_indices.remove(idx)
-
-    return selected
 
 def shuffle_with_seed(items: list[T], seed: int | None = None) -> list[T]:
     """Shuffle a list with optional seed for reproducibility.

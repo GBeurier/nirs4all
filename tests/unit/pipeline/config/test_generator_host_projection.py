@@ -7,13 +7,19 @@ import pytest
 from sklearn.preprocessing import MinMaxScaler
 
 from nirs4all.pipeline.config._generator.strategies import registry
+from nirs4all.pipeline.config._generator.utils import random_choice_with_seed, shuffle_with_seed
 from nirs4all.pipeline.config.generator import (
     ExpansionStrategy,
+    apply_all_constraints,
+    apply_exclude_constraint,
+    apply_mutex_constraint,
+    apply_requires_constraint,
     count_combinations,
     expand_spec,
     expand_spec_iter,
     expand_spec_with_choices,
     register_strategy,
+    sample_with_seed,
 )
 
 
@@ -240,3 +246,72 @@ def test_host_container_tuples_are_distinct_from_opaque_tuple_values():
 def test_an_opaque_choice_cannot_erase_sibling_fields():
     with pytest.raises(ValueError, match="mixed dict"):
         expand_spec({"x": 1, "_or_": [object()]})
+
+
+def test_direct_constraints_filter_literal_members_and_preserve_rows():
+    first = {"_or_": [1, 2]}
+    second = {"_or_": [1, 2]}
+    reference = {"_or_": (1, 2)}
+    keep = [first, "keep"]
+    equal_row = [second, "keep"]
+    blocked = [first, "block"]
+    longer = [first, "keep", "extra"]
+    missing = [second]
+    empty = []
+    rows = [keep, equal_row, blocked, longer, missing, empty, keep]
+
+    mutex = [[reference, "block"], ["unknown"]]
+    requires = [[reference, "keep"], ["ignored"], []]
+    exclude = [["extra", reference, "keep", "keep"]]
+    assert apply_mutex_constraint(rows, mutex) == [keep, equal_row, longer, missing, empty, keep]
+    assert apply_requires_constraint(rows, requires) == [keep, equal_row, longer, empty, keep]
+    assert apply_exclude_constraint(rows, exclude) == [keep, equal_row, blocked, missing, empty, keep]
+    filtered = apply_all_constraints(rows, mutex, requires, exclude)
+    assert len(filtered) == 4
+    assert all(row is expected for row, expected in zip(filtered, [keep, equal_row, empty, keep], strict=True))
+    assert apply_all_constraints(rows) is rows
+    assert apply_mutex_constraint(rows, [[]]) == []
+    assert apply_exclude_constraint([empty, keep], [[]])[0] is keep
+    assert apply_exclude_constraint([], [[reference]]) == []
+    assert apply_mutex_constraint([[2, 1], [0, 2]], [[1, 2]]) == [[0, 2]]
+    assert apply_requires_constraint([[4]], [[4, 5]]) == []
+
+
+def test_direct_weighted_sampling_preserves_occurrences_and_seed_contracts():
+    @dataclass(frozen=True)
+    class Label:
+        name: str
+
+    first, second = Label("A"), Label("A")
+    population = [first, second, "C", "D"]
+    weighted = sample_with_seed(population, 3, seed=3, weights=[2, 1, 3, 1])
+    assert len(weighted) == 3 and weighted[0] is first and weighted[1] == "C" and weighted[2] is second
+    assert sample_with_seed(list("ABCD"), 3, seed=42, weights=[0, 0, 0, 0]) == list("ABD")
+    numpy_weights = list(np.array([3, 1, 1, 1], dtype=np.float32))
+    assert sample_with_seed(list("ABCD"), np.int64(3), seed=42, weights=numpy_weights) == list("BAC")
+    assert sample_with_seed(list("ABCD"), 3, seed=42, weights=[0, 1, 0, 0]) == list("BAD")
+    assert sample_with_seed(list("ABCD"), 8, seed=42, weights=[3, 1, 1, 1]) == list("ABCD")
+    assert sample_with_seed(list("ABCD"), 4, seed=42) == list("ADBC")
+    assert shuffle_with_seed(list("ABCD"), seed=42) == list("CBDA")
+    assert random_choice_with_seed(list("ABCD"), seed=42, weights=[3, 1, 1, 1]) == "B"
+
+
+def test_direct_weighted_seed_bounds_leave_noop_and_python_sampling_intact():
+    population = list("ABCD")
+    weights = [3, 1, 1, 1]
+    assert sample_with_seed(population, 3, seed=-42, weights=weights) == list("BAC")
+    for seed in (True, 42.0, "run"):
+        with pytest.raises(ValueError, match="seed must be an integer"):
+            sample_with_seed(population, 3, seed=seed, weights=weights)
+    large_seed = 2**100 + 42
+    with pytest.raises(ValueError):
+        sample_with_seed(population, 3, seed=large_seed, weights=weights)
+    assert sample_with_seed(population, 4, seed=large_seed, weights=weights) == population
+    assert sample_with_seed(population, 0, seed=large_seed, weights=[]) == []
+    assert len(sample_with_seed(population, 3, seed=large_seed)) == 3
+
+
+@pytest.mark.parametrize("weights", [[1, -1, 1], [1, float("inf"), 1], [1, float("nan"), 1], [True, 1, 1], [1e308, 1e308, 1], [1]])
+def test_direct_active_weighted_sampling_refuses_invalid_weights(weights):
+    with pytest.raises(ValueError):
+        sample_with_seed(["A", "B", "C"], 2, seed=42, weights=weights)
