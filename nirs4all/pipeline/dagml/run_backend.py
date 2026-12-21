@@ -1143,7 +1143,7 @@ def _dispatch_run(
                 raise ValueError("A native workspace host experiment requires one local REFIT or named independent outputs")
             # The terminal source merge declares separate named outputs. Each
             # branch model and preprocessing still needs runtime measurement.
-            providers.update(check_host_pipeline(resolved_steps[:-1] if independent else resolved_steps))
+            providers.update(check_host_pipeline(resolved_steps[:-1] if independent else resolved_steps, n_sources=spectro.features_sources()))
         measure_host_installation(*native_workspace, providers)
     expanded_pipeline = pipeline
     observer = execution_progress()

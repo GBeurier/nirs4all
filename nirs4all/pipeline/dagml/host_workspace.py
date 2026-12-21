@@ -56,7 +56,7 @@ class LiveRefit:
 _live: WeakValueDictionary[tuple[int, Path, str], LiveRefit] = WeakValueDictionary()
 
 
-def check_host_pipeline(pipeline: Any) -> set[str]:
+def check_host_pipeline(pipeline: Any, *, n_sources: int = 1) -> set[str]:
     """Return optional providers for the concrete components executed by the DAG."""
     from sklearn.base import BaseEstimator, is_classifier, is_regressor
     from sklearn.compose import ColumnTransformer, TransformedTargetRegressor
@@ -331,7 +331,14 @@ def check_host_pipeline(pipeline: Any) -> set[str]:
     from nirs4all.operators.filters.native import NativeRoleFilter
     from nirs4all.pipeline.dagml_bridge import _strict_json_safe
 
-    from .detect import _detect_rep_fusion, _detect_rep_to_sources_by_source, _detect_separation_branch, _detect_separation_preproc_concat
+    from .detect import (
+        _detect_by_source_branch,
+        _detect_duplication_branch,
+        _detect_rep_fusion,
+        _detect_rep_to_sources_by_source,
+        _detect_separation_branch,
+        _detect_separation_preproc_concat,
+    )
     from .host_dependencies import _installed_path, _transform_source, torch_factory_provider
     from .named_torch_estimator import DagMLNamedTorchEstimator
     from .operator_parameters import decode_constructor_value
@@ -429,6 +436,7 @@ def check_host_pipeline(pipeline: Any) -> set[str]:
             providers.add("sdk-tags")
 
     separation = _detect_separation_branch(normalized) or _detect_separation_preproc_concat(normalized)
+    fusion = _detect_by_source_branch(normalized, n_sources) or _detect_duplication_branch(normalized)
     repetition = _detect_rep_fusion(normalized)
     source_repetition = _detect_rep_to_sources_by_source(normalized)
     if source_repetition is not None:
@@ -439,7 +447,9 @@ def check_host_pipeline(pipeline: Any) -> set[str]:
         terminal = index == len(steps) - 1
         if id(step) in measured_tags and not terminal:
             continue
-        if isinstance(step, dict) and set(step) == {"merge"} and (not terminal or separation is not None or source_repetition is not None):
+        if isinstance(step, dict) and set(step) == {"merge"} and (
+            not terminal or separation is not None or source_repetition is not None or (fusion is not None and fusion[1] == "mean")
+        ):
             continue
         if repetition is not None and step is repetition:
             if len(repetition) != 1:
@@ -597,13 +607,14 @@ def measure_host_installation(path: Path, identity: dict[str, Any], providers: s
 
 def _composite_replay(manifest: dict[str, Any]) -> dict[str, Any] | None:
     """Identify the single composite output declared by the producing run."""
-    declared = [manifest[key] for key in ("stacking_replay", "residual_replay") if key in manifest]
+    declared = [manifest[key] for key in ("stacking_replay", "residual_replay", "fusion_replay") if key in manifest]
     if not declared:
         return None
     if len(declared) != 1 or not isinstance(declared[0], dict) or not declared[0].get("producer_node"):
         raise ValueError("Missing or ambiguous captured replay descriptor")
     replay = declared[0]
-    if ("learner_producer_node" in replay) != ("residual_replay" in manifest):
+    if (("learner_producer_node" in replay) != ("residual_replay" in manifest)
+            or ("input_layout" in replay) != ("fusion_replay" in manifest)):
         raise ValueError("Inconsistent captured replay descriptor")
     return replay
 
@@ -665,7 +676,7 @@ def _check_archive(path: Path, run_id: str, producer: str, variant: str, *, repl
     """Check the inert SDK manifest before accepting or loading the fitted state."""
     from nirs4all import inspect_n4a
 
-    from .native_results import _residual_member_ids
+    from .native_results import _fusion_member_ids, _residual_member_ids
     from .node_runner import _artifact_id
 
     inventory = inspect_n4a(path, include_host_json=True)
@@ -675,6 +686,16 @@ def _check_archive(path: Path, run_id: str, producer: str, variant: str, *, repl
         raise ValueError("Python REFIT archive does not identify this run and artifact")
     if replay is not None and replay.get("producer_node") != producer:
         raise ValueError("Python REFIT archive does not identify the measured producer")
+    if replay is not None and "input_layout" in replay:
+        members = _fusion_member_ids(replay, variant)
+        shape = "by_source_fusion_mean" if replay["input_layout"] == "by_source" else "branch_fusion_mean"
+        if (manifest.get("dagml_native_export_shape") != shape or manifest.get("dagml_artifact_count") != len(members)
+                or manifest.get("dagml_fusion_artifact_ids") != members or manifest.get("dagml_fusion_replay") != replay
+                or "dagml_stacking_replay" in manifest or "dagml_residual_replay" in manifest):
+            raise ValueError("Python REFIT archive does not identify the captured fusion dependencies")
+        return
+    if "dagml_fusion_replay" in manifest or "dagml_fusion_artifact_ids" in manifest:
+        raise ValueError("Unexpected fusion dependencies in the Python REFIT archive")
     if replay is not None and "learner_producer_node" in replay:
         members = _residual_member_ids(replay, variant)
         shape = "residual_prediction_features" if len(members) > 2 else "residual_base_plus_learner"
@@ -734,6 +755,8 @@ def _terminal(result: RunResult) -> tuple[str, str, dict[str, Any] | None]:
         raise ValueError("Workspace publication requires one captured terminal model")
     if "learner_producer_node" in replay:
         return replay["producer_node"], "controller:nirs4all.residual", replay
+    if "input_layout" in replay:
+        return replay["producer_node"], "controller:nirs4all.fusion", replay
     members = [{**a, "producer_node": _producer_node_from_artifact_id(a["artifact_id"])} for a in artifacts]
     if replay.get("schema_version") == 2:
         chain = _native_multi_stacking_artifacts(manifest, members)
