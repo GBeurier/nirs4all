@@ -32,6 +32,22 @@ _SEPARATION_KEYS = frozenset({"by_tag", "by_metadata", "by_filter", "by_source"}
 _GENERATOR_KEYS = frozenset({"_or_", "_range_", "_log_range_", "_grid_", "_zip_", "_chain_", "_sample_", "_cartesian_"})
 
 
+def has_nested_generator_keywords(node: Any, _visited: set | None = None) -> bool:
+    """Check parameter trees without importing the execution or generator packages."""
+    if not isinstance(node, (dict, list)):
+        return False
+    if _visited is None:
+        _visited = set()
+    if id(node) in _visited:
+        return False
+    _visited.add(id(node))
+    if isinstance(node, dict):
+        if not _GENERATOR_KEYS.isdisjoint(node):
+            return True
+        node = node.values()
+    return any(has_nested_generator_keywords(value, _visited) for value in node)
+
+
 def _declares_component(mapping: dict) -> bool:
     """Whether ``mapping`` is a string ``class``, ``function`` or ``instance`` declaration."""
     return any(isinstance(mapping.get(k), str) for k in _COMPONENT_KEYS)
@@ -563,6 +579,10 @@ def _deserialize(blob: Any, infer_type: Any, strict_imports: bool, scope: _Scope
                 print(f"Invalid {key} value in blob: {blob[key]}")
                 return blob
 
+            # A class with unresolved choices is a template. Constructing it
+            # here would hide the generator inside a live estimator.
+            if has_nested_generator_keywords(blob.get("params")):
+                return blob
             portable_name = blob[key]
             assert isinstance(portable_name, str)
             if key == "class":

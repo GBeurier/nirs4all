@@ -37,3 +37,23 @@ def test_full_training_model_choices_preserve_children_names_and_exports(tmp_pat
     monkeypatch.setattr(Ridge, "fit", lambda *args, **kwargs: pytest.fail("variant export retrained"))
     path = result.export(tmp_path / "selected.n4a", source=source)
     np.testing.assert_array_equal(nirs4all.predict(path, X).y_pred, expected)
+
+
+@pytest.mark.parametrize("count", [1, 2])
+def test_unsplit_seeded_template_fits_each_concrete_model_once(count):
+    import nirs4all
+    from nirs4all.pipeline.config.pipeline_config import PipelineConfigs
+    from nirs4all.pipeline.dagml.full_train import NoSplitEvaluationWarning
+
+    X = np.random.default_rng(814).normal(size=(24, 5))
+    y = X @ np.arange(1.0, 6.0)
+    sample = {"_sample_": {"distribution": "uniform", "from": 0, "to": 1, "num": 4}, "count": count}
+    pipeline = [{"model": {"class": "sklearn.linear_model.Ridge", "params": {"alpha": sample}}}]
+    expected = PipelineConfigs(pipeline, name="unsplit_p0", random_state=42)
+    with pytest.warns(NoSplitEvaluationWarning), nirs4all.run(
+        pipeline, (X, y), name="unsplit", random_state=42, save_artifacts=False, verbose=0,
+    ) as result:
+        runs = getattr(result, "runs", [result])
+        assert [child.best["config_name"] for child in runs] == expected.names
+        assert [child._dagml_refit_artifacts[0]["estimator"].alpha for child in runs] == [0.639426798458, 0.0250107552227][:count]
+        assert {row["fold_id"] for row in result.predictions.filter_predictions()} == {"final"}

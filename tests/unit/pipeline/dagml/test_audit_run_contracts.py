@@ -274,9 +274,10 @@ def test_public_sibling_sweep_labels_every_variant(spectro: SpectroDataset, refi
     ("generator", "seeded_alphas", "override_alphas"),
     [
         ("sample", [0.639426798458, 0.0250107552227], [0.844421851525, 0.75795440294]),
+        ("nested", [0.639426798458, 0.0250107552227], [0.844421851525, 0.75795440294]),
         ("weighted_or", [0.9, 0.1], [0.9, 0.5]),
     ],
-    ids=["sample", "weighted_or"],
+    ids=["sample", "nested", "weighted_or"],
 )
 def test_public_random_operator_sweep_keeps_parameters_and_labels_aligned(
     spectro: SpectroDataset, generator: str, seeded_alphas: list[float], override_alphas: list[float],
@@ -289,13 +290,12 @@ def test_public_random_operator_sweep_keeps_parameters_and_labels_aligned(
     for seed, node_seed, expected_alphas in ((42, None, seeded_alphas), (17, 0, override_alphas)):
         modifiers = {"count": 2} if node_seed is None else {"count": 2, "_seed_": node_seed}
         model_step: dict[str, Any]
-        if generator == "sample":
-            model_step = {
-                "_sample_": {"distribution": "uniform", "from": 0, "to": 1, "num": 4},
-                "param": "alpha",
-                "model": Ridge,
-                **modifiers,
-            }
+        if generator in ("sample", "nested"):
+            sample = {"_sample_": {"distribution": "uniform", "from": 0, "to": 1, "num": 4}, **modifiers}
+            if generator == "nested":
+                model_step = {"model": {"class": "sklearn.linear_model.Ridge", "params": {"alpha": sample}}}
+            else:
+                model_step = {**sample, "param": "alpha", "model": Ridge}
         else:
             model_step = {
                 "model": {"_or_": [Ridge(alpha=0.1), Ridge(alpha=0.5), Ridge(alpha=0.9)], "_weights_": [1, 2, 3], **modifiers},
