@@ -77,6 +77,7 @@ from .native_refit_result import NativeMethodsRefitResult
 from .native_result import NativeMethodsRunResult
 from .native_session import NativeMethodsSession
 from .native_training import fit_native_pipeline
+from .onnx import export_onnx_linear
 from .portable_archive import (
     inspect_portable_predictor_archive_v2,
     read_portable_predictor_archive_v2,
@@ -215,6 +216,7 @@ __all__ = [
     "calibrate",
     "attach_calibrated_result_to_bundle",
     "export_calibrated_result",
+    "export_onnx_linear",
     "conformal_metrics",
     "load_calibrated_result",
     "load_workspace_calibrated_predict_result",

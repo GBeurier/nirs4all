@@ -110,6 +110,9 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+# Export scikit-learn models and run the admitted linear profile on CPU.
+onnx = ["skl2onnx>=1.20,<1.21", "onnx>=1.20.1,<1.21", "nirs4all-core[onnx]>=0.11,<0.12"]
+
 # Deep learning backends
 tensorflow = ["tensorflow>=2.14.0"]
 gpu = ["tensorflow[and-cuda]>=2.14.0"]
