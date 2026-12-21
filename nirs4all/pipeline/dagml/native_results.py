@@ -68,7 +68,7 @@ _DEFAULT_RESULTS_ROOT = "nirs4all_results"
 _ENV_GATE = "N4A_NATIVE_RESULTS"
 _GENERATED_VIEW_MANIFEST_FILE = "generated_view_manifest.json"
 _GENERATED_VIEW_FORBIDDEN_REPLAY_KEYS = (
-    "stacking_replay", "host_hpo", "separation_replay", "residual_replay",
+    "stacking_replay", "host_hpo", "separation_replay", "residual_replay", "fusion_replay",
     "relation_replay_manifest", "source_stacking",
 )
 
@@ -481,7 +481,7 @@ def _check_workspace_block(
 
 
 def _workspace_rows(
-    result: RunResult, scores: dict[str, Any], producer: str | None, winner: str, *, residual: bool = False,
+    result: RunResult, scores: dict[str, Any], producer: str | None, winner: str, *, prediction_join: bool = False,
 ) -> list[dict[str, Any]]:
     """Bind each output to its own DAG reports and sample blocks.
 
@@ -524,7 +524,7 @@ def _workspace_rows(
                 if (partition, fold) in remaining or report.get("level") != "sample":
                     raise ValueError("Workspace results require unique sample-level reports")
                 remaining.add((partition, fold))
-        if residual:
+        if prediction_join:
             # DAG-ML emits this regression output at the prediction join.
             # The fitted artifacts belong to its input nodes.
             task = "regression"
@@ -622,6 +622,33 @@ def _residual_member_ids(replay: dict[str, Any], variant: str) -> list[str]:
     return [_artifact_id(node, variant) for node in nodes]
 
 
+def _fusion_member_ids(replay: dict[str, Any], variant: str) -> list[str]:
+    """Resolve the fitted producers of the compiled mean in declared order."""
+    from .node_runner import _artifact_id
+
+    layout, members = replay.get("input_layout"), replay.get("members")
+    if (replay.get("schema_version") != 1 or replay.get("producer_node") != "merge:fusion"
+            or replay.get("aggregation") != "mean" or layout not in ("by_source", "shared")
+            or not isinstance(members, list) or len(members) < 2):
+        raise ValueError("Invalid mean fusion prediction join")
+    nodes: list[str] = []
+    sources: set[str] = set()
+    for index, member in enumerate(members):
+        node = member.get("producer_node") if isinstance(member, dict) else None
+        if not isinstance(node, str) or not node or node in nodes:
+            raise ValueError("Invalid mean fusion dependency")
+        nodes.append(node)
+        if layout == "by_source":
+            name = member.get("source_id")
+            if (not isinstance(name, str) or not name.strip() or name in sources
+                    or type(member.get("source_index")) is not int or member["source_index"] != index):
+                raise ValueError("Invalid mean fusion source order")
+            sources.add(name)
+        elif "source_index" in member or "source_id" in member:
+            raise ValueError("Shared mean fusion cannot bind separate sources")
+    return [_artifact_id(node, variant) for node in nodes]
+
+
 def _captured_refit_lineage(result: RunResult, producer: str, variant: str) -> dict[str, Any]:
     """Project the actual REFIT record without its runtime handles or metrics."""
     from .node_runner import _artifact_id
@@ -674,6 +701,7 @@ def write_workspace_experiment(
     if not all(isinstance(report, dict) for report in scores["reports"]):
         raise ValueError("Malformed native workspace score reports")
     residual = replay is not None and "learner_producer_node" in replay
+    fusion = replay is not None and "input_layout" in replay
     refit_lineage = None
     if host_refit is None or "outputs" in host_refit:
         producer = None
@@ -700,7 +728,7 @@ def write_workspace_experiment(
                     and r.get("partition") in ("final", "test") and r.get("fold_id") is None}
         # A stack trained without a held-out partition can fit its terminal on
         # OOF inputs without producing any terminal in-sample predictions.
-        artifact_only = not variants and replay is not None and not residual
+        artifact_only = not variants and replay is not None and not (residual or fusion)
         if artifact_only:
             variants = {r["variant_id"] for r in scores["reports"] if r.get("producer_node") == producer
                         and r.get("partition") == "validation" and r.get("variant_id")
@@ -713,7 +741,10 @@ def write_workspace_experiment(
         if artifact_only:
             refit_lineage = _captured_refit_lineage(result, producer, variant)
         artifact_ids = [a["artifact_id"] for a in artifacts]
-        if residual and replay is not None:
+        if fusion and replay is not None:
+            if sorted(artifact_ids) != sorted(_fusion_member_ids(replay, variant)):
+                raise ValueError("Incomplete or ambiguous fusion REFIT dependencies")
+        elif residual and replay is not None:
             if sorted(artifact_ids) != sorted(_residual_member_ids(replay, variant)):
                 raise ValueError("Incomplete or ambiguous residual REFIT dependencies")
         elif _artifact_id(producer, variant) not in artifact_ids:
@@ -722,7 +753,7 @@ def write_workspace_experiment(
         single = not result._dagml_variant_frames and (len(artifacts) == 1 or replay is not None) and not any(
             row.get("refit_context") == "full_train" for row in result.predictions._buffer
         )
-        rows = _workspace_rows(result, scores, producer if single else None, variant, residual=residual)
+        rows = _workspace_rows(result, scores, producer if single else None, variant, prediction_join=residual or fusion)
     except (AttributeError, KeyError, TypeError) as exc:
         raise ValueError("Malformed DAG prediction or score provenance") from exc
     run_id = result._dagml_results_dir.name if result._dagml_results_dir is not None else _mint_run_id()
@@ -739,7 +770,7 @@ def write_workspace_experiment(
     if refit_lineage is not None:
         header["refit_lineage"] = refit_lineage
     if replay is not None:
-        header["residual_replay" if residual else "stacking_replay"] = replay
+        header["fusion_replay" if fusion else "residual_replay" if residual else "stacking_replay"] = replay
     with tempfile.TemporaryDirectory() as staging:
         dag_ml.write_native_results_v2(staging, header, scores, rows)
         nirs4all_core.save_experiment(staging, destination, run_id=run_id, winner_variant_id=variant)
@@ -1042,7 +1073,7 @@ def _manifest_header(result: RunResult, predictions: Predictions, score_set: dic
                     for fold, schema in schemas.items()
                 }
         manifest["stacking_replay"] = stacking_replay
-    for key in ("relation_replay_manifest", "relation_materialization_manifest", "source_stacking", "stacking_evaluation", "separation_replay", "residual_replay"):
+    for key in ("relation_replay_manifest", "relation_materialization_manifest", "source_stacking", "stacking_evaluation", "separation_replay", "residual_replay", "fusion_replay"):
         recorded = [metadata[key] for metadata in getattr(result, "per_dataset", {}).values() if isinstance(metadata.get(key), dict)]
         if recorded and all(value == recorded[0] for value in recorded):
             manifest[key] = recorded[0]

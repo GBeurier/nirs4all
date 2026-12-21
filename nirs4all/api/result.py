@@ -518,8 +518,6 @@ def _lineage_by_feature(feature_lineage: Mapping[str, Any], feature: str | int) 
 _NON_JOBLIB_EXTENSIONS = frozenset({".pkl", ".pickle", ".h5", ".hdf5", ".keras", ".pt", ".pth"})
 _DAGML_FUSION_PRODUCER_NODE = "merge:fusion"
 _DAGML_STACKING_PRODUCER_NODE = "merge:stack"
-_DAGML_BRANCH_ARTIFACT_PREFIX = "artifact:branch:"
-_DAGML_BY_SOURCE_MODEL_PREFIX = "by_source_"
 _DAGML_EXPORT_UNSUPPORTED_CAPABILITY = "dagml_native_export"
 
 
@@ -650,59 +648,49 @@ class _DagmlExportedModel:
 
 
 class _DagmlNativeFusionModel:
-    """Predict-capable wrapper for a native branch-fusion run's captured REFIT branch models.
+    """Replay fitted regressors, delegating sample-aligned means to DAG-ML."""
 
-    Native duplication-fusion computes its final prediction by averaging each branch model's REFIT
-    prediction in original target space. Each member is therefore the same `_DagmlExportedModel` used by
-    the single-artifact native export; this wrapper only normalizes shapes and averages the member outputs.
-    """
-
-    def __init__(self, members: Sequence[_DagmlExportedModel]) -> None:
-        if not members:
-            raise ValueError("native fusion export requires at least one member model")
+    def __init__(
+        self, members: Sequence[_DagmlExportedModel], replay: dict[str, Any], target_names: Sequence[str],
+    ) -> None:
         self.members = list(members)
+        self.replay = replay
+        self.target_names = list(target_names)
 
     def predict(self, X: Any) -> np.ndarray:
-        member_preds: list[np.ndarray] = []
-        for member in self.members:
-            pred = np.asarray(member.predict(X), dtype=float)
-            member_preds.append(pred.reshape(len(pred), -1))
-        shapes = {pred.shape for pred in member_preds}
-        if len(shapes) != 1:
-            raise ValueError(f"native fusion member predictions have incompatible shapes: {sorted(shapes)!r}")
-        return cast(np.ndarray, np.mean(np.stack(member_preds, axis=0), axis=0))
+        return self.predict_fused(X, None)
+
+    def _member_inputs(self, X: Any) -> list[Any]:
+        return [X] * len(self.members)
+
+    def predict_fused(self, X: Any, sample_ids: Sequence[str] | None) -> np.ndarray:
+        """Use the DAG cohort IDs, or a request-local axis for a bare matrix."""
+        import dag_ml
+
+        inputs = self._member_inputs(X)
+        ids = list(sample_ids) if sample_ids is not None else [f"row:{i}" for i in range(len(inputs[0]))]
+        blocks = []
+        for member, spec, features in zip(self.members, self.replay["members"], inputs, strict=True):
+            values = np.asarray(member.predict_numeric(features), dtype=float)
+            if values.ndim == 1:
+                values = values[:, None]
+            if values.shape != (len(ids), len(self.target_names)):
+                raise ValueError("Mean fusion member predictions do not match the sample and target axes")
+            blocks.append({
+                "producer_node": spec["producer_node"], "partition": "final", "fold_id": None,
+                "sample_ids": ids, "values": values.tolist(), "target_names": self.target_names,
+            })
+        reduced = dag_ml.reduce_predictions_across_branches(blocks, self.replay["producer_node"])
+        if reduced["sample_ids"] != ids or reduced["target_names"] != self.target_names:
+            raise ValueError("Mean fusion changed its prediction axes")
+        return np.asarray(reduced["values"], dtype=float)
 
 
-class _DagmlNativeBySourceFusionModel:
-    """Predict-capable wrapper for native by_source mean-fusion artifacts.
+class _DagmlSourceMembers:
+    """Resolve complete source-specific inputs for fitted host models."""
 
-    Each captured member model was fit on one source block, not the full concatenated feature matrix. Public
-    bundle prediction currently hands the exported model the legacy raw concat matrix, so this wrapper splits
-    that matrix back into source blocks using the fitted estimators' feature widths before averaging member
-    predictions in original target space.
-    """
-
-    def __init__(self, members: Sequence[tuple[int, _DagmlExportedModel]]) -> None:
-        if not members:
-            raise ValueError("native by_source fusion export requires at least one member model")
-        ordered = sorted(members, key=lambda item: item[0])
-        source_indices = [index for index, _member in ordered]
-        if source_indices != list(range(len(source_indices))):
-            raise ValueError(f"native by_source fusion export requires contiguous source indices from 0: {source_indices!r}")
-        self.source_indices = source_indices
-        self.members = [member for _index, member in ordered]
-        self.source_widths: Sequence[int | None] = [_estimator_feature_width(member.estimator) for member in self.members]
-
-    def predict(self, X: Any) -> np.ndarray:
-        blocks = self._source_blocks(X)
-        member_preds: list[np.ndarray] = []
-        for source_index, member in enumerate(self.members):
-            pred = np.asarray(member.predict(blocks[source_index]), dtype=float)
-            member_preds.append(pred.reshape(len(pred), -1))
-        shapes = {pred.shape for pred in member_preds}
-        if len(shapes) != 1:
-            raise ValueError(f"native by_source fusion member predictions have incompatible shapes: {sorted(shapes)!r}")
-        return cast(np.ndarray, np.mean(np.stack(member_preds, axis=0), axis=0))
+    members: list[_DagmlExportedModel]
+    source_widths: Sequence[int | None]
 
     def _source_blocks(self, X: Any) -> list[np.ndarray]:
         if isinstance(X, (list, tuple)) and not isinstance(X, (str, bytes)):
@@ -729,6 +717,27 @@ class _DagmlNativeBySourceFusionModel:
         raise ValueError(
             "native by_source fusion export expects either a concatenated 2D feature matrix or one 2D matrix per source"
         )
+
+
+class _DagmlNativeBySourceFusionModel(_DagmlNativeFusionModel, _DagmlSourceMembers):
+    """Align the source inputs of a measured mean fusion by compiled input order."""
+
+    def __init__(
+        self, members: Sequence[_DagmlExportedModel], replay: dict[str, Any], target_names: Sequence[str],
+    ) -> None:
+        super().__init__(members, replay, target_names)
+        self.source_names = [spec["source_id"] for spec in replay["members"]]
+        self.source_widths = [_estimator_feature_width(member.estimator) for member in self.members]
+        schema = getattr(self.members[0].estimator, "multimodal_input_schema", None)
+        if schema is not None:
+            self.multimodal_input_schema = schema
+            for name, member in zip(self.source_names, self.members, strict=True):
+                if (getattr(member.estimator, "multimodal_input_schema", None) != schema
+                        or getattr(member.estimator, "multimodal_source_name", None) != name):
+                    raise ValueError("Fitted fusion members disagree on named source inputs")
+
+    def _member_inputs(self, X: Any) -> list[Any]:
+        return self._source_blocks(X)
 
 
 class _DagmlNativeSelectedSourceModel:
@@ -760,7 +769,7 @@ class _DagmlNativeSelectedSourceModel:
         return self.member.predict(block)
 
 
-class _DagmlNativeIndependentSourceModels(_DagmlNativeBySourceFusionModel):
+class _DagmlNativeIndependentSourceModels(_DagmlSourceMembers):
     """Retain every source output without defining a default prediction."""
 
     def __init__(
@@ -775,7 +784,11 @@ class _DagmlNativeIndependentSourceModels(_DagmlNativeBySourceFusionModel):
         self.output_binding_ids = tuple(binding_id for _index, _source_id, binding_id, _member in ordered)
         if len(set(self.source_ids)) != len(self.source_ids) or len(set(self.output_binding_ids)) != len(self.output_binding_ids):
             raise ValueError("independent-source archive source and output IDs must be unique")
-        super().__init__([(index, member) for index, _source_id, _binding_id, member in ordered])
+        self.source_indices = [item[0] for item in ordered]
+        if self.source_indices != list(range(len(ordered))):
+            raise ValueError("Independent source output indices must be contiguous from zero")
+        self.members = [item[3] for item in ordered]
+        self.source_widths = [_estimator_feature_width(member.estimator) for member in self.members]
         axes = tuple(feature_axes_cm1) if feature_axes_cm1 is not None else (None,) * len(ordered)
         if len(axes) != len(ordered):
             raise ValueError("independent-source feature axes must match source count")
@@ -1402,11 +1415,6 @@ def _native_model_names(native_manifest: Mapping[str, Any]) -> list[str]:
     return [str(item) for item in value]
 
 
-def _native_manifest_is_by_source(native_manifest: Mapping[str, Any]) -> bool:
-    model_names = _native_model_names(native_manifest)
-    return len(model_names) == 1 and model_names[0].startswith(_DAGML_BY_SOURCE_MODEL_PREFIX)
-
-
 def _artifact_branch_index(artifact: Mapping[str, Any]) -> int | None:
     value = artifact.get("branch_index")
     if value is not None:
@@ -1498,31 +1506,6 @@ def _dagml_native_bundle_provenance(
         if isinstance(native_manifest.get(key), Mapping):
             provenance[key] = copy.deepcopy(dict(native_manifest[key]))
     return provenance
-
-
-def _is_native_branch_fusion_bundle(native: Mapping[str, Any], artifacts: Sequence[Mapping[str, Any]]) -> bool:
-    """Whether a multi-artifact native result is the narrow duplication-fusion shape export can replay."""
-    if len(artifacts) < 2 or _DAGML_FUSION_PRODUCER_NODE not in _native_final_producers(native):
-        return False
-    if not all(str(artifact.get("artifact_id") or "").startswith(_DAGML_BRANCH_ARTIFACT_PREFIX) for artifact in artifacts):
-        return False
-
-    manifest = native.get("manifest")
-    # By-source fusion also uses branch model nodes, but each captured estimator expects one source block,
-    # so it is handled by the separate source-splitting wrapper below rather than this full-X wrapper.
-    return not (isinstance(manifest, Mapping) and _native_manifest_is_by_source(manifest))
-
-
-def _is_native_by_source_fusion_bundle(native: Mapping[str, Any], artifacts: Sequence[Mapping[str, Any]]) -> bool:
-    """Whether a native by_source mean-fusion result has enough branch metadata to replay."""
-    if len(artifacts) < 2 or _DAGML_FUSION_PRODUCER_NODE not in _native_final_producers(native):
-        return False
-    manifest = native.get("manifest")
-    if not isinstance(manifest, Mapping) or not _native_manifest_is_by_source(manifest):
-        return False
-    if not all(str(artifact.get("artifact_id") or "").startswith(_DAGML_BRANCH_ARTIFACT_PREFIX) for artifact in artifacts):
-        return False
-    return _indexed_branch_artifacts(artifacts) is not None
 
 
 def _native_stacking_artifacts(
@@ -3241,46 +3224,40 @@ class RunResult:
                 train_steps=train_steps,
             )
 
-        if _is_native_branch_fusion_bundle(native, artifacts):
-            members = [_DagmlExportedModel(artifact["estimator"], artifact["y_transform"]) for artifact in artifacts]
-            model_label = model_names[0] if model_names else "dagml_native_branch_fusion"
-            return write_single_model_bundle(
-                _DagmlNativeFusionModel(members),
-                output_path,
-                model_label=model_label,
-                pipeline_uid=str(native_manifest.get("run_id") or ""),
-                provenance=_dagml_native_bundle_provenance(
-                    native_manifest,
-                    export_path="dagml_native_fusion",
-                    artifact_count=len(artifacts),
-                    export_shape="branch_fusion_mean",
-                    retrain_lineage=getattr(self, "_retrain_lineage", None),
-                ),
-                train_steps=train_steps,
-            )
+        fusion = native_manifest.get("fusion_replay")
+        if isinstance(fusion, dict):
+            from nirs4all.pipeline.dagml.native_results import _fusion_member_ids
 
-        if _is_native_by_source_fusion_bundle(native, artifacts):
-            indexed = _indexed_branch_artifacts(artifacts)
-            assert indexed is not None  # predicate above guarantees branch/source indices are recoverable
-            source_members = [(source_index, _DagmlExportedModel(artifact["estimator"], artifact["y_transform"])) for source_index, artifact in indexed]
-            source_model = _DagmlNativeBySourceFusionModel(source_members)
-            model_label = model_names[0] if model_names else "dagml_native_by_source_fusion"
+            variants = {report["variant_id"] for report in native["score_set"]["reports"]
+                        if report["producer_node"] == _DAGML_FUSION_PRODUCER_NODE and report.get("variant_id")}
+            if len(variants) != 1:
+                return None
+            member_ids = _fusion_member_ids(fusion, next(iter(variants)))
+            by_id = {artifact["artifact_id"]: artifact for artifact in artifacts}
+            if len(by_id) != len(artifacts) or set(member_ids) != set(by_id):
+                return None
+            models = [_DagmlExportedModel(by_id[key]["estimator"], by_id[key]["y_transform"]) for key in member_ids]
+            by_source = fusion["input_layout"] == "by_source"
             provenance = _dagml_native_bundle_provenance(
-                native_manifest,
-                export_path="dagml_native_by_source_fusion",
-                artifact_count=len(artifacts),
-                export_shape="by_source_fusion_mean",
+                native_manifest, artifact_count=len(models),
+                export_path="dagml_native_by_source_fusion" if by_source else "dagml_native_fusion",
+                export_shape="by_source_fusion_mean" if by_source else "branch_fusion_mean",
                 retrain_lineage=getattr(self, "_retrain_lineage", None),
             )
-            provenance["dagml_source_count"] = len(source_model.source_indices)
-            provenance["dagml_source_widths"] = list(source_model.source_widths)
+            provenance["dagml_fusion_artifact_ids"] = member_ids
+            provenance["dagml_fusion_replay"] = copy.deepcopy(fusion)
+            if by_source:
+                source_model = _DagmlNativeBySourceFusionModel(models, fusion, provenance["target_names"])
+                provenance["dagml_source_count"] = len(source_model.source_names)
+                provenance["dagml_source_widths"] = list(source_model.source_widths)
+                fusion_model: _DagmlNativeFusionModel = source_model
+            else:
+                fusion_model = _DagmlNativeFusionModel(models, fusion, provenance["target_names"])
+            if retain is not None:
+                retain(fusion_model)
             return write_single_model_bundle(
-                source_model,
-                output_path,
-                model_label=model_label,
-                pipeline_uid=str(native_manifest.get("run_id") or ""),
-                provenance=provenance,
-                train_steps=train_steps,
+                fusion_model, output_path, model_label=model_names[0] if model_names else "dagml_native_fusion",
+                pipeline_uid=str(native_manifest.get("run_id") or ""), provenance=provenance, train_steps=train_steps,
             )
 
         return None

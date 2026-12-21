@@ -52,7 +52,7 @@ def predict_captured_artifact(
     import dag_ml
 
     estimator, y_transform = artifact["estimator"], artifact.get("y_transform")
-    from nirs4all.api.result import _DagmlExportedModel, _DagmlNativeStackingModel
+    from nirs4all.api.result import _DagmlExportedModel, _DagmlNativeBySourceFusionModel, _DagmlNativeFusionModel, _DagmlNativeStackingModel
 
     # General ``.n4a`` archives store the public wrapper as their sole joblib
     # member. Unwrap it before entering the numeric-only DAG callback; public
@@ -202,7 +202,7 @@ def predict_captured_artifact(
             validate_named_refit_origin(named_bundle, artifact)
             x = resolve_named_model_features(task, resolver, named_input, ids, "predict", bound_views)
         elif isinstance(estimator, _MultiBlockEstimator) or (isinstance(estimator, _DagmlNativeStackingModel) and estimator.source_names is not None) or (
-            isinstance(estimator, _SourceConcatEstimator) and resolver.is_multi_source()
+            isinstance(estimator, (_SourceConcatEstimator, _DagmlNativeBySourceFusionModel)) and resolver.is_multi_source()
         ):
             resolved = resolver.resolve_feature_blocks(
                 ids, include_augmented=False, source_names=getattr(estimator, "source_names", None),
@@ -226,6 +226,10 @@ def predict_captured_artifact(
                 for name, values in x.items():
                     bound_views.record_model_call("predict", name, "predict", ids, values)
                 prediction = estimator.predict(x)
+        elif isinstance(estimator, _DagmlNativeFusionModel):
+            if names != estimator.target_names:
+                raise ValueError("Mean fusion prediction target names differ from the captured outputs")
+            prediction = estimator.predict_fused(x, ids)
         elif callable(metadata_predict) and metadata_by_id is not None:
             prediction = metadata_predict(x, {metadata_key: [metadata_by_id[sample_id] for sample_id in ids]})
         else:

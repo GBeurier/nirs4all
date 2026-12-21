@@ -2380,6 +2380,14 @@ def _branch_metadata(spectro: Any, identity: Any, mode: str, key: str) -> tuple[
 _FUSION_MERGE_NODE_ID = "merge:fusion"
 
 
+def _mean_fusion_step(spectro: Any) -> dict[str, Any]:
+    """Request the DAG's measured REFIT on the available partition."""
+    merge: dict[str, Any] = {"kind": "merge", "id": _FUSION_MERGE_NODE_ID, "merge_mode": "fusion", "output_as": "predictions"}
+    if not spectro.index_column("sample", {"partition": "test"}):
+        merge["metadata"] = {"refit_prediction_partition": "final"}
+    return merge
+
+
 def _canonical_branch_step(step: Any, node_id: str) -> dict[str, Any]:
     """Lower one branch-body step to a CANONICAL pipeline-DSL step (``kind`` + ``operator.class``).
 
@@ -3189,6 +3197,8 @@ def _run_by_source_branch(pipeline: list[Any], branch_body: list[Any], aggregate
             "engine='dag-ml' does not yet support proba-mean fusion (classification) for a by_source branch: "
             "the process adapter emits class-label predictions, not per-class probability rows; backlog #20-avg (proba)."
         )
+    if task_type != "regression":
+        raise DagMlUnsupported("Mean fusion requires regression outputs, not class labels")
 
     _, splitter = _split_pipeline(pipeline)
     if splitter is None:
@@ -3209,7 +3219,7 @@ def _run_by_source_branch(pipeline: list[Any], branch_body: list[Any], aggregate
         "id": "nirs4all-by-source-fusion",
         "steps": [
             {"kind": "branch", "mode": "duplication", "branches": [_canonical_source_branch(branch_body, source_index) for source_index in range(n_sources)]},
-            {"kind": "merge", "id": _FUSION_MERGE_NODE_ID, "merge_mode": "fusion", "output_as": "predictions"},
+            _mean_fusion_step(spectro),
         ],
     }
 
@@ -3232,7 +3242,36 @@ def _run_by_source_branch(pipeline: list[Any], branch_body: list[Any], aggregate
         _raise_run_failure(outcome, "dag-ml by_source run failed")
 
     model_label = f"by_source_{_model_name(branch_body)}x{n_sources}"
-    return _scores_to_run_result(outcome["scores"], spectro.name, model_label, metric, task_type, producer=_FUSION_MERGE_NODE_ID, config_name=config_name, refit_artifacts=outcome["refit_artifacts"])
+    return _fusion_result(outcome, graph, identity, spectro.name, model_label, metric, config_name,
+                          source_names=_source_names(spectro, n_sources))
+
+
+def _fusion_result(
+    outcome: dict[str, Any], graph: dict[str, Any], identity: Any, dataset_name: str,
+    model_label: str, metric: str, config_name: str, *, source_names: list[str] | None = None,
+) -> RunResult:
+    """Keep the compiled prediction join and its actual branch inputs with the measurements."""
+    result = _scores_to_run_result(
+        outcome["scores"], dataset_name, model_label, metric, "regression",
+        producer=_FUSION_MERGE_NODE_ID, config_name=config_name,
+        results=outcome["results"], identity=identity, refit_artifacts=outcome["refit_artifacts"],
+    )
+    members: list[dict[str, Any]] = []
+    for node in graph["nodes"]:
+        if node["kind"] != "model":
+            continue
+        member = {"producer_node": node["id"]}
+        if source_names is not None:
+            index = node["metadata"]["source_index"]
+            member.update(source_index=index, source_id=source_names[index])
+        members.append(member)
+    if source_names is not None:
+        members.sort(key=lambda member: member["source_index"])
+    result.per_dataset[dataset_name]["fusion_replay"] = {
+        "schema_version": 1, "producer_node": _FUSION_MERGE_NODE_ID, "aggregation": "mean",
+        "input_layout": "by_source" if source_names is not None else "shared", "members": members,
+    }
+    return result
 
 
 def _source_names(spectro: Any, n_sources: int) -> list[str]:
@@ -3478,7 +3517,8 @@ def _run_duplication_branch(pipeline: list[Any], branches: list[list[Any]], aggr
             "engine='dag-ml' does not yet support proba-mean fusion (classification): the process adapter "
             "emits class-label predictions, not per-class probability rows; backlog #20-avg (proba)."
         )
-    merge_mode = "fusion"
+    if task_type != "regression":
+        raise DagMlUnsupported("Mean fusion requires regression outputs, not class labels")
 
     _, splitter = _split_pipeline(pipeline)
     if splitter is None:
@@ -3495,7 +3535,7 @@ def _run_duplication_branch(pipeline: list[Any], branches: list[list[Any]], aggr
         "id": "nirs4all-duplication-fusion",
         "steps": [
             {"kind": "branch", "mode": "duplication", "branches": [_canonical_branch(branch, index) for index, branch in enumerate(branches)]},
-            {"kind": "merge", "id": _FUSION_MERGE_NODE_ID, "merge_mode": merge_mode, "output_as": "predictions"},
+            _mean_fusion_step(spectro),
         ],
     }
 
@@ -3521,7 +3561,7 @@ def _run_duplication_branch(pipeline: list[Any], branches: list[list[Any]], aggr
     # ensemble's `cv_best_score`) AND a reassembled `(test, fold_id=None)` block (`best_rmse`, the
     # branches' test predictions averaged per sample). Both are surfaced by `_scores_to_run_result`.
     model_label = "+".join(_model_name(branch) for branch in branches)
-    return _scores_to_run_result(outcome["scores"], spectro.name, model_label, metric, task_type, producer=_FUSION_MERGE_NODE_ID, config_name=config_name, refit_artifacts=outcome["refit_artifacts"])
+    return _fusion_result(outcome, graph, identity, spectro.name, model_label, metric, config_name)
 
 
 _META_NODE_ID = "merge:stack"
