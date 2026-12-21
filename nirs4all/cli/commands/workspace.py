@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import sys
+from contextlib import contextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -16,6 +17,7 @@ import numpy as np
 import polars as pl
 
 from nirs4all.core.logging import get_logger
+from nirs4all.workspace.compat import UnsupportedWorkspace
 
 if TYPE_CHECKING:
     from nirs4all.workspace._results import ResultKind
@@ -23,11 +25,17 @@ if TYPE_CHECKING:
 logger = get_logger(__name__)
 
 
-def _validate_workspace_exists(workspace_path: Path) -> None:
-    """Require an initialized workspace before any inspection command."""
-    if not workspace_path.is_dir() or not (workspace_path / "store.sqlite").is_file():
+@contextmanager
+def _workspace_access_errors(workspace_path: Path):
+    """Report absent and unsupported projects consistently for CLI callers."""
+    try:
+        yield
+    except FileNotFoundError as exc:
         logger.error(f"Workspace store does not exist: {workspace_path}. Use workspace init to create one.")
-        sys.exit(1)
+        raise SystemExit(1) from exc
+    except UnsupportedWorkspace as exc:
+        logger.error(f"{exc} Use the original software to read an older workspace.")
+        raise SystemExit(1) from exc
 
 
 def workspace_init(args):
@@ -44,7 +52,8 @@ def workspace_init(args):
         logger.error(f"Path exists and is a file, not a directory: {workspace_path}")
         sys.exit(1)
 
-    ensure_project(workspace_path)
+    with _workspace_access_errors(workspace_path):
+        ensure_project(workspace_path)
 
     # Also create standard directories
     (workspace_path / "exports").mkdir(parents=True, exist_ok=True)
@@ -59,12 +68,11 @@ def workspace_init(args):
 
 def workspace_list_runs(args):
     """List all runs in workspace."""
-    from nirs4all.pipeline.storage.workspace_store import WorkspaceStore
+    from nirs4all.workspace.store import WorkspaceStore
 
     workspace_path = Path(args.workspace)
-    _validate_workspace_exists(workspace_path)
-    with WorkspaceStore.open_readonly(workspace_path) as store:
-        runs = store.list_runs()
+    with _workspace_access_errors(workspace_path), WorkspaceStore.open_readonly(workspace_path) as store:
+        runs = store.list_runs(limit=None)
 
     if runs.height == 0:
         logger.info("No runs found in workspace.")
@@ -79,62 +87,46 @@ def workspace_list_runs(args):
 
 
 def workspace_query_best(args):
-    """Query best predictions from workspace store."""
-    from nirs4all.core.metrics import infer_ascending
-    from nirs4all.pipeline.storage.workspace_store import WorkspaceStore
+    """Rank stored chains on comparable cross-validation evidence."""
+    from nirs4all.workspace.store import WorkspaceStore
 
     workspace_path = Path(args.workspace)
-    _validate_workspace_exists(workspace_path)
 
     try:
-        if args.metric not in {"test_score", "train_score", "val_score"} or args.n < 1:
-            raise ValueError("Select a score column and a positive result count")
-        with WorkspaceStore.open_readonly(workspace_path) as store:
-            candidates = store.query_predictions(
+        if args.metric != "val_score" or args.partition != "val":
+            raise ValueError("Chain ranking requires --metric val_score and --partition val. Use workspace filter for descriptive train or test rows.")
+        if args.n < 1:
+            raise ValueError("Select a positive result count")
+        with _workspace_access_errors(workspace_path), WorkspaceStore.open_readonly(workspace_path) as store:
+            ranked = store.query_top_chains(
+                metric=args.evaluation_metric, n=args.n, ascending=args.ascending,
                 dataset_name=args.dataset,
-                partition=getattr(args, "partition", "val"),
             )
-        evaluation_metric = getattr(args, "evaluation_metric", None)
-        if evaluation_metric:
-            candidates = candidates.filter(pl.col("metric") == evaluation_metric)
-        if candidates.height == 0:
-            logger.info("No predictions found matching criteria.")
+        if ranked.is_empty():
+            logger.info("No chains with validation evidence found matching criteria.")
             return
-        metrics = candidates["metric"].unique().to_list()
-        if len(metrics) > 1:
-            raise ValueError("Multiple evaluation metrics found; select one with --evaluation-metric")
-        ascending = args.ascending
-        if ascending is None:
-            if not metrics[0]:
-                raise ValueError("Predictions have no evaluation metric; use --ascending or --descending")
-            ascending = infer_ascending(metrics[0])
-        top_df = candidates.sort(args.metric, descending=not ascending, nulls_last=True, maintain_order=True).head(args.n)
-
-        logger.info(f"Top {args.n} predictions by {args.metric}:")
-        logger.info(f"{'=' * 80}\n")
-
-        df = top_df.to_pandas()
-        logger.info(df.to_string(index=False))
+        table = ranked.select("chain_id", "dataset_name", "model_name", "metric", "cv_val_score", "final_test_score")
+        logger.info(f"Top {args.n} chains by cv_val_score:")
+        logger.info(table.to_pandas().to_string(index=False))
     except Exception as e:
-        logger.error(f"Error querying predictions: {e}")
+        logger.error(f"Error ranking chains: {e}")
         sys.exit(1)
 
 
 def workspace_query_filter(args):
     """Filter predictions by criteria."""
-    from nirs4all.pipeline.storage.workspace_store import WorkspaceStore
+    from nirs4all.workspace.store import WorkspaceStore
 
     workspace_path = Path(args.workspace)
-    _validate_workspace_exists(workspace_path)
 
     try:
-        with WorkspaceStore.open_readonly(workspace_path) as store:
+        with _workspace_access_errors(workspace_path), WorkspaceStore.open_readonly(workspace_path) as store:
             filtered = store.query_predictions(
                 dataset_name=args.dataset,
             )
         for column in ("test_score", "train_score", "val_score"):
             threshold = getattr(args, column, None)
-            if threshold is not None:
+            if threshold is not None and not filtered.is_empty():
                 filtered = filtered.filter(pl.col(column) >= threshold)
 
         logger.info(f"Found {filtered.height} predictions matching criteria\n")
@@ -149,10 +141,9 @@ def workspace_query_filter(args):
 
 def workspace_stats(args):
     """Show workspace statistics."""
-    from nirs4all.pipeline.storage.workspace_store import WorkspaceStore
+    from nirs4all.workspace.store import WorkspaceStore
 
     workspace_path = Path(args.workspace)
-    _validate_workspace_exists(workspace_path)
 
     logger.info("Workspace Statistics")
     logger.info(f"{'=' * 60}\n")
@@ -160,9 +151,9 @@ def workspace_stats(args):
     try:
         if args.metric not in {"test_score", "train_score", "val_score"}:
             raise ValueError("Select a score column: test_score, train_score, or val_score")
-        with WorkspaceStore.open_readonly(workspace_path) as store:
+        with _workspace_access_errors(workspace_path), WorkspaceStore.open_readonly(workspace_path) as store:
             all_preds = store.query_predictions()
-            runs = store.list_runs()
+            runs = store.list_runs(limit=None)
 
         logger.info(f"Total predictions: {all_preds.height}")
         if all_preds.height > 0:
@@ -190,9 +181,11 @@ def workspace_stats(args):
 def workspace_list_library(args):
     """List items in library."""
     from nirs4all.pipeline.storage.library import PipelineLibrary
+    from nirs4all.workspace._project import require_project
 
     workspace_path = Path(args.workspace)
-    _validate_workspace_exists(workspace_path)
+    with _workspace_access_errors(workspace_path):
+        require_project(workspace_path)
     if not (workspace_path / "library").is_dir():
         logger.info("Templates: 0")
         return
@@ -294,7 +287,9 @@ def _predict_result_payload(result) -> dict:
 def _list_workspace_history(args, kind: ResultKind) -> list[dict]:
     from nirs4all.workspace._results import list_result_rows
 
-    return list_result_rows(Path(args.workspace), kind, limit=args.limit, offset=args.offset)
+    workspace_path = Path(args.workspace)
+    with _workspace_access_errors(workspace_path):
+        return list_result_rows(workspace_path, kind, limit=args.limit, offset=args.offset)
 
 
 def _write_history_json(payload: str, output: str | None) -> None:
@@ -603,7 +598,6 @@ def workspace_robustness_from_prediction(args):
     import nirs4all
 
     workspace_path = Path(args.workspace)
-    _validate_workspace_exists(workspace_path)
     y_true = _parse_csv_floats(args.y_true, name="--y-true") if args.y_true is not None else _parse_json_cli_value(args.y_true_json, name="--y-true-json")
     scenarios = None
     if args.scenarios_json is not None:
@@ -622,19 +616,13 @@ def workspace_robustness_from_prediction(args):
             raise ValueError("--workspace-metadata-json must decode to a JSON object")
     slice_by = None if args.slice_by is None else _parse_csv_strings(args.slice_by, name="--slice-by")
 
-    report = nirs4all.robustness_from_workspace_prediction(
-        workspace_path,
-        args.prediction_id,
-        y_true=y_true,
-        scenarios=scenarios,
-        slice_by=slice_by,
-        metadata=metadata,
-        seed=args.seed,
-        save_to_workspace=args.save_to_workspace,
-        workspace_name=args.workspace_name,
-        workspace_robustness_id=args.workspace_robustness_id,
-        workspace_metadata=workspace_metadata,
-    )
+    with _workspace_access_errors(workspace_path):
+        report = nirs4all.robustness_from_workspace_prediction(
+            workspace_path, args.prediction_id, y_true=y_true, scenarios=scenarios, slice_by=slice_by,
+            metadata=metadata, seed=args.seed, save_to_workspace=args.save_to_workspace,
+            workspace_name=args.workspace_name, workspace_robustness_id=args.workspace_robustness_id,
+            workspace_metadata=workspace_metadata,
+        )
     _write_robustness_report_cli_output(report, args)
 
 
@@ -682,8 +670,8 @@ def workspace_robustness_evidence(args):
     from nirs4all.data.predictions import Predictions
 
     workspace_path = Path(args.workspace)
-    _validate_workspace_exists(workspace_path)
-    predictions = Predictions.from_workspace(workspace_path, dataset_name=args.dataset, load_arrays=True)
+    with _workspace_access_errors(workspace_path):
+        predictions = Predictions.from_workspace(workspace_path, dataset_name=args.dataset, load_arrays=True)
     rows = predictions.to_dicts(load_arrays=True)
     if args.id:
         wanted = str(args.id)
@@ -748,12 +736,12 @@ def add_workspace_commands(subparsers):
     list_runs_parser.set_defaults(func=workspace_list_runs)
 
     # workspace query-best
-    query_best_parser = workspace_subparsers.add_parser("query-best", help="Query best predictions from workspace")
+    query_best_parser = workspace_subparsers.add_parser("query-best", help="Rank stored chains on cross-validation scores")
     query_best_parser.add_argument("--workspace", type=str, default="workspace", help="Workspace root directory (default: workspace)")
     query_best_parser.add_argument("--dataset", type=str, help="Filter by dataset name")
-    query_best_parser.add_argument("--metric", choices=["test_score", "val_score", "train_score"], default="test_score", help="Score column to sort by (default: test_score)")
+    query_best_parser.add_argument("--metric", choices=["test_score", "val_score", "train_score"], default="val_score", help="Ranking requires val_score (the default)")
     query_best_parser.add_argument("--evaluation-metric", type=str, help="Filter by stored evaluation metric name (e.g. rmse or r2)")
-    query_best_parser.add_argument("--partition", choices=["train", "val", "test"], default="val", help="Prediction partition (default: val)")
+    query_best_parser.add_argument("--partition", choices=["train", "val", "test"], default="val", help="Ranking requires the val partition (the default)")
     query_best_parser.add_argument("-n", type=int, default=10, help="Number of results (default: 10)")
     direction = query_best_parser.add_mutually_exclusive_group()
     direction.add_argument("--ascending", action="store_const", const=True, default=None, help="Sort ascending (lower is better)")

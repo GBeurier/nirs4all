@@ -1642,9 +1642,13 @@ def robustness_from_workspace_prediction(
     and ``robustness_evidence.predictor_bundle``/``model_path``,
     ``robustness()`` consumes them as spectral/OOD replay defaults. Set
     ``save_to_workspace=True`` to persist the resulting report back into the
-    same workspace with a link to ``prediction_id``.
+    same workspace with a link to ``prediction_id``. Publication requires the
+    workspace identity and revision observed before reading the prediction.
     """
 
+    from nirs4all.workspace._project import require_project
+
+    identity = require_project(workspace_path) if save_to_workspace else None
     prediction = load_workspace_predict_result(workspace_path, prediction_id)
     report = robustness(
         prediction,
@@ -1658,7 +1662,7 @@ def robustness_from_workspace_prediction(
         metadata=metadata,
         seed=seed,
     )
-    if save_to_workspace:
+    if identity is not None:
         save_workspace_robustness_report(
             workspace_path,
             report,
@@ -1666,6 +1670,8 @@ def robustness_from_workspace_prediction(
             robustness_id=workspace_robustness_id,
             metadata=workspace_metadata,
             prediction_id=prediction_id,
+            expected_workspace_id=identity["workspace_id"],
+            expected_revision=identity["revision"],
         )
     return report
 
