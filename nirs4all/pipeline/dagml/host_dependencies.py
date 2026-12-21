@@ -1,4 +1,4 @@
-"""Measure the optional booster providers used by a Python host REFIT."""
+"""Measure the optional providers and SDK adapters used by a Python host REFIT."""
 
 from __future__ import annotations
 
@@ -29,6 +29,32 @@ _LIBRARIES = {
     "lightgbm": ("lightgbm.basic", {"lib_lightgbm.so", "lib_lightgbm.dylib", "lib_lightgbm.dll"}),
     "xgboost": ("xgboost.core", {"libxgboost.so", "libxgboost.dylib", "xgboost.dll"}),
 }
+_TRANSFORMS = "nirs4all.operators.transforms."
+
+
+def _transform_source(name: str) -> Path:
+    """Resolve a local SDK module without importing anything named by an archive."""
+    parts = name.removeprefix(_TRANSFORMS).split(".")
+    if not all(part.isidentifier() for part in parts):
+        raise ValueError(f"Invalid SDK transform module: {name!r}")
+    root = Path(__file__).resolve().parents[2] / "operators" / "transforms"
+    source = _installed_path(root.joinpath(*parts).with_suffix(".py"), name)
+    if not source.is_relative_to(root):
+        raise ValueError("Invalid SDK transform source")
+    return source
+
+
+def transform_provider(component: Any) -> str | None:
+    """Only accept transform classes actually defined by the installed SDK."""
+    cls = type(component)
+    name = cls.__module__
+    if not name.startswith(_TRANSFORMS):
+        return None
+    module = sys.modules.get(name)
+    if (module is None or vars(module).get(cls.__name__) is not cls
+            or _installed_path(module.__file__, name) != _transform_source(name)):
+        raise ValueError(f"Unmeasured SDK transform: {name}")
+    return name
 
 
 def component_provider(component: Any) -> str | None:
@@ -116,10 +142,13 @@ def _provider_files(name: str) -> dict[str, str]:
 
 
 def provider_files(names: Iterable[str]) -> dict[str, str]:
-    """Return exact installed runtime files for a set of fixed provider names."""
-    providers: set[str] = set()
-    for name in names:
-        if not isinstance(name, str) or name not in _PROFILES:
+    """Return exact installed runtime files for this REFIT."""
+    files = {}
+    for name in sorted(set(names)):
+        if name.startswith(_TRANSFORMS):
+            files[name] = str(_transform_source(name))
+        elif name in _PROFILES:
+            files.update(_provider_files(name))
+        else:
             raise ValueError(f"Unsupported booster provider: {name!r}")
-        providers.add(name)
-    return {label: path for name in sorted(providers) for label, path in _provider_files(name).items()}
+    return files

@@ -575,6 +575,17 @@ def _report_rows(result: RunResult, scores: dict[str, Any], winner: str) -> list
     return rows
 
 
+def _workspace_primary_refit(result: RunResult) -> dict[str, Any] | None:
+    """Resolve the same validation-selected producer used by the single-model archive."""
+    artifacts = result._dagml_refit_artifacts
+    if len(artifacts) == 1:
+        return artifacts[0]
+    return result._dagml_checkpoint_primary_artifact([
+        {**artifact, "producer_node": _producer_node_from_artifact_id(artifact["artifact_id"])}
+        for artifact in artifacts
+    ])
+
+
 def write_workspace_experiment(
     result: RunResult, destination: Path, host_refit: dict[str, Any] | None = None, *, replay: dict[str, Any] | None = None,
 ) -> str:
@@ -602,9 +613,10 @@ def write_workspace_experiment(
             raise ValueError("Workspace publication requires a variant selected by the DAG")
     else:
         if replay is None:
-            if len(artifacts) != 1:
-                raise ValueError("Workspace experiments require a native ScoreSet and one REFIT artifact")
-            producer = _producer_node_from_artifact_id(artifacts[0].get("artifact_id"))
+            primary = _workspace_primary_refit(result)
+            if primary is None:
+                raise ValueError("Workspace experiments require a native ScoreSet and one selected REFIT artifact")
+            producer = _producer_node_from_artifact_id(primary.get("artifact_id"))
         else:
             producer = replay.get("producer_node")
         requirement = host_refit.get("requirement")
@@ -618,7 +630,7 @@ def write_workspace_experiment(
                 or not any(a["artifact_id"] == _artifact_id(producer, variant) for a in artifacts)):
             raise ValueError("Workspace experiments require one matching DAG REFIT variant")
     try:
-        if producer is None or result._dagml_variant_frames or any(
+        if producer is None or (replay is None and len(artifacts) > 1) or result._dagml_variant_frames or any(
             row.get("refit_context") == "full_train" for row in result.predictions._buffer
         ):
             rows = _report_rows(result, scores, variant)

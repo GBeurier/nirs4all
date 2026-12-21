@@ -48,8 +48,8 @@ def check_host_pipeline(pipeline: Any) -> set[str]:
     from nirs4all.api.general_transfer import FrozenTransferTransform
 
     from .detect import _duplication_branch_bodies, _is_augmentation_step
-    from .host_dependencies import component_provider
-    from .steps import _is_split_step
+    from .host_dependencies import component_provider, transform_provider
+    from .steps import _is_split_step, _nested_x_operators
     from .target_capture import has_categorical_target_output
 
     steps = [step for step in pipeline if not _is_split_step(step)] if isinstance(pipeline, list) else []
@@ -59,6 +59,18 @@ def check_host_pipeline(pipeline: Any) -> set[str]:
     providers: set[str] = set()
 
     def check_component(step: Any, *, model: bool = False) -> None:
+        if not model and isinstance(step, dict) and ("feature_augmentation" in step or "concat_transform" in step):
+            providers.add("nirs4all.operators.transforms.concat")
+            for nested in _nested_x_operators(step):
+                check_component(nested)
+            return
+        if not model and isinstance(step, dict) and "exclude" in step:
+            from n4m.roles import NativeSampleFilter
+
+            filters = step["exclude"] if isinstance(step["exclude"], list) else [step["exclude"]]
+            if not filters or not all(isinstance(item, NativeSampleFilter) and type(item).__module__.startswith("n4m.") for item in filters):
+                raise ValueError("A native workspace host experiment requires measured exclusion filters")
+            return
         if not model and _is_augmentation_step(step):
             from nirs4all.controllers.data.sample_augmentation import _augmentation_transformers
 
@@ -90,10 +102,14 @@ def check_host_pipeline(pipeline: Any) -> set[str]:
                 providers.add(provider)
             elif not module.startswith(("sklearn.", "n4m.")) or not (is_regressor(component) or is_classifier(component)):
                 raise ValueError("A native workspace host experiment requires a measured scikit-learn or Methods estimator")
-        elif (not module.startswith(("sklearn.", "n4m.")) or not callable(getattr(component, "transform", None))
-              or is_regressor(component) or is_classifier(component)
-              or (target and not has_categorical_target_output(component) and not callable(getattr(component, "inverse_transform", None)))):
-            raise ValueError("A native workspace host experiment requires transforms and invertible target processing")
+        else:
+            provider = transform_provider(component)
+            if provider is not None:
+                providers.add(provider)
+            if ((provider is None and not module.startswith(("sklearn.", "n4m."))) or not callable(getattr(component, "transform", None))
+                    or is_regressor(component) or is_classifier(component)
+                    or (target and not has_categorical_target_output(component) and not callable(getattr(component, "inverse_transform", None)))):
+                raise ValueError("A native workspace host experiment requires transforms and invertible target processing")
         if isinstance(component, BaseEstimator) and any(
             isinstance(value, BaseEstimator) for value in component.get_params(deep=True).values()
         ):
@@ -189,11 +205,12 @@ def _check_archive(path: Path, run_id: str, artifact_id: str, *, replay: dict[st
 
 def _terminal(result: RunResult) -> tuple[dict[str, Any], dict[str, Any] | None]:
     """Resolve the actual exported terminal and retain its ordered feature construction."""
-    from .native_results import _producer_node_from_artifact_id
+    from .native_results import _producer_node_from_artifact_id, _workspace_primary_refit
 
     artifacts = result._dagml_refit_artifacts
-    if len(artifacts) == 1:
-        return artifacts[0], None
+    primary = _workspace_primary_refit(result)
+    if primary is not None:
+        return primary, None
     if not artifacts or result._dagml_results_dir is None:
         raise ValueError("Missing captured REFIT artifacts")
     manifest = json.loads((result._dagml_results_dir / "manifest.json").read_bytes())
