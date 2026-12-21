@@ -25,6 +25,7 @@ independently on the same JSON and YAML recipes and Python reference.
 python tests/parity/workflows/qualify.py --example ragged
 python tests/parity/workflows/qualify.py --example standalone_workspace
 python tests/parity/workflows/qualify.py --example score_links
+python tests/parity/workflows/qualify.py --example stacking
 python tests/parity/workflows/qualify.py --example portable_selection
 for client in sdk python r octave js; do
     python tests/parity/workflows/qualify.py --example portable_selection --client "$client" || exit 1
@@ -334,6 +335,23 @@ measurements and OOF model-selection context. The Go example is built
 once with the other workflow readers. The earlier host-experiment backup
 and export check remains a separate installed gate.
 
+## Nested OOF regression stack
+
+Run `python tests/parity/workflows/qualify.py --example stacking` with the
+same installed clients. The Core CLI, Python SDK, Core Python, Node, R and
+Octave fit two native Ridge bases with different penalties. DAG constructs
+the meta-training features inside each outer training pool, and Methods
+fits the Ridge meta-model and refits the three models. An independent
+scikit-learn oracle checks outer OOF outputs by sample ID and the final
+meta-model outputs on its refit OOF matrix. The fixture's cold probes also
+distinguish this result from a meta-model trained on in-sample predictions.
+
+Each fit is saved as a native JSON package and reopened for predictions on
+the same three query rows. The SDK tests its own predictor and reopens its
+saved package through Core Python. Replacing both the spectra and labels of
+the retained Test rows leaves the CLI's training scores, OOF predictions
+and fitted states identical.
+
 ## Standalone prediction workspace
 
 Run `python tests/parity/workflows/qualify.py --example standalone_workspace`
@@ -364,7 +382,7 @@ no SDK path, compiler path or Methods library at runtime.
 For a machine-readable receipt, add `WORKFLOW_EVIDENCE=/new/path/report.json`.
 The parent must exist. The runner records only the named cases and
 never overwrites an existing file. Its index in `qualify.py` requires all
-314 observations, including the expected refusals. It checks that a missing
+327 observations, including the expected refusals. It checks that a missing
 observation fails even if another result replaces it.
 
 | Input | Operations | Required observations |
@@ -387,6 +405,7 @@ observation fails even if another result replaces it.
 | Bounded native HPO | Six clients verify pooled OOF R² maximization, replay the full refit and refuse a Test row | 12 |
 | Split conformal | Five clients verify metrics in two orders and reject reversed truth IDs in both orders | 20 |
 | Linked Ridge experiment | Core CLI, Python, Node, Go, R and Octave query one backed-up SDK run and preserve its score links | 6 |
+| Nested OOF regression stack | Six hosts fit and cold-predict the Ridge stack. Core CLI checks the retained-Test intervention | 13 |
 | Standalone workspace | R, Octave and Go append the shared fixture. R, Octave, Go and Node each list, read and verify its backup | 15 |
 
 For the grouped regression case, each specimen has two nonadjacent visits.
