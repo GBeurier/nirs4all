@@ -122,10 +122,11 @@ jobs:
       shell: bash
       run: |
         python - <<'PY'
-        from scripts import check_doc_metadata
+        from runpy import run_path
 
-        if check_doc_metadata.FINAL_VERSION.fullmatch(check_doc_metadata.package_version()):
-            raise SystemExit(check_doc_metadata.main())
+        checker = run_path("scripts/check_doc_metadata.py")
+        if checker["FINAL_VERSION"].fullmatch(checker["package_version"]()):
+            raise SystemExit(checker["main"]())
         PY
     - name: Build the qualified distributions
       shell: bash

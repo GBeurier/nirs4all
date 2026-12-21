@@ -123,12 +123,12 @@ def test_release_metadata_closes_the_published_v1_stack_and_legal_files() -> Non
 
     dependencies = set(pyproject["project"]["dependencies"])
     assert {
-        "dag-ml>=0.12.1,<0.13",
+        "dag-ml>=0.13,<0.14",
         "dag-ml-data>=0.3,<0.4",
-        "nirs4all-io>=0.6,<0.7",
+        "nirs4all-io>=0.7,<0.8",
         "nirs4all-formats>=0.5,<0.6",
-        "nirs4all-core>=0.10,<0.11",
-        "nirs4all-methods>=1.10,<1.11",
+        "nirs4all-core>=0.11,<0.12",
+        "nirs4all-methods>=1.10.1,<1.11",
         "pls4all>=1.10,<1.11",
     } <= dependencies
     assert pyproject["project"]["license"] == "CeCILL-2.1 OR AGPL-3.0-or-later"

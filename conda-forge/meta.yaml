@@ -54,12 +54,12 @@ requirements:
     - pyopls >=20.0
     - trendfitter >=0.0.6
     # Published V1 execution and dataset stack
-    - dag-ml >=0.13,<0.14
+    - dag-ml >=0.12.1,<0.13
     - dag-ml-data >=0.3,<0.4
-    - nirs4all-io >=0.7,<0.8
+    - nirs4all-io >=0.6,<0.7
     - nirs4all-formats >=0.5,<0.6
-    - nirs4all-core >=0.11,<0.12
-    - nirs4all-methods >=1.10.1,<1.11
+    - nirs4all-core >=0.10,<0.11
+    - nirs4all-methods >=1.10,<1.11
     - pls4all >=1.10,<1.11
   # Optional dependencies, mirroring the wheel's pip extras (nirs4all[viz],
   # nirs4all[explain]). Not required to import nirs4all; constrained here only
