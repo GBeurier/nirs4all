@@ -113,6 +113,18 @@ def test_native_prediction_lookup_restores_full_train_validation_alias_by_its_ow
             (chain,) = store.query_chain_summaries(run_id=dataset["run_id"]).to_dicts()
             assert chain["cv_fold_count"] == 0
             assert chain["cv_val_score"] is None
+            records = list(store.iter_prediction_records(run_id=dataset["run_id"]))
+            assert len(records) == 2
+            assert {row["partition"] for row in records} == {"train", "test"}
+            for record in records:
+                original = public[record["partition"]]
+                assert record["prediction_id"] == original["id"]
+                assert record["val_score"] is None and "val" not in record["scores"]
+                assert record["sample_ids"] == record["sample_metadata"]["physical_sample_id"]
+                assert record["result_metadata"]["workspace_run"]["run_id"] == dataset["run_id"]
+                np.testing.assert_array_equal(record["y_pred"], original["y_pred"])
+            assert list(store.iter_prediction_records(dataset_name="unknown")) == []
+            assert all("y_pred" not in row for row in store.iter_prediction_records(load_arrays=False))
             for role in ("val", "test"):
                 (descriptor,) = store.get_chain_predictions(chain["chain_id"], partition=role, fold_id="final").to_dicts()
                 assert descriptor["native_partition"] == descriptor["validation_alias"] == "test"

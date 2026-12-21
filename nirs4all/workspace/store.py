@@ -551,7 +551,7 @@ class WorkspaceStore:
     def _predictions(
         self, *, run_id: str | None = None, pipeline_id: str | None = None, chain_id: str | None = None,
         dataset_name: str | None = None, partition: str | None = None, fold_id: str | None = None,
-        prediction_id: str | None = None, load_arrays: bool = False, presentation: bool = False,
+        prediction_id: str | None = None, load_arrays: bool = False, presentation: bool = False, measurements_only: bool = False,
     ) -> Iterator[dict[str, Any]]:
         from nirs4all.pipeline.dagml.native_results import _restore_array
 
@@ -569,12 +569,14 @@ class WorkspaceStore:
                 block = blocks[_output(chain), native_role, item["fold_id"]]
                 if role != native_role and (role, native_role, block["refit_context"]) != ("val", "test", "full_train"):
                     raise ValueError("Invalid presentation alias for native prediction")
+                if measurements_only and role != native_role:
+                    continue
                 scores = block["scores"]
                 val = block.get("val_score")
                 # Only the SDK's original presentation exposes the no-split test
                 # alias. Measurements and chain summaries keep validation absent.
                 alias = block["refit_context"] == "full_train" and "test" in scores
-                if presentation and alias:
+                if presentation and alias and not measurements_only:
                     scores = {**scores, "val": scores["test"]}
                     val = block.get("test_score")
                 row = {
@@ -641,17 +643,37 @@ class WorkspaceStore:
         ]
         return _page(rows, limit, offset)
 
-    def get_prediction(self, prediction_id: str, load_arrays: bool = False) -> dict[str, Any] | None:
-        """Read one identified measurement with optional native-shaped arrays."""
-        row = next(self._predictions(prediction_id=prediction_id, load_arrays=load_arrays, presentation=True), None)
-        if row is not None:
+    def _prediction_records(
+        self, *, dataset_name: str | None = None, run_id: str | None = None,
+        prediction_id: str | None = None, load_arrays: bool, measurements_only: bool,
+    ) -> Iterator[dict[str, Any]]:
+        for row in self._predictions(
+            dataset_name=dataset_name, run_id=run_id, prediction_id=prediction_id,
+            load_arrays=load_arrays, presentation=True, measurements_only=measurements_only,
+        ):
             row.pop("aggregate_view", None)
             if load_arrays:
                 row["sample_ids"] = row["sample_metadata"]["physical_sample_id"]
             for key in ("scores", "best_params"):
                 if row[key] is not None:
                     row[key] = json.loads(row[key])
-        return row
+            yield row
+
+    def iter_prediction_records(
+        self, *, dataset_name: str | None = None, run_id: str | None = None, load_arrays: bool = True,
+    ) -> Iterator[dict[str, Any]]:
+        """Yield saved evaluation rows at this revision without replay or aggregation.
+
+        Each row carries the original projection and workspace run reference.
+        Sample identifiers and native array shapes are available with ``load_arrays``.
+        Display aliases such as full-training test scores shown under validation
+        are excluded. Explicit record lookup can still retrieve those aliases.
+        """
+        return self._prediction_records(dataset_name=dataset_name, run_id=run_id, load_arrays=load_arrays, measurements_only=True)
+
+    def get_prediction(self, prediction_id: str, load_arrays: bool = False) -> dict[str, Any] | None:
+        """Read one identified measurement with optional native-shaped arrays."""
+        return next(self._prediction_records(prediction_id=prediction_id, load_arrays=load_arrays, measurements_only=False), None)
 
     def load_predictions(self, target: Predictions, dataset_name: str | None, load_arrays: bool) -> None:
         """Restore the public Python presentation from each native block exactly once."""
