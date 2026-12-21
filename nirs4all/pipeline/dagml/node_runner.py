@@ -2682,9 +2682,17 @@ def _stacking_specs(task: dict[str, Any], delivery: str) -> list[dict[str, Any]]
     return specs
 
 
-def _stacking_schema(specs: list[dict[str, Any]]) -> list[tuple[Any, ...]]:
-    return [(spec["producer_node"], spec["source_port"], spec["prediction_width"], tuple(spec.get("target_names", [])))
-            for spec in specs]
+def _stacking_schema(task: dict[str, Any], delivery: str) -> list[dict[str, Any]]:
+    """Retain the ordered, pre-projection column identities without row data."""
+    schema = []
+    for source in task["stacking_features"][delivery]:
+        spec = task["prediction_inputs"][source["key"]]
+        schema.append({
+            "producer_node": spec["producer_node"], "source_port": spec["source_port"],
+            "width": spec["prediction_width"], "target_names": list(spec.get("target_names", [])),
+            "column": source.get("column"),
+        })
+    return schema
 
 
 def _meta_feature_matrix(specs: list[dict[str, Any]], node_id: str,
@@ -2757,6 +2765,8 @@ def run_meta_model_node(
     availability = (graph_metadata or {}).get("prediction_availability")
     source_layout = metadata.get("nirs4all_source_stacking") or {}
     target_policy = source_layout.get("target_policy", "complete")
+    if metadata.get("stacking_column_projection") and (partial_profile or source_layout.get("missing_source_policy") == "zero_with_indicator"):
+        raise ValueError("source availability requires unprojected prediction columns")
     if partial_profile:
         if (not isinstance(availability, dict) or source_layout.get("schema") != "nirs4all.source-stacking-layout.v4"
                 or target_policy not in {"complete", "per_target"}):
@@ -2822,7 +2832,9 @@ def run_meta_model_node(
         predict_specs = _stacking_specs(task, "predict")
         if not predict_specs:
             raise ValueError(f"meta-model node {node_id!r} REFIT/PREDICT received no `:predict` off-fold inputs (no base predict-set predictions)")
-        if model_store[artifact_handle].get("stacking_schema") != _stacking_schema(predict_specs):
+        if "stacking_schema" not in model_store[artifact_handle]:
+            raise ValueError("missing fitted stacking schema")
+        if model_store[artifact_handle]["stacking_schema"] != _stacking_schema(task, "predict"):
             raise ValueError("prediction columns differ from the fitted stacking schema")
         sample_ids, x_meta = feature_matrix(predict_specs)
         target = _meta_target_block(sample_ids, resolver.resolve_targets(sample_ids), allow_partial=partial_profile and target_policy == "per_target")
@@ -2952,9 +2964,7 @@ def run_meta_model_node(
     if phase == "REFIT":
         _attach_search_evidence(fit_estimator, model_store, node_id, variant_label, task)
         model_store[artifact_handle] = {"estimator": fit_estimator, "y_transform": None, "target_decoder": resolver.target_decoder()}
-        model_store[artifact_handle]["stacking_schema"] = _stacking_schema(oof_specs)
-        if metadata.get("stacking_branch_order"):
-            model_store[artifact_handle]["stacking_sources"] = [spec["producer_node"] for spec in oof_specs]
+        model_store[artifact_handle]["stacking_schema"] = _stacking_schema(task, "oof")
         if metadata.get("nirs4all_stack_fold_capture"):
             model_store[artifact_handle]["fold_estimators"] = {
                 key[3]: value for key, value in model_store.items()

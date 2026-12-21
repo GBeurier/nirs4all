@@ -549,13 +549,13 @@ def _stacking_replay_manifest(
     outer_fold_ids: list[str] | None = None,
     producer_classes: dict[str, str] | None = None,
     target_node: str = _STACKING_PRODUCER_NODE,
+    feature_schemas: dict[str, list[dict[str, Any]]] | None = None,
 ) -> dict[str, Any] | None:
     """Build the native stacking replay manifest when base + meta artifacts are unambiguous.
 
-    dag-ml's meta-node builds meta-features by sorting base prediction-input keys and concatenating each
-    producer's prediction-value block in that order. Persisting the matching producer order lets the .n4a
-    exporter reconstruct the same meta-feature matrix from raw X using the captured base REFIT models,
-    then replay the captured meta REFIT model without invoking the legacy bridge.
+    The ordered input keys and column projections come from the fitted DAG-ML
+    task. Model references retain their own identities when selectors combine
+    multiple fitted models into one feature block.
     """
     # A no-test run can capture the meta REFIT estimator without emitting a
     # final meta score (its training input is OOF, not raw-feature inference).
@@ -583,14 +583,18 @@ def _stacking_replay_manifest(
         first_refs = [ref for ref in artifact_refs if all(ref is not meta for meta in meta_refs[1:])]
         first_stage = _stacking_replay_manifest(
             score_set, first_refs, selectors,
-                probability_producers=probability_producers, source_orders=source_orders, source_ports=source_ports,
-                _allow_multi=False, outer_fold_ids=outer_fold_ids, producer_classes=producer_classes,
+            probability_producers=probability_producers, source_orders=source_orders, source_ports=source_ports,
+            _allow_multi=False, outer_fold_ids=outer_fold_ids, producer_classes=producer_classes, feature_schemas=feature_schemas,
         )
         if first_stage is None:
             return None
         stages = [first_stage]
-        for previous_node, node, ref, _previous_ref in zip(stage_nodes, stage_nodes[1:], meta_refs[1:], meta_refs, strict=False):
-            source_nodes = (source_orders or {}).get(node, [previous_node])
+        for node, ref in zip(stage_nodes[1:], meta_refs[1:], strict=True):
+            layout = (feature_schemas or {}).get(str(ref["artifact_id"]))
+            if not layout:
+                raise ValueError(f"missing REFIT stacking schema for {node}")
+            source_nodes = [item["producer_node"] for item in layout]
+            projected = {item["producer_node"] for item in layout if item["column"] is not None}
             if len(set(source_nodes)) != len(source_nodes) or any(len(by_producer.get(source, [])) != 1 for source in source_nodes):
                 return None
             stages.append({
@@ -602,8 +606,7 @@ def _stacking_replay_manifest(
                     "producer_node": source,
                     "meta_feature_key": f"{source}.{(source_ports or {}).get(node, {}).get(source, 'oof')}",
                     "column_block": "probability_values" if (source_ports or {}).get(node, {}).get(source) == "proba" or source in (probability_producers or set()) else "prediction_values",
-                    **({"column_projection": "selected_class"} if (source_ports or {}).get(node, {}).get(source) == "proba"
-                       and by_producer[source][0].get("late_partial_refit_origin", {}).get("class_labels") is None else {}),
+                    **({"column_projection": "selected_class"} if source in projected else {}),
                 } for source in source_nodes],
                 "meta_feature_construction": {
                     "kind": "base_prediction_column_stack",
@@ -636,11 +639,24 @@ def _stacking_replay_manifest(
     if not base_refs:
         return None
 
-    ordered_base_refs = sorted(base_refs, key=lambda ref: str(ref.get("producer_node") or _producer_node_from_artifact_id(ref.get("artifact_id")) or ""))
-    # A probability merge declares its output on the selectors and feeds every class
-    # column to the meta-model. Only MetaModel(use_proba=True) selects one class; its
-    # selectors carry no output declaration.
-    keeps_all_classes = any(selector.get("metadata", {}).get("prediction_output") == "proba" for selector in selectors or [])
+    layout = (feature_schemas or {}).get(str(meta_ref.get("artifact_id")))
+    if feature_schemas is not None and not layout:
+        raise ValueError(f"missing REFIT stacking schema for {target_node}")
+    keys = [f"{item['producer_node']}.{item['source_port']}" for item in layout or []]
+    projected = {item["producer_node"] for item in layout or [] if item["column"] is not None}
+    ports = (source_ports or {}).get(target_node, {})
+
+    def feature_key(ref: dict[str, Any]) -> str:
+        producer = ref.get("producer_node") or _producer_node_from_artifact_id(ref.get("artifact_id"))
+        return f"{producer}.{ports.get(str(producer), 'oof')}"
+
+    if keys and not selectors:
+        by_key = {feature_key(item): item for item in base_refs}
+        if len(by_key) != len(base_refs) or len(keys) != len(by_key) or set(keys) != by_key.keys():
+            raise ValueError("fitted stacking sources differ from the captured artifact closure")
+        ordered_base_refs = [by_key[key] for key in keys]
+    else:
+        ordered_base_refs = sorted(base_refs, key=feature_key)
     base_producers: list[dict[str, Any]] = []
     for ref in ordered_base_refs:
         producer_node = str(ref.get("producer_node") or _producer_node_from_artifact_id(ref.get("artifact_id")) or "")
@@ -649,11 +665,9 @@ def _stacking_replay_manifest(
         entry = {
             "artifact_id": ref.get("artifact_id"),
             "producer_node": producer_node,
-            # This is the base key order used by node_runner._ordered_oof_specs after suffix stripping.
-            "meta_feature_key": f"{producer_node}.{(source_ports or {}).get(target_node, {}).get(producer_node, 'oof')}",
-            "column_block": "probability_values" if (source_ports or {}).get(target_node, {}).get(producer_node) == "proba" else "prediction_values",
-            **({"column_projection": "selected_class"} if (source_ports or {}).get(target_node, {}).get(producer_node) == "proba"
-               and not keeps_all_classes and ref.get("late_partial_refit_origin", {}).get("class_labels") is None else {}),
+            "meta_feature_key": feature_key(ref),
+            "column_block": "probability_values" if ports.get(producer_node) == "proba" else "prediction_values",
+            **({"column_projection": "selected_class"} if producer_node in projected else {}),
         }
         if ref.get("branch_index") is not None:
             entry["branch_index"] = int(ref["branch_index"])
@@ -726,7 +740,20 @@ def _stacking_replay_manifest(
             if aggregate == "proba_mean" or selector.get("metadata", {}).get("prediction_output") == "proba":
                 group["proba"] = True
             replay_groups.append(group)
-        if target_node not in (source_orders or {}):
+        if keys:
+            groups = {item["key"]: item for item in replay_groups}
+            if len(groups) != len(replay_groups) or len(groups) != len(keys) or groups.keys() != set(keys):
+                raise ValueError("fitted stacking inputs differ from the replay reduction groups")
+            replay_groups = [groups[key] for key in keys]
+            for group, item in zip(replay_groups, layout or [], strict=True):
+                if group.get("aggregate") and item["column"] is not None:
+                    # A one-member probability mean preserves that producer's
+                    # class axis. A wider group must project after alignment.
+                    if group["aggregate"] == "proba_mean" and len(group["members"]) == 1:
+                        base_producers[group["members"][0]]["column_projection"] = "selected_class"
+                    else:
+                        group["column"] = item["column"]
+        else:
             replay_groups.sort(key=lambda group: group["key"])
 
     return {
@@ -738,7 +765,7 @@ def _stacking_replay_manifest(
         **({"reduction_groups": replay_groups} if selectors else {}),
         "meta_feature_construction": {
             "kind": "base_prediction_column_stack",
-            "producer_order": "sorted_prediction_input_base_key",
+            "producer_order": "declared_source_order" if target_node in (source_orders or {}) else "sorted_prediction_input_base_key",
             "prediction_space": "original_target",
             "column_blocks": "one block per base producer, preserving target column order",
         },
@@ -810,6 +837,7 @@ def _manifest_header(result: RunResult, predictions: Predictions, score_set: dic
         score_set, artifact_refs, getattr(result, "_dagml_stacking_selectors", None),
         probability_producers=getattr(result, "_dagml_stacking_probability_producers", None),
         source_orders=getattr(result, "_dagml_stacking_source_orders", None),
+        feature_schemas={artifact["artifact_id"]: artifact["stacking_schema"] for artifact in result._dagml_refit_artifacts if "stacking_schema" in artifact},
         source_ports=getattr(result, "_dagml_stacking_source_ports", None),
         outer_fold_ids=getattr(result, "_dagml_stacking_outer_fold_ids", None),
         producer_classes=getattr(result, "_dagml_stacking_producer_classes", None),

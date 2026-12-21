@@ -76,7 +76,7 @@ def _branch_stack_captures(
     for node in base_ids:
         producer = node.split(".node:")[0] + ".meta"
         members[producer] = _DagmlNativeStackingModel([members[node]], member(producer))
-    sources = artifacts[terminal]["stacking_sources"]
+    sources = [item["producer_node"] for item in artifacts[terminal]["stacking_schema"]]
     members[terminal] = _DagmlNativeStackingModel([members[node] for node in sources], member(terminal))
     return {
         node: {**artifacts[node], "estimator": model, "y_transform": None}

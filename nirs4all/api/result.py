@@ -1388,6 +1388,11 @@ class _DagmlNativeStackingModel:
                 if np.any(totals <= 0):
                     raise ValueError("native stacking probability replay has zero row mass")
                 reduced = reduced / totals
+            if "column" in group:
+                column = group["column"]
+                if type(column) is not int or not 0 <= column < reduced.shape[1]:
+                    raise ValueError("stacking replay column outside the reduced class axis")
+                reduced = reduced[:, column:column + 1]
             selected_blocks.append(reduced)
         return np.column_stack(selected_blocks)
 

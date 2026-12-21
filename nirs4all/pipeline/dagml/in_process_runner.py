@@ -318,7 +318,7 @@ def _capture_refit_artifacts(node_results: list[dict[str, Any]], store: dict[int
                 {
                     "artifact_id": artifact_id,
                     "estimator": bundle["estimator"],
-                    **{key: bundle[key] for key in ("fold_estimators", "stacking_sources") if key in bundle},
+                    **{key: bundle[key] for key in ("fold_estimators", "stacking_schema") if key in bundle},
                     "y_transform": captured_target_transform(
                         bundle["y_transform"], bundle.get("target_decoder"), bundle["estimator"]
                     ),
