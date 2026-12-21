@@ -263,3 +263,28 @@ def test_binary64_accepts_nonzero_radius_absorbed_by_point(project, prediction_c
     )
     assert result["result"]["prediction"] == prediction
     assert result["result"]["intervals"] == bounds
+
+
+def test_bulk_read_pins_publication_order_and_verifies_each_selected_object(
+    project, prediction_case
+):
+    def read(**fields):
+        return native_workspace(project, "read_predictions", read_only=True, **fields)
+
+    assert read()["result"] == []
+    request = request_from(prediction_case)
+    for name in ("z", "a"):
+        request["prediction_id"] = name
+        receipt = native_workspace(project, "append_prediction", **request)
+    batch = read(expected_revision=2)
+    assert batch["revision"] == 2
+    assert [row["prediction_id"] for row in batch["result"]] == ["z", "a"]
+    assert read(prediction_id="missing")["result"] == []
+    for row in batch["result"]:
+        assert read(prediction_id=row["prediction_id"])["result"] == [row]
+    with pytest.raises(RuntimeError, match="revision_conflict"):
+        read(expected_revision=1)
+    (project / "objects" / receipt["result"]["sha256"]).write_bytes(b"damaged")
+    assert read(prediction_id="z")["result"] == batch["result"][:1]
+    with pytest.raises(RuntimeError, match="object_integrity"):
+        read()

@@ -177,6 +177,9 @@ workspace_operations! {
     read "read_prediction" => ReadPrediction {
         prediction_id: String,
     },
+    read "read_predictions" => ReadPredictions {
+        prediction_id: Option<String>,
+    },
     read "predict" => Predict {
         artifact_id: String,
         dataset: Value,
@@ -1042,6 +1045,15 @@ pub fn execute(root: &Path, request: &str, library: Option<&Path>) -> Result<Val
             )?;
             entry
         }
+        ReadPredictions { prediction_id } => {
+            let entries = standalone::entries(&db, prediction_id.as_deref())?;
+            drop(db);
+            let records = entries
+                .into_iter()
+                .map(|(id, entry)| standalone::read(root, &id, &entry))
+                .collect::<Result<Vec<_>>>()?;
+            Value::Array(records)
+        }
         ReadPrediction { prediction_id } => {
             let entry = lookup(&db, &prediction_id, "prediction")?;
             drop(db);
@@ -1114,7 +1126,7 @@ mod tests {
         );
         assert_eq!(description["request_schema"], SCHEMA);
         let operations = &description["operations"];
-        assert_eq!(operations.as_object().unwrap().len(), 30);
+        assert_eq!(operations.as_object().unwrap().len(), 31);
         for (request, read_only) in [
             (json!({"name":"identity"}), true),
             (
@@ -1122,6 +1134,7 @@ mod tests {
                 false,
             ),
             (json!({"name":"read_prediction","prediction_id":"p"}), true),
+            (json!({"name":"read_predictions"}), true),
             (
                 json!({"name":"import_host_experiment","artifact":"experiment","workspace_id":"id"}),
                 false,

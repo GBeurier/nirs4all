@@ -144,6 +144,7 @@ does not establish rollback. List the catalog before deciding whether to retry.
 | query_predictions | Ordered `run_ids` and positive `limit`, optional `filters` and `cursor`. Read a page of complete dense prediction blocks from imported experiments. |
 | append_prediction | `prediction_id` and `prediction`, optional `bounds` and `annotation`. Retain an immutable standalone regression result and return its catalog summary. |
 | read_prediction | `prediction_id`. Verify and return a standalone result with its derived intervals and optional annotation. |
+| read_predictions | Optional `prediction_id`. Return all matching standalone results in publication order from one revision. A missing ID gives an empty array. A damaged selected object fails the read. |
 | register | `artifact_id`, `controller`, `requirements`. Record an unavailable external prediction dependency. Each node has a unique `node`, a `runtime` identifier and a lowercase `lock_sha256` reference. Optionally retain opaque state as described below. |
 | verify_objects | Check the SHA-256 of every referenced object at one revision. Return `object_count` and `total_bytes` by distinct digest. |
 | remove_run | Retire one `run_id` from the specified `workspace_id`. Requires the current `expected_revision`. |
@@ -206,7 +207,12 @@ as equal. The catalog SHA-256 identifies the stored bytes. Keep exact operation
 JSON when a host encoder would change the sign of zero or reshape arrays.
 `verify_objects` covers the stored result.
 
-Run this example from the repository root with a Core CLI that reports both
+A single `read_predictions` request captures the selected object references
+at one revision and releases the SQL lock before verifying their bytes. The
+response contains full results, including any host annotation. A backup can
+therefore include calibration scores or sample identifiers stored by the host.
+
+Run this example from the repository root with a Core CLI that reports the
 standalone operations. The shared fixture provides two targets and both finite
 and unbounded coverages.
 
@@ -227,6 +233,8 @@ native_workspace(
 result = native_workspace(
     "predictions", "read_prediction", prediction_id=fixture["prediction_id"], read_only=True
 )["result"]
+batch = native_workspace("predictions", "read_predictions", read_only=True)
+assert batch["result"] == [result]
 assert result["prediction"]["sample_labels"][0] == "Thé vert n° 12"
 assert result["intervals"][0]["bounds"]["upper"][0][0] == 0.30000000000000004
 assert result["intervals"][1]["bounds"] is None

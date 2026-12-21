@@ -73,6 +73,28 @@ fn summary(id: &str, result: &Prediction, hash: &str) -> Value {
     })
 }
 
+/// Copy references at one catalog revision, then verify the immutable objects
+/// after releasing the SQL read lock. A filter may match no entries.
+pub(super) fn entries(db: &rusqlite::Connection, id: Option<&str>) -> Result<Vec<(String, Value)>> {
+    if let Some(id) = id {
+        return Ok(super::lookup_optional(db, id, "prediction")?
+            .map(|entry| (id.to_owned(), entry))
+            .into_iter()
+            .collect());
+    }
+    let mut statement =
+        db.prepare("SELECT id,metadata FROM entries WHERE kind='prediction' ORDER BY revision")?;
+    let mut rows = statement.query([])?;
+    let mut references = Vec::new();
+    while let Some(row) = rows.next()? {
+        references.push((
+            row.get(0)?,
+            serde_json::from_str(&row.get::<_, String>(1)?)?,
+        ));
+    }
+    Ok(references)
+}
+
 pub(super) fn read(root: &Path, id: &str, entry: &Value) -> Result<Value> {
     if entry["profile"] != PROFILE {
         return Err("unsupported_prediction_profile".into());
