@@ -86,6 +86,47 @@ def test_full_immutable_rows_reach_native_methods_with_original_pointers():
     assert np.isfinite(result["predictions"][0]["values"]).all()
 
 
+@pytest.mark.skipif(not os.environ.get("N4M_LIBRARY_PATH"), reason="explicit native Methods runtime required")
+def test_replay_permutation_only_moves_predictions_and_keeps_native_source_pointer():
+    from n4m.roles import _multimodal
+
+    x = np.frombuffer(np.array([[0, 4], [1, 0], [3, 5], [2, 1]], dtype=np.float64).tobytes()).reshape(4, 2)
+    training, task = _dense_regression_controller(x, np.array([1.0, 6.0, -2.0, 4.0]))
+    with training:
+        fitted = training.operator(task)
+        artifact, = fitted["artifacts"]
+        payload = training.artifact({"operation": "export", "artifact_id": artifact["id"]})
+    replay = MethodsMultimodalController(operators=training.operators, sources=training.sources, allow_fit=False)
+    request = {**task["node_plan"], "artifact": artifact}
+    native_predict = _multimodal.lib.n4m_multimodal_pipeline_predict
+    observed = []
+
+    def observe(context, model, count, sources, target):
+        assert count == 1
+        observed.append(sources[0].numeric_data)
+        return native_predict(context, model, count, sources, target)
+
+    with replay, patch.object(_multimodal.lib, "n4m_multimodal_pipeline_predict", observe):
+        handle = replay.artifact({"operation": "hydrate", "request": request, "payload": payload})
+        task.update(phase="PREDICT", input_handles={"x": handle}, artifact_inputs={"x": request})
+        view = task["data_views"]["x"]
+        ids = view["sample_ids"]
+        view.update(partition="predict", sample_ids=sorted(ids))
+        predicted, = replay.operator(task, borrowed_source="nir")["predictions"]
+        assert predicted["sample_ids"] == sorted(ids)
+        expected = dict(zip(ids, fitted["predictions"][0]["values"], strict=True))
+        assert len({row[0] for row in expected.values()}) == len(ids)
+        assert predicted["values"] == [expected[sample] for sample in sorted(ids)]
+        for invalid in (ids[:-1], [*ids[:-1], ids[0]], [*ids[:-1], "unknown"]):
+            view["sample_ids"] = invalid
+            with pytest.raises(ValueError, match="complete"):
+                replay.operator(task, borrowed_source="nir")
+        view.update(sample_ids=ids, columns=["nir"])
+        with pytest.raises(ValueError, match="unprojected"):
+            replay.operator(task, borrowed_source="nir")
+        assert observed == [x.ctypes.data]
+
+
 @pytest.mark.parametrize("readonly", ["none", "alias", "owner"])
 def test_mutable_backing_is_isolated_and_nonidentical_scopes_gather(readonly):
     original_x = np.arange(8, dtype=float).reshape(4, 2).copy()

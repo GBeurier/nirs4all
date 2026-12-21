@@ -171,7 +171,7 @@ def _readonly_backing(value: Any) -> bool:
             return False
         value = value.base
     if isinstance(value, memoryview):
-        if not value.readonly or isinstance(value.obj, np.ndarray):
+        if not value.readonly or value.obj is None or isinstance(value.obj, np.ndarray):
             return False
         with memoryview(value.obj) as backing:
             return backing.readonly
@@ -238,19 +238,22 @@ class MethodsMultimodalController:
         operator = self.operators[node_id]
         return {name: operator["source_schemas"][name] for name in operator["recipe"]["source_order"]}
 
-    def _features(self, task: dict[str, Any], partition: str) -> tuple[list[str], dict[str, Any]]:
+    def _features(self, task: dict[str, Any], partition: str, *, physical_ids: list[str] | None = None) -> tuple[list[str], dict[str, Any]]:
         views = [view for view in task.get("data_views", {}).values() if view["partition"] == partition]
         require(len(views) == 1, "One native raw multimodal view is required")
         view = views[0]
         ids = view["sample_ids"]
         require(isinstance(ids, list) and ids and len(ids) == len(set(ids)), "Native sample IDs must be complete and unique")
+        if physical_ids is not None:
+            require(len(ids) == len(physical_ids) and set(ids) == set(physical_ids), "Borrowed prediction requires the complete source population")
+            require(view.get("columns") is None and not view.get("branch_view") and not view.get("fold_id"), "Borrowed prediction requires an unprojected view")
         require(view.get("source_ids") == self.source_ids, "Native raw source order mismatch")
         require(not view.get("include_augmented") and (partition in {"fold_validation", "predict"} or not view.get("include_excluded")) and not view.get("columns"), "Augmented/excluded fitting or column-selected raw inputs are unsupported")
         order = self.operators[task["node_plan"]["node_id"]]["recipe"]["source_order"]
         blocks = {}
         for name in SOURCE_ORDER:
             source = self.sources[name]
-            indices = _row_indices(source["sample_ids"], ids, "source")
+            indices = _row_indices(source["sample_ids"], ids if physical_ids is None else physical_ids, "source")
             values = np.asarray(source["values"])
             require(list(values.shape[1:]) == source["descriptor"]["input_shape"], "Current raw source shape mismatch")
             if name in order:
@@ -270,11 +273,13 @@ class MethodsMultimodalController:
         return {"handle": handle, "kind": "model", "owner_controller": self.controller_id}
 
     def _result(self, task: dict[str, Any], ids: list[str], blocks: dict[str, Any], model: Any,
-                artifacts: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+                artifacts: list[dict[str, Any]] | None = None, *, prediction_rows: list[int] | None = None) -> dict[str, Any]:
         node = task["node_plan"]
         refs = artifacts or []
         predicted = np.asarray(model.predict(blocks, source_schemas=self._selected_schemas(node["node_id"])), dtype=float).reshape(len(ids), 1)
         require(np.isfinite(predicted).all(), "Native multimodal predictions must be finite")
+        if prediction_rows is not None:
+            predicted = predicted[prediction_rows]
         result = {"node_id": node["node_id"], "outputs": {}, "artifacts": refs, "artifact_handles": {},
                   "predictions": [{"producer_node": node["node_id"], "partition": "validation" if task["phase"] == "FIT_CV" else "final",
                                    "fold_id": task.get("fold_id"), "sample_ids": ids, "values": predicted.tolist(), "target_names": self.target_names}],
@@ -295,9 +300,12 @@ class MethodsMultimodalController:
         self._event(task["phase"], node=node["node_id"], sample_ids=list(ids))
         return result
 
-    def operator(self, task: dict[str, Any]) -> dict[str, Any]:
+    def operator(self, task: dict[str, Any], *, borrowed_source: str | None = None) -> dict[str, Any]:
+        """Run a task, optionally preserving one full input buffer for point prediction."""
         require(not self.closed, "Methods multimodal controller is closed")
         node, phase = task["node_plan"], task["phase"]
+        if borrowed_source is not None:
+            require(phase == "PREDICT" and not self.allow_fit and len(task["data_views"]) == 1, "Borrowing requires one target-free prediction view")
         require(node["kind"] == "model" and node["controller_id"] == self.controller_id and node["controller_version"] == "1.0.0" and node["node_id"] in self.operators, "Foreign Methods multimodal node owner")
         require(phase in {"FIT_CV", "REFIT", "PREDICT"} and not task.get("prediction_inputs") and not task.get("data_view_receipts") and not task.get("required_loss_attestations") and not task.get("residual_targets"), "Unsupported multimodal phase or generated/OOF/residual/loss inputs")
         influence = task.get("fit_influence")
@@ -312,8 +320,18 @@ class MethodsMultimodalController:
             require(handle.get("owner_controller") == self.controller_id and handle.get("kind") == "model", "Foreign predictor handle")
             entry = self.models.get(handle["handle"])
             require(entry is not None and entry["saved"]["node_id"] == node["node_id"] and entry["saved"]["params_fingerprint"] == node["params_fingerprint"] and entry["saved"]["recipe"] == recipe and entry["saved"]["source_schemas"] == operator["source_schemas"] and artifact_input["artifact"] == entry["artifact"] and artifact_input["params_fingerprint"] == node["params_fingerprint"] and artifact_input["controller_id"] == self.controller_id and artifact_input["node_id"] == node["node_id"], "PREDICT recipe, schema or artifact binding mismatch")
-            ids, blocks = self._features(task, "predict")
-            return self._result(task, ids, blocks, entry["model"])
+            physical_ids = None
+            if borrowed_source is not None:
+                # The DAG can request a permutation of the physical cohort.
+                # Align every modality for the row-wise predictor and move only
+                # its scalar output back to the requested order.
+                require(borrowed_source in recipe["source_order"], "Borrowed prediction source is not selected")
+                physical_ids = self.sources[borrowed_source]["sample_ids"]
+            ids, blocks = self._features(task, "predict", physical_ids=physical_ids)
+            if borrowed_source is not None:
+                require(blocks[borrowed_source] is self.sources[borrowed_source]["values"], "Borrowed prediction source requires a contiguous immutable buffer")
+            rows = _row_indices(physical_ids, ids, "prediction") if physical_ids is not None else None
+            return self._result(task, ids, blocks, entry["model"], prediction_rows=rows)
         require(self.allow_fit, "Fitting is disabled for replay")
         MultimodalPipeline = _methods_pipeline()
         ids, blocks = self._features(task, "fold_train" if phase == "FIT_CV" else "full_train")
