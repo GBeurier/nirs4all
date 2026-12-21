@@ -56,6 +56,7 @@ impl RuntimeController for Controller {
     fn retain_run_resources(
         &self,
         _: &RunId,
+        _: Option<&VariantId>,
     ) -> Result<Option<Arc<dyn std::fmt::Debug + Send + Sync>>> {
         self.counts.model.fetch_add(1, Ordering::SeqCst);
         Err(callback_error())

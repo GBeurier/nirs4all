@@ -59,7 +59,7 @@ use dag_ml_core::runtime::{
 };
 use dag_ml_core::{
     ArtifactId, ControllerId, DagMlError, LineageId, Phase, PredictionBlock, PredictionLevel,
-    PredictionPartition, PredictionUnitId, RegressionTargetBlock, Result, RunId,
+    PredictionPartition, PredictionUnitId, RegressionTargetBlock, Result, RunId, VariantId,
     ESTIMATOR_METHOD_PARAM,
 };
 
@@ -285,7 +285,6 @@ pub fn register_host_feature_store(
         catalog: NativeCatalog::live()?,
         next_handle: AtomicU64::default(),
         features: Mutex::default(),
-        run_leases: Mutex::default(),
         exported: Mutex::default(),
         hydrated: Mutex::default(),
         fitted_classes: Mutex::default(),
@@ -501,9 +500,8 @@ impl SharedState {
             .features
             .lock()
             .map_err(|_| lock_poisoned("feature store"))?
-            .get(&handle.handle)
-            .filter(|(run, owner, _)| run == &task.run_id && owner == &handle.owner_controller)
-            .map(|(_, _, features)| Arc::clone(features))
+            .get(&FeatureScope::from_task(task))
+            .and_then(|scope| scope.get(handle))
             .ok_or_else(|| {
                 DagMlError::RuntimeValidation(format!(
                     "native Methods estimator node `{node_id}` input handle {} is not in this registration's feature store",
@@ -546,7 +544,35 @@ impl SharedState {
 type FittedClasses =
     Mutex<BTreeMap<(dag_ml_core::NodeId, Phase, Option<dag_ml_core::FoldId>), Vec<i64>>>;
 
-type FeatureHandles = BTreeMap<u64, (RunId, ControllerId, Arc<FeatureSet>)>;
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
+struct FeatureScope {
+    run_id: RunId,
+    variant_id: Option<VariantId>,
+}
+
+impl FeatureScope {
+    fn from_task(task: &NodeTask) -> Self {
+        Self {
+            run_id: task.run_id.clone(),
+            variant_id: task.variant_id.clone(),
+        }
+    }
+}
+
+#[derive(Default)]
+struct ScopedFeatures {
+    handles: BTreeMap<u64, (ControllerId, Arc<FeatureSet>)>,
+    lease: Option<Weak<MethodsRunLease>>,
+}
+
+impl ScopedFeatures {
+    fn get(&self, handle: &HandleRef) -> Option<Arc<FeatureSet>> {
+        self.handles
+            .get(&handle.handle)
+            .filter(|(owner, _)| owner == &handle.owner_controller)
+            .map(|(_, features)| Arc::clone(features))
+    }
+}
 
 struct SharedState {
     children: Vec<(dag_ml_core::SampleId, dag_ml_core::SampleId)>,
@@ -556,8 +582,7 @@ struct SharedState {
     operands: MethodsOperandBindings,
     catalog: NativeCatalog,
     next_handle: AtomicU64,
-    features: Mutex<FeatureHandles>,
-    run_leases: Mutex<BTreeMap<RunId, Weak<MethodsRunLease>>>,
+    features: Mutex<BTreeMap<FeatureScope, ScopedFeatures>>,
     exported: Mutex<BTreeMap<ArtifactId, Vec<u8>>>,
     hydrated: Mutex<BTreeMap<u64, Vec<u8>>>,
     // Same node/phase/fold take-once key as the linear classifier hook.
@@ -567,24 +592,31 @@ struct SharedState {
 
 struct MethodsRunLease {
     shared: Arc<SharedState>,
-    run_id: RunId,
+    scope: FeatureScope,
 }
 
 impl std::fmt::Debug for MethodsRunLease {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_tuple("MethodsRunLease")
-            .field(&self.run_id)
-            .finish()
+        f.debug_tuple("MethodsRunLease").field(&self.scope).finish()
     }
 }
 
 impl Drop for MethodsRunLease {
     fn drop(&mut self) {
-        self.shared
+        let mut store = self
+            .shared
             .features
             .lock()
-            .unwrap_or_else(|error| error.into_inner())
-            .retain(|_, (run, _, _)| run != &self.run_id);
+            .unwrap_or_else(|error| error.into_inner());
+        if store
+            .get(&self.scope)
+            .and_then(|scope| scope.lease.as_ref())
+            .is_some_and(|lease| std::ptr::eq(lease.as_ptr(), self))
+        {
+            let released = store.remove(&self.scope);
+            drop(store);
+            drop(released);
+        }
     }
 }
 
@@ -1120,8 +1152,8 @@ impl MethodsEstimatorController {
                 .features
                 .lock()
                 .map_err(|_| lock_poisoned("feature store"))?
-                .get(&handle.handle)
-                .map(|(_, _, features)| features.clone())
+                .get(&FeatureScope::from_task(task))
+                .and_then(|scope| scope.get(handle))
                 .ok_or_else(|| {
                     DagMlError::RuntimeValidation("native terminal output is absent".into())
                 })?;
@@ -1171,13 +1203,16 @@ impl MethodsEstimatorController {
             && !self.requires_refit_target(&task.node_plan)?;
         self.shared.input_features(task, provider, feature_only)
     }
-    fn emit_features(&self, run_id: &RunId, features: Arc<FeatureSet>) -> Result<HandleRef> {
+    fn emit_features(&self, task: &NodeTask, features: Arc<FeatureSet>) -> Result<HandleRef> {
         let handle = self.handle(HandleKind::Data);
         self.shared
             .features
             .lock()
             .map_err(|_| lock_poisoned("feature store"))?
-            .insert(handle.handle, (run_id.clone(), self.id.clone(), features));
+            .entry(FeatureScope::from_task(task))
+            .or_default()
+            .handles
+            .insert(handle.handle, (self.id.clone(), features));
         Ok(handle)
     }
 
@@ -1441,10 +1476,7 @@ impl MethodsEstimatorController {
             fit_scoring: features.fit_scoring.as_ref().map(apply).transpose()?,
             mixed_targets: features.mixed_targets,
         });
-        let outputs = BTreeMap::from([(
-            "x_out".to_string(),
-            self.emit_features(&task.run_id, output)?,
-        )]);
+        let outputs = BTreeMap::from([("x_out".to_string(), self.emit_features(task, output)?)]);
         self.result(task, method, outputs, Scores::default(), artifact)
     }
 
@@ -1545,10 +1577,7 @@ impl MethodsEstimatorController {
             Phase::Predict => (Arc::clone(features), None),
             phase => return Err(unsupported_phase(task, phase)),
         };
-        let outputs = BTreeMap::from([(
-            "x_out".to_string(),
-            self.emit_features(&task.run_id, output)?,
-        )]);
+        let outputs = BTreeMap::from([("x_out".to_string(), self.emit_features(task, output)?)]);
         let mut result = self.result(task, method, outputs, Scores::default(), None)?;
         result.lineage.fit_observation = observation;
         Ok(result)
@@ -1807,10 +1836,7 @@ impl MethodsEstimatorController {
             Phase::Predict => Arc::clone(features),
             phase => return Err(unsupported_phase(task, phase)),
         };
-        let outputs = BTreeMap::from([(
-            "x_out".to_string(),
-            self.emit_features(&task.run_id, output)?,
-        )]);
+        let outputs = BTreeMap::from([("x_out".to_string(), self.emit_features(task, output)?)]);
         let mut result =
             Self::result_with_flags(&self.id, task, outputs, Scores::default(), None, false)?;
         result.lineage.fit_observation = observation;
@@ -2238,8 +2264,9 @@ impl RuntimeController for MethodsEstimatorController {
     fn retain_run_resources(
         &self,
         run_id: &RunId,
+        variant_id: Option<&VariantId>,
     ) -> Result<Option<Arc<dyn std::fmt::Debug + Send + Sync>>> {
-        retain_feature_store(&self.shared, run_id)
+        retain_feature_store(&self.shared, run_id, variant_id)
     }
 
     fn controller_id(&self) -> &ControllerId {
@@ -2494,7 +2521,7 @@ mod tests {
     const SOURCE: &str = "exclude:outlier";
 
     #[test]
-    fn feature_leases_release_only_the_last_owner_of_their_run() {
+    fn feature_leases_release_variants_before_the_retained_scope_drops() {
         let shared = Arc::new(SharedState {
             children: Vec::new(),
             prediction_names: None,
@@ -2502,71 +2529,100 @@ mod tests {
             catalog: NativeCatalog(BTreeMap::new()),
             next_handle: AtomicU64::default(),
             features: Mutex::default(),
-            run_leases: Mutex::default(),
             exported: Mutex::default(),
             hydrated: Mutex::default(),
             fitted_classes: Mutex::default(),
         });
         let first_run = RunId::new("run:first").unwrap();
         let second_run = RunId::new("run:second").unwrap();
-        let features = Arc::new(FeatureSet {
-            layout: Layout::default(),
-            fit: NumericView {
-                y_validity_masks: None,
-                sample_ids: vec![SampleId::new("a").unwrap()],
-                x: NumericMatrix {
-                    values: vec![1.0],
-                    rows: 1,
-                    cols: 1,
+        let make_features = || {
+            Arc::new(FeatureSet {
+                layout: Layout::default(),
+                fit: NumericView {
+                    y_validity_masks: None,
+                    sample_ids: vec![SampleId::new("a").unwrap()],
+                    x: NumericMatrix {
+                        values: vec![1.0],
+                        rows: 1,
+                        cols: 1,
+                    },
+                    y: None,
+                    target_names: vec![],
                 },
-                y: None,
-                target_names: vec![],
-            },
-            prediction: None,
-            fit_scoring: None,
-            mixed_targets: false,
-        });
-        shared.features.lock().unwrap().extend([
-            (
-                1,
-                (
-                    first_run.clone(),
-                    ControllerId::new("controller:test").unwrap(),
-                    features.clone(),
-                ),
-            ),
-            (
-                2,
-                (
-                    second_run.clone(),
-                    ControllerId::new("controller:test").unwrap(),
-                    features,
-                ),
-            ),
-        ]);
-        let owner = Arc::new(MethodsRunLease {
-            shared: shared.clone(),
-            run_id: first_run,
-        });
-        let clone = owner.clone();
-        drop(owner);
-        assert_eq!(shared.features.lock().unwrap().len(), 2);
-        drop(clone);
-        assert_eq!(
+                prediction: None,
+                fit_scoring: None,
+                mixed_targets: false,
+            })
+        };
+        let retained = VariantId::new("variant:retained").unwrap();
+        let owner = ControllerId::new("controller:test").unwrap();
+        let acquire = |run_id: &RunId, variant_id: Option<&VariantId>, id| {
+            let lease = retain_feature_store(&shared, run_id, variant_id)
+                .unwrap()
+                .unwrap();
+            let handle = HandleRef {
+                handle: id,
+                owner_controller: owner.clone(),
+                kind: HandleKind::Data,
+            };
+            let scope = FeatureScope {
+                run_id: run_id.clone(),
+                variant_id: variant_id.cloned(),
+            };
+            let features = make_features();
+            let buffer = Arc::downgrade(&features);
             shared
                 .features
                 .lock()
                 .unwrap()
-                .keys()
-                .copied()
-                .collect::<Vec<_>>(),
-            [2]
-        );
-        let second = MethodsRunLease {
-            shared: shared.clone(),
-            run_id: second_run,
+                .get_mut(&scope)
+                .unwrap()
+                .handles
+                .insert(id, (owner.clone(), features));
+            (lease, scope, handle, buffer)
         };
-        drop(second);
+
+        let (lease, scope, handle, retained_buffer) = acquire(&first_run, Some(&retained), 1);
+        let clone = lease.clone();
+        let same_scope = retain_feature_store(&shared, &first_run, Some(&retained))
+            .unwrap()
+            .unwrap();
+        assert!(Arc::ptr_eq(&lease, &same_scope));
+        let (other_run, other_scope, _, _) = acquire(&second_run, Some(&retained), 2);
+        let (no_variant, no_variant_scope, _, _) = acquire(&first_run, None, 3);
+
+        for index in 4..100 {
+            let variant = VariantId::new(format!("variant:candidate-{index}")).unwrap();
+            let (candidate, candidate_scope, candidate_handle, candidate_buffer) =
+                acquire(&first_run, Some(&variant), index);
+            {
+                let store = shared.features.lock().unwrap();
+                assert!(store[&scope].get(&handle).is_some());
+                assert!(store[&candidate_scope].get(&candidate_handle).is_some());
+                assert!(store[&candidate_scope].get(&handle).is_none());
+                assert!(store[&scope].get(&candidate_handle).is_none());
+            }
+            drop(candidate);
+            assert!(candidate_buffer.upgrade().is_none());
+            assert!(retained_buffer.upgrade().is_some());
+            let store = shared.features.lock().unwrap();
+            assert!(!store.contains_key(&candidate_scope));
+            assert_eq!(store.len(), 3);
+        }
+
+        drop(lease);
+        drop(clone);
+        assert!(shared.features.lock().unwrap().contains_key(&scope));
+        drop(same_scope);
+        assert!(retained_buffer.upgrade().is_none());
+        {
+            let store = shared.features.lock().unwrap();
+            assert!(!store.contains_key(&scope));
+            assert!(store.contains_key(&other_scope));
+            assert!(store.contains_key(&no_variant_scope));
+        }
+        drop(no_variant);
+        drop(other_run);
         assert!(shared.features.lock().unwrap().is_empty());
     }
 
@@ -6508,23 +6564,30 @@ mod mask_contract_tests {
 fn retain_feature_store(
     shared: &Arc<SharedState>,
     run_id: &RunId,
+    variant_id: Option<&VariantId>,
 ) -> Result<Option<Arc<dyn std::fmt::Debug + Send + Sync>>> {
-    let mut leases = shared
-        .run_leases
+    let scope = FeatureScope {
+        run_id: run_id.clone(),
+        variant_id: variant_id.cloned(),
+    };
+    let mut store = shared
+        .features
         .lock()
-        .map_err(|_| lock_poisoned("run resources"))?;
-    leases.retain(|_, lease| lease.strong_count() > 0);
-    let lease = leases
-        .get(run_id)
-        .and_then(Weak::upgrade)
-        .unwrap_or_else(|| {
-            let lease = Arc::new(MethodsRunLease {
-                shared: Arc::clone(shared),
-                run_id: run_id.clone(),
-            });
-            leases.insert(run_id.clone(), Arc::downgrade(&lease));
-            lease
-        });
+        .map_err(|_| lock_poisoned("feature store"))?;
+    let resources = store.entry(scope.clone()).or_default();
+    if let Some(previous) = &resources.lease {
+        if let Some(lease) = previous.upgrade() {
+            return Ok(Some(lease));
+        }
+        // A final drop may still be waiting on this lock. The new lease
+        // starts with no handles from that execution.
+        resources.handles.clear();
+    }
+    let lease = Arc::new(MethodsRunLease {
+        shared: Arc::clone(shared),
+        scope,
+    });
+    resources.lease = Some(Arc::downgrade(&lease));
     Ok(Some(lease))
 }
 
@@ -6895,8 +6958,9 @@ impl RuntimeController for MethodsFeatureJoinController {
     fn retain_run_resources(
         &self,
         run_id: &RunId,
+        variant_id: Option<&VariantId>,
     ) -> Result<Option<Arc<dyn std::fmt::Debug + Send + Sync>>> {
-        retain_feature_store(&self.shared, run_id)
+        retain_feature_store(&self.shared, run_id, variant_id)
     }
     fn invoke(&self, task: &NodeTask) -> Result<NodeResult> {
         let host_ports = self.host_ports.get(&task.node_plan.node_id);
@@ -6963,6 +7027,7 @@ impl RuntimeController for MethodsFeatureJoinController {
             .features
             .lock()
             .map_err(|_| lock_poisoned("feature store"))?;
+        let scope = store.get(&FeatureScope::from_task(task));
         let mut branches = Vec::new();
         for input in &inputs {
             let handle = &task.input_handles[&format!("data:{}", input.input)];
@@ -6977,17 +7042,12 @@ impl RuntimeController for MethodsFeatureJoinController {
                     "feature join requires native preprocessing data handles".into(),
                 ));
             }
-            let (run, owner, data) = store.get(&handle.handle).ok_or_else(|| {
+            let data = scope.and_then(|scope| scope.get(handle)).ok_or_else(|| {
                 DagMlError::RuntimeValidation(
-                    "feature join handle is absent from this registration".into(),
+                    "feature join handle is absent from this run, variant or controller".into(),
                 )
             })?;
-            if run != &task.run_id || owner != &handle.owner_controller {
-                return Err(DagMlError::RuntimeValidation(
-                    "feature join handle belongs to another run or controller".into(),
-                ));
-            }
-            branches.push(Arc::clone(data));
+            branches.push(data);
         }
         drop(store);
         if branches.iter().any(|b| b.fit_scoring.is_some()) {
@@ -7045,10 +7105,12 @@ impl RuntimeController for MethodsFeatureJoinController {
             .features
             .lock()
             .map_err(|_| lock_poisoned("feature store"))?
+            .entry(FeatureScope::from_task(task))
+            .or_default()
+            .handles
             .insert(
                 handle.handle,
                 (
-                    task.run_id.clone(),
                     self.id.clone(),
                     Arc::new(FeatureSet {
                         layout: Layout::joined(&branches)?,

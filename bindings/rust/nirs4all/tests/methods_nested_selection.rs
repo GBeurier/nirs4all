@@ -788,8 +788,9 @@ mod tests {
         fn retain_run_resources(
             &self,
             run_id: &dag_ml_core::RunId,
+            variant_id: Option<&dag_ml_core::VariantId>,
         ) -> Result<Option<std::sync::Arc<dyn std::fmt::Debug + Send + Sync>>> {
-            self.inner().retain_run_resources(run_id)
+            self.inner().retain_run_resources(run_id, variant_id)
         }
 
         fn requires_refit_target(&self, node: &dag_ml_core::NodePlan) -> Result<bool> {

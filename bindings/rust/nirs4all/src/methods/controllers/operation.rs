@@ -252,8 +252,11 @@ impl FeatureStore {
                     .features
                     .lock()
                     .map_err(|_| lock_poisoned("feature store"))?
-                    .get(&handle.handle)
-                    .map(|(_, _, f)| f.clone())
+                    .get(&FeatureScope {
+                        run_id: result.lineage.run_id.clone(),
+                        variant_id: result.lineage.variant_id.clone(),
+                    })
+                    .and_then(|scope| scope.get(handle))
                     .ok_or_else(|| DagMlError::RuntimeValidation("missing terminal data".into()))?;
                 let rows = &features.fit;
                 if let Some(step) = recipe.procedure() {
@@ -396,13 +399,12 @@ impl FeatureStore {
                 .features
                 .lock()
                 .map_err(|_| lock_poisoned("feature store"))?
+                .entry(FeatureScope::from_task(task))
+                .or_default()
+                .handles
                 .insert(
                     handle,
-                    (
-                        task.run_id.clone(),
-                        task.node_plan.controller_id.clone(),
-                        Arc::new(features),
-                    ),
+                    (task.node_plan.controller_id.clone(), Arc::new(features)),
                 );
         }
         Ok(result)
