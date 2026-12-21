@@ -327,7 +327,7 @@ def _physical_sample_ids(entry: dict[str, Any], expected_size: int) -> list[str]
     return values
 
 
-def _projection_rows(predictions: Predictions) -> list[dict[str, Any]]:
+def _projection_rows(predictions: Predictions, *, measurements_only: bool = False) -> list[dict[str, Any]]:
     """Project the in-memory prediction rows into flat, parquet-writable dicts (carrying shape).
 
     Reads the rows WITH arrays from the in-memory buffer (no store). Each row carries the identity +
@@ -339,6 +339,10 @@ def _projection_rows(predictions: Predictions) -> list[dict[str, Any]]:
     """
     rows: list[dict[str, Any]] = []
     for entry in predictions.filter_predictions(load_arrays=True):
+        if measurements_only and "aggregate_evidence" in (entry.get("result_metadata") or {}):
+            # Derived reports retain their IDs in the SDK companion. They are
+            # never additional sample blocks in the original DAG ScoreSet.
+            continue
         y_true = entry.get("y_true")
         y_pred = entry.get("y_pred")
         y_proba = entry.get("y_proba")
@@ -487,7 +491,7 @@ def _workspace_rows(result: RunResult, scores: dict[str, Any], producer: str, va
             raise ValueError("Workspace results require unique sample-level reports")
         remaining[key] = report
 
-    rows = _projection_rows(result.predictions)
+    rows = _projection_rows(result.predictions, measurements_only=True)
     if not rows:
         raise ValueError("Missing workspace predictions")
     # Project only the native reports, without fitting, arrays or scoring.
@@ -538,7 +542,7 @@ def _report_rows(result: RunResult, scores: dict[str, Any], winner: str) -> list
     blocks = {variant: _index_sample_blocks(frames, unique_scopes=True) for variant, frames in scoped.items()}
     indices: dict[str, int] = {}
     rows = []
-    for row in _projection_rows(result.predictions):
+    for row in _projection_rows(result.predictions, measurements_only=True):
         source = json.loads(row.pop("result_metadata"))["dagml_projection"]
         row["variant_id"] = source["variant_id"]
         row["scores"] = json.loads(row["scores"])
@@ -1234,7 +1238,6 @@ def read_native_results(run_dir: str | Path) -> dict[str, Any]:
             metric=row["metric"],
             task_type=row["task_type"],
         )
-    predictions.flush()
 
     source_captures = []
     source_ref = manifest.get("source_training_captures_ref")

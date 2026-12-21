@@ -404,15 +404,8 @@ def run_via_dagml(
     if session is not None and session.workspace_path is not None:
         effective_runner_kwargs.setdefault("workspace_path", session.workspace_path)
     parent_run_id = effective_runner_kwargs.get("store_run_id")
-    if parent_run_id is not None:
-        from nirs4all.pipeline.storage.workspace_store import WorkspaceStore
-
-        if not isinstance(parent_run_id, str) or not parent_run_id or not effective_runner_kwargs.get("workspace_path"):
-            raise ValueError("store_run_id requires an existing run ID and its explicit workspace_path")
-        with WorkspaceStore(effective_runner_kwargs["workspace_path"]) as parent_store:
-            parent_run = parent_store.get_run(parent_run_id)
-            if parent_run is None or parent_run["status"] != "running":
-                raise ValueError("store_run_id must identify an existing running run in the supplied workspace")
+    if parent_run_id is not None and (not isinstance(parent_run_id, str) or not parent_run_id or not effective_runner_kwargs.get("workspace_path")):
+        raise ValueError("store_run_id requires an existing run ID and its explicit workspace_path")
     quota = _reject_unsupported_run_options(refit=refit, project=project, session=session, cache=cache, runner_kwargs=effective_runner_kwargs)
     from nirs4all.core.logging import configure_logging, get_logger
 
@@ -465,11 +458,17 @@ def run_via_dagml(
         from .native_workspace_projection import prepare_native_workspace
 
         workspace_path = Path(effective_runner_kwargs.get("workspace_path") or get_active_workspace())
+        if methods_model is not None and (project is not None or parent_run_id is not None):
+            raise ValueError("A native workspace Methods training package cannot be attached to a Python run group")
         native_inventory = prepare_native_workspace(
-            workspace_path, model=methods_model, save_artifacts=save_artifacts, project=project,
+            workspace_path, model=methods_model, save_artifacts=save_artifacts,
             host_refit=quota == 1 and venv_python is None,
-            charts=requested_charts, separate_results=native_results_enabled(results_path),
         )
+        if parent_run_id is not None:
+            from nirs4all.workspace.store import WorkspaceStore
+
+            with WorkspaceStore.open_readonly(workspace_path) as parent_store:
+                native_inventory["parent_reference"] = parent_store.running_group(parent_run_id, expected=native_inventory)
 
     # Materialize the host dataset from ANY input legacy `run()` accepts (path / config /
     # DatasetConfigs / live SpectroDataset / (X, y) tuple / array) — DatasetConfigs alone silently
@@ -600,7 +599,7 @@ def run_via_dagml(
                 refit=quota > 0,
                 refit_top_k=quota or 1,
                 holdout_train_sample_ids=holdout_train_sample_ids,
-                native_workspace=native_inventory is not None and bool(save_artifacts),
+                native_workspace=(workspace_path, native_inventory) if workspace_path is not None and native_inventory is not None and save_artifacts else None,
             )
         if generated_view_store is not None:
             manifest = getattr(spectro, "_dagml_generated_view_manifest", None)
@@ -658,6 +657,9 @@ def run_via_dagml(
             )
             for metadata in result.per_dataset.values():
                 metadata["chart_reports"] = chart_paths
+        # A caller-requested standalone result is independent of the project.
+        if native_results_enabled(results_path):
+            result._dagml_results_dir = write_native_results(result, result._dagml_score_set, results_path)
         if native_inventory is not None:
             from .native_workspace_projection import publish_native_workspace_result
 
@@ -670,26 +672,13 @@ def run_via_dagml(
                 header = describe_run(result, pipeline, spectro, name=name, project=project, report_naming=report_naming,
                                       parent_run_id=parent_run_id, random_state=random_state)
                 publisher(workspace_path, native_inventory, result, header)
+                if parent_run_id is not None:
+                    for metadata in result.per_dataset.values():
+                        metadata.update(native_run_id=metadata["run_id"], run_id=parent_run_id)
             elif isinstance(result, MethodsMultimodalRunResult):
                 publish_native_workspace_result(workspace_path, native_inventory, result)
             else:
                 raise RuntimeError("Expected a complete Methods multimodal result for native workspace publication")
-        else:
-            if methods_multimodal and save_artifacts:
-                assert workspace_path is not None
-                result.export(workspace_path / "native_results" / "methods_multimodal.n4a")
-            elif save_artifacts and result._dagml_score_set is not None and not native_results_enabled(results_path):
-                assert workspace_path is not None
-                result._dagml_results_dir = write_native_results(result, result._dagml_score_set, workspace_path / "native_results")
-            # Explicit native output remains independent of the workspace option.
-            # The writer verifies real ScoreSet provenance; host-only paths must
-            # not fabricate one to make an unsupported export look portable.
-            if native_results_enabled(results_path):
-                result._dagml_results_dir = write_native_results(result, result._dagml_score_set, results_path)  # noqa: SLF001
-            if workspace_path is not None:
-                from .workspace_projection import publish_workspace_result
-
-                publish_workspace_result(result, pipeline, spectro, workspace_path, name=name, project=project, report_naming=report_naming, store_run_id=parent_run_id)
         if session is not None:
             session._adopt_dagml_result(result, dataset)
         from nirs4all.visualization.naming import get_metric_names
@@ -1016,7 +1005,7 @@ def _dispatch_run(
     refit: bool = True,
     refit_top_k: int = 1,
     holdout_train_sample_ids: list[int] | None = None,
-    native_workspace: bool = False,
+    native_workspace: tuple[Path, dict[str, Any]] | None = None,
 ) -> RunResult:
     """Route the materialized run to the matching native dag-ml path and map its scores.
 
@@ -1043,7 +1032,7 @@ def _dispatch_run(
     if methods_model_in_pipeline(pipeline) is not None:
         if refit_top_k != 1 or holdout_train_sample_ids is not None:
             raise ValueError("Methods multimodal profile supports one full REFIT and explicit IO train/test partitions")
-        return run_methods_multimodal(pipeline, spectro, name=name, random_state=random_state, refit=refit, native_workspace=native_workspace)
+        return run_methods_multimodal(pipeline, spectro, name=name, random_state=random_state, refit=refit, native_workspace=native_workspace is not None)
 
     pipeline, finetune_overrides = _lower_public_finetune_params(pipeline)
     refit_params_noop = _is_supported_native_refit_params_noop(pipeline)
@@ -1129,13 +1118,15 @@ def _dispatch_run(
         variant_config_names = _derive_variant_config_names(configurations, name)
         if configurations.expansion_count == 1 and resolved_config_name is None:
             config_name = configurations.names[0]
-    if native_workspace:
-        from .host_workspace import check_host_pipeline
+    if native_workspace is not None:
+        from .host_workspace import check_host_pipeline, measure_host_installation
 
         # Inspect the concrete components from the same draw the DAG executes.
         # Re-expanding an unseeded template here could admit a different model.
+        providers: set[str] = set()
         for resolved_steps in _expand_operator_generators(configurations or list(pipeline)):
-            check_host_pipeline(resolved_steps)
+            providers.update(check_host_pipeline(resolved_steps))
+        measure_host_installation(*native_workspace, providers)
     expanded_pipeline = pipeline
     observer = execution_progress()
     if observer is not None:
@@ -1247,7 +1238,6 @@ def _dispatch_run(
                 row["branch_id"] = index
                 row["branch_name"] = branch_name
                 predictions.extend_from_list([row])
-        predictions.flush()
         result = RunResult(predictions=predictions, per_dataset={spectro.name: {"engine": "dag-ml", "refit_enabled": refit}})
         record_execution_lane(result, merge_lane_records([result_lane_record(branch) for branch in branch_results]))
         import dag_ml

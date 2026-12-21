@@ -22,30 +22,19 @@ class NativeWorkspacePublicationError(RuntimeError):
         self.result = result
 
 
-def prepare_native_workspace(
-    path: Path, *, model: Any, host_refit: bool, save_artifacts: bool | None, project: str | None, charts: bool, separate_results: bool,
-) -> dict[str, Any] | None:
-    """Identify a Core project and measure the local controller before training."""
-    from nirs4all.workspace.compat import NATIVE_WORKSPACE_FORMAT, inspect_workspace_format
+def prepare_native_workspace(path: Path, *, model: Any, host_refit: bool, save_artifacts: bool | None) -> dict[str, Any]:
+    """Pin the project. Python host controllers are measured after the DAG resolves its variants."""
+    from nirs4all.workspace._project import ensure_project
 
-    if not (path / "catalog.sqlite").exists() or inspect_workspace_format(path).format != NATIVE_WORKSPACE_FORMAT:
-        return None
-    if project is not None or charts or separate_results:
-        raise ValueError("A native workspace does not yet support SDK project tags, chart steps or separate results")
+    identity = ensure_project(path)
     if not save_artifacts and model is None:
-        from nirs4all_core import native_workspace
-
-        return native_workspace(path, "list", read_only=True)
+        return identity
     if not save_artifacts:
         raise ValueError("A native workspace Methods experiment requires save_artifacts=True")
     if not isinstance(model, MultimodalRegressor):
-        from nirs4all_core import native_workspace
-
-        from .host_workspace import installation
-
         if not host_refit:
             raise ValueError("A native workspace host experiment requires one local REFIT")
-        return native_workspace(path, "runtime_inventory", installation=installation(), read_only=True)
+        return identity
 
     return _measure_runtime(path)
 

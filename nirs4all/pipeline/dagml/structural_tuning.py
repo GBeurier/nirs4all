@@ -536,13 +536,30 @@ def _train_selected_structure(
     from nirs4all.data.multimodal import MultimodalSpectroDataset
 
     from .in_process_runner import _capture_refit_artifacts
-    from .native_results import write_native_results
+    from .native_workspace_projection import prepare_native_workspace
     from .raw_training_lowerer import _array_content_fingerprint, _core_relation_fingerprint, _data_contracts_from_campaign, _output_request_for_node, _training_influence_manifest
     from .resources import current_execution_resources
     from .result import _scores_to_run_result
     from .run_backend import _attach_export_spec
     from .training_contracts import DagMLTrainingRequestSpec, assemble_training_request
 
+    workspace = None
+    inventory = None
+    retain = bool(run_options.get("save_artifacts"))
+    if retain or run_options.get("project") is not None or "workspace_path" in run_options:
+        from nirs4all.workspace import get_active_workspace
+
+        workspace = Path(run_options.get("workspace_path") or get_active_workspace())
+        inventory = prepare_native_workspace(workspace, model=None, host_refit=True, save_artifacts=retain)
+        if retain:
+            from .host_workspace import measure_host_installation
+
+            measure_host_installation(workspace, inventory, set())
+        if run_options.get("store_run_id") is not None:
+            from nirs4all.workspace.store import WorkspaceStore
+
+            with WorkspaceStore.open_readonly(workspace) as parent:
+                inventory["parent_reference"] = parent.running_group(run_options["store_run_id"], expected=inventory)
     native = importlib.import_module("dag_ml")
     dataset, identity = prepared["dataset"], prepared["identity"]
     artifact = native.compile_pipeline_dsl_artifact_with_controllers(prepared["dsl"], prepared["manifests"])
@@ -591,6 +608,16 @@ def _train_selected_structure(
     def callback(task: dict[str, Any]) -> dict[str, Any]:
         response = _evaluate_host_task(task, resolver=resolver, nodes=nodes, graph=graph, model_store=store,
                                        view_store=None, operator_seed=prepared["operator_seed"])
+        # The projection retains these host frames before DAG normalizes its
+        # own copy. Declare the point output port at the controller boundary.
+        unbound = [block for block in response.get("predictions", ()) if block.get("producer_port") is None]
+        if unbound:
+            node_id = task["node_plan"]["node_id"]
+            ports = [port["name"] for port in nodes[node_id]["ports"]["outputs"] if port["kind"] == "prediction"]
+            if len(ports) != 1 or any(block["producer_node"] != node_id for block in unbound):
+                raise ValueError(f"Structural host predictions require an unambiguous declared output port for {node_id}")
+            for block in unbound:
+                block["producer_port"] = ports[0]
         frames.append({**response, "variant_id": task.get("variant_id")})
         return response
 
@@ -635,17 +662,16 @@ def _train_selected_structure(
             metadata.update(engine="dag-ml", refit_enabled=True,
                             tuning_profile="structural_torch_cpu_v1" if prepared.get("torch_topology") else "structural_ridge_pls_v1")
         _attach_export_spec(result, pipeline, dataset_input, run_options.get("name", ""), prepared["operator_seed"])
-        if run_options.get("save_artifacts") or run_options.get("project") is not None or "workspace_path" in run_options:
-            from nirs4all.workspace import get_active_workspace
+        if workspace is not None and inventory is not None:
+            from .host_workspace import publish, publish_report
+            from .workspace_record import describe_run
 
-            from .workspace_projection import publish_workspace_result
-
-            workspace = Path(run_options.get("workspace_path") or get_active_workspace())
-            if run_options.get("save_artifacts"):
-                result._dagml_results_dir = write_native_results(result, result._dagml_score_set, workspace / "native_results")
-            publish_workspace_result(result, pipeline, dataset, workspace, name=run_options.get("name", ""),
-                                     project=run_options.get("project"), report_naming=run_options.get("report_naming", "nirs"),
-                                     store_run_id=run_options.get("store_run_id"))
+            header = describe_run(
+                result, pipeline, dataset, name=run_options.get("name", ""), project=run_options.get("project"),
+                report_naming=run_options.get("report_naming", "nirs"), parent_run_id=run_options.get("store_run_id"),
+                random_state=prepared["operator_seed"],
+            )
+            (publish if retain else publish_report)(workspace, inventory, result, header)
         return result
     finally:
         try:
