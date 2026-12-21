@@ -10,14 +10,14 @@ from sklearn.preprocessing import FunctionTransformer
 
 from nirs4all.data._targets.converters import NumericConverter
 
-from .target_capture import CategoricalTargetTransform
+from .target_capture import CapturedTargetTransform, CategoricalTargetTransform, _predicts_encoded_classes
 from .target_domains import validate_captured_bin_domain
 
 if TYPE_CHECKING:
     from nirs4all.api.result import PredictResult
 
 
-def _metric_task_type(transformer: CategoricalTargetTransform) -> str:
+def _bin_count(transformer: CategoricalTargetTransform) -> int:
     from n4m import roles
     from sklearn.preprocessing import KBinsDiscretizer
 
@@ -34,26 +34,52 @@ def _metric_task_type(transformer: CategoricalTargetTransform) -> str:
         if not isinstance(member, KBinsDiscretizer) or not hasattr(member, "n_bins_"):
             raise ValueError("categorical scoring requires a captured fitted class vocabulary")
         count = int(np.max(member.n_bins_))
-    return "binary_classification" if count <= 2 else "multiclass_classification"
+    return count
+
+
+def _metric_task_type(transformer: CategoricalTargetTransform) -> str:
+    return "binary_classification" if _bin_count(transformer) <= 2 else "multiclass_classification"
 
 
 def attach_categorical_scoring_context(result: PredictResult, artifact: dict[str, Any]) -> PredictResult:
     """Attach a private fitted context; public metadata remains plain JSON."""
-    from nirs4all.api.result import _DagmlExportedModel
+    from nirs4all.api.result import _DagmlExportedModel, _DagmlNativeStackingModel
 
     transformer = artifact.get("y_transform")
     estimator = artifact["estimator"]
     if transformer is None and isinstance(estimator, _DagmlExportedModel):
         transformer = estimator.y_transform
+        estimator = estimator.estimator
+    if isinstance(estimator, _DagmlNativeStackingModel):
+        transformer = estimator.meta_member.y_transform
+        estimator = estimator.meta_member.estimator
     if not isinstance(transformer, CategoricalTargetTransform):
+        if isinstance(transformer, CapturedTargetTransform) or _predicts_encoded_classes(estimator):
+            # A prediction cohort may omit classes. Only the fitted public
+            # decoder (or a classifier with no decoder) owns the full axis.
+            owner = transformer if isinstance(transformer, CapturedTargetTransform) else estimator
+            labels = getattr(owner, "classes_", None)
+            result.__dict__["_prediction_class_axis"] = None if labels is None else np.asarray(labels).tolist()
         return result
     validate_captured_bin_domain(transformer)
+    result.__dict__["_prediction_class_axis"] = list(range(_bin_count(transformer)))
     result.__dict__["_categorical_scoring_transform"] = deepcopy(transformer)
     result.metadata["scoring_target_projection"] = {
         "schema_version": 1, "task_type": _metric_task_type(transformer), "target_space": "categorical_class_ids",
         "fitted_on_prediction_cohort": False,
     }
     return result
+
+
+def prediction_vocabulary(result: PredictResult) -> dict[str, Any] | None:
+    """Expose the fitted class vocabulary for explicit standalone publication."""
+    if "_prediction_class_axis" not in result.__dict__:
+        return None
+    labels = result.__dict__["_prediction_class_axis"]
+    if not isinstance(labels, list) or not labels:
+        raise ValueError("Classification publication requires the complete captured class axis")
+    names = [int(item) if type(item) is float and item.is_integer() and abs(item) < 2**53 else item for item in labels]
+    return {"schema_version": 1, "class_labels": list(range(len(names))), "label_names": names}
 
 
 def categorical_scoring_targets(result: PredictResult, raw_targets: Any, validity_mask: Any = None) -> dict[str, Any] | None:
@@ -65,7 +91,9 @@ def categorical_scoring_targets(result: PredictResult, raw_targets: Any, validit
     """
     transformer = getattr(result, "_categorical_scoring_transform", None)
     if transformer is None:
-        if result.metadata.get("scoring_target_projection", {}).get("target_space") == "categorical_class_ids":
+        saved = result.metadata.get("result_metadata") or {}
+        projection = result.metadata.get("scoring_target_projection") or saved.get("scoring_target_projection") or {}
+        if projection.get("target_space") == "categorical_class_ids":
             raise ValueError("scoring requires the original captured predictor; serialized prediction metadata cannot reconstruct its fitted target map")
         return None
     if not isinstance(transformer, CategoricalTargetTransform):

@@ -262,11 +262,11 @@ def test_native_workspace_loads_plain_predictions_by_id_and_dataset(workspace):
 @pytest.mark.parametrize(
     ("kwargs", "message"),
     [
-        ({"X": [[1.0], [2.0]]}, r"replay|spectra|\bX\b"),
+        ({"X": [[1.0]]}, r"row|sample_ids"),
         ({"result_metadata": {"sample_ids": ["new.A", "new.Z"]}}, "sample_ids|identit"),
         ({"partition": "validation"}, "partition"),
     ],
-    ids=["replay-matrix", "conflicting-sample-order", "unsupported-partition"],
+    ids=["misaligned-replay-matrix", "conflicting-sample-order", "unsupported-partition"],
 )
 def test_ineligible_native_prediction_leaves_catalog_unchanged(workspace, kwargs, message):
     result = nirs4all.PredictResult(y_pred=np.array([0.1, 0.2]), sample_ids=["new.Z", "new.A"])
@@ -386,3 +386,101 @@ def test_native_workspace_preserves_random_binary64_prediction_bits(workspace):
 
     assert restored.y_pred.dtype == np.float64 and restored.shape == (10_000,)
     np.testing.assert_array_equal(restored.y_pred.view(np.uint64), points.view(np.uint64))
+
+
+def test_standalone_prediction_initializes_native_project_after_validation(tmp_path, calibrated):
+    destination = tmp_path / "fresh"
+    with pytest.raises(ValueError, match="partition"):
+        nirs4all.save_workspace_predict_result(destination, calibrated, partition="validation")
+    assert not destination.exists()
+
+    prediction_id = nirs4all.save_workspace_predict_result(destination, calibrated)
+    assert (destination / "catalog.sqlite").is_file()
+    assert not (destination / "store.sqlite").exists()
+    receipt = native_workspace(destination, "read_predictions", prediction_id=prediction_id, read_only=True)
+    (native,) = receipt["result"]
+    assert native["prediction"]["sample_labels"] == calibrated.sample_ids
+    restored = nirs4all.load_workspace_predict_result(destination, prediction_id)
+    np.testing.assert_array_equal(restored.y_pred, calibrated.y_pred)
+    assert restored.conformal_guarantee_status == calibrated.conformal_guarantee_status
+    for coverage in calibrated.interval_coverages:
+        np.testing.assert_array_equal(restored.interval(coverage).lower, calibrated.interval(coverage).lower)
+        np.testing.assert_array_equal(restored.interval(coverage).upper, calibrated.interval(coverage).upper)
+
+
+def test_standalone_io_attachment_keeps_matrix_roles_axes_and_bits(workspace, tmp_path):
+    from nirs4all_io import Dataset
+
+    ids = ["lot.Z", "Thé vert n° 12", "lot.A"]
+    points = nirs4all.PredictResult(y_pred=np.array([0.1, -0.0, 0.3]), sample_ids=ids)
+    features = np.array([[-0.0, 0.1], [1.0, 2.0], [3.0, 4.0]], dtype=np.float32)
+    spectra = np.array([[-0.0, 0.1, 0.2], [1.0, 2.0, 3.0], [4.0, 5.0, 6.0]], dtype=np.float64)
+    dataset = Dataset.from_sources(
+        {"X": features, "spectra": spectra}, sample_ids=ids,
+        feature_names={"X": ["adjusted-a", "adjusted-b"]},
+        axis_units={"spectra": {"wavelength": "nm"}},
+        axis_coordinates={"spectra": {"wavelength": [725, 750, 775]}},
+    )
+    prediction_id = nirs4all.save_workspace_predict_result(workspace, points, input_dataset=dataset)
+    backup = tmp_path / "input-backup"
+    native_workspace(workspace, "backup", read_only=True, destination=str(backup))
+    restored = nirs4all.load_workspace_predict_result(backup, prediction_id)
+    assert restored.sample_ids == ids
+    for name, expected, bits in (("X", features, np.uint32), ("spectra", spectra, np.uint64)):
+        actual = restored.metadata[name]
+        assert actual.dtype == expected.dtype
+        np.testing.assert_array_equal(actual.view(bits), expected.view(bits))
+    assert restored.metadata["native_prediction"]["n_features"] == features.shape[1]
+    (owner,) = native_workspace(backup, "read_predictions", prediction_id=prediction_id, read_only=True)["result"]
+    restored_io = Dataset.from_dict(owner["input_dataset"])
+    assert restored_io.multimodal.sources["spectra"].axis_coordinates["wavelength"] == (725, 750, 775)
+    assert restored_io.multimodal.sources["spectra"].axis_units["wavelength"] == "nm"
+    assert restored_io.multimodal.sources["X"].feature_names == ("adjusted-a", "adjusted-b")
+
+    before = native_workspace(workspace, "list", read_only=True)
+    with pytest.raises(ValueError, match="exact order"):
+        nirs4all.save_workspace_predict_result(workspace, points, input_dataset=dataset.take(ids[::-1]))
+    assert native_workspace(workspace, "list", read_only=True) == before
+
+
+def test_standalone_anonymous_matrix_keeps_only_local_attachment_ids(workspace):
+    result = nirs4all.PredictResult(y_pred=np.array([0.1, 0.2]), sample_indices=np.array([9, 2]))
+    values = np.array([[1.0, 2.0], [3.0, 4.0]])
+    prediction_id = nirs4all.save_workspace_predict_result(workspace, result, X=values)
+    (native,) = native_workspace(workspace, "read_predictions", prediction_id=prediction_id, read_only=True)["result"]
+    assert native["prediction"]["sample_labels"] is None
+    local_labels = native["input_dataset"]["dataset"]["sample_ids"]
+    assert len(set(local_labels)) == len(result)
+    restored = nirs4all.load_workspace_predict_result(workspace, prediction_id)
+    assert restored.sample_ids is None
+    np.testing.assert_array_equal(restored.sample_indices, [9, 2])
+    np.testing.assert_array_equal(restored.metadata["X"], values)
+
+
+@pytest.mark.parametrize("names", [["Acide", "Doux", "Équilibré"], [-(2**63), 2**53 + 1, 2**63 - 1]])
+def test_standalone_classification_preserves_actual_labels_and_probability_order(workspace, names):
+    ids = ["lot.Z", "Thé vert n° 12"]
+    result = nirs4all.PredictResult(y_pred=np.array([[names[1]], [names[0]]]), sample_ids=ids)
+    vocabulary = {"schema_version": 1, "class_labels": [0, 1, 2], "label_names": names}
+    probabilities = {"class_ids": [2, 0, 1], "values": [[0.6, 0.1, 0.3], [0.0, 0.9, 0.1]]}
+    publish = {"task_type": "multiclass_classification", "class_vocabulary": vocabulary, "observed_class_ids": [2, 0], "probabilities": probabilities}
+    before = native_workspace(workspace, "list", read_only=True)
+    unknown = nirs4all.PredictResult(y_pred=np.array([None, names[0]], dtype=object), sample_ids=ids)
+    with pytest.raises(ValueError, match="class label"):
+        nirs4all.save_workspace_predict_result(workspace, unknown, **publish)
+    assert native_workspace(workspace, "list", read_only=True) == before
+    prediction_id = nirs4all.save_workspace_predict_result(workspace, result, **publish)
+    (native,) = native_workspace(workspace, "read_predictions", prediction_id=prediction_id, read_only=True)["result"]
+    assert native["intervals"] is None
+    assert native["prediction"]["predicted_class_ids"] == [1, 0]
+    restored = nirs4all.load_workspace_predict_result(workspace, prediction_id)
+    assert restored.sample_ids == ids
+    assert restored.shape == (2, 1)
+    np.testing.assert_array_equal(restored.y_pred, result.y_pred)
+    evidence = restored.metadata["native_prediction"]["classification"]
+    assert evidence["vocabulary"] == vocabulary
+    assert evidence["observed_class_ids"] == [2, 0]
+    assert evidence["probabilities"] == probabilities
+    assert restored.metadata["result_metadata"]["task_type"] == "multiclass_classification"
+    assert restored.intervals == {}
+    assert restored.conformal_guarantee_status is None
