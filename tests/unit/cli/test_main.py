@@ -14,7 +14,6 @@ import json
 import sys
 import tomllib
 from pathlib import Path
-from types import ModuleType
 from unittest.mock import Mock, patch
 
 import jsonschema
@@ -215,45 +214,27 @@ class TestCLISubcommandHelp:
         exit_code = invoke_cli(["workspace", "inspect", "--help"])
         assert exit_code == 0
 
-    def test_workspace_inspect_legacy_artifact_prints_conversion_command(self, capsys, tmp_path):
-        """Transition CLI must show users the exact artifact conversion command."""
-        from nirs4all.workspace.compat import build_conversion_command
-
+    def test_workspace_inspect_reports_file_without_guessing_an_archive_schema(self, capsys, tmp_path):
         artifact = tmp_path / "old-export.n4a"
         artifact.write_bytes(b"legacy artifact placeholder")
-
-        exit_code = invoke_cli(["workspace", "inspect", str(artifact)])
-
+        assert invoke_cli(["workspace", "inspect", str(artifact)]) == 0
         output = capsys.readouterr().out
-        assert exit_code == 0
-        assert "Format: legacy-artifact" in output
-        assert "Conversion required: True" in output
-        assert build_conversion_command(artifact) in output
+        assert "Format: file" in output
+        assert "Supported: False" in output
+        assert "nirs4all-tools" not in output
+        assert artifact.read_bytes() == b"legacy artifact placeholder"
 
-    def test_workspace_copy_v5_requires_array_qualification(self, tmp_path, capsys):
-        """Never dispatch a rejected copy or fall back to another conversion."""
-        from nirs4all.pipeline.storage.workspace_store import WorkspaceStore
-
-        source = tmp_path / "source"
-        with WorkspaceStore(source):
-            pass
-        output = tmp_path / "comparison"
-        argv = ["workspace", "copy-v5", str(source), "--output", str(output), "--project-id", "demo"]
-        with patch("nirs4all_core.native_workspace", create=True, return_value={"revision": 0}) as workspace:
-            assert invoke_cli([*argv, "--metadata-only-id", "typo"]) == 1
-            assert "Unknown metadata-only prediction" in capsys.readouterr().err
+    @pytest.mark.parametrize("command", ["copy-v5", "convert"])
+    def test_removed_workspace_commands_do_not_dispatch_or_write(self, tmp_path, capsys, command):
+        source, target = tmp_path / "source", tmp_path / "new"
+        source.mkdir()
+        (source / "store.sqlite").write_bytes(b"private host data")
+        with patch("nirs4all_core.native_workspace") as workspace:
+            assert invoke_cli(["workspace", command, str(source), "--output", str(target)]) == 2
             workspace.assert_not_called()
-            assert invoke_cli(argv) == 0
-            workspace.assert_called_once_with(output, "copy_sdk_v5", project_id="demo", source=str(source))
-            assert json.loads(capsys.readouterr().out)["checked_array_rows"] == 0
-            with patch.object(WorkspaceStore, "_qualify_migration_arrays", return_value=0):
-                assert invoke_cli([*argv, "--metadata-only-id", "score"]) == 0
-            workspace.assert_called_with(output, "copy_sdk_v5", project_id="demo", source=str(source), metadata_only_ids=["score"])
-
-    def test_workspace_convert_help(self):
-        """Test that 'workspace convert --help' exits cleanly."""
-        exit_code = invoke_cli(["workspace", "convert", "--help"])
-        assert exit_code == 0
+        assert "invalid choice" in capsys.readouterr().err
+        assert not target.exists()
+        assert {file.name: file.read_bytes() for file in source.iterdir()} == {"store.sqlite": b"private host data"}
 
     def test_workspace_tuning_help(self):
         """Test that 'workspace tuning --help' exits cleanly."""
@@ -556,62 +537,12 @@ class TestCLISubcommandHelp:
         assert row["spectral_replay_evidence_status"]["has_executable_X_or_spectra"] is True
         assert row["spectral_replay_evidence_status"]["predictor_bundle"] == "models/pls.n4a"
 
-    def test_workspace_convert_delegates_to_transition_tools(self, monkeypatch, tmp_path):
-        """Transition CLI must call nirs4all-tools with the V1 workspace target."""
-        seen: dict[str, list[str]] = {}
-
-        tools_package = ModuleType("nirs4all_tools")
-        tools_cli = ModuleType("nirs4all_tools.cli")
-
-        def fake_tools_main(argv):
-            seen["argv"] = list(argv)
-            return 17
-
-        tools_cli.main = fake_tools_main
-        monkeypatch.setitem(sys.modules, "nirs4all_tools", tools_package)
-        monkeypatch.setitem(sys.modules, "nirs4all_tools.cli", tools_cli)
-
-        source = tmp_path / "legacy-workspace"
-        target = tmp_path / "workspace-v2"
-
-        exit_code = invoke_cli(
-            [
-                "workspace",
-                "convert",
-                str(source),
-                "--output",
-                str(target),
-                "--verify",
-                "--strict",
-            ]
-        )
-
-        assert exit_code == 17
-        assert seen["argv"] == [
-            "legacy",
-            "migrate",
-            str(source),
-            "--output",
-            str(target),
-            "--target",
-            "nirs4all-workspace-v2",
-            "--verify",
-            "--strict",
-        ]
-
-    def test_transition_extra_installs_full_converter_readers(self):
-        """nirs4all[transition] must be sufficient for real legacy conversion."""
+    def test_package_has_no_converter_extra(self):
         pyproject = Path(__file__).resolve().parents[3] / "pyproject.toml"
         metadata = tomllib.loads(pyproject.read_text(encoding="utf-8"))
-
-        transition_deps = metadata["project"]["optional-dependencies"]["transition"]
-
-        tools_requirements = [Requirement(value) for value in transition_deps if Requirement(value).name == "nirs4all-tools"]
-        assert len(tools_requirements) == 1
-        assert tools_requirements[0].extras == {"duckdb", "parquet"}
-        # Cross-repository owners use minor-level ranges; the install cohort,
-        # not a patch floor, delivers the current converter release.
-        assert str(tools_requirements[0].specifier) == "<0.1,>=0.0"
+        extras = metadata["project"]["optional-dependencies"]
+        assert {"transition", "migration"}.isdisjoint(extras)
+        assert not any(Requirement(value).name == "nirs4all-tools" for deps in extras.values() for value in deps)
 
 
 class TestCLIErrorHandling:
@@ -619,7 +550,6 @@ class TestCLIErrorHandling:
 
     def test_unexpected_exception_exits_1(self):
         """Test that unhandled exceptions in subcommands exit with code 1."""
-        from nirs4all.cli.main import main
 
         def failing_func(args):
             raise RuntimeError("Unexpected failure")

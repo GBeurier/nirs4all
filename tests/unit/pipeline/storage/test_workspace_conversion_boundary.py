@@ -1,4 +1,4 @@
-"""Runtime boundary tests for workspaces requiring explicit conversion."""
+"""Unsupported workspaces must stay untouched on inspection and open."""
 
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ import pytest
 
 from nirs4all.data.predictions import Predictions
 from nirs4all.pipeline.storage.workspace_store import WorkspaceStore
-from nirs4all.workspace.compat import ConversionRequired, inspect_workspace_format
+from nirs4all.workspace.compat import UnsupportedWorkspace, inspect_workspace_format
 from tests._legacy_oracle import run
 
 
@@ -29,6 +29,8 @@ def _snapshot(root: Path) -> tuple[dict[str, tuple[int, str]], set[str]]:
 
 def test_strict_package_has_no_runtime_migration_module() -> None:
     assert importlib.util.find_spec("nirs4all.pipeline.storage.migration") is None
+    assert importlib.util.find_spec("nirs4all.workspace.upgrade") is None
+    assert not hasattr(WorkspaceStore, "_qualify_migration_arrays")
 
 
 def test_native_project_cannot_acquire_a_second_store(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -46,7 +48,7 @@ def test_native_project_cannot_acquire_a_second_store(tmp_path: Path, monkeypatc
     assert info.format == "nirs4all.native-workspace.v1"
     monkeypatch.chdir(tmp_path)
     assert inspect_workspace_format(".").message == info.message
-    assert not info.conversion_required and info.conversion_command is None
+    assert info.supported and "nirs4all-tools" not in info.message
     for read_only in (True, False):
         with pytest.raises(RuntimeError, match=r"fruit \(abc\) at revision 4"):
             WorkspaceStore(tmp_path, read_only=read_only)
@@ -64,7 +66,7 @@ def test_existing_sdk_store_with_an_unrelated_catalog(tmp_path: Path) -> None:
     assert inspect_workspace_format(tmp_path).format == "sqlite-workspace-v2"
 
 
-def test_duckdb_open_requires_tools_and_preserves_source(tmp_path: Path) -> None:
+def test_duckdb_open_is_refused_and_preserves_source(tmp_path: Path) -> None:
     workspace = tmp_path / "workspace"
     workspace.mkdir()
     (workspace / "store.duckdb").write_bytes(b"legacy-duckdb-placeholder")
@@ -72,19 +74,18 @@ def test_duckdb_open_requires_tools_and_preserves_source(tmp_path: Path) -> None
 
     info = inspect_workspace_format(workspace)
     assert info.format == "duckdb-workspace"
-    assert info.conversion_required is True
-    assert info.conversion_command is not None
-    assert info.conversion_command.startswith("nirs4all-tools workspace convert ")
+    assert not info.supported
+    assert "nirs4all-tools" not in info.message
 
-    with pytest.raises(ConversionRequired) as caught:
+    with pytest.raises(UnsupportedWorkspace) as caught:
         WorkspaceStore(workspace)
-    with pytest.raises(ConversionRequired):
+    with pytest.raises(UnsupportedWorkspace):
         Predictions(workspace / "store.duckdb")
 
-    assert caught.value.unsupported_capability == "workspace_conversion_required"
+    assert caught.value.unsupported_capability == "unsupported_workspace_format"
     assert _snapshot(workspace) == before
 
-    with pytest.raises(ConversionRequired):
+    with pytest.raises(UnsupportedWorkspace):
         run([], {}, engine="legacy", workspace_path=workspace)
 
     # The legacy runner may initialize its ordinary log directory before it
@@ -105,9 +106,9 @@ def test_sqlite_legacy_arrays_refusal_is_immutable(tmp_path: Path) -> None:
 
     info = inspect_workspace_format(workspace)
     assert info.format == "sqlite-workspace-legacy-arrays"
-    assert info.conversion_required is True
+    assert not info.supported
 
-    with pytest.raises(ConversionRequired):
+    with pytest.raises(UnsupportedWorkspace):
         WorkspaceStore(workspace)
 
     assert _snapshot(workspace) == before

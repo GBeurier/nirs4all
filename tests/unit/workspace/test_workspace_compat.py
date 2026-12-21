@@ -5,7 +5,7 @@ import sqlite3
 import pytest
 
 from nirs4all.pipeline.storage.workspace_store import WorkspaceStore
-from nirs4all.workspace.compat import ConversionRequired, build_conversion_command, inspect_workspace_format, warn_if_legacy_workspace
+from nirs4all.workspace.compat import UnsupportedWorkspace, inspect_workspace_format
 
 
 def test_inspect_new_or_empty_workspace(tmp_path):
@@ -14,11 +14,10 @@ def test_inspect_new_or_empty_workspace(tmp_path):
     info = inspect_workspace_format(workspace)
 
     assert info.format == "new-or-empty"
-    assert info.conversion_required is False
-    assert info.conversion_command is None
+    assert info.supported is True
 
 
-def test_inspect_duckdb_workspace_reports_conversion_command(tmp_path):
+def test_inspect_duckdb_workspace_preserves_source(tmp_path):
     workspace = tmp_path / "legacy"
     workspace.mkdir()
     (workspace / "store.duckdb").touch()
@@ -26,10 +25,9 @@ def test_inspect_duckdb_workspace_reports_conversion_command(tmp_path):
     info = inspect_workspace_format(workspace)
 
     assert info.format == "duckdb-workspace"
-    assert info.conversion_required is True
-    assert "nirs4all-tools workspace convert" in (info.conversion_command or "")
-    assert "--output" in (info.conversion_command or "")
-    assert "--target" not in (info.conversion_command or "")
+    assert info.supported is False
+    assert "nirs4all-tools" not in info.message
+    assert list(workspace.iterdir()) == [workspace / "store.duckdb"]
 
 
 def test_inspect_sqlite_prediction_arrays_reports_legacy(tmp_path):
@@ -41,8 +39,8 @@ def test_inspect_sqlite_prediction_arrays_reports_legacy(tmp_path):
     info = inspect_workspace_format(workspace)
 
     assert info.format == "sqlite-workspace-legacy-arrays"
-    assert info.conversion_required is True
-    assert info.conversion_command == build_conversion_command(workspace)
+    assert info.supported is False
+    assert "unsupported" in info.message
 
 
 def test_inspect_sqlite_workspace_closes_format_probe(tmp_path, monkeypatch):
@@ -75,26 +73,14 @@ def test_inspect_sqlite_workspace_closes_format_probe(tmp_path, monkeypatch):
     assert connections[0].closed is True
 
 
-def test_inspect_legacy_artifact_reports_conversion_command(tmp_path):
-    artifact = tmp_path / "legacy-model.n4a"
-    artifact.write_bytes(b"legacy artifact placeholder")
-
+@pytest.mark.parametrize("name", ["legacy-model.n4a", "experiment.py", "sample.csv"])
+def test_inspect_rejects_non_workspace_files_by_kind(tmp_path, name):
+    artifact = tmp_path / name
+    artifact.write_bytes(b"private bytes")
     info = inspect_workspace_format(artifact)
-
-    assert info.format == "legacy-artifact"
-    assert info.conversion_required is True
-    assert info.conversion_command == build_conversion_command(artifact)
-
-
-def test_warn_if_legacy_workspace_includes_command(tmp_path):
-    workspace = tmp_path / "legacy"
-    workspace.mkdir()
-    (workspace / "store.duckdb").touch()
-
-    with pytest.warns(RuntimeWarning, match="nirs4all-tools workspace convert"):
-        info = warn_if_legacy_workspace(workspace)
-
-    assert info.format == "duckdb-workspace"
+    assert info.format == "file"
+    assert not info.supported
+    assert artifact.read_bytes() == b"private bytes"
 
 
 def test_workspace_store_refuses_filesystem_legacy_workspace(tmp_path):
@@ -103,8 +89,9 @@ def test_workspace_store_refuses_filesystem_legacy_workspace(tmp_path):
     manifest.parent.mkdir(parents=True)
     manifest.write_text("run_id: run-1\n", encoding="utf-8")
 
-    with pytest.raises(ConversionRequired) as caught:
+    with pytest.raises(UnsupportedWorkspace) as caught:
         WorkspaceStore(workspace)
 
-    assert caught.value.conversion_command.startswith("nirs4all-tools workspace convert ")
+    assert caught.value.detected_format == "fs-runs-legacy"
+    assert manifest.read_text(encoding="utf-8") == "run_id: run-1\n"
     assert not (workspace / "store.sqlite").exists()

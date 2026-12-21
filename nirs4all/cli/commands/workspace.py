@@ -213,58 +213,8 @@ def workspace_inspect(args):
     info = inspect_workspace_format(Path(args.path))
     print(f"Path: {info.path}")
     print(f"Format: {info.format}")
-    print(f"Conversion required: {info.conversion_required}")
+    print(f"Supported: {info.supported}")
     print(info.message)
-    if info.conversion_command:
-        print(f"Conversion command: {info.conversion_command}")
-
-
-def workspace_copy_v5(args) -> None:
-    """Check SDK prediction arrays and retain a closed v5 store in a fresh native project."""
-    import nirs4all_core
-
-    from nirs4all.pipeline.storage.workspace_store import WorkspaceStore
-
-    workspace = getattr(nirs4all_core, "native_workspace", None)
-    if not callable(workspace):
-        raise RuntimeError("workspace copy-v5 requires a Core build with native workspace support")
-    source = Path(args.input).absolute()
-    _validate_workspace_exists(source)
-    declarations = sorted(set(args.metadata_only_id))
-    missing_masks: list[str] = []
-    checked = WorkspaceStore._qualify_migration_arrays(source, metadata_only_ids=set(declarations), multitarget_ids_without_masks=missing_masks)
-    fields = {"metadata_only_ids": declarations} if declarations else {}
-    receipt = workspace(Path(args.output).absolute(), "copy_sdk_v5", project_id=args.project_id, source=str(source), **fields)
-    report = {"workspace": receipt, "checked_array_rows": checked, "declared_metadata_only_ids": declarations}
-    if missing_masks:
-        report["dagml_multitarget_ids_without_masks"] = missing_masks
-    _print_json(report)
-
-
-def workspace_convert(args):
-    """Convert a legacy workspace by delegating to nirs4all-tools."""
-    try:
-        from nirs4all_tools.cli import main as tools_main
-    except Exception as exc:
-        logger.error("nirs4all-tools is required for conversion. Install it with: pip install nirs4all[transition] or pip install nirs4all-tools")
-        raise SystemExit(1) from exc
-
-    argv = [
-        "legacy",
-        "migrate",
-        str(args.input),
-        "--output",
-        str(args.output),
-        "--target",
-        "nirs4all-workspace-v2",
-    ]
-    if args.verify:
-        argv.append("--verify")
-    if args.dry_run:
-        argv.append("--dry-run")
-    if args.strict:
-        argv.append("--strict")
-    raise SystemExit(tools_main(argv))
 
 
 def _json_default(value):
@@ -858,25 +808,8 @@ def add_workspace_commands(subparsers):
 
     # workspace inspect
     inspect_parser = workspace_subparsers.add_parser("inspect", help="Inspect workspace format without opening it writable")
-    inspect_parser.add_argument("path", type=str, help="Workspace directory or legacy artifact to inspect")
+    inspect_parser.add_argument("path", type=str, help="Workspace directory to inspect")
     inspect_parser.set_defaults(func=workspace_inspect)
-
-    copy_parser = workspace_subparsers.add_parser("copy-v5", help="Check prediction arrays and retain a private offline SDK v5 copy in Core")
-    copy_parser.add_argument("input", help="Trusted, closed v5 workspace directory")
-    copy_parser.add_argument("--output", required=True, help="New native project directory outside the source")
-    copy_parser.add_argument("--project-id", required=True, help="Identifier for the new native project")
-    copy_parser.add_argument("--metadata-only-id", action="append", default=[], help="Allow missing arrays for this exact prediction ID (repeatable)")
-    copy_parser.set_defaults(func=workspace_copy_v5)
-
-    # workspace convert
-    convert_parser = workspace_subparsers.add_parser("convert", help="Convert a legacy workspace/artifact into a fresh V1 workspace")
-    convert_parser.add_argument("input", type=str, help="Legacy workspace directory or artifact (read-only input)")
-    convert_parser.add_argument("--output", required=True, type=str, help="Fresh output directory for the converted workspace")
-    convert_mode = convert_parser.add_mutually_exclusive_group()
-    convert_mode.add_argument("--verify", action="store_true", help="Verify the converted output after migration")
-    convert_mode.add_argument("--dry-run", action="store_true", help="Inspect and simulate conversion without writing an output store")
-    convert_parser.add_argument("--strict", action="store_true", help="Abort on the first unsupported legacy item")
-    convert_parser.set_defaults(func=workspace_convert)
 
     # workspace tuning
     tuning_parser = workspace_subparsers.add_parser("tuning", help="Inspect native tuning results persisted in a workspace")

@@ -435,13 +435,6 @@ tests/unit/pipeline/storage/test_workspace_store.py::TestSQLInjectionGuard
 tests/unit/pipeline/storage/test_workspace_store.py::TestSchemaCreationViaStore
 tests/unit/pipeline/storage/test_workspace_store.py::TestTuningResults
 tests/unit/pipeline/storage/test_workspace_store.py::TestVacuum
-tests/unit/pipeline/storage/test_workspace_store.py::test_migration_arrays_preserve_live_tombstone_and_missing_values
-tests/unit/pipeline/storage/test_workspace_store.py::test_migration_arrays_refuse_invalid_present_rows
-tests/unit/pipeline/storage/test_workspace_store.py::test_migration_arrays_refuse_unreadable_file
-tests/unit/pipeline/storage/test_workspace_store.py::test_migration_arrays_require_dataset_identity
-tests/unit/pipeline/storage/test_workspace_store.py::test_migration_arrays_require_exact_metadata_only_ids
-tests/unit/pipeline/storage/test_workspace_store.py::test_migration_arrays_validate_only_latest_upsert
-tests/unit/pipeline/storage/test_workspace_store.py::test_migration_preserves_unknown_dag_target_validity_and_checks_declared_masks
 tests/unit/pipeline/storage/test_workspace_store_api.py
 tests/unit/pipeline/test_predictor_bundle_relation.py
 tests/unit/pipeline/test_resolver.py

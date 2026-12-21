@@ -1,65 +1,40 @@
-"""Transition helpers for legacy workspace detection and conversion guidance."""
+"""Read-only format detection and explicit workspace refusals."""
 
 from __future__ import annotations
 
-import shlex
 import sqlite3
-import warnings
 from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
 
 from nirs4all.pipeline.dagml.rt import RtError
 
-TARGET_WORKSPACE_FORMAT = "nirs4all-workspace-v2"
 NATIVE_WORKSPACE_FORMAT = "nirs4all.native-workspace.v1"
 
 
 @dataclass(frozen=True)
 class WorkspaceFormatInfo:
-    """Read-only workspace format diagnosis used by the transition release."""
+    """The detected format, whether a runtime can open it and an explanation."""
 
     path: Path
     format: str
-    conversion_required: bool
+    supported: bool
     message: str
-    conversion_command: str | None = None
 
 
-class ConversionRequired(RtError):
-    """A legacy workspace must be converted by an explicit Tools command."""
+class UnsupportedWorkspace(RtError):
+    """The input format cannot be opened as an active workspace."""
 
     def __init__(self, info: WorkspaceFormatInfo) -> None:
-        command = info.conversion_command or build_conversion_command(info.path)
         self.path = info.path
         self.detected_format = info.format
-        self.conversion_command = command
         super().__init__(
             "replay",
             "unsupported_capability",
-            f"workspace at {info.path} uses detected format {info.format!r} and cannot be opened implicitly",
-            mitigation=f"leave the source intact and convert it explicitly with: {command}",
-            unsupported_capability="workspace_conversion_required",
-            portable_level="legacy",
+            f"Cannot open workspace at {info.path} ({info.format}). {info.message}",
+            mitigation="Keep the source intact and choose a new project directory.",
+            unsupported_capability="unsupported_workspace_format",
         )
-
-
-def _quote_path(path: Path | str) -> str:
-    return shlex.quote(str(path))
-
-
-def default_conversion_output(path: Path) -> Path:
-    """Return the default fresh output directory for a converted workspace."""
-    if not path.name or path.name == "..":
-        path = path.resolve()
-    return path.with_name(f"{path.name}-workspace-v2")
-
-
-def build_conversion_command(path: Path | str, output: Path | str | None = None) -> str:
-    """Build the recommended no-in-place conversion command."""
-    source = Path(path)
-    target = Path(output) if output is not None else default_conversion_output(source)
-    return "nirs4all-tools workspace convert " f"{_quote_path(source)} --output {_quote_path(target)} --verify"
 
 
 def _sqlite_has_prediction_arrays(path: Path) -> bool:
@@ -87,15 +62,7 @@ def inspect_workspace_format(path: Path | str) -> WorkspaceFormatInfo:
     root = Path(path)
 
     if root.is_file():
-        if root.suffix in {".n4a", ".py"} or root.name.endswith(".n4a.py"):
-            return WorkspaceFormatInfo(
-                path=root,
-                format="legacy-artifact",
-                conversion_required=True,
-                message="Legacy nirs4all artifact detected; convert it before using V1 runtimes.",
-                conversion_command=build_conversion_command(root),
-            )
-        return WorkspaceFormatInfo(root, "unknown-file", False, "File is not a recognized nirs4all workspace artifact.")
+        return WorkspaceFormatInfo(root, "file", False, "A workspace must be a directory.")
 
     sqlite_path = root / "store.sqlite"
     duckdb_path = root / "store.duckdb"
@@ -115,51 +82,22 @@ def inspect_workspace_format(path: Path | str) -> WorkspaceFormatInfo:
         return WorkspaceFormatInfo(
             root,
             NATIVE_WORKSPACE_FORMAT,
-            False,
-            f"Native project {identity['project_id']} ({identity['workspace_id']}) at revision {identity['revision']}. "
-            "Use nirs4all_core.native_workspace for this project. Choose a separate directory for an SDK store.",
+            True,
+            f"Native project {identity['project_id']} ({identity['workspace_id']}) at revision {identity['revision']}.",
         )
 
     if duckdb_path.exists() and not sqlite_path.exists():
-        return WorkspaceFormatInfo(
-            path=root,
-            format="duckdb-workspace",
-            conversion_required=True,
-            message=(
-                "Legacy DuckDB workspace detected. Runtime opens are read-only with respect "
-                f"to this source; convert it explicitly into a fresh {TARGET_WORKSPACE_FORMAT} workspace."
-            ),
-            conversion_command=build_conversion_command(root),
-        )
+        return WorkspaceFormatInfo(root, "duckdb-workspace", False, "DuckDB workspaces are unsupported.")
 
     if sqlite_path.exists():
         if _sqlite_has_prediction_arrays(sqlite_path):
-            return WorkspaceFormatInfo(
-                path=root,
-                format="sqlite-workspace-legacy-arrays",
-                conversion_required=True,
-                message=(
-                    "Workspace uses the legacy prediction_arrays table. Convert it "
-                    f"to {TARGET_WORKSPACE_FORMAT} before publishing or sharing it."
-                ),
-                conversion_command=build_conversion_command(root),
-            )
-        return WorkspaceFormatInfo(root, "sqlite-workspace-v2", False, "Workspace is already in the V1 SQLite format.")
+            return WorkspaceFormatInfo(root, "sqlite-workspace-legacy-arrays", False, "Embedded prediction arrays are unsupported.")
+        return WorkspaceFormatInfo(root, "sqlite-workspace-v2", True, "SDK SQLite workspace.")
 
     if _has_legacy_runs_tree(root):
-        return WorkspaceFormatInfo(
-            path=root,
-            format="fs-runs-legacy",
-            conversion_required=True,
-            message=(
-                "Legacy filesystem run manifests detected. This format cannot be "
-                "opened in-place by V1 runtimes without risking a blank store; "
-                "convert it into a fresh workspace first."
-            ),
-            conversion_command=build_conversion_command(root),
-        )
+        return WorkspaceFormatInfo(root, "fs-runs-legacy", False, "Filesystem run manifests are unsupported.")
 
-    return WorkspaceFormatInfo(root, "new-or-empty", False, "No existing nirs4all store was detected.")
+    return WorkspaceFormatInfo(root, "new-or-empty", True, "No existing nirs4all store was detected.")
 
 
 def is_native_project(path: Path | str) -> bool:
@@ -167,22 +105,10 @@ def is_native_project(path: Path | str) -> bool:
     return (Path(path) / "catalog.sqlite").exists() and inspect_workspace_format(path).format == NATIVE_WORKSPACE_FORMAT
 
 
-def warn_if_legacy_workspace(path: Path | str) -> WorkspaceFormatInfo:
-    """Warn with a concrete conversion command when *path* is a legacy workspace."""
-    info = inspect_workspace_format(path)
-    if info.conversion_required:
-        command = info.conversion_command or build_conversion_command(info.path)
-        warnings.warn(f"{info.message} Conversion command: {command}", RuntimeWarning, stacklevel=2)
-    return info
-
-
 __all__ = [
-    "ConversionRequired",
-    "TARGET_WORKSPACE_FORMAT",
+    "NATIVE_WORKSPACE_FORMAT",
+    "UnsupportedWorkspace",
     "WorkspaceFormatInfo",
-    "build_conversion_command",
-    "default_conversion_output",
     "inspect_workspace_format",
     "is_native_project",
-    "warn_if_legacy_workspace",
 ]

@@ -7,6 +7,7 @@ import pytest
 from sklearn.linear_model import Ridge
 from sklearn.model_selection import KFold
 
+from nirs4all.pipeline.storage.array_store import ArrayStore
 from nirs4all.pipeline.storage.workspace_store import WorkspaceStore
 
 
@@ -28,9 +29,15 @@ def test_readonly_store_predictions_arrays_and_wal_snapshot(tmp_path):
             assert reader.list_runs().height == original_count
         with WorkspaceStore.open_readonly(tmp_path) as reader:
             assert reader.list_runs().height == original_count + 1
-            expected = reader.query_predictions().height
+            expected = reader.query_predictions().select("prediction_id", "n_samples")
+    # Inspect the closed sidecars without opening another SQLite WAL reader.
     before = {p.name: p.read_bytes() for p in tmp_path.glob("store.sqlite*")}
-    assert WorkspaceStore._qualify_migration_arrays(tmp_path) == expected
+    arrays = ArrayStore(tmp_path, read_only=True).load_batch(expected["prediction_id"].to_list())
+    assert len(arrays) == expected.height
+    for key, count in expected.iter_rows():
+        assert len(arrays[key]["y_pred"]) == count
+        assert len(arrays[key]["y_true"]) == count
+    np.testing.assert_array_equal(arrays[prediction_id]["y_pred"], prediction["y_pred"])
     assert {p.name: p.read_bytes() for p in tmp_path.glob("store.sqlite*")} == before
 
 

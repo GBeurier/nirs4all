@@ -86,6 +86,7 @@ tests/integration/api/test_native_pls_fold_hpo.py::test_fold_evidence_readers_re
 tests/integration/api/test_native_pls_phase_controls.py::test_historical_default_archive_remains_n4mm
 tests/integration/api/test_native_standalone_prediction.py
 tests/integration/api/test_nested_stacking_search.py::test_meta_search_refuses_misbound_params
+tests/integration/api/test_onnx_linear.py
 tests/integration/api/test_packaged_process.py
 tests/integration/api/test_parallel_typed_hpo.py::test_actual_native_hpo_fit_overlap_has_serialized_negative_control
 tests/integration/api/test_parallel_typed_hpo.py::test_cancellation_joins_admitted_siblings_and_resume_retains_terminal_history
@@ -106,7 +107,7 @@ tests/integration/api/test_structural_hpo_source_subsets.py::test_source_subset_
 tests/integration/api/test_structural_hpo_torch.py
 tests/integration/api/test_torch_runtime_initialization.py
 tests/integration/api/test_workspace_schema_concurrency.py
-tests/integration/api/test_workspace_upgrade.py
+tests/integration/api/test_workspace_schema_refusal.py
 tests/integration/artifacts/test_artifact_flow.py::TestArtifactLoaderIntegration
 tests/integration/artifacts/test_cleanup.py::TestDatasetPurge
 tests/integration/artifacts/test_cleanup.py::TestFailedRunCleanup
@@ -126,6 +127,7 @@ tests/integration/augmentation/test_augmentation_end_to_end.py::TestEdgeCases::t
 tests/integration/augmentation/test_augmentation_end_to_end.py::TestMetadataPreservation
 tests/integration/augmentation/test_augmentation_end_to_end.py::TestMultiRoundAugmentation
 tests/integration/augmentation/test_dataset_augmentation.py
+tests/integration/cli/test_native_workspace_history.py
 tests/integration/data/test_dataset_with_context.py
 tests/integration/data/test_exclude_integration.py
 tests/integration/examples/test_plot_flags_smoke.py
@@ -795,6 +797,7 @@ tests/unit/data/test_metadata.py::TestMetadataModification
 tests/unit/data/test_metadata.py::TestMetadataNumericConversion
 tests/unit/data/test_metadata.py::TestMetadataRetrieval
 tests/unit/data/test_metadata_row_id_collision.py
+tests/unit/data/test_multimodal_adapter.py::test_full_dense_content_hash_passes_the_source_buffer_to_hashlib
 tests/unit/data/test_prediction_ranking.py::TestConsistentResults
 tests/unit/data/test_prediction_ranking.py::TestGroupByFiltering
 tests/unit/data/test_prediction_ranking.py::TestMakeGroupKey

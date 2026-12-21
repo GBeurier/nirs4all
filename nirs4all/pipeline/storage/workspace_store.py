@@ -29,16 +29,13 @@ import json
 import logging
 import math
 import random
-import shutil
 import sqlite3
 import sys
-import tempfile
 import threading
 import time
 import weakref
 from collections.abc import Callable, Generator, Mapping
 from datetime import UTC, datetime
-from itertools import groupby
 from pathlib import Path
 from typing import Any, cast
 from uuid import uuid4
@@ -384,16 +381,13 @@ class WorkspaceStore:
 
         sqlite_path = self._workspace_path / "store.sqlite"
 
-        # Runtime opens never mutate any legacy workspace format. Detection is
-        # read-only; conversion belongs exclusively to nirs4all-tools and must
-        # target a distinct output path.
-        from nirs4all.workspace.compat import NATIVE_WORKSPACE_FORMAT, ConversionRequired, inspect_workspace_format
+        from nirs4all.workspace.compat import NATIVE_WORKSPACE_FORMAT, UnsupportedWorkspace, inspect_workspace_format
 
         format_info = inspect_workspace_format(self._workspace_path)
         if format_info.format == NATIVE_WORKSPACE_FORMAT:
             raise RuntimeError(format_info.message)
-        if format_info.conversion_required:
-            raise ConversionRequired(format_info)
+        if not format_info.supported:
+            raise UnsupportedWorkspace(format_info)
         if read_only and not sqlite_path.is_file():
             raise FileNotFoundError(f"WorkspaceStore database not found: {sqlite_path}")
 
@@ -2460,67 +2454,6 @@ class WorkspaceStore:
     # =====================================================================
     # Queries -- Predictions
     # =====================================================================
-
-    @staticmethod
-    def _qualify_migration_arrays(
-        workspace_path: str | Path, *, metadata_only_ids: set[str] | frozenset[str] = frozenset(),
-        multitarget_ids_without_masks: list[str] | None = None,
-    ) -> int:
-        """Check prediction arrays in a closed workspace and return the number of array rows checked.
-
-        Store v5 does not record whether a prediction intentionally lacks arrays.
-        Only the producer can declare such IDs. A declaration permits an absent
-        row but never skips validation of a present one. Check DAG target masks
-        against the stored truth and report older multi-target projections
-        without masks. Do not infer missingness from zeros or recalculate scores.
-        """
-        unknown = set(metadata_only_ids)
-        checked = 0
-        # A read-only SQLite connection can still create WAL sidecars. Keep
-        # those writes in a private directory even when the source is writable.
-        source = Path(workspace_path)
-        array_store = ArrayStore(source, read_only=True)
-        with contextlib.ExitStack() as stack:
-            scratch = stack.enter_context(tempfile.TemporaryDirectory())
-            for name in ("store.sqlite", "store.sqlite-wal"):
-                path = source / name
-                if name == "store.sqlite-wal" and not path.exists():
-                    continue
-                if not path.is_file() or path.is_symlink():
-                    raise ValueError(f"Expected a regular offline workspace file at {path}")
-                shutil.copyfile(path, Path(scratch) / name)
-            store = stack.enter_context(WorkspaceStore.open_readonly(scratch))
-            rows = store._ensure_open().execute("SELECT dataset_name, prediction_id, n_samples FROM predictions ORDER BY dataset_name, prediction_id")
-            for dataset, group in groupby(rows, key=lambda row: row["dataset_name"]):
-                expected = {row["prediction_id"]: row["n_samples"] for row in group}
-                unknown.difference_update(expected)
-                batch = array_store._load_batch(list(expected), dataset, strict=True)
-                for prediction_id, n_samples in expected.items():
-                    if prediction_id not in batch:
-                        if prediction_id in metadata_only_ids:
-                            continue
-                        raise ValueError(f"Missing prediction arrays for {prediction_id!r} in dataset {dataset!r}")
-                    arrays = batch[prediction_id]
-                    for field in ("y_pred", "y_true", "sample_indices", "weights", "y_proba", "X", "spectra"):
-                        values = arrays[field]
-                        if values is None and field != "y_pred":
-                            continue
-                        if values is None or not values.ndim or len(values) != n_samples:
-                            raise ValueError(f"Invalid {field} for prediction {prediction_id!r} in dataset {dataset!r}, expected {n_samples} samples")
-                    truth = arrays["y_true"]
-                    projection = arrays["result_metadata"].get("dagml_projection")
-                    if truth is not None and isinstance(projection, dict):
-                        if "validity_masks" in projection:
-                            mask = np.asarray(projection["validity_masks"])
-                            if mask.dtype != np.bool_ or not np.array_equal(mask, ~np.isnan(truth)):
-                                raise ValueError(f"Invalid target validity mask for prediction {prediction_id!r} in dataset {dataset!r}")
-                        elif truth.ndim == 2 and truth.shape[1] > 1 and multitarget_ids_without_masks is not None:
-                            multitarget_ids_without_masks.append(prediction_id)
-                    checked += 1
-                del batch
-        if unknown:
-            raise ValueError(f"Unknown metadata-only prediction ID {min(unknown)!r}")
-        return checked
 
     def get_prediction(
         self,
