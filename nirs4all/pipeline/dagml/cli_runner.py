@@ -328,8 +328,8 @@ def run_cv_refit_bundle(
     Set ``worker_site`` only for an explicitly trusted installed CPU environment.
     Supply a new workdir. Each task runs in a fresh process with private run storage.
 
-    Returns ``{returncode, stdout, results}`` where ``results`` are the adapter's captured
-    NodeResult frames (carrying the FIT_CV validation/OOF predictions).
+    Returns ``{returncode, stdout, results}`` with the scheduler's committed
+    NodeResult frames, OOF predictions and any host-only evidence.
 
     ``selection_metric`` (``rmse`` | ``accuracy``) is forwarded to ``--selection-metric``: when the
     DSL compiles to multiple ``plan.variants`` (native param-level generation) and no variant is
@@ -432,14 +432,11 @@ def run_cv_refit_bundle(
     )
     results = [json.loads(line) for line in capture.read_text().splitlines() if line.strip()] if capture.exists() else []
     if proc.returncode == 0:
-        # Adapter capture only sees Python callbacks. The native scheduler also creates
-        # results (e.g. residual_fusion); expose those exact frames for host projection.
-        adapter_nodes = {
-            frame.get("result", frame).get("node_id") for frame in results
-            if isinstance(frame, dict) and isinstance(frame.get("result", frame), dict)
-        }
-        results.extend(frame for frame in json.loads(node_results_path.read_text())
-                       if frame.get("node_id") not in adapter_nodes)
+        # The coordinator resolves output ports and produces native nodes. The
+        # Python callbacks precede those decisions. Only sidecars such as
+        # classification evidence belong exclusively to the adapter capture.
+        results = [frame for frame in results if frame.get("type") != "result"]
+        results.extend(json.loads(node_results_path.read_text()))
         results.extend(json.loads(oof_average_path.read_text()))
     return {"returncode": proc.returncode, "stdout": proc.stdout + proc.stderr, "results": results}
 
