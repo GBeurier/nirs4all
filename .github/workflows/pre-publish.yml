@@ -70,7 +70,7 @@ jobs:
     - name: Build wheel and sdist
       run: |
         python -m pip install --upgrade build twine
-        python -m build --sdist --wheel --outdir dist
+        python -m build --outdir dist
         python -m twine check dist/*
     - name: Install built wheel
       run: python -m pip install dist/*.whl
