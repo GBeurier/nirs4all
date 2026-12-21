@@ -277,6 +277,7 @@ class WorkspaceStore:
             "validation_level": entry["validation_level"], "execution_engine": run["config"]["engine"],
             "metric": metric, "task_type": owner["task_type"], "cv_basis": owner["cv_basis"],
             "selection_val_score": owner["selection_val_score"], "selection_basis": owner["selection_basis"],
+            "selection_level": owner.get("selection_level", "sample"),
             "validation_fingerprint": owner["validation_fingerprint"],
             "cv_fold_count": owner["cv_fold_count"], "cv_scores": _json(cv) if cv else None,
             "cv_summary_fold_id": "macro" if owner["cv_basis"] == "macro" else None,

@@ -380,6 +380,9 @@ def _scores_to_run_result(
     reports = [
         report for report in (scores or {}).get("reports", [])
         if (producer is None or report.get("producer_node") == producer)
+        # Explicit independent units have their own points and score links.
+        # Their scores cannot describe the physical arrays in this table.
+        and report.get("grouping_key") is None
         and (report_fold_ids is None or report.get("fold_id") is None or report.get("fold_id") in report_fold_ids)
     ]
     all_untagged = all(report.get("variant_id") is None for report in reports)

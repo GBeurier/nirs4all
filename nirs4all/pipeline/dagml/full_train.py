@@ -662,7 +662,7 @@ def _project_full_train(
         "independent_model_selection_holdout": False,
     }
     if grouping_key is not None:
-        evaluation.update(score_level="group", score_grouping_key=dict(grouping_key))
+        evaluation.update(score_level="sample", independent_unit_level="group", score_grouping_key=dict(grouping_key))
     evaluation["test_used_for_selection"] = False
     if len(model_pairs) > 1:
         from .native_results import _producer_node_from_artifact_id
@@ -680,8 +680,7 @@ def _project_full_train(
     for current_id, current_name in model_pairs:
         reports = [report for report in scores["reports"]
                    if report["producer_node"] == current_id
-                   and report["level"] == ("group" if grouping_key is not None else "sample")
-                   and report.get("grouping_key") == grouping_key]
+                   and report["level"] == "sample" and report.get("grouping_key") is None]
         if any(report["partition"] not in {"final", "test"} or report.get("fold_id") is not None for report in reports):
             raise ValueError("full-training reports unexpectedly contain cross-validation evidence")
         blocks = {report["partition"]: dict(report["metrics"]) for report in reports}
