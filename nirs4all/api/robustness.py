@@ -1683,61 +1683,25 @@ def save_workspace_robustness_report(
     conformal_id: str | None = None,
     prediction_id: str | None = None,
 ) -> str:
-    """Persist a robustness/generalization report in a nirs4all workspace."""
+    """Persist a robustness/generalization report in a native Core workspace."""
 
-    from nirs4all.workspace.compat import is_native_project
+    from nirs4all.workspace._results import append_result
 
-    if is_native_project(workspace_path):
-        from nirs4all.workspace._results import append_result
-
-        if not isinstance(report, RobustnessReport):
-            raise TypeError("save_robustness_result expects a RobustnessReport")
-        return append_result(
-            workspace_path, "robustness", robustness_id, report.to_dict(), name=name, metadata=metadata,
-            labels={"run_id": run_id, "pipeline_id": pipeline_id, "chain_id": chain_id, "conformal_id": conformal_id, "prediction_id": prediction_id},
-            provenance={"mode": report.mode, "scenario_count": len(report.scenarios)},
-        )
-
-    from nirs4all.pipeline.storage.workspace_store import WorkspaceStore
-
-    store = WorkspaceStore(Path(workspace_path))
-    try:
-        return store.save_robustness_result(
-            report,
-            name=name,
-            robustness_id=robustness_id,
-            metadata=metadata,
-            run_id=run_id,
-            pipeline_id=pipeline_id,
-            chain_id=chain_id,
-            conformal_id=conformal_id,
-            prediction_id=prediction_id,
-        )
-    finally:
-        store.close()
+    if not isinstance(report, RobustnessReport):
+        raise TypeError("save_robustness_result expects a RobustnessReport")
+    return append_result(
+        workspace_path, "robustness", robustness_id, report.to_dict(), name=name, metadata=metadata,
+        labels={"run_id": run_id, "pipeline_id": pipeline_id, "chain_id": chain_id, "conformal_id": conformal_id, "prediction_id": prediction_id},
+        provenance={"mode": report.mode, "scenario_count": len(report.scenarios)},
+    )
 
 
 def load_workspace_robustness_report(workspace_path: str | Path, robustness_id: str) -> RobustnessReport:
-    """Load a verified robustness/generalization report from a nirs4all workspace."""
+    """Load a verified robustness/generalization report from a native Core workspace."""
 
-    from nirs4all.workspace.compat import is_native_project
+    from nirs4all.workspace._results import read_result
 
-    if is_native_project(workspace_path):
-        from nirs4all.workspace._results import read_result
-
-        return read_result(workspace_path, "robustness", robustness_id)
-
-    from nirs4all.pipeline.storage.workspace_store import WorkspaceStore
-
-    try:
-        reader = WorkspaceStore.open_readonly(workspace_path)
-    except FileNotFoundError as exc:
-        raise KeyError(f"robustness report not found: {robustness_id}") from exc
-    with reader as store:
-        report = store.load_robustness_result(robustness_id)
-    if not isinstance(report, RobustnessReport):
-        raise TypeError("workspace did not return a RobustnessReport")
-    return report
+    return read_result(workspace_path, "robustness", robustness_id)
 
 
 def _evaluate_scenario(

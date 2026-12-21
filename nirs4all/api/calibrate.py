@@ -386,57 +386,25 @@ def save_workspace_calibrated_result(
     chain_id: str | None = None,
     prediction_id: str | None = None,
 ) -> str:
-    """Persist a calibrated conformal result in a nirs4all workspace."""
+    """Persist a calibrated conformal result in a native Core workspace."""
 
-    from nirs4all.workspace.compat import is_native_project
+    from nirs4all.workspace._results import append_result
 
-    if is_native_project(workspace_path):
-        from nirs4all.workspace._results import append_result
-
-        if not isinstance(result, CalibratedRunResult):
-            raise TypeError("save_conformal_result expects a CalibratedRunResult")
-        return append_result(
-            workspace_path, "conformal", conformal_id, result.to_dict(), name=name, metadata=metadata,
-            labels={"run_id": run_id, "pipeline_id": pipeline_id, "chain_id": chain_id, "prediction_id": prediction_id},
-            provenance={"artifact_fingerprint": result.artifact.fingerprint},
-        )
-
-    from nirs4all.pipeline.storage.workspace_store import WorkspaceStore
-
-    store = WorkspaceStore(Path(workspace_path))
-    try:
-        return cast(str, store.save_conformal_result(
-            result,
-            name=name,
-            conformal_id=conformal_id,
-            metadata=metadata,
-            run_id=run_id,
-            pipeline_id=pipeline_id,
-            chain_id=chain_id,
-            prediction_id=prediction_id,
-        ))
-    finally:
-        store.close()
+    if not isinstance(result, CalibratedRunResult):
+        raise TypeError("save_conformal_result expects a CalibratedRunResult")
+    return append_result(
+        workspace_path, "conformal", conformal_id, result.to_dict(), name=name, metadata=metadata,
+        labels={"run_id": run_id, "pipeline_id": pipeline_id, "chain_id": chain_id, "prediction_id": prediction_id},
+        provenance={"artifact_fingerprint": result.artifact.fingerprint},
+    )
 
 
 def load_workspace_calibrated_result(workspace_path: str | Path, conformal_id: str) -> CalibratedRunResult:
-    """Load a verified calibrated conformal result from a nirs4all workspace."""
+    """Load a verified calibrated conformal result from a native Core workspace."""
 
-    from nirs4all.workspace.compat import is_native_project
+    from nirs4all.workspace._results import read_result
 
-    if is_native_project(workspace_path):
-        from nirs4all.workspace._results import read_result
-
-        return read_result(workspace_path, "conformal", conformal_id)
-
-    from nirs4all.pipeline.storage.workspace_store import WorkspaceStore
-
-    try:
-        reader = WorkspaceStore.open_readonly(workspace_path)
-    except FileNotFoundError as exc:
-        raise KeyError(f"conformal result not found: {conformal_id}") from exc
-    with reader as store:
-        return cast(CalibratedRunResult, store.load_conformal_result(conformal_id))
+    return read_result(workspace_path, "conformal", conformal_id)
 
 
 def load_workspace_calibrated_predict_result(workspace_path: str | Path, conformal_id: str) -> PredictResult:

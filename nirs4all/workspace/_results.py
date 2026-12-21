@@ -40,6 +40,8 @@ def append_result(
     """Save a host result and its declared context as a single Core object."""
     from nirs4all_core import native_workspace
 
+    from ._project import ensure_project
+
     operation = f"save_{kind}_result"
     key = canonical_optional_id(record_id, f"{operation}.{kind}_id") or str(uuid4())
     if not isinstance(name, str):
@@ -54,9 +56,12 @@ def append_result(
         "provenance": dict(provenance or {}),
         "result": result,
     }
+    fingerprint = result["fingerprint"]
+    payload_json = json.dumps(document, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    identity = ensure_project(path)
     native_workspace(
-        path, "append_record", profile=_profile(kind), record_id=key, fingerprint=result["fingerprint"],
-        payload_json=json.dumps(document, sort_keys=True, separators=(",", ":"), allow_nan=False),
+        path, "append_record", profile=_profile(kind), record_id=key, fingerprint=fingerprint,
+        payload_json=payload_json, expected_workspace_id=identity["workspace_id"],
     )
     return key
 
@@ -77,17 +82,26 @@ def read_result(path: str | Path, kind: ResultKind, key: str) -> TuningResult | 
     """Verify a result by exact ID or by fingerprint in revision order."""
     from nirs4all_core import native_workspace
 
+    from ._project import require_project
+
+    label = "robustness report" if kind == "robustness" else f"{kind} result"
+    try:
+        identity = require_project(path)
+    except FileNotFoundError as exc:
+        raise KeyError(f"{label} not found: {key}") from exc
+    pin = {
+        "read_only": True, "expected_workspace_id": identity["workspace_id"], "expected_revision": identity["revision"],
+    }
     profile = _profile(kind)
-    record = native_workspace(path, "read_record", profile=profile, record_id=key, read_only=True)["result"]
+    record = native_workspace(path, "read_record", profile=profile, record_id=key, **pin)["result"]
     by_fingerprint = record is None
     if by_fingerprint:
-        entries = native_workspace(path, "list", read_only=True)["result"].get("records", [])
+        entries = native_workspace(path, "list", **pin)["result"].get("records", [])
         for entry in entries:
             if entry["profile"] == profile and entry["fingerprint"] == key:
-                record = native_workspace(path, "read_record", profile=profile, record_id=entry["record_id"], read_only=True)["result"]
+                record = native_workspace(path, "read_record", profile=profile, record_id=entry["record_id"], **pin)["result"]
                 break
     if record is None:
-        label = "robustness report" if kind == "robustness" else f"{kind} result"
         raise KeyError(f"{label} not found: {key}")
     document = _decode_result(kind, record, expected_fingerprint=key if by_fingerprint else None)
     return _verify_result(kind, document)
@@ -141,9 +155,13 @@ def list_result_rows(path: str | Path, kind: ResultKind, *, limit: int, offset: 
     """Verify and project one native history page in newest-first revision order."""
     from nirs4all_core import native_workspace
 
+    from ._project import require_project
+
+    identity = require_project(path)
     records = native_workspace(
         path, "read_records", profile=_profile(kind), offset=max(0, offset),
         limit=None if limit < 0 else limit, read_only=True,
+        expected_workspace_id=identity["workspace_id"], expected_revision=identity["revision"],
     )["result"]
     rows = []
     for record in records:

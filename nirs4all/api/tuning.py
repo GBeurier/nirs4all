@@ -858,24 +858,9 @@ def save_workspace_tuning_result(
 def load_workspace_tuning_result(workspace_path: str | Path, tuning_id: str) -> TuningResult:
     """Load a verified study by ID or fingerprint. Scores belong to its original objective."""
 
-    from nirs4all.workspace.compat import is_native_project
+    from nirs4all.workspace._results import read_result
 
-    if is_native_project(workspace_path):
-        from nirs4all.workspace._results import read_result
-
-        return read_result(workspace_path, "tuning", tuning_id)
-
-    from nirs4all.pipeline.storage.workspace_store import WorkspaceStore
-
-    try:
-        reader = WorkspaceStore.open_readonly(workspace_path)
-    except FileNotFoundError as exc:
-        raise KeyError(f"tuning result not found: {tuning_id}") from exc
-    with reader as store:
-        result = store.load_tuning_result(tuning_id)
-    if not isinstance(result, TuningResult):
-        raise TypeError("workspace did not return a TuningResult")
-    return result
+    return read_result(workspace_path, "tuning", tuning_id)
 
 
 __all__ = [
