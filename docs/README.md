@@ -8,12 +8,12 @@
 
 ## Find Core and inspect a project
 
-R package 0.11 targets Core 0.10 and DAG-ML 0.12. Install the separate
+R package 0.12 targets Core 0.11 and DAG-ML 0.13. Install the separate
 `nirs4all-core-archive` executable for native workflows. On a host with
 Rust and the published Core crate, the installation command is
 
 ```sh
-cargo install nirs4all --version '~0.10' --locked --bin nirs4all-core-archive
+cargo install nirs4all --version '~0.11' --locked --bin nirs4all-core-archive
 ```
 
 Put its directory on `PATH` or set `NIRS4ALL_CORE_CLI` to the executable's
@@ -34,42 +34,33 @@ If discovery fails, check `Sys.getenv("NIRS4ALL_CORE_CLI")` and
 over `PATH`. Check that the selected build provides `workspace-capabilities`.
 See `?nirs4all_native_workspace` for a temporary project and backup example.
 
-## Copy an SDK Store v5
+## Pack and reopen a native project
 
-Stop all writers, including array writers. Use a trusted local directory
-containing `store.sqlite` and its sidecars. Keep the copies private.
-The following example assumes a closed source named `sdk-store` and two
-unused sibling paths. Copying creates the project, so skip `create`.
+Use a native Core project and fresh archive and project destinations.
+A build with `pack`, `unpack` and `predict_matrix` supports the complete
+workspace relocation and Methods replay workflow.
 
 ```r
 library(nirs4all)
-project <- "comparison"
-copy <- nirs4all_native_workspace(project, "copy_sdk_v5",
-  list(project_id = "pilot", source = "sdk-store"))
-view <- nirs4all_native_workspace(project, "list",
-  list(expected_revision = copy$revision), read_only = TRUE)
-view$result$sdk_attempts
-nirs4all_native_workspace(project, "restore_sdk_v5",
-  list(destination = "restored", expected_revision = view$revision),
-  read_only = TRUE)
-nirs4all_native_workspace(project, "verify_sdk_v5",
-  list(source = "restored", expected_revision = view$revision),
-  read_only = TRUE)
+source <- nirs4all_open_workspace("workspace-source")
+archive <- nirs4all_workspace_export(source, "snapshot.n4w")
+nirs4all_workspace_close(source)
+
+restored <- nirs4all_import_workspace(archive, "workspace-restored")
+nirs4all_workspace_runs(restored)
+nirs4all_workspace_close(restored)
 ```
 
-Verify before reopening the restored store for writing. The check compares
-the checkpointed database and file digests. Source attempts retain their
-statuses separately from native runs. This operation does not load Python
-refits or qualify individual prediction arrays. For SDK array checks use
-`nirs4all workspace copy-v5 sdk-store --output checked --project-id pilot`
-from the full Python SDK 1.9 with a fresh destination.
-
-For queries or prediction with `nirs4all_open_workspace()`, supply a
-portable SDK snapshot with a `workspace.json` index and native sessions.
-Restoring a Store v5 does not create that index. See
-`?nirs4all_open_workspace`. That bridge needs R package `processx` and
-`NIRS4ALL_WORKSPACE_PYTHON` pointing to Python 3.11+ with the full SDK 1.9
-and Python Core 0.10.
+For queries or prediction, open a native Core workspace with
+`nirs4all_open_workspace()`. Opening verifies retained objects and pins the
+workspace identity and catalog revision. Reopen after a catalog update.
+Use `nirs4all_workspace_runs()` to list run IDs and
+`nirs4all_workspace_predictions()` to read native prediction blocks. To
+predict, open a run with `nirs4all_workspace_session()` and set
+`N4M_LIBRARY_PATH` to the compatible Methods library. Prediction uses the
+retained fitted model and explicit sample IDs. The Core archive CLI is
+selected through `NIRS4ALL_CORE_CLI`. See `?nirs4all_open_workspace` for the
+`.n4w` export/import and close operations.
 
 ## Prepare a mixed R role
 

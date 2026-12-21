@@ -7,32 +7,40 @@
 \alias{nirs4all_workspace_export}
 \alias{nirs4all_import_workspace}
 \alias{nirs4all_workspace_close}
-\title{Portable native sessions in a modern SDK workspace}
-\description{Validate, query, export and import an SDK SQLite/Parquet workspace containing portable native experiment archives. Predictions execute the SDK native session without fitting.}
+\title{Native sessions in a Core workspace}
+\description{Open, query, export and import a Core workspace with the native
+archive CLI. Sessions use the retained native fitted model to predict.}
 \usage{
-nirs4all_open_workspace(directory, python = Sys.getenv("NIRS4ALL_WORKSPACE_PYTHON", "python3"))
+nirs4all_open_workspace(directory,
+    cli = Sys.getenv("NIRS4ALL_CORE_CLI", "nirs4all-core-archive"))
 nirs4all_workspace_runs(object)
 nirs4all_workspace_predictions(object, run_id)
 nirs4all_workspace_session(object, run_id)
 nirs4all_workspace_predict(session, X, sample_ids)
 nirs4all_workspace_export(object, destination)
-nirs4all_import_workspace(archive, destination, python = Sys.getenv("NIRS4ALL_WORKSPACE_PYTHON", "python3"))
+nirs4all_import_workspace(archive, destination,
+    cli = Sys.getenv("NIRS4ALL_CORE_CLI", "nirs4all-core-archive"))
 nirs4all_workspace_close(object)
 }
 \arguments{
-\item{directory}{Portable SDK snapshot directory containing the
-\code{workspace.json} index and native sessions. Restoring a Store v5
-with \code{restore_sdk_v5} does not create this index.}
-\item{python}{Python executable providing nirs4all-core, the full nirs4all SDK and the native runtime.}
+\item{directory}{Native Core workspace directory.}
+\item{cli}{Path or command name of the Core archive CLI.}
 \item{object}{Open workspace or, for close, a workspace session.}
-\item{run_id}{Native run identifier returned by the workspace.}
-\item{session}{Open portable native workspace session.}
-\item{X}{Complete numeric predictor matrix.}
-\item{sample_ids}{Explicit sample identifiers in matrix row order.}
-\item{destination}{New output archive or workspace path; existing paths are refused.}
-\item{archive}{Validated exported workspace ZIP.}
+\item{run_id}{Native \code{run_id} returned by \code{nirs4all_workspace_runs()}.}
+\item{session}{Open native workspace session.}
+\item{X}{Complete numeric predictor matrix in the retained model's feature order.}
+\item{sample_ids}{Character sample identifiers in matrix row order.}
+\item{destination}{New output archive or workspace path. Existing paths are refused.}
+\item{archive}{A Core workspace archive with extension \code{.n4w}.}
 }
-\value{Open and import return a closeable workspace environment. Session returns a closeable session environment. Runs and predictions return SDK records; predict returns native predictions and sample identity. Export returns the archive path. Close invisibly returns NULL.}
-\details{Requires processx and jsonlite. Each operation uses argv to invoke the public Python workspace JSON CLI and closes SDK resources before returning. Closing a workspace also closes its child sessions. The workspace contains native models portable across qualified runtimes; arbitrary foreign host model weights and legacy DuckDB migration are outside this profile.}
-\seealso{\code{\link{nirs4all_native_workspace}} for Core project history
-and copying a closed SDK Store v5 without Python.}
+\value{Open and import return closeable workspace environments. Session returns
+a closeable session environment. Runs and predictions return native Core run
+records and unmodified prediction blocks. Predict returns the prediction
+matrix, its shape, sample identities and model metadata supplied by Core.
+Export returns the destination archive path. Close invisibly returns NULL.}
+\details{Opening verifies retained workspace objects and pins the workspace
+identity and catalog revision. Later operations refuse a replaced workspace
+or a stale revision. Reopen to read a later revision. Prediction requires
+\code{N4M_LIBRARY_PATH} to point to a compatible Methods library. Closing a
+workspace also closes its child sessions.}
+\seealso{\code{\link{nirs4all_native_workspace}} for direct Core workspace operations.}

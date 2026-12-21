@@ -6,7 +6,7 @@ nirs4all_native_workspace_capabilities <- function(
 }
 
 #' Access an append-only Core project without the Python snapshot bridge
-#' Set fields$expected_revision to require a specific catalog revision.
+#' Set fields$expected_revision or fields$expected_workspace_id to pin the catalog.
 #' @export
 nirs4all_native_workspace <- function(path, operation, fields = list(), read_only = FALSE,
     methods_library = NULL,
@@ -16,9 +16,9 @@ nirs4all_native_workspace <- function(path, operation, fields = list(), read_onl
     stop("Expected named operation fields without name", call. = FALSE)
   request <- list(schema = "nirs4all.native-workspace.v1", read_only = read_only,
                   operation = c(list(name = operation), fields))
-  if ("expected_revision" %in% names(fields)) {
-    request["expected_revision"] <- fields["expected_revision"]
-    request$operation[["expected_revision"]] <- NULL
+  for (precondition in intersect(names(fields), c("expected_revision", "expected_workspace_id"))) {
+    request[precondition] <- fields[precondition]
+    request$operation[[precondition]] <- NULL
   }
   .nirs4all_workflow_native_call("workspace",
     list(workspace = path, methods_library = methods_library), request, cli)

@@ -11,12 +11,13 @@ nirs4all_native_workspace(path, operation, fields = list(), read_only = FALSE,
   cli = Sys.getenv("NIRS4ALL_CORE_CLI", "nirs4all-core-archive"))
 }
 \arguments{
-  \item{path}{Local project directory. Creation requires a new path.}
+  \item{path}{Local project directory. Creation and unpacking require a new path.}
   \item{operation}{An operation name from
     \code{names(nirs4all_native_workspace_capabilities()$operations)}.}
   \item{fields}{Named list of operation fields. Use \code{expected_revision}
-    to require the revision returned by a previous call. Omit it for
-    \code{create} and \code{copy_sdk_v5}. On \code{revision_conflict},
+    and \code{expected_workspace_id} to require the revision and workspace
+    identity returned by a previous call. Omit them for
+    \code{create} and \code{unpack}. On \code{revision_conflict},
     inspect the new revision before deciding whether to retry.
     Use \code{append_prediction} with \code{prediction_id} and a
     \code{prediction} list containing \code{schema_version = 1L} and
@@ -37,32 +38,29 @@ nirs4all_native_workspace(path, operation, fields = list(), read_only = FALSE,
     \code{model_retained} before sharing the export. Use
     \code{export_state} with an \code{artifact_id} and a new file as
     \code{destination} to extract opaque host bytes without decoding.
-    For \code{copy_sdk_v5} stop all writers first. Supply \code{source},
-    a trusted local SDK Store v5 directory, and \code{project_id}.
-    Use a new project path. For \code{restore_sdk_v5} supply a new
-    \code{destination} for the original store. Use \code{verify_sdk_v5}
-    with the restored directory as \code{source} before resuming writes.
-    This verifies the checkpointed database and sidecar digests. The SDK
-    checks individual prediction arrays. Keep all copies private.
-    Source statuses appear under \code{sdk_attempts} in the list result.
-    Core never loads Python refits or updates the source.}
+    For \code{pack}, supply a new archive file as \code{destination}.
+    Core packs a verified project revision as a native \code{.n4w} archive.
+    For \code{unpack}, supply \code{archive}; Core verifies the archive and
+    publishes its project at the new \code{path}.
+    For \code{predict_matrix}, supply \code{run_id}, numeric \code{x} as
+    a list of rows, and ordered \code{sample_ids}. This operation replays a
+    retained native Methods predictor and requires \code{methods_library}.}
   \item{read_only}{Refuse catalog changes. Operations such as \code{backup}
-    and \code{restore_sdk_v5} can still write a new destination.}
+    and \code{pack} can still write a new destination.}
   \item{methods_library}{Local Methods library for explicit prediction.}
   \item{cli}{Core executable providing the native workspace v1 command.
     Discovery requires its \code{workspace-capabilities} command.}
 }
 \description{Discover operations supported by the installed Core executable
-without opening a project, or read or update a native project. This API is separate from
-the SDK workspace snapshot reader. Use lists for JSON arrays, including
-singleton arrays. Inspection does not execute controllers.}
+without opening a project, or read or update a native project. Use lists for
+JSON arrays, including singleton arrays. Inspection does not execute controllers.}
 \value{Discovery returns a \code{nirs4all.native-workspace-capabilities.v1}
 list with the \code{request_schema} and a named \code{operations} list.
 Each operation's \code{read_only} flag indicates whether it is available
 with \code{read_only = TRUE}. Workspace calls return a list with workspace
 and project identifiers, revision and result.
 The \code{native_json} attribute preserves the original response.}
-\seealso{\code{\link{nirs4all_open_workspace}} for SDK sessions,
+\seealso{\code{\link{nirs4all_open_workspace}} for native workspace sessions,
 \code{\link{nirs4all_restore_runtimes}} for retained runtime requirements.}
 \examples{
 \dontrun{

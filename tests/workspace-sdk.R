@@ -1,30 +1,92 @@
 library(nirs4all)
+
+if (identical(Sys.getenv("NIRS4ALL_TEST_NATIVE_WORKSPACE"), "1")) {
+  local({
+    root <- tempfile("workspace with spaces ")
+    replacement <- tempfile("replacement workspace ")
+    archive <- tempfile(fileext = ".n4w")
+    on.exit(unlink(c(root, replacement, archive), recursive = TRUE))
+    nirs4all_native_workspace(root, "create", list(project_id = "first"))
+    original <- nirs4all_open_workspace(root)
+    stopifnot(length(nirs4all_workspace_runs(original)) == 0L,
+              inherits(try(nirs4all_workspace_session(original, "missing"), silent = TRUE), "try-error"))
+
+    nirs4all_native_workspace(replacement, "create", list(project_id = "second"))
+    other <- nirs4all_open_workspace(replacement)
+    stopifnot(identical(other$revision, original$revision),
+              !identical(other$workspace_id, original$workspace_id))
+    stopifnot(file.rename(root, paste0(root, "-original")), file.rename(replacement, root))
+    on.exit(unlink(paste0(root, "-original"), recursive = TRUE), add = TRUE)
+    stopifnot(inherits(try(nirs4all_workspace_runs(original), silent = TRUE), "try-error"),
+              inherits(try(nirs4all_workspace_export(original, archive), silent = TRUE), "try-error"),
+              !file.exists(archive))
+    nirs4all_workspace_close(original)
+    nirs4all_workspace_close(other)
+    cat("PASS Core workspace handle refuses a different workspace at the same revision\n")
+  })
+}
+
 fixture <- Sys.getenv("NIRS4ALL_WORKSPACE_FIXTURE")
 if (nzchar(fixture)) {
-  workspace <- nirs4all_open_workspace(fixture)
-  runs <- nirs4all_workspace_runs(workspace)
-  run <- runs[[1L]]$native_run_id
-  rows <- nirs4all_workspace_predictions(workspace, run)
-  stopifnot(length(rows) == 5L, length(rows[[1L]]$result_metadata$sample_ids) > 0L)
-  data <- jsonlite::fromJSON(Sys.getenv("NIRS4ALL_WORKSPACE_PREDICT_DATA"))
-  oracle <- jsonlite::fromJSON(Sys.getenv("NIRS4ALL_WORKSPACE_PREDICT_ORACLE"))
-  session <- nirs4all_workspace_session(workspace, run)
-  predicted <- nirs4all_workspace_predict(session, data$x, data$sample_ids)
-  observed <- as.numeric(unlist(predicted$y_pred))
-  expected <- as.numeric(oracle$y_pred)
-  stopifnot(identical(unlist(predicted$sample_ids), data$sample_ids),
-            length(expected) == nrow(data$x), length(observed) == length(expected),
-            length(expected) > 0L, all(is.finite(expected)), all(is.finite(observed)),
-            max(abs(observed - expected)) < 1e-12)
-  archive <- tempfile("workspace é snapshot ", fileext=".n4w")
-  destination <- tempfile("workspace é imported ")
-  nirs4all_workspace_export(workspace, archive)
-  imported <- nirs4all_import_workspace(archive, destination)
-  stopifnot(length(nirs4all_workspace_predictions(imported, run)) == length(rows))
-  nirs4all_workspace_close(imported)
-  nirs4all_workspace_close(workspace)
-  stopifnot(isTRUE(session$closed), inherits(try(nirs4all_workspace_predictions(workspace, run), silent=TRUE), "try-error"),
-            inherits(try(nirs4all_workspace_predict(session, data$x, data$sample_ids), silent=TRUE), "try-error"))
-  unlink(c(archive,destination), recursive=TRUE)
-  cat("PASS SDK workspace R query/session/native parity/export/import/Unicode/lifecycle\n")
+  local({
+    workspace <- nirs4all_open_workspace(fixture)
+    on.exit(nirs4all_workspace_close(workspace))
+    runs <- nirs4all_workspace_runs(workspace)
+    run <- runs[[1L]]$run_id
+    rows <- nirs4all_workspace_predictions(workspace, run)
+    native <- nirs4all_native_workspace(fixture, "query",
+      list(run_id = run, expected_revision = workspace$revision), read_only = TRUE)
+    stopifnot(identical(rows, native$result$predictions), length(rows) == 5L,
+              length(rows[[1L]]$sample_ids) > 0L)
+    data <- jsonlite::fromJSON(Sys.getenv("NIRS4ALL_WORKSPACE_PREDICT_DATA"))
+    oracle <- jsonlite::fromJSON(Sys.getenv("NIRS4ALL_WORKSPACE_PREDICT_ORACLE"))
+    session <- nirs4all_workspace_session(workspace, run)
+    predicted <- nirs4all_workspace_predict(session, data$x, data$sample_ids)
+    observed <- as.numeric(unlist(predicted$y_pred))
+    expected <- as.numeric(oracle$y_pred)
+    stopifnot(identical(unlist(predicted$sample_ids), data$sample_ids),
+              length(expected) == nrow(data$x), length(observed) == length(expected),
+              length(expected) > 0L, all(is.finite(expected)), all(is.finite(observed)),
+              max(abs(observed - expected)) < 1e-12)
+    local({
+      locale <- Sys.getlocale("LC_CTYPE")
+      on.exit(Sys.setlocale("LC_CTYPE", locale))
+      stopifnot(identical(Sys.setlocale("LC_CTYPE", "C"), "C"))
+      order <- rev(seq_len(nrow(data$x)))
+      ids <- data$sample_ids[order]
+      permuted <- nirs4all_workspace_predict(session, data$x[order, , drop = FALSE], ids)
+      stopifnot(identical(unlist(permuted$sample_ids), ids),
+                length(unlist(permuted$y_pred)) == length(expected),
+                max(abs(as.numeric(unlist(permuted$y_pred)) - expected[order])) < 1e-12)
+    })
+
+    archive <- tempfile("workspace \u00e9 snapshot ", fileext = ".n4w")
+    destination <- tempfile("workspace \u00e9 imported ")
+    stale_archive <- tempfile(fileext = ".n4w")
+    on.exit(unlink(c(archive, destination, stale_archive), recursive = TRUE), add = TRUE)
+    stopifnot(identical(nirs4all_workspace_export(workspace, archive), archive))
+    imported <- nirs4all_import_workspace(archive, destination)
+    on.exit(nirs4all_workspace_close(imported), add = TRUE)
+    stopifnot(identical(nirs4all_workspace_predictions(imported, run), rows))
+    imported_session <- nirs4all_workspace_session(imported, run)
+    stopifnot(identical(nirs4all_workspace_predict(imported_session, data$x, data$sample_ids), predicted))
+
+    nirs4all_native_workspace(destination, "register", list(
+      artifact_id = "workspace-sdk-test", controller = "test.workspace",
+      requirements = list(list(node = "learner", runtime = "r", lock_sha256 = strrep("a", 64))),
+      expected_revision = imported$revision))
+    stale <- try(nirs4all_workspace_predictions(imported, run), silent = TRUE)
+    stopifnot(inherits(stale, "try-error"), grepl("revision_conflict", stale),
+              inherits(try(nirs4all_workspace_runs(imported), silent = TRUE), "try-error"),
+              inherits(try(nirs4all_workspace_predict(imported_session, data$x, data$sample_ids), silent = TRUE), "try-error"),
+              inherits(try(nirs4all_workspace_export(imported, stale_archive), silent = TRUE), "try-error"),
+              !file.exists(stale_archive))
+    nirs4all_workspace_close(imported)
+    stopifnot(isTRUE(imported_session$closed))
+    nirs4all_workspace_close(workspace)
+    stopifnot(isTRUE(session$closed),
+              inherits(try(nirs4all_workspace_predictions(workspace, run), silent = TRUE), "try-error"),
+              inherits(try(nirs4all_workspace_predict(session, data$x, data$sample_ids), silent = TRUE), "try-error"))
+    cat("PASS Core workspace R query/session/native parity/export/import/Unicode/lifecycle and stale revision\n")
+  })
 }

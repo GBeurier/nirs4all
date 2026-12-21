@@ -1,10 +1,15 @@
 # The full installed producer/consumer journey lives in Core tests/parity/workflows.
 library(nirs4all)
 
+retired_operations <- c("verify_sdk_v5", "copy_sdk_v5", "restore_sdk_v5")
+
 check_capabilities <- function(report) {
   stopifnot(identical(report$schema, "nirs4all.native-workspace-capabilities.v1"),
             identical(report$request_schema, "nirs4all.native-workspace.v1"),
-            identical(report$operations$verify_sdk_v5$read_only, TRUE),
+            identical(report$operations$pack$read_only, TRUE),
+            identical(report$operations$unpack$read_only, FALSE),
+            identical(report$operations$predict_matrix$read_only, TRUE),
+            !any(retired_operations %in% names(report$operations)),
             identical(report$operations$create$read_only, FALSE),
             identical(jsonlite::fromJSON(attr(report, "native_json"), simplifyVector = FALSE,
                                          bigint_as_char = TRUE), structure(report, native_json = NULL)))
@@ -72,7 +77,8 @@ if (.Platform$OS.type == "unix") local({
                'cat > "$3" <<\'JSON\'',
                '{"schema":"nirs4all.native-workspace-capabilities.v1",',
                ' "request_schema":"nirs4all.native-workspace.v1",',
-               ' "operations":{"verify_sdk_v5":{"read_only":true},"create":{"read_only":false}}}',
+               ' "operations":{"pack":{"read_only":true},"unpack":{"read_only":false},',
+               ' "predict_matrix":{"read_only":true},"create":{"read_only":false}}}',
                "JSON"), cli)
   Sys.chmod(cli, "0755")
   check_capabilities(nirs4all_native_workspace_capabilities(cli))
@@ -82,7 +88,9 @@ if (identical(Sys.getenv("NIRS4ALL_TEST_NATIVE_WORKSPACE"), "1")) {
   local({
     check_capabilities(nirs4all_native_workspace_capabilities())
     root <- tempfile("project with spaces ")
-    on.exit(unlink(root, recursive = TRUE))
+    archive <- tempfile(fileext = ".n4w")
+    restored <- tempfile("restored project ")
+    on.exit(unlink(c(root, archive, restored), recursive = TRUE))
     created <- nirs4all_native_workspace(root, "create", list(project_id = "fruit"))
     requirement <- list(node = "learner", runtime = "r", lock_sha256 = strrep("a", 64))
     fields <- list(artifact_id = "example", controller = "lab.regressor",
@@ -99,7 +107,25 @@ if (identical(Sys.getenv("NIRS4ALL_TEST_NATIVE_WORKSPACE"), "1")) {
               nzchar(attr(view, "native_json")),
               inherits(try(nirs4all_native_workspace(root, "register", fields,
                 read_only = TRUE), silent = TRUE), "try-error"))
+    for (operation in retired_operations) {
+      refused <- try(nirs4all_native_workspace(root, operation), silent = TRUE)
+      stopifnot(inherits(refused, "try-error"), grepl("unknown variant", refused, fixed = TRUE))
+    }
+
+    nirs4all_native_workspace(root, "pack", list(destination = archive,
+      expected_workspace_id = view$workspace_id, expected_revision = view$revision),
+      read_only = TRUE)
+    refused <- try(nirs4all_native_workspace(restored, "unpack",
+      list(archive = archive), read_only = TRUE), silent = TRUE)
+    stopifnot(inherits(refused, "try-error"), grepl("read_only", refused, fixed = TRUE),
+              !file.exists(restored))
+    unpacked <- nirs4all_native_workspace(restored, "unpack", list(archive = archive))
+    restored_view <- nirs4all_native_workspace(restored, "list", read_only = TRUE)
+    stopifnot(identical(unpacked$workspace_id, view$workspace_id),
+              identical(unpacked$revision, view$revision),
+              identical(restored_view, view))
     message("PASS native workspace single requirement and read-only access")
+    message("PASS native workspace pack, unpack and retired-operation refusal")
   })
 
   local({
