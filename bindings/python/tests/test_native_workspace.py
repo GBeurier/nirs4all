@@ -10,13 +10,35 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
-from nirs4all_core import native_workspace, run_multimodal
+from nirs4all_core import native_workspace, native_workspace_capabilities, run_multimodal
 from test_native_multimodal import ragged_fixture
 
 pytestmark = pytest.mark.skipif(
     not os.environ.get("NIRS4ALL_CORE_CLI") or not os.environ.get("N4M_LIBRARY_PATH"),
     reason="native CLI and Methods required",
 )
+
+
+def test_native_project_never_imports_or_reconstructs_an_sdk_store(tmp_path):
+    source = tmp_path / "source"
+    source.mkdir()
+    marker = source / "store.sqlite"
+    marker.write_bytes(b"private host data")
+    root = tmp_path / "project"
+    target = tmp_path / "destination"
+    capabilities = native_workspace_capabilities()["operations"]
+    for name, fields in [
+        ("copy_sdk_v5", {"source": str(source), "project_id": "test"}),
+        ("verify_sdk_v5", {"source": str(source)}),
+        ("restore_sdk_v5", {"destination": str(target)}),
+    ]:
+        assert name not in capabilities
+        with pytest.raises(RuntimeError, match="unknown variant"):
+            native_workspace(root, name, **fields)
+    assert not root.exists() and not target.exists()
+    assert {file.name: file.read_bytes() for file in source.iterdir()} == {
+        "store.sqlite": b"private host data"
+    }
 
 
 def test_native_workspace_history(tmp_path):

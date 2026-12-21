@@ -454,17 +454,6 @@ a recognized load refusal. A failure at prediction cannot count as a
 successful refusal. The JS U07 client uses Methods WASM. The Node ragged
 client uses native CPU execution. The index covers these directions only.
 
-## Offline SDK Store v5
-
-Install the matching full Python SDK with its sklearn and storage dependencies.
-Run `make test-sdk-store-parity PYTHON=/path/to/installed/python` with the
-same Core, R and Octave setup. Python creates a synthetic Ridge refit and
-a failed run. R makes a private native project and backup. Octave opens
-the relocated copy, refuses prediction and restores the original store.
-The harness compares all SQL records and file digests. Separate tests
-exercise the committed WAL, no-write source access, corrupt state,
-missing arrays and independent cold predictions on the restored SDK store.
-
 ## Offline runtime providers
 
 On Linux, install the matching Core wheel, native CLI, R package and

@@ -6,7 +6,6 @@ pub(crate) use installation::bind_training;
 mod predictions;
 mod records;
 pub(crate) mod resolution;
-mod sdk_v5;
 mod standalone;
 mod training;
 
@@ -83,18 +82,6 @@ macro_rules! workspace_operations {
 workspace_operations! {
     write "create" => Create {
         project_id: String,
-    },
-    write "copy_sdk_v5" => CopySdkV5 {
-        project_id: String,
-        source: PathBuf,
-        #[serde(default)]
-        metadata_only_ids: Vec<String>,
-    },
-    read "verify_sdk_v5" => VerifySdkV5 {
-        source: PathBuf,
-    },
-    read "restore_sdk_v5" => RestoreSdkV5 {
-        destination: PathBuf,
     },
     write "register_dataset" => RegisterDataset {
         dataset_id: String,
@@ -262,12 +249,12 @@ fn parent_directory(path: &Path) -> &Path {
         .unwrap_or(Path::new("."))
 }
 
-fn create(root: &Path, project: &str, sdk: Option<(&Path, &[String])>) -> Result<i64> {
+fn create(root: &Path, project: &str) -> Result<()> {
     identifier(project)?;
     let parent = parent_directory(root);
     let stage = tempfile::tempdir_in(parent)?;
     fs::create_dir(stage.path().join("objects"))?;
-    let mut db = Connection::open(stage.path().join(CATALOG))?;
+    let db = Connection::open(stage.path().join(CATALOG))?;
     db.execute_batch(
         "BEGIN;
          PRAGMA user_version=1;
@@ -282,17 +269,11 @@ fn create(root: &Path, project: &str, sdk: Option<(&Path, &[String])>) -> Result
         [project],
     )?;
     db.execute_batch("COMMIT")?;
-    let revision = match sdk {
-        Some((source, declarations)) => {
-            sdk_v5::capture(&mut db, stage.path(), source, declarations)?
-        }
-        None => 0,
-    };
     drop(db);
     crate::durability::sync_directory(stage.path())?;
     crate::publication::publish_directory_noreplace(stage.path(), root)?;
     crate::durability::sync_directory(parent)?;
-    Ok(revision)
+    Ok(())
 }
 
 fn lookup(db: &Connection, id: &str, kind: &str) -> Result<Value> {
@@ -440,15 +421,6 @@ fn visit_objects(
         return Err("invalid_object_directory".into());
     }
     let mut hashes = std::collections::BTreeSet::new();
-    let files;
-    if let Some(store) = &view.sdk_store {
-        // The inventory itself must be opened to discover the SDK sidecars.
-        let hash = reference(store)?;
-        crate::results::regular_file(&objects.join(hash))?;
-        hashes.insert(hash);
-        files = sdk_v5::inventory(root, store)?;
-        hashes.extend(files.values().map(String::as_str));
-    }
     for dataset in &view.datasets {
         if dataset.get("sha256").is_some() {
             hashes.insert(reference(dataset)?);
@@ -645,10 +617,6 @@ fn history(model: &Value) -> Result<Value> {
 
 #[derive(Serialize)]
 struct Catalog {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    sdk_store: Option<Value>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    sdk_attempts: Vec<Value>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     datasets: Vec<Value>,
     recipes: Vec<Value>,
@@ -678,8 +646,6 @@ fn list(db: &Connection) -> Result<Catalog> {
     let mut experiment_variants = Vec::new();
     let mut unavailable = Vec::new();
     let mut snapshot_origins = Vec::new();
-    let mut sdk_store = None;
-    let mut sdk_attempts = Vec::new();
     while let Some(row) = rows.next()? {
         let value = serde_json::from_str::<Value>(&row.get::<_, String>(1)?)?;
         match row.get::<_, String>(0)?.as_str() {
@@ -692,14 +658,10 @@ fn list(db: &Connection) -> Result<Catalog> {
             "experiment_variant" => experiment_variants.push(value),
             "external" => unavailable.push(value),
             "snapshot_origin" => snapshot_origins.push(value),
-            "sdk_store" => sdk_store = Some(value),
-            "sdk_attempt" => sdk_attempts.push(value),
             _ => return Err("unsupported_entry".into()),
         }
     }
     Ok(Catalog {
-        sdk_store,
-        sdk_attempts,
         datasets,
         recipes,
         runs,
@@ -783,21 +745,12 @@ pub fn execute(root: &Path, request: &str, library: Option<&Path>) -> Result<Val
         return Err("read_only".into());
     }
     let expected = request.expected_revision;
-    if expected.is_some() && matches!(request.operation, Create { .. } | CopySdkV5 { .. }) {
-        return Err("revision_not_applicable".into());
-    }
-    let created_revision = match &request.operation {
-        Create { project_id } => create(root, project_id, None)?,
-        CopySdkV5 {
-            project_id,
-            source,
-            metadata_only_ids,
-        } => {
-            outside_workspace(source, root)?;
-            create(root, project_id, Some((source, metadata_only_ids)))?
+    if let Create { project_id } = &request.operation {
+        if expected.is_some() {
+            return Err("revision_not_applicable".into());
         }
-        _ => 0,
-    };
+        create(root, project_id)?;
+    }
     let flags = if write {
         OpenFlags::SQLITE_OPEN_READ_WRITE
     } else {
@@ -816,24 +769,12 @@ pub fn execute(root: &Path, request: &str, library: Option<&Path>) -> Result<Val
         })?;
     // Reads pin one revision. Immutable object reads and inference need no SQL lock.
     let mut revision = if write {
-        created_revision
+        0
     } else {
         checked_revision(&db, expected)?
     };
     let result = match request.operation {
-        Create { .. } | CopySdkV5 { .. } | Identity {} => Value::Null,
-        VerifySdkV5 { source } => {
-            let entry = lookup(&db, "sdk/store", "sdk_store")?;
-            drop(db);
-            sdk_v5::verify(root, &entry, &source)?;
-            entry
-        }
-        RestoreSdkV5 { destination } => {
-            let entry = lookup(&db, "sdk/store", "sdk_store")?;
-            drop(db);
-            sdk_v5::restore(root, &entry, &destination)?;
-            entry
-        }
+        Create { .. } | Identity {} => Value::Null,
         RegisterDataset {
             dataset_id,
             artifact,
@@ -1170,7 +1111,7 @@ mod tests {
         );
         assert_eq!(description["request_schema"], SCHEMA);
         let operations = &description["operations"];
-        assert_eq!(operations.as_object().unwrap().len(), 34);
+        assert_eq!(operations.as_object().unwrap().len(), 31);
         for (request, read_only) in [
             (json!({"name":"identity"}), true),
             (
@@ -1205,11 +1146,6 @@ mod tests {
                 json!({"name":"export_dataset","dataset_id":"data","destination":"file"}),
                 true,
             ),
-            (
-                json!({"name":"copy_sdk_v5","source":"store","project_id":"project"}),
-                false,
-            ),
-            (json!({"name":"verify_sdk_v5","source":"store"}), true),
             (json!({"name":"verify_objects"}), true),
             (
                 json!({"name":"remove_run", "workspace_id":"id", "run_id":"run"}),
@@ -1243,14 +1179,11 @@ mod tests {
             execute(&root, &request.to_string(), None)
         };
         let create = json!({"name":"create","project_id":"test"});
-        let copy = json!({"name":"copy_sdk_v5","source":"absent","project_id":"test"});
-        for op in [create.clone(), copy] {
-            assert_eq!(
-                call(op, json!(0)).unwrap_err().to_string(),
-                "revision_not_applicable"
-            );
-            assert!(!root.exists());
-        }
+        assert_eq!(
+            call(create.clone(), json!(0)).unwrap_err().to_string(),
+            "revision_not_applicable"
+        );
+        assert!(!root.exists());
         execute(
             &root,
             &json!({"schema":SCHEMA,"operation":create}).to_string(),

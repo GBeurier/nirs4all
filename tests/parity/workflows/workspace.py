@@ -503,7 +503,11 @@ def verify(root, readers, env):
     capabilities = native_workspace_capabilities()
     assert capabilities["schema"] == "nirs4all.native-workspace-capabilities.v1"
     assert capabilities["request_schema"] == SCHEMA
-    assert capabilities["operations"]["verify_sdk_v5"]["read_only"] is True
+    assert capabilities["operations"]["verify_objects"]["read_only"] is True
+    assert capabilities["operations"]["read_records"]["read_only"] is True
+    assert {"copy_sdk_v5", "verify_sdk_v5", "restore_sdk_v5"}.isdisjoint(
+        capabilities["operations"]
+    )
     assert capabilities["operations"]["create"]["read_only"] is False
     for host in ("octave", "r"):
         assert (

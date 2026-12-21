@@ -7,9 +7,9 @@ outcomes and predictor packages, standalone regression predictions, and
 immutable host result documents.
 Treat the directory as private. Work on a trusted local filesystem. No worker, interpreter
 selection, package installation or Methods library is required for inspection.
-The existing [Python snapshot bridge](workspace-session-bridge.md) and SDK
-SQLite v5 readers remain separate. No migration or export of either store
-is implicit.
+Start a new directory for each Core project. Keep earlier workspace
+directories intact and use their original software to read them.
+Core has no workspace migration, copy or restore operation for SDK stores.
 
 ## A round trip
 
@@ -78,7 +78,7 @@ revision, use `expected_revision` in the structured fields form.
 The npm package exposes the same local CLI in Node. Pass a trusted operation
 object or its exact JSON text. The latter preserves numeric types in recipes
 and large integers in imported owner records. Catalog access defaults to
-read-only. Use `{ readOnly: false }` for a write. Export, restore and predict
+read-only. Use `{ readOnly: false }` for a write. Export and predict
 can have effects outside the catalog even during read-only access. Choose
 local paths and actions in the host, never from untrusted input.
 
@@ -129,9 +129,6 @@ does not establish rollback. List the catalog before deciding whether to retry.
 | Operation | Fields and semantics |
 | --- | --- |
 | create | `project_id`. Requires an absent directory under an existing parent. Starts at revision zero. |
-| copy_sdk_v5 | `project_id`, `source`. Create a new project from a private, offline SDK Store v5 directory. |
-| verify_sdk_v5 | `source`. Check an offline original or restored directory against the retained snapshot. |
-| restore_sdk_v5 | `destination`. Extract the original SDK store snapshot to a new directory. |
 | register_dataset | `dataset_id`, `artifact` and optional boolean `retain`. Read an IO public dataset JSON file. By default only the IO content fingerprint is registered. |
 | verify_dataset | `dataset_id` and `artifact`. Match a supplied dataset to a registered identity, including after relocation. |
 | export_dataset | `dataset_id` and `destination`. Extract an explicitly retained original into a new file. |
@@ -342,8 +339,8 @@ supplied bytes at the time of the request.
 To act on the history you inspected, take `revision` from `list` and pass
 it as the optional top-level `expected_revision` on the same workspace.
 Use a nonnegative integer. Omit the field for unconditional access where allowed. A
-JSON null is invalid. Both `create` and `copy_sdk_v5` reject a precondition
-with `revision_not_applicable` because they create a project.
+JSON null is invalid. `create` rejects a precondition with
+`revision_not_applicable` because it creates a project.
 
 ```json
 {"schema":"nirs4all.native-workspace.v1","expected_revision":2,"operation":{"name":"query","run_id":"batch.1"}}
@@ -356,7 +353,7 @@ move this field to the request root. Use an exactly representable integer
 in the host language.
 
 Reads check their pinned snapshot before performing the operation, including
-before creating any export, restore or backup destination. Writers validate
+before creating any export or backup destination. Writers validate
 and stage objects first, then compare the revision inside the short SQLite
 write transaction before inserting any rows or accepting an identical retry.
 A mismatch returns `revision_conflict` with no catalog change. Staging can
@@ -900,7 +897,6 @@ block before applying filters or pagination. One block with probabilities,
 missing identity or unsupported shapes refuses the entire run, even if
 the requested page would omit that block. Querying a multimodal append returns
 `unsupported_prediction_profile`. Use `query` for its masked evidence.
-Opaque SDK Store v5 attempts are outside the native run namespace.
 
 ### Preserve the source SDK run ID
 
@@ -927,64 +923,6 @@ Two snapshots with different SDK IDs can refer to the same experiment.
 Reusing a source digest and SDK ID for a different run fails. A backup
 retains the mappings. Exporting one experiment omits them. Keep the
 original snapshot for all other SDK records.
-
-## Make a private comparison copy of SDK Store v5
-
-Stop writers first, including processes that update the external arrays.
-Use a trusted local store containing `store.sqlite` and only the optional
-`arrays/`, `artifacts/` and `native_results/` trees alongside SQLite's
-WAL and shared-memory files. The operation retains every regular file
-in those trees, including any private content. Other top-level entries,
-symlinks and other schema versions are refused. Keep both copies private.
-The original database can contain local paths, configuration and logs.
-
-```python
-from nirs4all_core import native_workspace
-
-native_workspace("comparison", "copy_sdk_v5", project_id="pilot", source="sdk-store")
-native_workspace("comparison", "verify_sdk_v5", source="sdk-store", read_only=True)
-view = native_workspace("comparison", "list", read_only=True)["result"]
-for attempt in view.get("sdk_attempts", []):
-    print(attempt["sdk_run_id"], attempt["sdk_project_id"], attempt["status"])
-native_workspace("comparison", "backup", destination="saved-copy", read_only=True)
-native_workspace("saved-copy", "restore_sdk_v5", destination="restored-sdk", read_only=True)
-native_workspace("saved-copy", "verify_sdk_v5", source="restored-sdk", read_only=True)
-```
-
-Core opens SQLite only on a temporary copy. It includes committed WAL
-pages, checks SQLite integrity and foreign keys, and hashes sidecars as
-it copies them. The restored database can differ in physical layout.
-
-Use `verify_sdk_v5` before reopening either directory for writes. Core
-checks each retained object and compares the SHA-256 of the checkpointed
-database and the complete set of sidecar paths and digests. Verification
-needs scratch space for SQLite only. A different SQLite layout after
-a rewrite such as VACUUM may fail this byte comparison even if the
-logical rows match. The operation never loads a host model.
-
-The SDK retains responsibility for array alignment, scores and any host
-replay. A v5 copy checks for an absent array tree when predictions exist.
-For score-only histories, pass an explicit array of prediction IDs as
-`metadata_only_ids` to `copy_sdk_v5`. Each ID must exist in the source.
-If the Parquet tree is absent, every prediction must be declared.
-The catalog retains nonempty declarations in
-`sdk_store.declared_metadata_only_ids`. These declarations are supplied
-by the producer. Use the SDK's `workspace copy-v5` for row checks.
-Individual Parquet rows, native results and arbitrary host metadata remain
-opaque. Compare them with the SDK before considering a cutover.
-
-`sdk_attempts` reports source statuses, project memberships and chain IDs
-separately from validated native `runs`. A reported `running` status does
-not start or resume work. Score-only chains have no predictor. For a
-recognized full-training refit, Core checks the chain and recorded
-artifact digests against the actual bytes. The SDK artifact ID addresses
-the inert state in `unavailable`. Its Python lock digest is unknown
-(`null`). Core refuses prediction without decoding joblib. Only use
-the SDK to replay states from a trusted producer.
-
-Restore reconstructs the SDK store at copy time. It omits subsequent
-native writes. Existing destinations are refused. This pilot does not
-reconcile divergent histories or move the active SDK writer.
 
 ## Private backup and opaque state
 
