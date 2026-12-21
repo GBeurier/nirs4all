@@ -550,6 +550,69 @@ def write_workspace_experiment(result: RunResult, destination: Path, host_refit:
     return run_id
 
 
+def _stacking_features(
+    layout: list[dict[str, Any]], base_refs: list[dict[str, Any]], has_selectors: bool, probability_producers: set[str],
+) -> dict[str, Any]:
+    """Bind the DAG-ML feature coordinates of one fitted estimator to its artifact closure."""
+    if not layout:
+        raise ValueError("missing fitted stacking feature layout")
+    # Retain the full artifact closure since later stages can reuse base models.
+    by_node = {str(ref.get("producer_node") or _producer_node_from_artifact_id(ref["artifact_id"])): ref for ref in base_refs}
+    if len(by_node) != len(base_refs):
+        raise ValueError("ambiguous base artifacts in stacking replay")
+    sources: dict[str, str] = {}
+    for item in layout:
+        reduction = item.get("reduction")
+        for member in reduction["members"] if reduction else [item]:
+            producer, port = member["producer_node"], member["source_port"]
+            if producer not in by_node or sources.setdefault(producer, port) != port:
+                raise ValueError("fitted stacking sources differ from the captured artifact closure")
+
+    grouped = has_selectors or any(item.get("reduction") for item in layout)
+    if not grouped and (len(sources) != len(layout) or set(sources) != by_node.keys()):
+        raise ValueError("fitted stacking sources differ from the captured artifact closure")
+    order = sorted(by_node) if grouped else list(sources)
+    positions = {node: index for index, node in enumerate(order)}
+    base_producers: list[dict[str, Any]] = []
+    for producer in order:
+        ref = by_node[producer]
+        port = sources.get(producer, "oof")
+        entry: dict[str, Any] = {
+            "artifact_id": ref["artifact_id"], "producer_node": producer,
+            "meta_feature_key": f"{producer}.{port}",
+            "column_block": "probability_values" if port == "proba" or producer in probability_producers else "prediction_values",
+        }
+        if ref.get("branch_index") is not None:
+            entry["branch_index"] = int(ref["branch_index"])
+        base_producers.append(entry)
+
+    replay_groups: list[dict[str, Any]] = []
+    for item in layout:
+        reduction = item.get("reduction")
+        members = reduction["members"] if reduction else [item]
+        indices = [positions[member["producer_node"]] for member in members]
+        group: dict[str, Any] = {"key": f"{item['producer_node']}.{item['source_port']}", "members": indices}
+        if reduction:
+            group["aggregate"] = reduction["aggregate"]
+            group["target_names"] = [member["target_names"] for member in members]
+            if reduction["aggregate"] == "weighted_mean":
+                group["weights"] = reduction.get("weights")
+            if all(base_producers[index]["column_block"] == "probability_values" for index in indices):
+                group["proba"] = True
+        if item["column"] is not None:
+            if len(indices) == 1:
+                base_producers[indices[0]].update(column_projection="selected_class", column=item["column"])
+            if grouped:
+                group["column"] = item["column"]
+        if grouped:
+            replay_groups.append(group)
+
+    return {
+        "base_producers": base_producers,
+        **({"reduction_groups": replay_groups} if grouped else {}),
+    }
+
+
 def _stacking_replay_manifest(
     score_set: dict[str, Any] | None, artifact_refs: list[dict[str, Any]],
     selectors: list[dict[str, Any]] | None = None,
@@ -612,13 +675,7 @@ def _stacking_replay_manifest(
                 "schema_version": 1,
                 "producer_node": node,
                 "meta_artifact_id": ref.get("artifact_id"),
-                "base_producers": [{
-                    "artifact_id": by_producer[source][0].get("artifact_id"),
-                    "producer_node": source,
-                    "meta_feature_key": f"{source}.{item['source_port']}",
-                    "column_block": "probability_values" if source in probabilities else "prediction_values",
-                    **({"column_projection": "selected_class", "column": item["column"]} if item["column"] is not None else {}),
-                } for source, item in zip(source_nodes, layout, strict=True)],
+                **_stacking_features(layout, [by_producer[source][0] for source in source_nodes], False, probabilities),
                 "meta_feature_construction": {
                     "kind": "base_prediction_column_stack",
                     "producer_order": "declared_source_order" if node in (source_orders or {}) else "sorted_prediction_input_base_key",
@@ -674,65 +731,12 @@ def _stacking_replay_manifest(
                               "aggregate": "weighted_mean", "weights": weights},
             })
 
-    # The scheduler supplies ordered members, ports and raw weights at REFIT.
-    # Retain the full artifact closure since later stages can reuse base models.
-    by_node = {str(ref.get("producer_node") or _producer_node_from_artifact_id(ref["artifact_id"])): ref for ref in base_refs}
-    if len(by_node) != len(base_refs):
-        raise ValueError("ambiguous base artifacts in stacking replay")
-    sources: dict[str, str] = {}
-    for item in layout or []:
-        reduction = item.get("reduction")
-        for member in reduction["members"] if reduction else [item]:
-            producer, port = member["producer_node"], member["source_port"]
-            if producer not in by_node or sources.setdefault(producer, port) != port:
-                raise ValueError("fitted stacking sources differ from the captured artifact closure")
-
-    grouped = bool(selectors) or any(item.get("reduction") for item in layout or [])
-    if not grouped and (len(sources) != len(layout or []) or set(sources) != by_node.keys()):
-        raise ValueError("fitted stacking sources differ from the captured artifact closure")
-    order = sorted(by_node) if grouped else list(sources)
-    positions = {node: index for index, node in enumerate(order)}
-    base_producers = []
-    for producer in order:
-        ref = by_node[producer]
-        port = sources.get(producer, "oof")
-        entry = {
-            "artifact_id": ref["artifact_id"], "producer_node": producer,
-            "meta_feature_key": f"{producer}.{port}",
-            "column_block": "probability_values" if port == "proba" else "prediction_values",
-        }
-        if ref.get("branch_index") is not None:
-            entry["branch_index"] = int(ref["branch_index"])
-        base_producers.append(entry)
-
-    replay_groups: list[dict[str, Any]] = []
-    for item in layout or []:
-        reduction = item.get("reduction")
-        members = reduction["members"] if reduction else [item]
-        indices = [positions[member["producer_node"]] for member in members]
-        group: dict[str, Any] = {"key": f"{item['producer_node']}.{item['source_port']}", "members": indices}
-        if reduction:
-            group["aggregate"] = reduction["aggregate"]
-            group["target_names"] = [member["target_names"] for member in members]
-            if reduction["aggregate"] == "weighted_mean":
-                group["weights"] = reduction.get("weights")
-            if all(member["source_port"] == "proba" for member in members):
-                group["proba"] = True
-        if item["column"] is not None:
-            if len(indices) == 1:
-                base_producers[indices[0]].update(column_projection="selected_class", column=item["column"])
-            if grouped:
-                group["column"] = item["column"]
-        if grouped:
-            replay_groups.append(group)
-
     return {
         "schema_version": 1,
         "producer_node": target_node,
         "meta_artifact_id": meta_ref.get("artifact_id"),
         "meta_producer_node": str(meta_ref.get("producer_node") or _producer_node_from_artifact_id(meta_ref.get("artifact_id")) or target_node),
-        "base_producers": base_producers,
-        **({"reduction_groups": replay_groups} if grouped else {}),
+        **_stacking_features(layout or [], base_refs, bool(selectors), probability_producers or set()),
         "meta_feature_construction": {
             "kind": "base_prediction_column_stack",
             "producer_order": "declared_source_order" if target_node in (source_orders or {}) else "sorted_prediction_input_base_key",
@@ -823,6 +827,24 @@ def _manifest_header(result: RunResult, predictions: Predictions, score_set: dic
     if transfer_selections:
         manifest["transfer_preprocessing_selection"] = {"artifacts": transfer_selections}
     if stacking_replay is not None:
+        if "stages" in stacking_replay:
+            # Outer estimators can select different members and weights from the
+            # full refit. Keep the paired layout for each captured estimator.
+            by_id = {artifact["artifact_id"]: artifact for artifact in result._dagml_refit_artifacts}
+            for stage in stacking_replay["stages"]:
+                artifact = by_id[stage["meta_artifact_id"]]
+                if "fold_estimators" not in artifact:
+                    continue
+                schemas = artifact.get("fold_stacking_schemas", {})
+                if set(schemas) != set(artifact["fold_estimators"]):
+                    raise ValueError("native stacking fold estimators and fitted feature layouts differ")
+                stage["fold_features"] = {
+                    fold: _stacking_features(
+                        schema, stage["base_producers"], "reduction_groups" in stage,
+                        getattr(result, "_dagml_stacking_probability_producers", set()),
+                    )
+                    for fold, schema in schemas.items()
+                }
         manifest["stacking_replay"] = stacking_replay
     for key in ("relation_replay_manifest", "relation_materialization_manifest", "source_stacking", "stacking_evaluation", "separation_replay", "residual_replay"):
         recorded = [metadata[key] for metadata in getattr(result, "per_dataset", {}).values() if isinstance(metadata.get(key), dict)]

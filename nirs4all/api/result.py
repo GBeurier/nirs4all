@@ -3192,11 +3192,14 @@ class RunResult:
                         for prior_stage, prior_artifact, prior_folds in zip(
                             stages[:stage_index + 1], meta_artifacts[:stage_index + 1], fold_maps[len(base_artifacts):], strict=True,
                         ):
-                            source_specs = prior_stage["base_producers"]
+                            fold_features = prior_stage.get("fold_features", {}).get(fold)
+                            if not isinstance(fold_features, Mapping):
+                                raise ValueError("native multi-stacking fold replay lacks its fitted feature layout")
+                            source_specs = fold_features["base_producers"]
                             fold_stack = _DagmlNativeStackingModel(
                                 [fold_members[str(source["artifact_id"])] for source in source_specs],
                                 _DagmlExportedModel(cast(Mapping[str, Any], prior_folds)[fold], prior_artifact["y_transform"]),
-                                reduction_groups=cast(list[dict[str, Any]] | None, prior_stage.get("reduction_groups")),
+                                reduction_groups=cast(list[dict[str, Any]] | None, fold_features.get("reduction_groups")),
                                 probability_sources=[source["column_block"] == "probability_values" for source in source_specs],
                                 projection_columns=[source.get("column") for source in source_specs],
                             )

@@ -2957,7 +2957,7 @@ def run_meta_model_node(
             if probability_output or dual_probability_output:
                 fold_class_probabilities.append(_meta_probability_block(node_id, "test", task.get("fold_id"), test_ids, fit_estimator, x_test))
         if metadata.get("nirs4all_stack_fold_capture") and fold_label in metadata.get("nirs4all_stack_outer_fold_ids", []):
-            model_store[("stacking_fold_estimator", node_id, variant_label, fold_label)] = fit_estimator
+            model_store[("stacking_fold_estimator", node_id, variant_label, fold_label)] = (fit_estimator, _stacking_schema(task, "oof"))
 
     artifacts: list[dict[str, Any]] = []
     artifact_handles: dict[str, Any] = {}
@@ -2966,11 +2966,13 @@ def run_meta_model_node(
         model_store[artifact_handle] = {"estimator": fit_estimator, "y_transform": None, "target_decoder": resolver.target_decoder()}
         model_store[artifact_handle]["stacking_schema"] = _stacking_schema(task, "oof")
         if metadata.get("nirs4all_stack_fold_capture"):
-            model_store[artifact_handle]["fold_estimators"] = {
+            paired_folds = {
                 key[3]: value for key, value in model_store.items()
                 if isinstance(key, tuple) and len(key) == 4
                 and key[:3] == ("stacking_fold_estimator", node_id, variant_label)
             }
+            model_store[artifact_handle]["fold_estimators"] = {fold: item[0] for fold, item in paired_folds.items()}
+            model_store[artifact_handle]["fold_stacking_schemas"] = {fold: item[1] for fold, item in paired_folds.items()}
         artifact_ref = {"id": artifact_id, "kind": "sklearn_estimator", "controller_id": controller_id, "backend": "joblib"}
         if partial_profile:
             from .multimodal_contracts import emit_late_partial_refit_origin
