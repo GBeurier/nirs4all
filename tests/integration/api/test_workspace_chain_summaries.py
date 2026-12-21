@@ -14,6 +14,7 @@ from sklearn.preprocessing import StandardScaler
 
 import nirs4all
 from nirs4all.pipeline.storage import WorkspaceStore
+from nirs4all.pipeline.storage.target_domain_summary import TargetDomainComparisonError
 
 
 @pytest.fixture
@@ -69,6 +70,12 @@ def test_native_ridge_chain_summary_uses_mean_fold_scores(project):
             assert chain["fold_artifacts"].get("final")
             rows = store.get_chain_predictions(chain_id).to_dicts()
             (final,) = store.get_chain_predictions(chain_id, partition="test", fold_id="final").to_dicts()
+            (ranked,) = store.query_top_aggregated_predictions(metric="rmse").to_dicts()
+            assert store.query_aggregated_predictions(chain_id=chain_id).to_dicts() == [ranked]
+            with pytest.raises(ValueError, match="requires a CV validation score"):
+                store.query_top_aggregated_predictions(metric="rmse", score_scope="final")
+            with pytest.raises(ValueError, match="requires a CV validation score"):
+                store.query_top_aggregated_predictions(metric="rmse", score_column="avg_test_score")
             assert store.get_chain("missing-chain") is None
             assert store.get_chain_predictions("missing-chain").is_empty()
 
@@ -79,6 +86,11 @@ def test_native_ridge_chain_summary_uses_mean_fold_scores(project):
     assert summary["cv_val_score"] == pytest.approx(expected_mean, abs=2e-6)
     pooled, = [r for r in native_rows if (r["partition"], r["fold_id"]) == ("val", "avg")]
     assert pooled["val_score"] == pytest.approx(expected_pooled, abs=2e-6)
+    public_avg, = [row for row in public if (row["partition"], row["fold_id"]) == ("val", "avg")]
+    assert ranked["prediction_basis"] == "oof"
+    assert ranked["avg_val_score"] == summary["cv_val_score"]
+    assert ranked["prediction_id"] == public_avg["id"]
+    assert ranked["point_prediction"] == pooled
     native_final, = [r for r in native_rows if (r["partition"], r["fold_id"]) == ("test", "final")]
     assert summary["final_test_score"] == final["test_score"] == native_final["test_score"]
     assert final["test_score"] == pytest.approx(expected_test, abs=2e-6)
@@ -110,6 +122,15 @@ def test_native_macro_chain_summary_keeps_score_only_validation_row(project):
         with WorkspaceStore.open_readonly(project) as store:
             (summary,) = store.query_chain_summaries(metric="balanced_accuracy").to_dicts()
             chain_id = summary["chain_id"]
+            store.update_chain_summary(chain_id)
+            store.bulk_update_chain_summaries([chain_id])
+            assert store.query_top_chains(metric="balanced_accuracy").to_dicts() == [summary]
+            (ranked,) = store.query_top_aggregated_predictions(metric="balanced_accuracy").to_dicts()
+            assert ranked["avg_val_score"] == summary["cv_val_score"]
+            assert ranked["prediction_basis"] == "macro"
+            assert ranked["point_prediction"] is None and ranked["prediction_id"] is None
+            with pytest.raises(TargetDomainComparisonError, match="aggregate prediction arrays"):
+                store.query_aggregated_predictions(metric="balanced_accuracy")
             chain = store.get_chain(chain_id)
             assert chain is not None and not chain["fold_artifacts"]
             (macro,) = store.get_chain_predictions(chain_id, partition="val", fold_id="macro").to_dicts()
@@ -117,6 +138,8 @@ def test_native_macro_chain_summary_keeps_score_only_validation_row(project):
 
     assert summary["cv_fold_count"] == 3
     assert summary["cv_val_score"] == macro["val_score"] == sdk_macro["val_score"]
+    assert summary["cv_summary_fold_id"] == "macro"
+    assert summary["target_domain_context"] == sdk_macro["result_metadata"]["dagml_projection"]["target_domain_context"]
     assert macro["prediction_id"] == sdk_macro["id"]
     assert macro["n_samples"] in (None, 0)
     assert macro["train_score"] is None and macro["test_score"] is None
@@ -127,6 +150,14 @@ def test_native_macro_chain_summary_keeps_score_only_validation_row(project):
     assert _snapshot(project) == before
     assert not (project / "store.sqlite").exists()
 
+    pipeline[0] = {"y_processing": roles.IntegerKBinsDiscretizer(return_centers=True, n_bins=3, strategy="uniform")}
+    with _run(project, pipeline, data), WorkspaceStore.open_readonly(project) as store:
+        assert store.count_chain_summaries(metric="balanced_accuracy") == 2
+        with pytest.raises(TargetDomainComparisonError, match="Cannot rank results"):
+            store.query_top_chains(metric="balanced_accuracy", n=1)
+        with pytest.raises(TargetDomainComparisonError, match="Cannot rank results"):
+            store.query_top_aggregated_predictions(metric="balanced_accuracy", n=1)
+
 
 def test_native_report_only_variants_keep_separate_chains(project):
     x = np.random.default_rng(41).normal(size=(30, 5))
@@ -135,14 +166,24 @@ def test_native_report_only_variants_keep_separate_chains(project):
     with _run(project, pipeline, (x, y)) as result:
         public_ids = {row["id"] for row in result.predictions.to_dicts()}
         selected = result.best
+    with pytest.warns(UserWarning, match="resubstitution"), _run(project, [Ridge()], (x, y)):
+        pass
     before = _snapshot(project)
     with patch("joblib.load", side_effect=AssertionError("report reader hydrated fitted state")):
         with WorkspaceStore.open_readonly(project) as store:
             summaries = store.query_chain_summaries(metric="rmse").to_dicts()
-            assert len(summaries) == 2
-            assert len({summary["chain_id"] for summary in summaries}) == 2
+            assert store.count_chain_summaries(metric="rmse") == len(summaries) == 3
+            ranked = store.query_top_chains(metric="rmse").to_dicts()
+            assert len(ranked) == len({row["chain_id"] for row in ranked}) == 2
+            assert ranked[0]["cv_val_score"] < ranked[1]["cv_val_score"]
+            assert store.query_top_chains(metric="rmse", offset=1, n=1).to_dicts() == ranked[1:]
+            aggregates = store.query_aggregated_predictions(metric="rmse").to_dicts()
+            assert {row["chain_id"] for row in aggregates} == {row["chain_id"] for row in ranked}
+            assert all(row["prediction_basis"] == "oof" and row["point_prediction"]["sample_ids"] for row in aggregates)
+            with pytest.raises(ValueError, match="requires a validation score"):
+                store.query_top_chains(metric="rmse", score_column="final_train_score")
             seen = set()
-            for summary in summaries:
+            for summary in ranked:
                 chain_id = summary["chain_id"]
                 chain = store.get_chain(chain_id)
                 assert chain is not None and not chain["fold_artifacts"]

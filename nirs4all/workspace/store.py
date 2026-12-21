@@ -2,24 +2,29 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 from collections.abc import Iterator
 from copy import deepcopy
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
+from uuid import uuid4
 
 import numpy as np
 import polars as pl
 
 from nirs4all.core.task_type import matches_task_type
 
-from ._project import require_project
+from ._project import ensure_project, require_project
 
 if TYPE_CHECKING:
     from nirs4all.data.predictions import Predictions
 
 _Filter = str | list[str] | None
 _Key = tuple[str, str, str | None]
+_GROUP = "nirs4all.python.run-group.v1"
+_END = "nirs4all.python.run-end.v1"
 
 
 def _output(value: dict[str, Any]) -> _Key:
@@ -50,13 +55,16 @@ def _page(rows: list[dict[str, Any]], limit: int | None, offset: int) -> pl.Data
 class WorkspaceStore:
     """Inspect linked SDK runs without opening fitted objects or executing controllers."""
 
-    def __init__(self, workspace_path: str | Path, *, read_only: bool = True) -> None:
+    def __init__(self, workspace_path: str | Path, *, read_only: bool = False) -> None:
         from nirs4all_core import open_workspace
 
         self.workspace_path = Path(workspace_path)
         self._read_only = read_only
-        self._workspace_id = require_project(self.workspace_path)["workspace_id"]
+        identity = (require_project if read_only else ensure_project)(self.workspace_path)
+        self._workspace_id = identity["workspace_id"]
         self._project = open_workspace(self.workspace_path)
+        if self._project.workspace_id != self._workspace_id:
+            raise RuntimeError("The workspace identity changed while opening the project")
         self._history: dict[str, tuple[dict[str, Any], dict[str, Any]]] | None = None
         self._summaries: dict[str, dict[_Key, dict[str, Any]]] = {}
 
@@ -71,11 +79,77 @@ class WorkspaceStore:
     def __exit__(self, *_: object) -> None:
         self.close()
 
+    def check_identity(self, workspace_id: str | None, revision: int | None) -> None:
+        """Check optional caller pins against this handle before exposing any records."""
+        if workspace_id is not None and workspace_id != self._workspace_id:
+            raise RuntimeError("workspace_identity_mismatch")
+        if revision is not None and revision != self._project.revision:
+            raise RuntimeError("revision_conflict")
+
     def close(self) -> None:
         """Release the pinned reader and its descriptive score cache."""
         self._project.close()
         self._history = None
         self._summaries.clear()
+
+    def _append(self, profile: str, key: str, payload: dict[str, Any], references: list[dict[str, Any]]) -> None:
+        from nirs4all_core import native_workspace, open_workspace
+
+        if self._project.closed or self._read_only:
+            raise RuntimeError("This workspace handle is closed or read-only")
+        text = json.dumps(payload, sort_keys=True, separators=(",", ":"), allow_nan=False)
+        native_workspace(
+            self.workspace_path, "append_record", profile=profile, record_id=key, payload_json=text, references=references,
+            fingerprint=hashlib.sha256(text.encode()).hexdigest(),
+            expected_workspace_id=self._workspace_id, expected_revision=self._project.revision,
+        )
+        self.close()
+        self._project = open_workspace(self.workspace_path)
+        if self._project.workspace_id != self._workspace_id:
+            self.close()
+            raise RuntimeError("The workspace identity changed after publication")
+
+    def begin_run(self, name: str, config: dict[str, Any], datasets: list[dict[str, Any]]) -> str:
+        """Create a group whose completion is controlled by its caller, independently of child fits."""
+        key = str(uuid4())
+        self._append(_GROUP, key, {
+            "run_id": key, "name": name, "config": config, "datasets": datasets, "status": "running",
+            "created_at": datetime.now(UTC).isoformat(), "completed_at": None, "summary": None, "error": None,
+        }, [])
+        return key
+
+    def running_group(self, run_id: str, *, expected: dict[str, Any] | None = None) -> dict[str, Any]:
+        """Return the immutable start reference of an open parent group."""
+        if expected is not None:
+            self.check_identity(expected["workspace_id"], expected["revision"])
+        entry = next((r for r in self._project.index.get("records", [])
+                      if r["profile"] == _GROUP and r["record_id"] == run_id), None)
+        if not entry or self._project.record(_END, run_id) is not None:
+            raise ValueError("store_run_id must identify an existing running run in the supplied workspace")
+        return {"kind": "record", "profile": _GROUP, "record_id": run_id, "sha256": entry["sha256"]}
+
+    def _finish(self, run_id: str, status: str, summary: dict[str, Any] | None, error: str | None) -> None:
+        parent = self.running_group(run_id)
+        self._append(_END, run_id, {
+            "status": status, "completed_at": datetime.now(UTC).isoformat(), "summary": summary, "error": error,
+        }, [parent])
+
+    def complete_run(self, run_id: str, summary: dict[str, Any]) -> None:
+        """Finish a group once, without rewriting the scientific records."""
+        self._finish(run_id, "completed", summary, None)
+
+    def fail_run(self, run_id: str, error: str) -> None:
+        """Record external group failure. Previously published child evidence remains inspectable."""
+        self._finish(run_id, "failed", None, error)
+
+    def _groups(self) -> dict[str, dict[str, Any]]:
+        catalog = self._project.index
+        if not any(row["profile"] == _GROUP for row in catalog.get("records", [])):
+            return {}
+        groups = {r["record_id"]: json.loads(r["payload_json"]) for r in self._project.records(_GROUP)}
+        for end in self._project.records(_END):
+            groups[end["record_id"]].update(json.loads(end["payload_json"]))
+        return groups
 
     def _runs(self) -> dict[str, tuple[dict[str, Any], dict[str, Any]]]:
         from nirs4all.pipeline.dagml.workspace_record import PROFILE
@@ -94,6 +168,13 @@ class WorkspaceStore:
                 # Core retains the link as a historical receipt on removal.
                 continue
             history[run_id] = (entry, json.loads(record["payload_json"]))
+        profile = "nirs4all.python.studio-lineage.v1"
+        if any(record["profile"] == profile for record in catalog.get("records", [])):
+            from nirs4all.api.studio_lineage import attach_studio_association, studio_run_associations
+
+            associations = studio_run_associations(self._project.records(profile))
+            for run_id, (entry, run) in history.items():
+                attach_studio_association(run_id, entry, run, associations)
         self._history = history
         return history
 
@@ -116,41 +197,48 @@ class WorkspaceStore:
     def get_run(self, run_id: str) -> dict[str, Any] | None:
         """Return the authored recipe and dataset context without opening the model."""
         pair = self._runs().get(run_id)
-        return deepcopy(self._run(*pair)) if pair else None
+        return deepcopy(self._run(*pair)) if pair else self._groups().get(run_id)
 
     def run_detail(self, run_id: str) -> dict[str, Any] | None:
         """Return one run with its pipelines, in the order of the stored recipe."""
-        pair = self._runs().get(run_id)
-        if pair is None:
+        detail = self.get_run(run_id)
+        if detail is None:
             return None
-        entry, run = pair
-        pipelines = [self._pipeline(entry, run, chain) for chain in run["chains"]]
-        return deepcopy({**self._run(entry, run), "pipelines": pipelines, "log_summary": run.get("log_summary", [])})
+        pipelines = [self._pipeline(entry, run, chain) for entry, run, chain in self._chains(run_id=run_id)]
+        return deepcopy({**detail, "pipelines": pipelines, "log_summary": detail.get("log_summary", [])})
 
     def run_runtime(self, run_id: str) -> dict[str, Any] | None:
         """Describe the engine and retained runtime requirements without loading them."""
-        pair = self._runs().get(run_id)
-        if pair is None:
+        if run_id not in self._runs() and run_id not in self._groups():
             return None
-        entry, run = pair
-        runtime = {
+        fields = ("engine", "engine_requested", "engine_diagnostics", "fallback_policy", "runtime_manifest", "native_result_refs")
+        # A group owns the lifecycle. Each child owns its own executable state.
+        rows = [{
+            "pipeline_id": chain["pipeline_id"],
             "engine": run["config"]["engine"], "engine_requested": run["config"].get("engine_requested"),
             "engine_diagnostics": run["provenance"].get("engine_diagnostics"), "fallback_policy": None,
             "runtime_manifest": {"requirements": entry.get("requirements", []), "controllers": entry.get("controllers", {})},
-            "native_result_refs": [{"run_id": run_id, "sha256": entry["sha256"]}],
-        }
+            "native_result_refs": [{"run_id": entry["run_id"], "sha256": entry["sha256"]}],
+        } for entry, run, chain in self._chains(run_id=run_id)]
         return deepcopy({
-            "pipeline_runtime": [{"pipeline_id": chain["pipeline_id"], **runtime} for chain in run["chains"]],
-            "runtime_column_provenance": {key: "core" if value is not None else "absent" for key, value in runtime.items()},
+            "pipeline_runtime": rows,
+            "runtime_column_provenance": {field: "core" if any(row[field] is not None for row in rows) else "absent" for field in fields},
         })
 
     def list_runs(
         self, status: str | None = None, dataset: str | None = None, project_id: str | None = None,
-        limit: int = 100, offset: int = 0,
+        limit: int | None = 100, offset: int = 0,
     ) -> pl.DataFrame:
         """List published SDK runs in reverse chronological order."""
         rows = []
+        for group in self._groups().values():
+            if (not _matches(group["status"], status) or not _matches(group.get("project_id"), project_id)
+                    or (dataset is not None and not any(d.get("name") == dataset for d in group["datasets"]))):
+                continue
+            rows.append({**group, **{key: _json(group[key]) for key in ("config", "datasets", "summary")}})
         for entry, run in self._runs().values():
+            if run.get("parent_run_id"):
+                continue
             if not _matches(run["dataset"]["name"], dataset) or not _matches(run.get("project"), project_id):
                 continue
             row = self._run(entry, run)
@@ -162,7 +250,7 @@ class WorkspaceStore:
         self, *, run_id: _Filter = None, pipeline_id: _Filter = None, chain_id: _Filter = None, dataset_name: _Filter = None,
     ) -> Iterator[tuple[dict[str, Any], dict[str, Any], dict[str, Any]]]:
         for key, (entry, run) in self._runs().items():
-            if not _matches(key, run_id) or not _matches(run["dataset"]["name"], dataset_name):
+            if not (_matches(key, run_id) or _matches(run.get("parent_run_id"), run_id)) or not _matches(run["dataset"]["name"], dataset_name):
                 continue
             for chain in run["chains"]:
                 if _matches(chain["pipeline_id"], pipeline_id) and _matches(chain["chain_id"], chain_id):
@@ -176,10 +264,12 @@ class WorkspaceStore:
         metric = owner["metric"]
         cv, final = owner["cv_scores"], owner["final_scores"]
         return {
-            "run_id": run_id, "pipeline_status": "completed", "dataset_name": run["dataset"]["name"],
+            "run_id": run.get("parent_run_id") or run_id, "native_run_id": run_id,
+            "pipeline_status": "completed", "dataset_name": run["dataset"]["name"],
             "validation_level": entry["validation_level"], "execution_engine": run["config"]["engine"],
             "metric": metric, "task_type": owner["task_type"], "cv_basis": owner["cv_basis"],
             "cv_fold_count": owner["cv_fold_count"], "cv_scores": _json(cv) if cv else None,
+            "cv_summary_fold_id": "macro" if owner["cv_basis"] == "macro" else None,
             "final_scores": _json(final) if final else None,
             **{f"cv_{role}_score": cv.get(role, {}).get(metric) for role in ("train", "val", "test")},
             **{f"final_{role}_score": final.get(role, {}).get(metric) for role in ("train", "test")},
@@ -203,10 +293,132 @@ class WorkspaceStore:
                 rows.append(summary)
         return _frame(rows)
 
+    def count_chain_summaries(
+        self, run_id: _Filter = None, pipeline_id: _Filter = None, chain_id: _Filter = None,
+        dataset_name: _Filter = None, model_class: _Filter = None, metric: str | None = None, task_type: str | None = None,
+    ) -> int:
+        """Count descriptive chain summaries matching the reader's filters."""
+        return self.query_chain_summaries(run_id, pipeline_id, chain_id, dataset_name, model_class, metric, task_type).height
+
+    def query_top_chains(
+        self, metric: str | None = None, n: int = 10, offset: int = 0, score_column: str = "cv_val_score",
+        ascending: bool | None = None, **filters: Any,
+    ) -> pl.DataFrame:
+        """Rank comparable chains on linked validation evidence at the pinned revision."""
+        import dag_ml
+
+        from nirs4all.core.metrics import ranking_ascending
+        from nirs4all.pipeline.storage.target_domain_summary import TargetDomainComparisonError, validate_comparison
+
+        if score_column != "cv_val_score":
+            raise ValueError("Chain ranking requires a validation score (cv_val_score)")
+        if offset < 0 or n < 0:
+            raise ValueError("Page offset and limit must be non-negative")
+        summaries = self.query_chain_summaries(metric=metric, **filters)
+        candidates = [row for row in summaries.iter_rows(named=True)
+                      if row["cv_val_score"] is not None and np.isfinite(row["cv_val_score"])]
+        if not candidates:
+            return summaries.head(0)
+        contexts = {}
+        for row in candidates:
+            context = row["target_domain_context"]
+            if row["cv_summary_fold_id"] == "macro" and (not isinstance(context, str) or not context):
+                raise TargetDomainComparisonError("Stored macro results lack captured target-domain context")
+            contexts[row["chain_id"]] = {"target_domain_context": context} if context is not None else None
+        validate_comparison(contexts)
+        metrics = {row["metric"] for row in candidates}
+        if len(metrics) != 1:
+            raise ValueError("Chain ranking requires one comparable validation metric")
+        if len({row["task_type"] for row in candidates}) != 1:
+            raise ValueError("Chain ranking requires a comparable task type")
+        ranking_metric, = metrics
+        if ascending is None:
+            ascending = ranking_ascending(ranking_metric)
+        ranking = dag_ml.select_candidate(
+            {"id": "select:workspace-chains", "evaluation_scope": "oof", "require_finite": True,
+             "metric": {"name": ranking_metric, "objective": "minimize" if ascending else "maximize"}},
+            [{"candidate_id": row["chain_id"], "metrics": {ranking_metric: row["cv_val_score"]}} for row in candidates],
+        )["ranked_candidates"]
+        rows_by_id = {row["chain_id"]: row for row in candidates}
+        page = [rows_by_id[entry["candidate_id"]] for entry in ranking[offset:offset + n]]
+        return _frame(page) if page else summaries.head(0)
+
+    def _attach_oof_predictions(self, summaries: pl.DataFrame) -> pl.DataFrame:
+        """Attach only the native unweighted validation block for each output."""
+        if summaries.is_empty():
+            return summaries
+        chains = {chain["chain_id"]: chain for _, _, chain in self._chains(chain_id=summaries["chain_id"].to_list())}
+        by_run = {}
+        rows = []
+        points = []
+        for summary in summaries.iter_rows(named=True):
+            run_id = summary["native_run_id"]
+            block = None
+            prediction_id = None
+            basis = "macro" if summary["cv_basis"] == "macro" else None
+            if summary["cv_basis"] == "fold_mean":
+                if run_id not in by_run:
+                    by_run[run_id] = self._blocks(run_id)
+                point = by_run[run_id].get((_output(summary), "val", "avg"))
+                if point is not None and point["arrays_present"]:
+                    report = point["score_links"]["val"]["report"]
+                    if (report["partition"], report["fold_id"], report["level"]) != ("validation", "avg", "sample"):
+                        raise ValueError("Native OOF points require a linked sample-level validation average")
+                    (prediction_id,) = (
+                        item["prediction_id"] for item in chains[summary["chain_id"]]["predictions"]
+                        if item["partition"] == item["native_partition"] == "val" and item["fold_id"] == "avg"
+                    )
+                    block = point
+                    basis = "oof"
+            rows.append({**summary, "avg_val_score": summary["cv_val_score"], "prediction_basis": basis,
+                         "prediction_id": prediction_id})
+            points.append(block)
+        # A Struct column would pad distinct native ScoreSet objects with
+        # synthetic null keys. Preserve the exact nested prediction record.
+        return _frame(rows).with_columns(pl.Series("point_prediction", points, dtype=pl.Object))
+
+    def query_aggregated_predictions(
+        self, run_id: _Filter = None, pipeline_id: _Filter = None, chain_id: _Filter = None,
+        dataset_name: _Filter = None, model_class: _Filter = None, metric: str | None = None, score_scope: str = "cv",
+    ) -> pl.DataFrame:
+        """Read CV summaries and any native OOF point blocks without pooling predictions."""
+        from nirs4all.pipeline.storage.target_domain_summary import TargetDomainComparisonError
+
+        if score_scope != "cv":
+            raise ValueError("Aggregated predictions require the CV validation scope")
+        summaries = self.query_chain_summaries(run_id, pipeline_id, chain_id, dataset_name, model_class, metric)
+        if any(row["cv_basis"] == "macro" for row in summaries.iter_rows(named=True)):
+            raise TargetDomainComparisonError("Cannot aggregate prediction arrays across fitted target domains")
+        if not summaries.is_empty():
+            summaries = summaries.filter(pl.col("cv_basis") != "none")
+        return self._attach_oof_predictions(summaries)
+
+    def query_top_aggregated_predictions(
+        self, metric: str, n: int = 10, offset: int = 0, score_column: str = "avg_val_score",
+        ascending: bool | None = None, score_scope: str = "cv", **filters: Any,
+    ) -> pl.DataFrame:
+        """Rank linked validation summaries and attach the separate native OOF evidence."""
+        if score_scope != "cv" or score_column not in ("avg_val_score", "cv_val_score"):
+            raise ValueError("Aggregated prediction ranking requires a CV validation score")
+        ranked = self.query_top_chains(metric, n, offset, ascending=ascending, **filters)
+        return self._attach_oof_predictions(ranked)
+
+    def update_chain_summary(self, chain_id: str) -> None:
+        """Recompute a descriptive summary from the same pinned evidence."""
+        self.bulk_update_chain_summaries([chain_id])
+
+    def bulk_update_chain_summaries(self, chain_ids: list[str]) -> None:
+        """Rebuild the in-memory summaries for the affected native runs."""
+        chains = list(self._chains(chain_id=chain_ids))
+        for run_id in {entry["run_id"] for entry, _, _ in chains}:
+            self._summaries.pop(run_id, None)
+        for entry, run, chain in chains:
+            self._summary(entry, run, chain)
+
     def _pipeline(self, entry: dict[str, Any], run: dict[str, Any], chain: dict[str, Any]) -> dict[str, Any]:
         summary = self._summary(entry, run, chain)
         return {
-            "pipeline_id": chain["pipeline_id"], "run_id": entry["run_id"], "name": chain["config_name"],
+            "pipeline_id": chain["pipeline_id"], "run_id": run.get("parent_run_id") or entry["run_id"], "name": chain["config_name"],
             "dataset_name": run["dataset"]["name"], "dataset_hash": run["dataset"]["hash"],
             "status": "completed", "engine": run["config"]["engine"], "metric": summary["metric"],
             "best_val": summary["cv_val_score"], "best_test": summary["final_test_score"],
@@ -221,6 +433,12 @@ class WorkspaceStore:
         for entry, run, chain in self._chains(pipeline_id=pipeline_id):
             return deepcopy(self._pipeline(entry, run, chain))
         return None
+
+    def get_pipeline_log(self, pipeline_id: str) -> pl.DataFrame:
+        """Return recorded events only. Publication does not imply a training log."""
+        for _, _, chain in self._chains(pipeline_id=pipeline_id):
+            return _frame(chain.get("logs", []))
+        raise ValueError("Pipeline not found")
 
     def list_pipelines(self, run_id: str | None = None, dataset_name: str | None = None) -> pl.DataFrame:
         """List SDK configurations by run or dataset."""
@@ -246,6 +464,51 @@ class WorkspaceStore:
             return {**summary, "fold_artifacts": artifacts,
                     "shared_artifacts": {}, "best_params": deepcopy(chain.get("best_params"))}
         return None
+
+    def _validate_chain_export(self, chain_id: str) -> str:
+        """Return the retained host artifact digest for this exact chain."""
+        chain = self.get_chain(chain_id)
+        if chain is None:
+            raise KeyError(f"Chain not found: {chain_id}")
+        digest = chain["fold_artifacts"].get("final")
+        if digest is None:
+            raise ValueError(f"Chain has no retained Python host REFIT: {chain_id}")
+        return str(digest)
+
+    def export_chain(
+        self,
+        chain_id: str,
+        output_path: str | Path,
+        format: str = "n4a",
+        relation_replay_manifest: Any | None = None,
+    ) -> Path:
+        """Copy the verified retained host archive from a pinned experiment.
+
+        This operation does not load fitted state or check its executability in
+        the current installation. The existing replay closure stays intact.
+        """
+        from tempfile import TemporaryDirectory
+
+        from nirs4all_core import native_workspace
+
+        from nirs4all.pipeline.dagml.general_archive import copy_general_archive
+
+        if format == "n4a.py":
+            raise NotImplementedError("Retained Python host REFITs export as n4a archives")
+        if format != "n4a":
+            raise ValueError(f"Unsupported bundle format: {format}")
+        if relation_replay_manifest is not None:
+            raise NotImplementedError("Retained Python host REFIT exports preserve their original replay closure")
+        digest = self._validate_chain_export(chain_id)
+        entry, _ = self._runs()[chain_id]
+        with TemporaryDirectory(prefix="n4a-chain-export-") as directory:
+            experiment = Path(directory) / "experiment"
+            native_workspace(
+                self.workspace_path, "export_run", read_only=True, run_id=chain_id,
+                expected_workspace_id=self._workspace_id, expected_revision=self._project.revision,
+                experiment_sha256=entry["sha256"], destination=str(experiment),
+            )
+            return copy_general_archive(experiment / "host_state", output_path, expected_fingerprint=f"sha256:{digest}")
 
     def _blocks(self, run_id: str) -> dict[tuple[_Key, str, str], dict[str, Any]]:
         blocks = {}
@@ -289,7 +552,8 @@ class WorkspaceStore:
                     scores = {**scores, "val": scores["test"]}
                     val = block.get("test_score")
                 row = {
-                    "run_id": current, "pipeline_id": chain["pipeline_id"], "chain_id": chain["chain_id"],
+                    "run_id": run.get("parent_run_id") or current, "native_run_id": current,
+                    "pipeline_id": chain["pipeline_id"], "chain_id": chain["chain_id"],
                     "dataset_name": block["dataset"], "prediction_id": item["prediction_id"],
                     "created_at": item["created_at"], "step_idx": item["step_idx"], "partition": role,
                     "native_partition": native_role, "validation_alias": "test" if alias else None,
@@ -316,10 +580,18 @@ class WorkspaceStore:
                     }
                     if alias:
                         row["result_metadata"]["evaluation"] = run["provenance"].get("evaluation")
+                    if "aggregate_view" in item:
+                        row["aggregate_view"] = item["aggregate_view"], run["dataset"]
                 if load_arrays:
                     row.update({name: _restore_array(block[name], block[name + "_shape"]) for name in ("y_true", "y_pred", "y_proba")})
                     row.update(sample_indices=np.asarray(block["sample_indices"]), sample_metadata={"physical_sample_id": block["sample_ids"]},
                                weights=np.asarray(block["weights"]) if block["weights"] else None)
+                    if presentation and block["sample_ids"]:
+                        for column, labels in run.get("observation_groups", {}).items():
+                            destination = row["sample_metadata"]
+                            if column in destination:
+                                destination = projection.setdefault("group_labels", {})
+                            destination[column] = [labels[key] for key in block["sample_ids"]]
                 yield row
 
     def get_chain_predictions(self, chain_id: str, partition: str | None = None, fold_id: str | None = None) -> pl.DataFrame:
@@ -345,6 +617,7 @@ class WorkspaceStore:
         """Read one identified measurement with optional native-shaped arrays."""
         row = next(self._predictions(prediction_id=prediction_id, load_arrays=load_arrays, presentation=True), None)
         if row is not None:
+            row.pop("aggregate_view", None)
             for key in ("scores", "best_params"):
                 if row[key] is not None:
                     row[key] = json.loads(row[key])
@@ -352,6 +625,7 @@ class WorkspaceStore:
 
     def load_predictions(self, target: Predictions, dataset_name: str | None, load_arrays: bool) -> None:
         """Restore the public Python presentation from each native block exactly once."""
+        views = []
         for row in self._predictions(dataset_name=dataset_name, load_arrays=load_arrays, presentation=True):
             target.add_prediction(
                 dataset_name=row["dataset_name"], config_name=row["config_name"], pipeline_uid=row["pipeline_id"],
@@ -370,5 +644,19 @@ class WorkspaceStore:
                 id=row["prediction_id"], prediction_id=row["prediction_id"], created_at=row["created_at"],
                 chain_id=row["chain_id"], pipeline_id=row["pipeline_id"], workspace_path=str(self.workspace_path),
             )
+            if "aggregate_view" in row:
+                views.append((target._buffer[-1], *row["aggregate_view"]))
+        for source, view, dataset in views:
+            from nirs4all.pipeline.dagml.run_paths import _add_explicit_aggregate_twin
+
+            _add_explicit_aggregate_twin(target, source, dataset["aggregate"], dataset["aggregate_method"] or "mean",
+                                          dataset["aggregate_exclude_outliers"])
+            derived = target._buffer[-1]
+            derived.update(id=view["id"], prediction_id=view["id"], created_at=view["created_at"],
+                           chain_id=source["chain_id"], pipeline_id=source["pipeline_id"], workspace_path=str(self.workspace_path))
+            if not load_arrays:
+                role = derived["partition"]
+                derived.update(n_samples=view["n_samples"], scores=view["scores"])
+                derived[role + "_score"] = view["scores"][role].get(derived["metric"])
         contexts = [run["dataset"] for _, run in self._runs().values() if _matches(run["dataset"]["name"], dataset_name)]
         target._restore_dataset_contexts(contexts)
