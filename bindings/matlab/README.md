@@ -261,6 +261,14 @@ Core project's identity and catalog revision. `workspace.runs()` lists
 native run IDs and `workspace.predictions(runId)` reads native prediction
 blocks with their sample IDs. Reopen after a writer changes the catalog.
 
+`workspace.record(profile, recordId)` reads one Core-verified host record and
+returns `[]` when the key is absent. `workspace.records(profile, offset, limit)`
+reads the same records in descending revision order. Omit the offset to start
+at zero and omit the limit (or pass `[]`) to read the remaining records.
+`payload_json` preserves the original UTF-8 JSON text, including integer
+spellings beyond the host's numeric precision. The profile owner interprets
+and validates the payload.
+
 For a run with fitted Methods state, set `N4M_LIBRARY_PATH` to the matching
 library, capture `session = workspace.session(runId)`, and call
 `session.predict(X, sampleIds)` on a numeric matrix with explicit sample IDs

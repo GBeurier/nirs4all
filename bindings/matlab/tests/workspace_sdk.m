@@ -6,8 +6,32 @@ mkdir(root);
 cleanup = onCleanup(@() rmdir(root, 's')); %#ok<NASGU>
 project = fullfile(root, 'project');
 createProject(project, fixture);
+recordId = ['caf' native2unicode(uint8([195, 169]), 'UTF-8') '.1'];
+payload = ['{"number":987654321098765432109876543210, "label":"' recordId '"}'];
+runRef = appendRecords(project, recordId, payload);
 
 workspace = nirs4all.openWorkspace(project);
+record = workspace.record('test.records.v1', recordId);
+assert(strcmp(record.record_id, recordId) && strcmp(record.payload_json, payload));
+assert(strcmp(record.fingerprint, 'fixture-fingerprint'));
+assert(strcmp(record.references.kind, 'run') && strcmp(record.references.run_id, runRef.run_id));
+assert(strcmp(record.references.sha256, runRef.sha256));
+page = workspace.records('test.records.v1');
+if ~iscell(page), page = num2cell(page); end
+assert(isequal(cellfun(@(item) item.record_id, page(:), 'UniformOutput', false), ...
+    {'third'; 'second'; recordId}));
+assert(isequaln(page{3}, record));
+second = workspace.records('test.records.v1', 1, 1);
+if iscell(second), second = second{1}; end
+assert(isequaln(second, page{2}));
+assert(numel(workspace.records('test.records.v1', 1)) == 2);
+assert(isempty(workspace.records('test.records.v1', 0, 0)));
+assert(isempty(workspace.records('test.records.v1', 10)));
+assert(isempty(workspace.records('test.absent.v1')));
+assert(isempty(workspace.record('test.records.v1', 'missing')));
+otherRecord = workspace.record('test.other.v1', recordId);
+assert(strcmp(otherRecord.payload_json, '{}'));
+
 runs = workspace.runs(); run = runs(1).run_id;
 rows = workspace.predictions(run); assert(numel(rows) == 5);
 expected = jsondecode(fileread(fullfile(fixture, 'result_view.json')));
@@ -32,6 +56,7 @@ destination = fullfile(root, [label ' imported']);
 assert(strcmp(workspace.export(archive), archive));
 imported = nirs4all.importWorkspace(archive, destination);
 assert(isequaln(imported.predictions(run), rows));
+assert(isequaln(imported.record('test.records.v1', recordId), record));
 importedSession = imported.session(run);
 replayed = importedSession.predict(data.x, data.sample_ids);
 assert(isequal(replayed.y_pred, predicted.y_pred));
@@ -42,22 +67,46 @@ nirs4all.nativeWorkspace(destination, 'remove_run', struct('workspace_id', impor
     'run_id', run, 'expected_revision', imported.revision));
 assertRefusal(@() imported.runs(), 'revision_conflict');
 assertRefusal(@() importedSession.predict(data.x, data.sample_ids), 'revision_conflict');
+assertRefusal(@() imported.record('test.records.v1', recordId), 'revision_conflict');
+assertRefusal(@() imported.records('test.records.v1'), 'revision_conflict');
 imported.close();
 
 movefile(project, fullfile(root, 'original'));
 createProject(project, fixture);
+appendRecords(project, recordId, payload);
 foreign = nirs4all.openWorkspace(project);
 assert(foreign.revision == workspace.revision);
 assert(~strcmp(foreign.workspaceId, workspace.workspaceId));
 foreign.close();
 blocked = fullfile(root, 'foreign.n4w');
 assertRefusal(@() workspace.export(blocked), 'workspace_identity_mismatch');
+assertRefusal(@() workspace.record('test.records.v1', recordId), 'workspace_identity_mismatch');
+assertRefusal(@() workspace.records('test.records.v1'), 'workspace_identity_mismatch');
 assert(exist(blocked, 'file') ~= 2);
 
 workspace.close(); assert(session.closed);
 assertRefusal(@() workspace.predictions(run), 'Workspace is closed');
+assertRefusal(@() workspace.record('test.records.v1', recordId), 'Workspace is closed');
+assertRefusal(@() workspace.records('test.records.v1'), 'Workspace is closed');
 assertRefusal(@() session.predict(data.x, data.sample_ids), 'Workspace session is closed');
-disp('PASS Core workspace Octave query, replay, pack, unpack, pinning and lifecycle');
+disp('PASS Core workspace Octave records, query, replay, pack, unpack, pinning and lifecycle');
+end
+
+function runRef = appendRecords(project, recordId, payload)
+catalog = nirs4all.nativeWorkspace(project, 'list', struct(), 'readOnly', true);
+runRef = catalog.result.runs(1);
+reference = struct('kind', 'run', 'run_id', runRef.run_id, 'sha256', runRef.sha256);
+appendRecord(project, 'test.records.v1', recordId, payload, reference);
+appendRecord(project, 'test.records.v1', 'second', '{}');
+appendRecord(project, 'test.other.v1', recordId, '{}');
+appendRecord(project, 'test.records.v1', 'third', '{}');
+end
+
+function appendRecord(project, profile, recordId, payload, reference)
+fields = struct('profile', profile, 'record_id', recordId, ...
+    'fingerprint', 'fixture-fingerprint', 'payload_json', payload);
+if nargin >= 5, fields.references = {reference}; end
+nirs4all.nativeWorkspace(project, 'append_record', fields);
 end
 
 function createProject(project, fixture)
