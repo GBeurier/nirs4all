@@ -1439,7 +1439,29 @@ class TestCLIWorkspaceValidation:
 
     def test_workspace_init_new_dir_succeeds(self, tmp_path):
         """Test that init in an existing parent directory succeeds."""
+        from nirs4all_core import native_workspace
+
         workspace_path = tmp_path / "new_workspace"
         exit_code = invoke_cli(["workspace", "init", str(workspace_path)])
         assert exit_code == 0
         assert workspace_path.exists()
+        assert (workspace_path / "catalog.sqlite").is_file()
+        assert not (workspace_path / "store.sqlite").exists()
+        first = native_workspace(workspace_path, "identity", read_only=True)
+        assert first["revision"] == 0
+        assert invoke_cli(["workspace", "init", str(workspace_path)]) == 0
+        assert native_workspace(workspace_path, "identity", read_only=True) == first
+
+    def test_workspace_init_preserves_unrelated_files_and_refuses_old_stores(self, tmp_path):
+        note = tmp_path / "notes"
+        note.write_bytes(b"keep")
+        previous = tmp_path / "old"
+        previous.mkdir()
+        marker = previous / "store.sqlite"
+        marker.write_bytes(b"old")
+        assert invoke_cli(["workspace", "init", str(previous)]) == 1
+        assert list(previous.iterdir()) == [marker]
+        assert marker.read_bytes() == b"old"
+        assert invoke_cli(["workspace", "init", str(tmp_path)]) == 0
+        assert note.read_bytes() == b"keep"
+        assert (tmp_path / "catalog.sqlite").is_file()

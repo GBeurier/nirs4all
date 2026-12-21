@@ -87,16 +87,22 @@ def test_readonly_missing_workspace_is_not_created(tmp_path):
 @pytest.mark.parametrize("exists", [False, True])
 def test_public_result_lookup_does_not_initialize_storage(tmp_path, monkeypatch, loader_name, message, exists):
     import nirs4all
-    import nirs4all.pipeline.storage.workspace_store as module
+    import nirs4all_core
 
     path = tmp_path / "workspace"
     if exists:
-        with WorkspaceStore(path):
-            pass
-        (path / "artifacts").rmdir()
-        monkeypatch.setattr(module, "create_schema", lambda *args: pytest.fail("reader opened a writer"))
+        nirs4all_core.native_workspace(path, "create", project_id="read-only")
+    original = nirs4all_core.native_workspace
+
+    def checked(root, operation, **kwargs):
+        assert kwargs["read_only"] is True, "reader opened a writer"
+        return original(root, operation, **kwargs)
+
+    before = {p.name: p.read_bytes() for p in path.rglob("*") if p.is_file()}
+    monkeypatch.setattr(nirs4all_core, "native_workspace", checked)
     load = getattr(nirs4all, loader_name)
     with pytest.raises(KeyError, match=f"{message} not found: unknown"):
         load(path, "unknown")
     assert path.exists() == exists
     assert not (path / "artifacts").exists()
+    assert before == {p.name: p.read_bytes() for p in path.rglob("*") if p.is_file()}

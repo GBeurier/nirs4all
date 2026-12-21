@@ -32,7 +32,7 @@ def _validate_workspace_exists(workspace_path: Path) -> None:
 
 def workspace_init(args):
     """Initialize a new workspace."""
-    from nirs4all.pipeline.storage.workspace_store import WorkspaceStore
+    from nirs4all.workspace._project import ensure_project
 
     workspace_path = Path(args.path)
 
@@ -44,9 +44,7 @@ def workspace_init(args):
         logger.error(f"Path exists and is a file, not a directory: {workspace_path}")
         sys.exit(1)
 
-    # WorkspaceStore creates the SQLite database and workspace directories
-    store = WorkspaceStore(workspace_path)
-    store.close()
+    ensure_project(workspace_path)
 
     # Also create standard directories
     (workspace_path / "exports").mkdir(parents=True, exist_ok=True)
@@ -54,7 +52,7 @@ def workspace_init(args):
 
     logger.success(f"Workspace initialized at: {workspace_path}")
     logger.info("  Created:")
-    logger.info("    - store.sqlite (workspace database)")
+    logger.info("    - catalog.sqlite and objects/ (Core project)")
     logger.info("    - exports/")
     logger.info("    - library/")
 
@@ -293,34 +291,10 @@ def _predict_result_payload(result) -> dict:
     }
 
 
-def _history_workspace(path: str) -> Path:
-    from nirs4all.workspace.compat import is_native_project
-
-    workspace = Path(path)
-    if not is_native_project(workspace):
-        _validate_workspace_exists(workspace)
-    return workspace
-
-
 def _list_workspace_history(args, kind: ResultKind) -> list[dict]:
-    from nirs4all.workspace.compat import is_native_project
+    from nirs4all.workspace._results import list_result_rows
 
-    workspace = Path(args.workspace)
-    if is_native_project(workspace):
-        from nirs4all.workspace._results import list_result_rows
-
-        return list_result_rows(workspace, kind, limit=args.limit, offset=args.offset)
-
-    from nirs4all.pipeline.storage.workspace_store import WorkspaceStore
-
-    _validate_workspace_exists(workspace)
-    with WorkspaceStore.open_readonly(workspace) as store:
-        list_results = {
-            "tuning": store.list_tuning_results,
-            "conformal": store.list_conformal_results,
-            "robustness": store.list_robustness_results,
-        }[kind]
-        return list_results(limit=args.limit, offset=args.offset).to_dicts()
+    return list_result_rows(Path(args.workspace), kind, limit=args.limit, offset=args.offset)
 
 
 def _write_history_json(payload: str, output: str | None) -> None:
@@ -358,7 +332,7 @@ def workspace_tuning_show(args):
 
     from nirs4all import load_workspace_tuning_result
 
-    result = load_workspace_tuning_result(_history_workspace(args.workspace), args.id)
+    result = load_workspace_tuning_result(Path(args.workspace), args.id)
     payload = result.to_dict()
     if args.json:
         _print_json(payload)
@@ -380,7 +354,7 @@ def workspace_tuning_export(args):
 
     from nirs4all import load_workspace_tuning_result
 
-    result = load_workspace_tuning_result(_history_workspace(args.workspace), args.id)
+    result = load_workspace_tuning_result(Path(args.workspace), args.id)
 
     output_format = str(args.format)
     if output_format == "json":
@@ -417,7 +391,7 @@ def workspace_conformal_show(args):
 
     from nirs4all import load_workspace_calibrated_result
 
-    result = load_workspace_calibrated_result(_history_workspace(args.workspace), args.id)
+    result = load_workspace_calibrated_result(Path(args.workspace), args.id)
     if args.as_predict_result:
         prediction = result.to_predict_result()
         payload = _predict_result_payload(prediction)
@@ -455,7 +429,7 @@ def workspace_conformal_export(args):
 
     from nirs4all import load_workspace_calibrated_result
 
-    result = load_workspace_calibrated_result(_history_workspace(args.workspace), args.id)
+    result = load_workspace_calibrated_result(Path(args.workspace), args.id)
     _write_history_json(result.to_json(indent=None if args.compact else args.indent), args.output)
 
 
@@ -469,7 +443,7 @@ def workspace_conformal_predict(args):
     if len(y_pred) != len(sample_ids):
         raise ValueError("--y-pred and --sample-ids must contain the same number of values")
 
-    calibrated = nirs4all.load_workspace_calibrated_result(_history_workspace(args.workspace), args.id)
+    calibrated = nirs4all.load_workspace_calibrated_result(Path(args.workspace), args.id)
     result = nirs4all.predict_calibrated(
         calibrated,
         y_pred=y_pred,
@@ -513,7 +487,7 @@ def workspace_robustness_show(args):
 
     from nirs4all import load_workspace_robustness_report
 
-    report = load_workspace_robustness_report(_history_workspace(args.workspace), args.id)
+    report = load_workspace_robustness_report(Path(args.workspace), args.id)
     payload = report.to_dict()
     if args.json:
         _print_json(payload)
@@ -531,7 +505,7 @@ def workspace_robustness_export(args):
 
     from nirs4all import load_workspace_robustness_report
 
-    report = load_workspace_robustness_report(_history_workspace(args.workspace), args.id)
+    report = load_workspace_robustness_report(Path(args.workspace), args.id)
 
     output_format = str(args.format)
     if output_format == "json":
