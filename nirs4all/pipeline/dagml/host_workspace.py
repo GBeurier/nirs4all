@@ -272,6 +272,8 @@ def check_host_pipeline(pipeline: Any) -> set[str]:
         else:
             for body in bodies:
                 for member in body:
+                    if member is None:
+                        continue
                     check_component(member, model=isinstance(member, BaseEstimator) and (is_regressor(member) or is_classifier(member)))
     return providers
 

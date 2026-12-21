@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 from datetime import UTC, datetime
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
 import numpy as np
@@ -13,16 +13,25 @@ import numpy as np
 from nirs4all.api.result import RunResult
 from nirs4all.pipeline.config.component_serialization import serialize_component
 
+if TYPE_CHECKING:
+    from .tuning_contracts import TuningResult
+
 PROFILE = "nirs4all.python.run.v1"
 
 
 def describe_run(
     result: RunResult, pipeline: Any, dataset: Any, *, name: str, project: str | None,
-    report_naming: str, parent_run_id: str | None, random_state: int | None,
+    report_naming: str, parent_run_id: str | None, random_state: int | None, tuning: TuningResult | None = None,
 ) -> dict[str, Any]:
     """Keep authored steps and the original evaluation scope without embedding samples."""
     data = result.predictions
     metadata, = result.per_dataset.values()
+    provenance = {key: metadata[key] for key in (
+        "execution_profile", "evaluation", "execution_lane", "refit_enabled", "fold_file_holdout", "output_role",
+        "relation_replay_manifest", "relation_materialization_manifest", "retrain_lineage", "tuning_profile", "target_missing",
+    ) if key in metadata}
+    if tuning is not None:
+        provenance["tuning"] = tuning.to_dict()
     return {
         "name": name, "project": project, "parent_run_id": parent_run_id,
         "created_at": datetime.now(UTC).isoformat(),
@@ -31,10 +40,7 @@ def describe_run(
         "dataset": {"name": dataset.name, "hash": dataset.content_hash(),
                     "repetition": data.repetition_column, "aggregate": data.aggregate_column,
                     "aggregate_method": data.aggregate_method, "aggregate_exclude_outliers": data.aggregate_exclude_outliers},
-        "provenance": {key: metadata[key] for key in (
-            "execution_profile", "evaluation", "execution_lane", "refit_enabled", "fold_file_holdout", "output_role",
-            "relation_replay_manifest", "relation_materialization_manifest", "retrain_lineage", "tuning_profile", "target_missing",
-        ) if key in metadata},
+        "provenance": provenance,
     }
 
 

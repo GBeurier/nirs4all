@@ -5,8 +5,8 @@ from __future__ import annotations
 import copy
 import importlib
 import json
-from dataclasses import replace
-from typing import Any, cast
+from dataclasses import dataclass, replace
+from typing import TYPE_CHECKING, Any, cast
 
 import numpy as np
 from sklearn.base import clone
@@ -29,6 +29,48 @@ from .resolver import MaterializationResolver
 from .steps import _split_pipeline
 from .training_controls import validate_cv_weight_transfer_graph, validate_training_control_declarations
 from .tuning_contracts import SUPPORTED_TUNING_KEYS, TrialResult, TuningResult, normalize_parameter_path, parse_tuning_spec, tcv1_sha256
+
+if TYPE_CHECKING:
+    from nirs4all.api.result import RunResult
+
+
+@dataclass(frozen=True)
+class CompletedMultimodalTuning:
+    """Search outcome for the selected training request, before publication."""
+
+    tuning: TuningResult
+    evidence: dict[str, Any]
+    terminal_producer: str | None
+    methods_request: dict[str, Any] | None
+
+    def selected_result(self, result: RunResult) -> RunResult:
+        """Resolve the authored ensemble by producer identity when applicable."""
+        if self.terminal_producer is None:
+            return result
+        from .named_stacking import NamedStackingResult
+
+        if not isinstance(result, NamedStackingResult):
+            raise RuntimeError("Multimodal ensemble tuning returned a different result profile")
+        selected, = (
+            view for view in result.runs
+            if any(item.get("producer_node") == self.terminal_producer for item in view.per_dataset.values())
+        )
+        return selected
+
+    def attach(self, result: RunResult) -> None:
+        """Attach evidence to the run and its selected REFIT transport envelope."""
+        selected = self.selected_result(result)
+        if self.methods_request is not None:
+            from .methods_multimodal import MethodsMultimodalRunResult
+
+            if not isinstance(selected, MethodsMultimodalRunResult):
+                raise RuntimeError("Methods multimodal selected training returned a different result profile")
+            selected.methods_multimodal_tuning_evidence = self.evidence
+            selected.methods_multimodal_search_request = self.methods_request
+        result._tuning_result = selected._tuning_result = self.tuning
+        for artifact in selected._dagml_refit_artifacts:
+            # REFIT already sealed the estimator. This is transport evidence.
+            artifact["multimodal_tuning_evidence"] = self.evidence
 
 
 class MultimodalTuningStopped(RuntimeError):
@@ -368,24 +410,15 @@ def run_multimodal_tuning(pipeline: Any, cohort: Any, tuning: Any, *, run_option
         raise RuntimeError("multimodal search produced no successful candidate")
     # Reuse the existing native CV/refit execution path for the selected recipe.
     # Selection has already completed; held-out test targets never reach HPO.
-    from nirs4all.api.result import RunResult
-    from nirs4all.api.run import run
+    from .errors import DagMlUnavailable, DagMlUnsupported
+    from .public_batch import run_dagml_public
+    from .rt import RtError
 
     if recipe is None:
         selected = clone(model).set_params(**{key.replace(".", "__"): value for key, value in evidence["selected_params"].items()})
         selected_pipeline = [splitter, {"model": selected, **copy.deepcopy(model_controls)}]
     else:
         selected_pipeline = recipe.selected_pipeline(evidence["selected_params"])
-    # A completed-checkpoint replay performs no trial callbacks. Give final
-    # training the same RNG start regardless of how many trials ran this time.
-    init_global_random_state(operator_seed)
-    result = cast(RunResult, run(selected_pipeline, cohort, engine="dag-ml", **run_options))
-    if recipe is not None:
-        from .named_stacking import NamedStackingResult
-
-        # The objective selects an ensemble. A base producer's better score must
-        # never silently change which fitted predictor export()/best refer to.
-        result = next(view for view in cast(NamedStackingResult, result).runs if any(item.get("producer_node") == target for item in view.per_dataset.values()))
     records = evidence["checkpoint"]["trials"]
     trials = []
     for record in records:
@@ -396,17 +429,28 @@ def run_multimodal_tuning(pipeline: Any, cohort: Any, tuning: Any, *, run_option
                                   value=item["score"] if complete else None, state=state,
                                   diagnostics={"engine": "dag-ml", "test_used": False}))
     winner = next(item for item in evidence["trials"] if item["trial_index"] == evidence["selected_trial_index"])
-    result._tuning_result = TuningResult(tuning=spec, best_params=evidence["selected_params"],
-                                        best_value=winner["score"], trials=tuple(trials), optimizer="n4m")
-    if methods_backend:
-        from .methods_multimodal import MethodsMultimodalRunResult
-
-        if not isinstance(result, MethodsMultimodalRunResult):
-            raise RuntimeError("Methods multimodal selected training returned a different result profile")
-        result.methods_multimodal_tuning_evidence = copy.deepcopy(evidence)
-        result.methods_multimodal_search_request = copy.deepcopy({"dsl": dsl, "envelope": envelope, "controller_manifests": manifests, "request": request})
-    for artifact in result._dagml_refit_artifacts:
-        # Native REFIT already sealed the estimator's learned state. Search
-        # evidence belongs to its transport envelope, not to that signed state.
-        artifact["multimodal_tuning_evidence"] = copy.deepcopy(evidence)
-    return result
+    completed = CompletedMultimodalTuning(
+        tuning=TuningResult(tuning=spec, best_params=evidence["selected_params"],
+                            best_value=winner["score"], trials=tuple(trials), optimizer="n4m"),
+        evidence=evidence,
+        terminal_producer=target if recipe is not None else None,
+        methods_request=(
+            {"dsl": dsl, "envelope": envelope, "controller_manifests": manifests, "request": request}
+            if methods_backend else None
+        ),
+    )
+    runner_kwargs = dict(run_options)
+    options = {key: runner_kwargs.pop(key) for key in (
+        "name", "verbose", "save_artifacts", "save_charts", "plots_visible", "random_state",
+        "refit", "cache", "project", "report_naming", "results_path",
+    ) if key in runner_kwargs}
+    # Checkpoint replay makes no trial callbacks. Start selected training from
+    # the same RNG state regardless of how many trials ran this time.
+    init_global_random_state(operator_seed)
+    try:
+        result = run_dagml_public(
+            selected_pipeline, cohort, runner_kwargs=runner_kwargs, _multimodal_tuning=completed, **options,
+        )
+    except (DagMlUnavailable, DagMlUnsupported, NotImplementedError) as exc:
+        raise RtError.from_dagml_error(exc, verb="run") from exc
+    return completed.selected_result(result)

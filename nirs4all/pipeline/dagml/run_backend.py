@@ -112,6 +112,7 @@ if TYPE_CHECKING:
     from nirs4all.pipeline.config.pipeline_config import PipelineConfigs
 
     from .independent_outputs import Output
+    from .multimodal_tuning import CompletedMultimodalTuning
 
 
 def _default_dagml_cli() -> Path:
@@ -357,6 +358,7 @@ def run_via_dagml(
     report_naming: str = "nirs",
     resolved_config_name: str | None = None,
     output: Output | None = None,
+    _multimodal_tuning: CompletedMultimodalTuning | None = None,
 ) -> RunResult:
     """Execute a general pipeline and project its scored results.
 
@@ -665,6 +667,8 @@ def run_via_dagml(
             )
             for metadata in result.per_dataset.values():
                 metadata["chart_reports"] = chart_paths
+        if _multimodal_tuning is not None:
+            _multimodal_tuning.attach(result)
         # A caller-requested standalone result is independent of the project.
         if native_results_enabled(results_path):
             result._dagml_results_dir = write_native_results(result, result._dagml_score_set, results_path)
@@ -678,7 +682,8 @@ def run_via_dagml(
 
                 publisher = publish if retain_state else publish_report
                 header = describe_run(result, pipeline, spectro, name=name, project=project, report_naming=report_naming,
-                                      parent_run_id=parent_run_id, random_state=random_state)
+                                      parent_run_id=parent_run_id, random_state=random_state,
+                                      tuning=_multimodal_tuning.tuning if _multimodal_tuning is not None else None)
                 publisher(workspace_path, native_inventory, result, header)
                 if parent_run_id is not None:
                     for metadata in result.per_dataset.values():
