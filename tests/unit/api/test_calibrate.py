@@ -5,11 +5,11 @@ from __future__ import annotations
 import importlib
 import json
 import math
-import sqlite3
 import zipfile
 
 import numpy as np
 import pytest
+from nirs4all_core import native_workspace
 
 import nirs4all
 from nirs4all.api.calibrate import Nirs4AllCalibrationNotImplementedError
@@ -1481,7 +1481,14 @@ def test_public_calibrate_can_persist_and_reload_workspace_result(tmp_path) -> N
     restored_by_fingerprint = nirs4all.load_workspace_calibrated_result(workspace, result.fingerprint)
     restored_prediction = nirs4all.load_workspace_calibrated_predict_result(workspace, "calib-main")
 
-    assert (workspace / "store.sqlite").is_file()
+    record = native_workspace(
+        workspace, "read_record", profile="nirs4all.python.conformal-result.v1",
+        record_id="calib-main", read_only=True,
+    )["result"]
+    document = json.loads(record["payload_json"])
+    assert record["fingerprint"] == result.fingerprint
+    assert document["name"] == "main calibration"
+    assert document["metadata"] == {"purpose": "unit-test"}
     assert restored.to_dict() == result.to_dict()
     assert restored_by_fingerprint.to_dict() == result.to_dict()
     assert isinstance(restored_prediction, PredictResult)
@@ -1679,23 +1686,22 @@ def test_workspace_calibrated_result_reload_rejects_missing_prediction_sample_id
         prediction_sample_ids=["p1", "p2"],
         coverage=0.8,
         workspace_path=workspace,
-        workspace_conformal_id="corrupt-missing-sample-ids",
+        workspace_conformal_id="valid-sample-ids",
     )
 
-    db_path = workspace / "store.sqlite"
-    with sqlite3.connect(db_path) as conn:
-        row = conn.execute(
-            "SELECT result_json FROM conformal_results WHERE conformal_id = ?",
-            ("corrupt-missing-sample-ids",),
-        ).fetchone()
-        assert row is not None
-        payload = json.loads(row[0])
-        payload["sample_ids"] = []
-        payload.pop("fingerprint", None)
-        conn.execute(
-            "UPDATE conformal_results SET result_json = ? WHERE conformal_id = ?",
-            (json.dumps(payload, sort_keys=True), "corrupt-missing-sample-ids"),
-        )
+    profile = "nirs4all.python.conformal-result.v1"
+    original = native_workspace(
+        workspace, "read_record", profile=profile, record_id="valid-sample-ids", read_only=True,
+    )["result"]
+    payload = json.loads(original["payload_json"])
+    assert payload["result"]["sample_ids"] == ["p1", "p2"]
+    payload["result"]["sample_ids"] = []
+    # Core stores the opaque document with valid transport integrity. The
+    # public SDK loaders must still reject the invalid scientific payload.
+    native_workspace(
+        workspace, "append_record", profile=profile, record_id="corrupt-missing-sample-ids",
+        fingerprint=original["fingerprint"], payload_json=json.dumps(payload, sort_keys=True),
+    )
 
     with pytest.raises(ValueError, match="sample_ids are required"):
         nirs4all.load_workspace_calibrated_result(workspace, "corrupt-missing-sample-ids")

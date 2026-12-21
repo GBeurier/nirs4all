@@ -11,6 +11,7 @@ import pytest
 import nirs4all
 from nirs4all.api.result import PredictResult
 from nirs4all.api.robustness import _normalize_scenarios
+from nirs4all.workspace._results import list_result_rows
 
 
 class FirstColumnPredictor:
@@ -1232,10 +1233,7 @@ def test_public_robustness_report_persists_in_workspace(tmp_path) -> None:
     assert restored.to_dict() == report.to_dict()
     assert restored_by_fingerprint.to_dict() == report.to_dict()
 
-    from nirs4all.pipeline.storage.workspace_store import WorkspaceStore
-
-    with WorkspaceStore(tmp_path / "workspace") as store:
-        rows = store.list_robustness_results().to_dicts()
+    rows = list_result_rows(tmp_path / "workspace", "robustness", limit=1, offset=0)
 
     assert rows[0]["robustness_id"] == "robustness-main"
     assert rows[0]["name"] == "Main robustness audit"

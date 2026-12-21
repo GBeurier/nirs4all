@@ -10,6 +10,7 @@ from typing import Any
 import pytest
 from sklearn.base import BaseEstimator
 
+from nirs4all import load_workspace_tuning_result
 from nirs4all.pipeline.dagml.pipeline_objective import PipelineObjective
 from nirs4all.pipeline.dagml.tuning_adapters import (
     N4MPipelineObjectiveAdapter,
@@ -22,7 +23,6 @@ from nirs4all.pipeline.dagml.tuning_adapters import (
     run_pipeline_objective_tuning,
 )
 from nirs4all.pipeline.dagml.tuning_contracts import TrialResult, TuningResult, parse_tuning_spec, tcv1_sha256
-from nirs4all.pipeline.storage.workspace_store import WorkspaceStore
 
 
 class _AdapterEstimator(BaseEstimator):
@@ -374,11 +374,7 @@ def test_run_pipeline_objective_tuning_persists_workspace_result_when_all_trials
         workspace_metadata={"purpose": "all-failed-unit-test"},
     )
 
-    store = WorkspaceStore(tmp_path / "workspace")
-    try:
-        restored = store.load_tuning_result("objective-tune-all-failed")
-    finally:
-        store.close()
+    restored = load_workspace_tuning_result(tmp_path / "workspace", "objective-tune-all-failed")
 
     assert result.refit_estimator is None
     assert restored.to_dict() == result.tuning_result.to_dict()
@@ -1478,11 +1474,7 @@ def test_run_pipeline_objective_tuning_can_persist_workspace_result_before_refit
         workspace_metadata={"purpose": "unit-test"},
     )
 
-    store = WorkspaceStore(tmp_path / "workspace")
-    try:
-        restored = store.load_tuning_result("objective-tune-main")
-    finally:
-        store.close()
+    restored = load_workspace_tuning_result(tmp_path / "workspace", "objective-tune-main")
 
     assert result.tuning_id == "objective-tune-main"
     assert result.refit_estimator is not None
@@ -1514,11 +1506,7 @@ def test_run_pipeline_objective_tuning_persists_workspace_result_when_terminal_r
             workspace_metadata={"purpose": "refit-failure-unit-test"},
         )
 
-    store = WorkspaceStore(tmp_path / "workspace")
-    try:
-        restored = store.load_tuning_result("objective-tune-before-refit-failure")
-    finally:
-        store.close()
+    restored = load_workspace_tuning_result(tmp_path / "workspace", "objective-tune-before-refit-failure")
 
     assert restored.best_params == {"alpha": 0.2}
     assert restored.best_value == pytest.approx(0.2)
