@@ -29,6 +29,7 @@ from .methods_classification import (
     encode_labels,
 )
 from .methods_multimodal import (
+    DEFAULT_EXECUTION_ID,
     SOURCE_ORDER,
     controller_sources,
     execute_methods_training,
@@ -257,7 +258,9 @@ def classification_output(graph: Mapping[str, Any], node_id: str, vocabulary: Ma
     return output
 
 
-def train_selected_classification(prepared: dict[str, Any], evidence: dict[str, Any] | None, run_options: dict[str, Any]) -> Any:
+def train_selected_classification(
+    prepared: dict[str, Any], evidence: dict[str, Any] | None, run_options: dict[str, Any], *, execution_id: str = DEFAULT_EXECUTION_ID,
+) -> Any:
     """Resolve the exact native sink and capture all its portable predecessors."""
     from .raw_training_lowerer import _array_content_fingerprint, _core_relation_fingerprint, _data_contracts_from_campaign, _training_influence_manifest
     from .resources import current_execution_resources
@@ -301,7 +304,7 @@ def train_selected_classification(prepared: dict[str, Any], evidence: dict[str, 
     influence = _training_influence_manifest(request["graph"], request["campaign"], prepared["folds"], identity, group_by_sample=prepared["groups"], selection_metric=prepared["spec"].metric)
     result = execute_methods_training(spectro=dataset, identity=identity, envelope=envelope, request=request,
                                       data_envelopes=data_envelopes, influence=influence, output=output,
-                                      name=run_options.get("name", ""), binding_source_ids=source_ids(dataset))
+                                      name=run_options.get("name", ""), binding_source_ids=source_ids(dataset), execution_id=execution_id)
     result._dagml_graph = copy.deepcopy(request["graph"])
     result.structural_tuning_training_request = copy.deepcopy(request)
     result.structural_tuning_training_outcome = copy.deepcopy(result._methods_multimodal_outcome.to_dict())
@@ -310,7 +313,7 @@ def train_selected_classification(prepared: dict[str, Any], evidence: dict[str, 
     return result
 
 
-def run_fixed_classifier(pipeline: Any, dataset: Any, *, name: str, random_state: int | None, refit: bool) -> Any:
+def run_fixed_classifier(pipeline: Any, dataset: Any, *, name: str, random_state: int | None, refit: bool, execution_id: str) -> Any:
     """Preflight a fixed classifier before native CV/SELECT/REFIT, without HPO."""
     from .steps import _split_pipeline
 
@@ -328,4 +331,4 @@ def run_fixed_classifier(pipeline: Any, dataset: Any, *, name: str, random_state
     options = {"name": name, "random_state": random_state, "refit": refit}
     spec = parse_tuning_spec({"engine": "n4m", "space": space, "metric": "accuracy", "direction": "maximize", "n_trials": 1})
     prepared = prepare_classification_structure([{"_or_": [sequence]}], splitter, dataset, spec, options, importlib.import_module("dag_ml"))
-    return train_selected_classification(prepared, None, options)
+    return train_selected_classification(prepared, None, options, execution_id=execution_id)

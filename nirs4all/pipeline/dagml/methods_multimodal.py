@@ -24,6 +24,7 @@ from nirs4all.api.result import RunResult
 from nirs4all.operators.models.multimodal import MultimodalClassifier, MultimodalRegressor, TensorPCA
 
 PROFILE = "dagml.methods.multimodal.v1"
+DEFAULT_EXECUTION_ID = "methods.multimodal"
 SOURCE_ORDER = ("nir", "image", "series", "metadata")
 TUNABLE_KEYS = frozenset({"model__alpha", "source_weights__image", "transformers__image__n_components"})
 PYTHON_CONTROLLER = "controller:methods.python.multimodal"
@@ -498,10 +499,13 @@ def run_methods_multimodal(pipeline: Any, spectro: Any, *, name: str, random_sta
     from .resources import current_execution_resources
     from .training_contracts import DagMLTrainingRequestSpec, assemble_training_request
 
+    execution_id = f"{DEFAULT_EXECUTION_ID}.{uuid4().hex}" if native_workspace else DEFAULT_EXECUTION_ID
     if isinstance(methods_model_in_pipeline(pipeline), MultimodalClassifier):
         from .structural_classification import run_fixed_classifier
 
-        return cast(MethodsMultimodalRunResult, run_fixed_classifier(pipeline, spectro, name=name, random_state=random_state, refit=refit))
+        return cast(MethodsMultimodalRunResult, run_fixed_classifier(
+            pipeline, spectro, name=name, random_state=random_state, refit=refit, execution_id=execution_id,
+        ))
     prepared = _prepare_methods_regression(pipeline, spectro, random_state=random_state, refit=refit)
     graph, campaign, envelope = prepared["graph"], prepared["campaign"], prepared["envelope"]
     identity = prepared["identity"]
@@ -518,13 +522,13 @@ def run_methods_multimodal(pipeline: Any, spectro: Any, *, name: str, random_sta
     return execute_methods_training(
         spectro=spectro, identity=identity, envelope=envelope, request=request, data_envelopes=data_envelopes,
         influence=influence, output=output, name=name, binding_source_ids=prepared["binding_source_ids"],
-        execution_id=f"methods.multimodal.{uuid4().hex}" if native_workspace else "methods.multimodal",
+        execution_id=execution_id,
     )
 
 
 def execute_methods_training(*, spectro: Any, identity: Any, envelope: dict[str, Any], request: dict[str, Any],
                              data_envelopes: dict[str, Any], influence: dict[str, Any], output: dict[str, Any],
-                             name: str, binding_source_ids: list[str], execution_id: str = "methods.multimodal") -> MethodsMultimodalRunResult:
+                             name: str, binding_source_ids: list[str], execution_id: str = DEFAULT_EXECUTION_ID) -> MethodsMultimodalRunResult:
     """Capture the same complete portable winner for fixed and structural campaigns."""
     from .result import _scores_to_run_result
 
