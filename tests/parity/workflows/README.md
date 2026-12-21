@@ -26,6 +26,7 @@ python tests/parity/workflows/qualify.py --example ragged
 python tests/parity/workflows/qualify.py --example standalone_workspace
 python tests/parity/workflows/qualify.py --example score_links
 python tests/parity/workflows/qualify.py --example stacking
+python tests/parity/workflows/qualify.py --example weighted_pls
 python tests/parity/workflows/qualify.py --example portable_selection
 for client in sdk python r octave js; do
     python tests/parity/workflows/qualify.py --example portable_selection --client "$client" || exit 1
@@ -352,6 +353,21 @@ saved package through Core Python. Replacing both the spectra and labels of
 the retained Test rows leaves the CLI's training scores, OOF predictions
 and fitted states identical.
 
+## Identity-weighted PLS
+
+Run `python tests/parity/workflows/qualify.py --example weighted_pls`. The
+Core CLI, Python SDK, Core Python, Node, R and Octave fit a centered,
+unscaled one-component PLS model with sample weights keyed by ID. The
+fixture reverses weight-key order, assigns distinct positive weights to
+training rows and supplies large weights on Test rows. Two training rows
+share an origin whose weight conflicts with their row-specific weights.
+The independent weighted cross-moment oracle checks out-of-fold
+predictions, full-training refit and cold replay. Fit influence is checked
+separately for every fold, model selection and refit. Each client refuses
+a missing training weight and a negative training weight. Two additional
+Core CLI runs check the shared origin weight when both row-specific
+overrides are absent and a zero weight through the generic Methods role.
+
 ## Standalone prediction workspace
 
 Run `python tests/parity/workflows/qualify.py --example standalone_workspace`
@@ -382,7 +398,7 @@ no SDK path, compiler path or Methods library at runtime.
 For a machine-readable receipt, add `WORKFLOW_EVIDENCE=/new/path/report.json`.
 The parent must exist. The runner records only the named cases and
 never overwrites an existing file. Its index in `qualify.py` requires all
-327 observations, including the expected refusals. It checks that a missing
+345 observations, including the expected refusals. It checks that a missing
 observation fails even if another result replaces it.
 
 | Input | Operations | Required observations |
@@ -406,6 +422,7 @@ observation fails even if another result replaces it.
 | Split conformal | Five clients verify metrics in two orders and reject reversed truth IDs in both orders | 20 |
 | Linked Ridge experiment | Core CLI, Python, Node, Go, R and Octave query one backed-up SDK run and preserve its score links | 6 |
 | Nested OOF regression stack | Six hosts fit and cold-predict the Ridge stack. Core CLI checks the retained-Test intervention | 13 |
+| Identity-weighted PLS | Six hosts verify weighted OOF and cold refit, then refuse a missing training weight | 18 |
 | Standalone workspace | R, Octave and Go append the shared fixture. R, Octave, Go and Node each list, read and verify its backup | 15 |
 
 For the grouped regression case, each specimen has two nonadjacent visits.

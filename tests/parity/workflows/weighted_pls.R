@@ -1,0 +1,16 @@
+read <- function(name) paste(readLines(paste0(name, ".json"), warn = FALSE, encoding = "UTF-8"), collapse = "\n")
+dataset <- read("data")
+parse <- function(name) jsonlite::fromJSON(read(name), simplifyVector = FALSE)
+recipe <- parse("recipe")
+query <- parse("query")
+fitted <- nirs4all::nirs4all_run_pipeline(dataset, recipe, operands = parse("operands"))
+nirs4all::nirs4all_pipeline_export(fitted, "r-model.json")
+loaded <- nirs4all::nirs4all_pipeline_load("r-model.json")
+rows <- do.call(rbind, lapply(query$x, unlist))
+replay <- nirs4all::nirs4all_pipeline_predict(loaded, rows, unlist(query$sample_ids))
+writeLines(attr(replay, "native_json", exact = TRUE), "r-replay.json", useBytes = TRUE)
+for (name in c("missing", "negative")) {
+  result <- tryCatch(nirs4all::nirs4all_run_pipeline(dataset, recipe, operands = parse(name)), error = identity)
+  if (!inherits(result, "error")) stop(paste("R accepted the", name, "weight case"))
+  writeLines(conditionMessage(result), paste0("r-", name, "-refusal.txt"), useBytes = TRUE)
+}

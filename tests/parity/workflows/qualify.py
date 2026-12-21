@@ -86,6 +86,10 @@ def required_cells():
         for operation in ("fit", "predict"):
             yield "stacking", host, operation, "nested-oof-ridge", "passed"
     yield "stacking", "cli", "fit_scope", "retained-test-intervention", "passed"
+    for host in ("cli", "sdk", "python", "node", "r", "octave"):
+        yield "weighted_pls", host, "fit", "identity-weighted-pls", "passed"
+        yield "weighted_pls", host, "predict", "identity-weighted-pls", "passed"
+        yield "weighted_pls", host, "fit", "identity-weighted-pls", "missing_weight"
     for host in ("r", "octave", "node", "go"):
         for operation in ("list", "read_prediction", "verify_objects"):
             yield (
@@ -183,6 +187,12 @@ def require_complete(observations, *, example=None, client=None):
 
 
 def run_example(name, *, client=None, go_reader=None):
+    if name == "weighted_pls":
+        import weighted_pls
+
+        with tempfile.TemporaryDirectory(prefix="weighted PLS ") as folder:
+            root = Path(folder)
+            return weighted_pls.run(root, client_environment(root))
     if name == "stacking":
         import stacking
 
@@ -302,6 +312,9 @@ def main():
     files["native_stack.json"] = (
         Path(__file__).resolve().parents[1] / "fixtures" / "native_stack.json"
     )
+    files["weighted_pls.json"] = (
+        Path(__file__).resolve().parents[1] / "fixtures" / "weighted_pls.json"
+    )
     files["u07_example"] = (
         Path(os.environ["NIRS4ALL_SDK_SOURCE"]) / u07_selection.EXAMPLE
     )
@@ -339,7 +352,7 @@ def main():
     require_complete(observations)
     # A missing consumer result must fail even if another replaces it and
     # the number of observations is unchanged.
-    for example in ("u07", "standalone_workspace", "score_links", "stacking"):
+    for example in ("u07", "standalone_workspace", "score_links", "stacking", "weighted_pls"):
         rows = observations[example]
         for damaged in (rows[:-1], [*rows[:-1], rows[0]]):
             with TestCase().assertRaisesRegex(
