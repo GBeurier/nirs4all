@@ -49,7 +49,9 @@ def _audit_node_results(
     return frames
 
 
-def _index_sample_blocks(results: list[dict[str, Any]] | None) -> dict[tuple[str, str, str | None], tuple[dict[str, Any], dict[str, Any] | None]]:
+def _index_sample_blocks(
+    results: list[dict[str, Any]] | None, *, unique_scopes: bool = False,
+) -> dict[tuple[str, str, str | None], tuple[dict[str, Any], dict[str, Any] | None]]:
     """Index the node_results' per-sample prediction blocks for the direct-block row projection (2a-i).
 
     ``results`` is ``outcome["results"]`` — the per-node ``NodeResult`` frames, identical in shape for
@@ -102,7 +104,10 @@ def _index_sample_blocks(results: list[dict[str, Any]] | None) -> dict[tuple[str
             # views allow a separate ordering of the same sample IDs.
             if target is not None and target.get("level") == "sample" and block["sample_ids"] != [unit["id"] for unit in target["unit_ids"]]:
                 raise ValueError("Prediction and target sample IDs do not match in order")
-            index[(block["producer_node"], block["partition"], block.get("fold_id"))] = (block, target)
+            key = (block["producer_node"], block["partition"], block.get("fold_id"))
+            if unique_scopes and key in index:
+                raise ValueError("Ambiguous native prediction scope")
+            index[key] = (block, target)
         # Sample-level aggregated blocks fill the AGGREGATED rows under the same key — but never clobber a
         # `predictions` block (the direct per-fold-val / refit final-test blocks WIN their key). Normalize
         # the unit-tagged aggregated shape to the flat `sample_ids` shape `_row_arrays` reads.
@@ -112,6 +117,8 @@ def _index_sample_blocks(results: list[dict[str, Any]] | None) -> dict[tuple[str
                 continue
             key = (block["producer_node"], block["partition"], block.get("fold_id"))
             if key in index:
+                if unique_scopes:
+                    raise ValueError("Ambiguous native prediction scope")
                 continue
             unit_ids = [unit["id"] for unit in block.get("unit_ids", [])]
             target = _id_matched_sample_target(unit_ids, sample_targets)

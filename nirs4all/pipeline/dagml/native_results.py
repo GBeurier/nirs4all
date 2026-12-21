@@ -418,7 +418,7 @@ def _workspace_rows(result: RunResult, scores: dict[str, Any], producer: str, va
 
     from .result import _index_sample_blocks, _scores_to_run_result
 
-    blocks = _index_sample_blocks(result._dagml_node_results)
+    blocks = _index_sample_blocks(result._dagml_node_results, unique_scopes=True)
     remaining = {}
     for report in scores["reports"]:
         # DAG leaves the sole winner's cross-fold summaries untagged.
@@ -469,6 +469,8 @@ def _workspace_rows(result: RunResult, scores: dict[str, Any], producer: str, va
         if key not in remaining or block is None or target is None:
             raise ValueError("Missing or duplicate native workspace prediction scope")
         report = remaining.pop(key)
+        if any(block.get(field) != report.get(field) for field in ("producer_port", "prediction_id")):
+            raise ValueError("Workspace score report does not identify the native prediction block")
         # _index_sample_blocks checks ordered unit IDs for direct sample
         # targets and realigns aggregate targets by their sample IDs.
         if target.get("level") != "sample" or any(unit.get("level") != "sample" for unit in target["unit_ids"]):
@@ -494,6 +496,15 @@ def _workspace_rows(result: RunResult, scores: dict[str, Any], producer: str, va
                 raise ValueError(f"Workspace {field} disagrees with the DAG")
         if (row["y_proba"] and row["y_proba_shape"][0] != count) or (row["weights"] and len(row["weights"]) != count):
             raise ValueError("Workspace probabilities and weights must align with sample IDs")
+        # Persist only the owner's key and the publisher's role. Display
+        # labels and SDK aggregate descriptions are not report identities.
+        row["score_links"] = {
+            role: {
+                "report": {field: link.get(field) for field in ("producer_node", "producer_port", "variant_id", "partition", "fold_id", "level")},
+                "purpose": link["purpose"],
+            }
+            for role, link in provenance.items()
+        }
     if remaining or len(set(indices.values())) != len(indices):
         raise ValueError("Incomplete workspace prediction coverage or ambiguous sample indices")
     return rows
@@ -533,6 +544,7 @@ def write_workspace_experiment(result: RunResult, destination: Path, host_refit:
         "schema_version": 2, "engine": "dag-ml", "run_id": run_id, "selected_variant_id": variant,
         "files": {"predictions": "predictions.parquet", "score_set": "score_set.json"},
         "score_set_hash": _score_set_hash(scores), "host_refit": host_refit,
+        "score_links": "dag-ml.score-links.v1",
     }
     with tempfile.TemporaryDirectory() as staging:
         dag_ml.write_native_results_v2(staging, header, scores, rows)

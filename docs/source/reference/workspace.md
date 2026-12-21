@@ -223,6 +223,15 @@ splitter, for example `[KFold(3), StandardScaler(), LogisticRegression()]`.
 The project stores labels and the original DAG scores. It does not expose
 class probability vectors. The final model retains its fitted class order.
 
+The SDK records `dag-ml.score-links.v1` in the experiment manifest.
+In `view["predictions"]`, follow each row's `score_links` by role to
+`view["score_set"]["reports"]`. Match all six fields of `report`,
+including null variant and fold IDs. For example, a final test row's
+`test` link describes its held-out measurement. Its `val` link describes
+out-of-fold selection evidence. A weighted test row can also display an
+unweighted validation score. Use the linked report's scope for this label.
+Earlier experiments without links remain readable.
+
 Core commits the prediction table, DAG scores and opaque fitted archive
 in one revision. Other hosts can inspect the results and copy the project.
 Keep backups private. Only pass `trust_host_state=True` for a project from

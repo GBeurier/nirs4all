@@ -5,6 +5,7 @@ from __future__ import annotations
 import shutil
 import subprocess
 import sys
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 from unittest.mock import patch
@@ -29,7 +30,7 @@ def _data() -> tuple[np.ndarray, np.ndarray]:
 
 
 @pytest.fixture(scope="module")
-def host_score_evidence(tmp_path_factory: pytest.TempPathFactory) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+def host_score_run(tmp_path_factory: pytest.TempPathFactory) -> Iterator[tuple[nirs4all.RunResult, dict[str, Any]]]:
     project = tmp_path_factory.mktemp("host-scores") / "project"
     native_workspace(project, "create", project_id="score-evidence")
     x = np.random.default_rng(42).normal(size=(24, 3)).astype(np.float32)
@@ -43,8 +44,28 @@ def host_score_evidence(tmp_path_factory: pytest.TempPathFactory) -> tuple[list[
             metadata, = result.per_dataset.values()
             query = native_workspace(project, "query", read_only=True, run_id=metadata["run_id"])["result"]
             assert query["score_set"] == result._dagml_score_set
-            rows = result.predictions.filter_predictions(load_arrays=True)
-    return rows, query
+            yield result, query
+
+
+@pytest.fixture(scope="module")
+def host_score_evidence(host_score_run: tuple[nirs4all.RunResult, dict[str, Any]]) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    result, query = host_score_run
+    return result.predictions.filter_predictions(load_arrays=True), query
+
+
+def test_host_refuses_wrong_prediction_identity_or_ambiguous_block(host_score_run: tuple[nirs4all.RunResult, dict[str, Any]]) -> None:
+    from nirs4all.pipeline.dagml.native_results import _workspace_rows
+
+    result, query = host_score_run
+    producer = query["manifest"]["host_refit"]["requirement"]["node"]
+    variant = query["manifest"]["selected_variant_id"]
+    frame = next(frame for frame in result._dagml_node_results if frame.get("predictions"))
+    block = frame["predictions"][0]
+    for field in ("prediction_id", "producer_port"):
+        with patch.dict(block, {field: "unrelated"}), pytest.raises(ValueError, match="does not identify"):
+            _workspace_rows(result, query["score_set"], producer, variant)
+    with patch.dict(frame, {"predictions": [*frame["predictions"], block]}), pytest.raises(ValueError, match="Ambiguous"):
+        _workspace_rows(result, query["score_set"], producer, variant)
 
 
 def test_host_score_provenance_resolves_exact_dag_reports(
@@ -56,16 +77,25 @@ def test_host_score_provenance_resolves_exact_dag_reports(
     assert {(r["producer_node"], r["producer_port"], r["level"]) for r in reports} == {(producer, "oof", "sample")}
     by_scope = {(r.get("variant_id"), r["partition"], r["fold_id"]): r for r in reports}
     assert len(by_scope) == len(reports) == 20
+    assert query["manifest"]["score_links"] == "dag-ml.score-links.v1"
+    stored = {(r["partition"], r["fold_id"]): r for r in query["predictions"]}
+    assert len(stored) == len(query["predictions"]) == len(rows)
     dangling = []
     primary = set()
     for row in rows:
         projection = row["result_metadata"]["dagml_projection"]
+        links = stored[row["partition"], row["fold_id"]]["score_links"]
+        assert links.keys() == row["scores"].keys() == projection["score_provenance"].keys()
         for role, ref in projection["score_provenance"].items():
             scope = (ref["variant_id"], ref["partition"], ref["fold_id"])
             if scope not in by_scope:
                 dangling.append((row["partition"], row["fold_id"], role, scope))
                 continue
             report = by_scope[scope]
+            assert links[role] == {
+                "report": {field: report.get(field) for field in ("producer_node", "producer_port", "variant_id", "partition", "fold_id", "level")},
+                "purpose": ref["purpose"],
+            }
             assert all(report["metrics"][name] == value for name, value in row["scores"][role].items())
             if role == row["partition"]:
                 assert ref["purpose"] == "measurement"
