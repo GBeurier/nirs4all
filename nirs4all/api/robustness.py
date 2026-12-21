@@ -1682,9 +1682,12 @@ def save_workspace_robustness_report(
     chain_id: str | None = None,
     conformal_id: str | None = None,
     prediction_id: str | None = None,
+    expected_workspace_id: str | None = None,
+    expected_revision: int | None = None,
 ) -> str:
-    """Persist a robustness/generalization report in a native Core workspace."""
+    """Save a report, optionally requiring an existing workspace ID and revision."""
 
+    from nirs4all.workspace._project import project_pin
     from nirs4all.workspace._results import append_result
 
     if not isinstance(report, RobustnessReport):
@@ -1693,15 +1696,19 @@ def save_workspace_robustness_report(
         workspace_path, "robustness", robustness_id, report.to_dict(), name=name, metadata=metadata,
         labels={"run_id": run_id, "pipeline_id": pipeline_id, "chain_id": chain_id, "conformal_id": conformal_id, "prediction_id": prediction_id},
         provenance={"mode": report.mode, "scenario_count": len(report.scenarios)},
+        pin=project_pin(expected_workspace_id, expected_revision),
     )
 
 
-def load_workspace_robustness_report(workspace_path: str | Path, robustness_id: str) -> RobustnessReport:
-    """Load a verified robustness/generalization report from a native Core workspace."""
+def load_workspace_robustness_report(
+    workspace_path: str | Path, robustness_id: str, *, expected_workspace_id: str | None = None, expected_revision: int | None = None,
+) -> RobustnessReport:
+    """Read by ID or fingerprint at the requested workspace ID and revision, or the current revision."""
 
+    from nirs4all.workspace._project import project_pin
     from nirs4all.workspace._results import read_result
 
-    return read_result(workspace_path, "robustness", robustness_id)
+    return read_result(workspace_path, "robustness", robustness_id, pin=project_pin(expected_workspace_id, expected_revision))
 
 
 def _evaluate_scenario(

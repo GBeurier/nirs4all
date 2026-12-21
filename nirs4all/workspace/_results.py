@@ -36,11 +36,12 @@ def append_result(
     metadata: Mapping[str, Any] | None,
     labels: Mapping[str, str | None],
     provenance: Mapping[str, Any] | None = None,
+    pin: dict[str, Any] | None = None,
 ) -> str:
     """Save a host result and its declared context as a single Core object."""
     from nirs4all_core import native_workspace
 
-    from ._project import ensure_project
+    from ._project import ensure_project, require_project
 
     operation = f"save_{kind}_result"
     key = canonical_optional_id(record_id, f"{operation}.{kind}_id") or str(uuid4())
@@ -58,10 +59,13 @@ def append_result(
     }
     fingerprint = result["fingerprint"]
     payload_json = json.dumps(document, sort_keys=True, separators=(",", ":"), allow_nan=False)
-    identity = ensure_project(path)
+    if pin:
+        require_project(path, pin=pin)
+    else:
+        pin = {"expected_workspace_id": ensure_project(path)["workspace_id"]}
     native_workspace(
         path, "append_record", profile=_profile(kind), record_id=key, fingerprint=fingerprint,
-        payload_json=payload_json, expected_workspace_id=identity["workspace_id"],
+        payload_json=payload_json, **pin,
     )
     return key
 
@@ -75,10 +79,12 @@ def read_result(path: str | Path, kind: Literal["conformal"], key: str) -> Calib
 
 
 @overload
-def read_result(path: str | Path, kind: Literal["robustness"], key: str) -> RobustnessReport: ...
+def read_result(path: str | Path, kind: Literal["robustness"], key: str, *, pin: dict[str, Any] | None = None) -> RobustnessReport: ...
 
 
-def read_result(path: str | Path, kind: ResultKind, key: str) -> TuningResult | CalibratedRunResult | RobustnessReport:
+def read_result(
+    path: str | Path, kind: ResultKind, key: str, *, pin: dict[str, Any] | None = None,
+) -> TuningResult | CalibratedRunResult | RobustnessReport:
     """Verify a result by exact ID or by fingerprint in revision order."""
     from nirs4all_core import native_workspace
 
@@ -86,7 +92,7 @@ def read_result(path: str | Path, kind: ResultKind, key: str) -> TuningResult | 
 
     label = "robustness report" if kind == "robustness" else f"{kind} result"
     try:
-        identity = require_project(path)
+        identity = require_project(path, pin=pin)
     except FileNotFoundError as exc:
         raise KeyError(f"{label} not found: {key}") from exc
     pin = {

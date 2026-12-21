@@ -8,7 +8,16 @@ from typing import Any
 from .compat import NATIVE_WORKSPACE_FORMAT, UnsupportedWorkspace, inspect_workspace_format
 
 
-def require_project(path: str | Path) -> dict[str, Any]:
+def project_pin(workspace_id: str | None, revision: int | None) -> dict[str, Any]:
+    """Validate a host's optional workspace and revision precondition as one pair."""
+    if workspace_id is None and revision is None:
+        return {}
+    if not isinstance(workspace_id, str) or not workspace_id or type(revision) is not int or revision < 0:
+        raise ValueError("A workspace pin requires both expected_workspace_id and expected_revision")
+    return {"expected_workspace_id": workspace_id, "expected_revision": revision}
+
+
+def require_project(path: str | Path, *, pin: dict[str, Any] | None = None) -> dict[str, Any]:
     """Return the identity of an existing native project without creating files."""
     from nirs4all_core import native_workspace
 
@@ -18,7 +27,7 @@ def require_project(path: str | Path) -> dict[str, Any]:
         if info.format == "new-or-empty":
             raise FileNotFoundError(f"Workspace store does not exist: {root}")
         raise UnsupportedWorkspace(info)
-    receipt = native_workspace(root, "identity", read_only=True)
+    receipt = native_workspace(root, "identity", read_only=True, **(pin or {}))
     if receipt["schema"] != NATIVE_WORKSPACE_FORMAT:
         raise RuntimeError(f"Unsupported native workspace schema {receipt['schema']!r}")
     return receipt

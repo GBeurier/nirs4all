@@ -64,6 +64,28 @@ def test_native_workspace_restores_grouped_calibration_by_id_and_fingerprint(wor
         assert np.isposinf(prediction.interval(0.875).upper).all()
 
 
+def test_robustness_pins_cover_lookup_and_publication(workspace, calibrated, tmp_path):
+    report = nirs4all.robustness(calibrated.to_predict_result(), y_true=[12.0, 0.125, 8.5])
+    identity = native_workspace(workspace, "identity", read_only=True)
+    pin = {"expected_workspace_id": identity["workspace_id"], "expected_revision": 0}
+    save = nirs4all.save_workspace_robustness_report
+    load = nirs4all.load_workspace_robustness_report
+    with pytest.raises(ValueError, match="requires both"):
+        save(workspace, report, expected_revision=0)
+    with pytest.raises(FileNotFoundError):
+        save(tmp_path / "missing", report, **pin)
+    assert not (tmp_path / "missing").exists()
+    key = save(workspace, report, **pin)
+    with pytest.raises(RuntimeError, match="revision_conflict"):
+        save(workspace, report, **pin)
+    with pytest.raises(RuntimeError, match="revision_conflict"):
+        load(workspace, report.fingerprint, **pin)
+    with pytest.raises(RuntimeError, match="workspace_identity_mismatch"):
+        load(workspace, key, expected_workspace_id="different", expected_revision=1)
+    pin["expected_revision"] = 1
+    assert load(workspace, report.fingerprint, **pin).to_dict() == report.to_dict()
+
+
 def test_native_workspace_backup_preserves_reports_with_the_same_id(workspace, calibrated, tmp_path):
     report = nirs4all.robustness(
         calibrated.to_predict_result(),
