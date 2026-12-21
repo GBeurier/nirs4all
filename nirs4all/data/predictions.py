@@ -1,19 +1,7 @@
-"""Store-backed predictions management.
+"""In-memory prediction records, ranking, filtering and portable table reads.
 
-This module provides the ``Predictions`` facade for accumulating, ranking,
-filtering, and exporting prediction records.  After the SQLite storage migration the class was rewritten to work exclusively with
-:class:`~nirs4all.pipeline.storage.workspace_store.WorkspaceStore`.
-
-When a *store* is supplied (normal execution path), every call to
-:meth:`add_prediction` buffers the record in memory and
-:meth:`flush` writes the buffer to the database.  Query methods
-(``top``, ``filter_predictions``, ``get_best``, ...) delegate to the
-store's columnar query engine.
-
-When *no store* is supplied (lightweight / test usage), the class
-operates in a purely in-memory mode backed by a Polars DataFrame,
-preserving backward compatibility for code that creates
-``Predictions()`` without a workspace.
+A native workspace is opened only for the duration of a read. Complete
+experiments are published by the execution owner, never one row at a time.
 """
 
 from __future__ import annotations
@@ -21,11 +9,10 @@ from __future__ import annotations
 import contextlib
 import json
 import warnings
-from collections.abc import Callable, Sequence
-from dataclasses import dataclass, field
+from collections.abc import Sequence
 from datetime import datetime
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, ClassVar, Literal, cast
+from typing import TYPE_CHECKING, Any, Literal, cast
 from uuid import uuid4
 
 import numpy as np
@@ -40,29 +27,12 @@ from ._predictions.target_codec import decode_target_array
 
 if TYPE_CHECKING:
     from nirs4all.api.result import PredictResult
-    from nirs4all.pipeline.storage.workspace_store import WorkspaceStore
 
 logger = get_logger(__name__)
 
-__all__ = ["MergeReport", "Predictions", "PredictionResult", "PredictionResultsList"]
+__all__ = ["Predictions", "PredictionResult", "PredictionResultsList"]
 
 _PREDICTION_ARRAY_KEYS = {"y_true", "y_pred", "y_proba", "X", "spectra"}
-
-# ---------------------------------------------------------------------------
-# Public dataclasses
-# ---------------------------------------------------------------------------
-
-
-@dataclass
-class MergeReport:
-    """Report returned by :meth:`Predictions.merge_stores`."""
-
-    total_sources: int = 0
-    predictions_merged: int = 0
-    conflicts_resolved: int = 0
-    datasets_merged: list[str] = field(default_factory=list)
-    errors: list[str] = field(default_factory=list)
-
 
 # ---------------------------------------------------------------------------
 # Internal helpers
@@ -78,7 +48,6 @@ def _json_default(obj: Any) -> Any:
     raise TypeError(f"Object of type {type(obj).__name__} is not JSON serializable")
 
 
-from nirs4all.core.metrics import infer_ascending as _infer_ascending
 
 _CASE_INSENSITIVE_COLS = {"model_name", "model_classname", "preprocessings", "dataset_name", "config_name"}
 
@@ -200,54 +169,18 @@ def _build_prediction_row(
 
 
 class Predictions:
-    """Facade for prediction management.
-
-    When constructed with a :class:`WorkspaceStore`, prediction records are
-    buffered in memory during pipeline execution and flushed to SQLite at
-    the end of each pipeline via :meth:`flush`.  Queries delegate to the
-    store's columnar engine.
-
-    When constructed *without* a store (``Predictions()``), the class
-    operates in a lightweight in-memory mode backed by a list of dicts.
-    This preserves backward compatibility for code that creates bare
-    ``Predictions`` instances (tests, visualisation adapters, the webapp).
+    """Accumulate or inspect a detached set of predictions.
 
     Args:
-        db_path: Path to a workspace directory, ``.sqlite`` or ``.duckdb``
-            file, or ``.parquet`` file.  Auto-detects the mode:
-
-            - Directory or ``.sqlite``/``.duckdb`` file → opens a
-              :class:`WorkspaceStore`, loads predictions, keeps store ref.
-            - ``.parquet`` file → portable mode: loads arrays into the
-              in-memory buffer without a store.
-        dataset_name: Optional dataset filter when loading from store.
-        load_arrays: If ``True``, load y_true/y_pred arrays when opening
-            a store or parquet file.
-        store: Optional :class:`WorkspaceStore` for pipeline execution.
+        db_path: Optional native Core project directory or standalone Parquet file.
+        dataset_name: Optional dataset filter for a workspace read.
+        load_arrays: Include point arrays when opening a workspace.
 
     Examples:
-        >>> # In-memory mode (lightweight)
-        >>> pred = Predictions()
-        >>> pred.add_prediction(dataset_name="wheat", model_name="PLS", ...)
-
-        >>> # Open from workspace path
-        >>> pred = Predictions("workspace/")
-
-        >>> # Open from .parquet file (portable mode)
-        >>> pred = Predictions("wheat.parquet")
-
-        >>> # Store-backed mode (pipeline execution)
-        >>> from nirs4all.pipeline.storage.workspace_store import WorkspaceStore
-        >>> store = WorkspaceStore(Path("workspace"))
-        >>> pred = Predictions(store=store)
-        >>> pred.add_prediction(...)
-        >>> pred.flush(pipeline_id="abc")
+        >>> rows = Predictions()
+        >>> saved = Predictions.from_workspace("workspace")
+        >>> table = Predictions.from_parquet("wheat.parquet")
     """
-
-    # Concrete store class (WorkspaceStore) injected by the pipeline layer at import
-    # time via register_store_backend(). Lets the data layer open a store from a path
-    # without importing pipeline, so the data -> pipeline runtime dependency is gone.
-    _store_backend: ClassVar[type[WorkspaceStore] | None] = None
 
     def __init__(
         self,
@@ -255,11 +188,7 @@ class Predictions:
         *,
         dataset_name: str | None = None,
         load_arrays: bool = True,
-        store: WorkspaceStore | None = None,
     ) -> None:
-        self._store = store
-        self._owns_store = False
-        self._workspace_path: Path | None = None
         # In-memory buffer for predictions accumulated during a pipeline run.
         self._buffer: list[dict[str, Any]] = []
         # Dataset repetition column for by_repetition=True resolution
@@ -286,31 +215,11 @@ class Predictions:
         """Open a workspace or parquet file from *path*."""
         if path.suffix == ".parquet":
             self._load_portable_parquet(path)
-        elif path.suffix in (".duckdb", ".sqlite"):
-            # Derive workspace dir from the DB file location
-            self._open_store(path.parent, dataset_name=dataset_name, load_arrays=load_arrays)
         else:
-            # Assume it's a workspace directory
-            self._open_store(path, dataset_name=dataset_name, load_arrays=load_arrays)
+            from nirs4all.workspace.store import WorkspaceStore
 
-    def _open_store(
-        self,
-        workspace_path: Path,
-        *,
-        dataset_name: str | None = None,
-        load_arrays: bool = True,
-    ) -> None:
-        """Open a WorkspaceStore, load predictions into the buffer, then close.
-
-        The store is closed immediately after loading so that the DB
-        connection is not held open for the lifetime of this object.
-        The workspace path is stored for operations that need to
-        re-open the store (e.g. ``store_stats``).
-        """
-        backend = self._require_store_backend()
-        with backend.open_readonly(workspace_path) as store:
-            self._workspace_path = workspace_path
-            store.load_predictions(self, dataset_name, load_arrays)
+            with WorkspaceStore.open_readonly(path) as store:
+                store.load_predictions(self, dataset_name, load_arrays)
 
     def _load_portable_parquet(self, path: Path) -> None:
         """Load a standalone .parquet file into the in-memory buffer."""
@@ -363,228 +272,14 @@ class Predictions:
                 result_metadata=result_metadata,
             )
 
-    def _populate_buffer_from_store(
-        self,
-        store: WorkspaceStore,
-        df: pl.DataFrame,
-        *,
-        load_arrays: bool = True,
-    ) -> None:
-        """Populate the in-memory buffer from a query result DataFrame.
-
-        When *load_arrays* is ``True``, prediction arrays are loaded in
-        batch (one ``load_batch`` call per dataset) instead of one
-        ``load_single`` call per prediction row.
-        """
-        import json as _json
-
-        # Batch-load all arrays grouped by dataset_name
-        arrays_by_id: dict[str, dict[str, Any]] = {}
-        if load_arrays:
-            # Group prediction IDs by dataset name for efficient Parquet reads
-            groups: dict[str, list[str]] = {}
-            for row in df.iter_rows(named=True):
-                ds = row.get("dataset_name", "")
-                groups.setdefault(ds, []).append(row["prediction_id"])
-            for ds_name, pred_ids in groups.items():
-                batch = store.array_store.load_batch(pred_ids, dataset_name=ds_name)
-                arrays_by_id.update(batch)
-
-        # Reload chain-level metadata that is not persisted on prediction rows,
-        # such as model_step_idx used for variant-specific lookups after reload.
-        chain_context_by_id: dict[str, dict[str, Any]] = {}
-        config_name_by_pipeline: dict[str, str] = {}
-        refit_selection_by_chain = {
-            str(row["chain_id"]): row["val_score"]
-            for row in df.iter_rows(named=True)
-            if str(row.get("fold_id")) == "final_agg"
-            and row.get("chain_id") is not None
-            and row.get("val_score") is not None
-        }
-        if "pipeline_id" in df.columns and "chain_id" in df.columns:
-            pipeline_ids = {str(pipeline_id) for pipeline_id in df["pipeline_id"].to_list() if pipeline_id is not None and str(pipeline_id)}
-            for pipeline_id in pipeline_ids:
-                pipeline = store.get_pipeline(pipeline_id)
-                if pipeline is not None and isinstance(pipeline.get("name"), str):
-                    config_name_by_pipeline[pipeline_id] = pipeline["name"]
-                chains_df = store.get_chains_for_pipeline(pipeline_id)
-                if chains_df.is_empty():
-                    continue
-                for chain_row in chains_df.iter_rows(named=True):
-                    chain_id = chain_row.get("chain_id")
-                    if chain_id is None or not str(chain_id):
-                        continue
-
-                    branch_path = chain_row.get("branch_path")
-                    if isinstance(branch_path, str):
-                        try:
-                            branch_path = _json.loads(branch_path)
-                        except (json.JSONDecodeError, TypeError):
-                            branch_path = None
-
-                    chain_context_by_id[str(chain_id)] = {
-                        "step_idx": chain_row.get("model_step_idx"),
-                        "branch_path": branch_path if isinstance(branch_path, list) else None,
-                    }
-
-        for row in df.iter_rows(named=True):
-            pred_id = row["prediction_id"]
-            chain_id = row.get("chain_id")
-            chain_context = chain_context_by_id.get(str(chain_id), {}) if chain_id is not None else {}
-
-            y_true = y_pred = y_proba = sample_indices = None
-            X = spectra = None
-            result_metadata: dict[str, Any] = {}
-            metadata: dict[str, Any] = {}
-            if load_arrays:
-                arrays = arrays_by_id.get(pred_id)
-                if arrays:
-                    y_true = arrays.get("y_true")
-                    y_pred = arrays.get("y_pred")
-                    y_proba = arrays.get("y_proba")
-                    X = arrays.get("X")
-                    spectra = arrays.get("spectra")
-                    sample_indices = arrays.get("sample_indices")
-                    raw_meta = arrays.get("sample_metadata")
-                    metadata = raw_meta if isinstance(raw_meta, dict) else {}
-                    raw_result_metadata = arrays.get("result_metadata")
-                    result_metadata = raw_result_metadata if isinstance(raw_result_metadata, dict) else {}
-                    if result_metadata:
-                        metadata["result_metadata"] = result_metadata
-                    for replay_key in (
-                        "conformal_guarantee_status",
-                        "calibration_replay_source",
-                        "tuning_calibration_source",
-                        "robustness_evidence",
-                    ):
-                        replay_value = arrays.get(replay_key)
-                        if replay_value is not None:
-                            metadata[replay_key] = replay_value
-                    if X is not None:
-                        metadata["X"] = X
-                    if spectra is not None:
-                        metadata["spectra"] = spectra
-
-            scores = row.get("scores")
-            if isinstance(scores, str):
-                try:
-                    scores = _json.loads(scores)
-                except (json.JSONDecodeError, TypeError):
-                    scores = None
-
-            best_params = row.get("best_params")
-            if isinstance(best_params, str):
-                try:
-                    best_params = _json.loads(best_params)
-                except (json.JSONDecodeError, TypeError):
-                    best_params = None
-
-            step_idx = chain_context.get("step_idx")
-            projection = result_metadata.get("dagml_projection")
-            if step_idx == -1 and isinstance(projection, dict):
-                step_idx = projection.get("step_idx", step_idx)
-            if isinstance(step_idx, str):
-                step_idx = int(step_idx) if step_idx.isdigit() else 0
-            elif step_idx is None:
-                step_idx = 0
-
-            val_score = row.get("val_score")
-            if str(row.get("fold_id")) == "final" and val_score is None and chain_id is not None:
-                val_score = refit_selection_by_chain.get(str(chain_id))
-
-            self.add_prediction(
-                dataset_name=row.get("dataset_name", ""),
-                config_name=config_name_by_pipeline.get(str(row.get("pipeline_id") or ""), ""),
-                pipeline_uid=row.get("pipeline_id", ""),
-                step_idx=step_idx,
-                model_name=row.get("model_name", ""),
-                model_classname=row.get("model_class", ""),
-                fold_id=row.get("fold_id", ""),
-                partition=row.get("partition", ""),
-                val_score=val_score,
-                test_score=row.get("test_score"),
-                train_score=row.get("train_score"),
-                metric=row.get("metric", "rmse"),
-                task_type=row.get("task_type", "regression"),
-                n_samples=row.get("n_samples") or 0,
-                n_features=row.get("n_features") or 0,
-                preprocessings=row.get("preprocessings", ""),
-                scores=scores,
-                best_params=best_params,
-                branch_id=row.get("branch_id"),
-                branch_path=chain_context.get("branch_path"),
-                branch_name=row.get("branch_name"),
-                refit_context=row.get("refit_context"),
-                y_true=y_true,
-                y_pred=y_pred,
-                y_proba=y_proba,
-                sample_indices=sample_indices,
-                metadata=metadata,
-            )
-            loaded_row = self._buffer[-1]
-            loaded_row["id"] = pred_id
-            loaded_row["prediction_id"] = pred_id
-            loaded_row["pipeline_id"] = row.get("pipeline_id", "")
-            loaded_row["chain_id"] = chain_id or ""
-            if result_metadata:
-                loaded_row["result_metadata"] = result_metadata
-            for replay_key in (
-                "conformal_guarantee_status",
-                "calibration_replay_source",
-                "tuning_calibration_source",
-                "robustness_evidence",
-            ):
-                replay_value = metadata.get(replay_key)
-                if replay_value is not None:
-                    loaded_row[replay_key] = replay_value
-            if X is not None:
-                loaded_row["X"] = X
-            if spectra is not None:
-                loaded_row["spectra"] = spectra
-
-    # ------------------------------------------------------------------
-    # Context manager
-    # ------------------------------------------------------------------
-
     def close(self) -> None:
-        """Close the underlying store if this instance owns it."""
-        if self._owns_store and self._store is not None:
-            self._store.close()
-            self._store = None
-            self._owns_store = False
+        """A detached table has no open handles. Its rows remain available."""
 
     def __enter__(self) -> Predictions:
         return self
 
     def __exit__(self, *exc: Any) -> None:
         self.close()
-
-    def _require_store(self) -> WorkspaceStore:
-        """Return the store or raise RuntimeError."""
-        if self._store is None:
-            raise RuntimeError("This operation requires a workspace store (not available in portable/in-memory mode).")
-        return self._store
-
-    @classmethod
-    def register_store_backend(cls, backend: type[WorkspaceStore]) -> None:
-        """Register the concrete WorkspaceStore class used to open stores from a path.
-
-        Called by the pipeline storage layer at import time. This inverts the
-        data -> pipeline dependency: the data layer never imports WorkspaceStore at
-        runtime; the pipeline layer (which legitimately sits above data) injects it.
-        """
-        cls._store_backend = backend
-
-    @classmethod
-    def _require_store_backend(cls) -> type[WorkspaceStore]:
-        """Return the registered WorkspaceStore class, or raise if it is unavailable."""
-        if cls._store_backend is None:
-            raise RuntimeError("WorkspaceStore backend is not registered. Import nirs4all (or nirs4all.pipeline) before opening a store from a path.")
-        return cls._store_backend
-
-    # =========================================================================
-    # LOADING FROM WORKSPACE
-    # =========================================================================
 
     @classmethod
     def from_workspace(
@@ -601,8 +296,7 @@ class Predictions:
         the store, and returns a pure in-memory ``Predictions`` instance.
 
         Args:
-            workspace_path: Path to the workspace directory containing
-                the metadata store (``store.sqlite``).
+            workspace_path: Native Core project directory.
             dataset_name: Optional dataset name filter.
             load_arrays: If ``True`` (default), load y_true/y_pred arrays
                 for each prediction.  Set to ``False`` for metadata-only
@@ -626,12 +320,8 @@ class Predictions:
     def from_file(cls, path: str | Path, **kwargs: Any) -> Predictions:
         """Open predictions from a file with auto-detection.
 
-        Accepts a workspace directory, ``.sqlite`` or ``.duckdb`` file,
-        or ``.parquet`` file and delegates to the constructor.
-
         Args:
-            path: Path to workspace dir, ``.sqlite``, ``.duckdb``,
-                or ``.parquet``.
+            path: Native workspace directory or standalone Parquet file.
             **kwargs: Forwarded to ``__init__`` (``dataset_name``,
                 ``load_arrays``).
 
@@ -748,53 +438,6 @@ class Predictions:
         exclude_outliers = bool(context.get("aggregate_exclude_outliers", False))
         return repetition_value, aggregate_value, method_value, exclude_outliers
 
-    def _restore_workspace_context(
-        self,
-        store: WorkspaceStore,
-        df: pl.DataFrame,
-    ) -> None:
-        """Restore dataset-level aggregation context from workspace run metadata."""
-        if df.is_empty() or "pipeline_id" not in df.columns:
-            return
-
-        pipeline_ids = {str(pipeline_id) for pipeline_id in df["pipeline_id"].to_list() if pipeline_id is not None and str(pipeline_id)}
-        if not pipeline_ids:
-            return
-
-        dataset_names = {str(dataset_name) for dataset_name in df["dataset_name"].to_list() if dataset_name is not None and str(dataset_name)}
-        if not dataset_names:
-            return
-
-        contexts: list[dict[str, Any]] = []
-        seen_run_ids: set[str] = set()
-
-        for pipeline_id in pipeline_ids:
-            pipeline = store.get_pipeline(pipeline_id)
-            if not pipeline:
-                continue
-
-            run_id = pipeline.get("run_id")
-            if not isinstance(run_id, str) or not run_id or run_id in seen_run_ids:
-                continue
-            seen_run_ids.add(run_id)
-
-            run = store.get_run(run_id)
-            if not run:
-                continue
-
-            datasets = run.get("datasets")
-            if not isinstance(datasets, list):
-                continue
-
-            for dataset_entry in datasets:
-                if not isinstance(dataset_entry, dict):
-                    continue
-                dataset_name = dataset_entry.get("name")
-                if isinstance(dataset_name, str) and dataset_name in dataset_names:
-                    contexts.append(dataset_entry)
-
-        self._restore_dataset_contexts(contexts)
-
     def _restore_dataset_contexts(self, contexts: list[dict[str, Any]]) -> None:
         """Restore dataset-level settings shared by the loaded predictions."""
         if not contexts:
@@ -872,9 +515,6 @@ class Predictions:
         target_processing: str = "",
     ) -> str:
         """Add a single prediction to the in-memory buffer.
-
-        The record is buffered locally.  Call :meth:`flush` to persist
-        buffered predictions to the workspace store.
 
         Args:
             dataset_name: Dataset name.
@@ -971,137 +611,6 @@ class Predictions:
         return str(row["id"])
 
     # =========================================================================
-    # FLUSH (store-backed mode)
-    # =========================================================================
-
-    def flush(
-        self,
-        pipeline_id: str | None = None,
-        chain_id: str | None = None,
-        *,
-        store: WorkspaceStore | None = None,
-        chain_id_resolver: Callable[[dict[str, Any]], str] | None = None,
-        fold_id_override: str | None = None,
-        refit_context_override: str | None = None,
-    ) -> None:
-        """Persist buffered predictions to the workspace store.
-
-        Metadata is written row-by-row to SQLite via
-        :meth:`WorkspaceStore.save_prediction`; arrays are accumulated and written
-        in a single Parquet batch via :meth:`ArrayStore.save_batch`. Both happen
-        inside one :meth:`WorkspaceStore.transaction` (joining an enclosing one when
-        open), so a crash mid-flush rolls the SQLite metadata back and at worst
-        leaves orphan Parquet arrays — never committed rows without arrays.
-
-        Args:
-            pipeline_id: Pipeline ID to associate predictions with.
-            chain_id: Chain ID to associate predictions with.
-            store: Optional store override. If omitted, uses the instance
-                store passed at construction.
-            chain_id_resolver: Optional callback that maps each buffered row
-                to a chain ID. Used when predictions from multiple chains are
-                persisted in one flush.
-            fold_id_override: Optional fold-id override applied to all rows
-                (used by refit persistence).
-            refit_context_override: Optional refit-context override applied to
-                all rows.
-        """
-        target_store = store or self._store
-        if target_store is None or not self._buffer:
-            return
-
-        # Accumulate array records for batch Parquet write
-        array_records: list[dict] = []
-
-        # One transaction covers the row-by-row SQLite writes AND the Parquet batch:
-        # a crash anywhere before COMMIT rolls the metadata back, so at worst the
-        # Parquet write leaves orphan arrays (harmless: reads resolve through
-        # SQLite) — never committed rows without arrays. Joins the orchestrator's
-        # enclosing transaction when one is open.
-        with target_store.transaction():
-            for row in self._buffer:
-                resolved_chain_id = chain_id or ""
-                if chain_id_resolver is not None:
-                    resolved = chain_id_resolver(row)
-                    resolved_chain_id = "" if resolved is None else str(resolved)
-
-                # Write chain_id back into the buffer row for downstream lookups
-                row["chain_id"] = resolved_chain_id
-
-                fold_id = fold_id_override if fold_id_override is not None else row["fold_id"]
-                refit_context = refit_context_override if refit_context_override is not None else row.get("refit_context")
-
-                pred_id = target_store.save_prediction(
-                    pipeline_id=pipeline_id or "",
-                    chain_id=resolved_chain_id,
-                    dataset_name=row["dataset_name"],
-                    model_name=row["model_name"],
-                    model_class=row["model_classname"],
-                    fold_id=str(fold_id),
-                    partition=row["partition"],
-                    val_score=row.get("val_score"),
-                    test_score=row.get("test_score"),
-                    train_score=row.get("train_score"),
-                    metric=row["metric"],
-                    task_type=row["task_type"],
-                    n_samples=row["n_samples"],
-                    n_features=row["n_features"],
-                    scores=row.get("scores", {}),
-                    best_params=row.get("best_params", {}),
-                    branch_id=row.get("branch_id"),
-                    branch_name=row.get("branch_name") or None,
-                    exclusion_count=row.get("exclusion_count") or 0,
-                    exclusion_rate=row.get("exclusion_rate") or 0.0,
-                    preprocessings=row.get("preprocessings", ""),
-                    prediction_id=row.get("id"),
-                    refit_context=refit_context,
-                )
-
-                # Accumulate arrays for batch write
-                y_true = row.get("y_true")
-                y_pred = row.get("y_pred")
-                y_proba = row.get("y_proba")
-                X = row.get("X")
-                spectra = row.get("spectra")
-                sample_indices = row.get("sample_indices")
-                weights = row.get("weights")
-                result_metadata = row.get("result_metadata")
-
-                has_y_true = y_true is not None and (isinstance(y_true, np.ndarray) and y_true.size > 0)
-                has_y_pred = y_pred is not None and (isinstance(y_pred, np.ndarray) and y_pred.size > 0)
-                has_X = X is not None and isinstance(X, np.ndarray) and X.size > 0
-                has_spectra = spectra is not None and isinstance(spectra, np.ndarray) and spectra.size > 0
-                has_sample_indices = sample_indices is not None and len(sample_indices) > 0
-                has_weights = weights is not None and len(weights) > 0
-
-                if has_y_true or has_y_pred or has_X or has_spectra:
-                    array_records.append(
-                        {
-                            "prediction_id": pred_id,
-                            "dataset_name": row["dataset_name"],
-                            "model_name": row["model_name"],
-                            "fold_id": str(fold_id),
-                            "partition": row["partition"],
-                            "metric": row["metric"],
-                            "val_score": row.get("val_score"),
-                            "task_type": row["task_type"],
-                            "y_true": y_true if has_y_true else None,
-                            "y_pred": y_pred if has_y_pred else None,
-                            "y_proba": y_proba if (y_proba is not None and isinstance(y_proba, np.ndarray) and y_proba.size > 0) else None,
-                            "X": X if has_X else None,
-                            "spectra": spectra if has_spectra else None,
-                            "sample_indices": np.array(sample_indices, dtype=np.int64) if has_sample_indices else None,
-                            "weights": np.array(weights, dtype=np.float64) if has_weights else None,
-                            "sample_metadata": row.get("metadata") or None,
-                            "result_metadata": result_metadata if isinstance(result_metadata, dict) and result_metadata else None,
-                        }
-                    )
-
-            # Batch write all arrays to Parquet (one write per dataset)
-            if array_records:
-                target_store.array_store.save_batch(array_records)
-
-    # =========================================================================
     # RANKING OPERATIONS
     # =========================================================================
 
@@ -1127,11 +636,6 @@ class Predictions:
         **filters: Any,
     ) -> PredictionResultsList | dict[tuple, PredictionResultsList]:
         """Get top *n* predictions ranked by a metric.
-
-        Operates on the in-memory buffer.  If a store is available *and*
-        the buffer has been flushed, store results are merged, but the
-        primary source is always the buffer (for in-pipeline queries the
-        data has not been flushed yet).
 
         Args:
             n: Number of top models to return.  When ``group_by`` is set,
@@ -2627,488 +2131,6 @@ class Predictions:
                     )
 
         return enriched
-
-    # =========================================================================
-    # STORE-BACKED OPERATIONS (maintenance, merge, query)
-    # =========================================================================
-
-    @staticmethod
-    def _merge_ensure_target_context(
-        target_store: WorkspaceStore,
-        merge_pipelines: dict[str, tuple[str, str]],
-        src_key: str,
-        source_path: str | Path,
-        relevant_datasets: set[str],
-        source_store: WorkspaceStore,
-        row: dict[str, Any],
-    ) -> tuple[str, str]:
-        """Return the target ``(pipeline_id, chain_id)`` for *src_key*.
-
-        Cache a metadata-only merge context per source pipeline/chain/dataset,
-        preserving the source specification for future conflict comparisons.
-        Fitted artifacts are not copied by this prediction-maintenance operation.
-        """
-        context_key = json.dumps([src_key, row.get("pipeline_id"), row.get("chain_id"), row.get("dataset_name")])
-        if context_key not in merge_pipelines:
-            source_pipeline = source_store.get_pipeline(row["pipeline_id"]) or {}
-            source_chain = source_store.get_chain(row["chain_id"]) or {}
-            merge_run_id = target_store.begin_run(
-                f"merge_{Path(source_path).name}",
-                config={"source": src_key},
-                datasets=[{"name": ds} for ds in sorted(relevant_datasets)],
-            )
-            merge_pipeline_id = target_store.begin_pipeline(
-                run_id=merge_run_id,
-                name=source_pipeline.get("name") or f"merge_{Path(source_path).name}",
-                expanded_config=source_pipeline.get("expanded_config") or [],
-                generator_choices=source_pipeline.get("generator_choices") or [],
-                dataset_name=row["dataset_name"],
-                dataset_hash="merged",
-            )
-            merge_chain_id = target_store.save_chain(
-                pipeline_id=merge_pipeline_id,
-                steps=[],
-                model_step_idx=source_chain.get("model_step_idx") or 0,
-                model_class=row.get("model_class") or "merged",
-                preprocessings=row.get("preprocessings") or "",
-                fold_strategy="merged",
-                fold_artifacts={},
-                shared_artifacts={},
-                branch_path=source_chain.get("branch_path"),
-                source_index=source_chain.get("source_index"),
-            )
-            merge_pipelines[context_key] = (merge_pipeline_id, merge_chain_id)
-
-        return merge_pipelines[context_key]
-
-    @staticmethod
-    def _merge_conflict_key(store: WorkspaceStore, row: dict[str, Any]) -> tuple[Any, ...]:
-        """Compare model specifications across stores without using store-local IDs."""
-        pipeline = store.get_pipeline(row["pipeline_id"]) or {}
-        chain = store.get_chain(row["chain_id"]) or {}
-        params = row.get("best_params")
-        if isinstance(params, str):
-            params = json.loads(params)
-        specification = json.dumps(
-            [pipeline.get("expanded_config") or [], pipeline.get("generator_choices") or [], params or {}, chain.get("model_step_idx"),
-             chain.get("branch_path"), chain.get("source_index")],
-            sort_keys=True,
-        )
-        return (
-            *(row.get(key) for key in ("dataset_name", "model_name", "model_class", "fold_id", "partition", "preprocessings", "branch_id", "metric", "refit_context")),
-            specification,
-        )
-
-    @staticmethod
-    def _merge_resolve_conflict(
-        target_store: WorkspaceStore,
-        report: MergeReport,
-        row: dict[str, Any],
-        existing: list[dict[str, Any]],
-        conflict_key: tuple[Any, ...],
-        on_conflict: str,
-    ) -> bool:
-        """Resolve a natural-key conflict for *row* in *target_store*.
-
-        Compare only the snapshot of prior-source rows. Return ``True`` to
-        skip a source row; otherwise delete replaced rows from the store and
-        snapshot before creating the incoming row's target context.
-        """
-        conflicts = [ex_row for ex_row in existing if ex_row["_conflict_key"] == conflict_key]
-        if not conflicts:
-            return False
-        report.conflicts_resolved += 1
-        if on_conflict == "keep_existing":
-            return True
-        if on_conflict == "keep_best":
-            src_score = row.get("val_score")
-            if src_score is None or np.isnan(src_score):
-                return True
-            ascending = _infer_ascending(row.get("metric") or "rmse")
-            for ex_row in conflicts:
-                ex_score = ex_row.get("val_score")
-                if ex_score is not None and not np.isnan(ex_score) and (ex_score <= src_score if ascending else ex_score >= src_score):
-                    return True
-        for ex_row in conflicts:
-            target_store.delete_prediction(ex_row["prediction_id"])
-            existing.remove(ex_row)
-        return False
-
-    @staticmethod
-    def _merge_save_row(
-        target_store: WorkspaceStore,
-        source_store: WorkspaceStore,
-        row: dict[str, Any],
-        ds: str,
-        pred_id: Any,
-        target_pipeline_id: str,
-        target_chain_id: str,
-    ) -> None:
-        """Save *row* into *target_store* and copy its arrays from *source_store*.
-
-        Performs the JSON normalisation of ``scores``/``best_params``, the
-        ``save_prediction`` call, and the conditional ``save_batch`` of arrays
-        exactly as the original inline block, in the same order and with the
-        same side effects.
-        """
-        scores = row.get("scores")
-        if isinstance(scores, str):
-            try:
-                scores = json.loads(scores)
-            except (json.JSONDecodeError, TypeError):
-                scores = {}
-        best_params = row.get("best_params")
-        if isinstance(best_params, str):
-            try:
-                best_params = json.loads(best_params)
-            except (json.JSONDecodeError, TypeError):
-                best_params = {}
-
-        new_pred_id = target_store.save_prediction(
-            pipeline_id=target_pipeline_id,
-            chain_id=target_chain_id,
-            dataset_name=ds,
-            model_name=row.get("model_name", ""),
-            model_class=row.get("model_class", ""),
-            fold_id=row.get("fold_id", ""),
-            partition=row.get("partition", ""),
-            val_score=row.get("val_score"),
-            test_score=row.get("test_score"),
-            train_score=row.get("train_score"),
-            metric=row.get("metric", "rmse"),
-            task_type=row.get("task_type", "regression"),
-            n_samples=row.get("n_samples") or 0,
-            n_features=row.get("n_features") or 0,
-            scores=scores or {},
-            best_params=best_params or {},
-            preprocessings=row.get("preprocessings", ""),
-            branch_id=row.get("branch_id"),
-            branch_name=row.get("branch_name"),
-            exclusion_count=row.get("exclusion_count") or 0,
-            exclusion_rate=row.get("exclusion_rate") or 0.0,
-            refit_context=row.get("refit_context"),
-        )
-
-        # Copy arrays
-        arrays = source_store.array_store.load_single(pred_id, dataset_name=ds)
-        if arrays:
-            y_true = arrays.get("y_true")
-            y_pred = arrays.get("y_pred")
-            X = arrays.get("X")
-            spectra = arrays.get("spectra")
-            has_arrays = (
-                (y_true is not None and isinstance(y_true, np.ndarray) and y_true.size > 0)
-                or (y_pred is not None and isinstance(y_pred, np.ndarray) and y_pred.size > 0)
-                or (X is not None and isinstance(X, np.ndarray) and X.size > 0)
-                or (spectra is not None and isinstance(spectra, np.ndarray) and spectra.size > 0)
-            )
-            if has_arrays:
-                target_store.array_store.save_batch(
-                    [
-                        {
-                            "prediction_id": new_pred_id,
-                            "dataset_name": ds,
-                            "model_name": row.get("model_name", ""),
-                            "fold_id": row.get("fold_id", ""),
-                            "partition": row.get("partition", ""),
-                            "metric": row.get("metric", ""),
-                            "val_score": row.get("val_score"),
-                            "task_type": row.get("task_type", ""),
-                            "y_true": y_true,
-                            "y_pred": y_pred,
-                            "y_proba": arrays.get("y_proba"),
-                            "X": arrays.get("X"),
-                            "spectra": arrays.get("spectra"),
-                            "sample_indices": arrays.get("sample_indices"),
-                            "weights": arrays.get("weights"),
-                            "sample_metadata": arrays.get("sample_metadata"),
-                            "result_metadata": arrays.get("result_metadata"),
-                        }
-                    ]
-                )
-
-    @classmethod
-    def merge_stores(
-        cls,
-        sources: list[str | Path],
-        target: str | Path,
-        *,
-        on_conflict: str = "keep_best",
-        datasets: list[str] | None = None,
-    ) -> MergeReport:
-        """Merge predictions from multiple workspace stores into a target.
-
-        Args:
-            sources: Existing workspaces to read. Unavailable sources are reported in the merge errors.
-            target: Target workspace directory (created if needed).
-            on_conflict: Conflict resolution strategy:
-
-                - ``"keep_best"``: keep the prediction with the best
-                  ``val_score`` (lowest for error metrics).
-                - ``"keep_existing"``: keep the target's prediction.
-                - ``"overwrite"``: always overwrite with the source.
-            datasets: If given, only merge predictions for these datasets.
-
-        Returns:
-            A :class:`MergeReport` summarising the operation.
-        """
-        if on_conflict not in {"keep_best", "keep_existing", "overwrite"}:
-            raise ValueError(f"Unknown conflict strategy: {on_conflict}")
-        backend = cls._require_store_backend()
-        report = MergeReport(total_sources=len(sources))
-        target_store = backend(Path(target))
-        all_datasets: set[str] = set()
-        # Cache for merge run/pipeline/chain per source to satisfy FK constraints
-        _merge_pipelines: dict[str, tuple[str, str]] = {}  # source_path -> (pipeline_id, chain_id)
-
-        try:
-            for source_path in sources:
-                src_key = str(source_path)
-                try:
-                    source_store = backend(Path(source_path), read_only=True)
-                except Exception as exc:
-                    report.errors.append(f"Failed to open {source_path}: {exc}")
-                    continue
-
-                try:
-                    src_df = source_store.query_predictions(dataset_name=None)
-                    if src_df.is_empty():
-                        continue
-
-                    # Build unique dataset list from source
-                    src_datasets = set(src_df["dataset_name"].to_list()) if "dataset_name" in src_df.columns else set()
-                    relevant_datasets = src_datasets & set(datasets) if datasets else src_datasets
-
-                    if not relevant_datasets:
-                        continue
-
-                    # Only prior-source rows can conflict with this source's variants.
-                    existing = target_store.query_predictions().to_dicts()
-                    for existing_row in existing:
-                        existing_row["_conflict_key"] = cls._merge_conflict_key(target_store, existing_row)
-                    _merge_pipelines.clear()
-
-                    for row in src_df.iter_rows(named=True):
-                        ds = row.get("dataset_name", "")
-                        if ds not in relevant_datasets:
-                            continue
-
-                        all_datasets.add(ds)
-                        pred_id = row["prediction_id"]
-
-                        # Check for natural key conflict in target
-                        conflict_key = cls._merge_conflict_key(source_store, row)
-                        if cls._merge_resolve_conflict(target_store, report, row, existing, conflict_key, on_conflict):
-                            continue
-
-                        target_pipeline_id, target_chain_id = cls._merge_ensure_target_context(
-                            target_store, _merge_pipelines, src_key, source_path, relevant_datasets, source_store, row,
-                        )
-                        cls._merge_save_row(
-                            target_store,
-                            source_store,
-                            row,
-                            ds,
-                            pred_id,
-                            target_pipeline_id,
-                            target_chain_id,
-                        )
-
-                        report.predictions_merged += 1
-                finally:
-                    source_store.close()
-
-            report.datasets_merged = sorted(all_datasets)
-        finally:
-            target_store.close()
-
-        return report
-
-    def clean_dead_links(self, *, dry_run: bool = False) -> dict[str, int]:
-        """Remove orphaned metadata or array entries.
-
-        Compares prediction IDs in the store against prediction IDs in
-        the Parquet array files and removes entries that exist in only
-        one side.
-
-        Args:
-            dry_run: If ``True``, report counts without deleting.
-
-        Returns:
-            ``{metadata_orphans_removed, array_orphans_found}``
-        """
-        store = self._require_store()
-
-        df = store.query_predictions()
-        db_ids = set(df["prediction_id"].to_list()) if not df.is_empty() else set()
-
-        check = store.array_store.integrity_check(expected_ids=db_ids)
-        # missing_ids: in the store but not in Parquet (metadata orphans)
-        # orphan_ids: in Parquet but not in the store (array orphans → cleaned by compact)
-        metadata_orphans = check["missing_ids"]
-        array_orphans = check["orphan_ids"]
-
-        removed_meta = 0
-        if not dry_run:
-            for pid in metadata_orphans:
-                store.delete_prediction(pid)
-                removed_meta += 1
-            if array_orphans:
-                # Tombstone the orphans first — compaction only removes tombstoned
-                # rows — then compact through the validated path, which protects any
-                # id that is (or has become) live again by dropping its tombstone.
-                store.array_store.delete_batch(set(array_orphans))
-                store.compact_arrays()
-
-        return {
-            "metadata_orphans_removed": removed_meta if not dry_run else len(metadata_orphans),
-            "array_orphans_found": len(array_orphans),
-        }
-
-    def remove_bottom(
-        self,
-        fraction: float,
-        metric: str = "val_score",
-        *,
-        partition: str = "val",
-        dataset_name: str | None = None,
-        dry_run: bool = False,
-    ) -> dict[str, Any]:
-        """Remove the worst-performing predictions.
-
-        Args:
-            fraction: Fraction of predictions to remove (0.0–1.0), rounded
-                down within each stored metric when ranking partition scores.
-            metric: Score column to rank by.
-            partition: Partition to filter.
-            dataset_name: Optional dataset filter.
-            dry_run: If ``True``, report counts without deleting.
-
-        Returns:
-            ``{removed, remaining, threshold_score}``
-        """
-        if not 0 <= fraction <= 1:
-            raise ValueError("fraction must be between 0 and 1")
-        store = self._require_store()
-
-        df = store.query_predictions(dataset_name=dataset_name, partition=partition)
-        if df.is_empty():
-            return {"removed": 0, "remaining": 0, "threshold_score": None}
-
-        if metric not in df.columns:
-            raise ValueError(f"Column '{metric}' not found in predictions")
-
-        # Stored partition scores use each row's metric. Different metrics
-        # have different units, so remove the requested fraction within each.
-        groups = df.partition_by("metric", maintain_order=True) if metric in {"val_score", "test_score", "train_score"} else [df]
-        removals = []
-        for group in groups:
-            score_metric = group["metric"][0] if metric in {"val_score", "test_score", "train_score"} else metric
-            ascending = _infer_ascending(score_metric or "rmse")
-            if group.schema[metric].is_float():
-                group = group.with_columns(pl.col(metric).fill_nan(None))
-            sorted_df = group.sort(metric, descending=not ascending, nulls_last=True)
-            removals.append(sorted_df.tail(int(len(group) * fraction)))
-        to_remove = pl.concat(removals)
-        n_remove = len(to_remove)
-        threshold_score = to_remove[metric][0] if n_remove and len(groups) == 1 else None
-
-        if not dry_run:
-            for pid in to_remove["prediction_id"].to_list():
-                store.delete_prediction(pid)
-
-        return {
-            "removed": n_remove if not dry_run else 0,
-            "remaining": len(df) - (n_remove if not dry_run else 0),
-            "threshold_score": threshold_score,
-        }
-
-    def remove_dataset(self, dataset_name: str, *, dry_run: bool = False) -> dict[str, Any]:
-        """Remove all predictions for a dataset.
-
-        Args:
-            dataset_name: Dataset to remove.
-            dry_run: If ``True``, report counts without deleting.
-
-        Returns:
-            ``{predictions_removed, parquet_deleted}``
-        """
-        store = self._require_store()
-
-        df = store.query_predictions(dataset_name=dataset_name)
-        count = len(df)
-
-        if dry_run:
-            parquet_exists = store.array_store._parquet_path(dataset_name).exists()
-            return {"predictions_removed": count, "parquet_deleted": parquet_exists}
-
-        deleted = store.delete_dataset_predictions(dataset_name)
-        return {"predictions_removed": deleted, "parquet_deleted": deleted > 0}
-
-    def remove_run(self, run_id: str, *, dry_run: bool = False) -> dict[str, int]:
-        """Remove a run and all its descendants.
-
-        Args:
-            run_id: Run to delete.
-            dry_run: If ``True``, report counts without deleting.
-
-        Returns:
-            ``{rows_removed}``
-        """
-        store = self._require_store()
-
-        if dry_run:
-            df = store.query_predictions(run_id=run_id)
-            return {"rows_removed": len(df)}
-
-        total = store.delete_run(run_id)
-        return {"rows_removed": total}
-
-    def compact(self, dataset_name: str | None = None) -> dict[str, dict[str, Any]]:
-        """Compact Parquet files: apply tombstones, deduplicate, re-sort.
-
-        Delegates to :meth:`WorkspaceStore.compact_arrays`, which validates
-        tombstones against committed SQLite metadata so a stale tombstone can
-        never remove a live prediction's arrays.
-
-        Args:
-            dataset_name: If given, compact only that dataset.
-
-        Returns:
-            Per-dataset compaction stats.
-        """
-        store = self._require_store()
-        return cast("dict[str, dict[str, Any]]", store.compact_arrays(dataset_name))
-
-    def store_stats(self) -> dict[str, Any]:
-        """Get metadata and array statistics from the attached store or a fresh read-only snapshot."""
-        if self._store is not None:
-            return self._store_stats(self._store)
-        if self._workspace_path is None:
-            raise RuntimeError("This operation requires a workspace store (not available in portable/in-memory mode).")
-        with self._require_store_backend()(self._workspace_path, read_only=True) as store:
-            return self._store_stats(store)
-
-    @staticmethod
-    def _store_stats(store: WorkspaceStore) -> dict[str, Any]:
-        db_path = store.workspace_path / "store.sqlite"
-        tables: dict[str, int] = {}
-        for table_name in ("runs", "pipelines", "chains", "predictions", "artifacts", "logs"):
-            df = store._fetch_pl(f"SELECT COUNT(*) AS cnt FROM {table_name}")
-            tables[table_name] = df["cnt"][0] if not df.is_empty() else 0
-        return {"db_file_bytes": db_path.stat().st_size, "tables": tables, "arrays": store.array_store.stats()}
-
-    def query(self, sql: str) -> pl.DataFrame:
-        """Run arbitrary read-only SQL against the metadata store.
-
-        Args:
-            sql: SQL query string.
-
-        Returns:
-            Query result as a :class:`polars.DataFrame`.
-        """
-        store = self._require_store()
-        return store._fetch_pl(sql)
 
     # =========================================================================
     # DUNDER METHODS
