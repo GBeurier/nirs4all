@@ -7,10 +7,12 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"strconv"
 	"strings"
 )
 
 var usage = errors.New(`Usage: read-workspace PROJECT [RUN_ID [--plan]]
+       read-workspace PROJECT RUN_ID --revision REVISION
        read-workspace --workspace-operation PROJECT OPERATION_JSON [--write]
        read-workspace --portable RECIPE DATA
        read-workspace --portable-yaml RECIPE DATA
@@ -43,11 +45,15 @@ func invoke(request any, args ...string) (json.RawMessage, error) {
 	return cmd.Output()
 }
 
-func workspace(project string, operation any, readOnly bool) (json.RawMessage, error) {
+func workspace(project string, operation any, readOnly bool, revision *int64) (json.RawMessage, error) {
 	const schema = "nirs4all.native-workspace.v1"
-	data, err := invoke(map[string]any{
+	request := map[string]any{
 		"schema": schema, "read_only": readOnly, "operation": operation,
-	}, "workspace", "--workspace", project)
+	}
+	if revision != nil {
+		request["expected_revision"] = *revision
+	}
+	data, err := invoke(request, "workspace", "--workspace", project)
 	if err != nil {
 		return nil, err
 	}
@@ -63,13 +69,21 @@ func workspace(project string, operation any, readOnly bool) (json.RawMessage, e
 
 func inspect(args []string) (json.RawMessage, error) {
 	operation := map[string]string{"name": "list"}
+	var revision *int64
 	if len(args) >= 2 {
 		operation = map[string]string{"name": "query", "run_id": args[1]}
 		if len(args) == 3 {
 			operation["name"] = "plan_installations"
 		}
+		if len(args) == 4 {
+			value, err := strconv.ParseInt(args[3], 10, 64)
+			if err != nil || value < 0 {
+				return nil, errors.New("expected a nonnegative integer catalog revision")
+			}
+			revision = &value
+		}
 	}
-	return workspace(args[0], operation, true)
+	return workspace(args[0], operation, true, revision)
 }
 
 func workspaceOperation(project, path string, readOnly bool) (json.RawMessage, error) {
@@ -85,7 +99,7 @@ func workspaceOperation(project, path string, readOnly bool) (json.RawMessage, e
 	if strings.TrimSpace(fields.Name) == "" {
 		return nil, errors.New("expected a workspace operation object with a name")
 	}
-	return workspace(project, json.RawMessage(raw), readOnly)
+	return workspace(project, json.RawMessage(raw), readOnly, nil)
 }
 
 func execute(command, runID string, files map[string]string, options ...string) (json.RawMessage, error) {
@@ -145,7 +159,8 @@ func run(args []string) (json.RawMessage, error) {
 		return execute("native-multimodal-predict", args[1], map[string]string{"model": args[2], "dataset": args[3]})
 	case len(args) == 5 && args[0] == "--retrain":
 		return save("native-multimodal-retrain", args[1], args[4], map[string]string{"model": args[2], "dataset": args[3]})
-	case len(args) > 0 && !strings.HasPrefix(args[0], "--") && (len(args) <= 2 || len(args) == 3 && args[2] == "--plan"):
+	case len(args) > 0 && !strings.HasPrefix(args[0], "--") &&
+		(len(args) <= 2 || len(args) == 3 && args[2] == "--plan" || len(args) == 4 && args[2] == "--revision"):
 		return inspect(args)
 	default:
 		return nil, usage
