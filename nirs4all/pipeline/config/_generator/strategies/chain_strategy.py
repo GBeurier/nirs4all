@@ -14,16 +14,15 @@ Unlike _or_ which might be randomized with count, _chain_ preserves order.
 """
 
 from collections.abc import Callable
-from typing import Any, Optional
+from typing import Any
 
-from ..keywords import CHAIN_KEYWORD, COUNT_KEYWORD, PURE_CHAIN_KEYS, SEED_KEYWORD
-from ..utils.sampling import sample_with_seed
-from .base import ExpandedResult, ExpansionStrategy, GeneratorNode
+from ..keywords import CHAIN_KEYWORD, COUNT_KEYWORD, PURE_CHAIN_KEYS
+from .base import BuiltinStrategy, GeneratorNode
 from .registry import register_strategy
 
 
 @register_strategy
-class ChainStrategy(ExpansionStrategy):
+class ChainStrategy(BuiltinStrategy):
     """Strategy for handling _chain_ nodes.
 
     Generates configurations in sequential order. Each item in the chain
@@ -31,13 +30,15 @@ class ChainStrategy(ExpansionStrategy):
 
     Supported formats:
         - Array: [config1, config2, ...]
-        - With count: Limits output to first n items (not random)
+        - With count: Limits output to the first n items, or to n sampled items with a seed
 
     Attributes:
         keywords: {_chain_, count}
         priority: 26 (between log_range and range)
     """
 
+    keyword = CHAIN_KEYWORD
+    spec_type = list
     keywords: frozenset[str] = PURE_CHAIN_KEYS
     priority: int = 26
 
@@ -55,84 +56,9 @@ class ChainStrategy(ExpansionStrategy):
             return False
         return CHAIN_KEYWORD in node and set(node.keys()).issubset(PURE_CHAIN_KEYS)
 
-    def expand(
-        self,
-        node: GeneratorNode,
-        seed: int | None = None,
-        expand_nested: Callable | None = None
-    ) -> ExpandedResult:
-        """Expand a chain node to list of sequential configurations.
-
-        Args:
-            node: Chain specification node.
-            seed: Optional seed for random sampling when count is used.
-            expand_nested: Callback to expand nested generator nodes.
-
-        Returns:
-            List of configurations in order.
-
-        Examples:
-            >>> strategy.expand({"_chain_": [{"x": 1}, {"x": 2}, {"x": 3}]})
-            [{"x": 1}, {"x": 2}, {"x": 3}]
-        """
-        chain_spec = node[CHAIN_KEYWORD]
-        count = node.get(COUNT_KEYWORD)
-        node_seed = node.get(SEED_KEYWORD, seed)
-
-        if not isinstance(chain_spec, list):
-            raise ValueError(
-                f"_chain_ must be a list, got {type(chain_spec).__name__}"
-            )
-
-        # Handle empty chain
-        if not chain_spec:
-            return []
-
-        # Expand each item in order
-        results = []
-        for item in chain_spec:
-            if expand_nested and isinstance(item, (dict, list)):
-                expanded = expand_nested(item)
-                results.extend(expanded)
-            else:
-                results.append(item)
-
-        # Apply count limit (takes first n, not random; count <= 0 means no limit)
-        if count is not None and count > 0 and len(results) > count:
-            # For chain, count takes first n items (ordered), not random
-            # Unless seed is specified, then we sample randomly
-            results = sample_with_seed(results, count, seed=node_seed) if node_seed is not None else results[:count]
-
-        return results
-
-    def count(self, node: GeneratorNode, count_nested: Callable | None = None) -> int:
-        """Count chain items without generating them.
-
-        Args:
-            node: Chain specification node.
-            count_nested: Callback to count nested nodes.
-
-        Returns:
-            Number of items in the chain.
-        """
-        chain_spec = node[CHAIN_KEYWORD]
-        count_limit = node.get(COUNT_KEYWORD)
-
-        if not isinstance(chain_spec, list):
-            return 0
-
-        # Count items, expanding nested generators
-        total = 0
-        for item in chain_spec:
-            if count_nested and isinstance(item, (dict, list)):
-                total += count_nested(item)
-            else:
-                total += 1
-
-        # Apply count limit (count <= 0 means no limit)
-        if count_limit is not None and count_limit > 0:
-            return int(min(count_limit, total))
-        return total
+    def _project(self, spec: list[Any], child: Callable[[Any, bool], Any]) -> list[Any]:
+        """Expand only the container items of the chain."""
+        return [child(item, isinstance(item, (dict, list))) for item in spec]
 
     def validate(self, node: GeneratorNode) -> list[str]:
         """Validate chain node specification.

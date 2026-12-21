@@ -13,17 +13,15 @@ Examples:
 """
 
 from collections.abc import Callable
-from itertools import product
-from typing import Any, Optional
+from typing import Any
 
-from ..keywords import COUNT_KEYWORD, GRID_KEYWORD, PURE_GRID_KEYS, SEED_KEYWORD
-from ..utils.sampling import sample_with_seed
-from .base import ExpandedResult, ExpansionStrategy, GeneratorNode
+from ..keywords import COUNT_KEYWORD, GRID_KEYWORD, PURE_GRID_KEYS
+from .base import BuiltinStrategy, GeneratorNode
 from .registry import register_strategy
 
 
 @register_strategy
-class GridStrategy(ExpansionStrategy):
+class GridStrategy(BuiltinStrategy):
     """Strategy for handling _grid_ nodes.
 
     Generates all combinations (Cartesian product) of parameter values.
@@ -38,6 +36,8 @@ class GridStrategy(ExpansionStrategy):
         priority: 30 (checked early due to specific structure)
     """
 
+    keyword = GRID_KEYWORD
+    spec_type = dict
     keywords: frozenset[str] = PURE_GRID_KEYS
     priority: int = 30  # High priority
 
@@ -55,113 +55,12 @@ class GridStrategy(ExpansionStrategy):
             return False
         return GRID_KEYWORD in node and set(node.keys()).issubset(PURE_GRID_KEYS)
 
-    def expand(
-        self,
-        node: GeneratorNode,
-        seed: int | None = None,
-        expand_nested: Callable | None = None
-    ) -> ExpandedResult:
-        """Expand a grid node to list of parameter combinations.
-
-        Args:
-            node: Grid specification node.
-            seed: Optional seed for random sampling when count is used.
-            expand_nested: Callback to expand nested generator nodes.
-
-        Returns:
-            List of dicts with all parameter combinations.
-
-        Examples:
-            >>> strategy.expand({"_grid_": {"x": [1, 2], "y": ["A", "B"]}})
-            [{"x": 1, "y": "A"}, {"x": 1, "y": "B"}, {"x": 2, "y": "A"}, {"x": 2, "y": "B"}]
-        """
-        grid_spec = node[GRID_KEYWORD]
-        count = node.get(COUNT_KEYWORD)
-        node_seed = node.get(SEED_KEYWORD, seed)
-
-        if not isinstance(grid_spec, dict):
-            raise ValueError(
-                f"_grid_ must be a dict of param: values, got {type(grid_spec).__name__}"
-            )
-
-        # Handle empty grid
-        if not grid_spec:
-            return [{}]
-
-        # Expand nested generators in values first
-        expanded_grid = {}
-        for key, values in grid_spec.items():
-            if expand_nested and isinstance(values, (dict, list)):
-                # If value is a generator node or list, expand it
-                if isinstance(values, dict):
-                    expanded_values = expand_nested(values)
-                else:
-                    # For lists, we assume they're the parameter values directly
-                    # unless they contain generator nodes
-                    if any(isinstance(v, dict) for v in values):
-                        expanded_values = []
-                        for v in values:
-                            if isinstance(v, dict):
-                                expanded_values.extend(expand_nested(v))
-                            else:
-                                expanded_values.append(v)
-                    else:
-                        expanded_values = values
-            else:
-                if not isinstance(values, list):
-                    values = [values]
-                expanded_values = values
-            expanded_grid[key] = expanded_values
-
-        # Generate Cartesian product
-        keys = list(expanded_grid.keys())
-        value_lists = [expanded_grid[k] for k in keys]
-
-        results = []
-        for combo in product(*value_lists):
-            result_dict = dict(zip(keys, combo, strict=False))
-            results.append(result_dict)
-
-        # Apply count limit if specified
-        if count is not None and count > 0 and len(results) > count:
-            results = sample_with_seed(results, count, seed=node_seed)
-
-        return results
-
-    def count(self, node: GeneratorNode, count_nested: Callable | None = None) -> int:
-        """Count grid combinations without generating them.
-
-        Args:
-            node: Grid specification node.
-            count_nested: Callback to count nested nodes.
-
-        Returns:
-            Number of parameter combinations.
-        """
-        grid_spec = node[GRID_KEYWORD]
-        count_limit = node.get(COUNT_KEYWORD)
-
-        if not isinstance(grid_spec, dict):
-            return 0
-
-        if not grid_spec:
-            return 1  # Empty grid produces one empty result
-
-        # Count total combinations
-        total = 1
-        for _key, values in grid_spec.items():
-            if count_nested and isinstance(values, dict):
-                val_count = count_nested(values)
-            elif isinstance(values, list):
-                val_count = sum(count_nested(v) if count_nested and isinstance(v, dict) else 1 for v in values)
-            else:
-                val_count = 1
-            total *= val_count
-
-        # Apply count limit (count <= 0 means no limit)
-        if count_limit is not None and count_limit > 0:
-            return int(min(count_limit, total))
-        return total
+    def _project(self, spec: dict[Any, Any], child: Callable[[Any, bool], Any]) -> dict[Any, list[Any]]:
+        """Expand only dicts, given as a parameter's values or among them."""
+        return {
+            name: [child(value, isinstance(value, dict)) for value in (values if isinstance(values, list) else [values])]
+            for name, values in spec.items()
+        }
 
     def validate(self, node: GeneratorNode) -> list[str]:
         """Validate grid node specification.

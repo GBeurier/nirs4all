@@ -30,9 +30,7 @@ Examples:
 """
 
 from collections.abc import Callable
-from itertools import combinations, permutations
-from math import comb, factorial
-from typing import Any, Optional
+from typing import Any
 
 from ..keywords import (
     ARRANGE_KEYWORD,
@@ -45,8 +43,7 @@ from ..keywords import (
     SEED_KEYWORD,
     TAGS_KEYWORD,
 )
-from ..utils.sampling import sample_with_seed
-from .base import ExpandedResult, ExpansionStrategy, GeneratorNode, SizeSpec
+from .base import BuiltinStrategy, GeneratorNode
 from .registry import register_strategy
 
 # Define the keyword
@@ -67,7 +64,7 @@ PURE_CARTESIAN_KEYS: frozenset[str] = frozenset({
 })
 
 @register_strategy
-class CartesianStrategy(ExpansionStrategy):
+class CartesianStrategy(BuiltinStrategy):
     """Strategy for handling _cartesian_ nodes.
 
     Generates the Cartesian product of all stages first (each stage being
@@ -89,6 +86,8 @@ class CartesianStrategy(ExpansionStrategy):
         priority: 35 (high priority, checked before grid)
     """
 
+    keyword = CARTESIAN_KEYWORD
+    spec_type = list
     keywords: frozenset[str] = PURE_CARTESIAN_KEYS
     priority: int = 35  # High priority
 
@@ -106,236 +105,9 @@ class CartesianStrategy(ExpansionStrategy):
             return False
         return CARTESIAN_KEYWORD in node and set(node.keys()).issubset(PURE_CARTESIAN_KEYS)
 
-    def expand(
-        self,
-        node: GeneratorNode,
-        seed: int | None = None,
-        expand_nested: Callable | None = None
-    ) -> ExpandedResult:
-        """Expand a cartesian node to list of pipeline combinations.
-
-        The process:
-        1. Expand each stage to get its options
-        2. Compute Cartesian product of all stages -> complete pipelines
-        3. If pick/arrange specified, select from complete pipelines
-        4. Apply constraints if specified
-        5. Apply count limit if specified
-
-        Args:
-            node: Cartesian specification node.
-            seed: Optional seed for random sampling when count is used.
-            expand_nested: Callback to expand nested generator nodes.
-
-        Returns:
-            List of pipeline combinations.
-
-        Examples:
-            >>> strategy.expand({
-            ...     "_cartesian_": [
-            ...         {"_or_": ["A", "B"]},
-            ...         {"_or_": ["X", "Y"]}
-            ...     ],
-            ...     "pick": 2
-            ... })
-            [[["A", "X"], ["A", "Y"]], [["A", "X"], ["B", "X"]], ...]
-        """
-        stages = node[CARTESIAN_KEYWORD]
-        pick = node.get(PICK_KEYWORD)
-        arrange = node.get(ARRANGE_KEYWORD)
-        count = node.get(COUNT_KEYWORD)
-        node_seed = node.get(SEED_KEYWORD, seed)
-
-        # Extract constraints
-        mutex_groups = node.get(MUTEX_KEYWORD, [])
-        requires_groups = node.get(REQUIRES_KEYWORD, [])
-        exclude_combos = node.get(EXCLUDE_KEYWORD, [])
-
-        if not isinstance(stages, list):
-            raise ValueError(
-                f"_cartesian_ must be a list of stages, got {type(stages).__name__}"
-            )
-
-        # Handle empty stages
-        if not stages:
-            return [[]]
-
-        # Step 1: Expand each stage to get its options
-        expanded_stages = []
-        for stage in stages:
-            stage_options = expand_nested(stage) if expand_nested and isinstance(stage, (dict, list)) else [stage]
-            expanded_stages.append(stage_options)
-
-        # Step 2: Compute Cartesian product -> complete pipelines
-        from itertools import product as cartesian_product
-        all_pipelines = [list(combo) for combo in cartesian_product(*expanded_stages)]
-
-        # Step 3: Apply pick or arrange selection
-        if pick is not None:
-            result = self._apply_pick(all_pipelines, pick)
-        elif arrange is not None:
-            result = self._apply_arrange(all_pipelines, arrange)
-        else:
-            # No selection - return all pipelines as-is
-            result = all_pipelines
-
-        # Step 4: Apply constraints if specified
-        if mutex_groups or requires_groups or exclude_combos:
-            result = self._apply_constraints(
-                result, mutex_groups, requires_groups, exclude_combos
-            )
-
-        # Step 5: Apply count limit (count <= 0 means no limit)
-        if count is not None and count > 0 and len(result) > count:
-            result = sample_with_seed(result, count, seed=node_seed)
-
-        return result
-
-    def _apply_pick(
-        self,
-        pipelines: list[list[Any]],
-        pick_spec: SizeSpec
-    ) -> ExpandedResult:
-        """Apply pick (combinations) to the list of pipelines.
-
-        Args:
-            pipelines: List of complete pipelines.
-            pick_spec: Size specification (int or tuple).
-
-        Returns:
-            List of pipeline combinations.
-        """
-        from_size, to_size = self._normalize_spec(pick_spec)
-        result: list[Any] = []
-
-        for size in range(from_size, to_size + 1):
-            if size > len(pipelines):
-                continue
-            if size == 0:
-                result.append([])
-                continue
-            for combo in combinations(pipelines, size):
-                result.append(list(combo))
-
-        return result
-
-    def _apply_arrange(
-        self,
-        pipelines: list[list[Any]],
-        arrange_spec: SizeSpec
-    ) -> ExpandedResult:
-        """Apply arrange (permutations) to the list of pipelines.
-
-        Args:
-            pipelines: List of complete pipelines.
-            arrange_spec: Size specification (int or tuple).
-
-        Returns:
-            List of pipeline permutations.
-        """
-        from_size, to_size = self._normalize_spec(arrange_spec)
-        result: list[Any] = []
-
-        for size in range(from_size, to_size + 1):
-            if size > len(pipelines):
-                continue
-            if size == 0:
-                result.append([])
-                continue
-            for perm in permutations(pipelines, size):
-                result.append(list(perm))
-
-        return result
-
-    def _normalize_spec(self, spec: SizeSpec) -> tuple[int, int]:
-        """Normalize size specification to (from, to) tuple."""
-        if isinstance(spec, int):
-            return (spec, spec)
-        elif isinstance(spec, (tuple, list)) and len(spec) == 2:
-            return (spec[0], spec[1])
-        else:
-            raise ValueError(f"Invalid size spec: {spec}. Must be int or (from, to).")
-
-    def _apply_constraints(
-        self,
-        results: ExpandedResult,
-        mutex_groups: list[list[Any]],
-        requires_groups: list[list[Any]],
-        exclude_combos: list[list[Any]]
-    ) -> ExpandedResult:
-        """Apply constraint filters to expanded results.
-
-        Note: For _cartesian_, constraints apply to the selected pipelines,
-        not the items within pipelines.
-        """
-        from ..constraints import apply_all_constraints
-
-        if not results:
-            return results
-
-        return apply_all_constraints(
-            results,
-            mutex_groups=mutex_groups,
-            requires_groups=requires_groups,
-            exclude_combos=exclude_combos
-        )
-
-    def count(self, node: GeneratorNode, count_nested: Callable | None = None) -> int:
-        """Count cartesian combinations without generating them.
-
-        Args:
-            node: Cartesian specification node.
-            count_nested: Callback to count nested nodes.
-
-        Returns:
-            Number of pipeline combinations.
-        """
-        stages = node[CARTESIAN_KEYWORD]
-        pick = node.get(PICK_KEYWORD)
-        arrange = node.get(ARRANGE_KEYWORD)
-        count_limit = node.get(COUNT_KEYWORD)
-
-        if not isinstance(stages, list):
-            return 0
-
-        if not stages:
-            return 1
-
-        # Count total pipelines (Cartesian product)
-        total_pipelines = 1
-        for stage in stages:
-            stage_count = count_nested(stage) if count_nested and isinstance(stage, (dict, list)) else 1
-            total_pipelines *= stage_count
-
-        # Apply pick/arrange selection count
-        if pick is not None:
-            total = self._count_pick(total_pipelines, pick)
-        elif arrange is not None:
-            total = self._count_arrange(total_pipelines, arrange)
-        else:
-            total = total_pipelines
-
-        # Apply count limit (count <= 0 means no limit)
-        if count_limit is not None and count_limit > 0:
-            return int(min(count_limit, total))
-        return total
-
-    def _count_pick(self, n: int, pick_spec: SizeSpec) -> int:
-        """Count pick combinations."""
-        from_size, to_size = self._normalize_spec(pick_spec)
-        total = 0
-        for size in range(from_size, to_size + 1):
-            if size <= n:
-                total += comb(n, size)
-        return total
-
-    def _count_arrange(self, n: int, arrange_spec: SizeSpec) -> int:
-        """Count arrange permutations."""
-        from_size, to_size = self._normalize_spec(arrange_spec)
-        total = 0
-        for size in range(from_size, to_size + 1):
-            if size <= n:
-                total += factorial(n) // factorial(n - size)
-        return total
+    def _project(self, spec: list[Any], child: Callable[[Any, bool], Any]) -> list[Any]:
+        """Expand only the container stages."""
+        return [child(stage, isinstance(stage, (dict, list))) for stage in spec]
 
     def validate(self, node: GeneratorNode) -> list[str]:
         """Validate cartesian node specification.
