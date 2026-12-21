@@ -88,22 +88,54 @@ def check_host_pipeline(pipeline: Any) -> set[str]:
             return any(contains_constructor_component(item) for item in value)
         return False
 
-    def check_component(step: Any, *, model: bool = False) -> None:
+    def check_component(step: Any, *, model: bool = False, structural: bool = False) -> None:
         if not model and isinstance(step, dict) and "auto_transfer_preproc" in step:
             from nirs4all.controllers.data.auto_transfer_preproc import AutoTransferPreprocessingController
+            from nirs4all.pipeline.config.generator import OR_KEYWORD, PICK_KEYWORD
 
             requested = step["auto_transfer_preproc"]
             config = {} if requested is None else requested
             refusal = "Native workspace requires measured AutoTransfer with built-in preprocessings and no callbacks"
             if set(step) != {"auto_transfer_preproc"} or type(config) is not dict:
                 raise ValueError(refusal)
-            # The selector deserializes custom recipes and calls applicability
-            # checks. Neither path is covered by the built-in inventory.
-            if any(config.get(key) is not None for key in ("preprocessing_spec", "applicability_checks")):
+            if config.get("applicability_checks") is not None:
                 raise ValueError(refusal)
+            spec = config.get("preprocessing_spec")
+            if spec is not None:
+                # The selector reads these canonical generator keys. Keep the
+                # candidate list concrete and let the existing DSL lower it.
+                if type(spec) is not dict or set(spec) - {OR_KEYWORD, PICK_KEYWORD}:
+                    raise ValueError(refusal)
+                candidates = spec.get(OR_KEYWORD)
+                if type(candidates) is not list or not candidates:
+                    raise ValueError(refusal)
+                if PICK_KEYWORD in spec and type(spec[PICK_KEYWORD]) is not int:
+                    raise ValueError(refusal)
+
+                def inert(value: Any) -> bool:
+                    if type(value) is str:
+                        # Component serialization resolves dotted references.
+                        return not ("." in value and all(part.isidentifier() for part in value.split(".")))
+                    if type(value) in (tuple, list):
+                        return all(inert(item) for item in value)
+                    return type(value) in (type(None), bool, int, float)
+
+                for candidate in candidates:
+                    if not isinstance(candidate, BaseEstimator) or any(callable(value) for value in vars(candidate).values()):
+                        raise ValueError(refusal)
+                    try:
+                        check_component(candidate)
+                        params = candidate.get_params(deep=False)
+                        if not all(inert(value) for value in params.values()):
+                            raise ValueError("Non-inert candidate parameters")
+                        json.dumps(params, allow_nan=False)
+                    except (TypeError, ValueError) as exc:
+                        raise ValueError(refusal) from exc
             for name, value in config.items():
                 if type(name) is not str:
                     raise ValueError(refusal)
+                if name == "preprocessing_spec":
+                    continue
                 if name == "metric_weights" and type(value) is dict:
                     if any(type(metric) is not str or type(weight) not in (int, float) for metric, weight in value.items()):
                         raise ValueError(refusal)
