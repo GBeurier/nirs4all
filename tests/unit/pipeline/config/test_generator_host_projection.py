@@ -1,5 +1,7 @@
 """Compatibility checks for Python objects crossing the generator boundary."""
 
+from dataclasses import dataclass
+
 import numpy as np
 import pytest
 from sklearn.preprocessing import MinMaxScaler
@@ -122,6 +124,61 @@ def test_constraints_use_python_scalar_equality_without_losing_identity():
         assert rows[0][0] is numpy_three
         assert type(rows[0][1]) is int
         assert rows[0][1] == 3
+
+
+def test_constraints_compare_equal_host_objects_but_preserve_occurrences():
+    @dataclass(frozen=True)
+    class Label:
+        name: str
+
+    left, right, reference = (Label("tag") for _ in range(3))
+    spec = {"_or_": [left, right, "B", "C"], "pick": 2, "_mutex_": [[reference, "B"]]}
+    assert count_combinations(spec) == 6
+    for rows in _expanded_views(spec):
+        assert rows == [[left, right], [left, "C"], [right, "C"], ["B", "C"]]
+        assert rows[0][0] is rows[1][0] is left
+        assert rows[0][1] is rows[2][0] is right
+    nested = {
+        "_or_": [{"_or_": [[left, "B"], [right, "C"], ["B", "C"]]}],
+        "_mutex_": [[reference, "B"]],
+    }
+    for rows in _expanded_views(nested):
+        assert rows == [[right, "C"], ["B", "C"]]
+        assert rows[0][0] is right
+
+
+@pytest.mark.parametrize("as_tuple", [False, True])
+def test_constraints_normalize_list_and_tuple_only_for_comparison(as_tuple):
+    pair = ("x", ("inner",))
+    unhashable = ["x", ["inner"]]
+    choice, reference = (pair, unhashable) if as_tuple else (unhashable, pair)
+    spec = {"_or_": [choice, "B", "C"], "pick": 2, "_mutex_": [[reference, "B"]]}
+    assert count_combinations(spec) == 3
+    for rows in _expanded_views(spec):
+        assert rows == [[choice, "C"], ["B", "C"]]
+        if as_tuple:
+            assert rows[0][0] is pair
+
+
+def test_constraints_compare_equal_sets_and_preserve_the_original_set():
+    choice = {"oil", "grain"}
+    spec = {"_or_": [choice, "B", "C"], "pick": 2, "_mutex_": [[set(choice), "B"]]}
+    for rows in _expanded_views(spec):
+        assert rows == [[choice, "C"], ["B", "C"]]
+        assert rows[0][0] is choice
+
+
+def test_constraints_refuse_unhashable_opaque_members_only_when_compared():
+    @dataclass
+    class Label:
+        name: str
+
+    choice, reference = Label("tag"), Label("tag")
+    spec = {"_or_": [choice, "B", "C"], "_mutex_": [[reference, "B"]]}
+    assert expand_spec(spec)[0] is choice
+    assert count_combinations({**spec, "pick": 2}) == 3
+    with pytest.raises(TypeError, match="unhashable type"):
+        expand_spec({**spec, "pick": 2})
 
 
 def test_registered_strategy_delegates_to_python_callbacks(monkeypatch: pytest.MonkeyPatch):

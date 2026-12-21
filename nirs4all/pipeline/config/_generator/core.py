@@ -14,6 +14,7 @@ from typing import Any
 import dag_ml
 import numpy as np
 
+from .constraints import _normalize_item
 from .strategies import BUILTINS, get_strategy
 from .strategies.base import ExpandedResult
 
@@ -53,7 +54,7 @@ class _Projection:
             return [{_HOST_CHOICE: self._index(item)} for item in value]
         return {_HOST_CHOICE: self._index(value)}
 
-    def _encode(self, value: Any) -> Any:
+    def _encode(self, value: Any, *, compare: bool | None = None) -> Any:
         if isinstance(value, Mapping):
             strategy = get_strategy(value) if isinstance(value, dict) else None
             if strategy is not None and type(strategy) not in BUILTINS:
@@ -64,6 +65,14 @@ class _Projection:
                     return {"_range_": [0, size - 1]} if size else {"_or_": []}
                 options = strategy.expand(dict(value), seed=self.seed, expand_nested=lambda item: expand_spec(item, self.seed))
                 return {"_or_": [self._host_option(item) for item in options]}
+            choices = value.get("_or_")
+            has_constraints = not self.estimate and ("_or_" in value or "_cartesian_" in value) and any(value.get(key) for key in _CONSTRAINTS)
+            compares_members = (
+                "_cartesian_" in value
+                or value.get("pick") is not None
+                or value.get("arrange") is not None
+                or (isinstance(choices, (list, tuple)) and bool(choices) and isinstance(choices[0], list))
+            )
             encoded = {}
             for key, item in value.items():
                 name = key if type(key) is str and key not in _RESERVED and not key.startswith(_KEY) else f"{_KEY}{self._index(key)}"
@@ -76,10 +85,15 @@ class _Projection:
                 elif key in ("_range_", "_log_range_") and isinstance(item, tuple):
                     kind = "Range" if key == "_range_" else "Log range"
                     raise ValueError(f"{kind} specification must be array or dict")
-                encoded[name] = self._encode(item)
+                child_compare = compare
+                if has_constraints and (key in _CONSTRAINTS or key in ("_or_", "_cartesian_")):
+                    # A nested OR can produce list variants, but a scalar
+                    # result never uses its constraint comparison values.
+                    child_compare = compare is True or compares_members
+                encoded[name] = self._encode(item, compare=child_compare)
             return encoded
         if isinstance(value, list):
-            return [self._encode(item) for item in value]
+            return [self._encode(item, compare=compare) for item in value]
         if (value is None or type(value) in (str, bool)
                 or (type(value) is int and -(2**63) <= value < 2**64)
                 or (type(value) is float and math.isfinite(value))):
@@ -93,13 +107,19 @@ class _Projection:
                     or (type(scalar) is float and math.isfinite(scalar))
                     or type(scalar) in (str, bool)):
                 slot[_COMPARISON] = scalar
-        elif type(value) in (tuple, frozenset, int, bytes):
+        elif compare is not None:
             try:
-                representative = self._comparison_ids.setdefault(value, slot[_SLOT])
+                representative = self._comparison_ids.setdefault(_normalize_item(value), slot[_SLOT])
             except TypeError:
-                # A tuple containing mutable values is an opaque object.
+                if compare:
+                    raise
                 return slot
-            slot[_COMPARISON] = {_SLOT: representative}
+            # A tuple is still restored from its slot. Only its comparison
+            # value has the same recursive shape as a list.
+            slot[_COMPARISON] = (
+                [self._encode(item, compare=compare) for item in value]
+                if isinstance(value, tuple) else {_SLOT: representative}
+            )
         return slot
 
     def _restore(self, value: Any) -> Any:
