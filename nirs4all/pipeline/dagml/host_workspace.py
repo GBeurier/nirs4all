@@ -57,7 +57,9 @@ def check_host_pipeline(pipeline: Any) -> set[str]:
     from sklearn.pipeline import Pipeline
 
     from nirs4all.api.general_transfer import FrozenTransferTransform
+    from nirs4all.operators.models.meta import MetaModel, StackingConfig
     from nirs4all.operators.models.multimodal import MultimodalClassifier, MultimodalRegressor, TensorPCA
+    from nirs4all.operators.models.residual import ResidualModel
     from nirs4all.operators.transforms.sequence import RaggedSeriesEncoder
     from nirs4all.pipeline.dagml_bridge import _step_to_dsl
 
@@ -65,6 +67,7 @@ def check_host_pipeline(pipeline: Any) -> set[str]:
     from .host_dependencies import component_provider, transform_provider
     from .operator_parameters import _COMPONENT, encode_constructor_value
     from .public_normalization import normalize_model_steps
+    from .residual_run import residual_operator
     from .steps import _is_split_step, _nested_x_operators
     from .target_capture import has_categorical_target_output
 
@@ -112,6 +115,16 @@ def check_host_pipeline(pipeline: Any) -> set[str]:
                 raise ValueError("Native workspace measured AutoTransfer cannot use test targets for supervised selection")
             providers.add("sdk-auto-transfer")
             return
+        if not model and isinstance(step, dict) and "preprocessing" in step and "fit_on_all" in step:
+            transform = step["preprocessing"]
+            if isinstance(transform, dict):
+                raise ValueError("A native workspace host experiment requires a concrete fit_on_all transform")
+            check_component(transform)
+            lowered = _step_to_dsl(step)
+            if lowered.get("metadata", {}).get("nirs4all_fit_on_all") is not True:
+                raise ValueError("A native workspace host experiment requires explicit fit_on_all preprocessing")
+            providers.add("sdk-fit-on-all")
+            return
         if not model and isinstance(step, dict) and ("feature_augmentation" in step or "concat_transform" in step):
             providers.add("nirs4all.operators.transforms.concat")
             for nested in _nested_x_operators(step):
@@ -137,8 +150,36 @@ def check_host_pipeline(pipeline: Any) -> set[str]:
         model_step = isinstance(step, dict) and "model" in step
         if model_step:
             component, model = step["model"], True
+        elif isinstance(step, dict) and set(step) == {"residual"} and type(step["residual"]) in (dict, ResidualModel):
+            component, model = residual_operator([step]), True
         else:
             component = step["y_processing"] if target else step
+        if model and type(component) in (MetaModel, ResidualModel):
+            overrides = {key: value for key, value in step.items() if key != "model"} if model_step else {}
+            controls = {"step": overrides, "finetune_space": component.finetune_space}
+            children: tuple[Any, ...]
+            if type(component) is MetaModel:
+                if component.selector is not None or type(component.stacking_config) is not StackingConfig:
+                    raise ValueError("A native workspace MetaModel requires built-in stacking configuration without a custom selector")
+                controls["source_models"] = component.source_models
+                wrapper_provider, children = "sdk-meta-model", (component.model,)
+            else:
+                controls["gate"] = component.gate
+                controls["train_params"] = component.train_params
+                wrapper_provider, children = "sdk-residual-model", (component.base, component.learner)
+            encoded = encode_constructor_value(controls)
+            if contains_constructor_component(encoded):
+                raise ValueError("A native workspace host experiment requires fixed components without nested estimators")
+            try:
+                json.dumps(encoded, allow_nan=False)
+            except (TypeError, ValueError) as exc:
+                raise ValueError("A native workspace host experiment requires inert wrapper controls") from exc
+            for child in children:
+                if isinstance(child, (dict, MetaModel, ResidualModel)):
+                    raise ValueError("A native workspace host experiment requires a concrete measured estimator in each wrapper role")
+                check_component(child, model=True)
+            providers.add(wrapper_provider)
+            return
         if model and type(component) in (Pipeline, MultimodalRegressor, MultimodalClassifier):
             if model_step:
                 overrides = {key: value for key, value in step.items() if key != "model"}
@@ -194,7 +235,10 @@ def check_host_pipeline(pipeline: Any) -> set[str]:
             provider = transform_provider(component)
             if provider is not None:
                 providers.add(provider)
-            if ((provider is None and not module.startswith(("sklearn.", "n4m."))) or not callable(getattr(component, "transform", None))
+            if ((provider is None and (
+                    not module.startswith(("sklearn.", "n4m."))
+                    or getattr(sys.modules.get(module), "__dict__", {}).get(type(component).__name__) is not type(component)
+                )) or not callable(getattr(component, "transform", None))
                     or is_regressor(component) or is_classifier(component)
                     or (target and not has_categorical_target_output(component) and not callable(getattr(component, "inverse_transform", None)))):
                 raise ValueError("A native workspace host experiment requires transforms and invertible target processing")
@@ -283,6 +327,27 @@ def installation(providers: Iterable[str] = ()) -> dict[str, Any]:
             if (provider := transform_provider(transform)) is not None
         )
         extensions.remove("sdk-auto-transfer")
+    if extensions.intersection({"sdk-meta-model", "sdk-residual-model", "sdk-fit-on-all"}):
+        from . import run_paths
+
+        files["sdk-composite-run-paths"] = run_paths.__file__
+    if "sdk-meta-model" in extensions:
+        from nirs4all.operators.models import meta
+
+        files["sdk-meta-model"] = meta.__file__
+        extensions.remove("sdk-meta-model")
+    if "sdk-residual-model" in extensions:
+        from nirs4all.operators.models import residual
+
+        from . import residual_run
+
+        files.update({"sdk-residual-model": residual.__file__, "sdk-residual-run": residual_run.__file__})
+        extensions.remove("sdk-residual-model")
+    if "sdk-fit-on-all" in extensions:
+        from nirs4all.pipeline import dagml_bridge
+
+        files["sdk-fit-on-all"] = dagml_bridge.__file__
+        extensions.remove("sdk-fit-on-all")
     files.update(provider_files(extensions))
     for package in ("scikit-learn", "numpy", "scipy", "joblib"):
         dist = distribution(package)
