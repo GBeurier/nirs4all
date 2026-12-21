@@ -21,6 +21,7 @@ divergence (several stored rows share one ``sample_id``) and reuse this machiner
 from __future__ import annotations
 
 import re
+from collections.abc import Mapping, Sequence, Set
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
@@ -83,7 +84,7 @@ class IdentityMap:
         return [identity.observation_id for identity in self.identities]
 
 
-def mint_identity(dataset: SpectroDataset) -> IdentityMap:
+def mint_identity(dataset: SpectroDataset, *, sample_ids: Sequence[str] | None = None) -> IdentityMap:
     """Mint the stable identity map for ``dataset``.
 
     The per-dataset ``content_hash()`` (64-hex, stable across calls, invalidated on
@@ -91,6 +92,8 @@ def mint_identity(dataset: SpectroDataset) -> IdentityMap:
     never from row position. Samples a run holds out for a missing target
     (:func:`~nirs4all.pipeline.dagml.target_missing.isolate_target_missing`)
     keep their ids and are carried as ``target_missing`` for fold-set declaration.
+    Dense replay can supply explicit ``sample_ids`` in row order before creating
+    the DAG input envelope.
     """
     fingerprint = dataset.content_hash()
     samples = dataset.index_column("sample", {})
@@ -99,6 +102,19 @@ def mint_identity(dataset: SpectroDataset) -> IdentityMap:
     from nirs4all.data.multimodal import MultimodalSpectroDataset
 
     explicit_ids = dataset.sample_ids if isinstance(dataset, MultimodalSpectroDataset) else None
+    if sample_ids is not None:
+        if explicit_ids is not None:
+            raise ValueError("sample_ids cannot override identities already carried by a dataset")
+        if isinstance(sample_ids, (str, bytes, Mapping, Set)):
+            raise ValueError("sample_ids must be an ordered sequence of row IDs")
+        try:
+            explicit_ids = tuple(validate_data_id(sample_id) for sample_id in sample_ids)
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"sample_ids must contain valid string row IDs: {exc}") from exc
+        if len(explicit_ids) != len(samples):
+            raise ValueError(f"sample_ids length must match the {len(samples)} input rows")
+        if len(set(explicit_ids)) != len(explicit_ids):
+            raise ValueError("sample_ids must be unique")
     for sample_int, origin_int in zip(samples, origins, strict=True):
         observation_id = validate_data_id(explicit_ids[sample_int] if explicit_ids is not None else f"{fingerprint}.s{sample_int}")
         sample_id = validate_data_id(explicit_ids[origin_int] if explicit_ids is not None else f"{fingerprint}.s{origin_int}")

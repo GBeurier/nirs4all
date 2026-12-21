@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import importlib
 import json
+from collections.abc import Sequence
 from typing import Any
 
 import numpy as np
@@ -36,6 +37,7 @@ from .steps import _apply_model_params, _split_pipeline
 
 def predict_captured_artifact(
     artifact: dict[str, Any], spectro: Any, *, pipeline: list[Any], target_names: list[str] | None = None,
+    sample_ids: Sequence[str] | None = None,
 ) -> tuple[np.ndarray, dict[str, Any]]:
     """Predict every input row through a native PREDICT-only execution plan.
 
@@ -148,7 +150,7 @@ def predict_captured_artifact(
         graph = dag_ml.compile_pipeline_dsl_artifact_with_controllers(dsl, manifests).graph.to_dict()
     if named_origin is not None and (model_node != named_origin["graph_node"] or names != named_origin["target_names"]):
         raise ValueError("named Torch replay graph or targets disagree with its completed REFIT owner")
-    identity = mint_identity(spectro)
+    identity = mint_identity(spectro, sample_ids=sample_ids)
     storage_ids = identity.observation_ids()
     if not storage_ids:
         raise ValueError("prediction input must contain at least one row")

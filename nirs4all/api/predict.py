@@ -133,6 +133,10 @@ def predict(
             - Dict: ``{"X": X, "metadata": meta}``
             - SpectroDataset instance
 
+            Dense Python host archives and trusted workspace replay accept one
+            unique string ID per row in input order. Supply ``sample_ids=ids``
+            with the matrix or use ``{"X": X, "sample_ids": ids}``.
+
         chain_id: Chain identifier in the workspace store or a native project host run ID.
             Mutually exclusive with ``model``.
 
@@ -246,6 +250,15 @@ def predict(
     if output is not None and (not isinstance(output, str) or not output):
         raise ValueError("output= must be a nonempty named output string")
 
+    explicit_sample_ids = runner_kwargs.pop("sample_ids", None)
+    if explicit_sample_ids is not None:
+        if isinstance(data, Mapping):
+            if "sample_ids" in data:
+                raise ValueError("prediction receives sample_ids either in data or as a keyword, not both")
+            data = {**data, "sample_ids": explicit_sample_ids}
+        else:
+            data = {"X": data, "sample_ids": explicit_sample_ids}
+
     if trust_host_state:
         if trust_host_state is not True or not chain_id or workspace_path is None or session is not None:
             raise ValueError("Trusted host replay requires an explicit chain_id and workspace_path without a session")
@@ -280,15 +293,7 @@ def predict(
                 unsupported_capability="converted_workspace_has_no_fitted_model",
             )
 
-    explicit_sample_ids = runner_kwargs.pop("sample_ids", None)
     methods_library_path = runner_kwargs.get("methods_library_path")
-    if explicit_sample_ids is not None:
-        if isinstance(data, Mapping):
-            if "sample_ids" in data:
-                raise ValueError("native prediction receives sample_ids either in data or as a keyword, not both")
-            data = {**data, "sample_ids": explicit_sample_ids}
-        else:
-            data = {"X": data, "sample_ids": explicit_sample_ids}
 
     published_native_object = isinstance(model, (NativeMethodsRunResult, NativeMethodsRefitResult, CatalogResult))
     published_native_session = isinstance(session, (NativeArchiveSession, NativeMethodsSession, CatalogSession))

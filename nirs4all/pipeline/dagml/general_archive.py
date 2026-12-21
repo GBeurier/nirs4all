@@ -372,6 +372,7 @@ def predict_general_archive(
         loaded = {**loaded, "artifact": {**loaded["artifact"], "estimator": adapter, "y_transform": selected_model.public_target_transform(binding)},
                   "pipeline": [{"model": adapter}]}
     source_sample_ids = None
+    sample_ids = None
     if isinstance(data, Mapping) and isinstance(named_outputs, list):
         if output is None:
             raise ValueError("archive has multiple named outputs; pass output= to nirs4all.predict")
@@ -380,6 +381,17 @@ def predict_general_archive(
         named_data = data
         data = model.model.aligned_source_matrix(named_data)
         source_sample_ids = list(named_data["sample_ids"])
+    elif isinstance(data, Mapping) and "sample_ids" in data:
+        if "X" not in data or set(data) - {"X", "y", "metadata", "sample_ids"}:
+            raise ValueError("explicit sample_ids for dense host prediction require an X array with optional y or metadata")
+        sample_ids = data["sample_ids"]
+        if sample_ids is None:
+            raise ValueError("sample_ids must be an ordered sequence of row IDs")
+        metadata = data.get("metadata", {})
+        if not isinstance(metadata, dict):
+            raise ValueError("metadata with explicit sample_ids must be an in-memory column mapping")
+        # Select the in-memory array adapter so file/config loading cannot change row identity.
+        data = {**{key: value for key, value in data.items() if key != "sample_ids"}, "metadata": metadata}
     if initial_package is not None and output is not None:
         from .initial_refit_replay import predict_initial_refit_output
 
@@ -392,7 +404,7 @@ def predict_general_archive(
     else:
         values, metadata = predict_captured_artifact(
             loaded["artifact"], _materialize_dataset(data), pipeline=loaded["pipeline"],
-            target_names=loaded["manifest"].get("target_names", ["y"]),
+            target_names=loaded["manifest"].get("target_names", ["y"]), sample_ids=sample_ids,
         )
     metadata.update({
         "archive_fingerprint": loaded["archive_fingerprint"],
