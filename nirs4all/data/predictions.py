@@ -1029,6 +1029,11 @@ class Predictions:
                 # before the held-out test target is observed. Native rows use
                 # ``val_score`` as the selection-score compatibility field.
                 if effective_scope == "refit":
+                    if r.get("refit_context") == "full_train":
+                        # The no-split presentation can alias test to val.
+                        # Neither that alias nor training error selects a model.
+                        r["rank_score"] = None
+                        continue
                     score = r.get("selection_score")
                     if score is None:
                         score = r.get("val_score")

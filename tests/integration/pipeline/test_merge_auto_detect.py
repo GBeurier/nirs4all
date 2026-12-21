@@ -105,7 +105,9 @@ class TestAutoMergeBySource:
         assert len(weighted_rows) == 2
         assert all(len(row["y_pred"]) == len(row["y_true"]) > 0 for row in weighted_rows)
 
-    def test_merge_auto_without_cv(self, test_data_manager):
+    def test_merge_auto_without_cv(self, test_data_manager, tmp_path):
+        from nirs4all.pipeline.dagml.full_train import NoSplitEvaluationWarning
+
         dataset_folder = str(test_data_manager.get_temp_directory() / "multi")
         pipeline = [
             {"y_processing": MinMaxScaler()},
@@ -118,10 +120,20 @@ class TestAutoMergeBySource:
             }},
             {"merge": "auto"},
         ]
-        result = nirs4all.run(pipeline=pipeline, dataset=DatasetConfigs(dataset_folder), engine="dag-ml", verbose=0)
-        assert set(result.predictions.get_unique_values("branch_name")) == {"source_0", "source_1"}
-        assert np.isfinite(result.best_rmse)
-        assert np.isnan(result.cv_best_score)
+        with pytest.warns(NoSplitEvaluationWarning), nirs4all.run(
+            pipeline=pipeline, dataset=DatasetConfigs(dataset_folder), engine="dag-ml", verbose=0, workspace_path=tmp_path,
+        ) as result:
+            assert set(result.predictions.get_unique_values("branch_name")) == {"source_0", "source_1"}
+            heldout = result.predictions.filter_predictions(partition="test", fold_id="final", load_arrays=True)
+            assert len(heldout) == 2
+            assert {row["branch_name"] for row in heldout} == {"source_0", "source_1"}
+            for row in heldout:
+                error = np.asarray(row["y_pred"]).ravel() - np.asarray(row["y_true"]).ravel()
+                assert np.isfinite(row["test_score"])
+                assert row["test_score"] == pytest.approx(np.sqrt(np.mean(error**2)))
+            # Test observations can evaluate each authored output, never choose between them.
+            assert np.isnan(result.cv_best_score) and np.isnan(result.best_rmse)
+            assert not result.best and not result.best_final
 
     def test_merge_true(self, test_data_manager):
         """{"merge": True} resolves to source concat for by_source."""

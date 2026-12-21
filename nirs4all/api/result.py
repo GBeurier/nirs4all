@@ -1934,6 +1934,12 @@ class RunResult:
         # source selection from the caller.  Prediction-only rows (samples
         # without targets) are refit outputs, not refit evaluations.
         final_entries = [entry for entry in refit_predictions.filter_predictions(fold_id="final") if entry.get("partition") != "prediction"]
+        if final_entries and all(entry.get("refit_context") == "full_train" for entry in final_entries):
+            # One fit can have training, test and a display alias for test.
+            # Independent unsplit models have no evidence to rank them.
+            final_entries = refit_predictions._dedupe_final_candidates(
+                [{**entry, "is_final": True} for entry in final_entries], "test",
+            )
         return dict(final_entries[0]) if len(final_entries) == 1 else {}
 
     def _refit_predictions(self) -> Predictions:
@@ -2906,11 +2912,14 @@ class RunResult:
             }
             from nirs4all.pipeline.bundle import write_single_model_bundle
 
-            return write_single_model_bundle(
+            archive = write_single_model_bundle(
                 independent_model, output_path, model_label="dagml_independent_sources",
                 pipeline_uid=str(native_manifest.get("run_id") or ""),
                 provenance=provenance, extra_members=extra_members, train_steps=None,
             )
+            if retain is not None:
+                retain(independent_model)
+            return archive
         if selected_source is not None:
             indexed = _indexed_branch_artifacts(artifacts)
             if indexed is None or len(indexed) < 2:
