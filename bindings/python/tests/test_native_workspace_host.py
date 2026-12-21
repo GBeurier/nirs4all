@@ -157,6 +157,18 @@ def test_host_refit_is_bound_to_the_experiment_and_never_executed(
     [entry] = native_workspace(root, "list")["result"]["runs"]
     assert entry["host_refit"] == refit
     assert entry["model_retained"] is True
+    source_ref = {"run_id": run_id, "sha256": entry["sha256"]}
+    prediction_request = {
+        "prediction_id": "standalone.single-host",
+        "prediction": {"schema_version": 1, "points": [[1.0]]},
+        "expected_workspace_id": project["workspace_id"],
+        "expected_revision": 1,
+    }
+    with pytest.raises(RuntimeError, match="prediction_source_mismatch"):
+        native_workspace(
+            root, "append_prediction", **prediction_request,
+            source_run={**source_ref, "output_binding_id": "output:base"},
+        )
     with pytest.raises(RuntimeError, match="export_experiment_for_replay"):
         native_workspace(
             root, "predict", artifact_id=run_id, dataset={}, prediction_id="inert"
@@ -439,4 +451,41 @@ def test_named_host_refits_bind_repeated_producer_to_exact_measured_outputs(tmp_
     destination = tmp_path / "export-named"
     native_workspace(root, "export_run", read_only=True, run_id=run_id, destination=str(destination))
     assert (destination / "host_state").read_bytes() == state
+    catalog = native_workspace(root, "list", read_only=True)
+    pin = {
+        "expected_workspace_id": project["workspace_id"],
+        "expected_revision": published["revision"],
+    }
+    prediction_request = {
+        "prediction_id": "standalone.named-host",
+        "prediction": {"schema_version": 1, "points": [[0.5], [2.5]], "sample_labels": ["b", "a"]},
+    }
+    source_ref = {"run_id": run_id, "sha256": entry["sha256"]}
+    selected = {**source_ref, "output_binding_id": second["output_binding_id"]}
+    for invalid_source in (
+        source_ref,
+        {**source_ref, "output_binding_id": "output:missing"},
+        {**selected, "sha256": "0" * 64},
+    ):
+        with pytest.raises(RuntimeError, match="prediction_source_mismatch"):
+            native_workspace(
+                root, "append_prediction", **prediction_request, **pin, source_run=invalid_source,
+            )
+    assert native_workspace(root, "list", read_only=True) == catalog
+
+    receipt = native_workspace(root, "append_prediction", **prediction_request, **pin, source_run=selected)
+    assert receipt["result"]["source_run"] == selected
+    with pytest.raises(RuntimeError, match="revision_conflict"):
+        native_workspace(root, "append_prediction", **prediction_request, **pin, source_run=selected)
+    [original] = native_workspace(root, "read_predictions", read_only=True)["result"]
+    assert original["source_run"] == selected
+    assert original["prediction"]["sample_labels"] == ["b", "a"]
+    native_workspace(
+        root, "remove_run", run_id=run_id,
+        workspace_id=project["workspace_id"], expected_revision=receipt["revision"],
+    )
+    restored = native_workspace(
+        root, "read_prediction", prediction_id=prediction_request["prediction_id"], read_only=True,
+    )
+    assert restored["result"] == original
     assert not marker.exists()

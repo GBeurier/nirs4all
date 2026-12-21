@@ -25,6 +25,8 @@ def native_workspace(
     a directory. A stale precondition fails even on an identical retry.
     For ``append_prediction``, an optional ``source_run`` with ``run_id``
     and ``sha256`` requires both pins and a matching retained experiment.
+    For a named output set include the selected ``output_binding_id`` in
+    ``source_run``. Omit this field for a single fitted model.
     This records the host's declaration. It does not certify execution.
     The historical reference survives removal of the experiment.
     """

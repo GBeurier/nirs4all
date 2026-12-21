@@ -930,6 +930,10 @@ outputs with distinct binding IDs, artifact IDs and measurement identities.
 Several ranks can reuse a producer if they agree on the controller, version
 and runtime requirement. The catalog lists that producer once. The host
 checks the bindings against the package before loading any fitted state.
+When appending a prediction from that package, include the selected
+`output_binding_id` alongside `run_id` and `sha256` in `source_run`.
+Core checks that identity in the transaction that appends the prediction.
+Single-output models keep the original two-field source reference.
 
 In linked predictions with partially observed targets, the manifest uses
 `dag-ml.score-links.v2`. When a row has a `y_true_mask`, reshape it with

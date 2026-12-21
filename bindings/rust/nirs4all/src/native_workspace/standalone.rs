@@ -37,6 +37,8 @@ pub(super) struct Append {
 struct SourceRun {
     run_id: String,
     sha256: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    output_binding_id: Option<String>,
 }
 
 /// Points for observations without targets, produced by the final (REFIT)
@@ -228,6 +230,19 @@ impl Staged {
                 || super::reference(&run)? != source.sha256
             {
                 return Err("prediction_source_mismatch".into());
+            }
+            match (
+                run["host_refit"]["outputs"].as_array(),
+                source.output_binding_id.as_deref(),
+            ) {
+                (Some(outputs), Some(id))
+                    if outputs
+                        .iter()
+                        .filter(|output| output["output_binding_id"].as_str() == Some(id))
+                        .count()
+                        == 1 => {}
+                (None, None) => {}
+                _ => return Err("prediction_source_mismatch".into()),
             }
         }
         if let Some(output) = &self.experiment_output {
