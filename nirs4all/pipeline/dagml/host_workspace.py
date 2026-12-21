@@ -13,6 +13,8 @@ from typing import Any
 
 from nirs4all.api.result import PredictResult, RunResult
 
+from .workspace_record import run_companion
+
 _CODEC = "nirs4all-sdk-host-n4a.v1"
 
 
@@ -145,7 +147,7 @@ def _entry_identity(experiment: Path, refit: dict[str, Any] | None = None) -> di
     return {"sha256": hashlib.sha256(raw).hexdigest(), "winner_variant_id": json.loads(raw)["winner_variant_id"], "host_refit": refit}
 
 
-def publish_report(path: Path, measured: dict[str, Any], result: RunResult) -> None:
+def publish_report(path: Path, measured: dict[str, Any], result: RunResult, header: dict[str, Any]) -> None:
     """Keep the original score and prediction evidence without serializing Python state."""
     from nirs4all_core import native_workspace
 
@@ -160,7 +162,8 @@ def publish_report(path: Path, measured: dict[str, Any], result: RunResult) -> N
             run_id = write_workspace_experiment(result, experiment)
             entry = _entry_identity(experiment)
             check_cancellation()
-            receipt = native_workspace(path, "import_experiment", expected_workspace_id=measured["workspace_id"], artifact=str(experiment))
+            receipt = native_workspace(path, "import_experiment", expected_workspace_id=measured["workspace_id"],
+                                       artifact=str(experiment), companion=run_companion(result, header, run_id, entry))
     except DagRunCancelled:
         raise
     except (RuntimeError, ValueError, OSError, TypeError, KeyError) as exc:
@@ -168,7 +171,7 @@ def publish_report(path: Path, measured: dict[str, Any], result: RunResult) -> N
     _attach_receipt(result, path, run_id, receipt, entry)
 
 
-def publish(path: Path, measured: dict[str, Any], result: RunResult) -> None:
+def publish(path: Path, measured: dict[str, Any], result: RunResult, header: dict[str, Any]) -> None:
     """Commit a complete result only if the project and runtime still match."""
     from nirs4all_core import native_workspace
 
@@ -203,7 +206,7 @@ def publish(path: Path, measured: dict[str, Any], result: RunResult) -> None:
             check_cancellation()
             receipt = native_workspace(
                 path, "import_host_experiment", workspace_id=measured["workspace_id"], expected_revision=measured["revision"],
-                artifact=str(experiment),
+                artifact=str(experiment), companion=run_companion(result, header, run_id, entry),
             )
     except (RuntimeError, ValueError, OSError, TypeError, KeyError) as exc:
         from .cancellation import DagRunCancelled

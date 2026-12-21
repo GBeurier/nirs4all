@@ -68,7 +68,7 @@ def test_composite_refit_publishes_scores_and_replays_from_moved_workspace(
     ) as result:
         (dataset,) = result.per_dataset.values()
         assert dataset["workspace_id"] == created["workspace_id"]
-        assert dataset["workspace_revision"] == created["revision"] + 1
+        assert dataset["workspace_revision"] == created["revision"] + 2
         run_id = dataset["run_id"]
         public_rows = result.predictions.to_dicts(load_arrays=True)
         public_reports = result.to_rt_result().reports
@@ -82,6 +82,9 @@ def test_composite_refit_publishes_scores_and_replays_from_moved_workspace(
     with patch("joblib.load", side_effect=AssertionError("inert read attempted to load fitted state")):
         catalog = native_workspace(project, "list", read_only=True)
         (entry,) = catalog["result"]["runs"]
+        (record,) = catalog["result"]["records"]
+        assert record["record_id"] == run_id and record["profile"] == "nirs4all.python.run.v1"
+        assert record["references"] == [{"kind": "run", "run_id": run_id, "sha256": entry["sha256"]}]
         assert entry["run_id"] == run_id
         assert entry["model_retained"]
         original = native_workspace(project, "query", run_id=run_id, read_only=True)["result"]

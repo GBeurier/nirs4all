@@ -161,7 +161,7 @@ def test_project_reopens_a_host_fit_with_explicit_trust(tmp_path: Path, monkeypa
     with trained as result:
         metadata, = result.per_dataset.values()
         assert metadata["workspace_id"] == created["workspace_id"]
-        assert metadata["workspace_revision"] == 1
+        assert metadata["workspace_revision"] == 2
         run_id = metadata["run_id"]
         final, = [r for r in result.predictions.filter_predictions(partition="test", load_arrays=True) if r["fold_id"] == "final"]
         expected = np.ravel(final["y_pred"])
@@ -225,7 +225,7 @@ np.save('pred.npy', result.y_pred)
 """
     subprocess.run([sys.executable, "-B", "-c", script, run_id], cwd=tmp_path, check=True, timeout=120)
     np.testing.assert_allclose(np.load(tmp_path / "pred.npy").ravel(), expected[::-1], atol=1e-6)
-    assert native_workspace(backup, "list")["revision"] == 1
+    assert native_workspace(backup, "list")["revision"] == 2
 
 
 def test_concurrent_commit_preserves_the_completed_host_fit(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -344,11 +344,14 @@ def test_session_reopens_host_refit_from_moved_core_backup(tmp_path: Path, monke
         result = session.run((x, y, {"train": 18}))
         assert isinstance(result, nirs4all.RunResult)
         metadata, = result.per_dataset.values()
-        assert (metadata["workspace_id"], metadata["workspace_revision"]) == (created["workspace_id"], 1)
+        assert (metadata["workspace_id"], metadata["workspace_revision"]) == (created["workspace_id"], 2)
         run_id = metadata["run_id"]
         catalog = native_workspace(project, "list", read_only=True)
-        assert catalog["revision"] == 1
+        assert catalog["revision"] == 2
         entry, = catalog["result"]["runs"]
+        record, = catalog["result"]["records"]
+        assert record["profile"] == "nirs4all.python.run.v1" and record["record_id"] == run_id
+        assert record["references"] == [{"kind": "run", "run_id": run_id, "sha256": entry["sha256"]}]
         assert entry["model_retained"]
         assert session.is_trained and session.execution_engine == "dag-ml"
         assert len(session.history) == 1
@@ -361,7 +364,7 @@ def test_session_reopens_host_refit_from_moved_core_backup(tmp_path: Path, monke
     native_workspace(project, "backup", read_only=True, destination=str(backup))
     project.rename(tmp_path / "offline-source")
     moved = backup.rename(tmp_path / "moved-backup")
-    assert native_workspace(moved, "verify_objects", read_only=True)["revision"] == 1
+    assert native_workspace(moved, "verify_objects", read_only=True)["revision"] == 2
     reopened = native_workspace(moved, "query", read_only=True, run_id=run_id)["result"]
     assert reopened == stored
     rows = reopened["predictions"]
