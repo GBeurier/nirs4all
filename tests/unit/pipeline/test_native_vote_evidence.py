@@ -284,3 +284,48 @@ def test_real_native_vote_preserves_all_fold_and_final_arrays_without_extra_fits
         else:
             assert row["result_metadata"]["classification_evidence"]["training_performed_for_evidence"] is False
             assert row["metadata"]["physical_sample_id"] == row["result_metadata"]["classification_evidence"]["sample_ids"]
+
+
+def test_vote_projection_preserves_native_score_aliases_and_their_population():
+    identity = SimpleNamespace(to_int={"a": 4, "b": 7, "c": 2}.__getitem__)
+    labels = [2.0, 0.0]
+    scores = {"accuracy": 0.5, "accuracy:y": 0.5, "balanced_accuracy": 0.5, "balanced_accuracy:y": 0.5}
+    records = [{
+        **_record([0.0, 2.0], [[0.8, 0.2], [0.2, 0.8], [0.1, 0.9]]),
+        "sample_ids": ["b", "c", "a"],
+        "y_true": [2.0, 2.0, 2.0],
+        "y_pred": [0.0, 2.0, 2.0],
+    }]
+    direct = {
+        "fold_id": "0", "partition": "test", "sample_indices": [4, 7, 2],
+        "y_true": [2.0, 2.0, 2.0], "y_pred": [2.0, 0.0, 2.0], "n_samples": 3,
+        "metric": "accuracy", "test_score": 2 / 3,
+        "scores": {"test": {"accuracy": 2 / 3, "accuracy:y": 2 / 3}},
+        "metadata": {"physical_sample_id": ["a", "b", "c"]},
+        "result_metadata": {"dagml_projection": {"score_provenance": {"test": {"fold_id": "fold0"}}}},
+    }
+    # The independent DAG ensemble owns a two-observation subset. The
+    # probability presentation prefers class 2 for both rows, but those
+    # labels are not what the DAG measured.
+    ensemble = {
+        **direct, "fold_id": "avg", "sample_indices": [2, 4], "n_samples": 2,
+        "y_true": [2.0, 2.0], "y_pred": labels, "test_score": scores["accuracy"], "scores": {"test": scores.copy()},
+        "metadata": {"physical_sample_id": ["c", "a"]},
+        "result_metadata": {"dagml_projection": {"score_provenance": {"test": {"fold_id": "avg"}}}},
+    }
+    validation = {"fold_id": "0", "partition": "val", "val_score": 1.0}
+    result = SimpleNamespace(predictions=SimpleNamespace(iter_entries=lambda: [validation, direct, ensemble]))
+
+    project_vote_evidence(result, records, identity)
+
+    assert direct["n_samples"] == len(direct["sample_indices"]) == 3
+    assert direct["metadata"]["physical_sample_id"] == ["a", "b", "c"]
+    assert direct["scores"]["test"] == {"accuracy": 2 / 3, "accuracy:y": 2 / 3}
+    np.testing.assert_array_equal(direct["y_pred"], [2.0, 0.0, 2.0])
+    assert ensemble["n_samples"] == len(ensemble["sample_indices"]) == 2
+    assert ensemble["metadata"]["physical_sample_id"] == ["c", "a"]
+    assert ensemble["scores"]["test"] == scores
+    assert ensemble["test_score"] == 0.5
+    np.testing.assert_array_equal(ensemble["y_pred"], labels)
+    np.testing.assert_allclose(ensemble["y_proba"], [[0.2, 0.8], [0.1, 0.9]])
+    assert ensemble["test_score"] == np.mean(ensemble["y_true"] == ensemble["y_pred"])

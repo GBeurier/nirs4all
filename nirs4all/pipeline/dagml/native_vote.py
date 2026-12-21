@@ -13,7 +13,6 @@ from typing import Any
 import numpy as np
 from sklearn.base import is_classifier
 
-from nirs4all.core.metrics import prediction_scores
 from nirs4all.data.ensemble_utils import EnsembleUtils
 
 EVIDENCE_KEY = "classification_evidence"
@@ -131,11 +130,10 @@ def _ensemble_record(records: list[dict[str, Any]], weights: np.ndarray | None, 
 
 
 def project_vote_evidence(result: Any, records: list[dict[str, Any]], identity: Any, *, variant_id: str | None = None) -> None:
-    """Fill real row arrays/probabilities before the existing aggregate-twin owner.
+    """Attach fitted-task probability evidence to the native prediction rows.
 
-    Per-fold validation and final reports remain native. Additional fold train/
-    test and ensemble presentation scores are explicitly marked as library
-    evidence, not inserted into the native ScoreSet or used for selection.
+    DAG reports and the hard labels they score remain authoritative. Fold
+    probabilities can be combined for display on the same physical samples.
     """
     if not records:
         return
@@ -179,6 +177,8 @@ def project_vote_evidence(result: Any, records: list[dict[str, Any]], identity: 
         # averages captured fold probabilities, so an ensemble label can differ
         # on a tied sample without either direct fold prediction disagreeing.
         ensemble = key[0] in {"avg", "w_avg"}
+        metadata = dict(entry.get("result_metadata") or {})
+        native_score = key[1] in (metadata.get("dagml_projection") or {}).get("score_provenance", {})
         prior_indices = entry.get("sample_indices")
         if prior_indices is not None and len(prior_indices):
             prior_indices = list(prior_indices)
@@ -194,24 +194,21 @@ def project_vote_evidence(result: Any, records: list[dict[str, Any]], identity: 
                 y_true, y_pred = y_true[order], y_pred[order]
                 if probabilities is not None:
                     probabilities = probabilities[order]
+            native_labels = np.asarray(entry["y_pred"]).ravel()
             if (not np.array_equal(np.asarray(entry["y_true"]).ravel(), y_true)
-                    or (not ensemble and not np.array_equal(np.asarray(entry["y_pred"]).ravel(), y_pred))):
+                    or (not ensemble and not np.array_equal(native_labels, y_pred))):
                 raise ValueError("classification host evidence disagrees with native predictions")
+            physical_ids = (entry.get("metadata") or {}).get("physical_sample_id")
+            if physical_ids is not None and list(physical_ids) != sample_ids:
+                raise ValueError("classification host evidence disagrees with native physical sample identities")
+            if native_score:
+                y_pred = native_labels
         entry.update(sample_indices=sample_indices, y_true=y_true, y_pred=y_pred, n_samples=len(sample_ids))
         entry["metadata"] = {**(entry.get("metadata") or {}), "physical_sample_id": list(sample_ids)}
         entry["y_proba"] = probabilities
-        metadata = dict(entry.get("result_metadata") or {})
         metadata["classification_evidence"] = {
             "source": "native_task_python_classifier", "classes": classes.tolist(),
             "sample_ids": sample_ids, "phase": record["phase"], "fold_id": record["fold_id"],
             "training_performed_for_evidence": False,
         }
         entry["result_metadata"] = metadata
-        if key[0] != "final" and key[1] != "val":
-            names = list((entry.get("scores") or {}).get(key[1], {})) or [entry["metric"]]
-            names = [name for name in names if ":" not in name]
-            values = prediction_scores(y_true, y_pred, names, probabilities=entry["y_proba"], class_labels=metadata["classification_evidence"]["classes"])
-            display_scores = {name: float(value) for name, value in values.items() if value is not None}
-            entry.setdefault("scores", {})[key[1]] = display_scores
-            entry[f"{key[1]}_score"] = display_scores.get(entry["metric"])
-            metadata["score_origin"] = "library_classifier_presentation"
