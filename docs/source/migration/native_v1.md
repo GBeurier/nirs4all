@@ -27,44 +27,22 @@ Installing Python is therefore the normal way to use the Python library and
 its optional ML integrations. It is not an instruction to install a Python
 backend for Studio.
 
-## Migrate a workspace
+## Start a native Core project
 
-Migration is an explicit, one-way operation in the separately published
-`nirs4all-tools` `0.0.7` package. The runtime never starts it automatically and
-never writes a legacy source.
+Create a project in a new directory for the supported workflows described in
+the [workspace reference](../reference/workspace.md#native-project-training).
 
-```bash
-python -m venv n4a-migration
-n4a-migration/bin/python -m pip install \
-  "nirs4all-tools[duckdb,parquet]==0.0.7"
+```python
+from nirs4all_core import native_workspace
 
-n4a-migration/bin/nirs4all-tools workspace inspect /data/workspace
-n4a-migration/bin/nirs4all-tools workspace convert /data/workspace \
-  --output /data/workspace-v2 --verify
+native_workspace("/data/new-project", "create", project_id="trial")
 ```
 
-The source path, inode and bytes remain unchanged. Keep the source and output
-at different paths. Exit code `0` means a clean verified conversion; `10`
-means that unsupported content was preserved opaque and needs review; `20`
-means unsupported input or strict refusal. There is no native-to-legacy reverse
-conversion.
-
-`workspace convert` does not create a fitted predictor from historical result
-metadata or prediction arrays. Those outputs can be inspected after conversion,
-but they are not a model archive: `load_session()` expects a qualified `.n4a`
-bundle, and new-sample `predict()` requires a fitted model artifact. A conversion
-report showing preserved predictions must not be read as proof that prediction
-without retraining is available for that source profile.
-Passing the converted workspace directory to `nirs4all.predict(model=..., ...)`
-now returns an explicit `converted_workspace_has_no_fitted_model` capability
-error on the DAG-ML engine. Provide a
-separately qualified fitted `.n4a` archive, or retrain before predicting new
-samples. This refusal is qualified on the synthetic legacy save fixture; opaque
-preserved bundles need their own qualification.
-
-The authoritative read/write/migrate dispositions and retention window are in
-the Tools [support matrix](https://github.com/GBeurier/nirs4all-tools/blob/main/docs/contracts/legacy-support-matrix.v1.json)
-and [support SLA](https://github.com/GBeurier/nirs4all-tools/blob/main/docs/legacy-support-sla.md).
+Use `nirs4all workspace inspect PATH` to identify a workspace read-only.
+Historical DuckDB, filesystem and older SQLite stores should be kept intact
+and reopened with the software version that wrote them. Workspace migration
+is unavailable. A supported SDK v5 store and a native Core project have
+distinct storage formats. A fitted model archive has its own replay contract.
 
 ## Public API examples
 
@@ -337,7 +315,7 @@ see {doc}`public interfaces </reference/public_interfaces>` for the exact contra
 | Methods C ABI | `libn4m` ABI `2.5.0`, SONAME major `2` | Call `n4m_check_abi_compatibility` before other ABI calls; bindings remain thin. |
 | Methods model payload | N4MM formats `1`, `2` and `3` | Native PLS fits from Methods 1.3.7 use format `3`; legacy plain `1` and embedded `2` remain readable. A fitted-model payload is not a complete `.n4a` pipeline archive. |
 | Portable model/run archive | Core native Package V2 container (`native-methods-package@1`) | Validate format, bounds, Methods identity and fingerprint before replay; no refit or legacy fallback on import. |
-| Workspace | `nirs4all-workspace-v2` | SQLite metadata plus Parquet array sidecars; legacy stores require explicit Tools conversion. |
+| Workspace | SDK v5 and Core `nirs4all.native-workspace.v1` | Choose the storage format supported by the workflow. Use separate directories for SDK and Core projects. |
 | Runtime envelopes | `rt_run_request.v1`, `rt_result.v1`, `rt_error.v1` | Producers and consumers use the frozen JSON schemas; no product-specific reinterpretation. |
 | Studio product contract | Studio V1 HTTP/OpenAPI/WS snapshots | Rust is the sole control-plane owner; plugin-host responses cross bounded JSON stdio only. |
 
@@ -367,21 +345,11 @@ library/plugin call over bounded stdio.
 
 No. An unavailable native or plugin capability returns a typed refusal.
 
-### Can I open an old workspace in place?
+### Can I open an old workspace?
 
-No. Inspect it with Tools, convert to a new disjoint directory, verify the
-output, and retain the original for rollback.
-
-### Is exit code 10 a clean conversion?
-
-No. It means the command completed but preserved unsupported content opaque.
-Read the migration and unsupported-content reports before using the output.
-
-### How long are legacy readers supported?
-
-The Tools `0.x` reader line is guaranteed through both complete releases after
-the R2 flip: R3 and R4. Retirement is post-V1 only, after an announced
-governance decision and migration notice.
+Use the software version that wrote the original workspace. The current SDK
+refuses unsupported formats, and you can create a separate Core project for a
+supported workflow.
 
 ### Does this page mean V1 is available?
 

@@ -215,41 +215,17 @@ nirs4all v0.8 moved prediction arrays from DuckDB to Parquet sidecar files for b
 | Array management | `WorkspaceStore.save_prediction_arrays()` | `ArrayStore.save_batch()` |
 | Database tables | 7 (including `prediction_arrays`) | 7 (replaced with `projects`) |
 
-### Explicit conversion
+### Access historical storage
 
-Opening a legacy workspace never migrates it. Detection is read-only and
-`WorkspaceStore` raises `ConversionRequired` before opening a `store.duckdb` or
-a SQLite store containing the historical `prediction_arrays` table. The
-runtime does not rename, delete, or write the source and creates no `.bak` file.
+Use `nirs4all workspace inspect PATH` to identify a workspace format without
+opening it for writing. The current SDK refuses historical DuckDB stores and
+SQLite stores with embedded prediction arrays. Workspace migration is
+unavailable.
 
-Use the separately installed `nirs4all-tools` console command and a distinct
-output path:
-
-```bash
-nirs4all-tools workspace inspect /data/workspace
-nirs4all-tools workspace convert /data/workspace \
-  --output /data/workspace-r2 --verify
-```
-
-Install the published `nirs4all-tools` `0.0.7` release for this support
-contract. Its component publication does not promote the still-held V1 product
-train.
-The commands return `0` for a clean conversion, `10` for best-effort completion
-with unsupported content preserved opaque, and `20` for unsupported input or a
-strict refusal. The original source remains byte-for-byte intact.
-
-The retired execution selectors cannot open or convert a historical workspace.
-To roll back from R2 to R1, reinstall the signed R1 artifact and reopen the
-original source. There is no reverse conversion; retain the R2-native output at
-its separate path.
-
-### Migration Checklist
-
-- [ ] Keep the original workspace unchanged at its original path
-- [ ] Run `workspace inspect` and record its domain code/report
-- [ ] Convert into a new, disjoint output directory with `--verify`
-- [ ] Review any code `10` opaque-preservation warning before using the output
-- [ ] Keep the original source available for signed-R1 rollback
+Keep the original workspace and open it with the software version that wrote
+it. For new work, use a fresh directory. See the
+[workspace reference](../../reference/workspace.md#native-project-training)
+for explicit Core project creation and supported native workflows.
 
 ---
 
