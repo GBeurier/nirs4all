@@ -11,7 +11,51 @@ HERE = Path(__file__).resolve().parent
 OPERATIONS = ("list", "read_prediction", "verify_objects")
 
 
-def run(root, env):
+def run_go(work, env, reader, prediction_id, summary):
+    def invoke(project, request_path, *, write=False, output=None):
+        response = subprocess.run(
+            [
+                reader,
+                "--workspace-operation",
+                project,
+                request_path,
+                *(["--write"] if write else []),
+            ],
+            cwd=work,
+            env=env,
+            check=True,
+            stdout=subprocess.PIPE,
+        ).stdout
+        if output is not None:
+            (work / output).write_bytes(response)
+        return json.loads(response)
+
+    requests = {}
+    for operation in OPERATIONS:
+        request = {"name": operation}
+        if operation == "read_prediction":
+            request["prediction_id"] = prediction_id
+        request_path = work / f"go-{operation}-request.json"
+        request_path.write_text(json.dumps(request))
+        requests[operation] = request_path
+        invoke("backup", request_path, output=f"go-{operation}.json")
+
+    create = work / "go-create-request.json"
+    create.write_text(json.dumps({"name": "create", "project_id": "standalone"}))
+    invoke("go-project", create, write=True)
+    receipt = invoke("go-project", work / "append.json", write=True)
+    assert receipt["revision"] == 1
+    assert receipt["result"] == summary
+    backup = work / "go-backup-request.json"
+    backup.write_text(
+        json.dumps({"name": "backup", "destination": str(work / "go-backup")})
+    )
+    invoke("go-project", backup)
+    (work / "go-project").rename(work / "go-offline")
+    invoke("go-backup", requests["read_prediction"], output="go-write.json")
+
+
+def run(root, env, go_reader):
     from nirs4all_core import native_workspace
 
     work = root / "standalone-workspace"
@@ -65,7 +109,6 @@ def run(root, env):
     )
     assert replies["read_prediction"]["result"]["intervals"][1]["bounds"] is None
 
-    rows = []
     for host, exe, flags, suffix in (
         ("r", os.environ.get("RSCRIPT", "Rscript"), ("--vanilla",), "R"),
         ("octave", os.environ.get("OCTAVE", "octave-cli"), ("-qf",), "m"),
@@ -84,6 +127,10 @@ def run(root, env):
             env=client_env,
             check=True,
         )
+    run_go(work, env, go_reader, case["prediction_id"], summary)
+
+    rows = []
+    for host in ("r", "octave", "node", "go"):
         for operation in OPERATIONS:
             reply = json.loads((work / f"{host}-{operation}.json").read_bytes())
             encoded = json.dumps(reply, sort_keys=True)
@@ -106,7 +153,7 @@ def run(root, env):
         prediction_id=case["prediction_id"],
         read_only=True,
     )
-    for host in ("r", "octave"):
+    for host in ("r", "octave", "go"):
         written = json.loads((work / f"{host}-write.json").read_bytes())
         encoded = json.dumps(written["result"], sort_keys=True)
         assert written["revision"] == 1

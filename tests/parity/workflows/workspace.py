@@ -16,7 +16,7 @@ import classification
 import fit_scope
 import numpy as np
 import observations as observation_checks
-from qualify import client_environment
+from qualify import build_go_reader, client_environment
 from sklearn.linear_model import Ridge
 from sklearn.preprocessing import StandardScaler
 
@@ -245,7 +245,7 @@ def portable_clients(root, script, recipe_name=None, *, client=None):
         yield host, json.loads((root / f"{host}.json").read_bytes())
 
 
-def consumers(root, include_go):
+def consumers(root, include_go, go_reader=None):
     env = client_environment(root)
     rscript = shutil.which(os.environ.get("RSCRIPT", "Rscript"))
     octave = shutil.which(os.environ.get("OCTAVE", "octave-cli"))
@@ -277,12 +277,7 @@ def consumers(root, include_go):
     examples = HERE.parents[2] / "examples/adapters"
     readers = {"node": [node, examples / "read-workspace.mjs"]}
     if include_go:
-        binary = root / "read-workspace"
-        subprocess.run(
-            ["go", "build", "-trimpath", "-o", binary, examples / "read-workspace.go"],
-            check=True,
-        )
-        readers["go"] = [binary]
+        readers["go"] = [go_reader or build_go_reader(root)]
     isolated = {
         "PATH": env["PATH"],
         "HOME": str(root),
@@ -710,7 +705,7 @@ def check_replay(prediction, ds, names, expected, sources):
             )
 
 
-def run(*, include_go, classifier=False):
+def run(*, include_go, classifier=False, go_reader=None):
     with tempfile.TemporaryDirectory(prefix="workspace é ") as folder:
         root = Path(folder)
         subprocess.run(
@@ -722,7 +717,7 @@ def run(*, include_go, classifier=False):
             cwd=root,
             check=True,
         )
-        return verify(root, *consumers(root, include_go))
+        return verify(root, *consumers(root, include_go, go_reader))
 
 
 if __name__ == "__main__":

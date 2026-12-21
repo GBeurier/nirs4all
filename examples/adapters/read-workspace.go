@@ -11,6 +11,7 @@ import (
 )
 
 var usage = errors.New(`Usage: read-workspace PROJECT [RUN_ID [--plan]]
+       read-workspace --workspace-operation PROJECT OPERATION_JSON [--write]
        read-workspace --portable RECIPE DATA
        read-workspace --portable-yaml RECIPE DATA
        read-workspace --fit RUN_ID TRAIN PIPELINE POLICIES DESTINATION
@@ -42,18 +43,11 @@ func invoke(request any, args ...string) (json.RawMessage, error) {
 	return cmd.Output()
 }
 
-func inspect(args []string) (json.RawMessage, error) {
+func workspace(project string, operation any, readOnly bool) (json.RawMessage, error) {
 	const schema = "nirs4all.native-workspace.v1"
-	operation := map[string]string{"name": "list"}
-	if len(args) >= 2 {
-		operation = map[string]string{"name": "query", "run_id": args[1]}
-		if len(args) == 3 {
-			operation["name"] = "plan_installations"
-		}
-	}
 	data, err := invoke(map[string]any{
-		"schema": schema, "read_only": true, "operation": operation,
-	}, "workspace", "--workspace", args[0])
+		"schema": schema, "read_only": readOnly, "operation": operation,
+	}, "workspace", "--workspace", project)
 	if err != nil {
 		return nil, err
 	}
@@ -65,6 +59,33 @@ func inspect(args []string) (json.RawMessage, error) {
 		return nil, fmt.Errorf("unsupported workspace schema %q", view.Schema)
 	}
 	return data, nil
+}
+
+func inspect(args []string) (json.RawMessage, error) {
+	operation := map[string]string{"name": "list"}
+	if len(args) >= 2 {
+		operation = map[string]string{"name": "query", "run_id": args[1]}
+		if len(args) == 3 {
+			operation["name"] = "plan_installations"
+		}
+	}
+	return workspace(args[0], operation, true)
+}
+
+func workspaceOperation(project, path string, readOnly bool) (json.RawMessage, error) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	// Check the operation name without decoding any scientific values.
+	var fields struct{ Name string }
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		return nil, fmt.Errorf("invalid workspace operation JSON: %w", err)
+	}
+	if strings.TrimSpace(fields.Name) == "" {
+		return nil, errors.New("expected a workspace operation object with a name")
+	}
+	return workspace(project, json.RawMessage(raw), readOnly)
 }
 
 func execute(command, runID string, files map[string]string, options ...string) (json.RawMessage, error) {
@@ -101,6 +122,11 @@ func save(command, runID, destination string, files map[string]string) (json.Raw
 
 func run(args []string) (json.RawMessage, error) {
 	switch {
+	case len(args) >= 3 && args[0] == "--workspace-operation":
+		if len(args) == 3 || len(args) == 4 && args[3] == "--write" {
+			return workspaceOperation(args[1], args[2], len(args) == 3)
+		}
+		return nil, usage
 	case len(args) == 3 && args[0] == "--portable":
 		return execute("portable-pipeline-run", "", map[string]string{"definition": args[1], "dataset": args[2]})
 	case len(args) == 3 && args[0] == "--portable-yaml":

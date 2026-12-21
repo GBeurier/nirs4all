@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 import shutil
+import subprocess
 import tempfile
 from collections import Counter
 from pathlib import Path
@@ -53,6 +54,13 @@ def client_environment(root):
     return env
 
 
+def build_go_reader(root):
+    source = Path(__file__).resolve().parents[3] / "examples/adapters/read-workspace.go"
+    reader = root / "read-workspace"
+    subprocess.run(["go", "build", "-trimpath", "-o", reader, source], check=True)
+    return reader
+
+
 def required_cells():
     """Define the denominator independently of the hosts and collected results."""
     for host in ("python", "r", "octave", "js"):
@@ -72,7 +80,7 @@ def required_cells():
             yield "u07", host, "load", case, "invalid_predictor"
     for host in ("sdk", "core"):
         yield "u07", host, "select", "grid", "passed"
-    for host in ("r", "octave", "node"):
+    for host in ("r", "octave", "node", "go"):
         for operation in ("list", "read_prediction", "verify_objects"):
             yield (
                 "standalone_workspace",
@@ -81,7 +89,7 @@ def required_cells():
                 "standalone-prediction-backup",
                 "passed",
             )
-    for host in ("r", "octave"):
+    for host in ("r", "octave", "go"):
         yield (
             "standalone_workspace",
             host,
@@ -165,17 +173,21 @@ def require_complete(observations, *, example=None, client=None):
         )
 
 
-def run_example(name, *, client=None):
+def run_example(name, *, client=None, go_reader=None):
     if name == "standalone_workspace":
         import standalone_workspace
 
         with tempfile.TemporaryDirectory(prefix="standalone workspace ") as folder:
             root = Path(folder)
-            return standalone_workspace.run(root, client_environment(root))
+            return standalone_workspace.run(
+                root, client_environment(root), go_reader or build_go_reader(root)
+            )
     if name in ("ragged", "classification"):
         import workspace
 
-        return workspace.run(include_go=True, classifier=name == "classification")
+        return workspace.run(
+            include_go=True, classifier=name == "classification", go_reader=go_reader
+        )
     if name == "u07":
         import raw_u07
         import u07_selection
@@ -289,7 +301,11 @@ def main():
         key: hashlib.sha256(path.read_bytes()).hexdigest()
         for key, path in files.items()
     }
-    observations = {name: run_example(name) for name in examples}
+    with tempfile.TemporaryDirectory(prefix="workflow readers ") as folder:
+        go_reader = build_go_reader(Path(folder))
+        observations = {
+            name: run_example(name, go_reader=go_reader) for name in examples
+        }
     require_complete(observations)
     # A missing consumer result must fail even if another replaces it and
     # the number of observations is unchanged.
