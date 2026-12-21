@@ -56,17 +56,31 @@ def check_host_pipeline(pipeline: Any) -> set[str]:
     from sklearn.pipeline import Pipeline
 
     from nirs4all.api.general_transfer import FrozenTransferTransform
+    from nirs4all.pipeline.dagml_bridge import _step_to_dsl
 
     from .detect import _duplication_branch_bodies, _is_augmentation_step
     from .host_dependencies import component_provider, transform_provider
+    from .operator_parameters import _COMPONENT, encode_constructor_value
+    from .public_normalization import normalize_model_steps
     from .steps import _is_split_step, _nested_x_operators
     from .target_capture import has_categorical_target_output
 
-    steps = [step for step in pipeline if not _is_split_step(step)] if isinstance(pipeline, list) else []
-    if not steps or len(steps) + 1 < len(pipeline):
+    normalized = normalize_model_steps(pipeline) if isinstance(pipeline, list) else []
+    steps = [step for step in normalized if not _is_split_step(step)]
+    if not steps or len(steps) + 1 < len(normalized):
         raise ValueError("A native workspace host experiment permits at most one splitter")
 
     providers: set[str] = set()
+
+    def contains_constructor_component(value: Any) -> bool:
+        if isinstance(value, dict):
+            marker = value.get(_COMPONENT)
+            if set(value) == {_COMPONENT} and isinstance(marker, dict) and marker.get("kind") == "component":
+                return True
+            return any(contains_constructor_component(item) for item in value.values())
+        if isinstance(value, (list, tuple)):
+            return any(contains_constructor_component(item) for item in value)
+        return False
 
     def check_component(step: Any, *, model: bool = False) -> None:
         if not model and isinstance(step, dict) and ("feature_augmentation" in step or "concat_transform" in step):
@@ -91,11 +105,16 @@ def check_host_pipeline(pipeline: Any) -> set[str]:
                     raise ValueError("A native workspace host experiment requires measured augmentation operators")
             return
         target = isinstance(step, dict) and set(step) == {"y_processing"}
-        if isinstance(step, dict) and "model" in step and set(step) <= {"model", "name", "finetune_params"}:
+        model_step = isinstance(step, dict) and "model" in step
+        if model_step:
             component, model = step["model"], True
         else:
             component = step["y_processing"] if target else step
         if model and type(component) is Pipeline and len(component.steps) == 2 and type(component.steps[0][1]) is FrozenTransferTransform:
+            if model_step:
+                overrides = {key: value for key, value in step.items() if key != "model"}
+                if contains_constructor_component(encode_constructor_value(overrides)):
+                    raise ValueError("A native workspace host experiment requires fixed components without nested estimators")
             check_component(component.steps[0][1])
             check_component(component.steps[1][1], model=True)
             return
@@ -110,7 +129,11 @@ def check_host_pipeline(pipeline: Any) -> set[str]:
             provider = component_provider(component)
             if provider is not None:
                 providers.add(provider)
-            elif not module.startswith(("sklearn.", "n4m.")) or not (is_regressor(component) or is_classifier(component)):
+            elif (
+                not module.startswith(("sklearn.", "n4m."))
+                or getattr(sys.modules.get(module), "__dict__", {}).get(type(component).__name__) is not type(component)
+                or not (is_regressor(component) or is_classifier(component))
+            ):
                 raise ValueError("A native workspace host experiment requires a measured scikit-learn or Methods estimator")
         else:
             provider = transform_provider(component)
@@ -123,6 +146,10 @@ def check_host_pipeline(pipeline: Any) -> set[str]:
         if isinstance(component, BaseEstimator) and any(
             isinstance(value, BaseEstimator) for value in component.get_params(deep=True).values()
         ):
+            raise ValueError("A native workspace host experiment requires fixed components without nested estimators")
+        if model_step and contains_constructor_component(_step_to_dsl(step)):
+            # Use the same parsed constructor and training controls as the DAG.
+            # Inspect the inert document before a controller can resolve it.
             raise ValueError("A native workspace host experiment requires fixed components without nested estimators")
 
     check_component(steps[-1], model=True)
