@@ -29,6 +29,7 @@ class RetainedExperiment:
     revision: int
     run_id: str
     sha256: str
+    output_binding_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -40,11 +41,16 @@ class LiveRefit:
     experiment_sha256: str
     archive_sha256: str
     model: Any
+    output_chains: tuple[tuple[str, str], ...] = ()
 
     def release(self) -> None:
         """Stop accepting new live calls when the owning RunResult closes."""
         if _live.get(self.key) is self:
             _live.pop(self.key, None)
+        for chain_id, _ in self.output_chains:
+            key = self.key[0], self.key[1], chain_id
+            if _live.get(key) is self:
+                _live.pop(key, None)
 
 
 _live: WeakValueDictionary[tuple[int, Path, str], LiveRefit] = WeakValueDictionary()
@@ -602,6 +608,44 @@ def _composite_replay(manifest: dict[str, Any]) -> dict[str, Any] | None:
     return replay
 
 
+def _named_outputs(path: Path, run_id: str, winner: str, lock: str) -> list[dict[str, Any]]:
+    """Derive every retained output from the original native captures before hydration."""
+    from nirs4all import __version__
+
+    from .attested_by_source import validate_source_archive_before_model
+    from .host_container import open_n4a_source
+
+    with open_n4a_source(path) as source:
+        archive = source.require_host()
+        manifest = archive.bundle_manifest or {}
+        topology = manifest.get("dagml_independent_output_topology") or {}
+        if (manifest.get("source_type") != "dagml_native" or manifest.get("dagml_run_id") != run_id
+                or manifest.get("dagml_native_export_shape") != "independent_by_source_multi"
+                or topology.get("kind") != "independent_by_source" or "dagml_selected_source" in manifest):
+            raise ValueError("Python REFIT archive does not identify this independent output set")
+        capture = validate_source_archive_before_model(archive, manifest)
+    if (not capture or capture["captures"][0]["outcome"]["selected_variant_id"] != winner
+            or manifest["dagml_artifact_count"] != len(capture["sidecars"])):
+        raise ValueError("Independent source capture does not identify this selection")
+    sidecars = {item["artifact_id"]: item for item in capture["sidecars"]}
+    outputs = []
+    for item in topology["ranked_outputs"]:
+        ranked = capture["captures"][item["rank"] - 1]
+        package = ranked["package"]
+        binding, = [b for b in package["output_bindings"] if b["binding_id"] == item["output_id"]]
+        controller_id = sidecars[item["artifact_id"]]["controller_id"]
+        version = package["effective_plan"]["controller_manifests"][controller_id]["controller_version"]
+        if version != __version__:
+            raise ValueError("Independent source controller version differs from the Python SDK")
+        outputs.append({
+            "output_binding_id": item["output_binding_id"], "artifact_id": item["artifact_id"],
+            "variant_id": ranked["outcome"]["selected_variant_id"], "producer_port": binding["port_name"],
+            "controller_id": controller_id, "controller_version": version,
+            "requirement": {"node": binding["node_id"], "runtime": "python", "lock_sha256": lock},
+        })
+    return outputs
+
+
 def _check_archive(path: Path, run_id: str, producer: str, variant: str, *, replay: dict[str, Any] | None = None) -> None:
     """Check the inert SDK manifest before accepting or loading the fitted state."""
     from nirs4all import inspect_n4a
@@ -734,17 +778,23 @@ def publish(path: Path, measured: dict[str, Any], result: RunResult, header: dic
         with tempfile.TemporaryDirectory(prefix="n4a-host-refit-") as directory:
             root = Path(directory)
             retained: list[Any] = []
-            archive = result._dagml_native_export_bundle(root / "model.n4a", "n4a", retain=retained.append)
+            named = bool(result._dagml_source_training_captures)
+            archive = result._dagml_native_export_bundle(root / "model.n4a", "n4a", independent_outputs=named, retain=retained.append)
             if archive is None or len(retained) != 1:
                 raise ValueError("Workspace publication requires a replayable terminal REFIT")
-            node, controller_id, replay = _terminal(result)
             with archive.open("rb") as stream:
                 digest = hashlib.file_digest(stream, "sha256").hexdigest()
-            descriptor = {
-                "codec": _CODEC, "sha256": digest,
-                "controller_id": controller_id, "controller_version": __version__,
-                "requirement": {"node": node, "runtime": "python", "lock_sha256": measured["result"]["lock_sha256"]},
-            }
+            descriptor: dict[str, Any] = {"codec": _CODEC, "sha256": digest}
+            lock = measured["result"]["lock_sha256"]
+            replay = None
+            if named:
+                if result._dagml_results_dir is None or result._dagml_selected_variant_id is None:
+                    raise ValueError("Missing selected independent source experiment")
+                descriptor["outputs"] = _named_outputs(archive, result._dagml_results_dir.name, result._dagml_selected_variant_id, lock)
+            else:
+                node, controller_id, replay = _terminal(result)
+                descriptor.update(controller_id=controller_id, controller_version=__version__,
+                                  requirement={"node": node, "runtime": "python", "lock_sha256": lock})
             experiment = root / "experiment"
             run_id = write_workspace_experiment(result, experiment, descriptor, replay=replay)
             entry = _entry_identity(experiment, descriptor)
@@ -752,7 +802,8 @@ def publish(path: Path, measured: dict[str, Any], result: RunResult, header: dic
             if providers:
                 header["provenance"]["python_providers"] = providers
             fields, chains = run_companion(result, header, run_id, entry, parent=measured.get("parent_reference"))
-            _check_archive(archive, run_id, node, entry["winner_variant_id"], replay=replay)
+            if not named:
+                _check_archive(archive, run_id, node, entry["winner_variant_id"], replay=replay)
             archive.rename(experiment / "host_state")
             current = native_workspace(path, "runtime_inventory", installation=installation(providers), read_only=True)
             if current["result"] != measured["result"]:
@@ -771,9 +822,12 @@ def publish(path: Path, measured: dict[str, Any], result: RunResult, header: dic
     _attach_receipt(result, path, run_id, receipt, entry, chains)
     # Native export read an independent copy of the captured artifacts. Neither
     # the caller's estimator nor the user-facing result buffers alias this model.
-    live = LiveRefit((os.getpid(), path.resolve(), run_id), receipt["workspace_id"], entry["sha256"], digest, retained[0])
+    output_chains = tuple((chain["chain_id"], chain["output_binding_id"]) for chain in chains if "output_binding_id" in chain)
+    live = LiveRefit((os.getpid(), path.resolve(), run_id), receipt["workspace_id"], entry["sha256"], digest, retained[0], output_chains)
     result._live_workspace_refit = live
     _live[live.key] = live
+    for chain_id, _ in output_chains:
+        _live[live.key[0], live.key[1], chain_id] = live
 
 
 def _attach_receipt(
@@ -791,14 +845,22 @@ def _attach_receipt(
         row.update(workspace_path=str(path), chain_id=chain["chain_id"], pipeline_uid=chain["pipeline_id"],
                    model_classname=chain["model_class"], preprocessings=chain["preprocessings"])
         row["result_metadata"]["workspace_run"] = dict(locator)
+        if "output_binding_id" in chain:
+            row["result_metadata"]["dagml_projection"]["output_binding_id"] = chain["output_binding_id"]
 
 
-def _is_retained_projection(entry: dict[str, Any], projection: dict[str, Any]) -> bool:
+def _is_retained_projection(entry: dict[str, Any], projection: dict[str, Any], output: str | None) -> bool:
     refit = entry.get("host_refit")
-    if not refit or projection.get("role") != "refit" or projection.get("variant_id") != entry["winner_variant_id"]:
+    if not refit or projection.get("role") != "refit" or projection.get("output_binding_id") != output:
         return False
     sources = projection.get("score_provenance") or {}
-    return any(sources.get(partition, {}).get("producer_node") == refit["requirement"]["node"] for partition in ("train", "test"))
+    if output is not None:
+        refit, = [item for item in refit["outputs"] if item["output_binding_id"] == output]
+    return projection.get("variant_id") == refit.get("variant_id", entry["winner_variant_id"]) and any(
+        link.get("producer_node") == refit["requirement"]["node"]
+        and (output is None or link.get("producer_port") == refit["producer_port"])
+        for link in (sources.get("train") or {}, sources.get("test") or {})
+    )
 
 
 def workspace_selection(source: Any) -> bool:
@@ -809,7 +871,9 @@ def workspace_selection(source: Any) -> bool:
     if not isinstance(metadata, dict) or "workspace_run" not in metadata:
         return False
     locator = metadata["workspace_run"]
-    if not isinstance(locator, dict) or source.get("chain_id") != locator.get("run_id") or source.get("fold_id") != "final":
+    named = (metadata.get("dagml_projection") or {}).get("output_binding_id")
+    if (not isinstance(locator, dict) or source.get("fold_id") != "final"
+            or not source.get("chain_id") or (not named and source["chain_id"] != locator.get("run_id"))):
         raise ValueError("Selected prediction has no retained workspace REFIT")
     return True
 
@@ -817,7 +881,7 @@ def workspace_selection(source: Any) -> bool:
 @contextmanager
 def verified_host_refit(
     path: Path, run_id: str, selection: dict[str, Any] | None = None, *, retrain: bool = False, live: LiveRefit | None = None,
-    expected_workspace_id: str | None = None, expected_revision: int | None = None,
+    expected_workspace_id: str | None = None, expected_revision: int | None = None, output: str | None = None,
 ) -> Iterator[tuple[Path, str, RetainedExperiment]]:
     """Check the stored bytes against a live publication or the installed runtime."""
     from nirs4all_core import native_workspace, open_experiment
@@ -826,31 +890,43 @@ def verified_host_refit(
     from nirs4all.workspace._project import project_pin
 
     pin = project_pin(expected_workspace_id, expected_revision)
+    chain_id = run_id
+    binding = None
     if live is not None:
         if pin and pin["expected_workspace_id"] != live.workspace_id:
             raise ValueError("The live model belongs to a different project")
         pin["expected_workspace_id"] = live.workspace_id
         experiment_digest = live.experiment_sha256
+        if run_id != live.key[2]:
+            binding = dict(live.output_chains)[run_id]
+            run_id = live.key[2]
     else:
         record = native_workspace(path, "read_record", read_only=True, profile=PROFILE, record_id=run_id, **pin)
         companion = record["result"]
+        pin = {"expected_workspace_id": record["workspace_id"], "expected_revision": record["revision"]}
+        if companion is None:
+            from nirs4all.workspace.store import WorkspaceStore
+
+            with WorkspaceStore.open_readonly(path) as store:
+                store.check_identity(record["workspace_id"], record["revision"])
+                chain = store.get_chain(chain_id)
+            if chain is not None:
+                binding = chain.get("output_binding_id")
+                if not binding or "final" not in chain["fold_artifacts"]:
+                    raise ValueError(f"Chain has no retained Python host REFIT: {chain_id}")
+                run_id = chain["native_run_id"]
+                companion = native_workspace(path, "read_record", read_only=True, profile=PROFILE, record_id=run_id, **pin)["result"]
         providers = []
         if companion is not None:
             providers = json.loads(companion["payload_json"])["provenance"].get("python_providers", [])
             if not isinstance(providers, list) or not all(isinstance(item, str) for item in providers):
                 raise ValueError("Invalid Python controller list")
-        else:
-            # Only a retained chain uses the experiment ID. A branch may have
-            # complete measurements without an independently replayable model.
-            from nirs4all.workspace.store import WorkspaceStore
-
-            with WorkspaceStore.open_readonly(path) as store:
-                store.check_identity(record["workspace_id"], record["revision"])
-                if store.get_chain(run_id) is not None:
-                    raise ValueError(f"Chain has no retained Python host REFIT: {run_id}")
-        pin = {"expected_workspace_id": record["workspace_id"], "expected_revision": record["revision"]}
         checked = native_workspace(path, "verify_installations", read_only=True, run_id=run_id, installations=[installation(providers)], **pin)
         experiment_digest = checked["result"]["package_sha256"]
+    if binding is not None:
+        if output is not None and output != binding:
+            raise ValueError("Requested output differs from the selected workspace chain")
+        output = binding
     with tempfile.TemporaryDirectory(prefix="n4a-host-replay-") as directory:
         root = Path(directory) / "experiment"
         receipt = native_workspace(path, "export_run", read_only=True, run_id=run_id, destination=str(root),
@@ -861,13 +937,23 @@ def verified_host_refit(
             raise ValueError("Workspace experiment changed after installation verification")
         if live is not None and refit.get("sha256") != live.archive_sha256:
             raise ValueError("Workspace archive does not match the live REFIT")
-        if refit.get("codec") != _CODEC or refit.get("controller_version") != __version__:
+        named = refit.get("outputs")
+        if refit.get("codec") != _CODEC or (not named and refit.get("controller_version") != __version__):
             raise ValueError("Unsupported Python host REFIT codec or SDK version")
+        if named:
+            if retrain:
+                raise ValueError("Train the original independent source recipe to refit a named output")
+            if output is None:
+                raise ValueError("This workspace run has multiple named outputs. Pass output= to predict.")
+            if not any(item["output_binding_id"] == output for item in named):
+                raise ValueError(f"Workspace run has no named output {output!r}")
+        elif output is not None:
+            raise ValueError("This workspace REFIT has no named outputs")
         locator = {"workspace_id": receipt["workspace_id"], "run_id": run_id, "sha256": entry["sha256"]}
         if selection is not None:
             metadata = selection["result_metadata"]
-            if (metadata["workspace_run"] != locator or selection.get("fold_id") != "final"
-                    or not _is_retained_projection(entry, metadata.get("dagml_projection") or {})):
+            if (metadata["workspace_run"] != locator or selection.get("fold_id") != "final" or selection.get("chain_id") != chain_id
+                    or (named and not binding) or not _is_retained_projection(entry, metadata.get("dagml_projection") or {}, output)):
                 raise ValueError("Selected prediction does not identify this retained workspace REFIT and experiment digest")
         experiment = open_experiment(root)
         if experiment.view["manifest"]["host_refit"] != refit:
@@ -883,14 +969,20 @@ def verified_host_refit(
                 raise ValueError("Workspace REFIT lineage does not name the captured stack")
         if retrain and replay is not None:
             raise ValueError("A captured composite REFIT supports prediction only. Train its original recipe for a new model.")
-        _check_archive(archive, run_id, refit["requirement"]["node"], entry["winner_variant_id"], replay=replay)
-        yield archive, "sha256:" + refit["sha256"], RetainedExperiment(revision=receipt["revision"], **locator)
+        if named:
+            lock = named[0]["requirement"]["lock_sha256"]
+            if replay is not None or named != _named_outputs(archive, run_id, entry["winner_variant_id"], lock):
+                raise ValueError("Named workspace outputs disagree with the original training captures")
+        else:
+            _check_archive(archive, run_id, refit["requirement"]["node"], entry["winner_variant_id"], replay=replay)
+        yield archive, "sha256:" + refit["sha256"], RetainedExperiment(revision=receipt["revision"], output_binding_id=output, **locator)
 
 
 @contextmanager
 def open_host_refit(
     path: Path, run_id: str, *, selection: dict[str, Any] | None = None, trust_host_state: bool = False,
-    expected_workspace_id: str | None = None, expected_revision: int | None = None,
+    expected_workspace_id: str | None = None, expected_revision: int | None = None, output: str | None = None,
+    for_prediction: bool = False,
 ) -> Iterator[dict[str, Any]]:
     """Resolve one verified predictor for prediction or explanation without a refit."""
     from .general_archive import _read_general_archive
@@ -900,8 +992,10 @@ def open_host_refit(
     live = None if trust_host_state else _live.get((os.getpid(), path.resolve(), run_id))
     if not trust_host_state and live is None:
         raise ValueError("Reopening a Python workspace REFIT requires trust_host_state=True")
-    with verified_host_refit(path, run_id, selection, live=live, expected_workspace_id=expected_workspace_id,
+    with verified_host_refit(path, run_id, selection, live=live, output=output, expected_workspace_id=expected_workspace_id,
                              expected_revision=expected_revision) as (archive, fingerprint, experiment):
+        if experiment.output_binding_id is not None and not for_prediction:
+            raise ValueError("A named workspace output supports prediction only")
         loaded = _read_general_archive(archive, expected_archive_fingerprint=fingerprint, live_model=live.model if live else None)
         loaded["workspace_source"] = experiment
         loaded["source_provenance"] = {
@@ -915,13 +1009,15 @@ def open_host_refit(
 
 def predict_host_refit(
     path: Path, run_id: str, data: Any, *, selection: dict[str, Any] | None = None, trust_host_state: bool = False,
-    expected_workspace_id: str | None = None, expected_revision: int | None = None,
+    expected_workspace_id: str | None = None, expected_revision: int | None = None, output: str | None = None,
 ) -> tuple[PredictResult, RetainedExperiment]:
     """Replay the exact live model, or explicitly authorize loading the stored archive."""
     from .general_archive import predict_general_archive
 
-    with open_host_refit(path, run_id, selection=selection, trust_host_state=trust_host_state,
+    with open_host_refit(path, run_id, selection=selection, trust_host_state=trust_host_state, output=output, for_prediction=True,
                          expected_workspace_id=expected_workspace_id, expected_revision=expected_revision) as loaded:
-        prediction = predict_general_archive(loaded["source_path"], data, expected_archive_fingerprint=loaded["archive_fingerprint"], loaded_archive=loaded)
+        experiment = loaded["workspace_source"]
+        prediction = predict_general_archive(loaded["source_path"], data, output=experiment.output_binding_id,
+                                             expected_archive_fingerprint=loaded["archive_fingerprint"], loaded_archive=loaded)
         prediction.metadata.update(loaded["source_provenance"], workspace_path=str(path))
-        return prediction, loaded["workspace_source"]
+        return prediction, experiment

@@ -665,12 +665,16 @@ def write_workspace_experiment(
         raise ValueError("Malformed native workspace score reports")
     residual = replay is not None and "learner_producer_node" in replay
     refit_lineage = None
-    if host_refit is None:
+    if host_refit is None or "outputs" in host_refit:
         producer = None
         variants = {r["variant_id"] for r in scores["reports"] if r.get("variant_id")}
         variant = result._dagml_selected_variant_id or (next(iter(variants)) if len(variants) == 1 else None)
         if not variant or variant not in variants:
             raise ValueError("Workspace publication requires a variant selected by the DAG")
+        if host_refit is not None:
+            retained = {a["artifact_id"] for a in artifacts}
+            if any(output["artifact_id"] not in retained for output in host_refit["outputs"]):
+                raise ValueError("Independent output lacks its captured REFIT artifact")
     else:
         if replay is None:
             primary = _workspace_primary_refit(result)

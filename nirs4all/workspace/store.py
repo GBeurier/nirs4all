@@ -270,6 +270,7 @@ class WorkspaceStore:
         return {
             "run_id": run.get("parent_run_id") or run_id, "native_run_id": run_id,
             "output_role": run["provenance"].get("output_role"),
+            "output_binding_id": chain.get("output_binding_id"),
             "branch_id": chain.get("branch_id"), "branch_name": chain.get("branch_name"),
             "pipeline_status": "completed", "dataset_name": run["dataset"]["name"],
             "dataset_hash": run["dataset"]["hash"],
@@ -480,9 +481,16 @@ class WorkspaceStore:
             summary = self._summary(entry, run, chain)
             host = entry.get("host_refit")
             artifacts = {}
-            if (host and entry["run_id"] == chain_id and entry["winner_variant_id"] == chain["variant_id"]
-                    and host["requirement"]["node"] == chain["producer_node"]):
-                artifacts["final"] = host["sha256"]
+            if host:
+                if "outputs" in host:
+                    for item in host["outputs"]:
+                        if item["output_binding_id"] == chain.get("output_binding_id"):
+                            if _output(chain) != (item["variant_id"], item["requirement"]["node"], item["producer_port"]):
+                                raise ValueError("Named workspace chain does not match the retained output")
+                            artifacts["final"] = host["sha256"]
+                elif (entry["run_id"] == chain_id and entry["winner_variant_id"] == chain["variant_id"]
+                      and host["requirement"]["node"] == chain["producer_node"]):
+                    artifacts["final"] = host["sha256"]
             return {**summary, "fold_artifacts": artifacts,
                     "shared_artifacts": {}, "best_params": deepcopy(chain.get("best_params"))}
         return None
@@ -495,6 +503,8 @@ class WorkspaceStore:
         digest = chain["fold_artifacts"].get("final")
         if digest is None:
             raise ValueError(f"Chain has no retained Python host REFIT: {chain_id}")
+        if chain.get("output_binding_id") is not None:
+            raise ValueError("A named output shares its fitted archive. Export the independent output set from the run.")
         return str(digest)
 
     def export_chain(
@@ -641,6 +651,8 @@ class WorkspaceStore:
                     }
                     if block.get("y_true_mask") is not None:
                         projection["validity_masks"] = np.asarray(block["y_true_mask"], dtype=bool).reshape(block["y_true_shape"]).tolist()
+                    if "output_binding_id" in chain:
+                        projection["output_binding_id"] = chain["output_binding_id"]
                     row["result_metadata"] = {
                         "dagml_projection": projection,
                         "workspace_run": {"workspace_id": self._workspace_id, "run_id": current, "sha256": entry["sha256"]},

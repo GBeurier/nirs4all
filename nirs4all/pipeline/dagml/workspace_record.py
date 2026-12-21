@@ -54,7 +54,10 @@ def _output_chain(
     variant = source["variant_id"]
     producer = primary["producer_node"]
     refit = entry["host_refit"]
-    retained = bool(refit and variant == entry["winner_variant_id"] and producer == refit["requirement"]["node"])
+    named = (refit or {}).get("outputs", [])
+    retained = bool(refit and not named and variant == entry["winner_variant_id"] and producer == refit["requirement"]["node"])
+    binding = next((item["output_binding_id"] for item in named if item["variant_id"] == variant
+                    and item["requirement"]["node"] == producer and item["producer_port"] == primary["producer_port"]), None)
     model_class = row.get("model_classname", "")
     preprocessing = row.get("preprocessings", "")
     estimator = fitted.get(_artifact_id(producer, variant))
@@ -66,6 +69,7 @@ def _output_chain(
             preprocessing = ">".join(type(step).__name__ for _, step in steps[:-1])
     return {
         "chain_id": run_id if retained else str(uuid4()), "pipeline_id": str(uuid4()),
+        **({"output_binding_id": binding} if binding is not None else {}),
         "variant_id": variant, "producer_node": producer, "producer_port": primary["producer_port"],
         "config_name": source["config_name"], "model_class": model_class, "preprocessings": preprocessing,
         "model_name": row["model_name"], "model_step_idx": row["step_idx"],
@@ -167,7 +171,12 @@ def run_companion(
         })
         presentations[row["id"]] = chain["predictions"][-1]
     chains = list(outputs.values())
-    if entry["host_refit"] and sum(chain["chain_id"] == run_id for chain in chains) != 1:
+    named = (entry["host_refit"] or {}).get("outputs")
+    if named:
+        bound = [chain["output_binding_id"] for chain in chains if "output_binding_id" in chain]
+        if sorted(bound) != sorted(item["output_binding_id"] for item in named):
+            raise ValueError("Named REFITs require one measured SDK chain per output")
+    elif entry["host_refit"] and sum(chain["chain_id"] == run_id for chain in chains) != 1:
         raise ValueError("A retained workspace REFIT must identify exactly one SDK output")
     if observations:
         header["observation_groups"] = observations

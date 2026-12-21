@@ -469,7 +469,7 @@ def run_via_dagml(
             raise ValueError("A native workspace Methods training package cannot be attached to a Python run group")
         native_inventory = prepare_native_workspace(
             workspace_path, model=methods_model, save_artifacts=retain_state,
-            host_refit=quota <= 1 and venv_python is None,
+            host_refit=venv_python is None,
         )
         if parent_run_id is not None:
             from nirs4all.workspace.store import WorkspaceStore
@@ -1138,7 +1138,12 @@ def _dispatch_run(
         # Re-expanding an unseeded template here could admit a different model.
         providers: set[str] = set()
         for resolved_steps in _expand_operator_generators(configurations or list(pipeline)):
-            providers.update(check_host_pipeline(resolved_steps))
+            independent = _detect_by_source_auto_models(resolved_steps, spectro.features_sources()) is not None
+            if refit_top_k > 1 and not independent:
+                raise ValueError("A native workspace host experiment requires one local REFIT or named independent outputs")
+            # The terminal source merge declares separate named outputs. Each
+            # branch model and preprocessing still needs runtime measurement.
+            providers.update(check_host_pipeline(resolved_steps[:-1] if independent else resolved_steps))
         measure_host_installation(*native_workspace, providers)
     expanded_pipeline = pipeline
     observer = execution_progress()
