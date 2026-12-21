@@ -20,6 +20,11 @@ if (identical(Sys.getenv("NIRS4ALL_TEST_NATIVE_WORKSPACE"), "1")) {
     stopifnot(inherits(try(nirs4all_workspace_runs(original), silent = TRUE), "try-error"),
               inherits(try(nirs4all_workspace_export(original, archive), silent = TRUE), "try-error"),
               !file.exists(archive))
+    if (nzchar(Sys.getenv("NIRS4ALL_WORKSPACE_SCORE_SUMMARY_FIXTURE"))) {
+      foreign_summary <- try(nirs4all_workspace_score_summaries(original, "missing"), silent = TRUE)
+      stopifnot(inherits(foreign_summary, "try-error"),
+                grepl("workspace_identity_mismatch", foreign_summary))
+    }
     nirs4all_workspace_close(original)
     nirs4all_workspace_close(other)
     cat("PASS Core workspace handle refuses a different workspace at the same revision\n")
@@ -86,6 +91,39 @@ if (identical(Sys.getenv("NIRS4ALL_TEST_NATIVE_WORKSPACE"), "1")) {
   })
 }
 
+score_fixture <- Sys.getenv("NIRS4ALL_WORKSPACE_SCORE_SUMMARY_FIXTURE")
+if (nzchar(score_fixture)) {
+  local({
+    expected <- jsonlite::fromJSON(file.path(score_fixture, "summary.json"), simplifyVector = FALSE)
+    workspace <- nirs4all_open_workspace(file.path(score_fixture, "core"))
+    on.exit(nirs4all_workspace_close(workspace))
+    summaries <- nirs4all_workspace_score_summaries(workspace, expected$run_id)
+    stopifnot(length(summaries) == 1L)
+    entry <- summaries[[1L]]
+    stopifnot(setequal(names(entry), c(
+      "variant_id", "producer_node", "producer_port", "metric", "task_type",
+      "cv_basis", "cv_fold_count", "cv_scores", "final_scores"
+    )), identical(entry[names(expected$summary[[1L]])], expected$summary[[1L]]),
+      identical(entry$cv_basis, "fold_mean"), entry$cv_fold_count == 3L,
+      abs(entry$cv_scores$val$rmse - 1.347829153981485) < 1e-14,
+      abs(entry$final_scores$test$rmse - 1.0902385044310023) < 1e-14)
+
+    destination <- tempfile("workspace linked scores ")
+    on.exit(unlink(destination, recursive = TRUE), add = TRUE)
+    imported <- nirs4all_import_workspace(file.path(score_fixture, "summary.n4w"), destination)
+    on.exit(nirs4all_workspace_close(imported), add = TRUE)
+    stopifnot(identical(nirs4all_workspace_score_summaries(imported, expected$run_id), summaries))
+    nirs4all_native_workspace(destination, "remove_run", list(
+      workspace_id = imported$workspace_id, run_id = expected$run_id, expected_revision = imported$revision))
+    stale <- try(nirs4all_workspace_score_summaries(imported, expected$run_id), silent = TRUE)
+    stopifnot(inherits(stale, "try-error"), grepl("revision_conflict", stale))
+    nirs4all_workspace_close(imported)
+    closed <- try(nirs4all_workspace_score_summaries(imported, expected$run_id), silent = TRUE)
+    stopifnot(inherits(closed, "try-error"), grepl("closed or invalid", closed))
+    cat("PASS Core workspace R linked score summaries across snapshot import and pinned lifecycle\n")
+  })
+}
+
 fixture <- Sys.getenv("NIRS4ALL_WORKSPACE_FIXTURE")
 if (nzchar(fixture)) {
   local({
@@ -93,6 +131,11 @@ if (nzchar(fixture)) {
     on.exit(nirs4all_workspace_close(workspace))
     runs <- nirs4all_workspace_runs(workspace)
     run <- runs[[1L]]$run_id
+    if (nzchar(score_fixture)) {
+      unlinked <- try(nirs4all_workspace_score_summaries(workspace, run), silent = TRUE)
+      stopifnot(inherits(unlinked, "try-error"), grepl("score summaries require manifest.score_links", unlinked, fixed = TRUE))
+      cat("PASS Core workspace R score summaries refuse an unlinked experiment\n")
+    }
     rows <- nirs4all_workspace_predictions(workspace, run)
     native <- nirs4all_native_workspace(fixture, "query",
       list(run_id = run, expected_revision = workspace$revision), read_only = TRUE)

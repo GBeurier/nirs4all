@@ -41,6 +41,12 @@ nirs4all_workspace_runs <- function(object) {
   .nirs4all_workspace_read(object, "list")$runs
 }
 
+#' Read native linked score summaries at the open workspace revision
+#' @export
+nirs4all_workspace_score_summaries <- function(object, run_id) {
+  .nirs4all_workspace_read(object, "query_score_summaries", list(run_id = run_id))
+}
+
 #' Read a verified record at the open workspace revision
 #' @export
 nirs4all_workspace_record <- function(object, profile, record_id) {

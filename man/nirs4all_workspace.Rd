@@ -1,6 +1,7 @@
 \name{nirs4all_workspace}
 \alias{nirs4all_open_workspace}
 \alias{nirs4all_workspace_runs}
+\alias{nirs4all_workspace_score_summaries}
 \alias{nirs4all_workspace_record}
 \alias{nirs4all_workspace_records}
 \alias{nirs4all_workspace_predictions}
@@ -16,6 +17,7 @@ archive CLI. Sessions use the retained native fitted model to predict.}
 nirs4all_open_workspace(directory,
     cli = Sys.getenv("NIRS4ALL_CORE_CLI", "nirs4all-core-archive"))
 nirs4all_workspace_runs(object)
+nirs4all_workspace_score_summaries(object, run_id)
 nirs4all_workspace_record(object, profile, record_id)
 nirs4all_workspace_records(object, profile, offset = 0L, limit = NULL)
 nirs4all_workspace_predictions(object, run_id)
@@ -46,6 +48,14 @@ a closeable session environment. Runs and predictions return native Core run
 records and unmodified prediction blocks. Predict returns the prediction
 matrix, its shape, sample identities and model metadata supplied by Core.
 Export returns the destination archive path. Close invisibly returns NULL.}
+\section{Linked score summaries}{
+\code{nirs4all_workspace_score_summaries()} returns Core's score-summary
+entries for a run with explicit score links. Each entry contains
+\code{variant_id}, \code{producer_node}, \code{producer_port} (which can be
+\code{NULL}), \code{metric}, \code{task_type}, \code{cv_basis},
+\code{cv_fold_count}, \code{cv_scores}, and \code{final_scores}.
+Core supplies the CV basis and all scores. Runs without score links are refused.
+}
 \section{Host records}{
 \code{nirs4all_workspace_record()} returns a Core-verified record or \code{NULL}
 if the key is absent. \code{nirs4all_workspace_records()} returns a list in
