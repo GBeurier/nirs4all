@@ -461,7 +461,9 @@ def _check_workspace_block(
         raise ValueError("Workspace probabilities and weights must align with sample IDs")
 
 
-def _workspace_rows(result: RunResult, scores: dict[str, Any], producer: str | None, winner: str) -> list[dict[str, Any]]:
+def _workspace_rows(
+    result: RunResult, scores: dict[str, Any], producer: str | None, winner: str, *, residual: bool = False,
+) -> list[dict[str, Any]]:
     """Bind each output to its own DAG reports and sample blocks.
 
     A retained stack has one replayable terminal and may also expose measured
@@ -469,7 +471,7 @@ def _workspace_rows(result: RunResult, scores: dict[str, Any], producer: str | N
     """
     from sklearn.base import is_classifier
 
-    from .node_runner import _artifact_id, _SourceConcatEstimator
+    from .node_runner import _artifact_id
     from .result import _index_sample_blocks, _scores_to_run_result
 
     reports = {tuple(r.get(key) for key in _REPORT_FIELDS): r for r in scores["reports"]}
@@ -500,11 +502,13 @@ def _workspace_rows(result: RunResult, scores: dict[str, Any], producer: str | N
                 if (partition, fold) in remaining or report.get("level") != "sample":
                     raise ValueError("Workspace results require unique sample-level reports")
                 remaining.add((partition, fold))
-        terminal, = [a for a in result._dagml_refit_artifacts if a["artifact_id"] == _artifact_id(producer, winner)]
-        estimator = terminal["estimator"]
-        if isinstance(estimator, _SourceConcatEstimator):
-            estimator = estimator._model
-        task = "classification" if is_classifier(estimator) else "regression"
+        if residual:
+            # DAG-ML emits this regression output at the prediction join.
+            # The fitted artifacts belong to its input nodes.
+            task = "regression"
+        else:
+            terminal, = [a for a in result._dagml_refit_artifacts if a["artifact_id"] == _artifact_id(producer, winner)]
+            task = "classification" if is_classifier(terminal["estimator"]) else "regression"
         first = projected[0]
         with _scores_to_run_result(scores, first["dataset"], first["model_name"], first["metric"],
                                    task_type=task, producer=producer) as reference:
@@ -576,6 +580,20 @@ def _workspace_primary_refit(result: RunResult) -> dict[str, Any] | None:
     ])
 
 
+def _residual_member_ids(replay: dict[str, Any], variant: str) -> list[str]:
+    """Resolve the fitted inputs in the prediction join's declared order."""
+    from .node_runner import _artifact_id
+
+    learner = replay.get("learner_producer_node")
+    features = replay.get("feature_producer_nodes", [])
+    if replay.get("schema_version") != 1 or replay.get("producer_node") != f"{learner}.residual_fusion" or not isinstance(features, list):
+        raise ValueError("Invalid residual prediction join")
+    nodes = [replay.get("base_producer_node"), learner, *features]
+    if not all(isinstance(node, str) and node for node in nodes) or len(set(nodes)) != len(nodes):
+        raise ValueError("Invalid residual dependency order")
+    return [_artifact_id(node, variant) for node in nodes]
+
+
 def write_workspace_experiment(
     result: RunResult, destination: Path, host_refit: dict[str, Any] | None = None, *, replay: dict[str, Any] | None = None,
 ) -> str:
@@ -595,6 +613,7 @@ def write_workspace_experiment(
         raise ValueError("Workspace experiments require a nonempty native ScoreSet")
     if not all(isinstance(report, dict) for report in scores["reports"]):
         raise ValueError("Malformed native workspace score reports")
+    residual = replay is not None and "learner_producer_node" in replay
     if host_refit is None:
         producer = None
         variants = {r["variant_id"] for r in scores["reports"] if r.get("variant_id")}
@@ -617,14 +636,19 @@ def write_workspace_experiment(
         # Independent campaigns can use the same local producer node. Bind
         # its selected variant before looking up the captured artifact.
         variant = result._dagml_selected_variant_id or (next(iter(variants)) if len(variants) == 1 else None)
-        if (not isinstance(variant, str) or not variant or variant not in variants
-                or not any(a["artifact_id"] == _artifact_id(producer, variant) for a in artifacts)):
+        if not isinstance(variant, str) or not variant or variant not in variants:
+            raise ValueError("Workspace experiments require one matching DAG REFIT variant")
+        artifact_ids = [a["artifact_id"] for a in artifacts]
+        if residual and replay is not None:
+            if sorted(artifact_ids) != sorted(_residual_member_ids(replay, variant)):
+                raise ValueError("Incomplete or ambiguous residual REFIT dependencies")
+        elif _artifact_id(producer, variant) not in artifact_ids:
             raise ValueError("Workspace experiments require one matching DAG REFIT variant")
     try:
         single = not result._dagml_variant_frames and (len(artifacts) == 1 or replay is not None) and not any(
             row.get("refit_context") == "full_train" for row in result.predictions._buffer
         )
-        rows = _workspace_rows(result, scores, producer if single else None, variant)
+        rows = _workspace_rows(result, scores, producer if single else None, variant, residual=residual)
     except (AttributeError, KeyError, TypeError) as exc:
         raise ValueError("Malformed DAG prediction or score provenance") from exc
     run_id = result._dagml_results_dir.name if result._dagml_results_dir is not None else _mint_run_id()
@@ -637,7 +661,7 @@ def write_workspace_experiment(
     if host_refit is not None:
         header["host_refit"] = host_refit
     if replay is not None:
-        header["stacking_replay"] = replay
+        header["residual_replay" if residual else "stacking_replay"] = replay
     with tempfile.TemporaryDirectory() as staging:
         dag_ml.write_native_results_v2(staging, header, scores, rows)
         nirs4all_core.save_experiment(staging, destination, run_id=run_id, winner_variant_id=variant)

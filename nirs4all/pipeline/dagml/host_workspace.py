@@ -522,22 +522,62 @@ def measure_host_installation(path: Path, identity: dict[str, Any], providers: s
     identity["python_providers"] = sorted(providers)
 
 
-def _check_archive(path: Path, run_id: str, artifact_id: str, *, replay: dict[str, Any] | None = None) -> None:
+def _composite_replay(manifest: dict[str, Any]) -> dict[str, Any] | None:
+    """Identify the single composite output declared by the producing run."""
+    declared = [manifest[key] for key in ("stacking_replay", "residual_replay") if key in manifest]
+    if not declared:
+        return None
+    if len(declared) != 1 or not isinstance(declared[0], dict) or not declared[0].get("producer_node"):
+        raise ValueError("Missing or ambiguous captured replay descriptor")
+    replay = declared[0]
+    if ("learner_producer_node" in replay) != ("residual_replay" in manifest):
+        raise ValueError("Inconsistent captured replay descriptor")
+    return replay
+
+
+def _check_archive(path: Path, run_id: str, producer: str, variant: str, *, replay: dict[str, Any] | None = None) -> None:
     """Check the inert SDK manifest before accepting or loading the fitted state."""
     from nirs4all import inspect_n4a
+
+    from .native_results import _residual_member_ids
+    from .node_runner import _artifact_id
 
     inventory = inspect_n4a(path, include_host_json=True)
     manifests = [d["json"] for d in inventory["documents"] if d["role"] == "bundle_manifest"]
     manifest = manifests[0] if len(manifests) == 1 else {}
     if manifest.get("source_type") != "dagml_native" or manifest.get("dagml_run_id") != run_id:
         raise ValueError("Python REFIT archive does not identify this run and artifact")
+    if replay is not None and replay.get("producer_node") != producer:
+        raise ValueError("Python REFIT archive does not identify the measured producer")
+    if replay is not None and "learner_producer_node" in replay:
+        members = _residual_member_ids(replay, variant)
+        shape = "residual_prediction_features" if len(members) > 2 else "residual_base_plus_learner"
+        if (manifest.get("dagml_native_export_shape") != shape or manifest.get("dagml_artifact_count") != len(members)
+                or manifest.get("dagml_residual_artifact_ids") != members or manifest.get("dagml_residual_replay") != replay
+                or "dagml_stacking_replay" in manifest):
+            raise ValueError("Python REFIT archive does not identify the captured residual dependencies")
+        return
+    artifact_id = _artifact_id(producer, variant)
+    if "dagml_residual_replay" in manifest:
+        raise ValueError("Unexpected residual dependencies in the Python REFIT archive")
     if replay is None:
         if (manifest.get("dagml_artifact_count") != 1 or manifest.get("dagml_artifact_id") != artifact_id
                 or "dagml_stacking_replay" in manifest):
             raise ValueError("Python REFIT archive does not identify this run and artifact")
         return
+    if replay.get("schema_version") == 2:
+        stages = replay.get("stages")
+        if not isinstance(stages, list) or len(stages) < 2:
+            raise ValueError("Incomplete captured stacking dependencies")
+        stage_ids = [stage["meta_artifact_id"] for stage in stages]
+        if (manifest.get("dagml_native_export_shape") != "dependent_meta_prediction_chain"
+                or manifest.get("dagml_artifact_count") != len(stages[0]["base_producers"]) + len(stages)
+                or manifest.get("dagml_stacking_stage_artifact_ids") != stage_ids
+                or stage_ids[-1] != artifact_id or manifest.get("dagml_stacking_replay") != replay):
+            raise ValueError("Python REFIT archive does not identify the captured stacking dependencies")
+        return
     bases = replay.get("base_producers")
-    if (not isinstance(bases, list) or not bases
+    if (replay.get("schema_version") != 1 or not isinstance(bases, list) or not bases
             or manifest.get("dagml_native_export_shape") != "branch_stacking_predictions"
             or manifest.get("dagml_artifact_count") != len(bases) + 1
             or manifest.get("dagml_stacking_base_count") != len(bases)
@@ -547,28 +587,37 @@ def _check_archive(path: Path, run_id: str, artifact_id: str, *, replay: dict[st
         raise ValueError("Python REFIT archive does not identify the captured stacking dependencies")
 
 
-def _terminal(result: RunResult) -> tuple[dict[str, Any], dict[str, Any] | None]:
-    """Resolve the actual exported terminal and retain its ordered feature construction."""
+def _terminal(result: RunResult) -> tuple[str, str, dict[str, Any] | None]:
+    """Bind the host serializer to the measured output, including prediction joins."""
+    from nirs4all.api.result import _native_multi_stacking_artifacts, _native_stacking_artifacts
+
     from .native_results import _producer_node_from_artifact_id, _workspace_primary_refit
 
     artifacts = result._dagml_refit_artifacts
     primary = _workspace_primary_refit(result)
     if primary is not None:
-        return primary, None
+        node = _producer_node_from_artifact_id(primary["artifact_id"])
+        if not node:
+            raise ValueError("Missing REFIT producer")
+        return node, primary["controller_id"], None
     if not artifacts or result._dagml_results_dir is None:
         raise ValueError("Missing captured REFIT artifacts")
     manifest = json.loads((result._dagml_results_dir / "manifest.json").read_bytes())
-    replay = manifest.get("stacking_replay")
-    if not isinstance(replay, dict) or replay.get("schema_version") != 1:
+    replay = _composite_replay(manifest)
+    if replay is None:
         raise ValueError("Workspace publication requires one captured terminal model")
-    by_id = {a["artifact_id"]: a for a in artifacts}
-    terminal = by_id[replay["meta_artifact_id"]]
-    dependencies = [*replay["base_producers"], {"artifact_id": terminal["artifact_id"], "producer_node": replay["producer_node"]}]
-    if (len(by_id) != len(artifacts) or len(dependencies) != len(artifacts)
-            or set(by_id) != {item["artifact_id"] for item in dependencies}
-            or any(_producer_node_from_artifact_id(item["artifact_id"]) != item["producer_node"] for item in dependencies)):
-        raise ValueError("Incomplete or ambiguous captured stacking dependencies")
-    return terminal, replay
+    if "learner_producer_node" in replay:
+        return replay["producer_node"], "controller:nirs4all.residual", replay
+    members = [{**a, "producer_node": _producer_node_from_artifact_id(a["artifact_id"])} for a in artifacts]
+    if replay.get("schema_version") == 2:
+        chain = _native_multi_stacking_artifacts(manifest, members)
+        if chain is not None:
+            return replay["producer_node"], chain[1][-1]["controller_id"], replay
+    elif replay.get("schema_version") == 1:
+        stack = _native_stacking_artifacts(manifest, members)
+        if stack is not None:
+            return replay["producer_node"], stack[1]["controller_id"], replay
+    raise ValueError("Incomplete or ambiguous captured stacking dependencies")
 
 
 def _entry_identity(experiment: Path, refit: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -610,7 +659,7 @@ def publish(path: Path, measured: dict[str, Any], result: RunResult, header: dic
     from nirs4all import __version__
 
     from .cancellation import check_cancellation
-    from .native_results import _producer_node_from_artifact_id, write_workspace_experiment
+    from .native_results import write_workspace_experiment
     from .native_workspace_projection import NativeWorkspacePublicationError
 
     check_cancellation()
@@ -621,13 +670,12 @@ def publish(path: Path, measured: dict[str, Any], result: RunResult, header: dic
             archive = result._dagml_native_export_bundle(root / "model.n4a", "n4a", retain=retained.append)
             if archive is None or len(retained) != 1:
                 raise ValueError("Workspace publication requires a replayable terminal REFIT")
-            artifact, replay = _terminal(result)
-            node = _producer_node_from_artifact_id(artifact["artifact_id"])
+            node, controller_id, replay = _terminal(result)
             with archive.open("rb") as stream:
                 digest = hashlib.file_digest(stream, "sha256").hexdigest()
             descriptor = {
                 "codec": _CODEC, "sha256": digest,
-                "controller_id": artifact["controller_id"], "controller_version": __version__,
+                "controller_id": controller_id, "controller_version": __version__,
                 "requirement": {"node": node, "runtime": "python", "lock_sha256": measured["result"]["lock_sha256"]},
             }
             experiment = root / "experiment"
@@ -637,7 +685,7 @@ def publish(path: Path, measured: dict[str, Any], result: RunResult, header: dic
             if providers:
                 header["provenance"]["python_providers"] = providers
             fields, chains = run_companion(result, header, run_id, entry, parent=measured.get("parent_reference"))
-            _check_archive(archive, run_id, artifact["artifact_id"], replay=replay)
+            _check_archive(archive, run_id, node, entry["winner_variant_id"], replay=replay)
             archive.rename(experiment / "host_state")
             current = native_workspace(path, "runtime_inventory", installation=installation(providers), read_only=True)
             if current["result"] != measured["result"]:
@@ -710,8 +758,6 @@ def verified_host_refit(
     from nirs4all import __version__
     from nirs4all.workspace._project import project_pin
 
-    from .node_runner import _artifact_id
-
     pin = project_pin(expected_workspace_id, expected_revision)
     if live is not None:
         if pin and pin["expected_workspace_id"] != live.workspace_id:
@@ -755,15 +801,15 @@ def verified_host_refit(
             metadata = selection["result_metadata"]
             if (metadata["workspace_run"] != locator or selection.get("fold_id") != "final"
                     or not _is_retained_projection(entry, metadata.get("dagml_projection") or {})):
-                raise ValueError("Selected prediction does not identify this retained workspace REFIT")
+                raise ValueError("Selected prediction does not identify this retained workspace REFIT and experiment digest")
         experiment = open_experiment(root)
         if experiment.view["manifest"]["host_refit"] != refit:
             raise ValueError("Workspace experiment host REFIT descriptor mismatch")
         archive = root / "host_state"
-        replay = experiment.view["manifest"].get("stacking_replay")
+        replay = _composite_replay(experiment.view["manifest"])
         if retrain and replay is not None:
-            raise ValueError("A captured stacking REFIT supports prediction only. Train its original recipe for a new stack.")
-        _check_archive(archive, run_id, _artifact_id(refit["requirement"]["node"], entry["winner_variant_id"]), replay=replay)
+            raise ValueError("A captured composite REFIT supports prediction only. Train its original recipe for a new model.")
+        _check_archive(archive, run_id, refit["requirement"]["node"], entry["winner_variant_id"], replay=replay)
         yield archive, "sha256:" + refit["sha256"], RetainedExperiment(revision=receipt["revision"], **locator)
 
 

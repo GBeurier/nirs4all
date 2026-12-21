@@ -1547,7 +1547,8 @@ def _native_stacking_artifacts(
         if not isinstance(producer, Mapping):
             return None
         artifact_id = producer.get("artifact_id")
-        if artifact_id is None or str(artifact_id) not in by_id:
+        if (artifact_id is None or str(artifact_id) not in by_id
+                or by_id[str(artifact_id)].get("producer_node") != producer.get("producer_node")):
             return None
         base_artifacts.append(by_id[str(artifact_id)])
     if require_full_closure and len({str(artifact["artifact_id"]) for artifact in [*base_artifacts, by_id[str(meta_artifact_id)]]}) != len(artifacts):
@@ -3034,16 +3035,23 @@ class RunResult:
                 weight,
                 [_DagmlExportedModel(artifact["estimator"], artifact["y_transform"]) for artifact in cast(list[dict[str, Any]], feature_artifacts)],
             )
+            provenance = _dagml_native_bundle_provenance(
+                native_manifest, export_path="dagml_native_residual",
+                artifact_count=len(artifacts), export_shape="residual_prediction_features" if feature_nodes else "residual_base_plus_learner",
+                retrain_lineage=getattr(self, "_retrain_lineage", None),
+            )
+            provenance["dagml_residual_replay"] = copy.deepcopy(dict(residual))
+            provenance["dagml_residual_artifact_ids"] = [
+                member["artifact_id"] for member in [base, learner, *cast(list[dict[str, Any]], feature_artifacts)]
+            ]
+            if retain is not None:
+                retain(residual_model)
             return write_single_model_bundle(
                 residual_model,
                 output_path,
                 model_label=model_names[0] if model_names else "dagml_native_residual",
                 pipeline_uid=str(native_manifest.get("run_id") or ""),
-                provenance=_dagml_native_bundle_provenance(
-                    native_manifest, export_path="dagml_native_residual",
-                    artifact_count=len(artifacts), export_shape="residual_prediction_features" if feature_nodes else "residual_base_plus_learner",
-                    retrain_lineage=getattr(self, "_retrain_lineage", None),
-                ),
+                provenance=provenance,
                 train_steps=train_steps,
             )
 
@@ -3116,6 +3124,9 @@ class RunResult:
                 retrain_lineage=getattr(self, "_retrain_lineage", None),
             )
             provenance["dagml_stacking_stage_artifact_ids"] = [artifact.get("artifact_id") for artifact in meta_artifacts]
+            provenance["dagml_stacking_replay"] = copy.deepcopy(native_manifest["stacking_replay"])
+            if retain is not None:
+                retain(stacked_model)
             return write_single_model_bundle(
                 stacked_model, output_path,
                 model_label=model_names[0] if model_names else "dagml_native_multi_stacking",

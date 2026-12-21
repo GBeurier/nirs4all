@@ -490,6 +490,12 @@ class _PartitionJoinedEstimator:
         self.chain = chain
         self.metadata_key = metadata_key
 
+    def __sklearn_tags__(self) -> Any:
+        """Expose the fitted task through metadata-based routing."""
+        from sklearn.utils import get_tags
+
+        return get_tags(self.estimator)
+
     def predict(self, X: Any) -> np.ndarray:
         raise ValueError(f"metadata column {self.metadata_key!r} is required for feature-join replay")
 
@@ -511,6 +517,12 @@ class _DuplicationJoinedEstimator:
     def __init__(self, estimator: Any, chain: _DuplicatedXChain) -> None:
         self.estimator = estimator
         self.chain = chain
+
+    def __sklearn_tags__(self) -> Any:
+        """Expose the fitted task through the duplicated feature join."""
+        from sklearn.utils import get_tags
+
+        return get_tags(self.estimator)
 
     def predict(self, X: Any) -> np.ndarray:
         X = np.asarray(X)
@@ -761,6 +773,12 @@ class _SourceConcatEstimator:
         self._shared_chain_template = shared_chain_template
         self._preserve_legacy_sources_after_merge = preserve_legacy_sources_after_merge
         self._source_chains: list[list[Any]] = []
+
+    def __sklearn_tags__(self) -> Any:
+        """Expose the fitted task through source concatenation."""
+        from sklearn.utils import get_tags
+
+        return get_tags(self._model)
 
     @staticmethod
     def _fit_transform_chain(steps: list[Any], block: Any) -> np.ndarray:
