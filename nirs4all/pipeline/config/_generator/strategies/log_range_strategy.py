@@ -14,18 +14,18 @@ Examples:
     {"_log_range_": [1, 1000, 4]}      -> [1, 10, 100, 1000]
 """
 
-import math
 from collections.abc import Callable
-from typing import Any, Optional, Union
+from typing import Any
 
-from ..keywords import COUNT_KEYWORD, LOG_RANGE_KEYWORD, PURE_LOG_RANGE_KEYS, SEED_KEYWORD
-from ..utils.sampling import sample_with_seed
-from .base import ExpandedResult, ExpansionStrategy, GeneratorNode
+import numpy as np
+
+from ..keywords import COUNT_KEYWORD, LOG_RANGE_KEYWORD, PURE_LOG_RANGE_KEYS
+from .base import BuiltinStrategy, GeneratorNode
 from .registry import register_strategy
 
 
 @register_strategy
-class LogRangeStrategy(ExpansionStrategy):
+class LogRangeStrategy(BuiltinStrategy):
     """Strategy for handling _log_range_ nodes.
 
     Generates logarithmically-spaced numeric sequences. Useful for
@@ -42,6 +42,7 @@ class LogRangeStrategy(ExpansionStrategy):
         priority: 25 (checked before range and or strategies)
     """
 
+    keyword = LOG_RANGE_KEYWORD
     keywords: frozenset[str] = PURE_LOG_RANGE_KEYS
     priority: int = 25  # High priority
 
@@ -61,64 +62,13 @@ class LogRangeStrategy(ExpansionStrategy):
             return False
         return LOG_RANGE_KEYWORD in node and set(node.keys()).issubset(PURE_LOG_RANGE_KEYS)
 
-    def expand(
-        self,
-        node: GeneratorNode,
-        seed: int | None = None,
-        expand_nested: Callable | None = None
-    ) -> ExpandedResult:
-        """Expand a log range node to list of numeric values.
-
-        Args:
-            node: Log range specification node.
-            seed: Optional seed for random sampling when count is used.
-            expand_nested: Not used for log range nodes (no nesting).
-
-        Returns:
-            List of logarithmically-spaced numeric values.
-
-        Raises:
-            ValueError: If log range specification is invalid.
-
-        Examples:
-            >>> strategy.expand({"_log_range_": [0.001, 1, 4]})
-            [0.001, 0.01, 0.1, 1.0]
-            >>> strategy.expand({"_log_range_": [1, 1000, 4]})
-            [1.0, 10.0, 100.0, 1000.0]
-        """
-        log_range_spec = node[LOG_RANGE_KEYWORD]
-        count = node.get(COUNT_KEYWORD)
-        node_seed = node.get(SEED_KEYWORD, seed)
-
-        # Generate the full log range
-        log_values = self._generate_log_range(log_range_spec)
-
-        # Apply count limit if specified (count <= 0 means no limit)
-        if count is not None and count > 0 and len(log_values) > count:
-            log_values = sample_with_seed(log_values, count, seed=node_seed)
-
-        return log_values
-
-    def count(self, node: GeneratorNode, count_nested: Callable | None = None) -> int:
-        """Count log range elements without generating them.
-
-        Args:
-            node: Log range specification node.
-            count_nested: Not used for log range nodes.
-
-        Returns:
-            Number of values in the log range.
-        """
-        log_range_spec = node[LOG_RANGE_KEYWORD]
-        count_limit = node.get(COUNT_KEYWORD)
-
-        # Calculate log range size
-        log_range_size = self._count_log_range(log_range_spec)
-
-        # Apply count limit if specified (count <= 0 means no limit)
-        if count_limit is not None and count_limit > 0:
-            return int(min(count_limit, log_range_size))
-        return log_range_size
+    def _project(self, spec: Any, child: Callable[[Any, bool], Any]) -> Any:
+        """Marshal numeric scalars directly without dispatching child strategies."""
+        if isinstance(spec, list):
+            return [value.item() if isinstance(value, np.generic) else value for value in spec]
+        if isinstance(spec, dict):
+            return {key: value.item() if isinstance(value, np.generic) else value for key, value in spec.items()}
+        raise ValueError(f"Log range specification must be an array or dict, got {type(spec).__name__}")
 
     def validate(self, node: GeneratorNode) -> list[str]:
         """Validate log range node specification.
@@ -186,76 +136,3 @@ class LogRangeStrategy(ExpansionStrategy):
             errors.append(f"count must be an integer, got {type(count).__name__}")
 
         return errors
-
-    def _generate_log_range(
-        self, log_range_spec: list | dict[str, Any]
-    ) -> list[float]:
-        """Generate logarithmically-spaced values from specification.
-
-        Args:
-            log_range_spec: Log range specification (list or dict).
-
-        Returns:
-            List of logarithmically-spaced values.
-
-        Raises:
-            ValueError: If specification format is invalid.
-        """
-        if isinstance(log_range_spec, list):
-            if len(log_range_spec) != 3:
-                raise ValueError(
-                    "Log range array must be [from, to, num]"
-                )
-            start, end, num = log_range_spec
-            base = 10  # Default base
-        elif isinstance(log_range_spec, dict):
-            start = log_range_spec["from"]
-            end = log_range_spec["to"]
-            num = log_range_spec.get("num", 10)  # Default 10 values
-            base = log_range_spec.get("base", 10)  # Default base 10
-        else:
-            raise ValueError(
-                "Log range specification must be array [from, to, num] or "
-                "dict {'from': start, 'to': end, 'num': n}"
-            )
-
-        if start <= 0 or end <= 0:
-            raise ValueError("Log range start and end must be positive")
-
-        if num < 1:
-            return []
-
-        if num == 1:
-            return [float(start)]
-
-        # Generate logarithmically-spaced values
-        log_start = math.log(start, base)
-        log_end = math.log(end, base)
-        step = (log_end - log_start) / (num - 1)
-
-        result = []
-        for i in range(num):
-            log_val = log_start + i * step
-            val = base ** log_val
-            # Round to reasonable precision
-            result.append(float(f"{val:.12g}"))
-
-        return result
-
-    def _count_log_range(self, log_range_spec: list | dict[str, Any]) -> int:
-        """Count elements in a log range without generating them.
-
-        Args:
-            log_range_spec: Log range specification.
-
-        Returns:
-            Number of elements in the log range.
-        """
-        if isinstance(log_range_spec, list):
-            if len(log_range_spec) != 3:
-                raise ValueError("Log range array must be [from, to, num]")
-            return int(log_range_spec[2])
-        elif isinstance(log_range_spec, dict):
-            return int(log_range_spec.get("num", 10))
-        else:
-            raise ValueError("Log range specification must be array or dict")

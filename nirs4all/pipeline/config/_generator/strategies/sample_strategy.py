@@ -14,18 +14,18 @@ Examples:
     -> [0.234, 0.567, 0.891, 0.123, 0.456]  (5 random uniform values)
 """
 
-import math
-import random
 from collections.abc import Callable
-from typing import Any, Optional
+from typing import Any
 
-from ..keywords import COUNT_KEYWORD, PURE_SAMPLE_KEYS, SAMPLE_KEYWORD, SEED_KEYWORD
-from .base import ExpandedResult, ExpansionStrategy, GeneratorNode
+import numpy as np
+
+from ..keywords import COUNT_KEYWORD, PURE_SAMPLE_KEYS, SAMPLE_KEYWORD
+from .base import BuiltinStrategy, GeneratorNode
 from .registry import register_strategy
 
 
 @register_strategy
-class SampleStrategy(ExpansionStrategy):
+class SampleStrategy(BuiltinStrategy):
     """Strategy for handling _sample_ nodes.
 
     Generates values using statistical sampling from various distributions.
@@ -42,6 +42,8 @@ class SampleStrategy(ExpansionStrategy):
         priority: 24 (between log_range and range)
     """
 
+    keyword = SAMPLE_KEYWORD
+    spec_type = dict
     keywords: frozenset[str] = PURE_SAMPLE_KEYS
     priority: int = 24
 
@@ -61,132 +63,13 @@ class SampleStrategy(ExpansionStrategy):
             return False
         return SAMPLE_KEYWORD in node and set(node.keys()).issubset(PURE_SAMPLE_KEYS)
 
-    def expand(
-        self,
-        node: GeneratorNode,
-        seed: int | None = None,
-        expand_nested: Callable | None = None
-    ) -> ExpandedResult:
-        """Expand a sample node to list of sampled values.
-
-        Args:
-            node: Sample specification node.
-            seed: Optional seed for reproducible sampling.
-            expand_nested: Not typically used for sample nodes.
-
-        Returns:
-            List of sampled values.
-
-        Examples:
-            >>> strategy.expand({"_sample_": {"distribution": "uniform", "from": 0, "to": 1, "num": 3}}, seed=42)
-            [0.6394267984578837, 0.025010755222666936, 0.27502931836911926]
-        """
-        sample_spec = node[SAMPLE_KEYWORD]
-        count_limit = node.get(COUNT_KEYWORD)
-        node_seed = node.get(SEED_KEYWORD, seed)
-
-        if not isinstance(sample_spec, dict):
-            raise ValueError(
-                f"_sample_ must be a dict, got {type(sample_spec).__name__}"
-            )
-
-        # Initialize RNG with seed
-        rng: random.Random = random.Random(node_seed) if node_seed is not None else random.Random()
-
-        distribution = sample_spec.get("distribution", "uniform")
-        num = sample_spec.get("num", 10)
-
-        # Apply count limit to num if specified (count <= 0 means no limit)
-        if count_limit is not None and count_limit > 0:
-            num = min(num, count_limit)
-
-        # Generate samples based on distribution
-        if distribution == "uniform":
-            results = self._sample_uniform(sample_spec, num, rng)
-        elif distribution == "log_uniform":
-            results = self._sample_log_uniform(sample_spec, num, rng)
-        elif distribution in ("normal", "gaussian"):
-            results = self._sample_normal(sample_spec, num, rng)
-        elif distribution == "choice":
-            results = self._sample_choice(sample_spec, num, rng)
-        else:
-            raise ValueError(
-                f"Unknown distribution: {distribution}. "
-                f"Supported: {self.SUPPORTED_DISTRIBUTIONS}"
-            )
-
-        return results
-
-    def _sample_uniform(
-        self, spec: dict[str, Any], num: int, rng: random.Random
-    ) -> list[float]:
-        """Sample from uniform distribution."""
-        low = spec.get("from", 0)
-        high = spec.get("to", 1)
-
-        return [float(f"{rng.uniform(low, high):.12g}") for _ in range(num)]
-
-    def _sample_log_uniform(
-        self, spec: dict[str, Any], num: int, rng: random.Random
-    ) -> list[float]:
-        """Sample from log-uniform distribution."""
-        low = spec.get("from", 0.001)
-        high = spec.get("to", 1)
-
-        if low <= 0 or high <= 0:
-            raise ValueError("Log-uniform requires positive from and to values")
-
-        log_low = math.log(low)
-        log_high = math.log(high)
-
-        results = []
-        for _ in range(num):
-            log_val = rng.uniform(log_low, log_high)
-            results.append(float(f"{math.exp(log_val):.12g}"))
-        return results
-
-    def _sample_normal(
-        self, spec: dict[str, Any], num: int, rng: random.Random
-    ) -> list[float]:
-        """Sample from normal distribution."""
-        mean = spec.get("mean", 0)
-        std = spec.get("std", 1)
-
-        return [float(f"{rng.gauss(mean, std):.12g}") for _ in range(num)]
-
-    def _sample_choice(
-        self, spec: dict[str, Any], num: int, rng: random.Random
-    ) -> list[Any]:
-        """Sample from a list of choices."""
-        values = spec.get("values", [])
-
-        if not values:
-            return []
-
-        return [rng.choice(values) for _ in range(num)]
-
-    def count(self, node: GeneratorNode, count_nested: Callable | None = None) -> int:
-        """Count sample results (simply returns num).
-
-        Args:
-            node: Sample specification node.
-            count_nested: Not used.
-
-        Returns:
-            Number of samples to generate.
-        """
-        sample_spec = node[SAMPLE_KEYWORD]
-        count_limit = node.get(COUNT_KEYWORD)
-
-        if not isinstance(sample_spec, dict):
-            return 0
-
-        num = sample_spec.get("num", 10)
-
-        # Apply count limit (count <= 0 means no limit)
-        if count_limit is not None and count_limit > 0:
-            return int(min(count_limit, num))
-        return int(num)
+    def _project(self, spec: dict[str, Any], child: Callable[[Any, bool], Any]) -> dict[str, Any]:
+        """Keep choice values literal, including opaque Python objects."""
+        mapped = {key: value.item() if isinstance(value, np.generic) else value for key, value in spec.items()}
+        values = mapped.get("values")
+        if mapped.get("distribution") == "choice" and isinstance(values, (list, tuple)):
+            mapped["values"] = [child(value, False) for value in values]
+        return mapped
 
     def validate(self, node: GeneratorNode) -> list[str]:
         """Validate sample node specification.

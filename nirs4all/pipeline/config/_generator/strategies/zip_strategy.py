@@ -14,16 +14,15 @@ Unlike _grid_ which generates all combinations, _zip_ pairs values by position.
 """
 
 from collections.abc import Callable
-from typing import Any, Optional
+from typing import Any
 
-from ..keywords import COUNT_KEYWORD, PURE_ZIP_KEYS, SEED_KEYWORD, ZIP_KEYWORD
-from ..utils.sampling import sample_with_seed
-from .base import ExpandedResult, ExpansionStrategy, GeneratorNode
+from ..keywords import COUNT_KEYWORD, PURE_ZIP_KEYS, ZIP_KEYWORD
+from .base import BuiltinStrategy, GeneratorNode
 from .registry import register_strategy
 
 
 @register_strategy
-class ZipStrategy(ExpansionStrategy):
+class ZipStrategy(BuiltinStrategy):
     """Strategy for handling _zip_ nodes.
 
     Generates configurations by pairing values at the same index
@@ -38,6 +37,8 @@ class ZipStrategy(ExpansionStrategy):
         priority: 28 (between grid and log_range)
     """
 
+    keyword = ZIP_KEYWORD
+    spec_type = dict
     keywords: frozenset[str] = PURE_ZIP_KEYS
     priority: int = 28
 
@@ -55,104 +56,12 @@ class ZipStrategy(ExpansionStrategy):
             return False
         return ZIP_KEYWORD in node and set(node.keys()).issubset(PURE_ZIP_KEYS)
 
-    def expand(
-        self,
-        node: GeneratorNode,
-        seed: int | None = None,
-        expand_nested: Callable | None = None
-    ) -> ExpandedResult:
-        """Expand a zip node to list of paired parameter values.
-
-        Args:
-            node: Zip specification node.
-            seed: Optional seed for random sampling when count is used.
-            expand_nested: Callback to expand nested generator nodes.
-
-        Returns:
-            List of dicts with paired parameter values.
-
-        Examples:
-            >>> strategy.expand({"_zip_": {"x": [1, 2, 3], "y": ["A", "B", "C"]}})
-            [{"x": 1, "y": "A"}, {"x": 2, "y": "B"}, {"x": 3, "y": "C"}]
-        """
-        zip_spec = node[ZIP_KEYWORD]
-        count = node.get(COUNT_KEYWORD)
-        node_seed = node.get(SEED_KEYWORD, seed)
-
-        if not isinstance(zip_spec, dict):
-            raise ValueError(
-                f"_zip_ must be a dict of param: values, got {type(zip_spec).__name__}"
-            )
-
-        # Handle empty zip
-        if not zip_spec:
-            return [{}]
-
-        # Expand nested generators and normalize values
-        expanded_zip = {}
-        for key, values in zip_spec.items():
-            if expand_nested and isinstance(values, dict):
-                expanded_values = expand_nested(values)
-            elif isinstance(values, list):
-                expanded_values = values
-            else:
-                expanded_values = [values]
-            expanded_zip[key] = expanded_values
-
-        # Get minimum length (zip stops at shortest list)
-        min_len = min(len(v) for v in expanded_zip.values())
-
-        if min_len == 0:
-            return []
-
-        # Generate zipped results
-        keys = list(expanded_zip.keys())
-        results = []
-        for i in range(min_len):
-            result_dict = {k: expanded_zip[k][i] for k in keys}
-            results.append(result_dict)
-
-        # Apply count limit if specified
-        if count is not None and count > 0 and len(results) > count:
-            results = sample_with_seed(results, count, seed=node_seed)
-
-        return results
-
-    def count(self, node: GeneratorNode, count_nested: Callable | None = None) -> int:
-        """Count zip pairs without generating them.
-
-        Args:
-            node: Zip specification node.
-            count_nested: Callback to count nested nodes.
-
-        Returns:
-            Number of zipped pairs (minimum list length).
-        """
-        zip_spec = node[ZIP_KEYWORD]
-        count_limit = node.get(COUNT_KEYWORD)
-
-        if not isinstance(zip_spec, dict):
-            return 0
-
-        if not zip_spec:
-            return 1
-
-        # Count based on shortest list
-        lengths = []
-        for _key, values in zip_spec.items():
-            if count_nested and isinstance(values, dict):
-                lengths.append(count_nested(values))
-            elif isinstance(values, list):
-                lengths.append(len(values))
-            else:
-                lengths.append(1)
-
-        total = min(lengths) if lengths else 0
-
-        # Apply count limit (count <= 0 means no limit)
-        if count_limit is not None and count_limit > 0:
-            return int(min(count_limit, total))
-        return total
+    def _project(self, spec: dict[Any, Any], child: Callable[[Any, bool], Any]) -> dict[Any, Any]:
+        """Keep list items literal and expand dictionary-valued parameters."""
+        return {
+            key: [child(item, False) for item in values] if isinstance(values, list) else child(values, isinstance(values, dict))
+            for key, values in spec.items()
+        }
 
     def validate(self, node: GeneratorNode) -> list[str]:
         """Validate zip node specification.
