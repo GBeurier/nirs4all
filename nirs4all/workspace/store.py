@@ -548,6 +548,33 @@ class WorkspaceStore:
             blocks[key] = row
         return blocks
 
+    def _unscored_block(
+        self, entry: dict[str, Any], run: dict[str, Any], chain: dict[str, Any], item: dict[str, Any],
+    ) -> dict[str, Any]:
+        """Join inference to the verified experiment digest and exact output."""
+        record = self._project.read_prediction(item["prediction_id"])
+        expected = {
+            "run_id": entry["run_id"], "sha256": entry["sha256"],
+            **{key: chain[key] for key in ("variant_id", "producer_node", "producer_port")},
+        }
+        if record.get("experiment_output") != expected:
+            raise ValueError("Unscored prediction does not belong to this experiment output")
+        prediction = record["prediction"]
+        labels, targets = prediction["sample_labels"], prediction["target_names"]
+        shape = [len(labels), len(targets)]
+        if item["point_rank"] == 1 and len(targets) == 1:
+            shape.pop()
+        if len(item["sample_indices"]) != len(labels) or item["point_rank"] != len(shape):
+            raise ValueError("Unscored prediction axes disagree with the run descriptor")
+        return {
+            "dataset": run["dataset"]["name"], "task_type": "regression", "metric": item["metric"],
+            **{key: chain[key] for key in ("config_name", "model_name", "variant_id")},
+            "partition": "prediction", "refit_context": "standalone", "fold_id": "final",
+            "sample_ids": labels, "sample_indices": item["sample_indices"], "target_names": targets,
+            "y_pred": [value for point in prediction["points"] for value in point], "y_pred_shape": shape, "y_true": [], "y_true_shape": [],
+            "y_proba": [], "y_proba_shape": [], "weights": [], "scores": {}, "score_links": {},
+        }
+
     def _predictions(
         self, *, run_id: str | None = None, pipeline_id: str | None = None, chain_id: str | None = None,
         dataset_name: str | None = None, partition: str | None = None, fold_id: str | None = None,
@@ -566,7 +593,10 @@ class WorkspaceStore:
                     blocks = self._blocks(current)
                 role = item["partition"]
                 native_role = item["native_partition"]
-                block = blocks[_output(chain), native_role, item["fold_id"]]
+                if native_role == "prediction":
+                    block = self._unscored_block(entry, run, chain, item)
+                else:
+                    block = blocks[_output(chain), native_role, item["fold_id"]]
                 if role != native_role and (role, native_role, block["refit_context"]) != ("val", "test", "full_train"):
                     raise ValueError("Invalid presentation alias for native prediction")
                 if measurements_only and role != native_role:
@@ -608,6 +638,8 @@ class WorkspaceStore:
                     }
                     if "output_role" in run["provenance"]:
                         row["result_metadata"]["output_role"] = run["provenance"]["output_role"]
+                    if native_role == "prediction":
+                        row["result_metadata"]["target_missing_prediction"] = item["target_missing_prediction"]
                     if alias:
                         row["result_metadata"]["evaluation"] = run["provenance"].get("evaluation")
                     if "aggregate_view" in item:
@@ -616,7 +648,7 @@ class WorkspaceStore:
                     row.update({name: _restore_array(block[name], block[name + "_shape"]) for name in ("y_true", "y_pred", "y_proba")})
                     row.update(sample_indices=np.asarray(block["sample_indices"]), sample_metadata={"physical_sample_id": block["sample_ids"]},
                                weights=np.asarray(block["weights"]) if block["weights"] else None)
-                    if presentation and block["sample_ids"]:
+                    if presentation and block["sample_ids"] and native_role != "prediction":
                         for column, labels in run.get("observation_groups", {}).items():
                             destination = row["sample_metadata"]
                             if column in destination:
@@ -634,7 +666,7 @@ class WorkspaceStore:
         fold_id: str | None = None, branch_id: int | None = None, pipeline_id: str | None = None,
         run_id: str | None = None, task_type: str | None = None, limit: int | None = None, offset: int = 0,
     ) -> pl.DataFrame:
-        """List individual measurements. Never rank fold and final scores together."""
+        """List measured and unscored outputs separately by partition."""
         rows = [
             row for row in self._predictions(run_id=run_id, pipeline_id=pipeline_id, dataset_name=dataset_name,
                                              partition=partition, fold_id=fold_id)
@@ -662,7 +694,7 @@ class WorkspaceStore:
     def iter_prediction_records(
         self, *, dataset_name: str | None = None, run_id: str | None = None, load_arrays: bool = True,
     ) -> Iterator[dict[str, Any]]:
-        """Yield saved evaluation rows at this revision without replay or aggregation.
+        """Yield saved measured and unscored rows without replay or aggregation.
 
         Each row carries the original projection and workspace run reference.
         Sample identifiers and native array shapes are available with ``load_arrays``.
@@ -672,7 +704,7 @@ class WorkspaceStore:
         return self._prediction_records(dataset_name=dataset_name, run_id=run_id, load_arrays=load_arrays, measurements_only=True)
 
     def get_prediction(self, prediction_id: str, load_arrays: bool = False) -> dict[str, Any] | None:
-        """Read one identified measurement with optional native-shaped arrays."""
+        """Read one identified output with optional native-shaped arrays."""
         return next(self._prediction_records(prediction_id=prediction_id, load_arrays=load_arrays, measurements_only=False), None)
 
     def load_predictions(self, target: Predictions, dataset_name: str | None, load_arrays: bool) -> None:

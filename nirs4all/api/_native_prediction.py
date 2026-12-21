@@ -329,13 +329,15 @@ def load_native_prediction(workspace_path: str | Path, prediction_id: str) -> Pr
     if not isinstance(prediction_id, str):
         raise TypeError("prediction_id must be a string")
     receipt = native_workspace(workspace_path, "read_predictions", read_only=True, prediction_id=prediction_id)
-    if receipt["result"]:
+    if receipt["result"] and "experiment_output" not in receipt["result"][0]:
         record, = receipt["result"]
         return _to_predict_result(record)
     with WorkspaceStore.open_readonly(workspace_path) as store:
         evaluation = store.get_prediction(prediction_id, load_arrays=True)
     _verify_revision(workspace_path, receipt)
     if evaluation is None:
+        if receipt["result"]:
+            return _to_predict_result(receipt["result"][0])
         raise KeyError(f"workspace prediction not found: {prediction_id}")
     return _evaluation_result(evaluation)
 
@@ -350,14 +352,18 @@ def load_native_predictions(workspace_path: str | Path, dataset_name: str | None
     from nirs4all.workspace.store import WorkspaceStore
 
     receipt = native_workspace(workspace_path, "read_predictions", read_only=True)
-    standalone = [
-        _to_predict_result(record) for record in receipt["result"]
-        if dataset_name is None or (_sdk_payload(record) or {}).get("dataset_name") == dataset_name
-    ]
     with Predictions() as evaluations, WorkspaceStore.open_readonly(workspace_path) as store:
         store.load_predictions(evaluations, dataset_name=dataset_name, load_arrays=True)
         rows = evaluations.to_dicts()
     _verify_revision(workspace_path, receipt)
+    # A same-run prediction has both a typed Core block and an SDK
+    # descriptor. Present it once, using the descriptor when available.
+    linked = {row["prediction_id"] for row in rows if row["partition"] == "prediction"}
+    standalone = [
+        _to_predict_result(record) for record in receipt["result"]
+        if not ("experiment_output" in record and record["prediction_id"] in linked)
+        and (dataset_name is None or (_sdk_payload(record) or {}).get("dataset_name") == dataset_name)
+    ]
     return standalone + [_evaluation_result(row) for row in rows if row["n_samples"]]
 
 
@@ -518,6 +524,8 @@ def _to_predict_result(record: Mapping[str, Any]) -> PredictResult:
     result = _generic_result(record) if payload is None else _sdk_result(record, payload)
     if "source_run" in record:
         result.metadata["native_prediction"]["source_run"] = record["source_run"]
+    if "experiment_output" in record:
+        result.metadata["native_prediction"]["experiment_output"] = record["experiment_output"]
     return result
 
 
