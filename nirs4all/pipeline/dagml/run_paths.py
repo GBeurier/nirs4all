@@ -1695,12 +1695,10 @@ def _run_interleaved_augmentation_checkpoints(
     venv_python: str, run_dir: Path, metric: str, task_type: str,
     config_name: str, random_state: int | None, refit: bool,
 ) -> RunResult:
-    """Run independent legacy checkpoints as separate native campaigns.
+    """Run each checkpoint on its own training view and one shared split.
 
-    A transform or exclusion between checkpoints changes the data seen by the
-    later model. In particular an exclusion can change its validation FoldSet.
-    The native campaign has one FoldSet, so each prefix gets its own native
-    graph and envelope; core SELECT chooses the exported checkpoint.
+    An exclusion can change a later model's fit scope. Each prefix therefore
+    has its own graph and envelope. DAG-ML selects the exported checkpoint.
     """
     import pickle
 
@@ -1708,10 +1706,18 @@ def _run_interleaved_augmentation_checkpoints(
 
     from .detect import _is_exclude_step
     from .result import _variant_cv_score
+    from .sequential_models import share_model_folds
 
     model_indices = [index for index, step in enumerate(pipeline) if isinstance(step, dict) and "model" in step]
     if len(model_indices) < 2:
         raise DagMlUnsupported("interleaved augmentation checkpoints require at least two models")
+    if sum(_is_split_step(step) for step in pipeline) != 1 or not any(_is_split_step(step) for step in pipeline[:model_indices[0]]):
+        raise DagMlUnsupported("interleaved checkpoints require one shared public splitter")
+    prefix, = share_model_folds([pipeline[:model_indices[0] + 1]], spectro)
+    pipeline = [*prefix, *pipeline[model_indices[0] + 1:]]
+    # Each candidate mutates an isolated dataset. Bind the input observations
+    # once, before augmentation creates a different feature table per candidate.
+    observed = {row.sample_int: row.observation_id for row in mint_identity(spectro).identities}
     campaigns: list[tuple[dict[str, Any], str, list[dict[str, Any]], Any, list[dict[str, Any]], dict[str, Any]]] = []
     chart_source: RunResult | None = None
     for candidate_index, model_index in enumerate(model_indices):
@@ -1721,9 +1727,6 @@ def _run_interleaved_augmentation_checkpoints(
             step for index, step in enumerate(pipeline[:model_index + 1])
             if index == model_index or not (isinstance(step, dict) and "model" in step)
         ]
-        splitter_steps = [step for step in candidate if _is_split_step(step)]
-        if len(splitter_steps) != 1:
-            raise DagMlUnsupported("interleaved checkpoints require one shared public splitter")
         original_folds = None
         # An exclusion after augmentation must finish before the later model's
         # splitter. Keep the public splitter's ORIGINAL fold assignment and
@@ -1735,8 +1738,9 @@ def _run_interleaved_augmentation_checkpoints(
                 splitter, spectro, _split_base_samples(spectro), set(),
             )
             candidate = [step for step in candidate if not _is_split_step(step)]
-            candidate.insert(-1, splitter_steps[0])
+            candidate.insert(-1, splitter)
         candidate_spectro = copy.deepcopy(spectro)
+        candidate_spectro._dagml_observed_ids = observed
         candidate_dir = run_dir / f"checkpoint{candidate_index}"
         candidate_dir.mkdir(parents=True, exist_ok=True)
         if any(_is_augmentation_step(step) for step in candidate):
@@ -1977,6 +1981,8 @@ def _run_augmentation(pipeline: list[Any], spectro: Any, dataset_arg: str, cli: 
     # rows only (before any child exists), so the fold partition is identical for both augmentation paths.
     if base_folds_override is not None:
         remaining = set(base_train)
+        if capture is not None and any(sample not in remaining for _, validation in base_folds_override for sample in validation):
+            raise DagMlUnsupported("Interleaved checkpoint selection requires the same validation observations")
         base_folds = [
             ([sample for sample in train if sample in remaining],
              [sample for sample in validation if sample in remaining])

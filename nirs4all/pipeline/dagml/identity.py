@@ -93,7 +93,9 @@ def mint_identity(dataset: SpectroDataset, *, sample_ids: Sequence[str] | None =
     (:func:`~nirs4all.pipeline.dagml.target_missing.isolate_target_missing`)
     keep their ids and are carried as ``target_missing`` for fold-set declaration.
     Dense replay can supply explicit ``sample_ids`` in row order before creating
-    the DAG input envelope.
+    the DAG input envelope. Independent augmented checkpoints bind their
+    observed rows to the common input. Synthetic observations keep the
+    fingerprint of the materialization that produced them.
     """
     fingerprint = dataset.content_hash()
     samples = dataset.index_column("sample", {})
@@ -115,9 +117,16 @@ def mint_identity(dataset: SpectroDataset, *, sample_ids: Sequence[str] | None =
             raise ValueError(f"sample_ids length must match the {len(samples)} input rows")
         if len(set(explicit_ids)) != len(explicit_ids):
             raise ValueError("sample_ids must be unique")
+    observed: Mapping[int, str] = getattr(dataset, "_dagml_observed_ids", {})
+
+    def wire_id(sample: int) -> str:
+        if explicit_ids is not None:
+            return validate_data_id(explicit_ids[sample])
+        return validate_data_id(observed.get(sample, f"{fingerprint}.s{sample}"))
+
     for sample_int, origin_int in zip(samples, origins, strict=True):
-        observation_id = validate_data_id(explicit_ids[sample_int] if explicit_ids is not None else f"{fingerprint}.s{sample_int}")
-        sample_id = validate_data_id(explicit_ids[origin_int] if explicit_ids is not None else f"{fingerprint}.s{origin_int}")
+        observation_id = wire_id(sample_int)
+        sample_id = observation_id if sample_int == origin_int else wire_id(origin_int)
         identities.append(SampleIdentity(sample_int, origin_int, observation_id, sample_id, sample_int != origin_int))
     return IdentityMap(
         fingerprint=fingerprint,

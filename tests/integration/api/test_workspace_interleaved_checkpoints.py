@@ -1,4 +1,4 @@
-"""Held-out labels cannot select an interleaved full-training checkpoint."""
+"""Interleaved checkpoints preserve observed identities and selection scope."""
 
 from pathlib import Path
 
@@ -7,6 +7,7 @@ import pytest
 from n4m import roles
 from sklearn.dummy import DummyRegressor
 from sklearn.linear_model import LinearRegression
+from sklearn.model_selection import KFold
 from sklearn.preprocessing import StandardScaler
 
 import nirs4all
@@ -26,6 +27,43 @@ def _pipeline():
         }},
         {"model": DummyRegressor()},
     ]
+
+
+def test_observed_validation_rows_are_shared_across_augmented_checkpoints(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    observed = np.linspace(-2, 2, 18, dtype=np.float32).reshape(-1, 1)
+    heldout = np.array([[3.0], [4.0], [5.0]], dtype=np.float32)
+    data = {"x_train": observed, "y_train": 2 * observed[:, 0], "x_test": heldout, "y_test": np.zeros(3)}
+    original = KFold.split
+    assignments = []
+
+    def split(self, X, y=None, groups=None):
+        # A second draw of this splitter changes the validation cohort.
+        self.random_state = 7 + len(assignments)
+        folds = list(original(self, X, y, groups))
+        assignments.append(folds)
+        return iter(folds)
+
+    monkeypatch.setattr(KFold, "split", split)
+    with nirs4all.run(
+        [KFold(3, shuffle=True), *_pipeline()], data, engine="dag-ml", workspace_path=tmp_path,
+        save_artifacts=True, save_charts=False, verbose=0,
+    ) as result:
+        assert len(assignments) == 1
+        assert result.best_final["model_name"] == "LinearRegression"
+        archive = result.export(tmp_path / "chosen.n4a")
+    with WorkspaceStore.open_readonly(tmp_path) as store:
+        summaries = store.query_chain_summaries().to_dicts()
+        assert len(summaries) == 2
+        assert len({chain["validation_fingerprint"] for chain in summaries}) == 1
+        assert store.query_top_chains().to_dicts()[0]["model_name"] == "LinearRegression"
+        rows = list(store.iter_prediction_records())
+        for fold_id, (_, validation) in enumerate(assignments[0]):
+            pair = [row for row in rows if row["partition"] == "val" and row["fold_id"] == str(fold_id)]
+            assert {row["model_name"] for row in pair} == {"LinearRegression", "DummyRegressor"}
+            a, b = [dict(zip(row["sample_indices"], row["sample_ids"], strict=True)) for row in pair]
+            assert a == b and set(a) == set(validation)
+    replay = nirs4all.predict(archive, {"X": heldout, "sample_ids": ["new.1", "new.2", "new.3"]}, verbose=0)
+    np.testing.assert_allclose(replay.y_pred.ravel(), 2 * heldout[:, 0], rtol=2e-6, atol=2e-6)
 
 
 @pytest.mark.parametrize("retained", [False, True])

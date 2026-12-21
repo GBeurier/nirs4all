@@ -624,9 +624,10 @@ def write_workspace_experiment(
             raise ValueError("Workspace host REFIT requirement does not match the producer")
         variants = {r.get("variant_id") for r in scores["reports"] if r.get("producer_node") == producer
                     and r.get("partition") in ("final", "test") and r.get("fold_id") is None}
-        variant = next(iter(variants)) if len(variants) == 1 else None
-        if (not isinstance(variant, str) or not variant
-                or result._dagml_selected_variant_id not in (None, variant)
+        # Independent campaigns can use the same local producer node. Bind
+        # its selected variant before looking up the captured artifact.
+        variant = result._dagml_selected_variant_id or (next(iter(variants)) if len(variants) == 1 else None)
+        if (not isinstance(variant, str) or not variant or variant not in variants
                 or not any(a["artifact_id"] == _artifact_id(producer, variant) for a in artifacts)):
             raise ValueError("Workspace experiments require one matching DAG REFIT variant")
     try:
