@@ -86,6 +86,32 @@ def check_host_pipeline(pipeline: Any) -> set[str]:
         return False
 
     def check_component(step: Any, *, model: bool = False) -> None:
+        if not model and isinstance(step, dict) and "auto_transfer_preproc" in step:
+            from nirs4all.analysis.presets import PRESETS
+
+            requested = step["auto_transfer_preproc"]
+            config = {} if requested is None else requested
+            refusal = "Native workspace requires measured AutoTransfer with built-in preprocessings and no callbacks"
+            if set(step) != {"auto_transfer_preproc"} or type(config) is not dict:
+                raise ValueError(refusal)
+            # The selector deserializes custom recipes and calls applicability
+            # checks. Neither path is covered by the built-in inventory.
+            if any(config.get(key) is not None for key in ("preprocessing_spec", "applicability_checks")):
+                raise ValueError(refusal)
+            for name, value in config.items():
+                if type(name) is not str:
+                    raise ValueError(refusal)
+                if name == "metric_weights" and type(value) is dict:
+                    if any(type(metric) is not str or type(weight) not in (int, float) for metric, weight in value.items()):
+                        raise ValueError(refusal)
+                elif type(value) not in (type(None), str, bool, int, float):
+                    raise ValueError(refusal)
+            _step_to_dsl(step)
+            preset = PRESETS.get(config.get("preset", "fast"), {})
+            if config.get("source_partition", "train") == "test" and preset.get("run_stage4", config.get("run_stage4")):
+                raise ValueError("Native workspace measured AutoTransfer cannot use test targets for supervised selection")
+            providers.add("sdk-auto-transfer")
+            return
         if not model and isinstance(step, dict) and ("feature_augmentation" in step or "concat_transform" in step):
             providers.add("nirs4all.operators.transforms.concat")
             for nested in _nested_x_operators(step):
@@ -237,6 +263,26 @@ def installation(providers: Iterable[str] = ()) -> dict[str, Any]:
 
         files["sdk-transfer"] = general_transfer.__file__
         extensions.remove("frozen-transfer")
+    if "sdk-auto-transfer" in extensions:
+        from nirs4all.analysis import presets, results, selector, transfer_metrics, transfer_utils
+        from nirs4all.api import catalog
+        from nirs4all.controllers.data import auto_transfer_preproc
+
+        from . import auto_transfer, methods_operands
+        from .host_dependencies import transform_provider
+
+        files.update({
+            "sdk-auto-transfer": auto_transfer.__file__, "sdk-transfer-controller": auto_transfer_preproc.__file__,
+            "sdk-transfer-selector": selector.__file__, "sdk-transfer-presets": presets.__file__,
+            "sdk-transfer-results": results.__file__, "sdk-transfer-utils": transfer_utils.__file__,
+            "sdk-transfer-metrics": transfer_metrics.__file__, "sdk-transfer-catalog": catalog.__file__,
+            "sdk-transfer-operands": methods_operands.__file__,
+        })
+        extensions.update(
+            provider for transform in transfer_utils.get_base_preprocessings().values()
+            if (provider := transform_provider(transform)) is not None
+        )
+        extensions.remove("sdk-auto-transfer")
     files.update(provider_files(extensions))
     for package in ("scikit-learn", "numpy", "scipy", "joblib"):
         dist = distribution(package)
