@@ -6,7 +6,7 @@ import copy
 import hashlib
 import json
 import math
-from typing import Any
+from typing import Any, Self
 
 try:
     import numpy as np
@@ -154,6 +154,38 @@ def validate_recipe(recipe: Any, schemas: Any) -> None:
     require(type(params["alpha"]) in (int,float) and np.isfinite(params["alpha"]) and params["alpha"] >= 0 and params["center_x"] is True and params["center_y"] is True and params["scale_x"] is False, "Native Ridge scaling differs from declared profile")
 
 
+def _row_indices(sample_ids: list[str], requested: list[str], name: str) -> list[int] | None:
+    if sample_ids == requested:
+        return None
+    positions = {sample: index for index, sample in enumerate(sample_ids)}
+    require(all(sample in positions for sample in requested), f"Unknown {name} sample IDs")
+    return [positions[sample] for sample in requested]
+
+
+def _readonly_backing(value: Any) -> bool:
+    # An owning array can re-enable writes. A direct mmap base can be
+    # closed while NumPy still holds it. Require an immutable byte string
+    # or a live buffer export pinning its read-only backing.
+    while isinstance(value, np.ndarray):
+        if value.flags.writeable:
+            return False
+        value = value.base
+    if isinstance(value, memoryview):
+        if not value.readonly or isinstance(value.obj, np.ndarray):
+            return False
+        with memoryview(value.obj) as backing:
+            return backing.readonly
+    return isinstance(value, bytes)
+
+
+def _select_rows(values: np.ndarray, indices: list[int] | None) -> np.ndarray:
+    if indices is not None:
+        return values[indices]
+    if values.dtype.kind == "f" and values.flags.c_contiguous and values.flags.aligned and _readonly_backing(values):
+        return values
+    return values.copy()
+
+
 class MethodsMultimodalController:
     """One invocation-local Methods predictor behind standard native callbacks."""
 
@@ -218,20 +250,18 @@ class MethodsMultimodalController:
         blocks = {}
         for name in SOURCE_ORDER:
             source = self.sources[name]
-            positions = {sample: index for index, sample in enumerate(source["sample_ids"])}
-            require(all(sample in positions for sample in ids), "Unknown source sample IDs")
+            indices = _row_indices(source["sample_ids"], ids, "source")
             values = np.asarray(source["values"])
             require(list(values.shape[1:]) == source["descriptor"]["input_shape"], "Current raw source shape mismatch")
             if name in order:
-                blocks[name] = values[[positions[sample] for sample in ids]]
+                blocks[name] = _select_rows(values, indices)
         return ids, {name: blocks[name] for name in order}
 
     def _targets(self, ids: list[str]) -> np.ndarray:
         require(self.targets is not None, "Replay cannot read training targets")
-        positions = {sample: index for index, sample in enumerate(self.targets["sample_ids"])}
-        require(all(sample in positions for sample in ids), "Unknown target sample IDs")
+        indices = _row_indices(self.targets["sample_ids"], ids, "target")
         values = np.asarray(self.targets["values"], dtype=float)
-        return values[[positions[sample] for sample in ids]].reshape(len(ids), 1)
+        return _select_rows(values, indices).reshape(len(ids), 1)
 
     def _keep(self, entry: dict[str, Any]) -> dict[str, Any]:
         handle = self.next_handle
@@ -368,7 +398,7 @@ class MethodsMultimodalController:
                 try:
                     entry["model"].close()
                     self._event("dispose")
-                except BaseException as problem:
+                except BaseException as problem:  # noqa: BLE001 - dispose every handle before re-raising
                     if failure is None:
                         failure = problem
         finally:
@@ -378,9 +408,9 @@ class MethodsMultimodalController:
         if failure is not None:
             raise failure
 
-    def __enter__(self) -> MethodsMultimodalController:
+    def __enter__(self) -> Self:
         require(not self.closed, "Methods multimodal controller is closed")
         return self
 
-    def __exit__(self, *args: Any) -> None:
+    def __exit__(self, *args: object) -> None:
         self.close()
