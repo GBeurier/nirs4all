@@ -822,6 +822,7 @@ pub fn execute(root: &Path, request: &str, library: Option<&Path>) -> Result<Val
         })?;
     if request
         .expected_workspace_id
+        .as_deref()
         .is_some_and(|expected| expected != id)
     {
         return Err("workspace_identity_mismatch".into());
@@ -832,6 +833,7 @@ pub fn execute(root: &Path, request: &str, library: Option<&Path>) -> Result<Val
     } else {
         checked_revision(&db, expected)?
     };
+    let expected_workspace_id = request.expected_workspace_id.as_deref();
     let result = match request.operation {
         Create { .. } | Identity {} => Value::Null,
         Unpack { .. } => {
@@ -1088,14 +1090,9 @@ pub fn execute(root: &Path, request: &str, library: Option<&Path>) -> Result<Val
             Value::Array(records)
         }
         AppendPrediction(request) => {
-            let (prediction_id, entry) = request.stage(root)?;
-            revision = insert(
-                &mut db,
-                &prediction_id,
-                "prediction",
-                entry.clone(),
-                expected,
-            )?;
+            let (published, entry) =
+                request.insert(root, &mut db, expected_workspace_id, expected)?;
+            revision = published;
             entry
         }
         ReadPredictions { prediction_id } => {

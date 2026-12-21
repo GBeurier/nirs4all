@@ -1,5 +1,6 @@
 //! Keep a DAG-ML result and optional inert host annotation in one immutable object.
-//! An independent prediction never implies a training run, fold or selected model.
+//! A host may link the retained experiment it used. This does not turn a
+//! host-declared prediction into a training fold or proof of model execution.
 
 use super::{digest, identifier, publish, read_object, Result};
 use dag_ml_core::standalone_prediction::{
@@ -22,6 +23,14 @@ pub(super) struct Append {
     bounds: Option<Vec<StandaloneIntervalV1>>,
     annotation: Option<Annotation>,
     input_dataset: Option<Value>,
+    source_run: Option<SourceRun>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SourceRun {
+    run_id: String,
+    sha256: String,
 }
 
 /// An annotation may supply host presentation or provenance. Nothing here
@@ -41,6 +50,8 @@ struct Stored<T> {
     annotation: Option<Annotation>,
     #[serde(skip_serializing_if = "Option::is_none")]
     input_dataset: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    source_run: Option<SourceRun>,
 }
 
 // Keep the original regression bytes. Deserialization always dispatches by
@@ -53,7 +64,7 @@ enum Evidence {
 }
 
 impl Evidence {
-    fn summary(&self, id: &str, hash: &str) -> Value {
+    fn summary(&self, id: &str, hash: &str, source: Option<&SourceRun>) -> Value {
         let (profile, fingerprint, rows, targets, coverages) = match self {
             Self::Regression(result) => {
                 let block = result.prediction();
@@ -78,11 +89,15 @@ impl Evidence {
                 Vec::new(),
             ),
         };
-        json!({
+        let mut summary = json!({
             "prediction_id": id, "profile": profile, "result_fingerprint": fingerprint,
             "sha256": hash, "sample_count": rows, "target_count": targets,
             "coverages": coverages, "validation_level": "host_declared",
-        })
+        });
+        if let Some(source) = source {
+            summary["source_run"] = json!(source);
+        }
+        summary
     }
 
     fn input(&self, input: Option<Value>) -> Result<Option<Value>> {
@@ -115,8 +130,17 @@ impl Evidence {
 }
 
 impl Append {
-    pub(super) fn stage(self, root: &Path) -> Result<(String, Value)> {
+    pub(super) fn insert(
+        self,
+        root: &Path,
+        db: &mut rusqlite::Connection,
+        expected_workspace_id: Option<&str>,
+        expected: Option<i64>,
+    ) -> Result<(i64, Value)> {
         identifier(&self.prediction_id)?;
+        if self.source_run.is_some() && (expected_workspace_id.is_none() || expected.is_none()) {
+            return Err("prediction_source_pin_required".into());
+        }
         if let Some(annotation) = &self.annotation {
             identifier(&annotation.profile)?;
         }
@@ -140,12 +164,41 @@ impl Append {
             input_dataset: result.input(self.input_dataset)?,
             result,
             annotation: self.annotation,
+            source_run: self.source_run,
         };
         let bytes = serde_json::to_vec(&stored)?;
         let hash = digest(&bytes);
         publish(root, &bytes, &hash)?;
-        let entry = stored.result.summary(&stored.prediction_id, &hash);
-        Ok((stored.prediction_id, entry))
+        let entry = stored
+            .result
+            .summary(&stored.prediction_id, &hash, stored.source_run.as_ref());
+        let (tx, next) = super::publication(db, expected)?;
+        if let Some(source) = &stored.source_run {
+            // Check the retained variant in the write transaction. Later
+            // removal of the run does not erase the prediction's provenance.
+            if !tx
+                .prepare("SELECT 1 FROM workspace WHERE id=?1")?
+                .exists([expected_workspace_id])?
+            {
+                return Err("workspace_identity_mismatch".into());
+            }
+            let run = super::experiment::select_for_prediction(&tx, &source.run_id)?;
+            if !super::is_experiment(&run)?
+                || run["model_retained"] != true
+                || super::reference(&run)? != source.sha256
+            {
+                return Err("prediction_source_mismatch".into());
+            }
+        }
+        let revision = super::insert_entry(
+            &tx,
+            next,
+            &stored.prediction_id,
+            "prediction",
+            entry.clone(),
+        )?;
+        tx.commit()?;
+        Ok((revision, entry))
     }
 }
 
@@ -179,7 +232,9 @@ pub(super) fn read(root: &Path, id: &str, entry: &Value) -> Result<Value> {
         Some(CLASSIFICATION) => Evidence::Classification(serde_json::from_value(stored.result)?),
         _ => return Err("unsupported_prediction_profile".into()),
     };
-    if stored.prediction_id != id || &result.summary(id, super::reference(entry)?) != entry {
+    if stored.prediction_id != id
+        || &result.summary(id, super::reference(entry)?, stored.source_run.as_ref()) != entry
+    {
         return Err("prediction_identity_mismatch".into());
     }
     let mut value = json!({
@@ -187,6 +242,9 @@ pub(super) fn read(root: &Path, id: &str, entry: &Value) -> Result<Value> {
         "result_fingerprint": entry["result_fingerprint"],
         "annotation": stored.annotation,
     });
+    if let Some(source) = stored.source_run {
+        value["source_run"] = json!(source);
+    }
     if let Some(dataset) = result.input(stored.input_dataset)? {
         value["input_dataset"] = dataset;
     }

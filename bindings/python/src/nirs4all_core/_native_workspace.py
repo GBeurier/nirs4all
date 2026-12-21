@@ -23,6 +23,10 @@ def native_workspace(
     The append operation takes the path to a native multimodal export.
     Pass expected_workspace_id and expected_revision to pin a project at
     a directory. A stale precondition fails even on an identical retry.
+    For ``append_prediction``, an optional ``source_run`` with ``run_id``
+    and ``sha256`` requires both pins and a matching retained experiment.
+    This records the host's declaration. It does not certify execution.
+    The historical reference survives removal of the experiment.
     """
     if "name" in fields:
         raise ValueError("The operation name is reserved")

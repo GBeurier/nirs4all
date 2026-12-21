@@ -640,6 +640,38 @@ def test_companion_identity_conflict_rolls_back_new_run(tmp_path):
                          references=committed["result"]["references"])
 
 
+def _check_prediction_source(root, retained, reports_only):
+    """Only the retained variant can be named as the source of a cold prediction."""
+    catalog = native_workspace(root, "list", read_only=True)
+    pin = {"expected_workspace_id": catalog["workspace_id"], "expected_revision": catalog["revision"]}
+    source = {"run_id": retained["run_id"], "sha256": retained["sha256"]}
+    request = {
+        "prediction_id": "standalone.cold",
+        "prediction": {"schema_version": 1, "points": [[1.0], [3.0]], "sample_labels": ["lot-B", "lot-A"]},
+        "source_run": source,
+    }
+    for missing in pin:
+        with pytest.raises(RuntimeError, match="prediction_source_pin_required"):
+            native_workspace(root, "append_prediction", **request, **{k: v for k, v in pin.items() if k != missing})
+    for digest in (reports_only["sha256"], "0" * 64):
+        wrong = {**request, "source_run": {**source, "sha256": digest}}
+        with pytest.raises(RuntimeError, match="prediction_source_mismatch"):
+            native_workspace(root, "append_prediction", **wrong, **pin)
+    assert native_workspace(root, "list", read_only=True) == catalog
+    receipt = native_workspace(root, "append_prediction", **request, **pin)
+    assert receipt["result"]["source_run"] == source
+    assert receipt["result"]["validation_level"] == "host_declared"
+    with pytest.raises(RuntimeError, match="revision_conflict"):
+        native_workspace(root, "append_prediction", **request, **pin)
+    [original] = native_workspace(root, "read_predictions", read_only=True)["result"]
+    assert original["source_run"] == source
+    assert original["prediction"]["sample_labels"] == ["lot-B", "lot-A"]
+    native_workspace(root, "remove_run", run_id=source["run_id"], workspace_id=catalog["workspace_id"],
+                     expected_revision=receipt["revision"])
+    restored = native_workspace(root, "read_prediction", prediction_id=request["prediction_id"], read_only=True)
+    assert restored["result"] == original
+
+
 def test_experiment_model_is_an_explicit_export_choice(tmp_path):
     from nirs4all_core import open_workspace, predict
     from nirs4all_core._results import save_experiment
@@ -712,6 +744,10 @@ def test_experiment_model_is_an_explicit_export_choice(tmp_path):
         assert [first["sha256"], second["sha256"]] == pair
         assert first["run_id"] == second["run_id"] == run_id
         assert first["model_retained"] != second["model_retained"]
+        linked = tmp_path / f"prediction-source-{order}"
+        native_workspace(backup, "backup", destination=str(linked))
+        retained, reports_only = (first, second) if first["model_retained"] else (second, first)
+        _check_prediction_source(linked, retained, reports_only)
         data = cohort("new.")["dataset"]
         x, ids = data["sources"][0]["array"]["values"], data["sample_ids"]
         expected = predict(fitted.archive, x, sample_ids=ids)["outputs"][0]["predictions"][0]
