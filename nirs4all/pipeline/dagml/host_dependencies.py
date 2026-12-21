@@ -57,6 +57,8 @@ _FRAMEWORK_LIBRARIES = {
     "tensorflow": ("tensorflow-cpu", ("tensorflow/libtensorflow_cc.so.2", "tensorflow/libtensorflow_framework.so.2")),
     "jax": ("jaxlib", ("jaxlib/libjax_common.so",)),
 }
+_FRAMEWORK_TEMPLATES = {"tensorflow-template": "tensorflow", "jax-template": "jax"}
+_JAX_NICON = "nirs4all.operators.models.jax.nicon"
 
 
 def _transform_source(name: str) -> Path:
@@ -256,6 +258,51 @@ def framework_factory_provider(model: Any) -> tuple[str, str] | None:
     return framework, path
 
 
+def framework_template_provider(model: Any) -> tuple[str, dict[str, Any]] | None:
+    """Admit only the closed declarative Keras Sequential and SDK Flax DynamicModel templates."""
+    from .framework_templates import describe_template, template_framework
+
+    framework = template_framework(model)
+    if framework is None:
+        return None
+    template = describe_template(framework, model)
+    if template is None:
+        raise ValueError("Measured neural templates require an uncompiled Keras Sequential or an SDK Flax DynamicModel "
+                         "of built-in Flatten and default Dense layers")
+    if framework == "jax":
+        installed = Path(__file__).resolve().parents[2] / "operators" / "models" / "jax" / "nicon.py"
+        if _matched_module_origin(_JAX_NICON) != _installed_path(installed, _JAX_NICON):
+            raise ValueError(f"Unmeasured SDK neural template module: {_JAX_NICON}")
+    return framework, template
+
+
+def _wheel_module(inventory: dict[str, Any], module: str) -> Path:
+    origin = _matched_module_origin(module)
+    stem = Path(*module.split("."))
+    relative = stem / origin.name if origin.name == "__init__.py" else stem.with_name(origin.name)
+    if origin != _installed_path(inventory.get(relative.as_posix()), module):
+        raise ValueError(f"Measured framework module {module} differs from its wheel inventory")
+    return origin
+
+
+def _framework_template_files(framework: str) -> dict[str, str]:
+    """Pin the declarative template builder and the Keras classes it instantiates."""
+    from .framework_templates import keras_template_modules
+
+    files = {f"{framework}-template-sdk-builder": _installed_path(Path(__file__).resolve().with_name("framework_templates.py"), "framework templates")}
+    if framework == "tensorflow":
+        try:
+            dist = distribution("keras")
+        except PackageNotFoundError as exc:
+            raise ValueError("Measured TensorFlow templates require the installed keras wheel") from exc
+        inventory = {file.as_posix(): dist.locate_file(file) for file in dist.files or ()}
+        for module in keras_template_modules():
+            files[f"tensorflow-template-{module}"] = _wheel_module(inventory, module)
+    # Flax Dense and the SDK DynamicModel/Flatten sources belong to the
+    # measured JAX framework profile.
+    return {key: str(path) for key, path in files.items()}
+
+
 def _framework_provider_files(framework: str) -> dict[str, str]:
     """Pin the wheel modules and native CPU runtime of the closed factory profile."""
     files: dict[str, Path] = {}
@@ -271,12 +318,7 @@ def _framework_provider_files(framework: str) -> dict[str, str]:
             raise ValueError(f"Measured {framework} requires one metadata file for {name}")
         files[f"{framework}-{name}-metadata"] = _installed_path(metadata[0], name)
         for module in modules:
-            origin = _matched_module_origin(module)
-            stem = Path(*module.split("."))
-            relative = stem / origin.name if origin.name == "__init__.py" else stem.with_name(origin.name)
-            if origin != _installed_path(inventory.get(relative.as_posix()), module):
-                raise ValueError(f"Measured framework module {module} differs from its wheel inventory")
-            files[f"{framework}-{module}"] = origin
+            files[f"{framework}-{module}"] = _wheel_module(inventory, module)
         if name == library_dist:
             for library in libraries:
                 files[f"{framework}-{Path(library).name}"] = _installed_path(inventory.get(library), library)
@@ -360,6 +402,8 @@ def provider_files(names: Iterable[str]) -> dict[str, str]:
             files.update(_autogluon_provider_files())
         elif name in _FRAMEWORK_WHEELS:
             files.update(_framework_provider_files(name))
+        elif name in _FRAMEWORK_TEMPLATES:
+            files.update(_framework_template_files(_FRAMEWORK_TEMPLATES[name]))
         elif name.startswith(_TORCH_FACTORY):
             source = _matched_module_origin(name.removeprefix(_TORCH_FACTORY))
             if source.suffix != ".py":

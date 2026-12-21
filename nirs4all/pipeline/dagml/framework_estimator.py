@@ -37,13 +37,16 @@ def framework_model_params(model: Any) -> dict[str, Any] | None:
             raise ValueError(f"{framework} factory {path!r} must be importable for DAG execution")
         return {"framework": framework, "factory_path": path}
 
-    bases = type(model).__mro__
-    if any(base.__module__.startswith(("keras.", "tensorflow.")) for base in bases):
-        framework = "tensorflow"
-    elif any(base.__module__.startswith("flax.") for base in bases):
-        framework = "jax"
-    else:
+    from .framework_templates import describe_template, template_framework
+
+    framework = template_framework(model)
+    if framework is None:
         return None
+    # Exact built-in templates lower to an inert declaration. Any other
+    # template keeps its opaque form, which measured admission refuses.
+    template = describe_template(framework, model)
+    if template is not None:
+        return {"framework": framework, "template": template}
     import cloudpickle
 
     return {"framework": framework, "template_blob": base64.b64encode(cloudpickle.dumps(model)).decode("ascii")}
@@ -57,6 +60,7 @@ class DagMLFrameworkEstimator(BaseEstimator):
         framework: str = "tensorflow",
         factory_path: str | None = None,
         template_blob: str | None = None,
+        template: dict[str, Any] | None = None,
         factory_params: dict[str, Any] | None = None,
         input_layout: str = "channels_first",
         force_layout: str | None = None,
@@ -81,6 +85,7 @@ class DagMLFrameworkEstimator(BaseEstimator):
         self.framework = framework
         self.factory_path = factory_path
         self.template_blob = template_blob
+        self.template = template
         self.factory_params = factory_params
         self.input_layout = input_layout
         self.force_layout = force_layout
@@ -120,6 +125,12 @@ class DagMLFrameworkEstimator(BaseEstimator):
         return self
 
     def _new_model(self, input_shape: tuple[int, ...]) -> Any:
+        if self.template is not None:
+            if self.factory_path is not None or self.template_blob is not None or self.factory_params:
+                raise ValueError("A declared framework template excludes factories, opaque templates and model_params")
+            from .framework_templates import build_template
+
+            return build_template(self.framework, self.template)
         if self.template_blob is not None:
             import cloudpickle
 
