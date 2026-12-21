@@ -8,6 +8,8 @@ from datetime import UTC, datetime
 from typing import Any
 from uuid import uuid4
 
+import numpy as np
+
 from nirs4all.api.result import RunResult
 from nirs4all.pipeline.config.component_serialization import serialize_component
 
@@ -31,7 +33,7 @@ def describe_run(
                     "aggregate_method": data.aggregate_method, "aggregate_exclude_outliers": data.aggregate_exclude_outliers},
         "provenance": {key: metadata[key] for key in (
             "execution_profile", "evaluation", "execution_lane", "refit_enabled", "fold_file_holdout", "output_role",
-            "relation_replay_manifest", "relation_materialization_manifest", "retrain_lineage", "tuning_profile",
+            "relation_replay_manifest", "relation_materialization_manifest", "retrain_lineage", "tuning_profile", "target_missing",
         ) if key in metadata},
     }
 
@@ -88,6 +90,33 @@ def _record_group_labels(
                 raise ValueError(f"Conflicting {column!r} labels for observation {key!r}")
 
 
+def _unscored_prediction(row: dict[str, Any], source: dict[str, Any], chain: dict[str, Any]) -> dict[str, Any]:
+    """Keep the PREDICT block separate from measured folds of the same REFIT."""
+    origin = row["result_metadata"].get("target_missing_prediction")
+    if (not origin or origin.get("phase") != "PREDICT" or origin.get("predict_cohort_role") != "inference"
+            or row["fold_id"] != "final" or row["task_type"] != "regression" or row["scores"] or source["score_provenance"]
+            or any(row.get(key) is not None for key in ("val_score", "test_score", "train_score"))
+            or any(np.size(row[key]) for key in ("y_true", "y_proba", "weights"))):
+        raise ValueError("An unscored workspace output requires target-free REFIT inference")
+    ids = row["metadata"]["physical_sample_id"]
+    indices = [int(i) for i in row["sample_indices"]]
+    points = np.asarray(row["y_pred"])
+    if (len(ids) != len(indices) or len(set(indices)) != len(indices) or min(indices, default=-1) < 0
+            or points.ndim not in (1, 2) or len(points) != len(ids)):
+        raise ValueError("Unscored prediction rows must match original sample identities")
+    chain["predictions"].append({
+        "prediction_id": row["id"], "partition": "prediction", "native_partition": "prediction",
+        "fold_id": "final", "created_at": row["created_at"], "step_idx": row["step_idx"],
+        "projection": source, "aggregations": {}, "sample_indices": indices, "point_rank": points.ndim,
+        "target_missing_prediction": origin, "metric": row["metric"],
+    })
+    return {
+        "prediction_id": row["id"], "producer_node": chain["producer_node"], "producer_port": chain["producer_port"],
+        "prediction": {"schema_version": 1, "sample_labels": ids, "target_names": source["target_names"],
+                       "points": points.reshape(len(ids), -1).tolist()},
+    }
+
+
 def run_companion(
     result: RunResult, header: dict[str, Any], run_id: str, entry: dict[str, Any],
     *, parent: dict[str, Any] | None = None,
@@ -96,6 +125,7 @@ def run_companion(
     outputs: dict[tuple[str, str, str | None], dict[str, Any]] = {}
     observations: dict[str, dict[str, Any]] = {}
     presentations: dict[str, dict[str, Any]] = {}
+    unscored = None
     fitted = {item["artifact_id"]: item["estimator"] for item in result._dagml_refit_artifacts}
     for row in result.predictions._buffer:
         evidence = row["result_metadata"].get("aggregate_evidence")
@@ -107,9 +137,14 @@ def run_companion(
                 raise ValueError("An aggregate view must name one matching source measurement")
             base["aggregate_view"] = {key: row[key] for key in ("id", "created_at", "scores", "n_samples")}
             continue
-        _record_group_labels(observations, row, header["dataset"])
         source = row["result_metadata"]["dagml_projection"]
         role = row["partition"]
+        if role == "prediction":
+            if unscored is not None:
+                raise ValueError("A workspace import supports one unscored REFIT output")
+            unscored = row, source
+            continue
+        _record_group_labels(observations, row, header["dataset"])
         if row.get("refit_context") == "full_train" and role == "val":
             role = "test"
         primary = source["score_provenance"][role]
@@ -130,8 +165,16 @@ def run_companion(
         raise ValueError("A retained workspace REFIT must identify exactly one SDK output")
     if observations:
         header["observation_groups"] = observations
+    fields: dict[str, Any] = {}
+    if unscored is not None:
+        row, source = unscored
+        key = (source["variant_id"], source["producer_node"], source.get("producer_port"))
+        if key not in outputs or key[0] != entry["winner_variant_id"]:
+            raise ValueError("Unscored prediction must identify a selected REFIT output")
+        fields["unscored_prediction"] = _unscored_prediction(row, source, outputs[key])
     text = json.dumps({**header, "chains": chains}, sort_keys=True, separators=(",", ":"), allow_nan=False)
-    return {
+    fields["companion"] = {
         "profile": PROFILE, "record_id": run_id, "payload_json": text, "fingerprint": hashlib.sha256(text.encode()).hexdigest(),
         "references": [{"kind": "run", "run_id": run_id, "sha256": entry["sha256"]}, *([parent] if parent else [])],
-    }, chains
+    }
+    return fields, chains

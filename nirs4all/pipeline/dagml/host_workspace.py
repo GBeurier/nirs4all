@@ -284,11 +284,11 @@ def publish_report(path: Path, measured: dict[str, Any], result: RunResult, head
             experiment = Path(directory) / "experiment"
             run_id = write_workspace_experiment(result, experiment)
             entry = _entry_identity(experiment)
-            companion, chains = run_companion(result, header, run_id, entry, parent=measured.get("parent_reference"))
+            fields, chains = run_companion(result, header, run_id, entry, parent=measured.get("parent_reference"))
             check_cancellation()
             receipt = native_workspace(path, "import_experiment", expected_workspace_id=measured["workspace_id"],
                                        **({"expected_revision": measured["revision"]} if "parent_reference" in measured else {}),
-                                       artifact=str(experiment), companion=companion)
+                                       artifact=str(experiment), **fields)
     except DagRunCancelled:
         raise
     except (RuntimeError, ValueError, OSError, TypeError, KeyError) as exc:
@@ -329,7 +329,7 @@ def publish(path: Path, measured: dict[str, Any], result: RunResult, header: dic
             providers = measured["python_providers"]
             if providers:
                 header["provenance"]["python_providers"] = providers
-            companion, chains = run_companion(result, header, run_id, entry, parent=measured.get("parent_reference"))
+            fields, chains = run_companion(result, header, run_id, entry, parent=measured.get("parent_reference"))
             _check_archive(archive, run_id, artifact["artifact_id"], replay=replay)
             archive.rename(experiment / "host_state")
             current = native_workspace(path, "runtime_inventory", installation=installation(providers), read_only=True)
@@ -338,7 +338,7 @@ def publish(path: Path, measured: dict[str, Any], result: RunResult, header: dic
             check_cancellation()
             receipt = native_workspace(
                 path, "import_host_experiment", workspace_id=measured["workspace_id"], expected_revision=measured["revision"],
-                artifact=str(experiment), companion=companion,
+                artifact=str(experiment), **fields,
             )
     except (RuntimeError, ValueError, OSError, TypeError, KeyError) as exc:
         from .cancellation import DagRunCancelled

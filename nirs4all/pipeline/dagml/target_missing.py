@@ -131,6 +131,11 @@ def _projection_identity(source: dict[str, Any]) -> dict[str, Any]:
     if not isinstance(projection, dict):
         return {}
     identity = {key: value for key, value in projection.items() if key not in {"score_provenance", "target_domains", "unavailable_partitions"}}
+    for role in ("train", "test"):
+        link = projection.get("score_provenance", {}).get(role)
+        if link and link["partition"] in ("final", "test") and link["fold_id"] is None:
+            identity.update(producer_node=link["producer_node"], producer_port=link.get("producer_port"))
+            break
     return {"dagml_projection": {**identity, "role": "refit", "score_provenance": {}, "unavailable_partitions": ["train", "val", "test"]}}
 
 
