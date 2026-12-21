@@ -47,6 +47,8 @@ def get_metric_names(
     mode: NamingMode,
     task_type: str = "regression",
     metric: str = "rmse",
+    *,
+    pooled_cv: bool = False,
 ) -> dict[str, str]:
     """Get metric names for a given naming mode and task type.
 
@@ -54,6 +56,7 @@ def get_metric_names(
         mode: Naming convention mode ("nirs", "ml", or "auto").
         task_type: Task type ("regression" or "classification").
         metric: Metric name (e.g., "rmse", "balanced_accuracy").
+        pooled_cv: Whether a regression CV column contains pooled RMSE.
 
     Returns:
         Dictionary mapping internal names to display names.
@@ -69,6 +72,20 @@ def get_metric_names(
         mode = "nirs"
 
     convention = NAMING_CONVENTIONS[mode]
+
+    if task_type == "regression" and metric.lower() != "rmse":
+        metric_display = _format_metric_display(metric)
+        cv_name = f"CV_{metric_display}"
+        if pooled_cv:
+            cv_name = "RMSECV" if mode == "nirs" else "CV_RMSE"
+        return {
+            "cv_score": cv_name,
+            "test_score": f"Test_{metric_display}",
+            "selection_score": convention["selection_score"],
+            "ens_test": f"Ens_Test_{metric_display}",
+            "w_ens_test": f"W_Ens_Test_{metric_display}",
+            "mean_fold_cv": f"MF_Val_{metric_display}",
+        }
 
     if task_type == "regression":
         return {

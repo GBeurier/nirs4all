@@ -1064,6 +1064,7 @@ tests/unit/test_scoring_invariants.py::test_ml_classification_naming
 tests/unit/test_scoring_invariants.py::test_ml_regression_naming
 tests/unit/test_scoring_invariants.py::test_nirs_classification_naming
 tests/unit/test_scoring_invariants.py::test_nirs_regression_naming
+tests/unit/test_scoring_invariants.py::test_non_rmse_regression_naming_distinguishes_pooled_cv
 tests/unit/test_scoring_invariants.py::test_none_scores_not_coerced_in_flush_row
 tests/unit/test_scoring_invariants.py::test_none_test_score_preserved_in_buffer
 tests/unit/test_scoring_invariants.py::test_none_val_score_preserved_in_buffer

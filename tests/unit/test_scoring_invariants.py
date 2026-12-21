@@ -460,6 +460,22 @@ def test_ml_regression_naming():
     assert "wmean_fold_test" not in names
     assert "wmean_fold_cv" not in names
 
+@pytest.mark.parametrize(("mode", "pooled_name"), [("nirs", "RMSECV"), ("ml", "CV_RMSE"), ("auto", "RMSECV")])
+def test_non_rmse_regression_naming_distinguishes_pooled_cv(mode, pooled_name):
+    """Ranked regression scores name their metric while pooled CV names RMSE."""
+    ranked = get_metric_names(mode, "regression", "r2")
+    assert ranked == {
+        "cv_score": "CV_R2",
+        "test_score": "Test_R2",
+        "selection_score": "Selection_Score",
+        "ens_test": "Ens_Test_R2",
+        "w_ens_test": "W_Ens_Test_R2",
+        "mean_fold_cv": "MF_Val_R2",
+    }
+    assert get_metric_names(mode, "regression", "R2", pooled_cv=True) == {**ranked, "cv_score": pooled_name}
+    assert get_metric_names(mode, "regression", "rmse", pooled_cv=True) == get_metric_names(mode, "regression")
+
+
 def test_nirs_classification_naming():
     """NIRS classification naming must format metric into template."""
     names = get_metric_names("nirs", "classification", "balanced_accuracy")

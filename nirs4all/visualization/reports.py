@@ -187,7 +187,7 @@ class TabReportManager:
 
         # Get metric names using the configurable naming system
         task_type_str = "regression" if is_regression else "classification"
-        metric_names = get_metric_names(report_naming, task_type_str, metric)  # type: ignore[arg-type]  # report_naming validated upstream
+        metric_names = get_metric_names(report_naming, task_type_str, metric, pooled_cv=True)  # type: ignore[arg-type]  # report_naming validated upstream
         test_metric_name = metric_names["test_score"]
         cv_metric_name = metric_names["cv_score"]
         ens_test_name = metric_names["ens_test"]
