@@ -246,14 +246,13 @@ nirs4all_dag_cv_refit_predict <- function(
       fold
     })
   } else {
-    native_cv <- .nirs4all_native_cv_assignment(splitter, X, y, sample_ids,
-                                                group_ids, folds)
+    # Methods chooses each split. DAG checks the complete validation partition.
     fold_set <- list(
       id = paste0("folds:nirs4all-r:n4m:", splitter$kind),
       sample_ids = as.list(ordered_sample_ids),
       sample_groups = sample_groups,
-      folds = lapply(seq_along(native_cv$splits), function(index) {
-        split <- native_cv$splits[[index]]
+      folds = lapply(seq_len(as.integer(folds)), function(index) {
+        split <- .nirs4all_native_split(splitter, X, y, sample_ids, group_ids, index)
         list(fold_id = paste0("fold:", index - 1L),
              train_sample_ids = as.list(sort(split$train_sample_ids)),
              validation_sample_ids = as.list(sort(split$test_sample_ids)),

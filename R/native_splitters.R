@@ -154,19 +154,3 @@ nirs4all_native_split <- function(splitter, X, y = NULL, sample_ids = NULL,
                                  group_ids = NULL, fold = 1L) {
   .nirs4all_native_split(splitter, X, y, sample_ids, group_ids, fold)
 }
-
-.nirs4all_native_cv_assignment <- function(splitter, X, y, sample_ids,
-                                            group_ids, folds) {
-  splits <- lapply(seq_len(as.integer(folds)), function(index)
-    .nirs4all_native_split(splitter, X, y, sample_ids, group_ids, index))
-  assignment <- integer(nrow(X))
-  for (index in seq_along(splits)) {
-    test <- splits[[index]]$test
-    if (any(assignment[test] != 0L))
-      stop("native validation folds overlap", call. = FALSE)
-    assignment[test] <- index
-  }
-  if (any(assignment == 0L))
-    stop("native validation folds do not cover every sample", call. = FALSE)
-  list(splits = splits, fold_number = assignment)
-}
