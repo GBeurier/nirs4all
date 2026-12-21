@@ -550,8 +550,9 @@ def run_by_source_auto_full_train(
     compiled_models = {node["id"] for node in graph["nodes"] if node["kind"] == "model"}
     if compiled_models != set(model_ids):
         raise DagMlUnsupported(f"by_source full training compiled models {compiled_models!r}, expected {model_ids!r}")
-    envelope["data_content_fingerprint"] = _array_content_fingerprint(
-        "X", spectro.x({"sample": train}, layout="2d"),
+    envelope["data_content_fingerprint"] = (
+        spectro.content_hash(sample_rows=train) if isinstance(spectro, MultimodalSpectroDataset)
+        else _array_content_fingerprint("X", spectro.x({"sample": train}, layout="2d"))
     )
     envelope["target_content_fingerprint"] = _array_content_fingerprint(
         "y", spectro.y({"sample": train}),
@@ -564,7 +565,10 @@ def run_by_source_auto_full_train(
         envelope.update(cohort_builder(envelope, {
             "role": "external_test", "relations": test_envelope["coordinator_relations"],
             "target_names": target_names(spectro),
-            "data_content_fingerprint": _array_content_fingerprint("X", spectro.x({"partition": "test"}, layout="2d")),
+            "data_content_fingerprint": (
+                spectro.content_hash(sample_rows=test) if isinstance(spectro, MultimodalSpectroDataset)
+                else _array_content_fingerprint("X", spectro.x({"partition": "test"}, layout="2d"))
+            ),
             "target_content_fingerprint": _array_content_fingerprint("y", spectro.y({"partition": "test"})),
         }).to_dict())
     dsl["data_bindings"] = data_bindings_for_nodes(model_ids, envelope)
@@ -632,6 +636,7 @@ def run_by_source_auto_full_train(
     result._dagml_node_results = outcome["node_results"]  # noqa: SLF001
     result._dagml_refit_artifacts = artifacts  # noqa: SLF001
     result._dagml_initial_full_refit_package = outcome["initial_full_refit_package"]  # noqa: SLF001
+    result._dagml_selected_variant_id = outcome["initial_full_refit_package"]["variant_id"]  # noqa: SLF001
     from .envelope import _numeric_feature_axis
 
     result._dagml_source_feature_axes = tuple(_numeric_feature_axis(spectro, index) for index in range(n_sources))  # noqa: SLF001
