@@ -68,21 +68,10 @@ Dense prediction arrays (`y_true`, `y_pred`, `y_proba`, optional spectral replay
 - **Lazy deletion**: Tombstone-based deletes with periodic compaction
 - **Self-describing**: Each Parquet file embeds metadata columns (model_name, fold_id, partition, metric, val_score, task_type)
 
-Legacy workspaces are detected read-only. A former `store.duckdb`, or a SQLite
-store that still contains `prediction_arrays`, raises `ConversionRequired`
-instead of being opened or changed. Convert explicitly with the separately
-installed, currently unpublished candidate Tools wheel:
-
-```bash
-nirs4all-tools workspace inspect /data/workspace
-nirs4all-tools workspace convert /data/workspace \
-  --output /data/workspace-r2 --verify
-```
-
-Codes `0`, `10`, and `20` respectively mean clean conversion, best-effort
-conversion with opaque-preserved content, and unsupported/refused input. The
-source remains intact; no rename or `.bak` copy is performed. Keep it for R1
-rollback and retain the new R2-native output separately.
+Historical DuckDB and filesystem workspaces and SQLite stores with embedded
+prediction arrays are unsupported. Use `nirs4all workspace inspect PATH` for
+read-only format identification. Keep the original data and open it with the
+software version that wrote it. The current SDK provides no workspace migration.
 
 ---
 
@@ -242,102 +231,42 @@ metadata for scikit-learn, NumPy, SciPy and joblib. These checks cover
 specific files. They cannot establish publisher trust or reconstruct an
 arbitrary Python environment. Replay never fits the model.
 
-## Read prediction history and upgrade an older SQLite store
+## Read SDK prediction history
 
-`Predictions.from_workspace(path)` reads the existing SDK v5 database
+`Predictions.from_workspace(path)` reads an existing SDK v5 database
 and closes its SQLite snapshot after loading the requested rows.
 `load_arrays=False` skips the prediction arrays. Detached `store_stats()`
 opens a new snapshot, so its counts can reflect later commits. The
 `workspace robustness evidence` command and `Predictions.merge_stores`
-also read existing sources without running maintenance. A merge writes
+also read existing SDK sources without running maintenance. A merge writes
 to its target. Check `report.errors` for any source that could not be opened.
 
 A missing database raises `FileNotFoundError` on direct lookup. Use
-`nirs4all workspace init` to create a new store. SQLite can maintain
+`nirs4all workspace init` to create a new SDK store. SQLite can maintain
 coordination files while readers are active. Its snapshot covers metadata.
 Pause array compaction when reading an entire history with Parquet arrays.
 
-For an SDK SQLite store with schema 2 through 4, close all writers and
-checkpoint outstanding writes before upgrading a trusted copy. Choose a
-new destination outside the original directory. Keep the original for
-rollback and verify the upgraded history before using it.
+Older SDK SQLite schemas require the software that wrote them. Keep those
+stores intact and create new projects in separate directories.
 
-```python
-from nirs4all.data.predictions import Predictions
-from nirs4all.workspace.upgrade import upgrade_workspace_copy
+## Inspect native project history
 
-receipt = upgrade_workspace_copy("old-workspace", "upgraded-workspace")
-history = Predictions.from_workspace("upgraded-workspace")
-print(receipt["target_schema_version"], history.num_predictions)
-```
-
-This operation preserves the SDK layout. DuckDB and older filesystem
-workspaces require offline conversion with `nirs4all-tools`.
-
-## Keep a private comparison copy of a v5 workspace
-
-The experimental `workspace copy-v5` command uses the native workspace
-support in the Core 0.10 wheel installed with SDK 1.10. The wheel's dispatcher
-can copy and inspect a project without a separate CLI. Stop all writers first,
-including processes updating arrays. Choose a trusted local store and a
-new destination outside it. Keep the source for rollback.
+`nirs4all workspace inspect ./trial` reports the Core project ID, workspace
+ID and revision. For SDK history records already saved in that project,
+`workspace tuning`, `workspace conformal` and `workspace robustness` each
+support `list`, `show` and `export`. Use a saved record ID or result
+fingerprint with `show` and `export`.
 
 ```bash
-nirs4all workspace copy-v5 ./workspace --project-id trial --output ./comparison
-nirs4all workspace inspect ./comparison
+nirs4all workspace tuning list --workspace ./trial --json
+nirs4all workspace conformal show RESULT_ID --workspace ./trial --json
+nirs4all workspace conformal export RESULT_ID --workspace ./trial --output ./calibration.json
 ```
 
-Inspection asks Core for the native project ID, workspace ID and revision
-without reading run payloads or launching controllers. Use a matching Core
-build with the `identity` operation. The SDK refuses to create or open a
-`WorkspaceStore` in a native project. If an earlier client created both
-stores in one directory, preserve both histories for reconciliation.
-
-The SDK checks every SQLite prediction against its named Parquet dataset.
-It requires a prediction array and checks the sample count of that array
-and any stored truth, probabilities, weights, sample indices, features and
-spectra. For each live ID it checks the last stored row, including declared
-array shapes and the structure of sample and result metadata. A missing
-row aborts the copy unless the producer explicitly identified it with
-`--metadata-only-id ID`. Repeat this option for each intentional absence.
-Core retains those declarations with the copy. A store with no array
-files requires an explicit declaration for every prediction.
-An unknown ID or a sample count mismatch still fails. The check reads one
-dataset at a time and uses temporary space for the database and WAL.
-
-For DAG-ML projections the SDK also compares each supplied validity mask
-with the shape and missing cells of the stored target array. A mismatch
-aborts the copy. Older multi-target projections can contain zeros in place
-of unobserved values. When no mask was recorded, the receipt lists these
-prediction IDs under `dagml_multitarget_ids_without_masks`. Absence of a
-mask does not establish whether any labels were missing. The copy preserves
-the original values. Use the retained DAG-ML scores. Recomputing a metric
-from these arrays requires the original observation mask aligned by sample
-and target.
-
-Core checks SQLite and recognized refit artifacts, then retains the database
-and supported sidecar trees (`arrays`, `artifacts`, `native_results`) in a
-new project. Unrecognized top-level entries and links are refused. The
-JSON receipt includes the number of predictions checked against arrays.
-Use an installed Core build to restore a separate SDK directory.
-
-```python
-from nirs4all_core import native_workspace
-
-native_workspace("comparison", "verify_sdk_v5", source="workspace", read_only=True)
-native_workspace("comparison", "restore_sdk_v5", destination="restored", read_only=True)
-native_workspace("comparison", "verify_sdk_v5", source="restored", read_only=True)
-```
-
-Verify both directories before resuming writes. Core compares the exact
-checkpointed SQLite bytes and all retained files. Rewriting the database
-can invalidate this comparison even when rows are unchanged.
-
-The copy can contain private paths, results and executable host states.
-No estimator is loaded during the copy. Compare prediction values, sample
-identities and run memberships in the restored SDK before any cutover.
-Host replay requires separate trust in the producer and runtime. The SDK
-continues to use its original store unless you explicitly change paths.
+These history operations read stored results without running training or
+tuning. Create new Core projects explicitly as shown under
+[Native project training](#native-project-training). Keep SDK stores and
+Core projects in separate directories.
 
 ## API Classes
 

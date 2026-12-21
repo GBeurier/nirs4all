@@ -64,7 +64,7 @@ NIRS4ALL bridges the gap between spectroscopic data and machine learning by prov
 - **Rich Visualizations** — Performance heatmaps, candlestick plots, SHAP explanations
 - **Model Deployment** — Export trained pipelines as portable `.n4a` bundles
 - **sklearn Compatible** — `NIRSPipeline` wrapper for SHAP, cross-validation, and more
-- **Versioned contracts** — Check the changelog for Python API changes and the workspace guide for supported storage and migration profiles
+- **Versioned contracts** — Check the changelog for Python API changes and the workspace guide for supported storage formats
 
 <div align="center">
 <img src="docs/source/assets/heatmap.png" width="400" alt="Performance Heatmap">
@@ -88,8 +88,10 @@ The historical `[native]` extra remains accepted but is no longer required for
 portable execution. Deep learning frameworks are optional.
 
 For `nirs4all.run_multimodal`, set the Methods library path in the active
-environment. The Core wheel runs this profile and `nirs4all workspace copy-v5`
-in process. Mixed Python/R training also needs two external executables.
+environment. The Core wheel runs this profile in process. To create a shared
+Core project for a supported workflow, see the
+[workspace guide](docs/source/reference/workspace.md#native-project-training).
+Mixed Python/R training also needs two external executables.
 See [native runtime setup](https://GBeurier.github.io/nirs4all/guide/interfaces.html#native-runtime-setup).
 
 ### With ML Backends
