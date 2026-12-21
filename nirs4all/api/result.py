@@ -2513,6 +2513,11 @@ class RunResult:
                 raise self._dagml_export_refusal(
                     "export", "the selected source has no replayable native REFIT artifact",
                 )
+            retained = self._live_workspace_refit
+            if source is None and chain_id is None and retained is not None and format == "n4a":
+                with self._open_store_for_export() as store:
+                    store.check_identity(retained.workspace_id, None)
+                    return store.export_chain(retained.key[2], output_path, expected_experiment_sha256=retained.experiment_sha256)
             if chain_id is not None and source is None and self._workspace_path is not None:
                 locator = next((row["result_metadata"]["workspace_run"] for row in self.predictions._buffer
                                 if row.get("chain_id") == chain_id and row.get("fold_id") == "final"), None)
@@ -2520,7 +2525,7 @@ class RunResult:
                     raise ValueError("The selected chain does not belong to this result")
                 with self._open_store_for_export() as store:
                     store.check_identity(locator["workspace_id"], None)
-                    return store.export_chain(chain_id, Path(output_path), format=format)
+                    return store.export_chain(chain_id, output_path, format=format, expected_experiment_sha256=locator["sha256"])
             if source is not None or chain_id is not None:
                 raise NotImplementedError(
                     "engine='dag-ml' export supports source= for independent outputs, or chain_id= for a retained workspace REFIT."

@@ -503,6 +503,8 @@ class WorkspaceStore:
         output_path: str | Path,
         format: str = "n4a",
         relation_replay_manifest: Any | None = None,
+        *,
+        expected_experiment_sha256: str | None = None,
     ) -> Path:
         """Copy the verified retained host archive from a pinned experiment.
 
@@ -523,6 +525,8 @@ class WorkspaceStore:
             raise NotImplementedError("Retained Python host REFIT exports preserve their original replay closure")
         digest = self._validate_chain_export(chain_id)
         entry, _ = self._runs()[chain_id]
+        if expected_experiment_sha256 is not None and entry["sha256"] != expected_experiment_sha256:
+            raise ValueError("The retained experiment differs from the selected result")
         with TemporaryDirectory(prefix="n4a-chain-export-") as directory:
             experiment = Path(directory) / "experiment"
             native_workspace(

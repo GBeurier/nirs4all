@@ -53,6 +53,8 @@ def test_chain_export_copies_exact_retained_archive_and_refuses_stale_or_corrupt
         scoped.setattr(joblib, "dump", forbid_state)
         with WorkspaceStore.open_readonly(workspace) as store:
             assert store.export_chain(chain_id, target.with_suffix("")) == target
+            with pytest.raises(ValueError, match="retained experiment differs"):
+                store.export_chain(chain_id, invalid, expected_experiment_sha256="0" * 64)
             with pytest.raises(KeyError, match="Chain not found"):
                 store.export_chain("missing.chain", invalid)
             with pytest.raises(ValueError, match="no retained Python host REFIT"):
