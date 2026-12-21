@@ -21,6 +21,8 @@ from enum import Enum
 from pathlib import Path
 from typing import Any, Optional, Union
 
+from nirs4all.core.metrics import is_higher_better
+
 
 class RunStatus(Enum):
     """Run execution status."""
@@ -41,38 +43,22 @@ VALID_TRANSITIONS = {
     RunStatus.CANCELLED: [],  # terminal
 }
 
-# Metric metadata for proper score comparison
-METRIC_METADATA = {
-    # Regression metrics
-    "r2": {"higher_is_better": True, "optimal": 1.0, "range": (-float('inf'), 1.0)},
-    "rmse": {"higher_is_better": False, "optimal": 0.0, "range": (0.0, float('inf'))},
-    "rmsecv": {"higher_is_better": False, "optimal": 0.0, "range": (0.0, float('inf'))},
-    "rmsep": {"higher_is_better": False, "optimal": 0.0, "range": (0.0, float('inf'))},
-    "mae": {"higher_is_better": False, "optimal": 0.0, "range": (0.0, float('inf'))},
-    "mse": {"higher_is_better": False, "optimal": 0.0, "range": (0.0, float('inf'))},
-    "mape": {"higher_is_better": False, "optimal": 0.0, "range": (0.0, float('inf'))},
-    "rpd": {"higher_is_better": True, "optimal": float('inf'), "range": (0.0, float('inf'))},
-    "bias": {"higher_is_better": False, "optimal": 0.0, "range": (-float('inf'), float('inf'))},
-    "sep": {"higher_is_better": False, "optimal": 0.0, "range": (0.0, float('inf'))},
-
-    # Classification metrics
-    "accuracy": {"higher_is_better": True, "optimal": 1.0, "range": (0.0, 1.0)},
-    "balanced_accuracy": {"higher_is_better": True, "optimal": 1.0, "range": (0.0, 1.0)},
-    "precision": {"higher_is_better": True, "optimal": 1.0, "range": (0.0, 1.0)},
-    "recall": {"higher_is_better": True, "optimal": 1.0, "range": (0.0, 1.0)},
-    "f1": {"higher_is_better": True, "optimal": 1.0, "range": (0.0, 1.0)},
-    "f1_score": {"higher_is_better": True, "optimal": 1.0, "range": (0.0, 1.0)},
-    "specificity": {"higher_is_better": True, "optimal": 1.0, "range": (0.0, 1.0)},
-    "auc": {"higher_is_better": True, "optimal": 1.0, "range": (0.0, 1.0)},
-    "roc_auc": {"higher_is_better": True, "optimal": 1.0, "range": (0.0, 1.0)},
-    "kappa": {"higher_is_better": True, "optimal": 1.0, "range": (-1.0, 1.0)},
-    "cohen_kappa": {"higher_is_better": True, "optimal": 1.0, "range": (-1.0, 1.0)},
-    "matthews_corrcoef": {"higher_is_better": True, "optimal": 1.0, "range": (-1.0, 1.0)},
-    "rpiq": {"higher_is_better": True, "optimal": float('inf'), "range": (0.0, float('inf'))},
-
-    # Default for unknown metrics
-    "default": {"higher_is_better": True, "optimal": 1.0, "range": (-float('inf'), float('inf'))},
+# Presentation ranges are independent of the DAG-ML ranking objective.
+_INF = float("inf")
+METRIC_METADATA: dict[str, dict[str, Any]] = {
+    name: {"higher_is_better": is_higher_better(name), "optimal": optimal, "range": limits}
+    for names, optimal, limits in (
+        (("r2",), 1.0, (-_INF, 1.0)),
+        (("rmse", "rmsecv", "rmsep", "mae", "mse", "mape", "sep"), 0.0, (0.0, _INF)),
+        (("rpd", "rpiq"), _INF, (0.0, _INF)),
+        (("bias",), 0.0, (-_INF, _INF)),
+        (("accuracy", "balanced_accuracy", "precision", "recall", "f1", "f1_score",
+          "specificity", "auc", "roc_auc"), 1.0, (0.0, 1.0)),
+        (("kappa", "cohen_kappa", "matthews_corrcoef"), 1.0, (-1.0, 1.0)),
+    )
+    for name in names
 }
+METRIC_METADATA["default"] = {"higher_is_better": True, "optimal": 1.0, "range": (-_INF, _INF)}
 
 
 def _coerce_metric_name(metric_name: Any, default: str) -> str:
@@ -95,7 +81,9 @@ def get_metric_info(metric_name: str | None) -> dict[str, Any]:
         Dict with 'higher_is_better', 'optimal', and 'range' keys
     """
     metric_lower = _coerce_metric_name(metric_name, "default").lower()
-    return METRIC_METADATA.get(metric_lower, METRIC_METADATA["default"])
+    if metric_lower in METRIC_METADATA:
+        return METRIC_METADATA[metric_lower]
+    return {**METRIC_METADATA["default"], "higher_is_better": is_higher_better(metric_lower)}
 
 
 def is_better_score(score: float, best_score: float, metric: str | None) -> bool:

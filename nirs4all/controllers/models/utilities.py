@@ -13,6 +13,7 @@ Provides:
 
 import numpy as np
 
+from nirs4all.core.metrics import is_higher_better
 from nirs4all.core.task_detection import detect_task_type as _detect_task_type
 from nirs4all.core.task_type import TaskType
 
@@ -141,10 +142,8 @@ class ModelControllerUtils:
         Returns:
             Tuple[str, bool]: (metric_name, higher_is_better)
         """
-        if task_type == TaskType.REGRESSION:
-            return "rmse", False  # Lower RMSE is better
-        else:  # Classification
-            return "balanced_accuracy", True  # Higher balanced accuracy is better
+        name = "rmse" if task_type == TaskType.REGRESSION else "balanced_accuracy"
+        return name, is_higher_better(name)
 
     @staticmethod
     def format_scores(scores: dict[str, float], precision: int = 4) -> str:
