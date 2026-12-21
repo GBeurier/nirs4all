@@ -40,6 +40,15 @@ def test_source_merge_matches_independent_fold_local_oracle(tmp_path, merge, mon
         # cv_best's avg entry scores the pooled OOF rows, not a mean of RMSEs.
         np.testing.assert_allclose(result.cv_best_score, np.sqrt(np.mean(expected_errors)), rtol=1e-5, atol=1e-6)
         assert result.num_predictions > 0
+        # All feature sources feed one fitted model and one set of scores.
+        points = result.predictions.to_dicts(load_arrays=False)
+        assert len({(row["partition"], row["fold_id"]) for row in points}) == len(points)
+        from nirs4all.workspace.store import WorkspaceStore
+
+        with WorkspaceStore.open_readonly(tmp_path) as store:
+            (chain,) = store.query_chain_summaries().to_dicts()
+            assert chain["producer_node"] == "model:source_concat"
+            assert len(list(store.iter_prediction_records())) == len(points)
         archive = result.export(tmp_path / "sources.n4a")
         first, second = StandardScaler().fit(X[:, :3]), MinMaxScaler().fit(X[:, 3:])
         second_block = second.transform(X[:, 3:])

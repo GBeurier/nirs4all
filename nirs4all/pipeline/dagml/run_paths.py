@@ -2744,70 +2744,6 @@ def _source_preprocessing_metadata(source_steps: dict[str, list[Any]], source_la
     }
 
 
-_PREDICTION_CLONE_FIELDS = (
-    "dataset_name",
-    "dataset_path",
-    "config_name",
-    "config_path",
-    "pipeline_uid",
-    "step_idx",
-    "op_counter",
-    "model_name",
-    "model_classname",
-    "model_path",
-    "fold_id",
-    "sample_indices",
-    "weights",
-    "metadata",
-    "partition",
-    "y_true",
-    "y_pred",
-    "y_proba",
-    "val_score",
-    "test_score",
-    "train_score",
-    "metric",
-    "task_type",
-    "n_samples",
-    "n_features",
-    "preprocessings",
-    "best_params",
-    "scores",
-    "branch_id",
-    "branch_path",
-    "branch_name",
-    "exclusion_count",
-    "exclusion_rate",
-    "model_artifact_id",
-    "trace_id",
-    "refit_context",
-    "target_processing",
-    "result_metadata",
-)
-
-
-def _repeat_by_source_merge_projection(result: RunResult, n_sources: int) -> RunResult:
-    """Match legacy by_source+concat bookkeeping: one identical result block per source."""
-    if n_sources <= 1:
-        return result
-
-    rows = result.predictions.filter_predictions(load_arrays=True)
-    cv_rows = [row for row in rows if str(row.get("fold_id")) != "final"]
-    final_rows = [row for row in rows if str(row.get("fold_id")) == "final"]
-    repeated = Predictions()
-
-    def clone(row: dict[str, Any]) -> None:
-        payload: dict[str, Any] = {field: row.get(field) for field in _PREDICTION_CLONE_FIELDS if field in row}
-        repeated.add_prediction(**payload)
-
-    for row_group in (cv_rows, final_rows):
-        for _source_index in range(n_sources):
-            for row in row_group:
-                clone(row)
-    result.predictions = repeated
-    return result
-
-
 def _duplication_branch_names(pipeline: list[Any], count: int) -> list[str]:
     """Recover legacy branch labels for named duplication branch rows."""
     from .detect import _named_duplication_branch_parts
@@ -3117,7 +3053,7 @@ def _run_by_source_concat_shared_preproc(pipeline: list[Any], preproc_body: list
         identity=identity,
         refit_artifacts=outcome["refit_artifacts"],
     )
-    return _repeat_by_source_merge_projection(result, n_sources)
+    return result
 
 
 def _run_by_source_distinct_preproc_concat(
@@ -3213,7 +3149,7 @@ def _run_by_source_distinct_preproc_concat(
         identity=identity,
         refit_artifacts=outcome["refit_artifacts"],
     )
-    return _repeat_by_source_merge_projection(result, n_sources)
+    return result
 
 
 def _run_by_source_branch(pipeline: list[Any], branch_body: list[Any], aggregate: str, n_sources: int, spectro: Any, dataset_arg: str, cli: str, venv_python: str, run_dir: Path, metric: str, task_type: str, dataset_pickle: str | None = None, config_name: str = "", random_state: int | None = None) -> RunResult:
