@@ -329,44 +329,48 @@ def _predict_result_replay_matrix(result: PredictResult, key: str, explicit: Any
     return array
 
 
+def _native_project(path: str | Path) -> bool:
+    from nirs4all.workspace.compat import NATIVE_WORKSPACE_FORMAT, inspect_workspace_format
+
+    return (Path(path) / "catalog.sqlite").exists() and inspect_workspace_format(path).format == NATIVE_WORKSPACE_FORMAT
+
+
 def save_workspace_predict_result(
     workspace_path: str | Path,
     result: PredictResult,
     *,
-    dataset_name: str = "prediction_dataset",
+    dataset_name: str | None = None,
     metadata: Mapping[str, Any] | None = None,
     result_metadata: Mapping[str, Any] | None = None,
     X: Any | None = None,
     spectra: Any | None = None,
     sample_indices: Any | None = None,
     model_name: str | None = None,
-    model_classname: str = "",
+    model_classname: str | None = None,
     pipeline_id: str | None = None,
     chain_id: str | None = None,
     partition: str = "prediction",
-    metric: str = "",
+    metric: str | None = None,
     task_type: str = "regression",
     n_features: int | None = None,
     preprocessings: str | Sequence[str] | None = None,
 ) -> str:
     """Persist a public ``PredictResult`` as a workspace prediction row.
 
-    This is the high-level Python publisher for the workspace/store →
-    ``PredictResult`` bridge. It writes prediction values and optional
-    row-aligned executable ``X``/``spectra`` evidence through
-    ``Predictions.add_prediction(...)`` so downstream helpers such as
-    ``load_workspace_predict_result(...)`` and
-    ``robustness_from_workspace_prediction(...)`` can reload the same evidence
-    without callers manipulating the lower-level ``Predictions`` facade.
-
-    The workspace prediction row supports point values and replay evidence.
-    Use ``save_workspace_calibrated_result(...)`` with the original
-    ``CalibratedRunResult`` to keep its conformal intervals and guarantee.
+    In an existing native Core project this appends a standalone regression
+    prediction. An ungrouped marginal calibration from provided arrays keeps
+    its interval endpoints, physical labels and guarantee. The SDK annotation
+    includes the original calibration artifact, residual scores and calibration
+    cohort. A backup includes that evidence. No model is retained for replay.
+    The SDK store accepts point values and optional executable matrices.
+    Store a fitted calibrator using ``save_workspace_calibrated_result``.
 
     Args:
         workspace_path: nirs4all workspace directory.
         result: Prediction result to persist.
-        dataset_name: Dataset label for the prediction row.
+        dataset_name: Dataset label. A loaded SDK record retains its native
+            label, model class, metric and feature count unless overridden.
+            A new prediction defaults to "prediction_dataset".
         metadata: Optional per-sample/sample-level metadata stored in the array
             sidecar as ``sample_metadata``.
         result_metadata: Optional result-level metadata merged over
@@ -392,15 +396,28 @@ def save_workspace_predict_result(
 
     Raises:
         TypeError: If ``result`` is not a ``PredictResult``.
-        ValueError: If the result has materialized conformal intervals or claims
-            an active conformal guarantee.
+        ValueError: If the workspace cannot retain the requested evidence,
+            or if the calibration, identities or intervals are inconsistent.
     """
 
     if not isinstance(result, PredictResult):
         raise TypeError("save_workspace_predict_result() expects a PredictResult")
 
+    if _native_project(workspace_path):
+        from ._native_prediction import save_native_prediction
+
+        return save_native_prediction(
+            workspace_path, result, dataset_name=dataset_name, metadata=metadata,
+            result_metadata=result_metadata, X=X, spectra=spectra, sample_indices=sample_indices,
+            model_name=model_name, model_classname=model_classname, pipeline_id=pipeline_id,
+            chain_id=chain_id, partition=partition, metric=metric, task_type=task_type,
+            n_features=n_features, preprocessings=preprocessings,
+        )
+
     prediction_metadata = _metadata_mapping(result.metadata)
     metadata_sources = (prediction_metadata, prediction_metadata.get("result_metadata"), result_metadata, metadata)
+    dataset_name = "prediction_dataset" if dataset_name is None else dataset_name
+    metric = "" if metric is None else metric
     guarantees = (_metadata_mapping(source).get("conformal_guarantee_status") for source in metadata_sources)
     if result.intervals or any(_metadata_mapping(guarantee).get("status") == "active" for guarantee in guarantees):
         raise ValueError(
@@ -507,12 +524,10 @@ def save_workspace_predict_result(
 def load_workspace_predict_result(workspace_path: str | Path, prediction_id: str) -> PredictResult:
     """Load a workspace prediction row as a public ``PredictResult``.
 
-    This is the direct one-record public API for the existing
-    ``Predictions(...).get_predict_result_by_id(...)`` bridge. It loads arrays
-    from the workspace so intervals, provenance metadata, executable ``X`` or
-    ``spectra`` evidence, sample ids and model metadata can flow through
-    ``PredictResult.from_prediction_record()`` without callers depending on the
-    lower-level ``Predictions`` buffer API.
+    In a Core project this reads a standalone prediction by its catalog ID,
+    including the owner-derived intervals and any SDK provenance. It never
+    executes a model. Training runs have separate run IDs. SDK Store rows may
+    also carry an executable ``X`` or ``spectra`` matrix.
 
     Args:
         workspace_path: nirs4all workspace directory.
@@ -526,6 +541,11 @@ def load_workspace_predict_result(workspace_path: str | Path, prediction_id: str
         ValueError: If the stored record was not loadable with prediction
             arrays, propagated from ``PredictResult.from_prediction_record``.
     """
+
+    if _native_project(workspace_path):
+        from ._native_prediction import load_native_prediction
+
+        return load_native_prediction(workspace_path, prediction_id)
 
     from nirs4all.data.predictions import Predictions
 
@@ -546,10 +566,11 @@ def load_workspace_predict_results(
 ) -> list[PredictResult]:
     """Load workspace prediction rows as public ``PredictResult`` objects.
 
-    This is the bulk public API for the existing
-    ``Predictions(...).to_predict_results()`` bridge. It opens the workspace
-    with arrays and returns native prediction containers that preserve
-    intervals, sample ids, model metadata and replay provenance.
+    A Core project returns standalone predictions in publication order from
+    one revision. Generic records keep target names, sample labels and the
+    declared calibration in ``metadata["native_prediction"]``. Only annotated
+    SDK records declare a dataset label for filtering. SDK Store rows carry
+    their original result metadata and optional replay matrices.
 
     Args:
         workspace_path: nirs4all workspace directory.
@@ -562,6 +583,11 @@ def load_workspace_predict_results(
         ValueError: If any stored record cannot be converted because its arrays
             are unavailable or incomplete.
     """
+
+    if _native_project(workspace_path):
+        from ._native_prediction import load_native_predictions
+
+        return load_native_predictions(workspace_path, dataset_name)
 
     from nirs4all.data.predictions import Predictions
 

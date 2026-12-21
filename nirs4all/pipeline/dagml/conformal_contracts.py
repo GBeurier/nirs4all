@@ -33,7 +33,12 @@ SUPPORTED_CONFORMAL_UNITS = frozenset({"physical_sample"})
 
 @dataclass(frozen=True)
 class ConformalIntervalBlock:
-    """Prediction intervals for one coverage level."""
+    """Prediction intervals for one coverage level.
+
+    A scalar radius is common to every prediction. A one-dimensional radius
+    vector is row-aligned. Marginal radii per target use shape (1, n_targets)
+    so the axis is explicit even in a square prediction matrix.
+    """
 
     coverage: float
     qhat: float | np.ndarray
@@ -1690,8 +1695,10 @@ def _broadcast_qhat_to_prediction_shape(qhat: Any, prediction_shape: tuple[int, 
     array = np.asarray(qhat, dtype=float)
     if array.ndim == 0:
         return float(array)
+    if len(prediction_shape) == 2 and array.shape == (1, prediction_shape[1]):
+        return array
     if array.ndim != 1:
-        raise ValueError("conformal interval qhat must be scalar or one-dimensional")
+        raise ValueError("conformal interval qhat must be scalar, row-aligned or shaped (1, n_targets)")
     if len(prediction_shape) == 1:
         if array.shape != prediction_shape:
             raise ValueError("row-aligned qhat length must match y_pred")
