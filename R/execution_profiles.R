@@ -8,18 +8,21 @@
 #' Native execution profiles and the R federation record
 #'
 #' Returns the profile registry published by nirs4all-core
-#' (`nirs4all-core.execution-profiles.v1`). It declares five native profiles at
-#' version 1: `native-workflow@1`, `native-conformal@1`, `native-methods-package@1`,
-#' `native-n4a-canonical@1` and `n4a-container@1`, with per-operation
-#' `supported`/`unsupported` entries (compile, fit, predict, import, export) for
-#' each Core runtime surface, per-surface runtime requirements, and the current
-#' content declared per operation, surface and route (`content_routes`): which
-#' route returns a host object, which carries the Core wrapper JSON schema id
-#' `nirs4all.calibrated.v1`, and which transfers the native archive V2 bytes.
-#' `external_federation` holds the record for this package, which is outside
-#' Core's runtime surfaces and references those five profiles. The entries
-#' are a metadata contract: readability, execution support and scientific
-#' qualification are separate, and it is not a numerical certification.
+#' (`nirs4all-core.execution-profiles.v1`). The six version-1 profiles are
+#' `native-workflow@1`, `native-conformal@1`, `native-methods-package@1`,
+#' `native-n4a-canonical@1`, `n4a-container@1` and `onnx-linear-regression@1`.
+#' The registry declares supported and unsupported operations for each Core
+#' runtime surface, per-surface requirements and operation-specific content
+#' routes (`content_routes`). For example, conformal routes distinguish host
+#' objects, the Core wrapper JSON schema `nirs4all.calibrated.v1` and transfers
+#' of native archive V2 bytes.
+#'
+#' The `onnx-linear-regression@1` profile supports write and inspect on Python,
+#' JavaScript/WASM and Rust, and predict on Python and JavaScript/WASM. R
+#' exposes this profile as registry metadata. The `external_federation` record
+#' lists the five profiles with R support and their package entrypoints.
+#' The registry describes API capabilities. Scientific qualification is
+#' documented separately.
 #' @return A fresh list decoded from the embedded registry; modifying it never
 #'   changes later calls.
 #' @export

@@ -23,8 +23,9 @@ by_id <- setNames(profiles$profiles, vapply(profiles$profiles, `[[`, character(1
 surfaces <- c("python", "javascript_wasm", "rust", "matlab_octave")
 operations <- c("compile", "fit", "predict", "import", "export", "produce", "inspect", "calibrate",
                 "retrain", "read", "write", "update")
-profile_ids <- c("native-workflow", "native-conformal", "native-methods-package",
-                 "native-n4a-canonical", "n4a-container")
+federated_profile_ids <- c("native-workflow", "native-conformal", "native-methods-package",
+                           "native-n4a-canonical", "n4a-container")
+profile_ids <- c(federated_profile_ids, "onnx-linear-regression")
 stopifnot(
   identical(profiles$schema, "nirs4all-core.execution-profiles.v1"),
   identical(profiles$version, 1L),
@@ -32,9 +33,9 @@ stopifnot(
   identical(unlist(profiles$runtime_surfaces), surfaces),
   identical(unlist(profiles$operations), operations),
   "nirs4all_execution_profiles" %in% exported,
-  # The declared set is exactly these five profiles at version 1, in this order.
+  # The declared set is exactly these six profiles at version 1, in this order.
   identical(names(by_id), profile_ids),
-  identical(vapply(profiles$profiles, `[[`, integer(1), "version"), rep(1L, 5L)))
+  identical(vapply(profiles$profiles, `[[`, integer(1), "version"), rep(1L, length(profile_ids))))
 
 # Exact operation declaration, written independently of the producer; statuses follow the
 # surface order python, javascript_wasm, rust, matlab_octave. Every operation a profile does not
@@ -57,9 +58,13 @@ expected <- list(
                                 write = allU, update = allU),
   "n4a-container" = list(compile = allU, fit = allU, predict = allU, import = allU, export = allU,
                          produce = allU, inspect = c(S, S, S, S), calibrate = allU, retrain = allU,
-                         read = c(S, S, S, S), write = c(S, S, S, S), update = c(S, S, S, S)))
-# The Methods package profile is Python/JS/Rust only; the others cover all four surfaces.
-expected_surfaces <- list("native-methods-package" = surfaces[1:3])
+                         read = c(S, S, S, S), write = c(S, S, S, S), update = c(S, S, S, S)),
+  "onnx-linear-regression" = list(compile = allU, fit = allU, predict = c(S, S, U, U),
+                                  import = allU, export = allU, produce = allU,
+                                  inspect = c(S, S, S, U), calibrate = allU, retrain = allU,
+                                  read = allU, write = c(S, S, S, U), update = allU))
+expected_surfaces <- list("native-methods-package" = surfaces[1:3],
+                          "onnx-linear-regression" = surfaces[1:3])
 for (id in names(expected)) {
   profile <- by_id[[id]]
   stopifnot(identical(unlist(profile$surfaces), if (is.null(expected_surfaces[[id]])) surfaces else expected_surfaces[[id]]),
@@ -108,6 +113,8 @@ stopifnot(
   identical(types_of("native-n4a-canonical", "owner"), c("nirs4all-core", "nirs4all-io")),
   identical(types_of("n4a-container", "schema"), "nirs4all.n4a.container.v1"),
   identical(types_of("n4a-container", "owner"), "nirs4all-core"),
+  identical(types_of("onnx-linear-regression", "schema"), "nirs4all.onnx-linear.v1"),
+  identical(types_of("onnx-linear-regression", "owner"), "nirs4all-core"),
   # Package V2 is the scientific closure; the physical container is the owner-neutral Core V1 one.
   identical(conformal$content_types[[1L]]$carried_in,
             paste0("Core calibration wrapper JSON, only on the content_routes that name this schema: the Rust ",
@@ -121,8 +128,9 @@ stopifnot(
   identical(unlist(by_id[["native-methods-package"]]$dependencies), c("dag_ml", "methods")),
   identical(unlist(by_id[["native-n4a-canonical"]]$dependencies), c("methods", "dag_ml", "io")),
   length(unlist(by_id[["n4a-container"]]$dependencies)) == 0L,
+  identical(unlist(by_id[["onnx-linear-regression"]]$dependencies), "dag_ml"),
   length(workflow$content_routes) == 0L, length(conformal$content_routes) == 21L,
-  all(vapply(by_id[c("native-methods-package", "native-n4a-canonical", "n4a-container")],
+  all(vapply(by_id[c("native-methods-package", "native-n4a-canonical", "n4a-container", "onnx-linear-regression")],
              function(profile) length(profile$content_routes) == 0L, logical(1))))
 # Content is declared per route: JS/WASM never carries the wrapper schema id. Archive transfers carry
 # the native scientific Package V2 (route label schema 2) over native-methods-package@1 and no wrapper schema.
@@ -134,7 +142,7 @@ stopifnot(length(wasm_routes) == 5L, all(vapply(wasm_routes, function(r) is.null
                        identical(r$transport, "native-methods-package@1"), logical(1))),
           identical(unique(unlist(lapply(conformal$content_routes, `[[`, "schema"))), "nirs4all.calibrated.v1"))
 
-# The API/Rd prose names all five declared profiles and never the removed ones.
+# The API/Rd prose names all six declared profiles and never the removed ones.
 if (nzchar(root)) {
   prose <- paste(c(readLines(file.path(root, "R", "execution_profiles.R")),
                    readLines(file.path(root, "man", "nirs4all_execution_profiles.Rd"))), collapse = "\n")
@@ -150,7 +158,7 @@ for (retired in c("legacy", "wasm-methods-extension", "portable_pipeline", "runt
                   "parity-validated", "conformal_store"))
   if (grepl(retired, text, fixed = TRUE)) stop("retired term reachable: ", retired, call. = FALSE)
 
-# R is outside Core's runtime surfaces, references the five declared profiles, and its
+# R is outside Core's runtime surfaces, references its five federated profiles, and its
 # federated entrypoints are real exports.
 federation <- profiles$external_federation
 stopifnot(length(federation) == 1L)
@@ -159,7 +167,7 @@ stopifnot(identical(federation$surface, "r"), identical(federation$core_runtime_
           identical(federation$status, "externally-federated"),
           identical(federation$package, "nirs4all"),
           !("r" %in% unlist(profiles$runtime_surfaces)),
-          identical(unlist(federation$profiles), profile_ids))
+          identical(unlist(federation$profiles), federated_profile_ids))
 symbols <- vapply(federation$entrypoints, `[[`, character(1), "symbol")
 triples <- vapply(federation$entrypoints, function(entry)
   paste(entry$profile, entry$operation, entry$symbol, sep = ":"), character(1))
