@@ -37,12 +37,16 @@ import weakref
 from collections.abc import Callable, Generator, Mapping
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 from uuid import uuid4
 
 import numpy as np
 import polars as pl
 import yaml
+
+if TYPE_CHECKING:
+    from nirs4all.data.predictions import Predictions
+    from nirs4all.workspace.store import WorkspaceStore as ProjectStore
 
 logger = logging.getLogger(__name__)
 
@@ -450,14 +454,25 @@ class WorkspaceStore:
                 logger.warning("Startup array reconciliation failed (will retry on next open): %s", exc)
 
     @classmethod
-    def open_readonly(cls, workspace_path: str | Path) -> WorkspaceStore:
-        """Open current-schema queries on one read-only SQLite snapshot.
+    def open_readonly(cls, workspace_path: str | Path) -> WorkspaceStore | ProjectStore:
+        """Open a read-only snapshot of a Core project or the active SDK store.
 
         Close this reader after a request to release its WAL snapshot. No schema
         upgrade, artifact/array directory creation or cleanup occurs. SQLite may
         maintain coordination sidecars; source records and arrays stay unchanged.
         """
+        if (Path(workspace_path) / "catalog.sqlite").exists():
+            from nirs4all.workspace.store import WorkspaceStore as ProjectStore
+
+            return ProjectStore.open_readonly(workspace_path)
         return cls(Path(workspace_path), read_only=True)
+
+    def load_predictions(self, target: Predictions, dataset_name: str | None, load_arrays: bool) -> None:
+        """Load the selected rows from this read transaction."""
+        frame = self.query_predictions(dataset_name=dataset_name)
+        if not frame.is_empty():
+            target._populate_buffer_from_store(self, frame, load_arrays=load_arrays)
+            target._restore_workspace_context(self, frame)
 
     @property
     def workspace_path(self) -> Path:
@@ -2224,6 +2239,8 @@ class WorkspaceStore:
             raise ValueError("run_id must be a canonical non-empty string")
 
         with WorkspaceStore.open_readonly(workspace_path) as store:
+            if not isinstance(store, WorkspaceStore):
+                return store.run_detail(canonical_run_id)
             return WorkspaceStore._read_studio_run_detail_v1(store._ensure_open(), canonical_run_id)
 
     @staticmethod
@@ -2300,6 +2317,8 @@ class WorkspaceStore:
             raise ValueError("run_id must be a canonical non-empty string")
 
         with WorkspaceStore.open_readonly(workspace_path) as store:
+            if not isinstance(store, WorkspaceStore):
+                return store.run_runtime(canonical_run_id)
             return WorkspaceStore._read_studio_run_detail_runtime_v1(store._ensure_open(), canonical_run_id)
 
     @staticmethod

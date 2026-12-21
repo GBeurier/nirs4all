@@ -83,8 +83,10 @@ def run_companion(
         chain = outputs[key]
         chain["predictions"].append({
             "prediction_id": row["id"], "partition": row["partition"], "fold_id": str(row["fold_id"]),
-            "created_at": row["created_at"], "step_idx": row["step_idx"],
-            **{field: source[field] for field in ("target_domains",) if field in source},
+            "native_partition": role, "created_at": row["created_at"], "step_idx": row["step_idx"],
+            "projection": {key: source[key] for key in ("schema", "producer_node", "role", "unavailable_partitions",
+                                                       "target_domains", "target_domain_context") if key in source},
+            "aggregations": {role: link["aggregation"] for role, link in source["score_provenance"].items() if "aggregation" in link},
         })
     chains = list(outputs.values())
     if entry["host_refit"] and sum(chain["chain_id"] == run_id for chain in chains) != 1:

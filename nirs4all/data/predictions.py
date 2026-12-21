@@ -310,10 +310,7 @@ class Predictions:
         backend = self._require_store_backend()
         with backend.open_readonly(workspace_path) as store:
             self._workspace_path = workspace_path
-            df = store.query_predictions(dataset_name=dataset_name)
-            if not df.is_empty():
-                self._populate_buffer_from_store(store, df, load_arrays=load_arrays)
-                self._restore_workspace_context(store, df)
+            store.load_predictions(self, dataset_name, load_arrays)
 
     def _load_portable_parquet(self, path: Path) -> None:
         """Load a standalone .parquet file into the in-memory buffer."""
@@ -796,6 +793,10 @@ class Predictions:
                 if isinstance(dataset_name, str) and dataset_name in dataset_names:
                     contexts.append(dataset_entry)
 
+        self._restore_dataset_contexts(contexts)
+
+    def _restore_dataset_contexts(self, contexts: list[dict[str, Any]]) -> None:
+        """Restore dataset-level settings shared by the loaded predictions."""
         if not contexts:
             return
 
@@ -2958,7 +2959,7 @@ class Predictions:
             for source_path in sources:
                 src_key = str(source_path)
                 try:
-                    source_store = backend.open_readonly(source_path)
+                    source_store = backend(Path(source_path), read_only=True)
                 except Exception as exc:
                     report.errors.append(f"Failed to open {source_path}: {exc}")
                     continue
@@ -3179,7 +3180,7 @@ class Predictions:
             return self._store_stats(self._store)
         if self._workspace_path is None:
             raise RuntimeError("This operation requires a workspace store (not available in portable/in-memory mode).")
-        with self._require_store_backend().open_readonly(self._workspace_path) as store:
+        with self._require_store_backend()(self._workspace_path, read_only=True) as store:
             return self._store_stats(store)
 
     @staticmethod

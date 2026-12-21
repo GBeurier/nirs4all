@@ -220,11 +220,17 @@ def studio_run_detail_http_inputs_v1(workspace_path: str | Path, run_id: str) ->
     if canonical_run_id is None:
         raise ValueError("run_id must be a canonical non-empty string")
     with WorkspaceStore.open_readonly(workspace_path) as store:
-        connection = store._ensure_open()
-        run_detail = WorkspaceStore._read_studio_run_detail_v1(connection, canonical_run_id)
+        if isinstance(store, WorkspaceStore):
+            branch = "store_v5"
+            connection = store._ensure_open()
+            run_detail = WorkspaceStore._read_studio_run_detail_v1(connection, canonical_run_id)
+            runtime = WorkspaceStore._read_studio_run_detail_runtime_v1(connection, canonical_run_id)
+        else:
+            branch = "core"
+            run_detail = store.run_detail(canonical_run_id)
+            runtime = store.run_runtime(canonical_run_id)
         if run_detail is None:
             return None
-        runtime = WorkspaceStore._read_studio_run_detail_runtime_v1(connection, canonical_run_id)
         if runtime is None:
             raise RuntimeError("studio run-detail runtime input disappeared during owner composition")
 
@@ -269,7 +275,7 @@ def studio_run_detail_http_inputs_v1(workspace_path: str | Path, run_id: str) ->
             for pipeline in pipelines
         ]
         return {
-            "source_branch": "store_v5",
+            "source_branch": branch,
             "run_detail": run_detail,
             "pipeline_splitters": pipeline_splitters,
             "pipeline_runtime": raw_pipeline_runtime,
