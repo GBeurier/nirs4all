@@ -67,16 +67,6 @@ def learned_state_sha256(estimator: Any) -> str:
     return tcv1_sha256({"schema_version": 1, "n_features_in_": int(estimator.n_features_in_), "state": state})
 
 
-def _selected_sources(node: dict[str, Any], node_lookup: Any, prediction_inputs: dict[str, Any]) -> list[str]:
-    if operator_name(node) == TORCH_CLASS:
-        return list(node["metadata"]["source_selection"])
-    from .node_runner import _ordered_oof_specs
-
-    specs = _ordered_oof_specs(prediction_inputs, suffix=None, source_order=node["metadata"].get("prediction_source_order"),
-                               source_ports=node["metadata"].get("prediction_source_ports") or {})
-    return [node_lookup(spec["producer_node"])["metadata"]["source_selection"][0] for spec in specs]
-
-
 def emit_refit_attestation(task: dict[str, Any], node: dict[str, Any], bundle: dict[str, Any], artifact: dict[str, Any],
                            fit_ids: list[str], metadata: dict[str, Any], node_lookup: Any, edges: list[dict[str, Any]]) -> None:
     """Record the true completed owner FIT before its ArtifactRef is emitted.
@@ -97,14 +87,15 @@ def emit_refit_attestation(task: dict[str, Any], node: dict[str, Any], bundle: d
     _require(estimator.get_params(deep=False) == params, "effective fitted controls differ from the native task")
     profile = metadata["python_torch_profile"]
     inputs = task.get("prediction_inputs") or {}
-    oof = {key: copy.deepcopy(value) for key, value in inputs.items()
-           if not any(key.endswith(suffix) for suffix in (":outer", ":refit", ":predict", ":test"))}
+    oof = {ref["key"]: copy.deepcopy(inputs[ref["key"]]) for ref in task.get("stacking_features", {}).get("oof", [])}
+    source_order = (list(node["metadata"]["source_selection"]) if operator_name(node) == TORCH_CLASS else
+                    [node_lookup(spec["producer_node"])["metadata"]["source_selection"][0] for spec in oof.values()])
     attestation = {
         "schema_version": 1, "artifact_id": artifact["id"], "node_id": node["id"],
         "controller_id": task["node_plan"]["controller_id"], "run_id": task["run_id"],
         "phase": "REFIT", "variant_id": task.get("variant_id"), "fold_id": None,
         "fit_sample_ids": list(fit_ids), "native_seed": task.get("seed"), "effective_seed": _task_seed(task, profile, node["id"]),
-        "source_order": _selected_sources(node, node_lookup, inputs), "source_schemas": copy.deepcopy(metadata["source_schemas"]),
+        "source_order": source_order, "source_schemas": copy.deepcopy(metadata["source_schemas"]),
         "target_names": list(profile["target_names"]), "params": copy.deepcopy(params),
         "training_policy": copy.deepcopy(profile["training_policy"]), "upstream_oof": oof,
         "learned_state_sha256": learned_state_sha256(estimator),
@@ -469,7 +460,7 @@ def replay_torch_topology(model: CapturedTorchTopology, spectro: Any) -> tuple[n
 
 def predict_torch_task(task: dict[str, Any], resolver: Any, node_lookup: Any, store: Any, *, target_names: list[str]) -> dict[str, Any]:
     """Apply a retained fitted owner on native PREDICT rows without target access."""
-    from .node_runner import _artifact_id, _build_result, _meta_feature_matrix, _meta_prediction_block, _ordered_oof_specs, _stable_handle, _train_predict_ids
+    from .node_runner import _artifact_id, _build_result, _meta_feature_matrix, _meta_prediction_block, _stable_handle, _stacking_specs, _train_predict_ids
 
     node = node_lookup(task["node_plan"]["node_id"])
     variant = task.get("variant_id") or "base"
@@ -484,9 +475,9 @@ def predict_torch_task(task: dict[str, Any], resolver: Any, node_lookup: Any, st
         else:
             features = resolver.resolve_source_block(ids, index, include_augmented=False)["values"]
     else:
-        specs = _ordered_oof_specs(task.get("prediction_inputs") or {}, suffix="predict",
-                                   source_order=node["metadata"].get("prediction_source_order"),
-                                   source_ports=node["metadata"].get("prediction_source_ports") or {})
+        specs = _stacking_specs(task, "predict")
+        _require([s["producer_node"] for s in specs] == node["metadata"]["prediction_source_order"],
+                 "prediction source order differs from the signed topology")
         ids, features = _meta_feature_matrix(specs, node["id"])
     values = np.asarray(estimator.predict(features), dtype=float).reshape(len(ids), 1)
     _require(np.isfinite(values).all(), "finite target-free prediction required")

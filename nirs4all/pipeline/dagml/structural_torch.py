@@ -157,7 +157,7 @@ def lower_torch_choices(steps: list[Any], splitter: Any) -> tuple[dict[str, Any]
                 "kind": "merge_model", "id": sink, "operator": {"class": "sklearn.linear_model._ridge.Ridge"},
                 "params": _meta_params(_model_step(sequence[2])), "sources": sources,
                 "merge_mode": "predictions", "include_original_data": False,
-                "metadata": {"controller_id": META_CONTROLLER, "stacking_oof_execution": "nested_oof_v1",
+                "metadata": {"controller_id": META_CONTROLLER, "stacking_features": "ordered_v1", "stacking_oof_execution": "nested_oof_v1",
                              "stacking_refit_oof": "partitioned_inner_v1"},
                 "inner_cv": {"kind": "group_kfold", "n_splits": INNER_SPLITS},
             }]
