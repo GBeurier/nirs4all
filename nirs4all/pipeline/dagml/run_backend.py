@@ -464,7 +464,7 @@ def run_via_dagml(
         workspace_path = Path(effective_runner_kwargs.get("workspace_path") or get_active_workspace())
         native_inventory = prepare_native_workspace(
             workspace_path, model=methods_model, pipeline=pipeline, save_artifacts=save_artifacts, project=project,
-            host_refit=quota == 1 and venv_python is None and session is None,
+            host_refit=quota == 1 and venv_python is None,
             charts=requested_charts, separate_results=native_results_enabled(results_path),
         )
 

@@ -194,3 +194,108 @@ def test_host_classification_keeps_dag_labels_and_scores(tmp_path: Path, classes
     with patch.object(LogisticRegression, "fit", side_effect=AssertionError("fit on replay")):
         prediction = nirs4all.predict(chain_id=run_id, data=x[test[::-1]], workspace_path=project, trust_host_state=True)
     np.testing.assert_array_equal(np.ravel(prediction.y_pred), final.predict(x[test[::-1]]))
+
+
+def test_session_reopens_host_refit_from_moved_core_backup(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("N4A_DAGML_INPROCESS", "1")
+    project = tmp_path / "source"
+    created = native_workspace(project, "create", project_id="trial")
+    x = np.random.default_rng(42).normal(size=(24, 3)).astype(np.float32)
+    y = (x[:, 0] + x[:, 1] ** 2).astype(np.float32)
+    folds = list(KFold(3).split(x[:18]))
+    expected_oof = [
+        make_pipeline(StandardScaler(), Ridge()).fit(x[fit], y[fit]).predict(x[valid])
+        for fit, valid in folds
+    ]
+    expected_final = make_pipeline(StandardScaler(), Ridge()).fit(x[:18], y[:18]).predict(x[18:])
+    sizes: list[int] = []
+    fit_ridge = Ridge.fit
+
+    def track(model: Ridge, X: np.ndarray, *args: Any, **kwargs: Any) -> Any:
+        sizes.append(len(X))
+        return fit_ridge(model, X, *args, **kwargs)
+
+    monkeypatch.setattr(Ridge, "fit", track)
+    pipeline = [StandardScaler(), KFold(3), Ridge()]
+    with nirs4all.Session(pipeline, workspace_path=project, engine="dag-ml", save_artifacts=True, save_charts=False, verbose=0) as session:
+        result = session.run((x, y, {"train": 18}))
+        assert isinstance(result, nirs4all.RunResult)
+        metadata, = result.per_dataset.values()
+        assert (metadata["workspace_id"], metadata["workspace_revision"]) == (created["workspace_id"], 1)
+        run_id = metadata["run_id"]
+        catalog = native_workspace(project, "list", read_only=True)
+        assert catalog["revision"] == 1
+        entry, = catalog["result"]["runs"]
+        assert entry["model_retained"]
+        assert session.is_trained and session.execution_engine == "dag-ml"
+        assert len(session.history) == 1
+        stored = native_workspace(project, "query", read_only=True, run_id=run_id)["result"]
+        assert stored["score_set"] == result._dagml_score_set
+    assert session.status == "closed"
+    assert sizes == [12, 12, 12, 18]
+
+    backup = tmp_path / "backup"
+    native_workspace(project, "backup", read_only=True, destination=str(backup))
+    project.rename(tmp_path / "offline-source")
+    moved = backup.rename(tmp_path / "moved-backup")
+    assert native_workspace(moved, "verify_objects", read_only=True)["revision"] == 1
+    reopened = native_workspace(moved, "query", read_only=True, run_id=run_id)["result"]
+    assert reopened == stored
+    rows = reopened["predictions"]
+    seen: set[str] = set()
+    for number, ((_, valid), expected) in enumerate(zip(folds, expected_oof, strict=True)):
+        row, = [r for r in rows if (r["partition"], r["fold_id"]) == ("val", str(number))]
+        assert row["sample_indices"] == valid.tolist()
+        assert row["y_pred_shape"] == [len(valid)]
+        seen.update(row["sample_ids"])
+        np.testing.assert_array_equal(row["y_true"], y[valid])
+        np.testing.assert_allclose(row["y_pred"], expected, rtol=2e-6, atol=2e-6)
+        report, = [
+            score for score in reopened["score_set"]["reports"]
+            if (score["partition"], score["fold_id"]) == ("validation", f"fold{number}")
+        ]
+        assert report["metrics"]["rmse"] == pytest.approx(np.sqrt(np.mean((expected - y[valid]) ** 2)), rel=2e-6)
+    assert len(seen) == 18
+    for aggregate in ("avg", "w_avg"):
+        row, = [r for r in rows if (r["partition"], r["fold_id"]) == ("val", aggregate)]
+        assert set(row["sample_ids"]) == seen
+    final, = [r for r in rows if (r["partition"], r["fold_id"]) == ("test", "final")]
+    assert final["sample_indices"] == list(range(18, 24))
+    np.testing.assert_allclose(final["y_pred"], expected_final, rtol=2e-6, atol=2e-6)
+
+    with (
+        patch.object(Ridge, "fit", side_effect=AssertionError("fit on replay")),
+        patch.object(StandardScaler, "fit", side_effect=AssertionError("fit on replay")),
+    ):
+        with pytest.raises(ValueError, match="trust_host_state"):
+            nirs4all.predict(chain_id=run_id, workspace_path=moved, data=x[18:][::-1], engine="dag-ml")
+        prediction = nirs4all.predict(chain_id=run_id, workspace_path=moved, data=x[18:][::-1], engine="dag-ml", trust_host_state=True)
+    np.testing.assert_allclose(prediction.y_pred.ravel(), expected_final[::-1], rtol=2e-6, atol=2e-6)
+    assert native_workspace(moved, "list", read_only=True) == catalog
+    assert not (moved / "store.sqlite").exists()
+    assert not (moved / "native_results").exists()
+
+
+def test_session_publication_conflict_leaves_result_exportable(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("N4A_DAGML_INPROCESS", "1")
+    project = tmp_path / "project"
+    native_workspace(project, "create", project_id="trial")
+    publish = host_workspace.publish
+
+    def compete(*args: Any) -> None:
+        native_workspace(project, "register", artifact_id="other", controller="other",
+                         requirements=[{"runtime": "python", "node": "other", "lock_sha256": "1" * 64}])
+        publish(*args)
+
+    monkeypatch.setattr(host_workspace, "publish", compete)
+    x, y = _data()
+    with nirs4all.Session([KFold(3), Ridge()], workspace_path=project, engine="dag-ml", save_artifacts=True, save_charts=False, verbose=0) as session:
+        with pytest.raises(NativeWorkspacePublicationError, match="revision_conflict") as raised:
+            session.run((x, y, {"train": 18}))
+        assert not session.is_trained
+        assert session.execution_engine is None
+        assert not session.history
+    with raised.value.result as result, patch.object(Ridge, "fit", side_effect=AssertionError("repeated fit")):
+        assert result.export(tmp_path / "recovered.n4a").is_file()
+    catalog = native_workspace(project, "list", read_only=True)
+    assert catalog["revision"] == 1 and not catalog["result"]["runs"]
