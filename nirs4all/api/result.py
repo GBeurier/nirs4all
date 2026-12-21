@@ -1265,9 +1265,8 @@ class _DagmlNativeStackingModel:
         self, base_members: Sequence[_DagmlExportedModel | _DagmlNativeStackingModel | _DagmlFoldStackingModel], meta_member: _DagmlExportedModel,
         source_names: Sequence[str] | None = None,
         reduction_groups: Sequence[Mapping[str, Any]] | None = None,
-        probability_base: bool = False,
         probability_sources: Sequence[bool] | None = None,
-        selected_probability_sources: Sequence[bool] | None = None,
+        projection_columns: Sequence[int | None] | None = None,
     ) -> None:
         if not base_members:
             raise ValueError("native stacking export requires at least one base member model")
@@ -1275,14 +1274,11 @@ class _DagmlNativeStackingModel:
         self.meta_member = meta_member
         self.source_names = tuple(source_names) if source_names is not None else None
         self.reduction_groups = [dict(group) for group in reduction_groups] if reduction_groups is not None else None
-        if probability_base and (len(base_members) != 1 or not isinstance(base_members[0], (_DagmlNativeStackingModel, _DagmlFoldStackingModel))):
-            raise ValueError("nested probability stacking requires one preceding native stacking model")
-        self.probability_base = probability_base
-        self.probability_sources = tuple(probability_sources) if probability_sources is not None else (probability_base,) * len(base_members)
+        self.probability_sources = tuple(probability_sources) if probability_sources is not None else (False,) * len(base_members)
         if len(self.probability_sources) != len(base_members):
             raise ValueError("native stacking probability source flags must match base members")
-        self.selected_probability_sources = tuple(selected_probability_sources) if selected_probability_sources is not None else (False,) * len(base_members)
-        if len(self.selected_probability_sources) != len(base_members):
+        self.projection_columns = tuple(projection_columns) if projection_columns is not None else (None,) * len(base_members)
+        if len(self.projection_columns) != len(base_members):
             raise ValueError("native stacking probability projections must match base members")
         if self.source_names is not None and (len(self.source_names) != len(base_members) or len(set(self.source_names)) != len(self.source_names)):
             raise ValueError("native raw stacking requires one distinct named source per base model")
@@ -1326,74 +1322,54 @@ class _DagmlNativeStackingModel:
                 )
                 base_blocks.append(append_source_presence(values, mask))
             return np.column_stack(base_blocks)
-        for index, member in enumerate(self.base_members):
-            source = X[index] if self.source_names is not None else X
-            if self.probability_sources[index]:
-                pred = member.predict_proba_numeric(source)
-                if self.selected_probability_sources[index] and pred.shape[1] > 1:
-                    column = 1 if pred.shape[1] == 2 else 0
-                    pred = pred[:, column:column + 1]
-            else:
-                pred = member.predict_numeric(source)
-            rows = len(pred)
-            if expected_rows is None:
+
+        predictions: dict[int, np.ndarray] = {}
+
+        def predict_member(index: int) -> np.ndarray:
+            nonlocal expected_rows
+            if index not in predictions:
+                member = self.base_members[index]
+                source = X[index] if self.source_names is not None else X
+                values = member.predict_proba_numeric(source) if self.probability_sources[index] else member.predict_numeric(source)
+                rows = len(values)
+                if expected_rows is not None and rows != expected_rows:
+                    raise ValueError(f"native stacking base predictions have incompatible row counts: expected {expected_rows}, got {rows}")
                 expected_rows = rows
-            elif rows != expected_rows:
-                raise ValueError(f"native stacking base predictions have incompatible row counts: expected {expected_rows}, got {rows}")
-            base_blocks.append(pred.reshape(rows, -1))
+                predictions[index] = values.reshape(rows, -1)
+            return predictions[index]
+
+        def project(values: np.ndarray, column: int | None) -> np.ndarray:
+            if column is None:
+                return values
+            if type(column) is not int or not 0 <= column < values.shape[1]:
+                raise ValueError("stacking replay column outside the fitted class axis")
+            return values[:, column:column + 1]
+
         if self.reduction_groups is None:
+            base_blocks = [project(predict_member(index), column) for index, column in enumerate(self.projection_columns)]
             estimator = self.meta_member.estimator
             features = [chain.transform(X) for chain in getattr(estimator, "_nirs4all_mixed_branches", ())]
             return np.column_stack([*features, *base_blocks] if getattr(estimator, "_nirs4all_features_first", False) else [*base_blocks, *features])
+
+        from dag_ml import reduce_stacking_predictions
+
         selected_blocks: list[np.ndarray] = []
         for group in self.reduction_groups:
             indices = group.get("members")
             if (not isinstance(indices, list) or not indices
-                    or any(not isinstance(index, int) or isinstance(index, bool)
-                           or not 0 <= index < len(base_blocks) for index in indices)):
+                    or any(type(index) is not int or not 0 <= index < len(self.base_members) for index in indices)):
                 raise ValueError("native stacking replay has invalid selected base members")
-            blocks = []
-            for index in indices:
-                if group.get("proba") and not self.selected_probability_sources[index]:
-                    member = self.base_members[index]
-                    if not isinstance(member, _DagmlExportedModel):
-                        raise ValueError("nested stacking probability replay requires a probability-capable base model")
-                    source = X[index] if self.source_names is not None else X
-                    block = np.asarray(member.estimator.predict_proba(source), dtype=float).reshape(len(base_blocks[index]), -1)
-                else:
-                    block = base_blocks[index]
-                blocks.append(block)
+            blocks = [predict_member(index) for index in indices]
             aggregate = group.get("aggregate")
             if aggregate is None:
                 if len(blocks) != 1:
                     raise ValueError("unaggregated stacking replay group must select one model")
-                selected_blocks.append(blocks[0])
-                continue
-            if aggregate not in {"mean", "weighted_mean", "proba_mean"}:
-                raise ValueError("native stacking replay has an unsupported aggregation")
-            width = max(block.shape[1] for block in blocks)
-            if aggregate == "proba_mean" and width > 1:
-                blocks = [np.pad(block, ((0, 0), (0, width - block.shape[1]))) for block in blocks]
-            elif any(block.shape[1] != width for block in blocks):
-                raise ValueError("native stacking replay members have different prediction widths")
-            weights = group.get("weights") if aggregate == "weighted_mean" else None
-            if weights is None:
-                weights = [1.0] * len(blocks)
-            if (len(weights) != len(blocks) or any(not np.isfinite(weight) or weight < 0 for weight in weights)
-                    or sum(weights) <= 0):
-                raise ValueError("native stacking replay has invalid model weights")
-            reduced = sum(block * weight for block, weight in zip(blocks, weights, strict=True)) / sum(weights)
-            if aggregate == "proba_mean" and width > 1:
-                totals = reduced.sum(axis=1, keepdims=True)
-                if np.any(totals <= 0):
-                    raise ValueError("native stacking probability replay has zero row mass")
-                reduced = reduced / totals
-            if "column" in group:
-                column = group["column"]
-                if type(column) is not int or not 0 <= column < reduced.shape[1]:
-                    raise ValueError("stacking replay column outside the reduced class axis")
-                reduced = reduced[:, column:column + 1]
-            selected_blocks.append(reduced)
+                reduced = blocks[0]
+            else:
+                reduced = np.asarray(reduce_stacking_predictions(
+                    blocks, aggregate, weights=group.get("weights"), target_names=group.get("target_names"),
+                ), dtype=float)
+            selected_blocks.append(project(reduced, group.get("column")))
         return np.column_stack(selected_blocks)
 
     def predict(self, X: Any, *, source_masks: dict[str, np.ndarray] | None = None) -> np.ndarray:
@@ -1417,15 +1393,11 @@ class _DagmlNativeStackingModel:
         from nirs4all.pipeline.dagml.multimodal_contracts import validate_late_partial_stack
 
         probabilities = self.meta_member.predict_proba_numeric(self._meta_features(X, source_masks=source_masks))
-        if probabilities.ndim != 2 or probabilities.shape[1] < 2:
-            raise ValueError("nested probability stacking requires at least two probability columns")
         closure = validate_late_partial_stack(self)
-        if closure is not None:
-            if probabilities.shape[1] != len(closure["class_labels"]):
-                raise ValueError("late partial prediction changed its full class vocabulary")
-            return probabilities
-        column = 1 if probabilities.shape[1] == 2 else 0
-        return probabilities[:, column:column + 1]
+        if closure is not None and probabilities.shape[1] != len(closure["class_labels"]):
+            raise ValueError("late partial prediction changed its full class vocabulary")
+        # Each consumer projects the complete block according to its own fitted layout.
+        return probabilities
 
 
 class _DagmlFoldStackingModel:
@@ -3185,7 +3157,7 @@ class RunResult:
                 _DagmlExportedModel(meta_artifacts[0]["estimator"], meta_artifacts[0]["y_transform"]),
                 reduction_groups=cast(list[dict[str, Any]] | None, stages[0].get("reduction_groups")),
                 probability_sources=[source["column_block"] == "probability_values" for source in stages[0]["base_producers"]],
-                selected_probability_sources=[source.get("column_projection") == "selected_class" for source in stages[0]["base_producers"]],
+                projection_columns=[source.get("column") for source in stages[0]["base_producers"]],
             )
             members_by_artifact: dict[str, _DagmlExportedModel | _DagmlNativeStackingModel | _DagmlFoldStackingModel] = {
                 str(artifact["artifact_id"]): member
@@ -3198,7 +3170,7 @@ class RunResult:
                         [members_by_artifact[str(source["artifact_id"])] for source in source_specs],
                         _DagmlExportedModel(artifact["estimator"], artifact["y_transform"]),
                         probability_sources=[source["column_block"] == "probability_values" for source in source_specs],
-                        selected_probability_sources=[source.get("column_projection") == "selected_class" for source in source_specs],
+                        projection_columns=[source.get("column") for source in source_specs],
                     )
                 fold_selection = artifact.get("fold_selection")
                 if fold_selection is not None:
@@ -3226,7 +3198,7 @@ class RunResult:
                                 _DagmlExportedModel(cast(Mapping[str, Any], prior_folds)[fold], prior_artifact["y_transform"]),
                                 reduction_groups=cast(list[dict[str, Any]] | None, prior_stage.get("reduction_groups")),
                                 probability_sources=[source["column_block"] == "probability_values" for source in source_specs],
-                                selected_probability_sources=[source.get("column_projection") == "selected_class" for source in source_specs],
+                                projection_columns=[source.get("column") for source in source_specs],
                             )
                             fold_members[str(prior_artifact["artifact_id"])] = fold_stack
                         fold_stacks[fold] = fold_stack
@@ -3272,7 +3244,7 @@ class RunResult:
                 base_members, meta_member, cast(list[str], source_names) if all(source_names) else None,
                 cast(list[dict[str, Any]] | None, replay.get("reduction_groups")),
                 probability_sources=[source["column_block"] == "probability_values" for source in replay["base_producers"]],
-                selected_probability_sources=[source.get("column_projection") == "selected_class" for source in replay["base_producers"]],
+                projection_columns=[source.get("column") for source in replay["base_producers"]],
             )
             if stacked_model.source_names is not None:
                 from nirs4all.pipeline.dagml.multimodal_contracts import archive_metadata

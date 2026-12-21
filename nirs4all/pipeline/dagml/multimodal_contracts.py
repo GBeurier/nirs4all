@@ -290,7 +290,7 @@ def late_partial_stack_contract(estimator: Any) -> dict[str, Any] | None:
         raise ValueError("late partial stack mixed native REFIT runs, source order, vocabularies or validity contracts")
     probability_sources = list(estimator.probability_sources)
     if (probability_sources != [meta["class_labels"] is not None] * len(origins[:-1])
-            or any(estimator.selected_probability_sources) or estimator.reduction_groups is not None):
+            or any(column is not None for column in estimator.projection_columns) or estimator.reduction_groups is not None):
         raise ValueError("late partial stack requires each complete prediction block in its original source order")
     return {
         "schema_version": 1, "profile": "late_partial_v1", "source_order": copy.deepcopy(meta["source_order"]),
@@ -378,7 +378,7 @@ def stacking_source_presence_contract(estimator: Any) -> dict[str, Any] | None:
         raise ValueError("native stacking base and meta missing-source policies disagree or are unsupported")
     if meta is None or any(model is None for model in bases):
         raise ValueError("native stacking presence layout requires direct fitted base and meta models")
-    if getattr(estimator, "reduction_groups", None) is not None or any(getattr(estimator, "selected_probability_sources", ())):
+    if getattr(estimator, "reduction_groups", None) is not None or any(column is not None for column in getattr(estimator, "projection_columns", ())):
         raise ValueError("native stacking presence layout does not support reductions or selected-class projection")
     from sklearn.base import is_classifier
 

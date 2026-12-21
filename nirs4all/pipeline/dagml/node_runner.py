@@ -2690,7 +2690,7 @@ def _stacking_schema(task: dict[str, Any], delivery: str) -> list[dict[str, Any]
         schema.append({
             "producer_node": spec["producer_node"], "source_port": spec["source_port"],
             "width": spec["prediction_width"], "target_names": list(spec.get("target_names", [])),
-            "column": source.get("column"),
+            "column": source.get("column"), "reduction": source.get("reduction"),
         })
     return schema
 

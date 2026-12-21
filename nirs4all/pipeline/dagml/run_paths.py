@@ -4121,9 +4121,6 @@ def _run_stacking_branch(pipeline: list[Any], branches: list[list[Any]], meta_le
         prediction_aggregations=prediction_aggregations,
         selection_metric=metric, branch_meta_step=branch_meta_step,
     )
-    stacking_source_ports: dict[str, dict[str, str]] = {
-        _META_NODE_ID: canonical_dsl["steps"][1].get("source_ports", {}),
-    }
     final_meta_node_id = _META_NODE_ID
     final_meta_learner = meta_learner
     stacking_source_orders: dict[str, list[str]] = {}
@@ -4191,8 +4188,6 @@ def _run_stacking_branch(pipeline: list[Any], branches: list[list[Any]], meta_le
                     source_step = source_steps[source_id]
                     source_step["prediction_output_ports"] = ["proba"]
                     source_ports[source_id] = "proba"
-            if source_ports:
-                stacking_source_ports[final_meta_node_id] = source_ports
             canonical_dsl["steps"].append({
                 "kind": "merge_model",
                 "id": final_meta_node_id,
@@ -4429,12 +4424,6 @@ def _run_stacking_branch(pipeline: list[Any], branches: list[list[Any]], meta_le
             if getattr(view, "_dagml_stacking_replay_producer", _META_NODE_ID) == _META_NODE_ID
             else None
         )
-        view._dagml_stacking_outer_fold_ids = [fold["fold_id"] for fold in outer_fold_set["folds"]]  # noqa: SLF001
-        view._dagml_stacking_producer_classes = {
-            step["id"]: step["operator"]["class"].rsplit(".", 1)[-1]
-            for branch in canonical_dsl["steps"][0]["branches"]
-            for step in branch["steps"] if step.get("kind") == "model"
-        }  # noqa: SLF001
         view._dagml_stacking_probability_producers = {
             step["id"] for step in canonical_dsl["steps"]
             if step.get("kind") == "merge_model"
@@ -4446,5 +4435,4 @@ def _run_stacking_branch(pipeline: list[Any], branches: list[list[Any]], meta_le
             and step.get("metadata", {}).get("nirs4all_prediction_output") == "proba"
         }  # noqa: SLF001
         view._dagml_stacking_source_orders = stacking_source_orders  # noqa: SLF001
-        view._dagml_stacking_source_ports = stacking_source_ports  # noqa: SLF001
     return result

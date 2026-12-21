@@ -50,8 +50,6 @@ import joblib
 import numpy as np
 import polars as pl
 
-from nirs4all.core.metrics import is_higher_better
-
 if TYPE_CHECKING:
     from nirs4all.api.result import RunResult
     from nirs4all.data.predictions import Predictions
@@ -557,9 +555,8 @@ def _stacking_replay_manifest(
     selectors: list[dict[str, Any]] | None = None,
     *, probability_producers: set[str] | None = None,
     source_orders: dict[str, list[str]] | None = None,
-    source_ports: dict[str, dict[str, str]] | None = None, _allow_multi: bool = True,
+    _allow_multi: bool = True,
     outer_fold_ids: list[str] | None = None,
-    producer_classes: dict[str, str] | None = None,
     target_node: str = _STACKING_PRODUCER_NODE,
     feature_schemas: dict[str, list[dict[str, Any]]] | None = None,
 ) -> dict[str, Any] | None:
@@ -595,8 +592,8 @@ def _stacking_replay_manifest(
         first_refs = [ref for ref in artifact_refs if all(ref is not meta for meta in meta_refs[1:])]
         first_stage = _stacking_replay_manifest(
             score_set, first_refs, selectors,
-            probability_producers=probability_producers, source_orders=source_orders, source_ports=source_ports,
-            _allow_multi=False, outer_fold_ids=outer_fold_ids, producer_classes=producer_classes, feature_schemas=feature_schemas,
+            probability_producers=probability_producers, source_orders=source_orders,
+            _allow_multi=False, outer_fold_ids=outer_fold_ids, feature_schemas=feature_schemas,
         )
         if first_stage is None:
             return None
@@ -606,7 +603,9 @@ def _stacking_replay_manifest(
             if not layout:
                 raise ValueError(f"missing REFIT stacking schema for {node}")
             source_nodes = [item["producer_node"] for item in layout]
-            projected = {item["producer_node"] for item in layout if item["column"] is not None}
+            if any(item.get("reduction") for item in layout):
+                raise ValueError(f"unsupported reduction in downstream stacking stage {node}")
+            probabilities = {item["producer_node"] for item in layout if item["source_port"] == "proba"} | (probability_producers or set())
             if len(set(source_nodes)) != len(source_nodes) or any(len(by_producer.get(source, [])) != 1 for source in source_nodes):
                 return None
             stages.append({
@@ -616,14 +615,14 @@ def _stacking_replay_manifest(
                 "base_producers": [{
                     "artifact_id": by_producer[source][0].get("artifact_id"),
                     "producer_node": source,
-                    "meta_feature_key": f"{source}.{(source_ports or {}).get(node, {}).get(source, 'oof')}",
-                    "column_block": "probability_values" if (source_ports or {}).get(node, {}).get(source) == "proba" or source in (probability_producers or set()) else "prediction_values",
-                    **({"column_projection": "selected_class"} if source in projected else {}),
-                } for source in source_nodes],
+                    "meta_feature_key": f"{source}.{item['source_port']}",
+                    "column_block": "probability_values" if source in probabilities else "prediction_values",
+                    **({"column_projection": "selected_class", "column": item["column"]} if item["column"] is not None else {}),
+                } for source, item in zip(source_nodes, layout, strict=True)],
                 "meta_feature_construction": {
                     "kind": "base_prediction_column_stack",
                     "producer_order": "declared_source_order" if node in (source_orders or {}) else "sorted_prediction_input_base_key",
-                    "prediction_space": "selected_class_probability" if all((source_ports or {}).get(node, {}).get(source) == "proba" or source in (probability_producers or set()) for source in source_nodes) else "original_target",
+                    "prediction_space": "selected_class_probability" if all(source in probabilities for source in source_nodes) else "original_target",
                     "column_blocks": "one block per base producer, preserving target column order",
                 },
             })
@@ -654,119 +653,78 @@ def _stacking_replay_manifest(
     layout = (feature_schemas or {}).get(str(meta_ref.get("artifact_id")))
     if feature_schemas is not None and not layout:
         raise ValueError(f"missing REFIT stacking schema for {target_node}")
-    keys = [f"{item['producer_node']}.{item['source_port']}" for item in layout or []]
-    projected = {item["producer_node"] for item in layout or [] if item["column"] is not None}
-    ports = (source_ports or {}).get(target_node, {})
+    if feature_schemas is None:
+        # A score-only query has no fitted feature layout. It may inspect all
+        # model weights for a branch, never infer a fitted selector winner.
+        if not selectors or any(s.get("aggregate") != "weighted_mean" or s.get("select", "all") != "all" for s in selectors):
+            raise ValueError("stacking replay requires a fitted feature layout")
+        from dag_ml import stacking_weights
 
-    def feature_key(ref: dict[str, Any]) -> str:
-        producer = ref.get("producer_node") or _producer_node_from_artifact_id(ref.get("artifact_id"))
-        return f"{producer}.{ports.get(str(producer), 'oof')}"
+        layout = []
+        for selector in selectors:
+            branch = selector["branch"]
+            index = int(str(branch).removeprefix("branch_"))
+            producers = sorted(str(ref["producer_node"]) for ref in base_refs if _branch_index_from_artifact_id(ref["artifact_id"]) == index)
+            if not producers:
+                raise ValueError("no refit artifacts for the requested stacking branch")
+            weights = stacking_weights(producers, selector.get("metric") or "rmse", (score_set or {})["reports"], outer_fold_ids)
+            layout.append({
+                "producer_node": f"{target_node}.branch.{branch}", "source_port": "oof", "column": None,
+                "reduction": {"members": [{"producer_node": name, "source_port": "oof", "target_names": []} for name in producers],
+                              "aggregate": "weighted_mean", "weights": weights},
+            })
 
-    if keys and not selectors:
-        by_key = {feature_key(item): item for item in base_refs}
-        if len(by_key) != len(base_refs) or len(keys) != len(by_key) or set(keys) != by_key.keys():
-            raise ValueError("fitted stacking sources differ from the captured artifact closure")
-        ordered_base_refs = [by_key[key] for key in keys]
-    else:
-        ordered_base_refs = sorted(base_refs, key=feature_key)
-    base_producers: list[dict[str, Any]] = []
-    for ref in ordered_base_refs:
-        producer_node = str(ref.get("producer_node") or _producer_node_from_artifact_id(ref.get("artifact_id")) or "")
-        if not producer_node:
-            return None
+    # The scheduler supplies ordered members, ports and raw weights at REFIT.
+    # Retain the full artifact closure since later stages can reuse base models.
+    by_node = {str(ref.get("producer_node") or _producer_node_from_artifact_id(ref["artifact_id"])): ref for ref in base_refs}
+    if len(by_node) != len(base_refs):
+        raise ValueError("ambiguous base artifacts in stacking replay")
+    sources: dict[str, str] = {}
+    for item in layout or []:
+        reduction = item.get("reduction")
+        for member in reduction["members"] if reduction else [item]:
+            producer, port = member["producer_node"], member["source_port"]
+            if producer not in by_node or sources.setdefault(producer, port) != port:
+                raise ValueError("fitted stacking sources differ from the captured artifact closure")
+
+    grouped = bool(selectors) or any(item.get("reduction") for item in layout or [])
+    if not grouped and (len(sources) != len(layout or []) or set(sources) != by_node.keys()):
+        raise ValueError("fitted stacking sources differ from the captured artifact closure")
+    order = sorted(by_node) if grouped else list(sources)
+    positions = {node: index for index, node in enumerate(order)}
+    base_producers = []
+    for producer in order:
+        ref = by_node[producer]
+        port = sources.get(producer, "oof")
         entry = {
-            "artifact_id": ref.get("artifact_id"),
-            "producer_node": producer_node,
-            "meta_feature_key": feature_key(ref),
-            "column_block": "probability_values" if ports.get(producer_node) == "proba" else "prediction_values",
-            **({"column_projection": "selected_class"} if producer_node in projected else {}),
+            "artifact_id": ref["artifact_id"], "producer_node": producer,
+            "meta_feature_key": f"{producer}.{port}",
+            "column_block": "probability_values" if port == "proba" else "prediction_values",
         }
         if ref.get("branch_index") is not None:
             entry["branch_index"] = int(ref["branch_index"])
         base_producers.append(entry)
 
     replay_groups: list[dict[str, Any]] = []
-    if selectors:
-        reports = (score_set or {}).get("reports", [])
-        for selector in selectors:
-            branch = selector.get("branch")
-            model = selector.get("model")
-            selected = [
-                index for index, entry in enumerate(base_producers)
-                if (model is None or entry["producer_node"] == model)
-                and (branch is None or entry["producer_node"].startswith(f"branch:{str(branch).removeprefix('branch_')}" + "."))
-            ]
-            if not selected:
-                return None
-            if selector.get("select", "all") != "all":
-                from dag_ml import select_stacking_producers_json  # type: ignore[attr-defined]  # PyO3 export has no Python stub
-
-                selected_nodes = json.loads(select_stacking_producers_json(json.dumps({
-                    "producer_nodes": [base_producers[index]["producer_node"] for index in selected],
-                        "select": selector["select"], "metric": selector.get("metric") or "rmse",
-                        "reports": reports,
-                        "fold_ids": outer_fold_ids or [],
-                        "producer_classes": producer_classes or {},
-                })))
-                selected_by_node = {base_producers[index]["producer_node"]: index for index in selected}
-                selected = [selected_by_node[node] for node in selected_nodes]
-                if not selected:
-                    return None
-            aggregate = selector.get("aggregate")
-            if aggregate is None:
-                replay_groups.extend({"key": base_producers[index]["meta_feature_key"], "members": [index]}
-                                     for index in selected)
-                continue
-            if aggregate not in {"mean", "weighted_mean", "proba_mean"}:
-                return None
-            group: dict[str, Any] = {
-                "key": f"merge:stack.branch.{branch}.oof", "members": selected,
-                "aggregate": aggregate,
-            }
-            if aggregate == "weighted_mean":
-                metric = selector.get("metric") or "rmse"
-                higher_better = is_higher_better(metric)
-                weights = []
-                for index in selected:
-                    producer = base_producers[index]["producer_node"]
-                    # Native stacking averages eligible fold scores; inner
-                    # validation evidence must not set full-refit replay weights.
-                    scores = [float(report["metrics"][metric]) for report in reports
-                              if report.get("producer_node") == producer
-                              and report.get("partition") == "validation"
-                              and report.get("level") == "sample"
-                              and report.get("fold_id") is not None
-                              and (not outer_fold_ids or report["fold_id"] in outer_fold_ids)
-                              and metric in report.get("metrics", {})
-                              and np.isfinite(report["metrics"][metric])]
-                    score = float(np.mean(scores)) if scores else None
-                    if score is None:
-                        weights.append(0.0)
-                    elif higher_better:
-                        weights.append(max(float(score), 0.0))
-                    elif score >= 0:
-                        weights.append(1.0 / (float(score) + 1e-10))
-                    else:
-                        weights.append(0.0)
-                group["weights"] = weights if any(weight > 0.0 for weight in weights) else None
-            if aggregate == "proba_mean" or selector.get("metadata", {}).get("prediction_output") == "proba":
+    for item in layout or []:
+        reduction = item.get("reduction")
+        members = reduction["members"] if reduction else [item]
+        indices = [positions[member["producer_node"]] for member in members]
+        group: dict[str, Any] = {"key": f"{item['producer_node']}.{item['source_port']}", "members": indices}
+        if reduction:
+            group["aggregate"] = reduction["aggregate"]
+            group["target_names"] = [member["target_names"] for member in members]
+            if reduction["aggregate"] == "weighted_mean":
+                group["weights"] = reduction.get("weights")
+            if all(member["source_port"] == "proba" for member in members):
                 group["proba"] = True
+        if item["column"] is not None:
+            if len(indices) == 1:
+                base_producers[indices[0]].update(column_projection="selected_class", column=item["column"])
+            if grouped:
+                group["column"] = item["column"]
+        if grouped:
             replay_groups.append(group)
-        if keys:
-            groups = {item["key"]: item for item in replay_groups}
-            if len(groups) != len(replay_groups) or len(groups) != len(keys) or groups.keys() != set(keys):
-                raise ValueError("fitted stacking inputs differ from the replay reduction groups")
-            replay_groups = [groups[key] for key in keys]
-            for group, item in zip(replay_groups, layout or [], strict=True):
-                if group.get("aggregate") and item["column"] is not None:
-                    # A one-member probability mean preserves that producer's
-                    # class axis. A wider group must project after alignment.
-                    if group["aggregate"] == "proba_mean" and len(group["members"]) == 1:
-                        base_producers[group["members"][0]]["column_projection"] = "selected_class"
-                    else:
-                        group["column"] = item["column"]
-        else:
-            replay_groups.sort(key=lambda group: group["key"])
 
     return {
         "schema_version": 1,
@@ -774,7 +732,7 @@ def _stacking_replay_manifest(
         "meta_artifact_id": meta_ref.get("artifact_id"),
         "meta_producer_node": str(meta_ref.get("producer_node") or _producer_node_from_artifact_id(meta_ref.get("artifact_id")) or target_node),
         "base_producers": base_producers,
-        **({"reduction_groups": replay_groups} if selectors else {}),
+        **({"reduction_groups": replay_groups} if grouped else {}),
         "meta_feature_construction": {
             "kind": "base_prediction_column_stack",
             "producer_order": "declared_source_order" if target_node in (source_orders or {}) else "sorted_prediction_input_base_key",
@@ -850,9 +808,6 @@ def _manifest_header(result: RunResult, predictions: Predictions, score_set: dic
         probability_producers=getattr(result, "_dagml_stacking_probability_producers", None),
         source_orders=getattr(result, "_dagml_stacking_source_orders", None),
         feature_schemas={artifact["artifact_id"]: artifact["stacking_schema"] for artifact in result._dagml_refit_artifacts if "stacking_schema" in artifact},
-        source_ports=getattr(result, "_dagml_stacking_source_ports", None),
-        outer_fold_ids=getattr(result, "_dagml_stacking_outer_fold_ids", None),
-        producer_classes=getattr(result, "_dagml_stacking_producer_classes", None),
         _allow_multi=not getattr(result, "_dagml_stacking_independent_terminal", False),
         target_node=getattr(result, "_dagml_stacking_replay_producer", _STACKING_PRODUCER_NODE),
     )
