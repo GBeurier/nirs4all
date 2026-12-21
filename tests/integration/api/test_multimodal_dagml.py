@@ -179,16 +179,19 @@ sources = {
     )
     for source in payload["sources"]
 }
-cohort = MultimodalDataset(sources, sample_ids=payload["sample_ids"], partitions=["predict"] * len(payload["sample_ids"]))
-result = nirs4all.predict(model=sys.argv[1], data=cohort)
-assert result.metadata["engine"] == "dag-ml"
-assert result.metadata["phase"] == "PREDICT"
-assert result.metadata["training_performed"] is False
-assert result.metadata["sample_ids"] == payload["sample_ids"]
-assert result.metadata["scores"] is None
-assert result.metadata["artifact_integrity_verified"] is True
-assert {node["lineage"]["phase"] for node in result.metadata["node_results"]} == {"PREDICT"}
-np.save("predictions.npy", result.y_pred)
+predictions = []
+for ids in (payload["sample_ids"], payload["sample_ids"][::-1]):
+    cohort = MultimodalDataset(sources, sample_ids=ids, partitions=["predict"] * len(ids))
+    result = nirs4all.predict(model=sys.argv[1], data=cohort)
+    assert result.metadata["engine"] == "dag-ml"
+    assert result.metadata["phase"] == "PREDICT"
+    assert result.metadata["training_performed"] is False
+    assert result.sample_ids == result.metadata["sample_ids"] == ids
+    assert result.metadata["scores"] is None
+    assert result.metadata["artifact_integrity_verified"] is True
+    assert {node["lineage"]["phase"] for node in result.metadata["node_results"]} == {"PREDICT"}
+    predictions.append(np.asarray(result.y_pred).reshape(-1))
+np.save("predictions.npy", predictions)
 '''
     env = dict(os.environ)
     # Preserve dependency paths while making a different cwd meaningful.
@@ -199,7 +202,8 @@ np.save("predictions.npy", result.y_pred)
         capture_output=True, text=True, timeout=90, check=False,
     )
     assert completed.returncode == 0, completed.stdout + completed.stderr
-    np.testing.assert_allclose(np.load(clean / "predictions.npy").reshape(-1), np.asarray(expected).reshape(-1), rtol=1e-9, atol=1e-9)
+    expected = np.asarray(expected).reshape(-1)
+    np.testing.assert_allclose(np.load(clean / "predictions.npy"), [expected, expected[::-1]], rtol=1e-9, atol=1e-9)
 
 
 @pytest.mark.parametrize("corruption", ["missing_source", "changed_image_shape", "changed_units", "changed_coordinates", "changed_feature_names"])

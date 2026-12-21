@@ -38,22 +38,25 @@ def test_public_general_archive_and_session_roundtrip(tmp_path, monkeypatch, sca
     monkeypatch.setattr(StandardScaler, "fit", lambda *args, **kwargs: pytest.fail("prediction or export refitted transform"))
     forbid_pipeline_runner(monkeypatch)
     archive = session.save(tmp_path / "captured.n4a")
-    live = session.predict(new_X)
-    public = nirs4all.predict(archive, new_X)
     loaded = nirs4all.load_session(archive)
-    replayed = loaded.predict(new_X)
     duplicate = loaded.save(tmp_path / "duplicate.n4a")
     assert duplicate.read_bytes() == archive.read_bytes()
-    for prediction in (live, public, replayed):
-        # Replay can present the same fitted sklearn pipeline with a different
-        # contiguous layout to platform BLAS.  Bound last-bit recomposition
-        # noise without weakening the captured-model/zero-fit invariants below.
-        np.testing.assert_allclose(prediction.y_pred, expected, rtol=2e-6, atol=2e-6)
-        assert prediction.metadata["phase"] == "PREDICT"
-        assert prediction.metadata["scores"] is None
-        assert prediction.metadata["training_performed"] is False
-        assert prediction.metadata["portable"] is False
-    assert public.metadata["artifact_integrity_verified"] is True
+    for order in (np.arange(len(new_X)), rng.permutation(len(new_X))):
+        data = new_X[order]
+        live = session.predict(data)
+        public = nirs4all.predict(archive, data)
+        replayed = loaded.predict(data)
+        assert public.metadata["artifact_integrity_verified"] is True
+        expected_ids = public.metadata["sample_ids"]
+        assert len(set(expected_ids)) == len(data)
+        for prediction in (live, public, replayed):
+            # Bound last-bit BLAS differences while preserving fitted-model parity.
+            np.testing.assert_allclose(prediction.y_pred, expected[order], rtol=2e-6, atol=2e-6)
+            assert prediction.sample_ids == prediction.metadata["sample_ids"] == expected_ids
+            assert prediction.metadata["phase"] == "PREDICT"
+            assert prediction.metadata["scores"] is None
+            assert prediction.metadata["training_performed"] is False
+            assert prediction.metadata["portable"] is False
     assert loaded.execution_engine == "dag-ml"
     with pytest.raises(Exception, match="portable|host profile"):
         nirs4all.predict(archive, new_X, engine="native")

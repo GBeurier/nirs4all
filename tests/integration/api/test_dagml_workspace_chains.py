@@ -98,6 +98,8 @@ def test_public_workspace_chain_and_best_dict_replay_captured_refit(tmp_path, mo
         # different contiguous layout to platform BLAS. Bound last-bit noise
         # while retaining the no-refit and artifact-scope invariants below.
         np.testing.assert_allclose(prediction.y_pred, expected, rtol=2e-6, atol=2e-6)
+        assert len(prediction.metadata["sample_ids"]) == len(X)
+        assert prediction.sample_ids == prediction.metadata["sample_ids"]
         assert prediction.metadata["phase"] == "PREDICT"
         assert prediction.metadata["artifact_scope"] == "full_training_refit"
         assert prediction.metadata["cv_artifacts_available"] is False

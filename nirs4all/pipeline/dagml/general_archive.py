@@ -18,6 +18,8 @@ from typing import TYPE_CHECKING, Any
 from .host_container import HostContainer, N4aSource, load_host_joblib, open_n4a_source
 
 if TYPE_CHECKING:
+    import numpy as np
+
     from nirs4all.api.result import PredictResult
 
 _GENERATED_VIEW_MEMBER = "dagml_generated_view_manifest.json"
@@ -256,6 +258,18 @@ def _load_verified_archive(archive: HostContainer) -> tuple[Any, dict[str, Any],
     return model, manifest, member, fingerprint, expected, initial_package
 
 
+def _captured_predict_result(
+    values: np.ndarray, metadata: dict[str, Any], model_name: str, artifact: dict[str, Any],
+) -> PredictResult:
+    """Expose the identities already ordered alongside the replayed values."""
+    from nirs4all.api.result import PredictResult
+
+    from .prediction_targets import attach_categorical_scoring_context
+
+    result = PredictResult(y_pred=values, metadata=metadata, model_name=model_name, sample_ids=list(metadata["sample_ids"]))
+    return attach_categorical_scoring_context(result, artifact)
+
+
 def predict_general_archive(
     path: str | Path,
     data: Any,
@@ -266,8 +280,6 @@ def predict_general_archive(
     output: str | None = None,
 ) -> PredictResult:
     """Replay a captured aggregate model; no old executor or retraining is used."""
-    from nirs4all.api.result import PredictResult
-
     from .dataset import _materialize_dataset
     from .general_replay import predict_captured_artifact
 
@@ -391,15 +403,11 @@ def predict_general_archive(
         metadata["selected_output"] = output
     if source_sample_ids is not None:
         metadata["source_sample_ids"] = source_sample_ids
-    from .prediction_targets import attach_categorical_scoring_context
-
-    return attach_categorical_scoring_context(PredictResult(y_pred=values, metadata=metadata, model_name=loaded["model_name"]), loaded["artifact"])
+    return _captured_predict_result(values, metadata, loaded["model_name"], loaded["artifact"])
 
 
 def predict_general_result(result: Any, data: Any) -> PredictResult:
     """Use the live fitted artifact of a general Session without requiring disk."""
-    from nirs4all.api.result import PredictResult
-
     from .dataset import _materialize_dataset
     from .general_replay import predict_captured_artifact
 
@@ -415,9 +423,7 @@ def predict_general_result(result: Any, data: Any) -> PredictResult:
     )
     metadata["portable"] = False
     metadata["training_evaluation"] = {name: item["evaluation"] for name, item in result.per_dataset.items() if "evaluation" in item}
-    from .prediction_targets import attach_categorical_scoring_context
-
-    return attach_categorical_scoring_context(PredictResult(y_pred=values, metadata=metadata, model_name=result.best.get("model_name", "")), artifact)
+    return _captured_predict_result(values, metadata, result.best.get("model_name", ""), artifact)
 
 
 def copy_general_archive(

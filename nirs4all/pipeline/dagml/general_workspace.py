@@ -88,15 +88,12 @@ def load_general_workspace_chain(workspace_path: str | Path, chain_id: str) -> d
 
 def predict_general_workspace_chain(loaded: dict[str, Any], data: Any) -> Any:
     """Execute a verified workspace predictor through native DAG PREDICT only."""
-    from nirs4all.api.result import PredictResult
-
     from .dataset import _materialize_dataset
+    from .general_archive import _captured_predict_result
     from .general_replay import predict_captured_artifact
 
     values, evidence = predict_captured_artifact(
         loaded["artifact"], _materialize_dataset(data), pipeline=loaded["pipeline"], target_names=loaded["target_names"],
     )
     evidence.update(loaded["metadata"])
-    from .prediction_targets import attach_categorical_scoring_context
-
-    return attach_categorical_scoring_context(PredictResult(y_pred=values, metadata=evidence, model_name=loaded["chain"].get("model_name") or ""), loaded["artifact"])
+    return _captured_predict_result(values, evidence, loaded["chain"].get("model_name") or "", loaded["artifact"])
