@@ -7,6 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.11.0] — Unreleased
+
+### Calibration and prediction
+
+- **Recheck grouped intervals** if a stored calibration artifact was
+  assembled or edited outside the SDK. Previous versions checked the
+  total score count across groups. They could accept a group's scores
+  under another group's key and produce a different radius. Reload now
+  checks each group's scores against the ordered calibration cohort.
+  Recalibrate from the original observations if this check fails.
+- DAG-ML now computes split conformal scores, ranks, intervals and
+  diagnostics for aligned regression arrays. Half-infinite intervals and
+  overflow in finite arithmetic raise errors. A rank above the sample
+  count still gives a fully unbounded interval. The standalone quantile
+  function continues to accept signed scores.
+- Cold stacking replay uses the fitted input columns, members and
+  weights for each estimator and fold. Refit older stacks if a stage
+  selected different inputs across folds or used weighted aggregation.
+- General archive, session and workspace predictions expose the ordered
+  sample IDs on `PredictResult.sample_ids`.
+
 ## [1.10.0] — 2026-12-19
 
 ### Prediction identities and calibration

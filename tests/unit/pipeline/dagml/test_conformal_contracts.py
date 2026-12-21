@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Callable
+from dataclasses import replace
 
 import numpy as np
 import pytest
@@ -70,6 +71,30 @@ def test_conformal_rank_uses_decimal_coverage(n, coverage):
 
     rank = math.ceil((n + 1) * Fraction(str(coverage)))
     assert conformal_finite_sample_quantile(np.arange(n, dtype=float), coverage) == rank - 1
+
+
+def test_score_quantile_accepts_signed_values_but_absolute_residual_radii_cannot_be_negative() -> None:
+    scores = np.asarray([-3.0, 7.0, -1.0, 9.0, 1.0])[::2]
+    assert conformal_finite_sample_quantile(scores, 0.5) == -1.0
+    with pytest.raises(ValueError, match="non-negative conformal residuals"):
+        SplitConformalCalibrator(scores=scores, coverages=(0.5,), qhat_by_coverage={0.5: 1.0})
+
+
+def test_finite_overflow_does_not_create_an_unbounded_interval() -> None:
+    with pytest.raises(ValueError, match="overflow.*absolute residual"):
+        fit_split_absolute_residual_calibrator([1e308], [-1e308], coverage=0.5)
+    calibrator = fit_split_absolute_residual_calibrator([1e308], [0.0], coverage=0.5)
+    with pytest.raises(ValueError, match="overflow.*upper endpoint"):
+        calibrator.apply_block([1e308])
+    with pytest.raises(ValueError, match="overflow.*width"):
+        evaluate_conformal_prediction(y_true=[0.0], prediction=calibrator.apply_block([0.0]))
+
+
+def test_conformal_metrics_refuse_a_half_infinite_interval() -> None:
+    interval = ConformalIntervalBlock(coverage=0.5, qhat=math.inf, lower=np.asarray([-math.inf]), upper=np.asarray([1.0]))
+    block = CalibratedPredictionBlock(y_pred=np.asarray([0.0]), intervals={0.5: interval})
+    with pytest.raises(ValueError, match="finite"):
+        evaluate_conformal_prediction(y_true=[0.0], prediction=block)
 
 
 def test_parse_conformal_calibration_spec_normalizes_contract_and_fingerprint() -> None:
@@ -712,6 +737,46 @@ def test_conformal_calibration_artifact_fits_grouped_quantiles_from_cohort() -> 
     assert artifact.group_calibrators['["instrument-a"]'].qhat_by_coverage[0.5] == pytest.approx(0.2)
     assert artifact.group_calibrators['["instrument-b"]'].qhat_by_coverage[0.5] == pytest.approx(0.6)
     assert restored.to_dict() == payload
+
+
+@pytest.mark.parametrize("equal_sizes", [False, True], ids=["different-sizes", "equal-sizes"])
+@pytest.mark.parametrize("reload_artifact", [False, True], ids=["construct", "reload"])
+def test_grouped_conformal_artifact_rejects_scores_from_another_stratum(equal_sizes: bool, reload_artifact: bool) -> None:
+    groups = ["zulu", "alpha", "zulu", "alpha"]
+    truth = [8.0, 2.0, 3.0, 1.0]
+    if not equal_sizes:
+        groups.append("zulu")
+        truth.append(7.0)
+    points = [0.0] * len(truth)
+    cohort = normalize_conformal_calibration_cohort(
+        truth, points, sample_ids=[f"cal:{index}" for index in range(len(truth))], groups=groups,
+    )
+    artifact = fit_conformal_calibration_artifact(
+        truth, points, spec=parse_conformal_calibration_spec({"coverage": 0.5, "group_by": "group"}),
+        calibration_cohort=cohort,
+    )
+    payload = artifact.to_dict()
+    payload["group_calibrators"].reverse()
+    restored = ConformalCalibrationArtifact.from_dict(payload)
+    zulu, alpha = '["zulu"]', '["alpha"]'
+    assert restored.group_calibrators[zulu].scores.tolist() == ([8.0, 3.0] if equal_sizes else [8.0, 3.0, 7.0])
+    assert restored.group_calibrators[alpha].scores.tolist() == [2.0, 1.0]
+
+    if reload_artifact:
+        left, right = payload["group_calibrators"]
+        payload["group_calibrators"] = [
+            {**right, "group_key": left["group_key"]},
+            {**left, "group_key": right["group_key"]},
+        ]
+        payload.pop("fingerprint")
+        with pytest.raises(ValueError, match="calibration_cohort rows in order"):
+            ConformalCalibrationArtifact.from_dict(payload)
+    else:
+        with pytest.raises(ValueError, match="calibration_cohort rows in order"):
+            replace(artifact, group_calibrators={
+                zulu: artifact.group_calibrators[alpha],
+                alpha: artifact.group_calibrators[zulu],
+            })
 
 
 def test_conformal_calibration_artifact_rejects_grouped_fit_without_cohort() -> None:

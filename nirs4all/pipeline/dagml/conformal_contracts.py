@@ -1,9 +1,4 @@
-"""Internal conformal calibration contracts for the native DAG-ML lane.
-
-This is the Python-side substrate for the planned ``nirs4all.calibrate()``
-surface. It intentionally works on already replayed point predictions and
-targets; it does not fit, select, refit, or call public prediction APIs.
-"""
+"""Python calibration records and adapters for the DAG-ML array operations."""
 
 from __future__ import annotations
 
@@ -11,7 +6,6 @@ import json
 import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
-from fractions import Fraction
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, cast
 
@@ -455,21 +449,20 @@ class ConformalCalibrationArtifact:
             raise ValueError("artifact spec unit must match calibrator unit")
         if tuple(sorted(self.calibrator.qhat_by_coverage)) != self.spec.coverage:
             raise ValueError("calibrator qhat_by_coverage coverages must match artifact spec coverage")
-        for coverage in self.spec.coverage:
-            expected_qhat = conformal_finite_sample_quantile(scores, coverage)
+        for coverage, expected_qhat in _score_quantiles(scores, self.spec.coverage).items():
             if not _conformal_float_equal(self.calibrator.qhat_by_coverage[coverage], expected_qhat):
                 raise ValueError("calibrator qhat_by_coverage must match retained conformal scores")
-        _validate_group_calibrators(
-            self.group_calibrators,
-            spec=self.spec,
-            calibration_cohort=self.calibration_cohort,
-            calibration_size=self.calibration_size,
-        )
         if self.calibration_cohort is not None:
             if self.calibration_cohort.n_samples != self.calibration_size:
                 raise ValueError("calibration_cohort size must match calibration_size")
             if self.calibration_data_fingerprint is not None and self.calibration_data_fingerprint != self.calibration_cohort.fingerprint:
                 raise ValueError("calibration_data_fingerprint must match calibration_cohort fingerprint")
+        _validate_group_calibrators(
+            self.group_calibrators,
+            spec=self.spec,
+            calibration_cohort=self.calibration_cohort,
+            all_scores=scores,
+        )
 
     def to_dict(self) -> dict[str, Any]:
         """Return the deterministic JSON-like artifact form."""
@@ -687,8 +680,7 @@ class SplitConformalCalibrator:
             qhat_by_coverage[coverage] = qhat
         if tuple(sorted(qhat_by_coverage)) != coverages:
             raise ValueError("SplitConformalCalibrator.qhat_by_coverage coverages must match coverages")
-        for coverage in coverages:
-            expected_qhat = conformal_finite_sample_quantile(scores, coverage)
+        for coverage, expected_qhat in _score_quantiles(scores, coverages).items():
             if not _conformal_float_equal(qhat_by_coverage[coverage], expected_qhat):
                 raise ValueError("SplitConformalCalibrator.qhat_by_coverage must match retained conformal scores")
         object.__setattr__(self, "scores", scores)
@@ -708,6 +700,47 @@ class SplitConformalCalibrator:
         return apply_split_conformal_calibrator(self, y_pred)
 
 
+def _score_quantiles(scores: np.ndarray, coverages: tuple[float, ...]) -> dict[float, float]:
+    """Check all requested ranks in a single owner call."""
+    import dag_ml
+
+    if not scores.size:
+        raise ValueError("scores must contain at least one calibration residual")
+    try:
+        radii = dag_ml.conformal_score_quantiles(scores.data, coverages)
+    except dag_ml.DagMlValidationError as exc:
+        raise ValueError(str(exc)) from exc
+    return dict(zip(coverages, radii, strict=True))
+
+
+def _matrix(values: np.ndarray) -> np.ndarray:
+    return values[:, None] if values.ndim == 1 else values
+
+
+def _fit_calibrators(
+    truth: np.ndarray, predictions: np.ndarray, spec: ConformalCalibrationSpec, keys: list[str] | None = None,
+) -> tuple[SplitConformalCalibrator, dict[str, SplitConformalCalibrator]]:
+    import dag_ml
+
+    if truth.shape != predictions.shape:
+        raise ValueError("y_true and y_pred must have the same shape")
+    try:
+        overall, grouped = dag_ml.calibrate_aligned_conformal(
+            _matrix(truth), _matrix(predictions), spec.coverage, multi_target=spec.multi_target, group_keys=keys,
+        )
+    except dag_ml.DagMlValidationError as exc:
+        raise ValueError(str(exc)) from exc
+
+    def calibrator(part: tuple[list[float], list[float]]) -> SplitConformalCalibrator:
+        scores, radii = part
+        return SplitConformalCalibrator(
+            scores=np.asarray(scores, dtype=float), coverages=spec.coverage,
+            qhat_by_coverage=dict(zip(spec.coverage, radii, strict=True)), unit=spec.unit,
+        )
+
+    return calibrator(overall), {key: calibrator(part) for key, part in grouped.items()}
+
+
 def fit_split_absolute_residual_calibrator(
     y_true: Any,
     y_pred: Any,
@@ -719,19 +752,10 @@ def fit_split_absolute_residual_calibrator(
 
     if unit != "physical_sample":
         raise NotImplementedError("conformal V1 currently supports only unit='physical_sample'")
-    truth = _as_conformal_observation_array(y_true, "y_true")
-    predictions = _as_conformal_observation_array(y_pred, "y_pred")
-    if truth.shape != predictions.shape:
-        raise ValueError("y_true and y_pred must have the same shape")
-    scores = np.abs(truth - predictions)
-    coverages = normalize_coverages(coverage)
-    qhat_by_coverage = {cov: conformal_finite_sample_quantile(scores, cov) for cov in coverages}
-    return SplitConformalCalibrator(
-        scores=scores,
-        coverages=coverages,
-        qhat_by_coverage=qhat_by_coverage,
-        unit=unit,
-    )
+    truth = _as_1d_float_array(y_true, "y_true")
+    predictions = _as_1d_float_array(y_pred, "y_pred")
+    spec = ConformalCalibrationSpec(coverage=normalize_coverages(coverage), multi_target="marginal", unit=unit)
+    return _fit_calibrators(truth, predictions, spec)[0]
 
 
 def fit_joint_max_absolute_residual_calibrator(
@@ -751,17 +775,8 @@ def fit_joint_max_absolute_residual_calibrator(
         raise NotImplementedError("conformal V1 currently supports only unit='physical_sample'")
     truth = _as_2d_float_array(y_true, "y_true")
     predictions = _as_2d_float_array(y_pred, "y_pred")
-    if truth.shape != predictions.shape:
-        raise ValueError("y_true and y_pred must have the same shape")
-    scores = np.max(np.abs(truth - predictions), axis=1)
-    coverages = normalize_coverages(coverage)
-    qhat_by_coverage = {cov: conformal_finite_sample_quantile(scores, cov) for cov in coverages}
-    return SplitConformalCalibrator(
-        scores=scores,
-        coverages=coverages,
-        qhat_by_coverage=qhat_by_coverage,
-        unit=unit,
-    )
+    spec = ConformalCalibrationSpec(coverage=normalize_coverages(coverage), multi_target="joint_max", unit=unit)
+    return _fit_calibrators(truth, predictions, spec)[0]
 
 
 def fit_conformal_calibration_artifact(
@@ -786,30 +801,12 @@ def fit_conformal_calibration_artifact(
         if calibration_data_fingerprint is not None and calibration_data_fingerprint != calibration_cohort.fingerprint:
             raise ValueError("calibration_data_fingerprint must match calibration_cohort fingerprint")
         calibration_data_fingerprint = calibration_cohort.fingerprint
-    if spec.multi_target == "joint_max":
-        calibrator = fit_joint_max_absolute_residual_calibrator(
-            truth,
-            predictions,
-            coverage=spec.coverage,
-            unit=spec.unit,
-        )
-    else:
-        calibrator = fit_split_absolute_residual_calibrator(
-            truth,
-            predictions,
-            coverage=spec.coverage,
-            unit=spec.unit,
-        )
-    group_calibrators: dict[str, SplitConformalCalibrator] = {}
+    keys = None
     if spec.group_by:
         if calibration_cohort is None:
             raise ValueError("grouped conformal artifacts require a calibration_cohort with row-aligned group evidence")
-        group_calibrators = _fit_group_calibrators(
-            y_true=y_true,
-            y_pred=y_pred,
-            spec=spec,
-            calibration_cohort=calibration_cohort,
-        )
+        keys = [_cohort_row_group_key(row, spec.group_by) for row in calibration_cohort.rows]
+    calibrator, group_calibrators = _fit_calibrators(truth, predictions, spec, keys)
     return ConformalCalibrationArtifact(
         spec=spec,
         calibrator=calibrator,
@@ -940,7 +937,7 @@ def apply_conformal_artifact_to_predictions(
     if not artifact.spec.group_by:
         if group_keys:
             raise ValueError("prediction group_keys require a grouped conformal artifact")
-        return _apply_calibrator_for_spec(artifact.calibrator, predictions, spec=artifact.spec)
+        return apply_split_conformal_calibrator(artifact.calibrator, predictions)
     keys = tuple(_validate_required_payload_string_value(key, "prediction group key") for key in group_keys)
     if len(keys) != _n_prediction_rows(predictions):
         raise ValueError("prediction group keys length must match y_pred")
@@ -951,18 +948,10 @@ def apply_conformal_artifact_to_predictions(
         preview = ", ".join(missing[:5])
         suffix = "" if len(missing) <= 5 else f", ... (+{len(missing) - 5} more)"
         raise ValueError(f"prediction group keys are absent from the conformal calibration artifact: {preview}{suffix}")
-    intervals: dict[float, ConformalIntervalBlock] = {}
-    for coverage in artifact.spec.coverage:
-        qhat = np.asarray(
-            [artifact.group_calibrators[key].qhat_by_coverage[coverage] for key in keys],
-            dtype=float,
-        )
-        intervals[coverage] = ConformalIntervalBlock(
-            coverage=coverage,
-            qhat=qhat,
-            lower=predictions - _broadcast_qhat_to_prediction_shape(qhat, predictions.shape),
-            upper=predictions + _broadcast_qhat_to_prediction_shape(qhat, predictions.shape),
-        )
+    intervals = {
+        coverage: _calibrated_interval(artifact.calibrator, predictions, coverage, artifact.group_calibrators, keys)
+        for coverage in artifact.spec.coverage
+    }
     return CalibratedPredictionBlock(
         y_pred=predictions,
         intervals=intervals,
@@ -1012,50 +1001,36 @@ def parse_conformal_calibration_spec(
     )
 
 
+def _calibrated_interval(
+    calibrator: SplitConformalCalibrator, values: np.ndarray, coverage: float,
+    groups: Mapping[str, SplitConformalCalibrator] | None = None, keys: tuple[str, ...] = (),
+) -> ConformalIntervalBlock:
+    """Retain the public qhat shape while DAG-ML computes the paired bounds."""
+    import dag_ml
+
+    radius = calibrator.qhat_by_coverage[coverage]
+    grouped = {key: group.qhat_by_coverage[coverage] for key, group in groups.items()} if groups else None
+    try:
+        lower, upper = dag_ml.apply_aligned_conformal(
+            _matrix(values), coverage, radius, group_keys=keys if grouped is not None else None, group_radii=grouped,
+        )
+    except dag_ml.DagMlValidationError as exc:
+        raise ValueError(str(exc)) from exc
+    return ConformalIntervalBlock(
+        coverage=coverage, qhat=radius if grouped is None else np.asarray([grouped[key] for key in keys]),
+        lower=np.asarray(lower).reshape(values.shape), upper=np.asarray(upper).reshape(values.shape),
+    )
+
+
 def apply_split_conformal_calibrator(
     calibrator: SplitConformalCalibrator,
     y_pred: Any,
 ) -> CalibratedPredictionBlock:
-    """Apply a split conformal calibrator and return a typed prediction block."""
-
+    """Apply a split conformal calibrator and retain the input shape."""
     predictions = _as_conformal_observation_array(y_pred, "y_pred")
-    intervals = {
-        coverage: ConformalIntervalBlock(
-            coverage=coverage,
-            qhat=qhat,
-            lower=predictions - qhat,
-            upper=predictions + qhat,
-        )
-        for coverage, qhat in calibrator.qhat_by_coverage.items()
-    }
     return CalibratedPredictionBlock(
         y_pred=predictions,
-        intervals=intervals,
-        method=calibrator.method,
-        unit=calibrator.unit,
-    )
-
-
-def _apply_calibrator_for_spec(
-    calibrator: SplitConformalCalibrator,
-    y_pred: np.ndarray,
-    *,
-    spec: ConformalCalibrationSpec,
-) -> CalibratedPredictionBlock:
-    if spec.multi_target == "marginal":
-        return apply_split_conformal_calibrator(calibrator, y_pred)
-    intervals = {
-        coverage: ConformalIntervalBlock(
-            coverage=coverage,
-            qhat=qhat,
-            lower=y_pred - qhat,
-            upper=y_pred + qhat,
-        )
-        for coverage, qhat in calibrator.qhat_by_coverage.items()
-    }
-    return CalibratedPredictionBlock(
-        y_pred=y_pred,
-        intervals=intervals,
+        intervals={cov: _calibrated_interval(calibrator, predictions, cov) for cov in calibrator.coverages},
         method=calibrator.method,
         unit=calibrator.unit,
     )
@@ -1068,6 +1043,8 @@ def evaluate_conformal_prediction(
 ) -> dict[float, ConformalMetricSet]:
     """Compute deterministic diagnostics for materialized conformal intervals."""
 
+    import dag_ml
+
     truth = _as_conformal_observation_array(y_true, "y_true")
     if truth.shape != prediction.y_pred.shape:
         raise ValueError("y_true must have the same shape as calibrated predictions")
@@ -1078,31 +1055,11 @@ def evaluate_conformal_prediction(
         upper = _as_interval_array(interval.upper, "upper", truth.shape)
         if np.any(lower > upper):
             raise ValueError("conformal interval lower bounds must be <= upper bounds")
-
-        below = truth < lower
-        above = truth > upper
-        row_below = _row_any(below)
-        row_above = _row_any(above) & ~row_below
-        covered = ~(row_below | row_above)
-        width = upper - lower
-        alpha = 1.0 - coverage
-        below_penalty = np.where(below, lower - truth, 0.0)
-        above_penalty = np.where(above, truth - upper, 0.0)
-        interval_score = width + (2.0 / alpha) * below_penalty + (2.0 / alpha) * above_penalty
-        observed = float(np.mean(covered))
-        metrics[coverage] = ConformalMetricSet(
-            coverage=coverage,
-            observed_coverage=observed,
-            coverage_gap=observed - coverage,
-            mean_width=float(np.mean(width)),
-            median_width=float(np.median(width)),
-            mean_interval_score=float(np.mean(interval_score)),
-            n_samples=int(_n_prediction_rows(truth)),
-            n_covered=int(np.count_nonzero(covered)),
-            n_missed_below=int(np.count_nonzero(row_below)),
-            n_missed_above=int(np.count_nonzero(row_above)),
-            unit=prediction.unit,
-        )
+        try:
+            report = dag_ml.evaluate_aligned_conformal(_matrix(truth), _matrix(lower), _matrix(upper), coverage)
+        except dag_ml.DagMlValidationError as exc:
+            raise ValueError(str(exc)) from exc
+        metrics[coverage] = ConformalMetricSet(coverage=coverage, unit=prediction.unit, **cast(dict[str, Any], report))
     return metrics
 
 
@@ -1464,15 +1421,14 @@ def _validate_calibrated_prediction_matches_artifact(
         interval = prediction.interval(coverage)
         if interval.coverage != coverage:
             raise ValueError("CalibratedRunResult interval coverage must match its coverage key")
-        expected_qhat = _expected_qhat_for_prediction_rows(artifact, coverage, prediction.group_keys)
-        if not _conformal_qhat_equal(interval.qhat, expected_qhat):
+        expected = _calibrated_interval(artifact.calibrator, y_pred, coverage, artifact.group_calibrators, prediction.group_keys)
+        if not _conformal_qhat_equal(interval.qhat, expected.qhat):
             raise ValueError("CalibratedRunResult interval qhat must match the conformal artifact")
         lower = _as_interval_array(interval.lower, "lower", y_pred.shape)
         upper = _as_interval_array(interval.upper, "upper", y_pred.shape)
         if np.any(lower > upper):
             raise ValueError("CalibratedRunResult interval lower bounds must be <= upper bounds")
-        broadcast_qhat = _broadcast_qhat_to_prediction_shape(expected_qhat, y_pred.shape)
-        if not np.array_equal(lower, y_pred - broadcast_qhat) or not np.array_equal(upper, y_pred + broadcast_qhat):
+        if not np.array_equal(lower, expected.lower) or not np.array_equal(upper, expected.upper):
             raise ValueError("CalibratedRunResult interval arrays must be derived from y_pred and the conformal artifact qhat")
 
 
@@ -1559,15 +1515,9 @@ def conformal_finite_sample_quantile(scores: Any, coverage: float) -> float:
     ``k > n``, the finite-sample conformal interval is unbounded.
     """
 
-    values = np.sort(_as_1d_float_array(scores, "scores"))
+    values = _as_1d_float_array(scores, "scores")
     cov = normalize_coverages(coverage)[0]
-    n = values.size
-    if n == 0:
-        raise ValueError("scores must contain at least one calibration residual")
-    k = math.ceil((n + 1) * Fraction(str(cov)))
-    if k > n:
-        return float("inf")
-    return float(values[k - 1])
+    return _score_quantiles(values, (cov,))[cov]
 
 
 def _as_1d_float_array(value: Any, label: str) -> np.ndarray:
@@ -1682,12 +1632,6 @@ def _n_prediction_rows(array: np.ndarray) -> int:
     if array.ndim == 0:
         raise ValueError("conformal arrays must have at least one dimension")
     return int(array.shape[0])
-
-
-def _row_any(mask: np.ndarray) -> np.ndarray:
-    if mask.ndim == 1:
-        return cast(np.ndarray, mask)
-    return cast(np.ndarray, np.any(mask, axis=1))
 
 
 def _broadcast_qhat_to_prediction_shape(qhat: Any, prediction_shape: tuple[int, ...]) -> np.ndarray | float:
@@ -1869,41 +1813,6 @@ def _normalize_prediction_group_keys(
     )
 
 
-def _fit_group_calibrators(
-    *,
-    y_true: Any,
-    y_pred: Any,
-    spec: ConformalCalibrationSpec,
-    calibration_cohort: ConformalCalibrationCohortManifest,
-) -> dict[str, SplitConformalCalibrator]:
-    truth = _as_conformal_target_array(y_true, "y_true", spec=spec)
-    predictions = _as_conformal_target_array(y_pred, "y_pred", spec=spec)
-    if truth.shape != predictions.shape:
-        raise ValueError("y_true and y_pred must have the same shape")
-    group_indices: dict[str, list[int]] = {}
-    for row in calibration_cohort.rows:
-        key = _cohort_row_group_key(row, spec.group_by)
-        group_indices.setdefault(key, []).append(row.row_index)
-    return {
-        key: (
-            fit_joint_max_absolute_residual_calibrator(
-                truth[indices],
-                predictions[indices],
-                coverage=spec.coverage,
-                unit=spec.unit,
-            )
-            if spec.multi_target == "joint_max"
-            else fit_split_absolute_residual_calibrator(
-                truth[indices],
-                predictions[indices],
-                coverage=spec.coverage,
-                unit=spec.unit,
-            )
-        )
-        for key, indices in sorted(group_indices.items())
-    }
-
-
 def _cohort_row_group_key(row: ConformalCalibrationCohortRow, group_by: tuple[str, ...]) -> str:
     return _encode_group_key(
         _extract_group_key_values(
@@ -1950,7 +1859,7 @@ def _validate_group_calibrators(
     *,
     spec: ConformalCalibrationSpec,
     calibration_cohort: ConformalCalibrationCohortManifest | None,
-    calibration_size: int,
+    all_scores: np.ndarray,
 ) -> None:
     if not spec.group_by:
         if group_calibrators:
@@ -1960,17 +1869,18 @@ def _validate_group_calibrators(
         raise ValueError("grouped conformal artifacts require a calibration_cohort")
     if not group_calibrators:
         raise ValueError("grouped conformal artifacts require group_calibrators")
-    expected_keys = tuple(sorted(_cohort_row_group_key(row, spec.group_by) for row in calibration_cohort.rows))
-    actual_keys = tuple(sorted(group_calibrators))
-    if sorted(set(expected_keys)) != list(actual_keys):
+    positions: dict[str, list[int]] = {}
+    for row in calibration_cohort.rows:
+        positions.setdefault(_cohort_row_group_key(row, spec.group_by), []).append(row.row_index)
+    if positions.keys() != group_calibrators.keys():
         raise ValueError("group_calibrators keys must match calibration_cohort group keys")
-    total_scores = 0
     for key, calibrator in group_calibrators.items():
         _normalize_non_empty_string(key, "group_calibrators key")
         scores = _as_1d_float_array(calibrator.scores, f"group_calibrators[{key}].scores")
         if np.any(scores < 0.0):
             raise ValueError("group_calibrators scores must contain non-negative conformal residuals")
-        total_scores += int(scores.size)
+        if not np.array_equal(scores, all_scores[positions[key]]):
+            raise ValueError("group_calibrators scores must match calibration_cohort rows in order")
         if calibrator.coverages != spec.coverage:
             raise ValueError("group_calibrators coverage must match artifact spec coverage")
         if calibrator.method != spec.method:
@@ -1979,12 +1889,9 @@ def _validate_group_calibrators(
             raise ValueError("group_calibrators unit must match artifact spec unit")
         if tuple(sorted(calibrator.qhat_by_coverage)) != spec.coverage:
             raise ValueError("group_calibrators qhat_by_coverage coverages must match artifact spec coverage")
-        for coverage in spec.coverage:
-            expected_qhat = conformal_finite_sample_quantile(scores, coverage)
+        for coverage, expected_qhat in _score_quantiles(scores, spec.coverage).items():
             if not _conformal_float_equal(calibrator.qhat_by_coverage[coverage], expected_qhat):
                 raise ValueError("group_calibrators qhat_by_coverage must match retained conformal scores")
-    if total_scores != calibration_size:
-        raise ValueError("group_calibrators score counts must sum to calibration_size")
 
 
 def _group_calibrators_to_dict(group_calibrators: Mapping[str, SplitConformalCalibrator]) -> list[dict[str, Any]]:
@@ -2359,22 +2266,6 @@ def _conformal_qhat_equal(left: Any, right: Any) -> bool:
     if np.any(np.isnan(left_array)) or np.any(np.isnan(right_array)):
         return False
     return bool(np.array_equal(left_array, right_array))
-
-
-def _expected_qhat_for_prediction_rows(
-    artifact: ConformalCalibrationArtifact,
-    coverage: float,
-    group_keys: Sequence[str],
-) -> float | np.ndarray:
-    if not artifact.spec.group_by:
-        return artifact.calibrator.qhat_by_coverage[coverage]
-    keys = tuple(group_keys)
-    missing = sorted(set(keys) - set(artifact.group_calibrators))
-    if missing:
-        preview = ", ".join(missing[:5])
-        suffix = "" if len(missing) <= 5 else f", ... (+{len(missing) - 5} more)"
-        raise ValueError(f"CalibratedRunResult prediction group keys are absent from the conformal artifact: {preview}{suffix}")
-    return np.asarray([artifact.group_calibrators[key].qhat_by_coverage[coverage] for key in keys], dtype=float)
 
 
 __all__ = [
