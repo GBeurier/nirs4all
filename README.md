@@ -190,6 +190,17 @@ Scope and requirements:
   `N4M_EXPECTED_LIBRARY_SHA256` and `NIRS4ALL_N4A_FIXTURE_DIR` are set
   (`NIRS4ALL_REQUIRE_CORE_N4A=1` makes that a failure). Linux only.
 
+For that two-target profile, the Core WASM package can read and use an archive
+produced by R. R can also read archives produced or retrained by the browser.
+Keep the exact archive and IO record bytes. Align prediction results using
+their sample IDs and target names.
+
+For four-source U07 archives, use `nirs4all_multimodal_archive_predict()` with
+the target-free public dataset. The corresponding Core WASM function is
+`predictMultimodalArchive()`. This profile supports cold prediction and
+byte-level member reads via `nirs4all_n4a_read()`. Stored-recipe retraining
+currently requires the canonical single-source native pipeline profile.
+
 Every `nirs4all_n4a_*` function accepts an optional `memory_budget_bytes`. It is
 forwarded to the CLI as the exact decimal text of `--memory-budget-bytes <u64>`
 and Core decides admission; `NULL` or `""` (the default) sends no flag, and R adds
