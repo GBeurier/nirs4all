@@ -13,6 +13,7 @@ the refitted model. Native reports and predictions remain authoritative.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from copy import deepcopy
 from typing import TYPE_CHECKING, Any
 
@@ -353,6 +354,10 @@ def _scores_to_run_result(
     follow the native convention that they belong to the sole producer or the winner:
     a ScoreSet with no tagged report is attributed entirely to the selected variant, and
     otherwise only the untagged refit ``final``/``test`` reports are.
+
+    Each ``score_provenance`` entry names the report that supplied that partition's
+    displayed metrics, by its own identity in ``scores``. Its ``variant_id`` stays null
+    for an untagged report; the row's ``variant_id`` is the projected attribution.
     """
     from nirs4all.api.result import RunResult
 
@@ -361,16 +366,15 @@ def _scores_to_run_result(
         if (producer is None or report.get("producer_node") == producer)
         and (report_fold_ids is None or report.get("fold_id") is None or report.get("fold_id") in report_fold_ids)
     ]
-    if selected_variant_id is not None:
-        if all(report.get("variant_id") is None for report in reports):
-            reports = [{**report, "variant_id": selected_variant_id} for report in reports]
-        else:
-            reports = [
-                {**report, "variant_id": selected_variant_id}
-                if report.get("variant_id") is None and report.get("partition") in {"final", "test"} and report.get("fold_id") is None
-                else report
-                for report in reports
-            ]
+    all_untagged = all(report.get("variant_id") is None for report in reports)
+
+    def _report_owner(report: dict[str, Any]) -> Any:
+        """Attribute an untagged report to the selected variant without rewriting the report."""
+        owner = report.get("variant_id")
+        if owner is None and (all_untagged or (report.get("partition") in {"final", "test"} and report.get("fold_id") is None)):
+            return selected_variant_id
+        return owner
+
     # Key on (variant_id, partition, fold_id): native generation surfaces every variant's reports and
     # ScoreSet.validate guarantees this triple (per producer) is unique, so distinct variants never
     # collide (the pre-#55 (partition, fold_id) key let later variants overwrite earlier ones).
@@ -388,6 +392,8 @@ def _scores_to_run_result(
         return 2 if level == "sample" else 1
 
     by_key: dict[tuple[Any, str, str | None], dict[str, float]] = {}
+    # The unmodified report behind each `by_key` entry, for exact score references.
+    reports_by_key: dict[tuple[Any, str, str | None], dict[str, Any]] = {}
     domains_by_key: dict[tuple[Any, str, str | None], dict[str, Any]] = {}
     priorities: dict[tuple[Any, str, str | None], int] = {}
     # Native scalar reports may include metrics from both task families. Keep
@@ -399,15 +405,20 @@ def _scores_to_run_result(
     classification_metrics = set(get_available_metrics("binary_classification")) | set(get_available_metrics("multiclass_classification"))
     excluded_metrics = classification_metrics - regression_metrics if task_type == "regression" else regression_metrics - classification_metrics
     for report in reports:
-        key = (report.get("variant_id"), report["partition"], report.get("fold_id"))
+        key = (_report_owner(report), report["partition"], report.get("fold_id"))
         priority = _report_priority(report)
         if priority < priorities.get(key, -1):
             continue
         priorities[key] = priority
         by_key[key] = {name: float(value) for name, value in report["metrics"].items() if name.split(":", 1)[0] not in excluded_metrics}
+        reports_by_key[key] = report
         domain = report.get("target_domain")
         if domain is not None:
             domains_by_key[key] = domain
+
+    def first_key(owners: tuple[Any, ...], partition: str, fold_id: str | None) -> tuple[Any, str, str | None] | None:
+        """Return the first scored source among ``owners``, in lookup order."""
+        return next(((owner, partition, fold_id) for owner in owners if (owner, partition, fold_id) in by_key), None)
 
     predictions = Predictions()
     native_target_context: str | None = None
@@ -433,23 +444,38 @@ def _scores_to_run_result(
     def add(
         fold_id: str,
         partition: str,
-        partition_blocks: dict[str, dict[str, float] | None],
+        sources: Mapping[str, tuple[Any, str, str | None] | None],
         *,
         row_config_name: str,
         row_model_name: str,
         refit_context: str | None = None,
         arrays: tuple[list[int], list[str], np.ndarray, np.ndarray, dict[str, Any]] | None = None,
-        score_provenance: dict[str, Any] | None = None,
+        val_purpose: str = "measurement",
+        aggregations: Mapping[str, str] | None = None,
     ) -> None:
-        """Emit a row with only supported partition scores and their provenance."""
+        """Emit a row whose scores, provenance and domains share one source key per partition."""
         score_dict: dict[str, dict[str, float]] = {}
+        score_provenance: dict[str, dict[str, Any]] = {}
+        domain_metadata: dict[str, dict[str, Any]] = {}
         kwargs: dict[str, Any] = {}
         for part in _CV_PARTITIONS:
-            block = partition_blocks.get(part)
-            if block is None:
+            source = sources.get(part)
+            if source is None:
                 continue
+            block = by_key[source]
             score_dict[part] = block
             kwargs[f"{part}_score"] = block.get(metric)
+            report = reports_by_key[source]
+            score_provenance[part] = {
+                # The report's own identity: an untagged report keeps a null
+                # variant even when the projection attributes it to the winner.
+                "partition": report["partition"], "fold_id": report.get("fold_id"), "variant_id": report.get("variant_id"),
+                **{field: report[field] for field in ("producer_node", "producer_port", "level") if field in report},
+                "purpose": val_purpose if part == "val" else "measurement",
+                **({"aggregation": aggregations[part]} if aggregations and part in aggregations else {}),
+            }
+            if source in domains_by_key:
+                domain_metadata[part] = deepcopy(domains_by_key[source])
         target_metadata: dict[str, Any] = {}
         if arrays is not None:
             sample_indices, sample_ids, y_true, y_pred, target_metadata = arrays
@@ -461,11 +487,6 @@ def _scores_to_run_result(
             kwargs["metadata"] = {"physical_sample_id": sample_ids}
             kwargs["y_true"] = y_true
             kwargs["y_pred"] = y_pred
-        domain_metadata = {
-            part: deepcopy(domains_by_key[(reference.get("variant_id"), reference["partition"], reference.get("fold_id"))])
-            for part, reference in (score_provenance or {}).items()
-            if (reference.get("variant_id"), reference["partition"], reference.get("fold_id")) in domains_by_key
-        }
         predictions.add_prediction(
             dataset_name=dataset_name,
             config_name=row_config_name,
@@ -482,11 +503,11 @@ def _scores_to_run_result(
                 "variant_id": variant_id,
                 "producer_node": producer,
                 "role": "refit" if refit_context == "standalone" else "crossval",
-                "score_provenance": score_provenance or {},
+                "score_provenance": score_provenance,
                 **target_metadata,
                 **({"target_domains": domain_metadata} if domain_metadata else {}),
                 **({"target_domain_context": native_target_context} if native_target_context is not None else {}),
-                "unavailable_partitions": [part for part in _CV_PARTITIONS if partition_blocks.get(part) is None],
+                "unavailable_partitions": [part for part in _CV_PARTITIONS if sources.get(part) is None],
             }},
             **kwargs,
         )
@@ -588,23 +609,14 @@ def _scores_to_run_result(
         # for its sole producer instead of rewriting it to `None`, so we accept that exact fallback only
         # when there is no `None` row. A single-fold splitter (KennardStone/SPXY, n_splits=1) emits NO
         # "avg" — just one validation fold, whose OOF is the CV selection score.
-        avg_variant_id = None if (is_winner or len(cv_variant_ids) == 1) else variant_id
-        avg = by_key.get((avg_variant_id, "validation", "avg"))
-        if avg is None and avg_variant_id is None:
-            avg = by_key.get((variant_id, "validation", "avg"))
-            if avg is not None:
-                avg_variant_id = variant_id
-        has_avg = avg is not None
-        macro = by_key.get((variant_id, "validation", "macro"))
-        macro_variant_id = variant_id
-        if macro is None and (is_winner or len(cv_variant_ids) == 1):
-            macro = by_key.get((None, "validation", "macro"))
-            macro_variant_id = None
-        if macro is not None:
+        owns_untagged = is_winner or len(cv_variant_ids) == 1
+        avg_key = first_key((None, variant_id) if owns_untagged else (variant_id,), "validation", "avg")
+        has_avg = avg_key is not None
+        macro_key = first_key((variant_id, None) if owns_untagged else (variant_id,), "validation", "macro")
+        if macro_key is not None:
             if has_avg:
                 raise ValueError("native target-domain evidence cannot mix macrofold selection with pooled OOF scores")
-            avg = macro
-            avg_variant_id = macro_variant_id
+            avg_key = macro_key
             from .training_contracts import tcv1_sha256
 
             fold_domains = [
@@ -618,127 +630,101 @@ def _scores_to_run_result(
                 "schema_version": 1, "protocol": "fold_local_macro", "dataset": dataset_name,
                 "metric": metric, "fold_domains": fold_domains,
             })
-        if avg is None and len(fold_keys) == 1:
-            avg = by_key[(variant_id, "validation", fold_keys[0])]
+        if avg_key is None and len(fold_keys) == 1:
+            avg_key = (variant_id, "validation", fold_keys[0])
 
         # Refit evidence belongs to its native variant. A variant without a
         # refit report has no final train/test measurements to expose.
-        variant_test = by_key.get((variant_id, "test", None))
-        variant_final_train = by_key.get((variant_id, "final", None))
-        is_final_owner = is_winner or len(cv_variant_ids) == 1 or (emit_all_refits and (variant_final_train is not None or variant_test is not None))
+        final_test_key = first_key((variant_id,), "test", None)
+        final_train_key = first_key((variant_id,), "final", None)
+        is_final_owner = is_winner or len(cv_variant_ids) == 1 or (emit_all_refits and (final_train_key is not None or final_test_key is not None))
 
         # Each CV estimator can also predict the independent held-out test cohort.
         # Keep that measurement tied to its fold, never to the refitted estimator.
         for fold_id in fold_keys:
-            fold_block = by_key[(variant_id, "validation", fold_id)]
-            fold_train = by_key.get((variant_id, "train", fold_id))
-            fold_test = by_key.get((variant_id, "test", fold_id))
-            fold_blocks = {"train": fold_train, "val": fold_block, "test": fold_test}
-            fold_provenance = {"val": {"partition": "validation", "fold_id": fold_id, "variant_id": variant_id, "purpose": "measurement"}}
-            if fold_train is not None:
-                fold_provenance["train"] = {"partition": "train", "fold_id": fold_id, "variant_id": variant_id, "purpose": "measurement"}
-            if fold_test is not None:
-                fold_provenance["test"] = {"partition": "test", "fold_id": fold_id, "variant_id": variant_id, "purpose": "measurement"}
+            fold_train = first_key((variant_id,), "train", fold_id)
+            fold_test = first_key((variant_id,), "test", fold_id)
+            fold_sources = {"train": fold_train, "val": (variant_id, "validation", fold_id), "test": fold_test}
             if fold_train is not None:
                 add(
-                    _legacy_fold_id(fold_id), "train", fold_blocks,
+                    _legacy_fold_id(fold_id), "train", fold_sources,
                     row_config_name=variant_config_name, row_model_name=variant_model_name,
                     arrays=_row_arrays(variant_id, "train", fold_id),
-                    score_provenance=fold_provenance,
                 )
             add(
-                _legacy_fold_id(fold_id), "val", fold_blocks,
+                _legacy_fold_id(fold_id), "val", fold_sources,
                 row_config_name=variant_config_name, row_model_name=variant_model_name,
                 arrays=_row_arrays(variant_id, "validation", fold_id),
-                score_provenance=fold_provenance,
             )
             if fold_test is not None:
                 add(
-                    _legacy_fold_id(fold_id), "test", fold_blocks,
+                    _legacy_fold_id(fold_id), "test", fold_sources,
                     row_config_name=variant_config_name, row_model_name=variant_model_name,
                     arrays=_row_arrays(variant_id, "test", fold_id),
-                    score_provenance=fold_provenance,
                 )
 
-        if macro is not None:
-            add("macro", "val", {"val": macro}, row_config_name=variant_config_name, row_model_name=variant_model_name,
-                score_provenance={"val": {"partition": "validation", "fold_id": "macro", "variant_id": macro_variant_id,
-                                          "purpose": "model_selection", "aggregation": "unweighted_mean_of_partition_metrics"}})
+        if macro_key is not None:
+            add("macro", "val", {"val": macro_key}, row_config_name=variant_config_name, row_model_name=variant_model_name,
+                val_purpose="model_selection", aggregations={"val": "unweighted_mean_of_partition_metrics"})
 
-        if has_avg and avg is not None:
-            def average_report(
-                partition: str, fold_id: str,
-                owners: tuple[Any, ...] = (avg_variant_id, variant_id, None) if is_winner else (avg_variant_id,),
-            ) -> dict[str, float] | None:
-                # A selected native training outcome can retain its concrete
-                # variant on validation averages while core-owned train/test
-                # ensembles use the untagged winner identity. Both refer to
-                # this winner; never borrow an untagged row for a loser.
-                return next((by_key[(owner, partition, fold_id)] for owner in dict.fromkeys(owners)
-                             if (owner, partition, fold_id) in by_key), None)
-
-            avg_train = average_report("train", "avg")
-            avg_test = average_report("test", "avg")
-            avg_blocks = {"train": avg_train, "val": avg, "test": avg_test}
+        if has_avg and avg_key is not None:
+            # A selected native training outcome can retain its concrete
+            # variant on validation averages while core-owned train/test
+            # ensembles use the untagged winner identity. Both refer to
+            # this winner; never borrow an untagged row for a loser.
+            average_owners: tuple[Any, ...] = (avg_key[0], variant_id, None) if is_winner else (avg_key[0],)
+            avg_train = first_key(average_owners, "train", "avg")
+            avg_test = first_key(average_owners, "test", "avg")
+            avg_sources = {"train": avg_train, "val": avg_key, "test": avg_test}
             oof_aggregation = "mean_prediction_per_sample" if task_type == "regression" else "oof_prediction_per_sample"
-            avg_provenance = {"val": {"partition": "validation", "fold_id": "avg", "variant_id": avg_variant_id, "purpose": "measurement", "aggregation": oof_aggregation}}
+            avg_aggregations = {"train": "mean_prediction_per_training_sample", "val": oof_aggregation, "test": "mean_prediction_per_sample"}
             if avg_train is not None:
-                avg_provenance["train"] = {"partition": "train", "fold_id": "avg", "variant_id": variant_id, "purpose": "measurement", "aggregation": "mean_prediction_per_training_sample"}
-            if avg_test is not None:
-                avg_provenance["test"] = {"partition": "test", "fold_id": "avg", "variant_id": variant_id, "purpose": "measurement", "aggregation": "mean_prediction_per_sample"}
-            if avg_train is not None:
-                add("avg", "train", avg_blocks, row_config_name=variant_config_name, row_model_name=variant_model_name,
-                    arrays=_row_arrays(variant_id, "train", "avg"), score_provenance=avg_provenance)
+                add("avg", "train", avg_sources, row_config_name=variant_config_name, row_model_name=variant_model_name,
+                    arrays=_row_arrays(variant_id, "train", "avg"), aggregations=avg_aggregations)
             add(
-                "avg", "val", avg_blocks,
+                "avg", "val", avg_sources,
                 row_config_name=variant_config_name, row_model_name=variant_model_name,
                 arrays=_row_arrays(variant_id, "validation", "avg"),
-                score_provenance=avg_provenance,
+                aggregations=avg_aggregations,
             )
             if avg_test is not None:
-                add("avg", "test", avg_blocks, row_config_name=variant_config_name, row_model_name=variant_model_name,
-                    arrays=_row_arrays(variant_id, "test", "avg"), score_provenance=avg_provenance)
-            weighted_test = average_report("test", "w_avg")
-            weighted_train = average_report("train", "w_avg")
-            weighted_val = average_report("validation", "w_avg")
+                add("avg", "test", avg_sources, row_config_name=variant_config_name, row_model_name=variant_model_name,
+                    arrays=_row_arrays(variant_id, "test", "avg"), aggregations=avg_aggregations)
+            weighted_test = first_key(average_owners, "test", "w_avg")
+            weighted_train = first_key(average_owners, "train", "w_avg")
+            weighted_val = first_key(average_owners, "validation", "w_avg")
+            weighted_aggregations = {
+                "train": "validation_weighted_mean_prediction_per_training_sample",
+                "val": oof_aggregation,
+                "test": "validation_weighted_mean_prediction_per_sample",
+            }
             if weighted_train is not None:
-                add("w_avg", "train", {"train": weighted_train, "val": avg, "test": weighted_test}, row_config_name=variant_config_name, row_model_name=variant_model_name,
-                    arrays=_row_arrays(variant_id, "train", "w_avg"),
-                    score_provenance={"train": {"partition": "train", "fold_id": "w_avg", "variant_id": variant_id, "purpose": "measurement", "aggregation": "validation_weighted_mean_prediction_per_training_sample"}})
+                add("w_avg", "train", {"train": weighted_train, "val": avg_key, "test": weighted_test}, row_config_name=variant_config_name, row_model_name=variant_model_name,
+                    arrays=_row_arrays(variant_id, "train", "w_avg"), aggregations=weighted_aggregations)
             if weighted_val is not None or weighted_train is not None or weighted_test is not None:
                 # When only train/test ensembles are weighted, the validation
                 # row retains the native OOF block and score from `avg`.
-                add("w_avg", "val", {"train": weighted_train, "val": weighted_val or avg, "test": weighted_test}, row_config_name=variant_config_name, row_model_name=variant_model_name,
+                weighted_val_source = weighted_val if weighted_val is not None and by_key[weighted_val] else avg_key
+                add("w_avg", "val", {"train": weighted_train, "val": weighted_val_source, "test": weighted_test}, row_config_name=variant_config_name, row_model_name=variant_model_name,
                     arrays=_row_arrays(variant_id, "validation", "w_avg") or _row_arrays(variant_id, "validation", "avg"),
-                    score_provenance={"val": {"partition": "validation", "fold_id": "w_avg" if weighted_val is not None else "avg", "variant_id": avg_variant_id, "purpose": "measurement", "aggregation": "same_oof_as_avg"}})
+                    aggregations={**weighted_aggregations, "val": "same_oof_as_avg"})
             if weighted_test is not None:
-                add("w_avg", "test", {"val": avg, "test": weighted_test}, row_config_name=variant_config_name, row_model_name=variant_model_name,
-                    arrays=_row_arrays(variant_id, "test", "w_avg"),
-                    score_provenance={"test": {"partition": "test", "fold_id": "w_avg", "variant_id": variant_id, "purpose": "measurement", "aggregation": "validation_weighted_mean_prediction_per_sample"}})
+                add("w_avg", "test", {"val": avg_key, "test": weighted_test}, row_config_name=variant_config_name, row_model_name=variant_model_name,
+                    arrays=_row_arrays(variant_id, "test", "w_avg"), aggregations=weighted_aggregations)
 
         # Preserve CV as selection evidence for REFIT ranking, explicitly
         # distinguished from measurements of the refitted estimator.
         if is_final_owner:
             refit_config_name = variant_config_name + refit_name_suffix if variant_config_name else variant_config_name
-            final_blocks: dict[str, dict[str, float] | None] = {"train": variant_final_train, "val": avg, "test": variant_test}
-            final_provenance = {
-                part: {"partition": native_part, "fold_id": None, "variant_id": variant_id, "purpose": "measurement"}
-                for part, native_part in (("train", "final"), ("test", "test"))
-                if final_blocks[part] is not None
-            }
-            if avg is not None:
-                final_provenance["val"] = {
-                    "partition": "validation", "fold_id": "macro" if macro is not None else "avg" if has_avg else fold_keys[0],
-                    "variant_id": avg_variant_id if has_avg or macro is not None else variant_id, "purpose": "model_selection",
-                }
+            final_sources = {"train": final_train_key, "val": avg_key, "test": final_test_key}
             # STRICT 2a-i/ii: the standalone-refit `(final, train)` row is filled from the WINNER's own
             # refit `(final, None)` PredictionBlock (refit predicting its own full train), and the
             # `(final, test)` row from its refit `(test, None)` PredictionBlock (the held-out test) — keyed
             # by `variant_id` (= the winner here), so the refit rows carry the winning variant's own values.
-            if variant_final_train is not None:
-                add("final", "train", final_blocks, row_config_name=refit_config_name, row_model_name=variant_model_name, refit_context="standalone", arrays=_row_arrays(variant_id, "final", None), score_provenance=final_provenance)
-            if variant_test is not None:
-                add("final", "test", final_blocks, row_config_name=refit_config_name, row_model_name=variant_model_name, refit_context="standalone", arrays=_row_arrays(variant_id, "test", None), score_provenance=final_provenance)
+            if final_train_key is not None:
+                add("final", "train", final_sources, row_config_name=refit_config_name, row_model_name=variant_model_name, refit_context="standalone", arrays=_row_arrays(variant_id, "final", None), val_purpose="model_selection")
+            if final_test_key is not None:
+                add("final", "test", final_sources, row_config_name=refit_config_name, row_model_name=variant_model_name, refit_context="standalone", arrays=_row_arrays(variant_id, "test", None), val_purpose="model_selection")
 
     predictions.flush()
     run_result = RunResult(predictions=predictions, per_dataset={dataset_name: {"engine": "dag-ml"}})

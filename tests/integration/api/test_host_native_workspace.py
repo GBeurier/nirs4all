@@ -28,6 +28,88 @@ def _data() -> tuple[np.ndarray, np.ndarray]:
     return x, x[:, 0] + x[:, 3] ** 2
 
 
+@pytest.fixture(scope="module")
+def host_score_evidence(tmp_path_factory: pytest.TempPathFactory) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    project = tmp_path_factory.mktemp("host-scores") / "project"
+    native_workspace(project, "create", project_id="score-evidence")
+    x = np.random.default_rng(42).normal(size=(24, 3)).astype(np.float32)
+    y = (x[:, 0] + x[:, 1] ** 2).astype(np.float32)
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        monkeypatch.setenv("N4A_DAGML_INPROCESS", "1")
+        with nirs4all.run(
+            [StandardScaler(), KFold(3), Ridge()], (x, y, {"train": 18}), engine="dag-ml",
+            workspace_path=project, save_artifacts=True, save_charts=False, verbose=0,
+        ) as result:
+            metadata, = result.per_dataset.values()
+            query = native_workspace(project, "query", read_only=True, run_id=metadata["run_id"])["result"]
+            assert query["score_set"] == result._dagml_score_set
+            rows = result.predictions.filter_predictions(load_arrays=True)
+    return rows, query
+
+
+def test_host_score_provenance_resolves_exact_dag_reports(
+    host_score_evidence: tuple[list[dict[str, Any]], dict[str, Any]],
+) -> None:
+    rows, query = host_score_evidence
+    reports = query["score_set"]["reports"]
+    producer = query["manifest"]["host_refit"]["requirement"]["node"]
+    assert {(r["producer_node"], r["producer_port"], r["level"]) for r in reports} == {(producer, "oof", "sample")}
+    by_scope = {(r.get("variant_id"), r["partition"], r["fold_id"]): r for r in reports}
+    assert len(by_scope) == len(reports) == 20
+    dangling = []
+    primary = set()
+    for row in rows:
+        projection = row["result_metadata"]["dagml_projection"]
+        for role, ref in projection["score_provenance"].items():
+            scope = (ref["variant_id"], ref["partition"], ref["fold_id"])
+            if scope not in by_scope:
+                dangling.append((row["partition"], row["fold_id"], role, scope))
+                continue
+            report = by_scope[scope]
+            assert all(report["metrics"][name] == value for name, value in row["scores"][role].items())
+            if role == row["partition"]:
+                assert ref["purpose"] == "measurement"
+                assert report["row_count"] == len(row["metadata"]["physical_sample_id"]) == len(row["y_pred"])
+                assert report["target_names"] == projection["target_names"] == ["y"]
+                primary.add(scope)
+    assert not dangling, f"Score references absent from the owner ScoreSet: {dangling}"
+    assert len(primary) == len(rows) == 17
+    assert {by_scope[scope]["partition"] for scope in by_scope.keys() - primary} == {"train_pool"}
+    assert len(by_scope.keys() - primary) == 3
+
+
+def test_host_weighted_and_refit_scores_keep_distinct_provenance(
+    host_score_evidence: tuple[list[dict[str, Any]], dict[str, Any]],
+) -> None:
+    rows, _ = host_score_evidence
+    by_scope = {(row["fold_id"], row["partition"]): row for row in rows}
+
+    def provenance(row: dict[str, Any]) -> dict[str, Any]:
+        return row["result_metadata"]["dagml_projection"]["score_provenance"]
+
+    missing = {}
+    for partition in ("train", "val", "test"):
+        row = by_scope["w_avg", partition]
+        absent = row["scores"].keys() - provenance(row).keys()
+        if absent:
+            missing[partition] = sorted(absent)
+    assert not missing, f"Weighted rows omit references for displayed scores: {missing}"
+
+    weighted_train = provenance(by_scope["w_avg", "train"])
+    weighted_val = provenance(by_scope["w_avg", "val"])
+    weighted_test = provenance(by_scope["w_avg", "test"])
+    assert weighted_train["val"]["fold_id"] == weighted_test["val"]["fold_id"] == "avg"
+    assert weighted_val["val"]["fold_id"] == "w_avg"
+    assert (weighted_train["test"]["partition"], weighted_train["test"]["fold_id"]) == ("test", "w_avg")
+    assert (weighted_val["train"]["partition"], weighted_val["train"]["fold_id"]) == ("train", "w_avg")
+    assert "train" not in weighted_test
+
+    refit_test = provenance(by_scope["final", "test"])
+    assert (refit_test["test"]["partition"], refit_test["test"]["fold_id"], refit_test["test"]["purpose"]) == ("test", None, "measurement")
+    assert (refit_test["val"]["partition"], refit_test["val"]["fold_id"], refit_test["val"]["purpose"]) == ("validation", "avg", "model_selection")
+    assert refit_test["val"]["variant_id"] == weighted_test["val"]["variant_id"]
+
+
 def test_project_reopens_a_host_fit_with_explicit_trust(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("N4A_DAGML_INPROCESS", "1")
     project = tmp_path / "source"
