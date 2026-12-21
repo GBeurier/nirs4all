@@ -45,6 +45,8 @@ export interface WorkspaceSnapshot {
   predictMethods(runId: string, data: unknown, options?: { methods?: unknown }): Promise<ExperimentMethodsPrediction>;
   /** Read an exact host record by profile and ID, or return null if absent. */
   record(profile: string, recordId: string): WorkspaceRecord | null;
+  /** Read a page of verified records in descending publication order. The offset is zero-based. */
+  records(profile: string, options?: { offset?: number; limit?: number }): WorkspaceRecord[];
   export(): { indexBytes: Uint8Array; members: Record<string, Uint8Array> };
 }
 /** Open exact workspace.json and byte members extracted from a native .n4w snapshot. */

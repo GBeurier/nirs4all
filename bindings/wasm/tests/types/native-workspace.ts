@@ -9,8 +9,11 @@ async function retainedIndex(indexBytes: Uint8Array, members: Record<string, Uin
   const identity: [string, string, number] = [snapshot.workspaceId, snapshot.projectId, snapshot.revision];
   const profiles: string[] = snapshot.catalog.runs.map(run => run.profile);
   const evidence: WorkspaceExperimentEvidence = snapshot.resolve(runId);
+  const recordPayloads: string[] = snapshot.records('example.report.v1', { offset: 1, limit: 2 })
+    .map(record => record.payload_json);
   void identity;
   void profiles;
+  void recordPayloads;
   return evidence.read('experiment.json');
 }
 

@@ -168,6 +168,37 @@ export async function openWorkspace(indexBytes, members) {
     hostRecords.set(key, summary);
   }
 
+  function readHostRecord(summary) {
+    const bytes = inventory[`objects/${summary.sha256}`];
+    if (!isDigest(summary.sha256) || !(bytes instanceof Uint8Array)) throw new TypeError('Missing workspace record object');
+    const value = JSON.parse(decoder.decode(bytes));
+    const references = isObject(value) && Object.hasOwn(value, 'references') ? value.references : [];
+    const declared = Object.hasOwn(summary, 'references') ? summary.references : [];
+    if (!isObject(value) || value.profile !== summary.profile || value.record_id !== summary.record_id
+        || typeof value.fingerprint !== 'string' || !value.fingerprint || value.fingerprint !== summary.fingerprint
+        || summary.validation_level !== 'host_declared'
+        || Object.keys(summary).length !== (Object.hasOwn(summary, 'references') ? 6 : 5)
+        || typeof value.payload_json !== 'string' || !value.payload_json.trimStart().startsWith('{')
+        || Object.keys(value).length !== (Object.hasOwn(value, 'references') ? 5 : 4)
+        || !Array.isArray(references) || !Array.isArray(declared) || references.length !== declared.length
+        || references.some((reference, i) => recordReferenceKey(reference) !== recordReferenceKey(declared[i]))) {
+      throw new TypeError('Workspace record object differs from catalog summary');
+    }
+    for (const reference of references) {
+      // A retired result is still part of the record's history. A compact
+      // snapshot only retains the digests on the removal receipt.
+      const retired = reference.kind === 'run' && removed.get(reference.run_id);
+      if (retired && (retired.sha256 === reference.sha256 || retired.variant_sha256 === reference.sha256)) continue;
+      const matched = reference.kind === 'run'
+        ? [records.get(reference.run_id), variants.get(reference.run_id)].some(run => run?.sha256 === reference.sha256)
+        : hostRecords.get(recordKey(reference.profile, reference.record_id))?.sha256 === reference.sha256;
+      if (!matched || !Object.hasOwn(inventory, `objects/${reference.sha256}`)) {
+        throw new TypeError('Workspace record reference differs from catalog');
+      }
+    }
+    return value;
+  }
+
   let closed = false;
   function requireOpen() { if (closed) throw new Error('Workspace is closed'); }
   function lookup(runId) {
@@ -197,34 +228,28 @@ export async function openWorkspace(indexBytes, members) {
       }
       const summary = hostRecords.get(recordKey(profile, recordId));
       if (!summary) return null;
-      const bytes = inventory[`objects/${summary.sha256}`];
-      if (!isDigest(summary.sha256) || !(bytes instanceof Uint8Array)) throw new TypeError('Missing workspace record object');
-      const value = JSON.parse(decoder.decode(bytes));
-      const references = isObject(value) && Object.hasOwn(value, 'references') ? value.references : [];
-      const declared = Object.hasOwn(summary, 'references') ? summary.references : [];
-      if (!isObject(value) || value.profile !== profile || value.record_id !== recordId
-          || typeof value.fingerprint !== 'string' || !value.fingerprint || value.fingerprint !== summary.fingerprint
-          || summary.validation_level !== 'host_declared'
-          || Object.keys(summary).length !== (Object.hasOwn(summary, 'references') ? 6 : 5)
-          || typeof value.payload_json !== 'string' || !value.payload_json.trimStart().startsWith('{')
-          || Object.keys(value).length !== (Object.hasOwn(value, 'references') ? 5 : 4)
-          || !Array.isArray(references) || !Array.isArray(declared) || references.length !== declared.length
-          || references.some((reference, i) => recordReferenceKey(reference) !== recordReferenceKey(declared[i]))) {
-        throw new TypeError('Workspace record object differs from catalog summary');
+      return readHostRecord(summary);
+    },
+    records(profile, options = {}) {
+      requireOpen();
+      if (typeof profile !== 'string' || !profile) throw new TypeError('Workspace record lookup requires a profile');
+      if (!isObject(options)) throw new TypeError('Workspace record page requires options');
+      const { offset = 0, limit } = options;
+      if (!Number.isSafeInteger(offset) || offset < 0
+          || (limit !== undefined && (!Number.isSafeInteger(limit) || limit < 0))) {
+        throw new RangeError('Workspace record offset and limit must be nonnegative safe integers');
       }
-      for (const reference of references) {
-        // A retired result is still part of the record's history. A compact
-        // snapshot only retains the digests on the removal receipt.
-        const retired = reference.kind === 'run' && removed.get(reference.run_id);
-        if (retired && (retired.sha256 === reference.sha256 || retired.variant_sha256 === reference.sha256)) continue;
-        const matched = reference.kind === 'run'
-          ? [records.get(reference.run_id), variants.get(reference.run_id)].some(run => run?.sha256 === reference.sha256)
-          : hostRecords.get(recordKey(reference.profile, reference.record_id))?.sha256 === reference.sha256;
-        if (!matched || !Object.hasOwn(inventory, `objects/${reference.sha256}`)) {
-          throw new TypeError('Workspace record reference differs from catalog');
-        }
+      const page = [];
+      const summaries = index.catalog.records ?? [];
+      let skip = offset;
+      // Core publishes catalog entries in ascending revision order.
+      for (let i = summaries.length - 1; i >= 0 && page.length !== limit; i--) {
+        const summary = summaries[i];
+        if (summary.profile !== profile) continue;
+        if (skip > 0) { skip--; continue; }
+        page.push(readHostRecord(summary));
       }
-      return value;
+      return page;
     },
     resolve(runId) {
       const { view, subset, descriptors } = lookup(runId);

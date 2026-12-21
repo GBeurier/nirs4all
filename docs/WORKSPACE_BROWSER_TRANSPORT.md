@@ -63,8 +63,11 @@ and finite or unbounded cells. The corresponding `conformalPresentationJson`
 preserves the native presentation.
 
 Use `record(profile, recordId)` to read a verified host record or receive
-`null` if it is absent. Its `payload_json` preserves exact text. Choose a
-parser that preserves the number range required by the record's owner.
+`null` if it is absent. Use `records(profile, { offset, limit })` for a page
+of verified records from that profile, newest first. The offset defaults to
+zero and omitting the limit returns all remaining records. A page may be
+empty. Each `payload_json` preserves exact text. Choose a parser that
+preserves the number range required by the record's owner.
 
 ## Browser tuning packages on CPU
 

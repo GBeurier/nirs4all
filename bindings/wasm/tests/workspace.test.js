@@ -302,8 +302,17 @@ test('workspace reads exact opaque host records and verifies their catalog refer
   assert.deepEqual(linked.references.map(reference => reference.kind), ['run', 'record']);
   assert.equal(linked.references[0].run_id, index.catalog.runs[0].run_id);
   assert.equal(linked.references[1].record_id, recordId);
+  assert.deepEqual(snapshot.records(profile), [linked, base]);
+  assert.deepEqual(snapshot.records(profile, { offset: 1, limit: 1 }), [base]);
+  assert.deepEqual(snapshot.records(profile, { offset: 1 }), [base]);
+  assert.deepEqual(snapshot.records(profile, { limit: 0 }), []);
+  assert.deepEqual(snapshot.records(profile, { offset: Number.MAX_SAFE_INTEGER }), []);
+  assert.deepEqual(snapshot.records('example.other.v1'), []);
+  assert.throws(() => snapshot.records(profile, { offset: -1 }), /nonnegative safe integers/);
+  assert.throws(() => snapshot.records(profile, { limit: 1.5 }), /nonnegative safe integers/);
   snapshot.close();
   assert.throws(() => snapshot.record(profile, recordId), /closed/);
+  assert.throws(() => snapshot.records(profile), /closed/);
 
   const retired = structuredClone(index);
   const first = retired.catalog.runs.shift();
@@ -315,10 +324,12 @@ test('workspace reads exact opaque host records and verifies their catalog refer
   delete retired.files[objectPath(first.sha256)];
   const history = await openWorkspace(indexBytesFor(retired), compact);
   assert.deepEqual(history.record(profile, 'linked'), linked);
+  assert.deepEqual(history.records(profile), [linked, base]);
   assert.throws(() => history.resolve(first.run_id));
   retired.catalog.removed_runs[0].sha256 = 'f'.repeat(64);
   const unrelated = await openWorkspace(indexBytesFor(retired), compact);
   assert.throws(() => unrelated.record(profile, 'linked'), /reference differs from catalog/);
+  assert.throws(() => unrelated.records(profile, { limit: 1 }), /reference differs from catalog/);
 
   const changed = structuredClone(index);
   const summary = changed.catalog.records.find(record => record.record_id === 'linked');
@@ -326,6 +337,8 @@ test('workspace reads exact opaque host records and verifies their catalog refer
   summary.fingerprint = 'forged';
   const tampered = await openWorkspace(indexBytesFor(changed), members);
   assert.throws(() => tampered.record(profile, 'linked'), /object differs from catalog summary/);
+  assert.throws(() => tampered.records(profile), /object differs from catalog summary/);
+  assert.deepEqual(tampered.records(profile, { offset: 1 }), [base]);
   summary.fingerprint = body.fingerprint;
   body.references[0].sha256 = 'f'.repeat(64);
   summary.references[0].sha256 = body.references[0].sha256;
