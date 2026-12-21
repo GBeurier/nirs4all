@@ -211,9 +211,9 @@ mod pls_controller {
 
     use super::*;
     use dag_ml_core::runtime::{
-        ArtifactBackend, ArtifactRef, HandleKind, HandleRef, LineageRecord, NodeResult, NodeTask,
-        NumericViewData, NumericViewRequest, PredictionInputSpec, RuntimeController,
-        RuntimeDataProvider,
+        dense_stacking_matrix, stacking_deliveries, ArtifactBackend, ArtifactRef, HandleKind,
+        HandleRef, LineageRecord, NodeResult, NodeTask, NumericViewData, NumericViewRequest,
+        RuntimeController, RuntimeDataProvider, StackingDelivery,
     };
     use dag_ml_core::{
         ArtifactId, ControllerId, DagMlError, LineageId, Phase, PredictionBlock, PredictionLevel,
@@ -771,8 +771,6 @@ mod pls_controller {
         hydrated_n4mm_by_handle: Mutex<BTreeMap<u64, Vec<u8>>>,
     }
 
-    type RidgePredictionInputs<'a> = BTreeMap<String, &'a PredictionInputSpec>;
-
     struct RidgePredictionOutput {
         sample_ids: Vec<dag_ml_core::SampleId>,
         target_names: Vec<String>,
@@ -819,118 +817,6 @@ mod pls_controller {
                 ));
             }
             Ok(lambda)
-        }
-
-        fn feature_matrix(
-            specs: &BTreeMap<String, &PredictionInputSpec>,
-            sample_ids: &[dag_ml_core::SampleId],
-            expected_partition: PredictionPartition,
-            label: &str,
-        ) -> Result<dag_ml_core::runtime::NumericMatrix> {
-            if specs.len() < 2 {
-                return Err(DagMlError::RuntimeValidation(format!(
-                    "portable Methods Ridge {label} requires OOF predictions from at least two base producers"
-                )));
-            }
-            let mut cols = 0usize;
-            for (key, spec) in specs {
-                if spec.partition != expected_partition
-                    || spec.prediction_level != PredictionLevel::Sample
-                    || spec.sample_ids != sample_ids
-                    || spec.prediction_width == 0
-                    || spec.values.len() != sample_ids.len()
-                    || spec.values.iter().any(|row| {
-                        row.len() != spec.prediction_width
-                            || row.iter().any(|value| !value.is_finite())
-                    })
-                {
-                    return Err(DagMlError::RuntimeValidation(format!(
-                        "portable Methods Ridge {label} input `{key}` is not an exact finite sample-level prediction matrix for the scheduler scope"
-                    )));
-                }
-                cols = cols.checked_add(spec.prediction_width).ok_or_else(|| {
-                    DagMlError::RuntimeValidation(
-                        "portable Methods Ridge feature width overflows usize".to_string(),
-                    )
-                })?;
-            }
-            let capacity = sample_ids.len().checked_mul(cols).ok_or_else(|| {
-                DagMlError::RuntimeValidation(
-                    "portable Methods Ridge feature matrix size overflows usize".to_string(),
-                )
-            })?;
-            let mut values = Vec::with_capacity(capacity);
-            for row in 0..sample_ids.len() {
-                for spec in specs.values() {
-                    values.extend_from_slice(&spec.values[row]);
-                }
-            }
-            let matrix = dag_ml_core::runtime::NumericMatrix {
-                values,
-                rows: sample_ids.len(),
-                cols,
-            };
-            matrix.validate(&format!("Ridge {label} OOF"))?;
-            Ok(matrix)
-        }
-
-        fn split_prediction_inputs<'a>(
-            task: &'a NodeTask,
-            suffix: &str,
-            output_required: bool,
-        ) -> Result<(RidgePredictionInputs<'a>, RidgePredictionInputs<'a>)> {
-            let mut fit = BTreeMap::new();
-            let mut output = BTreeMap::new();
-            for (key, spec) in &task.prediction_inputs {
-                if let Some(base) = key.strip_suffix(suffix) {
-                    if base.is_empty() || output.insert(base.to_string(), spec).is_some() {
-                        return Err(DagMlError::RuntimeValidation(format!(
-                            "portable Methods Ridge received duplicate or malformed output OOF input `{key}`"
-                        )));
-                    }
-                // Node identifiers are colon-qualified (`model:base`), so a
-                // generic `contains(':')` check would reject every ordinary
-                // scheduler key. Only the exact delivery suffix is semantic.
-                } else if fit.insert(key.clone(), spec).is_some() {
-                    return Err(DagMlError::RuntimeValidation(format!(
-                        "portable Methods Ridge received unsupported prediction input `{key}`; expected base keys and `{suffix}` counterparts"
-                    )));
-                }
-            }
-            if fit.is_empty()
-                || (output_required
-                    && fit.keys().collect::<Vec<_>>() != output.keys().collect::<Vec<_>>())
-                || (!output.is_empty()
-                    && fit.keys().collect::<Vec<_>>() != output.keys().collect::<Vec<_>>())
-            {
-                return Err(DagMlError::RuntimeValidation(format!(
-                    "portable Methods Ridge requires base OOF inputs and, when present, exactly paired `{suffix}` prediction inputs"
-                )));
-            }
-            Ok((fit, output))
-        }
-
-        fn predict_only_inputs(task: &NodeTask) -> Result<RidgePredictionInputs<'_>> {
-            let mut inputs = BTreeMap::new();
-            for (key, spec) in &task.prediction_inputs {
-                let Some(base) = key.strip_suffix(":predict") else {
-                    return Err(DagMlError::RuntimeValidation(format!(
-                        "portable Methods Ridge PREDICT accepts only `:predict` OOF inputs, received `{key}`"
-                    )));
-                };
-                if base.is_empty() || inputs.insert(base.to_string(), spec).is_some() {
-                    return Err(DagMlError::RuntimeValidation(format!(
-                        "portable Methods Ridge PREDICT received duplicate or malformed OOF input `{key}`"
-                    )));
-                }
-            }
-            if inputs.len() < 2 {
-                return Err(DagMlError::RuntimeValidation(
-                    "portable Methods Ridge PREDICT requires at least two `:predict` OOF inputs"
-                        .to_string(),
-                ));
-            }
-            Ok(inputs)
         }
 
         fn fit(
@@ -1200,27 +1086,41 @@ mod pls_controller {
             provider.preflight_numeric_view(&request)?;
             let data = provider.numeric_view(&request)?;
             data.validate_for(&request)?;
+            let node = &task.node_plan.node_id;
+            let deliveries = stacking_deliveries(node, &task.phase, &task.prediction_inputs)?;
+            // Affine export binds each coefficient to the corresponding
+            // zero-padded base key. A projected/ordered layout or per-fold
+            // Test delivery needs a different controller contract.
+            if !task.stacking_features.is_empty()
+                || deliveries.contains_key(&StackingDelivery::Test)
+            {
+                return Err(DagMlError::RuntimeValidation(
+                    "portable Methods Ridge expects canonical dense features without FIT_CV test inputs"
+                        .into(),
+                ));
+            }
+            if deliveries.values().any(|inputs| inputs.len() < 2) {
+                return Err(DagMlError::RuntimeValidation(
+                    "portable Methods Ridge requires predictions from at least two base producers"
+                        .into(),
+                ));
+            }
+            use StackingDelivery::{Oof, Outer, Predict, Refit};
             match task.phase {
                 Phase::FitCv => {
-                    let (fit_specs, validation_specs) =
-                        Self::split_prediction_inputs(task, ":outer", true)?;
                     let prediction = data.prediction.as_ref().ok_or_else(|| {
                         DagMlError::RuntimeValidation(
                             "portable Methods Ridge FIT_CV requires a validation data view"
                                 .to_string(),
                         )
                     })?;
-                    let fit_features = Self::feature_matrix(
-                        &fit_specs,
-                        &data.fit.sample_ids,
-                        PredictionPartition::Validation,
-                        "inner FIT_CV",
-                    )?;
-                    let validation_features = Self::feature_matrix(
-                        &validation_specs,
+                    let fit_features =
+                        dense_stacking_matrix(node, Oof, &deliveries[&Oof], &data.fit.sample_ids)?;
+                    let validation_features = dense_stacking_matrix(
+                        node,
+                        Outer,
+                        &deliveries[&Outer],
                         &prediction.sample_ids,
-                        PredictionPartition::Validation,
-                        "outer FIT_CV",
                     )?;
                     let targets = data.fit.y.as_ref().ok_or_else(|| {
                         DagMlError::RuntimeValidation(
@@ -1248,49 +1148,35 @@ mod pls_controller {
                     )
                 }
                 Phase::Refit => {
-                    let (fit_specs, refit_specs) =
-                        Self::split_prediction_inputs(task, ":refit", false)?;
-                    let fit_features = Self::feature_matrix(
-                        &fit_specs,
-                        &data.fit.sample_ids,
-                        PredictionPartition::Validation,
-                        "REFIT",
-                    )?;
+                    let fit_features =
+                        dense_stacking_matrix(node, Oof, &deliveries[&Oof], &data.fit.sample_ids)?;
                     let targets = data.fit.y.as_ref().ok_or_else(|| {
                         DagMlError::RuntimeValidation(
                             "portable Methods Ridge REFIT requires targets".to_string(),
                         )
                     })?;
                     let (context, model) = Self::fit(task, &fit_features, targets)?;
-                    let (output_ids, values, partition) = if refit_specs.is_empty() {
-                        // A normal native full refit has no held-out test
-                        // cohort.  Reuse the OOF feature rows only to expose
-                        // the final model's training-universe output; they are
-                        // never delivered back into FIT_CV or as a test input.
-                        (
-                            data.fit.sample_ids.clone(),
-                            Self::predict(&context, &model, &fit_features)?,
-                            PredictionPartition::Final,
-                        )
-                    } else {
-                        let output_ids = refit_specs
-                            .values()
-                            .next()
-                            .expect("paired inputs checked")
-                            .sample_ids
-                            .clone();
-                        let refit_features = Self::feature_matrix(
-                            &refit_specs,
-                            &output_ids,
-                            PredictionPartition::Test,
-                            "REFIT output",
-                        )?;
-                        (
-                            output_ids,
-                            Self::predict(&context, &model, &refit_features)?,
-                            PredictionPartition::Test,
-                        )
-                    };
+                    let (output_ids, values, partition) =
+                        if let Some(refit) = deliveries.get(&Refit) {
+                            let output_ids =
+                                &refit.values().next().expect("nonempty delivery").sample_ids;
+                            let features = dense_stacking_matrix(node, Refit, refit, output_ids)?;
+                            (
+                                output_ids.clone(),
+                                Self::predict(&context, &model, &features)?,
+                                PredictionPartition::Test,
+                            )
+                        } else {
+                            // A normal native full refit has no held-out test
+                            // cohort.  Reuse the OOF feature rows only to expose
+                            // the final model's training-universe output; they are
+                            // never delivered back into FIT_CV or as a test input.
+                            (
+                                data.fit.sample_ids.clone(),
+                                Self::predict(&context, &model, &fit_features)?,
+                                PredictionPartition::Final,
+                            )
+                        };
                     let bytes = model.export_n4mm().map_err(|error| {
                         MethodsPlsController::native_error("ridge_export_n4mm", error)
                     })?;
@@ -1342,12 +1228,11 @@ mod pls_controller {
                     )
                 }
                 Phase::Predict => {
-                    let predict_specs = Self::predict_only_inputs(task)?;
-                    let features = Self::feature_matrix(
-                        &predict_specs,
+                    let features = dense_stacking_matrix(
+                        node,
+                        Predict,
+                        &deliveries[&Predict],
                         &data.fit.sample_ids,
-                        PredictionPartition::Final,
-                        "PREDICT",
                     )?;
                     let artifact = task.artifact_inputs.values().find(|artifact| artifact.controller_id == self.id).ok_or_else(|| DagMlError::RuntimeValidation("portable Methods Ridge PREDICT requires its retained N4MM artifact reference".to_string()))?;
                     let handle = task.input_handles.get(&dag_ml_core::runtime::refit_artifact_input_key(&artifact.artifact.id)).ok_or_else(|| DagMlError::RuntimeValidation("portable Methods Ridge PREDICT requires a hydrated N4MM runtime handle".to_string()))?;
@@ -1376,83 +1261,6 @@ mod pls_controller {
                     "portable Methods Ridge supports FIT_CV, REFIT, and PREDICT only".to_string(),
                 )),
             }
-        }
-    }
-
-    #[cfg(test)]
-    mod ridge_tests {
-        use std::collections::BTreeMap;
-
-        use super::*;
-
-        fn sample_ids() -> Vec<dag_ml_core::SampleId> {
-            vec![
-                dag_ml_core::SampleId::new("sample:1").unwrap(),
-                dag_ml_core::SampleId::new("sample:2").unwrap(),
-            ]
-        }
-
-        fn prediction(values: Vec<Vec<f64>>) -> PredictionInputSpec {
-            PredictionInputSpec {
-                producer_node: dag_ml_core::NodeId::new("model:base").unwrap(),
-                source_port: "oof".to_string(),
-                target_port: "oof".to_string(),
-                partition: PredictionPartition::Validation,
-                prediction_level: PredictionLevel::Sample,
-                fold_id: None,
-                fold_ids: Vec::new(),
-                unit_ids: Vec::new(),
-                sample_ids: sample_ids(),
-                values,
-                feature_validity_masks: None,
-                source_presence: None,
-                prediction_width: 1,
-                target_names: vec!["y".to_string()],
-            }
-        }
-
-        #[test]
-        fn ridge_features_are_stably_ordered_and_identity_aligned() {
-            let mut inputs = BTreeMap::new();
-            // BTreeMap ordering, rather than host insertion ordering, is part
-            // of the portable N4MM coefficient contract.
-            inputs.insert(
-                "model:z.oof".to_string(),
-                prediction(vec![vec![30.0], vec![40.0]]),
-            );
-            inputs.insert(
-                "model:a.oof".to_string(),
-                prediction(vec![vec![10.0], vec![20.0]]),
-            );
-
-            let refs = inputs
-                .iter()
-                .map(|(key, spec)| (key.clone(), spec))
-                .collect();
-            let matrix = MethodsRidgeController::feature_matrix(
-                &refs,
-                &sample_ids(),
-                PredictionPartition::Validation,
-                "test",
-            )
-            .unwrap();
-            assert_eq!(matrix.rows, 2);
-            assert_eq!(matrix.cols, 2);
-            assert_eq!(matrix.values, vec![10.0, 30.0, 20.0, 40.0]);
-
-            let mut misaligned = inputs["model:a.oof"].clone();
-            misaligned.sample_ids.reverse();
-            let refs = BTreeMap::from([
-                ("model:a.oof".to_string(), &misaligned),
-                ("model:z.oof".to_string(), &inputs["model:z.oof"]),
-            ]);
-            assert!(MethodsRidgeController::feature_matrix(
-                &refs,
-                &sample_ids(),
-                PredictionPartition::Validation,
-                "test",
-            )
-            .is_err());
         }
     }
 }
