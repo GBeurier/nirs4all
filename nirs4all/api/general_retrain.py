@@ -15,7 +15,9 @@ from nirs4all.pipeline.dagml.host_container import N4aSource, open_n4a_source
 from nirs4all.pipeline.dagml.rt import RtError
 
 
-def captured_training_spec(source: Any, *, mode: str = "full", new_model: Any = None, opened_source: N4aSource | None = None) -> tuple[list[Any], dict[str, Any]] | None:
+def captured_training_spec(
+    source: Any, *, mode: str = "full", new_model: Any = None, opened_source: N4aSource | None = None, trust_host_state: bool = False,
+) -> tuple[list[Any], dict[str, Any]] | None:
     """Select a recorded host winner before execution, without a retry fallback.
 
     Existing bundles with a training specification retain their published
@@ -24,21 +26,38 @@ def captured_training_spec(source: Any, *, mode: str = "full", new_model: Any = 
     """
     from nirs4all.pipeline.dagml.general_archive import general_archive_manifest, load_general_archive
     from nirs4all.pipeline.dagml.general_workspace import load_general_workspace_chain
+    from nirs4all.pipeline.dagml.host_workspace import verified_host_refit, workspace_selection
 
+    if trust_host_state and not workspace_selection(source):
+        raise ValueError("trust_host_state requires a Python workspace selection")
     if isinstance(source, dict):
         workspace, chain_id = source.get("workspace_path"), source.get("chain_id")
-        if not isinstance(workspace, (str, Path)) or not isinstance(chain_id, str) or not chain_id:
-            return None
-        loaded = load_general_workspace_chain(workspace, chain_id)
-        if loaded is None:
-            return None
-        estimator = loaded["artifact"]["estimator"]
-        target_transform = loaded["artifact"].get("y_transform")
-        identity = {
-            "source_kind": "workspace_chain", "source_chain_id": chain_id,
-            "source_artifact_fingerprint": loaded["metadata"]["artifact_fingerprint"],
-            "source_integrity_verified": loaded["metadata"]["artifact_integrity_verified"],
-        }
+        if workspace_selection(source):
+            if not isinstance(workspace, (str, Path)) or not isinstance(chain_id, str) or not chain_id:
+                raise ValueError("Selected prediction has no retained workspace REFIT")
+            if trust_host_state is not True:
+                raise ValueError("Retraining a Python workspace selection requires trust_host_state=True")
+            with verified_host_refit(Path(workspace), chain_id, source) as archive:
+                loaded = load_general_archive(archive)
+            estimator, target_transform = _training_components(loaded, mode)
+            identity = {
+                "source_kind": "workspace_chain", "source_chain_id": chain_id,
+                "source_artifact_fingerprint": loaded["archive_fingerprint"],
+                "source_integrity_verified": loaded["artifact_integrity_verified"],
+            }
+        else:
+            if not isinstance(workspace, (str, Path)) or not isinstance(chain_id, str) or not chain_id:
+                return None
+            chain = load_general_workspace_chain(workspace, chain_id)
+            if chain is None:
+                return None
+            estimator = chain["artifact"]["estimator"]
+            target_transform = chain["artifact"].get("y_transform")
+            identity = {
+                "source_kind": "workspace_chain", "source_chain_id": chain_id,
+                "source_artifact_fingerprint": chain["metadata"]["artifact_fingerprint"],
+                "source_integrity_verified": chain["metadata"]["artifact_integrity_verified"],
+            }
     elif isinstance(source, (str, Path)):
         path = Path(source)
         with open_n4a_source(path) if opened_source is None else nullcontext(opened_source) as opened:
@@ -52,12 +71,7 @@ def captured_training_spec(source: Any, *, mode: str = "full", new_model: Any = 
             if mode == "full" and not transfer_source and "train_pipeline.json" in opened.require_host().namelist():
                 return None
             loaded = load_general_archive(path, source=opened)
-        from .result import _DagmlExportedModel
-
-        wrapper = loaded["artifact"]["estimator"]
-        if not isinstance(wrapper, _DagmlExportedModel):
-            raise _unsupported("retrain requires a captured trainable estimator, not a prediction-only fusion wrapper", mode)
-        estimator, target_transform = wrapper.estimator, wrapper.y_transform
+        estimator, target_transform = _training_components(loaded, mode)
         identity = {
             "source_kind": "n4a_bundle", "source_bundle": path.name,
             "source_bundle_sha256": loaded["archive_fingerprint"].removeprefix("sha256:"),
@@ -101,6 +115,15 @@ def captured_training_spec(source: Any, *, mode: str = "full", new_model: Any = 
         **identity, "training_contract": "captured_estimator_parameters.v1",
         "learned_state_reused": False, "parameter_search_repeated": False,
     }
+
+
+def _training_components(loaded: dict[str, Any], mode: str) -> tuple[Any, Any]:
+    from .result import _DagmlExportedModel
+
+    wrapper = loaded["artifact"]["estimator"]
+    if not isinstance(wrapper, _DagmlExportedModel):
+        raise _unsupported("retrain requires a captured trainable estimator, not a prediction-only fusion wrapper", mode)
+    return wrapper.estimator, wrapper.y_transform
 
 
 def _estimator_ids(estimator: Any) -> set[int]:

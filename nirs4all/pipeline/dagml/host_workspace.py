@@ -6,6 +6,8 @@ import hashlib
 import json
 import sys
 import tempfile
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -137,6 +139,12 @@ def _terminal(result: RunResult) -> tuple[dict[str, Any], dict[str, Any] | None]
     return terminal, replay
 
 
+def _entry_identity(experiment: Path, refit: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Capture the same immutable experiment reference that Core verifies on import."""
+    raw = (experiment / "experiment.json").read_bytes()
+    return {"sha256": hashlib.sha256(raw).hexdigest(), "winner_variant_id": json.loads(raw)["winner_variant_id"], "host_refit": refit}
+
+
 def publish_report(path: Path, measured: dict[str, Any], result: RunResult) -> None:
     """Keep the original score and prediction evidence without serializing Python state."""
     from nirs4all_core import native_workspace
@@ -150,13 +158,14 @@ def publish_report(path: Path, measured: dict[str, Any], result: RunResult) -> N
         with tempfile.TemporaryDirectory(prefix="n4a-report-") as directory:
             experiment = Path(directory) / "experiment"
             run_id = write_workspace_experiment(result, experiment)
+            entry = _entry_identity(experiment)
             check_cancellation()
             receipt = native_workspace(path, "import_experiment", expected_workspace_id=measured["workspace_id"], artifact=str(experiment))
     except DagRunCancelled:
         raise
     except (RuntimeError, ValueError, OSError, TypeError, KeyError) as exc:
         raise NativeWorkspacePublicationError(str(exc), result) from exc
-    _attach_receipt(result, path, run_id, receipt)
+    _attach_receipt(result, path, run_id, receipt, entry)
 
 
 def publish(path: Path, measured: dict[str, Any], result: RunResult) -> None:
@@ -185,6 +194,7 @@ def publish(path: Path, measured: dict[str, Any], result: RunResult) -> None:
             }
             experiment = root / "experiment"
             run_id = write_workspace_experiment(result, experiment, descriptor, replay=replay)
+            entry = _entry_identity(experiment, descriptor)
             _check_archive(archive, run_id, artifact["artifact_id"], replay=replay)
             archive.rename(experiment / "host_state")
             current = native_workspace(path, "runtime_inventory", installation=installation(), read_only=True)
@@ -201,37 +211,73 @@ def publish(path: Path, measured: dict[str, Any], result: RunResult) -> None:
         if isinstance(exc, DagRunCancelled):
             raise
         raise NativeWorkspacePublicationError(str(exc), result) from exc
-    _attach_receipt(result, path, run_id, receipt)
+    _attach_receipt(result, path, run_id, receipt, entry)
 
 
-def _attach_receipt(result: RunResult, path: Path, run_id: str, receipt: dict[str, Any]) -> None:
+def _attach_receipt(result: RunResult, path: Path, run_id: str, receipt: dict[str, Any], entry: dict[str, Any]) -> None:
     for metadata in result.per_dataset.values():
         metadata.update(run_id=run_id, workspace_path=str(path), workspace_id=receipt["workspace_id"],
                         workspace_revision=receipt["revision"], workspace_schema=receipt["schema"])
+    locator = {"workspace_id": receipt["workspace_id"], "run_id": run_id, "sha256": entry["sha256"]}
+    for row in result.predictions._buffer:
+        metadata = row["result_metadata"]
+        row["workspace_path"] = str(path)
+        metadata["workspace_run"] = dict(locator)
+        if _is_retained_projection(entry, metadata["dagml_projection"]):
+            row["chain_id"] = run_id
 
 
-def predict_host_refit(path: Path, run_id: str, data: Any) -> PredictResult:
-    """Replay only after the caller has explicitly trusted this project's Python state."""
+def _is_retained_projection(entry: dict[str, Any], projection: dict[str, Any]) -> bool:
+    refit = entry.get("host_refit")
+    if not refit or projection.get("role") != "refit" or projection.get("variant_id") != entry["winner_variant_id"]:
+        return False
+    sources = projection.get("score_provenance") or {}
+    return any(sources.get(partition, {}).get("producer_node") == refit["requirement"]["node"] for partition in ("train", "test"))
+
+
+def workspace_selection(source: Any) -> bool:
+    """Identify a Core-backed SDK selection without granting permission to load it."""
+    return isinstance(source, dict) and "workspace_run" in (source.get("result_metadata") or {})
+
+
+@contextmanager
+def verified_host_refit(path: Path, run_id: str, selection: dict[str, Any] | None = None) -> Iterator[Path]:
+    """Expose the inert, installation-bound archive for the duration of a trusted call."""
     from nirs4all_core import native_workspace, open_experiment
 
-    from nirs4all import __version__, predict
+    from nirs4all import __version__
 
     from .node_runner import _artifact_id
 
     checked = native_workspace(path, "verify_installations", read_only=True, run_id=run_id, installations=[installation()])
     with tempfile.TemporaryDirectory(prefix="n4a-host-replay-") as directory:
         root = Path(directory) / "experiment"
-        receipt = native_workspace(path, "export_run", read_only=True, expected_revision=checked["revision"], run_id=run_id, destination=str(root))
+        receipt = native_workspace(path, "export_run", read_only=True, expected_workspace_id=checked["workspace_id"],
+                                   expected_revision=checked["revision"], run_id=run_id, destination=str(root))
         entry = receipt["result"]
         refit = entry.get("host_refit") or {}
         if receipt["workspace_id"] != checked["workspace_id"] or entry["sha256"] != checked["result"]["package_sha256"]:
             raise ValueError("Workspace experiment changed after installation verification")
         if refit.get("codec") != _CODEC or refit.get("controller_version") != __version__:
             raise ValueError("Unsupported Python host REFIT codec or SDK version")
+        if selection is not None:
+            metadata = selection["result_metadata"]
+            locator = {"workspace_id": receipt["workspace_id"], "run_id": run_id, "sha256": entry["sha256"]}
+            if (metadata["workspace_run"] != locator or selection.get("chain_id") != run_id
+                    or not _is_retained_projection(entry, metadata.get("dagml_projection") or {})):
+                raise ValueError("Selected prediction does not identify this retained workspace REFIT")
         experiment = open_experiment(root)
         if experiment.view["manifest"]["host_refit"] != refit:
             raise ValueError("Workspace experiment host REFIT descriptor mismatch")
         archive = root / "host_state"
         _check_archive(archive, run_id, _artifact_id(refit["requirement"]["node"], entry["winner_variant_id"]),
                        replay=experiment.view["manifest"].get("stacking_replay"))
+        yield archive
+
+
+def predict_host_refit(path: Path, run_id: str, data: Any, *, selection: dict[str, Any] | None = None) -> PredictResult:
+    """Replay only after the caller has explicitly trusted this project's Python state."""
+    from nirs4all import predict
+
+    with verified_host_refit(path, run_id, selection) as archive:
         return predict(model=archive, data=data, engine="dag-ml")

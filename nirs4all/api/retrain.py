@@ -181,6 +181,7 @@ def _native_full_retrain(
     opened_source: N4aSource | None = None,
 ) -> RunResult:
     """Train a concrete spec or captured winner through real DAG-ML."""
+    trust_host_state = options.pop("trust_host_state", False)
     unknown = sorted(set(options) - _NATIVE_FULL_OPTIONS)
     if unknown:
         raise _native_retrain_request_error(
@@ -203,7 +204,7 @@ def _native_full_retrain(
 
     from .general_retrain import captured_training_spec
 
-    captured = captured_training_spec(source, mode=mode, new_model=new_model, opened_source=opened_source)
+    captured = captured_training_spec(source, mode=mode, new_model=new_model, opened_source=opened_source, trust_host_state=trust_host_state)
     if captured is not None:
         steps, lineage = captured
     else:
@@ -313,6 +314,8 @@ def retrain(
             controls ``engine``, ``plugin``, and ``allow_fallback``. Transfer
             through the bounded Python-library adapter requires
             ``plugin="nirs4all-python-library"`` explicitly.
+            Pass ``trust_host_state=True`` only for a trusted Python workspace
+            selection. Loading its fitted state can execute Python code.
             - learning_rate: Learning rate for fine-tuning
             - freeze_layers: List of layers to freeze during fine-tuning
             - step_modes: Per-step mode overrides (advanced)

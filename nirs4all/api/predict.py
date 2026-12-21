@@ -141,7 +141,8 @@ def predict(
             Mutually exclusive with ``model``.
 
         trust_host_state: Explicitly allow Python code execution from a trusted native
-            project's fitted host archive. Requires chain_id and workspace_path.
+            project's fitted host archive. Requires a retained result dictionary
+            or a chain_id and workspace_path.
 
         workspace_path: Workspace root directory.  Required when using
             ``chain_id`` outside a session.  Ignored when a ``session``
@@ -259,6 +260,18 @@ def predict(
         else:
             data = {"X": data, "sample_ids": explicit_sample_ids}
 
+    selection = None
+    if isinstance(model, dict):
+        from nirs4all.pipeline.dagml.host_workspace import workspace_selection
+
+        if workspace_selection(model):
+            selection = model
+            chain_id = model.get("chain_id")
+            workspace_path = workspace_path or model.get("workspace_path")
+            if not chain_id:
+                raise ValueError("Selected prediction has no retained workspace REFIT")
+            if trust_host_state is not True:
+                raise ValueError("Replaying a Python workspace selection requires trust_host_state=True")
     if trust_host_state:
         if trust_host_state is not True or not chain_id or workspace_path is None or session is not None:
             raise ValueError("Trusted host replay requires an explicit chain_id and workspace_path without a session")
@@ -268,7 +281,7 @@ def predict(
             raise ValueError("Native project host replay supports only the final prediction")
         from nirs4all.pipeline.dagml.host_workspace import predict_host_refit
 
-        return predict_host_refit(Path(workspace_path), chain_id, data)
+        return predict_host_refit(Path(workspace_path), chain_id, data, selection=selection)
     if chain_id and workspace_path is not None and (Path(workspace_path) / "catalog.sqlite").exists():
         from nirs4all.workspace.compat import NATIVE_WORKSPACE_FORMAT, inspect_workspace_format
 
