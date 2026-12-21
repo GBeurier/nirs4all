@@ -496,6 +496,7 @@ tests/integration/parity/test_residual_target_preprocessing.py
 tests/integration/parity/test_rt_goldens.py::test_rt_error_wire_goldens_match_fixtures
 tests/integration/parity/test_rt_goldens.py::test_rt_result_success_matches_fixture
 tests/integration/parity/test_rt_goldens.py::test_runtime_goldens_validate_against_current_schemas
+tests/integration/parity/test_stacking_fitted_reductions.py
 tests/integration/parity/test_step_na_policy.py
 tests/integration/parity/test_workspace_chain_snapshot.py
 tests/integration/pipeline/test_exclude_migration.py::TestExcludeBasicFunctionality
