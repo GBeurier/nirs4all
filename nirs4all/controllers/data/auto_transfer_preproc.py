@@ -224,8 +224,14 @@ class AutoTransferPreprocessingController(OperatorController):
             "preprocessing_spec": None,
         }
 
-        # Merge with defaults
         result = {**defaults, **config}
+        from nirs4all.analysis.presets import PRESETS
+
+        # Match the selector's precedence: a named preset supplies its
+        # declared stage flags; preset=None uses explicit stage settings.
+        preset = PRESETS.get(result["preset"], {})
+        if result["source_partition"] != "train" and preset.get("run_stage4", result["run_stage4"]):
+            raise ValueError("AutoTransfer cannot use test targets for supervised selection")
         return result
 
     def _execute_train_mode(
@@ -484,8 +490,8 @@ class AutoTransferPreprocessingController(OperatorController):
             n_samples = X.shape[0]
             X = X.reshape(n_samples, -1)
 
-        # Get y data
-        y = dataset.y(selector)
+        # Unlabeled target-domain features are available to selection.
+        y = dataset.y(selector) if partition == "train" else None
         if y is not None:
             y = np.asarray(y)
             if y.ndim > 1:

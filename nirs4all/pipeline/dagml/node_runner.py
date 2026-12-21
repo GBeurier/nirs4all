@@ -1243,27 +1243,34 @@ def _run_fitted_transform_node(
     preceding = cast(_FittedXChain | None, _fitted_input_chain(task, model_store))
     if preceding is None and any(key.startswith("transform:") for key in task.get("input_handles", {})):
         raise ValueError("fitted transform node is missing its predecessor data-edge artifact")
-    target_ids = resolver.target_sample_ids(ids)
-    y_fit = np.asarray(resolver.resolve_targets(target_ids)["values"])
-    if y_fit.ndim > 1:
-        y_fit = y_fit[:, 0]
-    node_id = task["node_plan"]["node_id"]
-    current_axes = preceding.feature_axes if preceding is not None else _feature_axes(task)
-
-    def partitioned_views(x_fit: Any) -> dict[str, tuple[Any, np.ndarray | None]]:
-        if not metadata.get("nirs4all_auto_transfer_preproc"):
-            raise ValueError("partition-aware transform requires declared source and target views")
+    transfer_masks: dict[str, np.ndarray] = {}
+    target_rows = ids
+    if metadata.get("nirs4all_auto_transfer_preproc"):
         dataset = resolver._dataset  # noqa: SLF001 -- host provider maps native sample IDs to partitions
         identity = resolver._identity  # noqa: SLF001 -- host wire identity
-        views: dict[str, tuple[Any, np.ndarray | None]] = {}
         for partition in ("train", "test"):
             partition_ids = {
                 identity.to_wire(sample)
                 for sample in dataset.index_column("sample", {"partition": partition})
             }
-            mask = np.asarray([sample_id in partition_ids for sample_id in ids], dtype=bool)
+            transfer_masks[partition] = np.asarray([sample_id in partition_ids for sample_id in ids], dtype=bool)
+        target_rows = [sample_id for sample_id, training in zip(ids, transfer_masks["train"], strict=True) if training]
+    y_fit = None
+    if target_rows:
+        target_ids = resolver.target_sample_ids(target_rows)
+        y_fit = np.asarray(resolver.resolve_targets(target_ids)["values"])
+        if y_fit.ndim > 1:
+            y_fit = y_fit[:, 0]
+    node_id = task["node_plan"]["node_id"]
+    current_axes = preceding.feature_axes if preceding is not None else _feature_axes(task)
+
+    def partitioned_views(x_fit: Any) -> dict[str, tuple[Any, np.ndarray | None]]:
+        if not transfer_masks:
+            raise ValueError("partition-aware transform requires declared source and target views")
+        views: dict[str, tuple[Any, np.ndarray | None]] = {}
+        for partition, mask in transfer_masks.items():
             selected = x_fit.take_rows(mask) if hasattr(x_fit, "take_rows") else x_fit[mask]
-            views[partition] = (selected, y_fit[mask] if np.any(mask) else None)
+            views[partition] = (selected, y_fit if partition == "train" else None)
         return views
 
     def fit_transformer(transformer: Any, x_fit: Any) -> None:

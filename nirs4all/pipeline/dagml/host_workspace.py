@@ -90,7 +90,7 @@ def check_host_pipeline(pipeline: Any) -> set[str]:
 
     def check_component(step: Any, *, model: bool = False) -> None:
         if not model and isinstance(step, dict) and "auto_transfer_preproc" in step:
-            from nirs4all.analysis.presets import PRESETS
+            from nirs4all.controllers.data.auto_transfer_preproc import AutoTransferPreprocessingController
 
             requested = step["auto_transfer_preproc"]
             config = {} if requested is None else requested
@@ -110,9 +110,10 @@ def check_host_pipeline(pipeline: Any) -> set[str]:
                 elif type(value) not in (type(None), str, bool, int, float):
                     raise ValueError(refusal)
             _step_to_dsl(step)
-            preset = PRESETS.get(config.get("preset", "fast"), {})
-            if config.get("source_partition", "train") == "test" and preset.get("run_stage4", config.get("run_stage4")):
-                raise ValueError("Native workspace measured AutoTransfer cannot use test targets for supervised selection")
+            try:
+                AutoTransferPreprocessingController()._parse_config(config)  # noqa: SLF001 -- shared selection admission
+            except ValueError as exc:
+                raise ValueError(f"Native workspace measured {exc}") from exc
             providers.add("sdk-auto-transfer")
             return
         if not model and isinstance(step, dict) and "preprocessing" in step and "fit_on_all" in step:

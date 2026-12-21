@@ -70,12 +70,18 @@ class DagMLAutoTransferPreprocessor(TransformerMixin, BaseEstimator):
 
         controller = AutoTransferPreprocessingController()
         config = controller._parse_config(self.config)  # noqa: SLF001 -- one shared config contract with legacy
-        source = views.get(config["source_partition"])
-        target = views.get(config["target_partition"])
+        source_partition = config["source_partition"]
+        target_partition = config["target_partition"]
+        source = views.get(source_partition)
+        target = views.get(target_partition)
         if source is None or target is None or len(source[0]) == 0 or len(target[0]) == 0:
             raise ValueError("auto_transfer_preproc requires nonempty source and target partitions")
         selector = TransferPreprocessingSelector(**controller._build_selector_kwargs(config))  # noqa: SLF001
-        results = selector.fit(source[0], target[0], source[1], target[1])
+        results = selector.fit(
+            source[0], target[0],
+            source[1] if source_partition == "train" else None,
+            target[1] if target_partition == "train" else None,
+        )
         self.recommendation_: dict[str, Any] = {
             "pipeline_spec": results.to_pipeline_spec(
                 top_k=config["top_k"], use_augmentation=config["use_augmentation"], resolve_transforms=config["apply_recommendation"],
