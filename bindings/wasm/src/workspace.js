@@ -1,87 +1,241 @@
-// Exact SDK snapshot transport with native experiment semantic gates.
+// Exact native snapshot inventory with native experiment semantic gates.
 import { experimentMemberPaths, openExperiment } from './result-view.js';
 import { loadArchiveV2Native } from './archive-v2.js';
 
 const decoder = new TextDecoder('utf-8', { fatal: true });
-function member(name) {
-  if (typeof name !== 'string' || !name || /[\\:]/u.test(name) || name.startsWith('/')
-      || name.split('/').some(part => ['', '.', '..'].includes(part))) throw new TypeError('Invalid workspace member path');
+const digestPattern = /^[a-f0-9]{64}$/u;
+
+function isObject(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
-/** Open exact SDK SQLite/Parquet bytes and native experiments without a DB decoder.
- * The SDK gateway validates relational/Parquet consistency before exporting.
- * Here each native prediction/model closes independently through DAG's gate.
- */
+function isDigest(value) {
+  return typeof value === 'string' && value.length === 64 && digestPattern.test(value);
+}
+
+function isPortableExperiment(record) {
+  return record.profile === 'nirs4all.experiment.v1' && !Object.hasOwn(record, 'host_refit');
+}
+
+async function openSnapshotExperiment(record, inventory) {
+  if (!isObject(record.members) || !Object.hasOwn(record.members, 'experiment.json')
+      || record.members['experiment.json']?.sha256 !== record.sha256) {
+    throw new TypeError('Invalid workspace experiment inventory');
+  }
+  const subset = Object.create(null);
+  const descriptors = Object.create(null);
+  for (const [name, reference] of Object.entries(record.members)) {
+    const digest = reference?.sha256;
+    if (!isDigest(digest) || !Object.hasOwn(inventory, `objects/${digest}`)) {
+      throw new TypeError(`Invalid workspace experiment member reference: ${name}`);
+    }
+    const bytes = inventory[`objects/${digest}`];
+    subset[name] = bytes;
+    descriptors[name] = Object.freeze({ sha256: digest, byteLength: bytes.byteLength });
+  }
+  const view = await openExperiment(subset['experiment.json'], subset);
+  const paths = experimentMemberPaths(view);
+  if (paths.length !== Object.keys(subset).length || paths.some(name => !Object.hasOwn(subset, name))) {
+    throw new TypeError('Invalid workspace experiment inventory');
+  }
+  if (view.runId !== record.run_id || view.winnerVariantId !== record.winner_variant_id
+      || view.modelPredictionClosure !== record.model_retained) {
+    throw new TypeError('Workspace catalog run differs from experiment');
+  }
+  return { view, subset, descriptors: Object.freeze({ ...descriptors }) };
+}
+
+const recordKey = (profile, recordId) => JSON.stringify([profile, recordId]);
+
+function recordReferenceKey(reference) {
+  if (!isObject(reference) || !isDigest(reference.sha256)) throw new TypeError('Invalid workspace record reference');
+  if (reference.kind === 'run' && typeof reference.run_id === 'string' && reference.run_id
+      && Object.keys(reference).length === 3) {
+    return JSON.stringify(['run', reference.run_id, reference.sha256]);
+  }
+  if (reference.kind === 'record' && typeof reference.profile === 'string' && reference.profile
+      && typeof reference.record_id === 'string' && reference.record_id && Object.keys(reference).length === 4) {
+    return JSON.stringify(['record', reference.profile, reference.record_id, reference.sha256]);
+  }
+  throw new TypeError('Invalid workspace record reference');
+}
+
+/** Open exact bytes from a native workspace snapshot with no SQLite decoder. */
 export async function openWorkspace(indexBytes, members) {
   if (!(indexBytes instanceof Uint8Array)) throw new TypeError('Workspace index requires bytes');
-  if (indexBytes.length > 1024 * 1024) throw new RangeError('Workspace index exceeds limits');
   const retainedIndex = new Uint8Array(indexBytes);
   const index = JSON.parse(decoder.decode(retainedIndex));
-  if (index.schema !== 'nirs4all.workspace.v1' || !Number.isInteger(index.sdk_schema_version)
-      || !index.runs || !index.files || !Object.hasOwn(index.files, 'store.sqlite')) throw new TypeError('Unsupported SDK workspace snapshot');
-  const native = await loadArchiveV2Native();
-  let total = 0;
+  if (!isObject(index) || index.schema !== 'nirs4all.native-snapshot.v1'
+      || typeof index.workspace_id !== 'string' || !index.workspace_id
+      || typeof index.project_id !== 'string' || !index.project_id
+      || !Number.isSafeInteger(index.revision) || index.revision < 0
+      || !isObject(index.catalog) || !Array.isArray(index.catalog.runs)
+      || (Object.hasOwn(index.catalog, 'experiment_variants') && !Array.isArray(index.catalog.experiment_variants))
+      || (Object.hasOwn(index.catalog, 'removed_runs') && !Array.isArray(index.catalog.removed_runs))
+      || (Object.hasOwn(index.catalog, 'records') && !Array.isArray(index.catalog.records))
+      || !isObject(index.files) || !Object.hasOwn(index.files, 'catalog.sqlite')) {
+    throw new TypeError('Unsupported native workspace snapshot');
+  }
+
+  const files = Object.entries(index.files);
+  if (!isObject(members) || Object.keys(members).some(name => !Object.hasOwn(index.files, name))) {
+    throw new TypeError('Workspace inventory includes unlisted members');
+  }
   const inventory = Object.create(null);
-  Object.keys(index.files).forEach(member);
-  if (!members || Object.keys(members).length !== Object.keys(index.files).length
-      || Object.keys(members).some(name => !Object.hasOwn(index.files, name))) throw new TypeError('Workspace inventory includes unlisted members');
-  if (Object.keys(index.files).length > 4096) throw new RangeError('Workspace inventory exceeds limits');
-  for (const [path, digest] of Object.entries(index.files)) {
-    member(path);
-    if (/-wal$|-shm$/u.test(path)) throw new TypeError("Workspace inventory contains an active SQLite journal");
-    const value = members[path];
-    if (!(value instanceof Uint8Array) || native.sha256_bytes(value) !== digest) throw new TypeError('Workspace member integrity mismatch');
-    total += value.length;
-    if (total > 1024 * 1024 * 1024) throw new RangeError('Workspace inventory exceeds limits');
-    inventory[path] = new Uint8Array(value);
+  for (const [path, digest] of files) {
+    if (path !== 'catalog.sqlite' && !/^objects\/[a-f0-9]{64}$/u.test(path)) {
+      throw new TypeError('Invalid workspace member path');
+    }
+    if (!isDigest(digest)
+        || (path !== 'catalog.sqlite' && path !== `objects/${digest}`)) {
+      throw new TypeError('Invalid workspace member digest');
+    }
+    if (!Object.hasOwn(members, path) || !(members[path] instanceof Uint8Array)) {
+      throw new TypeError(`Missing workspace member bytes: ${path}`);
+    }
+    // Hash retained bytes, including when a host mutates its buffers during
+    // asynchronous WASM initialization.
+    inventory[path] = new Uint8Array(members[path]);
   }
-  if (total > 1024 * 1024 * 1024 || Object.keys(index.files).length > 4096) throw new RangeError('Workspace inventory exceeds limits');
+  const native = await loadArchiveV2Native();
+  for (const [path, digest] of files) {
+    if (native.sha256_bytes(inventory[path]) !== digest) throw new TypeError(`Workspace member integrity mismatch: ${path}`);
+  }
+
+  const records = new Map();
+  for (const record of index.catalog.runs) {
+    if (!isObject(record) || typeof record.run_id !== 'string' || !record.run_id
+        || typeof record.profile !== 'string' || !record.profile) throw new TypeError('Invalid workspace run record');
+    if (records.has(record.run_id)) throw new TypeError(`Ambiguous workspace run: ${record.run_id}`);
+    records.set(record.run_id, record);
+  }
+  const variants = new Map();
+  for (const variant of index.catalog.experiment_variants ?? []) {
+    const primary = isObject(variant) && records.get(variant.run_id);
+    if (!primary || !isPortableExperiment(primary) || !isPortableExperiment(variant)) {
+      throw new TypeError('Invalid workspace experiment variant');
+    }
+    if (variants.has(variant.run_id)) throw new TypeError(`Ambiguous workspace experiment: ${variant.run_id}`);
+    variants.set(variant.run_id, variant);
+  }
+
+  const unavailable = new Map();
   const experiments = new Map();
-  for (const [run, record] of Object.entries(index.runs)) {
-    member(record.path);
-    const prefix = record.path + '/';
-    const subset = Object.fromEntries(Object.entries(index.files).filter(([path]) => path.startsWith(prefix))
-      .map(([path]) => [path.slice(prefix.length), inventory[path]]));
-    const experiment = await openExperiment(subset['experiment.json'], subset);
-    if (experiment.runId !== run || typeof record.sdk_run_id !== 'string') throw new TypeError('Workspace native run differs from experiment');
-    experiments.set(run, experiment);
+  for (const [runId, record] of records) {
+    if (!isPortableExperiment(record)) {
+      unavailable.set(runId, `Unsupported workspace experiment profile for run: ${runId}`);
+      continue;
+    }
+    const primary = await openSnapshotExperiment(record, inventory);
+    const variant = variants.get(runId);
+    if (!variant) {
+      experiments.set(runId, primary);
+      continue;
+    }
+    const alternate = await openSnapshotExperiment(variant, inventory);
+    if (primary.view.modelPredictionClosure === alternate.view.modelPredictionClosure) {
+      throw new TypeError(`Ambiguous workspace experiment: ${runId}`);
+    }
+    const [withModel, withoutModel] = primary.view.modelPredictionClosure ? [primary, alternate] : [alternate, primary];
+    const sameResults = experimentMemberPaths(withoutModel.view).every(name =>
+      name === 'experiment.json' || withoutModel.subset[name] === withModel.subset[name]);
+    if (withModel.view.runId !== withoutModel.view.runId
+        || withModel.view.winnerVariantId !== withoutModel.view.winnerVariantId || !sameResults) {
+      throw new TypeError(`Complementary workspace experiments disagree: ${runId}`);
+    }
+    experiments.set(runId, withModel);
   }
-  // Snapshot all retained bytes; later mutation of the supplied buffers cannot
-  // change an already-validated session's export or predictions.
+
+  const removed = new Map();
+  for (const receipt of index.catalog.removed_runs ?? []) {
+    if (!isObject(receipt) || typeof receipt.run_id !== 'string' || !receipt.run_id
+        || records.has(receipt.run_id) || removed.has(receipt.run_id)
+        || !Number.isSafeInteger(receipt.removed_revision) || receipt.removed_revision < 1
+        || receipt.removed_revision > index.revision || !isDigest(receipt.sha256)
+        || (Object.hasOwn(receipt, 'variant_sha256') && !isDigest(receipt.variant_sha256))) {
+      throw new TypeError('Invalid workspace removal receipt');
+    }
+    removed.set(receipt.run_id, receipt);
+  }
+  const hostRecords = new Map();
+  for (const summary of index.catalog.records ?? []) {
+    if (!isObject(summary) || typeof summary.profile !== 'string' || !summary.profile
+        || typeof summary.record_id !== 'string' || !summary.record_id) {
+      throw new TypeError('Invalid workspace record summary');
+    }
+    const key = recordKey(summary.profile, summary.record_id);
+    if (hostRecords.has(key)) throw new TypeError('Ambiguous workspace record');
+    hostRecords.set(key, summary);
+  }
 
   let closed = false;
   function requireOpen() { if (closed) throw new Error('Workspace is closed'); }
   function lookup(runId) {
     requireOpen();
-    const view = experiments.get(runId);
-    if (!view) throw new RangeError('Unknown run');
-    return view;
+    if (unavailable.has(runId)) throw new RangeError(unavailable.get(runId));
+    const experiment = experiments.get(runId);
+    if (!experiment) throw new RangeError('Unknown run');
+    return experiment;
   }
   return Object.freeze({
-    validationLevel: 'hashed_sdk_snapshot_and_native_experiments',
-    sdkSchemaVersion: index.sdk_schema_version,
+    validationLevel: 'hashed_native_snapshot_and_native_experiments',
+    workspaceId: index.workspace_id,
+    projectId: index.project_id,
+    revision: index.revision,
+    get catalog() { requireOpen(); return structuredClone(index.catalog); },
     get closed() { return closed; },
     close() { closed = true; },
-    runs() { requireOpen(); return [...experiments].map(([runId, view]) => ({ runId,
-      sdkRunId: index.runs[runId].sdk_run_id, winnerVariantId: view.winnerVariantId, variantIds: [...view.variantIds] })); },
-    compare(runId, query) { return lookup(runId).compare(query); },
-    predictions(runId, query) { return lookup(runId).predictions(query); },
-    async predictMethods(runId, data, options) { return lookup(runId).predictMethods(data, options); },
+    runs() { requireOpen(); return [...experiments].map(([runId, { view }]) => ({ runId,
+      winnerVariantId: view.winnerVariantId, variantIds: [...view.variantIds] })); },
+    compare(runId, query) { return lookup(runId).view.compare(query); },
+    predictions(runId, query) { return lookup(runId).view.predictions(query); },
+    async predictMethods(runId, data, options) { return lookup(runId).view.predictMethods(data, options); },
+    record(profile, recordId) {
+      requireOpen();
+      if (typeof profile !== 'string' || !profile || typeof recordId !== 'string' || !recordId) {
+        throw new TypeError('Workspace record lookup requires a profile and record ID');
+      }
+      const summary = hostRecords.get(recordKey(profile, recordId));
+      if (!summary) return null;
+      const bytes = inventory[`objects/${summary.sha256}`];
+      if (!isDigest(summary.sha256) || !(bytes instanceof Uint8Array)) throw new TypeError('Missing workspace record object');
+      const value = JSON.parse(decoder.decode(bytes));
+      const references = isObject(value) && Object.hasOwn(value, 'references') ? value.references : [];
+      const declared = Object.hasOwn(summary, 'references') ? summary.references : [];
+      if (!isObject(value) || value.profile !== profile || value.record_id !== recordId
+          || typeof value.fingerprint !== 'string' || !value.fingerprint || value.fingerprint !== summary.fingerprint
+          || summary.validation_level !== 'host_declared'
+          || Object.keys(summary).length !== (Object.hasOwn(summary, 'references') ? 6 : 5)
+          || typeof value.payload_json !== 'string' || !value.payload_json.trimStart().startsWith('{')
+          || Object.keys(value).length !== (Object.hasOwn(value, 'references') ? 5 : 4)
+          || !Array.isArray(references) || !Array.isArray(declared) || references.length !== declared.length
+          || references.some((reference, i) => recordReferenceKey(reference) !== recordReferenceKey(declared[i]))) {
+        throw new TypeError('Workspace record object differs from catalog summary');
+      }
+      for (const reference of references) {
+        // A retired result is still part of the record's history. A compact
+        // snapshot only retains the digests on the removal receipt.
+        const retired = reference.kind === 'run' && removed.get(reference.run_id);
+        if (retired && (retired.sha256 === reference.sha256 || retired.variant_sha256 === reference.sha256)) continue;
+        const matched = reference.kind === 'run'
+          ? [records.get(reference.run_id), variants.get(reference.run_id)].some(run => run?.sha256 === reference.sha256)
+          : hostRecords.get(recordKey(reference.profile, reference.record_id))?.sha256 === reference.sha256;
+        if (!matched || !Object.hasOwn(inventory, `objects/${reference.sha256}`)) {
+          throw new TypeError('Workspace record reference differs from catalog');
+        }
+      }
+      return value;
+    },
     resolve(runId) {
-      const view = lookup(runId);
-      const record = index.runs[runId];
-      const prefix = record.path + '/';
-      const members = Object.freeze(Object.fromEntries(experimentMemberPaths(view).map(name => [
-        name, Object.freeze({ sha256: index.files[prefix + name], byteLength: inventory[prefix + name].byteLength }),
-      ])));
+      const { view, subset, descriptors } = lookup(runId);
       return Object.freeze({
-        runId, sdkRunId: record.sdk_run_id, winnerVariantId: view.winnerVariantId,
-        sha256: members['experiment.json'].sha256, modelRetained: view.modelPredictionClosure, members,
+        runId, winnerVariantId: view.winnerVariantId,
+        sha256: descriptors['experiment.json'].sha256, modelRetained: view.modelPredictionClosure, members: descriptors,
         read(name) {
           requireOpen();
           if (name === 'model.n4a' && !view.modelPredictionClosure) throw new RangeError('Model not retained');
-          if (typeof name !== 'string' || !Object.hasOwn(members, name)) throw new RangeError('Unknown experiment member');
-          return new Uint8Array(inventory[prefix + name]);
+          if (typeof name !== 'string' || !Object.hasOwn(descriptors, name)) throw new RangeError('Unknown experiment member');
+          return new Uint8Array(subset[name]);
         },
       });
     },

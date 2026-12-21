@@ -2,7 +2,7 @@ function [response, nativeJson] = nativeWorkspace(path, operation, fields, varar
 %NATIVEWORKSPACE Access a local Core project with no Python runtime.
 % The second output preserves original JSON shapes and integer fingerprints.
 % Pass a scalar struct without name, or exact JSON with a matching name.
-% Set fields.expected_revision in a struct to require a catalog revision.
+% Set fields.expected_revision and fields.expected_workspace_id to pin a read.
 if nargin < 3, fields = struct(); end
 p = inputParser;
 addParameter(p, 'cli', '');
@@ -13,9 +13,12 @@ if isstruct(fields) && isscalar(fields) && ~isfield(fields, 'name')
     fields.name = char(operation);
     request = struct('schema', 'nirs4all.native-workspace.v1', ...
         'read_only', p.Results.readOnly, 'operation', fields);
-    if isfield(fields, 'expected_revision')
-        request.expected_revision = fields.expected_revision;
-        request.operation = rmfield(fields, 'expected_revision');
+    for field = {'expected_revision', 'expected_workspace_id'}
+        name = field{1};
+        if isfield(fields, name)
+            request.(name) = fields.(name);
+            request.operation = rmfield(request.operation, name);
+        end
     end
 elseif (ischar(fields) && isrow(fields)) || (isstring(fields) && isscalar(fields))
     text = char(fields);

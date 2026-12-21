@@ -1,64 +1,74 @@
 # Workspace and browser transport
 
-The portable workspace gateway creates a real modern SDK `WorkspaceStore`
-(SQLite metadata and Parquet prediction arrays) from validated native experiments.
-It copies prediction values, sample order, fold/variant identity and native score
-provenance; it never fits an estimator or recalculates a score.
+## Whole-project archives
 
-```python
-from nirs4all_core import save_workspace, open_workspace, import_workspace
+A `.n4w` archive is a stored ZIP of one committed native Core workspace
+revision. It contains `workspace.json`, the closed `catalog.sqlite`, and the
+content-addressed `objects/<sha256>` members referenced by the catalog. The
+index uses schema `nirs4all.native-snapshot.v1` and records the workspace ID,
+project ID, revision, catalog projection and exact member digests. The ZIP
+can carry project metadata, experiment results and retained fitted objects.
+Keep it private when those objects include sensitive data or model state.
 
-with save_workspace([experiment], "workspace") as workspace:
-    runs = workspace.runs()
-    run_id = runs[0]["native_run_id"]
-    rows = workspace.query_predictions(run_id)  # actual SDK SQLite + Parquet
-    session = workspace.session(run_id)        # public SDK native archive session
-    prediction = session.predict(X, sample_ids=sample_ids)
-    workspace.export("workspace.n4w")
+Core `pack` pins the source read and copies the referenced bytes. Core
+`unpack` verifies the archive inventory, digests and catalog projection,
+then publishes the workspace at an absent destination. A restored directory
+retains the original workspace ID and revision. Keep one writable copy
+per identity. Revisions track local directory state and offer no
+reconciliation of divergent copies. The archive excludes SQLite journals,
+unreferenced objects and local runtime installations. See
+[workspace clients](workspace-session-bridge.md) for Python, R and Octave
+examples.
 
-with import_workspace("workspace.n4w", "restored") as restored:
-    restored.experiment(run_id).compare()
-```
+## Inspect a snapshot in the browser
 
-`Workspace.session` defaults to the SDK native session; `engine="core"` returns
-Core's native workflow. Closing the workspace closes its owned SDK sessions.
-A missing model produces an explicit score-only run. Import requires the current
-SDK schema and refuses older schemas; migrate through the SDK before exporting.
-The gateway requires the SDK and the new DAG Python storage adapter. It does not
-open an arbitrary historical DuckDB workspace or make host-specific model weights
-portable. The gateway's native run IDs are preserved beside the SDK's own UUIDs.
-
-JavaScript `openWorkspace(indexBytes, members)` transports the same inventory
-without decoding SQLite or SDK Parquet in JavaScript. It hash-checks the exact SDK
-snapshot and independently validates each native experiment/model through DAG.
-`runs`, `resolve`, `compare`, `predictions`, `predictMethods`, `export` and `close` operate on
-that immutable native projection. Its validation level explicitly states
-`hashed_sdk_snapshot_and_native_experiments`. SDK relational/Parquet consistency
-is checked by the Python gateway on import and open.
-
-Use `resolve(runId)` to retrieve a single experiment from an open snapshot.
-The host provides the index and member bytes. The browser does not need
-access to a live project directory.
+The host extracts `workspace.json` and passes its original UTF-8 bytes and
+the remaining ZIP members as a map from archive path to `Uint8Array`.
 
 ```js
+import { openWorkspace } from 'nirs4all';
+
 const snapshot = await openWorkspace(indexBytes, members);
 try {
-  const experiment = snapshot.resolve(runId);
-  const scores = experiment.read('results/score_set.json');
-  console.log(experiment.sha256, experiment.modelRetained, scores.byteLength);
+  const { workspaceId, projectId, revision, catalog } = snapshot;
+  for (const { runId } of snapshot.runs()) {
+    const experiment = snapshot.resolve(runId);
+    const scores = experiment.read('results/score_set.json');
+    console.log(experiment.sha256, experiment.modelRetained, scores.byteLength);
+  }
 } finally {
   snapshot.close();
 }
 ```
 
-The digest covers the retained `experiment.json` bytes. Each entry in
-`experiment.members` records the SHA-256 and length of a verified file.
-`read` returns a fresh byte copy and refuses requests after closing the
-snapshot. Database files and unrelated snapshot files are outside this
-inventory. `model.n4a` is available only when the experiment retains it.
-Retrieving bytes does not execute the model.
+The browser copies the index and member bytes before asynchronous checks.
+It validates their exact hash inventory and checks supported native
+experiment closures and their links to the catalog projection. The
+validation level is `hashed_native_snapshot_and_native_experiments`.
+The browser reads the catalog projection from the index. It treats SQLite
+as opaque bytes and leaves catalog database validation to Core.
 
-Browser-produced tuning packages can now be consumed on CPU:
+`compare(runId, query)` and `predictions(runId, query)` select the validated
+experiment's results. For an admitted pair with identical results, the
+reader resolves the single retained model regardless of import order.
+It refuses divergent pairs and leaves unsupported profiles and host-owned
+fitted state visible in `catalog` for their own runtimes.
+`resolve(runId)` exposes member lengths and digests.
+`read(name)` copies a verified member's bytes. `model.n4a` is available
+only when the experiment retains it. `export()` copies the retained index
+and member bytes. An explicit `predictMethods` call can replay admitted
+portable fitted models with the Methods runtime. For calibrated state,
+`conformalPresentation.interval_block.intervals` retains numeric coverage
+and finite or unbounded cells. The corresponding `conformalPresentationJson`
+preserves the native presentation.
+
+Use `record(profile, recordId)` to read a verified host record or receive
+`null` if it is absent. Its `payload_json` preserves exact text. Choose a
+parser that preserves the number range required by the record's owner.
+
+## Browser tuning packages on CPU
+
+Load a browser-produced tuning package on CPU:
 
 ```python
 from nirs4all_core import load_browser_tuning
@@ -83,13 +93,6 @@ quantiles and signed state. The resulting Archive V2 can be reopened on CPU with
 a complete numeric source, one finite target and valid truth masks are required;
 overlap with training influence is refused. This extends the existing calibration
 API without changing its native archive schema or ABI.
-
-Integrity validation now uses a closed file inventory: SQLite WAL/SHM files and
-unlisted members are refused. The Python gateway copies verified bytes into a
-private snapshot before opening the SDK store, compares the native ledger with
-SQL run/pipeline/chain/prediction fields and Parquet arrays and provenance, and
-keeps the snapshot alive until the workspace closes. A changed source index
-cannot be exported by an already opened workspace.
 
 CPU loading of a browser tuning study also verifies the complete DAG checkpoint
 against its original prepared execution plan, envelope, request and native

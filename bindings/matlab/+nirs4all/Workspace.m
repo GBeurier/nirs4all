@@ -1,34 +1,45 @@
 classdef Workspace < handle
-    % SDK SQLite/Parquet workspace. Requires Python/Core and the full SDK.
+    % Read-only handle pinned to a verified Core workspace revision.
     properties (SetAccess = private)
         path
-        python
+        workspaceId
+        revision
         closed = false
     end
     properties (Access = private)
+        cli
         children = {}
     end
     methods
-        function obj = Workspace(path, python)
-            if nargin < 2, python = getenv('NIRS4ALL_WORKSPACE_PYTHON'); end
-            if isempty(python), python = 'python3'; end
-            obj.path = char(path); obj.python = char(python);
-            opened = nirs4all.workspaceCli(obj.python, 'open', struct('path', obj.path));
-            obj.path = opened.path;
+        function obj = Workspace(path, cli)
+            if nargin < 2, cli = ''; end
+            obj.path = nirs4all.n4aAbsolutePath(path);
+            obj.cli = nirs4all.nativeCli(cli);
+            receipt = nirs4all.nativeWorkspace(obj.path, 'list', struct(), 'cli', obj.cli, 'readOnly', true);
+            obj.workspaceId = receipt.workspace_id;
+            obj.revision = receipt.revision;
+            obj.read('verify_objects', struct());
         end
         function value = runs(obj)
-            obj.requireOpen(); value = nirs4all.workspaceCli(obj.python, 'open', struct('path',obj.path)); value = value.runs;
+            catalog = obj.read('list', struct());
+            value = catalog.runs;
         end
         function value = predictions(obj, runId)
-            obj.requireOpen(); value = nirs4all.workspaceCli(obj.python, 'query', struct('path',obj.path,'run_id',char(runId)));
+            view = obj.read('query', struct('run_id', char(runId)));
+            value = view.predictions;
         end
         function value = session(obj, runId)
-            obj.requireOpen(); runs = obj.runs();
-            if ~any(strcmp({runs.native_run_id}, char(runId))), error('nirs4all:workspace', 'Unknown workspace run'); end
-            value = nirs4all.WorkspaceSession(obj, runId); obj.children{end+1} = value;
+            runs = obj.runs();
+            if ~iscell(runs), runs = num2cell(runs); end
+            if ~any(cellfun(@(run) strcmp(run.run_id, char(runId)), runs))
+                error('nirs4all:workspace', 'Unknown workspace run');
+            end
+            value = nirs4all.WorkspaceSession(obj, runId);
+            obj.children{end+1} = value;
         end
         function value = export(obj, destination)
-            obj.requireOpen(); value = nirs4all.workspaceCli(obj.python, 'export', struct('path',obj.path,'destination',char(destination))); value = value.archive;
+            value = char(destination);
+            obj.read('pack', struct('destination', nirs4all.n4aAbsolutePath(value)));
         end
         function close(obj)
             if ~obj.closed
@@ -41,11 +52,28 @@ classdef Workspace < handle
             if obj.closed, error('nirs4all:workspace', 'Workspace is closed'); end
         end
     end
+    methods (Hidden)
+        function value = read(obj, operation, fields, methodsLibrary)
+            obj.requireOpen();
+            if nargin < 4, methodsLibrary = ''; end
+            fields.expected_revision = obj.revision;
+            fields.expected_workspace_id = obj.workspaceId;
+            receipt = nirs4all.nativeWorkspace(obj.path, operation, fields, ...
+                'cli', obj.cli, 'readOnly', true, 'methodsLibrary', methodsLibrary);
+            if ~strcmp(receipt.workspace_id, obj.workspaceId) || receipt.revision ~= obj.revision
+                error('nirs4all:workspace', 'Workspace identity or revision has changed');
+            end
+            value = receipt.result;
+        end
+    end
     methods (Static)
-        function value = importSnapshot(archive, destination, python)
-            if nargin < 3, python = getenv('NIRS4ALL_WORKSPACE_PYTHON'); end
-            nirs4all.workspaceCli(python, 'import', struct('archive',char(archive),'destination',char(destination)));
-            value = nirs4all.Workspace(destination, python);
+        function value = importSnapshot(archive, destination, cli)
+            if nargin < 3, cli = ''; end
+            cli = nirs4all.nativeCli(cli);
+            destination = nirs4all.n4aAbsolutePath(destination);
+            nirs4all.nativeWorkspace(destination, 'unpack', ...
+                struct('archive', nirs4all.n4aAbsolutePath(archive)), 'cli', cli);
+            value = nirs4all.Workspace(destination, cli);
         end
     end
 end

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { access, mkdtemp, readFile, rename, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -9,6 +9,9 @@ test('workspace refuses ambiguous local operations before dispatch', async () =>
   const operation = { name: 'list' };
   const path = 'unused';
   await assert.rejects(nativeWorkspace(path, operation, { expectedRevision: 2 ** 53 }), RangeError);
+  for (const expectedWorkspaceId of ['', 123, null]) {
+    await assert.rejects(nativeWorkspace(path, operation, { expectedWorkspaceId }), TypeError);
+  }
   await assert.rejects(nativeWorkspace(path, operation, { readOnly: null }), TypeError);
   await assert.rejects(nativeWorkspace(path, '{"name":"list"},"read_only":false'), SyntaxError);
   await assert.rejects(nativeWorkspace(path, '[]'), TypeError);
@@ -41,6 +44,38 @@ test('native project access pins revisions and preserves exact recipes', {
   await assert.rejects(nativeWorkspace(path, { name: 'query', run_id: 'absent' }), /unknown_entry/);
 });
 
+test('workspace identity guards snapshot packing after path substitution', {
+  skip: !process.env.NIRS4ALL_CORE_CLI,
+}, async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'native snapshot pin-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const path = join(dir, 'project');
+  const create = { name: 'create', project_id: 'orchard' };
+  const initial = await nativeWorkspace(path, create, { readOnly: false });
+  const pinned = { expectedWorkspaceId: initial.workspace_id, expectedRevision: initial.revision };
+  const destination = join(dir, 'project.n4w');
+  const pack = { name: 'pack', destination };
+  const packed = await nativeWorkspace(path, pack, pinned);
+  assert.equal(packed.workspace_id, initial.workspace_id);
+  assert.equal(packed.revision, initial.revision);
+  assert.match(packed.result.sha256, /^[0-9a-f]{64}$/);
+
+  await rename(path, join(dir, 'original'));
+  const replacement = await nativeWorkspace(path, create, { readOnly: false });
+  assert.equal(replacement.project_id, initial.project_id);
+  assert.equal(replacement.revision, initial.revision);
+  assert.notEqual(replacement.workspace_id, initial.workspace_id);
+  await assert.rejects(nativeWorkspace(path, '{"name":"identity"}', pinned), /workspace_identity_mismatch/);
+  const refused = join(dir, 'refused.n4w');
+  await assert.rejects(nativeWorkspace(path, { name: 'pack', destination: refused }, pinned), /workspace_identity_mismatch/);
+  await assert.rejects(access(refused), { code: 'ENOENT' });
+
+  // A pin is serialized as JSON data, even when it contains quotes.
+  await assert.rejects(nativeWorkspace(path, { name: 'identity' }, {
+    expectedWorkspaceId: 'other"workspace',
+  }), /workspace_identity_mismatch/);
+});
+
 const fixture = process.env.NIRS4ALL_EXPERIMENT_FIXTURE;
 
 test('public workspace experiment reader uses the exact view without fitted state', {
@@ -63,7 +98,8 @@ test('public workspace experiment reader uses the exact view without fitted stat
   assert.ok(entry.model_retained && model, 'Fixture must retain a fitted model');
   await rm(join(path, 'objects', model.sha256));
 
-  const experiment = await openWorkspaceExperiment(path, run, { expectedRevision: catalog.revision });
+  const pinned = { expectedRevision: catalog.revision, expectedWorkspaceId: catalog.workspace_id };
+  const experiment = await openWorkspaceExperiment(path, run, pinned);
   assert.equal(experiment.validationLevel, 'core_workspace_projection');
   assert.equal(experiment.workspaceId, catalog.workspace_id);
   assert.equal(experiment.workspaceRevision, catalog.revision);
@@ -77,6 +113,7 @@ test('public workspace experiment reader uses the exact view without fitted stat
   assert.deepEqual(experiment.predictions(), view.predictions);
   assert.equal(experiment.predictMethods, undefined);
   await assert.rejects(openWorkspaceExperiment(path, run, { expectedRevision: created.revision }), /revision_conflict/);
+  await assert.rejects(openWorkspaceExperiment(path, run, { ...pinned, expectedWorkspaceId: 'other' }), /workspace_identity_mismatch/);
   assert.deepEqual((await openWorkspaceExperiment(path, run)).view, view);
   assert.equal((await nativeWorkspace(path, { name: 'list' })).toNativeJSON(), catalog.toNativeJSON());
 });

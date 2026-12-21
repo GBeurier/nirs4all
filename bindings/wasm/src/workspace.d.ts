@@ -1,7 +1,6 @@
-import type { NativePredictionRow, NativeResultReport } from './result-view.js';
+import type { ExperimentMethodsPrediction, NativePredictionRow, NativeResultReport } from './result-view.js';
 export interface WorkspaceExperimentEvidence {
   readonly runId: string;
-  readonly sdkRunId: string;
   readonly winnerVariantId: string;
   /** Digest of the retained experiment.json bytes. */
   readonly sha256: string;
@@ -11,18 +10,42 @@ export interface WorkspaceExperimentEvidence {
   read(name: string): Uint8Array;
 }
 
+export interface WorkspaceSnapshotCatalog extends Record<string, unknown> {
+  readonly runs: ReadonlyArray<Readonly<Record<string, unknown>> & { readonly run_id: string; readonly profile: string }>;
+}
+
+export type WorkspaceRecordReference =
+  | { readonly kind: 'run'; readonly run_id: string; readonly sha256: string }
+  | { readonly kind: 'record'; readonly profile: string; readonly record_id: string; readonly sha256: string };
+
+export interface WorkspaceRecord {
+  readonly profile: string;
+  readonly record_id: string;
+  readonly fingerprint: string;
+  /** Exact opaque payload text. Scientific validation belongs to the declared host profile. */
+  readonly payload_json: string;
+  readonly references?: readonly WorkspaceRecordReference[];
+}
+
+/** Retained native inventory and unambiguous supported experiment closures. */
 export interface WorkspaceSnapshot {
-  readonly validationLevel: 'hashed_sdk_snapshot_and_native_experiments';
-  readonly sdkSchemaVersion: number;
+  readonly validationLevel: 'hashed_native_snapshot_and_native_experiments';
+  readonly workspaceId: string;
+  readonly projectId: string;
+  readonly revision: number;
+  /** Detached Core catalog projection from the snapshot index. SQLite is opaque. */
+  readonly catalog: WorkspaceSnapshotCatalog;
   readonly closed: boolean;
   close(): void;
-  runs(): Array<{ runId: string; sdkRunId: string; winnerVariantId: string; variantIds: string[] }>;
+  runs(): Array<{ runId: string; winnerVariantId: string; variantIds: string[] }>;
   /** Inspect a single native experiment without copying the database or executing a model. */
   resolve(runId: string): WorkspaceExperimentEvidence;
   compare(runId: string, query?: { variantId?: string; partition?: string }): NativeResultReport[];
   predictions(runId: string, query?: { variantId?: string; partition?: string; foldId?: string }): NativePredictionRow[];
-  predictMethods(runId: string, data: unknown, options?: { methods?: unknown }): Promise<unknown>;
+  predictMethods(runId: string, data: unknown, options?: { methods?: unknown }): Promise<ExperimentMethodsPrediction>;
+  /** Read an exact host record by profile and ID, or return null if absent. */
+  record(profile: string, recordId: string): WorkspaceRecord | null;
   export(): { indexBytes: Uint8Array; members: Record<string, Uint8Array> };
 }
-/** SQLite/Parquet bytes are hash checked; native experiments are semantically validated. */
+/** Open exact workspace.json and byte members extracted from a native .n4w snapshot. */
 export function openWorkspace(indexBytes: Uint8Array, members: Record<string, Uint8Array>): Promise<WorkspaceSnapshot>;

@@ -1,11 +1,16 @@
 import {
-  nativeWorkspace, nativeWorkspaceCapabilities, openWorkspaceExperiment, type NativeWorkspaceResponse,
+  nativeWorkspace, nativeWorkspaceCapabilities, openWorkspace, openWorkspaceExperiment, type NativeWorkspaceResponse,
   type NativeWorkspaceExperiment, type NativeWorkspaceExperimentView,
   type WorkspaceExperimentEvidence, type WorkspaceSnapshot,
 } from '../../src/index.js';
 
-function retainedIndex(snapshot: WorkspaceSnapshot, runId: string): Uint8Array {
+async function retainedIndex(indexBytes: Uint8Array, members: Record<string, Uint8Array>, runId: string): Promise<Uint8Array> {
+  const snapshot: WorkspaceSnapshot = await openWorkspace(indexBytes, members);
+  const identity: [string, string, number] = [snapshot.workspaceId, snapshot.projectId, snapshot.revision];
+  const profiles: string[] = snapshot.catalog.runs.map(run => run.profile);
   const evidence: WorkspaceExperimentEvidence = snapshot.resolve(runId);
+  void identity;
+  void profiles;
   return evidence.read('experiment.json');
 }
 

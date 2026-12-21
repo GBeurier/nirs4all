@@ -122,7 +122,7 @@ export async function openExperiment(indexBytes, members) {
       throw new Error('Prediction sample identities are invalid');
     }
   }
-  let archive = null;
+  let archive = null, calibratedArchive = null;
   if (index.model_archive !== null) {
     if (index.model_archive?.path !== 'model.n4a') throw new Error('Model archive reference is invalid');
     archive = bytes(inventory['model.n4a'], 'model.n4a').slice();
@@ -130,7 +130,14 @@ export async function openExperiment(indexBytes, members) {
     // Core validates the selected native closure on read and returns the exact root and evidence bytes.
     const opened = await readPortableArchiveV2(archive);
     const nativeArchive = await loadArchiveV2Native();
-    const packagePayload = parse(opened.package, 'native predictor package');
+    const packageJson = decoder.decode(bytes(opened.package, 'native predictor package'));
+    const packagePayload = object(JSON.parse(packageJson), 'native predictor package');
+    if (packagePayload.conformal_calibration != null) {
+      calibratedArchive = {
+        packageJson, sha256: opened.archiveSha256,
+        present: nativeArchive.calibrated_methods_points_json,
+      };
+    }
     const outcome = parse(opened.trainingOutcome, 'native training outcome');
     if (outcome.run_id !== index.run_id || outcome.selected_variant_id !== index.winner_variant_id
         || packagePayload.execution_bundle?.selected_variant_id !== index.winner_variant_id
@@ -149,7 +156,18 @@ export async function openExperiment(indexBytes, members) {
     ...inspection,
     async predictMethods(dataset, options = {}) {
       if (archive === null) throw new Error('Experiment has no portable model archive');
-      return replayMethodsArchiveV2(archive, dataset, options);
+      if (calibratedArchive === null) return replayMethodsArchiveV2(archive, dataset, options);
+      if (typeof calibratedArchive.present !== 'function') {
+        throw new Error('Calibrated Methods replay requires the native conformal presentation bridge');
+      }
+      const prediction = await replayMethodsArchiveV2(archive, dataset, options);
+      const values = Array.from({ length: prediction.rows }, (_, row) =>
+        prediction.data.slice(row * prediction.cols, (row + 1) * prediction.cols));
+      const conformalPresentationJson = calibratedArchive.present(
+        calibratedArchive.packageJson, calibratedArchive.sha256, JSON.stringify(prediction.sampleIds),
+        JSON.stringify(values), JSON.stringify(prediction.nativePredictorDescriptor),
+      );
+      return Object.freeze({ ...prediction, conformalPresentation: JSON.parse(conformalPresentationJson), conformalPresentationJson });
     },
   });
 }

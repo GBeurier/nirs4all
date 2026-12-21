@@ -256,6 +256,20 @@ predictions = nirs4all.resultPredictions(experiment);
 Core's `revision_conflict`. Keep `raw` when you need the exact receipt or
 integer precision beyond MATLAB or Octave's decoded numeric range.
 
+Use `nirs4all.openWorkspace(path)` for a verified handle pinned to a native
+Core project's identity and catalog revision. `workspace.runs()` lists
+native run IDs and `workspace.predictions(runId)` reads native prediction
+blocks with their sample IDs. Reopen after a writer changes the catalog.
+
+For a run with fitted Methods state, set `N4M_LIBRARY_PATH` to the matching
+library, capture `session = workspace.session(runId)`, and call
+`session.predict(X, sampleIds)` on a numeric matrix with explicit sample IDs
+in row order. Close the workspace to
+close its child sessions. `workspace.export(archivePath)` packs the pinned
+project and `nirs4all.importWorkspace(archivePath, newPath)` unpacks the
+Core archive into a new project directory. An optional final argument to
+`openWorkspace` and `importWorkspace` selects the Core CLI executable.
+
 For a typed chart, set `N4M_EXPECTED_LIBRARY_SHA256` and call
 `nirs4all.runProcedureCharts([], [], X, ids, 'operation', op)`.
 The operation can carry keyed targets, paired data, independent references

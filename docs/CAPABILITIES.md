@@ -23,7 +23,6 @@ catalog and verifies the artifacts. Each row describes a tested direction.
 | Operation | Hosts and data | Acceptance check |
 |---|---|---|
 | Record and reopen a project | Python creates a project, R appends and backs it up, Octave opens the copy. Node and Go use the CLI. | Readers find both native runs. A missing controller prevents execution while history stays readable. |
-| Copy SDK Store v5 | R imports a quiescent store into a new directory. Octave restores from a backup. | Verify committed SQL data and sidecar bytes. The opaque copy cannot run as a native predictor. Keep the original SDK reader. |
 | Predict and retrain a native multimodal model | Core Python, R, Octave and Node exchange masked regression and classification exports. | Check predictions on two cohorts and an explicit retraining for every producer and reader pair. |
 | Restore local environments | Core resolves approved Python wheels and R bundles. The Python SDK 1.8 host launches the workers. | Verify four installation inventories after cold restoration. Reject crossed R locks before replay. |
 
@@ -32,6 +31,15 @@ for the tested versions and workflow boundaries. Project inspection needs
 no worker. Installing a runtime and executing a saved model are separate
 actions that require trusted local inputs. A browser can read supported
 snapshot bytes independently of the local project directory.
+
+## Native workspace clients
+
+| Operation | Public consumers | Scope |
+| --- | --- | --- |
+| Open, list and query a native project | Python `open_workspace`, R `nirs4all_open_workspace`, MATLAB/Octave `nirs4all.openWorkspace`, Core CLI `workspace` | Read a pinned workspace identity and catalog revision, verify retained objects and query exact native prediction rows. See [workspace clients](workspace-session-bridge.md). |
+| Replay a retained fitted model | Python workspace session, R `nirs4all_workspace_predict`, MATLAB/Octave workspace session | Explicit fitted Methods replay of an admitted matrix with ordered sample IDs. Requires the compatible local Methods library and retained portable state. |
+| Pack and unpack a project revision | Python workspace export/import; R and MATLAB/Octave direct clients; Core workspace CLI | Whole-project `.n4w` with verified catalog and referenced objects. Unpack publishes a new destination. Older SDK workspaces require their original software. |
+| Inspect a browser snapshot | JavaScript `openWorkspace(indexBytes, members)` | Verify a copied byte inventory and the supported experiment closures. Inspect the snapshot index projection with no SQLite reader. Explicit `predictMethods` needs a retained portable model and its WASM runtime. See [workspace transport](WORKSPACE_BROWSER_TRANSPORT.md). |
 
 ## Product extensions in Core 0.4.4 and R 0.7.1
 
@@ -47,8 +55,6 @@ scoring and replay orchestration in DAG.
 | Native CPU multimodal workflow | Python `run_multimodal` / `NativeMultimodal`; R `nirs4all_run_multimodal`, `nirs4all_native_multimodal_export/load`; Node `runMultimodal` / `NativeMultimodal`; MATLAB/Octave `nirs4all.runMultimodal` / `nirs4all.NativeMultimodal` | Dense identity plus native ragged summary, explicit missing-source policies, observed target masks and one regressor/classifier per target. This is separate from legacy `MultimodalPredictor`. See [native multimodal contract](native_multimodal_contract.md). |
 | Browser tuning state consumed on CPU | Python `load_browser_tuning(...).predict(...)` | Bounded SNV/Savitzky–Golay/PLS initial-full-refit package; native request/search/checkpoint validation and frozen Methods replay without FIT. CPU optimizer continuation is outside this profile. See [browser transport](WORKSPACE_BROWSER_TRANSPORT.md). |
 | CPU archive calibrated in browser | JavaScript `calibrate(cpuArchiveBytes, labelledDataset, options)` | Published dense C-native N4MM/Methods PLS Archive V2 profile with disjoint labelled calibration inputs; frozen predictor replay and DAG calibrator fitting. See [transport and calibration contract](WORKSPACE_BROWSER_TRANSPORT.md). |
-| Modern SDK workspace and session bridge | Python `save_workspace`, `open_workspace`, `import_workspace`; R `nirs4all_open_workspace`, `nirs4all_workspace_*`; MATLAB/Octave `nirs4all.openWorkspace`, `nirs4all.Workspace`, `nirs4all.importWorkspace` | Actual SDK SQLite metadata and Parquet queries, validated snapshots and portable native sessions. R/MATLAB require Python Core plus the full SDK and reopen/close resources per command. See [workspace bridge](workspace-session-bridge.md). |
-| Browser workspace transport | JavaScript `openWorkspace(indexBytes, members)` | Exact member hashes and native experiment/model validation; native result queries and `predictMethods`. It does not decode or independently validate SDK SQLite/Parquet relations. See [workspace transport](WORKSPACE_BROWSER_TRANSPORT.md). |
 
 IO's opt-in masked matrix projection accepts multiple int64 classification
 columns with distinct target names and same-shape boolean observation masks.
@@ -69,7 +75,7 @@ qualification does not qualify licensed MATLAB.
 ## Historical product workflows: Core 0.4.3 and R 0.7.0
 
 The following table and limits describe the earlier release only. Core 0.4.4
-extensions above supersede its calibration/workspace refusals for the explicitly
+extensions above supersede its calibration refusals for the explicitly
 qualified profiles; other historical limits remain the boundaries of that table.
 
 The earlier product facades exposed the following bounded native paths:
@@ -92,8 +98,8 @@ missing modalities, multiple targets or portable host-model weights.
 Browser HPO uses its native initial-full-refit package. CPU-produced archives
 and browser-produced role states have different transport contracts. Consuming
 a supported CPU archive that is already calibrated is distinct from calibrating
-that CPU archive in the browser, which remains refused. Result views are not a
-replacement for the complete SDK workspace/session contract. Numerical methods,
+that CPU archive in the browser, which remains refused. These historical result views represent individual
+experiments. Numerical methods,
 orchestration, calibration and dataset assembly remain upstream-owned.
 
 The native workflow, tuning, conformal, result and multimodal test suites qualify

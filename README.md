@@ -90,19 +90,20 @@ capability as unavailable instead of shipping a fake local implementation. See
 
 ## Native pipelines and workspace guides
 
-See [native project history](docs/native_workspace.md) for the native CPU
-workspace, the shared client test and its compatibility limits.
-The [cross-language results](docs/PARITY.md#cross-language-results-for-core-09)
-list the tested producers, readers and operations for each artifact.
+See [native project history](docs/native_workspace.md) for the local Core
+workspace catalog and CLI. The [workspace client guide](docs/workspace-session-bridge.md)
+covers opening a pinned project, reading its results, replaying retained
+Methods models and exchanging a complete project revision as a
+`.n4w` archive. Open earlier SDK workspaces with their original software.
 
-Core 0.4.4 adds separately qualified [native CPU pipelines](docs/native_pipeline_contract.md),
+The [browser transport guide](docs/WORKSPACE_BROWSER_TRANSPORT.md) covers
+inspection of native snapshot bytes and the separate browser tuning and
+calibration profiles. See also the separate contracts for
+[native CPU pipelines](docs/native_pipeline_contract.md),
 [native multimodal workflows](docs/native_multimodal_contract.md) and
-[browser pipelines](docs/browser-native-pipeline.md). See the
-[browser/CPU transport and workspace contract](docs/WORKSPACE_BROWSER_TRANSPORT.md)
-and [R/MATLAB SDK workspace bridge](docs/workspace-session-bridge.md) for
-frozen replay, calibration and session requirements. The current
-[capability matrix](docs/CAPABILITIES.md) distinguishes these finite profiles
-from the historical portable runner and its retained limits.
+[browser pipelines](docs/browser-native-pipeline.md). The [capability matrix](docs/CAPABILITIES.md) and
+[cross-language results](docs/PARITY.md#cross-language-results-for-core-09)
+identify the operations and boundaries of each qualified path.
 
 ## Pipeline definitions
 

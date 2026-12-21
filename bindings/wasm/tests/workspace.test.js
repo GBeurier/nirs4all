@@ -10,18 +10,37 @@ import { nativeWorkspace } from '../src/native-workspace.js';
 import { openExperiment } from '../src/result-view.js';
 const fixture = process.env.NIRS4ALL_WORKSPACE_FIXTURE;
 
-function snapshotInputs() {
-  const indexBytes = fs.readFileSync(path.join(fixture, 'workspace.json'));
+function snapshotInputs(directory = fixture) {
+  const indexBytes = fs.readFileSync(path.join(directory, 'workspace.json'));
   const index = JSON.parse(indexBytes);
-  const members = Object.fromEntries(Object.keys(index.files).map(name => [name, fs.readFileSync(path.join(fixture, name))]));
+  const members = Object.fromEntries(Object.keys(index.files).map(name => [name, fs.readFileSync(path.join(directory, name))]));
   return { indexBytes, index, members };
 }
 
-test('SDK SQLite/Parquet workspace snapshot queries native results and exports fit-free lifecycle', { skip: !fixture }, async () => {
+const objectPath = digest => `objects/${digest}`;
+const indexBytesFor = index => Buffer.from(JSON.stringify(index));
+
+function retainObject(index, members, bytes) {
+  const sha256 = createHash('sha256').update(bytes).digest('hex');
+  members[objectPath(sha256)] = bytes;
+  index.files[objectPath(sha256)] = sha256;
+  return { sha256 };
+}
+
+test('native workspace snapshot queries native results and exports fit-free lifecycle', { skip: !fixture }, async () => {
   const { indexBytes, index, members } = snapshotInputs();
   const workspace = await openWorkspace(indexBytes, members);
+  assert.equal(workspace.validationLevel, 'hashed_native_snapshot_and_native_experiments');
+  assert.equal(workspace.workspaceId, index.workspace_id);
+  assert.equal(workspace.projectId, index.project_id);
+  assert.equal(workspace.revision, index.revision);
+  assert.deepEqual(workspace.catalog, index.catalog);
+  workspace.catalog.runs.length = 0;
+  assert.deepEqual(workspace.catalog, index.catalog);
+  assert.ok(!('sdkSchemaVersion' in workspace));
   const run = workspace.runs()[0].runId;
-  const view = JSON.parse(fs.readFileSync(path.join(fixture, index.runs[run].path, 'result_view.json')));
+  const record = index.catalog.runs.find(item => item.run_id === run);
+  const view = JSON.parse(members[objectPath(record.members['result_view.json'].sha256)]);
   assert.deepEqual(workspace.predictions(run), view.predictions);
   assert.equal(workspace.compare(run).length, view.score_set.reports.length);
   if (process.env.NIRS4ALL_METHODS_JS && process.env.NIRS4ALL_WORKSPACE_PREDICT_DATA) {
@@ -46,16 +65,24 @@ test('SDK SQLite/Parquet workspace snapshot queries native results and exports f
     } finally { module.ccall = original; }
   }
   const snapshot = workspace.export();
-  members['store.sqlite'][0] ^= 1;
+  assert.deepEqual(snapshot.indexBytes, new Uint8Array(indexBytes));
+  assert.deepEqual(Object.keys(snapshot.members).sort(), Object.keys(members).sort());
+  members['catalog.sqlite'][0] ^= 1;
   await assert.rejects(openWorkspace(indexBytes, members), /integrity/);
-  const loaded = await openWorkspace(snapshot.indexBytes, snapshot.members);
+  const pendingInput = workspace.export();
+  const pending = openWorkspace(pendingInput.indexBytes, pendingInput.members);
+  pendingInput.indexBytes.fill(0);
+  pendingInput.members['catalog.sqlite'].fill(0);
+  const loaded = await pending;
+  assert.deepEqual(loaded.export(), snapshot);
   assert.deepEqual(loaded.predictions(run), workspace.predictions(run));
   workspace.close();
   assert.equal(workspace.closed, true);
   assert.throws(() => workspace.predictions(run), /closed/);
   assert.throws(() => workspace.export(), /closed/);
-  const bad = JSON.parse(indexBytes); bad.files['../escape'] = bad.files['store.sqlite'];
-  await assert.rejects(openWorkspace(new TextEncoder().encode(JSON.stringify(bad)), snapshot.members), /member path/);
+  const bad = JSON.parse(indexBytes);
+  bad.files['../escape'] = bad.files['catalog.sqlite'];
+  await assert.rejects(openWorkspace(indexBytesFor(bad), snapshot.members), /member path/);
 });
 
 test('a relocated native project exports the same closed experiment for WASM', {
@@ -65,33 +92,33 @@ test('a relocated native project exports the same closed experiment for WASM', {
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const source = path.join(dir, 'project'), backup = path.join(dir, 'backup'), output = path.join(dir, 'export');
   const { indexBytes, index, members: original } = snapshotInputs();
-  const [run] = Object.keys(index.runs);
-  const prefix = index.runs[run].path + '/';
-  const artifact = path.join(fixture, prefix);
-  const created = await nativeWorkspace(source, { name: 'create', project_id: 'orchard' }, { readOnly: false });
-  await nativeWorkspace(source, { name: 'import_experiment', artifact }, { readOnly: false, expectedRevision: created.revision });
+  const [record] = index.catalog.runs;
+  const run = record.run_id;
+  fs.mkdirSync(path.join(source, 'objects'), { recursive: true });
+  for (const [member, bytes] of Object.entries(original)) fs.writeFileSync(path.join(source, member), bytes);
   const catalog = await nativeWorkspace(source, { name: 'list' });
+  assert.equal(catalog.revision, index.revision);
+  assert.deepEqual(catalog.result, index.catalog);
   const pinned = { expectedRevision: catalog.revision };
   await nativeWorkspace(source, { name: 'backup', destination: backup }, pinned);
   fs.rmSync(source, { recursive: true });
   const query = await nativeWorkspace(backup, { name: 'query', run_id: run }, pinned);
-  assert.equal(query.workspace_id, created.workspace_id);
+  assert.equal(query.workspace_id, index.workspace_id);
   const exported = await nativeWorkspace(backup, { name: 'export_run', run_id: run, destination: output }, pinned);
   const snapshot = await openWorkspace(indexBytes, original);
   const evidence = snapshot.resolve(run);
   assert.equal(evidence.runId, exported.result.run_id);
-  assert.equal(evidence.sdkRunId, index.runs[run].sdk_run_id);
+  assert.ok(!('sdkRunId' in evidence));
   assert.equal(evidence.winnerVariantId, exported.result.winner_variant_id);
   assert.equal(evidence.sha256, exported.result.sha256);
   assert.equal(evidence.modelRetained, exported.result.model_retained);
   assert.deepEqual(Object.keys(evidence.members).sort(), Object.keys(exported.result.members).sort());
   const members = {};
-  for (const name of Object.keys(index.files).filter(key => key.startsWith(prefix))) {
-    const file = name.slice(prefix.length);
-    members[file] = fs.readFileSync(path.join(output, file));
-    assert.deepEqual(members[file], original[name]);
-    assert.deepEqual(evidence.members[file], { sha256: exported.result.members[file].sha256, byteLength: members[file].length });
-    assert.deepEqual(evidence.read(file), new Uint8Array(members[file]));
+  for (const [name, { sha256 }] of Object.entries(record.members)) {
+    members[name] = fs.readFileSync(path.join(output, name));
+    assert.deepEqual(members[name], original[objectPath(sha256)]);
+    assert.deepEqual(evidence.members[name], { sha256: exported.result.members[name].sha256, byteLength: members[name].length });
+    assert.deepEqual(evidence.read(name), new Uint8Array(members[name]));
   }
   snapshot.close();
   const opened = await openExperiment(members['experiment.json'], members);
@@ -102,46 +129,209 @@ test('a relocated native project exports the same closed experiment for WASM', {
 
 test('snapshot resolution is scoped to the retained experiment and lifetime', { skip: !fixture }, async () => {
   const { index, members } = snapshotInputs();
-  const [run] = Object.keys(index.runs);
-  const prefix = index.runs[run].path + '/';
-  const file = prefix + 'experiment.json';
-  const experiment = JSON.parse(members[file]);
-  // Keep the hashed model in the outer snapshot but remove the experiment's claim on it.
+  const [record] = index.catalog.runs;
+  const oldIndex = objectPath(record.sha256);
+  const experiment = JSON.parse(members[oldIndex]);
+  // The model object can be present without being claimed by this experiment.
   assert.ok(experiment.model_archive);
   experiment.model_archive = null;
-  members[file] = Buffer.from(JSON.stringify(experiment));
-  index.files[file] = createHash('sha256').update(members[file]).digest('hex');
-  const snapshot = await openWorkspace(Buffer.from(JSON.stringify(index)), members);
-  const evidence = snapshot.resolve(run);
+  const bytes = indexBytesFor(experiment);
+  const digest = createHash('sha256').update(bytes).digest('hex');
+  const object = objectPath(digest);
+  members[object] = bytes;
+  index.files[object] = digest;
+  record.sha256 = digest;
+  record.members['experiment.json'].sha256 = digest;
+  record.model_retained = false;
+  delete record.members['model.n4a'];
+  const snapshot = await openWorkspace(indexBytesFor(index), members);
+  const evidence = snapshot.resolve(record.run_id);
   assert.equal(evidence.modelRetained, false);
-  assert.equal(evidence.sha256, index.files[file]);
+  assert.equal(evidence.sha256, digest);
   assert.ok(!Object.hasOwn(evidence.members, 'model.n4a'));
   assert.throws(() => evidence.read('model.n4a'), /Model not retained/);
   assert.throws(() => snapshot.resolve('missing'), /Unknown run/);
-  for (const name of ['store.sqlite', '../store.sqlite', '__proto__', 'constructor', file]) {
+  for (const name of ['catalog.sqlite', '../catalog.sqlite', '__proto__', 'constructor', object]) {
     assert.throws(() => evidence.read(name), /Unknown experiment member/);
   }
-  const expected = new Uint8Array(members[file]);
-  members[file].fill(0);
+  const expected = new Uint8Array(bytes);
+  members[object].fill(0);
   evidence.read('experiment.json').fill(0);
   assert.deepEqual(evidence.read('experiment.json'), expected);
   assert.throws(() => { evidence.members['experiment.json'].sha256 = ''; }, TypeError);
-  assert.throws(() => { evidence.members['store.sqlite'] = {}; }, TypeError);
+  assert.throws(() => { evidence.members['catalog.sqlite'] = {}; }, TypeError);
   snapshot.close();
   assert.throws(() => evidence.read('experiment.json'), /closed/);
-  assert.throws(() => snapshot.resolve(run), /closed/);
+  assert.throws(() => snapshot.resolve(record.run_id), /closed/);
 });
 
-test('workspace retains __proto__ member bytes and rejects unlisted journals', { skip: !fixture }, async () => {
-  const { index, members } = snapshotInputs();
-  const extra = new TextEncoder().encode('safe exact member');
-  Object.defineProperty(members, '__proto__', { value: extra, enumerable: true });
-  Object.defineProperty(index.files, '__proto__', { value: createHash('sha256').update(extra).digest('hex'), enumerable: true });
-  const workspace = await openWorkspace(new TextEncoder().encode(JSON.stringify(index)), members);
-  const snapshot = workspace.export();
-  assert.deepEqual(snapshot.members.__proto__, extra);
-  const reopened = await openWorkspace(snapshot.indexBytes, snapshot.members);
-  reopened.close();
-  workspace.close();
-  await assert.rejects(openWorkspace(snapshot.indexBytes, { ...snapshot.members, 'store.sqlite-wal': extra }), /unlisted/);
+test('workspace refuses inconsistent inventory and unsupported or ambiguous experiment choices', { skip: !fixture }, async () => {
+  const { index, indexBytes, members } = snapshotInputs();
+  await assert.rejects(openWorkspace(indexBytes, { ...members, 'catalog.sqlite-wal': Buffer.from('journal') }), /unlisted/);
+  const [record] = index.catalog.runs;
+  const object = objectPath(record.members['result_view.json'].sha256);
+  const missing = { ...members };
+  delete missing[object];
+  await assert.rejects(openWorkspace(indexBytes, missing), /Missing workspace member bytes/);
+  const bad = structuredClone(index);
+  delete bad.files[object];
+  await assert.rejects(openWorkspace(indexBytesFor(bad), missing), /experiment member reference/);
+  bad.files[object] = record.sha256;
+  await assert.rejects(openWorkspace(indexBytesFor(bad), members), /member digest/);
+
+  const mismatch = structuredClone(index);
+  mismatch.catalog.runs[0].winner_variant_id = 'wrong-winner';
+  await assert.rejects(openWorkspace(indexBytesFor(mismatch), members), /catalog run differs/);
+  mismatch.catalog.runs.push(mismatch.catalog.runs[0]);
+  await assert.rejects(openWorkspace(indexBytesFor(mismatch), members), /Ambiguous workspace run/);
+
+  const opaque = structuredClone(index);
+  opaque.catalog.runs.push({ ...record, run_id: 'future', profile: 'future-experiment.v2' });
+  opaque.catalog.runs.push({ ...record, run_id: 'host', host_refit: {} });
+  const opened = await openWorkspace(indexBytesFor(opaque), members);
+  assert.deepEqual(opened.runs().map(run => run.runId), [record.run_id]);
+  assert.deepEqual(opened.catalog, opaque.catalog);
+  assert.throws(() => opened.resolve('future'), /Unsupported workspace experiment profile/);
+  assert.throws(() => opened.resolve('host'), /Unsupported workspace experiment profile/);
+});
+
+test('workspace refuses the retired SDK index and malformed UTF-8', async () => {
+  await assert.rejects(openWorkspace(indexBytesFor({ schema: 'nirs4all.workspace.v1', files: {} }), {}), /Unsupported native workspace snapshot/);
+  await assert.rejects(openWorkspace(Uint8Array.of(0xff), {}), /encoded data|UTF-8/);
+});
+
+
+const pairFixture = process.env.NIRS4ALL_WORKSPACE_PAIR_FIXTURE;
+test('workspace validates both complementary experiments and retains the model in either catalog order', { skip: !pairFixture }, async () => {
+  const { index, indexBytes, members } = snapshotInputs(pairFixture);
+  const [first] = index.catalog.runs, [second] = index.catalog.experiment_variants;
+  const retained = first.model_retained ? first : second;
+  const original = await openWorkspace(indexBytes, members);
+  assert.deepEqual(original.export().indexBytes, new Uint8Array(indexBytes));
+  assert.equal(original.resolve(first.run_id).sha256, retained.sha256);
+  assert.deepEqual(original.resolve(first.run_id).read('model.n4a'), new Uint8Array(members[objectPath(retained.members['model.n4a'].sha256)]));
+
+  const reversed = structuredClone(index);
+  reversed.catalog.runs[0] = second;
+  reversed.catalog.experiment_variants[0] = first;
+  const opened = await openWorkspace(indexBytesFor(reversed), members);
+  assert.equal(opened.resolve(first.run_id).sha256, retained.sha256);
+  assert.deepEqual(opened.predictions(first.run_id), original.predictions(first.run_id));
+  assert.deepEqual(opened.compare(first.run_id), original.compare(first.run_id));
+  if (process.env.NIRS4ALL_METHODS_JS && process.env.NIRS4ALL_WORKSPACE_PREDICT_DATA) {
+    const methods = await import(pathToFileURL(process.env.NIRS4ALL_METHODS_JS));
+    const data = JSON.parse(fs.readFileSync(process.env.NIRS4ALL_WORKSPACE_PREDICT_DATA));
+    const replay = await opened.predictMethods(first.run_id, {
+      X: data.x, rows: data.x.length, cols: data.x[0].length, sampleIds: data.sample_ids,
+    }, { methods });
+    assert.deepEqual(replay.sampleIds, data.sample_ids);
+  }
+
+  const duplicate = structuredClone(index);
+  duplicate.catalog.experiment_variants.push(second);
+  await assert.rejects(openWorkspace(indexBytesFor(duplicate), members), /Ambiguous workspace experiment/);
+  duplicate.catalog.experiment_variants = [first];
+  await assert.rejects(openWorkspace(indexBytesFor(duplicate), members), /Ambiguous workspace experiment/);
+
+  const inconsistent = structuredClone(index);
+  const scoreOnly = structuredClone(first.model_retained ? second : first);
+  const experiment = JSON.parse(members[objectPath(scoreOnly.sha256)]);
+  const view = JSON.parse(members[objectPath(scoreOnly.members['result_view.json'].sha256)]);
+  view.predictions[0].dataset = 'different-display-data';
+  const retainedView = retainObject(inconsistent, members, indexBytesFor(view));
+  scoreOnly.members['result_view.json'] = retainedView;
+  experiment.result_view_sha256 = retainedView.sha256;
+  scoreOnly.members['experiment.json'] = retainObject(inconsistent, members, indexBytesFor(experiment));
+  scoreOnly.sha256 = scoreOnly.members['experiment.json'].sha256;
+  inconsistent.catalog.runs[0] = retained;
+  inconsistent.catalog.experiment_variants[0] = scoreOnly;
+  await assert.rejects(openWorkspace(indexBytesFor(inconsistent), members), /Complementary workspace experiments disagree/);
+});
+
+const calibratedFixture = process.env.NIRS4ALL_WORKSPACE_CALIBRATED_FIXTURE;
+test('calibrated snapshot prediction returns owner finite and unbounded intervals', {
+  skip: !calibratedFixture || !process.env.NIRS4ALL_METHODS_JS,
+}, async () => {
+  const { indexBytes, members } = snapshotInputs(path.join(calibratedFixture, 'extracted'));
+  const workspace = await openWorkspace(indexBytes, members);
+  const [{ runId }] = workspace.runs();
+  const data = JSON.parse(fs.readFileSync(path.join(calibratedFixture, 'independent.json')));
+  const oracle = JSON.parse(fs.readFileSync(path.join(calibratedFixture, 'oracle.json')));
+  const methods = await import(pathToFileURL(process.env.NIRS4ALL_METHODS_JS));
+  const options = { methods };
+  const features = { X: data.x, rows: data.x.length, cols: data.x[0].length, sampleIds: data.sample_ids };
+  const replay = await workspace.predictMethods(runId, features, options);
+  assert.deepEqual(replay.sampleIds, oracle.sample_ids);
+  const presentation = replay.conformalPresentation;
+  assert.deepEqual(presentation, JSON.parse(replay.conformalPresentationJson));
+  assert.equal(presentation.archive_sha256, oracle.archive_sha256);
+  assert.equal(presentation.calibration_fingerprint, oracle.calibration_fingerprint);
+  assert.deepEqual(presentation.sample_ids, oracle.sample_ids);
+  assert.deepEqual(presentation.interval_block.sample_ids, oracle.interval_block.sample_ids);
+  const intervals = presentation.interval_block.intervals;
+  assert.deepEqual(intervals.map(interval => interval.coverage), [0.8, 0.999]);
+  for (const [i, interval] of intervals.entries()) {
+    assert.equal(interval.cells.length, data.x.length);
+    for (const [row, [actual]] of interval.cells.entries()) {
+      const expected = oracle.interval_block.intervals[i].cells[row][0];
+      assert.equal(actual.status, expected.status);
+      if (expected.status === 'finite') {
+        assert.ok(Math.abs(actual.lower - expected.lower) <= 1e-8);
+        assert.ok(Math.abs(actual.upper - expected.upper) <= 1e-8);
+      } else {
+        assert.deepEqual(actual, { status: 'unbounded' });
+      }
+    }
+  }
+  const [known] = workspace.predictions(runId).flatMap(row => row.sample_ids);
+  const sampleIds = [known, ...features.sampleIds.slice(1)];
+  await assert.rejects(workspace.predictMethods(runId, { ...features, sampleIds }, options), /overlap|independent/);
+});
+
+const recordsFixture = process.env.NIRS4ALL_WORKSPACE_RECORDS_FIXTURE;
+test('workspace reads exact opaque host records and verifies their catalog references', { skip: !recordsFixture }, async () => {
+  const { index, indexBytes, members } = snapshotInputs(recordsFixture);
+  const snapshot = await openWorkspace(indexBytes, members);
+  const profile = 'example.report.v1', recordId = 'café.1';
+  const base = snapshot.record(profile, recordId);
+  assert.equal(base.payload_json, '{"nombre":987654321098765432109876543210,"label":"café"}');
+  assert.equal(base.fingerprint, 'declared');
+  assert.equal(snapshot.record('example.other.v1', recordId), null);
+  assert.equal(snapshot.record(profile, 'missing'), null);
+  const linked = snapshot.record(profile, 'linked');
+  assert.deepEqual(linked.references.map(reference => reference.kind), ['run', 'record']);
+  assert.equal(linked.references[0].run_id, index.catalog.runs[0].run_id);
+  assert.equal(linked.references[1].record_id, recordId);
+  snapshot.close();
+  assert.throws(() => snapshot.record(profile, recordId), /closed/);
+
+  const retired = structuredClone(index);
+  const first = retired.catalog.runs.shift();
+  retired.catalog.removed_runs = [{
+    run_id: first.run_id, profile: first.profile, sha256: first.sha256, removed_revision: ++retired.revision,
+  }];
+  const compact = { ...members };
+  delete compact[objectPath(first.sha256)];
+  delete retired.files[objectPath(first.sha256)];
+  const history = await openWorkspace(indexBytesFor(retired), compact);
+  assert.deepEqual(history.record(profile, 'linked'), linked);
+  assert.throws(() => history.resolve(first.run_id));
+  retired.catalog.removed_runs[0].sha256 = 'f'.repeat(64);
+  const unrelated = await openWorkspace(indexBytesFor(retired), compact);
+  assert.throws(() => unrelated.record(profile, 'linked'), /reference differs from catalog/);
+
+  const changed = structuredClone(index);
+  const summary = changed.catalog.records.find(record => record.record_id === 'linked');
+  const body = JSON.parse(members[objectPath(summary.sha256)]);
+  summary.fingerprint = 'forged';
+  const tampered = await openWorkspace(indexBytesFor(changed), members);
+  assert.throws(() => tampered.record(profile, 'linked'), /object differs from catalog summary/);
+  summary.fingerprint = body.fingerprint;
+  body.references[0].sha256 = 'f'.repeat(64);
+  summary.references[0].sha256 = body.references[0].sha256;
+  summary.sha256 = retainObject(changed, members, indexBytesFor(body)).sha256;
+  const dangling = await openWorkspace(indexBytesFor(changed), members);
+  assert.throws(() => dangling.record(profile, 'linked'), /reference differs from catalog/);
+  changed.catalog.records.push(summary);
+  await assert.rejects(openWorkspace(indexBytesFor(changed), members), /Ambiguous workspace record/);
 });

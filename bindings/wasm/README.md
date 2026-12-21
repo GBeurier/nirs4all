@@ -60,6 +60,38 @@ exact query receipt through `toNativeJSON()`. A stale revision fails with a
 Core revision conflict. The reader uses no fitted state. Browser hosts can
 open a closed export with `openExperiment`.
 
+### Inspect a native workspace snapshot in a browser
+
+Core can pack a native project revision into a stored `.n4w` ZIP. Extract
+the exact UTF-8 bytes of `workspace.json` and supply the remaining stored
+members as a map from archive path to `Uint8Array`.
+
+```javascript
+import { openWorkspace } from 'nirs4all';
+
+const workspace = await openWorkspace(indexBytes, members);
+try {
+  const { workspaceId, projectId, revision, catalog } = workspace;
+  for (const { runId } of workspace.runs()) {
+    const reports = workspace.compare(runId);
+    const predictions = workspace.predictions(runId);
+    const evidence = workspace.resolve(runId);
+    // evidence.read('experiment.json') copies the verified member bytes.
+  }
+} finally {
+  workspace.close();
+}
+```
+
+The browser checks the snapshot's hashed inventory and validates the
+available native experiment closures by their object digests. It exposes the
+catalog projection from the snapshot index and treats `catalog.sqlite` as
+opaque bytes. Use Core to verify the SQLite catalog itself. Unsupported
+profiles, host fitted state, and runs with competing experiment variants
+remain visible in `catalog`; selecting them as browser experiments fails
+explicitly. A retained portable model supports `predictMethods` without
+fitting. `export()` copies the retained index and member bytes.
+
 ## Canonical V1 `.n4a` exchange
 
 The new library actions are `produceN4aNative`, `inspectN4aBytes`,

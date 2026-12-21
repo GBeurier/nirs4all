@@ -1,5 +1,5 @@
-function value = openWorkspace(path, python)
-%OPENWORKSPACE Open a validated modern SDK workspace through Python/Core.
-if nargin < 2, python = getenv('NIRS4ALL_WORKSPACE_PYTHON'); end
-value = nirs4all.Workspace(path, python);
+function value = openWorkspace(path, cli)
+%OPENWORKSPACE Open a verified, revision-pinned Core native workspace.
+if nargin < 2, cli = ''; end
+value = nirs4all.Workspace(path, cli);
 end

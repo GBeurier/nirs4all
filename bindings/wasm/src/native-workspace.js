@@ -12,21 +12,28 @@ export async function nativeWorkspaceCapabilities(options = {}) {
   return view;
 }
 
-/** Submit an explicit local operation. Only trusted callers should select paths or execution. */
+/**
+ * Submit a local operation. Pin workspace identity and revision when reopening a known project.
+ * Only trusted callers should select paths or execution.
+ */
 export async function nativeWorkspace(path, operation, options = {}) {
-  const { readOnly = true, expectedRevision, methodsLibrary } = options;
+  const { readOnly = true, expectedRevision, expectedWorkspaceId, methodsLibrary } = options;
   if (typeof path !== 'string' || !path || typeof readOnly !== 'boolean') {
     throw new TypeError('Expected a workspace path and a boolean readOnly option');
   }
   if (expectedRevision !== undefined && (!Number.isSafeInteger(expectedRevision) || expectedRevision < 0)) {
     throw new RangeError('Expected a nonnegative safe integer revision');
   }
+  if (expectedWorkspaceId !== undefined && (typeof expectedWorkspaceId !== 'string' || !expectedWorkspaceId)) {
+    throw new TypeError('Expected a nonempty workspace identity string');
+  }
   // Preserve the exact operation text for recipes with typed numbers or large seeds.
   const text = typeof operation === 'string' ? operation : JSON.stringify(operation);
   const fields = JSON.parse(text);
   if (!fields || typeof fields.name !== 'string') throw new TypeError('Expected a named workspace operation');
   const revision = expectedRevision === undefined ? '' : ',"expected_revision":' + expectedRevision;
-  const request = `{"schema":"${schema}","read_only":${readOnly}${revision},"operation":${text}}`;
+  const identity = expectedWorkspaceId === undefined ? '' : ',"expected_workspace_id":' + JSON.stringify(expectedWorkspaceId);
+  const request = `{"schema":"${schema}","read_only":${readOnly}${revision}${identity},"operation":${text}}`;
   const raw = await invoke('workspace', request, options, { workspace: path, methods_library: methodsLibrary });
   const result = JSON.parse(raw);
   if (result.schema !== schema) throw new Error('Unsupported native workspace schema');
@@ -34,9 +41,9 @@ export async function nativeWorkspace(path, operation, options = {}) {
 }
 
 /** Reopen a closed experiment's verified result view from a live Core catalog. */
-export async function openWorkspaceExperiment(path, runId, { cli, expectedRevision } = {}) {
+export async function openWorkspaceExperiment(path, runId, { cli, expectedRevision, expectedWorkspaceId } = {}) {
   const receipt = await nativeWorkspace(path, { name: 'query', run_id: runId }, {
-    cli, expectedRevision, readOnly: true,
+    cli, expectedRevision, expectedWorkspaceId, readOnly: true,
   });
   const view = receipt.result;
   if (!view?.manifest || !view.score_set || !Array.isArray(view.predictions)) {

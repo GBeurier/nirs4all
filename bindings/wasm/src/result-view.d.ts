@@ -26,6 +26,19 @@ export interface NativePredictionRow {
   [key: string]: unknown;
 }
 
+export interface ExperimentMethodsPrediction {
+  readonly sampleIds: readonly string[];
+  readonly targetNames: readonly string[];
+  readonly data: readonly number[];
+  readonly rows: number;
+  readonly cols: number;
+  /** Owner presentation for a calibrated model, including its interval block. */
+  readonly conformalPresentation?: Readonly<Record<string, unknown>>;
+  /** Exact owner JSON for the conformal presentation. */
+  readonly conformalPresentationJson?: string;
+  [key: string]: unknown;
+}
+
 export interface ExperimentResult {
   /** Hash-checked native JSON projection; JavaScript does not decode Parquet. */
   readonly validationLevel: 'hashed_native_projection';
@@ -39,7 +52,7 @@ export interface ExperimentResult {
   readonly selectionMetric: string | null;
   compare(query?: { variantId?: string; partition?: string }): NativeResultReport[];
   predictions(query?: { variantId?: string; partition?: string; foldId?: string }): NativePredictionRow[];
-  predictMethods(dataset: unknown, options?: { methods?: unknown }): Promise<unknown>;
+  predictMethods(dataset: unknown, options?: { methods?: unknown }): Promise<ExperimentMethodsPrediction>;
 }
 
 /** Reopen the fixed experiment inventory from host-provided member bytes. */
