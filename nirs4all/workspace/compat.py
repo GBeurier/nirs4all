@@ -38,7 +38,9 @@ class UnsupportedWorkspace(RtError):
 
 
 def _sqlite_has_prediction_arrays(path: Path) -> bool:
-    uri = f"{path.resolve().as_uri()}?mode=ro"
+    # Detection only. A retired database must never gain WAL or SHM files
+    # when the project is inspected, even if its journal mode was WAL.
+    uri = f"{path.resolve().as_uri()}?mode=ro&immutable=1"
     try:
         # ``sqlite3.Connection``'s context manager controls transactions; it
         # does not close the connection.  Close this format-probe explicitly so
@@ -92,7 +94,7 @@ def inspect_workspace_format(path: Path | str) -> WorkspaceFormatInfo:
     if sqlite_path.exists():
         if _sqlite_has_prediction_arrays(sqlite_path):
             return WorkspaceFormatInfo(root, "sqlite-workspace-legacy-arrays", False, "Embedded prediction arrays are unsupported.")
-        return WorkspaceFormatInfo(root, "sqlite-workspace-v2", True, "SDK SQLite workspace.")
+        return WorkspaceFormatInfo(root, "sqlite-workspace-v2", False, "SDK SQLite workspaces are unsupported. Choose a new Core project.")
 
     if _has_legacy_runs_tree(root):
         return WorkspaceFormatInfo(root, "fs-runs-legacy", False, "Filesystem run manifests are unsupported.")

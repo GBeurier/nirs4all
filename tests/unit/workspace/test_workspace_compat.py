@@ -69,8 +69,27 @@ def test_inspect_sqlite_workspace_closes_format_probe(tmp_path, monkeypatch):
     info = inspect_workspace_format(workspace)
 
     assert info.format == "sqlite-workspace-v2"
+    assert info.supported is False
     assert len(connections) == 1
     assert connections[0].closed is True
+
+
+def test_refuse_retired_wal_database_without_creating_sidecars(tmp_path):
+    project = tmp_path / "retired"
+    project.mkdir()
+    database = project / "store.sqlite"
+    connection = sqlite3.connect(database)
+    try:
+        assert connection.execute("PRAGMA journal_mode=WAL").fetchone()[0] == "wal"
+        connection.execute("CREATE TABLE runs (id TEXT)")
+    finally:
+        connection.close()
+    before = database.read_bytes()
+    for opener in (WorkspaceStore, WorkspaceStore.open_readonly):
+        with pytest.raises(UnsupportedWorkspace, match="unsupported"):
+            opener(project)
+    assert list(project.iterdir()) == [database]
+    assert database.read_bytes() == before
 
 
 @pytest.mark.parametrize("name", ["legacy-model.n4a", "experiment.py", "sample.csv"])
