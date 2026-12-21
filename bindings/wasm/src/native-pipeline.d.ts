@@ -1,5 +1,12 @@
+import type { BrowserOperands, BrowserStackRecipe } from './browser-native-pipeline.js';
+
 export interface NativePipelineStep { method_id: string; role: 'transformer' | 'selector' | 'regressor' | 'classifier'; params?: Record<string, unknown>; }
 export interface NativePipelineRecipe { steps: NativePipelineStep[]; candidates: Record<string, unknown>[]; }
+export interface NativeStackRecipe extends BrowserStackRecipe {
+  method_id: 'aom_pop.linear_ridge_stack' | 'models.ensembles.moment_stack';
+  bases: (BrowserStackRecipe['bases'][number] & { role: 'regressor' })[];
+}
+export interface NativeStackRequest { stack: NativeStackRecipe; pipeline?: never; steps?: never; candidates?: never; }
 export interface NativePipelineOptions { cli?: string; methodsLibrary?: string; sourceId?: string; runId?: string; io?: unknown; }
 /** Node CPU host. Portable JSON contains native N4ME states; no .n4a claim. */
 export class NativePipeline {
@@ -8,7 +15,7 @@ export class NativePipeline {
   toNativeJSON(): string;
   predict(X: number[][], options?: NativePipelineOptions & {sampleIds?: string[]}): Promise<unknown>;
   export(path: string): Promise<string>;
-  retrain(data: unknown, options?: NativePipelineOptions): Promise<NativePipeline>;
+  retrain(data: unknown, options?: NativePipelineOptions & { operands?: BrowserOperands }): Promise<NativePipeline>;
   static load(nativeJson: string, options?: NativePipelineOptions): Promise<NativePipeline>;
 }
-export function runPipeline(data: unknown, pipeline: NativePipelineRecipe, options?: NativePipelineOptions): Promise<NativePipeline>;
+export function runPipeline(data: unknown, recipe: (NativePipelineRecipe & { stack?: never }) | NativeStackRequest, options?: NativePipelineOptions & { operands?: BrowserOperands }): Promise<NativePipeline>;

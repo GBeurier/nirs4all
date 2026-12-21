@@ -19,7 +19,8 @@ export class NativePipeline {
     const merged = { ...this.#options, ...options };
     const io = options.io ?? await import('@nirs4all/io-wasm/public-dataset');
     const record = io.dataset(typeof value?.toJSON === 'function' ? value.toJSON() : value).toJSON();
-    const payload = `{"model":${this.#nativeJson},"dataset":${JSON.stringify(record)}}`;
+    const operands = options.operands === undefined ? '' : `,"operands":${JSON.stringify(options.operands)}`;
+    const payload = `{"model":${this.#nativeJson},"dataset":${JSON.stringify(record)}${operands}}`;
     const native = await invoke('pipeline-retrain', payload, merged, {
       methods_library: library(merged), run_id: options.runId ?? `run:retrain:${crypto.randomUUID()}`,
     });
@@ -30,10 +31,16 @@ export class NativePipeline {
     return new NativePipeline(await invoke('pipeline-load', nativeJson, options), options);
   }
 }
-export async function runPipeline(value, pipeline, options = {}) {
+export async function runPipeline(value, recipe, options = {}) {
+  const isStack = recipe != null && Object.hasOwn(recipe, 'stack');
+  if (isStack && (recipe.stack == null || Object.keys(recipe).length !== 1)) {
+    throw new TypeError('Provide exactly one pipeline or stack recipe');
+  }
   const io = options.io ?? await import('@nirs4all/io-wasm/public-dataset');
   const record = io.dataset(typeof value?.toJSON === 'function' ? value.toJSON() : value).toJSON();
-  const native = await invoke('pipeline-run', { dataset: record, pipeline }, options, {
+  const request = isStack ? { dataset: record, stack: recipe.stack } : { dataset: record, pipeline: recipe };
+  if (options.operands !== undefined) request.operands = options.operands;
+  const native = await invoke('pipeline-run', request, options, {
     source_id: options.sourceId ?? 'spectra', methods_library: library(options), run_id: options.runId ?? `run:pipeline:${crypto.randomUUID()}`,
   });
   return new NativePipeline(native, options);

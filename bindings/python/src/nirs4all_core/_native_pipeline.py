@@ -76,12 +76,14 @@ class NativePipeline:
         )
 
     def retrain(self, data: Any, **options: Any) -> NativePipeline:
+        config = self.config
         return run_pipeline(
             data,
-            self.config["pipeline"],
+            config.get("pipeline"),
+            stack=config.get("stack"),
             **(
                 {
-                    "source_id": self.config["source_id"],
+                    "source_id": config["source_id"],
                     "cli": self._cli,
                     "methods_library_path": self._methods_library_path,
                 }
@@ -114,8 +116,10 @@ class NativePipeline:
 
 def run_pipeline(
     data: Any,
-    pipeline: Mapping[str, Any],
+    pipeline: Mapping[str, Any] | None = None,
     *,
+    stack: Mapping[str, Any] | None = None,
+    operands: Mapping[str, Any] | None = None,
     source_id: str = "spectra",
     methods_library_path: str | Path | None = None,
     run_id: str | None = None,
@@ -123,14 +127,25 @@ def run_pipeline(
 ) -> NativePipeline:
     """Compile a live-catalog native recipe, execute CV/OOF selection and refit.
 
-    Recipes declare ``steps`` (method_id, role, params) and ``candidates``
-    (final regressor parameter overrides). Numerical algorithms stay in Methods.
+    Provide either a pipeline with ``steps`` and ``candidates``, or a stack with
+    ``method_id``, ordered ``bases``, ``inner_folds`` and ``ridge_lambda``.
+    ``operands`` supplies fit inputs declared by the selected recipe.
     """
+    if (pipeline is None) == (stack is None):
+        raise ValueError("Provide exactly one pipeline or stack recipe")
     library = _library(methods_library_path)
+    request: dict[str, Any] = {"dataset": dataset(data).to_dict()}
+    if stack is not None:
+        request["stack"] = dict(stack)
+    else:
+        assert pipeline is not None
+        request["pipeline"] = dict(pipeline)
+    if operands is not None:
+        request["operands"] = dict(operands)
     record = _invoke(
         cli,
         "pipeline-run",
-        {"dataset": dataset(data).to_dict(), "pipeline": dict(pipeline)},
+        request,
         source_id=source_id,
         methods_library=library,
         run_id=run_id or "run:pipeline:" + uuid4().hex,

@@ -40,6 +40,33 @@ def recipe():
     "real native runtime required",
 )
 class NativePipelineTest(unittest.TestCase):
+    def test_stack_fit_roundtrip_and_retrain(self):
+        case = json.loads(
+            (Path(__file__).resolve().parents[3] / "tests/parity/fixtures/native_stack.json").read_bytes()
+        )
+        data, stack = case["dataset"], case["stack"]
+        with self.assertRaisesRegex(ValueError, "exactly one"):
+            run_pipeline(data, recipe(), stack=stack)
+        with self.assertRaisesRegex(ValueError, "exactly one"):
+            run_pipeline(data)
+        with self.assertRaisesRegex(RuntimeError, "two or more bases"):
+            run_pipeline(data, stack={**stack, "bases": stack["bases"][:1]})
+
+        model = run_pipeline(data, stack=stack, operands={})
+        self.assertEqual(model.config["stack"], stack)
+        self.assertEqual(len(model.outcome["execution_bundle"]["refit_artifacts"]), 3)
+        with tempfile.TemporaryDirectory() as directory:
+            loaded = NativePipeline.load(model.export(Path(directory) / "stack.json"))
+            retrained = loaded.retrain(data, operands={})
+            for candidate in (loaded, retrained):
+                query = case["query"]
+                replay = candidate.predict(query["x"], sample_ids=query["sample_ids"])
+                block, = replay["outputs"][0]["predictions"]
+                self.assertEqual(block["sample_ids"], query["sample_ids"])
+                np.testing.assert_allclose(
+                    np.ravel(block["values"]), case["cold_predictions"], atol=1e-10, rtol=0
+                )
+
     def test_oof_selection_refit_fresh_replay_and_metadata_refusals(self):
         data = fixture()
         model = run_pipeline(data, recipe())
