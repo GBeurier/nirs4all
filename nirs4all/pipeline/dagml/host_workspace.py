@@ -194,6 +194,12 @@ def check_host_pipeline(pipeline: Any, *, n_sources: int = 1) -> set[str]:
             component, model = residual_operator([step]), True
         else:
             component = step["y_processing"] if target else step
+        if model_step and type(component) is dict and component == {"framework": "autogluon"}:
+            from .autogluon_estimator import validate_autogluon_host_step
+
+            validate_autogluon_host_step(step)
+            providers.add("autogluon")
+            return
         if model and type(component) in (DagMLNamedTorchEstimator, DagMLTorchEstimator):
             check_torch(step if model_step else {"model": component}, component)
             return

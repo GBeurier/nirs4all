@@ -166,6 +166,42 @@ def _matched_module_origin(name: str) -> Path:
     return source
 
 
+def _autogluon_provider_files() -> dict[str, str]:
+    modules = {
+        "common": ("common.utils.resource_utils",),
+        "core": (
+            "core.models.abstract.abstract_model", "core.models.ensemble.weighted_ensemble_model",
+            "core.models.greedy_ensemble.greedy_weighted_ensemble_model",
+            "core.models.greedy_ensemble.ensemble_selection",
+        ),
+        "features": ("features.generators.pipeline",),
+        "tabular": (
+            "tabular.predictor.predictor", "tabular.learner.default_learner", "tabular.trainer.auto_trainer",
+            "tabular.configs.presets_configs", "tabular.models.lgb.lgb_model",
+        ),
+    }
+    files = _provider_files("lightgbm")
+    for package, names in modules.items():
+        name = f"autogluon-{package}"
+        dist = _provider_distribution(name, (name,))
+        inventory = {file.as_posix(): dist.locate_file(file) for file in dist.files or ()}
+        metadata = [p for f, p in inventory.items() if f.endswith(".dist-info/METADATA") and f.count("/") == 1]
+        if len(metadata) != 1:
+            raise ValueError(f"Expected exactly one installed {name} wheel metadata file")
+        files[f"{name}-metadata"] = str(_installed_path(metadata[0], name))
+        for module in names:
+            qualified = f"autogluon.{module}"
+            source = _matched_module_origin(qualified)
+            relative = qualified.replace(".", "/") + ".py"
+            if source != _installed_path(inventory.get(relative), qualified):
+                raise ValueError(f"Loaded module differs from its wheel inventory: {qualified}")
+            files[qualified] = str(source)
+    sdk = Path(__file__).parent
+    for module in ("autogluon_estimator", "host_artifacts"):
+        files[f"sdk-{module}"] = str(_installed_path(sdk / f"{module}.py", module))
+    return files
+
+
 def torch_factory_provider(factory_path: str) -> str:
     """Identify the source module of a public Torch factory declaration."""
     module, _, attribute = factory_path.rpartition(".")
@@ -226,6 +262,8 @@ def provider_files(names: Iterable[str]) -> dict[str, str]:
             files.update(_provider_files(name))
         elif name == "torch":
             files.update(_torch_provider_files())
+        elif name == "autogluon":
+            files.update(_autogluon_provider_files())
         elif name.startswith(_TORCH_FACTORY):
             source = _matched_module_origin(name.removeprefix(_TORCH_FACTORY))
             if source.suffix != ".py":

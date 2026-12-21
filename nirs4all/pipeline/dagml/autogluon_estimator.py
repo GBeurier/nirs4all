@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import math
 import tempfile
 import zipfile
 from pathlib import Path
@@ -35,6 +36,43 @@ def autogluon_step_estimator(step: dict[str, Any]) -> DagMLAutoGluonEstimator | 
     params = dict(step.get("params") or {})
     params.update(step.get("model_params") or {})
     return DagMLAutoGluonEstimator(params=params)
+
+
+def validate_autogluon_host_step(step: dict[str, Any]) -> None:
+    """Admit fixed CPU LightGBM controls for a retained AutoGluon predictor."""
+    refusal = "Measured AutoGluon requires fixed CPU GBM controls"
+    if set(step) - {"model", "framework", "params", "model_params", "train_params", "refit_params", "name"}:
+        raise ValueError(refusal)
+    if step.get("framework", "autogluon") != "autogluon" or not isinstance(step.get("name", "AutoGluon"), str):
+        raise ValueError(refusal)
+    for key in ("params", "model_params", "train_params", "refit_params"):
+        controls = step.get(key)
+        if controls is None:
+            continue
+        if type(controls) is not dict or set(controls) - {"hyperparameters", "presets", "time_limit", "num_gpus", "num_cpus", "verbosity"}:
+            raise ValueError(refusal)
+        if "hyperparameters" in controls:
+            models = controls["hyperparameters"]
+            if type(models) is not dict or set(models) != {"GBM"}:
+                raise ValueError(refusal)
+            gbm = models["GBM"]
+            if type(gbm) is not dict or set(gbm) - {"num_boost_round"}:
+                raise ValueError(refusal)
+            rounds = gbm.get("num_boost_round", 1)
+            if type(rounds) is not int or rounds < 1:
+                raise ValueError(refusal)
+        if controls.get("presets", "medium_quality") != "medium_quality":
+            raise ValueError(refusal)
+        seconds = controls.get("time_limit", 1)
+        cores = controls.get("num_cpus", 1)
+        gpus = controls.get("num_gpus", 0)
+        verbosity = controls.get("verbosity", 0)
+        if (type(seconds) not in (int, float) or not math.isfinite(seconds) or seconds <= 0
+                or type(cores) is not int or cores < 1 or type(gpus) is not int or gpus != 0
+                or type(verbosity) is not int or not 0 <= verbosity <= 4):
+            raise ValueError(refusal)
+    if not any("hyperparameters" in (step.get(key) or {}) for key in ("params", "model_params", "train_params")):
+        raise ValueError(refusal)
 
 
 class DagMLAutoGluonEstimator(BaseEstimator):
@@ -73,6 +111,9 @@ class DagMLAutoGluonEstimator(BaseEstimator):
         train["__target__"] = labels
         self.predictor_ = TabularPredictor(**predictor_options)
         self.predictor_.fit(train, **fit_options)
+        if problem_type == "regression":
+            self.__dict__.pop("classes_", None)
+        self._validate_class_axis()
         self.n_features_in_ = train.shape[1] - 1
         return self
 
@@ -85,7 +126,14 @@ class DagMLAutoGluonEstimator(BaseEstimator):
     def predict_proba(self, X: Any) -> np.ndarray:
         if not hasattr(self, "predictor_"):
             raise ValueError("AutoGluon predictor is not fitted")
-        return np.asarray(self.predictor_.predict_proba(pd.DataFrame(np.asarray(X))))
+        probabilities = self.predictor_.predict_proba(pd.DataFrame(np.asarray(X)))
+        if not np.array_equal(probabilities.columns, self.classes_):
+            raise ValueError("AutoGluon probability columns differ from the fitted class order")
+        return np.asarray(probabilities)
+
+    def _validate_class_axis(self) -> None:
+        if hasattr(self, "classes_") and not np.array_equal(self.predictor_.class_labels, self.classes_):
+            raise ValueError("AutoGluon predictor labels differ from the fitted class order")
 
     def __getstate__(self) -> dict[str, Any]:
         state = dict(self.__dict__)
@@ -118,6 +166,7 @@ class DagMLAutoGluonEstimator(BaseEstimator):
                         raise ValueError("AutoGluon artifact contains a path outside its model directory")
                     archive.extract(member, directory)
             self.predictor_ = TabularPredictor.load(str(directory))
+            self._validate_class_axis()
 
     def load_external_directory(self, directory: Path) -> None:
         """Load a verified sidecar after the enclosing archive has been checked."""
@@ -125,4 +174,5 @@ class DagMLAutoGluonEstimator(BaseEstimator):
         from autogluon.tabular import TabularPredictor
 
         self.predictor_ = TabularPredictor.load(str(directory))
+        self._validate_class_axis()
         self.__dict__.pop("_external_artifact_id", None)
