@@ -2492,7 +2492,10 @@ class RunResult:
             "export",
             "unsupported_capability",
             f"engine='dag-ml' {operation} requires captured native artifacts; {reason}. The default V1 export path does not rerun the pipeline with engine='legacy'.",
-            mitigation="Use nirs4all-tools to convert existing legacy workspaces. compatibility='legacy-refit' is retired.",
+            mitigation=(
+                "Capture the selected fitted model with results_path during training and export that artifact. "
+                "Workspace conversion with nirs4all-tools and compatibility='legacy-refit' are retired."
+            ),
             unsupported_capability=_DAGML_EXPORT_UNSUPPORTED_CAPABILITY,
         )
 
@@ -3353,10 +3356,9 @@ class RunResult:
         when a ``y_transform`` was captured) — with NO legacy refit and NO stochastic warning. The exported
         model's ``predict`` reproduces the dag-ml run's scored REFIT model EXACTLY (it IS that model).
 
-        **dag-ml refusal / compatibility:** without a replayable native single-artifact model, for non-joblib
-        formats, or when ``fold`` is given, the default V1 path raises a structured ``RtError`` that points
-        to ``nirs4all-tools`` conversion. ``source`` is not supported for a dag-ml run (it references its
-        non-existent workspace).
+        Without a replayable native single-artifact model, for non-joblib formats or when
+        ``fold`` is given, the default V1 path raises a structured ``RtError``. Capture the selected
+        model during training with ``results_path``. A DAG-ML run does not accept ``source``.
 
         Args:
             output_path: Path for the output model file.

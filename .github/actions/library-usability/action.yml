@@ -25,7 +25,7 @@ runs:
         python -m pytest -q --timeout=60
         tests/integration/api/test_dagml_score_evidence.py
         tests/integration/api/test_dagml_workspace_chains.py
-        tests/integration/api/test_workspace_upgrade.py
+        tests/integration/api/test_workspace_schema_refusal.py
         tests/integration/api/test_legacy_artifact_identity.py
         tests/integration/api/test_concurrent_imports.py
         tests/integration/api/test_general_dag_archive.py
