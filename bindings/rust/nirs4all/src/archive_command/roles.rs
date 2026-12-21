@@ -205,6 +205,8 @@ pub(super) fn run(command: &str, text: &str) -> Result<Value> {
     struct Apply {
         fitted: Value,
         x: Option<Vec<Vec<f64>>>,
+        x_lease: Option<String>,
+        sample_ids: Option<Vec<String>>,
         #[serde(default)]
         probabilities: bool,
         #[serde(default)]
@@ -225,6 +227,24 @@ pub(super) fn run(command: &str, text: &str) -> Result<Value> {
     } else if role != roles::ROLE_REGRESSOR {
         return Err("Expected a role pipeline ending in a classifier or regressor".into());
     }
+    let names = r
+        .feature_names
+        .as_ref()
+        .map(|v| v.iter().map(String::as_str).collect::<Vec<_>>());
+    let names = names.as_deref();
+    let matrix_rows = |m: n4m::Matrix| json!(m.data.chunks(m.cols).collect::<Vec<_>>());
+    if let Some(descriptor) = r.x_lease {
+        if r.x.is_some() || r.probabilities || r.decision_scores || role != roles::ROLE_REGRESSOR {
+            return Err("Expected only a sealed input for point regression".into());
+        }
+        let ids = r
+            .sample_ids
+            .ok_or("Sealed signal requires ordered sample IDs")?;
+        return predict_sealed_signal(&model, &descriptor, &ids, names);
+    }
+    if r.sample_ids.is_some() {
+        return Err("Sample IDs on role-apply require a sealed signal".into());
+    }
     let Some(rows) = r.x else {
         if r.probabilities || r.decision_scores {
             return Err("Expected rows to score".into());
@@ -232,12 +252,6 @@ pub(super) fn run(command: &str, text: &str) -> Result<Value> {
         return Ok(result);
     };
     let x = matrix(&rows)?;
-    let names = r
-        .feature_names
-        .as_ref()
-        .map(|v| v.iter().map(String::as_str).collect::<Vec<_>>());
-    let names = names.as_deref();
-    let matrix_rows = |m: n4m::Matrix| json!(m.data.chunks(m.cols).collect::<Vec<_>>());
     let ctx = Context::new()?;
     if r.probabilities {
         result["probabilities"] = matrix_rows(pipeline.predict_proba(&ctx, view(&x)?, names)?);
@@ -256,4 +270,44 @@ pub(super) fn run(command: &str, text: &str) -> Result<Value> {
         _ => return Err("Expected numeric predictions".into()),
     };
     Ok(result)
+}
+
+#[cfg(all(target_os = "linux", target_endian = "little"))]
+fn predict_sealed_signal(
+    model: &N4mRolePipeline,
+    descriptor: &str,
+    ids: &[String],
+    names: Option<&[&str]>,
+) -> Result<Value> {
+    let signal = crate::sealed_signal::VerifiedSignal::open(descriptor, ids)?;
+    let names = names.ok_or("Sealed signal requires ordered feature names")?;
+    if names.len() != signal.wavelengths().len() {
+        return Err("Sealed signal wavelength count differs from the feature names".into());
+    }
+    // N4mRolePipeline borrows these exact values as a row-major MatrixRef
+    // for the synchronous predict call. Numerical work buffers are separate.
+    let crate::RolePredictions::Values { data, cols, .. } =
+        model.predict(signal.values(), ids.len(), Some(names))?
+    else {
+        return Err("Expected sealed signal regression predictions".into());
+    };
+    Ok(json!({
+        "values": data.chunks(cols).collect::<Vec<_>>(),
+        "transport": {
+            "profile": "sealed_memfd_v1",
+            "payload_bytes": signal.manifest().data_bytes,
+            "copied_bytes": 0,
+            "tensor_fingerprint": signal.manifest().tensor_fingerprint
+        }
+    }))
+}
+
+#[cfg(not(all(target_os = "linux", target_endian = "little")))]
+fn predict_sealed_signal(
+    _: &N4mRolePipeline,
+    _: &str,
+    _: &[String],
+    _: Option<&[&str]>,
+) -> Result<Value> {
+    Err("Sealed signal transport requires little-endian Linux".into())
 }

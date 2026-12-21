@@ -59,6 +59,8 @@ mod r_provider;
 mod runtime_provider;
 #[cfg(unix)]
 mod runtime_restore;
+#[cfg(all(target_os = "linux", target_endian = "little"))]
+pub mod sealed_signal;
 pub use procedure_charts::{
     open_procedure_chart_results, replay_procedure_charts, reproduce_procedure_chart_results,
     run_procedure_charts, seal_procedure_chart_results, validate_procedure_chart_record,

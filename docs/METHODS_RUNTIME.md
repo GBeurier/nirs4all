@@ -15,6 +15,30 @@ Both modes expose the same single root role surface (`N4mRolePipeline`,
 process-wide Methods runtime container. `python-native` and WASM do not
 select a feature and stay dynamic.
 
+## Sealed prediction input
+
+On little-endian Linux, a trusted coordinator can publish a complete
+sample-major float64 signal with `nirs4all_core.shared_signal.publish_signal`.
+Keep the context open until every consumer has mapped the buffer. Pass its
+`fd` explicitly to each authorized child using `pass_fds`. Never accept file
+descriptors from archive contents. Every process that inherits the descriptor
+can read the whole signal. The publisher copies the matrix once, seals it
+against writes, growth and truncation, and records the DMD tensor manifest.
+
+Python callers use `map_signal` with the expected source, ordered sample IDs
+and wavelengths. The read-only NumPy view retains its own mapping. For a
+point regression role, the R worker passes `x_lease` (the descriptor JSON
+string), physical `sample_ids` and `feature_names` to `role-apply`. Omit `x`.
+The caller binds the descriptor's source and wavelength values in nm to
+the fitted feature names. Core checks seals, file identity, length, DMD
+manifest, physical IDs and feature count before calling the fitted role.
+Methods checks the ordered feature names. The descriptor has process-local
+meaning and cannot be reopened from a saved project.
+
+The `transport` receipt describes only the input path to the native call.
+Verification reads the signal. Fitted transformations, output alignment and
+other modalities may allocate buffers. An unavailable transport is an error.
+
 ## Commands
 
 ```bash
