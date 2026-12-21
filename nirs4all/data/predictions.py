@@ -1468,13 +1468,19 @@ class Predictions:
     ) -> str:
         """Resolve the ranking metric, task-type-aware when not explicit.
 
-        Uses ``rank_metric`` verbatim when provided.  Otherwise defaults to
-        ``balanced_accuracy`` for a classification first candidate, else the
-        first candidate's stored ``metric`` (falling back to ``rmse``).
+        Honor an explicit metric or the shared native selection objective.
+        Otherwise use balanced accuracy for classification or the first
+        stored regression metric.
         ``candidates`` must be non-empty.
         """
         if rank_metric:
             return rank_metric
+        stored_metric = candidates[0].get("metric")
+        if stored_metric and all(
+            row.get("metric") == stored_metric and (row.get("result_metadata") or {}).get("dagml_projection")
+            for row in candidates
+        ):
+            return str(stored_metric)
         first_task = str(candidates[0].get("task_type", "regression"))
         if "classification" in first_task:
             return "balanced_accuracy"

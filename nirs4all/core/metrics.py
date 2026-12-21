@@ -175,6 +175,10 @@ class _Evaluation:
         # Integer labels and floating point labels consisting of zeros and
         # ones retain their original identities.
         pred = self.predicted
+        if self.truth.ndim == 2 and self.truth.shape[1] > 1:
+            # Matching target matrices carry independent decisions. A class
+            # probability axis only applies to a single observed target.
+            return False
         if pred.ndim == 2 and pred.shape[1] > 1:
             return True
         if pred.dtype.kind != "f" or not pred.size or not np.all((pred >= 0) & (pred <= 1)):
