@@ -1,79 +1,20 @@
-# Workspace Architecture
+# Workspaces
 
-**Version**: 5.0
-**Status**: Implemented
+The SDK publishes supported runs to a native Core project directory.
+`nirs4all.run(..., workspace_path=path)` creates a project at a fresh path
+or appends to an existing project. To initialize one explicitly, use
+`nirs4all workspace init PATH` or Core's `native_workspace(path, "create",
+project_id=...)`.
 
-The SDK v5 store uses SQLite and Parquet. To publish a supported Methods
-campaign directly to a shared Core project, see [Native project training](#native-project-training).
+Use the workspace ID, revision and run ID together when reading a
+specific snapshot. Opening a Core or SDK read-only handle pins the
+workspace identity and revision. A competing commit makes the handle
+stale. Close it and open a fresh handle to see later runs. Use Core's
+`backup` operation to take a consistent directory snapshot.
 
-## Design Principles
-
-| Principle | Description |
-|-----------|-------------|
-| **Hybrid storage** | Structured metadata in SQLite (`store.sqlite`), dense arrays in Parquet sidecar files (`arrays/`) |
-| **Flat artifacts** | Binary artifacts in content-addressed flat directory |
-| **Export on demand** | Human-readable files produced only by explicit export operations |
-| **Chain as first-class entity** | The preprocessing-to-model chain is stored, not reconstructed |
-| **No folder hierarchy** | No nested `runs/` directories, no YAML manifests, no `pipeline.json` files |
-
----
-
-## Directory Structure
-
-```
-workspace/
-├── store.sqlite                        # Structured metadata (SQLite database)
-│                                        #   Tables: runs, pipelines, chains,
-│                                        #   predictions, artifacts, logs, projects
-│
-├── arrays/                              # Prediction arrays (Parquet sidecar files)
-│   ├── wheat.parquet                    # All arrays for dataset "wheat"
-│   ├── corn.parquet                     # All arrays for dataset "corn"
-│   └── _tombstones.json                # Pending deletes (applied during compact)
-│
-├── artifacts/                           # Flat content-addressed binary storage
-│   ├── ab/                              # 2-char shard prefix
-│   │   └── abc123def456.joblib          # Fitted model/transformer
-│   ├── cd/
-│   │   └── cde789012345.joblib
-│   └── ...
-│
-└── exports/                             # User-triggered exports (on demand)
-    ├── model.n4a                        # Exported bundle
-    ├── predictions.parquet              # Exported predictions
-    └── run_summary.yaml                 # Exported run metadata
-```
-
----
-
-## SQLite Schema (7 tables)
-
-| Table | Purpose | Key Columns |
-|-------|---------|-------------|
-| `runs` | Experiment sessions | `run_id`, `name`, `status`, `config`, `datasets` |
-| `pipelines` | Expanded pipeline configs | `pipeline_id`, `run_id`, `expanded_config`, `dataset_name` |
-| `chains` | Preprocessing-to-model chains | `chain_id`, `pipeline_id`, `steps`, `fold_artifacts`, `shared_artifacts` |
-| `predictions` | Scalar prediction scores | `prediction_id`, `pipeline_id`, `chain_id`, `val_score`, `test_score` |
-| `artifacts` | Artifact metadata & ref counts | `artifact_id`, `artifact_path`, `content_hash`, `ref_count` |
-| `logs` | Structured execution logs | `log_id`, `pipeline_id`, `step_idx`, `event`, `duration_ms` |
-| `projects` | Project grouping for runs | `project_id`, `name`, `description`, `color` |
-
-## Parquet Array Storage
-
-Dense prediction arrays (`y_true`, `y_pred`, `y_proba`, optional spectral replay `X`/`spectra`, `sample_indices`, `weights`, `sample_metadata` and `result_metadata`) are stored in per-dataset Parquet files under `arrays/`, managed by `ArrayStore`. This separation provides:
-
-- **Efficient I/O**: Zstd-compressed columnar storage for large numerical arrays
-- **Per-dataset files**: One Parquet file per dataset for fast batch queries
-- **Crash-safe writes**: Atomic writes via temp file + rename
-- **Lazy deletion**: Tombstone-based deletes with periodic compaction
-- **Self-describing**: Each Parquet file embeds metadata columns (model_name, fold_id, partition, metric, val_score, task_type)
-
-Historical DuckDB and filesystem workspaces and SQLite stores with embedded
-prediction arrays are unsupported. Use `nirs4all workspace inspect PATH` for
-read-only format identification. Keep the original data and open it with the
-software version that wrote it. The current SDK provides no workspace migration.
-
----
+Previous SDK SQLite, DuckDB and filesystem workspace formats require the
+software that wrote them. The current SDK provides no conversion. Keep old
+workspaces intact and use a separate path for a new project.
 
 ## Native project training
 
@@ -103,12 +44,9 @@ observations = native_workspace(project, "query_observations", read_only=True,
 native_workspace(project, "backup", destination="trial-backup", read_only=True)
 ```
 
-An existing native project can also be the active workspace. A new
-directory passed directly to `run` still uses SDK v5. Keep
-`save_artifacts=True` and full refit enabled. The native route refuses SDK
-project tags, chart steps and separate result directories. Use this route
-for individual DAG regression campaigns. Classification and global
-`tuning=` are outside this profile.
+For this Methods campaign, use `save_artifacts=True` and enable the
+full refit. The example qualifies individual regression campaigns.
+Global `tuning=` is outside this Methods profile.
 
 Each campaign gets a fresh DAG run ID. Use the training request fingerprint
 to distinguish signed inputs. The request and plan labels can repeat.
@@ -168,94 +106,149 @@ write_portable_predictor_archive_v2(
 predictions = nirs4all.predict("winner.n4a", make_cohort(29, prediction=True))
 ```
 
-## Keep a Python fit and its validation results together
+## Retained Python host fits
 
-With a Core build advertising `import_host_experiment`, a native project
-can also retain a fixed scikit-learn regressor or classifier. Use one dense source, one
-splitter and a single final refit in the current Python process. The
-following example uses 24 calibration samples and five retained test samples.
+A supported Python campaign with `save_artifacts=True` can publish the
+validation evidence and the fitted closure used for prediction in one
+Core transaction. Use `save_artifacts=False` for report-only publication
+where supported. Read-only inspection does not load fitted model state.
+On a compatible Python host, replay can reuse a matching live REFIT within
+the open result. Reopening stored state requires `trust_host_state=True`.
+Supply it only for projects from a trusted source because loading Python
+state can execute code. Replay verifies the archive and measured runtime
+before loading state. It uses the saved fit.
+
+Supported Python components include measured scikit-learn models and
+transforms. A concrete scikit-learn `TransformedTargetRegressor` can wrap
+a measured regressor and an explicit, invertible measured transformer.
+Function callbacks, unmeasured child classes, replacing measured
+components through controls, and wrapper-local tuning are refused. The
+tested late-fusion cases use Ridge and StandardScaler, with one or two
+targets and differing source availability.
+
+The measured Torch profile admits concrete SDK Torch estimators on CPU.
+Use exactly one importable dotted factory or a declared template, with
+inert configuration and the supported training controls. Named Torch
+also requires its named input declaration. The inventory includes the
+Torch runtime, SDK adapters and the factory's module source when a
+factory is used. It checks declared installation files. Publisher trust
+and the rest of the Python environment remain the caller's responsibility.
+
+### Read scores and partially observed targets
+
+Inspect `native_workspace(path, "query", run_id=run_id, read_only=True)
+["result"]` or use `open_workspace(path)` from Core. Follow
+`predictions[*].score_links` to the corresponding `score_set.reports`.
+Match producer node, producer port, variant, partition, fold and level,
+including null fields. Use the linked report for the measured score and
+its selection or reporting scope. For example, a final row's test link
+identifies the held-out measurement, while a validation link can refer to
+out-of-fold evidence. Earlier supported native results can lack links.
+
+For supported partial regression targets, the native
+`dag-ml.score-links.v2` profile retains a per-cell `y_true_mask`, target
+order and physical sample IDs with the prediction row. The serialized
+truth has a zero placeholder where the mask is false. Use the mask and
+shape on raw Core reads. SDK array readers expose those cells as `NaN`
+and preserve observed zeros and measured scores. Replay points remain
+aligned with the original sample IDs and target columns.
+
+### Select an independent source output
+
+A `by_source` branch with a fitted model per source followed by
+`{"merge": "auto"}` can retain independent outputs under one run. Source
+branches that concatenate features before a single model produce a
+single fused output. Use `WorkspaceStore.query_chain_summaries` to inspect
+the actual output bindings for a retained run. In a supported ranked
+run the additional fit might have a binding such as
+`output:source_0:rank:2` when the run retained rank 2.
+For this profile, the first source's out-of-fold metric ranks the joint
+variants. The second rank of another source therefore refers to that
+source's fit under the second joint variant. Its own validation score
+remains available separately.
+
+A selected measurement row can replay its own output while its result
+is live. For a reopened run containing multiple independent outputs,
+supply `output=` with the exact binding, or select its retained chain by
+its chain ID. An absent, unknown or conflicting output is refused for an
+ambiguous selection before loading state. Prediction returns the chosen
+output and requested sample identities. Saving a prediction to the
+workspace preserves the source run ID, experiment digest and output
+binding under `metadata["native_prediction"]["source_run"]` when it is
+read back. Run this example in a fresh directory.
 
 ```python
+from pathlib import Path
+
 import numpy as np
-from n4m.roles import SPXY
-from nirs4all_core import native_workspace
-from sklearn.cross_decomposition import PLSRegression
+from nirs4all_io import MultimodalDataset, TensorSource
+from sklearn.linear_model import Ridge
+from sklearn.model_selection import GroupKFold
 from sklearn.preprocessing import StandardScaler
+
 import nirs4all
 
-x = np.random.default_rng(42).standard_normal((29, 7))
-y = x[:, 0] + x[:, 3] ** 2
-project = "calibration"
-native_workspace(project, "create", project_id="calibration")
-steps = [StandardScaler(), SPXY(test_size=0.3), PLSRegression(2)]
-with nirs4all.run(steps, (x, y, {"train": 24}), workspace_path=project) as fit:
-    metadata, = fit.per_dataset.values()
-    run_id = metadata["run_id"]
-
-view = native_workspace(project, "query", run_id=run_id, read_only=True)["result"]
-native_workspace(project, "backup", destination="saved-calibration", read_only=True)
-prediction = nirs4all.predict(
-    chain_id=run_id, workspace_path="saved-calibration",
-    data=x[24:], trust_host_state=True,
+rng = np.random.default_rng(42)
+x = rng.normal(size=(42, 3))
+ids = [f"sample-{i:02}" for i in range(len(x))]
+sensors = {"nir": x, "metadata": x + rng.normal(scale=0.2, size=x.shape)}
+cohort = MultimodalDataset(
+    {name: TensorSource(values, ids, representation_id="tabular_numeric")
+     for name, values in sensors.items()},
+    sample_ids=ids, y=x[:, 0] - x[:, 1], target_names=["y"],
+    task_type="regression", partitions=["train"] * 36 + ["test"] * 6,
+    groups=[f"batch-{i // 6}" for i in range(len(x))],
 )
+project = Path("sensor-project")
+pipeline = [
+    GroupKFold(3),
+    {"branch": {"by_source": True, "steps": {
+        name: [StandardScaler(), Ridge(alpha=0.4)] for name in sensors
+    }}},
+    {"merge": "auto"},
+]
+with nirs4all.run(pipeline, cohort, workspace_path=project, save_artifacts=True) as fit:
+    (receipt,) = fit.per_dataset.values()
+    run_id = receipt["run_id"]
+
+order = [41, 36, 39]
+requested = [ids[i] for i in order]
+request = {
+    "sample_ids": requested,
+    "sources": {name: {"sample_ids": requested, "values": values[order]}
+                for name, values in sensors.items()},
+}
+prediction = nirs4all.predict(
+    data=request, chain_id=run_id, workspace_path=project,
+    output="output:source_0", trust_host_state=True, save_to_workspace=True,
+)
+restored = nirs4all.load_workspace_predict_result(
+    project, prediction.metadata["workspace_prediction_id"]
+)
+assert list(restored.sample_ids) == requested
+assert restored.metadata["native_prediction"]["source_run"]["output_binding_id"] == "output:source_0"
 ```
-
-SPXY uses both X and y to select validation samples within the calibration
-population. Moving SPXY before the scaler uses raw distances. Placing it
-between two transforms uses only the first for the distances. The model's
-scaler is fitted separately on the training rows of each fold. The final
-fit uses all 24 calibration rows. The five retained samples take no part
-in designing the split or fitting the model.
-
-For classification, use one numeric target and a classification-compatible
-splitter, for example `[KFold(3), StandardScaler(), LogisticRegression()]`.
-The project stores labels and the original DAG scores. It does not expose
-class probability vectors. The final model retains its fitted class order.
-
-The SDK records `dag-ml.score-links.v1` in the experiment manifest.
-In `view["predictions"]`, follow each row's `score_links` by role to
-`view["score_set"]["reports"]`. Match all six fields of `report`,
-including null variant and fold IDs. For example, a final test row's
-`test` link describes its held-out measurement. Its `val` link describes
-out-of-fold selection evidence. A weighted test row can also display an
-unweighted validation score. Use the linked report's scope for this label.
-Earlier experiments without links remain readable.
-
-Core commits the prediction table, DAG scores and opaque fitted archive
-in one revision. Other hosts can inspect the results and copy the project.
-Keep backups private. Only pass `trust_host_state=True` for a project from
-a trusted source since loading Python state can execute code. Replay checks
-the SDK version, archive identity and a runtime inventory including the
-interpreter, selected controller files, native libraries and distribution
-metadata for scikit-learn, NumPy, SciPy and joblib. These checks cover
-specific files. They cannot establish publisher trust or reconstruct an
-arbitrary Python environment. Replay never fits the model.
 
 ## Read SDK prediction history
 
-`Predictions.from_workspace(path)` reads an existing SDK v5 database
-and closes its SQLite snapshot after loading the requested rows.
-`load_arrays=False` skips the prediction arrays. Detached `store_stats()`
-opens a new snapshot, so its counts can reflect later commits. The
-`workspace robustness evidence` command and `Predictions.merge_stores`
-also read existing SDK sources without running maintenance. A merge writes
-to its target. Check `report.errors` for any source that could not be opened.
+`Predictions.from_workspace(path)` loads the requested native project
+snapshot and returns a detached in-memory result. Pass
+`load_arrays=False` for a metadata-only read. To keep several queries
+on the same revision, use a read-only workspace handle.
 
-A missing database raises `FileNotFoundError` on direct lookup. Use
-`nirs4all workspace init` to create a new SDK store. SQLite can maintain
-coordination files while readers are active. Its snapshot covers metadata.
-Pause array compaction when reading an entire history with Parquet arrays.
+```python
+from nirs4all.workspace.store import WorkspaceStore
 
-Older SDK SQLite schemas require the software that wrote them. Keep those
-stores intact and create new projects in separate directories.
+with WorkspaceStore.open_readonly("sensor-project") as store:
+    runs = store.list_runs()
+    chains = store.query_chain_summaries(run_id=run_id)
+```
 
-## Inspect native project history
-
-`nirs4all workspace inspect ./trial` reports the Core project ID, workspace
+`nirs4all workspace inspect PATH` reports the Core project ID, workspace
 ID and revision. For SDK history records already saved in that project,
-`workspace tuning`, `workspace conformal` and `workspace robustness` each
+`workspace tuning`, `workspace conformal` and `workspace robustness`
 support `list`, `show` and `export`. Use a saved record ID or result
-fingerprint with `show` and `export`.
+fingerprint for `show` and `export`.
 
 ```bash
 nirs4all workspace tuning list --workspace ./trial --json
@@ -263,140 +256,7 @@ nirs4all workspace conformal show RESULT_ID --workspace ./trial --json
 nirs4all workspace conformal export RESULT_ID --workspace ./trial --output ./calibration.json
 ```
 
-These history operations read stored results without running training or
-tuning. Create new Core projects explicitly as shown under
-[Native project training](#native-project-training). Keep SDK stores and
-Core projects in separate directories.
-
-## API Classes
-
-### WorkspaceStore
-
-Central class for all workspace persistence. Replaces the legacy ManifestManager, SimulationSaver, PipelineWriter, PredictionStorage, and ArrayRegistry.
-
-```python
-from nirs4all.pipeline.storage import WorkspaceStore
-
-store = WorkspaceStore(workspace_path)
-
-# Run lifecycle
-run_id = store.begin_run(name="experiment_1", config={...}, datasets=[...])
-pipeline_id = store.begin_pipeline(run_id, name="0001_pls", ...)
-chain_id = store.save_chain(pipeline_id, steps=[...], ...)
-pred_id = store.save_prediction(pipeline_id, chain_id, ...)
-store.complete_pipeline(pipeline_id, best_val=0.12, ...)
-store.complete_run(run_id, summary={...})
-
-# Queries
-top = store.top_predictions(n=5, metric="val_score")
-runs = store.list_runs(status="completed")
-preds = store.query_predictions(dataset_name="wheat", partition="val")
-
-# Chain replay (in-workspace prediction)
-y_pred = store.replay_chain(chain_id="abc123", X=X_new)
-
-# Export on demand
-store.export_chain("abc123", Path("model.n4a"))
-store.export_predictions_parquet(Path("results.parquet"), dataset_name="wheat")
-store.export_run(run_id, Path("run_summary.yaml"))
-
-# Cleanup
-store.delete_run(run_id, delete_artifacts=True)
-store.gc_artifacts()
-store.vacuum()
-```
-
-### PipelineLibrary
-
-Manage reusable pipeline templates with category support.
-
-```python
-from nirs4all.pipeline.storage.library import PipelineLibrary
-
-library = PipelineLibrary(workspace_path)
-
-# Save with category and tags
-library.save_template(
-    pipeline_config,
-    name="optimized_pls",
-    category="regression",
-    tags=["nirs", "pls", "optimized"],
-    metrics={"rmse": 0.42}
-)
-
-# Search templates
-templates = library.list_templates(category="regression", tags=["pls"])
-config = library.load_template("optimized_pls")
-```
-
----
-
-## Common Workflows
-
-### 1. Training Session
-
-```python
-import nirs4all
-
-result = nirs4all.run(
-    pipeline=[MinMaxScaler(), PLSRegression(10)],
-    dataset="sample_data/regression",
-    verbose=1,
-)
-# Metadata in store.sqlite, arrays in arrays/*.parquet, binaries in artifacts/
-```
-
-### 2. Export Best Model
-
-```python
-# Export best model as a portable bundle
-result.export("model.n4a")
-
-# Or export specific prediction's model
-result.export("model.n4a", prediction_id="abc123")
-```
-
-### 3. Predict from Bundle
-
-```python
-import nirs4all
-
-# Predict from exported bundle (no workspace needed)
-preds = nirs4all.predict("model.n4a", new_data)
-```
-
-### 4. Query Predictions Across Runs
-
-```python
-from nirs4all.pipeline.storage import WorkspaceStore
-
-store = WorkspaceStore(workspace_path)
-
-# Top models across all datasets
-top = store.top_predictions(20, metric="val_score", group_by="model_class")
-
-# Filter by dataset and partition
-wheat_preds = store.query_predictions(dataset_name="wheat", partition="test")
-
-# Export filtered predictions
-store.export_predictions_parquet(Path("wheat_results.parquet"), dataset_name="wheat")
-```
-
-### 5. Delete Old Runs
-
-```python
-from nirs4all.pipeline.storage import WorkspaceStore
-
-store = WorkspaceStore(workspace_path)
-
-# Delete a run and cascade to all related data
-store.delete_run(run_id, delete_artifacts=True)
-
-# Reclaim disk space
-store.vacuum()
-```
-
----
+These reads use stored results without training or tuning.
 
 ## Check an older Python multimodal archive
 
@@ -598,7 +458,7 @@ includes the wheel from `examples/developer/packaged_regressor`.
 
 ## Read an individual validation prediction without workers
 
-Core 0.10 retains selected out-of-fold and test aggregates separately from
+Core can retain selected out-of-fold and test aggregates separately from
 trained state when it imports a training pair. Reopen the project or a
 backup with the Core CLI. No model package, Python controller or R runtime
 is needed for this read. Keep the saved revision and run ID with the result.
