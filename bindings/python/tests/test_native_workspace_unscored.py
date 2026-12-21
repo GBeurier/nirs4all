@@ -1,10 +1,14 @@
 """Publish target-free predictions atomically with the measured experiment."""
 
+import copy
 import hashlib
+import json
 import os
+import shutil
+from pathlib import Path
 
 import pytest
-from nirs4all_core import native_workspace, open_workspace
+from nirs4all_core import native_workspace, open_workspace, save_experiment
 
 pytestmark = pytest.mark.skipif(
     not os.environ.get("NIRS4ALL_CORE_CLI"), reason="native CLI required"
@@ -207,6 +211,7 @@ def test_atomic_import_refuses_invalid_unscored_binding_and_rolls_back(
         )
     assert _list(project) == before
 
+
     for malformed in (
         {**supplement, "producer_node": "other:model"},
         {**supplement, "producer_port": "other:port"},
@@ -259,3 +264,123 @@ def test_atomic_import_refuses_invalid_unscored_binding_and_rolls_back(
             },
         )
     assert _list(project) == before
+
+
+@pytest.mark.parametrize("initially_bound", [False, True])
+def test_unscored_cannot_be_attached_or_rebound_after_import(
+    tmp_path, experiment, initially_bound
+):
+    project = _project(tmp_path)
+    supplement = experiment["supplement"]
+    _import(project, experiment, supplement if initially_bound else None)
+    before = _list(project)
+    late = {**supplement, "prediction_id": "unscored.late"}
+    with pytest.raises(RuntimeError, match="unscored_prediction_requires_initial_import"):
+        _import(project, experiment, late, revision=before["revision"])
+    assert _list(project) == before
+
+    if initially_bound:
+        changed = copy.deepcopy(supplement)
+        changed["prediction"]["points"][0][0] += 1.0
+        with pytest.raises(RuntimeError, match="identity_conflict"):
+            _import(project, experiment, changed, revision=before["revision"])
+        assert _list(project) == before
+
+
+def _rewrite_experiment(tmp_path, experiment, view):
+    import dag_ml
+
+    triple = tmp_path / "results"
+    triple.mkdir()
+    dag_ml.write_native_results_v2(
+        triple, view["manifest"], view["score_set"], view["predictions"]
+    )
+    artifact = tmp_path / "rewritten"
+    save_experiment(
+        triple, artifact, run_id=experiment["run_id"], winner_variant_id=experiment["variant_id"]
+    )
+    if experiment["retained"]:
+        shutil.copyfile(Path(experiment["artifact"]) / "host_state", artifact / "host_state")
+    return {
+        **experiment,
+        "artifact": str(artifact),
+        "digest": hashlib.sha256((artifact / "experiment.json").read_bytes()).hexdigest(),
+    }
+
+
+def _without_measurement_arrays(row):
+    row["arrays_present"] = False
+    for field in ("y_true", "y_pred", "y_proba", "y_true_shape", "y_pred_shape", "y_proba_shape",
+                  "sample_ids", "sample_indices", "weights"):
+        row[field] = []
+
+
+@pytest.mark.parametrize(
+    ("fold", "omit_row", "refusal"),
+    [
+        ("final", False, "unscored_prediction_measurement_ids_required"),
+        ("0", False, "unscored_prediction_measurement_ids_required"),
+        ("0", True, "unscored_prediction_measurement_ids_required"),
+        ("final", True, "unscored_prediction_producer_mismatch"),
+    ],
+)
+def test_unscored_requires_array_coverage_of_linked_measurements(
+    tmp_path, experiment, fold, omit_row, refusal
+):
+    view = json.loads((Path(experiment["artifact"]) / "result_view.json").read_bytes())
+    (row,) = [
+        row for row in view["predictions"]
+        if row["partition"] == "train" and row["fold_id"] == fold
+    ]
+    assert any(row["arrays_present"] and row["partition"] == "test" and row["fold_id"] == "final"
+               for row in view["predictions"])
+    if omit_row:
+        view["predictions"].remove(row)
+    else:
+        _without_measurement_arrays(row)
+    changed = _rewrite_experiment(tmp_path, experiment, view)
+    project = _project(tmp_path)
+    before = _list(project)
+    with pytest.raises(RuntimeError, match=refusal):
+        _import(project, changed, changed["supplement"])
+    assert _list(project) == before
+
+
+@pytest.mark.parametrize(
+    "scope", [{"producer_node": "model:other"}, {"producer_port": "other:port"}, None],
+    ids=["other-producer", "other-port", "other-score-only-producer"],
+)
+def test_unscored_checks_other_output_identities_when_present(tmp_path, experiment, scope):
+    view = json.loads((Path(experiment["artifact"]) / "result_view.json").read_bytes())
+    (test,) = [
+        row for row in view["predictions"]
+        if row["partition"] == "test" and row["fold_id"] == "final"
+    ]
+    row = copy.deepcopy(test)
+    key = row["score_links"]["test"]["report"]
+    (report,) = [
+        report for report in view["score_set"]["reports"]
+        if all(report.get(name) == value for name, value in key.items())
+    ]
+    replacement = scope or {"producer_node": "model:score-only"}
+    row["score_links"] = {"test": {"purpose": "measurement", "report": {**key, **replacement}}}
+    row["scores"] = {"test": row["scores"]["test"]}
+    row["train_score"] = row["val_score"] = None
+    if scope is None:
+        _without_measurement_arrays(row)
+    else:
+        row["sample_ids"][0] = experiment["supplement"]["prediction"]["sample_labels"][0]
+    view["predictions"].append(row)
+    scores = view["score_set"]
+    scores["reports"].append({**report, **replacement, "prediction_id": "pred:extra:measurement"})
+    canonical = json.dumps(scores, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    view["manifest"]["score_set_hash"] = hashlib.sha256(canonical.encode()).hexdigest()
+    changed = _rewrite_experiment(tmp_path, experiment, view)
+    project = _project(tmp_path)
+    if scope is None:
+        assert _import(project, changed, changed["supplement"])["revision"] == 1
+    else:
+        before = _list(project)
+        with pytest.raises(RuntimeError, match="unscored_prediction_sample_overlap"):
+            _import(project, changed, changed["supplement"])
+        assert _list(project) == before

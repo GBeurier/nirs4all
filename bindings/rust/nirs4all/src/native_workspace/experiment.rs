@@ -104,8 +104,7 @@ impl HostRefit {
 /// Publish one verified experiment, with an optional SDK companion record and
 /// an optional supplemental prediction for its unlabelled rows. Objects are
 /// staged first; one transaction then inserts every catalog row or none.
-/// The receipt is unchanged by a supplemental prediction, which can only raise
-/// the reported revision.
+/// A new supplemental prediction is allowed only with the initial run row.
 pub(super) fn import(
     db: &mut Connection,
     root: &Path,
@@ -194,7 +193,7 @@ pub(super) fn import(
     };
     let revision = insert_entry(&tx, next, &key, kind, entry)?;
     let supplemental = prediction
-        .map(|staged| staged.insert(&tx, next, None))
+        .map(|staged| staged.insert(&tx, next, None, !complementary && revision == next))
         .transpose()?;
     let (revision, receipt) = match companion {
         Some(staged) => staged.insert(&tx, next)?,

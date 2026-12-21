@@ -66,15 +66,21 @@ struct ExperimentOutput {
 
 impl ExperimentOutput {
     /// Bind the output to the primary measured final row of the selected
-    /// variant, and keep the declared rows outside every measured row of it.
+    /// variant, and keep the declared rows outside every measured identity.
     fn admit(&self, native: &NativeResultsView, ids: &[String], targets: &[String]) -> Result<()> {
-        use dag_ml_core::PredictionPartition::{Final, Test};
+        use dag_ml_core::metrics::ScoreSet;
+        use dag_ml_core::policy::PredictionLevel;
+        use dag_ml_core::PredictionPartition::{Final, Test, Train, Validation};
         if native.manifest.get("score_links").is_none() {
             return Err("unscored_prediction_requires_linked_results".into());
         }
         let mut refit = Vec::new();
         let mut measured = BTreeSet::new();
+        let mut covered = BTreeSet::new();
         for row in &native.predictions {
+            if let Some(sample_ids) = &row.sample_ids {
+                measured.extend(sample_ids.iter().map(String::as_str));
+            }
             let links = row
                 .score_links
                 .as_ref()
@@ -93,18 +99,15 @@ impl ExperimentOutput {
             {
                 continue;
             }
-            if row.arrays_present {
-                match &row.sample_ids {
-                    Some(rows) if !rows.is_empty() => {
-                        measured.extend(rows.iter().map(String::as_str))
-                    }
-                    _ => return Err("unscored_prediction_measurement_ids_required".into()),
-                }
+            if primary.purpose != ScorePurpose::Measurement {
+                continue;
             }
-            if row.arrays_present
-                && row.fold_id == "final"
+            if !row.arrays_present || row.sample_ids.as_ref().is_none_or(Vec::is_empty) {
+                return Err("unscored_prediction_measurement_ids_required".into());
+            }
+            covered.insert(report);
+            if row.fold_id == "final"
                 && row.variant_id == self.variant_id
-                && primary.purpose == ScorePurpose::Measurement
                 && report.fold_id.is_none()
                 && report
                     .variant_id
@@ -118,8 +121,26 @@ impl ExperimentOutput {
                 refit.push(row);
             }
         }
-        if refit.is_empty() {
+        // The selected training population is needed even when a final test
+        // row exists. A test row alone says nothing about the fitted samples.
+        if !refit.iter().any(|row| row.partition == "train") {
             return Err("unscored_prediction_producer_mismatch".into());
+        }
+        // The owner results reader validates every projected link. A caller
+        // can still omit a projection entirely. Require the array projection
+        // of each direct sample measurement on this output across variants.
+        // Train-pool reports and score-only summaries are not direct rows.
+        let scores = ScoreSet::deserialize(&native.score_set)?;
+        if scores.reports.iter().any(|report| {
+            report.producer_node.as_str() == self.producer_node
+                && report.producer_port == self.producer_port
+                && report.level == PredictionLevel::Sample
+                && report.prediction_id.is_some()
+                && report.row_count != 0
+                && matches!(report.partition, Train | Validation | Test | Final)
+                && !covered.contains(&report.key())
+        }) {
+            return Err("unscored_prediction_measurement_ids_required".into());
         }
         if refit.iter().any(|row| {
             row.task_type != "regression"
@@ -190,6 +211,7 @@ impl Staged {
         tx: &rusqlite::Transaction<'_>,
         next: i64,
         expected_workspace_id: Option<&str>,
+        initial_experiment: bool,
     ) -> Result<(i64, Value)> {
         if let Some(source) = &self.source_run {
             // Check the retained variant in the write transaction. Later
@@ -209,14 +231,21 @@ impl Staged {
             }
         }
         if let Some(output) = &self.experiment_output {
-            // The same transaction has just inserted this exact index digest,
-            // either as the run or as its complementary retention variant.
             let run = super::experiment::select_export(tx, &output.run_id, Some(&output.sha256))?;
             if !super::is_experiment(&run)?
                 || super::reference(&run)? != output.sha256
                 || run["winner_variant_id"] != output.variant_id.as_str()
             {
                 return Err("prediction_experiment_mismatch".into());
+            }
+            // Existing IDs still go through insert_entry's exact identity
+            // check, including the experiment digest, so retries are safe.
+            if !initial_experiment
+                && !tx
+                    .prepare("SELECT 1 FROM entries WHERE id=?1")?
+                    .exists([&self.prediction_id])?
+            {
+                return Err("unscored_prediction_requires_initial_import".into());
             }
         }
         let revision = super::insert_entry(
@@ -400,7 +429,7 @@ impl Append {
         }
         .stage(root)?;
         let (tx, next) = super::publication(db, expected)?;
-        let published = staged.insert(&tx, next, expected_workspace_id)?;
+        let published = staged.insert(&tx, next, expected_workspace_id, false)?;
         tx.commit()?;
         Ok(published)
     }
