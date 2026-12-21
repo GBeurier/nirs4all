@@ -273,6 +273,33 @@ would select ten. JSON and YAML each contribute one observation per host
 for this single scientific scenario. This check covers validation and
 selection with no archive replay claim.
 
+## Native HPO with pooled OOF R²
+
+Run `python tests/parity/workflows/qualify.py --example tuning_r2` with the
+installed SDK and Core Python packages, native Core CLI and Methods library,
+and the R, Node and Octave clients. These hosts invoke the native CLI.
+The scenario exercises the bounded public
+PLS tuning profile with four trials at seed 91. It uses the checked-in
+12-spectrum dense fixture. The two alternating folds over canonical sample
+IDs each fit PLS on six training spectra.
+
+The expected proposal sequence pins the native sampler at this seed.
+Starting with these proposals, an independent calculation with NumPy,
+SciPy and sklearn applies row SNV and
+Savitzky–Golay smoothing, fits each candidate independently in both folds,
+and scores the pooled out-of-fold predictions. The four trial scores are
+0.9486783985607619, 0.9486783985607619, 0.9494844150840375 and
+0.9198371463771471. All clients must report trial 2 as the R² maximum,
+with three components and scaling enabled. The repeated proposal retains its
+own identity. The check compares fold prediction values and fit populations
+and replays the full-data refit on two perturbed, target-free spectra with
+explicit IDs. Absolute numerical tolerance is 2e-10. The negative case marks
+one training row as Test and requires the profile's explicit partition
+refusal before archive publication.
+
+This case uses the fixed native PLS search space. Structural HPO, optimizer
+resumption and browser execution are outside this profile.
+
 ## Split conformal prediction
 
 [The shared test](conformal.py) fits a native PLS model on the synthetic
@@ -323,7 +350,7 @@ no SDK path, compiler path or Methods library at runtime.
 For a machine-readable receipt, add `WORKFLOW_EVIDENCE=/new/path/report.json`.
 The parent must exist. The runner records only the named cases and
 never overwrites an existing file. Its index in `qualify.py` requires all
-296 observations, including the expected refusals. It checks that a missing
+308 observations, including the expected refusals. It checks that a missing
 observation fails even if another result replaces it.
 
 | Input | Operations | Required observations |
@@ -343,6 +370,7 @@ observation fails even if another result replaces it.
 | Kennard-Stone | Five clients verify four split designs and one validation-label intervention | 25 |
 | SPXY | Five clients verify split geometry and fitted predictions before and after standardization and between SNV and standardization | 15 |
 | Portable sweep | Five clients each select and score the same candidate bank from JSON and YAML inputs | 10 |
+| Bounded native HPO | Six clients verify pooled OOF R² maximization, replay the full refit and refuse a Test row | 12 |
 | Split conformal | Five clients verify metrics in two orders and reject reversed truth IDs in both orders | 20 |
 | Standalone workspace | R, Octave and Go append the shared fixture. R, Octave, Go and Node each list, read and verify its backup | 15 |
 

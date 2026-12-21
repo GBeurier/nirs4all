@@ -119,6 +119,9 @@ def required_cells():
         for case in ("ordered", "permuted"):
             yield "conformal", host, "metrics", case, "passed"
             yield "conformal", host, "metrics", case, "invalid_truth_ids"
+    for host in ("cli", "sdk", "python", "r", "octave", "js"):
+        yield "tuning_r2", host, "tune", "pooled_r2_refit", "passed"
+        yield "tuning_r2", host, "tune", "heldout", "invalid_partition"
     for profile, targets in (
         ("ragged", ("protein", "moisture")),
         ("classification", ("binary", "grade")),
@@ -199,6 +202,10 @@ def run_example(name, *, client=None, go_reader=None):
         import conformal
 
         return conformal.run()
+    if name == "tuning_r2":
+        import tuning_r2
+
+        return tuning_r2.run()
     import kennard_stone
 
     if name == "portable_selection":
