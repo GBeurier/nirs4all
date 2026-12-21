@@ -16,6 +16,7 @@ import classification
 import fit_scope
 import numpy as np
 import observations as observation_checks
+from qualify import client_environment
 from sklearn.linear_model import Ridge
 from sklearn.preprocessing import StandardScaler
 
@@ -208,48 +209,6 @@ def compare(result, run_id):
         np.testing.assert_allclose(
             block["values"], predictions[indices, None], rtol=2e-8, atol=2e-8
         )
-
-
-def client_environment(root):
-    # POSIX test harness. Expose only shell utilities needed by R and Octave.
-    tools = root / "bin"
-    tools.mkdir()
-    for name in [
-        "sh",
-        "bash",
-        "sed",
-        "uname",
-        "dirname",
-        "basename",
-        "rm",
-        "mktemp",
-        "tr",
-        "cat",
-        "ls",
-        "grep",
-        "cut",
-        "sort",
-        "head",
-        "tail",
-        "which",
-        "id",
-        "env",
-    ]:
-        if path := shutil.which(name):
-            (tools / name).symlink_to(path)
-    env = {
-        k: os.environ[k]
-        for k in (
-            "R_LIBS_USER",
-            "OCTAVE_HOME",
-            "NIRS4ALL_CORE_CLI",
-            "NIRS4ALL_MATLAB",
-            "N4M_EXPECTED_LIBRARY_SHA256",
-        )
-        if k in os.environ
-    }
-    env.update(HOME=str(root), PATH=str(tools), WORKSPACE_TEST_PATH=str(tools))
-    return env
 
 
 def portable_clients(root, script, recipe_name=None, *, client=None):

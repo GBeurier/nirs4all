@@ -4,9 +4,53 @@ import argparse
 import hashlib
 import json
 import os
+import shutil
+import tempfile
 from collections import Counter
 from pathlib import Path
 from unittest import TestCase
+
+
+def client_environment(root):
+    # POSIX test harness. Expose only shell utilities needed by R and Octave.
+    tools = root / "bin"
+    tools.mkdir()
+    for name in [
+        "sh",
+        "bash",
+        "sed",
+        "uname",
+        "dirname",
+        "basename",
+        "rm",
+        "mktemp",
+        "tr",
+        "cat",
+        "ls",
+        "grep",
+        "cut",
+        "sort",
+        "head",
+        "tail",
+        "which",
+        "id",
+        "env",
+    ]:
+        if path := shutil.which(name):
+            (tools / name).symlink_to(path)
+    env = {
+        k: os.environ[k]
+        for k in (
+            "R_LIBS_USER",
+            "OCTAVE_HOME",
+            "NIRS4ALL_CORE_CLI",
+            "NIRS4ALL_MATLAB",
+            "N4M_EXPECTED_LIBRARY_SHA256",
+        )
+        if k in os.environ
+    }
+    env.update(HOME=str(root), PATH=str(tools), WORKSPACE_TEST_PATH=str(tools))
+    return env
 
 
 def required_cells():
@@ -28,6 +72,23 @@ def required_cells():
             yield "u07", host, "load", case, "invalid_predictor"
     for host in ("sdk", "core"):
         yield "u07", host, "select", "grid", "passed"
+    for host in ("r", "octave", "node"):
+        for operation in ("list", "read_prediction", "verify_objects"):
+            yield (
+                "standalone_workspace",
+                host,
+                operation,
+                "standalone-prediction-backup",
+                "passed",
+            )
+    for host in ("r", "octave"):
+        yield (
+            "standalone_workspace",
+            host,
+            "append_prediction",
+            "standalone-prediction-fixture",
+            "passed",
+        )
     for host in ("sdk", "python", "r", "octave", "js"):
         for order in (
             "ks_snv_pls10",
@@ -105,6 +166,12 @@ def require_complete(observations, *, example=None, client=None):
 
 
 def run_example(name, *, client=None):
+    if name == "standalone_workspace":
+        import standalone_workspace
+
+        with tempfile.TemporaryDirectory(prefix="standalone workspace ") as folder:
+            root = Path(folder)
+            return standalone_workspace.run(root, client_environment(root))
     if name in ("ragged", "classification"):
         import workspace
 
@@ -190,6 +257,9 @@ def main():
         )
     }
     files["workflow_dense.json"] = conformal.FIXTURE
+    files["standalone_prediction.json"] = (
+        Path(__file__).resolve().parents[1] / "fixtures" / "standalone_prediction.json"
+    )
     files["u07_example"] = (
         Path(os.environ["NIRS4ALL_SDK_SOURCE"]) / u07_selection.EXAMPLE
     )
@@ -223,12 +293,13 @@ def main():
     require_complete(observations)
     # A missing consumer result must fail even if another replaces it and
     # the number of observations is unchanged.
-    rows = observations["u07"]
-    for damaged in (rows[:-1], [*rows[:-1], rows[0]]):
-        with TestCase().assertRaisesRegex(
-            AssertionError, "Missing required observations"
-        ):
-            require_complete({**observations, "u07": damaged})
+    for example in ("u07", "standalone_workspace"):
+        rows = observations[example]
+        for damaged in (rows[:-1], [*rows[:-1], rows[0]]):
+            with TestCase().assertRaisesRegex(
+                AssertionError, "Missing required observations"
+            ):
+                require_complete({**observations, example: damaged})
     if args.output:
         with args.output.open("x", encoding="utf-8") as file:
             json.dump(

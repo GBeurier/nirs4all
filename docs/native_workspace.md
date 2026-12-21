@@ -2,9 +2,9 @@
 
 This experimental local CPU profile provides one project per new directory.
 Use it for explicit retention of complete `nirs4all.native-multimodal.v1`
-exports, closed `nirs4all.experiment.v1` directories and linked DAG training
-outcomes and predictor packages. Treat the directory
-as private. Work on a trusted local filesystem. No worker, interpreter
+exports, closed `nirs4all.experiment.v1` directories, linked DAG training
+outcomes and predictor packages, and standalone regression predictions.
+Treat the directory as private. Work on a trusted local filesystem. No worker, interpreter
 selection, package installation or Methods library is required for inspection.
 The existing [Python snapshot bridge](workspace-session-bridge.md) and SDK
 SQLite v5 readers remain separate. No migration or export of either store
@@ -57,6 +57,15 @@ node examples/adapters/read-workspace.mjs lab run:mixed --plan
 Keep the original JSON for lossless exchange. R exposes it as
 `attr(response, "native_json")`. Octave exposes the second output. Re-encoding
 decoded host arrays can change singleton dimensions and integer precision.
+The Octave facade also accepts exact operation JSON as its third argument.
+Include a `name` that matches the second argument. Workspace options such as
+`readOnly` and `methodsLibrary` are supplied separately. To request a catalog
+revision, use `expected_revision` in the structured fields form.
+
+```matlab
+[view, raw] = nirs4all.nativeWorkspace('fruit', 'query', ...
+    '{"name":"query","run_id":"batch.1"}', 'readOnly', true);
+```
 
 ### Node and browser access
 
@@ -129,10 +138,12 @@ does not establish rollback. List the catalog before deciding whether to retry.
 | plan_installations | `run_id`. Group retained predictor requirements without inspecting or running local software. |
 | verify_installations | `run_id`, `installations`. Match explicit installations to a retained training pair. |
 | identity | Return the schema, workspace ID, project ID and revision with a null result. No receipt enumeration or artifact reads. |
-| list | Read a consistent catalog revision including recipes, run references and unavailable host requirements. Does not scan artifact bytes or certify their current availability. |
+| list | Read a consistent catalog revision including recipes, run references, unavailable host requirements and standalone prediction summaries. Does not scan artifact bytes or certify their current availability. |
 | query | `run_id`. Return the checked experiment view, the score set for an imported training pair, or the verified multimodal projection provenance and per-target DAG evidence including folds, training influence, OOF predictions, truth masks and score sets. |
 | query_observations | `run_id` and optional block selectors. Read the selected variant’s OOF averages and CV ensembles from an imported training pair. |
 | query_predictions | Ordered `run_ids` and positive `limit`, optional `filters` and `cursor`. Read a page of complete dense prediction blocks from imported experiments. |
+| append_prediction | `prediction_id` and `prediction`, optional `bounds` and `annotation`. Retain an immutable standalone regression result and return its catalog summary. |
+| read_prediction | `prediction_id`. Verify and return a standalone result with its derived intervals and optional annotation. |
 | register | `artifact_id`, `controller`, `requirements`. Record an unavailable external prediction dependency. Each node has a unique `node`, a `runtime` identifier and a lowercase `lock_sha256` reference. Optionally retain opaque state as described below. |
 | verify_objects | Check the SHA-256 of every referenced object at one revision. Return `object_count` and `total_bytes` by distinct digest. |
 | remove_run | Retire one `run_id` from the specified `workspace_id`. Requires the current `expected_revision`. |
@@ -148,6 +159,78 @@ the original revision. A different entry at that ID fails with
 `identity_conflict`. Reusing a different run's export fails with
 `run_identity_mismatch`. Reads use a read-only SQLite connection.
 `read_only` additionally rejects mutation before opening a directory.
+
+### Store standalone regression predictions
+
+Use the `dag-ml.standalone-regression-prediction.v1` profile for regression
+values already computed by a host. A standalone result can be read from a
+workspace or its backup without any training run, predictor package or runtime.
+
+The `prediction` block has `schema_version: 1` and a nonempty rectangular
+`points` matrix of finite binary64 values, one row per sample and one column
+per target. Optional `sample_labels` and `target_names` follow the row and
+column order respectively. Each supplied label must be nonempty, trimmed and
+free of NUL characters. Uniqueness is byte-exact within each list, with no Unicode
+normalization. Sample labels are display labels within this result.
+
+Omit `calibration` for points alone. To retain split-conformal intervals, declare
+`authority: "host_declared"`, `method: "split_absolute_residual"`,
+`unit: "physical_sample"` and
+`interval_arithmetic: "binary64_point_minus_plus_radius"`. Provide a
+`source` with a profile and lowercase SHA-256 fingerprint, the
+`calibration_sample_count`, `multi_target_policy`, `small_sample_policy` and
+the ordered `quantiles`. Coverages are strictly increasing and lie in (0, 1).
+Each quantile supplies `coverage` and `radii`. Use one nonnegative finite
+radius per target for `marginal`, or one shared radius for `joint_max`.
+Use positive zero for a zero radius. Finite radii must be nondecreasing across
+coverages and equal at the same rank.
+DAG-ML derives the finite-sample rank. If the rank exceeds the calibration
+count, the `unbounded` policy requires explicit `"radii": null` and the
+`error` policy refuses the result. The host declares the calibration evidence.
+Core and DAG-ML check the structure and arithmetic.
+
+The optional append field `bounds` supplies one interval per coverage for
+comparison. Each interval has `coverage` and `bounds`, where the latter is
+either `null` for unbounded coverage or an object containing `lower` and
+`upper` matrices shaped like `points`. Supplied endpoints must match the
+binary64 subtraction and addition bit for bit, including the sign of zero.
+Read derives `result.intervals` in coverage order. Points-only results return
+an empty interval list. A host may attach an inert `annotation` consisting of
+a `profile` and a `payload` object.
+
+The `result.predictions` array from `list` contains prediction summaries,
+including `prediction_id`, `profile`, `result_fingerprint`, `sha256`,
+`sample_count`, `target_count`, `coverages` and `validation_level`.
+The result fingerprint identifies numeric content, treating both signs of zero
+as equal. The catalog SHA-256 identifies the stored bytes. Keep exact operation
+JSON when a host encoder would change the sign of zero or reshape arrays.
+`verify_objects` covers the stored result.
+
+Run this example from the repository root with a Core CLI that reports both
+standalone operations. The shared fixture provides two targets and both finite
+and unbounded coverages.
+
+```python
+import json
+from pathlib import Path
+
+from nirs4all_core import native_workspace
+
+fixture = json.loads(
+    Path("tests/parity/fixtures/standalone_prediction.json").read_text(encoding="utf-8")
+)
+native_workspace("predictions", "create", project_id="predictions")
+native_workspace(
+    "predictions", "append_prediction", prediction_id=fixture["prediction_id"],
+    prediction=fixture["prediction"], bounds=fixture["bounds"],
+)
+result = native_workspace(
+    "predictions", "read_prediction", prediction_id=fixture["prediction_id"], read_only=True
+)["result"]
+assert result["prediction"]["sample_labels"][0] == "Thé vert n° 12"
+assert result["intervals"][0]["bounds"]["upper"][0][0] == 0.30000000000000004
+assert result["intervals"][1]["bounds"] is None
+```
 
 ### Register and relocate a dataset
 

@@ -23,6 +23,7 @@ independently on the same JSON and YAML recipes and Python reference.
 
 ```sh
 python tests/parity/workflows/qualify.py --example ragged
+python tests/parity/workflows/qualify.py --example standalone_workspace
 python tests/parity/workflows/qualify.py --example portable_selection
 for client in sdk python r octave js; do
     python tests/parity/workflows/qualify.py --example portable_selection --client "$client" || exit 1
@@ -66,7 +67,7 @@ from their owners' GitHub releases.
 The [installed runner](installed.sh) checks that an absent Node client fails
 at import, generates U07 and its independent reference, then runs the two
 Make targets below. It rejects skipped pytest cases. The
-`installed-workflow-evidence` artifact includes the 281 observations,
+`installed-workflow-evidence` artifact includes the 292 observations,
 client paths and hashes, package reports and locks, phase timings and JUnit
 reports. A failed run can leave partial diagnostics. Only a successful job
 qualifies this Linux cohort. The Node CPU and Methods WASM cases do not
@@ -292,6 +293,22 @@ This SDK check does not reopen the native archive.
 The synthetic errors test the calculation, not statistical coverage
 on future populations.
 
+## Standalone prediction workspace
+
+Run `python tests/parity/workflows/qualify.py --example standalone_workspace`
+with Core Python, the matching `NIRS4ALL_CORE_CLI`, the installed R and Octave
+clients, and the Node package entry point in `NIRS4ALL_RAGGED_NODE`. The
+scenario uses a fresh temporary directory and the restricted workflow client
+environment. It needs no trained package, training fixture or Methods library.
+
+Core Python seeds a prediction-only backup from the
+[shared fixture](../fixtures/standalone_prediction.json). R and Octave each
+append it to their own workspace and read it back. R, Octave and Node each
+list, read and verify the backup while the original is offline. The comparator
+checks the same ordered labels, point values, signed zeros and finite and
+unbounded intervals across the three readers. The eight R and Octave
+observations and three installed Node reads are listed in the catalogue.
+
 ## Combined check
 
 With the U07 fixture and environment above, run
@@ -303,7 +320,7 @@ no SDK path, compiler path or Methods library at runtime.
 For a machine-readable receipt, add `WORKFLOW_EVIDENCE=/new/path/report.json`.
 The parent must exist. The runner records only the named cases and
 never overwrites an existing file. Its index in `qualify.py` requires all
-281 observations, including the expected refusals. It checks that a missing
+292 observations, including the expected refusals. It checks that a missing
 observation fails even if another result replaces it.
 
 | Input | Operations | Required observations |
@@ -324,6 +341,7 @@ observation fails even if another result replaces it.
 | SPXY | Five clients verify split geometry and fitted predictions before and after standardization and between SNV and standardization | 15 |
 | Portable sweep | Five clients each select and score the same candidate bank from JSON and YAML inputs | 10 |
 | Split conformal | Five clients verify metrics in two orders and reject reversed truth IDs in both orders | 20 |
+| Standalone workspace | R and Octave append the shared fixture. R, Octave and Node each list, read and verify its backup | 11 |
 
 For the grouped regression case, each specimen has two nonadjacent visits.
 The comparator checks declared folds, fitted origins, sample identities and target

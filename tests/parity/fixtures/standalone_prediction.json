@@ -1,0 +1,120 @@
+{
+  "prediction_id": "batch.1",
+  "profile": "dag-ml.standalone-regression-prediction.v1",
+  "annotation": {
+    "profile": "fixture.v1",
+    "payload": {
+      "dataset": "tea",
+      "provenance": [
+        "provided_arrays"
+      ]
+    }
+  },
+  "reference": {
+    "calibration_absolute_residuals": [
+      [
+        0.1,
+        0.125
+      ],
+      [
+        0.2,
+        0.5
+      ],
+      [
+        0.4,
+        0.75
+      ]
+    ]
+  },
+  "prediction": {
+    "schema_version": 1,
+    "target_names": [
+      "zinc",
+      "acidity"
+    ],
+    "sample_labels": [
+      "Thé vert n° 12",
+      "new.A",
+      "new.C"
+    ],
+    "points": [
+      [
+        0.1,
+        -1.25
+      ],
+      [
+        -0.5,
+        0.5
+      ],
+      [
+        -0.0,
+        0.0
+      ]
+    ],
+    "calibration": {
+      "authority": "host_declared",
+      "source": {
+        "profile": "fixture.absolute-residual-table.v1",
+        "fingerprint": "72d67f47219f780c0ad72d8468a732fbbe993c82a4a66cf89f98f81aac565353"
+      },
+      "method": "split_absolute_residual",
+      "unit": "physical_sample",
+      "interval_arithmetic": "binary64_point_minus_plus_radius",
+      "calibration_sample_count": 3,
+      "multi_target_policy": "marginal",
+      "small_sample_policy": "unbounded",
+      "quantiles": [
+        {
+          "coverage": 0.5,
+          "radii": [
+            0.2,
+            0.5
+          ]
+        },
+        {
+          "coverage": 0.875,
+          "radii": null
+        }
+      ]
+    }
+  },
+  "bounds": [
+    {
+      "coverage": 0.5,
+      "bounds": {
+        "lower": [
+          [
+            -0.1,
+            -1.75
+          ],
+          [
+            -0.7,
+            0.0
+          ],
+          [
+            -0.2,
+            -0.5
+          ]
+        ],
+        "upper": [
+          [
+            0.30000000000000004,
+            -0.75
+          ],
+          [
+            -0.3,
+            1.0
+          ],
+          [
+            0.2,
+            0.5
+          ]
+        ]
+      }
+    },
+    {
+      "coverage": 0.875,
+      "bounds": null
+    }
+  ]
+}

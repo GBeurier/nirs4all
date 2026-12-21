@@ -6,6 +6,7 @@ pub(crate) use installation::bind_training;
 mod predictions;
 pub(crate) mod resolution;
 mod sdk_v5;
+mod standalone;
 mod training;
 
 use crate::multimodal_workflow::{predict_multimodal, validate_multimodal, SourcePolicy};
@@ -172,6 +173,10 @@ workspace_operations! {
     },
     read "query_observations" => QueryObservations(Box<training::Observations>),
     read "query_predictions" => QueryPredictions(Box<predictions::Query>),
+    write "append_prediction" => AppendPrediction(Box<standalone::Append>),
+    read "read_prediction" => ReadPrediction {
+        prediction_id: String,
+    },
     read "predict" => Predict {
         artifact_id: String,
         dataset: Value,
@@ -434,6 +439,9 @@ fn visit_objects(
             hashes.insert(reference(dataset)?);
         }
     }
+    for prediction in &view.predictions {
+        hashes.insert(reference(prediction)?);
+    }
     for run in view.runs.iter().chain(&view.experiment_variants) {
         hashes.insert(reference(run)?);
         if is_experiment(run)? || run["profile"] == training::PROFILE {
@@ -631,6 +639,8 @@ struct Catalog {
     recipes: Vec<Value>,
     runs: Vec<Value>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
+    predictions: Vec<Value>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     removed_runs: Vec<Value>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     experiment_variants: Vec<Value>,
@@ -645,6 +655,7 @@ fn list(db: &Connection) -> Result<Catalog> {
     let mut datasets = Vec::new();
     let mut recipes = Vec::new();
     let mut runs = Vec::new();
+    let mut predictions = Vec::new();
     let mut removed_runs = Vec::new();
     let mut experiment_variants = Vec::new();
     let mut unavailable = Vec::new();
@@ -657,6 +668,7 @@ fn list(db: &Connection) -> Result<Catalog> {
             "dataset" => datasets.push(value),
             "recipe" => recipes.push(value),
             "run" => runs.push(value),
+            "prediction" => predictions.push(value),
             "removed_run" => removed_runs.push(value),
             "experiment_variant" => experiment_variants.push(value),
             "external" => unavailable.push(value),
@@ -672,6 +684,7 @@ fn list(db: &Connection) -> Result<Catalog> {
         datasets,
         recipes,
         runs,
+        predictions,
         removed_runs,
         experiment_variants,
         unavailable,
@@ -1018,6 +1031,22 @@ pub fn execute(root: &Path, request: &str, library: Option<&Path>) -> Result<Val
             query.read(root, &entry)?
         }
         QueryPredictions(query) => query.page(db, root, &id, revision)?,
+        AppendPrediction(request) => {
+            let (prediction_id, entry) = request.stage(root)?;
+            revision = insert(
+                &mut db,
+                &prediction_id,
+                "prediction",
+                entry.clone(),
+                expected,
+            )?;
+            entry
+        }
+        ReadPrediction { prediction_id } => {
+            let entry = lookup(&db, &prediction_id, "prediction")?;
+            drop(db);
+            standalone::read(root, &prediction_id, &entry)?
+        }
         Query { run_id } => {
             let entry = lookup(&db, &run_id, "run")?;
             drop(db);
@@ -1085,9 +1114,14 @@ mod tests {
         );
         assert_eq!(description["request_schema"], SCHEMA);
         let operations = &description["operations"];
-        assert_eq!(operations.as_object().unwrap().len(), 28);
+        assert_eq!(operations.as_object().unwrap().len(), 30);
         for (request, read_only) in [
             (json!({"name":"identity"}), true),
+            (
+                json!({"name":"append_prediction","prediction_id":"p","prediction":{"schema_version":1,"points":[[1.0]]}}),
+                false,
+            ),
+            (json!({"name":"read_prediction","prediction_id":"p"}), true),
             (
                 json!({"name":"import_host_experiment","artifact":"experiment","workspace_id":"id"}),
                 false,
