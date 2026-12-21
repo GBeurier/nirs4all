@@ -102,9 +102,11 @@ def test_actual_html_source_links_and_no_index_backlinks(tmp_path: Path) -> None
 @pytest.mark.parametrize("target", ["../../../examples/missing.py", "../../../examples/../../private.txt", "../../../examples/untracked/", "../../../examples/local.py"])
 def test_unpublished_or_escaping_targets_keep_diagnostics(tmp_path: Path, target: str) -> None:
     output, warning, _ = build_fixture(tmp_path, f"\n[Invalid]({target})\n")
-    assert "cross-reference target not found" in warning
+    assert any("cross-reference target not found" in line and target in line for line in warning.splitlines())
     html = HTMLInventory(output / "index.html")
-    assert any(href == "#" + target for href, _ in html.links)
+    # MyST can retain the original relative path or render an unresolved anchor.
+    assert any(href in (target, "#" + target) for href, _ in html.links)
+    assert not any("github.com/GBeurier/nirs4all/" in href and Path(target).name in href for href, _ in html.links)
 
 
 def test_parallel_alias_backlinks_use_merged_inventory(tmp_path: Path) -> None:
