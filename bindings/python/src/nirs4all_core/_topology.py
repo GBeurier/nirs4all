@@ -69,6 +69,7 @@ CORE_FACADE_EXPORTS: tuple[str, ...] = (
     "local_implementation_registry",
     "methods",
     "open_experiment",
+    "open_workspace_experiment",
     "open_n4a_container",
     "open_n4a_file",
     "portable_class_names",

@@ -7,7 +7,7 @@ import sys
 
 import dag_ml
 import pytest
-from nirs4all_core import native_workspace, save_experiment
+from nirs4all_core import native_workspace, open_workspace_experiment, save_experiment
 
 pytestmark = pytest.mark.skipif(
     not os.environ.get("NIRS4ALL_CORE_CLI"),
@@ -177,6 +177,20 @@ def test_host_refit_is_bound_to_the_experiment_and_never_executed(
     native_workspace(backup, "export_run", run_id=run_id, destination=str(destination))
     assert (destination / "host_state").read_bytes() == state
     (backup / "objects" / refit["sha256"]).write_bytes(b"changed")
+    catalog = native_workspace(backup, "list", read_only=True)
+    exact = native_workspace(backup, "query", run_id=run_id, read_only=True)["result"]
+    experiment = open_workspace_experiment(backup, run_id, expected_revision=1)
+    assert experiment.workspace_id == catalog["workspace_id"]
+    assert experiment.workspace_revision == 1
+    assert experiment.winner_variant_id == winner
+    assert experiment.view == exact
+    assert experiment.predictions() == [prediction]
+    assert experiment.compare() == [{**scores["reports"][0], "is_winner": True}]
+    assert experiment.model_archive is None
+    with pytest.raises(RuntimeError, match="revision_conflict"):
+        open_workspace_experiment(backup, run_id, expected_revision=0)
+    assert open_workspace_experiment(backup, run_id).view == exact
+    assert native_workspace(backup, "list", read_only=True) == catalog
     with pytest.raises(RuntimeError, match="object_integrity"):
         native_workspace(
             backup, "export_run", run_id=run_id, destination=str(tmp_path / "bad")

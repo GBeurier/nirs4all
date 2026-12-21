@@ -66,7 +66,7 @@ from ._pipeline import (
     load_pipeline_definition,
     portable_class_names,
 )
-from ._results import Experiment, open_experiment, save_experiment
+from ._results import Experiment, open_experiment, open_workspace_experiment, save_experiment
 from ._robustness import robustness
 from ._runtime_provider import (
     bind_training_runtimes,
@@ -169,6 +169,7 @@ __all__ = [
     "open_n4a_file",
     "open_native_package",
     "open_workspace",
+    "open_workspace_experiment",
     "parse_execution_plan",
     "portable_class_names",
     "predict",

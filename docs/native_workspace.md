@@ -50,9 +50,14 @@ to group the required installations without probing or starting workers.
 node examples/adapters/read-workspace.mjs fruit
 node examples/adapters/read-workspace.mjs fruit batch.1
 go run examples/adapters/read-workspace.go fruit batch.1
+go run examples/adapters/read-workspace.go fruit batch.1 --revision 2
 go run examples/adapters/read-workspace.go lab run:mixed --plan
 node examples/adapters/read-workspace.mjs lab run:mixed --plan
 ```
+
+For a closed experiment, the Go reader returns the exact Core query receipt
+through stdout without opening fitted state. Pass `--revision REVISION` with
+the inspected catalog revision to reject a stale read.
 
 Keep the original JSON for lossless exchange. R exposes it as
 `attr(response, "native_json")`. Octave exposes the second output. Re-encoding
@@ -691,6 +696,29 @@ view = native_workspace("fruit", "query", run_id=entry["run_id"])["result"]
 native_workspace("fruit", "export_run", run_id=entry["run_id"],
                  destination="restored-experiment", read_only=True)
 ```
+
+In Python, the live project reader provides the same `Experiment`
+inspection methods as a closed directory.
+
+```python
+from nirs4all_core import native_workspace, open_workspace_experiment
+
+snapshot = native_workspace("fruit", "list", read_only=True)
+run_id = snapshot["result"]["runs"][-1]["run_id"]
+experiment = open_workspace_experiment(
+    "fruit", run_id, expected_revision=snapshot["revision"]
+)
+summary = experiment.summary()
+scores = experiment.compare()
+predictions = experiment.predictions()
+```
+
+The reader checks the stored result view through Core and exposes it
+unchanged in `experiment.view`. The workspace identity and observed
+revision are available as `workspace_id` and `workspace_revision`.
+A stale `expected_revision` raises the Core revision conflict. The query
+leaves the catalog unchanged and uses no fitted state. To replay a model,
+follow the run profile's explicit export or prediction route.
 
 For this profile, the catalog digest covers `experiment.json`. Its
 `members` inventory retains the original result triple, checked JSON

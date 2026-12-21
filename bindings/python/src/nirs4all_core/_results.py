@@ -111,11 +111,17 @@ def _check_archive(path: Path, view: dict[str, Any], run_id: str, winner_variant
 
 @dataclass(frozen=True)
 class Experiment:
-    """A reopened native result; score values remain native-owned."""
+    """A reopened native result; score values remain native-owned.
+
+    For a live workspace read, the index contains only the experiment identity
+    and no model path. The workspace fields identify the read revision.
+    """
 
     path: Path
     index: dict[str, Any]
     view: dict[str, Any]
+    workspace_id: str | None = None
+    workspace_revision: int | None = None
 
     @property
     def winner_variant_id(self) -> str:
@@ -305,3 +311,37 @@ def open_experiment(path: str | Path) -> Experiment:
     if model is not None:
         _check_archive(directory / _MODEL_FILE, view, index["run_id"], index["winner_variant_id"])
     return Experiment(directory, index, view)
+
+
+def open_workspace_experiment(
+    path: str | Path,
+    run_id: str,
+    *,
+    expected_revision: int | None = None,
+    cli: str | Path | None = None,
+) -> Experiment:
+    """Read the exact view of a closed experiment in a live Core workspace.
+
+    The returned experiment holds the results at the receipt's workspace
+    revision. Its model archive is unavailable through this read surface.
+    Supply `expected_revision` to require a specific catalog revision.
+    """
+    from ._native_workspace import native_workspace
+
+    fields = {} if expected_revision is None else {"expected_revision": expected_revision}
+    receipt = native_workspace(path, "query", run_id=run_id, read_only=True, cli=cli, **fields)
+    view = receipt["result"]
+    if not isinstance(view, dict) or set(view) != {"manifest", "score_set", "predictions"}:
+        raise ValueError(f"Workspace run {run_id!r} is not a closed experiment")
+    manifest = view["manifest"]
+    if not isinstance(manifest, dict) or manifest.get("run_id") != run_id:
+        raise ValueError("Workspace experiment run identity does not match the query")
+    winner = manifest.get("selected_variant_id")
+    _check_winner(view, winner)
+    return Experiment(
+        Path(path),
+        {"schema": _SCHEMA, "run_id": run_id, "winner_variant_id": winner, "model_archive": None},
+        view,
+        workspace_id=receipt["workspace_id"],
+        workspace_revision=receipt["revision"],
+    )
