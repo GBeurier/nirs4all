@@ -182,6 +182,9 @@ workspace_operations! {
     read "query" => Query {
         run_id: String,
     },
+    read "query_score_summaries" => QueryScoreSummaries {
+        run_id: String,
+    },
     read "query_observations" => QueryObservations(Box<training::Observations>),
     read "query_predictions" => QueryPredictions(Box<predictions::Query>),
     write "append_prediction" => AppendPrediction(Box<standalone::Append>),
@@ -1095,6 +1098,15 @@ pub fn execute(root: &Path, request: &str, library: Option<&Path>) -> Result<Val
             drop(db);
             standalone::read(root, &prediction_id, &entry)?
         }
+        QueryScoreSummaries { run_id } => {
+            let entry = lookup(&db, &run_id, "run")?;
+            drop(db);
+            if !is_experiment(&entry)? {
+                return Err("experiment_required".into());
+            }
+            let view = experiment::native_results(root, &entry)?;
+            serde_json::to_value(view.linked_score_summaries()?)?
+        }
         Query { run_id } => {
             let entry = lookup(&db, &run_id, "run")?;
             drop(db);
@@ -1189,7 +1201,7 @@ mod tests {
         );
         assert_eq!(description["request_schema"], SCHEMA);
         let operations = &description["operations"];
-        assert_eq!(operations.as_object().unwrap().len(), 34);
+        assert_eq!(operations.as_object().unwrap().len(), 35);
         for (request, read_only) in [
             (json!({"name":"identity"}), true),
             (
@@ -1234,6 +1246,7 @@ mod tests {
                 true,
             ),
             (json!({"name":"query_observations","run_id":"run"}), true),
+            (json!({"name":"query_score_summaries","run_id":"run"}), true),
             (
                 json!({"name":"query_predictions","run_ids":["run"],"limit":1}),
                 true,

@@ -172,8 +172,9 @@ impl Query {
         };
         for (run_index, entry) in entries.iter().enumerate().skip(start_run) {
             let run_id = &self.run_ids[run_index];
-            let rows =
-                experiment::predictions(root, entry).map_err(|e| format!("run {run_id}: {e}"))?;
+            let rows = experiment::native_results(root, entry)
+                .map_err(|e| format!("run {run_id}: {e}"))?
+                .predictions;
             // A short page must not hide an unsupported block later in this run.
             for (row_index, row) in rows.iter().enumerate() {
                 check_block(row).map_err(|e| format!("run {run_id}, row {row_index}: {e}"))?;

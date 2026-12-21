@@ -354,10 +354,10 @@ pub(super) fn predict_matrix(
 
 /// Give the DAG reader its fixed filenames without writing to the workspace.
 /// Check the exact bytes staged for reading against the admitted index.
-pub(super) fn predictions(
+pub(super) fn native_results(
     root: &Path,
     entry: &Value,
-) -> Result<Vec<dag_ml_results::NativePredictionRow>> {
+) -> Result<dag_ml_results::NativeResultsView> {
     let index = super::read_json_object(root, entry)?;
     if index["schema"] != PROFILE
         || index["run_id"] != entry["run_id"]
@@ -385,7 +385,7 @@ pub(super) fn predictions(
     {
         return Err("experiment_identity_mismatch".into());
     }
-    Ok(native.predictions)
+    Ok(native)
 }
 
 pub(super) fn export(root: &Path, entry: &Value, destination: &Path) -> Result<()> {

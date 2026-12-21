@@ -149,6 +149,8 @@ def test_host_refit_is_bound_to_the_experiment_and_never_executed(
     assert empty["revision"] == 0 and not empty["result"]["runs"]
     (source / "host_state").write_bytes(state)
     assert publish()["revision"] == 1
+    with pytest.raises(RuntimeError, match="require manifest.score_links"):
+        native_workspace(root, "query_score_summaries", read_only=True, run_id=run_id)
     with pytest.raises(RuntimeError, match="revision_conflict"):
         publish()
     assert publish(expected_revision=1)["revision"] == 1

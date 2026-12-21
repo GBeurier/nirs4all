@@ -51,6 +51,16 @@ original rank and dimensions. For example, 12 single-target values may
 carry shape `[12, 1]`. The row also retains fold, variant, partition and
 scoring metadata.
 
+`score_summaries(run_id)` requests `query_score_summaries` from Core for a
+linked DAG experiment. Each result identifies one variant, producer and
+output port. The `fold_mean` basis averages each partition's measured metrics
+across concrete folds. A `macro` summary preserves the original validation
+report for fold-local target definitions. With no CV metrics the basis is
+`none`. REFIT measurements appear in `final_scores`. These descriptive
+scores never determine the winner. Unlinked experiments refuse this query.
+The R function `nirs4all_workspace_score_summaries` and the MATLAB/Octave
+method `scoreSummaries` use the same pinned read.
+
 `record(profile, record_id)` returns a verified envelope or `None`.
 `records(profile, offset=0, limit=None)` reads the newest records first.
 The `payload_json` field preserves the host's UTF-8 text, including large

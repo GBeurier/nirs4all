@@ -4,7 +4,7 @@ import json
 import os
 
 import pytest
-from nirs4all_core import native_workspace
+from nirs4all_core import native_workspace, open_workspace
 from nirs4all_core._results import save_experiment
 from nirs4all_core._workflow import run
 from test_workflow_native import fixture
@@ -169,6 +169,16 @@ def test_pages_preserve_scalar_sdk_host_predictions(tmp_path):
 
     stored = native_workspace(workspace, "query", read_only=True, run_id=run_id)
     expected = stored["result"]["predictions"]
+    with open_workspace(workspace) as opened:
+        summary, = opened.score_summaries(run_id)
+        assert summary["cv_basis"] == "fold_mean"
+        assert summary["cv_fold_count"] == 3
+        by_scope = {(r["partition"], r["fold_id"]): r for r in expected}
+        for partition in ("train", "val", "test"):
+            fold_scores = [by_scope[partition, str(i)]["scores"][partition]["rmse"] for i in range(3)]
+            assert summary["cv_scores"][partition]["rmse"] == pytest.approx(sum(fold_scores) / 3)
+        assert summary["final_scores"]["test"] == by_scope["test", "final"]["scores"]["test"]
+        assert "val" not in summary["final_scores"]
     first_validation_index = next(
         i for i, row in enumerate(expected) if (row["partition"], row["fold_id"]) == ("val", "0")
     )
