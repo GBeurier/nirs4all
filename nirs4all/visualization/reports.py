@@ -450,17 +450,27 @@ class TabReportManager:
         identifier so that missing provenance cannot make insertion order
         decide which chain supplies a score.
         """
-        partitions: dict[tuple, dict[tuple, dict[tuple, dict]]] = {}
+        partitions: dict[tuple, dict[tuple, dict[tuple, dict] | None]] = {}
         for row in predictions.iter_entries():
             kind = row.get("partition")
             if kind not in ("train", "val", "test"):
                 continue
             key = (row.get("dataset_name"), row.get("config_name", ""), row.get("model_name"), row.get("step_idx", 0))
             identity = TabReportManager._producer_identity(row)
-            producer = partitions.setdefault(key, {}).setdefault(identity, {})
+            choices = partitions.setdefault(key, {})
+            producer = choices.setdefault(identity, {})
+            if producer is None:
+                continue
             slot = (row.get("fold_id"), kind)
             if slot in producer:
-                raise ValueError(f"Ambiguous {kind} predictions for {key} at fold {slot[0]}")
+                if producer[slot].get("op_counter") == row.get("op_counter"):
+                    raise ValueError(f"Ambiguous {kind} predictions for {key} at fold {slot[0]}")
+                # Distinct operations can share a chain on old ensemble records.
+                # Operation counters vary across folds, so they cannot link a
+                # refit to a producer. Keep this identity unavailable as a whole.
+                logger.warning(f"Cannot link {key} to one producer at fold {slot[0]}. Omitting its report scores.")
+                choices[identity] = None
+                continue
             producer[slot] = row
         return {"partitions": partitions}
 
@@ -483,9 +493,9 @@ class TabReportManager:
             rows for candidate, rows in choices.items()
             if all(wanted in (None, "", ()) or actual == wanted
                    for wanted, actual in zip(identity, candidate, strict=True))
-            and (not cv or any(fold != "final" for fold, _ in rows))
+            and (rows is None or not cv or any(fold != "final" for fold, _ in rows))
         ]
-        return matches[0] if len(matches) == 1 else {}
+        return matches[0] if len(matches) == 1 and matches[0] is not None else {}
 
     @staticmethod
     def _validation_folds(producer: dict[tuple, dict]) -> list[dict]:

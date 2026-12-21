@@ -799,3 +799,20 @@ def test_enrich_refit_entries_populates_ens_test_and_mf_val():
 
     # RMSECV should be computed (not None)
     assert refit_entry["rmsecv"] is not None
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_report_withholds_colliding_operation_scores_without_hiding_other_producers(reverse):
+    """Old ensemble records can assign the same chain to different operations."""
+    common = {"dataset_name": "spectra", "model_name": "PLS", "step_idx": 2}
+    rows = [
+        {**common, "config_name": "scan", "chain_id": chain, "fold_id": "avg", "op_counter": op,
+         "partition": "test", "test_score": score}
+        for chain, op, score in (("bad", 3, 0.1), ("good", 4, 0.2), ("bad", 7, 0.3))
+    ]
+    predictions = Predictions()
+    predictions.extend_from_list(rows[::-1] if reverse else rows)
+    entries = [{**common, "config_name": "scan_refit", "chain_id": chain, "fold_id": "final"} for chain in ("bad", "good")]
+    TabReportManager.enrich_refit_entries(entries, TabReportManager._build_prediction_index(predictions))
+    assert entries[0]["ens_test"] is None
+    assert entries[1]["ens_test"] == 0.2
