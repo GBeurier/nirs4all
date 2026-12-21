@@ -261,6 +261,15 @@ Core project's identity and catalog revision. `workspace.runs()` lists
 native run IDs and `workspace.predictions(runId)` reads native prediction
 blocks with their sample IDs. Reopen after a writer changes the catalog.
 
+For a linked native experiment, `workspace.scoreSummaries(runId)` reads the
+Core score summary entries for each variant and producer at the same pin.
+Each entry supplies `variant_id`, `producer_node`, `producer_port` (nullable),
+`metric`, `task_type`, `cv_basis`, `cv_fold_count`, `cv_scores` and
+`final_scores`. The binding returns the decoded Core values directly.
+Experiments without linked score reports are refused by Core. See
+[`tests/workspace_score_summaries.m`](tests/workspace_score_summaries.m)
+for the linked fixture qualification.
+
 `workspace.record(profile, recordId)` reads one Core-verified host record and
 returns `[]` when the key is absent. `workspace.records(profile, offset, limit)`
 reads the same records in descending revision order. Omit the offset to start

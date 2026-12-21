@@ -39,6 +39,10 @@ classdef Workspace < handle
             view = obj.read('query', struct('run_id', char(runId)));
             value = view.predictions;
         end
+        function value = scoreSummaries(obj, runId)
+            % Read the owner-derived linked score summaries for this run.
+            value = obj.read('query_score_summaries', struct('run_id', char(runId)));
+        end
         function value = session(obj, runId)
             runs = obj.runs();
             if ~iscell(runs), runs = num2cell(runs); end
