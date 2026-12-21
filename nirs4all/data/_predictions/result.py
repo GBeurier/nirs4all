@@ -214,61 +214,29 @@ class PredictionResult(dict):
             >>> # For aggregated: scores = {"train": {"rmse": 0.5}, "val": {...}, "test": {...}}
             >>> # For single: scores = {"rmse": 0.5, "r2": 0.9}
         """
-        scores: dict[str, Any] = {}
+        def evaluate(row: dict[str, Any]) -> dict[str, Any]:
+            truth, predicted = row.get("y_true"), row.get("y_pred")
+            if truth is None or predicted is None or not np.size(truth) or not np.size(predicted):
+                return {}
+            task = row.get("task_type") or self.get("task_type") or "regression"
+            if metrics is None and task == "regression":
+                return evaluator.eval_multi(truth, predicted, task)
+            labels = evaluator.prediction_classes(row)
+            if labels is None and row is not self:
+                labels = evaluator.prediction_classes(self)
+            names = evaluator.get_available_metrics(task) if metrics is None else metrics
+            scores = evaluator.prediction_scores(
+                truth, predicted, names, probabilities=row.get("y_proba"),
+                class_labels=labels, multiclass=task == "multiclass_classification",
+            )
+            if metrics is None:
+                return {name: value for name, value in scores.items() if value is not None}
+            return scores
 
-        # Check if this is an aggregated result
-        has_partitions = all(k in self for k in ["train", "val", "test"])
-
-        if has_partitions:
-            # For aggregated results, organize scores by partition in sub-dicts
-            for partition in ["train", "val", "test"]:
-                if partition in self and self[partition] is not None:
-                    partition_data = self[partition]
-                    y_true = partition_data.get("y_true", [])
-                    y_pred = partition_data.get("y_pred", [])
-
-                    if len(y_true) > 0 and len(y_pred) > 0:
-                        y_true_arr = np.array(y_true)
-                        y_pred_arr = np.array(y_pred)
-
-                        partition_scores: dict[str, Any]
-                        if metrics is None:
-                            # Get all available metrics using task_type
-                            task_type = self.get("task_type", "regression")
-                            partition_scores = evaluator.eval_multi(y_true_arr, y_pred_arr, task_type)
-                        else:
-                            # Get specific metrics
-                            partition_scores = {}
-                            for metric in metrics:
-                                try:
-                                    partition_scores[metric] = evaluator.eval(y_true_arr, y_pred_arr, metric)
-                                except Exception:
-                                    partition_scores[metric] = None
-
-                        # Store scores in partition sub-dictionary
-                        scores[partition] = partition_scores
-        else:
-            # Single partition: use root y_true/y_pred
-            y_true = self.get("y_true", [])
-            y_pred = self.get("y_pred", [])
-
-            if len(y_true) > 0 and len(y_pred) > 0:
-                y_true_arr = np.array(y_true)
-                y_pred_arr = np.array(y_pred)
-
-                if metrics is None:
-                    # Get all available metrics using task_type
-                    task_type = self.get("task_type", "regression")
-                    scores = evaluator.eval_multi(y_true_arr, y_pred_arr, task_type)
-                else:
-                    # Get specific metrics
-                    for metric in metrics:
-                        try:
-                            scores[metric] = evaluator.eval(y_true_arr, y_pred_arr, metric)
-                        except Exception:
-                            scores[metric] = None
-
-        return scores
+        partitions = ("train", "val", "test")
+        if all(key in self for key in partitions):
+            return {key: scores for key in partitions if self[key] is not None and (scores := evaluate(self[key]))}
+        return evaluate(self)
 
     def summary(self) -> str:
         """

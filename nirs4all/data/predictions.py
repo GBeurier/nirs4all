@@ -1158,7 +1158,8 @@ class Predictions:
             display_metrics: Metrics to compute for display.
             display_partition: Partition to display results from.
             aggregate_partitions: If ``True``, add train/val/test dicts.
-            ascending: Sort order.  ``None`` infers from metric.
+            ascending: Sort order. The default uses the metric objective.
+                Specify the direction for diagnostics such as signed bias or custom scores.
             group_by_fold: If ``True``, select top *n* per fold, adding
                 ``fold_id`` to any explicit ``group_by`` identity.
             by_repetition: Aggregate predictions by repetition column.
@@ -1232,7 +1233,7 @@ class Predictions:
 
         # Determine sort direction
         if ascending is None:
-            ascending = _infer_ascending(effective_metric)
+            ascending = evaluator.ranking_ascending(effective_metric)
 
         # Phase 6: compute rank scores, drop invalid ones, sort by score.
         candidates = self._rank_candidates(
@@ -1523,7 +1524,7 @@ class Predictions:
                 entry_part = r.get("partition", "test")
                 entry_part_key = f"{entry_part}_score" if entry_part in ("val", "test", "train") else "test_score"
                 score = self._get_rank_score(r, effective_metric, entry_part, entry_part_key, by_rep_str, effective_repetition_method, effective_repetition_exclude_outliers)
-                r["rank_score"] = score if score is not None else r.get("selection_score")
+                r["rank_score"] = score
             else:
                 score = self._get_rank_score(r, effective_metric, rank_partition, partition_key, by_rep_str, effective_repetition_method, effective_repetition_exclude_outliers)
                 r["rank_score"] = score
@@ -1605,6 +1606,7 @@ class Predictions:
                 if was_agg and agg_y_true is not None and agg_y_pred is not None:
                     return evaluator.prediction_scores(
                         agg_y_true, agg_y_pred, [metric], probabilities=agg_proba, class_labels=evaluator.prediction_classes(row),
+                        multiclass=row.get("task_type") == "multiclass_classification",
                     )[metric]
             # Fall through to non-aggregated path if aggregation fails
 
@@ -1631,6 +1633,7 @@ class Predictions:
         if y_true is not None and isinstance(y_true, np.ndarray) and y_true.size > 0 and y_pred is not None and isinstance(y_pred, np.ndarray) and y_pred.size > 0:
             return evaluator.prediction_scores(
                 y_true, y_pred, [metric], probabilities=row.get("y_proba"), class_labels=evaluator.prediction_classes(row),
+                multiclass=row.get("task_type") == "multiclass_classification",
             )[metric]
         return None
 
@@ -2304,6 +2307,7 @@ class Predictions:
                 if y_true is not None and y_pred is not None:
                     computed = evaluator.prediction_scores(
                         y_true, y_pred, metrics, probabilities=source.get("y_proba"), class_labels=evaluator.prediction_classes(source),
+                        multiclass=source.get("task_type", entry.get("task_type")) == "multiclass_classification",
                     )
                     scores_str += f" [{p}]: "
                     scores_str += ", ".join(f"[{k}:{v:.4f}]" if v is not None else f"[{k}:N/A]" for k, v in computed.items())
@@ -2575,6 +2579,7 @@ class Predictions:
             if stored_metric and agg_y_true is not None and agg_y_pred is not None:
                 agg_score = evaluator.prediction_scores(
                     agg_y_true, agg_y_pred, [stored_metric], probabilities=agg_y_proba, class_labels=evaluator.prediction_classes(row),
+                    multiclass=row.get("task_type") == "multiclass_classification",
                 )[stored_metric]
                 enriched[f"{entry_partition}_score"] = agg_score
                 # A presentation query must not overwrite the producer's scores.
@@ -2634,7 +2639,10 @@ class Predictions:
         missing = [metric for metric in display_metrics if metric not in stored]
         computed = {}
         if missing and y_true is not None and np.size(y_true) and y_pred is not None and np.size(y_pred):
-            computed = evaluator.prediction_scores(y_true, y_pred, missing, probabilities=proba, class_labels=labels)
+            computed = evaluator.prediction_scores(
+                y_true, y_pred, missing, probabilities=proba, class_labels=labels,
+                multiclass=row.get("task_type") == "multiclass_classification",
+            )
         for metric in display_metrics:
             enriched[metric] = stored.get(metric, computed.get(metric))
 

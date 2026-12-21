@@ -73,10 +73,16 @@ _METRIC_NAMES = {
     for name in (entry["canonical_name"], *entry["aliases"])
 }
 _OPERANDS = {entry["canonical_name"]: entry["diagnostic_operand"] for entry in _METRICS}
-HIGHER_IS_BETTER_METRICS = frozenset(
-    name for entry in _METRICS if entry["objective"] == "maximize"
-    for name in (entry["canonical_name"], *entry["aliases"])
-)
+_OBJECTIVES = {entry["canonical_name"]: entry["objective"] for entry in _METRICS}
+HIGHER_IS_BETTER_METRICS = frozenset(name for name, canonical in _METRIC_NAMES.items() if _OBJECTIVES[canonical] == "maximize")
+
+
+def ranking_ascending(metric: str) -> bool:
+    """Resolve the DAG-ML objective for a ranking or require explicit ordering."""
+    canonical = _METRIC_NAMES.get(metric.lower())
+    if canonical is None or _OBJECTIVES[canonical] is None:
+        raise ValueError(f"No ranking objective for {metric!r}. Specify ascending=True or ascending=False.")
+    return bool(_OBJECTIVES[canonical] == "minimize")
 
 
 def is_higher_better(metric: str) -> bool:
@@ -226,11 +232,7 @@ def eval_multi(y_true: np.ndarray, y_pred: np.ndarray, task_type: str, *, class_
         if len(truth) == 1:
             names = [name for name in names if name not in ("pearson_r", "spearman_r")]
     elif not evaluation.probabilities:
-        # Keep the binary hard-score convention only for known numeric classes.
-        binary = (task == "binary_classification" and predicted.dtype.kind in "biuf"
-                  and np.unique(truth).size == 2 and np.isin(predicted, truth).all())
-        if not binary:
-            names.remove("roc_auc")
+        names.remove("roc_auc")
     return {name: evaluation.value(name) for name in names}
 
 

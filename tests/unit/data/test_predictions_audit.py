@@ -254,3 +254,30 @@ def test_cv_ranking_excludes_legacy_finals_without_refit_context(score_scope, gr
     assert [row["model_name"] for row in rows] == ["CV winner"]
     assert rows[0]["rank_score"] == .4
     assert predictions.top(1, score_scope="refit")[0]["model_name"] == "final winner"
+
+
+def test_mixed_ranking_never_relabels_a_selection_score_as_a_missing_diagnostic():
+    predictions = Predictions()
+    predictions.add_prediction(
+        dataset_name="data", model_name="Ridge", fold_id="final", partition="test", metric="rmse",
+        val_score=0.3, test_score=0.25, y_true=np.array([1., 2.]), y_pred=np.array([1.25, 2.25]),
+    )
+    (row,) = predictions.iter_entries()
+    row.update(selection_score=0.3, selection_metric="rmse")
+    assert not predictions.top(1, rank_metric="rpiq", rank_partition="test")
+    assert predictions.top(1, score_scope="refit")[0]["rank_score"] == pytest.approx(0.3)
+    row["scores"] = {"test": {"rpiq": 2.5}}
+    assert predictions.top(1, rank_metric="rpiq", rank_partition="test")[0]["rank_score"] == pytest.approx(2.5)
+
+
+@pytest.mark.parametrize("metric", ["bias", "custom"])
+def test_ranking_a_diagnostic_with_no_objective_requires_order(metric):
+    predictions = Predictions()
+    for model, score in (("A", -1.0), ("B", 0.25)):
+        predictions.add_prediction(
+            dataset_name="data", model_name=model, fold_id=0, partition="val", metric=metric, val_score=score,
+        )
+    with pytest.raises(ValueError, match="ascending"):
+        predictions.top(1, rank_metric=metric)
+    assert predictions.top(1, rank_metric=metric, ascending=True)[0]["model_name"] == "A"
+    assert predictions.top(1, rank_metric=metric, ascending=False)[0]["model_name"] == "B"

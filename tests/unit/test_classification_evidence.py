@@ -204,3 +204,39 @@ def test_persisted_auc_still_displays_without_probability_arrays(projected_predi
 
     assert _display_scores(projected_predictions)["roc_auc"] == pytest.approx(0.875)
     assert float(_csv_scores(row)["AUC"]) == pytest.approx(0.875)
+
+
+def test_public_prediction_result_uses_real_probabilities_in_all_views(projected_predictions):
+    from nirs4all.data.predictions import PredictionResult
+
+    (row,) = projected_predictions.iter_entries()
+    single = PredictionResult(row)
+    partitioned = PredictionResult(train=None, val=None, test=row, task_type=row["task_type"])
+    for names in (["accuracy", "roc_auc"], None):
+        for scores in (single.eval_score(names), partitioned.eval_score(names)["test"]):
+            assert scores["accuracy"] == pytest.approx(0.75)
+            assert scores["roc_auc"] == pytest.approx(1.0)
+
+
+def test_hard_labels_alone_do_not_report_an_auc(projected_predictions):
+    from nirs4all.core.metrics import eval_multi
+    from nirs4all.data.predictions import PredictionResult
+
+    (row,) = projected_predictions.iter_entries()
+    result = PredictionResult({**row, "y_proba": None})
+    assert result.eval_score(["accuracy", "roc_auc"]) == {"accuracy": 0.75, "roc_auc": None}
+    assert "roc_auc" not in result.eval_score()
+    assert "roc_auc" not in eval_multi(row["y_true"], row["y_pred"], row["task_type"])
+
+
+def test_multiclass_partition_with_two_labels_keeps_macro_specificity():
+    predictions = Predictions()
+    predictions.add_prediction(
+        dataset_name="d", model_name="three-class", fold_id=0, partition="val",
+        metric="accuracy", task_type="multiclass_classification", val_score=0.75,
+        y_true=np.array([0, 0, 1, 1]), y_pred=np.array([0, 1, 1, 1]),
+    )
+    row = predictions.top(1, rank_metric="specificity", display_partition="val", display_metrics=["specificity"])[0]
+    assert row["rank_score"] == pytest.approx(0.75)
+    assert row["specificity"] == pytest.approx(0.75)
+    assert row.eval_score(["specificity"])["specificity"] == pytest.approx(0.75)
