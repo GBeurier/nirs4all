@@ -258,6 +258,52 @@ with `companion_requires_joint_publication_layout`. Opening a project never
 upgrades its layout. Core 0.10 refuses the new layout and cannot produce a
 complete backup of a project containing records.
 
+### Store standalone classification predictions
+
+Pass `profile="dag-ml.standalone-classification-prediction.v1"` to
+`append_prediction`. The fitted vocabulary determines the meaning of class
+IDs. Keep classes that are absent from this prediction cohort. The example
+uses the original public names and a probability matrix in a different
+column order.
+
+```python
+classification = {
+    "schema_version": 1,
+    "target_name": "crop",
+    "sample_labels": ["lot.B", "lot.A"],
+    "vocabulary": {
+        "schema_version": 1,
+        "class_labels": [0, 1, 2],
+        "label_names": ["barley", "oat", "wheat"],
+    },
+    "predicted_class_ids": [2, 0],
+    "probabilities": {
+        "class_ids": [2, 0, 1],
+        "values": [[0.8, 0.1, 0.1], [0.2, 0.7, 0.1]],
+    },
+}
+native_workspace("fruit", "append_prediction", prediction_id="crop.1",
+                 profile="dag-ml.standalone-classification-prediction.v1",
+                 prediction=classification)
+```
+
+Decisions are declared independently of probabilities. A host may apply a
+specific decision threshold. Optional `observed_class_ids` supply one
+observation per row. Optional probabilities must cover the entire class
+axis exactly once with valid distributions. Classification refuses
+regression intervals. The vocabulary uses sorted, distinct strings or
+signed 64-bit integers. Use a lossless JSON transport for large integer
+labels. Check the catalog's `profile` before interpreting a stored block.
+
+Both standalone profiles accept an optional `input_dataset` containing a
+public IO Dataset record. IO validates the axes, masks, sources and sample
+identities. The row count must match the predictions. If `sample_labels`
+are supplied, their order must match the dataset sample IDs exactly.
+Otherwise correspondence is declared by the host in row order. Dataset
+IDs never become prediction labels implicitly. The object digest covers
+the attachment. The scientific result fingerprint covers only the DAG
+result. Both survive backup and snapshot transfer without a fitted model.
+
 ### Store standalone regression predictions
 
 Use the `dag-ml.standalone-regression-prediction.v1` profile for regression
