@@ -574,6 +574,36 @@ checks validation predictions, removes the training directory and reopens
 the archive with fitting disabled. The archive requires the recorded R
 platform and package versions. Core can inspect it without running R code.
 
+For train-fitted column normalization, use the optional `recipes` package
+(tested with 1.3.1) and declare the full, ordered predictor schema:
+
+```r
+X <- cbind(ref = c(1, 2, 1.3, 1.4, 1.6, 1.7),
+           sample = c(0.7, 1.1, 1.4, 0.6, 1.5, 1.4))
+y <- c(3, 5.3, 1.5, 5.2, 2.6, 3.3)
+pipe <- nirs4all_pipeline(
+  steps = list(nirs4all_recipes_normalize(c("ref", "sample"))),
+  learner = nirs4all_mlr3(mlr3::lrn("regr.rpart", minsplit = 2L))
+)
+fit <- nirs4all_fit(pipe, X, y)
+nirs4all_predict(fit, X[c(5, 2), ])
+outcome <- nirs4all_dag_cv_refit_predict(pipe, X, y, folds = 3L,
+                                        split_steps = FALSE)
+archive <- nirs4all_dag_export(outcome, "normalized.n4a")
+nirs4all_dag_inspect(archive$path)$refit$runtime$packages$recipes
+```
+
+Each fold fits `recipes::step_normalize()` on its training rows and applies
+that fitted state to its validation rows. The refit learns a new state on
+the refit cohort. Configured train-only augmentations run before the recipe
+is fitted, so its estimates include the effects of those augmentations.
+At both fit and prediction, the columns must match the
+declared names and order. Pass predictors in `X` and targets separately
+in `y`. Arbitrary recipe objects, selectors and roles are unsupported.
+The R replay archive records the training worker's `recipes` version.
+Import requires the trusted archive SHA-256 and the recorded runtime.
+This preprocessing uses an R sidecar and requires `split_steps = FALSE`.
+
 This is a fixed candidate grid, not nested CV or adaptive hyperparameter
 search. Its selected OOF score is optimistic if reported as an unbiased
 generalization estimate; use independent outer validation for that purpose.

@@ -4,7 +4,7 @@ Suppose an additive background shifts both absorbance readings by the same amoun
 
 ## Run the qualification
 
-Use a POSIX shell and run the following command from this directory. Put R, Rscript, nirs4all-core-archive and dag-ml-cli on PATH. The R host and adapter workers must see the same dependencies through their normal library paths. Install nirs4all with its native dependencies, dagml, mlr3 and R6 first. Leave bandcontrast out of those libraries so the missing-package test is meaningful.
+Use a POSIX shell and run the following command from this directory. Put R, Rscript, nirs4all-core-archive and dag-ml-cli on PATH. The R host and adapter workers must see the same dependencies through their normal library paths. Install nirs4all with its native dependencies, dagml, mlr3, R6 and recipes first. Leave bandcontrast out of those libraries so the missing-package test is meaningful.
 
 ```sh
 sh qualify.sh
@@ -15,6 +15,13 @@ The script builds and installs the example in a temporary library. It removes th
 [Training](train.R) compares the calibration with a mean predictor on twelve synthetic samples. DAG-ML assigns every third row to each validation fold. The check computes held-out predictions independently from covariance and variance. It verifies both candidates' fold RMSEs, the selected predictions by ID and the single full-data refit. Expect an out-of-fold RMSE near 0.268 for the calibration and 1.322 for the baseline. The predictions that DAG-ML returns on the refit rows only check the saved model.
 
 [Replay](replay.R) starts in a fresh R process. It blocks both host fitting and the least-squares fit, then predicts four new spectra without targets. The API returns results in input order. The check uses the shuffled row IDs to look up independent expected values. Two more processes verify refusal when the learner package is absent and when bytes of a private copy of the fitted file change. Swapping the two named columns must also fail.
+
+The second run inserts `nirs4all_recipes_normalize(c("ref", "sample"))`
+before the calibration. The independent predictions use the mean and
+standard deviation from each training partition, and the check detects
+the different predictions produced by full-cohort scaling. The cold
+consumer traps `recipes::prep()`, checks ordered prediction on shuffled
+new IDs and verifies refusal of an incompatible recorded recipes version.
 
 ## Keep a fitted model
 

@@ -52,6 +52,7 @@ jobs:
             any::mlr3
             any::parsnip
             any::ranger
+            any::recipes
             any::torch
             any::xgboost
             local::${{ runner.temp }}/n4m_1.10.0.tar.gz

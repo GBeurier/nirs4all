@@ -5,17 +5,34 @@ X <- cbind(ref = c(1, 2, 1.3, 1.4, 1.6, 1.7, 1.9, 1.1, 1.8, 1.2, 1.5, 2.1),
 ids <- paste0("id-", c(71, 3, 5, 6, 9, 36, 55, 24, 2, 20, 1, 4))
 rownames(X) <- ids
 y <- c(3, 5.3, 1.5, 5.2, 2.6, 3.3, 4.2, 2.8, 5.9, 4.2, 3.6, 2.5)
-for (pkg in c("bandcontrast", "mlr3", "R6", "nirs4all", "dagml", "n4m"))
+normalized <- identical(Sys.getenv("NIRS4ALL_EXAMPLE_RECIPES"), "1")
+for (pkg in c("bandcontrast", "mlr3", "R6", "nirs4all", "dagml", "n4m",
+             if (normalized) "recipes"))
   cat(pkg, as.character(packageVersion(pkg)), find.package(pkg), "\n")
 
-candidate <- function(learner) nirs4all_pipeline(learner = nirs4all_mlr3(learner))
+steps <- if (normalized) list(nirs4all_recipes_normalize(colnames(X))) else list()
+candidate <- function(learner) nirs4all_pipeline(steps, nirs4all_mlr3(learner))
 models <- list(baseline = candidate(mlr3::lrn("regr.featureless")),
                bands = candidate(bandcontrast::band_learner()))
+if (normalized) {
+  error <- tryCatch(nirs4all_dag_cv_refit_predict(models$bands, X, y,
+    folds = 3L, split_steps = TRUE), error = identity)
+  stopifnot(inherits(error, "error"),
+            grepl("requires split_steps = FALSE", conditionMessage(error), fixed = TRUE))
+}
 outcome <- nirs4all_dag_cv_refit_predict(models, X, y, folds = 3L, workdir = "run")
 
 # Independent closed-form oracle. The installed learner uses a QR fit.
-oracle <- function(rows, new_X) {
-  d <- X[rows, "ref"] - X[rows, "sample"]
+oracle <- function(rows, new_X, reference_rows = rows) {
+  train <- X[rows, , drop = FALSE]
+  if (normalized) {
+    ref <- X[reference_rows, , drop = FALSE]
+    normalize <- function(x) sweep(sweep(x, 2L, colMeans(ref), "-"),
+                                       2L, apply(ref, 2L, sd), "/")
+    train <- normalize(train)
+    new_X <- normalize(new_X)
+  }
+  d <- train[, "ref"] - train[, "sample"]
   slope <- cov(d, y[rows]) / var(d)
   mean(y[rows]) + slope * (new_X[, "ref"] - new_X[, "sample"] - mean(d))
 }
@@ -32,11 +49,21 @@ variant <- setNames(vapply(catalog, `[[`, "", "variant_id"),
                     vapply(catalog, function(v) v$choices$nirs4all_r_pipeline$label, ""))
 stopifnot(length(variant) == 2L, setequal(names(variant), names(models)),
           outcome$fit_cv_result_count == 3L, outcome$refit_result_count == 1L)
+dsl <- jsonlite::read_json(file.path(outcome$workdir, "dsl.json"))
+actual_folds <- dsl$split_invocation$fold_set$folds
 oof <- matrix(NA_real_, nrow(X), 2L, dimnames = list(ids, names(models)))
 for (fold in 0:2) {
   valid <- (seq_along(ids) - 1L) %% 3L == fold
+  fold_id <- paste0("fold:", fold)
+  actual_fold <- actual_folds[[fold + 1L]]
+  stopifnot(identical(actual_fold$fold_id, fold_id),
+            identical(unlist(actual_fold$validation_sample_ids), sort(ids[valid])),
+            identical(unlist(actual_fold$train_sample_ids), sort(ids[!valid])))
   oof[valid, "baseline"] <- mean(y[!valid])
   oof[valid, "bands"] <- oracle(!valid, X[valid, ])
+  if (normalized)
+    stopifnot(max(abs(oof[valid, "bands"] -
+                      oracle(!valid, X[valid, ], seq_along(ids)))) > 1e-3)
   for (label in names(models)) {
     score <- Filter(function(s) identical(s$variant_id, variant[[label]]) &&
       identical(s$partition, "validation") && identical(s$fold_id, paste0("fold:", fold)),
@@ -70,5 +97,22 @@ rownames(fresh) <- c("new-12", "new-3", "new-27", "new-5")
 saveRDS(list(X = fresh, expected = oracle(seq_along(ids), fresh)), "challenge.rds")
 archive <- nirs4all_dag_export(outcome, "winner.n4a")
 writeLines(archive$report$archive_sha256, "approved.sha256")
+if (normalized) {
+  fitted <- nirs4all_fit(models$bands, X, y)
+  close_to(nirs4all_predict(fitted, fresh), oracle(seq_along(ids), fresh))
+  declaration <- nirs4all_dag_inspect(archive$path)$refit
+  stopifnot(identical(declaration$runtime$packages$recipes,
+                      as.character(packageVersion("recipes"))))
+  mismatch <- outcome
+  mismatch$replay_declaration <- declaration
+  mismatch$replay_declaration$runtime$packages$recipes <- NULL
+  missing <- tryCatch(nirs4all_dag_export(mismatch, "omitted-requirement.n4a"),
+                      error = identity)
+  stopifnot(inherits(missing, "error"), !file.exists("omitted-requirement.n4a"),
+            grepl("omits a recorded package requirement", conditionMessage(missing), fixed = TRUE))
+  mismatch$replay_declaration$runtime$packages$recipes <- "0.0.0"
+  bad <- nirs4all_dag_export(mismatch, "wrong-version.n4a")
+  writeLines(bad$report$archive_sha256, "wrong-version.sha256")
+}
 cat("Producer", Sys.getpid(), "validated 3 folds, 12 OOF rows and one refit\n")
 print(rmse)

@@ -235,6 +235,14 @@ steps_from_task <- function(task) {
       detrend = nirs4all_detrend(polyorder = as.integer(spec$polyorder)),
       msc = nirs4all_msc(),
       emsc = nirs4all_emsc(degree = as.integer(spec$degree)),
+      recipes_normalize = {
+        if (!identical(sort(names(spec)), c("kind", "predictors")) ||
+            !is.list(spec$predictors) || !is.null(names(spec$predictors)) ||
+            !all(vapply(spec$predictors, function(name)
+              is.character(name) && length(name) == 1L, logical(1))))
+          stop("recipes normalization requires an ordered predictor name array")
+        nirs4all_recipes_normalize(unlist(spec$predictors, use.names = FALSE))
+      },
       spa = do.call(nirs4all_spa, spec$params),
       n4m_selector = nirs4all_n4m_selector(spec$method, params = spec$params),
       savgol = nirs4all_savgol(
@@ -433,6 +441,8 @@ record_result <- function(task, raw_line) {
     } else {
       steps <- steps_from_task(task)
       if (length(steps) != 1L) stop("transform node needs one n4m step")
+      if (nirs4all:::nirs4all_has_recipes(steps))
+        stop("recipes normalization requires a bundled model node")
       if (!identical(phase, "PREDICT")) {
         train_y <- if (is.null(data$class_levels))
           data$y[sample_rows(train_ids)] else NULL
@@ -548,7 +558,7 @@ record_result <- function(task, raw_line) {
                          plugin_version = as.character(utils::packageVersion("nirs4all")))
         if (identical(fitted$learner$spec$learner, "mlr3"))
           # data$X is the original graph input even when matrices$train is transformed.
-          nirs4all:::.nirs4all_record_mlr3(fitted$state, artifact, data$X)
+          nirs4all:::.nirs4all_record_mlr3(fitted, artifact, data$X)
       } else {
         writeBin(native, native_path)
         assign(artifact_id, native, envir = raw_payloads)

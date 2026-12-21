@@ -1,5 +1,7 @@
 nirs4all_dag_step_spec <- function(step) {
   spec <- unclass(step)
+  if (identical(spec$kind, "recipes_normalize"))
+    spec$predictors <- as.list(spec$predictors)
   if (identical(spec$kind, "concat"))
     spec$branches <- lapply(spec$branches, function(branch)
       lapply(branch, nirs4all_dag_step_spec))
@@ -90,6 +92,9 @@ nirs4all_dag_cv_refit_predict <- function(
   classification <- identical(tasks[[1L]], "classification")
   if (!is.logical(split_steps) || length(split_steps) != 1L || is.na(split_steps))
     stop("split_steps must be TRUE or FALSE", call. = FALSE)
+  if (split_steps && any(vapply(pipelines, function(value)
+      nirs4all_has_recipes(value$steps), logical(1))))
+    stop("recipes normalization requires split_steps = FALSE", call. = FALSE)
   if (split_steps && any(vapply(pipelines, function(value)
       length(value$augmentations) > 0L, logical(1))))
     stop("train-only augmentations cannot be reordered after split_steps transforms",

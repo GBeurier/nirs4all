@@ -321,6 +321,7 @@ nirs4all_transform <- function(X, steps, step_states = NULL) {
           stop("EMSC requires a fitted training reference", call. = FALSE)
         n4m::emsc_transform(X, reference, step$degree)
       },
+      recipes_normalize = nirs4all_recipes_transform(X, step, step_states[[index]]),
       spa = ,
       n4m_selector = {
         selected <- step_states[[index]]
@@ -363,6 +364,8 @@ nirs4all_fit_transform <- function(X, steps, y = NULL) {
       states[[index]] <- n4m::msc_fit(X)
     if (identical(steps[[index]]$kind, "emsc"))
       states[[index]] <- n4m::emsc_fit(X, steps[[index]]$degree)
+    if (identical(steps[[index]]$kind, "recipes_normalize"))
+      states[[index]] <- nirs4all_recipes_fit(X, steps[[index]])
     if (steps[[index]]$kind %in% c("spa", "n4m_selector")) {
       step <- steps[[index]]
       if (!is.numeric(y) || is.matrix(y) || length(y) != nrow(X) ||

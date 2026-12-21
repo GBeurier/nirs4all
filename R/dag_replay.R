@@ -1,6 +1,7 @@
 # The refit worker knows which implementation was fitted. The exporting
 # process may use a different installation and must never infer those pins.
-.nirs4all_record_mlr3 <- function(model, artifact, X) {
+.nirs4all_record_mlr3 <- function(fitted, artifact, X) {
+  model <- fitted$state
   # A session-only subclass can inherit a package prediction method.
   owner <- topenv(model$.__enclos_env__)
   if (!isNamespace(owner)) return(invisible(NULL))
@@ -11,6 +12,7 @@
   provider <- getNamespaceName(ns)
   packages <- unique(c("nirs4all", "n4m", "R6", "mlr3", getNamespaceName(owner),
                        provider, model$packages))
+  if (nirs4all_has_recipes(fitted$steps)) packages <- unique(c(packages, "recipes"))
   versions <- vapply(packages, .nirs4all_package_version, "")
   if (anyNA(versions)) return(invisible(NULL))
   declaration <- list(
@@ -64,6 +66,10 @@
       !identical(declaration$serialization_version, 3L) ||
       !identical(declaration$model_sha256, model$content_fingerprint) ||
       !isTRUE("LearnerRegr" %in% declaration$learner_class) ||
+      !is.list(packages) || anyDuplicated(names(packages)) ||
+      !all(vapply(packages, function(version)
+        is.character(version) && length(version) == 1L &&
+          !is.na(version) && nzchar(version), logical(1))) ||
       !isTRUE(declaration$provider %in% names(packages)) ||
       !all(c("mlr3", "R6", "n4m", "nirs4all") %in% names(packages)) ||
       !identical(packages$nirs4all, model$plugin_version) ||
@@ -100,14 +106,17 @@ nirs4all_dag_export <- function(outcome, path,
       stop("DAG refit artifact identity or content mismatch", call. = FALSE)
     records[[i]]$artifact$uri <- name
   }
+  receipt <- paste0(model$uri, ".replay.json")
+  if (!file.exists(receipt))
+    stop("Export requires a packaged mlr3 regression refit with recorded versions", call. = FALSE)
+  recorded <- .nirs4all_replay_json(receipt)
+  .nirs4all_check_declaration(recorded, model)
   declaration <- outcome$replay_declaration
-  if (is.null(declaration)) {
-    receipt <- paste0(model$uri, ".replay.json")
-    if (!file.exists(receipt))
-      stop("Export requires a packaged mlr3 regression refit with recorded versions", call. = FALSE)
-    declaration <- .nirs4all_replay_json(receipt)
+  if (is.null(declaration)) declaration <- recorded else {
+    .nirs4all_check_declaration(declaration, model)
+    if (!all(names(recorded$runtime$packages) %in% names(declaration$runtime$packages)))
+      stop("R replay declaration omits a recorded package requirement", call. = FALSE)
   }
-  .nirs4all_check_declaration(declaration, model)
   if (!identical(as.list(outcome$feature_names), declaration$feature_names))
     stop("R replay feature names differ from refit", call. = FALSE)
   portable <- list(schema = "nirs4all-r.dag-replay.v1", refit = declaration,
@@ -215,6 +224,10 @@ nirs4all_dag_import <- function(path, expected_sha256, workdir,
     record$artifact$uri <- file.path(extracted$directory, member$file)
     record
   })
+  # Retain the checked package requirements for a later export of this refit.
+  model <- .nirs4all_replay_model(records)
+  jsonlite::write_json(payload$refit, paste0(model$uri, ".replay.json"),
+                       auto_unbox = TRUE, digits = NA, null = "null")
   outcome <- list(workdir = workdir, feature_names = unlist(payload$refit$feature_names),
                   replay_declaration = payload$refit,
                   bundle = list(bundle_id = payload$bundle_id,
