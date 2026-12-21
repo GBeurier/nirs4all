@@ -41,6 +41,8 @@ tests/integration/api/test_host_finetune.py::test_host_search_real_scores_select
 tests/integration/api/test_host_finetune.py::test_individual_keeps_separate_fold_studies_and_fresh_refit_search
 tests/integration/api/test_host_finetune.py::test_operator_choices_keep_their_own_conditional_parameters
 tests/integration/api/test_host_native_workspace.py::test_host_preflight_rejects_unsupported_profiles
+tests/integration/api/test_host_native_workspace.py::test_session_publication_conflict_leaves_result_exportable
+tests/integration/api/test_host_native_workspace.py::test_session_reopens_host_refit_from_moved_core_backup
 tests/integration/api/test_installed_native_quickstart.py
 tests/integration/api/test_installed_studio_general.py
 tests/integration/api/test_methods_mixed_process.py::test_host_cancellation_stops_worker_tree
@@ -80,6 +82,7 @@ tests/integration/api/test_native_archive_v2_training_cycle.py::test_native_arch
 tests/integration/api/test_native_archive_v2_training_cycle.py::test_native_archive_training_requires_unambiguous_multi_target_names
 tests/integration/api/test_native_pls_fold_hpo.py::test_fold_evidence_readers_refuse_foreign_owner_controls
 tests/integration/api/test_native_pls_phase_controls.py::test_historical_default_archive_remains_n4mm
+tests/integration/api/test_native_standalone_prediction.py
 tests/integration/api/test_nested_stacking_search.py::test_meta_search_refuses_misbound_params
 tests/integration/api/test_packaged_process.py
 tests/integration/api/test_parallel_typed_hpo.py::test_actual_native_hpo_fit_overlap_has_serialized_negative_control
@@ -809,6 +812,7 @@ tests/unit/data/test_predictions.py::TestPredictions::test_top_single_best
 tests/unit/data/test_predictions.py::TestPredictions::test_top_with_partition_filter
 tests/unit/data/test_predictions.py::TestPredictions::test_weights_parameter
 tests/unit/data/test_predictions.py::TestVisualizationHeaderUnit
+tests/unit/data/test_predictions_audit.py::test_ranking_a_diagnostic_with_no_objective_requires_order
 tests/unit/data/test_predictions_scores.py
 tests/unit/data/test_preview_positional_metadata.py
 tests/unit/data/test_spectrodataset_nan.py
@@ -893,6 +897,7 @@ tests/unit/pipeline/config/test_audit_misc_regressions.py::test_workspace_probe_
 tests/unit/pipeline/config/test_component_serialization.py
 tests/unit/pipeline/config/test_context.py
 tests/unit/pipeline/config/test_descriptive_serialization.py
+tests/unit/pipeline/config/test_generator_host_projection.py
 tests/unit/pipeline/config/test_generator_phase3.py::TestStrategyPriority
 tests/unit/pipeline/config/test_generator_phase4.py::TestBatchIter
 tests/unit/pipeline/config/test_generator_phase4.py::TestDiffConfigs
