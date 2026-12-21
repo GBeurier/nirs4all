@@ -83,7 +83,7 @@ def _classifying_handler(handle: NodeHandler, capture_path: str | None) -> NodeH
     in-process path, where a deliberately-unsupported condition is catchable and a genuine bug propagates):
 
     * the node raised :class:`~nirs4all.pipeline.dagml.errors.DagMlUnsupported` (a shape the dag-ml path
-      cannot run) → ``error_kind = "unsupported"`` (the host falls back to legacy); else
+      cannot run) → ``error_kind = "unsupported"`` (the host reports an explicit refusal); else
     * ANY other exception (a GENUINE bug — e.g. a model fit failure) → ``error_kind = "error"`` (the host
       propagates the real error).
 
@@ -288,8 +288,9 @@ def main(argv: list[str]) -> int:
         init_global_random_state(int(seed))
     capture = os.environ.get("N4A_DAGML_RESULT_CAPTURE")
     handler = _classifying_handler(_build_handler(), capture)
-    if capture:
-        # Capture frames from inside the (single persistent) adapter — robust vs `tee` pipe
+    if capture and "--sidecars-only" not in argv[1:]:
+        # CV uses the coordinator's resolved frames. Other commands still
+        # capture their responses inside the adapter, avoiding pipe
         # buffering that can split a large result frame across reads.
         with open(capture, "a", encoding="utf-8") as capture_file:
             run_jsonl_loop(sys.stdin, _Tee(sys.stdout, capture_file), handler)

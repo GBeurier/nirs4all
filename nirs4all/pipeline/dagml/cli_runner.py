@@ -240,7 +240,7 @@ def assemble_constrained_cv_refit_dsl(pipeline: list[Any], identity: IdentityMap
     return dsl
 
 
-def write_launcher_shim(path: Path, venv_python: str, *, worker_site: Path | None = None) -> Path:
+def write_launcher_shim(path: Path, venv_python: str, *, worker_site: Path | None = None, sidecars_only: bool = False) -> Path:
     """Write a non-``.py`` executable shim that re-execs the adapter under the project venv.
 
     dag-ml-cli runs a ``.py`` adapter under the *system* python3 (which lacks nirs4all), so the
@@ -264,6 +264,8 @@ def write_launcher_shim(path: Path, venv_python: str, *, worker_site: Path | Non
     else:
         worker = [*controlled_python(venv_python, worker_site), module]
         describe = [venv_python, "-I", "-S", "-B", str(worker_site / "nirs4all/pipeline/dagml/process_adapter.py")]
+    if sidecars_only:
+        worker.append("--sidecars-only")
     path.write_text(
         "#!/bin/sh\n"
         'if [ "$1" = "--describe" ]; then\n'
@@ -378,7 +380,7 @@ def run_cv_refit_bundle(
     fitted_x_dir.mkdir(exist_ok=True)
     for stale_chain in fitted_x_dir.glob("*.joblib"):
         stale_chain.unlink()
-    shim = write_launcher_shim(workdir / "n4a_adapter", venv_python, worker_site=worker_site)
+    shim = write_launcher_shim(workdir / "n4a_adapter", venv_python, worker_site=worker_site, sidecars_only=True)
 
     env = {
         **(os.environ if worker_site is None else {"DAGML_ADAPTER_ALLOWLIST": str(shim)}),
@@ -435,7 +437,7 @@ def run_cv_refit_bundle(
         # The coordinator resolves output ports and produces native nodes. The
         # Python callbacks precede those decisions. Only sidecars such as
         # classification evidence belong exclusively to the adapter capture.
-        results = [frame for frame in results if frame.get("type") != "result"]
+        results = [frame for frame in results if frame.get("type") in {"nirs4all_classification_evidence", "nirs4all_cv_search"}]
         results.extend(json.loads(node_results_path.read_text()))
         results.extend(json.loads(oof_average_path.read_text()))
     return {"returncode": proc.returncode, "stdout": proc.stdout + proc.stderr, "results": results}

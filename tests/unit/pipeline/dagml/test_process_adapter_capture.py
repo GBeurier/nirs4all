@@ -12,6 +12,28 @@ import pytest
 
 from nirs4all.pipeline.dagml import process_adapter
 
+
+@pytest.mark.parametrize("request_frame", [{"node": "raw"}, {"type": "task", "task": {"node": "wrapped"}}])
+def test_cv_protocol_does_not_copy_coordinator_results_into_host_sidecars(request_frame, tmp_path, monkeypatch):
+    capture = tmp_path / "host.jsonl"
+    monkeypatch.setenv("N4A_DAGML_RESULT_CAPTURE", str(capture))
+    monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(request_frame) + "\n"))
+    stdout = io.StringIO()
+    monkeypatch.setattr(sys, "stdout", stdout)
+
+    def handle(task):
+        with capture.open("a", encoding="utf-8") as file:
+            process_adapter._emit(file, {"type": "nirs4all_cv_search", "search": task})
+        return {"node_id": task["node"], "predictions": [2.0]}
+
+    monkeypatch.setattr(process_adapter, "_build_handler", lambda: handle)
+    assert process_adapter.main(["adapter", "--sidecars-only"]) == 0
+    response = json.loads(stdout.getvalue())
+    task = request_frame.get("task", request_frame)
+    assert response.get("result", response) == {"node_id": task["node"], "predictions": [2.0]}
+    assert json.loads(capture.read_text()) == {"type": "nirs4all_cv_search", "search": task}
+
+
 _WORKER = r'''
 import importlib.util
 import os
