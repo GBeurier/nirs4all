@@ -449,6 +449,8 @@ def exercise_directions(root, env, observations):
     fit_scope.prepare(root)
     run_direction_clients(root, env, "reopen")
     observations.extend(fit_scope.verify(root, HOSTS, features, check_refit))
+    if "target_refit" in fit_scope.read(root, "scope-cases"):
+        observations.append(fit_scope.verify_sdk_refit(root, features, check_refit))
     for host, producer in itertools.product(HOSTS, repeat=2):
         append_and_check(
             path,

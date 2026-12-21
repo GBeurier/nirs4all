@@ -109,6 +109,42 @@ def compare(before, after):
     assert state == after["execution_bundle"]["raw_artifact_payloads"], "refit state"
 
 
+def verify_sdk_refit(root, features, check_refit):
+    """Exercise the SDK's public multimodal facade on the same grouped request."""
+    import nirs4all
+
+    data = read(root, "scope-target_refit")
+    model = nirs4all.run_multimodal(
+        data,
+        read(root, "scope-pipeline"),
+        read(root, "policies"),
+        run_id="run:scope:sdk:target_refit",
+    )
+    path = model.export(root / "scope-sdk-target_refit.json")
+    targets = read(root, "scope-sdk-target_refit")["target_models"]
+    assert [t["target_name"] for t in targets] == data["dataset"]["target_names"]
+    restored = nirs4all.NativeMultimodal.load(path)
+    replay = restored.predict(read(root, "predict-fresh"))
+    (root / "refit-sdk.json").write_text(json.dumps(replay, allow_nan=False))
+    winners = verify_target_refit(
+        root,
+        "sdk",
+        data,
+        [target["model"]["training_outcome"] for target in targets],
+        features(),
+        check_refit,
+    )
+    return {
+        "host": "sdk",
+        "operation": "fit_scope",
+        "case": "target_refit",
+        "outcome": "passed",
+        "entrypoint": "nirs4all.run_multimodal",
+        "selected_alphas": winners,
+        "artifact_sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+    }
+
+
 def check_grouped(data, targets, features):
     """Independently reproduce both CV candidates with train-only scaling."""
     ids = data["dataset"]["sample_ids"]
@@ -155,8 +191,15 @@ def check_grouped(data, targets, features):
             if r["partition"] == "validation" and r["fold_id"] == "avg"
         }
         assert len(scores) == len(set(scores.values())) == 2
+        by_alpha = {}
+        for variant in target["effective_plan"]["variants"]:
+            choice = variant["choices"]["native_model_params"]
+            (patch,) = choice["param_overrides"]
+            by_alpha[patch["params"]["alpha"]] = scores[variant["variant_id"]]
+        assert set(by_alpha) == set(alphas)
+        assert abs(rmse[0] - rmse[1]) > 1e-5
         np.testing.assert_allclose(
-            sorted(scores.values()), sorted(rmse), rtol=2e-8, atol=2e-8
+            [by_alpha[alpha] for alpha in alphas], rmse, rtol=2e-8, atol=2e-8
         )
         assert min(scores, key=scores.get) == target["selected_variant_id"]
         winners.append(alphas[rmse.argmin()])
@@ -176,6 +219,18 @@ def check_grouped(data, targets, features):
             rtol=2e-8,
             atol=2e-8,
         )
+    return winners
+
+
+def verify_target_refit(root, host, data, targets, features, check_refit):
+    """Reproduce the two target-specific winners and check the reloaded fit."""
+    x, y, mask = features
+    y = y.copy()
+    y[1, 1] += 5.0
+    training = (x, y, mask)
+    winners = check_grouped(data, targets, training)
+    assert winners == [0.1, 5.0]
+    check_refit(root, host, training, winners)
     return winners
 
 
@@ -206,14 +261,13 @@ def verify(root, hosts, features, check_refit):
         for case in cases[1:]:
             if case in ("grouped", "target_refit"):
                 data = read(root, f"scope-{case}")
-                x, y, mask = features()
+                targets = outcomes(host, case)
                 if case == "target_refit":
-                    y[1, 1] += 5.0
-                winners = check_grouped(data, outcomes(host, case), (x, y, mask))
-                if case == "target_refit":
-                    assert winners == [0.1, 5.0]
-                    check_refit(root, host, (x, y, mask), winners)
+                    winners = verify_target_refit(
+                        root, host, data, targets, features(), check_refit
+                    )
                 else:
+                    winners = check_grouped(data, targets, features())
                     assert winners == [0.1, 0.1]
                 yield {
                     "host": host,

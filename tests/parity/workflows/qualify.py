@@ -55,6 +55,8 @@ def required_cells():
         ("classification", ("binary", "grade")),
     ):
         yield from multimodal_cells(profile)
+        if profile == "ragged":
+            yield profile, "sdk", "fit_scope", "target_refit", "passed"
         for host in ("python", "r", "octave", "node"):
             for target in targets:
                 yield profile, host, "query_observations", target, "passed"

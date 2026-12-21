@@ -66,7 +66,7 @@ from their owners' GitHub releases.
 The [installed runner](installed.sh) checks that an absent Node client fails
 at import, generates U07 and its independent reference, then runs the two
 Make targets below. It rejects skipped pytest cases. The
-`installed-workflow-evidence` artifact includes the 280 observations,
+`installed-workflow-evidence` artifact includes the 281 observations,
 client paths and hashes, package reports and locks, phase timings and JUnit
 reports. A failed run can leave partial diagnostics. Only a successful job
 qualifies this Linux cohort. The Node CPU and Methods WASM cases do not
@@ -303,7 +303,7 @@ no SDK path, compiler path or Methods library at runtime.
 For a machine-readable receipt, add `WORKFLOW_EVIDENCE=/new/path/report.json`.
 The parent must exist. The runner records only the named cases and
 never overwrites an existing file. Its index in `qualify.py` requires all
-280 observations, including the expected refusals. It checks that a missing
+281 observations, including the expected refusals. It checks that a missing
 observation fails even if another result replaces it.
 
 | Input | Operations | Required observations |
@@ -319,7 +319,7 @@ observation fails even if another result replaces it.
 | Classification observations | Binary and three-class targets queried by four readers from a model-free backup | 8 |
 | Fit scope | Four hosts check masked labels on two tasks and held-out rows on regression | 12 |
 | Repeated observations | Four hosts fit six pairs of visits and refuse a shared origin crossing a fold or the test boundary | 12 |
-| Target-specific refit | Four hosts select different winners for two targets, reload their exports and predict four unseen samples | 4 |
+| Target-specific refit | Four hosts and the Python SDK multimodal facade select different winners for two targets, reload their exports and predict four unseen samples | 5 |
 | Kennard-Stone | Five clients verify four split designs and one validation-label intervention | 25 |
 | SPXY | Five clients verify split geometry and fitted predictions before and after standardization and between SNV and standardization | 15 |
 | Portable sweep | Five clients each select and score the same candidate bank from JSON and YAML inputs | 10 |
@@ -337,6 +337,12 @@ Each client reloads its own export. The comparator checks sample and target
 identities, prediction-only lineage and fresh predictions against independent
 full-training sklearn fits with each target's observation mask. Both absolute
 and relative prediction tolerances are 2e-8.
+
+The SDK row calls the public `nirs4all.run_multimodal` and
+`nirs4all.NativeMultimodal.load` entry points, which re-export the Core Python
+implementation. The comparison associates each validation score with its
+declared ridge penalty before selecting each target's winner. This check
+covers the multimodal entry point only.
 
 The receipt includes input digests, fit evidence with scopes and masks,
 reader response digests, exact source outcome references and ordered predictions. `invalid_predictor` records
