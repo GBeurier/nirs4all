@@ -2005,13 +2005,25 @@ class RunResult:
         by their selection score (``selection_score``).  A sole unscored
         final entry is also returned because its identity is unambiguous.
         Multiple unscored finals remain unselected rather than choosing one
-        arbitrarily.
+        arbitrarily. A sequential no-split checkpoint run instead returns its
+        declared terminal output, without ranking held-out or training scores.
 
         Returns:
             Best refit prediction dict, or empty dict if no refit entries.
         """
         self._validate_cv_target_contexts()
         refit_predictions = self._refit_predictions()
+        if len(self.per_dataset) == 1:
+            evaluation = next(iter(self.per_dataset.values())).get("evaluation") or {}
+            if evaluation.get("selection") == "declared_terminal":
+                partition = "test" if evaluation["test_used_for_validation"] else "train"
+                matches = [
+                    row for row in refit_predictions.filter_predictions(fold_id="final", partition=partition)
+                    if row["result_metadata"]["dagml_projection"]["producer_node"] == evaluation["terminal_producer_node"]
+                ]
+                if len(matches) != 1:
+                    raise ValueError("Missing or ambiguous prediction for the declared terminal checkpoint")
+                return matches[0]
         results = refit_predictions.top(n=1, score_scope="refit")
         top = cast("list[dict[str, Any]]", results)
         if top:

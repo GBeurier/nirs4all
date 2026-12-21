@@ -16,7 +16,6 @@ from typing import Any
 import numpy as np
 
 from nirs4all.api.result import RunResult
-from nirs4all.core.metrics import is_higher_better
 from nirs4all.data.multimodal import MultimodalSpectroDataset
 from nirs4all.data.predictions import Predictions
 from nirs4all.pipeline.dagml_bridge import controller_manifests, named_model_input_spec, pipeline_to_dsl
@@ -216,6 +215,8 @@ def run_full_train(
         )
     else:
         message = "No splitter or test set provided: fitting all training rows once; scores are training resubstitution only, not independent validation."
+    if base_fit_model_count:
+        message += " The last declared checkpoint is the terminal model. No checkpoint is selected by score."
     from .methods_lane import _role, _run_native_methods, bind_branches, record_execution_lane
 
     steps, dsl = bind_branches(steps, dsl)
@@ -660,9 +661,20 @@ def _project_full_train(
     }
     if grouping_key is not None:
         evaluation.update(score_level="group", score_grouping_key=dict(grouping_key))
+    evaluation["test_used_for_selection"] = False
+    if len(model_pairs) > 1:
+        from .native_results import _producer_node_from_artifact_id
+
+        # DAG-ML preserves declaration order in a branch-free model sequence.
+        # These checkpoints have different fit cohorts and no validation data.
+        terminal_id, _ = model_pairs[-1]
+        evaluation.update(selection="declared_terminal", ranked=False, terminal_producer_node=terminal_id)
+        if artifacts:
+            artifacts = [a for a in artifacts if _producer_node_from_artifact_id(a["artifact_id"]) == terminal_id]
+            if len(artifacts) != 1:
+                raise ValueError("Missing or ambiguous fitted state for the declared terminal checkpoint")
     indexed = _index_sample_blocks(outcome["node_results"])
     predictions = Predictions()
-    candidate_scores: list[tuple[str, float]] = []
     for current_id, current_name in model_pairs:
         reports = [report for report in scores["reports"]
                    if report["producer_node"] == current_id
@@ -673,7 +685,6 @@ def _project_full_train(
         blocks = {report["partition"]: dict(report["metrics"]) for report in reports}
         if "final" not in blocks or len(blocks) != len(reports) or ("test" in blocks) != has_test:
             raise ValueError("full-training requires one unambiguous native training report per model")
-        candidate_scores.append((current_id, float(blocks["test" if has_test else "final"].get(metric, float("nan")))))
         sources = {report["partition"]: report for report in reports}
         provenance = {"train": _score_source(sources["final"])}
         partition_scores = {"train": blocks["final"]}
@@ -717,12 +728,5 @@ def _project_full_train(
     }})
     result._dagml_score_set = scores  # noqa: SLF001 -- untouched native authority
     result._dagml_node_results = outcome["node_results"]  # noqa: SLF001
-    if len(model_pairs) > 1:
-        finite_scores = [(node_id, value) for node_id, value in candidate_scores if np.isfinite(value)]
-        selected_id = (
-            sorted(finite_scores, key=lambda item: item[1], reverse=is_higher_better(metric))[0][0]
-            if finite_scores else model_pairs[0][0]
-        )
-        artifacts = [artifact for artifact in artifacts if f":{selected_id}:" in artifact["artifact_id"]]
     result._dagml_refit_artifacts = artifacts  # noqa: SLF001
     return result

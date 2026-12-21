@@ -61,10 +61,19 @@ silently discarded. Both profiles accept `verbose=0..3`.
 The general profile restores concrete pipelines without a splitter through a
 single native `REFIT` phase: all training rows are fitted once, and test rows
 are never fitted. There is no cross-validation score (`cv_best_score` is NaN).
-When a test partition exists, the historical validation alias points to this
-test partition, with a warning and persisted `evaluation` metadata; it is not
-an independent model-selection holdout. Generator/HPO variants of this
-no-splitter profile remain under qualification.
+When a test partition exists, the historical validation alias displays the
+test measurement. A warning and the persisted `evaluation` metadata identify
+this alias. It supplies no independent evidence for model selection.
+
+For sequential checkpoints on either side of sample augmentation, the last
+declared model is the terminal output. `best_final`, `best` and the exported
+predictor refer to that model. Earlier checkpoints keep their predictions
+and scores for inspection. Only the terminal fitted state is exported.
+The evaluation records `selection="declared_terminal"`, `ranked=False`,
+`test_used_for_selection=False` and the terminal producer ID. Older SDKs
+could change the exported model when only the test targets changed. This
+correction preserves each model's fit population and measurements.
+Generator and HPO variants of this no-splitter profile remain under qualification.
 
 Concrete pipeline chart commands are presentation-only. Spectra after a
 transform are generated from the captured full-training refit transform,
