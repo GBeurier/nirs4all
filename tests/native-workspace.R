@@ -10,6 +10,60 @@ check_capabilities <- function(report) {
                                          bigint_as_char = TRUE), structure(report, native_json = NULL)))
 }
 
+fixture <- Sys.getenv("NIRS4ALL_WORKSPACE_EXPERIMENT_FIXTURE")
+if (nzchar(fixture)) local({
+  locale <- Sys.getlocale("LC_CTYPE")
+  on.exit(Sys.setlocale("LC_CTYPE", locale))
+  stopifnot(identical(Sys.setlocale("LC_CTYPE", "C"), "C"))
+  root <- tempfile("workspace experiment ")
+  dir.create(root)
+  on.exit(unlink(root, recursive = TRUE), add = TRUE)
+  source <- file.path(root, "project")
+  backup <- file.path(root, "backup")
+  original <- jsonlite::fromJSON(file.path(fixture, "result_view.json"),
+                                 simplifyVector = FALSE, bigint_as_char = TRUE)
+  run_id <- original$manifest$run_id
+  created <- nirs4all_native_workspace(source, "create", list(project_id = "experiment"))
+  fields <- list(artifact = fixture, expected_revision = created$revision)
+  if (!is.null(original$manifest$host_refit)) {
+    fields$workspace_id <- created$workspace_id
+    nirs4all_native_workspace(source, "import_host_experiment", fields)
+  } else {
+    nirs4all_native_workspace(source, "import_experiment", fields)
+  }
+  catalog <- nirs4all_native_workspace(source, "list", read_only = TRUE)
+  nirs4all_native_workspace(source, "backup",
+    list(destination = backup, expected_revision = catalog$revision), read_only = TRUE)
+  unlink(source, recursive = TRUE)
+  entry <- catalog$result$runs[[1L]]
+  model <- entry$members$host_state
+  if (is.null(model)) model <- entry$members[["model.n4a"]]
+  stopifnot(isTRUE(entry$model_retained), !is.null(model$sha256))
+  model_path <- file.path(backup, "objects", model$sha256)
+  stopifnot(file.exists(model_path), unlink(model_path) == 0L)
+
+  view <- nirs4all_open_workspace_experiment(backup, run_id, expected_revision = catalog$revision)
+  core_receipt <- jsonlite::fromJSON(attr(view, "native_json", exact = TRUE),
+                                     simplifyVector = FALSE, bigint_as_char = TRUE)
+  reports <- lapply(nirs4all_result_compare(view), function(report) {
+    report$is_winner <- NULL
+    report
+  })
+  stopifnot(identical(view$workspace_id, catalog$workspace_id),
+            identical(view$workspace_revision, catalog$revision),
+            identical(view$winner_variant_id, entry$winner_variant_id),
+            identical(view$view, original), identical(core_receipt$result, original),
+            identical(reports, original$score_set$reports),
+            identical(nirs4all_result_predictions(view), original$predictions),
+            is.null(view$model_archive),
+            identical(nirs4all_open_workspace_experiment(backup, run_id)$view, original),
+            identical(nirs4all_native_workspace(backup, "list", read_only = TRUE), catalog))
+  stale <- try(nirs4all_open_workspace_experiment(backup, run_id,
+                    expected_revision = created$revision), silent = TRUE)
+  stopifnot(inherits(stale, "try-error"), grepl("revision_conflict", stale, fixed = TRUE))
+  message("PASS native workspace experiment projection from backup without fitted state")
+})
+
 if (.Platform$OS.type == "unix") local({
   cli <- tempfile("workspace capabilities ")
   on.exit(unlink(cli))

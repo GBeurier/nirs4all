@@ -9,8 +9,9 @@
 #' View a native workflow result
 #'
 #' `nirs4all_run()` results retain the native DAG outcome and its score set.
-#' An experiment loaded with [nirs4all_open_experiment()] also carries the
-#' validated native-results V2 prediction projection.
+#' Experiments opened with [nirs4all_open_experiment()] or
+#' [nirs4all_open_workspace_experiment()] also carry the validated
+#' native-results V2 prediction projection.
 nirs4all_result_view <- function(object) {
   if (inherits(object, "nirs4all_result_view")) return(object)
   if (inherits(object, "nirs4all_native_workflow") || inherits(object, "nirs4all_tuning_result")) {
@@ -171,4 +172,31 @@ nirs4all_open_experiment <- function(directory,
                  model_archive = if (is.null(archive)) NULL else
                    file.path(directory, "model.n4a")),
             class = "nirs4all_result_view")
+}
+
+#' Read a closed experiment from a live Core workspace
+#' @export
+nirs4all_open_workspace_experiment <- function(path, run_id, expected_revision = NULL,
+    cli = Sys.getenv("NIRS4ALL_CORE_CLI", "nirs4all-core-archive")) {
+  fields <- list(run_id = run_id)
+  if (!is.null(expected_revision)) fields$expected_revision <- expected_revision
+  receipt <- nirs4all_native_workspace(path, "query", fields, read_only = TRUE, cli = cli)
+  view <- receipt$result
+  if (!is.list(view) || !setequal(names(view), c("manifest", "score_set", "predictions")) ||
+      !is.list(view$manifest) || !is.list(view$score_set$reports) ||
+      !is.list(view$predictions))
+    stop("workspace run is not a closed experiment", call. = FALSE)
+  if (!identical(view$manifest$run_id, run_id))
+    stop("workspace experiment run identity does not match the query", call. = FALSE)
+  winner <- view$manifest$selected_variant_id
+  if (!is.character(winner) || length(winner) != 1L || is.na(winner) || !nzchar(winner))
+    stop("workspace experiment lacks a selected variant", call. = FALSE)
+  structure(list(run_id = run_id, winner_variant_id = winner,
+                 workspace_id = receipt$workspace_id, workspace_revision = receipt$revision,
+                 view = view, score_set = view$score_set, predictions = view$predictions,
+                 validation_level = "core_workspace_projection",
+                 unattested_display_fields = c("dataset", "task_type"),
+                 model_archive = NULL),
+            class = "nirs4all_result_view",
+            native_json = attr(receipt, "native_json", exact = TRUE))
 }
