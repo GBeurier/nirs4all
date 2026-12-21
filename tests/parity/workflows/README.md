@@ -24,6 +24,7 @@ independently on the same JSON and YAML recipes and Python reference.
 ```sh
 python tests/parity/workflows/qualify.py --example ragged
 python tests/parity/workflows/qualify.py --example standalone_workspace
+python tests/parity/workflows/qualify.py --example score_links
 python tests/parity/workflows/qualify.py --example portable_selection
 for client in sdk python r octave js; do
     python tests/parity/workflows/qualify.py --example portable_selection --client "$client" || exit 1
@@ -320,6 +321,19 @@ This SDK check does not reopen the native archive.
 The synthetic errors test the calculation, not statistical coverage
 on future populations.
 
+## Linked score reports in a closed Ridge experiment
+
+Run `python tests/parity/workflows/qualify.py --example score_links` with the
+same installed clients. The SDK publishes one small Ridge experiment using
+the existing host fixture. Core takes a pinned backup, then the six clients
+read that backup at the same revision. The check compares all 17 prediction
+rows and 20 score reports. It requires the SDK writer to emit
+`dag-ml.score-links.v1` and resolves the declared report identities for
+fold measurements, weighted and unweighted summaries, held-out refit
+measurements and OOF model-selection context. The Go example is built
+once with the other workflow readers. The earlier host-experiment backup
+and export check remains a separate installed gate.
+
 ## Standalone prediction workspace
 
 Run `python tests/parity/workflows/qualify.py --example standalone_workspace`
@@ -350,7 +364,7 @@ no SDK path, compiler path or Methods library at runtime.
 For a machine-readable receipt, add `WORKFLOW_EVIDENCE=/new/path/report.json`.
 The parent must exist. The runner records only the named cases and
 never overwrites an existing file. Its index in `qualify.py` requires all
-308 observations, including the expected refusals. It checks that a missing
+314 observations, including the expected refusals. It checks that a missing
 observation fails even if another result replaces it.
 
 | Input | Operations | Required observations |
@@ -372,6 +386,7 @@ observation fails even if another result replaces it.
 | Portable sweep | Five clients each select and score the same candidate bank from JSON and YAML inputs | 10 |
 | Bounded native HPO | Six clients verify pooled OOF R² maximization, replay the full refit and refuse a Test row | 12 |
 | Split conformal | Five clients verify metrics in two orders and reject reversed truth IDs in both orders | 20 |
+| Linked Ridge experiment | Core CLI, Python, Node, Go, R and Octave query one backed-up SDK run and preserve its score links | 6 |
 | Standalone workspace | R, Octave and Go append the shared fixture. R, Octave, Go and Node each list, read and verify its backup | 15 |
 
 For the grouped regression case, each specimen has two nonadjacent visits.

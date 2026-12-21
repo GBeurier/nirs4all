@@ -80,6 +80,8 @@ def required_cells():
             yield "u07", host, "load", case, "invalid_predictor"
     for host in ("sdk", "core"):
         yield "u07", host, "select", "grid", "passed"
+    for host in ("cli", "python", "node", "go", "r", "octave"):
+        yield "score_links", host, "query", "ridge-experiment-backup", "passed"
     for host in ("r", "octave", "node", "go"):
         for operation in ("list", "read_prediction", "verify_objects"):
             yield (
@@ -177,6 +179,14 @@ def require_complete(observations, *, example=None, client=None):
 
 
 def run_example(name, *, client=None, go_reader=None):
+    if name == "score_links":
+        import score_links
+
+        with tempfile.TemporaryDirectory(prefix="score links ") as folder:
+            root = Path(folder)
+            return score_links.run(
+                root, client_environment(root), go_reader or build_go_reader(root)
+            )
     if name == "standalone_workspace":
         import standalone_workspace
 
@@ -316,7 +326,7 @@ def main():
     require_complete(observations)
     # A missing consumer result must fail even if another replaces it and
     # the number of observations is unchanged.
-    for example in ("u07", "standalone_workspace"):
+    for example in ("u07", "standalone_workspace", "score_links"):
         rows = observations[example]
         for damaged in (rows[:-1], [*rows[:-1], rows[0]]):
             with TestCase().assertRaisesRegex(
