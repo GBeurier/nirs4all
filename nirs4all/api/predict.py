@@ -142,7 +142,9 @@ def predict(
 
         trust_host_state: Explicitly allow Python code execution from a trusted native
             project's fitted host archive. Requires a retained result dictionary
-            or a chain_id and workspace_path.
+            or a chain_id and workspace_path. Without this flag, the original
+            open RunResult can replay its own live model in the publishing process.
+            Reopening an archive after close requires explicit trust.
 
         workspace_path: Workspace root directory.  Required when using
             ``chain_id`` outside a session.  Ignored when a ``session``
@@ -270,23 +272,19 @@ def predict(
             workspace_path = workspace_path or model.get("workspace_path")
             if not chain_id:
                 raise ValueError("Selected prediction has no retained workspace REFIT")
-            if trust_host_state is not True:
-                raise ValueError("Replaying a Python workspace selection requires trust_host_state=True")
-    if trust_host_state:
-        if trust_host_state is not True or not chain_id or workspace_path is None or session is not None:
+    native_chain = chain_id and workspace_path is not None and (Path(workspace_path) / "catalog.sqlite").exists()
+    if trust_host_state or selection is not None or native_chain:
+        if type(trust_host_state) is not bool or not chain_id or workspace_path is None or session is not None:
             raise ValueError("Trusted host replay requires an explicit chain_id and workspace_path without a session")
         if (requested_engine is not None or os.environ.get("N4A_ENGINE")) and engine != "dag-ml":
+            if not trust_host_state:
+                raise RtError("predict", "unsupported_capability", "Python workspace REFIT requires the dag-ml engine")
             raise ValueError("Python host state requires the dag-ml engine")
         if any((output, all_predictions, coverage is not None, save_to_workspace, workspace_metadata, workspace_result_metadata, runner_kwargs)):
             raise ValueError("Native project host replay supports only the final prediction")
         from nirs4all.pipeline.dagml.host_workspace import predict_host_refit
 
-        return predict_host_refit(Path(workspace_path), chain_id, data, selection=selection)
-    if chain_id and workspace_path is not None and (Path(workspace_path) / "catalog.sqlite").exists():
-        from nirs4all.workspace.compat import NATIVE_WORKSPACE_FORMAT, inspect_workspace_format
-
-        if inspect_workspace_format(Path(workspace_path)).format == NATIVE_WORKSPACE_FORMAT:
-            raise ValueError("Native projects require profile-specific replay. Only trusted Python REFIT runs accept trust_host_state=True.")
+        return predict_host_refit(Path(workspace_path), chain_id, data, selection=selection, trust_host_state=trust_host_state)
 
     # Tools workspace conversion preserves results and pipeline metadata, but
     # does not create a fitted predictor for new samples.  Identify this exact
@@ -554,12 +552,18 @@ def _maybe_publish_predict_result(
     if not save_to_workspace:
         return result
 
+    from nirs4all.pipeline.dagml.prediction_targets import prediction_vocabulary
+
     from .result import save_workspace_predict_result
 
     publish_path = _resolve_publish_workspace_path(workspace_path, session)
     result_metadata = {"publisher": "nirs4all.predict"}
     if workspace_result_metadata is not None:
         result_metadata.update(dict(workspace_result_metadata))
+    vocabulary = prediction_vocabulary(result)
+    task_type = "regression"
+    if vocabulary is not None:
+        task_type = "binary_classification" if len(vocabulary["class_labels"]) == 2 else "multiclass_classification"
     prediction_id = save_workspace_predict_result(
         publish_path,
         result,
@@ -568,6 +572,8 @@ def _maybe_publish_predict_result(
         result_metadata=result_metadata,
         X=_extract_optional_replay_X(data),
         model_name=result.model_name,
+        task_type=task_type,
+        class_vocabulary=vocabulary,
         pipeline_id=_pipeline_id_for_chain(publish_path, chain_id) if chain_id is not None else None,
         chain_id=chain_id,
         preprocessings=result.preprocessing_steps,

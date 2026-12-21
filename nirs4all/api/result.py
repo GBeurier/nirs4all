@@ -21,7 +21,7 @@ import contextlib
 import copy
 import hashlib
 import json
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -33,8 +33,11 @@ from nirs4all.core.logging import get_logger
 from nirs4all.workspace._fields import strict_json_mapping as _strict_json_mapping
 
 if TYPE_CHECKING:
+    from nirs4all_io import Dataset
+
     from nirs4all.api.robustness import RobustnessReport
     from nirs4all.data.predictions import Predictions
+    from nirs4all.pipeline.dagml.host_workspace import LiveRefit
     from nirs4all.pipeline.dagml.tuning_contracts import TuningResult
     from nirs4all.pipeline.storage.workspace_store import WorkspaceStore
 
@@ -282,20 +285,6 @@ def _predict_result_result_metadata(
     return _strict_json_mapping(payload, "save_workspace_predict_result.result_metadata")
 
 
-def _predict_result_replay_matrix(result: PredictResult, key: str, explicit: Any) -> np.ndarray | None:
-    """Return an optional replay matrix from explicit input or result metadata."""
-
-    value = explicit
-    if value is None and isinstance(result.metadata, Mapping):
-        value = result.metadata.get(key)
-    if value is None:
-        return None
-    array = np.asarray(value)
-    if array.size == 0:
-        return None
-    return array
-
-
 def save_workspace_predict_result(
     workspace_path: str | Path,
     result: PredictResult,
@@ -305,6 +294,7 @@ def save_workspace_predict_result(
     result_metadata: Mapping[str, Any] | None = None,
     X: Any | None = None,
     spectra: Any | None = None,
+    input_dataset: Dataset | None = None,
     sample_indices: Any | None = None,
     model_name: str | None = None,
     model_classname: str | None = None,
@@ -313,17 +303,19 @@ def save_workspace_predict_result(
     partition: str = "prediction",
     metric: str | None = None,
     task_type: str = "regression",
+    class_vocabulary: Mapping[str, Any] | None = None,
+    observed_class_ids: Sequence[int] | None = None,
+    probabilities: Mapping[str, Any] | None = None,
     n_features: int | None = None,
     preprocessings: str | Sequence[str] | None = None,
 ) -> str:
     """Persist a public ``PredictResult`` as a workspace prediction row.
 
-    In an existing native Core project this appends a standalone regression
-    prediction. An ungrouped marginal calibration from provided arrays keeps
+    Append a standalone prediction, creating a Core project when
+    needed. An ungrouped marginal calibration from provided arrays keeps
     its interval endpoints, physical labels and guarantee. The SDK annotation
     includes the original calibration artifact, residual scores and calibration
     cohort. A backup includes that evidence. No model is retained for replay.
-    The SDK store accepts point values and optional executable matrices.
     Store a fitted calibrator using ``save_workspace_calibrated_result``.
 
     Args:
@@ -336,19 +328,25 @@ def save_workspace_predict_result(
             sidecar as ``sample_metadata``.
         result_metadata: Optional result-level metadata merged over
             ``result.metadata`` after removing executable arrays.
-        X: Optional row-aligned feature matrix for spectral/OOD replay.
-        spectra: Optional row-aligned spectra matrix for spectral/OOD replay.
-        sample_indices: Optional row indices. Defaults to
-            ``result.sample_indices``.
-        model_name: Optional model label. Defaults to ``result.model_name``.
+        X: Optional row-aligned feature matrix.
+        spectra: Optional row-aligned spectra matrix, distinct from X.
+        input_dataset: Optional IO Dataset with named X or spectra sources and
+            their axes. Use either this dataset or matrices, with exact row order.
+        sample_indices: Optional row indices. Defaults to result.sample_indices.
+        model_name: Optional model label. Defaults to result.model_name.
         model_classname: Optional fully qualified model class name.
-        pipeline_id: Optional workspace pipeline id.
-        chain_id: Optional workspace chain id.
-        partition: Prediction partition label.
+        pipeline_id: Standalone publications require an omitted pipeline ID.
+        chain_id: Standalone publications require an omitted chain ID.
+        partition: Standalone partition label, which must be "prediction".
         metric: Optional metric name.
-        task_type: Prediction task type.
-        n_features: Optional feature count. Inferred from ``X`` or ``spectra``
-            when omitted.
+        task_type: Regression or a declared classification task.
+        class_vocabulary: Classification vocabulary with schema_version,
+            ordered class_labels (IDs) and original label_names. The prediction
+            values must be original category names.
+        observed_class_ids: Optional observed class ID for every prediction.
+        probabilities: Optional class_ids and values giving explicit column
+            and row order for the probability matrix.
+        n_features: Optional feature count retained as descriptive provenance.
         preprocessings: Optional preprocessing summary. Defaults to the
             ``PredictResult.preprocessing_steps`` JSON list.
 
@@ -364,124 +362,16 @@ def save_workspace_predict_result(
     if not isinstance(result, PredictResult):
         raise TypeError("save_workspace_predict_result() expects a PredictResult")
 
-    from nirs4all.workspace.compat import is_native_project
+    from ._native_prediction import save_native_prediction
 
-    if is_native_project(workspace_path):
-        from ._native_prediction import save_native_prediction
-
-        return save_native_prediction(
-            workspace_path, result, dataset_name=dataset_name, metadata=metadata,
-            result_metadata=result_metadata, X=X, spectra=spectra, sample_indices=sample_indices,
-            model_name=model_name, model_classname=model_classname, pipeline_id=pipeline_id,
-            chain_id=chain_id, partition=partition, metric=metric, task_type=task_type,
-            n_features=n_features, preprocessings=preprocessings,
-        )
-
-    prediction_metadata = _metadata_mapping(result.metadata)
-    metadata_sources = (prediction_metadata, prediction_metadata.get("result_metadata"), result_metadata, metadata)
-    dataset_name = "prediction_dataset" if dataset_name is None else dataset_name
-    metric = "" if metric is None else metric
-    guarantees = (_metadata_mapping(source).get("conformal_guarantee_status") for source in metadata_sources)
-    if result.intervals or any(_metadata_mapping(guarantee).get("status") == "active" for guarantee in guarantees):
-        raise ValueError(
-            "SDK workspace prediction rows cannot preserve conformal intervals or an active guarantee. "
-            "Use save_workspace_calibrated_result() with the original CalibratedRunResult."
-        )
-
-    from nirs4all.data.predictions import Predictions
-    from nirs4all.pipeline.storage.workspace_store import WorkspaceStore
-
-    X_array = _predict_result_replay_matrix(result, "X", X)
-    spectra_array = _predict_result_replay_matrix(result, "spectra", spectra)
-    if n_features is None:
-        source = X_array if X_array is not None else spectra_array
-        n_features = int(source.shape[1]) if source is not None and source.ndim >= 2 else 0
-
-    sample_indices_array = sample_indices if sample_indices is not None else result.sample_indices
-    index_labels = _index_labels(sample_indices_array)
-    sample_ids = _prediction_row_ids(result, index_labels, _metadata_sample_ids(metadata), _metadata_sample_ids(result_metadata))
-    if index_labels is not None:
-        sample_indices_array = None
-    stored_metadata = _predict_result_result_metadata(result, result_metadata, sample_ids)
-    sample_metadata = _strict_json_mapping(metadata, "save_workspace_predict_result.metadata")
-    if preprocessings is None:
-        preprocessings_text = json.dumps(list(result.preprocessing_steps), sort_keys=True)
-    elif isinstance(preprocessings, str):
-        preprocessings_text = preprocessings
-    else:
-        preprocessings_text = json.dumps([str(item) for item in preprocessings], sort_keys=True)
-
-    store = WorkspaceStore(Path(workspace_path))
-    try:
-        effective_model_name = model_name if model_name is not None else result.model_name
-        effective_model_classname = model_classname or effective_model_name
-        effective_pipeline_id = pipeline_id
-        if effective_pipeline_id is None:
-            run_id = store.begin_run(
-                "workspace_prediction_publish",
-                config={"publisher": "nirs4all.save_workspace_predict_result", "metric": metric},
-                datasets=[
-                    {
-                        "name": dataset_name,
-                        "n_samples": len(result),
-                        "n_features": int(n_features),
-                    }
-                ],
-            )
-            effective_pipeline_id = store.begin_pipeline(
-                run_id=run_id,
-                name="workspace_prediction_publish",
-                expanded_config=[{"predict_result": effective_model_name}],
-                generator_choices=[],
-                dataset_name=dataset_name,
-                dataset_hash="sha256:workspace-prediction-publish",
-            )
-
-        effective_chain_id = chain_id
-        if effective_chain_id is None:
-            effective_chain_id = store.save_chain(
-                pipeline_id=effective_pipeline_id,
-                steps=[
-                    {
-                        "step_idx": 0,
-                        "operator_class": effective_model_classname,
-                        "params": {},
-                        "artifact_id": None,
-                        "stateless": False,
-                    }
-                ],
-                model_step_idx=0,
-                model_class=effective_model_classname,
-                preprocessings=preprocessings_text,
-                fold_strategy="final",
-                fold_artifacts={},
-                shared_artifacts={},
-                dataset_name=dataset_name,
-            )
-
-        predictions = Predictions(store=store)
-        prediction_id = predictions.add_prediction(
-            dataset_name=dataset_name,
-            model_name=effective_model_name,
-            model_classname=effective_model_classname,
-            fold_id="final",
-            partition=partition,
-            sample_indices=sample_indices_array,
-            metadata=sample_metadata,
-            y_pred=np.asarray(result.y_pred),
-            X=X_array,
-            spectra=spectra_array,
-            result_metadata=stored_metadata,
-            metric=metric,
-            task_type=task_type,
-            n_samples=len(result),
-            n_features=int(n_features),
-            preprocessings=preprocessings_text,
-        )
-        predictions.flush(pipeline_id=effective_pipeline_id, chain_id=effective_chain_id)
-    finally:
-        store.close()
-    return prediction_id
+    return save_native_prediction(
+        workspace_path, result, dataset_name=dataset_name, metadata=metadata,
+        result_metadata=result_metadata, X=X, spectra=spectra, sample_indices=sample_indices,
+        input_dataset=input_dataset, model_name=model_name, model_classname=model_classname, pipeline_id=pipeline_id,
+        chain_id=chain_id, partition=partition, metric=metric, task_type=task_type,
+        class_vocabulary=class_vocabulary, observed_class_ids=observed_class_ids, probabilities=probabilities,
+        n_features=n_features, preprocessings=preprocessings,
+    )
 
 
 def load_workspace_predict_result(workspace_path: str | Path, prediction_id: str) -> PredictResult:
@@ -1780,6 +1670,7 @@ class RunResult:
     predictions: Predictions
     per_dataset: dict[str, Any]
     _workspace_path: Path | None = field(default=None, repr=False)
+    _live_workspace_refit: LiveRefit | None = field(default=None, init=False, repr=False, compare=False)
 
     # Frozen authoring inputs used for export metadata. Exports never fit a new model.
     _dagml_export_spec: dict[str, Any] | None = field(default=None, repr=False)
@@ -1847,7 +1738,10 @@ class RunResult:
         self.close()
 
     def close(self) -> None:
-        """Release temporary export files. Saved workspaces remain available."""
+        """Release live replay and temporary files. Export and trusted workspace replay remain available."""
+        if self._live_workspace_refit is not None:
+            self._live_workspace_refit.release()
+            self._live_workspace_refit = None
         if self._dagml_export_directory is not None:
             self._dagml_export_directory.cleanup()
             self._dagml_export_directory = None
@@ -2522,7 +2416,7 @@ class RunResult:
 
         from nirs4all.pipeline.storage.workspace_store import WorkspaceStore
 
-        return WorkspaceStore(self._workspace_path)
+        return WorkspaceStore.open_readonly(self._workspace_path)
 
     def export(
         self,
@@ -2560,16 +2454,14 @@ class RunResult:
         shapes, or for the ``n4a.py`` portable-script format, the default V1 path raises a structured
         ``RtError``. Independent ``by_source`` outputs
         can instead export one explicitly selected final prediction row with ``source=``.
-        ``chain_id`` is not supported for a dag-ml run.
+        For a retained workspace REFIT, ``chain_id`` copies its original verified archive.
 
         Args:
             output_path: Path for the exported bundle file.
             format: Export format ('n4a' or 'n4a.py').
             source: Final prediction row to export from an independent dag-ml
                 ``by_source`` result. Otherwise, a legacy workspace prediction dict.
-            chain_id: Chain identifier for store-based export.
-                When provided, ``source`` is ignored and the chain is
-                exported directly from the workspace store.
+            chain_id: Retained chain from this run. Mutually exclusive with ``source``.
             compatibility: Must be None. The legacy refit bridge is retired.
 
         Returns:
@@ -2578,7 +2470,7 @@ class RunResult:
         Raises:
             RuntimeError: If no workspace path available.
             ValueError: If no predictions available and source not provided.
-            NotImplementedError: For a dag-ml run, if ``source``/``chain_id`` is given.
+            NotImplementedError: For an unsupported selector or archive format.
         """
         if compatibility is not None:
             raise ValueError(f"unsupported dag-ml export compatibility {compatibility!r}. Exports cannot retrain a pipeline.")
@@ -2621,11 +2513,17 @@ class RunResult:
                 raise self._dagml_export_refusal(
                     "export", "the selected source has no replayable native REFIT artifact",
                 )
+            if chain_id is not None and source is None and self._workspace_path is not None:
+                locator = next((row["result_metadata"]["workspace_run"] for row in self.predictions._buffer
+                                if row.get("chain_id") == chain_id and row.get("fold_id") == "final"), None)
+                if locator is None or locator["run_id"] != chain_id:
+                    raise ValueError("The selected chain does not belong to this result")
+                with self._open_store_for_export() as store:
+                    store.check_identity(locator["workspace_id"], None)
+                    return store.export_chain(chain_id, Path(output_path), format=format)
             if source is not None or chain_id is not None:
                 raise NotImplementedError(
-                    "engine='dag-ml' export does not support an explicit source=/chain_id= (they reference "
-                    "the dag-ml run's non-existent workspace); export the run's best model with "
-                    "result.export(path) (no source/chain_id)."
+                    "engine='dag-ml' export supports source= for independent outputs, or chain_id= for a retained workspace REFIT."
                 )
             # NATIVE export (P3): when this dag-ml run captured a replayable native artifact shape in its
             # native results dir AND the request is the default ``n4a`` ZIP bundle, build the ``.n4a``
@@ -2835,7 +2733,7 @@ class RunResult:
 
     def _dagml_native_export_bundle(
         self, output_path: str | Path, format: str, *, selected_source: Mapping[str, Any] | None = None,
-        independent_outputs: bool = False,
+        independent_outputs: bool = False, retain: Callable[[Any], None] | None = None,
     ) -> Path | None:
         """Export a NATIVE ``.n4a`` bundle from captured dag-ml refit artifacts when safely replayable.
 
@@ -3084,6 +2982,8 @@ class RunResult:
                     "dagml_generated_model_replay": native_manifest["generated_model_replay"],
                 }
                 generated_members[member] = payload
+            if retain is not None:
+                retain(model)
             return write_single_model_bundle(
                 model,
                 output_path,
@@ -3256,6 +3156,8 @@ class RunResult:
                 provenance.update(archive_metadata(stacked_model))
                 if self._tuning_result is not None:
                     provenance["multimodal_host"]["tuning"] = self._tuning_result.to_dict()
+            if retain is not None:
+                retain(stacked_model)
             return write_single_model_bundle(
                 stacked_model,
                 output_path,

@@ -4,44 +4,95 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import sys
 import tempfile
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+from weakref import WeakValueDictionary
 
 from nirs4all.api.result import PredictResult, RunResult
 
-from .workspace_record import run_companion
+from .workspace_record import PROFILE, run_companion
 
 _CODEC = "nirs4all-sdk-host-n4a.v1"
 
 
-def check_host_pipeline(pipeline: Any) -> None:
-    """Check host prerequisites. The DAG owns branch and merge validation."""
-    from sklearn.base import BaseEstimator, is_classifier, is_regressor
+@dataclass(frozen=True)
+class LiveRefit:
+    """The exact fitted wrapper used to write a self-contained host archive."""
 
-    from .detect import _duplication_branch_bodies
+    key: tuple[int, Path, str]
+    workspace_id: str
+    experiment_sha256: str
+    archive_sha256: str
+    model: Any
+
+    def release(self) -> None:
+        """Stop accepting new live calls when the owning RunResult closes."""
+        if _live.get(self.key) is self:
+            _live.pop(self.key, None)
+
+
+_live: WeakValueDictionary[tuple[int, Path, str], LiveRefit] = WeakValueDictionary()
+
+
+def check_host_pipeline(pipeline: Any) -> set[str]:
+    """Return optional providers for the concrete components executed by the DAG."""
+    from sklearn.base import BaseEstimator, is_classifier, is_regressor
+    from sklearn.pipeline import Pipeline
+
+    from nirs4all.api.general_transfer import FrozenTransferTransform
+
+    from .detect import _duplication_branch_bodies, _is_augmentation_step
+    from .host_dependencies import component_provider
     from .steps import _is_split_step
+    from .target_capture import has_categorical_target_output
 
     steps = [step for step in pipeline if not _is_split_step(step)] if isinstance(pipeline, list) else []
     if not steps or len(steps) + 1 < len(pipeline):
         raise ValueError("A native workspace host experiment permits at most one splitter")
 
+    providers: set[str] = set()
+
     def check_component(step: Any, *, model: bool = False) -> None:
+        if not model and _is_augmentation_step(step):
+            from nirs4all.controllers.data.sample_augmentation import _augmentation_transformers
+
+            for transformer in _augmentation_transformers(step):
+                # Augmenters change only the training cohort. Their Methods
+                # role exposes augment(), not a fitted inference transform.
+                if not type(transformer).__module__.startswith(("sklearn.", "n4m.")):
+                    raise ValueError("A native workspace host experiment requires measured augmentation operators")
+            return
         target = isinstance(step, dict) and set(step) == {"y_processing"}
-        if isinstance(step, dict) and "model" in step and set(step) <= {"model", "name"}:
+        if isinstance(step, dict) and "model" in step and set(step) <= {"model", "name", "finetune_params"}:
             component, model = step["model"], True
         else:
             component = step["y_processing"] if target else step
+        if model and type(component) is Pipeline and len(component.steps) == 2 and type(component.steps[0][1]) is FrozenTransferTransform:
+            check_component(component.steps[0][1])
+            check_component(component.steps[1][1], model=True)
+            return
+        if not model and type(component) is FrozenTransferTransform:
+            providers.add("frozen-transfer")
+            fitted = component.fitted
+            for transform in ([item for _, item in fitted.steps] if type(fitted) is Pipeline else [fitted]):
+                check_component({"y_processing": transform} if target else transform)
+            return
         module = type(component).__module__
         if model:
-            if not module.startswith(("sklearn.", "n4m.")) or not (is_regressor(component) or is_classifier(component)):
+            provider = component_provider(component)
+            if provider is not None:
+                providers.add(provider)
+            elif not module.startswith(("sklearn.", "n4m.")) or not (is_regressor(component) or is_classifier(component)):
                 raise ValueError("A native workspace host experiment requires a measured scikit-learn or Methods estimator")
         elif (not module.startswith(("sklearn.", "n4m.")) or not callable(getattr(component, "transform", None))
               or is_regressor(component) or is_classifier(component)
-              or (target and not callable(getattr(component, "inverse_transform", None)))):
+              or (target and not has_categorical_target_output(component) and not callable(getattr(component, "inverse_transform", None)))):
             raise ValueError("A native workspace host experiment requires transforms and invertible target processing")
         if isinstance(component, BaseEstimator) and any(
             isinstance(value, BaseEstimator) for value in component.get_params(deep=True).values()
@@ -50,6 +101,8 @@ def check_host_pipeline(pipeline: Any) -> None:
 
     check_component(steps[-1], model=True)
     for step in steps[:-1]:
+        if step is None:
+            continue
         if isinstance(step, dict) and set(step) == {"merge"}:
             continue
         bodies = _duplication_branch_bodies(step)
@@ -59,9 +112,10 @@ def check_host_pipeline(pipeline: Any) -> None:
             for body in bodies:
                 for member in body:
                     check_component(member)
+    return providers
 
 
-def installation() -> dict[str, Any]:
+def installation(providers: Iterable[str] = ()) -> dict[str, Any]:
     """Describe the Python controller files Core must measure without invoking them."""
     from importlib.metadata import distribution
 
@@ -72,12 +126,20 @@ def installation() -> dict[str, Any]:
     from nirs4all.pipeline.bundle import loader
 
     from . import general_archive, node_runner
+    from .host_dependencies import provider_files
 
     files = {
         "sdk-controller": node_runner.__file__, "sdk-result": result.__file__,
         "dag-ml": dag_native.__file__, "n4m": n4m.library_path(),
         "host-archive": general_archive.__file__, "host-workspace": __file__, "bundle-loader": loader.__file__,
     }
+    extensions = set(providers)
+    if "frozen-transfer" in extensions:
+        from nirs4all.api import general_transfer
+
+        files["sdk-transfer"] = general_transfer.__file__
+        extensions.remove("frozen-transfer")
+    files.update(provider_files(extensions))
     for package in ("scikit-learn", "numpy", "scipy", "joblib"):
         dist = distribution(package)
         metadata = next((f for f in dist.files or [] if f.name == "METADATA" and f.parent.name.endswith(".dist-info")), None)
@@ -88,6 +150,16 @@ def installation() -> dict[str, Any]:
         "runtime": "python", "executable": str(Path(sys.executable).resolve(strict=True)),
         "components": [{"id": name, "path": str(Path(file).resolve(strict=True))} for name, file in files.items()],
     }
+
+
+def measure_host_installation(path: Path, identity: dict[str, Any], providers: set[str]) -> None:
+    """Pin installed controllers before any estimator is fitted."""
+    from nirs4all_core import native_workspace
+
+    measured = native_workspace(path, "runtime_inventory", installation=installation(providers), read_only=True,
+                                expected_workspace_id=identity["workspace_id"], expected_revision=identity["revision"])
+    identity["result"] = measured["result"]
+    identity["python_providers"] = sorted(providers)
 
 
 def _check_archive(path: Path, run_id: str, artifact_id: str, *, replay: dict[str, Any] | None = None) -> None:
@@ -158,9 +230,10 @@ def publish_report(path: Path, measured: dict[str, Any], result: RunResult, head
             experiment = Path(directory) / "experiment"
             run_id = write_workspace_experiment(result, experiment)
             entry = _entry_identity(experiment)
-            companion, chains = run_companion(result, header, run_id, entry)
+            companion, chains = run_companion(result, header, run_id, entry, parent=measured.get("parent_reference"))
             check_cancellation()
             receipt = native_workspace(path, "import_experiment", expected_workspace_id=measured["workspace_id"],
+                                       **({"expected_revision": measured["revision"]} if "parent_reference" in measured else {}),
                                        artifact=str(experiment), companion=companion)
     except DagRunCancelled:
         raise
@@ -183,7 +256,10 @@ def publish(path: Path, measured: dict[str, Any], result: RunResult, header: dic
     try:
         with tempfile.TemporaryDirectory(prefix="n4a-host-refit-") as directory:
             root = Path(directory)
-            archive = result.export(root / "model.n4a")
+            retained: list[Any] = []
+            archive = result._dagml_native_export_bundle(root / "model.n4a", "n4a", retain=retained.append)
+            if archive is None or len(retained) != 1:
+                raise ValueError("Workspace publication requires a replayable terminal REFIT")
             artifact, replay = _terminal(result)
             node = _producer_node_from_artifact_id(artifact["artifact_id"])
             with archive.open("rb") as stream:
@@ -196,10 +272,13 @@ def publish(path: Path, measured: dict[str, Any], result: RunResult, header: dic
             experiment = root / "experiment"
             run_id = write_workspace_experiment(result, experiment, descriptor, replay=replay)
             entry = _entry_identity(experiment, descriptor)
-            companion, chains = run_companion(result, header, run_id, entry)
+            providers = measured["python_providers"]
+            if providers:
+                header["provenance"]["python_providers"] = providers
+            companion, chains = run_companion(result, header, run_id, entry, parent=measured.get("parent_reference"))
             _check_archive(archive, run_id, artifact["artifact_id"], replay=replay)
             archive.rename(experiment / "host_state")
-            current = native_workspace(path, "runtime_inventory", installation=installation(), read_only=True)
+            current = native_workspace(path, "runtime_inventory", installation=installation(providers), read_only=True)
             if current["result"] != measured["result"]:
                 raise RuntimeError("inventory_changed: the measured runtime changed during training")
             check_cancellation()
@@ -214,18 +293,25 @@ def publish(path: Path, measured: dict[str, Any], result: RunResult, header: dic
             raise
         raise NativeWorkspacePublicationError(str(exc), result) from exc
     _attach_receipt(result, path, run_id, receipt, entry, chains)
+    # Native export read an independent copy of the captured artifacts. Neither
+    # the caller's estimator nor the user-facing result buffers alias this model.
+    live = LiveRefit((os.getpid(), path.resolve(), run_id), receipt["workspace_id"], entry["sha256"], digest, retained[0])
+    result._live_workspace_refit = live
+    _live[live.key] = live
 
 
 def _attach_receipt(
     result: RunResult, path: Path, run_id: str, receipt: dict[str, Any], entry: dict[str, Any], chains: list[dict[str, Any]],
 ) -> None:
+    result._workspace_path = path
     for metadata in result.per_dataset.values():
         metadata.update(run_id=run_id, workspace_path=str(path), workspace_id=receipt["workspace_id"],
                         workspace_revision=receipt["revision"], workspace_schema=receipt["schema"])
     locator = {"workspace_id": receipt["workspace_id"], "run_id": run_id, "sha256": entry["sha256"]}
     by_id = {prediction["prediction_id"]: chain for chain in chains for prediction in chain["predictions"]}
     for row in result.predictions._buffer:
-        chain = by_id[row["id"]]
+        evidence = row["result_metadata"].get("aggregate_evidence")
+        chain = by_id[evidence["source_prediction_id"] if evidence else row["id"]]
         row.update(workspace_path=str(path), chain_id=chain["chain_id"], pipeline_uid=chain["pipeline_id"],
                    model_classname=chain["model_class"], preprocessings=chain["preprocessings"])
         row["result_metadata"]["workspace_run"] = dict(locator)
@@ -254,24 +340,43 @@ def workspace_selection(source: Any) -> bool:
 
 @contextmanager
 def verified_host_refit(
-    path: Path, run_id: str, selection: dict[str, Any] | None = None, *, retrain: bool = False,
+    path: Path, run_id: str, selection: dict[str, Any] | None = None, *, retrain: bool = False, live: LiveRefit | None = None,
+    expected_workspace_id: str | None = None, expected_revision: int | None = None,
 ) -> Iterator[tuple[Path, str, dict[str, str]]]:
-    """Expose the inert, installation-bound archive for the duration of a trusted call."""
+    """Check the stored bytes against a live publication or the installed runtime."""
     from nirs4all_core import native_workspace, open_experiment
 
     from nirs4all import __version__
+    from nirs4all.workspace._project import project_pin
 
     from .node_runner import _artifact_id
 
-    checked = native_workspace(path, "verify_installations", read_only=True, run_id=run_id, installations=[installation()])
+    pin = project_pin(expected_workspace_id, expected_revision)
+    if live is not None:
+        if pin and pin["expected_workspace_id"] != live.workspace_id:
+            raise ValueError("The live model belongs to a different project")
+        pin["expected_workspace_id"] = live.workspace_id
+        experiment_digest = live.experiment_sha256
+    else:
+        record = native_workspace(path, "read_record", read_only=True, profile=PROFILE, record_id=run_id, **pin)
+        companion = record["result"]
+        providers = []
+        if companion is not None:
+            providers = json.loads(companion["payload_json"])["provenance"].get("python_providers", [])
+            if not isinstance(providers, list) or not all(isinstance(item, str) for item in providers):
+                raise ValueError("Invalid Python controller list")
+        pin = {"expected_workspace_id": record["workspace_id"], "expected_revision": record["revision"]}
+        checked = native_workspace(path, "verify_installations", read_only=True, run_id=run_id, installations=[installation(providers)], **pin)
+        experiment_digest = checked["result"]["package_sha256"]
     with tempfile.TemporaryDirectory(prefix="n4a-host-replay-") as directory:
         root = Path(directory) / "experiment"
-        receipt = native_workspace(path, "export_run", read_only=True, expected_workspace_id=checked["workspace_id"],
-                                   expected_revision=checked["revision"], run_id=run_id, destination=str(root))
+        receipt = native_workspace(path, "export_run", read_only=True, run_id=run_id, destination=str(root), **pin)
         entry = receipt["result"]
         refit = entry.get("host_refit") or {}
-        if receipt["workspace_id"] != checked["workspace_id"] or entry["sha256"] != checked["result"]["package_sha256"]:
+        if receipt["workspace_id"] != pin["expected_workspace_id"] or entry["sha256"] != experiment_digest:
             raise ValueError("Workspace experiment changed after installation verification")
+        if live is not None and refit.get("sha256") != live.archive_sha256:
+            raise ValueError("Workspace archive does not match the live REFIT")
         if refit.get("codec") != _CODEC or refit.get("controller_version") != __version__:
             raise ValueError("Unsupported Python host REFIT codec or SDK version")
         locator = {"workspace_id": receipt["workspace_id"], "run_id": run_id, "sha256": entry["sha256"]}
@@ -291,11 +396,19 @@ def verified_host_refit(
         yield archive, "sha256:" + refit["sha256"], locator
 
 
-def predict_host_refit(path: Path, run_id: str, data: Any, *, selection: dict[str, Any] | None = None) -> PredictResult:
-    """Replay only after the caller has explicitly trusted this project's Python state."""
-    from .general_archive import predict_general_archive
+def predict_host_refit(
+    path: Path, run_id: str, data: Any, *, selection: dict[str, Any] | None = None, trust_host_state: bool = False,
+    expected_workspace_id: str | None = None, expected_revision: int | None = None,
+) -> PredictResult:
+    """Replay the exact live model, or explicitly authorize loading the stored archive."""
+    from .general_archive import _read_general_archive, predict_general_archive
 
-    with verified_host_refit(path, run_id, selection) as (archive, fingerprint, _):
-        prediction = predict_general_archive(archive, data, expected_archive_fingerprint=fingerprint)
+    live = None if trust_host_state else _live.get((os.getpid(), path.resolve(), run_id))
+    if not trust_host_state and live is None:
+        raise ValueError("Reopening a Python workspace REFIT requires trust_host_state=True")
+    with verified_host_refit(path, run_id, selection, live=live, expected_workspace_id=expected_workspace_id,
+                             expected_revision=expected_revision) as (archive, fingerprint, _):
+        loaded = None if live is None else _read_general_archive(archive, expected_archive_fingerprint=fingerprint, live_model=live.model)
+        prediction = predict_general_archive(archive, data, expected_archive_fingerprint=fingerprint, loaded_archive=loaded)
         prediction.metadata.update(chain_id=run_id, workspace_path=str(path), artifact_scope="full_training_refit", cv_artifacts_available=False)
         return prediction

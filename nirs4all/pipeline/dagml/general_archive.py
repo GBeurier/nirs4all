@@ -97,6 +97,13 @@ def load_general_archive(
     path: str | Path, *, expected_archive_fingerprint: str | None = None, source: N4aSource | None = None,
 ) -> dict[str, Any]:
     """Verify one trusted host model; borrow a supplied source, otherwise close our open."""
+    return _read_general_archive(path, expected_archive_fingerprint=expected_archive_fingerprint, source=source)
+
+
+def _read_general_archive(
+    path: str | Path, *, expected_archive_fingerprint: str | None, source: N4aSource | None = None, live_model: Any = None,
+) -> dict[str, Any]:
+    """Bind the verified archive to a model loaded now or retained by its publisher."""
     archive_path = Path(path)
     with open_n4a_source(archive_path) if source is None else nullcontext(source) as opened:
         if opened.path.resolve() != archive_path.resolve():
@@ -107,7 +114,7 @@ def load_general_archive(
         archive_fingerprint = container.sha256
         if expected_archive_fingerprint is not None and archive_fingerprint != expected_archive_fingerprint:
             raise ValueError("general Session source archive changed after loading")
-        model, manifest, member, fingerprint, expected, initial_package = _load_verified_archive(container)
+        model, manifest, member, fingerprint, expected, initial_package = _load_verified_archive(container, live_model=live_model)
     if not callable(getattr(model, "predict", None)):
         raise ValueError("general archive model is not predict-capable")
     from .multimodal_contracts import (
@@ -159,7 +166,9 @@ def load_general_archive(
     }
 
 
-def _load_verified_archive(archive: HostContainer) -> tuple[Any, dict[str, Any], str, str, str | None, dict[str, Any] | None]:
+def _load_verified_archive(
+    archive: HostContainer, *, live_model: Any = None,
+) -> tuple[Any, dict[str, Any], str, str, str | None, dict[str, Any] | None]:
     from .host_artifacts import hydrate_host_artifacts, verify_host_artifacts
 
     with tempfile.TemporaryDirectory(prefix="nirs4all_archive_model_") as model_dir:
@@ -231,6 +240,10 @@ def _load_verified_archive(archive: HostContainer) -> tuple[Any, dict[str, Any],
                 uri = file_ref["uri"]
                 if archive.size(uri) != file_ref.get("size_bytes") or archive.digest(uri) != file_ref.get("content_fingerprint"):
                     raise ValueError(f"host sidecar integrity mismatch: {uri}")
+        if live_model is not None:
+            if expected is None or declared or source_capture is not None:
+                raise ValueError("Live workspace replay requires a self-contained fingerprinted model")
+            return live_model, manifest, member, fingerprint, expected, initial_package
         # AutoGluon may lazily read its directory after load; keep the verified
         # extracted files for the lifetime of the returned estimator.
         sidecar_owner = tempfile.TemporaryDirectory(prefix="nirs4all_archive_sidecars_")
