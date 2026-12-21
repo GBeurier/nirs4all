@@ -162,6 +162,11 @@ def inspect_workspace_format(path: Path | str) -> WorkspaceFormatInfo:
     return WorkspaceFormatInfo(root, "new-or-empty", False, "No existing nirs4all store was detected.")
 
 
+def is_native_project(path: Path | str) -> bool:
+    """Return whether *path* is a native Core project, as identified by Core."""
+    return (Path(path) / "catalog.sqlite").exists() and inspect_workspace_format(path).format == NATIVE_WORKSPACE_FORMAT
+
+
 def warn_if_legacy_workspace(path: Path | str) -> WorkspaceFormatInfo:
     """Warn with a concrete conversion command when *path* is a legacy workspace."""
     info = inspect_workspace_format(path)
@@ -178,5 +183,6 @@ __all__ = [
     "build_conversion_command",
     "default_conversion_output",
     "inspect_workspace_format",
+    "is_native_project",
     "warn_if_legacy_workspace",
 ]

@@ -21,7 +21,6 @@ import contextlib
 import copy
 import hashlib
 import json
-import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -31,6 +30,7 @@ from typing import TYPE_CHECKING, Any, cast
 import numpy as np
 
 from nirs4all.core.logging import get_logger
+from nirs4all.workspace._fields import strict_json_mapping as _strict_json_mapping
 
 if TYPE_CHECKING:
     from nirs4all.api.robustness import RobustnessReport
@@ -282,39 +282,6 @@ def _predict_result_result_metadata(
     return _strict_json_mapping(payload, "save_workspace_predict_result.result_metadata")
 
 
-def _strict_json_mapping(payload: Mapping[str, Any] | None, label: str) -> dict[str, Any]:
-    """Return a strict JSON-native mapping without object stringification."""
-
-    if payload is None:
-        return {}
-    if not isinstance(payload, Mapping):
-        raise ValueError(f"{label} must be a mapping")
-    normalized: dict[str, Any] = {}
-    for key, value in payload.items():
-        if not isinstance(key, str) or not key.strip() or key != key.strip() or "\x00" in key:
-            raise ValueError(f"{label} keys must be canonical non-empty strings")
-        if key in normalized:
-            raise ValueError(f"{label} contains duplicate keys")
-        normalized[key] = _strict_json_value(value, f"{label}[{key}]")
-    return normalized
-
-
-def _strict_json_value(value: Any, label: str) -> Any:
-    if value is None or isinstance(value, (str, bool)):
-        return value
-    if isinstance(value, (int, float)):
-        if not math.isfinite(float(value)):
-            raise ValueError(f"{label} must be JSON-native and finite")
-        return value
-    if isinstance(value, (bytes, tuple, set, frozenset)):
-        raise ValueError(f"{label} must be JSON-native")
-    if isinstance(value, Mapping):
-        return _strict_json_mapping(value, label)
-    if isinstance(value, list):
-        return [_strict_json_value(item, f"{label}[{index}]") for index, item in enumerate(value)]
-    raise ValueError(f"{label} must be JSON-native")
-
-
 def _predict_result_replay_matrix(result: PredictResult, key: str, explicit: Any) -> np.ndarray | None:
     """Return an optional replay matrix from explicit input or result metadata."""
 
@@ -327,12 +294,6 @@ def _predict_result_replay_matrix(result: PredictResult, key: str, explicit: Any
     if array.size == 0:
         return None
     return array
-
-
-def _native_project(path: str | Path) -> bool:
-    from nirs4all.workspace.compat import NATIVE_WORKSPACE_FORMAT, inspect_workspace_format
-
-    return (Path(path) / "catalog.sqlite").exists() and inspect_workspace_format(path).format == NATIVE_WORKSPACE_FORMAT
 
 
 def save_workspace_predict_result(
@@ -403,7 +364,9 @@ def save_workspace_predict_result(
     if not isinstance(result, PredictResult):
         raise TypeError("save_workspace_predict_result() expects a PredictResult")
 
-    if _native_project(workspace_path):
+    from nirs4all.workspace.compat import is_native_project
+
+    if is_native_project(workspace_path):
         from ._native_prediction import save_native_prediction
 
         return save_native_prediction(
@@ -542,7 +505,9 @@ def load_workspace_predict_result(workspace_path: str | Path, prediction_id: str
             arrays, propagated from ``PredictResult.from_prediction_record``.
     """
 
-    if _native_project(workspace_path):
+    from nirs4all.workspace.compat import is_native_project
+
+    if is_native_project(workspace_path):
         from ._native_prediction import load_native_prediction
 
         return load_native_prediction(workspace_path, prediction_id)
@@ -584,7 +549,9 @@ def load_workspace_predict_results(
             are unavailable or incomplete.
     """
 
-    if _native_project(workspace_path):
+    from nirs4all.workspace.compat import is_native_project
+
+    if is_native_project(workspace_path):
         from ._native_prediction import load_native_predictions
 
         return load_native_predictions(workspace_path, dataset_name)
