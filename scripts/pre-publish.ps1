@@ -252,7 +252,8 @@ if (Test-ShouldRun "build") {
             & $Python -m pip install --quiet --upgrade build twine
             if ($LASTEXITCODE -ne 0) { throw "pip install build tools failed" }
 
-            & $Python -m build --sdist --wheel --outdir dist
+            # Build the wheel from the unpacked sdist so checkout build/lib cannot leak into it.
+            & $Python -m build --outdir dist
             if ($LASTEXITCODE -ne 0) { throw "build failed" }
 
             & $Python -m twine check dist/*

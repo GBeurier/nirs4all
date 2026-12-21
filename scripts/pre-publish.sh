@@ -309,7 +309,8 @@ if should_run build; then
       # Start from a clean dist/ so stale wheels from previous versions
       # can't collide with the freshly-built one during the smoke-test install.
       rm -rf dist
-      $PYTHON -m build --sdist --wheel --outdir dist
+      # Build the wheel from the unpacked sdist so checkout build/lib cannot leak into it.
+      $PYTHON -m build --outdir dist
       $PYTHON -m twine check dist/*
       # Smoke-test the freshly-built wheel in a temp venv (just the new wheel,
       # not dist/*.whl — otherwise any leftover wheels would cause a version conflict).

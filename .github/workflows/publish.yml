@@ -147,7 +147,8 @@ jobs:
             raise SystemExit("Qualified source timestamp differs from its immutable commit")
         subprocess.run([sys.executable, "-m", "pip", "install", *qualified["build_requirements"]], check=True)
         environment = {**os.environ, "SOURCE_DATE_EPOCH": str(epoch), "PYTHONHASHSEED": "0"}
-        subprocess.run([sys.executable, "-m", "build", "--no-isolation", "--sdist", "--wheel", "--outdir", "dist"], env=environment, check=True)
+        # The default builds the wheel from an unpacked sdist, away from any checkout build/lib.
+        subprocess.run([sys.executable, "-m", "build", "--no-isolation", "--outdir", "dist"], env=environment, check=True)
         expected = qualified["wheel"]
         wheel = Path("dist") / expected["filename"]
         if wheel.stat().st_size != expected["bytes"] or hashlib.sha256(wheel.read_bytes()).hexdigest() != expected["sha256"]:
