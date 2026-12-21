@@ -96,8 +96,8 @@ class TabReportManager:
                     from nirs4all.data.predictions import Predictions
 
                     truth, predicted, probabilities, aggregated = Predictions._apply_aggregation(
-                        y_true, y_pred, entry.get("y_proba"), entry.get("metadata") or {}, effective_aggregate,
-                        partition_name, aggregate_method, aggregate_exclude_outliers, class_labels=labels,
+                        y_true, y_pred, entry.get("y_proba"), Predictions._grouping_metadata(entry, effective_aggregate), effective_aggregate,
+                        partition_name, aggregate_method, aggregate_exclude_outliers, class_labels=labels, task_type=task_type,
                     )
                     if aggregated and truth is not None and predicted is not None:
                         aggregated_partitions_data[partition_name] = TabReportManager._calculate_partition_data(
@@ -552,7 +552,8 @@ class TabReportManager:
         labels = evaluator.prediction_classes(test_entry)
         truth, predicted, probabilities, aggregated = Predictions._apply_aggregation(
             np.asarray(test_entry["y_true"]), np.asarray(test_entry["y_pred"]), test_entry.get("y_proba"),
-            test_entry.get("metadata") or {}, aggregate, "test", aggregate_method, aggregate_exclude_outliers, class_labels=labels,
+            Predictions._grouping_metadata(test_entry, aggregate), aggregate, "test", aggregate_method, aggregate_exclude_outliers,
+            class_labels=labels, task_type=test_entry.get("task_type"),
         )
         if aggregated and truth is not None and predicted is not None:
             return evaluator.prediction_scores(truth, predicted, [metric], probabilities=probabilities, class_labels=labels)[metric]

@@ -928,8 +928,8 @@ def _run_repetition(
         config_name, variant_config_names or [], "classif" in task_type, grouped=True,
         dataset_pickle=dataset_pickle, random_state=random_state, refit=refit,
     )
-    _add_explicit_aggregate_twins(result, spectro)
     _attach_repetition_prediction_context(result, spectro)
+    _add_explicit_aggregate_twins(result, spectro)
     return result
 
 
@@ -968,12 +968,7 @@ def _attach_repetition_prediction_context(result: RunResult, spectro: Any) -> No
 
 
 def _add_explicit_aggregate_twins(result: RunResult, spectro: Any) -> None:
-    """Append legacy-style ``*_agg`` companion rows for explicit repetition aggregates.
-
-    The legacy orchestrator persists display-only aggregate twins only when the dataset names a concrete
-    aggregate metadata column. Native dag-ml keeps the ranking surface on raw rows, but the parity registry
-    still expects the public row inventory to include those companion rows.
-    """
+    """Append report views for an explicit group column, separate from DAG selection evidence."""
     aggregate = getattr(spectro, "aggregate", None)
     if not aggregate or aggregate == "y":
         return
@@ -985,15 +980,15 @@ def _add_explicit_aggregate_twins(result: RunResult, spectro: Any) -> None:
         fold_id = str(entry.get("fold_id") or "")
         if not fold_id or fold_id.endswith("_agg"):
             continue
-        _add_explicit_aggregate_twin(result.predictions, spectro, entry, str(aggregate), method, exclude_outliers)
+        _add_explicit_aggregate_twin(result.predictions, entry, str(aggregate), method, exclude_outliers)
 
 
-def _add_explicit_aggregate_twin(predictions: Predictions, spectro: Any, entry: dict[str, Any], aggregate: str, method: str, exclude_outliers: bool) -> None:
+def _add_explicit_aggregate_twin(predictions: Predictions, entry: dict[str, Any], aggregate: str, method: str, exclude_outliers: bool) -> None:
     fold_id = str(entry.get("fold_id") or "")
     partition = entry.get("partition", "")
     primary_metric = entry.get("metric") or "rmse"
     metric_names = _aggregate_metric_names(entry, primary_metric)
-    payload = _aggregate_entry_payload(spectro, entry, aggregate, method, exclude_outliers, metric_names)
+    payload = _aggregate_entry_payload(entry, aggregate, method, exclude_outliers, metric_names)
     if payload is None:
         payload = _score_only_aggregate_payload(entry, partition, primary_metric)
 
@@ -1074,7 +1069,6 @@ def _score_only_aggregate_payload(entry: dict[str, Any], partition: str, primary
 
 
 def _aggregate_entry_payload(
-    spectro: Any,
     entry: dict[str, Any],
     aggregate: str,
     method: str,
@@ -1088,8 +1082,11 @@ def _aggregate_entry_payload(
     if y_true.size == 0 or y_pred.size == 0:
         return None
 
-    group_ids = _aggregate_group_ids(spectro, entry, aggregate, y_pred.size)
-    if group_ids is None or len(np.unique(group_ids)) == y_pred.size:
+    labels = Predictions._grouping_metadata(entry, aggregate).get(aggregate)
+    if labels is None or len(labels) != y_pred.size:
+        raise ValueError(f"Missing observation labels for aggregate column {aggregate!r}")
+    group_ids = np.asarray(labels)
+    if len(np.unique(group_ids)) == y_pred.size:
         return None
 
     y_proba_raw = entry.get("y_proba")
@@ -1106,6 +1103,7 @@ def _aggregate_entry_payload(
         y_true=y_true,
         y_proba=y_proba,
         class_labels=classes,
+        task_type=entry.get("task_type"),
         method=method,
         exclude_outliers=exclude_outliers,
     )
@@ -1126,25 +1124,6 @@ def _aggregate_entry_payload(
         scores.get(primary_metric),
         int(len(agg_y_true)),
     )
-
-
-def _aggregate_group_ids(spectro: Any, entry: dict[str, Any], aggregate: str, expected_size: int) -> np.ndarray | None:
-    sample_indices = entry.get("sample_indices") or []
-    if len(sample_indices) != expected_size:
-        return None
-    sample_ints = [int(sample_int) for sample_int in sample_indices]
-    try:
-        values = np.asarray(spectro.metadata_column(aggregate, {"sample": sample_ints}, include_augmented=False))
-        stored = [int(sample_int) for sample_int in spectro.index_column("sample", {"sample": sample_ints})]
-    except Exception:
-        return None
-    if len(values) != len(stored):
-        return None
-    row_of = {sample_int: row for row, sample_int in enumerate(stored)}
-    try:
-        return np.asarray([values[row_of[sample_int]] for sample_int in sample_ints])
-    except KeyError:
-        return None
 
 
 def _reshape_for_rep_fusion(rep_step: dict[str, Any], spectro: Any) -> None:

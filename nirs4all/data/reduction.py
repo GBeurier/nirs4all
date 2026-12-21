@@ -682,37 +682,17 @@ class ReductionPlan:
         # Lazy import to avoid a heavy import cycle with predictions.py.
         from nirs4all.data.predictions import Predictions
 
-        if self.method in (ReductionMethod.MEAN, ReductionMethod.MEDIAN, ReductionMethod.VOTE):
-            aggregated: dict[str, Any] = Predictions.aggregate(
-                y_pred=y_pred,
-                group_ids=group_ids,
-                y_proba=y_proba,
-                y_true=y_true,
-                method=self.method.value,
-                exclude_outliers=self.exclude_outliers,
-                outlier_threshold=self.outlier_threshold,
-            )
-            return aggregated
-        if self.method is ReductionMethod.ROBUST:
-            # MAD-outlier-excluded mean: leakage-free, computed within each group.
-            robust: dict[str, Any] = Predictions.aggregate(
-                y_pred=y_pred,
-                group_ids=group_ids,
-                y_proba=y_proba,
-                y_true=y_true,
-                method="mean",
-                exclude_outliers=True,
-                outlier_threshold=self.outlier_threshold,
-            )
-            return robust
-        if self.method is ReductionMethod.WEIGHTED_MEAN:
-            if weights is None:
-                raise ReductionError(
-                    "ReductionPlan.method='weighted_mean' requires per-row weights; pass weights= or set "
-                    "a weight_source the caller can resolve.",
-                    code="REDUCE-E004",
+        if self.method in (ReductionMethod.MEAN, ReductionMethod.MEDIAN, ReductionMethod.VOTE, ReductionMethod.ROBUST, ReductionMethod.WEIGHTED_MEAN):
+            robust = self.method is ReductionMethod.ROBUST
+            try:
+                return Predictions.aggregate(
+                    y_pred, group_ids, y_proba=y_proba, y_true=y_true,
+                    method="mean" if robust else self.method.value, task_type=task_type,
+                    exclude_outliers=robust or self.exclude_outliers, outlier_threshold=self.outlier_threshold,
+                    weights=weights,
                 )
-            return _weighted_reduce(y_pred, group_ids, weights, y_proba=y_proba, y_true=y_true)
+            except ValueError as exc:
+                raise ReductionError(str(exc), code="REDUCE-E004") from exc
         # CUSTOM and any future non-safe method.
         raise ReductionError(
             f"ReductionPlan.method={self.method.value!r} (custom_name={self.custom_name!r}) is not "
@@ -843,78 +823,6 @@ class ReductionPlan:
 # ---------------------------------------------------------------------------
 
 
-def _weighted_reduce(
-    y_pred: np.ndarray,
-    group_ids: np.ndarray,
-    weights: np.ndarray,
-    *,
-    y_proba: np.ndarray | None = None,
-    y_true: np.ndarray | None = None,
-) -> dict[str, Any]:
-    """Per-group weighted mean of predictions (and optional proba / true).
-
-    Weights are *inputs* (e.g. ``sample_influence_weight``), never learned, so
-    this reduction is leakage-free. A group whose weights sum to zero falls back
-    to the unweighted mean. The output mirrors :meth:`Predictions.aggregate`.
-    """
-    y_pred = np.asarray(y_pred, dtype=float).flatten()
-    group_ids = np.asarray(group_ids).flatten()
-    weights = np.asarray(weights, dtype=float).flatten()
-    if len(weights) != len(y_pred):
-        raise ReductionError(
-            f"weights length ({len(weights)}) must match y_pred length ({len(y_pred)}).",
-            code="REDUCE-E004",
-        )
-    if len(y_pred) != len(group_ids):
-        raise ReductionError(
-            f"Length mismatch: y_pred ({len(y_pred)}) != group_ids ({len(group_ids)}).",
-            code="REDUCE-E004",
-        )
-    if np.any(weights < 0):
-        raise ReductionError("weights must be non-negative for a weighted mean.", code="REDUCE-E004")
-
-    unique_groups, inverse = np.unique(group_ids, return_inverse=True)
-    n_groups = len(unique_groups)
-    group_sizes = np.zeros(n_groups, dtype=int)
-    for g in inverse:
-        group_sizes[g] += 1
-
-    def _weighted_per_group(values: np.ndarray) -> np.ndarray:
-        acc: np.ndarray = np.zeros(n_groups)
-        wsum: np.ndarray = np.zeros(n_groups)
-        for idx, val, w in zip(inverse, values, weights, strict=True):
-            acc[idx] += val * w
-            wsum[idx] += w
-        for g in range(n_groups):
-            if wsum[g] > 0:
-                acc[g] /= wsum[g]
-            elif group_sizes[g] > 0:
-                acc[g] = float(np.mean(values[inverse == g]))
-        return acc
-
-    result: dict[str, Any] = {"y_pred": _weighted_per_group(y_pred), "group_ids": unique_groups, "group_sizes": group_sizes}
-
-    if y_proba is not None and np.asarray(y_proba).size > 0:
-        proba = np.asarray(y_proba, dtype=float)
-        if proba.ndim == 1:
-            proba = np.column_stack([1 - proba, proba])
-        agg_proba = np.zeros((n_groups, proba.shape[1]))
-        wsum = np.zeros(n_groups)
-        for idx, pr, w in zip(inverse, proba, weights, strict=True):
-            agg_proba[idx] += pr * w
-            wsum[idx] += w
-        for g in range(n_groups):
-            if wsum[g] > 0:
-                agg_proba[g] /= wsum[g]
-        result["y_proba"] = agg_proba
-        result["y_pred"] = np.argmax(agg_proba, axis=1).astype(float)
-
-    if y_true is not None:
-        result["y_true"] = _weighted_per_group(np.asarray(y_true, dtype=float).flatten())
-
-    return result
-
-
 def _normalize_task(task_type: Any) -> str | None:
     """Map a task-type label onto ``"regression"`` / ``"classification"``.
 
@@ -925,7 +833,7 @@ def _normalize_task(task_type: Any) -> str | None:
     raw = str(getattr(task_type, "value", task_type)).strip().lower()
     if raw in ("regression", "reg", "regressor"):
         return "regression"
-    if raw in ("classification", "classifier", "clf", "binary", "multiclass", "multi-class", "multilabel"):
+    if raw in ("classification", "classifier", "clf", "binary", "multiclass", "multi-class", "multilabel", "binary_classification", "multiclass_classification"):
         return "classification"
     return None
 

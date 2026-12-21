@@ -6,6 +6,39 @@ import pytest
 from nirs4all.data.predictions import Predictions
 
 
+def test_declared_integer_regression_keeps_numeric_mean():
+    actual = Predictions.aggregate(np.array([1., 3., 8., 2.]), np.array(["Z", "Z", "A", "A"]), task_type="regression")
+    np.testing.assert_array_equal(actual["group_ids"], ["A", "Z"])
+    np.testing.assert_array_equal(actual["y_pred"], [5., 2.])
+
+
+def test_exact_class_axis_is_preserved_in_physical_probability_column_order():
+    names = [2**63 - 1, -(2**63), 2**53 + 1]
+    actual = Predictions.aggregate(
+        np.array([names[0], names[1], names[2]]), np.array([1, 0, 0]), task_type="multiclass_classification",
+        y_true=np.array([names[2], names[2], names[1]]), class_labels=names,
+        y_proba=np.array([[0.7, 0.1, 0.2], [0.2, 0.3, 0.5], [0.25, 0.125, 0.625]]),
+    )
+    np.testing.assert_array_equal(actual["y_pred"], [names[2], names[0]])
+    np.testing.assert_array_equal(actual["y_true"], [names[1], names[2]])
+    np.testing.assert_allclose(actual["y_proba"], [[0.225, 0.2125, 0.5625], [0.7, 0.1, 0.2]])
+
+
+@pytest.mark.parametrize("label", [4, 10])
+def test_class_renaming_cannot_change_outlier_exclusion(label):
+    with pytest.raises(ValueError, match="undefined for class labels"):
+        Predictions.aggregate(
+            np.array([1, 2, 3, 2, label]), np.zeros(5), task_type="classification", exclude_outliers=True,
+        )
+
+
+def test_zero_total_cannot_select_an_unweighted_mean():
+    with pytest.raises(ValueError, match="positive finite total weight"):
+        Predictions.aggregate(
+            np.array([1., 7., 8.]), np.array([0, 1, 1]), method="weighted_mean", weights=np.array([1., 0., 0.]),
+        )
+
+
 class TestPredictionsAggregateMethod:
     """Test suite for aggregate method parameter."""
 

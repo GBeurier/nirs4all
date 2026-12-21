@@ -25,7 +25,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, ClassVar, cast
+from typing import TYPE_CHECKING, Any, ClassVar, Literal, cast
 from uuid import uuid4
 
 import numpy as np
@@ -1608,7 +1608,7 @@ class Predictions:
                     row.get("model_name", ""),
                     repetition_method,
                     repetition_exclude_outliers,
-                    class_labels=evaluator.prediction_classes(row),
+                    class_labels=evaluator.prediction_classes(row), task_type=row.get("task_type"),
                 )
                 if was_agg and agg_y_true is not None and agg_y_pred is not None:
                     return evaluator.prediction_scores(
@@ -1667,6 +1667,7 @@ class Predictions:
         repetition_exclude_outliers: bool = False,
         *,
         class_labels: Sequence[object] | None = None,
+        task_type: str | None = None,
     ) -> tuple[np.ndarray | None, np.ndarray | None, np.ndarray | None, bool]:
         """Apply aggregation to predictions by a group column.
 
@@ -1675,6 +1676,7 @@ class Predictions:
             y_pred: Predicted values array.
             y_proba: Optional class probabilities.
             class_labels: Class IDs in probability column order.
+            task_type: Declared task. Only undeclared tasks use numeric inference.
             metadata: Metadata dict containing group column.
             by_repetition: Group column name or ``"y"``.
             model_name: Model name for warning messages.
@@ -1717,7 +1719,7 @@ class Predictions:
             y_pred=y_pred,
             group_ids=group_ids,
             y_proba=y_proba,
-            class_labels=class_labels,
+            class_labels=class_labels, task_type=task_type,
             y_true=y_true,
             method=repetition_method or "mean",
             exclude_outliers=repetition_exclude_outliers,
@@ -2363,6 +2365,8 @@ class Predictions:
         outlier_threshold: float = 0.95,
         *,
         class_labels: Sequence[object] | None = None,
+        task_type: str | None = None,
+        weights: np.ndarray | None = None,
     ) -> dict[str, Any]:
         """Aggregate predictions by group.
 
@@ -2376,167 +2380,69 @@ class Predictions:
             y_true: Optional true values (n_samples,).
             method: ``"mean"``, ``"median"``, or ``"vote"``.
             exclude_outliers: If ``True``, exclude outliers per group.
-            outlier_threshold: Confidence level for outlier detection.
+            outlier_threshold: Confidence level for regression outlier detection.
+            weights: Nonnegative row weights for weighted_mean.
             class_labels: Class IDs in probability column order.
+            task_type: Declared task. Only undeclared tasks use numeric inference.
 
         Returns:
             Dict with ``y_pred``, ``group_ids``, ``group_sizes`` and
             optional ``y_proba``, ``y_true``, ``outliers_excluded``.
         """
-        y_pred = np.asarray(y_pred).flatten()
-        group_ids = np.asarray(group_ids).flatten()
-        if len(y_pred) != len(group_ids):
-            raise ValueError(f"Length mismatch: y_pred ({len(y_pred)}) != group_ids ({len(group_ids)})")
+        import dag_ml
 
-        unique_groups, inverse_indices = np.unique(group_ids, return_inverse=True)
-        n_groups = len(unique_groups)
+        from .reduction import _normalize_task
 
-        aggregated_pred = np.zeros(n_groups)
-        group_sizes = np.zeros(n_groups, dtype=int)
-        outliers_excluded = np.zeros(n_groups, dtype=int) if exclude_outliers else None
-
-        if exclude_outliers:
-            valid_mask = Predictions._compute_outlier_mask(y_pred, inverse_indices, n_groups, outlier_threshold)
-            assert outliers_excluded is not None
-            for g in range(n_groups):
-                group_mask = inverse_indices == g
-                outliers_excluded[g] = int(np.sum(group_mask)) - int(np.sum(group_mask & valid_mask))
-        else:
-            valid_mask = np.ones(len(y_pred), dtype=bool)
-
-        for _i, (idx, valid) in enumerate(zip(inverse_indices, valid_mask, strict=False)):
-            if valid:
-                group_sizes[idx] += 1
-
-        is_classification = y_proba is not None and np.size(y_proba) > 0
-
-        if is_classification:
-            y_proba = np.asarray(y_proba)
-            if y_proba.ndim not in (1, 2) or len(y_proba) != len(y_pred):
+        values = np.asarray(y_pred).ravel()
+        group_array = np.asarray(group_ids).ravel()
+        if len(values) != len(group_array):
+            raise ValueError(f"Length mismatch: y_pred ({len(values)}) != group_ids ({len(group_array)})")
+        unique_groups, inverse = np.unique(group_array, return_inverse=True)
+        probabilities = None
+        if y_proba is not None and np.size(y_proba):
+            probabilities = np.asarray(y_proba, dtype=np.float64)
+            if probabilities.ndim not in (1, 2) or len(probabilities) != len(values):
                 raise ValueError("Class probabilities must have one row per prediction")
-            if y_proba.ndim == 1 or y_proba.shape[1] == 1:
-                y_proba = np.column_stack([1 - y_proba, y_proba])
-            n_classes = y_proba.shape[1]
-            aggregated_proba = np.zeros((n_groups, n_classes))
-            for _i, (group_idx, proba, valid) in enumerate(zip(inverse_indices, y_proba, valid_mask, strict=False)):
-                if valid:
-                    aggregated_proba[group_idx] += proba
-            for g in range(n_groups):
-                if group_sizes[g] > 0:
-                    aggregated_proba[g] /= group_sizes[g]
-            from dag_ml import probability_classes
+            if probabilities.ndim == 1 or probabilities.shape[1] == 1:
+                positive = probabilities.ravel()
+                probabilities = np.column_stack((1 - positive, positive))
+            if class_labels is not None and (len(class_labels) != probabilities.shape[1] or len(set(class_labels)) != len(class_labels)):
+                raise ValueError("class_labels must identify each probability column exactly once")
 
-            positions = probability_classes(aggregated_proba)
-            if class_labels is None:
-                aggregated_pred = np.asarray(positions, dtype=float)
-            else:
-                if len(class_labels) != n_classes or len(set(class_labels)) != n_classes:
-                    raise ValueError("class_labels must identify each probability column exactly once")
-                aggregated_pred = np.asarray(class_labels)[positions]
-        else:
-            unique_preds = np.unique(y_pred[valid_mask])
-            is_likely_classification = len(unique_preds) <= 20 and np.allclose(y_pred[valid_mask], np.round(y_pred[valid_mask]))
-            effective_method = method
-            if is_likely_classification and method == "mean":
-                effective_method = "vote"
+        task = _normalize_task(task_type)
+        if task_type is not None and task is None:
+            raise ValueError(f"Unknown prediction task {task_type!r}")
+        classification = None if task is None else task == "classification"
+        truth = None if y_true is None else np.asarray(y_true).ravel()
+        # DAG reduces dense numeric columns. Keep original class labels, including
+        # int64 values outside the exact range of binary64, on the host.
+        predicted_names = true_names = None
+        if classification or probabilities is not None:
+            predicted_names, values = np.unique(values, return_inverse=True)
+            if truth is not None:
+                true_names, truth = np.unique(truth, return_inverse=True)
+        try:
+            reduced, observed, proba, sizes, excluded = dag_ml.aggregate_prediction_groups(
+                np.asarray(values, dtype=np.float64), inverse, y_true=None if truth is None else np.asarray(truth, dtype=np.float64),
+                y_proba=probabilities, method=cast("Literal['mean', 'median', 'vote', 'weighted_mean']", method),
+                classification=classification, outlier_threshold=outlier_threshold if exclude_outliers else None,
+                weights=None if weights is None else np.asarray(weights, dtype=np.float64).ravel(),
+            )
+        except dag_ml.DagMlError as exc:
+            raise ValueError(str(exc)) from exc
 
-            if effective_method == "vote":
-                from scipy import stats
-
-                for g in range(n_groups):
-                    mask = (inverse_indices == g) & valid_mask
-                    if np.any(mask):
-                        mode_result = stats.mode(y_pred[mask], keepdims=True)
-                        aggregated_pred[g] = mode_result.mode[0]
-            elif effective_method == "median":
-                for g in range(n_groups):
-                    mask = (inverse_indices == g) & valid_mask
-                    if np.any(mask):
-                        aggregated_pred[g] = np.median(y_pred[mask])
-            else:
-                for _i, (group_idx, pred, valid) in enumerate(zip(inverse_indices, y_pred, valid_mask, strict=False)):
-                    if valid:
-                        aggregated_pred[group_idx] += pred
-                for g in range(n_groups):
-                    if group_sizes[g] > 0:
-                        aggregated_pred[g] /= group_sizes[g]
-
-            is_classification = is_likely_classification
-            aggregated_proba = None
-
-        aggregated_true = None
-        if y_true is not None:
-            y_true = np.asarray(y_true).flatten()
-            aggregated_true = np.zeros(n_groups)
-            if is_classification:
-                from scipy import stats
-
-                for g in range(n_groups):
-                    mask = (inverse_indices == g) & valid_mask
-                    if np.any(mask):
-                        mode_result = stats.mode(y_true[mask], keepdims=True)
-                        aggregated_true[g] = mode_result.mode[0]
-            else:
-                if method == "median":
-                    for g in range(n_groups):
-                        mask = (inverse_indices == g) & valid_mask
-                        if np.any(mask):
-                            aggregated_true[g] = np.median(y_true[mask])
-                else:
-                    for _i, (group_idx, true_val, valid) in enumerate(zip(inverse_indices, y_true, valid_mask, strict=False)):
-                        if valid:
-                            aggregated_true[group_idx] += true_val
-                    for g in range(n_groups):
-                        if group_sizes[g] > 0:
-                            aggregated_true[g] /= group_sizes[g]
-
-        result: dict[str, Any] = {"y_pred": aggregated_pred, "group_ids": unique_groups, "group_sizes": group_sizes}
-        if aggregated_proba is not None:
-            result["y_proba"] = aggregated_proba
-        if aggregated_true is not None:
-            result["y_true"] = aggregated_true
-        if outliers_excluded is not None:
-            result["outliers_excluded"] = outliers_excluded
+        labels = (np.asarray(class_labels) if class_labels is not None else None) if proba is not None else predicted_names
+        result: dict[str, Any] = {
+            "y_pred": np.asarray(reduced) if labels is None else labels[np.asarray(reduced, dtype=np.intp)],
+            "group_ids": unique_groups, "group_sizes": np.asarray(sizes, dtype=np.intp),
+        }
+        if proba is not None:
+            result["y_proba"] = np.asarray(proba)
+        if observed is not None:
+            result["y_true"] = np.asarray(observed) if true_names is None else true_names[np.asarray(observed, dtype=np.intp)]
+        if exclude_outliers:
+            result["outliers_excluded"] = np.asarray(excluded, dtype=np.intp)
         return result
-
-    @staticmethod
-    def _compute_outlier_mask(y_pred: np.ndarray, inverse_indices: np.ndarray, n_groups: int, threshold: float = 0.95) -> np.ndarray:
-        """Compute outlier mask using robust modified Z-score within each group.
-
-        Args:
-            y_pred: Predictions array.
-            inverse_indices: Group assignment per sample.
-            n_groups: Number of unique groups.
-            threshold: Confidence level.
-
-        Returns:
-            Boolean mask where ``True`` = valid (non-outlier).
-        """
-        valid_mask: np.ndarray = np.ones(len(y_pred), dtype=bool)
-        if threshold >= 0.99:
-            z_threshold = 4.5
-        elif threshold >= 0.95:
-            z_threshold = 3.5
-        elif threshold >= 0.90:
-            z_threshold = 3.0
-        else:
-            z_threshold = 2.5
-
-        for g in range(n_groups):
-            group_mask = inverse_indices == g
-            group_preds = y_pred[group_mask]
-            if len(group_preds) <= 2:
-                continue
-            median = np.median(group_preds)
-            mad = np.median(np.abs(group_preds - median))
-            if mad < 1e-10:
-                continue
-            modified_z = 0.6745 * (group_preds - median) / mad
-            group_indices = np.where(group_mask)[0]
-            for idx, mz in zip(group_indices, modified_z, strict=False):
-                if abs(mz) > z_threshold:
-                    valid_mask[idx] = False
-        return valid_mask
 
     # =========================================================================
     # INTERNAL ENRICHMENT
@@ -2571,7 +2477,7 @@ class Predictions:
             row.get("model_name", ""),
             repetition_method,
             repetition_exclude_outliers,
-            class_labels=evaluator.prediction_classes(row),
+            class_labels=evaluator.prediction_classes(row), task_type=row.get("task_type"),
         )
         if was_aggregated:
             enriched["y_true"] = agg_y_true
@@ -2640,7 +2546,7 @@ class Predictions:
                 y_true, y_pred, proba, was_aggregated = self._apply_aggregation(
                     y_true, y_pred, proba, self._grouping_metadata(source, by_repetition),
                     by_repetition, row.get("model_name", ""), repetition_method, repetition_exclude_outliers,
-                    class_labels=labels,
+                    class_labels=labels, task_type=source.get("task_type"),
                 )
         stored = scores_dict.get(display_partition, {}) if isinstance(scores_dict, dict) and not was_aggregated else {}
         missing = [metric for metric in display_metrics if metric not in stored]
