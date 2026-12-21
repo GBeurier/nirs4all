@@ -304,8 +304,9 @@ class TestYIndicesWithExclusion:
         x_idx = indexer.x_indices({"partition": "train"})
         y_idx = indexer.y_indices({"partition": "train"})
 
-        # Lengths should match
-        assert len(x_idx) == len(y_idx)
+        # Only the two children of sample 1 survive and both inherit its target.
+        np.testing.assert_array_equal(x_idx, [1, 2, 3, 4, 7, 8])
+        np.testing.assert_array_equal(y_idx, [1, 2, 3, 4, 1, 1])
 
 class TestGetExcludedSamples:
     """Tests for get_excluded_samples method."""

@@ -216,11 +216,7 @@ class TestNumericalPrecision:
     def test_branch_prediction_precision(
         self, runner_with_save, dataset, workspace_path
     ):
-        """
-        Verify predictions work correctly after save/load.
-
-        Tests that the pipeline can reload and produce valid predictions.
-        """
+        """Match reloaded predictions to the saved fold on the same held-out rows."""
         np.random.seed(42)
 
         pipeline = [
@@ -238,7 +234,7 @@ class TestNumericalPrecision:
 
         # Get original predictions
         branch_preds = predictions_train.filter_predictions(
-            branch_id=0, partition="test"
+            branch_id=0, partition="test", load_arrays=True
         )
         assert len(branch_preds) > 0
 
@@ -257,6 +253,9 @@ class TestNumericalPrecision:
             f"Expected {dataset.num_samples} predictions, got {y_pred_reloaded.shape[0]}"
         # Ensure no NaN values
         assert not np.any(np.isnan(y_pred_reloaded)), "Predictions contain NaN"
+        indices = np.asarray(target_pred["sample_indices"])
+        np.testing.assert_array_equal(indices, np.arange(80, 100))
+        np.testing.assert_allclose(np.ravel(y_pred_reloaded)[indices], np.ravel(target_pred["y_pred"]), rtol=1e-8, atol=1e-9)
 
     def test_transformer_state_restoration(
         self, runner_with_save, dataset, workspace_path

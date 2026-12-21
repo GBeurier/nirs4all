@@ -12,6 +12,7 @@ from sklearn.cross_decomposition import PLSRegression
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.model_selection import GroupKFold, StratifiedGroupKFold
 
+import nirs4all
 from nirs4all.data import DatasetConfigs
 from nirs4all.pipeline import PipelineConfigs
 from tests._legacy_runner import PipelineRunner
@@ -146,22 +147,23 @@ class TestGroupSplitIntegration:
         pipeline = [
             {
                 "split": GroupKFold(n_splits=2),
-                "group": "Sample_ID"
+                "group_by": "Sample_ID"
             },
             RandomForestClassifier(max_depth=5, random_state=42)
         ]
 
-        pipeline_config = PipelineConfigs(pipeline, "groupkfold_leakage_test")
-        dataset_config = DatasetConfigs(dataset_folder)
-
-        runner = PipelineRunner(save_artifacts=False, save_charts=False, verbose=0)
-        predictions, _ = runner.run(pipeline_config, dataset_config)
-
-        # Verify predictions were generated
-        assert predictions.num_predictions >= 2
-
-        # Note: Actual leakage verification would require inspecting train/val splits
-        # which is handled internally by the library
+        groups = pd.read_csv(f"{dataset_folder}/Mcal.csv.gz", sep=";")["Sample_ID"].to_numpy()
+        with nirs4all.run(pipeline, dataset_folder, engine="dag-ml", save_artifacts=False, verbose=0) as result:
+            rows = result.predictions.filter_predictions(load_arrays=True)
+            validated = []
+            for fold in ("0", "1"):
+                train, = [r["sample_indices"] for r in rows if str(r["fold_id"]) == fold and r["partition"] == "train"]
+                valid, = [r["sample_indices"] for r in rows if str(r["fold_id"]) == fold and r["partition"] == "val"]
+                assert len(train) and len(valid)
+                assert sorted([*train, *valid]) == list(range(len(groups)))
+                assert set(groups[train]).isdisjoint(groups[valid])
+                validated.extend(valid)
+            assert sorted(validated) == list(range(len(groups)))
 
     def test_group_kfold_with_preprocessing(self, test_data_with_groups):
         """Test GroupKFold with preprocessing steps."""

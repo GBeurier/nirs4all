@@ -7,12 +7,15 @@ Based on Q12_sample_augmentation.py example.
 
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 import pytest
 from n4m import roles
 from sklearn.ensemble import RandomForestClassifier
+from sklearn.linear_model import Ridge
 from sklearn.model_selection import GroupKFold
 
+import nirs4all
 from nirs4all.data import DatasetConfigs
 from nirs4all.pipeline import PipelineConfigs
 from tests._legacy_runner import PipelineRunner
@@ -138,7 +141,7 @@ class TestSampleAugmentationIntegration:
 
         assert predictions.num_predictions > 0
 
-    def test_augmentation_leak_prevention(self, test_data_manager):
+    def test_augmentation_leak_prevention(self, test_data_manager, monkeypatch):
         """Test that augmentation doesn't leak into validation folds."""
         dataset_folder = str(test_data_manager.get_temp_directory() / "regression")
 
@@ -150,18 +153,34 @@ class TestSampleAugmentationIntegration:
                     "random_state": 42,
                 }
             },
-            {"split": GroupKFold(n_splits=2), "group": "Sample_ID"},
+            {"split": GroupKFold(n_splits=2), "group_by": "Sample_ID"},
+            Ridge(),
         ]
 
-        pipeline_config = PipelineConfigs(pipeline, "augmentation_leak_test")
-        dataset_config = DatasetConfigs(dataset_folder)
+        # Each original has a distinct target, inherited by all three children.
+        # Observe the actual fit inputs, including rows omitted from OOF scores.
+        dataset = DatasetConfigs(dataset_folder).get_dataset_at(0)
+        targets = np.asarray(dataset.y({"partition": "train"})).ravel()
+        assert len(np.unique(targets)) == len(targets)
+        groups = pd.read_csv(Path(dataset_folder) / "Mcal.csv.gz", sep=";")["Sample_ID"].to_numpy()
+        fitted = []
+        fit = Ridge.fit
 
-        runner = PipelineRunner(save_artifacts=False, save_charts=False, verbose=0)
-        predictions, _ = runner.run(pipeline_config, dataset_config)
+        def capture_fit(model, X, y, **kwargs):
+            fitted.append(sorted(np.ravel(y)))
+            return fit(model, X, y, **kwargs)
 
-        # Verify folds were created correctly
-        # Actual leak prevention is tested internally by the library
-        assert predictions.num_predictions >= 0
+        monkeypatch.setattr(Ridge, "fit", capture_fit)
+        expected = [sorted(np.repeat(targets, 4))]  # Full refit.
+        with nirs4all.run(pipeline, dataset_folder, engine="dag-ml", save_artifacts=False, verbose=0) as result:
+            rows = result.predictions.filter_predictions(partition="val", load_arrays=True)
+            for fold, (train, valid) in enumerate(GroupKFold(2).split(targets, groups=groups)):
+                row, = [r for r in rows if str(r["fold_id"]) == str(fold)]
+                indices = np.asarray(row["sample_indices"])
+                np.testing.assert_array_equal(np.sort(indices), valid)
+                np.testing.assert_array_equal(np.ravel(row["y_true"]), targets[indices])
+                expected.append(sorted(np.repeat(targets[train], 4)))
+        assert sorted(fitted) == sorted(expected)
 
     def test_augmentation_with_quantile_binning(self, test_data_manager):
         """Test augmentation with quantile binning strategy."""
