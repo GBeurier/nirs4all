@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 from typing import Any
 
 import numpy as np
@@ -163,6 +164,54 @@ def test_content_fingerprint_covers_raw_tensor_and_categorical_cells(cohort: Mul
     sources[source_name] = TensorSource(changed, cohort.sample_ids, representation_id=source.representation_id)
     modified = MultimodalDataset(sources, sample_ids=cohort.sample_ids, y=cohort.y, groups=cohort.groups, partitions=cohort.partitions)
     assert _materialize_dataset(modified).content_hash() != before
+
+
+def test_full_dense_content_hash_passes_the_source_buffer_to_hashlib(
+    cohort: MultimodalDataset, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    dataset = MultimodalSpectroDataset(cohort)
+    source = cohort.sources["nir"].values
+    expected = dataset.content_hash(source_index=0, sample_rows=list(range(len(cohort))))
+    real_digest = hashlib.sha256()
+    payloads = []
+
+    class ObservedDigest:
+        def update(self, payload):
+            if isinstance(payload, memoryview) and payload.ndim == 2:
+                payloads.append(np.asarray(payload))
+            real_digest.update(payload)
+
+        def hexdigest(self):
+            return real_digest.hexdigest()
+
+    monkeypatch.setattr(hashlib, "sha256", ObservedDigest)
+    assert dataset.content_hash(source_index=0) == expected
+    payload, = payloads
+    assert np.shares_memory(payload, source)
+    assert payload.ctypes.data == source.ctypes.data
+    assert payload.shape == source.shape and payload.dtype == source.dtype
+
+
+@pytest.mark.parametrize("dtype", ["<f4", ">f8"])
+def test_dense_content_hash_preserves_zero_sign_masks_and_requested_order(dtype: str) -> None:
+    ids = ["s1", "s0", "s2"]
+    values = np.array([[-0.0, 3.0], [1.0, 2.0], [4.0, 5.0]], dtype=dtype, order="F")
+
+    def dataset(x, presence=None):
+        source = TensorSource(x, ids, representation_id="signal_1d", presence_mask=presence)
+        return MultimodalSpectroDataset(MultimodalDataset({"nir": source}, sample_ids=ids))
+
+    complete = dataset(values)
+    assert complete.content_hash() == complete.content_hash(sample_rows=[0, 1, 2])
+    assert complete.content_hash(sample_rows=[2, 0, 2]) != complete.content_hash(sample_rows=[0, 2, 2])
+    changed = values.copy()
+    changed[0, 0] = 0.0
+    assert dataset(changed).content_hash() != complete.content_hash()
+    presence = [False, True, True]
+    missing = dataset(values, presence)
+    assert missing.content_hash() == missing.content_hash(sample_rows=[0, 1, 2])
+    assert missing.content_hash() == dataset(changed, presence).content_hash()
+    assert missing.content_hash() != complete.content_hash()
 
 
 def test_explicit_regression_keeps_integer_measurements(cohort: MultimodalDataset) -> None:

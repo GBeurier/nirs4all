@@ -120,11 +120,13 @@ class MultimodalSpectroDataset(SpectroDataset):
         for name, source in items:
             descriptor = source.schema_descriptor(name)
             presence = np.asarray(source.presence_mask)
-            rows = np.arange(len(presence))
+            rows = None
             if sample_rows is not None:
-                rows = rows[sample_rows]
+                rows = np.arange(len(presence))[sample_rows]
                 presence = presence[sample_rows]
             if descriptor["native_representation"]["ragged"]:
+                if rows is None:
+                    rows = np.arange(len(presence))
                 batch = source.values.take_rows(rows[presence])
                 digest.update(json.dumps([descriptor, (len(rows), *source.values.shape[1:])], sort_keys=True).encode())
                 digest.update(np.ascontiguousarray(presence).tobytes())
@@ -133,18 +135,20 @@ class MultimodalSpectroDataset(SpectroDataset):
                         digest.update(json.dumps([str(buffer.dtype), buffer.shape]).encode())
                         digest.update(np.ascontiguousarray(buffer).tobytes())
                 continue
-            values = np.asarray(source.values)[rows]
+            values = np.asarray(source.values)
+            if rows is not None:
+                values = values[rows]
             if not presence.all():
                 values = values.copy()
                 values[~presence] = "" if values.dtype.kind in "US" else 0
             digest.update(json.dumps([descriptor, values.shape], sort_keys=True).encode())
-            digest.update(np.ascontiguousarray(presence).tobytes())
+            digest.update(np.ascontiguousarray(presence).data)
             if values.dtype.kind in "OUS":
                 if values.dtype.kind == "O":
                     values = np.asarray([cell.item() if isinstance(cell, np.generic) else cell for cell in values.flat], dtype=object).reshape(values.shape)
                 digest.update(json.dumps(values.tolist(), ensure_ascii=False, allow_nan=False).encode())
             else:
-                digest.update(np.ascontiguousarray(values).tobytes())
+                digest.update(np.ascontiguousarray(values).data)
         return digest.hexdigest()
 
     def split_features(self, splitter: Any, pool: list[int]) -> np.ndarray:
