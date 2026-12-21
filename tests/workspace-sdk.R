@@ -24,6 +24,66 @@ if (identical(Sys.getenv("NIRS4ALL_TEST_NATIVE_WORKSPACE"), "1")) {
     nirs4all_workspace_close(other)
     cat("PASS Core workspace handle refuses a different workspace at the same revision\n")
   })
+
+  local({
+    root <- tempfile("workspace records ")
+    on.exit(unlink(root, recursive = TRUE))
+    nirs4all_native_workspace(root, "create", list(project_id = "records"))
+    references <- list()
+    experiment <- Sys.getenv("NIRS4ALL_WORKSPACE_EXPERIMENT_FIXTURE")
+    if (nzchar(experiment)) {
+      nirs4all_native_workspace(root, "import_experiment", list(artifact = experiment))
+      run <- nirs4all_native_workspace(root, "list", read_only = TRUE)$result$runs[[1L]]
+      references <- list(list(kind = "run", run_id = run$run_id, sha256 = run$sha256))
+    }
+
+    profile <- "test.records.v1"
+    record_id <- "caf\u00e9.1"
+    payload <- '{"number":987654321098765432109876543210, "label":"caf\u00e9"}'
+    append <- function(id, profile, document = "{}", references = list()) {
+      fields <- list(profile = profile, record_id = id, fingerprint = "test-fingerprint",
+                     payload_json = document)
+      if (length(references)) fields$references <- references
+      nirs4all_native_workspace(root, "append_record", fields)
+    }
+    append(record_id, profile, payload, references)
+    append("second", profile)
+    append(record_id, "test.other.v1")
+    append("third", profile)
+
+    workspace <- nirs4all_open_workspace(root)
+    record <- nirs4all_workspace_record(workspace, profile, record_id)
+    page <- nirs4all_workspace_records(workspace, profile)
+    stopifnot(identical(record$record_id, record_id), identical(record$payload_json, payload),
+              identical(record$fingerprint, "test-fingerprint"),
+              identical(vapply(page, `[[`, character(1), "record_id"), c("third", "second", record_id)),
+              identical(page[[3L]], record),
+              identical(nirs4all_workspace_records(workspace, profile, offset = 1L, limit = 1L), page[2L]),
+              identical(nirs4all_workspace_records(workspace, profile, offset = 1L), page[2:3]),
+              identical(nirs4all_workspace_records(workspace, profile, limit = 0L), list()),
+              identical(nirs4all_workspace_records(workspace, profile, offset = 10L), list()),
+              identical(nirs4all_workspace_records(workspace, "test.absent.v1"), list()),
+              identical(nirs4all_workspace_record(workspace, "test.other.v1", record_id)$payload_json, "{}"),
+              is.null(nirs4all_workspace_record(workspace, profile, "missing")))
+    if (length(references)) {
+      stopifnot(identical(record$references[[1L]]$kind, "run"),
+                identical(record$references[[1L]]$run_id, run$run_id),
+                identical(record$references[[1L]]$sha256, run$sha256))
+      cat("PASS Core workspace record retains its imported run reference\n")
+    }
+
+    append("fourth", profile)
+    stale_record <- try(nirs4all_workspace_record(workspace, profile, record_id), silent = TRUE)
+    stale_page <- try(nirs4all_workspace_records(workspace, profile), silent = TRUE)
+    stopifnot(inherits(stale_record, "try-error"), grepl("revision_conflict", stale_record),
+              inherits(stale_page, "try-error"), grepl("revision_conflict", stale_page))
+    nirs4all_workspace_close(workspace)
+    closed_record <- try(nirs4all_workspace_record(workspace, profile, record_id), silent = TRUE)
+    closed_page <- try(nirs4all_workspace_records(workspace, profile), silent = TRUE)
+    stopifnot(inherits(closed_record, "try-error"), grepl("closed or invalid", closed_record),
+              inherits(closed_page, "try-error"), grepl("closed or invalid", closed_page))
+    cat("PASS Core workspace verified record lookup and pagination\n")
+  })
 }
 
 fixture <- Sys.getenv("NIRS4ALL_WORKSPACE_FIXTURE")

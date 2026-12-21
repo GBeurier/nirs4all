@@ -124,6 +124,8 @@ export(nirs4all_robustness)
 
 export(nirs4all_open_workspace)
 export(nirs4all_workspace_predictions)
+export(nirs4all_workspace_record)
+export(nirs4all_workspace_records)
 export(nirs4all_workspace_session)
 export(nirs4all_workspace_predict)
 export(nirs4all_workspace_export)

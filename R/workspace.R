@@ -41,6 +41,18 @@ nirs4all_workspace_runs <- function(object) {
   .nirs4all_workspace_read(object, "list")$runs
 }
 
+#' Read a verified record at the open workspace revision
+#' @export
+nirs4all_workspace_record <- function(object, profile, record_id) {
+  .nirs4all_workspace_read(object, "read_record", list(profile = profile, record_id = record_id))
+}
+
+#' Page verified records at the open workspace revision
+#' @export
+nirs4all_workspace_records <- function(object, profile, offset = 0L, limit = NULL) {
+  .nirs4all_workspace_read(object, "read_records", list(profile = profile, offset = offset, limit = limit))
+}
+
 #' Query native prediction blocks at the open workspace revision
 #' @export
 nirs4all_workspace_predictions <- function(object, run_id) {

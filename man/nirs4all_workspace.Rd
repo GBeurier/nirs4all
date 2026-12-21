@@ -1,6 +1,8 @@
 \name{nirs4all_workspace}
 \alias{nirs4all_open_workspace}
 \alias{nirs4all_workspace_runs}
+\alias{nirs4all_workspace_record}
+\alias{nirs4all_workspace_records}
 \alias{nirs4all_workspace_predictions}
 \alias{nirs4all_workspace_session}
 \alias{nirs4all_workspace_predict}
@@ -14,6 +16,8 @@ archive CLI. Sessions use the retained native fitted model to predict.}
 nirs4all_open_workspace(directory,
     cli = Sys.getenv("NIRS4ALL_CORE_CLI", "nirs4all-core-archive"))
 nirs4all_workspace_runs(object)
+nirs4all_workspace_record(object, profile, record_id)
+nirs4all_workspace_records(object, profile, offset = 0L, limit = NULL)
 nirs4all_workspace_predictions(object, run_id)
 nirs4all_workspace_session(object, run_id)
 nirs4all_workspace_predict(session, X, sample_ids)
@@ -27,6 +31,10 @@ nirs4all_workspace_close(object)
 \item{cli}{Path or command name of the Core archive CLI.}
 \item{object}{Open workspace or, for close, a workspace session.}
 \item{run_id}{Native \code{run_id} returned by \code{nirs4all_workspace_runs()}.}
+\item{profile}{Exact host record profile.}
+\item{record_id}{Record identifier within the profile.}
+\item{offset}{Zero-based offset into the profile's records.}
+\item{limit}{Maximum number of records to return. \code{NULL} returns all remaining records.}
 \item{session}{Open native workspace session.}
 \item{X}{Complete numeric predictor matrix in the retained model's feature order.}
 \item{sample_ids}{Character sample identifiers in matrix row order.}
@@ -38,6 +46,13 @@ a closeable session environment. Runs and predictions return native Core run
 records and unmodified prediction blocks. Predict returns the prediction
 matrix, its shape, sample identities and model metadata supplied by Core.
 Export returns the destination archive path. Close invisibly returns NULL.}
+\section{Host records}{
+\code{nirs4all_workspace_record()} returns a Core-verified record or \code{NULL}
+if the key is absent. \code{nirs4all_workspace_records()} returns a list in
+descending revision order, which can be empty. Each record includes its
+original UTF-8 \code{payload_json} string. The profile owner interprets
+and validates the fields in that payload.
+}
 \details{Opening verifies retained workspace objects and pins the workspace
 identity and catalog revision. Later operations refuse a replaced workspace
 or a stale revision. Reopen to read a later revision. Prediction requires
