@@ -461,92 +461,60 @@ def _check_workspace_block(
         raise ValueError("Workspace probabilities and weights must align with sample IDs")
 
 
-def _workspace_rows(result: RunResult, scores: dict[str, Any], producer: str, variant: str) -> list[dict[str, Any]]:
-    """Bind the SDK table to one producer's dense DAG prediction and target blocks."""
+def _workspace_rows(result: RunResult, scores: dict[str, Any], producer: str | None, winner: str) -> list[dict[str, Any]]:
+    """Bind each output to its own DAG reports and sample blocks.
+
+    A retained stack has one replayable terminal and may also expose measured
+    branch outputs. Their reports and arrays stay with the original producers.
+    """
     from sklearn.base import is_classifier
 
-    from .node_runner import _artifact_id
+    from .node_runner import _artifact_id, _SourceConcatEstimator
     from .result import _index_sample_blocks, _scores_to_run_result
-
-    frames = result._dagml_node_results
-    artifacts = result._dagml_refit_artifacts
-    if len(artifacts) > 1:
-        # A stack's base folds have their own scopes, including nested OOF.
-        # Only the terminal produces the public table. Retain the full ScoreSet.
-        frames = [frame for frame in frames or [] if frame.get("result", frame).get("node_id") == producer]
-    blocks = _index_sample_blocks(frames, unique_scopes=True)
-    remaining = {}
-    for report in scores["reports"]:
-        if len(artifacts) > 1 and report.get("producer_node") != producer:
-            continue
-        # DAG leaves the sole winner's cross-fold summaries untagged.
-        fold = report.get("fold_id")
-        untagged_summary = fold in ("avg", "w_avg") and report.get("variant_id") is None
-        if report.get("producer_node") != producer or not (report.get("variant_id") == variant or untagged_summary):
-            raise ValueError("Workspace results require one producer and one DAG variant")
-        # The ScoreSet also retains train_pool measurements outside the SDK table.
-        partition = report.get("partition")
-        if not isinstance(partition, str) or not isinstance(report.get("metrics"), dict):
-            raise ValueError("Missing or malformed DAG score report")
-        if partition == "train_pool":
-            continue
-        key = (producer, partition, fold)
-        if key in remaining or report.get("level") != "sample":
-            raise ValueError("Workspace results require unique sample-level reports")
-        remaining[key] = report
-
-    rows = _projection_rows(result.predictions, measurements_only=True)
-    if not rows:
-        raise ValueError("Missing workspace predictions")
-    # Project only the native reports, without fitting, arrays or scoring.
-    # This retains the exact neighbouring scopes of each row, including OOF
-    # selection on REFIT and unweighted validation on weighted test rows.
-    first = rows[0]
-    terminal, = [item for item in artifacts if item["artifact_id"] == _artifact_id(producer, variant)]
-    task = "classification" if is_classifier(terminal["estimator"]) else "regression"
-    with _scores_to_run_result(scores, first["dataset"], first["model_name"], first["metric"], task_type=task, producer=producer) as reference:
-        by_scope = {(r["partition"], r["fold_id"]): r for r in reference.predictions.filter_predictions(load_arrays=False)}
-    indices: dict[str, int] = {}
-    for row in rows:
-        source = json.loads(row.pop("result_metadata")).get("dagml_projection")
-        if (not isinstance(source, dict) or source.get("schema") != "nirs4all.dagml-result-projection.v1"
-                or source.get("variant_id") != variant or source.get("producer_node") not in (None, producer)):
-            raise ValueError("Missing or inconsistent DAG projection identity")
-        row["variant_id"] = source["variant_id"]
-        row["scores"] = json.loads(row["scores"])
-        row["target_names"] = json.loads(row["target_names"])
-        part = row["partition"]
-        expected = by_scope.get((part, row["fold_id"]))
-        if expected is None or any(row[field] != expected.get(field) for field in ("scores", "metric", "val_score", "train_score", "test_score")):
-            raise ValueError("Workspace scores disagree with the DAG")
-        provenance = expected["result_metadata"]["dagml_projection"]["score_provenance"]
-        if source.get("score_provenance") != provenance or part not in provenance:
-            raise ValueError("Missing or inconsistent DAG score provenance")
-        ref = provenance[part]
-        key = (producer, ref["partition"], ref["fold_id"])
-        block, target = blocks.get(key, (None, None))
-        if key not in remaining or block is None or target is None:
-            raise ValueError("Missing or duplicate native workspace prediction scope")
-        report = remaining.pop(key)
-        _check_workspace_block(row, source, report, block, target, task, indices)
-        row["score_links"] = _workspace_links(provenance)
-    if remaining or len(set(indices.values())) != len(indices):
-        raise ValueError("Incomplete workspace prediction coverage or ambiguous sample indices")
-    return rows
-
-
-def _report_rows(result: RunResult, scores: dict[str, Any], winner: str) -> list[dict[str, Any]]:
-    """Bind the SDK display projection to DAG-V2 without inventing CV or sample arrays."""
-    from .result import _index_sample_blocks
 
     reports = {tuple(r.get(key) for key in _REPORT_FIELDS): r for r in scores["reports"]}
     if len(reports) != len(scores["reports"]):
         raise ValueError("Ambiguous workspace score reports")
     scoped = result._dagml_variant_frames or {winner: result._dagml_node_results}
     blocks = {variant: _index_sample_blocks(frames, unique_scopes=True) for variant, frames in scoped.items()}
+    projected = _projection_rows(result.predictions, measurements_only=True)
+    if not projected:
+        raise ValueError("Missing workspace predictions")
+
+    # For an independently fitted terminal, also compare the complete public
+    # table (including neighbouring CV summaries) to the owner's ScoreSet.
+    expected: dict[tuple[str, str], dict[str, Any]] = {}
+    remaining: set[tuple[str, str | None]] = set()
+    task = None
+    if producer is not None:
+        for report in reports.values():
+            if report["producer_node"] != producer:
+                if len(result._dagml_refit_artifacts) == 1:
+                    raise ValueError("Workspace results require one producer and one DAG variant")
+                continue
+            partition, fold = report["partition"], report.get("fold_id")
+            summary = fold in ("avg", "w_avg", "macro") and report.get("variant_id") is None
+            if report.get("variant_id") != winner and not summary:
+                raise ValueError("Workspace results require one producer and one DAG variant")
+            if partition != "train_pool":
+                if (partition, fold) in remaining or report.get("level") != "sample":
+                    raise ValueError("Workspace results require unique sample-level reports")
+                remaining.add((partition, fold))
+        terminal, = [a for a in result._dagml_refit_artifacts if a["artifact_id"] == _artifact_id(producer, winner)]
+        estimator = terminal["estimator"]
+        if isinstance(estimator, _SourceConcatEstimator):
+            estimator = estimator._model
+        task = "classification" if is_classifier(estimator) else "regression"
+        first = projected[0]
+        with _scores_to_run_result(scores, first["dataset"], first["model_name"], first["metric"],
+                                   task_type=task, producer=producer) as reference:
+            expected = {(r["partition"], r["fold_id"]): r for r in reference.predictions.filter_predictions(load_arrays=False)}
+        if not expected:
+            raise ValueError("Missing workspace terminal evidence")
+
     indices: dict[str, int] = {}
     rows = []
-    for row in _projection_rows(result.predictions, measurements_only=True):
+    for row in projected:
         source = json.loads(row.pop("result_metadata"))["dagml_projection"]
         row["variant_id"] = source["variant_id"]
         row["scores"] = json.loads(row["scores"])
@@ -563,18 +531,36 @@ def _report_rows(result: RunResult, scores: dict[str, Any], winner: str) -> list
         if (source.get("schema") != "nirs4all.dagml-result-projection.v1"
                 or source.get("producer_node") not in (None, report["producer_node"])):
             raise ValueError("Missing or inconsistent DAG projection identity")
-        row["target_names"] = report["target_names"]
-        row["target_width"] = report["target_width"]
+        terminal_row = producer is not None and report["producer_node"] == producer
+        if terminal_row:
+            if row["variant_id"] != winner:
+                raise ValueError("Missing or inconsistent DAG projection identity")
+            scope = (report["partition"], report.get("fold_id"))
+            if scope not in remaining:
+                raise ValueError("Missing or duplicate native workspace prediction scope")
+            remaining.remove(scope)
+            original = expected.pop((row["partition"], row["fold_id"]), None)
+            if original is None or any(row[field] != original.get(field) for field in ("scores", "metric", "val_score", "train_score", "test_score")):
+                raise ValueError("Workspace scores disagree with the DAG")
+            if source["score_provenance"] != original["result_metadata"]["dagml_projection"]["score_provenance"]:
+                raise ValueError("Missing or inconsistent DAG score provenance")
+            if not row["arrays_present"] and report["fold_id"] != "macro":
+                raise ValueError("Missing native workspace prediction block")
+        if row["arrays_present"]:
+            row["target_names"] = json.loads(row["target_names"])
+        else:
+            row["target_names"] = report["target_names"]
+            row["target_width"] = report["target_width"]
         if row["arrays_present"]:
             key = (report["producer_node"], report["partition"], report.get("fold_id"))
             block, target = blocks[row["variant_id"]][key]
             if target is None:
                 raise ValueError("Missing workspace target evidence")
-            _check_workspace_block(row, source, report, block, target, row["task_type"], indices)
+            _check_workspace_block(row, source, report, block, target, task if terminal_row and task else row["task_type"], indices)
         elif row["sample_indices"] or row["sample_ids"]:
             raise ValueError("A score-only measurement cannot claim sample identities")
         rows.append(row)
-    if not rows or len(set(indices.values())) != len(indices):
+    if expected or remaining or not rows or len(set(indices.values())) != len(indices):
         raise ValueError("Incomplete workspace prediction coverage or ambiguous sample indices")
     return rows
 
@@ -635,12 +621,10 @@ def write_workspace_experiment(
                 or not any(a["artifact_id"] == _artifact_id(producer, variant) for a in artifacts)):
             raise ValueError("Workspace experiments require one matching DAG REFIT variant")
     try:
-        if producer is None or (replay is None and len(artifacts) > 1) or result._dagml_variant_frames or any(
+        single = not result._dagml_variant_frames and (len(artifacts) == 1 or replay is not None) and not any(
             row.get("refit_context") == "full_train" for row in result.predictions._buffer
-        ):
-            rows = _report_rows(result, scores, variant)
-        else:
-            rows = _workspace_rows(result, scores, producer, variant)
+        )
+        rows = _workspace_rows(result, scores, producer if single else None, variant)
     except (AttributeError, KeyError, TypeError) as exc:
         raise ValueError("Malformed DAG prediction or score provenance") from exc
     run_id = result._dagml_results_dir.name if result._dagml_results_dir is not None else _mint_run_id()

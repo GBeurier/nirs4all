@@ -575,6 +575,15 @@ def verified_host_refit(
             providers = json.loads(companion["payload_json"])["provenance"].get("python_providers", [])
             if not isinstance(providers, list) or not all(isinstance(item, str) for item in providers):
                 raise ValueError("Invalid Python controller list")
+        else:
+            # Only a retained chain uses the experiment ID. A branch may have
+            # complete measurements without an independently replayable model.
+            from nirs4all.workspace.store import WorkspaceStore
+
+            with WorkspaceStore.open_readonly(path) as store:
+                store.check_identity(record["workspace_id"], record["revision"])
+                if store.get_chain(run_id) is not None:
+                    raise ValueError(f"Chain has no retained Python host REFIT: {run_id}")
         pin = {"expected_workspace_id": record["workspace_id"], "expected_revision": record["revision"]}
         checked = native_workspace(path, "verify_installations", read_only=True, run_id=run_id, installations=[installation(providers)], **pin)
         experiment_digest = checked["result"]["package_sha256"]

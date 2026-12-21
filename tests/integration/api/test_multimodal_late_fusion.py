@@ -240,3 +240,71 @@ def test_serialized_late_fusion_matches_live_objects_for_sources_named_like_desc
     live = scores(pipeline(), tmp_path / "live")
     assert len(live) == len(names) + 1 and np.isfinite(live).all()
     assert scores(restored, tmp_path / "serialized") == live
+
+
+def test_late_fusion_workspace_preserves_producer_evidence_and_only_replays_terminal(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from nirs4all_core import native_workspace
+
+    from nirs4all.workspace.store import WorkspaceStore
+
+    cohort = _cohort()
+    project = tmp_path / "workspace"
+    probe = _cohort(prediction=True).take(["new-05", "new-01", "new-06", "new-00"])
+    inference = MultimodalDataset(
+        dict(reversed(list(probe.sources.items()))), sample_ids=probe.sample_ids,
+        partitions=["predict"] * len(probe), name="workspace-replay",
+    )
+    report_fields = ("producer_node", "producer_port", "variant_id", "partition", "fold_id", "level")
+    with _run(cohort, project) as training:
+        run_id = training.per_dataset[cohort.name]["run_id"]
+        original = {row["id"]: row for row in training.predictions.to_dicts(load_arrays=True)}
+        reports = training.to_rt_result().reports
+        producer_scores = {tuple(report.get(key) for key in report_fields): report for report in reports}
+        assert len(producer_scores) == len(reports)
+        terminal = training.runs[-1]
+        base_points = [
+            child._dagml_refit_artifacts[0]["estimator"].predict(inference.sources[name].values)
+            for name, child in zip(cohort.sources, training.runs[:-1], strict=True)
+        ]
+        terminal_model = next(item["estimator"] for item in terminal._dagml_refit_artifacts if item["controller_id"] == "controller:nirs4all.meta_model")
+        expected = terminal_model.predict(np.column_stack(base_points))
+
+    def no_fit(*args: Any, **kwargs: Any) -> Any:
+        pytest.fail("workspace inspection or replay refitted a model")
+
+    for cls in (Ridge, TensorPCA, OneHotEncoder, StandardScaler):
+        monkeypatch.setattr(cls, "fit", no_fit)
+    forbid_pipeline_runner(monkeypatch)
+    query = native_workspace(project, "query", run_id=run_id, read_only=True)["result"]
+    with WorkspaceStore.open_readonly(project) as workspace:
+        chains = {row["producer_node"]: row for row in workspace.query_chain_summaries().to_dicts()}
+        assert len(chains) == len(cohort.sources) + 1
+        assert len({chain["chain_id"] for chain in chains.values()}) == len(chains)
+        assert chains["merge:stack"]["chain_id"] == run_id
+        rows = list(workspace.iter_prediction_records(run_id=run_id))
+        assert {row["prediction_id"] for row in rows} == original.keys()
+        assert len(rows) == len(original) == len(query["predictions"])
+        for node, chain in chains.items():
+            assert sum(row["chain_id"] == chain["chain_id"] for row in rows) == (6 if node == "merge:stack" else 17)
+        for row in rows:
+            before = original[row["prediction_id"]]
+            provenance = row["result_metadata"]["dagml_projection"]["score_provenance"]
+            assert provenance == before["result_metadata"]["dagml_projection"]["score_provenance"]
+            primary = provenance[row["partition"]]
+            chain = chains[primary["producer_node"]]
+            assert (row["chain_id"], row["variant_id"], primary["producer_port"]) == (chain["chain_id"], chain["variant_id"], chain["producer_port"])
+            assert row["scores"] == before["scores"]
+            for role, link in provenance.items():
+                owner = producer_scores[tuple(link[key] for key in report_fields)]
+                assert owner["producer_node"] == chain["producer_node"]
+                assert all(owner["metrics"][metric] == value for metric, value in row["scores"][role].items())
+            assert row["sample_ids"] == before["metadata"].get("physical_sample_id", [])
+            for key in ("y_true", "y_pred", "sample_indices"):
+                np.testing.assert_array_equal(row[key], before[key])
+        branch_id = next(chain["chain_id"] for node, chain in chains.items() if node != "merge:stack")
+
+    replay = nirs4all.predict(chain_id=run_id, workspace_path=project, data=inference, engine="dag-ml", trust_host_state=True)
+    np.testing.assert_array_equal(replay.y_pred, expected)
+    assert list(replay.sample_ids) == list(inference.sample_ids)
+    with pytest.raises(ValueError, match="(?i)no retained"):
+        nirs4all.predict(chain_id=branch_id, workspace_path=project, data=inference, engine="dag-ml", trust_host_state=True)
