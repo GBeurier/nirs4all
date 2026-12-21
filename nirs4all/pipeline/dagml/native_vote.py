@@ -169,19 +169,37 @@ def project_vote_evidence(result: Any, records: list[dict[str, Any]], identity: 
         sample_ids = record["sample_ids"]
         sample_indices = [identity.to_int(sample) for sample in sample_ids]
         y_true, y_pred = np.asarray(record["y_true"]), np.asarray(record["y_pred"])
+        probabilities = _aligned_probabilities(record, classes)
+        positions = {sample: index for index, sample in enumerate(sample_indices)}
+        if len(positions) != len(sample_indices):
+            raise ValueError("classification host evidence has duplicate sample identities")
+
         # Direct blocks provide an independent, identity-aligned witness. Native
         # train ensembles vote on labels; the public classifier presentation
         # averages captured fold probabilities, so an ensemble label can differ
         # on a tied sample without either direct fold prediction disagreeing.
-        prior_indices = entry.get("sample_indices") or []
-        if prior_indices and key[0] not in {"avg", "w_avg"}:
-            positions = {sample: index for index, sample in enumerate(sample_indices)}
-            order = [positions[sample] for sample in prior_indices]
-            if not np.array_equal(np.asarray(entry["y_pred"]).ravel(), y_pred[order]) or not np.array_equal(np.asarray(entry["y_true"]).ravel(), y_true[order]):
+        ensemble = key[0] in {"avg", "w_avg"}
+        prior_indices = entry.get("sample_indices")
+        if prior_indices is not None and len(prior_indices):
+            prior_indices = list(prior_indices)
+            prior = set(prior_indices)
+            # Ensemble evidence can cover a larger pool than a native row.
+            if (len(prior) != len(prior_indices) or not prior <= positions.keys()
+                    or (not ensemble and len(prior) != len(positions))):
+                raise ValueError("classification host evidence disagrees with native sample identities")
+            if prior_indices != sample_indices:
+                order = [positions[sample] for sample in prior_indices]
+                sample_indices = prior_indices
+                sample_ids = [sample_ids[index] for index in order]
+                y_true, y_pred = y_true[order], y_pred[order]
+                if probabilities is not None:
+                    probabilities = probabilities[order]
+            if (not np.array_equal(np.asarray(entry["y_true"]).ravel(), y_true)
+                    or (not ensemble and not np.array_equal(np.asarray(entry["y_pred"]).ravel(), y_pred))):
                 raise ValueError("classification host evidence disagrees with native predictions")
         entry.update(sample_indices=sample_indices, y_true=y_true, y_pred=y_pred, n_samples=len(sample_ids))
         entry["metadata"] = {**(entry.get("metadata") or {}), "physical_sample_id": list(sample_ids)}
-        entry["y_proba"] = _aligned_probabilities(record, classes)
+        entry["y_proba"] = probabilities
         metadata = dict(entry.get("result_metadata") or {})
         metadata["classification_evidence"] = {
             "source": "native_task_python_classifier", "classes": classes.tolist(),

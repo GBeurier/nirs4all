@@ -19,7 +19,7 @@ from nirs4all.visualization.reports import TabReportManager
 
 
 @pytest.fixture
-def projected_predictions():
+def project_predictions():
     # Ten calibration rows per feature location yield four distinct scores.
     features = np.arange(4).reshape(-1, 1)
     target = np.concatenate([[3] * (10 - positive) + [7] * positive for positive in (1, 2, 9, 4)])
@@ -53,24 +53,40 @@ def projected_predictions():
     assert evidence["training_performed_for_evidence"] is False
     np.testing.assert_array_equal(evidence["y_proba"], classifier.predict_proba(features))
 
-    predictions = Predictions()
-    predictions.add_prediction(
-        dataset_name="classification-evidence",
-        model_name="KNeighborsClassifier",
-        fold_id="final",
-        partition="test",
-        sample_indices=list(positions.values()),
-        y_true=truth,
-        y_pred=prediction,
-        metric="accuracy",
-        task_type="binary_classification",
-        test_score=0.75,
-        scores={"test": {"accuracy": 0.75}},
-        metadata={"specimen": ["a", "a", "b", "c"]},
-    )
     identity = IdentityMap("heldout", (), positions, dict(enumerate(wire_ids)))
-    project_vote_evidence(SimpleNamespace(predictions=predictions), [evidence], identity)
-    return predictions
+
+    def project(order=(0, 1, 2, 3), *, sample_indices=None, fold_id="final"):
+        order = np.asarray(order)
+        specimen = np.array(["a", "a", "b", "c"])[order].tolist()
+        predictions = Predictions()
+        record = evidence
+        if fold_id in {"avg", "w_avg"}:
+            predictions.add_prediction(dataset_name="classification-evidence", fold_id=0, partition="val", val_score=0.75)
+            record = {**evidence, "phase": "FIT_CV", "fold_id": "fold0"}
+        predictions.add_prediction(
+            dataset_name="classification-evidence",
+            model_name="KNeighborsClassifier",
+            fold_id=fold_id,
+            partition="test",
+            sample_indices=order.tolist() if sample_indices is None else sample_indices,
+            y_true=truth[order],
+            y_pred=prediction[order],
+            metric="accuracy",
+            task_type="binary_classification",
+            test_score=0.75,
+            scores={"test": {"accuracy": 0.75}},
+            metadata={"specimen": specimen},
+            result_metadata={"dagml_projection": {"group_labels": {"specimen": specimen}}},
+        )
+        project_vote_evidence(SimpleNamespace(predictions=predictions), [record], identity)
+        return predictions
+
+    return project
+
+
+@pytest.fixture
+def projected_predictions(project_predictions):
+    return project_predictions()
 
 
 def test_oof_auc_reads_the_projected_vocabulary_with_an_unobserved_class():
@@ -129,6 +145,45 @@ def test_repetition_display_aggregation_restores_noncontiguous_class_ids(project
     np.testing.assert_array_equal(aggregated["y_true"], [3, 7, 7])
     np.testing.assert_array_equal(aggregated["y_pred"], [3, 7, 3])
     assert aggregated["accuracy"] == pytest.approx(2 / 3)
+
+
+def test_vote_projection_keeps_original_order_for_repetition_groups(project_predictions):
+    predictions = project_predictions((3, 2, 1, 0))
+    (row,) = predictions.iter_entries()
+    aggregated = predictions.top(
+        1,
+        rank_partition="test",
+        display_partition="test",
+        display_metrics=["accuracy"],
+        by_repetition="specimen",
+    )[0]
+
+    assert aggregated["accuracy"] == pytest.approx(2 / 3)
+    assert row["sample_indices"] == [3, 2, 1, 0]
+    np.testing.assert_array_equal(row["y_true"], [7, 7, 3, 3])
+    np.testing.assert_array_equal(row["y_pred"], [3, 7, 3, 3])
+    np.testing.assert_array_equal(row["y_proba"][:, 1], [0.4, 0.9, 0.2, 0.1])
+    wire_ids = ["heldout-d", "heldout-c", "heldout-b", "heldout-a"]
+    assert row["metadata"]["physical_sample_id"] == wire_ids
+    assert row["metadata"]["specimen"] == ["c", "b", "a", "a"]
+    assert row["result_metadata"]["classification_evidence"]["sample_ids"] == wire_ids
+
+
+def test_vote_projection_refuses_mismatched_entry_identities(project_predictions):
+    with pytest.raises(ValueError, match="identit"):
+        project_predictions(sample_indices=[0, 1, 2, 99])
+
+
+@pytest.mark.parametrize("fold_id", ["avg", "w_avg"])
+def test_ensemble_projection_keeps_the_native_subset_in_order(project_predictions, fold_id):
+    predictions = project_predictions((3, 1), fold_id=fold_id)
+    (row,) = predictions.iter_entries(fold_id=fold_id)
+
+    assert row["sample_indices"] == [3, 1]
+    np.testing.assert_array_equal(row["y_true"], [7, 3])
+    np.testing.assert_allclose(row["y_proba"][:, 1], [0.4, 0.2])
+    assert row["metadata"]["specimen"] == ["c", "a"]
+    assert row["result_metadata"]["classification_evidence"]["sample_ids"] == ["heldout-d", "heldout-b"]
 
 
 @pytest.mark.parametrize("consumer", ["display", "csv"])
