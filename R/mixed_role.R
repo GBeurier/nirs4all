@@ -20,6 +20,49 @@
   do.call(rbind, rows)
 }
 
+# Check only the logical descriptor. Core admits the inherited descriptor and
+# immutable backing; R forwards the original JSON string without re-encoding it.
+.nirs4all_mixed_lease <- function(value, source_id, ids, axis) {
+  text <- function(x) is.character(x) && length(x) == 1L &&
+    is.null(dim(x)) && !is.na(x)
+  number <- function(x) is.numeric(x) && length(x) == 1L &&
+    is.null(dim(x)) && is.finite(x)
+  .nirs4all_role_require(text(value), "x_lease must be one opaque JSON string")
+  lease <- tryCatch(jsonlite::parse_json(value, simplifyVector = FALSE),
+                    error = function(e) NULL)
+  lease <- .nirs4all_role_map(lease, "x_lease JSON descriptor", TRUE)
+  .nirs4all_role_require(setequal(names(lease), c("profile", "fd", "device",
+    "inode", "tensor", "axis_unit", "wavelengths")) &&
+    identical(lease$profile, "sealed_memfd_v1") &&
+    identical(lease$axis_unit, "nm"), "Invalid sealed_memfd_v1 descriptor")
+  .nirs4all_role_require(number(lease$fd) && lease$fd == floor(lease$fd) &&
+    lease$fd >= 3 && lease$fd <= .Machine$integer.max &&
+    all(vapply(lease[c("device", "inode")],
+      function(x) text(x) && grepl("^[0-9]+\\z", x, perl = TRUE), logical(1))),
+    "Invalid sealed_memfd_v1 descriptor identity")
+  wavelengths <- .nirs4all_mixed_vector(lease$wavelengths, is.numeric, "Lease wavelengths")
+  .nirs4all_role_require(all(is.finite(wavelengths)) && !anyDuplicated(wavelengths) &&
+    identical(as.double(wavelengths), as.double(axis)),
+    "Lease wavelength values or order disagree with the source")
+  tensor <- .nirs4all_role_map(lease$tensor, "Lease tensor", TRUE)
+  .nirs4all_role_require(identical(tensor$tensor_id, source_id) &&
+    identical(tensor$representation_id, "signal_1d") &&
+    identical(tensor$container, "dense") && identical(tensor$dtype, "f64"),
+    "Lease tensor must be the named dense f64 signal source")
+  shape <- .nirs4all_mixed_vector(tensor$shape, is.numeric, "Lease shape")
+  observations <- .nirs4all_mixed_vector(tensor$observation_ids, is.character, "Lease observations")
+  bytes <- as.double(length(ids)) * length(axis) * 8
+  .nirs4all_role_require(identical(observations, ids) &&
+    identical(as.double(shape), as.double(c(length(ids), length(axis)))),
+    "Lease shape or ordered observation IDs disagree with the source")
+  .nirs4all_role_require(number(tensor$data_bytes) && tensor$data_bytes == bytes &&
+    text(tensor$tensor_fingerprint) &&
+    grepl("^[0-9a-f]{64}\\z", tensor$tensor_fingerprint, perl = TRUE),
+    "Lease tensor byte counts or fingerprint are invalid")
+  list(profile = lease$profile, payload_bytes = bytes,
+       tensor_fingerprint = tensor$tensor_fingerprint)
+}
+
 #' Prepare one numeric source for a trusted mixed-language DAG host
 #' @export
 nirs4all_prepare_mixed_role <- function(payload, workdir, phase) {
@@ -31,8 +74,11 @@ nirs4all_prepare_mixed_role <- function(payload, workdir, phase) {
   if (inherits(payload, "connection"))
     payload <- jsonlite::fromJSON(payload, simplifyVector = FALSE, bigint_as_char = TRUE)
   payload <- .nirs4all_role_map(payload, "Mixed role payload", TRUE)
+  leased <- "x_lease" %in% names(payload)
+  .nirs4all_role_require(!leased || (!fit && !"x" %in% names(payload)),
+    "x_lease requires replay and is mutually exclusive with x")
   fields <- c("signed", "trusted", "operators", "source_id", "sample_ids",
-              "x", "wavelengths", "target_names", if (fit) "targets")
+              if (leased) "x_lease" else "x", "wavelengths", "target_names", if (fit) "targets")
   .nirs4all_role_require(setequal(names(payload), fields),
     "Expected one mixed numeric source and targets only during training")
   source_id <- payload[["source_id"]]
@@ -43,8 +89,10 @@ nirs4all_prepare_mixed_role <- function(payload, workdir, phase) {
   axis <- .nirs4all_mixed_vector(payload[["wavelengths"]], is.numeric, "Wavelengths")
   .nirs4all_role_require(all(is.finite(axis)) && !anyDuplicated(axis),
     "Wavelengths must be finite and unique")
-  source <- list(X = .nirs4all_mixed_rows(payload[["x"]], length(axis), "Source"),
-    sample_ids = ids, wavelengths = axis, feature_names = sprintf("wavelength:%.17g", axis))
+  source <- list(sample_ids = ids, wavelengths = axis,
+                 feature_names = sprintf("wavelength:%.17g", axis))
+  if (leased) source["x_lease"] <- list(payload[["x_lease"]]) else
+    source$X <- .nirs4all_mixed_rows(payload[["x"]], length(axis), "Source")
   targets <- NULL
   if (fit) {
     targets <- .nirs4all_role_map(payload[["targets"]], "Training targets", TRUE)

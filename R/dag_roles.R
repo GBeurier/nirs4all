@@ -215,12 +215,30 @@ nirs4all_dag_role_adapter <- function(sources, operators, controller_manifest,
     "allow_fit must be TRUE or FALSE")
   target_names <- .nirs4all_role_ids(target_names, "Target names")
   sources <- .nirs4all_role_map(sources, "Sources", TRUE)
-  sources <- lapply(sources, function(source) {
+  leased <- any(vapply(sources, function(source) "x_lease" %in% names(source), logical(1)))
+  .nirs4all_role_require(!leased || (length(sources) == 1L && !allow_fit &&
+    is.null(targets) && is.null(classification) && !length(fit_inputs)),
+    "x_lease requires one dense regression source for replay without fit inputs")
+  for (source_id in names(sources)) {
+    source <- sources[[source_id]]
     source <- .nirs4all_role_map(source, "Numeric source", TRUE)
+    ids <- .nirs4all_role_ids(source$sample_ids, "Source sample IDs")
+    if (leased) {
+      .nirs4all_role_require(all(names(source) %in% c("x_lease", "sample_ids",
+        "feature_names", "wavelengths")), "x_lease prohibits X, masks and feature groups")
+      axis <- .nirs4all_mixed_vector(source[["wavelengths"]], is.numeric, "Source wavelengths")
+      features <- sprintf("wavelength:%.17g", axis)
+      .nirs4all_role_require(is.null(source[["feature_names"]]) ||
+        identical(.nirs4all_role_ids(source[["feature_names"]], "Source feature names"), features),
+        "Lease feature names must match the ordered wavelengths")
+      transport <- .nirs4all_mixed_lease(source[["x_lease"]], source_id, ids, axis)
+      sources[[source_id]] <- list(x_lease = as.character(source[["x_lease"]]),
+        sample_ids = ids, feature_names = features, wavelengths = axis, transport = transport)
+      next
+    }
     .nirs4all_role_require(
       all(names(source) %in% c("X", "sample_ids", "feature_names", "wavelengths",
         "feature_groups")), "Invalid named numeric source")
-    ids <- .nirs4all_role_ids(source$sample_ids, "Source sample IDs")
     X <- .nirs4all_role_matrix(source$X, ids, "Source X")
     if (!is.null(rownames(X))) .nirs4all_role_require(identical(rownames(X), ids),
       "Source row names disagree with sample IDs")
@@ -240,9 +258,9 @@ nirs4all_dag_role_adapter <- function(sources, operators, controller_manifest,
       .nirs4all_role_require(is.null(value) ||
         (is.numeric(value) && is.null(dim(value)) && length(value) == ncol(X)),
         "Source wavelengths and feature_groups must have one numeric value per column")
-    list(X = X, sample_ids = ids, feature_names = features, wavelengths = wavelengths,
-      feature_groups = source[["feature_groups"]])
-  })
+    sources[[source_id]] <- list(X = X, sample_ids = ids,
+      feature_names = features, wavelengths = wavelengths, feature_groups = source[["feature_groups"]])
+  }
   fit_inputs <- .nirs4all_role_map(fit_inputs, "Methods fit inputs")
   .nirs4all_role_require(all(names(fit_inputs) %in% c("groups", "fold_ids",
     "sample_weight", "external_parameter", "X_target")), "Unknown Methods fit input")
@@ -313,14 +331,19 @@ nirs4all_dag_role_adapter <- function(sources, operators, controller_manifest,
     !is.na(workdir) && nzchar(workdir), "workdir must be a nonempty directory path")
   .nirs4all_role_require(!dir.exists(workdir) ||
     !length(list.files(workdir, all.files = TRUE, no.. = TRUE)), "workdir must be empty")
-  if (!dir.exists(workdir)) dir.create(workdir, recursive = TRUE)
+  if (!dir.exists(workdir)) dir.create(workdir, recursive = TRUE,
+                                      mode = if (leased) "0700" else "0777")
   workdir <- normalizePath(workdir, mustWork = TRUE)
+  if (leased)
+    .nirs4all_role_require(Sys.chmod(workdir, "0700"), "Cannot secure the lease workdir")
   config <- list(sources = sources, targets = targets, target_names = target_names,
     operators = operators, manifest = controller_manifest, trusted_manifest = trusted_manifest,
     allow_fit = allow_fit, audit_path = file.path(workdir, "lifecycle.jsonl"),
     classification = classification, fit_inputs = fit_inputs)
   config_path <- file.path(workdir, "config.rds")
   saveRDS(config, config_path)
+  if (leased)
+    .nirs4all_role_require(Sys.chmod(config_path, "0600"), "Cannot secure the lease config")
   source <- system.file("adapters", "nirs4all_role_adapter.R", package = "nirs4all", mustWork = TRUE)
   adapter <- file.path(workdir, "run-r-role-adapter")
   .nirs4all_write_adapter(adapter, source, c(NIRS4ALL_DAG_ROLE_CONFIG = config_path))
@@ -338,6 +361,7 @@ nirs4all_dag_role_adapter <- function(sources, operators, controller_manifest,
   next_handle <- 0L
   closed <- FALSE
   classification <- config$classification
+  leased <- length(config$sources) == 1L && !is.null(config$sources[[1L]][["x_lease"]])
   audit <- function(operation, node = NULL, ids = NULL, extra = list()) {
     json <- jsonlite::toJSON(c(list(operation = operation, node_id = node,
       sample_ids = as.list(ids)), extra), auto_unbox = TRUE, null = "null")
@@ -407,6 +431,52 @@ nirs4all_dag_role_adapter <- function(sources, operators, controller_manifest,
         feature_names = paste0(.nirs4all_role_namespace(key), "/", source$feature_names[columns]))
     })
     join(Filter(Negate(is.null), blocks))
+  }
+  leased_features <- function(task) {
+    views <- .nirs4all_role_map(task$data_views, "Lease prediction view", TRUE)
+    .nirs4all_role_require(length(views) == 1L && !length(task$prediction_inputs),
+      "Lease replay requires one direct prediction view without joins")
+    view <- .nirs4all_role_map(views[[1L]], "Lease prediction view", TRUE)
+    allowed <- c("partition", "sample_ids", "source_ids", "columns", "include_augmented",
+                 "include_excluded", "fold_id", "branch_view", "extra")
+    .nirs4all_role_require(all(names(view) %in% allowed) &&
+      identical(view$partition, "predict") && identical(view$include_augmented, FALSE) &&
+      is.logical(view$include_excluded) && length(view$include_excluded) == 1L &&
+      !is.na(view$include_excluded) &&
+      is.null(view[["columns"]]) && is.null(view[["fold_id"]]) &&
+      is.null(view[["branch_view"]]),
+      "Lease replay prohibits slicing, augmentation, masks or branch views")
+    source_id <- .nirs4all_mixed_vector(view[["source_ids"]], is.character, "Lease view source IDs")
+    .nirs4all_role_require(identical(source_id, names(config$sources)),
+      "Lease prediction source ID disagrees with the source")
+    extra <- view[["extra"]]
+    if (!is.null(extra)) {
+      extra <- .nirs4all_role_map(extra, "Lease view metadata")
+      .nirs4all_role_require(all(names(extra) %in% c("feature_set_id", "source_index")),
+        "Lease replay prohibits masks and extra view controls")
+      if ("feature_set_id" %in% names(extra))
+        .nirs4all_role_require(length(.nirs4all_role_ids(extra[["feature_set_id"]],
+          "Lease feature set ID")) == 1L, "Lease view requires one feature set ID")
+      if ("source_index" %in% names(extra)) {
+        indices <- .nirs4all_role_map(extra[["source_index"]], "Lease source index")
+        .nirs4all_role_require(identical(names(indices), source_id),
+          "Lease prediction source index disagrees with the source")
+        index <- indices[[1L]]
+        .nirs4all_role_require(is.numeric(index) && length(index) == 1L &&
+          is.finite(index) && index >= 0 && index == floor(index), "Invalid lease source index")
+      }
+    }
+    source <- config$sources[[1L]]
+    .nirs4all_role_require(!is.null(view[["sample_ids"]]),
+      "Lease prediction requires explicit sample IDs")
+    ids <- .nirs4all_mixed_vector(view[["sample_ids"]], is.character, "Lease view sample IDs")
+    prediction_order <- match(ids, source$sample_ids)
+    .nirs4all_role_require(length(ids) == length(source$sample_ids) &&
+      !anyDuplicated(ids) && !anyNA(prediction_order),
+      "Lease prediction requires a complete unique permutation of the source sample IDs")
+    list(sample_ids = source$sample_ids, x_lease = source$x_lease, transport = source$transport,
+         prediction_order = prediction_order,
+         feature_names = paste0(.nirs4all_role_namespace(names(views)), "/", source$feature_names))
   }
   predictions <- function(task, stream) {
     inputs <- .nirs4all_role_map(task$prediction_inputs, "Native prediction inputs")
@@ -490,6 +560,32 @@ nirs4all_dag_role_adapter <- function(sources, operators, controller_manifest,
     base <- list(producer_node = node$node_id, partition = partition,
       fold_id = task$fold_id, sample_ids = as.list(block$sample_ids))
     ports <- classification$prediction_ports
+    if (!is.null(block[["x_lease"]])) {
+      prediction <- nirs4all_role_operation(list(fitted = model, x_lease = block$x_lease,
+        sample_ids = as.list(block$sample_ids), feature_names = as.list(block$feature_names)), "apply")
+      receipt <- prediction[["transport"]]
+      .nirs4all_role_require(is.list(receipt) &&
+        identical(receipt[["profile"]], block$transport$profile) &&
+        .nirs4all_role_equal(receipt[["payload_bytes"]], block$transport$payload_bytes) &&
+        .nirs4all_role_equal(receipt[["copied_bytes"]], 0) &&
+        identical(receipt[["tensor_fingerprint"]], block$transport$tensor_fingerprint),
+        "Methods apply did not return the expected sealed_memfd_v1 transport receipt")
+      values <- prediction[["values"]]
+      .nirs4all_role_require(is.list(values) && is.null(names(values)) &&
+        length(values) == length(block$sample_ids) &&
+        all(vapply(values, function(row) is.list(row) && is.null(names(row)) &&
+          length(row) == length(config$target_names) &&
+          all(vapply(row, function(value)
+            is.numeric(value) && length(value) == 1L && is.finite(value), logical(1))),
+          logical(1))), "Methods lease predictions must be finite rows of the target width")
+      if (!is.null(block$prediction_order)) {
+        base$sample_ids <- base$sample_ids[block$prediction_order]
+        values <- values[block$prediction_order]
+      }
+      transport <- receipt[c("profile", "payload_bytes", "copied_bytes", "tensor_fingerprint")]
+      return(list(blocks = list(c(base, list(values = values,
+        target_names = as.list(config$target_names)))), transport = transport))
+    }
     prediction <- nirs4all_role_operation(list(fitted = model, x = unname(block$X),
       feature_names = as.list(block$feature_names), probabilities = "probabilities" %in% ports,
       decision_scores = "decision_scores" %in% ports), "apply")
@@ -507,7 +603,7 @@ nirs4all_dag_role_adapter <- function(sources, operators, controller_manifest,
     } else {
       blocks <- class_blocks(block, prediction, base)
     }
-    blocks
+    list(blocks = blocks, transport = NULL)
   }
   truth_block <- function(ids) list(level = "sample",
     unit_ids = lapply(ids, function(id) list(level = "sample", id = id)),
@@ -517,10 +613,10 @@ nirs4all_dag_role_adapter <- function(sources, operators, controller_manifest,
     node <- task$node_plan
     cv <- identical(task$phase, "FIT_CV")
     partition <- if (cv) "validation" else if (identical(block$partition, "test")) "test" else "final"
-    blocks <- score_block(task, block, model, partition, fit_ids)
+    scored <- score_block(task, block, model, partition, fit_ids)
     out <- list(node_id = node$node_id, outputs = .nirs4all_role_empty(),
       artifacts = refs, artifact_handles = handles,
-      predictions = blocks,
+      predictions = scored$blocks,
       lineage = list(record_id = paste("lineage:methods-r", task$run_id, node$node_id, task$phase,
           if (is.null(task$variant_id)) "base" else task$variant_id,
           if (is.null(task$fold_id)) "full" else task$fold_id, sep = ":"),
@@ -535,10 +631,11 @@ nirs4all_dag_role_adapter <- function(sources, operators, controller_manifest,
     if (cv || (identical(task$phase, "REFIT") && is.null(classification)))
       out$regression_targets <- list(truth_block(block$sample_ids))
     if (!is.null(external)) {
-      out$predictions <- c(out$predictions, score_block(task, external, model, "test"))
+      out$predictions <- c(out$predictions, score_block(task, external, model, "test")$blocks)
       out$regression_targets <- c(out$regression_targets, list(truth_block(external$sample_ids)))
     }
-    audit(task$phase, node$node_id, block$sample_ids)
+    audit(task$phase, node$node_id, block$sample_ids,
+      if (is.null(scored$transport)) list() else list(transport = scored$transport))
     out
   }
   hash <- function(bytes) digest::digest(bytes, algo = "sha256", serialize = FALSE)
@@ -648,6 +745,8 @@ nirs4all_dag_role_adapter <- function(sources, operators, controller_manifest,
       identical(node$controller_version, .nirs4all_role_version) &&
       node$node_id %in% names(config$operators), "Methods R current controller or node mismatch")
     .nirs4all_role_require(task$phase %in% c("FIT_CV", "REFIT", "PREDICT"), "Unsupported Methods phase")
+    .nirs4all_role_require(!leased || identical(task$phase, "PREDICT"),
+      "Lease replay permits only PREDICT")
     influence <- task$fit_influence
     .nirs4all_role_require(!length(task$data_view_receipts) && !length(task$required_loss_attestations) &&
       is.null(task$residual_targets) && (!length(influence) ||
@@ -673,7 +772,11 @@ nirs4all_dag_role_adapter <- function(sources, operators, controller_manifest,
         identical(input$node_id, node$node_id) && identical(input$controller_id, controller_id) &&
         .nirs4all_role_equal(input$artifact, entry$artifact) &&
         .nirs4all_role_equal(entry$steps, expected_steps), "PREDICT model binding or current recipe mismatch")
-      block <- if (meta) predictions(task, "predict") else features(task, "predict")
+      block <- if (meta) {
+        .nirs4all_role_require(!leased || !length(task$data_views),
+          "Lease replay requires prediction-only meta inputs without joins")
+        predictions(task, "predict")
+      } else if (leased) leased_features(task) else features(task, "predict")
       .nirs4all_role_require(identical(entry$feature_names, block$feature_names),
         "Portable Methods feature order disagrees with current resolved inputs")
       return(result(task, block, entry$model))

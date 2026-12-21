@@ -39,6 +39,18 @@ vector for one response or a matrix with one column per target. The DAG
 selects training and evaluation rows by ID. For replay omit \code{targets}
 entirely. Only training enables fitting.
 
+For point regression replay on little-endian Linux, the host may send
+\code{x_lease} (one opaque \code{sealed_memfd_v1} descriptor string from
+Core) in place of \code{x}. Preserve the inherited file descriptor through
+preparation, worker launch and Core invocation. All participants must be
+approved to read the entire prediction cohort. Supply a complete dense
+float64 signal with wavelengths in nm. The worker checks the source ID,
+ordered physical sample IDs and wavelength axis. Core verifies the sealed
+buffer and passes it directly to Methods. A prediction request must name
+each sample exactly once. Only the predictions are reordered. The lease
+cannot be used for fitting or for combining a direct view with prediction
+inputs. A downstream meta-model reads only incoming predictions.
+
 An installed host can pass a JSON request over standard input to
 \code{Rscript --vanilla} using the expression below and two trailing
 arguments, the private parent directory and the phase. The generated
