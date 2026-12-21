@@ -22,9 +22,12 @@ for (method in qualified) {
   fitted <- nirs4all_fit(pipeline, X, y)
   predicted <- predict(fitted, held)
   bytes <- nirs4all_export_native_model(fitted)
+  reference <- n4m::n4m_affine_fit(method, X, y, 2L, params)
   restored <- nirs4all_import_native_model(bytes, pipeline, colnames(X))
   stopifnot(length(predicted) == nrow(held),
     all(is.finite(predicted)), is.raw(bytes), length(bytes) > 0L,
+    identical(unname(predicted), unname(predict(reference, held))),
+    identical(bytes, n4m::n4m_affine_model_export(reference)),
     max(abs(predicted - predict(restored, held))) < 1e-10)
 }
 message("all 16 qualified n4m controllers predict via portable native N4MM")

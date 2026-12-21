@@ -1,14 +1,11 @@
 #' Native n4m linear-method controller
 #'
-#' Exposes MethodResult regressors whose fitted coefficients provide an
-#' affine prediction on new X. Most use
-#' `(X - x_mean) %*% coefficients + y_mean`; MB-PLS instead returns
-#' original-scale coefficients and an explicit intercept. Other n4m methods
-#' may need algorithm-specific prediction state and are deliberately excluded.
-#' MethodResult coefficients are wrapped as an affine N4MM predictor when
-#' serialized. The native bytes attest predictions, not the fitting algorithm.
+#' Fits a Methods affine regressor through `n4m::n4m_affine_fit()`.
+#' Methods supplies the fitted predictor used for held-out prediction and
+#' N4MM export.
 #'
-#' @param method Supported native regression method.
+#' @param method Native regression method from
+#'   `n4m::n4m_affine_supported_methods()`.
 #' @param n_components Positive component count; ignored by ridge's solver.
 #' @param params Named method-specific parameter list. N-PLS requires
 #'   positive `mode_j` and `mode_k` whose product equals the fitted feature
@@ -37,7 +34,7 @@ nirs4all_n4m_method <- function(method, n_components = 2L, params = list()) {
     di_pls = c("X_target", "di_lambda"),
     group_sparse_pls = c("group_assignment", "keep_groups", "mode", "scale", "max_iter", "tol"))
   if (!is.character(method) || length(method) != 1L || is.na(method) ||
-      !(method %in% names(allowed)))
+      !(method %in% n4m::n4m_affine_supported_methods()))
     stop("unsupported n4m linear method", call. = FALSE)
   if (!is.numeric(n_components) || length(n_components) != 1L ||
       !is.finite(n_components) || n_components < 1L ||
@@ -177,40 +174,12 @@ nirs4all_n4m_method <- function(method, n_components = 2L, params = list()) {
           !identical(names(params$group_assignment), colnames(X)))
         stop("group_assignment feature names or order differ from transformed X",
              call. = FALSE)
-      affine_api <- c("n4m_affine_supported_methods", "n4m_affine_fit")
-      use_affine_api <- all(affine_api %in% getNamespaceExports("n4m")) &&
-        method %in% getExportedValue("n4m",
-          "n4m_affine_supported_methods")()
-      if (use_affine_api) {
-        fitted <- getExportedValue("n4m", "n4m_affine_fit")(
-          method, X, y, as.integer(n_components), params)
-        return(list(coefficients = fitted$coefficients,
-          x_mean = fitted$x_mean, y_mean = fitted$y_mean,
-          intercept = fitted$intercept,
-          source_training_samples = nrow(X),
-          native_model = fitted$native_model))
-      }
-      result <- n4m::n4m_method(method, X, y, as.integer(n_components),
-                                params = params)
-      coefficients <- as.matrix(result$coefficients)
-      direct_intercept <- identical(method, "mb_pls")
-      x_mean <- if (direct_intercept) NULL else as.numeric(result$x_mean)
-      y_mean <- if (direct_intercept) NULL else as.numeric(result$y_mean)
-      intercept <- if (direct_intercept) as.numeric(result$intercept) else
-        as.numeric(y_mean - drop(x_mean %*% coefficients))
-      if (!is.numeric(coefficients) || !identical(dim(coefficients), c(ncol(X), 1L)) ||
-          (!direct_intercept && (length(x_mean) != ncol(X) ||
-           length(y_mean) != 1L || any(!is.finite(x_mean)) ||
-           any(!is.finite(y_mean)))) || length(intercept) != 1L ||
-          any(!is.finite(coefficients)) || any(!is.finite(intercept)))
-        stop("n4m method returned an unsupported regression model", call. = FALSE)
-      native_model <- n4m::n4m_model_import_linear_predictor(
-        coefficients, intercept, nrow(X))
-      state <- list(coefficients = coefficients, x_mean = x_mean,
-        y_mean = y_mean, source_training_samples = nrow(X),
-        native_model = native_model)
-      if (direct_intercept) state$intercept <- intercept
-      state
+      fitted <- n4m::n4m_affine_fit(method, X, y, as.integer(n_components), params)
+      list(coefficients = fitted$coefficients,
+           x_mean = fitted$x_mean, y_mean = fitted$y_mean,
+           intercept = fitted$intercept,
+           source_training_samples = fitted$source_training_samples,
+           native_model = fitted$native_model)
     },
     predict = function(state, X) {
       if (is.null(state$native_model))
