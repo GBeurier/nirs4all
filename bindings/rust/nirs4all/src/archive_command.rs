@@ -26,10 +26,9 @@ use crate::n4a_owner_native::{
 };
 use crate::n4a_owner_portable::n4a_container_view;
 use crate::{
-    predict_methods_archive_v2_matrix, preflight_methods_archive_v2_library,
-    replay_methods_archive_v2_loaded_json, replay_methods_archive_v3_loaded_json,
-    run_dense_regression_workflow, DenseRegressionPreprocessing, DenseRegressionWorkflowRequest,
-    MethodsArchiveMatrixPredictRequest, MethodsArchiveReplayJsonRequest,
+    preflight_methods_archive_v2_library, replay_methods_archive_v2_loaded_json,
+    replay_methods_archive_v3_loaded_json, run_dense_regression_workflow,
+    DenseRegressionPreprocessing, DenseRegressionWorkflowRequest, MethodsArchiveReplayJsonRequest,
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -1563,38 +1562,21 @@ fn workflow_predict(values: &BTreeMap<String, OsString>, conformal: bool) -> Res
             BTreeMap::new(),
         )
     };
-    let package = archive.predictor_package()?.clone();
-    let [binding] = package.output_bindings.as_slice() else {
-        return Err("workflow matrix prediction requires exactly one output binding".into());
-    };
-    let library = std::fs::canonicalize(Path::new(required(values, "methods-library")?))?;
-    let mut source = File::open(&library)?.take(64 * 1024 * 1024 + 1);
-    let mut bytes = Vec::new();
-    source.read_to_end(&mut bytes)?;
-    if bytes.len() > 64 * 1024 * 1024 {
-        return Err("Methods library exceeds the native identity budget".into());
-    }
-    let actual = format!("{:x}", Sha256::digest(bytes));
     let hash = values
         .get("methods-library-sha256")
         .map(|value| value.to_str().ok_or("Methods hash must be UTF-8"))
-        .transpose()?
-        .unwrap_or(&actual)
-        .to_owned();
-    let run_id = text_option(values, "run-id")?;
-    let request = MethodsArchiveMatrixPredictRequest {
-        sample_ids: input.sample_ids,
-        x: input.x,
-        expected_target_names: binding.target_names.clone(),
-        methods_library_path: library,
-        methods_library_sha256: hash,
-        request_id: format!("predict:{run_id}"),
-        outcome_id: format!("outcome:{run_id}"),
-        run_id: dag_ml_core::RunId::new(run_id)?,
-        warnings: Vec::new(),
+        .transpose()?;
+    let request = crate::native_methods_replay::matrix_request(
+        &archive,
+        input.sample_ids,
+        input.x,
+        Path::new(required(values, "methods-library")?),
+        hash,
+        text_option(values, "run-id")?,
         diagnostics,
-    };
+    )?;
     if conformal {
+        let package = archive.predictor_package()?;
         if package.execution_bundle.native_hpo_resume_state.is_some() {
             let presentation = crate::native_methods_replay::predict_tuning_archive_v2_calibrated(
                 &archive, request,
@@ -1605,11 +1587,7 @@ fn workflow_predict(values: &BTreeMap<String, OsString>, conformal: bool) -> Res
             crate::predict_methods_archive_v2_matrix_conformal_presentation_v2(&archive, request)?;
         return emit_json(values, &serde_json::to_value(presentation)?);
     }
-    let predicted = if package.execution_bundle.native_hpo_resume_state.is_some() {
-        crate::predict_tuning_archive_v2_matrix(&archive, request)?
-    } else {
-        predict_methods_archive_v2_matrix(&archive, request)?
-    };
+    let predicted = crate::native_methods_replay::replay_matrix(&archive, request)?;
     emit_json(values, &serde_json::to_value(predicted)?)
 }
 

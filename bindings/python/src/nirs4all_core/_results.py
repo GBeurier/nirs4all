@@ -318,6 +318,7 @@ def open_workspace_experiment(
     run_id: str,
     *,
     expected_revision: int | None = None,
+    expected_workspace_id: str | None = None,
     cli: str | Path | None = None,
 ) -> Experiment:
     """Read the exact view of a closed experiment in a live Core workspace.
@@ -328,7 +329,11 @@ def open_workspace_experiment(
     """
     from ._native_workspace import native_workspace
 
-    fields = {} if expected_revision is None else {"expected_revision": expected_revision}
+    fields: dict[str, Any] = {}
+    if expected_revision is not None:
+        fields["expected_revision"] = expected_revision
+    if expected_workspace_id is not None:
+        fields["expected_workspace_id"] = expected_workspace_id
     receipt = native_workspace(path, "query", run_id=run_id, read_only=True, cli=cli, **fields)
     view = receipt["result"]
     if not isinstance(view, dict) or set(view) != {"manifest", "score_set", "predictions"}:

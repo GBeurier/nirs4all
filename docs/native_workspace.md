@@ -96,9 +96,10 @@ const exact = receipt.toNativeJSON();
 Set `cli` in the options to select a local Core executable. Pass
 `methodsLibrary` explicitly when predicting. A browser can open the members
 of a closed experiment extracted by `export_run` with `openExperiment`,
-or a legacy SDK snapshot with `openWorkspace`. These WASM readers do not
-open a live native catalog. They validate the supplied projection, and
-only an explicit prediction call uses Methods.
+or the index and members of a native `.n4w` snapshot with `openWorkspace`.
+The WASM readers validate the supplied projection and do not open a
+live SQLite catalog. An explicit prediction call uses Methods. See
+[workspace and browser transport](WORKSPACE_BROWSER_TRANSPORT.md).
 
 ## Discover workspace operations
 
@@ -128,13 +129,13 @@ does not establish rollback. List the catalog before deciding whether to retry.
 
 | Operation | Fields and semantics |
 | --- | --- |
-| create | `project_id`. Requires an absent directory under an existing parent. Starts at revision zero. |
+| create | `project_id`. Starts at revision zero. By default, requires a new directory under an existing parent. Set `allow_existing_directory=true` to initialize a directory allocated by the host. Core reserves `objects/` and `catalog.sqlite` without replacing either name and leaves unrelated files alone. |
 | register_dataset | `dataset_id`, `artifact` and optional boolean `retain`. Read an IO public dataset JSON file. By default only the IO content fingerprint is registered. |
 | verify_dataset | `dataset_id` and `artifact`. Match a supplied dataset to a registered identity, including after relocation. |
 | export_dataset | `dataset_id` and `destination`. Extract an explicitly retained original into a new file. |
 | save_recipe | `recipe_id`, `pipeline`, `source_policies`. Save an immutable typed draft. A new revision needs a new ID. Scientific admission happens in the native run. |
 | append | `run_id`, `recipe_id`, local `artifact` path and optional `dataset_id`. Core checks the package, DAG outcomes, ordered per-target run IDs and recipe. The original bytes are copied by SHA-256. |
-| import_experiment | `artifact`, a closed experiment directory. Core validates the DAG results and optional model before retaining the original members. The SDK bridge can supply a `snapshot_origin` mapping. |
+| import_experiment | `artifact`, a closed experiment directory. Core validates the DAG results and optional model before retaining the original members. |
 | import_host_experiment | `artifact`, `workspace_id` and the current `expected_revision`. Publish a closed experiment and its opaque host REFIT in one revision. |
 | import_training | `outcome`, `package` and `requirements`, optional `workspace_id`, `inventories`, `binding` and `training_request`. Retain a linked DAG training outcome and predictor package under the run ID supplied by DAG. |
 | runtime_inventory | `installation`. Measure host-supplied local components without launching them. |
@@ -148,17 +149,20 @@ does not establish rollback. List the catalog before deciding whether to retry.
 | append_prediction | `prediction_id` and `prediction`, optional `bounds` and `annotation`. Retain an immutable standalone regression result and return its catalog summary. |
 | read_prediction | `prediction_id`. Verify and return a standalone result with its derived intervals and optional annotation. |
 | read_predictions | Optional `prediction_id`. Return all matching standalone results in publication order from one revision. A missing ID gives an empty array. A damaged selected object fails the read. |
-| append_record | `profile`, `record_id`, `fingerprint` and `payload_json`. Store a host result and return its catalog summary. |
+| append_record | `profile`, `record_id`, `fingerprint`, `payload_json` and optional `references`. Store a host result and return its catalog summary. |
 | read_record | `profile` and `record_id`. Verify and return the four original fields. An absent pair returns JSON null. |
 | read_records | `profile`, optional nonnegative `offset` and `limit`. Verify and return that profile's records, newest first, from one revision. No match gives an empty array. A damaged selected object fails the read. |
 | register | `artifact_id`, `controller`, `requirements`. Record an unavailable external prediction dependency. Each node has a unique `node`, a `runtime` identifier and a lowercase `lock_sha256` reference. Optionally retain opaque state as described below. |
 | verify_objects | Check the SHA-256 of every referenced object at one revision. Return `object_count` and `total_bytes` by distinct digest. |
 | remove_run | Retire one `run_id` from the specified `workspace_id`. Requires the current `expected_revision`. |
 | backup | `destination`. Copy the committed revision to a new directory outside the project. |
+| pack | `destination`. Export a pinned committed revision as a stored `.n4w` ZIP outside the source workspace. Returns the archive SHA-256. |
+| unpack | `archive`. Verify and publish a native `.n4w` archive at the absent directory named by `--workspace`. |
 | export_run | `run_id`, `destination`. Extract the unchanged multimodal JSON or DAG predictor package to a new file, or the experiment to a new directory. Returns the run reference. |
 | export_training | `run_id`, `destination`. Export one imported DAG training pair, its score set and its retained receipt to a new directory. Returns the receipt. |
 | export_state | `artifact_id`, `destination`. Extract verified opaque bytes into a new file outside the project. |
 | predict | `artifact_id` (the native run ID or external identifier), `prediction_id`, target-free `dataset`. External dependencies refuse with `unavailable_controller` before dispatch. Native replay requires explicit local `--methods-library` and passes through the usual native validator. |
+| predict_matrix | `run_id`, numeric `x` rows and ordered `sample_ids`. Read-only replay for a closed experiment with retained portable Methods state. Requires local `--methods-library`. Returns ordered `y_pred` rows, `shape`, `sample_ids`, `intervals`, `metadata`, and `model_name`. |
 
 All catalog entry IDs share one namespace. Use ASCII letters, digits,
 period, underscore, colon and hyphen. Repeating an identical write returns
@@ -221,6 +225,27 @@ fingerprint and must verify it when interpreting a result. Core checks
 the stored bytes and identity and treats all payload fields as inert.
 It never interprets a label as run membership or executes a stored path.
 Use `verify_objects` and `backup` as for other retained objects.
+
+To link a host result to a run or another record, supply a `references`
+array. Each entry must resolve to the declared digest in the transaction
+that publishes the result. A run reference can select either member of a
+complementary experiment pair. A record reference uses the envelope hash
+from the catalog, including the original spelling of `payload_json`.
+
+```python
+references = [
+    dict(kind="run", run_id=run["run_id"], sha256=run["sha256"]),
+    dict(kind="record", profile=note["profile"], record_id=note["record_id"],
+         sha256=note["sha256"]),
+]
+```
+
+`import_experiment` and `import_host_experiment` also accept one complete
+record in `companion`. Its references must include the imported run and the
+SHA-256 of its `experiment.json`. Core publishes both entries in a single
+transaction and returns the companion summary and its revision. Failure to
+resolve any reference leaves neither new entry visible. Without a companion
+the result is null and the revision identifies the run entry.
 
 Use Core 0.11 or later for a project containing host records. Core 0.10
 refuses `list` and `backup` with `unsupported_entry` when it encounters a
@@ -334,23 +359,25 @@ refuses export with `dataset_not_retained`. The catalog does not locate
 files or authorize training. A successful `verify_dataset` checks the
 supplied bytes at the time of the request.
 
-### Require a catalog revision
+### Pin the workspace identity and revision
 
-To act on the history you inspected, take `revision` from `list` and pass
-it as the optional top-level `expected_revision` on the same workspace.
-Use a nonnegative integer. Omit the field for unconditional access where allowed. A
-JSON null is invalid. `create` rejects a precondition with
-`revision_not_applicable` because it creates a project.
+To act on the history you inspected, take `workspace_id` and `revision`
+from `list`. Pass them as top-level `expected_workspace_id` and
+`expected_revision` on the same workspace path. Use a nonnegative,
+exactly representable revision integer. JSON null is invalid for either
+precondition. `create` and `unpack` require an absent project and reject
+preconditions.
 
 ```json
-{"schema":"nirs4all.native-workspace.v1","expected_revision":2,"operation":{"name":"query","run_id":"batch.1"}}
+{"schema":"nirs4all.native-workspace.v1","expected_workspace_id":"b7f829094328c103268b8b4577a33569","expected_revision":2,"read_only":true,"operation":{"name":"query","run_id":"batch.1"}}
 ```
 
-In Python pass `expected_revision=view["revision"]` to `native_workspace`.
-In R add `fields$expected_revision <- view$revision` to the named list.
-In Octave set `fields.expected_revision = view.revision`. The clients
-move this field to the request root. Use an exactly representable integer
-in the host language.
+The [workspace handles](workspace-session-bridge.md) send both
+preconditions on each operation. In direct R and Octave calls, set
+`expected_workspace_id` and `expected_revision` in the named fields.
+The clients move them to the request root. An identity mismatch returns
+`workspace_identity_mismatch`. Revisions are local to the directory being
+read or changed. Restored copies with divergent writes do not reconcile.
 
 Reads check their pinned snapshot before performing the operation, including
 before creating any export or backup destination. Writers validate
@@ -394,8 +421,9 @@ receipt = native_workspace("fruit", "remove_run", run_id="batch.1",
                            expected_revision=view["revision"])
 ```
 
-Core retires both retention choices of an experiment together. It refuses
-to break an SDK snapshot origin mapping. Recipes remain available.
+Core retires both retention choices of an experiment together. Recipes and
+host records remain available. Historical references retain their digests.
+Check `removed_runs` before following a reference to a retired run.
 The catalog reserves the retired ID and lists the receipt in
 `result.removed_runs`, including the original digest and removal revision.
 An identical retry with the current revision returns that receipt.
@@ -785,9 +813,10 @@ For this profile, the catalog digest covers `experiment.json`. Its
 projection, index and optional archive by digest. Query reads the verified
 projection alone, including the native manifest, score set and prediction
 rows. Dataset and task display labels remain unattested. A missing model
-is valid history. Workspace prediction returns `model_not_retained` or
-`export_experiment_for_replay`. Open a restored experiment with the
-existing host reader for supported archive actions. The directory alone
+is valid history. Use `predict_matrix` for direct, read-only replay of a
+retained Methods model. The dataset operation `predict` has a separate
+contract and returns `model_not_retained` or `export_experiment_for_replay`
+for these experiments. The directory alone
 contains no source SDK run UUID, project memberships or SDK sidecars.
 
 An experiment with and without its fitted model can share the same run
@@ -796,6 +825,10 @@ Both directories must pass normal admission. The first index stays in
 `runs`, the complementary index appears in `experiment_variants`, and
 the catalog retains both inventories through backup. A changed result
 or a second different model still returns `identity_conflict`.
+
+For `predict_matrix` and Python's `workspace.experiment(run_id)`, Core
+selects the sole retained model in a complementary pair in either import
+order. A host-owned state still requires an appropriate host runtime.
 
 If both exist, `export_run` requires `experiment_sha256` to select the
 original index explicitly. This prevents accidentally sharing fitted
@@ -898,32 +931,6 @@ missing identity or unsupported shapes refuses the entire run, even if
 the requested page would omit that block. Querying a multimodal append returns
 `unsupported_prediction_profile`. Use `query` for its masked evidence.
 
-### Preserve the source SDK run ID
-
-With the Python SDK installed, use the existing snapshot reader to validate
-the SQLite and Parquet projection. Select one run from a closed
-`nirs4all.workspace.v1` snapshot and an existing native destination.
-
-```python
-from nirs4all_core import open_workspace
-
-with open_workspace("source-snapshot") as source:
-    run_id = source.runs()[0]["native_run_id"]
-    receipt = source.copy_run_to_native(run_id, "fruit")
-origins = native_workspace("fruit", "list", read_only=True)["result"]["snapshot_origins"]
-assert receipt["result"] in origins
-```
-
-The reader supplies the SHA-256 of `workspace.json` as `snapshot_sha256`,
-the original `sdk_run_id`, native `run_id` and SHA-256 of `experiment.json`
-as `experiment_sha256`. Core verifies the native ID and experiment digest.
-The source index and SDK ID are host assertions. A direct CLI declaration
-does not attest the SDK projection. The run and mapping commit together.
-Two snapshots with different SDK IDs can refer to the same experiment.
-Reusing a source digest and SDK ID for a different run fails. A backup
-retains the mappings. Exporting one experiment omits them. Keep the
-original snapshot for all other SDK records.
-
 ## Private backup and opaque state
 
 Use `native_workspace("fruit", "verify_objects", read_only=True)` to check
@@ -948,9 +955,10 @@ SQLite copies the catalog at one committed revision. Core then releases
 the read transaction and streams only referenced immutable objects, checking
 their SHA-256 before publication. A missing or corrupt object fails the
 copy. Writers may stage or append while the backup copies objects.
-A backup is private, including retained fitted states. This operation
-does not create an exchange bundle, capture local installations, or grant
-execution rights.
+A backup directory is private, including retained fitted states. Use
+`pack` for the whole-project archive and `unpack` to restore one.
+See the [stored ZIP layout and validation](WORKSPACE_BROWSER_TRANSPORT.md).
+Manage local runtime installations and execution authorization separately.
 
 To retain an unavailable controller's original bytes, supply this optional
 `state` field to `register` alongside the requirements. Use the actual

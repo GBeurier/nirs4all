@@ -46,23 +46,24 @@ pub(super) fn select_export(db: &Connection, run_id: &str, hash: Option<&str>) -
     }
 }
 
+/// An experiment can have one results-only entry and a second closure
+/// retaining a model. Only the latter is eligible for prediction.
+pub(super) fn select_for_prediction(db: &Connection, run_id: &str) -> Result<Value> {
+    let entry = super::lookup(db, run_id, "run")?;
+    if entry["model_retained"] == false && super::is_experiment(&entry)? {
+        if let Some(other) = variant(db, run_id)? {
+            return Ok(other);
+        }
+    }
+    Ok(entry)
+}
+
 fn members(with_model: bool) -> impl Iterator<Item = String> {
     [INDEX, VIEW]
         .into_iter()
         .chain(with_model.then_some(MODEL))
         .map(String::from)
         .chain(RESULT_FILES.map(|name| format!("results/{name}")))
-}
-
-/// The snapshot reader attests the source mapping. Core verifies the selected
-/// native run and index independently before storing the association.
-#[derive(Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-pub(super) struct SnapshotOrigin {
-    snapshot_sha256: String,
-    sdk_run_id: String,
-    run_id: String,
-    experiment_sha256: String,
 }
 
 /// A host alone interprets the fitted state. Core binds its bytes to the
@@ -78,11 +79,7 @@ struct HostRefit {
 }
 
 impl HostRefit {
-    fn retain(
-        source: &Path,
-        objects: &Path,
-        verified: &crate::results::ExperimentResults,
-    ) -> Result<Self> {
+    fn read(verified: &crate::results::ExperimentResults) -> Result<Self> {
         if verified.model_archive.is_some() {
             return Err("ambiguous_experiment_model".into());
         }
@@ -105,9 +102,6 @@ impl HostRefit {
         if !is_digest(&state.sha256) {
             return Err("invalid_reference".into());
         }
-        let file = source.join(HOST_STATE);
-        regular_file(&file)?;
-        super::copy_verified(&file, &objects.join(&state.sha256), &state.sha256, true)?;
         Ok(state)
     }
 }
@@ -116,7 +110,7 @@ pub(super) fn import(
     db: &mut Connection,
     root: &Path,
     source: &Path,
-    origin: Option<SnapshotOrigin>,
+    companion: Option<super::records::Record>,
     host: bool,
     expected: Option<i64>,
 ) -> Result<(i64, Value)> {
@@ -145,21 +139,15 @@ pub(super) fn import(
     let verified = open_experiment_results(stage.path())?;
     identifier(&verified.run_id)?;
     let index_hash = digest(&index);
-    if let Some(origin) = &origin {
-        identifier(&origin.sdk_run_id)?;
-        if !is_digest(&origin.snapshot_sha256)
-            || origin.run_id != verified.run_id
-            || origin.experiment_sha256 != index_hash
-        {
-            return Err("snapshot_origin_mismatch".into());
-        }
-    }
     if host != verified.native.manifest.get("host_refit").is_some() {
         return Err("host_refit_profile_mismatch".into());
     }
     let mut inventory = json!({});
     let refit = if host {
-        let state = HostRefit::retain(source, &objects, &verified)?;
+        let state = HostRefit::read(&verified)?;
+        let file = source.join(HOST_STATE);
+        regular_file(&file)?;
+        super::copy_verified(&file, &objects.join(&state.sha256), &state.sha256, true)?;
         inventory[HOST_STATE] = json!({"sha256": state.sha256});
         Some(state)
     } else {
@@ -179,25 +167,49 @@ pub(super) fn import(
         publish_file(file, &objects.join(hash), hash, true)?;
         inventory[name] = json!({"sha256":hash});
     }
+    let companion = companion
+        .map(|record| record.stage_companion(root, &verified.run_id, &index_hash))
+        .transpose()?;
     let tx = super::publication(db, expected)?;
     // Both indexes have passed the owner reader. Admit exactly one complementary
     // retention choice, only for the same byte-identical result triple and view.
-    let with_model = verified.model_archive.is_some() || host;
-    let complementary =
-        super::lookup_optional(&tx, &verified.run_id, "run")?.is_some_and(|first| {
-            first["profile"] == PROFILE
-                && !host
-                && first.get("host_refit").is_none()
-                && first["model_retained"] == !with_model
-                && members(false)
-                    .filter(|name| name != INDEX)
-                    .all(|name| first["members"][&name] == inventory[&name])
-        });
+    let entry = catalog_entry(&verified, &index_hash, inventory, refit);
+    let complementary = super::lookup_optional(&tx, &verified.run_id, "run")?
+        .is_some_and(|first| complementary(&first, &entry));
     let (key, kind) = if complementary {
         (variant_key(&verified.run_id), VARIANT)
     } else {
         (verified.run_id.clone(), "run")
     };
+    let revision = insert_entry(&tx, &key, kind, entry)?;
+    let result = match companion {
+        Some(staged) => staged.insert(&tx)?,
+        None => (revision, Value::Null),
+    };
+    tx.commit()?;
+    Ok(result)
+}
+
+fn complementary(first: &Value, other: &Value) -> bool {
+    first["profile"] == PROFILE
+        && other["profile"] == PROFILE
+        && first.get("host_refit").is_none()
+        && other.get("host_refit").is_none()
+        && first["run_id"] == other["run_id"]
+        && first["winner_variant_id"] == other["winner_variant_id"]
+        && first["model_retained"] != other["model_retained"]
+        && members(false)
+            .filter(|name| name != INDEX)
+            .all(|name| first["members"][&name] == other["members"][&name])
+}
+
+fn catalog_entry(
+    verified: &crate::results::ExperimentResults,
+    index_hash: &str,
+    inventory: Value,
+    refit: Option<HostRefit>,
+) -> Value {
+    let with_model = verified.model_archive.is_some() || refit.is_some();
     let mut entry = json!({
         "run_id": verified.run_id, "profile": PROFILE, "sha256": index_hash,
         "winner_variant_id": verified.winner_variant_id, "members": inventory,
@@ -215,21 +227,134 @@ pub(super) fn import(
         entry["requirements"] = json!([state.requirement]);
         entry["validation_level"] = json!("native_results_and_opaque_host_bytes");
     }
-    let mut revision = insert_entry(&tx, &key, kind, entry)?;
-    let mut receipt = Value::Null;
-    if let Some(origin) = origin {
-        // Slashes are excluded from user IDs. One source key always resolves
-        // to the same run, even if a later copy receives a fresh SDK UUID.
-        let key = format!("snapshot/{}/{}", origin.snapshot_sha256, origin.sdk_run_id);
-        receipt = serde_json::to_value(origin)?;
-        revision = insert_entry(&tx, &key, "snapshot_origin", receipt.clone())?;
+    entry
+}
+
+/// Re-admit an experiment at the snapshot boundary. Use owner readers on
+/// the staged bytes, even if an external writer recomputed every digest.
+pub(super) fn admit_snapshot(
+    root: &Path,
+    db: &Connection,
+    entry: &Value,
+    alternate: bool,
+) -> Result<()> {
+    let id = entry["run_id"]
+        .as_str()
+        .ok_or("experiment_identity_mismatch")?;
+    identifier(id)?;
+    let first = super::lookup(db, id, "run")?;
+    if alternate {
+        if variant(db, id)?.as_ref() != Some(entry) || !complementary(&first, entry) {
+            return Err("experiment_variant_mismatch".into());
+        }
+    } else if &first != entry {
+        return Err("experiment_identity_mismatch".into());
     }
-    tx.commit()?;
-    Ok((revision, receipt))
+    let stage = tempfile::tempdir_in(root)?;
+    fs::create_dir(stage.path().join("results"))?;
+    let objects = root.join("objects");
+    let mut inventory = json!({});
+    let host = entry.get("host_refit").is_some();
+    for name in members(!host && entry["model_retained"] == true) {
+        let hash = reference(&entry["members"][&name])?;
+        fs::hard_link(objects.join(hash), stage.path().join(&name))?;
+        inventory[name] = json!({"sha256":hash});
+    }
+    let verified = open_experiment_results(stage.path())?;
+    let refit = if verified.native.manifest.get("host_refit").is_some() {
+        let state = HostRefit::read(&verified)?;
+        inventory[HOST_STATE] = json!({"sha256":state.sha256});
+        Some(state)
+    } else {
+        None
+    };
+    let hash = reference(&entry["members"][INDEX])?;
+    if &catalog_entry(&verified, hash, inventory, refit) != entry {
+        return Err("experiment_inventory_mismatch".into());
+    }
+    Ok(())
 }
 
 pub(super) fn query(root: &Path, entry: &Value) -> Result<Value> {
     super::read_json_object(root, &entry["members"][VIEW])
+}
+
+/// Pure prediction from one retained native archive. The operation has no
+/// training input, host deserializer or write path into the catalog.
+pub(super) fn predict_matrix(
+    root: &Path,
+    entry: &Value,
+    library: Option<&Path>,
+    x: Vec<Vec<f64>>,
+    sample_ids: Vec<String>,
+) -> Result<Value> {
+    if !super::is_experiment(entry)? {
+        return Err("experiment_required".into());
+    }
+    if entry.get("host_refit").is_some() {
+        return Err("host_runtime_required".into());
+    }
+    if entry["model_retained"] != true {
+        return Err("model_not_retained".into());
+    }
+    let index = super::read_json_object(root, entry)?;
+    let hash = reference(&entry["members"][MODEL])?;
+    if index["schema"] != PROFILE
+        || index["run_id"] != entry["run_id"]
+        || index["winner_variant_id"] != entry["winner_variant_id"]
+        || reference(&index["model_archive"])? != hash
+    {
+        return Err("experiment_identity_mismatch".into());
+    }
+    let path = root.join("objects").join(hash);
+    regular_file(&path)?;
+    let archive = crate::n4a_native_package::open_native_package(
+        &path,
+        None,
+        crate::n4a::N4aMemoryBudget::host_allocator(),
+    )?;
+    if archive.reference().archive_sha256() != hash {
+        return Err("object_integrity".into());
+    }
+    let package = archive.predictor_package()?;
+    let request = crate::native_methods_replay::matrix_request(
+        &archive,
+        sample_ids,
+        x,
+        library.ok_or("methods_library_required")?,
+        None,
+        &format!("predict:{hash}"),
+        Default::default(),
+    )?;
+    let outcome = crate::native_methods_replay::replay_matrix(&archive, request)?;
+    // The closed replay checks exactly one block, its partition, row order
+    // and target order against the input and the model's output binding.
+    let point = &outcome.outputs[0].predictions[0];
+    // Keep numeric coverages and tagged cells. Hosts with restricted field
+    // names cannot represent coverage keys, and null is not an interval.
+    let intervals = if package.conformal_calibration.is_some() {
+        dag_ml_core::public_robustness::validate_independent_uncertainty_ids(
+            package,
+            &point.sample_ids,
+        )?;
+        let [block] = outcome.conformal_intervals.as_slice() else {
+            return Err("missing_conformal_intervals".into());
+        };
+        block.intervals.as_slice()
+    } else {
+        &[]
+    };
+    Ok(json!({
+        "y_pred": point.values, "sample_ids": point.sample_ids,
+        "shape":[point.sample_ids.len(), point.target_names.len()],
+        "model_name": point.producer_node, "intervals": intervals,
+        "metadata": {
+            "run_id": entry["run_id"], "winner_variant_id": entry["winner_variant_id"],
+            "archive_sha256": hash, "sample_ids": point.sample_ids,
+            "target_names": point.target_names,
+            "replay_outcome_fingerprint": outcome.outcome_fingerprint,
+        }
+    }))
 }
 
 /// Give the DAG reader its fixed filenames without writing to the workspace.

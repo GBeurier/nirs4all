@@ -44,6 +44,55 @@ use crate::n4a_native_package::{
 mod matrix_replay;
 pub use matrix_replay::*;
 
+/// Bind a host's X-only request to the archive's single output. Both the
+/// workflow CLI and a retained experiment use the same runtime selection.
+pub(crate) fn matrix_request(
+    archive: &LoadedNativePackage,
+    sample_ids: Vec<String>,
+    x: Vec<Vec<f64>>,
+    library: &Path,
+    expected_hash: Option<&str>,
+    run_id: &str,
+    diagnostics: BTreeMap<String, serde_json::Value>,
+) -> Result<MethodsArchiveMatrixPredictRequest, Box<dyn std::error::Error>> {
+    let [binding] = archive.predictor_package()?.output_bindings.as_slice() else {
+        return Err("workflow matrix prediction requires exactly one output binding".into());
+    };
+    let library = std::fs::canonicalize(library)?;
+    let hash = match expected_hash {
+        Some(hash) => hash.to_owned(),
+        None => read_methods_library_identity(&library)?.sha256,
+    };
+    Ok(MethodsArchiveMatrixPredictRequest {
+        sample_ids,
+        x,
+        expected_target_names: binding.target_names.clone(),
+        methods_library_path: library,
+        methods_library_sha256: hash,
+        request_id: format!("predict:{run_id}"),
+        outcome_id: format!("outcome:{run_id}"),
+        run_id: RunId::new(run_id)?,
+        warnings: Vec::new(),
+        diagnostics,
+    })
+}
+
+pub(crate) fn replay_matrix(
+    archive: &LoadedNativePackage,
+    request: MethodsArchiveMatrixPredictRequest,
+) -> Result<TrainingReplayOutcome, Box<dyn std::error::Error>> {
+    if archive
+        .predictor_package()?
+        .execution_bundle
+        .native_hpo_resume_state
+        .is_some()
+    {
+        Ok(predict_tuning_archive_v2_matrix(archive, request)?)
+    } else {
+        Ok(predict_methods_archive_v2_matrix(archive, request)?)
+    }
+}
+
 /// Strict host-language contract for one closed Archive V2 matrix prediction.
 ///
 /// Bindings transport this JSON shape only; Core constructs the typed run id,

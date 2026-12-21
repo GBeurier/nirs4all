@@ -6,6 +6,7 @@ pub(crate) use installation::bind_training;
 mod predictions;
 mod records;
 pub(crate) mod resolution;
+mod snapshot;
 mod standalone;
 mod training;
 
@@ -21,6 +22,11 @@ use std::path::{Path, PathBuf};
 
 pub(crate) const SCHEMA: &str = "nirs4all.native-workspace.v1";
 const CATALOG: &str = "catalog.sqlite";
+const WORKSPACE_TABLE: &str = "CREATE TABLE workspace(id TEXT PRIMARY KEY, project TEXT NOT NULL)";
+const ENTRIES_TABLE: &str = "CREATE TABLE entries(
+            revision INTEGER PRIMARY KEY, id TEXT UNIQUE NOT NULL, kind TEXT NOT NULL,
+            metadata TEXT NOT NULL
+         )";
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
 #[derive(Deserialize)]
@@ -31,7 +37,15 @@ struct Request {
     read_only: bool,
     #[serde(default, deserialize_with = "expected_revision")]
     expected_revision: Option<i64>,
+    #[serde(default, deserialize_with = "expected_workspace_id")]
+    expected_workspace_id: Option<String>,
     operation: Operation,
+}
+
+fn expected_workspace_id<'de, D: serde::Deserializer<'de>>(
+    input: D,
+) -> std::result::Result<Option<String>, D::Error> {
+    String::deserialize(input).map(Some)
 }
 
 // Only omission disables the precondition. An explicit null must not do so.
@@ -82,6 +96,8 @@ macro_rules! workspace_operations {
 workspace_operations! {
     write "create" => Create {
         project_id: String,
+        #[serde(default)]
+        allow_existing_directory: bool,
     },
     write "register_dataset" => RegisterDataset {
         dataset_id: String,
@@ -116,13 +132,20 @@ workspace_operations! {
     read "backup" => Backup {
         destination: PathBuf,
     },
+    read "pack" => Pack {
+        destination: PathBuf,
+    },
+    write "unpack" => Unpack {
+        archive: PathBuf,
+    },
     write "import_experiment" => ImportExperiment {
         artifact: PathBuf,
-        snapshot_origin: Option<experiment::SnapshotOrigin>,
+        companion: Option<records::Record>,
     },
     write "import_host_experiment" => ImportHostExperiment {
         artifact: PathBuf,
         workspace_id: String,
+        companion: Option<records::Record>,
     },
     write "import_training" => ImportTraining(Box<training::Import>),
     read "runtime_inventory" => RuntimeInventory {
@@ -183,6 +206,11 @@ workspace_operations! {
         artifact_id: String,
         dataset: Value,
         prediction_id: String,
+    },
+    read "predict_matrix" => PredictMatrix {
+        run_id: String,
+        x: Vec<Vec<f64>>,
+        sample_ids: Vec<String>,
     },
 }
 
@@ -249,27 +277,38 @@ fn parent_directory(path: &Path) -> &Path {
         .unwrap_or(Path::new("."))
 }
 
-fn create(root: &Path, project: &str) -> Result<()> {
+fn create(root: &Path, project: &str, allow_existing_directory: bool) -> Result<()> {
     identifier(project)?;
-    let parent = parent_directory(root);
+    // Frameworks often allocate a directory before starting a run. Reserve
+    // the two project names only, and publish the catalog last in this mode.
+    let existing = allow_existing_directory && root.try_exists()?;
+    let parent = if existing {
+        root
+    } else {
+        parent_directory(root)
+    };
     let stage = tempfile::tempdir_in(parent)?;
-    fs::create_dir(stage.path().join("objects"))?;
     let db = Connection::open(stage.path().join(CATALOG))?;
-    db.execute_batch(
-        "BEGIN;
-         PRAGMA user_version=1;
-         CREATE TABLE workspace(id TEXT PRIMARY KEY, project TEXT NOT NULL);
-         CREATE TABLE entries(
-            revision INTEGER PRIMARY KEY, id TEXT UNIQUE NOT NULL, kind TEXT NOT NULL,
-            metadata TEXT NOT NULL
-         );",
-    )?;
+    db.execute_batch("BEGIN; PRAGMA user_version=1;")?;
+    db.execute_batch(WORKSPACE_TABLE)?;
+    db.execute_batch(ENTRIES_TABLE)?;
     db.execute(
         "INSERT INTO workspace VALUES(lower(hex(randomblob(16))), ?1)",
         [project],
     )?;
     db.execute_batch("COMMIT")?;
     drop(db);
+    if existing {
+        let objects = root.join("objects");
+        fs::create_dir(&objects)?;
+        if let Err(error) = fs::hard_link(stage.path().join(CATALOG), root.join(CATALOG)) {
+            let _ = fs::remove_dir(&objects);
+            return Err(error.into());
+        }
+        crate::durability::sync_directory(root)?;
+        return Ok(());
+    }
+    fs::create_dir(stage.path().join("objects"))?;
     crate::durability::sync_directory(stage.path())?;
     crate::publication::publish_directory_noreplace(stage.path(), root)?;
     crate::durability::sync_directory(parent)?;
@@ -384,18 +423,22 @@ fn is_experiment(run: &Value) -> Result<bool> {
     }
 }
 
-fn backup(root: &Path, db: Connection, destination: &Path) -> Result<()> {
-    outside_workspace(root, destination)?;
-    let parent = parent_directory(destination);
-    let stage = tempfile::tempdir_in(parent)?;
-    let mut saved = Connection::open(stage.path().join(CATALOG))?;
+fn backup_catalog(db: Connection, path: &Path) -> Result<Connection> {
+    let mut saved = Connection::open(path)?;
     // The existing read transaction pins the revision in the response.
     // Release it before reading any potentially large immutable objects.
     let result = rusqlite::backup::Backup::new(&db, &mut saved)?.step(-1)?;
     if result != rusqlite::backup::StepResult::Done {
         return Err("backup_busy".into());
     }
-    drop(db);
+    Ok(saved)
+}
+
+fn backup(root: &Path, db: Connection, destination: &Path) -> Result<()> {
+    outside_workspace(root, destination)?;
+    let parent = parent_directory(destination);
+    let stage = tempfile::tempdir_in(parent)?;
+    let saved = backup_catalog(db, &stage.path().join(CATALOG))?;
     let view = list(&saved)?;
     drop(saved);
     let objects = stage.path().join("objects");
@@ -630,8 +673,6 @@ struct Catalog {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     experiment_variants: Vec<Value>,
     unavailable: Vec<Value>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    snapshot_origins: Vec<Value>,
 }
 
 fn list(db: &Connection) -> Result<Catalog> {
@@ -645,7 +686,6 @@ fn list(db: &Connection) -> Result<Catalog> {
     let mut removed_runs = Vec::new();
     let mut experiment_variants = Vec::new();
     let mut unavailable = Vec::new();
-    let mut snapshot_origins = Vec::new();
     while let Some(row) = rows.next()? {
         let value = serde_json::from_str::<Value>(&row.get::<_, String>(1)?)?;
         match row.get::<_, String>(0)?.as_str() {
@@ -657,7 +697,6 @@ fn list(db: &Connection) -> Result<Catalog> {
             "removed_run" => removed_runs.push(value),
             "experiment_variant" => experiment_variants.push(value),
             "external" => unavailable.push(value),
-            "snapshot_origin" => snapshot_origins.push(value),
             _ => return Err("unsupported_entry".into()),
         }
     }
@@ -670,7 +709,6 @@ fn list(db: &Connection) -> Result<Catalog> {
         removed_runs,
         experiment_variants,
         unavailable,
-        snapshot_origins,
     })
 }
 
@@ -699,15 +737,6 @@ fn remove_run(
         ));
     }
     let entry = lookup(&tx, run_id, "run")?;
-    if tx
-        .prepare(
-            "SELECT 1 FROM entries WHERE kind='snapshot_origin'
-         AND json_extract(metadata, '$.run_id')=?1",
-        )?
-        .exists([run_id])?
-    {
-        return Err("snapshot_origin_retained".into());
-    }
     let revision = previous.checked_add(1).ok_or("revision_overflow")?;
     let mut receipt = json!({
         "run_id":run_id, "profile":entry["profile"], "sha256":reference(&entry)?,
@@ -745,11 +774,18 @@ pub fn execute(root: &Path, request: &str, library: Option<&Path>) -> Result<Val
         return Err("read_only".into());
     }
     let expected = request.expected_revision;
-    if let Create { project_id } = &request.operation {
-        if expected.is_some() {
-            return Err("revision_not_applicable".into());
-        }
-        create(root, project_id)?;
+    if matches!(&request.operation, Create { .. } | Unpack { .. })
+        && (expected.is_some() || request.expected_workspace_id.is_some())
+    {
+        return Err("revision_not_applicable".into());
+    }
+    match &request.operation {
+        Create {
+            project_id,
+            allow_existing_directory,
+        } => create(root, project_id, *allow_existing_directory)?,
+        Unpack { archive } => snapshot::unpack(archive, root)?,
+        _ => {}
     }
     let flags = if write {
         OpenFlags::SQLITE_OPEN_READ_WRITE
@@ -767,6 +803,12 @@ pub fn execute(root: &Path, request: &str, library: Option<&Path>) -> Result<Val
         db.query_row("SELECT id,project FROM workspace", [], |row| {
             Ok((row.get(0)?, row.get(1)?))
         })?;
+    if request
+        .expected_workspace_id
+        .is_some_and(|expected| expected != id)
+    {
+        return Err("workspace_identity_mismatch".into());
+    }
     // Reads pin one revision. Immutable object reads and inference need no SQL lock.
     let mut revision = if write {
         0
@@ -775,6 +817,10 @@ pub fn execute(root: &Path, request: &str, library: Option<&Path>) -> Result<Val
     };
     let result = match request.operation {
         Create { .. } | Identity {} => Value::Null,
+        Unpack { .. } => {
+            revision = checked_revision(&db, None)?;
+            Value::Null
+        }
         RegisterDataset {
             dataset_id,
             artifact,
@@ -880,18 +926,20 @@ pub fn execute(root: &Path, request: &str, library: Option<&Path>) -> Result<Val
             backup(root, db, &destination)?;
             Value::Null
         }
+        Pack { destination } => snapshot::pack(root, db, &destination)?,
         ImportExperiment {
             artifact,
-            snapshot_origin,
+            companion,
         } => {
             let (committed, receipt) =
-                experiment::import(&mut db, root, &artifact, snapshot_origin, false, expected)?;
+                experiment::import(&mut db, root, &artifact, companion, false, expected)?;
             revision = committed;
             receipt
         }
         ImportHostExperiment {
             artifact,
             workspace_id,
+            companion,
         } => {
             if workspace_id != id {
                 return Err("workspace_identity_mismatch".into());
@@ -900,7 +948,7 @@ pub fn execute(root: &Path, request: &str, library: Option<&Path>) -> Result<Val
                 return Err("revision_required".into());
             }
             let (committed, receipt) =
-                experiment::import(&mut db, root, &artifact, None, true, expected)?;
+                experiment::import(&mut db, root, &artifact, companion, true, expected)?;
             revision = committed;
             receipt
         }
@@ -993,8 +1041,11 @@ pub fn execute(root: &Path, request: &str, library: Option<&Path>) -> Result<Val
         }
         QueryPredictions(query) => query.page(db, root, &id, revision)?,
         AppendRecord(record) => {
-            let (key, entry) = record.stage(root)?;
-            revision = insert(&mut db, &key, "record", entry.clone(), expected)?;
+            let staged = record.stage(root)?;
+            let tx = publication(&mut db, expected)?;
+            let (committed, entry) = staged.insert(&tx)?;
+            tx.commit()?;
+            revision = committed;
             entry
         }
         ReadRecord { profile, record_id } => {
@@ -1059,6 +1110,15 @@ pub fn execute(root: &Path, request: &str, library: Option<&Path>) -> Result<Val
                 history(&read_json_object(root, &entry)?)?
             }
         }
+        PredictMatrix {
+            run_id,
+            x,
+            sample_ids,
+        } => {
+            let entry = experiment::select_for_prediction(&db, &run_id)?;
+            drop(db);
+            experiment::predict_matrix(root, &entry, library, x, sample_ids)?
+        }
         Predict {
             artifact_id,
             dataset,
@@ -1103,6 +1163,24 @@ mod tests {
     use super::*;
 
     #[test]
+    fn existing_directory_requires_explicit_creation_and_preserves_user_files() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let root = directory.path();
+        let note = root.join("notes");
+        fs::write(&note, "untouched")?;
+        assert!(create(root, "lab", false).is_err());
+        assert!(!root.join(CATALOG).exists());
+        create(root, "lab", true)?;
+        assert!(create(root, "other", true).is_err());
+        let db = Connection::open(root.join(CATALOG))?;
+        let project: String =
+            db.query_row("SELECT project FROM workspace", [], |row| row.get(0))?;
+        assert_eq!(project, "lab");
+        assert_eq!(fs::read_to_string(note)?, "untouched");
+        Ok(())
+    }
+
+    #[test]
     fn discovery_describes_catalog_access_for_wire_operations() {
         let description = describe();
         assert_eq!(
@@ -1111,7 +1189,7 @@ mod tests {
         );
         assert_eq!(description["request_schema"], SCHEMA);
         let operations = &description["operations"];
-        assert_eq!(operations.as_object().unwrap().len(), 31);
+        assert_eq!(operations.as_object().unwrap().len(), 34);
         for (request, read_only) in [
             (json!({"name":"identity"}), true),
             (

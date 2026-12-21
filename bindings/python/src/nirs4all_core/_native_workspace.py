@@ -21,8 +21,8 @@ def native_workspace(
 
     Supply the local Methods library only for explicit native prediction.
     The append operation takes the path to a native multimodal export.
-    Pass expected_revision to require a specific catalog revision on an
-    existing project. A stale precondition fails even on an identical retry.
+    Pass expected_workspace_id and expected_revision to pin a project at
+    a directory. A stale precondition fails even on an identical retry.
     """
     if "name" in fields:
         raise ValueError("The operation name is reserved")
@@ -30,8 +30,9 @@ def native_workspace(
         "schema": "nirs4all.native-workspace.v1",
         "read_only": read_only,
     }
-    if "expected_revision" in fields:
-        request["expected_revision"] = fields.pop("expected_revision")
+    for key in ("expected_revision", "expected_workspace_id"):
+        if key in fields:
+            request[key] = fields.pop(key)
     request["operation"] = {"name": operation, **fields}
     return _invoke(
         cli,

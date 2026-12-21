@@ -1,29 +1,104 @@
-# Modern SDK workspace sessions from R and MATLAB/Octave
+# Open a Core workspace and replay a retained model
 
-The modern full SDK owns SQLite metadata, Parquet prediction arrays and native session loading. Core validates a closed byte inventory and the exact native-to-SDK run, model, metric, score, identity and array projection before querying or loading a session. Unexpected files, SQLite journals, tampered members, foreign relations and incompatible schemas are refused. Snapshot destinations must be new. This profile carries portable native experiment models; it does not transport arbitrary host estimator weights or migrate old DuckDB stores.
+A Core workspace is a native project directory. Opening a workspace verifies
+its referenced objects and pins its `workspace_id` and catalog revision.
+Later handle operations require both values at that directory. Reopen after
+a catalog update. Pack and restore carry the same identity and revision to
+another directory. Use one writable copy per identity and keep concurrent
+collaboration within that directory.
 
-Install Python 3.11+, `nirs4all-core`, the full `nirs4all` SDK and their native runtime in one interpreter. Set `NIRS4ALL_WORKSPACE_PYTHON` to that interpreter's executable path. R additionally requires `processx` and `jsonlite`. Octave requires `popen2`; MATLAB uses its JVM ProcessBuilder. Calls pass argv and JSON files, without shell commands or interpreter expressions. Each command opens and validates a fresh SDK snapshot, then closes its SDK store and sessions before returning, including prediction errors. R and MATLAB/Octave handles retain the workspace path and run ID; they do not hold an open database or loaded model between calls. A valid update to the store is visible to the next command. Bridge execution is limited to 120 seconds; expiry terminates the child process.
+Workspace inspection reads native metadata and retained results. Prediction is
+an explicit operation that uses a compatible Methods library to replay
+admitted fitted models. A score-only experiment still offers data access.
+Host-owned fitted objects need their own runtime and trust policy. Core
+exchanges native projects and does not convert an older SDK workspace.
+
+## Python
+
+Use a native closed experiment as input to `save_workspace`, or open a
+project that Core has already created.
+
+```python
+from nirs4all_core import import_workspace, open_workspace, save_workspace
+
+with save_workspace([experiment], "project", cli=core_cli) as project:
+    run_id = project.runs()[0]["run_id"]
+    rows = project.query_predictions(run_id)
+    session = project.session(run_id, methods_library_path=methods_library)
+    prediction = session.predict(X, sample_ids=sample_ids)
+    project.export("project.n4w")
+
+with import_workspace("project.n4w", "restored", cli=core_cli) as restored:
+    assert restored.query_predictions(run_id) == rows
+
+with open_workspace("restored", cli=core_cli) as reopened:
+    print(reopened.runs())
+    for record in reopened.records("example.study.v1", limit=20):
+        assert reopened.record(record["profile"], record["record_id"]) == record
+```
+
+`open_workspace(path)`, `save_workspace(experiments, destination)` and
+`import_workspace(archive, destination)` accept optional `cli=`.
+Set `N4M_LIBRARY_PATH` or pass `methods_library_path=` when creating a
+prediction session. Supply a complete numeric matrix in the retained
+model's feature order and explicit sample IDs in row order.
+
+`query_predictions(run_id)` returns a list of the native owner's result
+rows. Use `sample_ids` and `target_names` for identity. Each row carries
+flattened `y_pred`, `y_true` and `y_proba` arrays. Use the paired
+`y_pred_shape`, `y_true_shape` and `y_proba_shape` fields to recover their
+original rank and dimensions. For example, 12 single-target values may
+carry shape `[12, 1]`. The row also retains fold, variant, partition and
+scoring metadata.
+
+`record(profile, record_id)` returns a verified envelope or `None`.
+`records(profile, offset=0, limit=None)` reads the newest records first.
+The `payload_json` field preserves the host's UTF-8 text, including large
+integers. Inspection leaves opaque host models unloaded.
+
+A session's `predict` returns a dictionary with `y_pred` as rows, `shape` as
+`[sample_count, target_width]`, ordered `sample_ids`, `model_name`,
+`metadata` and `intervals`. For calibrated state, each interval entry
+contains a numeric `coverage` and a matrix of `cells` in sample and target
+order. A `finite` cell carries `lower` and `upper`. An `unbounded` cell
+omits both bounds. Point-only predictions return an empty list. Prediction
+retains input order and does not fit the model.
+
+## R and MATLAB/Octave
+
+Use the runtime's direct client for `nirs4all-core-archive`. Set
+`NIRS4ALL_CORE_CLI` to select the executable and `N4M_LIBRARY_PATH` for
+prediction. These clients can inspect and export a project without loading
+a Methods runtime.
 
 ```r
-workspace <- nirs4all_open_workspace("SDK workspace")
-run_id <- nirs4all_workspace_runs(workspace)[[1]]$native_run_id
+workspace <- nirs4all_open_workspace("project")
+run_id <- nirs4all_workspace_runs(workspace)[[1L]]$run_id
 rows <- nirs4all_workspace_predictions(workspace, run_id)
 session <- nirs4all_workspace_session(workspace, run_id)
-result <- nirs4all_workspace_predict(session, X, sample_ids)
-nirs4all_workspace_export(workspace, "snapshot.zip")
+prediction <- nirs4all_workspace_predict(session, X, sample_ids)
+nirs4all_workspace_export(workspace, "project.n4w")
 nirs4all_workspace_close(workspace)
 ```
 
 ```matlab
-workspace = nirs4all.openWorkspace('SDK workspace');
+workspace = nirs4all.openWorkspace('project');
 runs = workspace.runs();
-rows = workspace.predictions(runs(1).native_run_id);
-session = workspace.session(runs(1).native_run_id);
-result = session.predict(X, sampleIds);
-workspace.export('snapshot.zip');
+rows = workspace.predictions(runs(1).run_id);
+session = workspace.session(runs(1).run_id);
+prediction = session.predict(X, sampleIds);
+workspace.export('project.n4w');
 workspace.close();
 ```
 
-Closing the parent closes its child handles; subsequent operations fail. Import uses `nirs4all_import_workspace` in R and `nirs4all.importWorkspace` in MATLAB/Octave. Python exposes `execute_workspace_command` from `nirs4all_core.workspace_cli`, or `python -m nirs4all_core.workspace_cli --input request.json --output response.json`. Closed schema `nirs4all.workspace-command.v1` accepts open, query, predict, export, import and save. The response is `{ok: true, result: ...}` or `{ok: false, error: ..., error_type: ...}`. Predict accepts raw numeric `X` plus explicit `sample_ids`; the SDK returns its own verified sample identity.
+Restore into a new directory with `nirs4all_import_workspace` or
+`nirs4all.importWorkspace`. Closing the parent also closes its child sessions.
+The direct clients use the same [native workspace CLI contract](native_workspace.md)
+for catalog reads, matrix replay and pack/unpack. The local R qualification
+exercised query, fitted prediction, archive round-trip, Unicode paths and
+stale/replaced workspace refusal. Core's MATLAB binding shares the Octave
+implementation. Licensed MATLAB requires separate runtime qualification.
 
-Qualification uses a real SQLite/Parquet/native-model workspace, exact prediction comparison, Unicode paths containing spaces, export/import, close propagation and fit-forbidden prediction. Python, installed R and Octave 10.3 were executed. Licensed MATLAB execution remains unqualified. Browser workspace transport verifies the bytes and native archives but does not decode SQLite or expose the SDK query engine.
+See [workspace and browser transport](WORKSPACE_BROWSER_TRANSPORT.md) for
+the archive layout and browser validation. Browser inspection uses snapshot
+bytes and needs no live project directory or SQLite reader.

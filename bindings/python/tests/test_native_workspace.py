@@ -10,7 +10,11 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
-from nirs4all_core import native_workspace, native_workspace_capabilities, run_multimodal
+from nirs4all_core import (
+    native_workspace,
+    native_workspace_capabilities,
+    run_multimodal,
+)
 from test_native_multimodal import ragged_fixture
 
 pytestmark = pytest.mark.skipif(
@@ -541,14 +545,17 @@ def test_unknown_run_profile_never_exports_an_incomplete_backup(tmp_path):
     assert not (tmp_path / "saved").exists()
 
 
-def test_snapshot_identity_conflict_rolls_back_new_run(tmp_path):
+def test_companion_identity_conflict_rolls_back_new_run(tmp_path):
     from nirs4all_core._results import save_experiment
     from nirs4all_core._workflow import run
     from test_workflow_native import fixture
 
     root = tmp_path / "workspace"
     native_workspace(root, "create", project_id="lab")
-    source = {"snapshot_sha256": "a" * 64, "sdk_run_id": "sdk.1"}
+    record = {
+        "profile": "run-member.v1", "record_id": "member.1",
+        "fingerprint": "study:1", "payload_json": '{"trial":1}',
+    }
     for index in (1, 2):
         run_id = f"run:copy:{index}"
         triple = tmp_path / f"triple{index}"
@@ -566,26 +573,19 @@ def test_snapshot_identity_conflict_rolls_back_new_run(tmp_path):
             run_id=run_id,
             winner_variant_id=manifest["selected_variant_id"],
         )
-        origin = {
-            **source,
-            "run_id": run_id,
-            "experiment_sha256": hashlib.sha256(
-                (artifact / "experiment.json").read_bytes()
-            ).hexdigest(),
-        }
-        request = {"artifact": str(artifact), "snapshot_origin": origin}
+        digest = hashlib.sha256((artifact / "experiment.json").read_bytes()).hexdigest()
+        companion = {**record, "references": [{"kind": "run", "run_id": run_id, "sha256": digest}]}
+        request = {"artifact": str(artifact), "companion": companion}
         if index == 1:
-            native_workspace(root, "import_experiment", expected_revision=0, **request)
+            with pytest.raises(RuntimeError, match="companion_run_mismatch"):
+                native_workspace(root, "import_experiment", artifact=str(artifact), companion=record)
+            assert native_workspace(root, "list")["revision"] == 0
+            committed = native_workspace(root, "import_experiment", expected_revision=0, **request)
             before = native_workspace(root, "list")
             assert before["revision"] == 2
-            with pytest.raises(RuntimeError, match="snapshot_origin_retained"):
-                native_workspace(
-                    root,
-                    "remove_run",
-                    workspace_id=before["workspace_id"],
-                    run_id=run_id,
-                    expected_revision=before["revision"],
-                )
+            assert before["result"]["records"] == [committed["result"]]
+            assert committed["result"]["references"] == companion["references"]
+            assert native_workspace(root, "import_experiment", **request) == committed
             assert native_workspace(root, "list") == before
         else:
             with pytest.raises(RuntimeError, match="revision_conflict"):
@@ -596,10 +596,24 @@ def test_snapshot_identity_conflict_rolls_back_new_run(tmp_path):
                 native_workspace(root, "import_experiment", **request)
             assert native_workspace(root, "list") == before
 
+    # A tombstone preserves the referenced identity and digest. A new record
+    # cannot bind a deleted experiment as if it were still live.
+    entry = before["result"]["runs"][0]
+    native_workspace(root, "remove_run", workspace_id=before["workspace_id"],
+                     run_id=entry["run_id"], expected_revision=before["revision"])
+    after = native_workspace(root, "list")
+    assert after["result"]["removed_runs"][0]["sha256"] == entry["sha256"]
+    assert after["result"]["records"] == before["result"]["records"]
+    with pytest.raises(RuntimeError, match="unknown_entry"):
+        native_workspace(root, "append_record", **{**record, "record_id":"later"},
+                         references=committed["result"]["references"])
+
 
 def test_experiment_model_is_an_explicit_export_choice(tmp_path):
+    from nirs4all_core import open_workspace, predict
     from nirs4all_core._results import save_experiment
     from nirs4all_core._workflow import run
+    from test_conformal_native import cohort
     from test_workflow_native import fixture
 
     triple = tmp_path / "triple"
@@ -667,6 +681,15 @@ def test_experiment_model_is_an_explicit_export_choice(tmp_path):
         assert [first["sha256"], second["sha256"]] == pair
         assert first["run_id"] == second["run_id"] == run_id
         assert first["model_retained"] != second["model_retained"]
+        data = cohort("new.")["dataset"]
+        x, ids = data["sources"][0]["array"]["values"], data["sample_ids"]
+        expected = predict(fitted.archive, x, sample_ids=ids)["outputs"][0]["predictions"][0]
+        with open_workspace(backup) as handle:
+            assert handle.experiment(run_id).model_archive.read_bytes() == fitted.archive.read_bytes()
+            with handle.session(run_id) as session:
+                replay = session.predict(x, sample_ids=ids)
+            assert replay["sample_ids"] == ids
+            assert replay["y_pred"] == expected["values"]
         with pytest.raises(RuntimeError, match="export_experiment_for_replay"):
             native_workspace(
                 backup, "predict", artifact_id=run_id, prediction_id="cold", dataset={}

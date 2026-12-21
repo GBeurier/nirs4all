@@ -110,6 +110,7 @@ unicode-normalization = "0.1"
 # Local project history. The browser binding has its own snapshot transport.
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 rusqlite = { version = "0.32", features = ["bundled", "backup"] }
+zip = { version = "9.1.3", default-features = false }
 
 [target.'cfg(all(target_os = "linux", target_endian = "little"))'.dependencies]
 libc = "0.2"

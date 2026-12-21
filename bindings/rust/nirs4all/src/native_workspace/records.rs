@@ -13,6 +13,59 @@ pub(super) struct Record {
     record_id: String,
     fingerprint: String,
     payload_json: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    references: Vec<Reference>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+enum Reference {
+    Run {
+        run_id: String,
+        sha256: String,
+    },
+    Record {
+        profile: String,
+        record_id: String,
+        sha256: String,
+    },
+}
+
+pub(super) struct Staged {
+    key: String,
+    entry: Value,
+    references: Vec<Reference>,
+}
+
+impl Staged {
+    /// Validate dependencies against the same transaction that publishes the
+    /// record. A companion may refer to a run just inserted by that transaction.
+    pub(super) fn insert(self, tx: &rusqlite::Transaction<'_>) -> Result<(i64, Value)> {
+        for dependency in self.references {
+            let (entry, expected) = match dependency {
+                Reference::Run { run_id, sha256 } => {
+                    let mut entry = super::lookup(tx, &run_id, "run")?;
+                    if super::is_experiment(&entry)? && entry["sha256"] != sha256 {
+                        entry = super::experiment::select_export(tx, &run_id, Some(&sha256))?;
+                    }
+                    (entry, sha256)
+                }
+                Reference::Record {
+                    profile,
+                    record_id,
+                    sha256,
+                } => (
+                    super::lookup(tx, &key(&profile, &record_id)?, "record")?,
+                    sha256,
+                ),
+            };
+            if reference(&entry)? != expected {
+                return Err("record_reference_mismatch".into());
+            }
+        }
+        let revision = super::insert_entry(tx, &self.key, "record", self.entry.clone())?;
+        Ok((revision, self.entry))
+    }
 }
 
 pub(super) fn key(profile: &str, id: &str) -> Result<String> {
@@ -30,11 +83,15 @@ pub(super) fn key(profile: &str, id: &str) -> Result<String> {
 
 impl Record {
     fn summary(&self, hash: &str) -> Value {
-        json!({
+        let mut entry = json!({
             "profile": self.profile, "record_id": self.record_id,
             "fingerprint": self.fingerprint, "validation_level": "host_declared",
             "sha256": hash,
-        })
+        });
+        if !self.references.is_empty() {
+            entry["references"] = json!(self.references);
+        }
+        entry
     }
 
     fn validate(&self) -> Result<()> {
@@ -48,13 +105,26 @@ impl Record {
         Ok(())
     }
 
-    pub(super) fn stage(self, root: &Path) -> Result<(String, Value)> {
+    pub(super) fn stage_companion(self, root: &Path, run: &str, digest: &str) -> Result<Staged> {
+        if !self.references.iter().any(|reference| {
+            matches!(reference, Reference::Run { run_id, sha256 } if run_id == run && sha256 == digest)
+        }) {
+            return Err("companion_run_mismatch".into());
+        }
+        self.stage(root)
+    }
+
+    pub(super) fn stage(self, root: &Path) -> Result<Staged> {
         let id = key(&self.profile, &self.record_id)?;
         self.validate()?;
         let bytes = serde_json::to_vec(&self)?;
         let hash = digest(&bytes);
         publish(root, &bytes, &hash)?;
-        Ok((id, self.summary(&hash)))
+        Ok(Staged {
+            key: id,
+            entry: self.summary(&hash),
+            references: self.references,
+        })
     }
 }
 
@@ -129,6 +199,33 @@ mod tests {
             "fingerprint":"score:123",
             "payload_json":"{\"z\":1.2300, \"a\":[-0.0,18446744073709551617,\"λ\"]}\n",
         })
+    }
+
+    #[test]
+    fn references_bind_the_exact_published_object() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let root = tmp.path().join("project");
+        call(&root, json!({"name":"create","project_id":"host"}))?;
+        let first = call(&root, append())?;
+        let mut group = append();
+        group["record_id"] = json!("group");
+        group["references"] = json!([{
+            "kind":"record","profile":"study.v1","record_id":"étude:1","sha256":"0".repeat(64)
+        }]);
+        assert_eq!(
+            call(&root, group.clone()).unwrap_err().to_string(),
+            "record_reference_mismatch"
+        );
+        assert_eq!(call(&root, json!({"name":"list"}))?["revision"], 1);
+        group["references"][0]["sha256"] = first["result"]["sha256"].clone();
+        let second = call(&root, group.clone())?;
+        assert_eq!(second["revision"], 2);
+        let read = call(
+            &root,
+            json!({"name":"read_record","profile":"study.v1","record_id":"group"}),
+        )?;
+        assert_eq!(read["result"]["references"], group["references"]);
+        Ok(())
     }
 
     #[test]
