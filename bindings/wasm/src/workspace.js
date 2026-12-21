@@ -17,6 +17,19 @@ function isPortableExperiment(record) {
   return record.profile === 'nirs4all.experiment.v1' && !Object.hasOwn(record, 'host_refit');
 }
 
+function matchesHostRefit(declared, retained) {
+  const fields = ['codec', 'sha256', 'controller_id', 'controller_version'];
+  const requirement = ['node', 'runtime', 'lock_sha256'];
+  return isObject(declared) && isObject(retained)
+    && Object.keys(declared).length === 5 && Object.keys(retained).length === 5
+    && fields.every(key => typeof declared[key] === 'string' && declared[key] && declared[key] === retained[key])
+    && isObject(declared.requirement) && isObject(retained.requirement)
+    && Object.keys(declared.requirement).length === 3 && Object.keys(retained.requirement).length === 3
+    && requirement.every(key => typeof declared.requirement[key] === 'string'
+      && declared.requirement[key] && declared.requirement[key] === retained.requirement[key])
+    && isDigest(declared.sha256) && isDigest(declared.requirement.lock_sha256);
+}
+
 async function openSnapshotExperiment(record, inventory) {
   if (!isObject(record.members) || !Object.hasOwn(record.members, 'experiment.json')
       || record.members['experiment.json']?.sha256 !== record.sha256) {
@@ -33,16 +46,32 @@ async function openSnapshotExperiment(record, inventory) {
     subset[name] = bytes;
     descriptors[name] = Object.freeze({ sha256: digest, byteLength: bytes.byteLength });
   }
-  const view = await openExperiment(subset['experiment.json'], subset);
+  const host = Object.hasOwn(record, 'host_refit');
+  const resultMembers = { ...subset };
+  if (host) {
+    if (JSON.parse(decoder.decode(subset['experiment.json'])).model_archive !== null
+        || !Object.hasOwn(subset, 'host_state') || Object.hasOwn(subset, 'model.n4a')) {
+      throw new TypeError('Invalid workspace host experiment inventory');
+    }
+    delete resultMembers.host_state;
+  }
+  const view = await openExperiment(subset['experiment.json'], resultMembers);
+  const manifest = JSON.parse(decoder.decode(subset['results/manifest.json']));
+  if (host !== Object.hasOwn(manifest, 'host_refit') || (host && (
+    !matchesHostRefit(manifest.host_refit, record.host_refit)
+    || descriptors.host_state.sha256 !== record.host_refit.sha256
+    || record.validation_level !== 'native_results_and_opaque_host_bytes'
+  ))) throw new TypeError('Workspace host refit differs from experiment');
   const paths = experimentMemberPaths(view);
+  if (host) paths.push('host_state');
   if (paths.length !== Object.keys(subset).length || paths.some(name => !Object.hasOwn(subset, name))) {
     throw new TypeError('Invalid workspace experiment inventory');
   }
   if (view.runId !== record.run_id || view.winnerVariantId !== record.winner_variant_id
-      || view.modelPredictionClosure !== record.model_retained) {
+      || (host || view.modelPredictionClosure) !== record.model_retained) {
     throw new TypeError('Workspace catalog run differs from experiment');
   }
-  return { view, subset, descriptors: Object.freeze({ ...descriptors }) };
+  return { view, host, subset, descriptors: Object.freeze({ ...descriptors }) };
 }
 
 const recordKey = (profile, recordId) => JSON.stringify([profile, recordId]);
@@ -122,7 +151,7 @@ export async function openWorkspace(indexBytes, members) {
   const unavailable = new Map();
   const experiments = new Map();
   for (const [runId, record] of records) {
-    if (!isPortableExperiment(record)) {
+    if (record.profile !== 'nirs4all.experiment.v1') {
       unavailable.set(runId, `Unsupported workspace experiment profile for run: ${runId}`);
       continue;
     }
@@ -220,7 +249,11 @@ export async function openWorkspace(indexBytes, members) {
       winnerVariantId: view.winnerVariantId, variantIds: [...view.variantIds] })); },
     compare(runId, query) { return lookup(runId).view.compare(query); },
     predictions(runId, query) { return lookup(runId).view.predictions(query); },
-    async predictMethods(runId, data, options) { return lookup(runId).view.predictMethods(data, options); },
+    async predictMethods(runId, data, options) {
+      const { view, host } = lookup(runId);
+      if (host) throw new Error('host_runtime_required');
+      return view.predictMethods(data, options);
+    },
     record(profile, recordId) {
       requireOpen();
       if (typeof profile !== 'string' || !profile || typeof recordId !== 'string' || !recordId) {
@@ -252,10 +285,11 @@ export async function openWorkspace(indexBytes, members) {
       return page;
     },
     resolve(runId) {
-      const { view, subset, descriptors } = lookup(runId);
+      const { view, host, subset, descriptors } = lookup(runId);
       return Object.freeze({
         runId, winnerVariantId: view.winnerVariantId,
-        sha256: descriptors['experiment.json'].sha256, modelRetained: view.modelPredictionClosure, members: descriptors,
+        sha256: descriptors['experiment.json'].sha256, modelRetained: host || view.modelPredictionClosure,
+        portableModelRetained: view.modelPredictionClosure, members: descriptors,
         read(name) {
           requireOpen();
           if (name === 'model.n4a' && !view.modelPredictionClosure) throw new RangeError('Model not retained');

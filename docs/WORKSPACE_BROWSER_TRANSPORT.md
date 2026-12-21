@@ -51,13 +51,17 @@ as opaque bytes and leaves catalog database validation to Core.
 `compare(runId, query)` and `predictions(runId, query)` select the validated
 experiment's results. For an admitted pair with identical results, the
 reader resolves the single retained model regardless of import order.
-It refuses divergent pairs and leaves unsupported profiles and host-owned
-fitted state visible in `catalog` for their own runtimes.
+It refuses divergent pairs and leaves unsupported profiles visible in `catalog`.
+Host-fitted experiments expose their verified prediction rows and score reports
+without running a controller. The snapshot verifies the host state as opaque
+bytes and checks its descriptor against the declared native manifest.
 `resolve(runId)` exposes member lengths and digests.
-`read(name)` copies a verified member's bytes. `model.n4a` is available
-only when the experiment retains it. `export()` copies the retained index
-and member bytes. An explicit `predictMethods` call can replay admitted
-portable fitted models with the Methods runtime. For calibrated state,
+`read(name)` copies a verified member's bytes. `modelRetained` includes
+opaque host state and `portableModelRetained` identifies an admitted native
+model. Explicit reads of `host_state` return opaque bytes. `export()` copies
+the retained index and member bytes. An explicit `predictMethods` call can
+replay admitted portable fitted models with the Methods runtime. It refuses
+host-fitted experiments with `host_runtime_required`. For calibrated state,
 `conformalPresentation.interval_block.intervals` retains numeric coverage
 and finite or unbounded cells. The corresponding `conformalPresentationJson`
 preserves the native presentation.

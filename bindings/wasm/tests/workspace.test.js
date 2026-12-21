@@ -187,12 +187,57 @@ test('workspace refuses inconsistent inventory and unsupported or ambiguous expe
 
   const opaque = structuredClone(index);
   opaque.catalog.runs.push({ ...record, run_id: 'future', profile: 'future-experiment.v2' });
-  opaque.catalog.runs.push({ ...record, run_id: 'host', host_refit: {} });
   const opened = await openWorkspace(indexBytesFor(opaque), members);
   assert.deepEqual(opened.runs().map(run => run.runId), [record.run_id]);
   assert.deepEqual(opened.catalog, opaque.catalog);
   assert.throws(() => opened.resolve('future'), /Unsupported workspace experiment profile/);
-  assert.throws(() => opened.resolve('host'), /Unsupported workspace experiment profile/);
+  opaque.catalog.runs.push({ ...record, run_id: 'host', host_refit: {} });
+  await assert.rejects(openWorkspace(indexBytesFor(opaque), members), /Invalid workspace host experiment inventory/);
+});
+
+const hostFixture = process.env.NIRS4ALL_WORKSPACE_HOST_FIXTURE;
+test('workspace exposes verified host results and refuses host execution', { skip: !hostFixture }, async () => {
+  const { index, indexBytes, members } = snapshotInputs(hostFixture);
+  const record = index.catalog.runs.find(run => run.host_refit);
+  assert.ok(record);
+  const run = record.run_id;
+  const workspace = await openWorkspace(indexBytes, members);
+  assert.ok(workspace.runs().some(item => item.runId === run));
+  const evidence = workspace.resolve(run);
+  assert.equal(evidence.modelRetained, true);
+  assert.equal(evidence.portableModelRetained, false);
+  const { sha256 } = record.host_refit;
+  const state = evidence.read('host_state');
+  assert.equal(createHash('sha256').update(state).digest('hex'), sha256);
+  state[0] ^= 1;
+  assert.deepEqual(evidence.read('host_state'), new Uint8Array(members[objectPath(sha256)]));
+  assert.throws(() => evidence.read('model.n4a'), /Model not retained/);
+  const view = JSON.parse(new TextDecoder().decode(evidence.read('result_view.json')));
+  assert.deepEqual(workspace.predictions(run), view.predictions);
+  assert.ok(view.predictions.some(row => Object.keys(row.score_links ?? {}).length));
+  assert.deepEqual(workspace.compare(run).map(({ isWinner, ...report }) => report), view.score_set.reports);
+  await assert.rejects(workspace.predictMethods(run), /host_runtime_required/);
+  for (const summary of index.catalog.records ?? []) {
+    if (summary.references?.some(reference => reference.kind === 'run' && reference.run_id === run)) {
+      const companion = workspace.record(summary.profile, summary.record_id);
+      assert.deepEqual(companion.references, summary.references);
+    }
+  }
+  const exported = workspace.export();
+  const reopened = await openWorkspace(exported.indexBytes, exported.members);
+  assert.deepEqual(reopened.predictions(run), view.predictions);
+  workspace.close();
+  assert.throws(() => evidence.read('host_state'), /closed/);
+
+  const bad = structuredClone(index);
+  const badRecord = bad.catalog.runs.find(item => item.run_id === run);
+  badRecord.host_refit.requirement.node = 'other';
+  await assert.rejects(openWorkspace(indexBytesFor(bad), members), /host refit differs/);
+  badRecord.host_refit.requirement.node = record.host_refit.requirement.node;
+  badRecord.members.host_state = record.members['result_view.json'];
+  await assert.rejects(openWorkspace(indexBytesFor(bad), members), /host refit differs/);
+  const corrupt = { ...members, [objectPath(sha256)]: state };
+  await assert.rejects(openWorkspace(indexBytes, corrupt), /integrity/);
 });
 
 test('workspace refuses the retired SDK index and malformed UTF-8', async () => {

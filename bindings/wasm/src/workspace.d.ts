@@ -4,7 +4,10 @@ export interface WorkspaceExperimentEvidence {
   readonly winnerVariantId: string;
   /** Digest of the retained experiment.json bytes. */
   readonly sha256: string;
+  /** Whether the experiment retains portable or opaque fitted state. */
   readonly modelRetained: boolean;
+  /** Whether the experiment retains a portable native model closure. */
+  readonly portableModelRetained: boolean;
   readonly members: Readonly<Record<string, { readonly sha256: string; readonly byteLength: number }>>;
   /** Copy one retained experiment member while the snapshot is open. */
   read(name: string): Uint8Array;
