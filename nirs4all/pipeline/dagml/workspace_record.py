@@ -65,7 +65,9 @@ def _output_chain(
     }
 
 
-def run_companion(result: RunResult, header: dict[str, Any], run_id: str, entry: dict[str, Any]) -> dict[str, Any]:
+def run_companion(
+    result: RunResult, header: dict[str, Any], run_id: str, entry: dict[str, Any],
+) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     """Pair SDK presentation IDs with native scopes, never with row offsets."""
     outputs: dict[tuple[str, str, str | None], dict[str, Any]] = {}
     fitted = {item["artifact_id"]: item["estimator"] for item in result._dagml_refit_artifacts}
@@ -91,4 +93,4 @@ def run_companion(result: RunResult, header: dict[str, Any], run_id: str, entry:
     return {
         "profile": PROFILE, "record_id": run_id, "payload_json": text, "fingerprint": hashlib.sha256(text.encode()).hexdigest(),
         "references": [{"kind": "run", "run_id": run_id, "sha256": entry["sha256"]}],
-    }
+    }, chains

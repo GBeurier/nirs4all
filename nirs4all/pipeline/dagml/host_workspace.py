@@ -161,14 +161,15 @@ def publish_report(path: Path, measured: dict[str, Any], result: RunResult, head
             experiment = Path(directory) / "experiment"
             run_id = write_workspace_experiment(result, experiment)
             entry = _entry_identity(experiment)
+            companion, chains = run_companion(result, header, run_id, entry)
             check_cancellation()
             receipt = native_workspace(path, "import_experiment", expected_workspace_id=measured["workspace_id"],
-                                       artifact=str(experiment), companion=run_companion(result, header, run_id, entry))
+                                       artifact=str(experiment), companion=companion)
     except DagRunCancelled:
         raise
     except (RuntimeError, ValueError, OSError, TypeError, KeyError) as exc:
         raise NativeWorkspacePublicationError(str(exc), result) from exc
-    _attach_receipt(result, path, run_id, receipt, entry)
+    _attach_receipt(result, path, run_id, receipt, entry, chains)
 
 
 def publish(path: Path, measured: dict[str, Any], result: RunResult, header: dict[str, Any]) -> None:
@@ -198,6 +199,7 @@ def publish(path: Path, measured: dict[str, Any], result: RunResult, header: dic
             experiment = root / "experiment"
             run_id = write_workspace_experiment(result, experiment, descriptor, replay=replay)
             entry = _entry_identity(experiment, descriptor)
+            companion, chains = run_companion(result, header, run_id, entry)
             _check_archive(archive, run_id, artifact["artifact_id"], replay=replay)
             archive.rename(experiment / "host_state")
             current = native_workspace(path, "runtime_inventory", installation=installation(), read_only=True)
@@ -206,7 +208,7 @@ def publish(path: Path, measured: dict[str, Any], result: RunResult, header: dic
             check_cancellation()
             receipt = native_workspace(
                 path, "import_host_experiment", workspace_id=measured["workspace_id"], expected_revision=measured["revision"],
-                artifact=str(experiment), companion=run_companion(result, header, run_id, entry),
+                artifact=str(experiment), companion=companion,
             )
     except (RuntimeError, ValueError, OSError, TypeError, KeyError) as exc:
         from .cancellation import DagRunCancelled
@@ -214,20 +216,22 @@ def publish(path: Path, measured: dict[str, Any], result: RunResult, header: dic
         if isinstance(exc, DagRunCancelled):
             raise
         raise NativeWorkspacePublicationError(str(exc), result) from exc
-    _attach_receipt(result, path, run_id, receipt, entry)
+    _attach_receipt(result, path, run_id, receipt, entry, chains)
 
 
-def _attach_receipt(result: RunResult, path: Path, run_id: str, receipt: dict[str, Any], entry: dict[str, Any]) -> None:
+def _attach_receipt(
+    result: RunResult, path: Path, run_id: str, receipt: dict[str, Any], entry: dict[str, Any], chains: list[dict[str, Any]],
+) -> None:
     for metadata in result.per_dataset.values():
         metadata.update(run_id=run_id, workspace_path=str(path), workspace_id=receipt["workspace_id"],
                         workspace_revision=receipt["revision"], workspace_schema=receipt["schema"])
     locator = {"workspace_id": receipt["workspace_id"], "run_id": run_id, "sha256": entry["sha256"]}
+    by_id = {prediction["prediction_id"]: chain for chain in chains for prediction in chain["predictions"]}
     for row in result.predictions._buffer:
-        metadata = row["result_metadata"]
-        row["workspace_path"] = str(path)
-        metadata["workspace_run"] = dict(locator)
-        if _is_retained_projection(entry, metadata["dagml_projection"]):
-            row["chain_id"] = run_id
+        chain = by_id[row["id"]]
+        row.update(workspace_path=str(path), chain_id=chain["chain_id"], pipeline_uid=chain["pipeline_id"],
+                   model_classname=chain["model_class"], preprocessings=chain["preprocessings"])
+        row["result_metadata"]["workspace_run"] = dict(locator)
 
 
 def _is_retained_projection(entry: dict[str, Any], projection: dict[str, Any]) -> bool:
@@ -240,7 +244,15 @@ def _is_retained_projection(entry: dict[str, Any], projection: dict[str, Any]) -
 
 def workspace_selection(source: Any) -> bool:
     """Identify a Core-backed SDK selection without granting permission to load it."""
-    return isinstance(source, dict) and "workspace_run" in (source.get("result_metadata") or {})
+    if not isinstance(source, dict):
+        return False
+    metadata = source.get("result_metadata")
+    if not isinstance(metadata, dict) or "workspace_run" not in metadata:
+        return False
+    locator = metadata["workspace_run"]
+    if not isinstance(locator, dict) or source.get("chain_id") != locator.get("run_id") or source.get("fold_id") != "final":
+        raise ValueError("Selected prediction has no retained workspace REFIT")
+    return True
 
 
 @contextmanager

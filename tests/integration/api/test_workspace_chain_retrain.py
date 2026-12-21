@@ -150,7 +150,8 @@ def test_score_only_selection_never_hydrates_a_model(tmp_path: Path) -> None:
         save_artifacts=False, save_charts=False, verbose=0,
     ) as result:
         selected = result.best
-        assert selected and not selected.get("chain_id")
+        # A report has a stable presentation chain but no replayable run ID.
+        assert selected["chain_id"] and selected["chain_id"] != selected["result_metadata"]["workspace_run"]["run_id"]
     with patch("joblib.load", side_effect=AssertionError("unexpected state loading")):
         with pytest.raises(ValueError, match="no retained workspace REFIT"):
             nirs4all.predict(selected, x, trust_host_state=True)
