@@ -59,20 +59,11 @@ Add the file to one selector. If a file spans responsibilities, use
 `path::Class`, `path::function` or a parametrized node ID on its own line.
 A file selector already includes every test in that file. Check the
 selections against full collection in the same environment. Optional
-dependencies can change which tests pytest discovers.
+dependencies can change which tests pytest discovers. The fast CI job runs
+this collection-only check after installing the declared CPU cohort.
 
 ```bash
-set -eo pipefail
-out=$(mktemp -d)
-collect_nodes() {
-    python -m pytest -o addopts= --collect-only -q "$@" | grep '^tests/.*\.py::' | LC_ALL=C sort
-}
-collect_nodes tests/ > "$out/all"
-for suite in tests/suites/*.txt; do
-    collect_nodes "@$suite" > "$out/$(basename "$suite")"
-done
-LC_ALL=C sort "$out"/*.txt > "$out/selected"
-diff -u "$out/all" "$out/selected"
+python scripts/ci/check_pytest_suites.py
 ```
 
 ## Continuous Integration
