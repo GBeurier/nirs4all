@@ -497,8 +497,8 @@ of archive metadata.
 
 ## Run a mixed regression DAG in a native project
 
-`MixedProcessHost` is an experimental Linux CPU client for Python SDK 1.10,
-R SDK 0.11, Core 0.10 and DAG-ML 0.12 (at least 0.12.1). Start with a **separate native project**.
+`MixedProcessHost` is an experimental Linux CPU client for Python SDK 1.11,
+R SDK 0.12, Core 0.11, IO 0.7 and DAG-ML 0.13. Start with a **separate native project**.
 Inspection is inert. Calling `train` or `predict` starts trusted local processes.
 Only use tools, controller modules, package digests and immutable installations
 you approve independently. The launchers isolate package paths and working
@@ -571,6 +571,27 @@ with TemporaryDirectory() as scratch:
         cohort=unlabelled_cohort,
     )
 ```
+
+The default `transport="inline"` serializes each source. To share the NIR
+matrix during prediction on little-endian Linux, add
+`transport="sealed_memfd_v1"` to the `host.predict` call above. The matrix must
+be a complete, aligned, C-contiguous float64 array with sample and wavelength
+axes, in cohort order and in nm. Approve access to the **whole prediction
+cohort** for every participating Python and R installation, including
+discovery probes. Use only the built-in regression controllers. Slices,
+column selection, missing rows, training targets and extra installed
+controllers are refused in this mode.
+
+The host copies the signal once to a sealed file in memory. Python maps
+it read-only. The R worker passes the descriptor to Core, which borrows
+the signal for Methods. A permutation in a DAG request moves only the
+scalar predictions back into the requested order. Other sources, metadata
+and inter-model predictions still travel through the ordinary channels.
+Inspect `transport.json` in the work directory before removing it. It records
+the published bytes and signal fingerprint. Each reader records the same
+fingerprint and its input copy count in its lifecycle log. These counters
+exclude algorithm workspaces and output arrays. A descriptor is local to
+one invocation and never becomes part of the saved predictor.
 
 For a nested stack, set `meta_alpha` and approve `model:meta` on the same
 R installation. DAG-ML aligns the two OOF streams with two grouped inner
