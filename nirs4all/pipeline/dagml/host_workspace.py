@@ -161,7 +161,8 @@ def check_host_pipeline(pipeline: Any) -> set[str]:
         if not model and isinstance(step, dict) and ("feature_augmentation" in step or "concat_transform" in step):
             providers.add("nirs4all.operators.transforms.concat")
             for nested in _nested_x_operators(step):
-                check_component(nested)
+                check_component(measured_transform_instance(nested), structural=True)
+            _step_to_dsl(step)
             return
         if not model and isinstance(step, dict) and "exclude" in step:
             from n4m.roles import NativeSampleFilter
@@ -220,25 +221,25 @@ def check_host_pipeline(pipeline: Any) -> set[str]:
                     raise ValueError("A native workspace host experiment requires fixed components without nested estimators")
             if type(component) is Pipeline:
                 for _, transform in component.steps[:-1]:
-                    check_transform(transform)
-                check_component(component.steps[-1][1], model=True)
+                    check_transform(transform, structural=structural)
+                check_component(component.steps[-1][1], model=True, structural=structural)
             else:
                 providers.add("sdk-multimodal")
                 for encoder in component.transformers.values():
-                    check_transform(encoder)
-                check_component(component.model, model=True)
+                    check_transform(encoder, structural=structural)
+                check_component(component.model, model=True, structural=structural)
             return
         if not model and not target and type(component) is TensorPCA:
             providers.add("sdk-multimodal")
             return
         if not model and not target and type(component) is Pipeline:
             for _, transform in component.steps:
-                check_transform(transform)
+                check_transform(transform, structural=structural)
             return
         if not model and not target and type(component) is ColumnTransformer:
             for _, transform, _ in component.transformers:
-                check_transform(transform)
-            check_transform(component.remainder)
+                check_transform(transform, structural=structural)
+            check_transform(component.remainder, structural=structural)
             return
         if not model and not target and type(component) is RaggedSeriesEncoder:
             from n4m.roles import RaggedSummary
@@ -279,35 +280,125 @@ def check_host_pipeline(pipeline: Any) -> set[str]:
             isinstance(value, BaseEstimator) for value in component.get_params(deep=True).values()
         ):
             raise ValueError("A native workspace host experiment requires fixed components without nested estimators")
+        if structural and isinstance(component, BaseEstimator):
+            check_inert_config(component.get_params(deep=False), "structural operator parameters")
         if model_step and contains_constructor_component(_step_to_dsl(step)):
             # Use the same parsed constructor and training controls as the DAG.
             # Inspect the inert document before a controller can resolve it.
             raise ValueError("A native workspace host experiment requires fixed components without nested estimators")
 
-    def check_transform(transform: Any) -> None:
+    def check_transform(transform: Any, *, structural: bool = False) -> None:
         if transform is None or (isinstance(transform, str) and transform in ("passthrough", "drop")):
             return
-        check_component(transform)
+        check_component(transform, structural=structural)
 
-    check_component(steps[-1], model=True)
-    for step in steps[:-1]:
+    from typing import cast
+
+    from n4m.roles import NativeSampleFilter
+
+    from nirs4all.operators.data.repetition import RepetitionConfig
+    from nirs4all.operators.filters.native import NativeRoleFilter
+
+    from .detect import _detect_rep_fusion, _detect_rep_to_sources_by_source, _detect_separation_branch, _detect_separation_preproc_concat
+    from .host_dependencies import _installed_path, _transform_source
+    from .steps import _taggers_from_step
+
+    def check_inert_config(config: Any, name: str) -> None:
+        encoded = encode_constructor_value(config)
+        if contains_constructor_component(encoded):
+            raise ValueError(f"A native workspace host experiment requires inert {name}")
+        try:
+            json.dumps(encoded, allow_nan=False)
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"A native workspace host experiment requires inert {name}") from exc
+
+    def measured_transform_instance(value: Any) -> Any:
+        if not isinstance(value, type):
+            return value
+        module = value.__module__
+        owner = sys.modules.get(module)
+        if owner is None or vars(owner).get(value.__name__) is not value:
+            raise ValueError("A native workspace host experiment requires measured transform classes")
+        if not module.startswith(("sklearn.", "n4m.")) and (
+            not module.startswith("nirs4all.operators.transforms.")
+            or _installed_path(owner.__file__, module) != _transform_source(module)
+        ):
+            raise ValueError("A native workspace host experiment requires measured transform classes")
+        return cast(type[Any], value)()
+
+    def check_filter(predicate: Any) -> None:
+        role = predicate
+        if type(predicate) is NativeRoleFilter:
+            if any(type(value) not in (str, type(None)) for value in (predicate.reason, predicate.tag_name)):
+                raise ValueError("A native workspace host experiment requires measured filter metadata")
+            role = predicate.role
+        cls = type(role)
+        if (not isinstance(role, NativeSampleFilter) or not cls.__module__.startswith("n4m.")
+                or getattr(sys.modules.get(cls.__module__), cls.__name__, None) is not cls):
+            raise ValueError("A native workspace host experiment requires measured Methods branch and tag filters")
+        check_inert_config(role.get_params(deep=False), "Methods filter parameters")
+
+    # The separation detector consults the tag parser, which can resolve
+    # serialized filters. Admit concrete filter instances before invoking it.
+    measured_tags: set[int] = set()
+    for step in steps:
+        if isinstance(step, dict) and "tag" in step:
+            tag = step["tag"]
+            if isinstance(tag, dict):
+                if type(tag) is not dict or {"class", "function", "instance"} & tag.keys():
+                    raise ValueError("A native workspace host experiment requires measured Methods tag filters")
+                tag = list(tag.values())
+            for predicate in tag if type(tag) is list else [tag]:
+                check_filter(predicate)
+            if set(step) != {"tag"} or _taggers_from_step(step) is None:
+                raise ValueError("A native workspace host experiment requires a supported tag step")
+            measured_tags.add(id(step))
+            providers.add("sdk-tags")
+
+    separation = _detect_separation_branch(normalized) or _detect_separation_preproc_concat(normalized)
+    repetition = _detect_rep_fusion(normalized)
+    source_repetition = _detect_rep_to_sources_by_source(normalized)
+    if source_repetition is not None:
+        repetition = source_repetition[0]
+    for index, step in enumerate(steps):
         if step is None:
             continue
-        if isinstance(step, dict) and set(step) == {"merge"}:
+        terminal = index == len(steps) - 1
+        if id(step) in measured_tags and not terminal:
             continue
-        if _is_by_source_branch_step(step):
+        if isinstance(step, dict) and set(step) == {"merge"} and (not terminal or separation is not None or source_repetition is not None):
+            continue
+        if repetition is not None and step is repetition:
+            if len(repetition) != 1:
+                raise ValueError("A native workspace host experiment requires one repetition keyword per step")
+            (config,) = repetition.values()
+            if type(config) not in (str, bool, dict, type(None), RepetitionConfig):
+                raise ValueError("A native workspace host experiment requires an inert repetition configuration")
+            check_inert_config(config.to_dict() if type(config) is RepetitionConfig else config, "repetition configuration")
+            RepetitionConfig.from_step_value(config)
+            providers.add("sdk-repetition")
+            continue
+        separation_step = separation is not None and step is separation[0]
+        if separation_step and separation is not None:
+            criterion = step["branch"]
+            if "by_filter" in criterion:
+                check_filter(criterion["by_filter"])
+            bodies = _branch_body_lists(separation[1])
+            providers.add("sdk-separation")
+        elif _is_by_source_branch_step(step):
             providers.add("sdk-multimodal")
             bodies = _branch_body_lists(step["branch"].get("steps"))
         else:
             bodies = _duplication_branch_bodies(step)
         if bodies is None:
-            check_component(step)
+            check_component(step, model=terminal)
         else:
             for body in bodies:
                 for member in body:
                     if member is None:
                         continue
-                    check_component(member, model=isinstance(member, BaseEstimator) and (is_regressor(member) or is_classifier(member)))
+                    check_component(member, model=isinstance(member, BaseEstimator) and (is_regressor(member) or is_classifier(member)),
+                                    structural=separation_step)
     return providers
 
 
@@ -362,10 +453,35 @@ def installation(providers: Iterable[str] = ()) -> dict[str, Any]:
             if (provider := transform_provider(transform)) is not None
         )
         extensions.remove("sdk-auto-transfer")
-    if extensions.intersection({"sdk-meta-model", "sdk-residual-model", "sdk-fit-on-all"}):
+    if extensions.intersection({"sdk-meta-model", "sdk-residual-model", "sdk-fit-on-all", "sdk-separation", "sdk-repetition"}):
         from . import run_paths
 
         files["sdk-composite-run-paths"] = run_paths.__file__
+    if extensions.intersection({"sdk-separation", "sdk-tags"}):
+        from nirs4all.operators.filters import native
+
+        files["sdk-native-filter-wrapper"] = native.__file__
+    if extensions.intersection({"sdk-separation", "sdk-repetition"}):
+        from . import detect
+
+        files["sdk-structural-detect"] = detect.__file__
+    if "sdk-separation" in extensions:
+        from . import filter_routing
+
+        files["sdk-separation"] = filter_routing.__file__
+        extensions.remove("sdk-separation")
+    if "sdk-tags" in extensions:
+        from nirs4all.controllers.data import tag
+
+        from . import steps
+
+        files.update({"sdk-tags": tag.__file__, "sdk-structural-steps": steps.__file__})
+        extensions.remove("sdk-tags")
+    if "sdk-repetition" in extensions:
+        from nirs4all.operators.data import repetition
+
+        files["sdk-repetition"] = repetition.__file__
+        extensions.remove("sdk-repetition")
     if "sdk-meta-model" in extensions:
         from nirs4all.operators.models import meta
 
