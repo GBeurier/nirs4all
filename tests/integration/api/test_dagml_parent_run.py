@@ -8,10 +8,16 @@ from sklearn.model_selection import KFold
 
 def test_existing_parent_run_retains_external_lifecycle(tmp_path):
     import nirs4all
+    from nirs4all.pipeline.storage.workspace_read_contract import studio_run_detail_http_inputs_v1
     from nirs4all.pipeline.storage.workspace_store import WorkspaceStore
 
     with WorkspaceStore(tmp_path) as store:
         parent = store.begin_run(name="Studio multi-pipeline", config={}, datasets=[])
+    running = studio_run_detail_http_inputs_v1(tmp_path, parent)
+    assert running["run_detail"]["status"] == "running"
+    assert running["pipeline_runtime"] == []
+    assert set(running["runtime_column_provenance"].values()) == {"absent"}
+    children = []
     X = np.arange(60, dtype=float).reshape(20, 3)
     for alpha in (0.5, 1.0):
         result = nirs4all.run(
@@ -19,12 +25,17 @@ def test_existing_parent_run_retains_external_lifecycle(tmp_path):
             workspace_path=tmp_path, store_run_id=parent, save_artifacts=False,
         )
         assert {item["run_id"] for item in result.per_dataset.values()} == {parent}
+        children.append(next(iter(result.per_dataset.values()))["native_run_id"])
         with WorkspaceStore(tmp_path) as store:
             assert store.get_run(parent)["status"] == "running"
     with WorkspaceStore(tmp_path) as store:
         assert store.query_predictions().height > result.num_predictions
         store.complete_run(parent, {"owner": "studio"})
         assert store.get_run(parent)["status"] == "completed"
+    completed = studio_run_detail_http_inputs_v1(tmp_path, parent)
+    assert [row["pipeline_id"] for row in completed["pipeline_runtime"]] == [row["pipeline_id"] for row in completed["run_detail"]["pipelines"]]
+    assert {row["native_result_refs"][0]["run_id"] for row in completed["pipeline_runtime"]} == set(children)
+    assert completed["runtime_column_provenance"]["native_result_refs"] == "core"
 
 
 def test_bad_parent_is_rejected_before_operator_fit(tmp_path, monkeypatch):

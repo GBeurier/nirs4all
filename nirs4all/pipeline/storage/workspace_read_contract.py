@@ -205,7 +205,9 @@ def _studio_splitter_config_payload(expanded_config: Any) -> dict[str, Any] | No
     }
 
 
-def studio_run_detail_http_inputs_v1(workspace_path: str | Path, run_id: str) -> dict[str, Any] | None:
+def studio_run_detail_http_inputs_v1(
+    workspace_path: str | Path, run_id: str, *, expected_workspace_id: str | None = None, expected_revision: int | None = None,
+) -> dict[str, Any] | None:
     """Return the Store/library-owned inputs for Studio run-detail HTTP.
 
     This is not the complete HTTP response. Dataset linking, Studio's CV label
@@ -213,22 +215,19 @@ def studio_run_detail_http_inputs_v1(workspace_path: str | Path, run_id: str) ->
     manifest branch remain external exactly as declared by
     :func:`studio_run_detail_http_contract`.
     """
-    from nirs4all.pipeline.storage.workspace_store import WorkspaceStore, _canonical_optional_id
+    from nirs4all.workspace._fields import canonical_optional_id
+    from nirs4all.workspace._project import project_pin
+    from nirs4all.workspace.store import WorkspaceStore
 
     studio_run_detail_http_contract()
-    canonical_run_id = _canonical_optional_id(run_id, "run_id")
+    project_pin(expected_workspace_id, expected_revision)
+    canonical_run_id = canonical_optional_id(run_id, "run_id")
     if canonical_run_id is None:
         raise ValueError("run_id must be a canonical non-empty string")
     with WorkspaceStore.open_readonly(workspace_path) as store:
-        if isinstance(store, WorkspaceStore):
-            branch = "store_v5"
-            connection = store._ensure_open()
-            run_detail = WorkspaceStore._read_studio_run_detail_v1(connection, canonical_run_id)
-            runtime = WorkspaceStore._read_studio_run_detail_runtime_v1(connection, canonical_run_id)
-        else:
-            branch = "core"
-            run_detail = store.run_detail(canonical_run_id)
-            runtime = store.run_runtime(canonical_run_id)
+        store.check_identity(expected_workspace_id, expected_revision)
+        run_detail = store.run_detail(canonical_run_id)
+        runtime = store.run_runtime(canonical_run_id)
         if run_detail is None:
             return None
         if runtime is None:
@@ -275,7 +274,7 @@ def studio_run_detail_http_inputs_v1(workspace_path: str | Path, run_id: str) ->
             for pipeline in pipelines
         ]
         return {
-            "source_branch": branch,
+            "source_branch": "core",
             "run_detail": run_detail,
             "pipeline_splitters": pipeline_splitters,
             "pipeline_runtime": raw_pipeline_runtime,
