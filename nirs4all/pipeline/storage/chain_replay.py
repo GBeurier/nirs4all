@@ -1,55 +1,61 @@
-"""Chain replay -- predict from stored chains via WorkspaceStore.
+"""Replay a retained Python REFIT from a pinned native workspace."""
 
-This module provides a standalone ``replay_chain`` function that loads a chain
-from the WorkspaceStore and applies it to new feature data.
-
-The function is the primary in-workspace prediction path: it replays
-preprocessing transformers in order and averages fold-model predictions.
-
-For out-of-workspace prediction, export to ``.n4a`` first via
-``WorkspaceStore.export_chain``.
-
-Example:
-    >>> from nirs4all.pipeline.storage import WorkspaceStore
-    >>> from nirs4all.pipeline.storage.chain_replay import replay_chain
-    >>>
-    >>> store = WorkspaceStore(workspace_path)
-    >>> y_pred = replay_chain(store, chain_id="abc123", X=X_new)
-"""
 from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-import numpy as np
-
 if TYPE_CHECKING:
+    import numpy as np
+
     from nirs4all.pipeline.storage.workspace_store import WorkspaceStore
+
 
 def replay_chain(
     store: WorkspaceStore,
     chain_id: str,
     X: np.ndarray,
     wavelengths: np.ndarray | None = None,
+    *,
+    trust_host_state: bool = False,
+    expected_workspace_id: str,
+    expected_revision: int,
 ) -> np.ndarray:
-    """Replay a stored chain on new data to produce predictions.
-
-    Delegates to ``WorkspaceStore.replay_chain`` which loads each step's
-    artifact, applies the transformation in order, and for the model step
-    loads all fold models and returns the averaged prediction.
+    """Predict new rows with the chain's retained Python REFIT.
 
     Args:
-        store: Open WorkspaceStore instance.
-        chain_id: Chain to replay.
-        X: Input feature matrix (``n_samples x n_features``).
-        wavelengths: Optional wavelength array for wavelength-aware
-            operators.
+        store: Open native workspace store at the selected revision.
+        chain_id: Retained chain identifier from this project.
+        X: Input feature matrix in the fitted feature order.
+        wavelengths: Legacy raw wavelength override. Native replay requires
+            the captured input contract and refuses this override.
+        trust_host_state: Explicit permission to load the fitted Python state.
+        expected_workspace_id: Core project identity observed during selection.
+        expected_revision: Core catalog revision observed during selection.
 
     Returns:
-        Predicted values as a 1-D ``numpy.ndarray`` of shape
-        ``(n_samples,)``.
+        Predicted values in input row order, preserving the model's target axes.
 
     Raises:
-        KeyError: If the chain does not exist.
-        RuntimeError: If the chain has no model step or fold artifacts.
+        KeyError: If the chain is absent.
+        ValueError: If trust is missing, wavelengths are overridden, or the
+            chain has no retained Python REFIT.
+        RuntimeError: If the workspace identity or revision has changed.
     """
-    return store.replay_chain(chain_id=chain_id, X=X, wavelengths=wavelengths)
+    from nirs4all.pipeline.dagml.host_workspace import predict_host_refit
+    from nirs4all.workspace._project import project_pin
+
+    if trust_host_state is not True:
+        raise ValueError("Chain replay requires trust_host_state=True")
+    if wavelengths is not None:
+        raise ValueError("Retained chain replay does not accept a raw wavelength override")
+    pin = project_pin(expected_workspace_id, expected_revision)
+    if not pin:
+        raise ValueError("Chain replay requires a workspace identity and catalog revision")
+
+    store.check_identity(expected_workspace_id, expected_revision)
+    chain = store.get_chain(chain_id)
+    if chain is None:
+        raise KeyError(f"Chain not found: {chain_id}")
+    if not chain["fold_artifacts"].get("final"):
+        raise ValueError(f"Chain has no retained Python host REFIT: {chain_id}")
+    return predict_host_refit(store.workspace_path, chain_id, X, trust_host_state=True, **pin).y_pred
