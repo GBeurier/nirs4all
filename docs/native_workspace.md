@@ -793,9 +793,10 @@ memory, or the number of files read. Core verifies the files of each
 run reached by the scan.
 
 This profile requires explicit nonempty sample IDs, distinct nonempty
-target names, variant, producer and partition. Predictions and any truth
-must have shape `[sample_count, target_width]`. Optional weights must
-align with the samples. When the scan reaches a run, Core checks every
+target names, variant, producer and partition. Predictions have shape
+`[sample_count, target_width]` or, for a single target, `[sample_count]`.
+The reader preserves the original rank. Any truth array must match the
+prediction shape. Optional weights must align with the samples. When the scan reaches a run, Core checks every
 block before applying filters or pagination. One block with probabilities,
 missing identity or unsupported shapes refuses the entire run, even if
 the requested page would omit that block. Querying a multimodal append returns

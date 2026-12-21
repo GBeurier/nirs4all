@@ -144,6 +144,61 @@ def test_query_refuses_cursor_drift_and_corruption(tmp_path):
         query(workspace, ["first"])
 
 
+def test_pages_preserve_scalar_sdk_host_predictions(tmp_path):
+    sdk = pytest.importorskip("nirs4all")
+    np = pytest.importorskip("numpy")
+    from sklearn.linear_model import Ridge
+    from sklearn.model_selection import KFold
+    from sklearn.preprocessing import StandardScaler
+
+    workspace = tmp_path / "workspace"
+    native_workspace(workspace, "create", project_id="sdk-predictions")
+    x = np.random.default_rng(42).normal(size=(24, 3)).astype(np.float32)
+    y = (x[:, 0] + x[:, 1] ** 2).astype(np.float32)
+    with sdk.run(
+        [StandardScaler(), KFold(3), Ridge()],
+        (x, y, {"train": 18}),
+        workspace_path=workspace,
+        engine="dag-ml",
+        save_artifacts=True,
+        save_charts=False,
+        verbose=0,
+    ) as result:
+        metadata, = result.per_dataset.values()
+        run_id = metadata["run_id"]
+
+    stored = native_workspace(workspace, "query", read_only=True, run_id=run_id)
+    expected = stored["result"]["predictions"]
+    first_validation_index = next(
+        i for i, row in enumerate(expected) if (row["partition"], row["fold_id"]) == ("val", "0")
+    )
+    validation = expected[first_validation_index]
+    assert validation["sample_indices"] == list(range(6))
+    assert len(set(validation["sample_ids"])) == 6
+    assert validation["target_names"] == ["y"]
+    assert validation["y_true_shape"] == validation["y_pred_shape"] == [6]
+    np.testing.assert_array_equal(validation["y_true"], y[:6])
+
+    page = query(workspace, [run_id], limit=first_validation_index + 1)["result"]
+    rest = query(workspace, [run_id], limit=len(expected), cursor=page["next_cursor"])["result"]
+    assert rest["next_cursor"] is None
+    assert page["rows"] + rest["rows"] == [
+        {"run_id": run_id, "row_index": i, "prediction": row}
+        for i, row in enumerate(expected)
+    ]
+    filtered = query(
+        workspace,
+        [run_id],
+        filters={
+            "partition": "val",
+            "fold_id": "0",
+            "sample_id": validation["sample_ids"][-1],
+            "target_name": "y",
+        },
+    )
+    assert filtered["result"] == {"rows": [page["rows"][-1]], "next_cursor": None}
+
+
 @pytest.mark.parametrize(
     ("field", "value", "reason"),
     [

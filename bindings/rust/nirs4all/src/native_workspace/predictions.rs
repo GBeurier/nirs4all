@@ -54,7 +54,7 @@ struct Block<'a> {
 
 fn check_block(row: &NativePredictionRow) -> Result<()> {
     // DAG already validates ID uniqueness, shape products and target width.
-    // Require the explicit sample-by-target profile before any filtering.
+    // A one-dimensional block has a single target; preserve its original rank.
     let ids = row
         .sample_ids
         .as_ref()
@@ -71,7 +71,10 @@ fn check_block(row: &NativePredictionRow) -> Result<()> {
     {
         return Err("ambiguous_prediction_targets".into());
     }
-    if row.y_pred_shape != [ids.len() as i64, row.target_width]
+    let sample_count = ids.len() as i64;
+    let prediction_shape_supported = row.y_pred_shape == [sample_count, row.target_width]
+        || (row.target_width == 1 && row.y_pred_shape == [sample_count]);
+    if !prediction_shape_supported
         || (!row.y_true.is_empty() && row.y_true_shape != row.y_pred_shape)
         || (!row.weights.is_empty() && row.weights.len() != ids.len())
         || !row.y_proba.is_empty()
