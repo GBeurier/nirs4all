@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from nirs4all.api.result import RunResult
-from nirs4all.operators.models.multimodal import MultimodalRegressor
+from nirs4all.operators.models.multimodal import MultimodalClassifier, MultimodalRegressor
 
 from .methods_multimodal import MethodsMultimodalRunResult
 
@@ -31,15 +31,15 @@ def prepare_native_workspace(path: Path, *, model: Any, host_refit: bool, save_a
         return identity
     if not save_artifacts:
         raise ValueError("A native workspace Methods experiment requires save_artifacts=True")
-    if not isinstance(model, MultimodalRegressor):
+    if not isinstance(model, (MultimodalClassifier, MultimodalRegressor)):
         if not host_refit:
             raise ValueError("A native workspace host experiment requires one local REFIT")
         return identity
 
-    return _measure_runtime(path)
+    return _measure_runtime(path, classification=isinstance(model, MultimodalClassifier))
 
 
-def _measure_runtime(path: Path) -> dict[str, Any]:
+def _measure_runtime(path: Path, *, classification: bool) -> dict[str, Any]:
     """Measure files selected by the loaded Python modules in this process."""
     import dag_ml._dag_ml as dag_native
     import n4m
@@ -51,15 +51,25 @@ def _measure_runtime(path: Path) -> dict[str, Any]:
     library = Path(n4m.library_path())
     if not library.is_absolute() or not library.is_file():
         raise ValueError("A native workspace requires the absolute path of the loaded Methods library")
+    components = [
+        {"id": "controller", "path": str(Path(multimodal.__file__).resolve(strict=True))},
+        {"id": "n4m", "path": str(library.resolve(strict=True))},
+        {"id": "sdk-controller", "path": str(Path(methods_multimodal.__file__).resolve(strict=True))},
+        {"id": "dag-ml", "path": str(Path(dag_native.__file__).resolve(strict=True))},
+    ]
+    if classification:
+        from nirs4all_core.methods import classification as controller
+
+        from . import methods_classification
+
+        components.extend([
+            {"id": "classifier-controller", "path": str(Path(controller.__file__).resolve(strict=True))},
+            {"id": "sdk-classifier-controller", "path": str(Path(methods_classification.__file__).resolve(strict=True))},
+        ])
     installation = {
         "runtime": "python",
         "executable": str(Path(sys.executable).resolve(strict=True)),
-        "components": [
-            {"id": "controller", "path": str(Path(multimodal.__file__).resolve(strict=True))},
-            {"id": "n4m", "path": str(library.resolve(strict=True))},
-            {"id": "sdk-controller", "path": str(Path(methods_multimodal.__file__).resolve(strict=True))},
-            {"id": "dag-ml", "path": str(Path(dag_native.__file__).resolve(strict=True))},
-        ],
+        "components": components,
     }
     return native_workspace(path, "runtime_inventory", installation=installation, read_only=True)
 
@@ -69,8 +79,11 @@ def publish_native_workspace_result(path: Path, measured: dict[str, Any], result
     from nirs4all_core import native_workspace
 
     from .cancellation import check_cancellation
+    from .methods_classification import PROFILE as CLASSIFICATION_PROFILE
 
     inventory = measured["result"]
+    if inventory is None:
+        raise NativeWorkspacePublicationError("Portable Methods publication requires a measured runtime inventory", result)
     package = result._methods_multimodal_package
     requirements = [
         {"node": node, "runtime": "python", "lock_sha256": inventory["lock_sha256"]}
@@ -84,7 +97,7 @@ def publish_native_workspace_result(path: Path, measured: dict[str, Any], result
         package_path.write_text(package.json(), encoding="utf-8")
         check_cancellation()
         try:
-            current = _measure_runtime(path)
+            current = _measure_runtime(path, classification=result.native_profile == CLASSIFICATION_PROFILE)
             if current["result"] != inventory:
                 raise RuntimeError("inventory_changed: the measured runtime changed during training")
             # Core checks both preconditions on the same catalog connection.
