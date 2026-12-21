@@ -413,19 +413,40 @@ def verified_host_refit(
         yield archive, "sha256:" + refit["sha256"], locator
 
 
+@contextmanager
+def open_host_refit(
+    path: Path, run_id: str, *, selection: dict[str, Any] | None = None, trust_host_state: bool = False,
+    expected_workspace_id: str | None = None, expected_revision: int | None = None,
+) -> Iterator[dict[str, Any]]:
+    """Resolve one verified predictor for prediction or explanation without a refit."""
+    from .general_archive import _read_general_archive
+
+    if type(trust_host_state) is not bool:
+        raise ValueError("trust_host_state must be a boolean")
+    live = None if trust_host_state else _live.get((os.getpid(), path.resolve(), run_id))
+    if not trust_host_state and live is None:
+        raise ValueError("Reopening a Python workspace REFIT requires trust_host_state=True")
+    with verified_host_refit(path, run_id, selection, live=live, expected_workspace_id=expected_workspace_id,
+                             expected_revision=expected_revision) as (archive, fingerprint, locator):
+        loaded = _read_general_archive(archive, expected_archive_fingerprint=fingerprint, live_model=live.model if live else None)
+        loaded["source_provenance"] = {
+            "source_type": "workspace", "chain_id": run_id, "workspace_id": locator["workspace_id"],
+            "run_sha256": locator["sha256"], "artifact_fingerprint": fingerprint,
+            "artifact_integrity_verified": loaded["artifact_integrity_verified"],
+            "artifact_scope": "full_training_refit", "cv_artifacts_available": False,
+        }
+        yield loaded
+
+
 def predict_host_refit(
     path: Path, run_id: str, data: Any, *, selection: dict[str, Any] | None = None, trust_host_state: bool = False,
     expected_workspace_id: str | None = None, expected_revision: int | None = None,
 ) -> PredictResult:
     """Replay the exact live model, or explicitly authorize loading the stored archive."""
-    from .general_archive import _read_general_archive, predict_general_archive
+    from .general_archive import predict_general_archive
 
-    live = None if trust_host_state else _live.get((os.getpid(), path.resolve(), run_id))
-    if not trust_host_state and live is None:
-        raise ValueError("Reopening a Python workspace REFIT requires trust_host_state=True")
-    with verified_host_refit(path, run_id, selection, live=live, expected_workspace_id=expected_workspace_id,
-                             expected_revision=expected_revision) as (archive, fingerprint, _):
-        loaded = None if live is None else _read_general_archive(archive, expected_archive_fingerprint=fingerprint, live_model=live.model)
-        prediction = predict_general_archive(archive, data, expected_archive_fingerprint=fingerprint, loaded_archive=loaded)
-        prediction.metadata.update(chain_id=run_id, workspace_path=str(path), artifact_scope="full_training_refit", cv_artifacts_available=False)
+    with open_host_refit(path, run_id, selection=selection, trust_host_state=trust_host_state,
+                         expected_workspace_id=expected_workspace_id, expected_revision=expected_revision) as loaded:
+        prediction = predict_general_archive(loaded["source_path"], data, expected_archive_fingerprint=loaded["archive_fingerprint"], loaded_archive=loaded)
+        prediction.metadata.update(loaded["source_provenance"], workspace_path=str(path))
         return prediction

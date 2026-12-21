@@ -78,10 +78,11 @@ def explain(
     and generates visualizations.
 
     Args:
-        model: Trained model specification. Can be:
-            - Prediction dict from ``result.best`` or ``result.top()``
-            - Path to exported bundle: ``"exports/model.n4a"``
-            - Path to pipeline config directory
+        model: Captured training result, exported host archive or intact final
+            prediction row identifying a retained Core workspace REFIT.
+            A live result provides the fitted model directly. After closing
+            the result, pass ``trust_host_state=True`` only for a trusted
+            workspace. Loading Python fitted state can execute code.
 
         data: Data to explain. Can be:
             - Path to data folder: ``"test_data/"``

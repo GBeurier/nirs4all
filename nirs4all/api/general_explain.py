@@ -115,20 +115,20 @@ def _raw_tree_estimator(captured: Any, target_inverse: Any) -> Any:
     return captured
 
 
-def _load_captured_source(model: Any, session: Any, workspace_path: Any = None) -> dict[str, Any]:
+def _load_captured_source(model: Any, session: Any, workspace_path: Any = None, *, trust_host_state: bool = False) -> dict[str, Any]:
+    from nirs4all.pipeline.dagml.host_workspace import open_host_refit, workspace_selection
+
+    if workspace_selection(model):
+        root = workspace_path or model.get("workspace_path") or getattr(session, "workspace_path", None)
+        if not root:
+            raise ValueError("Explaining a workspace selection requires a workspace path")
+        with open_host_refit(Path(root), model["chain_id"], selection=model, trust_host_state=trust_host_state) as loaded:
+            return loaded
+    if trust_host_state is not False:
+        raise ValueError("trust_host_state requires a Python workspace selection")
     if isinstance(model, (str, Path)):
         expected = getattr(session, "_general_archive_fingerprint", None)
         return load_general_archive(model, expected_archive_fingerprint=expected)
-    if isinstance(model, dict) and model.get("chain_id"):
-        root = workspace_path or model.get("workspace_path") or getattr(session, "workspace_path", None)
-        if root is not None:
-            from nirs4all.pipeline.dagml.general_workspace import load_general_workspace_chain
-
-            workspace_source = load_general_workspace_chain(root, model["chain_id"])
-            if workspace_source is not None:
-                workspace_source["model_name"] = workspace_source["chain"].get("model_name") or ""
-                workspace_source["source_provenance"] = {"source_type": "workspace", **workspace_source["metadata"]}
-                return workspace_source
     result = model if isinstance(model, RunResult) else getattr(session, "_last_result", None)
     if (
         not isinstance(result, RunResult)
@@ -200,7 +200,7 @@ def explain_general(
     """
     from .methods_explain import METHODS_OPTIONS, NON_ADDITIVE_EXPLAINER_TYPES, parse_methods_options
 
-    supported = {"feature_names", "background_samples", "max_display", "visualizations", "output_dir", "workspace_path",
+    supported = {"feature_names", "background_samples", "max_display", "visualizations", "output_dir", "workspace_path", "trust_host_state",
                  "bin_size", "bin_stride", "bin_aggregation", "sample_indices", "output_index", "explainer_backend"} | METHODS_OPTIONS
     if set(options) - supported:
         raise TypeError(f"Unsupported general SHAP options: {sorted(set(options) - supported)}")
@@ -233,7 +233,7 @@ def explain_general(
         _require_additive_waterfall_options(options)
     if session is not None:
         session._ensure_open()
-    loaded = _load_captured_source(model, session, options.get("workspace_path"))
+    loaded = _load_captured_source(model, session, options.get("workspace_path"), trust_host_state=options.get("trust_host_state", False))
     dataset = _materialize_dataset(data)
     X = np.asarray(dataset.x({}, layout="2d"))
     if X.ndim != 2 or not X.shape[0] or not X.shape[1] or not np.isfinite(X).all():
