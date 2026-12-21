@@ -53,7 +53,7 @@ _live: WeakValueDictionary[tuple[int, Path, str], LiveRefit] = WeakValueDictiona
 def check_host_pipeline(pipeline: Any) -> set[str]:
     """Return optional providers for the concrete components executed by the DAG."""
     from sklearn.base import BaseEstimator, is_classifier, is_regressor
-    from sklearn.compose import ColumnTransformer
+    from sklearn.compose import ColumnTransformer, TransformedTargetRegressor
     from sklearn.pipeline import Pipeline
 
     from nirs4all.api.general_transfer import FrozenTransferTransform
@@ -190,6 +190,28 @@ def check_host_pipeline(pipeline: Any) -> set[str]:
             component = step["y_processing"] if target else step
         if model and type(component) in (DagMLNamedTorchEstimator, DagMLTorchEstimator):
             check_torch(step if model_step else {"model": component}, component)
+            return
+        if model and type(component) is TransformedTargetRegressor:
+            if component.func is not None or component.inverse_func is not None:
+                raise ValueError("A native workspace TransformedTargetRegressor requires an explicit transformer and no callbacks")
+            regressor, transformer = component.regressor, component.transformer
+            if (not isinstance(regressor, BaseEstimator) or not is_regressor(regressor)
+                    or not isinstance(transformer, BaseEstimator) or not callable(getattr(transformer, "inverse_transform", None))
+                    or type(regressor) in (Pipeline, TransformedTargetRegressor)
+                    or type(transformer) in (Pipeline, ColumnTransformer)):
+                raise ValueError("A native workspace TransformedTargetRegressor requires concrete regressor and invertible transformer objects")
+            check_component(regressor, model=True, structural=True)
+            check_component({"y_processing": transformer}, structural=True)
+            controls = {key: value for key, value in step.items() if key != "model"} if model_step else {}
+            for name in ("model_params", "train_params", "refit_params"):
+                overrides = controls.get(name)
+                if isinstance(overrides, dict) and {"regressor", "transformer", "func", "inverse_func"} & overrides.keys():
+                    raise ValueError("A native workspace TransformedTargetRegressor cannot replace its measured components or callbacks")
+            check_inert_config(controls, "TransformedTargetRegressor controls")
+            if model_step:
+                lowered = _step_to_dsl(step)
+                if lowered.get("generators") or lowered.get("metadata", {}).get("nirs4all_finetune_params") is not None:
+                    raise ValueError("A native workspace TransformedTargetRegressor requires fixed components without model-local tuning")
             return
         if model and type(component) in (MetaModel, ResidualModel):
             overrides = {key: value for key, value in step.items() if key != "model"} if model_step else {}
