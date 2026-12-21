@@ -51,7 +51,7 @@ def add_branch_meta_models(dsl: dict[str, Any], learner: Any) -> None:
             "kind": "merge_model", "id": producer, "sources": models, "include_original_data": False,
             "operator": {"class": _qualname(learner), "ref": _META_MODEL_REF}, "params": _json_safe_params(learner),
             "metadata": {
-                **{k: v for k, v in terminal["metadata"].items() if k.startswith("stacking_")},
+                **{k: v for k, v in terminal["metadata"].items() if k.startswith("stacking_") and k != "stacking_column_projection"},
                 "controller_id": _META_MODEL_CONTROLLER_ID,
             },
         })
@@ -59,7 +59,7 @@ def add_branch_meta_models(dsl: dict[str, Any], learner: Any) -> None:
             candidates.extend([models[0], producer])
     # Without explicit sources only the last producer in each branch is eligible.
     terminal["sources"] = candidates
-    terminal["metadata"]["nirs4all_selected_branches"] = selected
+    terminal["metadata"]["stacking_branch_order"] = selected
 
 
 def _branch_stack_captures(

@@ -3865,7 +3865,9 @@ def _assemble_stacking_dsl(
                 "params": _json_safe_params(meta_learner),
                 "metadata": {
                     **meta_metadata,
-                    "nirs4all_use_proba": bool(task_type == "classification" and meta_wrapper is not None and meta_wrapper.use_proba),
+                    "stacking_features": "ordered_v1",
+                    **({"stacking_column_projection": "binary_second_multiclass_first"}
+                       if task_type == "classification" and meta_wrapper is not None and meta_wrapper.use_proba else {}),
                     "controller_id": _META_MODEL_CONTROLLER_ID,
                     "stacking_oof_execution": "nested_oof_v1",
                     "stacking_oof_refit_contract": {"policy": refit_policy},
@@ -3892,7 +3894,7 @@ def _assemble_stacking_dsl(
         if source_layout["missing_source_policy"] == "error" and not all(all(mask) for mask in availability["source_presence"].values()):
             raise DagMlUnsupported("late fusion requires complete modalities unless zero_with_indicator is explicit")
         canonical_dsl["steps"][1]["metadata"]["prediction_availability_meta"] = True
-        canonical_dsl["steps"][1]["metadata"]["nirs4all_use_proba"] = False
+        canonical_dsl["steps"][1]["metadata"].pop("stacking_column_projection", None)
         canonical_dsl["steps"][1]["sources"] = [
             step["id"] for branch in canonical_dsl["steps"][0]["branches"]
             for step in branch["steps"] if step["kind"] == "model"
@@ -4201,7 +4203,9 @@ def _run_stacking_branch(pipeline: list[Any], branches: list[list[Any]], meta_le
                 **({"source_ports": source_ports} if source_ports else {}),
                 "metadata": {
                     **_stacking_model_metadata([step]),
-                    "nirs4all_use_proba": bool(task_type == "classification" and step["model"].use_proba),
+                    "stacking_features": "ordered_v1",
+                    **({"stacking_column_projection": "binary_second_multiclass_first"}
+                       if task_type == "classification" and step["model"].use_proba else {}),
                     "controller_id": _META_MODEL_CONTROLLER_ID,
                     "stacking_oof_execution": "nested_oof_v1",
                     "stacking_oof_refit_contract": {"policy": "require_full_coverage"},

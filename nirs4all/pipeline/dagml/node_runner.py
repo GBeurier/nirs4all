@@ -2657,43 +2657,56 @@ def _partial_meta_feature_matrix(specs: list[dict[str, Any]], node_id: str, reso
     return ids, np.column_stack(columns)
 
 
+def _stacking_specs(task: dict[str, Any], delivery: str) -> list[dict[str, Any]]:
+    """Apply scheduler-provided coordinates to the original prediction buffers."""
+    if not task.get("stacking_features"):
+        raise ValueError("meta-model execution requires ordered stacking features from DAG-ML")
+    specs = []
+    for source in task["stacking_features"].get(delivery, []):
+        spec = task["prediction_inputs"][source["key"]]
+        indices = source.get("row_indices")
+        column = source.get("column")
+        if indices or column is not None:
+            spec = dict(spec)
+            if indices:
+                for field in ("sample_ids", "unit_ids", "values", "feature_validity_masks", "source_presence"):
+                    rows = spec.get(field)
+                    if rows is not None and len(rows):
+                        spec[field] = [rows[i] for i in indices]
+            if column is not None:
+                spec["values"] = np.asarray(spec["values"], dtype=float)[:, column:column + 1]
+                spec["prediction_width"] = 1
+                if spec.get("target_names"):
+                    spec["target_names"] = [spec["target_names"][column]]
+        specs.append(spec)
+    return specs
+
+
+def _stacking_schema(specs: list[dict[str, Any]]) -> list[tuple[Any, ...]]:
+    return [(spec["producer_node"], spec["source_port"], spec["prediction_width"], tuple(spec.get("target_names", [])))
+            for spec in specs]
+
+
 def _meta_feature_matrix(specs: list[dict[str, Any]], node_id: str,
-                         *, project_probability_columns: bool = False,
-                         resolver: MaterializationResolver | None = None,
+                         *, resolver: MaterializationResolver | None = None,
                          node_lookup: Callable[[str], dict[str, Any]] | None = None,
                          fold_label: str | None = None,
                          availability: dict[str, Any] | None = None) -> tuple[list[str], np.ndarray]:
-    """Build ``(sample_ids, X_meta)`` from base prediction-input specs, concatenated per producer.
-
-    One column block per base producer in the order ``specs`` is given (the caller passes them in the
-    deterministic sorted-producer order), aligned by ``sample_id`` — the first spec's sample order is
-    canonical and every other spec must cover the same samples (a missing one is a hard error, never a
-    silent zero). Mirrors dag-ml's own ``join_oof_features`` column ordering.
-    """
+    """Expose the owner-ordered blocks to the estimator, preserving signed source availability."""
     if node_lookup is not None and (node_lookup(node_id).get("metadata") or {}).get("prediction_availability_meta"):
-        if resolver is None or availability is None or project_probability_columns:
+        if resolver is None or availability is None:
             raise ValueError("partial meta features require signed availability without probability projection")
         return _partial_meta_feature_matrix(specs, node_id, resolver, node_lookup, availability, fold_label)
     sample_ids = list(specs[0]["sample_ids"])
-    rows_by_sample: dict[str, list[float]] = {sample_id: [] for sample_id in sample_ids}
-    for spec in specs:
-        spec_rows = {sample_id: [float(value) for value in row] for sample_id, row in zip(spec["sample_ids"], spec["values"], strict=True)}
-        if project_probability_columns:
-            spec_rows = {sample_id: [row[1] if len(row) == 2 else row[0]] if len(row) > 1 else row
-                         for sample_id, row in spec_rows.items()}
-        for sample_id in sample_ids:
-            row = spec_rows.get(sample_id)
-            if row is None:
-                raise ValueError(f"meta-model node {node_id!r}: base producer {spec.get('producer_node')!r} is missing prediction for sample {sample_id!r}")
-            rows_by_sample[sample_id].extend(row)
-    matrix = np.asarray([rows_by_sample[sample_id] for sample_id in sample_ids], dtype=float)
+    blocks = [np.asarray(spec["values"], dtype=float) for spec in specs]
+    matrix = blocks[0] if len(blocks) == 1 else np.column_stack(blocks)
     if node_lookup is None:
         return sample_ids, matrix
     layout = (node_lookup(node_id).get("metadata") or {}).get("nirs4all_source_stacking") or {}
     policy = layout.get("missing_source_policy", "error")
     if policy == "error":
         return sample_ids, matrix
-    if policy != "zero_with_indicator" or resolver is None or project_probability_columns:
+    if policy != "zero_with_indicator" or resolver is None:
         raise ValueError("unsupported source-stacking availability layout")
     from .source_missing import append_source_presence
 
@@ -2720,43 +2733,6 @@ def _meta_feature_matrix(specs: list[dict[str, Any]], node_id: str,
     return sample_ids, np.column_stack(columns)
 
 
-def _ordered_oof_specs(prediction_inputs: dict[str, Any], *, suffix: str | None,
-                       source_order: list[str] | None = None,
-                       source_ports: dict[str, str] | None = None) -> list[dict[str, Any]]:
-    """The meta-node's base specs in canonical producer order, selecting one delivery kind.
-
-    dag-ml keys each base producer's Validation OOF under ``"{producer}.{port}"`` and its off-fold
-    (REFIT-test / PREDICT) block under ``"{producer}.{port}:refit"`` / ``":predict"`` and an
-    outer-fold evaluation block under ``"{producer}.{port}:outer"``. ``suffix=None`` selects only
-    unsuffixed Validation OOF inputs (FIT_CV inner training + the REFIT fit pool); a suffix selects
-    the corresponding delivery class.
-
-    Ordering is by the **base OOF key** (the suffix stripped) so the meta-feature columns line up
-    one-for-one with the FIT_CV matrix regardless of which delivery kind is selected — the column for
-    ``branch:0.node:0`` is always first whether read from ``…oof`` or ``…oof:refit``.
-    """
-    tag = f":{suffix}" if suffix is not None else None
-    selected: dict[str, dict[str, Any]] = {}
-    for key, spec in prediction_inputs.items():
-        if tag is None:
-            if not (
-                key.endswith(":outer")
-                or key.endswith(":refit")
-                or key.endswith(":predict")
-                or key.endswith(":test")
-            ):
-                selected[key] = spec
-        elif key.endswith(tag):
-            selected[key[: -len(tag)]] = spec
-    if source_order and selected:
-        keys = [f"{source}.{(source_ports or {}).get(source, 'oof')}" for source in source_order]
-        missing = [source for source, key in zip(source_order, keys, strict=True) if key not in selected]
-        if missing:
-            raise ValueError(f"meta-model is missing declared prediction sources for {suffix}: {missing}; keys: {list(prediction_inputs)}")
-        return [selected[key] for key in keys]
-    return [selected[base_key] for base_key in sorted(selected)]
-
-
 def run_meta_model_node(
     task: dict[str, Any],
     resolver: MaterializationResolver,
@@ -2764,35 +2740,10 @@ def run_meta_model_node(
     model_store: MutableMapping[Any, Any],
     *, graph_metadata: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Execute a STACKING meta-model node from its base branches' OOF + off-fold predictions (#10).
+    """Fit on DAG-ML validation OOF rows and predict only on the separate evaluation deliveries.
 
-    The meta-node is a ``model``-kind node whose ``x`` is not data but the base branches' predictions,
-    delivered by dag-ml as ``prediction_inputs`` (Option A: each spec carries ``values`` aligned 1:1
-    with ``sample_ids``). dag-ml delivers two delivery kinds, keyed by suffix
-    (:func:`_ordered_oof_specs`):
-
-    * ``"{producer}.{port}"`` — the base producer's **Validation OOF** (the ``requires_oof`` edge
-      refuses any train block, so it is leakage-safe). In FIT_CV this is inner-fold OOF over the
-      outer training universe, and is what the meta-learner trains on.
-    * ``"{producer}.{port}:outer"`` — the base producer's outer-fold validation block. It is used
-      only to evaluate the fitted meta-learner, never as a fit row.
-    * ``"{producer}.{port}:refit"`` / ``":predict"`` — the base producer's **off-fold** block (REFIT
-      held-out Test / PREDICT new-data Final, ``fold_id=None``), delivered ONLY in REFIT/PREDICT and
-      used ONLY to PREDICT the holdout, never to train.
-
-    The meta-feature matrix has one column block per base producer in **deterministic producer order**
-    (sorted base key), aligned by ``sample_id``, mirroring dag-ml's ``join_oof_features``.
-
-    * FIT_CV (fold K): build ``X_meta`` from inner-fold OOF, fit the MetaModel on
-      ``(X_meta, y_train)``, then predict the separate ``:outer`` matrix and emit the meta-model's OOF
-      (``partition=validation``, ``fold_id=foldK``) + targets. The cross-fold OOF average of the meta
-      producer is ``cv_best_score``.
-    * REFIT: fit + persist the meta-model on the FULL Validation OOF (all folds), then build the TEST
-      meta-feature matrix from the base ``:refit`` off-fold inputs (the base models' held-out Test
-      predictions), predict the holdout, and emit a scored ``(test, fold_id=None)`` block + targets so
-      dag-ml scores ``best_rmse``. LEAKAGE INVARIANT: the meta-model is fit on Validation OOF ONLY (the
-      ``:refit`` Test predictions never enter the fit); the Test meta-features come from the base
-      models' Test predictions, never their OOF/train.
+    In FIT_CV the fit rows come from the parent fold's inner OOF. REFIT uses the declared
+    refit pool. PREDICT consumes final rows and the model retained during REFIT.
     """
     node_plan = task["node_plan"]
     node_id = node_plan["node_id"]
@@ -2829,30 +2780,9 @@ def run_meta_model_node(
         column = 1 if probabilities.shape[1] == 2 else 0
         return probabilities[:, column:column + 1]
 
-    prediction_inputs = task.get("prediction_inputs") or {}
-    if not prediction_inputs:
-        raise ValueError(f"meta-model node {node_id!r} received no prediction_inputs (no base branch OOF)")
-    metadata = node_lookup(node_id).get("metadata") or {}
-    source_order = metadata.get("prediction_source_order")
-    source_ports = metadata.get("prediction_source_ports") or {}
-    # Explicit sources enumerate candidates. DAG has already selected one producer
-    # per branch using this fit's inner reports. Preserve the requested branch order.
-    selected_branches = metadata.get("nirs4all_selected_branches")
-    if selected_branches:
-        delivered = {spec["producer_node"] for spec in prediction_inputs.values()}
-        by_branch = {node_lookup(source)["metadata"]["dsl_branch"]: source for source in delivered}
-        if (not source_order or len(by_branch) != len(delivered) or set(by_branch) != set(selected_branches)
-                or not delivered.issubset(source_order)):
-            raise ValueError("Selected stacking inputs must identify one declared producer per branch")
-        source_order = [by_branch[branch] for branch in selected_branches]
-    project_probability_columns = bool(metadata.get("nirs4all_use_proba"))
-
-    def ordered_specs(suffix: str | None) -> list[dict[str, Any]]:
-        return _ordered_oof_specs(prediction_inputs, suffix=suffix, source_order=source_order, source_ports=source_ports)
-
     def feature_matrix(specs: list[dict[str, Any]]) -> tuple[list[str], np.ndarray]:
         return _meta_feature_matrix(
-            specs, node_id, project_probability_columns=project_probability_columns,
+            specs, node_id,
             resolver=resolver, node_lookup=node_lookup,
             fold_label=task.get("fold_id") if phase == "FIT_CV" else "refit",
             availability=availability if partial_profile else None,
@@ -2889,9 +2819,11 @@ def run_meta_model_node(
             from .multimodal_contracts import validate_late_partial_refit_origin
 
             validate_late_partial_refit_origin(model_store[artifact_handle])
-        predict_specs = ordered_specs("predict")
+        predict_specs = _stacking_specs(task, "predict")
         if not predict_specs:
             raise ValueError(f"meta-model node {node_id!r} REFIT/PREDICT received no `:predict` off-fold inputs (no base predict-set predictions)")
+        if model_store[artifact_handle].get("stacking_schema") != _stacking_schema(predict_specs):
+            raise ValueError("prediction columns differ from the fitted stacking schema")
         sample_ids, x_meta = feature_matrix(predict_specs)
         target = _meta_target_block(sample_ids, resolver.resolve_targets(sample_ids), allow_partial=partial_profile and target_policy == "per_target")
         predictions = prediction_blocks(estimator, x_meta, sample_ids, "final", None, target["target_names"])
@@ -2900,7 +2832,7 @@ def run_meta_model_node(
 
     # FIT_CV + REFIT both fit on Validation OOF. The unsuffixed OOF specs are the
     # meta-learner's training features; in FIT_CV they are inner OOF, in REFIT the full OOF.
-    oof_specs = ordered_specs(None)
+    oof_specs = _stacking_specs(task, "oof")
     if not oof_specs:
         raise ValueError(f"meta-model node {node_id!r} received no Validation OOF inputs to fit on")
     sample_ids, x_meta = feature_matrix(oof_specs)
@@ -2970,7 +2902,7 @@ def run_meta_model_node(
         weights = native_fit_weights(task, resolver._dataset, resolver._identity, sample_ids)
         fit_estimator.fit(x_meta, y_meta, **weighted_fit_kwargs(fit_estimator, weights))
     if diagram is not None:
-        if partial_profile or project_probability_columns:
+        if partial_profile or metadata.get("stacking_column_projection"):
             raise ValueError("Measured fusion diagrams require unprojected prediction columns")
         diagram.fusion(task, "fit", x_meta, oof_specs)
     if weights is not None:
@@ -2992,7 +2924,7 @@ def run_meta_model_node(
         # The outer rows must be distinct from the inner rows just used to fit.
         # Refuse a direct/old lowering rather than silently emitting optimistic
         # same-fold predictions.
-        outer_specs = ordered_specs("outer")
+        outer_specs = _stacking_specs(task, "outer")
         if not outer_specs:
             raise ValueError(
                 f"meta-model node {node_id!r} FIT_CV received no `:outer` OOF evaluation inputs; "
@@ -3004,7 +2936,7 @@ def run_meta_model_node(
         fold_targets.append(target)
         if probability_output or dual_probability_output:
             fold_class_probabilities.append(_meta_probability_block(node_id, "validation", task.get("fold_id"), outer_ids, fit_estimator, x_outer))
-        test_specs = ordered_specs("test")
+        test_specs = _stacking_specs(task, "test")
         if test_specs:
             test_ids, x_test = feature_matrix(test_specs)
             test_target = _meta_target_block(test_ids, resolver.resolve_targets(test_ids), allow_partial=partial_profile and target_policy == "per_target")
@@ -3020,8 +2952,9 @@ def run_meta_model_node(
     if phase == "REFIT":
         _attach_search_evidence(fit_estimator, model_store, node_id, variant_label, task)
         model_store[artifact_handle] = {"estimator": fit_estimator, "y_transform": None, "target_decoder": resolver.target_decoder()}
-        if selected_branches:
-            model_store[artifact_handle]["stacking_sources"] = source_order
+        model_store[artifact_handle]["stacking_schema"] = _stacking_schema(oof_specs)
+        if metadata.get("stacking_branch_order"):
+            model_store[artifact_handle]["stacking_sources"] = [spec["producer_node"] for spec in oof_specs]
         if metadata.get("nirs4all_stack_fold_capture"):
             model_store[artifact_handle]["fold_estimators"] = {
                 key[3]: value for key, value in model_store.items()
@@ -3057,7 +2990,7 @@ def run_meta_model_node(
         # held-out Test predictions). The meta-model was fit on Validation OOF ONLY (above), so this is
         # leakage-safe: the Test meta-features come from base Test predictions, never OOF/train. Emit a
         # `(test, fold_id=None)` block so dag-ml scores best_rmse (off-fold convention, like a base model).
-        test_specs = ordered_specs("refit")
+        test_specs = _stacking_specs(task, "refit")
         if test_specs:
             test_ids, x_test = feature_matrix(test_specs)
             target = _meta_target_block(test_ids, resolver.resolve_targets(test_ids), allow_partial=partial_profile and target_policy == "per_target")

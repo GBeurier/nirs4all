@@ -158,7 +158,7 @@ def run_mixed_merge(
             branch["steps"].append({
                 "kind": "merge_model", "id": f"branch:{i}.meta", "sources": models, "include_original_data": False,
                 "operator": {"class": _qualname(learner), "ref": _META_MODEL_REF}, "params": _json_safe_params(learner),
-                "metadata": {**nested, "controller_id": _META_MODEL_CONTROLLER_ID},
+                "metadata": {**nested, "controller_id": _META_MODEL_CONTROLLER_ID, "stacking_features": "ordered_v1"},
             })
         canonical.append(branch)
     target = "model:mixed"
