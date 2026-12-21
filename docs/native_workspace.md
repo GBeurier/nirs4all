@@ -3,7 +3,8 @@
 This experimental local CPU profile provides one project per new directory.
 Use it for explicit retention of complete `nirs4all.native-multimodal.v1`
 exports, closed `nirs4all.experiment.v1` directories, linked DAG training
-outcomes and predictor packages, and standalone regression predictions.
+outcomes and predictor packages, standalone regression predictions, and
+immutable host result documents.
 Treat the directory as private. Work on a trusted local filesystem. No worker, interpreter
 selection, package installation or Methods library is required for inspection.
 The existing [Python snapshot bridge](workspace-session-bridge.md) and SDK
@@ -150,6 +151,8 @@ does not establish rollback. List the catalog before deciding whether to retry.
 | append_prediction | `prediction_id` and `prediction`, optional `bounds` and `annotation`. Retain an immutable standalone regression result and return its catalog summary. |
 | read_prediction | `prediction_id`. Verify and return a standalone result with its derived intervals and optional annotation. |
 | read_predictions | Optional `prediction_id`. Return all matching standalone results in publication order from one revision. A missing ID gives an empty array. A damaged selected object fails the read. |
+| append_record | `profile`, `record_id`, `fingerprint` and `payload_json`. Store a host result and return its catalog summary. |
+| read_record | `profile` and `record_id`. Verify and return the four original fields. An absent pair returns JSON null. |
 | register | `artifact_id`, `controller`, `requirements`. Record an unavailable external prediction dependency. Each node has a unique `node`, a `runtime` identifier and a lowercase `lock_sha256` reference. Optionally retain opaque state as described below. |
 | verify_objects | Check the SHA-256 of every referenced object at one revision. Return `object_count` and `total_bytes` by distinct digest. |
 | remove_run | Retire one `run_id` from the specified `workspace_id`. Requires the current `expected_revision`. |
@@ -165,6 +168,44 @@ the original revision. A different entry at that ID fails with
 `identity_conflict`. Reusing a different run's export fails with
 `run_identity_mismatch`. Reads use a read-only SQLite connection.
 `read_only` additionally rejects mutation before opening a directory.
+
+### Retain a host study or report
+
+Use an explicit profile for a JSON result produced by another library.
+For example, the Python SDK writes `nirs4all.python.tuning-result.v1`
+when a host objective finishes. The record can be read without Python or
+the optimizer. Its scores describe that original objective, including
+failed trials. Recording a study does not establish that a later refit
+succeeded.
+
+```python
+from nirs4all_core import native_workspace
+
+identity = {"profile": "example.study.v1", "record_id": "étude:1"}
+text = '{"trials":[{"number":0,"loss":0.12300}]}'
+native_workspace("fruit", "append_record", **identity,
+                 fingerprint="study:001", payload_json=text)
+record = native_workspace("fruit", "read_record", read_only=True, **identity)
+assert record["result"]["payload_json"] == text
+```
+
+The profile and fingerprint follow the ASCII identifier rules. The record
+ID is a nonempty UTF-8 string without a NUL or surrounding whitespace.
+Core derives its catalog key from the profile and exact ID, so two profiles
+can use the same label. Send the JSON object as a string to retain number
+spellings, large integers, Unicode escapes and key order across hosts.
+Changing even whitespace gives a different object at the same ID.
+
+`list` includes the `records` summaries in publication order when present.
+The SHA-256 covers the complete stored envelope. The host declares the
+fingerprint and must verify it when interpreting a result. Core checks
+the stored bytes and identity and treats all payload fields as inert.
+It never interprets a label as run membership or executes a stored path.
+Use `verify_objects` and `backup` as for other retained objects.
+
+Use Core 0.11 or later for a project containing host records. Core 0.10
+refuses `list` and `backup` with `unsupported_entry` when it encounters a
+record. It cannot produce a complete backup of such a project.
 
 ### Store standalone regression predictions
 

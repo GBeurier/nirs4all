@@ -107,6 +107,12 @@ def required_cells():
             "standalone-prediction-fixture",
             "passed",
         )
+    from standalone_workspace import RECORD_CASE
+
+    yield "standalone_workspace", "r", "append_record", RECORD_CASE, "passed"
+    for host in ("python", "r", "node"):
+        for lookup in ("record", "unknown-profile", "unknown-id"):
+            yield "standalone_workspace", host, "read_record", f"{RECORD_CASE}-{lookup}", "passed"
     for host in ("sdk", "python", "r", "octave", "js"):
         for order in (
             "ks_snv_pls10",

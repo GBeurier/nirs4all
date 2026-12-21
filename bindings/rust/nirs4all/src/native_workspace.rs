@@ -4,6 +4,7 @@ mod experiment;
 mod installation;
 pub(crate) use installation::bind_training;
 mod predictions;
+mod records;
 pub(crate) mod resolution;
 mod sdk_v5;
 mod standalone;
@@ -179,6 +180,11 @@ workspace_operations! {
     },
     read "read_predictions" => ReadPredictions {
         prediction_id: Option<String>,
+    },
+    write "append_record" => AppendRecord(records::Record),
+    read "read_record" => ReadRecord {
+        profile: String,
+        record_id: String,
     },
     read "predict" => Predict {
         artifact_id: String,
@@ -442,8 +448,8 @@ fn visit_objects(
             hashes.insert(reference(dataset)?);
         }
     }
-    for prediction in &view.predictions {
-        hashes.insert(reference(prediction)?);
+    for entry in view.predictions.iter().chain(&view.records) {
+        hashes.insert(reference(entry)?);
     }
     for run in view.runs.iter().chain(&view.experiment_variants) {
         hashes.insert(reference(run)?);
@@ -644,6 +650,8 @@ struct Catalog {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     predictions: Vec<Value>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
+    records: Vec<Value>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     removed_runs: Vec<Value>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     experiment_variants: Vec<Value>,
@@ -659,6 +667,7 @@ fn list(db: &Connection) -> Result<Catalog> {
     let mut recipes = Vec::new();
     let mut runs = Vec::new();
     let mut predictions = Vec::new();
+    let mut records = Vec::new();
     let mut removed_runs = Vec::new();
     let mut experiment_variants = Vec::new();
     let mut unavailable = Vec::new();
@@ -672,6 +681,7 @@ fn list(db: &Connection) -> Result<Catalog> {
             "recipe" => recipes.push(value),
             "run" => runs.push(value),
             "prediction" => predictions.push(value),
+            "record" => records.push(value),
             "removed_run" => removed_runs.push(value),
             "experiment_variant" => experiment_variants.push(value),
             "external" => unavailable.push(value),
@@ -688,6 +698,7 @@ fn list(db: &Connection) -> Result<Catalog> {
         recipes,
         runs,
         predictions,
+        records,
         removed_runs,
         experiment_variants,
         unavailable,
@@ -1034,6 +1045,20 @@ pub fn execute(root: &Path, request: &str, library: Option<&Path>) -> Result<Val
             query.read(root, &entry)?
         }
         QueryPredictions(query) => query.page(db, root, &id, revision)?,
+        AppendRecord(record) => {
+            let (key, entry) = record.stage(root)?;
+            revision = insert(&mut db, &key, "record", entry.clone(), expected)?;
+            entry
+        }
+        ReadRecord { profile, record_id } => {
+            let key = records::key(&profile, &record_id)?;
+            let entry = lookup_optional(&db, &key, "record")?;
+            drop(db);
+            match entry {
+                Some(entry) => records::read(root, &profile, &record_id, &entry)?,
+                None => Value::Null,
+            }
+        }
         AppendPrediction(request) => {
             let (prediction_id, entry) = request.stage(root)?;
             revision = insert(
@@ -1126,7 +1151,7 @@ mod tests {
         );
         assert_eq!(description["request_schema"], SCHEMA);
         let operations = &description["operations"];
-        assert_eq!(operations.as_object().unwrap().len(), 31);
+        assert_eq!(operations.as_object().unwrap().len(), 33);
         for (request, read_only) in [
             (json!({"name":"identity"}), true),
             (
@@ -1135,6 +1160,14 @@ mod tests {
             ),
             (json!({"name":"read_prediction","prediction_id":"p"}), true),
             (json!({"name":"read_predictions"}), true),
+            (
+                json!({"name":"append_record","profile":"host.v1","record_id":"s","fingerprint":"f","payload_json":"{}"}),
+                false,
+            ),
+            (
+                json!({"name":"read_record","profile":"host.v1","record_id":"s"}),
+                true,
+            ),
             (
                 json!({"name":"import_host_experiment","artifact":"experiment","workspace_id":"id"}),
                 false,

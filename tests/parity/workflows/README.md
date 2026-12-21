@@ -383,9 +383,13 @@ list, read and verify the backup while the original is offline. The comparator
 checks the same ordered labels, point values, signed zeros and finite and
 unbounded intervals across all readers. The public Go example also uses
 `--workspace-operation` with an explicit `--write` for the append and reads
-its own relocated backup. The catalogue requires 15 observations for this
-scenario. The complete run shares one build of the Go example across the
-ragged, classification and standalone scenarios.
+its own relocated backup. R then appends an opaque host record and backs up
+its workspace. Core Python, Node and R verify the same profile, UTF-8 ID,
+host-declared fingerprint and exact JSON text, including integers larger than
+the JavaScript and unsigned 64-bit exact ranges. Each client checks that a
+valid but absent profile or ID returns null. The catalogue requires 25
+observations for this scenario. The complete run shares one build of the Go
+example across the ragged, classification and standalone scenarios.
 
 ## Combined check
 
@@ -398,7 +402,7 @@ no SDK path, compiler path or Methods library at runtime.
 For a machine-readable receipt, add `WORKFLOW_EVIDENCE=/new/path/report.json`.
 The parent must exist. The runner records only the named cases and
 never overwrites an existing file. Its index in `qualify.py` requires all
-345 observations, including the expected refusals. It checks that a missing
+355 observations, including the expected refusals. It checks that a missing
 observation fails even if another result replaces it.
 
 | Input | Operations | Required observations |
@@ -423,7 +427,7 @@ observation fails even if another result replaces it.
 | Linked Ridge experiment | Core CLI, Python, Node, Go, R and Octave query one backed-up SDK run and preserve its score links | 6 |
 | Nested OOF regression stack | Six hosts fit and cold-predict the Ridge stack. Core CLI checks the retained-Test intervention | 13 |
 | Identity-weighted PLS | Six hosts verify weighted OOF and cold refit, then refuse a missing training weight | 18 |
-| Standalone workspace | R, Octave and Go append the shared fixture. R, Octave, Go and Node each list, read and verify its backup | 15 |
+| Standalone workspace | R, Octave and Go append the shared prediction fixture. R, Octave, Go and Node list, read and verify its backup. R appends a host record, and Core Python, R and Node read it and check two absent lookups from a backup | 25 |
 
 For the grouped regression case, each specimen has two nonadjacent visits.
 The comparator checks declared folds, fitted origins, sample identities and target

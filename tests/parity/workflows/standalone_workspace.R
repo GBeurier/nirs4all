@@ -18,3 +18,19 @@ for (operation in c("list", "read_prediction", "verify_objects")) {
     view <- nirs4all_native_workspace("backup", operation, fields, read_only = TRUE)
     writeBin(charToRaw(attr(view, "native_json")), paste0("r-", operation, ".json"))
 }
+records <- jsonlite::fromJSON("record.json", simplifyVector = FALSE)
+appended <- nirs4all_native_workspace("r-project", "append_record", records$record)
+writeBin(charToRaw(attr(appended, "native_json")), "r-append-record.json")
+invisible(nirs4all_native_workspace(
+    "r-project", "backup", list(destination = file.path(getwd(), "record-backup")), read_only = TRUE
+))
+stopifnot(file.rename("r-project", "record-offline"))
+for (label in names(records$lookups)) {
+    view <- nirs4all_native_workspace(
+        "record-backup", "read_record", records$lookups[[label]], read_only = TRUE
+    )
+    if (identical(label, "record")) {
+        stopifnot(identical(view$result[names(records$record)], records$record))
+    } else stopifnot(is.null(view$result))
+    writeBin(charToRaw(attr(view, "native_json")), paste0("r-", label, ".json"))
+}

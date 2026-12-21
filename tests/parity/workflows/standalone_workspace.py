@@ -9,6 +9,57 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 OPERATIONS = ("list", "read_prediction", "verify_objects")
+RECORD_CASE = "host-record-backup"
+
+
+def record_fixture(work):
+    record = {
+        "profile": "sample.result.v1",
+        "record_id": "étude:1",
+        "fingerprint": "sample-result:1",
+        "payload_json": '{\n  "métadonnées": ["Thé vert n° 12", "\\u76f8"],\n'
+        '  "values": [9007199254740993, 18446744073709551617, -0.0, 1.2300]\n}\n',
+    }
+    key = {field: record[field] for field in ("profile", "record_id")}
+    lookups = {
+        "record": key,
+        "unknown-profile": {**key, "profile": "unknown.v1"},
+        "unknown-id": {**key, "record_id": "étude:404"},
+    }
+    (work / "record.json").write_text(json.dumps({"record": record, "lookups": lookups}), encoding="utf-8")
+    return record, lookups
+
+
+def check_record(work, native_workspace, record, lookups):
+    backup = work / "record-backup"
+    appended = json.loads((work / "r-append-record.json").read_bytes())
+    assert appended["revision"] == native_workspace(backup, "verify_objects", read_only=True)["revision"] == 2
+    result = appended["result"]
+    assert result["validation_level"] == "host_declared"
+    assert result["record_id"] == record["record_id"]
+    assert result["profile"] == record["profile"]
+    assert result["fingerprint"] == record["fingerprint"]
+
+    def row(host, operation, case, response):
+        return {
+            "host": host,
+            "operation": operation,
+            "case": case,
+            "outcome": "passed",
+            "response_sha256": hashlib.sha256(json.dumps(response, sort_keys=True).encode()).hexdigest(),
+        }
+
+    rows = [row("r", "append_record", RECORD_CASE, appended)]
+    for label, lookup in lookups.items():
+        python = native_workspace(backup, "read_record", read_only=True, **lookup)
+        expected = record if label == "record" else None
+        assert python["result"] == expected
+        rows.append(row("python", "read_record", f"{RECORD_CASE}-{label}", python))
+        for host in ("r", "node"):
+            observed = json.loads((work / f"{host}-{label}.json").read_bytes())
+            assert observed == python, (host, label)
+            rows.append(row(host, "read_record", f"{RECORD_CASE}-{label}", observed))
+    return rows
 
 
 def run_go(work, env, reader, prediction_id, summary):
@@ -63,6 +114,7 @@ def run(root, env, go_reader):
     fixture = HERE.parent / "fixtures" / "standalone_prediction.json"
     shutil.copyfile(fixture, work / "fixture.json")
     case = json.loads(fixture.read_bytes())
+    record, lookups = record_fixture(work)
     request = {
         key: case[key]
         for key in ("prediction_id", "prediction", "bounds", "annotation")
@@ -171,4 +223,4 @@ def run(root, env, go_reader):
                 "response_sha256": hashlib.sha256(encoded.encode()).hexdigest(),
             }
         )
-    return rows
+    return rows + check_record(work, native_workspace, record, lookups)
