@@ -190,10 +190,10 @@ def run_single_estimator_tuning_to_run_result(
             chain_id=chain_id,
         )
     else:
-        from .tuning_adapters import ObjectiveTuningRunResult
+        from .tuning_adapters import ObjectiveTuningRunResult, _has_completed_trial
 
         refit_estimator = None
-        if refit:
+        if refit and _has_completed_trial(resume_tuning_result):
             refit_estimator = compiled.objective.refit_best(
                 resume_tuning_result,
                 compiled.X,
@@ -212,6 +212,7 @@ def run_single_estimator_tuning_to_run_result(
 
     return project_objective_tuning_to_run_result(
         objective_result,
+        resumed=resume_tuning_result is not None,
         per_dataset=per_dataset,
         winner_x=winner_x,
         winner_y_true=winner_y_true,

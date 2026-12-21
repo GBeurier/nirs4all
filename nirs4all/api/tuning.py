@@ -845,27 +845,31 @@ def save_workspace_tuning_result(
     pipeline_id: str | None = None,
     chain_id: str | None = None,
 ) -> str:
-    """Persist a native DAG-ML tuning result in a nirs4all workspace."""
+    """Save a host objective study, including failed trials, separately from refit."""
 
-    from nirs4all.pipeline.storage.workspace_store import WorkspaceStore
+    from nirs4all.pipeline.dagml.tuning_adapters import save_objective_tuning_result
 
-    store = WorkspaceStore(Path(workspace_path))
-    try:
-        return store.save_tuning_result(
-            result,
-            name=name,
-            tuning_id=tuning_id,
-            metadata=metadata,
-            run_id=run_id,
-            pipeline_id=pipeline_id,
-            chain_id=chain_id,
-        )
-    finally:
-        store.close()
+    return save_objective_tuning_result(
+        workspace_path, result, name=name, tuning_id=tuning_id, metadata=metadata,
+        run_id=run_id, pipeline_id=pipeline_id, chain_id=chain_id,
+    )
 
 
 def load_workspace_tuning_result(workspace_path: str | Path, tuning_id: str) -> TuningResult:
-    """Load a verified native DAG-ML tuning result from a nirs4all workspace."""
+    """Load a verified study by ID or fingerprint. Scores belong to its original objective."""
+
+    from nirs4all.workspace.compat import is_native_project
+
+    if is_native_project(workspace_path):
+        from nirs4all.workspace._results import read_result
+
+        document = read_result(workspace_path, "tuning", tuning_id)
+        study = TuningResult.from_dict(document["result"])
+        if document["provenance"].get("tuning_fingerprint") != study.tuning.fingerprint:
+            raise ValueError("workspace tuning contract fingerprint mismatch")
+        if document["provenance"].get("score_scope") != "original_objective":
+            raise ValueError("workspace tuning result has an unknown score scope")
+        return study
 
     from nirs4all.pipeline.storage.workspace_store import WorkspaceStore
 

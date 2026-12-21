@@ -121,6 +121,7 @@ def _winner_predictions(
 def project_objective_tuning_to_run_result(
     result: ObjectiveTuningRunResult,
     *,
+    resumed: bool = False,
     per_dataset: Mapping[str, Any] | None = None,
     winner_x: Any | None = None,
     winner_y_true: Any | None = None,
@@ -166,6 +167,7 @@ def project_objective_tuning_to_run_result(
         per_dataset=dict(per_dataset or {}),
         _tuning_result=result.tuning_result,
         _tuning_id=result.tuning_id,
+        _tuning_resumed=resumed,
     )
 
 

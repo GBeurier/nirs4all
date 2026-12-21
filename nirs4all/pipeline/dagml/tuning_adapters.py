@@ -147,7 +147,7 @@ def run_pipeline_objective_tuning(
     )
     tuning_id = None
     if workspace_path is not None:
-        tuning_id = _save_objective_tuning_result_to_workspace(
+        tuning_id = save_objective_tuning_result(
             workspace_path,
             tuning_result,
             name=workspace_name,
@@ -170,7 +170,7 @@ def run_pipeline_objective_tuning(
     return ObjectiveTuningRunResult(tuning_result=tuning_result, refit_estimator=refit_estimator, tuning_id=tuning_id)
 
 
-def _save_objective_tuning_result_to_workspace(
+def save_objective_tuning_result(
     workspace_path: str | Path,
     tuning_result: TuningResult,
     *,
@@ -181,7 +181,19 @@ def _save_objective_tuning_result_to_workspace(
     pipeline_id: str | None = None,
     chain_id: str | None = None,
 ) -> str:
-    """Persist an internal objective tuning result through the workspace store."""
+    """Persist a finished objective study independently of terminal refit."""
+    from nirs4all.workspace.compat import is_native_project
+
+    if not isinstance(tuning_result, TuningResult):
+        raise TypeError("save_tuning_result expects a TuningResult")
+    if is_native_project(workspace_path):
+        from nirs4all.workspace._results import append_result
+
+        return append_result(
+            workspace_path, "tuning", tuning_id, tuning_result.to_dict(), name=name, metadata=metadata,
+            labels={"run_id": run_id, "pipeline_id": pipeline_id, "chain_id": chain_id},
+            provenance={"tuning_fingerprint": tuning_result.tuning.fingerprint, "score_scope": "original_objective"},
+        )
 
     from nirs4all.pipeline.storage.workspace_store import WorkspaceStore
 

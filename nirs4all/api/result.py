@@ -1830,6 +1830,7 @@ class RunResult:
     # deliberately does not fabricate prediction rows or test scores.
     _tuning_result: TuningResult | None = field(default=None, repr=False)
     _tuning_id: str | None = field(default=None, repr=False)
+    _tuning_resumed: bool = field(default=False, repr=False)
 
     # --- Lifecycle ---
 
@@ -2228,6 +2229,15 @@ class RunResult:
         """Workspace identifier for the attached native tuning result, if stored."""
 
         return self._tuning_id
+
+    @property
+    def tuning_resumed(self) -> bool:
+        """Whether this run reused a completed workspace study.
+
+        A reused score belongs to the original objective. Resume checks the
+        optimizer contract, without comparing the pipeline or data.
+        """
+        return self._tuning_resumed
 
     @property
     def tuning_best_params(self) -> dict[str, Any]:
@@ -3485,6 +3495,8 @@ class RunResult:
             lines.append("  Tuning:")
             if self._tuning_id is not None:
                 lines.append(f"    tuning_id: {self._tuning_id}")
+            if self.tuning_resumed:
+                lines.append("    score source: original workspace study")
             lines.append(f"    optimizer: {self._tuning_result.optimizer}")
             lines.append(f"    metric: {self._tuning_result.tuning.metric}")
             lines.append(f"    best_value: {self._tuning_result.best_value:.4f}")

@@ -753,10 +753,18 @@ both spellings is rejected as ambiguous.
 Setting `"resume": True` in this public subset requires both `workspace_path`
 and `workspace_tuning_id`. nirs4all then loads the completed workspace
 `TuningResult`, verifies that the optimizer contract matches with the
-operational resume bit cleared, skips optimizer-driving, and only performs the
-terminal refit/projection for the current call. This is an idempotent replay of
-an already completed tuning result, not yet a bit-exact optimizer checkpoint
-resume for interrupted studies or broader pipeline shapes.
+operational resume bit cleared, and sets `RunResult.tuning_resumed` to true.
+The optimizer does no new work. The previous trial scores and best value
+belong to the original objective. Resume does not compare the pipeline or
+data, and the supplied `score_data` is never used to rescore the winner.
+With a completed trial, terminal refit uses the current training inputs.
+A study with only failures keeps its history and has no winner to refit.
+Use a fresh study to evaluate changed data or a different model.
+
+Core stores the completed study as an immutable record. Rerunning the
+optimizer with the same ID and a different record raises `identity_conflict`
+when the study is saved, after search and before refit. Assign a new ID to
+keep both studies. Interrupted optimizer checkpoints have a separate contract.
 
 `calibration` is also runtime-only for this subset. It can be supplied either as
 `tuning.calibration` or as the top-level alias `run(..., calibration={...})`,
