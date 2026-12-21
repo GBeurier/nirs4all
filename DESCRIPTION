@@ -1,7 +1,7 @@
 Package: nirs4all
 Type: Package
 Title: Composable Near-Infrared Spectroscopy Pipelines for R
-Version: 0.11.1
+Version: 0.12.0
 Authors@R: c(person("Gregory", "Beurier", email = "gregory.beurier@cirad.fr", role = c("aut", "cre")), person("nirs4all", "contributors", role = "ctb"))
 Description: Provides an R-facing pipeline API for near-infrared spectroscopy.
     Composes portable preprocessing (including local and robust normalization,
@@ -33,13 +33,15 @@ License: CeCILL-2.1 | AGPL (>= 3)
 URL: https://github.com/GBeurier/nirs4all-r
 BugReports: https://github.com/GBeurier/nirs4all-r/issues
 Depends: R (>= 4.1)
-Imports: digest, jsonlite, n4m (>= 1.10.0), stats, tools, yaml
-Suggests: dagml (>= 0.12.0), dagmldata (>= 0.3.0), glmnet, mlr3, nirs4alldatasets, nirs4allformats, nirs4allio (>= 0.2.0), parsnip, pls, processx, R6, ranger, rpart, testthat, torch, xgboost
+Imports: digest, jsonlite, n4m (>= 1.10.0), stats, tools, utils, yaml
+Suggests: dagml (>= 0.13.0), dagmldata (>= 0.3.0), glmnet, mlr3,
+    nirs4alldatasets, nirs4allformats (>= 0.5.0), nirs4allio (>= 0.7.0),
+    parsnip, pls, processx, R6, ranger, rpart, testthat, torch, xgboost
 Additional_repositories: https://gbeurier.r-universe.dev
 Encoding: UTF-8
 SystemRequirements: nirs4all-core-archive (>= 0.10.0) for portable execution,
     native workspace v1 and archive workflows. Native ZIP archive replay
-    (POSIX) also requires dag-ml-cli (>= 0.12.0). Optional SDK snapshot
+    (POSIX) also requires dag-ml-cli (>= 0.13.0). Optional SDK snapshot
     access requires Python >= 3.11 with nirs4all-core >= 0.10.0 and the
     full nirs4all SDK (>= 1.9.0).
 NeedsCompilation: no

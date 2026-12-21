@@ -5,14 +5,14 @@
 License: `CeCILL-2.1 OR AGPL-3.0-or-later` (your choice; R: `CeCILL-2.1 | AGPL (>= 3)`),
 with an optional commercial license (<nirs4all-admin@cirad.fr>); see `LICENSING.md`
 and `THIRD_PARTY_NOTICES.md`. R-universe builds this package from `nirs4all-r`.
-Version 0.11.1 targets the R `n4m` 1.10 series (required lower bound 1.10.0),
-DAG-ML 0.12, DAG-ML-Data 0.3 and Core 0.10. The package has not been
+Version 0.12.0 targets the R `n4m` 1.10 series (required lower bound 1.10.0),
+DAG-ML 0.13, DAG-ML-Data 0.3 and Core 0.10. The package has not been
 submitted to CRAN. See [`NEWS.md`](NEWS.md) for the numerical changes,
 profiles and their limits.
 
 ## Get started
 
-Once the 0.11 series and its dependencies are available for your platform
+Once the 0.12 series and its dependencies are available for your platform
 on [R-universe](https://gbeurier.r-universe.dev), install the R package and
 check which upstream packages this R session can load.
 
@@ -43,13 +43,14 @@ removed API signature, ABI break or ABI version change, wire/schema/fixture
 change, renamed ids, changed numerical results). Dependencies on packages from
 other nirs4all repositories accept every patch of one tested minor series. R
 can express an upper bound only by repeating a package entry, so `DESCRIPTION`
-declares lower bounds only (`n4m (>= 1.10.0)`, `dagml (>= 0.12.0)`,
-`dagmldata (>= 0.3.0)`, `nirs4allio (>= 0.2.0)`). These installation floors
-alone do not establish which optional packages were tested together.
+declares lower bounds only (`n4m (>= 1.10.0)`, `dagml (>= 0.13.0)`,
+`dagmldata (>= 0.3.0)`, `nirs4allformats (>= 0.5.0)`, and
+`nirs4allio (>= 0.7.0)`). The tested R Formats and IO series are 0.5 and 0.7.
+See [NEWS](NEWS.md) for the exact qualification cohort.
 Moving to a new minor series requires explicit qualification and a consumer
 decision recorded in `NEWS.md`. The exact cohort an installation receives comes from the
 R-universe build and the release order. Core CLI and Python Core target the
-0.10 series. The optional DAG CLI targets 0.12. Optional Python snapshot
+0.10 series. The optional DAG CLI targets 0.13. Optional Python snapshot
 access targets the full SDK 1.9 series (`>=1.9.0`). Local R fit and
 prediction do not require the Python snapshot bridge.
 The native `n4m` library is accepted by
@@ -262,9 +263,10 @@ Other train-fitted preprocessing such as baseline centering still needs an
 explicitly serialized fit state.
 This development branch requires `n4m >= 1.0.21.9003` for SPA.
 
-The optional `nirs4allformats` reader can feed either path without reparsing
-spectra in this package. It accepts homogeneous one-dimensional signals and
-keeps sample IDs plus spectral-axis/unit/type identities explicit:
+Install the optional `nirs4allformats` (0.5.0 or later in the 0.5 series)
+and `nirs4allio` (0.7.0 or later in the 0.7 series) packages to use
+`nirs4all_from_formats()`. The reader and adapter preserve sample IDs,
+spectral axes, units and signal types for homogeneous one-dimensional signals.
 
 ```r
 pipeline <- nirs4all_pipeline(list(nirs4all_snv()), nirs4all_pls(2))
@@ -732,7 +734,7 @@ prediction <- nirs4all_core_archive_predict(
 )
 ```
 
-Use the selected `nirs4all-core-archive` 0.10 series, `dag-ml-cli` 0.12 series
+Use the selected `nirs4all-core-archive` 0.10 series, `dag-ml-cli` 0.13 series
 and R `n4m` 1.10 series for this optional replay route. Core validates
 the V1 container, resolves the entrypoint and passes the selected signed package bytes to DAG-ML; DAG-ML hydrates
 the state, schedules PREDICT and releases it through the persistent R process

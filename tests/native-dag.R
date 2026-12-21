@@ -1,8 +1,15 @@
 strict <- identical(Sys.getenv("NIRS4ALL_REQUIRE_DAG_PARITY"), "1")
+strict_formats <- identical(Sys.getenv("NIRS4ALL_REQUIRE_FORMATS"), "1")
+formats_available <- requireNamespace("nirs4allformats", quietly = TRUE) &&
+  requireNamespace("nirs4allio", quietly = TRUE)
+if (strict_formats && !formats_available)
+  stop("strict native DAG Formats integration requires nirs4allformats and nirs4allio")
+
 cli <- Sys.getenv("NIRS4ALL_DAGML_CLI")
 if (!nzchar(cli)) cli <- Sys.which("dag-ml-cli")
 available <- nzchar(cli) && file.exists(cli) && requireNamespace("dagml", quietly = TRUE)
-if (!available && strict) stop("strict native DAG parity requires dagml and dag-ml-cli")
+if (!available && (strict || strict_formats))
+  stop("strict native DAG checks require dagml and dag-ml-cli")
 
 if (available) {
   library(nirs4all)
@@ -291,7 +298,7 @@ if (available) {
   }
   verify_tamper_rejected(outcome$workdir)
 
-  if (requireNamespace("nirs4allformats", quietly = TRUE)) {
+  if (formats_available) {
     path <- system.file("extdata", "formats_integration.csv",
                         package = "nirs4all", mustWork = TRUE)
     dataset <- nirs4all_from_formats(path, target = "protein")

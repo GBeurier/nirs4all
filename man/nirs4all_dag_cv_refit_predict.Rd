@@ -15,7 +15,9 @@ augmentations, when present, apply only to each training fold and refit X.}
 \item{X}{Finite numeric samples-by-features matrix or a
 \code{nirs4all_dataset} from \code{nirs4all_from_formats()}.}
 \item{y}{Finite numeric regression target or factor/character class labels; omit for a dataset.}
-\item{folds}{Integer number of non-shuffled folds.}
+\item{folds}{Integer number of non-shuffled folds. DAG-ML plans the default
+assignments. When groups have equal sizes, their order follows the R
+session's collation locale.}
 \item{sample_ids}{Optional unique sample IDs aligned to X and y.}
 \item{root_seed}{Non-negative DAG-ML root seed.}
 \item{cli}{Path to the dag-ml-cli executable.}

@@ -24,7 +24,9 @@ nirs4all_dag_step_spec <- function(step) {
 #'   regression or accuracy for classification.
 #' @param X Finite numeric samples-by-features matrix.
 #' @param y Finite numeric regression target, or factor/character class labels.
-#' @param folds Number of deterministic, non-shuffled CV folds.
+#' @param folds Number of deterministic, non-shuffled CV folds. DAG-ML plans
+#'   the default assignments. When groups have equal sizes, the group's order
+#'   follows the R session's collation locale.
 #' @param sample_ids Optional unique sample IDs. Defaults to matrix row names
 #'   when present, otherwise zero-padded IDs in matrix row order.
 #' @param root_seed Non-negative integer DAG-ML root seed.
@@ -197,46 +199,68 @@ nirs4all_dag_cv_refit_predict <- function(
                   forbid_origin_cross_fold = TRUE,
                   allow_observation_split_with_shared_target = FALSE,
                   require_group_ids = !is.null(group_ids), unsafe_flags = list())
-  indices <- seq_len(nrow(X))
-  native_cv <- if (is.null(splitter)) NULL else
-    .nirs4all_native_cv_assignment(splitter, X, y, sample_ids, group_ids,
-                                   folds)
-  native_splits <- if (is.null(native_cv)) NULL else native_cv$splits
-  fold_number <- if (!is.null(native_cv)) {
-    native_cv$fold_number
-  } else if (is.null(group_ids)) {
-    (indices - 1L) %% as.integer(folds) + 1L
-  } else {
-    group_sizes <- table(group_ids)
-    ordered_groups <- names(group_sizes)[order(-as.integer(group_sizes),
-                                                names(group_sizes))]
-    assigned <- stats::setNames(integer(length(ordered_groups)), ordered_groups)
-    fold_load <- integer(as.integer(folds))
-    for (group in ordered_groups) {
-      fold <- which.min(fold_load)
-      assigned[[group]] <- fold
-      fold_load[[fold]] <- fold_load[[fold]] + as.integer(group_sizes[[group]])
+  ordered_sample_ids <- sort(sample_ids)
+  sample_groups <- if (is.null(group_ids)) empty else
+    as.list(stats::setNames(group_ids, sample_ids))
+  if (is.null(splitter)) {
+    if (!("dagml_plan_folds" %in% getNamespaceExports("dagml")))
+      stop("Native DAG execution requires dagml with fold planning support",
+           call. = FALSE)
+    request <- list(kind = if (is.null(group_ids)) "interleaved" else "grouped",
+                    id = "folds:nirs4all-r", n_splits = as.integer(folds))
+    if (is.null(group_ids)) {
+      request$sample_ids <- as.list(sample_ids)
+    } else {
+      request$sample_groups <- sample_groups
+      request$group_order <- as.list(sort(unique(group_ids)))
     }
-    unname(as.integer(assigned[group_ids]))
+    fold_set <- dagml::dagml_plan_folds(request, cli = cli)
+    validation_ids <- unlist(lapply(fold_set$folds, `[[`, "validation_sample_ids"),
+                             use.names = FALSE)
+    if (length(fold_set$folds) != folds ||
+        !identical(sort(unlist(fold_set$sample_ids, use.names = FALSE)),
+                   ordered_sample_ids) ||
+        !identical(sort(validation_ids), ordered_sample_ids))
+      stop("native DAG validation folds must cover every sample exactly once",
+           call. = FALSE)
+    fold_set$sample_ids <- as.list(ordered_sample_ids)
+    if (!is.null(group_ids))
+      fold_set$sample_groups <- fold_set$sample_groups[sample_ids]
+    fold_set$folds <- lapply(seq_along(fold_set$folds), function(index) {
+      fold <- fold_set$folds[[index]]
+      train_ids <- unlist(fold$train_sample_ids, use.names = FALSE)
+      validation_ids <- unlist(fold$validation_sample_ids, use.names = FALSE)
+      rows <- match(c(train_ids, validation_ids), sample_ids)
+      if (!length(train_ids) || !length(validation_ids) ||
+          length(rows) != length(sample_ids) || anyNA(rows) || anyDuplicated(rows))
+        stop("native DAG fold must partition the training and validation samples",
+             call. = FALSE)
+      fold$fold_id <- paste0("fold:", index - 1L)
+      fold$train_sample_ids <- as.list(sort(train_ids))
+      fold$validation_sample_ids <- as.list(sort(validation_ids))
+      fold
+    })
+  } else {
+    native_cv <- .nirs4all_native_cv_assignment(splitter, X, y, sample_ids,
+                                                group_ids, folds)
+    fold_set <- list(
+      id = paste0("folds:nirs4all-r:n4m:", splitter$kind),
+      sample_ids = as.list(ordered_sample_ids),
+      sample_groups = sample_groups,
+      folds = lapply(seq_along(native_cv$splits), function(index) {
+        split <- native_cv$splits[[index]]
+        list(fold_id = paste0("fold:", index - 1L),
+             train_sample_ids = as.list(sort(split$train_sample_ids)),
+             validation_sample_ids = as.list(sort(split$test_sample_ids)),
+             metadata = empty)
+      })
+    )
   }
-  if (classification && any(vapply(seq_len(as.integer(folds)), function(index)
-      length(unique(y[fold_number != index])) != length(class_levels), logical(1))))
+  if (classification && any(vapply(fold_set$folds, function(fold) {
+    train <- match(unlist(fold$train_sample_ids, use.names = FALSE), sample_ids)
+    length(unique(y[train])) != length(class_levels)
+  }, logical(1))))
     stop("each classification training fold must contain every class", call. = FALSE)
-  fold_set <- list(
-    id = if (is.null(splitter)) "folds:nirs4all-r" else
-      paste0("folds:nirs4all-r:n4m:", splitter$kind),
-    sample_ids = as.list(sort(sample_ids)),
-    sample_groups = if (is.null(group_ids)) empty else
-      as.list(stats::setNames(group_ids, sample_ids)),
-    folds = lapply(seq_len(as.integer(folds)), function(index) {
-      validation_rows <- indices[fold_number == index]
-      train_rows <- if (is.null(native_splits)) indices[fold_number != index] else
-        native_splits[[index]]$train
-      list(fold_id = paste0("fold:", index - 1L),
-           train_sample_ids = as.list(sort(sample_ids[train_rows])),
-           validation_sample_ids = as.list(sort(sample_ids[validation_rows])),
-           metadata = empty)
-    }))
   fingerprints <- nirs4all_dag_fingerprints(X, y, sample_ids, group_ids,
                                             class_levels)
   data_content_fingerprint <- fingerprints$data_content_fingerprint

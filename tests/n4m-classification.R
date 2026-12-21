@@ -80,7 +80,12 @@ for (index in if (core_available) seq_along(numeric_result$variants) else
 }
 stopifnot(inherits(try(nirs4all_run_portable_pipeline(portable,
     list(X = X, y = y[-1L])), silent = TRUE), "try-error"))
-if (requireNamespace("nirs4allformats", quietly = TRUE)) {
+formats_available <- requireNamespace("nirs4allformats", quietly = TRUE) &&
+  requireNamespace("nirs4allio", quietly = TRUE)
+if (identical(Sys.getenv("NIRS4ALL_REQUIRE_FORMATS"), "1") &&
+    !(formats_available && core_available))
+  stop("strict Methods Formats classification requires nirs4allformats, nirs4allio and Core")
+if (formats_available) {
   source_path <- system.file("extdata", "formats_classification.csv",
                              package = "nirs4all", mustWork = TRUE)
   formats_data <- nirs4all_from_formats(source_path, target = "species")

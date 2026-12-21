@@ -1,4 +1,11 @@
-if (requireNamespace("xgboost", quietly = TRUE)) {
+xgboost_available <- requireNamespace("xgboost", quietly = TRUE)
+formats_available <- requireNamespace("nirs4allformats", quietly = TRUE) &&
+  requireNamespace("nirs4allio", quietly = TRUE)
+if (identical(Sys.getenv("NIRS4ALL_REQUIRE_FORMATS"), "1") &&
+    !(xgboost_available && formats_available))
+  stop("strict XGBoost Formats integration requires xgboost, nirs4allformats and nirs4allio")
+
+if (xgboost_available) {
   library(nirs4all)
   X <- as.matrix(iris[c(1:18, 51:68, 101:118), 1:4])
   y <- iris$Species[c(1:18, 51:68, 101:118)]
@@ -64,7 +71,7 @@ if (requireNamespace("xgboost", quietly = TRUE)) {
   stopifnot(is.numeric(reg_pred), length(reg_pred) == nrow(X),
             all(is.finite(reg_pred)))
 
-  if (requireNamespace("nirs4allformats", quietly = TRUE)) {
+  if (formats_available) {
     source <- system.file("extdata", "formats_classification.csv",
                           package = "nirs4all", mustWork = TRUE)
     dataset <- nirs4all_from_formats(source, target = "species")
@@ -76,7 +83,11 @@ if (requireNamespace("xgboost", quietly = TRUE)) {
 
   cli <- Sys.getenv("NIRS4ALL_DAGML_CLI")
   if (!nzchar(cli)) cli <- Sys.which("dag-ml-cli")
-  if (nzchar(cli) && file.exists(cli) && requireNamespace("dagml", quietly = TRUE)) {
+  dag_available <- nzchar(cli) && file.exists(cli) &&
+    requireNamespace("dagml", quietly = TRUE)
+  if (!dag_available && identical(Sys.getenv("NIRS4ALL_REQUIRE_DAG_PARITY"), "1"))
+    stop("strict XGBoost DAG integration requires dagml and dag-ml-cli")
+  if (dag_available) {
     outcome <- nirs4all_dag_cv_refit_predict(
       classifier, X, y, folds = 3L, cli = cli)
     stopifnot(as.integer(outcome$fit_cv_result_count) == 3L,

@@ -1,3 +1,17 @@
+# nirs4all 0.12.0
+
+- `nirs4all_from_formats()` requires the optional `nirs4allformats` and
+  `nirs4allio` packages. Install both before converting spectral files or
+  decoded Formats datasets. IO now validates and assembles the rectangular
+  data with the same R matrix, target, sample identities, axes and provenance.
+- This route targets Formats R 0.5 (minimum 0.5.0) and IO R 0.7 (minimum
+  0.7.0). Missing categorical labels, including an explicit missing factor
+  level, are refused.
+- The default CV planner requires DAG-ML 0.13 (R package and CLI). Its
+  interleaved assignments preserve the input order. For grouped CV, R sends
+  the group order in the session locale to resolve ties between equal sizes.
+  The materialized fold IDs and memberships remain available in the recipe.
+
 # nirs4all 0.11.1
 
 - Transfer a packaged mlr3 regression refit in a Core V1 archive. Inspect

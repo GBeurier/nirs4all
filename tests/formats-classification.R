@@ -1,9 +1,10 @@
 strict <- identical(Sys.getenv("NIRS4ALL_STRICT_FORMATS"), "1") ||
   identical(Sys.getenv("NIRS4ALL_REQUIRE_FORMATS"), "1")
 available <- requireNamespace("nirs4allformats", quietly = TRUE) &&
+  requireNamespace("nirs4allio", quietly = TRUE) &&
   requireNamespace("ranger", quietly = TRUE)
 if (!available && strict)
-  stop("strict categorical formats integration requires nirs4allformats and ranger")
+  stop("strict categorical formats integration requires nirs4allformats, nirs4allio and ranger")
 
 if (available) {
   library(nirs4all)

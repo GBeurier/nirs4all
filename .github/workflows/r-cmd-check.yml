@@ -18,6 +18,10 @@ jobs:
     timeout-minutes: 45
     env:
       _R_CHECK_FORCE_SUGGESTS_: "false"
+      NIRS4ALL_REQUIRE_FORMATS: "1"
+      NIRS4ALL_REQUIRE_DAG_PARITY: "1"
+      CUDA_VISIBLE_DEVICES: ""
+      CUDA: cpu
     steps:
       - uses: actions/checkout@v4
       - uses: r-lib/actions/setup-r@v2
@@ -41,18 +45,36 @@ jobs:
             any::rcmdcheck
             any::testthat
             any::dagml
+            any::dagmldata
+            any::nirs4allformats
+            any::nirs4allio
+            any::glmnet
             any::mlr3
+            any::parsnip
+            any::ranger
+            any::torch
+            any::xgboost
             local::${{ runner.temp }}/n4m_1.10.0.tar.gz
-      - name: Check the installed Methods engine
+      - name: Check the installed owner versions
         shell: Rscript {0}
         run: |
           stopifnot(packageVersion("n4m") == "1.10.0",
-                    identical(as.integer(n4m::n4m_abi_version()), c(2L, 31L, 0L)))
+                    identical(as.integer(n4m::n4m_abi_version()), c(2L, 31L, 0L)),
+                    packageVersion("nirs4allformats") >= "0.5.0",
+                    packageVersion("nirs4allformats") < "0.6",
+                    packageVersion("nirs4allio") >= "0.7.0",
+                    packageVersion("nirs4allio") < "0.8",
+                    packageVersion("dagml") >= "0.13.0",
+                    packageVersion("dagml") < "0.14")
+      - name: Enable the CPU Torch controller
+        run: |
+          Rscript -e 'if (!torch::torch_is_installed()) torch::install_torch()'
+          Rscript -e 'stopifnot(torch::torch_is_installed(), !torch::cuda_is_available())'
       - name: Install published Core and Methods for mandatory portable, role and selector checks
         run: |
           export CARGO_TARGET_DIR="$RUNNER_TEMP/r-owner-build"
           cargo install nirs4all --version '~0.10' --locked --debug --bin nirs4all-core-archive
-          cargo install dag-ml-cli --version '~0.12.1' --locked --debug
+          cargo install dag-ml-cli --version '~0.13.0' --locked --debug
           echo "NIRS4ALL_DAGML_CLI=$(command -v dag-ml-cli)" >> "$GITHUB_ENV"
           echo "NIRS4ALL_REQUIRE_R_REPLAY=1" >> "$GITHUB_ENV"
           python3 -m pip install --only-binary=:all: --no-deps --target "$RUNNER_TEMP/methods" 'nirs4all-methods>=1.10,<1.11'
