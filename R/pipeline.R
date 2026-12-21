@@ -578,7 +578,13 @@ nirs4all_predict <- function(object, X) {
   if (identical(object$preprocessing_owner, "n4m_roles"))
     return(nirs4all_role_predict(object, nirs4all_matrix(X, allow_missing = TRUE)))
   X <- nirs4all_controller_matrix(X, object, object$n_features)
-  out <- object$learner$predict(object$state, nirs4all_learner_input(object, X))
+  input <- nirs4all_learner_input(object, X)
+  # Saved glmnet states rely on the provider's S3 prediction method.
+  if (is.list(object$learner$spec) &&
+      identical(object$learner$spec$learner, "glmnet") &&
+      !requireNamespace("glmnet", quietly = TRUE))
+    stop("Install the optional 'glmnet' package first", call. = FALSE)
+  out <- object$learner$predict(object$state, input)
   if (identical(object$task, "classification")) {
     if (!is.factor(out) || length(out) != nrow(X) || anyNA(out) ||
         !identical(levels(out), object$classes))

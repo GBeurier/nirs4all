@@ -11,18 +11,24 @@ rscript <- file.path(R.home("bin"), "Rscript")
 expression <- paste(
   "args <- commandArgs(TRUE); library(nirs4all);",
   "X <- readRDS(args[[2]]); fitted <- nirs4all_load(args[[1]]);",
-  "saveRDS(predict(fitted, X), args[[3]])"
+  "package <- args[[4]];",
+  "if (nzchar(package)) stopifnot(!isNamespaceLoaded(package));",
+  "trace('nirs4all_fit', where = asNamespace('nirs4all'),",
+  "tracer = quote(stop('fit during cold replay')), print = FALSE);",
+  "predicted <- predict(fitted, X);",
+  "if (nzchar(package)) stopifnot(isNamespaceLoaded(package));",
+  "saveRDS(predicted, args[[3]])"
 )
 
-check_fresh_process <- function(learner, label, tolerance) {
+check_fresh_process <- function(learner, label, tolerance, namespace = "") {
   fitted <- nirs4all_fit(nirs4all_pipeline(learner = learner), X, y)
   expected <- predict(fitted, X)
   bundle_path <- file.path(work, paste0(label, "-bundle.rds"))
   predictions_path <- file.path(work, paste0(label, "-predictions.rds"))
   nirs4all_save(fitted, bundle_path)
   output <- suppressWarnings(system2(rscript,
-    c("-e", shQuote(expression), shQuote(bundle_path), shQuote(matrix_path),
-      shQuote(predictions_path)), stdout = TRUE, stderr = TRUE))
+    c("--vanilla", "-e", shQuote(expression), shQuote(bundle_path), shQuote(matrix_path),
+      shQuote(predictions_path), shQuote(namespace)), stdout = TRUE, stderr = TRUE))
   status <- attr(output, "status")
   if (is.null(status)) status <- 0L
   if (status != 0L)
@@ -32,6 +38,9 @@ check_fresh_process <- function(learner, label, tolerance) {
 }
 
 check_fresh_process(nirs4all_pls(n_components = 2L), "n4m", 1e-12)
+if (requireNamespace("glmnet", quietly = TRUE))
+  check_fresh_process(nirs4all_glmnet(lambda = 0.01), "glmnet", 1e-12,
+    namespace = "glmnet")
 if (requireNamespace("mlr3", quietly = TRUE) &&
     requireNamespace("rpart", quietly = TRUE))
   check_fresh_process(nirs4all_mlr3(mlr3::lrn("regr.rpart", minsplit = 3L,
