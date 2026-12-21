@@ -186,6 +186,12 @@ workspace_operations! {
         profile: String,
         record_id: String,
     },
+    read "read_records" => ReadRecords {
+        profile: String,
+        #[serde(default)]
+        offset: u64,
+        limit: Option<u64>,
+    },
     read "predict" => Predict {
         artifact_id: String,
         dataset: Value,
@@ -1059,6 +1065,19 @@ pub fn execute(root: &Path, request: &str, library: Option<&Path>) -> Result<Val
                 None => Value::Null,
             }
         }
+        ReadRecords {
+            profile,
+            offset,
+            limit,
+        } => {
+            let entries = records::entries(&db, &profile, offset, limit)?;
+            drop(db);
+            let records = entries
+                .into_iter()
+                .map(|(id, entry)| records::read(root, &profile, &id, &entry))
+                .collect::<Result<Vec<_>>>()?;
+            Value::Array(records)
+        }
         AppendPrediction(request) => {
             let (prediction_id, entry) = request.stage(root)?;
             revision = insert(
@@ -1151,7 +1170,7 @@ mod tests {
         );
         assert_eq!(description["request_schema"], SCHEMA);
         let operations = &description["operations"];
-        assert_eq!(operations.as_object().unwrap().len(), 33);
+        assert_eq!(operations.as_object().unwrap().len(), 34);
         for (request, read_only) in [
             (json!({"name":"identity"}), true),
             (
@@ -1168,6 +1187,7 @@ mod tests {
                 json!({"name":"read_record","profile":"host.v1","record_id":"s"}),
                 true,
             ),
+            (json!({"name":"read_records","profile":"host.v1"}), true),
             (
                 json!({"name":"import_host_experiment","artifact":"experiment","workspace_id":"id"}),
                 false,

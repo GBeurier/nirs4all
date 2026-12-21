@@ -153,6 +153,7 @@ does not establish rollback. List the catalog before deciding whether to retry.
 | read_predictions | Optional `prediction_id`. Return all matching standalone results in publication order from one revision. A missing ID gives an empty array. A damaged selected object fails the read. |
 | append_record | `profile`, `record_id`, `fingerprint` and `payload_json`. Store a host result and return its catalog summary. |
 | read_record | `profile` and `record_id`. Verify and return the four original fields. An absent pair returns JSON null. |
+| read_records | `profile`, optional nonnegative `offset` and `limit`. Verify and return that profile's records, newest first, from one revision. No match gives an empty array. A damaged selected object fails the read. |
 | register | `artifact_id`, `controller`, `requirements`. Record an unavailable external prediction dependency. Each node has a unique `node`, a `runtime` identifier and a lowercase `lock_sha256` reference. Optionally retain opaque state as described below. |
 | verify_objects | Check the SHA-256 of every referenced object at one revision. Return `object_count` and `total_bytes` by distinct digest. |
 | remove_run | Retire one `run_id` from the specified `workspace_id`. Requires the current `expected_revision`. |
@@ -195,6 +196,27 @@ Core derives its catalog key from the profile and exact ID, so two profiles
 can use the same label. Send the JSON object as a string to retain number
 spellings, large integers, Unicode escapes and key order across hosts.
 Changing even whitespace gives a different object at the same ID.
+
+Use `read_records` to load a profile's history in one call. Each result
+item is identical to the `read_record` result for the same ID.
+
+```python
+page = native_workspace("fruit", "read_records", read_only=True,
+                        profile="example.study.v1", offset=0, limit=20)
+for record in page["result"]:
+    print(record["record_id"], record["fingerprint"])
+```
+
+Core filters by profile, orders by descending catalog revision, then
+applies `offset` (default zero) and `limit`. An omitted or null `limit`
+returns all remaining records, and zero returns none. The profile is
+always validated. Objects outside the page are not opened, so use
+`verify_objects` to check the whole project. A catalog entry whose key
+does not match its profile and ID fails the read when the scan reaches it.
+The limit counts records and does not bound their size in bytes. For
+consistent paging, pass the first response's `revision` as
+`expected_revision` in later requests. Check for `read_records` in the
+workspace capabilities before use, since older Core builds refuse it.
 
 `list` includes the `records` summaries in publication order when present.
 The SHA-256 covers the complete stored envelope. The host declares the

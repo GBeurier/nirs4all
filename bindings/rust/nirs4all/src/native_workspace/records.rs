@@ -70,10 +70,50 @@ pub(super) fn read(root: &Path, profile: &str, id: &str, entry: &Value) -> Resul
     Ok(serde_json::to_value(record)?)
 }
 
+/// Select one profile's catalog entries, newest first, without opening objects.
+/// Every visited row must match its derived key before its profile is trusted
+/// for filtering. Otherwise a misbound entry could silently leave the history.
+pub(super) fn entries(
+    db: &rusqlite::Connection,
+    profile: &str,
+    offset: u64,
+    limit: Option<u64>,
+) -> Result<Vec<(String, Value)>> {
+    identifier(profile)?;
+    let mut selected = Vec::new();
+    if limit == Some(0) {
+        return Ok(selected);
+    }
+    let mut statement =
+        db.prepare("SELECT id,metadata FROM entries WHERE kind='record' ORDER BY revision DESC")?;
+    let mut rows = statement.query([])?;
+    let mut skip = offset;
+    while let Some(row) = rows.next()? {
+        let entry: Value = serde_json::from_str(&row.get::<_, String>(1)?)?;
+        let owner = entry["profile"].as_str().ok_or("invalid_reference")?;
+        let id = entry["record_id"].as_str().ok_or("invalid_reference")?;
+        if key(owner, id)? != row.get::<_, String>(0)? {
+            return Err("record_identity_mismatch".into());
+        }
+        if owner != profile {
+            continue;
+        }
+        if skip > 0 {
+            skip -= 1;
+            continue;
+        }
+        selected.push((id.to_owned(), entry));
+        if limit.is_some_and(|limit| selected.len() as u64 >= limit) {
+            break;
+        }
+    }
+    Ok(selected)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::native_workspace::{execute, SCHEMA};
+    use crate::native_workspace::{execute, CATALOG, SCHEMA};
 
     fn call(root: &Path, operation: Value) -> Result<Value> {
         execute(
@@ -164,6 +204,118 @@ mod tests {
                 .to_string(),
             "object_integrity"
         );
+        Ok(())
+    }
+
+    #[test]
+    fn profile_pages_are_newest_first_and_open_only_selected_objects() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let root = tmp.path().join("project");
+        call(&root, json!({"name":"create","project_id":"host"}))?;
+        let page = |profile: &str, offset: u64, limit: Value| {
+            call(
+                &root,
+                json!({"name":"read_records","profile":profile,"offset":offset,"limit":limit}),
+            )
+        };
+        let mut hashes = Vec::new();
+        let mut expected = Vec::new();
+        for (profile, id) in [
+            ("study.v1", "étude:1"),
+            ("another.v1", "étude:1"),
+            ("study.v1", "研究 2"),
+            ("study.v1", "a:3"),
+        ] {
+            let mut write = append();
+            write["profile"] = json!(profile);
+            write["record_id"] = json!(id);
+            hashes.push(reference(&call(&root, write)?["result"])?.to_owned());
+            let read = json!({"name":"read_record","profile":profile,"record_id":id});
+            expected.push(call(&root, read)?["result"].clone());
+        }
+        let newest = json!([expected[3], expected[2], expected[0]]);
+        let all = call(&root, json!({"name":"read_records","profile":"study.v1"}))?;
+        assert_eq!(all["result"], newest);
+        assert_eq!(all["revision"], 4);
+        assert_eq!(
+            all["result"][2]["payload_json"],
+            append()["payload_json"],
+            "payload text must stay exact"
+        );
+        assert_eq!(page("study.v1", 0, Value::Null)?["result"], newest);
+        assert_eq!(
+            page("study.v1", 0, json!(2))?["result"],
+            json!([expected[3], expected[2]])
+        );
+        assert_eq!(
+            page("study.v1", 2, json!(2))?["result"],
+            json!([expected[0]])
+        );
+        assert_eq!(page("study.v1", 3, Value::Null)?["result"], json!([]));
+        assert_eq!(
+            page("another.v1", 0, Value::Null)?["result"],
+            json!([expected[1]])
+        );
+        assert_eq!(page("absent.v1", 0, Value::Null)?["result"], json!([]));
+
+        // Damage the middle record. Pages on either side never open it.
+        std::fs::write(root.join("objects").join(&hashes[2]), b"{}")?;
+        assert_eq!(
+            page("study.v1", 0, json!(1))?["result"],
+            json!([expected[3]])
+        );
+        assert_eq!(
+            page("study.v1", 2, Value::Null)?["result"],
+            json!([expected[0]])
+        );
+        assert_eq!(page("study.v1", 1, json!(0))?["result"], json!([]));
+        assert_eq!(
+            page("study.v1", 1, json!(1)).unwrap_err().to_string(),
+            "object_integrity"
+        );
+
+        // A catalog row cannot move to another profile's history.
+        rusqlite::Connection::open(root.join(CATALOG))?.execute(
+            "UPDATE entries SET metadata=replace(metadata,'another.v1','study.v1')",
+            [],
+        )?;
+        assert_eq!(
+            page("study.v1", 2, Value::Null).unwrap_err().to_string(),
+            "record_identity_mismatch"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn record_pages_refuse_invalid_requests_even_when_empty() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let root = tmp.path().join("project");
+        call(&root, json!({"name":"create","project_id":"host"}))?;
+        let request = json!({"name":"read_records","profile":"study.v1","limit":0});
+        assert_eq!(call(&root, request.clone())?["result"], json!([]));
+        for profile in ["", "not a profile", "étude.v1"] {
+            let mut invalid = request.clone();
+            invalid["profile"] = json!(profile);
+            assert_eq!(
+                call(&root, invalid).unwrap_err().to_string(),
+                "invalid_identifier"
+            );
+        }
+        for (field, value) in [
+            ("profile", Value::Null),
+            ("offset", Value::Null),
+            ("offset", json!(-1)),
+            ("offset", json!("0")),
+            ("limit", json!(-1)),
+            ("limit", json!(1.5)),
+            ("limit", json!(true)),
+            ("record_id", json!("s")),
+        ] {
+            let mut invalid = request.clone();
+            invalid[field] = value;
+            assert!(call(&root, invalid).is_err(), "{field}");
+        }
+        assert!(call(&root, json!({"name":"read_records"})).is_err());
         Ok(())
     }
 }
