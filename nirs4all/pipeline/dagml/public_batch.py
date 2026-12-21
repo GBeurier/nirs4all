@@ -130,8 +130,16 @@ class DagMLBatchResult(RunResult):
     @property
     def best_final(self) -> dict[str, Any]:
         """Never rerank generated refits on their held-out test scores."""
-        selected = getattr(self, "_dagml_selected_run", None)
-        return selected.best_final if selected is not None else super().best_final
+        selected: RunResult | None = getattr(self, "_dagml_selected_run", None)
+        if selected is not None:
+            return selected.best_final
+        # A terminal is defined within a sequence, never across independent
+        # runs. Without CV, picking between them would rank on test aliases.
+        if len(self.runs) > 1 and any(
+            info.get("execution_profile") == "full_train" for run in self.runs for info in run.per_dataset.values()
+        ):
+            return {}
+        return super().best_final
 
     def _source_run(self, source: dict[str, Any] | None, chain_id: str | None = None) -> RunResult:
         selected = self.best if source is None else source

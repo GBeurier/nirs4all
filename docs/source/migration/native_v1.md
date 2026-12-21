@@ -73,6 +73,10 @@ The evaluation records `selection="declared_terminal"`, `ranked=False`,
 `test_used_for_selection=False` and the terminal producer ID. Older SDKs
 could change the exported model when only the test targets changed. This
 correction preserves each model's fit population and measurements.
+An independent batch without validation has no automatic winner. Inspect
+the individual `result.runs` and pass the desired child's `best_final`
+as `source` to `result.export`. Sorting displayed measurements with `top()`
+does not select a fitted state.
 Generator and HPO variants of this no-splitter profile remain under qualification.
 
 Concrete pipeline chart commands are presentation-only. Spectra after a

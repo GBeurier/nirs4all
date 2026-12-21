@@ -58,6 +58,8 @@ def run_full_train(
     steps, splitter = _split_pipeline(normalize_model_steps(pipeline))
     if splitter is not None:
         raise DagMlUnsupported("full-training execution must not receive a splitter")
+    if base_fit_model_count and any(isinstance(step, dict) and ("branch" in step or "merge" in step) for step in steps):
+        raise DagMlUnsupported("sequential full-training checkpoints require a branch-free model sequence")
     from .detect import _detect_duplication_branch, _detect_separation_branch, _is_exclude_step
 
     train_pool: set[int] | None = None
@@ -204,6 +206,8 @@ def run_full_train(
             if binding["node_id"] in model_id_set and binding.get("view_policy", {}).get("include_augmented_train", True):
                 binding.setdefault("view_policy", {})["include_augmented_refit_predictions"] = True
     model_names = [_model_name([step]) for step in steps if isinstance(step, dict) and "model" in step]
+    # The sample augmentation was already materialized in run_paths. The
+    # compiled model sequence contains both sets of checkpoints in DSL order.
     projection_ids = [model["id"] for model in models] if base_fit_model_count else model_id
     projection_names = model_names if base_fit_model_count else _model_name(steps)
     if train_sample_ids is not None:

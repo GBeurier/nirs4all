@@ -58,3 +58,23 @@ def test_augmentation_checkpoint_keeps_the_declared_terminal(tmp_path: Path, wit
         for model in checkpoints[0]:
             np.testing.assert_array_equal(checkpoints[0][model], checkpoints[1][model])
         np.testing.assert_array_equal(exports[0], exports[1])
+
+
+def test_no_split_batch_does_not_rank_independent_outputs_by_heldout_targets(tmp_path: Path) -> None:
+    x = np.arange(24, dtype=np.float32).reshape(-1, 1)
+    data = {"x_train": x[:18], "y_train": x[:18, 0], "x_test": x[18:], "y_test": x[18:, 0]}
+    variants = [{"model": {"_or_": [LinearRegression(), DummyRegressor()]}}]
+    with pytest.warns(NoSplitEvaluationWarning), nirs4all.run(
+        variants, data, engine="dag-ml", save_artifacts=False, save_charts=False, verbose=0,
+    ) as batch:
+        assert len(batch.runs) == 2
+        assert all(child.best_final for child in batch.runs)
+        assert batch.best_final == batch.best == {}
+        assert np.isnan(batch.best_score)
+        with pytest.raises(ValueError, match="Cannot identify the source run"):
+            batch.export(tmp_path / "ambiguous.n4a")
+        for index, child in enumerate(batch.runs):
+            selected = child.best_final
+            archive = batch.export(tmp_path / f"chosen-{index}.n4a", source=selected)
+            actual = nirs4all.predict(archive, x[18:])
+            np.testing.assert_allclose(np.ravel(actual.y_pred), np.ravel(selected["y_pred"]), atol=1e-5)
