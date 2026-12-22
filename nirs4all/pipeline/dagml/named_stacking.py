@@ -30,6 +30,17 @@ class NamedStackingResult(DagMLBatchResult):
         return self._source_run(source).export_model(output_path, format=format, fold=fold, compatibility=compatibility)
 
 
+def meta_model_label(step: Any, default: str) -> str:
+    """Return the name the user gave to a meta-model step, or ``default`` when there is none."""
+    from nirs4all.operators.models.meta import MetaModel
+
+    if not isinstance(step, dict):
+        return default
+    model = step.get("model")
+    given = step.get("name") or (model.get_params(deep=False)["name"] if isinstance(model, MetaModel) else None)
+    return str(given) if given else default
+
+
 def add_branch_meta_models(dsl: dict[str, Any], learner: Any) -> None:
     """Expose both levels of every branch to DAG's fold-local best selector."""
     from nirs4all.pipeline.dagml_bridge import _META_MODEL_CONTROLLER_ID, _META_MODEL_REF, _json_safe_params, _qualname
@@ -138,11 +149,12 @@ def project_named_stacking(
             prefix = [step for other, step in authored[:position] if other not in base_model_ids]
             views.append((node, _model_name([model_step]), index, branch_names[index], [splitter, *prefix, model_step]))
         if branch_meta_step is not None:
-            views.append((f"branch:{index}.meta", _model_name([branch_meta_step]), index, branch_names[index],
+            views.append((f"branch:{index}.meta", meta_model_label(branch_meta_step, _model_name([branch_meta_step])), index, branch_names[index],
                           [splitter, *branch, branch_meta_step]))
     meta_label = f"MetaModel_{type(meta_learner).__name__}" if meta_per_branch else type(meta_learner).__name__
     if meta_captures is not None:
         meta_label = _model_name(steps[-1:])
+    meta_label = meta_model_label(steps[-1], meta_label)
     if meta_per_branch:
         views.extend((meta_node_id, meta_label, index, name, pipeline) for index, name in enumerate(branch_names))
     else:

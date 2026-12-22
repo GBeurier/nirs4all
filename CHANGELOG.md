@@ -107,6 +107,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Results report the name you give to a meta-model, with
   `MetaModel(name=...)` or the `name` key of the step. Earlier versions showed
   `MetaModel_<class>`.
+- Results report the name you give to a meta-model, with
+  `MetaModel(name=...)` or the `name` key of the step. Earlier versions showed
+  `MetaModel_<class>`.
 - **Recheck earlier conformal results** if replayed predictions could be
   out of order or a specimen could occur in both calibration and prediction.
   Earlier SDKs could discard labels when collecting predictions or use

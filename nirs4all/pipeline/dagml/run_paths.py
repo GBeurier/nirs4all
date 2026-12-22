@@ -4046,7 +4046,9 @@ def _run_stacking_branch(pipeline: list[Any], branches: list[list[Any]], meta_le
                     artifact["fold_selection"] = {"weights": dict(zip(outer_fold_ids, weights, strict=True))}
 
     # List form exposes the ensemble; named form also exposes each base producer.
-    model_label = f"MetaModel_{type(final_meta_learner).__name__}"
+    from .named_stacking import meta_model_label
+
+    model_label = meta_model_label(pipeline[-1], f"MetaModel_{type(final_meta_learner).__name__}")
     result: RunResult
     if branch_names is not None:
         from .named_stacking import project_named_stacking
