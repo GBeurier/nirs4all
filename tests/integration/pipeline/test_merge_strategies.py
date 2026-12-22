@@ -12,6 +12,8 @@ import numpy as np
 import pytest
 from n4m import roles
 from sklearn.cross_decomposition import PLSRegression
+from sklearn.linear_model import Ridge
+from sklearn.metrics import root_mean_squared_error
 from sklearn.model_selection import KFold, ShuffleSplit
 from sklearn.pipeline import make_pipeline
 
@@ -22,7 +24,7 @@ from nirs4all.operators.transforms import (
 from nirs4all.operators.transforms import (
     StandardNormalVariate as SNV,
 )
-from tests import _legacy_oracle
+from nirs4all.pipeline.dagml.rt import RtError
 
 
 class TestMergeAutoDetectsBranchType:
@@ -85,14 +87,36 @@ class TestMergeAutoDetectsBranchType:
         assert set(result.predictions.get_unique_values("branch_name")) == {"snv_pls", "msc_pls"}
         assert np.isfinite(result.cv_best_score)
 
-    def test_branch_only_model_comparison_without_cv(self, simple_dataset):
-        pipeline = [{"branch": {
-            "snv_pls": [SNV(), PLSRegression(n_components=5)],
-            "msc_pls": [roles.MSC(), PLSRegression(n_components=5)],
-        }}]
-        result = nirs4all.run(pipeline=pipeline, dataset=simple_dataset, engine="dag-ml", verbose=0)
-        assert set(result.predictions.get_unique_values("branch_name")) == {"snv_pls", "msc_pls"}
-        assert np.isfinite(result.best_rmse)
+    def test_branch_only_model_comparison_without_cv(self, simple_dataset, tmp_path):
+        transforms = {"snv_pls": SNV, "msc_pls": roles.MSC}
+        pipeline = [{"branch": {name: [transform(), PLSRegression(5)] for name, transform in transforms.items()}}]
+        train, test = {"partition": "train"}, {"partition": "test"}
+        x, y = simple_dataset.x(train, layout="2d"), simple_dataset.y(train)
+        xt, yt = simple_dataset.x(test, layout="2d"), simple_dataset.y(test)
+        sample_ids = simple_dataset.index_column("sample", test)
+        ordered_ids = [f"sample-{index}" for index in reversed(sample_ids)]
+        with nirs4all.run(pipeline, simple_dataset, engine="dag-ml", verbose=0, save_charts=False, workspace_path=tmp_path / "workspace") as result:
+            assert not result.best and np.isnan(result.best_rmse) and np.isnan(result.cv_best_score)
+            assert set(result.predictions.get_unique_values("branch_name")) == transforms.keys()
+            with pytest.raises(ValueError, match="explicit source or retained chain_id"):
+                result.export(tmp_path / "ambiguous.n4a")
+            exports = {}
+            rows = result.predictions.filter_predictions(partition="test", fold_id="final", load_arrays=True)
+            assert len(rows) == len(transforms)
+            for row in rows:
+                name = row["branch_name"]
+                assert row["result_metadata"]["evaluation"]["test_used_for_selection"] is False
+                assert list(row["sample_indices"]) == sample_ids
+                expected = make_pipeline(transforms[name](), PLSRegression(5)).fit(x, y).predict(xt).reshape(yt.shape)
+                np.testing.assert_allclose(np.asarray(row["y_pred"]).reshape(yt.shape), expected, atol=1e-6, rtol=1e-6)
+                score = root_mean_squared_error(yt, expected)
+                assert row["test_score"] == pytest.approx(score, abs=1e-6, rel=1e-6)
+                exports[name] = result.export(tmp_path / f"{name}.n4a", source=row), expected
+
+        for archive, expected in exports.values():
+            replayed = nirs4all.predict(archive, xt[::-1], sample_ids=ordered_ids, verbose=0)
+            assert list(replayed.sample_ids) == ordered_ids
+            np.testing.assert_allclose(np.asarray(replayed.y_pred).reshape(yt.shape), expected[::-1], atol=1e-6, rtol=1e-6)
 
 class TestSourceMergeUnifiedSyntax:
     """Tests for source merge via merge keyword configuration."""
@@ -151,97 +175,113 @@ class TestMergeModesCombination:
         """Use a scalar target to test merge modes independently of multi-target stacking."""
         return nirs4all.generate.regression(n_samples=50, target_component=0, random_state=42, engine="dag-ml")
 
-    @pytest.fixture
-    def prediction_merge_oracle(self, dataset, monkeypatch):
-        """Isolate OOF merge alignment with scalar targets and stateless transforms.
+    @staticmethod
+    def _verify_prediction_merge(dataset, tmp_path, monkeypatch, mode):
+        """Check the supported consumer's OOF inputs and scored output independently."""
+        train, test = {"partition": "train"}, {"partition": "test"}
+        x = dataset.x(train, layout="2d")
+        y = dataset.y(train).ravel()
+        tests = dataset.x(test, layout="2d")
+        truth = dataset.y(test).ravel()
+        ids = np.asarray(dataset.index_column("sample", train))
+        test_ids = dataset.index_column("sample", test)
+        splitter = KFold(3, shuffle=True, random_state=42)
+        folds = list(splitter.split(x))
+        transforms = (SNV, SavitzkyGolay)
+        pipeline = [splitter, {"branch": [[transform(), PLSRegression(5)] for transform in transforms]}, {"merge": mode}]
 
-        Learned branch preprocessing, multi-target reconstruction and refit
-        replay require their own scientific contracts and regression tests.
-        """
-        from nirs4all.controllers.data.merge import MergeController
+        with pytest.raises(RtError, match=r"unsupported_shape"):
+            nirs4all.run(pipeline, dataset, engine="dag-ml", refit=False, verbose=0)
+        pipeline.append({"model": Ridge(1.0)})
 
-        selector = {"partition": "train"}
-        training_ids = dataset._indexer.x_indices(selector, include_augmented=False)
-        X = dataset.x(selector, include_augmented=False).copy()
-        y = dataset.y(selector, include_augmented=False).ravel().copy()
-        expected = np.empty((len(training_ids), 2))
-        for train, validation in KFold(n_splits=3, shuffle=True, random_state=42).split(X):
-            for column, transform in enumerate((SNV, SavitzkyGolay)):
-                estimator = make_pipeline(transform(), PLSRegression(n_components=5))
-                estimator.fit(X[train], y[train])
-                expected[validation, column] = estimator.predict(X[validation]).ravel()
+        def branch_result(fitting, evaluation):
+            features, points = [], []
+            for transform in transforms:
+                pre = transform().fit(x[fitting])
+                training = pre.transform(x[fitting])
+                evaluated = pre.transform(evaluation)
+                points.append(PLSRegression(5).fit(training, y[fitting]).predict(evaluated).ravel())
+                if mode == "all":
+                    features.append(evaluated)
+            return features, np.column_stack(points)
 
-        original = MergeController._collect_predictions
-        original_execute = MergeController.execute
-        captured = []
-        phases = []
+        def nested_features(index):
+            ordered = np.asarray(sorted(index, key=lambda row: f"s{ids[row]}"))
+            block = np.empty((len(x), len(transforms)))
+            for side in range(2):
+                valid = ordered[side::2]
+                _, block[valid] = branch_result(ordered[1 - side::2], x[valid])
+            return block[index]
 
-        def execute(controller, step_info, dataset, context, runtime_context, *args, **kwargs):
-            phases.append(runtime_context.phase.value)
-            try:
-                return original_execute(controller, step_info, dataset, context, runtime_context, *args, **kwargs)
-            finally:
-                phases.pop()
+        assert len(set(y)) == len(y)  # Match all terminal fit rows by their unique synthetic targets.
+        expected_fits, expected = {}, {}
+        outer_oof = np.empty((len(x), len(transforms)))
+        for fold, (fitting, validation) in enumerate(folds):
+            train_features, _ = branch_result(fitting, x[fitting])
+            val_features, val_points = branch_result(fitting, x[validation])
+            outer_oof[validation] = val_points
+            matrix = np.column_stack([*train_features, nested_features(fitting)])
+            expected_fits[frozenset(y[fitting])] = (y[fitting], matrix)
+            fitted = Ridge(1.0).fit(matrix, y[fitting])
+            expected[str(fold)] = (ids[validation], fitted.predict(np.column_stack([*val_features, val_points])), y[validation])
 
-        def collect(controller, dataset, context, *args, **kwargs):
-            values, info = original(controller, dataset, context, *args, **kwargs)
-            captured.append((
-                dataset._indexer.x_indices(None, include_augmented=False),
-                values.copy(),
-                phases[-1],
-                len(dataset.folds),
-            ))
-            return values, info
+        all_train = np.arange(len(x))
+        train_features, _ = branch_result(all_train, x)
+        test_features, test_points = branch_result(all_train, tests)
+        matrix = np.column_stack([*train_features, outer_oof])
+        expected_fits[frozenset(y)] = (y, matrix)
+        expected_final = Ridge(1.0).fit(matrix, y).predict(np.column_stack([*test_features, test_points]))
 
-        monkeypatch.setattr(MergeController, "_collect_predictions", collect)
-        monkeypatch.setattr(MergeController, "execute", execute)
+        seen = set()
+        ridge_fit = Ridge.fit
 
-        def verify(result):
-            assert result.num_predictions > 0
-            assert captured
-            for sample_ids, values, phase, folds in captured:
-                assert phase == "cv" and folds == 3
-                positions = {int(sample): position for position, sample in enumerate(sample_ids)}
-                actual = values[[positions[int(sample)] for sample in training_ids]]
-                np.testing.assert_allclose(actual, expected, rtol=1e-6, atol=1e-6)
+        def verify_fit(self, matrix, targets, *args, **kwargs):
+            key = frozenset(targets.ravel())
+            expected_y, expected_matrix = expected_fits[key]
+            assert targets.size == len(expected_y) and key not in seen
+            seen.add(key)
+            np.testing.assert_allclose(matrix[np.argsort(targets.ravel())], expected_matrix[np.argsort(expected_y)], rtol=1e-6, atol=1e-6)
+            return ridge_fit(self, matrix, targets, *args, **kwargs)
 
-        return verify
+        monkeypatch.setattr(Ridge, "fit", verify_fit)
+        with nirs4all.run(pipeline, dataset, engine="dag-ml", workspace_path=tmp_path / "workspace", save_charts=False, verbose=0) as result:
+            assert result.execution_engine == "dag-ml"
+            name, producer = ("Ridge", "model:mixed") if mode == "all" else ("MetaModel_Ridge", "merge:stack")
+            rows = [row for row in result.predictions.filter_predictions(partition="val", load_arrays=True)
+                    if row["model_name"] == name and row["fold_id"] in expected]
+            assert {row["fold_id"] for row in rows} == set(expected)
+            assert len(rows) == len(expected)
+            for row in rows:
+                samples, values, truth_val = expected[row["fold_id"]]
+                assert row["result_metadata"]["dagml_projection"]["producer_node"] == producer
+                actual_ids = list(row["sample_indices"])
+                assert set(actual_ids) == set(samples) and len(actual_ids) == len(samples)
+                indices = {sample_id: index for index, sample_id in enumerate(actual_ids)}
+                order = [indices[sample_id] for sample_id in samples]
+                np.testing.assert_array_equal(np.asarray(row["y_true"]).ravel()[order], truth_val)
+                np.testing.assert_allclose(np.asarray(row["y_pred"]).ravel()[order], values, rtol=1e-6, atol=1e-6)
+                assert row["val_score"] == pytest.approx(root_mean_squared_error(truth_val, values), abs=1e-6)
+            (final,) = [
+                row for row in result.predictions.filter_predictions(partition="test", fold_id="final", load_arrays=True)
+                if row["model_name"] == name
+            ]
+            assert final["result_metadata"]["dagml_projection"]["producer_node"] == producer
+            assert list(final["sample_indices"]) == test_ids
+            np.testing.assert_allclose(np.asarray(final["y_pred"]).ravel(), expected_final, atol=1e-6, rtol=1e-6)
+            assert final["test_score"] == pytest.approx(root_mean_squared_error(truth, expected_final), abs=1e-6)
+            archive = result.export(tmp_path / "stack.n4a")
 
-    def test_features_and_predictions_merge(self, dataset, prediction_merge_oracle):
-        """Merge features and genuine OOF predictions from declared CV folds."""
-        pipeline = [
-            KFold(n_splits=3, shuffle=True, random_state=42),
-            {"branch": [[SNV(), PLSRegression(5)], [SavitzkyGolay(), PLSRegression(5)]]},
-            {"merge": "all"},  # Both features and predictions
-        ]
+        replay_ids = [f"sample-{index}" for index in reversed(test_ids)]
+        replay = nirs4all.predict(archive, tests[::-1], sample_ids=replay_ids, verbose=0)
+        assert list(replay.sample_ids) == replay_ids
+        np.testing.assert_allclose(np.asarray(replay.y_pred).ravel(), expected_final[::-1], rtol=1e-6, atol=1e-6)
+        assert seen == set(expected_fits)
 
-        result = _legacy_oracle.run(
-            pipeline=pipeline,
-            dataset=dataset,
-            engine="legacy",
-            refit=False,  # This case verifies the CV merge, independently of refit replay.
-            verbose=0,
-        )
+    def test_features_and_predictions_merge(self, dataset, tmp_path, monkeypatch):
+        self._verify_prediction_merge(dataset, tmp_path, monkeypatch, "all")
 
-        prediction_merge_oracle(result)
-
-    def test_predictions_only_merge(self, dataset, prediction_merge_oracle):
-        """Merge genuine OOF branch predictions with full training coverage."""
-        pipeline = [
-            KFold(n_splits=3, shuffle=True, random_state=42),
-            {"branch": [[SNV(), PLSRegression(5)], [SavitzkyGolay(), PLSRegression(5)]]},
-            {"merge": "predictions"},
-        ]
-
-        result = _legacy_oracle.run(
-            pipeline=pipeline,
-            dataset=dataset,
-            engine="legacy",
-            refit=False,  # This case verifies the CV merge, independently of refit replay.
-            verbose=0,
-        )
-
-        prediction_merge_oracle(result)
+    def test_predictions_only_merge(self, dataset, tmp_path, monkeypatch):
+        self._verify_prediction_merge(dataset, tmp_path, monkeypatch, "predictions")
 
     def test_features_only_merge(self, dataset):
         """Test features-only merge."""
