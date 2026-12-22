@@ -398,13 +398,6 @@
      "labels": [
       "classification_binary"
      ]
-    },
-    "GaussianNB": {
-     "refusal": {
-      "kind": "defect",
-      "message": "classification probabilities must be finite, non-negative and sum to one",
-      "reason": "The SDK gives float32 spectra, so the probabilities are float32 and their sum is off by about 1e-6. DAG-ML allows 1e-6."
-     }
     }
    },
    "not_applicable": {
