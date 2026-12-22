@@ -204,6 +204,26 @@ def _id_matched_sample_target(unit_ids: list[str], sample_targets: list[dict[str
     return None
 
 
+def _ordered_concat_block(
+    block: dict[str, Any], target: dict[str, Any], ordered_ids: list[str],
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Expose the ID-sorted concatenation in the caller's physical row order."""
+    ids = block["sample_ids"]
+    if ids == ordered_ids:
+        return block, target
+    positions = {sample_id: index for index, sample_id in enumerate(ids)}
+    if len(positions) != len(ids) or len(ordered_ids) != len(ids) or set(ordered_ids) != positions.keys():
+        raise ValueError("Metadata partitions must predict every declared sample exactly once")
+    aligned = _id_matched_sample_target(ordered_ids, [target])
+    if aligned is None:
+        raise ValueError("Missing target identities in the concatenated predictions")
+    order = [positions[sample_id] for sample_id in ordered_ids]
+    points = {**block, "sample_ids": ordered_ids, "values": [block["values"][index] for index in order]}
+    if "y_proba" in block:
+        points["y_proba"] = block["y_proba"][order]
+    return points, aligned
+
+
 def _project_truth(block: dict[str, Any], target: dict[str, Any], task_type: str) -> tuple[np.ndarray, dict[str, Any]]:
     """Project aligned native truth without exposing hidden labels to SDK consumers."""
     y_true = np.asarray(target["values"], dtype=float)

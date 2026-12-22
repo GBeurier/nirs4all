@@ -21,7 +21,7 @@ from nirs4all.data.predictions import Predictions
 from nirs4all.pipeline.dagml_bridge import controller_manifests, named_model_input_spec, pipeline_to_dsl
 
 from .cli_runner import data_bindings_for, data_bindings_for_fitted_x_chain
-from .envelope import build_envelope, build_test_envelope, target_names
+from .envelope import attach_test_cohort, build_envelope, target_names
 from .errors import DagMlUnavailable, DagMlUnsupported, _reject_multi_model
 from .identity import IdentityMap, mint_identity
 from .in_process_runner import _capture_refit_artifacts, in_process_enabled
@@ -30,7 +30,7 @@ from .public_normalization import normalize_model_steps
 from .raw_training_lowerer import _array_content_fingerprint
 from .resolver import MaterializationResolver
 from .resources import current_execution_resources
-from .result import _index_sample_blocks, _project_truth, _score_source
+from .result import _index_sample_blocks, _ordered_concat_block, _project_truth, _score_source
 from .steps import _apply_model_params, _assert_supported_operators, _model_name, _split_pipeline
 
 
@@ -137,25 +137,12 @@ def run_full_train(
         raise DagMlUnsupported("experimental-unit full training requires weighted operators without named Torch, augmentation or separation")
     if named_inputs is not None and execute is None:
         raise DagMlUnsupported("named Torch inputs require the in-process DAG-ML view callback; CLI execution is not qualified for this profile")
-    if test:
-        cohort_builder = getattr(dag_ml, "attach_predict_cohort_to_envelope", None)
-        if not callable(cohort_builder):
-            raise DagMlUnavailable("the installed DAG-ML runtime lacks the native test-cohort constructor")
-        test_envelope = build_test_envelope(spectro, identity, test, envelope, metadata_by_sample=metadata_by_sample)
-        # Preserve the host's DataPlan (needed to construct bindings); the
-        # execution-core envelope projection carries its fingerprint only.
-        envelope.update(cohort_builder(envelope, {
-            "role": "external_test", "relations": test_envelope["coordinator_relations"],
-            "target_names": target_names(spectro),
-            "data_content_fingerprint": (spectro.content_hash(sample_rows=test) if isinstance(spectro, MultimodalSpectroDataset) else
-                                         _array_content_fingerprint("X", spectro.x({"partition": "test"}, layout="2d"))),
-            "target_content_fingerprint": _array_content_fingerprint("y", spectro.y({"partition": "test"})),
-        }).to_dict())
+    attach_test_cohort(envelope, spectro, identity, test, metadata_by_sample=metadata_by_sample)
     if separation is not None:
         assert sample_metadata is not None
         branch_step, branch_body = separation
         return _run_full_train_separation(
-            branch_step, branch_body, spectro, identity, envelope, train,
+            branch_step, branch_body, spectro, identity, envelope, train, test,
             sample_metadata, execute, metric=metric, task_type=task_type,
             config_name=config_name, cli=cli, venv_python=venv_python,
             dataset_path=dataset_path, dataset_pickle=dataset_pickle,
@@ -323,7 +310,7 @@ def run_full_train(
 
 def _run_full_train_separation(
     branch_step: dict[str, Any], branch_body: list[Any], spectro: Any,
-    identity: IdentityMap, envelope: dict[str, Any], train: list[int],
+    identity: IdentityMap, envelope: dict[str, Any], train: list[int], test: list[int],
     sample_metadata: dict[str, dict[str, Any]], execute: Any | None, *,
     metric: str, task_type: str, config_name: str,
     cli: str | None, venv_python: str | None, dataset_path: str | None,
@@ -344,7 +331,8 @@ def _run_full_train_separation(
         "id": "nirs4all-full-train-separation",
         "pipeline": [
             {"branch": {"branches": [template]}, "mode": "by_metadata", "selector": {"metadata_key": key}, "metadata": {"auto_separate": True}},
-            {"merge": "concat", "output_as": "predictions", "id": _MERGE_NODE_ID},
+            {"merge": "concat", "output_as": "predictions", "id": _MERGE_NODE_ID,
+             "metadata": {"refit_prediction_partition": "final_and_test"}},
         ],
     }
     dsl = dag_ml.fan_out_data_aware_branches(compat_dsl, envelope).to_dict()
@@ -394,8 +382,8 @@ def _run_full_train_separation(
         artifacts = _capture_refit_artifacts(outcome["node_results"], store)
     if outcome["phase"] != "REFIT":
         raise ValueError("full-training separation runtime returned an unexpected phase")
-    result = _project_full_train_separation(
-        outcome, identity, train=train, model_ids=model_ids,
+    result = _project_full_train(
+        outcome, identity, model_id=_MERGE_NODE_ID, expected_partitions={"final": train, "test": test},
         dataset_name=spectro.name, model_name=_model_name(body_steps),
         metric=metric, task_type=task_type, config_name=config_name,
         artifacts=artifacts,
@@ -405,94 +393,6 @@ def _run_full_train_separation(
     replay = separation_replay_manifest(graph, str(key), result._dagml_refit_artifacts)
     if replay is not None:
         result.per_dataset[spectro.name]["separation_replay"] = replay
-    return result
-
-
-def _project_full_train_separation(
-    outcome: dict[str, Any], identity: IdentityMap, *, train: list[int],
-    model_ids: list[str], dataset_name: str, model_name: str, metric: str,
-    task_type: str, config_name: str, artifacts: list[dict[str, Any]],
-) -> RunResult:
-    """Join fanned REFIT train blocks and use the native concat test report."""
-    from nirs4all.core.metrics import eval_list
-
-    from .run_paths import _MERGE_NODE_ID
-
-    indexed = _index_sample_blocks(outcome["node_results"])
-    training_rows: dict[str, tuple[list[float], list[float]]] = {}
-    for model_id in model_ids:
-        block, target = indexed[(model_id, "final", None)]
-        if target is None:
-            raise ValueError(f"separation model {model_id!r} has no native training target evidence")
-        target_ids = [unit["id"] for unit in target["unit_ids"]]
-        if block["sample_ids"] != target_ids:
-            raise ValueError("separation training prediction/target identities disagree")
-        for sample_id, prediction, truth in zip(block["sample_ids"], block["values"], target["values"], strict=True):
-            if sample_id in training_rows:
-                raise ValueError(f"separation training sample {sample_id!r} appears in multiple partitions")
-            training_rows[sample_id] = (prediction, truth)
-    train_ids = [identity.to_wire(sample) for sample in train]
-    if set(training_rows) != set(train_ids):
-        raise ValueError("separation model partitions do not cover the full training universe")
-    y_pred_train = np.asarray([training_rows[sample_id][0] for sample_id in train_ids], dtype=float)
-    y_true_train = np.asarray([training_rows[sample_id][1] for sample_id in train_ids], dtype=float)
-    train_score = eval_list(y_true_train, y_pred_train, [metric])[0]
-    if train_score is None:
-        raise ValueError(f"separation training metric {metric!r} could not be evaluated")
-    train_metrics = {metric: float(train_score)}
-
-    test_reports = [report for report in outcome["scores"]["reports"] if report["producer_node"] == _MERGE_NODE_ID and report["partition"] == "test" and report["level"] == "sample"]
-    if len(test_reports) > 1:
-        raise ValueError("separation concat produced ambiguous native test reports")
-    test_metrics = dict(test_reports[0]["metrics"]) if test_reports else None
-    evaluation = {
-        "profile": "full_train", "cross_validation": False,
-        "training_scope": "resubstitution",
-        "validation_source": "test" if test_metrics is not None else None,
-        "test_used_for_validation": test_metrics is not None,
-        "independent_model_selection_holdout": False,
-    }
-    predictions = Predictions()
-    rows: list[tuple[str, list[str], np.ndarray, np.ndarray, str]] = [
-        ("train", train_ids, y_pred_train, y_true_train, "final"),
-    ]
-    if test_metrics is not None:
-        block, target = indexed[(_MERGE_NODE_ID, "test", None)]
-        if target is None:
-            raise ValueError("separation concat has no native test target evidence")
-        test_ids = block["sample_ids"]
-        if test_ids != [unit["id"] for unit in target["unit_ids"]]:
-            raise ValueError("separation test prediction/target identities disagree")
-        y_pred_test = np.asarray(block["values"], dtype=float)
-        y_true_test = np.asarray(target["values"], dtype=float)
-        rows.extend([
-            ("val", test_ids, y_pred_test, y_true_test, "test"),
-            ("test", test_ids, y_pred_test, y_true_test, "test"),
-        ])
-    scores = {"train": train_metrics}
-    if test_metrics is not None:
-        scores.update(val=test_metrics, test=test_metrics)
-    for partition, ids, y_pred, y_true, native_partition in rows:
-        predictions.add_prediction(
-            dataset_name=dataset_name, config_name=config_name, model_name=model_name,
-            fold_id="final", refit_context="full_train", partition=partition,
-            metric=metric, task_type=task_type, scores=scores,
-            train_score=float(train_score),
-            val_score=test_metrics.get(metric) if test_metrics is not None else None,
-            test_score=test_metrics.get(metric) if test_metrics is not None else None,
-            sample_indices=[identity.to_int(sample_id) for sample_id in ids],
-            metadata={"physical_sample_id": list(ids)},
-            result_metadata={"evaluation": dict(evaluation), "native_partition": native_partition},
-            y_pred=y_pred.ravel() if y_pred.shape[1] == 1 else y_pred,
-            y_true=y_true.ravel() if y_true.shape[1] == 1 else y_true,
-            n_samples=len(ids),
-        )
-    result = RunResult(predictions=predictions, per_dataset={dataset_name: {
-        "engine": "dag-ml", "execution_profile": "full_train", "evaluation": evaluation,
-    }})
-    result._dagml_score_set = outcome["scores"]  # noqa: SLF001
-    result._dagml_node_results = outcome["node_results"]  # noqa: SLF001
-    result._dagml_refit_artifacts = artifacts  # noqa: SLF001
     return result
 
 
@@ -557,20 +457,7 @@ def run_by_source_auto_full_train(
     envelope["target_content_fingerprint"] = _array_content_fingerprint(
         "y", spectro.y({"sample": train}),
     )
-    if test:
-        cohort_builder = getattr(dag_ml, "attach_predict_cohort_to_envelope", None)
-        if not callable(cohort_builder):
-            raise DagMlUnavailable("the installed DAG-ML runtime lacks the native test-cohort constructor")
-        test_envelope = build_test_envelope(spectro, identity, test, envelope)
-        envelope.update(cohort_builder(envelope, {
-            "role": "external_test", "relations": test_envelope["coordinator_relations"],
-            "target_names": target_names(spectro),
-            "data_content_fingerprint": (
-                spectro.content_hash(sample_rows=test) if isinstance(spectro, MultimodalSpectroDataset)
-                else _array_content_fingerprint("X", spectro.x({"partition": "test"}, layout="2d"))
-            ),
-            "target_content_fingerprint": _array_content_fingerprint("y", spectro.y({"partition": "test"})),
-        }).to_dict())
+    attach_test_cohort(envelope, spectro, identity, test)
     dsl["data_bindings"] = data_bindings_for_nodes(model_ids, envelope)
     nodes = {node["id"]: node for node in graph["nodes"]}
     target_transform = next((node for node in graph["nodes"] if node["kind"] == "y_transform"), None)
@@ -648,6 +535,7 @@ def _project_full_train(
     model_id: str | list[str], model_name: str | list[str], metric: str, task_type: str,
     config_name: str, artifacts: list[dict[str, Any]],
     grouping_key: dict[str, str] | None = None,
+    expected_partitions: dict[str, list[int]] | None = None,
 ) -> RunResult:
     """Expose actual full-training reports without manufacturing CV evidence."""
     scores = outcome["scores"]
@@ -659,6 +547,8 @@ def _project_full_train(
     if not model_pairs:
         raise ValueError("full-training requires at least one model")
     has_test = any(report["partition"] == "test" for report in scores["reports"])
+    if expected_partitions is not None and bool(expected_partitions["test"]) != has_test:
+        raise ValueError("Full-training results do not cover the declared held-out samples")
     evaluation = {
         "profile": "full_train", "cross_validation": False,
         "training_scope": "resubstitution",
@@ -705,6 +595,9 @@ def _project_full_train(
             report = sources[native_partition]
             if any(report.get(key) != block.get(key) for key in ("producer_port", "prediction_id")):
                 raise ValueError("full-training report and prediction identities disagree")
+            if expected_partitions is not None:
+                ordered_ids = [identity.to_wire(sample) for sample in expected_partitions[native_partition]]
+                block, target = _ordered_concat_block(block, target, ordered_ids)
             ids = block["sample_ids"]
             target_ids = [unit["id"] for unit in target["unit_ids"]]
             if ids != target_ids:

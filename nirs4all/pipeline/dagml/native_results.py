@@ -500,7 +500,7 @@ def _workspace_rows(
     from sklearn.base import is_classifier, is_regressor
 
     from .node_runner import _artifact_id
-    from .result import _index_sample_blocks, _scores_to_run_result
+    from .result import _index_sample_blocks, _ordered_concat_block, _scores_to_run_result
 
     reports = {tuple(r.get(key) for key in _REPORT_FIELDS): r for r in scores["reports"]}
     if len(reports) != len(scores["reports"]):
@@ -613,6 +613,8 @@ def _workspace_rows(
             block, target = blocks[row["variant_id"]][key]
             if target is None:
                 raise ValueError("Missing workspace target evidence")
+            if row["refit_context"] == "full_train" and report["producer_node"] == "merge:concat":
+                block, target = _ordered_concat_block(block, target, row["sample_ids"])
             _check_workspace_block(row, source, report, block, target, task if terminal_row and task else row["task_type"], indices)
         elif row["sample_indices"] or row["sample_ids"]:
             raise ValueError("A score-only measurement cannot claim sample identities")

@@ -369,7 +369,7 @@ def test_no_splitter_cli_by_metadata_concat_matches_independent_group_fits_and_a
         monkeypatch.setenv("N4A_DAGML_INPROCESS", mode)
         monkeypatch.setenv("N4A_DAGML_CLI", str(cli))
         with pytest.warns(NoSplitEvaluationWarning, match="No splitter"):
-            results.append(nirs4all.run(pipeline, path, engine="dag-ml", save_artifacts=False, verbose=0))
+            results.append(nirs4all.run(pipeline, path, engine="dag-ml", workspace_path=tmp_path / mode, verbose=0))
     dataset = DatasetConfigs(path).get_dataset_at(0)
     x_train = np.asarray(dataset.x({"partition": "train"}, layout="2d"))
     y_train = np.asarray(dataset.y({"partition": "train"}))
@@ -394,3 +394,153 @@ def test_no_splitter_cli_by_metadata_concat_matches_independent_group_fits_and_a
     archive = results[-1].export(tmp_path / "cli_by_metadata_full_train.n4a")
     replay = nirs4all.predict(archive, {"X": x_test, "metadata": {"group": test_groups}})
     np.testing.assert_allclose(np.asarray(replay.y_pred).ravel(), expected, atol=1e-6)
+
+    from nirs4all_core import open_workspace
+
+    def forbid_refit(*args, **kwargs):
+        pytest.fail("A retained partition model must not be fitted again")
+
+    monkeypatch.setattr(Ridge, "fit", forbid_refit)
+    for mode, result in zip(("1", "0"), results, strict=True):
+        result.close()
+        with open_workspace(tmp_path / mode) as project:
+            run, = project.runs()
+            assert run["model_retained"]
+            rows = project.query_predictions(run["run_id"])
+            assert {row["partition"] for row in rows} == {"train", "test"}
+            assert len(rows) == 2
+            for row in rows:
+                scope = row["partition"]
+                assert list(row["sample_indices"]) == list(dataset.index_column("sample", {"partition": scope}))
+                points = expected_train if scope == "train" else expected
+                truth = y_train if scope == "train" else y_test
+                np.testing.assert_allclose(np.ravel(row["y_pred"]), points, atol=1e-6)
+                np.testing.assert_array_equal(np.ravel(row["y_true"]), truth.ravel())
+                assert row["scores"][scope]["rmse"] == pytest.approx(root_mean_squared_error(truth, points), abs=1e-6)
+        cold = nirs4all.predict(
+            chain_id=run["run_id"], workspace_path=tmp_path / mode, trust_host_state=True,
+            data={"X": x_test[::-1], "metadata": {"group": test_groups[::-1]}},
+        )
+        np.testing.assert_allclose(np.ravel(cold.y_pred), expected[::-1], atol=1e-6)
+
+
+@pytest.mark.parity
+@pytest.mark.parametrize("with_cv", [False, True], ids=["full-train", "cv"])
+@pytest.mark.parametrize("heldout", ["train-only", "only-a", "unknown"])
+def test_by_metadata_concat_refuses_partial_coverage_and_preserves_every_trained_partition(
+    tmp_path, monkeypatch, with_cv, heldout,
+) -> None:
+    """One retained model per training group, with no silent held-out routing loss."""
+    from nirs4all_core import native_workspace, open_workspace
+    from sklearn.model_selection import KFold
+
+    import nirs4all
+    from nirs4all.data import SpectroDataset
+
+    from ._dagml_cli import dagml_cli_path
+
+    cli = dagml_cli_path()
+    if not cli.exists():
+        pytest.skip(f"dag-ml-cli binary not built at {cli}")
+    monkeypatch.setenv("N4A_DAGML_INPROCESS", "0")
+    monkeypatch.setenv("N4A_DAGML_CLI", str(cli))
+
+    sequence = np.arange(24, dtype=float)
+    x = np.column_stack((sequence, sequence**2))
+    y = x[:, 0] + .01 * x[:, 1]
+    groups = np.array(["a", "b"] * 10 + ["a"] * 3 + ["alien" if heldout == "unknown" else "a"])
+    training = np.arange(20)
+    testing = np.arange(20, 24) if heldout != "train-only" else np.array([], dtype=int)
+    dataset = SpectroDataset("partition-coverage")
+    dataset.add_samples(x[training], indexes={"partition": "train"}, headers=["X", "Y"])
+    dataset.add_targets(y[training, None])
+    dataset.add_metadata(groups[training, None], headers=["group"])
+    if testing.size:
+        dataset.add_samples(x[testing], indexes={"partition": "test"})
+        dataset.add_targets(y[testing, None])
+        dataset.add_metadata(groups[testing, None], headers=["group"])
+
+    pipeline = [
+        *([KFold(2)] if with_cv else []),
+        {"branch": {"by_metadata": "group", "steps": [{"model": Ridge()}]}},
+        {"merge": "concat"},
+    ]
+    workspace = tmp_path / "workspace"
+    native_workspace(workspace, "create", project_id="separation-coverage")
+    initial = native_workspace(workspace, "list", read_only=True)
+
+    def run():
+        return nirs4all.run(pipeline, dataset, engine="dag-ml", workspace_path=workspace, save_charts=False, verbose=0)
+
+    if heldout == "unknown":
+        with pytest.raises((RtError, ValueError), match="(?i)partition") as rejected:
+            with run():
+                pytest.fail("A held-out row with an unseen partition was admitted")
+        if isinstance(rejected.value, RtError):
+            assert rejected.value.cause == "unsupported_capability"
+        assert native_workspace(workspace, "list", read_only=True) == initial
+        return
+
+    x_train = dataset.x({"partition": "train"}, layout="2d")
+    y_train = np.asarray(dataset.y({"partition": "train"})).ravel()
+
+    def fits(indices):
+        return {
+            group: Ridge().fit(x_train[local], y_train[local])
+            for group in ("a", "b")
+            if (local := indices[groups[indices] == group]).size
+        }
+
+    def points(models, queries, labels):
+        return np.asarray([models[group].predict(query[None])[0] for group, query in zip(labels, queries, strict=True)])
+
+    expected_ids = [f"{dataset.content_hash()}.s{index}" for index in range(len(training) + len(testing))]
+    full = fits(training)
+    assert set(full) == {"a", "b"}
+
+    def compare(row, indices, expected):
+        assert len(row["sample_ids"]) == len(set(row["sample_ids"])) == len(indices)
+        indexed = dict(zip([expected_ids[i] for i in indices], expected, strict=True))
+        assert set(row["sample_ids"]) == indexed.keys()
+        np.testing.assert_allclose(np.ravel(row["y_pred"]), [indexed[sid] for sid in row["sample_ids"]], rtol=0, atol=1e-6)
+
+    # Metadata is part of the prediction contract. This fresh request includes
+    # both groups in a different order than their physical training positions.
+    replay_x = np.asarray([[16.0, 256.0], [3.0, 9.0], [18.0, 324.0], [5.0, 25.0]], dtype=x_train.dtype)
+    replay_groups = ["b", "a", "a", "b"]
+    replay_ids = ["r.11", "r.2", "r.01", "r.9"]
+    expected_replay = points(full, replay_x, replay_groups)
+
+    with run():
+        pass
+    with open_workspace(workspace) as project:
+        run_record, = project.runs()
+        assert run_record["model_retained"]
+        chain = run_record["run_id"]
+        rows = project.query_predictions(chain)
+        holdout = [row for row in rows if row["partition"] == "test" and row["fold_id"] == "final"]
+        if testing.size:
+            row, = holdout
+            compare(row, testing, points(full, dataset.x({"partition": "test"}, layout="2d"), groups[testing]))
+        else:
+            assert not any(row["partition"] == "test" for row in rows)
+            assert not holdout
+        if with_cv:
+            for fold, (fit, val) in enumerate(KFold(2).split(x_train)):
+                row, = [row for row in rows if row["partition"] == "val" and row["fold_id"] == str(fold)]
+                compare(row, val, points(fits(fit), x_train[val], groups[val]))
+        else:
+            row, = [row for row in rows if row["partition"] == "train" and row["fold_id"] == "final"]
+            compare(row, training, points(full, x_train, groups[training]))
+
+    def forbid_refit(*args, **kwargs):
+        pytest.fail("Retained metadata routing attempted to refit")
+
+    monkeypatch.setattr(Ridge, "fit", forbid_refit)
+    predict_kwargs = {"chain_id": chain, "workspace_path": workspace, "trust_host_state": True}
+    inputs = {"X": replay_x, "metadata": {"group": replay_groups}, "sample_ids": replay_ids}
+    cold = nirs4all.predict(data=inputs, **predict_kwargs)
+    assert cold.sample_ids == replay_ids
+    np.testing.assert_allclose(np.ravel(cold.y_pred), expected_replay, rtol=0, atol=1e-6)
+    with pytest.raises((RtError, ValueError), match="(?i)partition"):
+        nirs4all.predict(data={**inputs, "metadata": {"group": [*replay_groups[:-1], "alien"]}}, **predict_kwargs)
