@@ -10,7 +10,8 @@ data: data/workflow_dense_12x7.renamed.json
 query: data/workflow_dense_12x7.query.json
 operations: [fit, predict]
 recipe: {trials: 4, seed: 91, metric: r2}
-# Traps: the sample names are not sorted, so folds dealt in name order fail; the repeated proposal keeps its own identity; trial 3
+# Dataset order and sorted order give the same two folds here; the fold rule is checked by
+# native.structural.default_folds. Traps: the repeated proposal keeps its own identity; trial 3
 # is the R2 minimum, so an inverted objective selects it.
 expect:
   outcome: run

@@ -353,12 +353,10 @@ def c_fit_missing(o):
     result["lineage"] = [e for e in result["lineage"] if e["phase"] != "REFIT"]
 
 
-def c_tie_rule(o):
-    # Swap two tied candidates, keeping ranks and scores in place.
-    chosen = selection(outcome(o["fit"]))
-    first, second = chosen["ranked_candidates"][:2]
-    first["candidate_id"], second["candidate_id"] = second["candidate_id"], first["candidate_id"]
-    chosen["selected_candidate_id"] = first["candidate_id"]
+def c_tie_repeated(o):
+    # One of two tied candidates is listed twice; the scores do not show it.
+    first, second = selection(outcome(o["fit"]))["ranked_candidates"][:2]
+    second["candidate_id"] = first["candidate_id"]
 
 
 def c_not_first(o):
@@ -557,7 +555,7 @@ CONTROLS = [
     ("native.registry.exclude_y", "Excluded row fitted anyway", c_filter_ignored, ["fit_rows.model"]),
     ("native.registry.augment_append", "One generated row fewer", c_generated, ["fit_rows.generated"]),
     ("native.registry.augment_append", "No refit in the lineage", c_fit_missing, ["fit_rows.every_fit_recorded"]),
-    ("native.structural.tied_candidates", "Tied candidates ranked against the rule", c_tie_rule, ["selection.ranking_rule"]),
+    ("native.structural.tied_candidates", "One tied candidate listed twice", c_tie_repeated, ["selection.ranking_rule"]),
     ("native.structural.tied_candidates", "Second-ranked candidate selected", c_not_first, ["selection.first_ranked_wins"]),
     ("native.registry.grid_duplicates", "One duplicate dropped from the ranking", c_duplicate_dropped, ["selection.ranked_scores"]),
     ("native.structural.numeric_like_ids", "2^53 + 1 returned as 2^53", c_id_as_number, ["replay.ordered_ids"]),

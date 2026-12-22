@@ -3,7 +3,7 @@
   "method": "owner-composition",
   "tool": "tools/derive_registry_scenarios.py",
   "owners": {
-   "nirs4all-methods": "1.10.1"
+   "nirs4all-methods": "1.10.0"
   },
   "origin": "task item 3 (ties in selection)",
   "cross_checks": {
@@ -11,7 +11,7 @@
    "max_abs_oof": 7.105427357601002e-15,
    "max_abs_replay": 2.6645352591003757e-15
   },
-  "note": "Three candidates tie exactly. The winner is the first declared one."
+  "note": "Three candidates tie exactly. Any of them may win: they have the same predictions."
  },
  "selection": {
   "ranked_scores": [
@@ -21,8 +21,7 @@
    3.972802098801633
   ],
   "selected_patch": {
-   "n_components": 1,
-   "tol": 1e-06
+   "n_components": 1
   }
  },
  "oof": {

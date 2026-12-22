@@ -3,7 +3,7 @@
 The same analysis must give the same result in Python, R, Octave and JavaScript.
 This folder holds the tests that prove it, once for all four SDKs.
 
-- **`scenarios/`**: 138 scenarios. Each one names a dataset, a recipe, the
+- **`scenarios/`**: 139 scenarios. Each one names a dataset, a recipe, the
   operations to run and the expected result, or the expected refusal.
 - **`verifier/`**: `n4t-verify`, the only program that judges a result.
 - **`batteries/`**: the declaration of every Methods node, which each SDK runs
@@ -80,6 +80,9 @@ per host, and `compare.json`.
 
 6. **Algorithms are proved by Methods**, not here. A scenario proves the wiring:
    the right rows, parameters, order, identities and saved state.
+7. **The published result stays.** Run a new scenario on the last release too. If the
+   release gives another valid answer, the release is right. Two hosts that disagree
+   are a finding, not a reason to change one of them.
 
 ## Scenario format
 
@@ -123,6 +126,8 @@ when hosts word it differently.
 2. Choose the smallest dataset where a mistake changes the result: sample names
    that are not sorted, test rows on another scale, a query that repeats a
    training name.
+   Write every parameter that changes the result: some defaults differ between
+   languages. Do not let the result depend on which of two equal scores wins.
 3. Compute the expected values in a tool of `tools/`, without the code under test.
 4. Write the YAML file. Prefer the checks that exist. A new check goes in
    `verifier/src/main.rs`, with a control in `tools/negative_controls.py`.

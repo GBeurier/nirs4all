@@ -13,7 +13,7 @@ operations: [fit, export, load, predict]
 recipe:
   steps:
     - {method_id: preprocessing.scatter.snv, role: transformer}
-    - {method_id: models.pls.pls_regression, role: regressor}
+    - {method_id: models.pls.pls_regression, role: regressor, params: {solver: nipals}}
   candidates:
     - {n_components: 3, scale_x: true, scale_y: true}
     - {n_components: 5, scale_x: false, scale_y: false}

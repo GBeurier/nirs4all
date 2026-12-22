@@ -1,10 +1,10 @@
 schema: nirs4all.test-scenario.v0
 id: native.structural.default_folds
-title: "Without declared folds, two interleaved folds in dataset row order"
+title: "Without declared folds, two folds dealt in turn over the rows sorted by ID"
 families: [T05]
 origin:
   kind: new
-  ref: "DAG-ML KFoldSpec in input order over the training rows"
+  ref: "Default folds of the published packages (Core 0.10.0, R 0.11.1, npm 0.10.0)"
 route: native
 data: data/native_dense_14x3.no_folds.json
 query: data/native_dense_14x3.query.json

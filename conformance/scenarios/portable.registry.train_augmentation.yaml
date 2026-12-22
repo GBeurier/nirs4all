@@ -17,7 +17,7 @@ recipe:
         class: n4m.NativeXAugmentation
         params: {kind: gaussian_noise, values: [0.01], seed: 3}
     - {class: n4m.SNV}
-    - {model: {class: n4m.PLS, params: {n_components: 4}}}
+    - {model: {class: n4m.PLS, params: {n_components: 4, solver: simpls, scale_x: true, scale_y: true}}}
 expect:
   outcome: run
   anchor: anchors/portable.registry.train_augmentation.json

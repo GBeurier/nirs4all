@@ -10,7 +10,7 @@ data: data/repeated_cv_12x3.json
 folds: data/repeated_cv.unequal_visits.folds.json
 query: data/native_dense_14x3.query.json
 operations: [fit, export, predict]
-recipe: {method_id: models.pls.pls_regression, params: {n_components: 2, scale_x: true, scale_y: true}}
+recipe: {method_id: models.pls.pls_regression, params: {n_components: 2, solver: nipals, scale_x: true, scale_y: true}}
 expect:
   outcome: run
   anchor: anchors/repeated_cv.unequal_visits.json

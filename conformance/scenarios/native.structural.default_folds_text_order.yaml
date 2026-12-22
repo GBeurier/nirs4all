@@ -1,0 +1,29 @@
+schema: nirs4all.test-scenario.v0
+id: native.structural.default_folds_text_order
+title: "Without declared folds, sample names are sorted as text, so s10 comes before s2"
+families: [T05]
+origin:
+  kind: new
+  ref: "Default folds of the published packages (Core 0.10.0, R 0.11.1, npm 0.10.0)"
+route: native
+data: data/native_text_order_8x5.no_folds.json
+query: data/native_text_order_8x5.query.json
+operations: [fit, export, load, predict]
+recipe:
+  steps:
+    - {method_id: models.pls.pls_regression, role: regressor, params: {solver: nipals, scale_x: true, scale_y: true}}
+  candidates:
+    - {n_components: 1}
+    - {n_components: 2}
+expect:
+  outcome: run
+  anchor: anchors/native.structural.default_folds_text_order.json
+  selection: {metric: rmse, objective: minimize, scope: oof, atol: 1.0e-10}
+  oof: {atol: 1.0e-10}
+  scores: {kind: regression, atol: 1.0e-12}
+  fit_scope: {folds: interleaved, count: 2}
+  fit_rows: {appended: 0}
+  replay: {atol: 1.0e-10}
+  cross_host:
+    fields: [training_request_fingerprint, effective_plan_fingerprint, selected_variant_fingerprint]
+    numeric_atol: 0.0

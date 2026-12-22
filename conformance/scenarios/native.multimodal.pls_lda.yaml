@@ -16,7 +16,7 @@ recipe:
   pipeline:
     steps:
       - {method_id: preprocessing.scaling.standard_scale, role: transformer}
-      - {method_id: models.classification.pls_lda, role: classifier, params: {n_components: 1}}
+      - {method_id: models.classification.pls_lda, role: classifier, params: {n_components: 1, solver: simpls}}
     candidates:
       - {}
 # PLS-LDA emits labels only, no probabilities. Masked labels hold the invalid class 999.

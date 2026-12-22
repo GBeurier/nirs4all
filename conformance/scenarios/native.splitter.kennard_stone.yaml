@@ -14,7 +14,7 @@ recipe:
   steps:
     - {method_id: splitters.kennard_stone, role: splitter, params: {test_size: 0.3}}
     - {method_id: preprocessing.scatter.snv, role: transformer}
-    - {method_id: models.pls.pls_regression, role: regressor, params: {n_components: 4}}
+    - {method_id: models.pls.pls_regression, role: regressor, params: {n_components: 4, solver: nipals, scale_x: true, scale_y: true}}
   candidates:
     - {}
 expect:

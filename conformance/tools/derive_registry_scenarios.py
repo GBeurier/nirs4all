@@ -172,7 +172,7 @@ def native_anchor(record, query, steps, model, candidates, origin, *, held=None,
             oof, removed = {}, {}
             for valid in held:
                 # Dataset row order. Only seeded noise depends on it, and no owner document
-                # states it: it was chosen because it reproduces an observed run (Core 0.11).
+                # states it: it was read from a run of the published Core 0.10.0.
                 pool = [i for i in train if i not in valid]
                 values, gone = fit_predict(steps, chosen, x, y, x[valid], pool, mode)
                 oof.update({ids[i]: one_or_row(v) for i, v in zip(valid, values, strict=True)})
@@ -292,7 +292,7 @@ def native(out: Path) -> None:
     drop_y = ("y_outlier", {"method": "zscore", "threshold": 1.5})
     anchor("native.registry.exclude_y", [drop_y, ("snv", {})], pls, [{}], reg("tags_exclude", "exclude_single_y_zscore"))
     smooth = ("savgol", {"window_length": 5, "polyorder": 2, "mode": "interp"})
-    seeded = "the seeded n4m augmenter generates the noisy rows. The order in which it receives them (dataset row order) is not documented by the owner: it was read from a run of Core 0.11, so this anchor pins it"
+    seeded = "the seeded n4m augmenter generates the noisy rows. The order in which it receives them (dataset row order) is not documented by the owner: it was read from a run, and the published Core 0.10.0 gives the same, so this anchor pins it"
     anchor("native.registry.augment_append", [("snv", {}), ("append_noise", {"sigma": 0.05, "seed": 42})], pls, [{}], reg("augmentation", "sample_augmentation_gaussian"), reference=False, shares=seeded)
     anchor("native.registry.augment_in_place", [smooth, ("noise", {"sigma": 0.02, "seed": 42})], ridge, [{}], reg("augmentation", "sample_augmentation_after_savgol"), reference=False, shares=seeded)
     anchor("native.registry.augment_chained_in_place", [("snv", {}), ("gain_noise", {"sigma_gain": 0.05, "seed": 1}), ("noise", {"sigma": 0.02, "seed": 2})], pls, [{}], reg("augmentation", "sample_augmentation_chained"), reference=False, shares=seeded)
@@ -437,15 +437,26 @@ def structural(data, anchors, anchor, base, query, x, y, ids, folds, parts, pls,
     rec = variant("leave_one_out", lambda r: r.__setitem__("fold_ids", [None if f is None else f"leave{i:02}" for i, f in enumerate(r["fold_ids"])]))
     anchor("native.structural.leave_one_out", *scale_ridge, [{"alpha": 1.0}], "task item 3 (one row per fold)", rec=rec, q=q3)
     rec = variant("no_folds", lambda r: r.__setitem__("fold_ids", [None] * 14))
-    pool = [i for i, p in enumerate(rec["dataset"]["partitions"]["values"]) if p == "train"]
-    anchor("native.structural.default_folds", *scale_ridge, [{"alpha": 1.0}], "DAG-ML KFoldSpec: two unshuffled folds over the training rows in dataset order", rec=rec, q=q3, held=[pool[0::2], pool[1::2]])
+    names = rec["dataset"]["sample_ids"]
+    pool = sorted((i for i, p in enumerate(rec["dataset"]["partitions"]["values"]) if p == "train"), key=names.__getitem__)
+    anchor("native.structural.default_folds", *scale_ridge, [{"alpha": 1.0}], "published default: two folds dealt in turn over the training rows sorted by ID", rec=rec, q=q3, held=[pool[0::2], pool[1::2]])
+    # As text, s10 sorts before s2: a host that sorts by number deals other folds.
+    case = json.loads((PACK / "scenarios/data/text_order_8x5.json").read_text())
+    names, cx = case["sample_ids"], np.array(case["x"])
+    rec = record(cx, case["y"], names, [None] * 8, ["train"] * 8, name="text-order-8x5")
+    write(data / "native_text_order_8x5.no_folds.json", rec)
+    q8 = {"sample_ids": ["new-b", "new-a"], "x": (cx[[4, 1]] + 0.05).tolist()}
+    write(data / "native_text_order_8x5.query.json", q8)
+    pool = sorted(range(8), key=names.__getitem__)
+    anchor("native.structural.default_folds_text_order", [], ("pls", {}), [{"n_components": 1}, {"n_components": 2}], "published default: two folds dealt in turn over the training rows sorted by ID", rec=rec, q=q8, held=[pool[0::2], pool[1::2]])
     # NIPALS with one response converges in one step: `tol` changes the
     # candidate, not the result, so three different candidates tie exactly.
     ties = [{"n_components": 1, "tol": 1e-6}, {"n_components": 1, "tol": 1e-8}, {"n_components": 2, "tol": 1e-6}, {"n_components": 1, "tol": 1e-10}]
     tied = native_anchor(small, q3, [("scale", {})], ("pls", {}), ties, "task item 3 (ties in selection)")
     scores = tied["selection"]["ranked_scores"]
     assert sum(s == scores[0] for s in scores) == 3, scores
-    tied["provenance"]["note"] = "Three candidates tie exactly. The winner is the first declared one."
+    del tied["selection"]["selected_patch"]["tol"]
+    tied["provenance"]["note"] = "Three candidates tie exactly. Any of them may win: they have the same predictions."
     write(anchors / "native.structural.tied_candidates.json", tied, 1)
 
 

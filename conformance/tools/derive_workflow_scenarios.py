@@ -504,7 +504,7 @@ def tuning(root: Path, core: Path) -> None:
     heldout = copy.deepcopy(record)
     heldout["dataset"]["partitions"]["values"][-1] = "test"
     write_data(root / "data/workflow_dense_12x7.heldout.json", heldout)
-    # The same rows under other names: sorting them gives other folds.
+    # The same rows under unsorted names. Sorting them gives the same two folds.
     renamed = copy.deepcopy(record)
     data = renamed["dataset"]
     ids = [f"s{(5 * i + 7) % 12}" for i in range(12)]
@@ -527,7 +527,7 @@ def tuning(root: Path, core: Path) -> None:
     # The proposal sequence is pinned by the native sampler at seed 91 (frozen in the driver).
     proposals = ((3, False), (3, False), (3, True), (2, True))
     frozen = (0.9486783985607619, 0.9486783985607619, 0.9494844150840375, 0.9198371463771471)
-    order = np.arange(len(ids))  # two folds, dealt in dataset order
+    order = np.arange(len(ids))  # two folds; the sorted IDs give the same ones
     out = {}
     for kind in ("n4m", "sklearn"):
         x = features(raw, kind)

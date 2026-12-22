@@ -15,7 +15,7 @@ recipe:
   pipeline:
     - {class: 'n4m:preprocessing.scaling.standard_scale'}
     - {class: n4m.SPXY, params: {test_size: 0.3}}
-    - model: {class: n4m.PLS, params: {n_components: 3, scale_x: false, scale_y: false}}
+    - model: {class: n4m.PLS, params: {n_components: 3, scale_x: false, scale_y: false, solver: simpls}}
 # Trap: the split sees the all-row scaler; the model refits it on training rows.
 expect:
   outcome: run

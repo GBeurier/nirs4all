@@ -116,14 +116,15 @@ impl Partition {
 }
 
 /// The partition a scenario expects. Folds come from the data (`declared`),
-/// from the default rule (`interleaved`, in dataset row order), or from the anchor
-/// when a splitter chooses them (`anchor`).
+/// from the published default rule (`interleaved`: training rows sorted by ID as
+/// text, then dealt in turn), or from the anchor when a splitter chooses them (`anchor`).
 fn expected_partition(data: &Value, spec: &Value, anchor: &Value) -> Partition {
     let mut part = partition(data);
     match spec["folds"].as_str() {
         Some("interleaved") => {
             let mut rows: Vec<String> = strings(&data["dataset"]["sample_ids"]);
             rows.retain(|id| part.train.contains(id));
+            rows.sort();
             generated_folds(&mut part, &rows, spec["count"].as_u64().unwrap_or(2) as usize)
         }
         Some("anchor") => {
@@ -255,25 +256,18 @@ fn check_fit_scope(outcome: &Value, data: &Value, part: &Partition, spec: &Value
     }
 }
 
-/// Published ranking rule: scores ordered by the objective, equal scores in the
-/// order of declaration (the trial number for `...:trial:<n>`), consecutive
-/// ranks, and the first candidate selected.
+/// Ranking rule: scores ordered by the objective, equal scores in any order,
+/// each declared candidate at most once, consecutive ranks, and the first one selected.
 fn check_ranking(outcome: &Value, selection: &Value, checks: &mut Checks) {
     let candidates = selection["ranked_candidates"].as_array().cloned().unwrap_or_default();
     let sign = if selection["objective"] == "maximize" { -1.0 } else { 1.0 };
     let variants = outcome["effective_plan"]["variants"].as_array().cloned().unwrap_or_default();
-    let key = |c: &Value| -> Option<(f64, usize)> {
-        let id = c["candidate_id"].as_str()?;
-        let declared = match id.rsplit_once(":trial:") {
-            Some((_, trial)) => trial.parse().ok()?,
-            None => variants.iter().position(|v| v["variant_id"] == id)?,
-        };
-        Some((sign * number(&c["score"])?, declared))
-    };
-    let keys: Option<Vec<_>> = candidates.iter().map(key).collect();
-    let ordered = keys.as_ref().is_some_and(|k| !k.is_empty() && k.windows(2).all(|w| w[0] < w[1]));
+    let known = |id: &str| id.contains(":trial:") || variants.iter().any(|v| v["variant_id"] == id);
+    let keys: Option<Vec<f64>> = candidates.iter().map(|c| number(&c["score"]).map(|score| sign * score)).collect();
+    let names: BTreeSet<&str> = candidates.iter().filter_map(|c| c["candidate_id"].as_str()).filter(|id| known(id)).collect();
+    let ordered = names.len() == candidates.len() && keys.as_ref().is_some_and(|k| !k.is_empty() && k.windows(2).all(|w| w[0] <= w[1]));
     let ranks = candidates.iter().enumerate().all(|(i, c)| c["rank"].as_u64() == Some(i as u64 + 1));
-    let ties = keys.map_or(0, |k| k.windows(2).filter(|w| w[0].0 == w[1].0).count());
+    let ties = keys.map_or(0, |k| k.windows(2).filter(|w| w[0] == w[1]).count());
     push(checks, "selection.ranking_rule", ordered && ranks, format!("{} candidates, {ties} ties", candidates.len()));
     let chosen = &selection["selected_candidate_id"];
     let best = candidates.first().map_or(&Value::Null, |c| &c["candidate_id"]);

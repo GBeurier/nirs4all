@@ -1,0 +1,58 @@
+{
+ "provenance": {
+  "method": "owner-composition",
+  "tool": "tools/derive_registry_scenarios.py",
+  "owners": {
+   "nirs4all-methods": "1.10.0"
+  },
+  "origin": "published default: two folds dealt in turn over the training rows sorted by ID",
+  "cross_checks": {
+   "reference": "NumPy, SciPy and sklearn",
+   "max_abs_oof": 4.440892098500626e-16,
+   "max_abs_replay": 8.881784197001252e-16
+  }
+ },
+ "selection": {
+  "ranked_scores": [
+   0.4966334052148087,
+   0.8556861535619069
+  ],
+  "selected_patch": {
+   "n_components": 2
+  }
+ },
+ "oof": {
+  "s1": 2.487073374778167,
+  "s11": 1.1921577531235903,
+  "s2": -0.3931541041437396,
+  "s3": 2.4666219855677354,
+  "s10": 0.5840156114244348,
+  "s12": 3.259851766274177,
+  "s20": 0.22034008925255494,
+  "s4": 0.44696286364532595
+ },
+ "replay": {
+  "sample_ids": [
+   "new-b",
+   "new-a"
+  ],
+  "values": [
+   3.1637071526431715,
+   0.755391689740942
+  ]
+ },
+ "folds": [
+  [
+   "s1",
+   "s11",
+   "s2",
+   "s3"
+  ],
+  [
+   "s10",
+   "s12",
+   "s20",
+   "s4"
+  ]
+ ]
+}

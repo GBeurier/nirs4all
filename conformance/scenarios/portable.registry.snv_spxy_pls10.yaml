@@ -13,7 +13,7 @@ recipe:
   pipeline:
     - {class: n4m.SNV}
     - {class: n4m.SPXY, params: {test_size: 0.3}}
-    - {model: {class: n4m.PLS, params: {n_components: 10}}}
+    - {model: {class: n4m.PLS, params: {n_components: 10, solver: simpls, scale_x: true, scale_y: true}}}
 expect:
   outcome: run
   anchor: anchors/portable.registry.snv_spxy_pls10.json

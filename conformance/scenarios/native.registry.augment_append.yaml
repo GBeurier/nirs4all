@@ -17,7 +17,7 @@ recipe:
       role: augmenter
       params: {sigma: 0.05, seed: 42}
       augmentation_policy: {sample_scope: train_only, feature_scope: none}
-    - {method_id: models.pls.pls_regression, role: regressor, params: {n_components: 4}}
+    - {method_id: models.pls.pls_regression, role: regressor, params: {n_components: 4, solver: nipals, scale_x: true, scale_y: true}}
   candidates:
     - {}
 expect:

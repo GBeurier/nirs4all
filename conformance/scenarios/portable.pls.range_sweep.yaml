@@ -20,8 +20,8 @@ recipe:
       params: {test_size: 0.3}
     - class: nirs4all.operators.transforms.StandardNormalVariate
     - class: nirs4all.operators.transforms.SavitzkyGolay
-      params: {window_length: 11, polyorder: 2, deriv: 0}
-    - model: {class: sklearn.cross_decomposition.PLSRegression}
+      params: {window_length: 11, polyorder: 2, deriv: 0, mode: interp}
+    - model: {class: sklearn.cross_decomposition.PLSRegression, params: {scale: true}}
       _range_: [2, 11, 2]
       param: n_components
       name: PLS-sweep

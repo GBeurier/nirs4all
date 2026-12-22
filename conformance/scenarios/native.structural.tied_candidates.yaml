@@ -12,14 +12,15 @@ operations: [fit, export, load, predict]
 recipe:
   steps:
     - {method_id: preprocessing.scaling.standard_scale, role: transformer}
-    - {method_id: models.pls.pls_regression, role: regressor}
+    - {method_id: models.pls.pls_regression, role: regressor, params: {solver: nipals, scale_x: true, scale_y: true}}
   candidates:
     - {n_components: 1, tol: 1.0e-06}
     - {n_components: 1, tol: 1.0e-08}
     - {n_components: 2, tol: 1.0e-06}
     - {n_components: 1, tol: 1.0e-10}
 # With one response NIPALS converges in one step, so `tol` changes the candidate and not
-# the result. Equal scores keep the order of declaration.
+# the result. The published order of equal scores is arbitrary, so any of the three may
+# win: the scenario checks the scores, the ranks and the predictions.
 expect:
   outcome: run
   anchor: anchors/native.structural.tied_candidates.json

@@ -13,7 +13,7 @@ operations: [fit, export, load, predict]
 recipe:
   steps:
     - {method_id: preprocessing.scatter.snv, role: transformer}
-    - {method_id: models.pls.pls_regression, role: regressor}
+    - {method_id: models.pls.pls_regression, role: regressor, params: {solver: nipals}}
   candidates:
     - {n_components: 2, scale_x: true, scale_y: true}
     - {n_components: 2, scale_x: false, scale_y: false}
@@ -27,8 +27,8 @@ recipe:
     - {n_components: 5, scale_x: true, scale_y: true}
     - {n_components: 5, scale_x: false, scale_y: false}
     - {n_components: 5, scale_x: true, scale_y: true}
-# A duplicated candidate must keep its own rank and score. Equal scores keep the
-# order of declaration, so the first copy is ranked first.
+# A duplicated candidate must keep its own rank and score. The order of two copies is
+# not checked; the best candidate has no copy.
 expect:
   outcome: run
   anchor: anchors/native.registry.grid_duplicates.json

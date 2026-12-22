@@ -18,7 +18,7 @@ recipe:
         first_derivative: [{class: n4m:preprocessing.derivatives.first_derivative}]
         detrend: [{class: n4m:preprocessing.baselines.detrend}]
     - {merge: features}
-    - {model: {class: n4m.PLS, params: {n_components: 4}}}
+    - {model: {class: n4m.PLS, params: {n_components: 4, solver: simpls, scale_x: true, scale_y: true}}}
 expect:
   outcome: run
   anchor: anchors/portable.registry.three_views.json

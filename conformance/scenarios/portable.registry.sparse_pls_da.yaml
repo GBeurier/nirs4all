@@ -14,7 +14,7 @@ recipe:
   pipeline:
     - {class: n4m.KennardStone, params: {test_size: 0.3}}
     - {class: n4m.SNV}
-    - {model: {class: n4m.SparsePLSDA, params: {n_components: 2}}}
+    - {model: {class: n4m.SparsePLSDA, params: {n_components: 2, sparsity_lambda: 0.05}}}
 expect:
   outcome: run
   anchor: anchors/portable.registry.sparse_pls_da.json

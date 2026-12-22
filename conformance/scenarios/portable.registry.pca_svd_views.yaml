@@ -21,7 +21,7 @@ recipe:
           - {class: n4m.SNV}
           - {class: n4m:preprocessing.feature_selection.flexible_svd, params: {n_components: 3}}
     - {merge: features}
-    - {model: {class: n4m.PLS, params: {n_components: 4}}}
+    - {model: {class: n4m.PLS, params: {n_components: 4, solver: simpls, scale_x: true, scale_y: true}}}
 expect:
   outcome: run
   anchor: anchors/portable.registry.pca_svd_views.json

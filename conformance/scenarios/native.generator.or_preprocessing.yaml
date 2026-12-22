@@ -13,7 +13,7 @@ recipe:
     - _or_:
         - {method_id: preprocessing.scatter.snv, role: transformer}
         - {method_id: preprocessing.scaling.standard_scale, role: transformer}
-    - {method_id: models.regularized.ridge, role: regressor, params: {alpha: 1.0}}
+    - {method_id: models.regularized.ridge, role: regressor, params: {alpha: 1.0, scale_x: true}}
   candidates:
     - {alpha: 1.0}
 expect:

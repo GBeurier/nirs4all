@@ -14,7 +14,7 @@ recipe:
   steps:
     - {method_id: filters.y_outlier, role: sample_filter, params: {method: zscore, threshold: 1.5}}
     - {method_id: preprocessing.scatter.snv, role: transformer}
-    - {method_id: models.pls.pls_regression, role: regressor, params: {n_components: 4}}
+    - {method_id: models.pls.pls_regression, role: regressor, params: {n_components: 4, solver: nipals, scale_x: true, scale_y: true}}
   candidates:
     - {}
 # The filter sees the training rows of each fit only: the removed rows differ between

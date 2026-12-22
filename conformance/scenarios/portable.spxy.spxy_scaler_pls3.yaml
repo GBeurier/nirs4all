@@ -15,7 +15,7 @@ recipe:
   pipeline:
     - {class: n4m.SPXY, params: {test_size: 0.3}}
     - {class: 'n4m:preprocessing.scaling.standard_scale'}
-    - model: {class: n4m.PLS, params: {n_components: 3, scale_x: false, scale_y: false}}
+    - model: {class: n4m.PLS, params: {n_components: 3, scale_x: false, scale_y: false, solver: simpls}}
 # Trap: rolling the targets changes SPXY membership; the R/IO record lists source rows in reverse order.
 expect:
   outcome: run

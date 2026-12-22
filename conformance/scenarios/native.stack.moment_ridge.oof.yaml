@@ -12,8 +12,8 @@ operations: [fit, export, load, predict]
 recipe:
   method_id: models.ensembles.moment_stack
   bases:
-    - {method_id: models.regularized.ridge, role: regressor, params: {alpha: 0.25}}
-    - {method_id: models.regularized.ridge, role: regressor, params: {alpha: 16.0}}
+    - {method_id: models.regularized.ridge, role: regressor, params: {alpha: 0.25, scale_x: true}}
+    - {method_id: models.regularized.ridge, role: regressor, params: {alpha: 16.0, scale_x: true}}
   inner_folds: 2
   ridge_lambda: 0.75
 # Extends native.stack.moment_ridge (cold replay only) with the driver's

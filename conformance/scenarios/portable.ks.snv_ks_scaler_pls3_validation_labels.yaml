@@ -16,7 +16,7 @@ recipe:
     - {class: n4m.SNV}
     - {class: n4m.KennardStone, params: {test_size: 0.3}}
     - {class: 'n4m:preprocessing.scaling.standard_scale'}
-    - model: {class: n4m.PLS, params: {n_components: 3, scale_x: false, scale_y: false}}
+    - model: {class: n4m.PLS, params: {n_components: 3, scale_x: false, scale_y: false, solver: simpls}}
 # Intervention: only validation labels change. The anchor keeps the baseline split and predictions exactly; targets and RMSE follow the changed labels.
 expect:
   outcome: run
