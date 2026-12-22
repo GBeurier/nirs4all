@@ -18,7 +18,7 @@ from sklearn.cross_decomposition import PLSRegression
 from sklearn.decomposition import PCA
 from sklearn.linear_model import Ridge
 from sklearn.model_selection import GroupKFold, KFold
-from sklearn.preprocessing import MinMaxScaler, StandardScaler
+from sklearn.preprocessing import MinMaxScaler, Normalizer, StandardScaler
 
 import nirs4all.api  # noqa: F401 - initialize public exports before importing backend modules
 from nirs4all.api.result import RunResult
@@ -351,6 +351,35 @@ def test_public_random_operator_sweep_keeps_parameters_and_labels_aligned(
                     residuals = predicted.astype(np.float64) - targets[validation].astype(np.float64)
                     rmse = np.sqrt(np.mean(residuals**2))
                     np.testing.assert_allclose(fold_rows[name, str(index)], rmse, rtol=1e-12)
+
+
+def test_random_state_repeats_the_choice_of_transform_combinations(spectro: SpectroDataset) -> None:
+    from nirs4all import run
+
+    features = spectro.x({"partition": "train"}, layout="2d")
+    targets = spectro.y({"partition": "train"}).reshape(-1)
+    choice = {"_or_": [StandardScaler(), MinMaxScaler(), Normalizer(), PCA(2)], "pick": 2, "count": 2}
+
+    def scores() -> list[list[float]]:
+        with run(
+            [KFold(3), {"feature_augmentation": choice}, Ridge(0.5)], spectro,
+            engine="dag-ml", random_state=1, refit=False, save_artifacts=False, save_charts=False, verbose=0,
+        ) as result:
+            rows = [row for row in result.predictions.filter_predictions(partition="val", load_arrays=False) if str(row["fold_id"]) in {"0", "1", "2"}]
+        names = list(dict.fromkeys(row["config_name"] for row in rows))
+        return [[row["val_score"] for row in sorted(rows, key=lambda row: str(row["fold_id"])) if row["config_name"] == name] for name in names]
+
+    expected = []
+    for pair in ((StandardScaler(), Normalizer()), (MinMaxScaler(), PCA(2))):
+        expected.append([])
+        for train, validation in KFold(3).split(features):
+            blocks = [(features[train], features[validation])]
+            blocks += [(step.fit(features[train]).transform(features[train]), step.transform(features[validation])) for step in pair]
+            fitted = Ridge(0.5).fit(np.hstack([block[0] for block in blocks]), targets[train])
+            errors = fitted.predict(np.hstack([block[1] for block in blocks])) - targets[validation]
+            expected[-1].append(np.sqrt(np.mean(errors**2)))
+    for observed in (scores(), scores()):
+        np.testing.assert_allclose(sorted(observed), sorted(expected), rtol=1e-5)
 
 
 @pytest.mark.parametrize("refit", [False, {"top_k": 2}])
