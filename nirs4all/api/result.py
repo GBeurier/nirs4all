@@ -1682,6 +1682,7 @@ class RunResult:
     # original frame references grouped under the projected variant.
     _dagml_variant_frames: dict[str, list[dict[str, Any]]] | None = field(default=None, init=False, repr=False)
     _dagml_selected_variant_id: str | None = field(default=None, init=False, repr=False)
+    _dagml_ranked_variants: tuple[str, ...] = field(default=(), init=False, repr=False)
     _dagml_target_names: list[str] = field(default_factory=lambda: ["y"], repr=False)
 
     # The fitted REFIT estimators the dag-ml run produced (P3 Slice 2c-i), captured host-side from the
@@ -2659,20 +2660,12 @@ class RunResult:
         return output_path
 
     def _dagml_top_k_primary_artifact(self, artifacts: list[dict[str, Any]]) -> dict[str, Any] | None:
-        """Identify the CV-best artifact of an explicit multi-refit parameter sweep."""
-        selections = [
-            metadata.get("selected_refit_variant_ids")
-            for metadata in self.per_dataset.values()
-            if isinstance(metadata.get("selected_refit_variant_ids"), list)
-        ]
-        if len(selections) != 1 or len(selections[0]) < 2 or not isinstance(selections[0][0], str):
+        """Resolve the selected model by the scored producer and DAG variant ID."""
+        if len(self._dagml_ranked_variants) < 2:
             return None
-        selected_id = selections[0][0]
-        matches = [
-            artifact for artifact in artifacts
-            if str(artifact.get("artifact_id", "")).endswith(f":nirs4all:refit:{selected_id}")
-        ]
-        return matches[0] if len(matches) == 1 else None
+        from nirs4all.pipeline.dagml.ranked_refit import ranked_artifacts
+
+        return ranked_artifacts(self, artifacts)[0][1]
 
     def _dagml_checkpoint_primary_artifact(self, artifacts: list[dict[str, Any]]) -> dict[str, Any] | None:
         """Select the attested CV-best artifact of a multi-producer checkpoint DAG."""
@@ -2945,12 +2938,14 @@ class RunResult:
                 provenance=provenance,
                 train_steps=None,  # The original multi-output pipeline is not this selected model.
             )
+        if len(self._dagml_ranked_variants) > 1:
+            from nirs4all.pipeline.dagml.ranked_refit import export_ranked
+
+            return export_ranked(self, native, output_path, retain)
         checkpoint_selected = False
         if len(artifacts) > 1:
-            primary = self._dagml_top_k_primary_artifact(artifacts)
-            if primary is None:
-                primary = self._dagml_checkpoint_primary_artifact(artifacts)
-                checkpoint_selected = primary is not None
+            primary = self._dagml_checkpoint_primary_artifact(artifacts)
+            checkpoint_selected = primary is not None
             if primary is not None:
                 artifacts = [primary]
         native_manifest = cast(Mapping[str, Any], native["manifest"])

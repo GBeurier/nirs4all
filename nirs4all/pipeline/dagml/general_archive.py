@@ -117,6 +117,12 @@ def _read_general_archive(
         model, manifest, member, fingerprint, expected, initial_package = _load_verified_archive(container, live_model=live_model)
     if not callable(getattr(model, "predict", None)):
         raise ValueError("general archive model is not predict-capable")
+    from .ranked_refit import SHAPE, RankedRefits, selected_model
+
+    if isinstance(model, RankedRefits) != (manifest.get("dagml_native_export_shape") == SHAPE):
+        raise ValueError("Ranked REFIT model and archive shape disagree")
+    if isinstance(model, RankedRefits):
+        selected_model(model, manifest, None)
     from .multimodal_contracts import (
         validate_late_partial_archive_contract,
         validate_named_archive_contract,
@@ -234,6 +240,10 @@ def _load_verified_archive(
         manifest = archive.bundle_manifest
         if not isinstance(manifest, dict) or manifest.get("source_type") != "dagml_native":
             raise ValueError("archive is not a captured DAG host-model archive")
+        from .ranked_refit import SHAPE, ranked_outputs
+
+        if manifest.get("dagml_native_export_shape") == SHAPE or "dagml_ranked_refits" in manifest:
+            ranked_outputs(manifest)
         initial_package = initial_refit_package(archive, manifest)
         from .multimodal_contracts import late_partial_archive_contract, named_archive_artifact, validate_dependencies
 
@@ -354,6 +364,15 @@ def predict_general_archive(
             fingerprint = "sha256:" + hashlib.file_digest(stream, "sha256").hexdigest()
         if fingerprint != loaded["archive_fingerprint"]:
             raise ValueError("general Session source archive changed after loading")
+    from .ranked_refit import RankedRefits, selected_model
+
+    ranked = loaded["artifact"]["estimator"]
+    selected_output = output
+    if isinstance(ranked, RankedRefits):
+        member = selected_model(ranked, loaded["manifest"], output)
+        selected_output = output or loaded["manifest"]["dagml_ranked_refits"][0]["output_binding_id"]
+        loaded = {**loaded, "artifact": {**loaded["artifact"], "estimator": member}, "pipeline": [{"model": member}]}
+        output = None
     topology = loaded["manifest"].get("dagml_independent_output_topology")
     named_outputs = topology.get("outputs") if isinstance(topology, dict) else None
     initial_package = None
@@ -457,8 +476,8 @@ def predict_general_archive(
         "artifact_integrity_verified": loaded["artifact_integrity_verified"],
         "training_provenance": loaded["manifest"], "portable": False,
     })
-    if output is not None:
-        metadata["selected_output"] = output
+    if selected_output is not None:
+        metadata["selected_output"] = selected_output
     if source_sample_ids is not None:
         metadata["source_sample_ids"] = source_sample_ids
     return _captured_predict_result(values, metadata, loaded["model_name"], loaded["artifact"])
@@ -473,6 +492,10 @@ def predict_general_result(result: Any, data: Any) -> PredictResult:
     if children is not None:
         result = result._source_run(None)
     artifacts = result._dagml_refit_artifacts
+    if len(result._dagml_ranked_variants) > 1:
+        from .ranked_refit import ranked_artifacts
+
+        artifacts = [ranked_artifacts(result, artifacts)[0][1]]
     if len(artifacts) != 1:
         raise NotImplementedError("live Session replay for a multi-artifact composition requires its captured aggregate model")
     artifact = artifacts[0]

@@ -352,6 +352,7 @@ def _project_native_campaign(
         emit_all_refits=refit_top_k > 1, refit_name_suffix=f"_refit_rmsecvt{refit_top_k}" if refit_top_k > 1 else "_refit",
     )
     if refit_top_k > 1:
+        result._dagml_ranked_variants = tuple(selected)
         result.per_dataset[dataset_name]["selected_refit_variant_ids"] = selected
     record_execution_lane(result, outcome["execution_lane"])
     return result

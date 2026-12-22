@@ -372,6 +372,7 @@ def predict(
 
     with open_n4a_source(Path(model)) if isinstance(model, (str, Path)) else nullcontext(None) as source:
         from nirs4all.pipeline.dagml.general_archive import general_archive_manifest, predict_general_archive
+        from nirs4all.pipeline.dagml.ranked_refit import SHAPE as RANKED_REFITS
 
         # An unselected engine (no ``engine=`` and no ``N4A_ENGINE``) auto-dispatches a host bundle to the
         # general DAG profile below; only an explicit native selection is refused here.
@@ -384,10 +385,15 @@ def predict(
         general_manifest = general_archive_manifest(model, source=source) if isinstance(model, (str, Path)) else None
         if output is not None and (
             general_manifest is None
-            or general_manifest.get("dagml_native_export_shape") != "independent_by_source_multi"
+            or general_manifest.get("dagml_native_export_shape") not in ("independent_by_source_multi", RANKED_REFITS)
         ):
             raise ValueError("output= is supported only by a named multi-output DAG host archive")
         if general_manifest is not None:
+            if output is not None and general_manifest.get("dagml_native_export_shape") == RANKED_REFITS:
+                from nirs4all.pipeline.dagml.ranked_refit import ranked_outputs
+
+                if not any(item["output_binding_id"] == output for item in ranked_outputs(general_manifest)):
+                    raise ValueError(f"Archive has no ranked output {output!r}")
             if requested_engine is None and not os.environ.get("N4A_ENGINE"):
                 engine = "dag-ml"
             if engine != "dag-ml":
