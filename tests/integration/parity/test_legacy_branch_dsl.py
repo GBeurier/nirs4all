@@ -111,5 +111,5 @@ def test_dagml_engine_runs_separation_branch_dsl_natively(case_name: str) -> Non
         engine="dag-ml",
     )
 
-    assert result._is_dagml_engine()  # noqa: SLF001
+    assert result.execution_engine == "dag-ml"
     assert result.num_predictions >= case.expected_min_predictions

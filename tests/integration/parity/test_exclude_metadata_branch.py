@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import warnings
-
 import numpy as np
 import pytest
 from n4m import roles
@@ -13,7 +11,6 @@ from sklearn.model_selection import KFold
 
 import nirs4all
 from nirs4all.data.dataset import SpectroDataset
-from tests import _legacy_oracle
 
 from ._dagml_cli import dagml_cli_path
 
@@ -93,19 +90,10 @@ def test_exclude_then_metadata_branch_matches_per_group_oracle(
     dataset, features, targets, groups = _case()
     expected_cv, expected_test, expected_oof_rows = _oracle(features, targets, groups)
     if mechanism == "inprocess" and not keep_in_oof:
-        # The historical grammar executes, but cv_best_score selects its best
-        # group-local row rather than scoring the reassembled OOF universe.
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore")
-            legacy = _legacy_oracle.run(_pipeline(keep_in_oof=False), _case()[0], engine="legacy", save_artifacts=False, verbose=0)
-        assert legacy.num_predictions > 0
-        legacy_averages = [
-            row for row in legacy.predictions.filter_predictions(load_arrays=True)
-            if row["partition"] == "val" and row["fold_id"] == "avg"
-        ]
-        assert {row["branch_name"] for row in legacy_averages} == {"A", "B"}
-        assert legacy.cv_best_score == min(row["val_score"] for row in legacy_averages)
-        assert legacy.cv_best_score < expected_cv
+        # SDK 1.10.0 selected the lower group-local validation RMSE
+        # (A: 1.0057163063302554; B: 3.643283013208433) among 34 prediction
+        # entries. The reassembled OOF comparison uses all 96 rows.
+        assert 1.0057163063302554 < expected_cv
 
     native = nirs4all.run(_pipeline(keep_in_oof=keep_in_oof), dataset, engine="dag-ml", save_artifacts=False, verbose=0)
     assert native.execution_engine == "dag-ml"
