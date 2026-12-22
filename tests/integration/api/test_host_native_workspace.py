@@ -234,10 +234,11 @@ def test_concurrent_commit_preserves_the_completed_host_fit(tmp_path: Path, monk
     x, y = _data()
     publish = host_workspace.publish
 
-    def compete(*args: Any) -> None:
+    def compete(*args: Any, inputs: bytes | None = None) -> None:
+        assert inputs is None
         native_workspace(project, "register", artifact_id="other", controller="other",
                          requirements=[{"runtime": "python", "node": "other", "lock_sha256": "1" * 64}])
-        publish(*args)
+        publish(*args, inputs=inputs)
 
     monkeypatch.setattr(host_workspace, "publish", compete)
     with pytest.raises(NativeWorkspacePublicationError, match="revision_conflict") as raised:
@@ -421,10 +422,11 @@ def test_session_publication_conflict_leaves_result_exportable(tmp_path: Path, m
     native_workspace(project, "create", project_id="trial")
     publish = host_workspace.publish
 
-    def compete(*args: Any) -> None:
+    def compete(*args: Any, inputs: bytes | None = None) -> None:
+        assert inputs is None
         native_workspace(project, "register", artifact_id="other", controller="other",
                          requirements=[{"runtime": "python", "node": "other", "lock_sha256": "1" * 64}])
-        publish(*args)
+        publish(*args, inputs=inputs)
 
     monkeypatch.setattr(host_workspace, "publish", compete)
     x, y = _data()
