@@ -639,6 +639,7 @@ tests/integration/storage/test_native_class_votes.py
 tests/integration/storage/test_native_transform_replay.py
 tests/integration/storage/test_native_workspace_relations.py
 tests/integration/test_native_v3_refit_cycle.py
+tests/regression/test_workspace_history_on_runs.py
 tests/unit/api/test_calibrate.py::test_calibration_checks_predictor_rows_before_computing_residuals
 tests/unit/api/test_calibrate.py::test_calibration_keeps_physical_ids_separate_from_positions
 tests/unit/api/test_calibrate.py::test_public_calibrate_can_export_and_reload_calibrated_result_bundle
@@ -965,6 +966,7 @@ tests/unit/pipeline/storage/test_audit_storage_extra.py::test_score_scopes_chang
 tests/unit/pipeline/storage/test_export_chain.py::TestExportChainHostContainer
 tests/unit/pipeline/storage/test_fold_local_workspace.py
 tests/unit/pipeline/storage/test_multioutput_array_shapes.py
+tests/unit/pipeline/storage/test_storage_audit_on_runs.py
 tests/unit/pipeline/storage/test_typed_classification_arrays.py
 tests/unit/pipeline/storage/test_workspace_readonly.py
 tests/unit/pipeline/test_dagml_feature_channels.py
