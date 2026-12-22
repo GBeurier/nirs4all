@@ -410,6 +410,10 @@ def run(
 
         **runner_kwargs: Additional options accepted by the selected controller:
             - workspace_path: Workspace root directory as a string or Path
+            - retain_inputs: Set to ``True`` to keep the physical input rows of a
+              supported Python host run in the workspace. Defaults to ``False``.
+              The retained data travel with workspace snapshots. This setting
+              is independent of retaining fitted state with ``save_artifacts``.
             - continue_on_error: The general DAG-ML run accepts ``False`` as its default
               fail-fast behavior. ``True`` is rejected. Specialized profiles have separate options.
             - show_spinner: Whether to show progress spinners

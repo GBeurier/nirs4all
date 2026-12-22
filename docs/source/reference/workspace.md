@@ -134,6 +134,72 @@ Torch runtime, SDK adapters and the factory's module source when a
 factory is used. It checks declared installation files. Publisher trust
 and the rest of the Python environment remain the caller's responsibility.
 
+### Retain inputs for inspection and replay
+
+Set `retain_inputs=True` to store the physical inputs alongside a Python
+host experiment. This is opt-in. The data are part of the workspace and
+its exported `.n4w` snapshots. Treat those files as copies of your data.
+The option works independently of `save_artifacts`. A report-only run
+can keep inputs for inspection without saving a fitted model.
+
+The following example uses a temporary project and a measured test split.
+Only the last call needs permission to deserialize the fit. Use it with
+a project you trust.
+
+```python
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+import numpy as np
+from sklearn.linear_model import Ridge
+from sklearn.model_selection import KFold
+from sklearn.preprocessing import StandardScaler
+
+import nirs4all
+from nirs4all.workspace.store import WorkspaceStore
+
+x = np.random.default_rng(108).normal(size=(48, 12)).astype("float32")
+y = x[:, 0] + x[:, 5] - x[:, 8]
+data = {"train_x": x[:36], "train_y": y[:36], "test_x": x[36:], "test_y": y[36:]}
+with TemporaryDirectory() as directory:
+    project = Path(directory) / "project"
+    with nirs4all.run(
+        [KFold(3), StandardScaler(), Ridge(alpha=2.5)],
+        dataset=data, workspace_path=project, retain_inputs=True,
+        save_artifacts=True, save_charts=False, verbose=0,
+    ) as run:
+        with WorkspaceStore.open_readonly(project) as store:
+            receipts = store.retained_input_evidence(run.predictions)
+            assert any(r["status"] == "ready_for_spectral_replay" for r in receipts)
+
+    with WorkspaceStore.open_readonly(project) as store:
+        final, = (
+            row for row in store.iter_prediction_records(include_inputs=True)
+            if row["partition"] == "test" and row["fold_id"] == "final"
+        )
+        np.testing.assert_array_equal(final["X"], x[36:])
+
+    audit = nirs4all.robustness_from_workspace_prediction(
+        project, final["prediction_id"], trust_host_state=True,
+        scenarios=[{"kind": "spectral_offset", "severity": 0.125}],
+    )
+    assert audit.metadata["sample_ids"] == list(final["sample_ids"])
+```
+
+Rows are matched by observation ID in prediction order. For a dense
+`SpectroDataset`, the supported input is one complete finite matrix with
+one processing, exposed as `row["X"]`. For a supported Python host run
+over an IO `MultimodalDataset`, `row["input_dataset"]` is an IO `Dataset`
+containing the named sources, axes, units, partitions and presence masks.
+It contains no targets. These rows remain separate sources and require
+a matching multimodal consumer. They do not qualify for the dense
+spectral replay above. Generated, augmented and reshaped rows are refused.
+
+Read-only queries never load fitted Python state. Spectral replay requires
+the selected final regression output, measured targets, retained spectral
+inputs and the corresponding saved REFIT. The replay checks the original
+predictions before applying perturbations. A CV row cannot borrow the REFIT.
+
 ### Read scores and partially observed targets
 
 Inspect `native_workspace(path, "query", run_id=run_id, read_only=True)
@@ -365,6 +431,17 @@ The same calls work with `Predictions.from_parquet("cohort.parquet")`.
 A class first observed on held-out data never adds a probability column.
 The label reader refuses missing arrays, fractional points and IDs outside
 the recorded vocabulary.
+
+With `ClassifierChain(LogisticRegression())` or
+`MultiOutputClassifier(LogisticRegression())`, complete binary columns
+retain their sample-by-target shape and ordered names. The hard decisions
+use a common numeric alphabet of zero and one. The SDK selects the DAG
+`classification_report.pooled_binary.v1` profile, so balanced accuracy
+uses the pooled cells across targets. The native report also retains the
+score of each target. The `avg` row counts hard votes per cell and
+`w_avg` weights the votes by the validation score. A tie selects zero.
+This profile provides no probability columns. It refuses recoded, missing
+or nonbinary target values, including unexpected classes on held-out rows.
 
 ## Check an older Python multimodal archive
 

@@ -995,6 +995,13 @@ Use `load_workspace_predict_result` or `load_workspace_predict_results`
 to include standalone predictions. The bulk reader returns linked outputs
 once and omits score-only rows without points.
 
+The Python host can preserve a dense input matrix or named IO sources with
+`nirs4all.run(..., workspace_path=project, retain_inputs=True)`.
+Retention defaults to off. Read the stored rows by physical ID with
+`WorkspaceStore.iter_prediction_records(include_inputs=True)`.
+See [input retention and trusted replay](workspace.md#retain-inputs-for-inspection-and-replay)
+for the supported inputs, trust boundary and a complete example.
+
 For the common stored-prediction audit path, call
 `nirs4all.robustness_from_workspace_prediction("workspace/", "pred-001", ...)`.
 It performs the same array-preserving load/convert step, delegates to
