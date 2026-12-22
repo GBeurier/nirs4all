@@ -161,6 +161,6 @@ Copy again after `generate_nodes.py --write` or a change of a host file. The R
 tests read the node list from `NIRS4ALL_NODE_BATTERIES`, the Octave and Node
 tests from `NIRS4ALL_NODE_BATTERY`.
 
-After a full Python run with `--junitxml`, `generate_status.py <junit.xml>
-<nirs4all repository>` writes `hosts/python-status.tsv`, the status of every
+After a full Python run with `--junitxml`, `generate_status.py
+<nirs4all repository> <junit.xml>` writes `hosts/python-status.tsv`, the status of every
 case. That file is local output; do not commit it.
