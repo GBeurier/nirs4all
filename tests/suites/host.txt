@@ -689,8 +689,7 @@ tests/unit/cli/commands/test_audit_workspace_dataset.py
 tests/unit/cli/commands/test_workflow_publication.py
 tests/unit/cli/test_audit_installation_test.py
 tests/unit/cli/test_main.py
-tests/unit/cli/test_workspace_spectral_evidence.py::test_evidence_keeps_evaluations_and_deduplicates_linked_outputs
-tests/unit/cli/test_workspace_spectral_evidence.py::test_evidence_refuses_corrupt_records_and_missing_project
+tests/unit/cli/test_workspace_spectral_evidence.py
 tests/unit/config/test_validator.py
 tests/unit/controllers/data/test_branch_separation.py::TestBranchControllerHelpers
 tests/unit/controllers/data/test_branch_separation.py::TestExtractSubstepInfo

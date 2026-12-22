@@ -3771,10 +3771,17 @@ class PredictResult:
         )
         predictor_bundle = evidence.get("predictor_bundle") or evidence.get("model_path") or metadata.get("predictor_bundle") or metadata.get("model_path")
         has_predictor_bundle = predictor_bundle is not None and str(predictor_bundle).strip() != ""
+        native = _plain_mapping(metadata.get("native_prediction")) or {}
+        refit = _plain_mapping(evidence.get("predictor_refit")) or {}
+        workspace_refit = bool(
+            refit.get("sha256") and refit.get("chain_id") == native.get("chain_id") and native.get("fold_id") == "final"
+            and native.get("task_type") == "regression" and native.get("partition") in {"train", "test"}
+            and np.asarray(self.y_pred).size == expected_rows and metadata.get("y_true") is not None
+        )
         missing: list[str] = []
         if not has_executable_x:
             missing.append("row_aligned_executable_X_or_spectra")
-        if not has_predictor_bundle:
+        if not has_predictor_bundle and not workspace_refit:
             missing.append("predictor_bundle")
         return {
             "status": "ready_for_spectral_replay" if not missing else "needs_spectral_replay_evidence",
@@ -3782,6 +3789,7 @@ class PredictResult:
             "has_executable_X_or_spectra": has_executable_x,
             "has_predictor_bundle": has_predictor_bundle,
             "predictor_bundle": str(predictor_bundle) if has_predictor_bundle else None,
+            **({"predictor_refit": refit, "trust_host_state_required": True} if workspace_refit else {}),
             "missing": missing,
             "source": source,
         }

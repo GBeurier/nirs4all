@@ -336,18 +336,18 @@ def native_prediction_records(
     Preserve score-only rows for diagnostics. A dataset filter selects only
     records with an SDK dataset label.
     """
-    from nirs4all.data import Predictions
     from nirs4all.workspace.store import WorkspaceStore
 
-    with Predictions() as evaluations, WorkspaceStore.open_readonly(workspace_path) as store:
+    with WorkspaceStore.open_readonly(workspace_path) as store:
         filters = {"prediction_id": prediction_id} if prediction_id is not None else {}
         receipt = native_workspace(workspace_path, "read_predictions", read_only=True, **filters)
         store.check_identity(receipt["workspace_id"], receipt["revision"])
-        store.load_predictions(evaluations, dataset_name=dataset_name, load_arrays=True)
-        rows = evaluations.to_dicts()
+        if prediction_id is None:
+            rows = list(store.iter_prediction_records(dataset_name=dataset_name, measurements_only=False, include_inputs=True))
+        else:
+            selected = store.get_prediction(prediction_id, load_arrays=True, include_inputs=True)
+            rows = [selected] if selected is not None and (dataset_name is None or selected["dataset_name"] == dataset_name) else []
     _verify_revision(workspace_path, receipt)
-    if prediction_id is not None:
-        rows = [row for row in rows if row["prediction_id"] == prediction_id]
     # A same-run prediction has both a typed Core block and an SDK
     # descriptor. Present it once, using the descriptor when available.
     linked = {row["prediction_id"] for row in rows if row["partition"] == "prediction"}

@@ -90,6 +90,32 @@ def test_evidence_keeps_evaluations_and_deduplicates_linked_outputs(tmp_path, ca
     assert _snapshot(project) == before
 
 
+def test_retained_input_evidence_distinguishes_refit_from_cv(tmp_path, capsys, monkeypatch):
+    project = tmp_path / "retained"
+    x = np.arange(144, dtype=float).reshape((36, 4))
+    y = np.sin(x[:, 0])
+    data = {"train_x": x[:24], "test_x": x[24:], "train_y": y[:24], "test_y": y[24:]}
+    with nirs4all.run([KFold(3), Ridge()], data, workspace_path=project, retain_inputs=True, verbose=0) as result:
+        expected = {row["id"] for row in result.predictions.to_dicts() if row["fold_id"] == "final"}
+    capsys.readouterr()
+    monkeypatch.setattr("joblib.load", lambda *a, **k: pytest.fail("diagnostics loaded host state"))
+    before = _snapshot(project)
+    all_rows = _invoke(project, capsys)
+    assert all_rows["count"] == 17
+    assert all_rows["ready_count"] == 2
+    for row in all_rows["predictions"]:
+        status = row["spectral_replay_evidence_status"]
+        assert status["has_executable_X_or_spectra"]
+        if row["prediction_id"] in expected:
+            assert row["ready"] and status["trust_host_state_required"]
+            assert status["predictor_refit"]["chain_id"]
+            assert status["predictor_bundle"] is None
+        else:
+            assert not row["ready"] and status["missing"] == ["predictor_bundle"]
+    assert {r["prediction_id"] for r in _invoke(project, capsys, "--ready-only")["predictions"]} == expected
+    assert _snapshot(project) == before
+
+
 def test_evidence_refuses_corrupt_records_and_missing_project(tmp_path, capsys):
     missing = tmp_path / "missing"
     _invoke(missing, capsys, succeeds=False)

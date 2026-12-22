@@ -671,7 +671,7 @@ def _prediction_robustness_evidence_payload(
 
 def workspace_robustness_evidence(args):
     """Inspect prediction-level spectral/OOD replay evidence in a workspace."""
-    from nirs4all.api._native_prediction import _sdk_payload, _to_predict_result, native_prediction_records
+    from nirs4all.api._native_prediction import _evaluation_result, _sdk_payload, _to_predict_result, native_prediction_records
 
     workspace_path = Path(args.workspace)
     with _workspace_access_errors(workspace_path):
@@ -680,7 +680,7 @@ def workspace_robustness_evidence(args):
     diagnostics = []
     for row in rows:
         try:
-            diagnostics.append(_prediction_robustness_evidence_payload(row))
+            diagnostics.append(_prediction_robustness_evidence_payload(row, result=_evaluation_result(row)))
         except Exception as exc:
             diagnostics.append(_prediction_robustness_evidence_payload(row, error=exc))
     for record in standalone:
