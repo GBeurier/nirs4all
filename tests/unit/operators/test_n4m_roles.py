@@ -330,6 +330,19 @@ def test_model_that_keeps_training_rows_needs_consent(data, method, params, tmp_
     np.testing.assert_allclose(np.ravel(nirs4all.predict(str(archive), X[:5], verbose=0).y_pred), np.ravel(expected), rtol=1e-6)
 
 
+def test_every_unseeded_augmenter_starts_from_zero(data, monkeypatch):
+    """A second augmenter keeps the draw that it has alone, as in 1.10.0."""
+    X, _ = data
+    fits = []
+    fit = Ridge.fit
+    monkeypatch.setattr(Ridge, "fit", lambda model, X, y, **options: (fits.append(np.array(X)), fit(model, X, y, **options))[1])
+    step = {"transformers": [roles.LinearDrift(), roles.PathLength()], "selection": "all", "count": 2}
+    with run([{"sample_augmentation": step}, KFold(3), {"model": Ridge()}], data):
+        pass
+    expected = roles.PathLength(seed=0).augment(X.astype(np.float32).astype(np.float64)).astype(np.float32)
+    assert {row.tobytes() for row in expected} <= {row.tobytes() for row in max(fits, key=len).astype(np.float32)}
+
+
 @pytest.mark.parametrize(("method", "columns", "groups"), [
     ("splitters.kennard_stone", 0, None), ("splitters.spxy", 1, None), ("splitters.spxy", 2, None),
     ("splitters.spxy_g_fold", 1, "text"), ("splitters.spxy_g_fold", 2, "text"),

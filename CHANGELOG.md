@@ -55,10 +55,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   splitter. Synthetic rows stay in the training side of their original
   sample and are never validated. The run refuses synthetic rows outside
   the training partition, and a processing that only they have.
-- **Recheck runs that used an `n4m` augmenter without a seed.** Every row of
-  the step got the same draw. Each row now gets its own, and
-  `result.per_dataset[<dataset>]["augmentation_seeds"]` lists the seeds.
-  Runs with a seed keep their values.
+- **Recheck runs that used an `n4m` augmenter without a seed**, if it has no
+  `variation_scope` parameter (for example linear drift). Every row of the
+  step got the same draw. Each row now gets its own, and
+  `result.per_dataset[<dataset>]["augmentation_seeds"]` lists the seeds. The
+  other augmenters, and runs with a seed, keep their values.
 - **Recheck runs with `spline_y_perturbations` and
   `variation_scope="batch"`.** The perturbation depended on validation rows.
   It is now drawn inside each training fold.

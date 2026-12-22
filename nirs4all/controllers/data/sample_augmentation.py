@@ -51,7 +51,7 @@ def _seeded_augmenters(step: dict[str, Any]) -> list[Any]:
 
     An explicit operator seed (an n4m role's ``seed`` included, see as_augmenter)
     wins. Otherwise the seed is the step ``random_state`` plus the position of the
-    augmenter. Without ``random_state``, Methods roles count from 0; a Python
+    augmenter. Without ``random_state``, each Methods role starts from 0; a Python
     augmenter keeps its own unseeded generator.
     """
     transformers = [as_augmenter(op) for op in _augmentation_transformers(step)]
@@ -59,7 +59,7 @@ def _seeded_augmenters(step: dict[str, Any]) -> list[Any]:
     for index, transformer in enumerate(transformers):
         unseeded = hasattr(transformer, "random_state") and transformer.random_state is None
         if unseeded and (step_seed is not None or isinstance(transformer, NativeRoleAugmenter)):
-            SampleAugmentationController._set_operator_random_state(transformer, int(step_seed or 0) + index)
+            SampleAugmentationController._set_operator_random_state(transformer, 0 if step_seed is None else int(step_seed) + index)
     return transformers
 
 
