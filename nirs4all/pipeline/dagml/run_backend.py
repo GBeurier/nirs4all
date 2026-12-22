@@ -25,6 +25,7 @@ import os
 import shutil
 import sys
 import tempfile
+import warnings
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
@@ -76,7 +77,17 @@ from .finetune_lowering import (
     lower_deterministic_finetune_params_to_generators,
     reject_native_training_param_overrides,
 )
-from .folds import FoldDraws, _build_folds, _is_repetition_dataset, _repetition_groups_for_pool, lower_fold_file_holdout, use_attached_folds, validate_repetition_holdout, warn_about_split_options
+from .folds import (
+    FoldDraws,
+    _build_folds,
+    _is_repetition_dataset,
+    _repetition_groups_for_pool,
+    lower_fold_file_holdout,
+    use_attached_folds,
+    validate_repetition_holdout,
+    validation_holdout_conflict,
+    warn_about_split_options,
+)
 from .methods_lane import NATIVE_METHODS_LANE, lane_record, merge_lane_records, record_execution_lane, result_lane_record
 from .methods_operands import USED_METHODS_STEP, bind_reference_source
 from .native_results import native_results_enabled, write_native_results
@@ -364,6 +375,8 @@ def run_via_dagml(
     resolved_config_name: str | None = None,
     output: Output | None = None,
     _model_step: int | None = None,
+    _several_candidates: bool = False,
+    _folds_choose: bool = False,
     _multimodal_tuning: CompletedMultimodalTuning | None = None,
 ) -> RunResult:
     """Execute a general pipeline and project its scored results.
@@ -480,32 +493,27 @@ def run_via_dagml(
 
     materialized = _materialize_dataset(dataset)
     spectro = with_measured_targets(materialized, pipeline)
-    pipeline = use_attached_folds(pipeline, spectro)
     declared_validation = spectro.index_column("sample", {"partition": "val"})
     if declared_validation:
-        from nirs4all.operators.models.meta import MetaModel
-        from nirs4all.operators.models.residual import ResidualModel
-
-        from .target_missing import missing_target_rows
-
-        if any(_is_split_step(step) for step in pipeline):
-            raise ValueError("A declared validation partition cannot be combined with a second outer splitter")
-        if any(
-            isinstance(step.get("model") if isinstance(step, dict) else step, (MetaModel, ResidualModel))
-            or isinstance(step, dict) and "residual" in step for step in pipeline
-        ):
-            raise DagMlUnsupported("Stacking and residual models require inner folds independent of the declared validation partition")
-        val_targets = spectro.y({"partition": "val"})
-        if len(val_targets) != len(declared_validation) or missing_target_rows(val_targets).any():
-            raise ValueError("A declared validation partition requires measured targets for every validation row")
-        if (
-            generated_view_store is not None or methods_model is not None or _is_repetition_dataset(spectro)
-            or spectro.index_column("sample", {}) != spectro.index_column("origin", {})
-            or any(_is_augmentation_step(step) or isinstance(step, dict) and (
-                {"branch", "merge", "rep_to_sources", "rep_to_pp", "exclude"} & step.keys() or step.get("fit_on_all")
-            ) for step in pipeline)
-        ):
-            raise DagMlUnsupported("Declared validation requires a fixed observation cohort and training-only preprocessing")
+        conflict = validation_holdout_conflict(pipeline, spectro)
+        if conflict is None and (generated_view_store is not None or methods_model is not None):
+            conflict = DagMlUnsupported("Declared validation requires a fixed observation cohort and training-only preprocessing")
+        if conflict is None and _folds_choose:
+            conflict = ValueError("another pipeline of this run has a splitter, and errors on different rows cannot be compared")
+        tested = bool(spectro.index_column("sample", {"partition": "test"}))
+        # ``val_x`` without ``test_x`` measures the model, unless it has to choose between candidates.
+        measures = spectro._validation_measures
+        if conflict is not None or measures and not (_several_candidates or PipelineConfigs._has_gen_keys(pipeline)):
+            if measures:
+                spectro._indexer.update_by_filter({"partition": "val"}, {"partition": "test"})
+            elif isinstance(dataset, tuple) and not tested:
+                assert conflict is not None
+                raise conflict
+            else:
+                reason = "the splitter of the pipeline makes the validation folds" if any(_is_split_step(step) for step in pipeline) else conflict
+                warnings.warn(f"The {len(declared_validation)} rows of the declared validation set are not used: {reason}", UserWarning, stacklevel=2)
+            declared_validation = []
+    pipeline = use_attached_folds(pipeline, spectro)
     workspace_path = None
     native_inventory = None
     # A CV-only campaign publishes its measurements without a fitted
@@ -620,7 +628,7 @@ def run_via_dagml(
             with isolate_target_missing(spectro, target_missing):
                 # Retention binds the materialized input. A mutable path
                 # must not be re-read independently in a worker process.
-                source = dataset if target_missing is None and not retain_inputs and spectro is materialized else None
+                source = dataset if target_missing is None and not retain_inputs and spectro is materialized and not spectro._validation_measures else None
                 dataset_arg, host_pickle = _dataset_inputs(source, spectro, base_dir / "host")
         else:
             dataset_arg, host_pickle = _reloadable_path(dataset) or str(base_dir / "host" / "host_dataset.pkl"), None

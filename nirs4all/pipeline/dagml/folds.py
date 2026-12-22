@@ -482,6 +482,35 @@ def _repetition_groups_for_pool(spectro: Any, pool: list[int]) -> np.ndarray:
     return groups_all[[row_of_sample[sample_int] for sample_int in pool]]
 
 
+def validation_holdout_conflict(pipeline: list[Any], spectro: Any) -> Exception | None:
+    """Say why the declared validation rows cannot be the one holdout of this recipe."""
+    from nirs4all.operators.models.meta import MetaModel
+    from nirs4all.operators.models.residual import ResidualModel
+
+    from .detect import _is_augmentation_step
+    from .steps import _is_split_step
+    from .target_missing import missing_target_rows
+
+    if any(_is_split_step(step) for step in pipeline):
+        return ValueError("A declared validation partition cannot be combined with a second outer splitter")
+    if any(
+        isinstance(step.get("model") if isinstance(step, dict) else step, (MetaModel, ResidualModel))
+        or isinstance(step, dict) and "residual" in step for step in pipeline
+    ):
+        return DagMlUnsupported("Stacking and residual models require inner folds independent of the declared validation partition")
+    targets = spectro.y({"partition": "val"})
+    if len(targets) != len(spectro.index_column("sample", {"partition": "val"})) or missing_target_rows(targets).any():
+        return ValueError("A declared validation partition requires measured targets for every validation row")
+    if (
+        _is_repetition_dataset(spectro) or spectro.index_column("sample", {}) != spectro.index_column("origin", {})
+        or any(_is_augmentation_step(step) or isinstance(step, dict) and (
+            {"branch", "merge", "rep_to_sources", "rep_to_pp", "exclude"} & step.keys() or step.get("fit_on_all")
+        ) for step in pipeline)
+    ):
+        return DagMlUnsupported("Declared validation requires a fixed observation cohort and training-only preprocessing")
+    return None
+
+
 class FoldLocalFolds(list[tuple[list[int], list[int]]]):
     """Folds whose train lists already carry a fold-local exclusion.
 

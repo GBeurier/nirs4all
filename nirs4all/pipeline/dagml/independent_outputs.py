@@ -141,7 +141,8 @@ def _select_endpoints(batch: DagMLBatchResult, endpoints: list[int], recipes: li
         return None
     splits = [next((s for s in recipes[i] if isinstance(s, FrozenDagMlSplitStep)), None) for i in endpoints]
     batch.unranked = True
-    if splits[0] is None or any(split is not splits[0] for split in splits):
+    declared = all(info.get("validation_source") == "declared" for i in endpoints for info in batch.runs[i].per_dataset.values())
+    if splits[0] is None and not declared or any(split is not splits[0] for split in splits):
         return None
     scopes = [_validation_rows(batch.runs[i]) for i in endpoints]
     first = scopes[0]

@@ -94,6 +94,8 @@ class SpectroDataset:
         # (e.g., loaded with na_policy="ignore" or after a transform introduces NaN).
         # Controllers check this flag to decide whether to run the runtime NaN guard.
         self._may_contain_nan: bool = False
+        # A configuration with ``val_x`` and no ``test_x``: these rows measure the model, as in SDK 1.10.0.
+        self._validation_measures: bool = False
         # Two classes, and a step that chooses between a regressor and a classifier.
         self._regressors_choose_class: bool = False
 

@@ -261,6 +261,8 @@ def run_dagml_public(pipeline: Any, dataset: Any, *, _model_steps: tuple[int, ..
             raise ValueError("The pipeline is empty. Add at least a model step, for example {\"model\": Ridge()}.")
         outputs = independent_outputs(runtime)
         if outputs:
+            if outputs[0].branch_id is not None:
+                child_options = {**child_options, "_several_candidates": True}
             return run_outputs(outputs, single_dataset, child_options)
         successive = sequential_model_checkpoints(runtime)
         if successive is None:
@@ -300,9 +302,12 @@ def run_dagml_public(pipeline: Any, dataset: Any, *, _model_steps: tuple[int, ..
         return False
 
     dataset_indices = list(range(len(datasets)))
-    declared_holdouts: list[int] | None = None
     pipeline_entries: list[tuple[Any, str, str | None, int | None, list[int]]] = []
     residual_choice_campaign = False
+    # The error of declared validation rows cannot be compared with the error of folds: the folds then choose.
+    folds_choose = len(pipelines) > 1 and any(
+        isinstance(steps, list) and any(_is_split_step(step) for step in steps) for steps in map(deserialize_component, pipelines)
+    )
     for index, single_pipeline in enumerate(pipelines):
         model_step = _model_steps[index] if _model_steps is not None else None
         base_name = options.get("name", "")
@@ -317,17 +322,21 @@ def run_dagml_public(pipeline: Any, dataset: Any, *, _model_steps: tuple[int, ..
         if unsplit_sweep and not has_residual_choices:
             # A declared validation set, or folds attached to the dataset, turn an otherwise unsplit sweep into
             # one owner selection. Decide per dataset before drawing variants.
-            if declared_holdouts is None:
-                from nirs4all.data.dataset import SpectroDataset
+            from nirs4all.data.dataset import SpectroDataset
 
-                from .dataset import _materialize_dataset
+            from .dataset import _materialize_dataset
+            from .folds import validation_holdout_conflict
+            from .target_capture import with_measured_targets
 
-                declared_holdouts = []
-                for position, supplied in enumerate(datasets):
-                    materialized = supplied if isinstance(supplied, SpectroDataset) else _materialize_dataset(supplied)
-                    datasets[position] = materialized
-                    if materialized.index_column("sample", {"partition": "val"}) or any(val for _, val in materialized.folds):
-                        declared_holdouts.append(position)
+            declared_holdouts = []
+            for position, supplied in enumerate(datasets):
+                materialized = supplied if isinstance(supplied, SpectroDataset) else _materialize_dataset(supplied)
+                datasets[position] = materialized
+                if any(val for _, val in materialized.folds) or (
+                    materialized.index_column("sample", {"partition": "val"}) and not folds_choose
+                    and validation_holdout_conflict(runtime_steps, with_measured_targets(materialized, runtime_steps)) is None
+                ):
+                    declared_holdouts.append(position)
             if declared_holdouts:
                 pipeline_entries.append((single_pipeline, pipeline_name, None, model_step, declared_holdouts))
                 indices = [position for position in indices if position not in declared_holdouts]
@@ -369,10 +378,14 @@ def run_dagml_public(pipeline: Any, dataset: Any, *, _model_steps: tuple[int, ..
             for dataset_index in indices:
                 single_dataset = datasets[dataset_index]
                 child_options = {**options, "name": pipeline_name}
+                if folds_choose:
+                    child_options["_folds_choose"] = True
                 if model_step is not None:
                     child_options["_model_step"] = model_step
                 if resolved_config_name is not None:
                     child_options["resolved_config_name"] = resolved_config_name
+                if sum(dataset_index in group for *_, group in pipeline_entries) > 1:
+                    child_options["_several_candidates"] = True
                 if scratch_root is not None:
                     child_options["workdir"] = scratch_root / f"pipeline-{index}-dataset-{dataset_index}"
                 results.append(run_child(single_pipeline, single_dataset, child_options))

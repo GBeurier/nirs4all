@@ -75,11 +75,21 @@ configurations also accept `validation_x` and `validation_y` as aliases.
 For a combined validation file, specify `val_x` and the target columns in
 `val_y_filter`. Supply nonempty training and validation rows with aligned
 targets, and keep the partitions disjoint. Use a separate `test_x` and
-`test_y` pair when you want independent test scores. If an earlier
-configuration used a validation alias to mean test, change those keys to
-`test_x` and `test_y` to keep that role.
+`test_y` pair when you want independent test scores.
 
-DAG-ML uses the declared validation partition as one fixed holdout. Candidate
+What the validation rows do depends on the recipe:
+
+| Recipe | With `test_x` | Without `test_x` |
+|--------|---------------|------------------|
+| One model, no splitter | They give `cv_best_score` | They give `final_score`, like test rows |
+| Several models, no splitter | They choose the model | They choose the model. There is no test score |
+| With a splitter | Not used, with a warning | They give `final_score`, like test rows |
+
+A recipe with a merged branch, an exclusion or an augmentation cannot use them to
+choose. With `test_x` they are then not used, with a warning. Without `test_x`
+they measure each model, and you choose one yourself.
+
+When the validation rows choose, DAG-ML uses them as one fixed holdout. Candidate
 models and fitted preprocessing see only training rows. Selection compares
 the validation scores, then the final refit, when requested, uses the training
 rows again. It leaves validation out of training. The retained test partition

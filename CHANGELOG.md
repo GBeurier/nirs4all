@@ -127,13 +127,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   wavelengths on transformation. SDK 1.10.0 refused the run unless this
   `fit` stored them through the base class. A feature index still cannot
   stand in for a physical wavelength.
-- Explicit `val_x`/`val_y` and named `validation_x`/`validation_y` inputs now
-  provide a real model-selection holdout. When `test_x` was also given, SDK
-  1.10.0 left the validation rows out without a message. The test score of a
-  single model does not change. Use `test_x`/`test_y` for data that
-  should only measure the final model. Refit still uses the declared training
-  rows only. A tuple that declares `val` needs an explicit `test` selector to
-  retain any additional rows for testing.
+- **Recheck models that you chose with `val_x` and `test_x` in the data, and no
+  splitter.** SDK 1.10.0 left the validation rows out without a message and
+  chose on the test rows. The validation rows now choose, and the test rows
+  only measure. The test score of a single model does not change.
+  - *With a splitter.* The folds choose, as before. A warning now says that the
+    validation rows are not used. In a test, the RMSECV of 0.433 and the test
+    RMSE of 0.422 stay the same.
+  - *Without `test_x`.* The validation rows measure the model, as before: a test
+    RMSE of 0.309 in the same test. If they choose between several models, the
+    winner stays the same and its error is in `cv_best_score`. It is no longer
+    also given as `final_score`, because these rows made the choice.
+  - *Tuples.* A tuple that declares `val` needs an explicit `test` selector to
+    keep other rows for testing.
 
 ### Branches by metadata
 

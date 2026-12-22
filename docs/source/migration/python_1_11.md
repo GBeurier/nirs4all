@@ -281,6 +281,14 @@ holdout. Candidates are fitted on the training rows and compared on the validati
 rows. The winner is fitted again on the training rows only. The test score of a single
 model does not change.
 
+Two cases keep the scores of 1.10.0:
+
+- With a splitter, the folds choose. A warning says that the validation rows are not
+  used.
+- Without `test_x`, the validation rows measure the model, and their error is in
+  `final_score`. If they choose between several models, the winner is the same, but
+  its error is only in `cv_best_score`. Rows that made the choice are not a test.
+
 **What to do.** Use `val_x` for the rows that choose, and `test_x` for the
 rows that only measure.
 

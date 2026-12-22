@@ -686,10 +686,10 @@ class DatasetConfigs:
 
         dataset = SpectroDataset(name=name)
         val_targets = config.get("val_y") is not None or config.get("val_y_filter") is not None
-        if (config.get("val_x") is not None) != val_targets:
+        # Without training rows, ``val_x`` holds rows to predict and needs no target.
+        holdout = config.get("val_x") is not None and config.get("train_x") is not None
+        if holdout and not val_targets or val_targets and config.get("val_x") is None:
             raise ValueError("A declared validation partition requires both val_x and val_y (or val_y_filter for embedded targets)")
-        if config.get("val_x") is not None and config.get("train_x") is None:
-            raise ValueError("A declared validation partition requires training data")
         partitions = self.cache.get(cache_key)
         if partitions is None:
             partitions = {
@@ -707,7 +707,7 @@ class DatasetConfigs:
             sources = x if isinstance(x, list) else [x]
             rows = sources[0].shape[0]
             labeled = y is not None and y.size > 0
-            if part == "val" and (not rows or not labeled):
+            if part == "val" and holdout and (not rows or not labeled):
                 raise ValueError("A declared validation partition requires nonempty validation features and targets")
             if part == "train":
                 train_labeled = labeled
@@ -739,6 +739,7 @@ class DatasetConfigs:
 
         # Set NaN tracking flag based on loaded data
         dataset._may_contain_nan = dataset.has_nan
+        dataset._validation_measures = "val" in partitions and "test" not in partitions
 
         return dataset
 
