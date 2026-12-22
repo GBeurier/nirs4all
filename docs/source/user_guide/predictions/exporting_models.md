@@ -117,6 +117,23 @@ preds = nirs4all.predict(model="model.n4a", data=X_new)
 
 No workspace, no store, no artifacts directory needed on the target machine. The bundle contains everything.
 
+## Files from Earlier Versions
+
+A `.n4a` file exported by an earlier version keeps its predictions.
+
+| Exported by | What SDK 1.11 does |
+|-------------|--------------------|
+| 1.7 to 1.10, `result.export` | `nirs4all.predict`, `BundleLoader` and `NIRSPipelineClassifier.from_bundle` give the values of 1.10.0. `explain` and `retrain` work. |
+| 1.10, multimodal | Predicts. The installed packages must be the versions of the export or newer, with the same Python minor version. |
+| 1.10, portable (`engine="native"`) | Predicts and retrains in Python, R and Octave. |
+| 1.10, with a conformal calibration | `load_calibrated_result` and `predict_calibrated` give the same intervals. |
+| 1.6, default engine | As 1.7 to 1.10. |
+| 1.6, `engine="legacy"` | `BundleLoader(path).predict(X)` gives the values of 1.6. `nirs4all.predict` refuses the file, as 1.10 did. For other uses, run and export the pipeline again. |
+| 1.6, with `MultiplicativeScatterCorrection`, `FirstDerivative`, `Detrend`, `OPLS` or `PCR` | Refused, with the version that exported it. These classes were removed. Predict with 1.6, or train again. |
+
+`retrain` trains a new model. The changes listed in the changelog for training
+apply to it, so its scores can differ from those of the earlier version.
+
 ## Loading Bundles as sklearn Pipelines
 
 For integration with sklearn-compatible tools (SHAP, cross-validation, grid search), load a bundle as a `NIRSPipeline`:

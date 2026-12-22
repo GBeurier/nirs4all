@@ -61,43 +61,40 @@ Samples are split into disjoint groups. Each group is processed by its own
 sub-pipeline. This is useful when different subsets of your data require
 different treatment.
 
-There are several ways to define the split:
-
-**By metadata column** -- one branch per unique value:
-
-```python
-{"branch": {"by_metadata": "site"}}
-```
-
-**By tag** -- split on a computed tag (e.g., outlier detection):
+**By metadata column** -- one branch per unique value. The same steps are
+fitted once per value, and `concat` puts the predictions back together:
 
 ```python
-{"branch": {"by_tag": "y_outlier_iqr", "values": {
-    "clean": False,
-    "outliers": True,
-}}}
+{"branch": {"by_metadata": "site", "steps": [SNV(), PLSRegression(10)]}},
+{"merge": "concat"},
 ```
 
-**By source** -- per-source preprocessing for multi-source datasets:
+`run` refuses branches written with `by_tag` or `by_filter`, and `by_metadata`
+without `steps`. To remove tagged samples from training, use
+{doc}`/reference/nodes/exclude`.
+
+### Source branches
+
+`by_source` gives each source of a multi-source dataset its own steps. All
+samples go through every source branch, and the merge joins the prepared
+features before the model:
 
 ```python
 {"branch": {"by_source": True, "steps": {
-    "NIR":     [SNV(), PLSRegression(10)],
-    "markers": [MinMaxScaler(), Ridge()],
-}}}
+    "NIR":     [SNV()],
+    "markers": [MinMaxScaler()],
+}}},
+{"merge": {"sources": "concat"}},
+{"model": Ridge()},
 ```
 
-**By filter** -- arbitrary sample selection:
-
-```python
-{"branch": {"by_filter": SampleFilter(...)}}
-```
+The names must match the source names of the dataset.
 
 ---
 
 ## Merging
 
-Every branch step should eventually be followed by a merge step that
+Follow a branch step with a merge step that
 recombines the outputs. The merge strategy depends on the branch family.
 
 ### Merge strategies for duplication branches
@@ -106,7 +103,7 @@ recombines the outputs. The merge strategy depends on the branch family.
 |-----------------|--------------------------------------------------------|
 | `"predictions"` | Collect OOF predictions from each branch and use them as features for a downstream model. This is the basis of **stacking**. |
 | `"features"`    | Collect transformed feature matrices from each branch and concatenate them. |
-| `"all"`         | Merge all available features (transformed and original). |
+| `"all"`         | Merge the features and the out-of-fold predictions of the branches. |
 
 ### Merge strategy for separation branches
 
@@ -114,16 +111,9 @@ recombines the outputs. The merge strategy depends on the branch family.
 |------------|------------------------------------------------------------|
 | `"concat"` | Reassemble the disjoint sample subsets in their original order, producing a single prediction vector. |
 
-```python
-# After a separation branch
-{"merge": "concat"}
-```
-
 :::{note}
-If you omit the merge step after duplication branches, each branch is
-evaluated independently and its predictions are recorded separately. A merge
-step is only required when you need to feed branch outputs into a subsequent
-model (stacking) or combine them into a single feature set.
+Without a merge step, duplication branches that each end with a model are
+evaluated independently, and their predictions are recorded separately.
 :::
 
 ---
@@ -192,26 +182,24 @@ Separation branches:
 
 ## Combining Branch Types
 
-You can nest or chain different branch types. For example, you might first
-separate by source, apply per-source preprocessing, merge the sources, and
-then create duplication branches for different models:
+One pipeline takes one branch and its merge. `run` refuses a second branch after
+a merge and a branch inside a branch. To compare models on merged sources, pass
+one pipeline per model:
 
 ```python
-pipeline = [
-    # Per-source preprocessing
-    {"branch": {"by_source": True, "steps": {
-        "NIR":     [SNV()],
-        "markers": [MinMaxScaler()],
-    }}},
-    {"merge": {"sources": "concat"}},
+def per_source(model):
+    return [
+        {"branch": {"by_source": True, "steps": {
+            "NIR":     [SNV()],
+            "markers": [MinMaxScaler()],
+        }}},
+        {"merge": {"sources": "concat"}},
+        ShuffleSplit(n_splits=5, random_state=0),
+        {"model": model},
+    ]
 
-    # Model comparison
-    ShuffleSplit(n_splits=5),
-    {"branch": [
-        [PLSRegression(10)],
-        [RandomForestRegressor()],
-    ]},
-]
+pipelines = [per_source(PLSRegression(10)), per_source(RandomForestRegressor())]
+# result = nirs4all.run(pipelines, dataset)
 ```
 
 ---

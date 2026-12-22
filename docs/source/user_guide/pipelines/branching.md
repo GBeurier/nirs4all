@@ -9,7 +9,7 @@ Branching is useful when you want to:
 - **Compare preprocessing strategies**: Test SNV vs MSC vs derivatives with the same model
 - **Explore model-preprocessing combinations**: Different models with different preprocessing
 - **Efficient experimentation**: Single dataset load, shared CV splits
-- **Independent Y processing**: Different target transformations per branch
+- **Combine models**: Stack branch models, see {doc}`merging`
 
 ## Basic Syntax
 
@@ -31,7 +31,7 @@ pipeline = [
 ]
 ```
 
-Result: 15 predictions (3 branches × 5 folds)
+The model is fitted 5 times per branch, once per fold.
 
 ### Named Branches (Dictionary Syntax)
 
@@ -52,21 +52,6 @@ pipeline = [
 
 Named branches appear in predictions and visualizations with their given names.
 
-### Generator Syntax
-
-Use `_or_` generators for dynamic branch creation:
-
-```python
-from n4m import roles
-pipeline = [
-    ShuffleSplit(n_splits=3),
-    {"branch": {"_or_": [SNV(), roles.MSC(), FirstDerivative()]}},
-    PLSRegression(n_components=5),
-]
-```
-
-This expands to 3 branches automatically named based on the operator class.
-
 ## Multi-Step Branches
 
 Branches can contain multiple steps:
@@ -83,28 +68,6 @@ pipeline = [
         "msc_savgol": [
             roles.MSC(),
             SavitzkyGolay(window_length=11, polyorder=2),
-        ],
-    }},
-    PLSRegression(n_components=5),
-]
-```
-
-## Branch-Specific Y Processing
-
-Each branch can have its own Y transformation:
-
-```python
-from n4m import roles
-pipeline = [
-    ShuffleSplit(n_splits=5),
-    {"branch": {
-        "scaled_y": [
-            SNV(),
-            {"y_processing": StandardScaler()},  # Y scaling in this branch only
-        ],
-        "raw_y": [
-            roles.MSC(),
-            # No Y processing - uses numeric targets
         ],
     }},
     PLSRegression(n_components=5),
@@ -129,9 +92,9 @@ pipeline = [
 
 Each branch trains its own model independently.
 
-## Post-Branch Steps
+## A Model After the Branch
 
-Steps after the branch block execute on **each branch**:
+One model step after the branch is fitted on **each branch**:
 
 ```python
 from n4m import roles
@@ -149,6 +112,29 @@ The PLSRegression trains on:
 - Branch 0: SNV→PCA features
 - Branch 1: MSC→Detrend features
 
+Each branch gives its own model, and each of these models can be exported:
+`result.export(path, source=row)`. Put every other step inside the branches.
+`run` refuses a preprocessing step between the branch and the model, and a second
+model.
+
+## What Can Precede a Branch
+
+- A preprocessing step before the branch is fitted once per fold and shared by
+  the branches.
+- A `y_processing` step before the branch applies to the models of all branches.
+
+## What Can Stand Inside a Branch
+
+- When each branch ends with its own model, a branch accepts `y_processing`, an
+  `_or_` choice of steps and a swept model. The choice is a search: one final
+  model per branch is kept.
+- When the branches share a later model, `run` refuses `y_processing`, a choice
+  and an empty step list inside a branch. Put `y_processing` before the branch.
+  For a branch that changes nothing, use
+  `sklearn.preprocessing.FunctionTransformer()`.
+- An empty branch is accepted before `{"merge": "features"}`.
+- `run` refuses a branch inside a branch.
+
 ## Visualization
 
 ### Branch Summary
@@ -160,16 +146,12 @@ analyzer = PredictionAnalyzer(predictions)
 
 # Get summary statistics
 summary = analyzer.branch_summary(metrics=['rmse', 'r2'])
-print(summary.to_markdown())
+print(summary.to_string())
 ```
 
-Output:
-
-| branch_name | branch_id | count | rmse_mean | rmse_std | r2_mean | r2_std |
-|-------------|-----------|-------|-----------|----------|---------|--------|
-| snv_pca | 0 | 5 | 0.123 | 0.008 | 0.945 | 0.012 |
-| msc_detrend | 1 | 5 | 0.145 | 0.011 | 0.932 | 0.015 |
-| derivative | 2 | 5 | 0.167 | 0.015 | 0.918 | 0.019 |
+The table has one row per branch, with the columns `branch_name`, `branch_id`
+and `count`, then the mean, standard deviation, minimum and maximum of each
+metric, such as `rmse_mean` and `rmse_std`.
 
 ### Branch Comparison Bar Chart
 
@@ -240,21 +222,23 @@ branch_ids = analyzer.get_branch_ids()
 1. **Shared state before branch**: Splits and upstream preprocessing are computed once
 2. **Independent contexts**: Each branch has its own X and Y processing state
 3. **Single dataset load**: No redundant I/O
-4. **Post-branch iteration**: Steps after branch execute on all branches
+4. **Model after the branch**: It is fitted once per branch and per fold
 5. **Branch metadata**: Predictions include `branch_id` and `branch_name`
 
-## Combining with Generators
+## Branches or Generators
 
-Branches work with `_or_` and `_range_` generators:
+When the branches share a later model, `run` refuses a generator inside a branch.
+It also refuses a swept model after branches without a merge. To try
+every preprocessing with every model setting, use generators alone:
 
 ```python
 from n4m import roles
 pipeline = [
     ShuffleSplit(n_splits=3),
-    {"branch": {"_or_": [SNV(), roles.MSC(), FirstDerivative()]}},  # 3 branches
-    {"_range_": [5, 15, 5], "param": "n_components", "model": PLSRegression},  # 3 PLS variants
+    {"_or_": [SNV(), roles.MSC(), FirstDerivative()]},                         # 3 options
+    {"_range_": [5, 15, 5], "param": "n_components", "model": PLSRegression},  # 3 options
 ]
-# Result: 27 predictions (3 branches × 3 n_components × 3 folds)
+# 9 variants, each fitted on 3 folds
 ```
 
 ## Example Use Cases
@@ -264,8 +248,7 @@ pipeline = [
 ```python
 from n4m import roles
 pipeline = [
-    GroupKFold(n_splits=5),
-    {"y_processing": StandardScaler()},
+    {"split": GroupKFold(n_splits=5), "group_by": "batch"},
     {"branch": [
         [SNV()],
         [roles.MSC()],
@@ -294,10 +277,11 @@ pipeline = [
 
 ```python
 from n4m import roles
+from sklearn.preprocessing import FunctionTransformer
 pipeline = [
     ShuffleSplit(n_splits=5),
     {"branch": {
-        "raw": [],  # No preprocessing
+        "raw": [FunctionTransformer()],  # No preprocessing
         "snv": [SNV()],
         "msc": [roles.MSC()],
         "d1": [FirstDerivative()],
@@ -321,5 +305,5 @@ pipeline = [
 **Related Examples:**
 - [D01: Branching Basics](../../../examples/developer/01_advanced_pipelines/D01_branching_basics.py) - Duplication and separation branches
 - [D02: Branching Advanced](../../../examples/developer/01_advanced_pipelines/D02_branching_advanced.py) - BranchAnalyzer for statistical comparison
-- [D06: Separation Branches](../../../examples/developer/01_advanced_pipelines/D06_separation_branches.py) - by_tag, by_metadata, by_filter, by_source
+- [D06: Separation Branches](../../../examples/developer/01_advanced_pipelines/D06_separation_branches.py) - One model per group of samples
 ```
