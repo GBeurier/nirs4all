@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { gunzipSync } from 'node:zlib';
 import { pathToFileURL } from 'node:url';
 import test from 'node:test';
 import * as dag from 'dag-ml-wasm';
@@ -115,4 +116,22 @@ test('native candidates select OOF, refit, export, fresh replay and retrain', { 
     const badConfig = structuredClone(exported); badConfig.config.components = [3, 4];
     await assert.rejects(load(badConfig), /differs/);
   } finally { fs.rmSync(directory, { recursive: true, force: true }); }
+});
+
+test('Savitzky-Golay archives written with the mirror default replay as fitted and refuse retraining', { skip: !qualified }, async () => {
+  const methods = await import(pathToFileURL(methodsPath)), io = await import(pathToFileURL(ioPath));
+  dag.initSync({ module: fs.readFileSync(new URL(import.meta.resolve('dag-ml-wasm/dag_ml_wasm_bg.wasm'))) });
+  assert.equal(workflowRecipe.steps[1].params.mode, 'interp');
+  const X = Array.from({ length: 12 }, (_, row) => Array.from({ length: 7 }, (_, col) => Math.sin((row + 1) * (col + 1) * 0.13) + row * 0.11 + col * 0.2));
+  const y = X.map((row, i) => 2 * row[0] - row[2] + i * 0.13), ids = X.map((_, i) => `s${i}`);
+  const options = { dagMl: dag, methods, io }, heldout = record(X.slice(0, 2), null, ['fresh1', 'fresh2']);
+  // Written by the 0.11.0 client on these rows (components 1 and 2, seed 17, three folds), with its own predictions below.
+  const archive = new Uint8Array(gunzipSync(fs.readFileSync(new URL('./fixtures/workflow-mirror-0.11.0.n4a.gz', import.meta.url))));
+  const archived = await load(archive, options);
+  const values = (await predict(archived, heldout, options)).outputs[0].predictions[0].values.flat();
+  [0.0047884327683453964, -0.23681843851069936].forEach((expected, i) => assert.ok(Math.abs(values[i] - expected) <= 1e-12, `${values[i]}`));
+  await assert.rejects(retrain(archived, record(X, y, ids), options), /mode mirror; retraining would change it to interp/);
+  const current = await run(record(X, y, ids), { ...options, ...archived.config });
+  const interp = (await predict(current, heldout, options)).outputs[0].predictions[0].values.flat();
+  assert.ok(Math.abs(interp[0] - values[0]) > 0.1, 'a new workflow uses interp');
 });

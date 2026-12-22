@@ -11,6 +11,11 @@
   Rust integrations must update `FeatureStore::invoke_host` and
   `HostTransform` for the separate validation and test matrices.
   [Methods runtime](docs/METHODS_RUNTIME.md) describes the callback contract.
+- The JavaScript training workflow now fits Savitzky–Golay with `interp`
+  edges, like the native hosts and as documented. It used the Methods default,
+  `mirror`, so its predictions could differ from the other hosts. Existing
+  archives still predict as they were fitted. `retrain` refuses them. Train a
+  new workflow instead.
 
 ## 0.10.0 (2026-12-19)
 
