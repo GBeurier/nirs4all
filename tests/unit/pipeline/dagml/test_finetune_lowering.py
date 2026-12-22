@@ -53,8 +53,23 @@ class _FitPredictSplit:
         return ()
 
 
-def _four_samples() -> SpectroDataset:
-    dataset = SpectroDataset("regression")
+class _UndeclaredTask(SpectroDataset):
+    """The dispatcher must read the targets to find the task, and only those of the training rows."""
+
+    task_type = None
+
+    def __init__(self, name: str) -> None:
+        super().__init__(name)
+        self.target_queries: list[Any] = []
+
+    def y(self, selector: Any = None, *args: Any, **kwargs: Any) -> np.ndarray:
+        self.target_queries.append(selector)
+        assert selector == {"partition": "train"}
+        return super().y(selector, *args, **kwargs)
+
+
+def _four_samples() -> _UndeclaredTask:
+    dataset = _UndeclaredTask("regression")
     dataset.add_samples(np.arange(12, dtype=np.float32).reshape(4, 3), {"partition": "train"})
     dataset.add_targets(np.asarray([0.1, 1.5, 2.7, 3.9]))
     return dataset
@@ -111,6 +126,7 @@ def test_public_dispatch_routes_proven_refit_noop_without_mutating_config(monkey
     model_step = {"name": "PLS_with_refit", "model": model, "refit_params": refit_params}
     pipeline = [SNV(), ShuffleSplit(n_splits=3, random_state=42), model_step]
     captured: dict[str, Any] = {}
+    dataset = _four_samples()
 
     def fake_run_concrete_scores(variant: list[Any], *_args: Any, **_kwargs: Any) -> tuple[Any, str, list[Any], dict[str, Any], list[Any], dict[str, Any]]:
         captured["variant"] = variant
@@ -131,7 +147,7 @@ def test_public_dispatch_routes_proven_refit_noop_without_mutating_config(monkey
 
     result = run_backend._dispatch_run(
         pipeline,
-        _four_samples(),
+        dataset,
         Path("/tmp/nirs4all-test"),
         "dataset",
         None,
@@ -140,6 +156,7 @@ def test_public_dispatch_routes_proven_refit_noop_without_mutating_config(monkey
     )
 
     assert result is native_result
+    assert dataset.target_queries == [{"partition": "train"}]
     assert result.execution_lane == "host_callback"
     assert captured["config_name"] == "config_b2d6a46d"
     assert captured["variant"][2] is model_step
@@ -689,6 +706,7 @@ def test_public_dispatch_lowers_deterministic_finetune_to_native_generation(monk
     from nirs4all.pipeline.dagml import run_backend
 
     captured: dict[str, Any] = {}
+    dataset = _four_samples()
 
     def fake_run_native_generation(
         pipeline: list[Any],
@@ -734,7 +752,7 @@ def test_public_dispatch_lowers_deterministic_finetune_to_native_generation(monk
                 },
             },
         ],
-        _four_samples(),
+        dataset,
         Path("/tmp/nirs4all-test"),
         "dataset",
         None,
@@ -743,6 +761,7 @@ def test_public_dispatch_lowers_deterministic_finetune_to_native_generation(monk
     )
 
     assert result == "native-generation-result"
+    assert dataset.target_queries == [{"partition": "train"}]
     assert captured["metric"] == "rmse"
     assert captured["task_type"] == "regression"
     assert captured["cv_pool"] == [0, 1, 2, 3]

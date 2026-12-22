@@ -135,6 +135,9 @@ def test_autogluon_config_trains_refits_and_replays_archive(tmp_path, monkeypatc
     )
     assert result.execution_engine == "dag-ml"
     assert np.isfinite(result.cv_best_score)
+    if mechanism == "in_process":
+        # Two folds, then the final fit. The held-out rows of a fold never reach the predictor.
+        assert regression_double.fit_calls == [(6, None), (6, None), (12, None)]
     fitted = result._dagml_refit_artifacts[0]["estimator"]  # noqa: SLF001 - verify native refit identity
     assert fitted.predictor_.fit_options["time_limit"] == 3
     assert fitted.predictor_.fit_options["ag_args_fit"]["random_seed"] == 9
