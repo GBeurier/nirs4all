@@ -184,6 +184,10 @@ with nirs4all.run([KFold(3), *models], data, workspace_path="compare", **quiet) 
     print(result.best["model_name"], result.cv_best_score)
 ```
 
+If only some pipelines of a list have a splitter, the best model is chosen among
+these. A warning names the others, and their scores stay in
+`result.top(rank_partition="test")`.
+
 A single model without a splitter still works. It is fitted once on all training
 rows. When a recipe declares several models one after the other, the last one is
 the output, and the evaluation record says `selection="declared_terminal"`.

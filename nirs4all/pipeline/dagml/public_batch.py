@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import warnings
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -118,6 +119,21 @@ def _validate_leaf_export_selection(
         )
 
 
+def _is_unsplit(result: RunResult) -> bool:
+    """Tell whether a run trained its models without any validation score."""
+    return any(info.get("execution_profile") == "full_train" for info in result.per_dataset.values())
+
+
+def _warn_about_unsplit(results: list[RunResult]) -> None:
+    """Name the pipelines that cannot be compared with the cross-validated ones."""
+    names = sorted({row["config_name"] for result in results if _is_unsplit(result) for row in result.predictions.filter_predictions(load_arrays=False)})
+    if names and not all(map(_is_unsplit, results)):
+        warnings.warn(
+            f"Not ranked, because they have no splitter: {', '.join(names)}. The best model is chosen among the pipelines with a validation score.",
+            UserWarning, stacklevel=2,
+        )
+
+
 class DagMLBatchResult(RunResult):
     """A normal result view whose child runs retain their own artifact identities."""
 
@@ -174,10 +190,10 @@ class DagMLBatchResult(RunResult):
             return selected.best_final
         # A terminal is defined within a sequence, never across independent
         # runs. Without CV, picking between them would rank on test aliases.
-        if len(self.runs) > 1 and any(
-            info.get("execution_profile") == "full_train" for run in self.runs for info in run.per_dataset.values()
-        ):
-            return {}
+        if len(self.runs) > 1 and any(map(_is_unsplit, self.runs)):
+            self._validate_cv_target_contexts()
+            ranked = self._refit_predictions().top(n=1, score_scope="refit")
+            return ranked[0] if ranked and ranked[0].get("refit_context") != "full_train" else {}
         return super().best_final
 
     def _source_run(self, source: dict[str, Any] | None, chain_id: str | None = None) -> RunResult:
@@ -190,7 +206,12 @@ class DagMLBatchResult(RunResult):
         elif identifier:
             matches = [result for result in self.runs if _find_row(result, identifier) is not None]
         else:
-            raise ValueError("Cannot identify the source run for this batch export")
+            partition = "test" if self.predictions.filter_predictions(fold_id="final", partition="test", load_arrays=False) else "train"
+            choice = f"result.top(dataset_name={next(iter(self.per_dataset))!r}, rank_partition={partition!r})"
+            raise ValueError(
+                "Cannot identify the source run for this batch export: without a splitter, no model is chosen between several models or datasets. "
+                f"Read the scores of one dataset with {choice}, and export a row with result.export(path, source=row)"
+            )
         if len(matches) != 1:
             raise ValueError("Batch export must identify exactly one source run")
         if any(info.get("output_role") == "checkpoint" for info in matches[0].per_dataset.values()):

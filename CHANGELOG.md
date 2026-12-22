@@ -86,6 +86,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - *One model on several datasets.* There is no common winner either. SDK
     1.10.0 took the dataset with the lowest test error. Use
     `result.top(dataset_name=...)`, and `source=row` to export.
+  - *A list where only some pipelines have a splitter.* The best model is
+    chosen among the pipelines with a validation score. A warning names the
+    others. SDK 1.10.0 compared a test score with a cross-validation error: in
+    one example it chose the model without a splitter.
 - **Recheck a model that you took from the first row of `result.top()`.** After
   a cross-validation of several models, SDK 1.10.0 placed the final models by
   their test score. The first row could be the model with the worst
