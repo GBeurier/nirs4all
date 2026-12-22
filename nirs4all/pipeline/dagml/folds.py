@@ -369,15 +369,23 @@ def validate_repetition_holdout(spectro: Any, train_ids: list[int] | None) -> No
             raise ValueError(f"Grouping column {name!r} overlaps validation and another declared partition")
 
 
-def warn_groups_shared_with_test(pipeline: Any, spectro: Any, train_ids: list[int] | None) -> None:
-    """Say once what the test score measures when ``group_by`` groups are in both training and test."""
+def warn_about_split_options(pipeline: Any, spectro: Any, train_ids: list[int] | None) -> None:
+    """Warn once per run about an ineffective option, and about ``group_by`` groups in both training and test."""
     from nirs4all.controllers.splitters.split import _freeze_group_value, _normalize_group_alias, compute_effective_groups
 
     from .steps import _split_pipeline
 
     _, splitter = _split_pipeline(pipeline)
+    if not isinstance(splitter, DagMlSplitStep) or isinstance(splitter, FoldFileDagMlSplitStep):
+        return
+    if splitter.ignore_repetition and _is_repetition_dataset(spectro):
+        warnings.warn(
+            "'ignore_repetition' has no effect and will be removed. Replicates of one sample are the same specimen: "
+            "a fold that separated them would validate on samples it has trained on.",
+            UserWarning, stacklevel=2,
+        )
     test = {int(sample) for sample in spectro.index_column("sample", {"partition": "test"})}
-    if not test or not isinstance(splitter, DagMlSplitStep) or isinstance(splitter, FoldFileDagMlSplitStep):
+    if not test:
         return
     columns = _normalize_group_alias(splitter.group_by, splitter.legacy_group)
     if columns is None:

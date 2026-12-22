@@ -74,7 +74,7 @@ from .finetune_lowering import (
     lower_deterministic_finetune_params_to_generators,
     reject_native_training_param_overrides,
 )
-from .folds import FoldDraws, _build_folds, _is_repetition_dataset, _repetition_groups_for_pool, lower_fold_file_holdout, validate_repetition_holdout, warn_groups_shared_with_test
+from .folds import FoldDraws, _build_folds, _is_repetition_dataset, _repetition_groups_for_pool, lower_fold_file_holdout, validate_repetition_holdout, warn_about_split_options
 from .methods_lane import NATIVE_METHODS_LANE, lane_record, merge_lane_records, record_execution_lane, result_lane_record
 from .methods_operands import USED_METHODS_STEP, bind_reference_source
 from .native_results import native_results_enabled, write_native_results
@@ -641,7 +641,7 @@ def run_via_dagml(
     try:
         with isolate_target_missing(spectro, target_missing):
             validate_repetition_holdout(spectro, holdout_train_sample_ids)
-            warn_groups_shared_with_test(execution_pipeline, spectro, holdout_train_sample_ids)
+            warn_about_split_options(execution_pipeline, spectro, holdout_train_sample_ids)
             result = _dispatch_run(
                 execution_pipeline,
                 spectro,

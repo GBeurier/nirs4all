@@ -218,6 +218,22 @@ def test_each_target_is_aggregated_per_sample(method: str) -> None:
         assert scored["test_score"] == pytest.approx(np.sqrt(np.mean((prediction - truth) ** 2, axis=0)).mean(), rel=1e-4)
 
 
+def test_ignore_repetition_changes_no_fold_and_says_so() -> None:
+    """Replicates are one specimen. The option cannot separate them, and one warning explains why."""
+    samples = [f"s{i // 2}" for i in range(30)]
+    X = RNG.normal(size=(30, 6))
+    split = KFold(3, shuffle=True, random_state=5)
+    expected = _run([split, Ridge()], _dataset(24, {"sample": samples}, repetition="sample", X=X))
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        result = _run([{"split": split, "ignore_repetition": True}, Ridge()], _dataset(24, {"sample": samples}, repetition="sample", X=X))
+    assert sum("'ignore_repetition' has no effect" in str(item.message) for item in caught) == 1
+    folds = _validation_rows(result)
+    assert sorted(folds.values()) == sorted(_validation_rows(expected).values())
+    assert all((row ^ 1) in fold for fold in folds.values() for row in fold)
+    assert result.cv_best_score == expected.cv_best_score
+
+
 def test_a_native_model_in_a_branch_is_refused_before_the_run() -> None:
     from n4m import roles
 

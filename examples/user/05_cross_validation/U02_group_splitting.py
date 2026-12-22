@@ -326,10 +326,7 @@ Group Splitting Methods:
 
   ADDITIONAL GROUPING (combine with repetition):
     {"split": KFold(n_splits=3), "group_by": ["Year", "Location"]}
-    # Groups by (sample_id, Year, Location) tuples
-
-  OPT-OUT of repetition grouping:
-    {"split": KFold(n_splits=3), "ignore_repetition": True}
+    # Rows stay together when they share a sample_id, or the same Year and Location
 
 y_aggregation Options (for stratified splitters):
   "mode"   - Most common value (classification)
