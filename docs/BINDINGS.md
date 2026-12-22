@@ -63,9 +63,8 @@ The calibration lives in the DAG-ML-owned
 `PortablePredictorPackage.conformal_calibration` field. The native Methods
 Package profile (`native-methods-package@1`) carries DAG-ML Package V2/V3
 payloads in the same container, with Python, JavaScript/WASM and Rust entrypoints
-and none for MATLAB/Octave beyond `predictMultimodalArchive` and the generic
-`n4aInspect`; the container, Package schemas and Methods ABI are independent
-versions. R is an external federation through the CLI, not a Core runtime. Tuning, robustness and
+and none for MATLAB/Octave beyond the generic `n4aInspect`; the container,
+Package schemas and Methods ABI are independent versions. R is an external federation through the CLI, not a Core runtime. Tuning, robustness and
 keyword-registry artifacts of the full Python `nirs4all` package are not
 published by this aggregate.
 

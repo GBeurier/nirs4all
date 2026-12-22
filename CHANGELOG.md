@@ -42,6 +42,11 @@
   that are not in sorted order cannot be resumed.
 - `produceN4aNative` and `retrainN4aNative` return `warnings` that count the
   `test` and `predict` rows left out of the training results.
+- MATLAB/Octave no longer has `nirs4all.predictMultimodalArchive`. It could not
+  run since DAG-ML 0.10.0, which stopped shipping the adapter that it needs. Use
+  `predict_multimodal_archive` in Python or `predictMultimodalArchive` in
+  JavaScript for these archives. To share a model with MATLAB/Octave, export
+  a `MultimodalPredictor` file, which Python, JavaScript and Octave load.
 - `predictCalibrated` returns its rows in the order of the query in
   JavaScript, as the native hosts do, with the same fields:
   `point_prediction`, `dimensions`, `target_names` and `guarantee`. The
