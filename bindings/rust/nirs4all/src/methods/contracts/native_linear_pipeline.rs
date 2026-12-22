@@ -92,6 +92,29 @@ impl NativePipelineStep {
 }
 
 impl NativePipelineRecipe {
+    /// Rewrite step parameters and the terminal step's candidates in their
+    /// Methods-declared types (see [`super::N4mManifestMethod::typed_params`])
+    /// before the recipe is lowered and fingerprinted.
+    pub fn type_params(&mut self, manifest: &super::N4mManifest) -> Result<(), String> {
+        let method = |id: &str| {
+            manifest
+                .methods
+                .iter()
+                .find(|m| m.method_id == id)
+                .ok_or_else(|| format!("unknown native method {id}"))
+        };
+        for step in &mut self.steps {
+            step.params = method(&step.method_id)?.typed_params(&step.params);
+        }
+        if let Some(last) = self.steps.last() {
+            let method = method(&last.method_id)?;
+            for candidate in &mut self.candidates {
+                *candidate = method.typed_params(candidate);
+            }
+        }
+        Ok(())
+    }
+
     /// Resolve every effective candidate before DAG scheduling or any native fit.
     pub fn admit(&self, manifest: &super::N4mManifest, targets: &[String]) -> Result<(), String> {
         for (index, step) in self.steps.iter().enumerate() {

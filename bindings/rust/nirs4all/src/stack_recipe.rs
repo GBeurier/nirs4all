@@ -34,7 +34,7 @@ struct Input {
 
 impl StackRecipe {
     fn request(
-        &self,
+        &mut self,
         facts: &crate::methods_contracts::NativeLinearPipelineFacts,
         library: &Path,
     ) -> Result<TrainingRequest, String> {
@@ -46,11 +46,14 @@ impl StackRecipe {
         {
             return Err("a stack requires two or more bases and folds, one response and a nonnegative Ridge penalty".into());
         }
-        let recipe = NativePipelineRecipe {
+        let mut recipe = NativePipelineRecipe {
             steps: self.bases.clone(),
             candidates: vec![BTreeMap::new()],
         };
-        let mut manifests = native_controller_manifests(library, &recipe, &facts.target_names)?;
+        let mut manifests = native_controller_manifests(library, &mut recipe, &facts.target_names)?;
+        // Bases, the signed metadata and the echoed config carry the
+        // Methods-typed parameters from here on.
+        self.bases = recipe.steps;
         let version = manifests
             .iter()
             .find(|m| m.controller_id.as_str() == "controller:n4m.regressor")
@@ -167,7 +170,7 @@ pub fn run_stack(
     library: &Path,
     run_id: &str,
 ) -> Result<Value, String> {
-    let input: Input =
+    let mut input: Input =
         serde::Deserialize::deserialize(record).map_err(|e: serde_json::Error| e.to_string())?;
     let (dataset, _) =
         nirs4all_io_core::public_dataset::masked_matrix_dataset_package(&input.dataset, source_id)?;

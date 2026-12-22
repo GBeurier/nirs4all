@@ -339,6 +339,25 @@ fn create(root: &Path, project: &str, allow_existing_directory: bool) -> Result<
     Ok(())
 }
 
+/// Recipe equality up to number encoding: a saved recipe keeps the caller's
+/// tokens while models sign the Methods-typed recipe (`4` and `4.0` agree).
+fn same_numbers(left: &Value, right: &Value) -> bool {
+    match (left, right) {
+        (Value::Number(a), Value::Number(b)) if a.is_f64() || b.is_f64() => {
+            a.as_f64() == b.as_f64()
+        }
+        (Value::Array(a), Value::Array(b)) => {
+            a.len() == b.len() && a.iter().zip(b).all(|(a, b)| same_numbers(a, b))
+        }
+        (Value::Object(a), Value::Object(b)) => {
+            a.len() == b.len()
+                && a.iter()
+                    .all(|(k, v)| b.get(k).is_some_and(|w| same_numbers(v, w)))
+        }
+        _ => left == right,
+    }
+}
+
 fn lookup(db: &Connection, id: &str, kind: &str) -> Result<Value> {
     lookup_optional(db, id, kind)?.ok_or_else(|| "unknown_entry".into())
 }
@@ -641,7 +660,7 @@ fn append(
     let model: Value = serde_json::from_slice(&bytes)?;
     validate_multimodal(&model).map_err(|error| format!("invalid_artifact: {error}"))?;
     let config = &model["config"];
-    if config["pipeline"] != recipe["pipeline"]
+    if !same_numbers(&config["pipeline"], &recipe["pipeline"])
         || config["source_policies"] != recipe["source_policies"]
     {
         return Err("recipe_mismatch".into());
@@ -1268,6 +1287,25 @@ pub fn execute(root: &Path, request: &str, library: Option<&Path>) -> Result<Val
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn saved_recipes_match_typed_models_up_to_number_encoding() {
+        let saved =
+            serde_json::json!({"steps":[{"params":{"alpha":4,"seed":9007199254740993_u64}}]});
+        let typed =
+            serde_json::json!({"steps":[{"params":{"alpha":4.0,"seed":9007199254740993_u64}}]});
+        assert!(same_numbers(&saved, &typed));
+        let other_int =
+            serde_json::json!({"steps":[{"params":{"alpha":4,"seed":9007199254740992_u64}}]});
+        assert!(!same_numbers(&saved, &other_int));
+        let other_value =
+            serde_json::json!({"steps":[{"params":{"alpha":4.5,"seed":9007199254740993_u64}}]});
+        assert!(!same_numbers(&saved, &other_value));
+        assert!(!same_numbers(
+            &serde_json::json!({"a":1}),
+            &serde_json::json!({"a":1,"b":2})
+        ));
+    }
 
     #[test]
     fn existing_directory_requires_explicit_creation_and_preserves_user_files() -> Result<()> {

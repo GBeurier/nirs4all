@@ -166,8 +166,10 @@ pub fn run_multimodal(record: &Value, library: &Path, run_id: &str) -> Result<Va
     let input = io::normalize_dataset(&record["dataset"])?;
     let policies: Vec<SourcePolicy> =
         serde_json::from_value(record["source_policies"].clone()).map_err(|e| e.to_string())?;
-    let recipe: NativePipelineRecipe =
+    let mut recipe: NativePipelineRecipe =
         serde_json::from_value(record["pipeline"].clone()).map_err(|e| e.to_string())?;
+    // The signed contract and every per-target model share one typed recipe.
+    crate::pipeline_workflow::type_native_recipe(library, &mut recipe)?;
     if recipe
         .steps
         .iter()

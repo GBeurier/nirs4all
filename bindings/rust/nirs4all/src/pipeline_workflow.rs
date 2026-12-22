@@ -55,15 +55,29 @@ pub struct NativePipelineTrainingExport {
 }
 
 /// Live native catalog manifests, as the DAG request assembler requires them.
+/// Types recipe parameters by their Methods declarations, so identity never
+/// depends on how a host encoded a number.
+pub(crate) fn type_native_recipe(
+    library: &Path,
+    recipe: &mut NativePipelineRecipe,
+) -> Result<(), String> {
+    let _runtime =
+        crate::methods::configure_methods_runtime_for_source(library).map_err(|e| e.to_string())?;
+    let json = n4m::roles::manifest_json().map_err(|e| e.to_string())?;
+    let manifest = crate::methods::N4mManifest::from_json(&json).map_err(|e| e.to_string())?;
+    recipe.type_params(&manifest)
+}
+
 fn native_controller_manifests(
     library: &Path,
-    recipe: &NativePipelineRecipe,
+    recipe: &mut NativePipelineRecipe,
     targets: &[String],
 ) -> Result<Vec<ControllerManifest>, String> {
     let _runtime =
         crate::methods::configure_methods_runtime_for_source(library).map_err(|e| e.to_string())?;
     let json = n4m::roles::manifest_json().map_err(|e| e.to_string())?;
     let manifest = crate::methods::N4mManifest::from_json(&json).map_err(|e| e.to_string())?;
+    recipe.type_params(&manifest)?;
     recipe.admit(&manifest, targets)?;
     let specs = manifest
         .host_controller_specs()
@@ -135,7 +149,9 @@ pub fn native_pipeline_training_request(
     library: &Path,
 ) -> Result<TrainingRequest, String> {
     let facts = native_linear_facts(dataset, source_id, recipe)?;
-    let manifests = native_controller_manifests(library, recipe, &facts.target_names)?;
+    let mut recipe = recipe.clone();
+    let manifests = native_controller_manifests(library, &mut recipe, &facts.target_names)?;
+    let recipe = &recipe;
     let mut request = crate::methods_contracts::lower_native_pipeline(&facts, recipe, &manifests)?;
     if recipe.splitter().is_some() {
         let provider = DatasetPackageMethodsProvider::for_product_pipeline(
@@ -292,7 +308,7 @@ fn execute_native(
     }) {
         return Err("pipeline-run requires dataset and pipeline, with optional operands".into());
     }
-    let recipe: NativePipelineRecipe =
+    let mut recipe: NativePipelineRecipe =
         serde_json::from_value(record["pipeline"].clone()).map_err(|e| e.to_string())?;
     let (dataset, _) = nirs4all_io_core::public_dataset::masked_matrix_dataset_package(
         &record["dataset"],
@@ -313,7 +329,7 @@ fn execute_native(
         supplied,
     )?;
     let facts = crate::n4a_owner_portable::provider_linear_facts(&dataset, &provider)?;
-    let manifests = native_controller_manifests(library, &recipe, &facts.target_names)?;
+    let manifests = native_controller_manifests(library, &mut recipe, &facts.target_names)?;
     let mut request = crate::methods_contracts::lower_native_pipeline(&facts, &recipe, &manifests)?;
     #[cfg(target_arch = "wasm32")]
     crate::bridge::browser_options(&mut request, facts.declared_folds.is_empty())?;
@@ -590,6 +606,60 @@ mod operand_tests {
     }
 
     #[test]
+    fn whole_double_candidates_share_one_identity_whatever_the_host_token() {
+        if !crate::methods::test_runtime::available() {
+            return;
+        }
+        let library = std::env::var("NIRS4ALL_METHODS_LIB").unwrap();
+        let record = |alpha: Value| {
+            let steps = json!([
+                {"method_id":"preprocessing.scaling.standard_scale","role":"transformer"},
+                {"method_id":"models.regularized.ridge","role":"regressor","params":{"alpha":1}}]);
+            run_pipeline(
+                &json!({"dataset":crate::test_fixture::dense_training_record(),
+                    "pipeline":{"steps":steps,"candidates":[{"alpha":0.25},{"alpha":alpha}]}}),
+                "spectra",
+                Path::new(&library),
+                "typed-params",
+            )
+            .unwrap()
+        };
+        let (integer, binary64) = (record(json!(4)), record(json!(4.0)));
+        validate_pipeline(&integer).unwrap();
+        let identity = |r: &Value| {
+            (
+                r["package"]["training_request_fingerprint"].clone(),
+                r["training_outcome"]["effective_plan_fingerprint"].clone(),
+                r["training_outcome"]["effective_plan"]["variants"][1]["variant_id"].clone(),
+            )
+        };
+        assert_eq!(identity(&integer), identity(&binary64));
+        assert_eq!(integer["config"], binary64["config"]);
+        assert!(integer["config"]["pipeline"]["candidates"][1]["alpha"].is_f64());
+        assert!(integer["config"]["pipeline"]["steps"][1]["params"]["alpha"].is_f64());
+    }
+
+    #[test]
+    fn stack_bases_are_signed_and_echoed_with_typed_params() {
+        if !crate::methods::test_runtime::available() {
+            return;
+        }
+        let library = std::env::var("NIRS4ALL_METHODS_LIB").unwrap();
+        let base = |alpha: Value| json!({"method_id":"models.regularized.ridge","role":"regressor","params":{"alpha":alpha}});
+        let record = run_pipeline(
+            &json!({"dataset":crate::test_fixture::dense_training_record(),
+                "stack":{"method_id":"aom_pop.linear_ridge_stack","bases":[base(json!(1)),base(json!(4))],
+                    "inner_folds":2,"ridge_lambda":1}}),
+            "spectra",
+            Path::new(&library),
+            "typed-stack",
+        )
+        .unwrap();
+        validate_pipeline(&record).unwrap();
+        assert!(record["config"]["stack"]["bases"][1]["params"]["alpha"].is_f64());
+    }
+
+    #[test]
     fn selector_projects_identified_features_and_projection_invalidates_them() {
         if !crate::methods::test_runtime::available() {
             return;
@@ -626,6 +696,24 @@ mod operand_tests {
             )]))
             .unwrap();
         assert!(!values.contains_key("seed"));
+        let typed = manifest.methods[0].typed_params(&BTreeMap::from([
+            ("seed".into(), json!(4.0)),
+            ("indices".into(), json!([2.0, 9007199254740993_i64])),
+            ("mode".into(), json!("free")),
+        ]));
+        assert!(typed["seed"].is_i64() && typed["seed"] == 4);
+        assert!(typed["indices"][0].is_i64());
+        assert_eq!(typed["indices"][1], 9007199254740993_i64);
+        assert_eq!(
+            manifest.methods[0].typed_params(&BTreeMap::from([("seed".into(), json!(2.5))]))
+                ["seed"],
+            json!(2.5),
+            "an inexact integer is left for resolve to refuse"
+        );
+        assert!(manifest.methods[0]
+            .resolve(&BTreeMap::from([("seed".into(), json!(2.5))]))
+            .is_err());
+
         assert_eq!(values["indices"][0], 9007199254740993_i64);
         recipe.steps[0].role = "classifier".into();
         assert!(recipe.admit(&manifest, &[]).is_err());

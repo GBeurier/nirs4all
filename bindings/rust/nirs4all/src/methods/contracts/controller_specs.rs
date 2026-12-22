@@ -178,6 +178,51 @@ impl N4mManifestMethod {
         self.params.iter().find(|param| param.name == name)
     }
 
+    /// Write each declared numeric parameter in its owner-declared JSON type.
+    ///
+    /// TCV1 fingerprints distinguish `4` from `4.0`, while hosts disagree on
+    /// how they write a whole double (R jsonlite and JavaScript emit `4`). A
+    /// `double` value therefore becomes a binary64 number and an exactly
+    /// integral `int` value an integer, so request identity follows the
+    /// Methods parameter type rather than the host encoder. Integers are never
+    /// routed through binary64. Other keys and ill-typed values are left for
+    /// [`Self::resolve`] to accept or refuse.
+    pub fn typed_params(
+        &self,
+        values: &BTreeMap<String, serde_json::Value>,
+    ) -> BTreeMap<String, serde_json::Value> {
+        use serde_json::Value;
+        let double = |v: &Value| match v.as_f64() {
+            Some(x) if v.is_number() => Value::from(x),
+            _ => v.clone(),
+        };
+        let int = |v: &Value| match v.as_f64() {
+            Some(x)
+                if !v.is_i64() && !v.is_u64() && x.fract() == 0. && x.abs() <= 2f64.powi(53) =>
+            {
+                Value::from(x as i64)
+            }
+            _ => v.clone(),
+        };
+        let each = |v: &Value, f: &dyn Fn(&Value) -> Value| match v {
+            Value::Array(items) => Value::Array(items.iter().map(f).collect()),
+            _ => v.clone(),
+        };
+        values
+            .iter()
+            .map(|(key, value)| {
+                let typed = match self.param(key).map(|p| p.param_type.as_str()) {
+                    Some("double") => double(value),
+                    Some("int") => int(value),
+                    Some("double_array") => each(value, &double),
+                    Some("int_array") => each(value, &int),
+                    _ => value.clone(),
+                };
+                (key.clone(), typed)
+            })
+            .collect()
+    }
+
     /// Bind defaults for admission without materializing omitted optional values
     /// into the recipe, or converting integer seeds through floating point.
     pub fn resolve(
