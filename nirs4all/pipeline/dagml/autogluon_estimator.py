@@ -185,6 +185,7 @@ class DagMLAutoGluonEstimator(BaseEstimator):
 
     def __setstate__(self, state: dict[str, Any]) -> None:
         directory_bytes = state.pop("_predictor_directory", None)
+        self.task_type = None  # Not saved by nirs4all 1.10 and older.
         self.__dict__.update(state)
         if directory_bytes is not None:
             require_backend("autogluon", feature="AutoGluon archive replay")

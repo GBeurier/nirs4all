@@ -42,7 +42,7 @@ import numpy as np
 
 from nirs4all.data import DatasetConfigs
 from nirs4all.data.dataset import SpectroDataset
-from nirs4all.pipeline.dagml.host_container import N4aSource, open_n4a_source
+from nirs4all.pipeline.dagml.host_container import N4aSource, former_engine_message, open_n4a_source
 from nirs4all.pipeline.dagml.rt import RtError
 from nirs4all.pipeline.engine import resolve_engine
 
@@ -533,8 +533,8 @@ def predict(
         raise RtError(
             "predict",
             "unsupported_capability",
-            ("this legacy .n4a model requires conversion to a portable Core Archive V2" if legacy_archive else "native prediction does not support this non-portable model or workspace chain"),
-            mitigation=("convert the archive explicitly" if legacy_archive else "use a portable Core Archive V2"),
+            (former_engine_message(source) if legacy_archive else "native prediction does not support this non-portable model or workspace chain"),
+            mitigation=("read it with BundleLoader, or run and export the pipeline again" if legacy_archive else "use a portable Core Archive V2"),
             unsupported_capability=("legacy_archive_conversion_required" if legacy_archive else "native_model_replay_unavailable"),
             portable_level="legacy" if legacy_archive else None,
         )

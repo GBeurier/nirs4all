@@ -7,7 +7,10 @@ import hashlib
 import importlib.metadata
 import json
 import platform
+import warnings
 from typing import Any, cast
+
+from packaging.version import Version
 
 from nirs4all.data.multimodal import MultimodalSpectroDataset
 
@@ -574,14 +577,25 @@ def dependency_report(manifest: dict[str, Any]) -> dict[str, Any]:
 
 
 def validate_dependencies(manifest: dict[str, Any]) -> None:
-    """Diagnose incompatible declared host packages before deserializing state."""
+    """Refuse, before loading fitted state, a package that is missing or older than at export.
+
+    A later version reads the archive: ``nirs4all`` packages keep reading earlier exports, and
+    a changed third-party version gives one warning that names it.
+    """
     if manifest.get("multimodal_host") is None:
         return
     report = dependency_report(manifest)
     python = report["python"]
     if not python["minor_matches"]:
         raise ImportError(f"multimodal archive requires Python {python['required']}; current interpreter is {python['installed']}")
+    changed = []
     for package, row in report["packages"].items():
-        if not row["matches"]:
+        if row["matches"]:
+            continue
+        if row["installed"] is None or Version(row["installed"]) < Version(row["required"]):
             reason = "the package is missing" if row["installed"] is None else f"installed version is {row['installed']}"
-            raise ImportError(f"multimodal archive requires {package}=={row['required']}; {reason}")
+            raise ImportError(f"multimodal archive requires {package}>={row['required']}; {reason}")
+        if not package.startswith(("nirs4all", "dag-ml")):
+            changed.append(f"{package} {row['required']} -> {row['installed']}")
+    if changed:
+        warnings.warn(f"This multimodal archive was exported with other package versions: {', '.join(changed)}", UserWarning, stacklevel=3)

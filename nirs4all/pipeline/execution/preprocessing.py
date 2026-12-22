@@ -69,6 +69,11 @@ class PreprocessingReplay:
             start += width
         dataset.add_merged_features(np.hstack(blocks), self.processings[0][0])
 
+    def __setstate__(self, state: dict[str, Any]) -> None:
+        """Read a chain saved by nirs4all 1.6, which had neither feature branches nor target transforms."""
+        self.branches, self.target_transforms = [], []
+        self.__dict__.update(state)
+
     def __getstate__(self) -> dict[str, Any]:
         """Keep materialized routing inputs out of persisted models."""
         return {**vars(self), "routed_features": None}

@@ -364,11 +364,11 @@ def test_multimodal_archive_refuses_incompatibility_before_deserializing(
     assert all(source["shape"][0] is None for source in contract["input_schema"].values())
     assert {"nirs4all", "nirs4all-io", "dag-ml", "dag-ml-data", "numpy", "scikit-learn", "joblib"} <= set(contract["dependencies"])
     if damage == "dependency_version":
-        contract["dependencies"]["numpy"] = "0.0.0-incompatible"
+        contract["dependencies"]["numpy"] = "999.0"
         contract["dependencies"]["zz-missing-nirs4all-fixture"] = "1.0"
         member, payload = BUNDLE_MANIFEST_MEMBER, json.dumps(manifest).encode()
         expected_error: type[Exception] = ImportError
-        message = "requires numpy==0.0.0-incompatible"
+        message = "requires numpy>=999.0"
     else:
         # Reseal only the container inventory; the bundle manifest keeps the original model digest.
         member, payload = artifact_name, artifact + b"corrupted-model-payload"

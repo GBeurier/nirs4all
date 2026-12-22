@@ -631,7 +631,15 @@ class _DagmlNativeFusionModel:
     ) -> None:
         self.members = list(members)
         self.replay = replay
-        self.target_names = list(target_names)
+        self.target_names: list[str] | None = list(target_names)
+
+    def __setstate__(self, state: dict[str, Any]) -> None:
+        """Read a mean fusion saved by nirs4all 1.10 or older: ordered members, with no producer or target names."""
+        if "replay" not in state:
+            members = [{"producer_node": f"member:{index}"} for index in range(len(state["members"]))]
+            state = {"target_names": None, "source_names": None, **state,
+                     "replay": {"producer_node": "fusion", "members": members}}
+        self.__dict__.update(state)
 
     def predict(self, X: Any) -> np.ndarray:
         return self.predict_fused(X, None)
@@ -645,19 +653,22 @@ class _DagmlNativeFusionModel:
 
         inputs = self._member_inputs(X)
         ids = list(sample_ids) if sample_ids is not None else [f"row:{i}" for i in range(len(inputs[0]))]
+        names = self.target_names
         blocks = []
         for member, spec, features in zip(self.members, self.replay["members"], inputs, strict=True):
             values = np.asarray(member.predict_numeric(features), dtype=float)
             if values.ndim == 1:
                 values = values[:, None]
-            if values.shape != (len(ids), len(self.target_names)):
+            if names is None:
+                names = [f"y{index}" for index in range(values.shape[1])]
+            if values.shape != (len(ids), len(names)):
                 raise ValueError("Mean fusion member predictions do not match the sample and target axes")
             blocks.append({
                 "producer_node": spec["producer_node"], "partition": "final", "fold_id": None,
-                "sample_ids": ids, "values": values.tolist(), "target_names": self.target_names,
+                "sample_ids": ids, "values": values.tolist(), "target_names": names,
             })
         reduced = dag_ml.reduce_predictions_across_branches(blocks, self.replay["producer_node"])
-        if reduced["sample_ids"] != ids or reduced["target_names"] != self.target_names:
+        if reduced["sample_ids"] != ids or reduced["target_names"] != names:
             raise ValueError("Mean fusion changed its prediction axes")
         return np.asarray(reduced["values"], dtype=float)
 
@@ -1144,6 +1155,12 @@ class _DagmlNativeStackingModel:
             self.multimodal_input_schema = copy.deepcopy(closure["input_schema"])
             self.late_partial_refit_contract = copy.deepcopy(closure)
 
+    def __setstate__(self, state: dict[str, Any]) -> None:
+        """Read a stack saved by nirs4all 1.10 or older, whose probability columns were flags."""
+        if "projection_columns" not in state:
+            state = _current_stacking_state(state)
+        self.__dict__.update(state)
+
     def _meta_features(self, X: Any, *, source_masks: dict[str, np.ndarray] | None = None) -> np.ndarray:
         from nirs4all.pipeline.dagml.multimodal_contracts import stacking_source_presence_contract, validate_late_partial_stack
         from nirs4all.pipeline.dagml.source_missing import append_source_presence, predict_present_rows
@@ -1252,6 +1269,46 @@ class _DagmlNativeStackingModel:
             raise ValueError("late partial prediction changed its full class vocabulary")
         # Each consumer projects the complete block according to its own fitted layout.
         return probabilities
+
+
+def _current_stacking_state(state: Mapping[str, Any]) -> dict[str, Any]:
+    """Give the explicit class columns that a stack of nirs4all 1.10 or older read through flags.
+
+    A selected probability source, or a preceding stack read as probabilities, gave one column: class 1 of
+    two classes, else class 0. A reduction group could ask for all the probabilities of its members.
+    """
+    state = dict(state)
+    members = list(state["base_members"])
+    probability = list(state.get("probability_sources", (state.pop("probability_base", False),) * len(members)))
+    state.pop("probability_base", None)
+    selected = list(state.pop("selected_probability_sources", (False,) * len(members)))
+
+    def class_count(member: Any) -> int:
+        while not isinstance(member, _DagmlExportedModel):
+            member = next(iter(member.folds.values())) if isinstance(member, _DagmlFoldStackingModel) else member.meta_member
+        return len(member.estimator.classes_)
+
+    columns: list[int | None] = [
+        (1 if class_count(member) == 2 else 0) if reads and (one or not isinstance(member, _DagmlExportedModel)) else None
+        for member, reads, one in zip(members, probability, selected, strict=True)
+    ]
+    groups = state.get("reduction_groups")
+    if groups is not None:
+        converted = []
+        for group in groups:
+            positions = []
+            for index in group["members"]:
+                position = index
+                if group.get("proba") and not probability[index]:
+                    # The same member may also feed another group with its labels.
+                    members.append(members[index])
+                    probability.append(True)
+                    columns.append(None)
+                    position = len(members) - 1
+                positions.append(position)
+            converted.append({**group, "members": positions, "column": columns[positions[0]]})
+        state["reduction_groups"] = converted
+    return {**state, "base_members": members, "probability_sources": tuple(probability), "projection_columns": tuple(columns)}
 
 
 class _DagmlFoldStackingModel:

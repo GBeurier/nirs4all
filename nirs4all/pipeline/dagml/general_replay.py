@@ -255,7 +255,7 @@ def predict_captured_artifact(
                     bound_views.record_model_call("predict", name, "predict", ids, values)
                 prediction = estimator.predict(x)
         elif isinstance(estimator, _DagmlNativeFusionModel):
-            if names != estimator.target_names:
+            if estimator.target_names not in (None, names):
                 raise ValueError("Mean fusion prediction target names differ from the captured outputs")
             prediction = estimator.predict_fused(x, ids)
         elif callable(metadata_predict) and metadata_by_id is not None:

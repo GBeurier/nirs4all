@@ -239,6 +239,10 @@ class DagMLFrameworkEstimator(BaseEstimator):
 
     def __setstate__(self, state: dict[str, Any]) -> None:
         model_bytes = state.pop("_jax_model_bytes", None)
+        # nirs4all 1.10 and older saved neither the declared template nor the class axis.
+        self.template = None
+        if state.get("num_classes") and state.get("task_type") in {"binary_classification", "multiclass_classification"}:
+            self.classes_ = np.arange(state["num_classes"])
         self.__dict__.update(state)
         if model_bytes is not None:
             import cloudpickle

@@ -475,7 +475,11 @@ def predict_torch_task(task: dict[str, Any], resolver: Any, node_lookup: Any, st
         else:
             features = resolver.resolve_source_block(ids, index, include_augmented=False)["values"]
     else:
-        specs = _stacking_specs(task, "predict")
+        if "stacking_features" in node["metadata"]:
+            specs = _stacking_specs(task, "predict")
+        else:  # Exported by nirs4all 1.10 or older: only the signed source order is in the package.
+            specs = [task["prediction_inputs"][f"{source}.oof:predict"] for source in node["metadata"]["prediction_source_order"]]
+            _require(all(spec["sample_ids"] == specs[0]["sample_ids"] for spec in specs), "prediction sources cover different rows")
         _require([s["producer_node"] for s in specs] == node["metadata"]["prediction_source_order"],
                  "prediction source order differs from the signed topology")
         ids, features = _meta_feature_matrix(specs, node["id"])

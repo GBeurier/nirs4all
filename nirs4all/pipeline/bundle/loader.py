@@ -417,7 +417,7 @@ class BundleArtifactProvider(ArtifactProvider):
             return artifact
 
         except Exception as error:
-            raise BundleArtifactLoadError(f"Cannot load indexed bundle artifact {key!r} ({filename!r})") from error
+            raise BundleArtifactLoadError(f"Cannot load indexed bundle artifact {key!r} ({filename!r}): {error}") from error
 
     def get_fold_weights(self) -> dict[int, float]:
         """Get fold weights for CV ensemble.

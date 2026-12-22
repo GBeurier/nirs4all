@@ -535,7 +535,8 @@ def load_host_joblib(container: HostContainer, member: str, scratch: Path) -> An
 
     Raises:
         ValueError: Not a host container, the member is not a host joblib artifact,
-            ``scratch`` is not a directory, or Core refuses the member bytes.
+            ``scratch`` is not a directory, Core refuses the member bytes, or the model
+            holds a nirs4all class of the exporting version that no longer exists.
     """
     if not container.is_host:
         raise ValueError("joblib members are loaded only from host containers")
@@ -551,6 +552,16 @@ def load_host_joblib(container: HostContainer, member: str, scratch: Path) -> An
     container.extract(member, private)
     try:
         return joblib.load(private)
+    except (AttributeError, ImportError) as error:
+        if not (str(getattr(error, "name", None) or "").startswith("nirs4all") or "<module 'nirs4all" in str(error)):
+            raise
+        from nirs4all import __version__
+
+        saved_by = (container.bundle_manifest or {}).get("nirs4all_version") or "of an unknown version"
+        raise ValueError(
+            f"This archive was exported by nirs4all {saved_by} and holds an operator that nirs4all {__version__} no longer has ({error}). "
+            f"Predict with nirs4all {saved_by}, or run and export the pipeline again."
+        ) from error
     finally:
         private.unlink(missing_ok=True)
 
@@ -611,6 +622,17 @@ class N4aSource:
 
     def __exit__(self, *exc: object) -> None:
         self.close()
+
+
+def former_engine_message(source: N4aSource | None) -> str:
+    """Say who exported a host archive without a DAG model, and which reader accepts it."""
+    manifest = source.container.bundle_manifest if source is not None and source.kind == "host" and source.container is not None else None
+    version = (manifest or {}).get("nirs4all_version")
+    exporter = f"nirs4all {version}" if version else f"an older nirs4all that did not record its version ({(manifest or {}).get('exported_at', 'no date')})"
+    return (
+        f"this legacy .n4a model requires conversion: {exporter} exported it without a DAG model. "
+        "nirs4all.pipeline.bundle.BundleLoader(path).predict(X) still reads it; for every other use, run and export the pipeline again"
+    )
 
 
 def declares_native_package(manifest: Mapping[str, Any]) -> bool:
