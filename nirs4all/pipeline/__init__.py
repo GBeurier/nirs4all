@@ -10,7 +10,7 @@ Phase 5 Additions:
     - MinimalArtifactProvider: Provides artifacts from MinimalPipeline
 
 Phase 6 Additions:
-    - BundleGenerator: Creates standalone prediction bundles (.n4a, .n4a.py)
+    - BundleGenerator: Creates standalone prediction bundles (.n4a)
     - BundleLoader: Loads and predicts from exported bundles
     - BundleFormat: Enumeration of supported bundle formats
     - BundleMetadata: Bundle metadata structure

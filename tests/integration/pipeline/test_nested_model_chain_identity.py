@@ -95,15 +95,6 @@ def test_by_source_fitted_chains_keep_source_prefixes_and_sample_identity(tmp_pa
             dictionary_archive = BundleGenerator(workspace, store=store).export(selected, tmp_path / f"source-{branch}-dict.n4a")
             weighted_archive = BundleGenerator(workspace, store=store).export(
                 {**selected, "fold_weights": {0: 1., 1: 3.}}, tmp_path / f"source-{branch}-weighted.n4a")
-            script = tmp_path / f"source-{branch}.n4a.py"
-            script.write_bytes(b"previous valid script")
-            for export in (
-                lambda: store.export_chain(chain["chain_id"], script, format="n4a.py"),
-                lambda: BundleGenerator(workspace, store=store).export(selected, script, format="n4a.py"),
-            ):
-                with pytest.raises(NotImplementedError, match="scripts do not support branching"):
-                    export()
-                assert script.read_bytes() == b"previous valid script"
             inputs = tmp_path / f"source-{branch}.npz"
             np.savez(inputs, raw_x=sources[branch], expected=expected_all, branch=branch)
             weighted_inputs = tmp_path / f"source-{branch}-weighted.npz"

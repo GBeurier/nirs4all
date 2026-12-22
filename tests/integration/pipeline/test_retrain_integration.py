@@ -298,36 +298,6 @@ class TestExportBundleIntegration:
             assert 'manifest.json' in names
             assert 'pipeline.json' in names
 
-    def test_export_n4a_py_script(self, trained_model_for_export, tmp_path):
-        """Test exporting to portable Python script."""
-        runner = trained_model_for_export["runner"]
-        best_pred = trained_model_for_export["best_prediction"]
-
-        script_path = tmp_path / "model.n4a.py"
-
-        result_path = runner.export(
-            source=best_pred,
-            output_path=script_path,
-            format='n4a.py'
-        )
-
-        # Verify script was created
-        assert result_path.exists()
-        assert str(result_path).endswith('.n4a.py')
-        assert result_path.stat().st_size > 0
-
-        # Verify it's valid Python (can be compiled)
-        with open(result_path) as f:
-            content = f.read()
-
-        # Should compile without syntax errors
-        compile(content, str(result_path), 'exec')
-
-        # Verify expected content
-        assert 'ARTIFACTS' in content
-        assert 'def predict(' in content
-        assert 'joblib' in content
-
     def test_predict_from_bundle(self, trained_model_for_export, tmp_path):
         """Test predicting from exported bundle."""
         runner = trained_model_for_export["runner"]

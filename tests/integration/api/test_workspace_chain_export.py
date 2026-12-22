@@ -59,7 +59,7 @@ def test_chain_export_copies_exact_retained_archive_and_refuses_stale_or_corrupt
                 store.export_chain("missing.chain", invalid)
             with pytest.raises(ValueError, match="no retained Python host REFIT"):
                 store.export_chain(score_only, invalid)
-            with pytest.raises(NotImplementedError, match="n4a archives"):
+            with pytest.raises(ValueError, match=r"exported as \.n4a archives"):
                 store.export_chain(chain_id, invalid, format="n4a.py")
             assert not invalid.parent.exists()
         assert target.read_bytes() == original

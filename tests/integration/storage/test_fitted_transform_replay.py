@@ -1,6 +1,5 @@
 """Cross-check fitted preprocessing and target restoration on every chain reader."""
 
-import runpy
 from pathlib import Path
 from typing import Any
 
@@ -31,14 +30,11 @@ def _replay(tmp_path: Path, route: str, X: np.ndarray, transforms: list[Any], ta
         chain = store.save_chain(pipeline, steps, idx, "Ridge", "", "per_fold", {"fold_final": fitted}, shared)
         if route == "store":
             return np.asarray(store.replay_chain(chain, X))
-        path = store.export_chain(chain, tmp_path / f"model.{route}", format=route)
-        if route == "n4a":
-            with BundleLoader(path) as loader:
-                return np.asarray(loader.predict(X))
-        return np.asarray(runpy.run_path(str(path))["predict"](X))
+        with BundleLoader(store.export_chain(chain, tmp_path / "model.n4a")) as loader:
+            return np.asarray(loader.predict(X))
 
 
-@pytest.mark.parametrize("route", ["store", "n4a", "n4a.py"])
+@pytest.mark.parametrize("route", ["store", "n4a"])
 @pytest.mark.parametrize("target", [False, True])
 def test_prediction_refuses_non_replayable_artifact(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, route: str, target: bool) -> None:
     X = np.arange(16.0).reshape(8, 2)
@@ -52,7 +48,7 @@ def test_prediction_refuses_non_replayable_artifact(tmp_path: Path, monkeypatch:
         _replay(tmp_path, route, X[::-1], [transformer], target, model)
 
 
-@pytest.mark.parametrize("route", ["store", "n4a", "n4a.py"])
+@pytest.mark.parametrize("route", ["store", "n4a"])
 def test_prediction_inverts_all_target_stages_in_reverse_order(tmp_path: Path, route: str) -> None:
     X = np.arange(16.0).reshape(8, 2)
     y = (30 + X[:, 0] ** 2).reshape(-1, 1)

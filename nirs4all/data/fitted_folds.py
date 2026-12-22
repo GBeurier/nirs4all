@@ -1,8 +1,4 @@
-"""Replay fitted host transforms and combine fold predictions in SDK readers and standalone exports.
-
-This module also ships verbatim in generated scripts. Use only NumPy and
-the standard library, without SDK imports.
-"""
+"""Replay fitted host transforms and combine fold predictions in SDK readers."""
 
 from collections.abc import Callable
 from typing import Any

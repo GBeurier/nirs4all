@@ -66,25 +66,18 @@ def test_final_meta_refit_artifact_survives_close_and_incomplete_export_refuses(
         source = test_rows[0] if test_rows else selected[0]
         artifact_id = source["model_artifact_id"]
         chain_id = source["chain_id"]
-        for fmt in ("n4a", "n4a.py"):
-            for existing in (False, True):
-                output = tmp_path / f"selected-{existing}.{fmt}"
-                if existing:
-                    output.write_bytes(b"previous valid destination")
-                if shape == "merged" and fmt == "n4a":
-                    result.export(output, source=source, format=fmt)
-                    with BundleLoader(output) as loader:
-                        np.testing.assert_allclose(loader.predict(xt), expected, rtol=1e-6, atol=1e-6)
-                    result.export(output, chain_id=chain_id, format=fmt)
+        for existing in (False, True):
+            output = tmp_path / f"selected-{existing}.n4a"
+            if existing:
+                output.write_bytes(b"previous valid destination")
+            for selector in ({"source": source}, {"chain_id": chain_id}):
+                if shape == "merged":
+                    result.export(output, **selector)
                     with BundleLoader(output) as loader:
                         np.testing.assert_allclose(loader.predict(xt), expected, rtol=1e-6, atol=1e-6)
                     continue
-                refusal = "export as n4a bundles" if shape == "merged" else "raw-input dependency closure was not captured"
-                with pytest.raises(NotImplementedError, match=refusal):
-                    result.export(output, source=source, format=fmt)
-                assert output.read_bytes() == b"previous valid destination" if existing else not output.exists()
-                with pytest.raises(NotImplementedError, match=refusal):
-                    result.export(output, chain_id=chain_id, format=fmt)
+                with pytest.raises(NotImplementedError, match="raw-input dependency closure was not captured"):
+                    result.export(output, **selector)
                 assert output.read_bytes() == b"previous valid destination" if existing else not output.exists()
 
     # The genuine final fitted model must remain persisted after normal cleanup,
@@ -97,16 +90,15 @@ def test_final_meta_refit_artifact_survives_close_and_incomplete_export_refuses(
         np.testing.assert_allclose(fitted.predict(heldout_features), expected, rtol=1e-6, atol=1e-6)
         chain = store.get_chain(chain_id)
         assert chain is not None and chain["fold_artifacts"]["fold_final"] == artifact_id
-        for fmt in ("n4a", "n4a.py"):
-            if shape == "merged" and fmt == "n4a":
-                archive = BundleGenerator(workspace, store=store).export_from_chain(chain_id, tmp_path / f"chain.{fmt}", fmt=fmt)
-                with BundleLoader(archive) as loader:
-                    np.testing.assert_allclose(loader.predict(xt), expected, rtol=1e-6, atol=1e-6)
-                continue
-            refusal = "export as n4a bundles" if shape == "merged" else "raw-input dependency closure was not captured"
-            with pytest.raises(NotImplementedError, match=refusal):
-                BundleGenerator(workspace, store=store).export_from_chain(chain_id, tmp_path / f"chain.{fmt}", fmt=fmt)
-            assert not (tmp_path / f"chain.{fmt}").exists()
+        destination = tmp_path / "chain.n4a"
+        if shape == "merged":
+            archive = BundleGenerator(workspace, store=store).export_from_chain(chain_id, destination)
+            with BundleLoader(archive) as loader:
+                np.testing.assert_allclose(loader.predict(xt), expected, rtol=1e-6, atol=1e-6)
+        else:
+            with pytest.raises(NotImplementedError, match="raw-input dependency closure was not captured"):
+                BundleGenerator(workspace, store=store).export_from_chain(chain_id, destination)
+            assert not destination.exists()
         artifact_path = store.get_artifact_path(artifact_id)
         digest = hashlib.sha256(artifact_path.read_bytes()).hexdigest()
     finally:
@@ -135,17 +127,16 @@ finally:
     assert cold.returncode == 0, cold.stdout + cold.stderr
 
 
-@pytest.mark.parametrize("fmt", ["n4a", "n4a.py"])
-def test_exact_selected_artifact_missing_rejects_before_export_write(tmp_path, fmt):
+def test_exact_selected_artifact_missing_rejects_before_export_write(tmp_path):
     model = Ridge().fit(np.eye(4), np.arange(4.))
     resolved = ResolvedPrediction(model_step_index=3, target_model={"model_artifact_id": "actual-meta"},
                                   artifact_provider=MapArtifactProvider({2: [("earlier-base", model)], 3: [("wrong-model", model)]}))
     generator = BundleGenerator(tmp_path)
-    destination = tmp_path / f"previous.{fmt}"
+    destination = tmp_path / "previous.n4a"
     destination.write_bytes(b"unchanged")
     with patch.object(generator.resolver, "resolve", return_value=resolved):
         with pytest.raises(ValueError, match="target artifact 'actual-meta' is unavailable"):
-            generator.export({"model_artifact_id": "actual-meta"}, destination, format=fmt)
+            generator.export({"model_artifact_id": "actual-meta"}, destination)
     assert destination.read_bytes() == b"unchanged"
 
 
@@ -164,26 +155,15 @@ def test_plain_base_cv_and_refit_exports_remain_replayable(tmp_path):
                           refit=refit, workspace_path=tmp_path / f"base-{refit}", save_charts=False, verbose=0) as result:
             rows = result.predictions.filter_predictions(partition="test", load_arrays=True)
             source = next(row for row in rows if str(row["fold_id"]) == ("final" if refit else "avg"))
-            for fmt in ("n4a", "n4a.py"):
-                archive = result.export(tmp_path / f"base-{refit}.{fmt}", source=source, format=fmt)
-                if fmt == "n4a":
-                    names = _declared_names(archive)
-                    assert names[:2] == [BUNDLE_MANIFEST_MEMBER, "pipeline.json"] and "manifest.json" not in names
-                    assert any(name.startswith("artifacts/") and name.endswith(".joblib") for name in names)
-                    np.testing.assert_allclose(BundleLoader(archive).predict(xt).ravel(), expected, rtol=1e-6, atol=1e-6)
-                else:
-                    namespace = {}
-                    exec(compile(archive.read_text(), str(archive), "exec"), namespace)
-                    np.testing.assert_allclose(namespace["predict"](xt).ravel(), expected, rtol=1e-6, atol=1e-6)
-                chain_archive = result.export(tmp_path / f"base-chain-{refit}.{fmt}", chain_id=source["chain_id"], format=fmt)
-                if fmt == "n4a":
-                    chain_names = _declared_names(chain_archive)
-                    assert chain_names[:3] == [BUNDLE_MANIFEST_MEMBER, "pipeline.json", "chain.json"]
-                    np.testing.assert_allclose(BundleLoader(chain_archive).predict(xt).ravel(), expected, rtol=1e-6, atol=1e-6)
-                else:
-                    namespace = {}
-                    exec(compile(chain_archive.read_text(), str(chain_archive), "exec"), namespace)
-                    np.testing.assert_allclose(namespace["predict"](xt).ravel(), expected, rtol=1e-6, atol=1e-6)
+            archive = result.export(tmp_path / f"base-{refit}.n4a", source=source)
+            names = _declared_names(archive)
+            assert names[:2] == [BUNDLE_MANIFEST_MEMBER, "pipeline.json"] and "manifest.json" not in names
+            assert any(name.startswith("artifacts/") and name.endswith(".joblib") for name in names)
+            np.testing.assert_allclose(BundleLoader(archive).predict(xt).ravel(), expected, rtol=1e-6, atol=1e-6)
+            chain_archive = result.export(tmp_path / f"base-chain-{refit}.n4a", chain_id=source["chain_id"])
+            chain_names = _declared_names(chain_archive)
+            assert chain_names[:3] == [BUNDLE_MANIFEST_MEMBER, "pipeline.json", "chain.json"]
+            np.testing.assert_allclose(BundleLoader(chain_archive).predict(xt).ravel(), expected, rtol=1e-6, atol=1e-6)
 
 
 def test_cv_meta_equal_raw_width_refuses_incomplete_export_and_replay(tmp_path):
@@ -208,14 +188,11 @@ def test_cv_meta_equal_raw_width_refuses_incomplete_export_and_replay(tmp_path):
         chain_id = selected["chain_id"]
         store = WorkspaceStore(workspace)
         resolver = PredictionResolver(workspace, store=store)
-        for fmt in ("n4a", "n4a.py"):
-            output = tmp_path / f"selected.{fmt}"
-            output.write_bytes(b"previous valid destination")
+        output = tmp_path / "selected.n4a"
+        output.write_bytes(b"previous valid destination")
+        for selector in ({"source": selected}, {"chain_id": chain_id}):
             with pytest.raises(NotImplementedError, match="raw-input dependency closure was not captured"):
-                result.export(output, source=selected, format=fmt)
-            assert output.read_bytes() == b"previous valid destination"
-            with pytest.raises(NotImplementedError, match="raw-input dependency closure was not captured"):
-                result.export(output, chain_id=chain_id, format=fmt)
+                result.export(output, **selector)
             assert output.read_bytes() == b"previous valid destination"
         with pytest.raises(NotImplementedError, match="raw-input dependency closure was not captured"):
             resolver.resolve(selected)

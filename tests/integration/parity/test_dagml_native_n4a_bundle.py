@@ -21,9 +21,7 @@ critically — proves it is NOT a legacy refit under another name:
   REFIT models, without invoking the bridge.
 * (7) a branch/stacking run WITH a native replay manifest → exports a native multi-artifact bundle that
   rebuilds base-prediction meta-features from raw X and never invokes the bridge.
-* (8) ``format="n4a.py"`` (portable script) on a native single-artifact run → refuses with a stable RtError
-  and does not call the legacy engine (the native writer produces the ZIP bundle only; never a silent
-  ZIP-under-``.n4a.py``).
+* (8) a format other than ``n4a`` → refuses with a stable RtError that names ``.n4a``, and writes nothing.
 """
 
 from __future__ import annotations
@@ -109,18 +107,6 @@ def _poison_legacy_run(monkeypatch: pytest.MonkeyPatch) -> None:
         raise AssertionError("default dag-ml .n4a export must not invoke engine='legacy'")
 
     monkeypatch.setattr(run_module, "run", _boom)
-
-
-def _assert_export_refusal(excinfo: pytest.ExceptionInfo[RtError]) -> None:
-    error = excinfo.value
-    assert isinstance(error, RtError)
-    payload = error.to_dict()
-    assert payload["verb"] == "export"
-    assert payload["cause"] == "unsupported_capability"
-    assert payload["unsupported_capability"] == "dagml_native_export"
-    assert "does not rerun the pipeline with engine='legacy'" in payload["message"]
-    assert "nirs4all-tools" in payload["mitigation"]
-    assert "compatibility='legacy-refit'" in payload["mitigation"]
 
 
 # ---------------------------------------------------------------------------
@@ -441,23 +427,19 @@ def test_branch_stacking_n4a_export_never_refits_on_legacy(tmp_path: Path, monke
 
 
 # ---------------------------------------------------------------------------
-# (8) n4a.py portable-script format → stable refusal, no legacy refit.
+# (8) other formats → stable refusal that names .n4a, nothing written.
 # ---------------------------------------------------------------------------
 
 
 @pytest.mark.skipif(not _DAGML_CLI.exists(), reason=f"dag-ml-cli binary not built at {_DAGML_CLI}")
-def test_n4a_py_format_refuses_without_legacy_refit(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """``export(format="n4a.py")`` on a native single-artifact run does NOT take the ZIP-only native path — it
-    refuses by default and does not invoke the legacy bridge."""
+def test_other_formats_are_refused_and_name_the_archive_format(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     pipeline = [SNV(), KFold(n_splits=_N_SPLITS, shuffle=True, random_state=42), {"model": PLSRegression(n_components=5)}]
     result = _run_native(tmp_path, pipeline, random_state=42)
-    # Sanity: with the DEFAULT (n4a) format the native path WOULD fire (exactly one loadable artifact).
-    assert result._dagml_results_dir is not None and len(result._dagml_refit_artifacts) == 1  # noqa: SLF001
-
     _poison_legacy_run(monkeypatch)
-    out = tmp_path / "model_portable.n4a.py"
-    with pytest.raises(RtError) as excinfo:
-        result.export(out, format="n4a.py")
-    _assert_export_refusal(excinfo)
-    assert not out.exists()
-    assert not hasattr(result, "_dagml_legacy_result")
+    out = tmp_path / "model.py"
+    out.write_bytes(b"previous file")
+    for selector in ({}, {"chain_id": "any"}):
+        with pytest.raises(RtError, match=r"exported as \.n4a archives") as excinfo:
+            result.export(out, format="n4a.py", **selector)
+        assert (excinfo.value.verb, excinfo.value.cause) == ("export", "unsupported_capability")
+    assert out.read_bytes() == b"previous file"

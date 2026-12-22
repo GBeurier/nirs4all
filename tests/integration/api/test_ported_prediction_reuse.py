@@ -155,13 +155,3 @@ def test_only_the_refit_of_a_model_can_be_replayed(cohort: dict[str, np.ndarray]
         if str(row["fold_id"]) in ("0", "1"):
             with pytest.raises(ValueError, match="no retained workspace REFIT"):
                 replay(row)
-
-
-@pytest.mark.xfail(raises=RtError, strict=True, reason="the portable Python script export has no native route")
-def test_portable_script_predicts_like_the_model(cohort: dict[str, np.ndarray], tmp_path: Path) -> None:
-    with nirs4all.run([MinMaxScaler(), PLSRegression(5)], (cohort["x"], cohort["y"], {"train": TRAIN}), engine="dag-ml",
-                      workspace_path=tmp_path / "workspace", save_charts=False, verbose=0) as result:
-        script = result.export(tmp_path / "model.n4a.py", format="n4a.py")
-    scope: dict[str, Any] = {"__name__": "portable_model"}
-    exec(compile(Path(script).read_text(), str(script), "exec"), scope)
-    np.testing.assert_allclose(np.ravel(scope["predict"](cohort["unseen"])), np.ravel(_fit("plain", cohort["x"][:TRAIN], cohort["y"][:TRAIN]).predict(cohort["unseen"])), rtol=5e-6)

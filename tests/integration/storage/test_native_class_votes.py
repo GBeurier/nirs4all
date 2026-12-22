@@ -122,13 +122,6 @@ def test_standalone_replays_single_fitted_model(tmp_path: Path, with_cv: bool) -
                 np.testing.assert_array_equal(np.asarray(reopened["y_pred"]).ravel(), decisions)
         with patch.object(LinearSVC, "fit", side_effect=AssertionError("export refitted classifier")):
             archive = trained.export(tmp_path / "model.n4a", chain_id=chain_id)
-            script = tmp_path / "model.n4a.py"
-            with pytest.raises(RtError, match="no replayable native .n4a bundle artifacts") as refused:
-                trained.export(script, format="n4a.py")
-            assert (refused.value.verb, refused.value.cause) == ("export", "unsupported_capability")
-            with pytest.raises(NotImplementedError, match="REFITs export as n4a archives"):
-                trained.export(script, format="n4a.py", chain_id=chain_id)
-            assert not script.exists()
     data = {"X": x_test, "sample_ids": ids}
     with patch.object(LinearSVC, "fit", side_effect=AssertionError("cold replay refitted classifier")):
         with patch("joblib.load", side_effect=AssertionError("untrusted replay hydrated state")), pytest.raises(ValueError, match="trust_host_state"):

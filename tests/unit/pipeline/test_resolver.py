@@ -148,7 +148,6 @@ class TestPredictionResolver:
         """Test detecting bundle source."""
         assert resolver._detect_source_type("model.n4a") == SourceType.BUNDLE
         assert resolver._detect_source_type("/path/to/model.n4a") == SourceType.BUNDLE
-        assert resolver._detect_source_type("model.n4a.py") == SourceType.BUNDLE
 
     def test_detect_source_type_trace_id(self, resolver):
         """Test detecting trace ID source."""

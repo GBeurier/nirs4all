@@ -276,69 +276,6 @@ def test_list_runs_matches_exact_dataset_name(published_literal_datasets, query)
         assert [row["run_id"] for row in rows.to_dicts()] == ([expected[query]] if query in expected else [])
 
 
-@pytest.mark.parametrize("final", [False, True])
-@pytest.mark.parametrize("route", ["store", "generator", "resolver"])
-def test_portable_scripts_embed_and_replay_store_models(store, tmp_path, final, route):
-    ids = _hierarchy(store, final=final)
-    path = tmp_path / "model.n4a.py"
-    generator = BundleGenerator(store.workspace_path, store=store)
-    if route == "store":
-        path = store.export_chain(ids["chain_id"], path, format="n4a.py")
-    elif route == "generator":
-        path = generator.export_from_chain(ids["chain_id"], path, fmt="n4a.py")
-    else:
-        prediction = store.query_predictions().to_dicts()[0]
-        prediction["pipeline_uid"] = ids["pipeline_id"]
-        path = generator.export(prediction, path, format="n4a.py")
-    assert not zipfile.is_zipfile(path)
-    script = runpy.run_path(str(path))
-    np.testing.assert_allclose(script["predict"](ids["X"]), store.replay_chain(ids["chain_id"], ids["X"]))
-
-
-@pytest.mark.parametrize("final", [False, True])
-def test_resolver_script_preserves_uuid_fold_membership_and_final_priority(store, tmp_path, final):
-    ids = _hierarchy(store)
-    scaler = store.load_artifact(ids["shared_id"])
-    model = LinearRegression().fit(scaler.transform(ids["X"]), np.arange(8) ** 2 + 10)
-    other_id = store.save_artifact(model, "LinearRegression", "model", "joblib")
-    fold = "fold_final" if final else "fold_1"
-    store._ensure_open().execute("UPDATE chains SET fold_artifacts = ? WHERE chain_id = ?", [json.dumps({"fold_0": ids["model_id"], fold: other_id}), ids["chain_id"]])
-    prediction = store.query_predictions().to_dicts()[0]
-    prediction["pipeline_uid"] = ids["pipeline_id"]
-    path = BundleGenerator(store.workspace_path, store=store).export(prediction, tmp_path / "folds.n4a.py", format="n4a.py")
-    script = runpy.run_path(str(path))
-    np.testing.assert_allclose(script["predict"](ids["X"]), store.replay_chain(ids["chain_id"], ids["X"]))
-
-
-@pytest.mark.parametrize("route", ["store", "resolver"])
-def test_portable_multisource_script_uses_source_metadata(store, tmp_path, route):
-    ids = _hierarchy(store)
-    X = ids["X"]
-    second_X = X * 3 + np.array([1, 5, 13])
-    scaler1 = store.load_artifact(ids["shared_id"])
-    scaler2 = StandardScaler().fit(second_X)
-    scaler2_id = store.save_artifact(scaler2, "StandardScaler", "transformer", "joblib")
-    features = np.hstack([scaler1.transform(X), scaler2.transform(second_X)])
-    model = LinearRegression().fit(features, np.arange(8) ** 2)
-    model_id = store.save_artifact(model, "LinearRegression", "model", "joblib")
-    conn = store._ensure_open()
-    conn.execute("UPDATE chains SET fold_artifacts = ?, shared_artifacts = ? WHERE chain_id = ?", [
-        json.dumps({"fold_0": model_id}), json.dumps({"1": [ids["shared_id"], scaler2_id], "_source_map": {"1": {"0": [ids["shared_id"]], "1": [scaler2_id]}}}), ids["chain_id"],
-    ])
-    generator = BundleGenerator(store.workspace_path, store=store)
-    path = tmp_path / "sources.n4a.py"
-    if route == "store":
-        generator.export_from_chain(ids["chain_id"], path, fmt="n4a.py")
-    else:
-        prediction = store.query_predictions().to_dicts()[0]
-        prediction["pipeline_uid"] = ids["pipeline_id"]
-        generator.export(prediction, path, format="n4a.py")
-    script = runpy.run_path(str(path))
-    np.testing.assert_allclose(script["predict"]([X, second_X]), model.predict(features))
-    with pytest.raises(ValueError, match="list of source arrays"):
-        script["predict"](features)
-
-
 def test_store_reexport_failure_preserves_previous_bundle(store, tmp_path):
     ids = _hierarchy(store)
     path = store.export_chain(ids["chain_id"], tmp_path / "model.n4a")

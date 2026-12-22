@@ -142,11 +142,6 @@ class TestBundleFormat:
         assert str(BundleFormat.N4A) == "n4a"
         assert BundleFormat.N4A.value == "n4a"
 
-    def test_n4a_py_format(self):
-        """Test .n4a.py format enum."""
-        assert str(BundleFormat.N4A_PY) == "n4a.py"
-        assert BundleFormat.N4A_PY.value == "n4a.py"
-
 class TestBundleGenerator:
     """Tests for BundleGenerator class."""
 

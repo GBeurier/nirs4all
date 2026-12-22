@@ -313,15 +313,6 @@ def test_by_source_auto_exports_each_explicit_fitted_model_cold(tmp_path, with_p
             inputs = tmp_path / f"source_{branch}.npz"
             np.savez(inputs, raw_x=test_sources[branch], expected=expected)
             cases.append((archive, inputs))
-        for name, options in [("default", {}), *((
-            f"source_{row['branch_id']}", {"source": row}
-        ) for row in final_rows)]:
-            destination = tmp_path / f"{name}.n4a.py"
-            destination.write_bytes(b"previous valid portable script")
-            with pytest.raises(RtError, match="unsupported_capability") as refused:
-                result.export(destination, format="n4a.py", **options)
-            assert refused.value.verb == "export"
-            assert destination.read_bytes() == b"previous valid portable script"
 
     probe = r'''
 import pathlib, sys

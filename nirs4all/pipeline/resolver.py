@@ -452,7 +452,7 @@ class PredictionResolver:
                 return SourceType.ARTIFACT_ID
 
             # Bundle file (.n4a extension)
-            if source_str.endswith(".n4a") or source_str.endswith(".n4a.py"):
+            if source_str.endswith(".n4a"):
                 return SourceType.BUNDLE
 
             # Model file (direct model binary)

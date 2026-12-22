@@ -110,17 +110,12 @@ class TestRunResultLifecycle:
             with pytest.raises(ValueError, match="does not belong to this result"):
                 result.export(output, chain_id="foreign")
             assert not opened and not output.exists()
-            with pytest.raises(NotImplementedError, match="n4a archives"):
-                result.export(output, format="n4a.py", chain_id=chain)
-            assert len(opened) == 1
-            _assert_closed(opened[0])
-            assert not output.exists()
             result.close()
             assert result.artifacts_path == native_project
             assert result.export(output, chain_id=chain) == output
             assert output.read_bytes() == source.read_bytes()
-            assert len(opened) == 2 and opened[1] is not opened[0]
-            _assert_closed(opened[1])
+            assert len(opened) == 1
+            _assert_closed(opened[0])
             assert _snapshot(native_project) == before
         finally:
             result.close()

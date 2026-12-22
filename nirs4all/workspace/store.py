@@ -595,10 +595,8 @@ class WorkspaceStore:
         This operation does not load fitted state or check its executability in
         the current installation. The existing replay closure stays intact.
         """
-        if format == "n4a.py":
-            raise NotImplementedError("Retained Python host REFITs export as n4a archives")
         if format != "n4a":
-            raise ValueError(f"Unsupported bundle format: {format}")
+            raise ValueError(f"Unsupported bundle format {format!r}. Models are exported as .n4a archives (format='n4a').")
         if relation_replay_manifest is not None:
             raise NotImplementedError("Retained Python host REFIT exports preserve their original replay closure")
         self._validate_chain_export(chain_id)

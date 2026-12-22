@@ -157,17 +157,3 @@ def test_prediction_inverts_all_target_stages_in_reverse_order(published_target_
     np.testing.assert_allclose(restored.y_pred.ravel(), expected, rtol=0, atol=1e-12)
     assert calls == [second_class.__name__, "StandardScaler"]
     assert native_workspace(project, "list", read_only=True, verify_objects=True) == before
-
-
-def test_workspace_refuses_script_export_for_retained_transform(published_target_chain, tmp_path: Path) -> None:
-    project, selected, *_ = published_target_chain
-    script = tmp_path / "model.n4a.py"
-    before = native_workspace(project, "list", read_only=True, verify_objects=True)
-    with (
-        WorkspaceStore.open_readonly(project) as workspace,
-        patch("joblib.load", side_effect=AssertionError("Unavailable export loaded fitted state")),
-        pytest.raises(NotImplementedError, match="export as n4a archives"),
-    ):
-        workspace.export_chain(selected["chain_id"], script, format="n4a.py")
-    assert not script.exists()
-    assert native_workspace(project, "list", read_only=True, verify_objects=True) == before

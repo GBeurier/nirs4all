@@ -2429,14 +2429,14 @@ class RunResult:
         the bundle reproduces the dag-ml run's scored REFIT model/composite exactly.
 
         **dag-ml refusal / compatibility:** without replayable native artifacts, for unsupported native
-        shapes, or for the ``n4a.py`` portable-script format, the default V1 path raises a structured
+        shapes, or for a format other than ``n4a``, the default V1 path raises a structured
         ``RtError``. Independent ``by_source`` outputs
         can instead export one explicitly selected final prediction row with ``source=``.
         For a retained workspace REFIT, ``chain_id`` copies its original verified archive.
 
         Args:
             output_path: Path for the exported bundle file.
-            format: Export format ('n4a' or 'n4a.py').
+            format: Export format. Only 'n4a' is supported.
             source: Final prediction row to export from an independent dag-ml
                 ``by_source`` result. Otherwise, a legacy workspace prediction dict.
             chain_id: Retained chain from this run. Mutually exclusive with ``source``.
@@ -2453,8 +2453,18 @@ class RunResult:
         if compatibility is not None:
             raise ValueError(f"unsupported dag-ml export compatibility {compatibility!r}. Exports cannot retrain a pipeline.")
         if self._is_dagml_engine():
+            if format != "n4a":
+                from nirs4all.pipeline.dagml.rt import RtError
+
+                raise RtError(
+                    "export",
+                    "unsupported_capability",
+                    f"Unsupported export format {str(format)!r}. Models are exported as .n4a archives.",
+                    mitigation="Use format='n4a', then load the archive with nirs4all.predict.",
+                    unsupported_capability=_DAGML_EXPORT_UNSUPPORTED_CAPABILITY,
+                )
             if self._dagml_generated_view_manifest is not None:
-                if source is None and chain_id is None and format == "n4a" and self._dagml_generated_prediction_contract is not None:
+                if source is None and chain_id is None and self._dagml_generated_prediction_contract is not None:
                     native = self._dagml_native_export_bundle(output_path, format)
                     if native is not None:
                         return native
@@ -2492,7 +2502,7 @@ class RunResult:
                     "export", "the selected source has no replayable native REFIT artifact",
                 )
             retained = self._live_workspace_refit
-            if source is None and chain_id is None and retained is not None and format == "n4a":
+            if source is None and chain_id is None and retained is not None:
                 with self._open_store_for_export() as store:
                     store.check_identity(retained.workspace_id, None)
                     return store.export_run_archive(retained.key[2], output_path, expected_experiment_sha256=retained.experiment_sha256)
@@ -2509,16 +2519,15 @@ class RunResult:
                     "engine='dag-ml' export supports source= for independent outputs, or chain_id= for a retained workspace REFIT."
                 )
             # NATIVE export (P3): when this dag-ml run captured a replayable native artifact shape in its
-            # native results dir AND the request is the default ``n4a`` ZIP bundle, build the ``.n4a``
-            # DIRECTLY from those captured (verify-then-load) REFIT artifacts — no legacy refit, no
-            # stochastic warning. A ``None`` return means not applicable (no native dir / ``n4a.py`` format /
-            # unsupported multi-artifact shape / unreadable native dir) → refuse on the default V1 path.
+            # native results dir, build the ``.n4a`` DIRECTLY from those captured (verify-then-load) REFIT
+            # artifacts — no legacy refit, no stochastic warning. A ``None`` return means not applicable
+            # (no native dir / unsupported multi-artifact shape / unreadable native dir) → refuse on the default V1 path.
             native = self._dagml_native_export_bundle(output_path, format)
             if native is not None:
                 return native
             raise self._dagml_export_refusal(
                 "export",
-                "no replayable native .n4a bundle artifacts were available for this result and requested format",
+                "no replayable native .n4a bundle artifacts were available for this result",
             )
 
 
@@ -2752,9 +2761,7 @@ class RunResult:
         the other outputs.
 
         * no native dir;
-        * a non-``n4a`` format (the ``n4a.py`` PORTABLE SCRIPT embeds artifacts through the legacy
-        generator's template path and is out of this native writer's scope; the default path refuses
-          rather than silently substituting a ZIP bundle);
+        * a non-``n4a`` format;
         * a multi-artifact shape other than the supported branch / by_source mean-fusion,
           explicitly selected independent source, or stacking replay;
         * ANY native-read/rehydrate failure — a tampered/edited manifest (verify-then-load ``ValueError``), a
@@ -2765,10 +2772,8 @@ class RunResult:
           It is scoped to ONLY the read+rehydrate, so a genuine bug in the bundle write below is never
           swallowed.
         """
-        # FORMAT GATE: the native writer produces the ``.n4a`` ZIP bundle only. A ``n4a.py`` portable-script
-        # request refuses by default unless explicit compatibility was chosen before this helper was
-        # attempted. ``BundleFormat`` is a ``StrEnum`` so ``== "n4a"`` matches both the bare string and the
-        # enum member.
+        # The native writer produces ``.n4a`` archives only. ``BundleFormat`` is a ``StrEnum``, so this
+        # comparison accepts both the bare string and the enum member.
         if format != "n4a":
             return None
         self._ensure_dagml_export_results()
