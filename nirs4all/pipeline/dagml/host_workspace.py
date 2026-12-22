@@ -61,6 +61,7 @@ def check_host_pipeline(pipeline: Any, *, n_sources: int = 1) -> set[str]:
     from sklearn.base import BaseEstimator, is_classifier, is_regressor
     from sklearn.compose import ColumnTransformer, TransformedTargetRegressor
     from sklearn.ensemble import StackingClassifier, StackingRegressor
+    from sklearn.feature_selection import SequentialFeatureSelector
     from sklearn.pipeline import Pipeline
 
     from nirs4all.api.general_transfer import FrozenTransferTransform
@@ -188,11 +189,14 @@ def check_host_pipeline(pipeline: Any, *, n_sources: int = 1) -> set[str]:
                     raise ValueError("A native workspace host experiment requires measured augmentation operators")
             return
         target = isinstance(step, dict) and set(step) == {"y_processing"}
+        explicit_x = not model and isinstance(step, dict) and set(step) == {"preprocessing"}
         model_step = isinstance(step, dict) and "model" in step
         if model_step and type(step["model"]) is not ResidualModel:
             component, model = step["model"], True
         elif model_step or (isinstance(step, dict) and set(step) == {"residual"} and type(step["residual"]) in (dict, ResidualModel)):
             component, model = residual_operator([step]), True
+        elif explicit_x:
+            component = step["preprocessing"]
         else:
             component = step["y_processing"] if target else step
         if model_step and type(component) is dict and component == {"framework": "autogluon"}:
@@ -298,6 +302,14 @@ def check_host_pipeline(pipeline: Any, *, n_sources: int = 1) -> set[str]:
         if not model and not target and type(component) is TensorPCA:
             providers.add("sdk-multimodal")
             return
+        if not model and not target and type(component) is SequentialFeatureSelector:
+            params = component.get_params(deep=False)
+            estimator = params.pop("estimator")
+            if type(params["cv"]) is not int or params["cv"] < 2:
+                raise ValueError("A native workspace sequential selector requires integer CV")
+            check_inert_config(params, "sequential feature selection parameters")
+            check_component(estimator, model=True, structural=True)
+            return
         if not model and not target and type(component) is Pipeline:
             for _, transform in component.steps:
                 check_transform(transform, structural=structural)
@@ -339,7 +351,7 @@ def check_host_pipeline(pipeline: Any, *, n_sources: int = 1) -> set[str]:
                     not module.startswith(("sklearn.", "n4m."))
                     or getattr(sys.modules.get(module), "__dict__", {}).get(type(component).__name__) is not type(component)
                 )) or not callable(getattr(component, "transform", None))
-                    or is_regressor(component) or is_classifier(component)
+                    or (not explicit_x and (is_regressor(component) or is_classifier(component)))
                     or (target and not has_categorical_target_output(component) and not callable(getattr(component, "inverse_transform", None)))):
                 raise ValueError("A native workspace host experiment requires transforms and invertible target processing")
         if isinstance(component, BaseEstimator) and any(

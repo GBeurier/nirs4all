@@ -615,7 +615,9 @@ def _canonical_branch_step(dsl_step: dict[str, Any], step_id: str) -> dict[str, 
         return {"kind": "model", "id": step_id, "operator": dsl_step["model"], "params": params}
     if "y_processing" in dsl_step:
         return {"kind": "y_transform", "id": step_id, "operator": dsl_step["y_processing"], "params": {}}
-    return {"kind": "transform", "id": step_id, "operator": {"class": dsl_step["class"]}, "params": dict(dsl_step.get("params", {}))}
+    transform = dsl_step.get("preprocessing", dsl_step)
+    return {"kind": "transform", "id": step_id, "operator": {"class": transform["class"]},
+            "params": dict(dsl_step.get("params", transform.get("params", {})))}
 
 
 def lower_structural_hpo_pipeline(
@@ -809,8 +811,9 @@ def _label_step_from_raw(step: Any, index: int) -> dict[str, Any]:
         # dag-ml's y_processing lowering carries the WHOLE operator object (params INSIDE it) and leaves the
         # step params empty, so the canonical `class` is the compact JSON of `{"class": FQN, "params": {…}}`.
         return {"kind": "y_transform", "id": f"downstream{index}", "operator": {"class": _qualname(op), "params": _canonical_label_params(op)}, "params": {}}
-    # A bare downstream transform (operator object + strict params), mirroring _step_to_dsl's bare form.
-    return {"kind": "transform", "id": f"downstream{index}", "operator": {"class": _qualname(step)}, "params": _canonical_label_params(step)}
+    # Explicit preprocessing and bare X operators use the same canonical transform schema.
+    transform = step["preprocessing"] if isinstance(step, dict) and set(step) == {"preprocessing"} else step
+    return {"kind": "transform", "id": f"downstream{index}", "operator": {"class": _qualname(transform)}, "params": _canonical_label_params(transform)}
 
 
 def _canonical_label_params(operator: Any) -> dict[str, Any]:
@@ -1121,6 +1124,9 @@ def _step_to_dsl(step: Any) -> dict[str, Any]:
             if generators:
                 dsl_step["generators"] = generators
             return dsl_step
+        if set(step) == {"preprocessing"}:
+            op = step["preprocessing"]
+            return {"preprocessing": {"class": _qualname(op)}, "params": _json_safe_params(op)}
         if set(step) == {"preprocessing", "fit_inputs"}:
             op = step["preprocessing"]
             return {"class": _qualname(op), "params": _json_safe_params(op)}
@@ -1190,7 +1196,7 @@ def _is_x_node_step(step: Any) -> bool:
     y), and ``model`` (consumes the flat 2D) are NOT per-processing X ops, so they compose correctly.
     """
     if isinstance(step, dict):
-        return "concat_transform" in step or "feature_augmentation" in step
+        return set(step) == {"preprocessing"} or "concat_transform" in step or "feature_augmentation" in step
     # A bare splitter has a ``split`` method and lowers to a campaign controller call, not an X node.
     return not hasattr(step, "split")
 
@@ -1211,6 +1217,7 @@ def pipeline_to_dsl(pipeline: list[Any], dsl_id: str = "nirs4all-pipeline") -> d
         NotImplementedError: if a step uses a construct the spike does not yet cover.
     """
     from n4m import roles
+    from sklearn.base import BaseEstimator
 
     lowered: list[dict[str, Any]] = []
     channels: dict[str, Any] | None = None
@@ -1220,7 +1227,7 @@ def pipeline_to_dsl(pipeline: list[Any], dsl_id: str = "nirs4all-pipeline") -> d
         if channels is not None and _is_x_node_step(step):
             if channel_model_seen:
                 raise NotImplementedError("Expand sequential model checkpoints before lowering later per-channel transforms")
-            if isinstance(step, dict):
+            if isinstance(step, dict) and set(step) != {"preprocessing"}:
                 if "feature_augmentation" not in step:
                     # Legacy's concat controller replaces every stored processing layer after a
                     # feature-augmentation step. Keep those layers distinct until the outer
@@ -1249,9 +1256,10 @@ def pipeline_to_dsl(pipeline: list[Any], dsl_id: str = "nirs4all-pipeline") -> d
                 # remain materialized and may become active again at this step.
                 active_channels = [index for index in range(len(layers)) if action != "replace" or index not in active_channels]
                 continue
-            operation = _concat_operation_spec(step)
+            transform = step["preprocessing"] if isinstance(step, dict) else step
+            operation = _concat_operation_spec(transform)
 
-            if isinstance(step, roles.NativeSelector):
+            if isinstance(transform, roles.NativeSelector):
                 # Legacy fits one selector on the first active processing lane
                 # and applies that same selected-index mask to every lane.
                 # Independent FeatureUnion fits can choose different masks.
@@ -1262,6 +1270,14 @@ def pipeline_to_dsl(pipeline: list[Any], dsl_id: str = "nirs4all-pipeline") -> d
             ]
             continue
         node = _step_to_dsl(step)
+        operator_class = step if isinstance(step, type) else type(step)
+        if (issubclass(operator_class, BaseEstimator) and callable(getattr(step, "fit", None))
+                and callable(getattr(step, "transform", None)) and not callable(getattr(operator_class, "predict", None))
+                and not callable(getattr(step, "predict", None))):
+            # Live sklearn X transformers carry a stronger role than the
+            # compat importer's class-name inference. A meta-estimator may
+            # expose predict on its instance only once the final model is fit.
+            node = {"preprocessing": {"class": node["class"]}, "params": node["params"]}
         if channels is not None and isinstance(step, dict) and "auto_transfer_preproc" in step:
             # The selector sees the flattened feature matrix, but the chosen
             # preprocessing is fitted/applied to each existing processing lane.

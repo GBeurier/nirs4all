@@ -9,8 +9,13 @@ only assert the DSL lowers to a valid graph.
 
 from __future__ import annotations
 
+import numpy as np
 import pytest
+from sklearn.ensemble import RandomTreesEmbedding, StackingClassifier, StackingRegressor
+from sklearn.linear_model import LogisticRegression, Ridge
+from sklearn.neighbors import KNeighborsTransformer, RadiusNeighborsTransformer
 
+from nirs4all.pipeline.dagml.operator_routing import route_operator
 from nirs4all.pipeline.dagml_bridge import (
     build_dagml_plan,
     compile_with_dagml,
@@ -209,3 +214,39 @@ def test_multi_source_baseline_builds_data_requirement_plan() -> None:
     assert model_port["multi_source"] is True
     assert "feature_block_set" in model_port["accepted_representations"]
     assert model_manifest["data_requirements"]["default_fusion"]["mode"] == "concatenate_features"
+
+
+@pytest.mark.parametrize("operator", [
+    KNeighborsTransformer(n_neighbors=3, mode="connectivity"),
+    RadiusNeighborsTransformer(radius=np.nextafter(2.5, np.inf), metric="cityblock"),
+    RandomTreesEmbedding(n_estimators=5, max_depth=3, min_impurity_decrease=np.nextafter(0.1, np.inf), random_state=4),
+])
+@pytest.mark.parametrize("explicit", [False, True], ids=["bare", "explicit"])
+def test_compiled_sklearn_transform_preserves_constructor(operator, explicit: bool) -> None:
+    step = {"preprocessing": operator} if explicit else operator
+    graph = compile_with_dagml([step, {"model": Ridge()}]).graph.to_dict()
+    transform, model = graph["nodes"]
+    assert (transform["kind"], model["kind"]) == ("transform", "model")
+
+    restored = route_operator(transform["kind"], transform["operator"]["class"], transform["params"])
+    assert type(restored) is type(operator)
+    assert restored.get_params(deep=False) == operator.get_params(deep=False)
+
+
+@pytest.mark.parametrize(("estimator", "precision_key", "precision"), [
+    (StackingRegressor([("base", Ridge(alpha=np.nextafter(1.0, np.inf)))]), "alpha", np.nextafter(1.0, np.inf)),
+    (StackingClassifier([("base", LogisticRegression(C=np.nextafter(1.0, np.inf)))]), "C", np.nextafter(1.0, np.inf)),
+])
+def test_unfitted_sklearn_stacking_compiles_as_model(estimator, precision_key: str, precision: float) -> None:
+    # sklearn exposes predict conditionally on the unfitted instance when
+    # final_estimator is left at its default. The class still declares the role.
+    graph = compile_with_dagml([estimator]).graph.to_dict()
+    (node,) = graph["nodes"]
+    assert node["kind"] == "model"
+
+    restored = route_operator(node["kind"], node["operator"]["class"], node["params"])
+    assert type(restored) is type(estimator)
+    assert restored.final_estimator is None
+    assert [name for name, _ in restored.estimators] == ["base"]
+    assert type(restored.estimators[0][1]) is type(estimator.estimators[0][1])
+    assert restored.get_params()[f"base__{precision_key}"] == precision

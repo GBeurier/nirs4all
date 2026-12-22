@@ -848,13 +848,8 @@ def _native_param_variant_model_params(pipeline: Any, name: str) -> list[dict[st
 def _can_unwrap_preprocessing_step(step: Any) -> bool:
     """Whether a ``{"preprocessing": ...}`` wrapper is proven equivalent to a bare transform.
 
-    Legacy ``StepParser`` accepts the explicit ``{"preprocessing": op}`` keyword wrapper as a pure
-    synonym for a bare transform step (``RESERVED_KEYWORDS`` never includes ``preprocessing``). The dag-ml
-    bridge's :func:`~nirs4all.pipeline.dagml_bridge._step_to_dsl` lowers only bare operator instances and
-    the structural keywords (``model``/``y_processing``/``concat_transform``/``feature_augmentation``/
-    generators), so a ``{"preprocessing": op}`` dict hits its fail-loud "does not serialize step keyword(s)"
-    path → legacy fallback. A wrapper carrying ONLY the ``preprocessing`` key is a pure synonym — the
-    operator fits/transforms identically to the bare form on the native X-chain.
+    A modifier-free wrapper uses the same native X-transform for an unambiguous
+    transformer. A dual-role operator keeps its explicit X role during lowering.
 
     Two modifier-bearing wrappers are also equivalent for the CURRENT native concrete path:
 
@@ -926,7 +921,16 @@ def _unwrap_preprocessing_steps(pipeline: list[Any]) -> list[Any]:
     Concrete pipelines keep their supplied name. Sweep labels and executed variants
     come from one expansion of the normalized pipeline.
     """
-    return [step["preprocessing"] if _can_unwrap_preprocessing_step(step) else step for step in pipeline]
+    normalized = []
+    for step in pipeline:
+        if _can_unwrap_preprocessing_step(step):
+            operator = step["preprocessing"]
+            # Keep an explicit X role when the bare form can also predict.
+            dual = callable(getattr(operator, "predict", None)) or callable(getattr(type(operator), "predict", None))
+            normalized.append({"preprocessing": operator} if dual else operator)
+        else:
+            normalized.append(step)
+    return normalized
 
 
 def _lower_step_na_replacement(pipeline: list[Any]) -> list[Any]:
