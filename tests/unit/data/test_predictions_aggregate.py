@@ -26,10 +26,13 @@ def test_exact_class_axis_is_preserved_in_physical_probability_column_order():
 
 @pytest.mark.parametrize("label", [4, 10])
 def test_class_renaming_cannot_change_outlier_exclusion(label):
-    with pytest.raises(ValueError, match="undefined for class labels"):
-        Predictions.aggregate(
-            np.array([1, 2, 3, 2, label]), np.zeros(5), task_type="classification", exclude_outliers=True,
-        )
+    """A class has no distance to the others, so no row is an outlier. SDK 1.10.0 excluded class 10 and kept class 4."""
+    actual = Predictions.aggregate(
+        np.array([1, 2, 3, 2, label]), np.zeros(5), task_type="classification", exclude_outliers=True,
+    )
+    np.testing.assert_array_equal(actual["y_pred"], [2])
+    np.testing.assert_array_equal(actual["group_sizes"], [5])
+    np.testing.assert_array_equal(actual["outliers_excluded"], [0])
 
 
 def test_zero_total_cannot_select_an_unweighted_mean():
