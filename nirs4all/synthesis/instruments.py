@@ -170,7 +170,8 @@ class EdgeArtifactsConfig:
         stray_wavelength_dependent: Whether stray light varies with wavelength.
         left_peak_amplitude: Amplitude of truncated peak at low wavelength edge.
         right_peak_amplitude: Amplitude of truncated peak at high wavelength edge.
-        curvature_type: Type of edge curvature ('concave', 'convex', 'asymmetric').
+        curvature_type: Type of edge curvature: 'concave' or 'frown' (edges bend down), 'convex' or 'smile'
+            (edges bend up), 'asymmetric' or 'random'.
         left_curvature_severity: Severity of left edge curvature (0.0-1.0).
         right_curvature_severity: Severity of right edge curvature (0.0-1.0).
     """
@@ -193,7 +194,7 @@ class EdgeArtifactsConfig:
     right_peak_amplitude: float = 0.0
 
     # Edge curvature parameters
-    curvature_type: str = "concave"  # concave, convex, asymmetric
+    curvature_type: str = "concave"
     left_curvature_severity: float = 0.0
     right_curvature_severity: float = 0.0
 

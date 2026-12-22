@@ -518,8 +518,10 @@ class SyntheticNIRSGenerator:
             else:
                 asymmetry = 0.0
 
+            # A concave baseline bends down at both edges, a convex one bends up.
+            shape = {"concave": "frown", "convex": "smile"}.get(config.curvature_type, config.curvature_type)
             self._edge_curvature_op = as_augmenter(roles.EdgeCurvature(
-                curvature_type=config.curvature_type,
+                curvature_type=shape,
                 curvature_strength=avg_severity * 0.1,  # Scale to appropriate range
                 asymmetry=asymmetry,
                 seed=self._next_seed(),

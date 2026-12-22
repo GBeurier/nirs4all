@@ -400,6 +400,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 SDK 1.10.0 refused these recipes before the first fit.
 
+- `EdgeArtifactsConfig(enable_edge_curvature=True)` works with its default
+  `curvature_type="concave"`, and with `"convex"`. SDK 1.10.0 documented both
+  names and refused them. A concave baseline bends down at the edges, like
+  `"frown"`, and a convex one bends up, like `"smile"`.
 - Preprocessing steps and `y_processing` before the base models of a
   `MetaModel`, or between them. Each base model fits its own steps in every
   inner fold. `y_processing` applies to the base models; the meta-model learns
