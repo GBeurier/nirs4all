@@ -74,7 +74,7 @@ def _pipeline_contract() -> dict[str, Any]:
         "schema_version": "n4a.e2e.pipeline.multisource_stacking.v1",
         "scenario_id": SCENARIO_ID,
         "name": PIPELINE_NAME,
-        "dataset": {"key": "multi", "source_count": 3},
+        "dataset": {"key": "multi_distinct", "source_count": 3},
         "engine_contract": {
             "native_engine": "dag-ml",
             "legacy_engine_is_oracle_for_current_python_package": False,
@@ -101,7 +101,7 @@ def _pipeline_contract() -> dict[str, Any]:
 
 
 def _load_multi_dataset() -> Any:
-    return DatasetConfigs(dataset_path("multi")).get_dataset_at(0)
+    return DatasetConfigs(dataset_path("multi_distinct")).get_dataset_at(0)
 
 
 def _branch_specs(pipeline_contract: dict[str, Any]) -> list[dict[str, Any]]:
@@ -153,6 +153,8 @@ def _direct_stacking_oracle(pipeline_contract: dict[str, Any] | None = None) -> 
         requested = [int(sample) for sample in ids]
         stored = dataset.index_column("sample", {"sample": requested})
         row_of = {int(sample): row for row, sample in enumerate(stored)}
+        # Known defect: the engine joins the sources before SNV, MSC and the derivative, and this oracle
+        # does the same. Once each source is transformed alone, use concat_source=False here.
         values = np.asarray(
             dataset.x({"sample": requested}, layout="2d", concat_source=True)
         )
@@ -300,7 +302,7 @@ def test_multisource_stacking_replay(artifacts_dir: Path) -> None:
         warnings.simplefilter("always")
         result = nirs4all.run(
             _pipeline(),
-            dataset_path("multi"),
+            dataset_path("multi_distinct"),
             engine="dag-ml",
             verbose=0,
             save_artifacts=False,

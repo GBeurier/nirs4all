@@ -26,7 +26,7 @@ from ._datasets import dataset_path
 
 @pytest.mark.parity
 def test_by_source_cv_executes_signed_multi_output_training() -> None:
-    spectro = DatasetConfigs(dataset_path("multi")).get_dataset_at(0)
+    spectro = DatasetConfigs(dataset_path("multi_distinct")).get_dataset_at(0)
     identity = mint_identity(spectro)
     pool = spectro.index_column("sample", {"partition": "train"})
     folds = _build_folds(KFold(n_splits=3), spectro, pool, set())
@@ -79,9 +79,9 @@ def test_public_by_source_cv_attested_capture_preserves_cli_predictions(monkeypa
     ]
     monkeypatch.setenv("N4A_DAGML_CLI", str(cli))
     monkeypatch.setenv("N4A_DAGML_INPROCESS", "1")
-    attested = nirs4all.run(pipeline, dataset_path("multi"), engine="dag-ml", save_artifacts=False, verbose=0)
+    attested = nirs4all.run(pipeline, dataset_path("multi_distinct"), engine="dag-ml", save_artifacts=False, verbose=0)
     monkeypatch.setenv("N4A_DAGML_INPROCESS", "0")
-    cli_result = nirs4all.run(pipeline, dataset_path("multi"), engine="dag-ml", save_artifacts=False, verbose=0)
+    cli_result = nirs4all.run(pipeline, dataset_path("multi_distinct"), engine="dag-ml", save_artifacts=False, verbose=0)
     assert len(attested._dagml_training_outcome["outputs"]) == 3
     assert len(attested._dagml_portable_predictor_package["output_bindings"]) == 3
     expected_per_source = {
@@ -102,7 +102,7 @@ def test_public_by_source_cv_attested_capture_preserves_cli_predictions(monkeypa
     archive = attested.export(tmp_path / "by_source_cv.n4a")
     with open_n4a_source(archive) as contents:
         topology = contents.require_host().bundle_manifest["dagml_independent_output_topology"]
-    spectro = DatasetConfigs(dataset_path("multi")).get_dataset_at(0)
+    spectro = DatasetConfigs(dataset_path("multi_distinct")).get_dataset_at(0)
     blocks = spectro.x({"partition": "test"}, "3d", concat_source=False)
     sample_ids = [f"sample_{row}" for row in range(len(blocks[0]))]
     named = {"sample_ids": sample_ids, "sources": {}}

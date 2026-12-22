@@ -27,8 +27,12 @@ DATASETS: dict[str, Path] = {
     "regression": _SAMPLE_DATA / "regression",
     # Secondary regression corpus, distinct sample count for cross-checks.
     "regression_2": _SAMPLE_DATA / "regression_2",
-    # Multi-source corpus: 3 NIR sources (Xcal_1/2/3) over shared targets.
+    # The three sources of this corpus are the same file. It cannot show a swapped, dropped or
+    # mixed source. Only the archived measurements, which were made on it, still need it.
     "multi": _SAMPLE_DATA / "multi",
+    # The same specimens and targets with three different sources: 71, 121 and 101 bands taken
+    # from 1100-1800, 400-1000 and 1900-2500 nm of the "multi" spectra, with their own axis in cm-1.
+    "multi_distinct": Path(__file__).parent / "fixtures" / "multi_distinct",
     # Binary classification (1d target).
     "binary": _SAMPLE_DATA / "binary",
     # Multi-class classification (string class labels).

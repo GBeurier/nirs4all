@@ -41,7 +41,7 @@ def test_by_source_auto_cv_exports_only_explicit_source(tmp_path, monkeypatch, m
             pytest.skip(f"dag-ml-cli binary not built at {cli}")
         monkeypatch.setenv("N4A_DAGML_CLI", str(cli))
     monkeypatch.setenv("N4A_DAGML_INPROCESS", "0" if mechanism == "subprocess" else "1")
-    dataset = DatasetConfigs(dataset_path("multi")).get_dataset_at(0)
+    dataset = DatasetConfigs(dataset_path("multi_distinct")).get_dataset_at(0)
     names = [f"source_{index}" for index in range(dataset.features_sources())]
     pipeline = [KFold(2, shuffle=True, random_state=1), {
         "branch": {"by_source": True, "steps": {
@@ -49,7 +49,7 @@ def test_by_source_auto_cv_exports_only_explicit_source(tmp_path, monkeypatch, m
         }},
     }, {"merge": "auto"}]
     result = nirs4all.run(
-        pipeline, dataset_path("multi"), engine="dag-ml", refit=True,
+        pipeline, dataset_path("multi_distinct"), engine="dag-ml", refit=True,
         workspace_path=tmp_path / "native", save_artifacts=False, save_charts=False, verbose=0,
     )
     assert result.num_predictions > 0

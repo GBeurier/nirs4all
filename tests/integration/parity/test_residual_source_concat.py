@@ -45,7 +45,7 @@ def test_residual_after_by_source_concat_refit_and_replay(tmp_path, monkeypatch,
             pytest.skip(f"dag-ml-cli binary not built at {cli}")
         monkeypatch.setenv("N4A_DAGML_CLI", str(cli))
     monkeypatch.setenv("N4A_DAGML_INPROCESS", "0" if mechanism == "subprocess" else "1")
-    source = dataset_path("multi")
+    source = dataset_path("multi_distinct")
     source_steps = (
         [StandardNormalVariate()]
         if source_style == "shared" else {
@@ -87,7 +87,7 @@ def test_named_by_source_residual_learner_search_replays(tmp_path, monkeypatch, 
             pytest.skip(f"dag-ml-cli binary not built at {cli}")
         monkeypatch.setenv("N4A_DAGML_CLI", str(cli))
     monkeypatch.setenv("N4A_DAGML_INPROCESS", "0" if mechanism == "subprocess" else "1")
-    source = dataset_path("multi")
+    source = dataset_path("multi_distinct")
     search = {"n_trials": 2, "sampler": "grid", "approach": "single",
               "model_params": {"alpha": [0.01, 1.0]}}
     operator = ResidualModel(

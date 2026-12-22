@@ -127,7 +127,7 @@ def test_kennard_stone_scaler_is_discarded_before_training(tmp_path: Path) -> No
         ("regression", SelectKBest(k=3)),
         ("regression", StandardNormalVariate(axis=0)),
         ("regression", roles.SNV(zero_spread="nan")),
-        ("multi", SavitzkyGolay()),
+        ("multi_distinct", SavitzkyGolay()),
     ],
 )
 def test_kennard_stone_never_silently_discards_a_prefix(source: str, step: object) -> None:

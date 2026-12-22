@@ -326,9 +326,9 @@ def test_by_source_fusion_n4a_export_never_refits_on_legacy(tmp_path: Path, monk
         {"merge": "mean"},
     ]
     monkeypatch.setenv("N4A_DAGML_INPROCESS", "0")
-    result = _run_native(tmp_path, pipeline, random_state=42, dataset_key="multi")
+    result = _run_native(tmp_path, pipeline, random_state=42, dataset_key="multi_distinct")
     monkeypatch.setenv("N4A_DAGML_INPROCESS", "1")
-    in_process = _run_native(tmp_path / "in_process", pipeline, random_state=42, dataset_key="multi")
+    in_process = _run_native(tmp_path / "in_process", pipeline, random_state=42, dataset_key="multi_distinct")
     assert result.cv_best_score == pytest.approx(in_process.cv_best_score, abs=1e-6)
     np.testing.assert_allclose(_final_test_pred(result), _final_test_pred(in_process), atol=1e-6)
     assert result._dagml_results_dir is not None  # noqa: SLF001 -- a native dir WAS written
@@ -350,8 +350,8 @@ def test_by_source_fusion_n4a_export_never_refits_on_legacy(tmp_path: Path, monk
     assert returned == out and out.exists()
     assert not hasattr(result, "_dagml_legacy_result")
 
-    actual = np.asarray(BundleLoader(out).predict(_refit_x("multi")), dtype=float).ravel()
-    y_true = _refit_y("multi")
+    actual = np.asarray(BundleLoader(out).predict(_refit_x("multi_distinct")), dtype=float).ravel()
+    y_true = _refit_y("multi_distinct")
     assert actual.shape == y_true.shape
     rmse = float(np.sqrt(np.mean((actual - y_true) ** 2)))
     assert np.isclose(rmse, result.best_rmse, atol=1e-6), "by_source fusion .n4a reproduces the native final RMSE"
@@ -362,7 +362,7 @@ def test_by_source_fusion_n4a_export_never_refits_on_legacy(tmp_path: Path, monk
     assert manifest["dagml_native_export_shape"] == "by_source_fusion_mean"
     assert manifest["dagml_artifact_count"] == 3
     assert manifest["dagml_source_count"] == 3
-    assert manifest["dagml_source_widths"] == _refit_source_widths("multi")
+    assert manifest["dagml_source_widths"] == _refit_source_widths("multi_distinct")
 
 
 # ---------------------------------------------------------------------------

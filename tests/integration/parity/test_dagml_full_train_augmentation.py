@@ -127,7 +127,7 @@ def test_public_mixed_preprocessing_fit_scopes_preserve_each_node(tmp_path, all_
 @pytest.mark.parametrize("chained", [False, True])
 def test_public_multisource_fit_on_all_fits_each_source_and_replays(tmp_path, with_splitter: bool, chained: bool) -> None:
     """A width-changing transform fits each source on all base observations."""
-    path = dataset_path("multi")
+    path = dataset_path("multi_distinct")
     pipeline = [{"preprocessing": PCA(n_components=3), "fit_on_all": True}]
     if chained:
         pipeline.append(MinMaxScaler())
@@ -135,12 +135,6 @@ def test_public_multisource_fit_on_all_fits_each_source_and_replays(tmp_path, wi
         pipeline.append(KFold(n_splits=2, shuffle=True, random_state=42))
     pipeline.append({"model": Ridge(alpha=1.0)})
 
-    historical_best_rmse = {
-        (False, False): 21.09509399653522,
-        (False, True): 21.095094719868747,
-        (True, False): 20.920919566029628,
-        (True, True): 20.9209210247407,
-    }[chained, with_splitter]
     if with_splitter:
         native = nirs4all.run(pipeline, path, engine="dag-ml", save_artifacts=False, verbose=0)
     else:
@@ -163,7 +157,6 @@ def test_public_multisource_fit_on_all_fits_each_source_and_replays(tmp_path, wi
     direct = Ridge(alpha=1.0).fit(x_train, y_train)
     expected = root_mean_squared_error(y_test, direct.predict(x_test))
 
-    assert native.best_rmse == pytest.approx(historical_best_rmse, abs=1e-5)
     assert native.best_rmse == pytest.approx(expected, abs=1e-5)
     archive = tmp_path / "multisource_fit_on_all.n4a"
     native.export(archive)
@@ -173,21 +166,37 @@ def test_public_multisource_fit_on_all_fits_each_source_and_replays(tmp_path, wi
 
 def test_public_multiblock_fit_on_all_keeps_fitted_source_chains(tmp_path) -> None:
     """An intermediate-fusion model receives each source's global-fit scaler."""
-    source = dataset_path("multi")
+    source = dataset_path("multi_distinct")
     path = float32_target_copy(source, tmp_path)
     pipeline = [
         {"preprocessing": StandardScaler(), "fit_on_all": True},
         KFold(n_splits=2, shuffle=True, random_state=42),
         {"model": roles.MBPLS(n_components=2, standardize=True)},
     ]
-    historical_best_rmse, historical_cv_best_score = (20.344177813854234, 23.59114402726616)
     native = nirs4all.run(pipeline, path, engine="dag-ml", save_artifacts=False, verbose=0)
-    assert native.best_rmse == pytest.approx(historical_best_rmse, abs=1e-8)
-    assert native.cv_best_score == pytest.approx(historical_cv_best_score, abs=1e-8)
+
+    dataset = DatasetConfigs(path).get_dataset_at(0)
+    y_train, y_test = (np.asarray(dataset.y({"partition": part})).ravel() for part in ("train", "test"))
+    train_blocks, test_blocks = (dataset.x({"partition": part}, "2d", concat_source=False) for part in ("train", "test"))
+    scalers = [StandardScaler().fit(np.vstack(pair)) for pair in zip(train_blocks, test_blocks, strict=True)]
+    x_train, x_test = (
+        np.hstack([scaler.transform(block) for scaler, block in zip(scalers, blocks, strict=True)])
+        for blocks in (train_blocks, test_blocks)
+    )
+
+    def direct(fit_rows, query):
+        model = roles.MBPLS(n_components=2, standardize=True)
+        model.fit(x_train[fit_rows], y_train[fit_rows], blocks=[block.shape[1] for block in train_blocks])
+        return np.asarray(model.predict(query)).ravel()
+
+    held_out = np.empty(len(y_train))
+    for fit_rows, valid_rows in KFold(n_splits=2, shuffle=True, random_state=42).split(x_train):
+        held_out[valid_rows] = direct(fit_rows, x_train[valid_rows])
+    assert native.best_rmse == pytest.approx(root_mean_squared_error(y_test, direct(np.arange(len(y_train)), x_test)), abs=1e-5)
+    assert native.cv_best_score == pytest.approx(root_mean_squared_error(y_train, held_out), abs=1e-5)
 
     archive = tmp_path / "multiblock_fit_on_all.n4a"
     native.export(archive)
-    dataset = DatasetConfigs(path).get_dataset_at(0)
     replay = nirs4all.predict(archive, dataset.x({"partition": "test"}, layout="2d"))
     replay_rmse = root_mean_squared_error(np.asarray(dataset.y({"partition": "test"})), np.asarray(replay.y_pred))
     assert replay_rmse == pytest.approx(native.best_rmse, abs=1e-8)
@@ -605,7 +614,7 @@ def test_splitter_before_sample_augmentation_matches_legacy_and_replays(tmp_path
 
 @pytest.mark.parametrize("with_splitter", [False, True])
 @pytest.mark.parametrize("augmentation_count", [1, 2])
-@pytest.mark.parametrize("dataset_key", ["regression", "multi"])
+@pytest.mark.parametrize("dataset_key", ["regression", "multi_distinct"])
 def test_pre_augmentation_transform_replays_after_export(tmp_path, with_splitter: bool, augmentation_count: int, dataset_key: str) -> None:
     """A prefix fitted before augmentation must survive .n4a export and prediction."""
     path = dataset_path(dataset_key)
@@ -640,7 +649,7 @@ def test_pre_augmentation_transform_replays_after_export(tmp_path, with_splitter
 
 def test_multisource_balanced_augmentation_is_fold_local_and_exportable(tmp_path) -> None:
     """Fold-local children preserve all source blocks and the exported prefix."""
-    path = dataset_path("multi")
+    path = dataset_path("multi_distinct")
     standard = {
         "sample_augmentation": {
             "transformers": [roles.GaussianNoise(sigma=0.01)],
@@ -1039,7 +1048,7 @@ def test_fold_local_augmentation_interleaved_with_transform_replays(tmp_path, tr
 
 def test_multisource_fold_local_interleaved_prefix_replays(tmp_path) -> None:
     """Each source keeps its fold-local preprocessing and the refit export uses raw blocks."""
-    path = dataset_path("multi")
+    path = dataset_path("multi_distinct")
     balanced = {"sample_augmentation": {
         "transformers": [roles.GaussianNoise(sigma=0.01)],
         "balance": "y", "max_factor": 1.2, "random_state": 42,

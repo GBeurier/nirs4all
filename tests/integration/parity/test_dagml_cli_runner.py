@@ -2710,7 +2710,7 @@ _REP_COL = "sample_id"
 def _group_aware_oof_and_test(dataset, splitter, n_components: int = 5) -> tuple[float, float]:
     """Direct GROUP-aware sklearn OOF + final-test at the REPETITION grain, sample-id aligned.
 
-    Mirrors `_run_repetition`: build the SAME group-aware folds (`_build_group_folds`), then per fold
+    Mirrors `_run_repetition`: build the SAME group-aware folds (`plan_folds`), then per fold
     fit PLS on the fold-train repetition rows and validate on the fold-val rows; every X/y read is by
     sample int via `x_rows` / re-keyed `y` (never the storage-vs-request order trap). Each rep row is
     scored individually — exactly what nirs4all's `cv_best_score`/`best_rmse` report (the sample-level
@@ -2718,11 +2718,11 @@ def _group_aware_oof_and_test(dataset, splitter, n_components: int = 5) -> tuple
     """
     from sklearn.metrics import mean_squared_error
 
-    from nirs4all.pipeline.dagml.run_backend import _build_group_folds
+    from nirs4all.pipeline.dagml.run_backend import _build_folds
 
     train = [int(s) for s in dataset.index_column("sample", {"partition": "train"})]
     test = [int(s) for s in dataset.index_column("sample", {"partition": "test"})]
-    folds = _build_group_folds(splitter, dataset, train)
+    folds = _build_folds(splitter, dataset, train, set())
 
     def xof(ids):
         return np.asarray(dataset.x_rows(ids, layout="2d"))
@@ -2758,14 +2758,14 @@ def test_build_group_folds_keeps_repetitions_together() -> None:
     group-REQUIRED splitter (BinnedStratifiedGroupKFold) — the latter is the splitter the non-rep path
     rejects loud (#25/#21); a repetition column now supplies its group so it runs group-leakage-safe.
     """
-    from nirs4all.pipeline.dagml.run_backend import _build_group_folds, _repetition_groups_for_pool
+    from nirs4all.pipeline.dagml.run_backend import _build_folds, _repetition_groups_for_pool
 
     dataset = DatasetConfigs(str(_REPETITION_DS), repetition=_REP_COL).get_dataset_at(0)
     pool = [int(s) for s in dataset.index_column("sample", {"partition": "train"})]
     assert len(pool) > len({str(g) for g in _repetition_groups_for_pool(dataset, pool)}), "fixture must have >1 rep per sample"
 
     for splitter in (KFold(n_splits=_N_SPLITS, shuffle=True, random_state=42), roles.BinnedStratifiedGroupKFold(n_splits=_N_SPLITS, n_bins=3)):
-        folds = _build_group_folds(splitter, dataset, pool)
+        folds = _build_folds(splitter, dataset, pool, set())
         groups = _repetition_groups_for_pool(dataset, pool)
         pos = {sample_int: index for index, sample_int in enumerate(pool)}
         # Every rep row validated exactly once (a clean OOF partition over the rep universe).
@@ -3816,7 +3816,7 @@ def test_multi_source_emission_emits_feature_block_set() -> None:
     from nirs4all.pipeline.dagml.envelope import build_envelope, sample_relations, source_ids, source_order
     from nirs4all.pipeline.dagml.identity import mint_identity
 
-    dataset = DatasetConfigs(dataset_path("multi")).get_dataset_at(0)
+    dataset = DatasetConfigs(dataset_path("multi_distinct")).get_dataset_at(0)
     n_sources = dataset.features_sources()
     assert n_sources == 3, "the `multi` corpus has 3 NIR sources"
     assert source_ids(dataset) == ["src0", "src1", "src2"]
@@ -3859,7 +3859,7 @@ def test_multi_source_emission_emits_feature_block_set() -> None:
 
 
 def _multi_source_contract_envelope_with_blocks() -> dict[str, Any]:
-    dataset = DatasetConfigs(dataset_path("multi")).get_dataset_at(0)
+    dataset = DatasetConfigs(dataset_path("multi_distinct")).get_dataset_at(0)
     identity = mint_identity(dataset)
     train = dataset.index_column("sample", {"partition": "train"})
     return build_envelope(dataset, identity, sample_ints=train)
@@ -3903,49 +3903,45 @@ def test_w54_contract_sources_concat_rf_has_concat_layout() -> None:
     assert concat["namespace_columns"] is True
 
 
+@pytest.mark.xfail(raises=AssertionError, strict=True, reason="row-wise operators read the joined sources instead of each source")
 @pytest.mark.skipif(not _DAGML_CLI.exists(), reason=f"dag-ml-cli binary not built at {_DAGML_CLI}")
 def test_public_run_engine_dagml_multi_source_early_fusion() -> None:
-    """engine="dag-ml" runs a MULTI-SOURCE pipeline as native early fusion: the engine fuses the N
-    per-source blocks by sample_id (host-side, identity-keyed) and the model sees the fused matrix.
+    """SNV then PLS on three different sources: SNV treats each source alone, then the sources are joined.
 
-    SNV → PLS on the 3-source `multi` corpus. ``cv_best_score`` + ``best_rmse`` == direct sklearn on
-    the host-concatenated (early-fused) multi-source matrix, within 1e-3 — proving the engine fusion
-    by identity gives the SAME matrix as the host's ``concat_source=True`` hstack (the rewiring is
-    behavior-preserving). LEAKAGE: folds/OOF partition over SAMPLES; a sample's per-source blocks all
-    land on the same fold side (the fusion is feature-axis, identity-keyed — no cross-sample mixing)."""
+    The scores must equal scikit-learn PLS on the joined per-source SNV blocks, for the pooled out-of-fold
+    predictions and for the final test."""
     from sklearn.metrics import mean_squared_error
-    from sklearn.pipeline import make_pipeline
 
     import nirs4all
     from nirs4all.operators.transforms.scalers import StandardNormalVariate
 
     pipeline = [StandardNormalVariate(), KFold(n_splits=_N_SPLITS, shuffle=True, random_state=42), {"model": PLSRegression(n_components=5)}]
-    result = nirs4all.run(pipeline, dataset_path("multi"), engine="dag-ml")
+    result = nirs4all.run(pipeline, dataset_path("multi_distinct"), engine="dag-ml")
 
-    dataset = DatasetConfigs(dataset_path("multi")).get_dataset_at(0)
+    dataset = DatasetConfigs(dataset_path("multi_distinct")).get_dataset_at(0)
     assert dataset.features_sources() == 3, "this exercises the >1-source early-fusion path"
     train = dataset.index_column("sample", {"partition": "train"})
     test_ints = dataset.index_column("sample", {"partition": "test"})
     folds = [([train[i] for i in tr], [train[i] for i in va]) for tr, va in KFold(n_splits=_N_SPLITS, shuffle=True, random_state=42).split(train)]
 
-    # concat_source=True IS the host-fused (sample-aligned, feature-axis-concatenated) multi-source matrix.
     def fused_x(sample_ints: list[int]) -> np.ndarray:
-        return np.asarray(dataset.x({"sample": sample_ints}, layout="2d", concat_source=True))
+        blocks = dataset.x({"sample": sample_ints}, layout="2d", concat_source=False)
+        return np.hstack([StandardNormalVariate().fit_transform(np.asarray(block)) for block in blocks])
 
     def y(sample_ints: list[int]) -> np.ndarray:
         return np.asarray(dataset.y({"sample": sample_ints}), dtype=float)
 
-    # best_rmse == sklearn final-test on the fused matrix (refit on full train, predict test).
-    final = make_pipeline(StandardNormalVariate(), PLSRegression(n_components=5))
+    # best_rmse == sklearn final-test on the joined matrix (refit on full train, predict test).
+    final = PLSRegression(n_components=5)
     final.fit(fused_x(train), y(train))
     sklearn_final_test = float(np.sqrt(mean_squared_error(y(test_ints).ravel(), np.asarray(final.predict(fused_x(test_ints))).ravel())))
     assert abs(result.best_rmse - sklearn_final_test) < 1e-3, (result.best_rmse, sklearn_final_test)
 
-    # cv_best_score == sklearn OOF-concat on the fused matrix.
+    # cv_best_score == sklearn OOF-concat on the joined matrix.
     oof_pred: dict[int, float] = {}
     oof_true: dict[int, float] = {}
     for train_ints, val_ints in folds:
-        fold_model = make_pipeline(StandardNormalVariate(), PLSRegression(n_components=5))
+        fold_model = PLSRegression(n_components=5)
         fold_model.fit(fused_x(train_ints), y(train_ints))
         pred = np.asarray(fold_model.predict(fused_x(val_ints))).ravel()
         true = y(val_ints).ravel()
@@ -3964,7 +3960,7 @@ def test_resolve_feature_blocks_are_sample_aligned_and_hstack_to_early_fusion() 
     from nirs4all.pipeline.dagml.identity import mint_identity
     from nirs4all.pipeline.dagml.resolver import MaterializationResolver
 
-    multi = DatasetConfigs(dataset_path("multi")).get_dataset_at(0)
+    multi = DatasetConfigs(dataset_path("multi_distinct")).get_dataset_at(0)
     assert multi.features_sources() == 3
     identity = mint_identity(multi)
     resolver = MaterializationResolver(multi, identity)
@@ -3993,7 +3989,7 @@ def test_resolve_feature_blocks_are_sample_aligned_and_hstack_to_early_fusion() 
 
 
 def _multi_source_contract_envelope() -> dict[str, Any]:
-    dataset = DatasetConfigs(dataset_path("multi")).get_dataset_at(0)
+    dataset = DatasetConfigs(dataset_path("multi_distinct")).get_dataset_at(0)
     identity = mint_identity(dataset)
     train = dataset.index_column("sample", {"partition": "train"})
     return build_envelope(dataset, identity, sample_ints=train)
@@ -4031,7 +4027,7 @@ def test_multi_block_routing_only_for_mbpls_on_multi_source() -> None:
     from nirs4all.pipeline.dagml.node_runner import _is_multi_block_model
     from nirs4all.pipeline.dagml.resolver import MaterializationResolver
 
-    multi = DatasetConfigs(dataset_path("multi")).get_dataset_at(0)
+    multi = DatasetConfigs(dataset_path("multi_distinct")).get_dataset_at(0)
     single = DatasetConfigs(dataset_path("regression")).get_dataset_at(0)
     multi_resolver = MaterializationResolver(multi, mint_identity(multi))
     single_resolver = MaterializationResolver(single, mint_identity(single))
@@ -4065,9 +4061,9 @@ def test_public_run_engine_dagml_mbpls_intermediate_fusion() -> None:
 
     n_comp = 5
     pipeline = [StandardNormalVariate(), KFold(n_splits=_N_SPLITS, shuffle=True, random_state=42), {"model": roles.MBPLS(n_components=n_comp, standardize=True)}]
-    result = nirs4all.run(pipeline, dataset_path("multi"), engine="dag-ml")
+    result = nirs4all.run(pipeline, dataset_path("multi_distinct"), engine="dag-ml")
 
-    dataset = DatasetConfigs(dataset_path("multi")).get_dataset_at(0)
+    dataset = DatasetConfigs(dataset_path("multi_distinct")).get_dataset_at(0)
     assert dataset.features_sources() == 3, "this exercises the >1-source intermediate-fusion path"
     train = dataset.index_column("sample", {"partition": "train"})
     test_ints = dataset.index_column("sample", {"partition": "test"})
@@ -4242,7 +4238,7 @@ def test_resolve_source_block_selects_one_source() -> None:
     from nirs4all.pipeline.dagml.identity import mint_identity
     from nirs4all.pipeline.dagml.resolver import MaterializationResolver
 
-    multi = DatasetConfigs(dataset_path("multi")).get_dataset_at(0)
+    multi = DatasetConfigs(dataset_path("multi_distinct")).get_dataset_at(0)
     assert multi.features_sources() == 3
     identity = mint_identity(multi)
     resolver = MaterializationResolver(multi, identity)
@@ -4280,9 +4276,9 @@ def test_public_run_engine_dagml_by_source_fusion() -> None:
         {"branch": {"by_source": True, "steps": [{"model": PLSRegression(n_components=n_comp)}]}},
         {"merge": "mean"},
     ]
-    result = nirs4all.run(pipeline, dataset_path("multi"), engine="dag-ml")
+    result = nirs4all.run(pipeline, dataset_path("multi_distinct"), engine="dag-ml")
 
-    dataset = DatasetConfigs(dataset_path("multi")).get_dataset_at(0)
+    dataset = DatasetConfigs(dataset_path("multi_distinct")).get_dataset_at(0)
     n_sources = dataset.features_sources()
     assert n_sources == 3, "this exercises the by_source per-source fan-out"
     train = dataset.index_column("sample", {"partition": "train"})
@@ -4623,7 +4619,7 @@ def test_unsupported_op_inside_branch_and_augmentation_bodies_fail_loud_catchabl
     assert_bad_wavelengths(separation, dataset_path("with_metadata"))
 
     by_source = [split, {"branch": {"by_source": True, "steps": [resampler(), {"model": PLSRegression(n_components=2)}]}}, {"merge": "mean"}]
-    assert_bad_wavelengths(by_source, dataset_path("multi"))
+    assert_bad_wavelengths(by_source, dataset_path("multi_distinct"))
 
     augmentation = [
         resampler(),
@@ -5137,29 +5133,26 @@ def test_public_run_engine_dagml_generator_or_with_pick() -> None:
 
 
 @pytest.mark.skipif(not _DAGML_CLI.exists(), reason=f"dag-ml-cli binary not built at {_DAGML_CLI}")
+@pytest.mark.xfail(raises=AssertionError, strict=True, reason="row-wise operators read the joined sources instead of each source")
 def test_public_run_engine_dagml_multi_source_baseline() -> None:
-    """`[SNV, ShuffleSplit, PLSR]` on the 3-source `multi` corpus runs + parity, no crash.
-
-    The multi-source baseline (early-fusion concat → SNV → PLSR) must re-materialize in the
-    process-adapter subprocess and run natively. Its final-test RMSE matches a direct sklearn baseline on
-    the concatenated sources within 1e-3."""
+    """`[SNV, ShuffleSplit, PLSR]` on three different sources equals PLS on the joined per-source SNV blocks."""
     from sklearn.cross_decomposition import PLSRegression as _PLS
     from sklearn.metrics import mean_squared_error
     from sklearn.model_selection import ShuffleSplit
-    from sklearn.pipeline import make_pipeline
 
     import nirs4all
     from nirs4all.operators.transforms.scalers import StandardNormalVariate
 
-    result = nirs4all.run(_gen_case("multi_source_baseline_snv_plsr", "multi"), dataset_path("multi"), engine="dag-ml")
+    result = nirs4all.run(_gen_case("multi_source_baseline_snv_plsr", "multi"), dataset_path("multi_distinct"), engine="dag-ml")
     assert result.best_rmse == result.best_rmse, "must run (finite best_rmse), not crash"  # noqa: PLR0124
 
-    dataset = DatasetConfigs(dataset_path("multi")).get_dataset_at(0)
+    dataset = DatasetConfigs(dataset_path("multi_distinct")).get_dataset_at(0)
     train = [int(s) for s in dataset.index_column("sample", {"partition": "train"})]
     test = [int(s) for s in dataset.index_column("sample", {"partition": "test"})]
 
     def fused(ids):
-        return np.asarray(dataset.x({"sample": [int(s) for s in ids]}, layout="2d", concat_source=True))
+        blocks = dataset.x({"sample": [int(s) for s in ids]}, layout="2d", concat_source=False)
+        return np.hstack([StandardNormalVariate().fit_transform(np.asarray(block)) for block in blocks])
 
     def yof(ids):
         block = np.asarray(dataset.y({"sample": [int(s) for s in ids]}), dtype=float)
@@ -5171,12 +5164,12 @@ def test_public_run_engine_dagml_multi_source_baseline() -> None:
     acc: dict[int, float] = {}
     cnt: dict[int, int] = {}
     for train_ids, val_ids in folds:
-        model = make_pipeline(StandardNormalVariate(), _PLS(n_components=10))
+        model = _PLS(n_components=10)
         model.fit(fused(train_ids), yof(train_ids))
         for sample_int, pred in zip(val_ids, np.asarray(model.predict(fused(val_ids))).ravel(), strict=True):
             acc[sample_int] = acc.get(sample_int, 0.0) + float(pred)
             cnt[sample_int] = cnt.get(sample_int, 0) + 1
-    final = make_pipeline(StandardNormalVariate(), _PLS(n_components=10))
+    final = _PLS(n_components=10)
     final.fit(fused(train), yof(train))
     baseline_test = float(np.sqrt(mean_squared_error(yof(test), np.asarray(final.predict(fused(test))).ravel())))
     assert abs(result.best_rmse - baseline_test) < 1e-3, (result.best_rmse, baseline_test)

@@ -99,7 +99,7 @@ def test_no_splitter_cli_by_source_auto_matches_independent_source_models(tmp_pa
     cli = dagml_cli_path()
     if not cli.exists():
         pytest.skip(f"dag-ml-cli binary not built at {cli}")
-    path = dataset_path("multi")
+    path = dataset_path("multi_distinct")
     dataset = DatasetConfigs(path).get_dataset_at(0)
     train_blocks = dataset.x({"partition": "train"}, "3d", concat_source=False)
     test_blocks = dataset.x({"partition": "test"}, "3d", concat_source=False)
