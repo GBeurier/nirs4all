@@ -91,8 +91,8 @@ def _best(k: int) -> Any:
 _SCALER_PAIR = {"_or_": [STD, MINMAX]}
 _SCALER_ORACLES = [(("StandardScaler",), _ridge(StandardScaler())), (("MinMaxScaler",), _ridge(MinMaxScaler()))]
 
-# Public behaviour of the retired 1.10.0 engine, documented in user_guide/pipelines/branching.md, that
-# the current engine refuses before any fit. The oracle is ready for the day the topology is accepted.
+# Documented in user_guide/pipelines/branching.md and run by the private engine of the 1.10.0 test suite.
+# Published 1.10.0 refused them before any fit, and so does the current engine. The oracle is ready for the day the topology is accepted.
 REFUSED: dict[str, tuple[Any, list[Any], list[tuple[Any, Pipeline]]]] = {
     "generated": (_shuffle(), [{"branch": _SCALER_PAIR}, RIDGE], _SCALER_ORACLES),
     "generated-kfold": (KFold(3, shuffle=True, random_state=42), [{"branch": _SCALER_PAIR}, RIDGE], _SCALER_ORACLES),
@@ -231,14 +231,14 @@ def test_every_refitted_branch_can_predict_unseen_samples(name, cohort, tmp_path
             np.testing.assert_allclose(np.ravel(replay.y_pred), np.ravel(reference), rtol=TOLERANCE, atol=TOLERANCE)
 
 
-@pytest.mark.xfail(raises=(RtError, ValueError), strict=True, reason="generated and consecutive duplication branches are refused by the current engine")
+@pytest.mark.xfail(raises=(RtError, ValueError), strict=True, reason="generated and consecutive duplication branches are refused by published 1.10.0 and by the current engine")
 @pytest.mark.parametrize("name", REFUSED)
 def test_generated_and_consecutive_branches_expand_to_independent_models(name, cohort, tmp_path, monkeypatch) -> None:
     splitter, steps, expected = REFUSED[name]
     _check_branches(steps, splitter, expected, cohort, tmp_path, monkeypatch)
 
 
-@pytest.mark.xfail(raises=(RtError, ValueError), strict=True, reason="generated duplication branches are refused by the current engine")
+@pytest.mark.xfail(raises=(RtError, ValueError), strict=True, reason="generated duplication branches are refused by published 1.10.0 and by the current engine")
 def test_generated_branch_count_keeps_that_many_distinct_alternatives(cohort, tmp_path) -> None:
     x, y, _ = cohort
     oracles = {cls.__name__: _ridge(cls()) for cls in (StandardScaler, MinMaxScaler, MaxAbsScaler, RobustScaler)}

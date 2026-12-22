@@ -136,7 +136,8 @@ def test_unsupported_retraining_is_refused_before_any_fit(options: dict[str, Any
 
 
 def test_only_the_refit_of_a_model_can_be_replayed(cohort: dict[str, np.ndarray], tmp_path: Path) -> None:
-    """Every sequential model replays its own REFIT. 1.10.0 also replayed a CV model from a fold row; those are no longer retained."""
+    """Every sequential model replays its own REFIT. Published 1.10.0 accepted a fold row but
+    answered with the REFIT model, so its predictions did not match the row. A fold row is now refused."""
     folds = RepeatedKFold(n_splits=2, n_repeats=1, random_state=42)
     steps: list[Any] = [MinMaxScaler(), SCALED_TARGET, folds, *({"model": PLSRegression(count), "name": f"PLS_{count}"} for count in (5, 8))]
     with nirs4all.run(steps, (cohort["x"], cohort["y"], {"train": TRAIN}), engine="dag-ml", workspace_path=tmp_path, save_charts=False, verbose=0) as result:

@@ -141,9 +141,9 @@ def test_each_source_fits_every_generated_alternative_on_its_own_block(name, sou
     _check_sources(SUPPORTED[name], sources, tmp_path)
 
 
-@pytest.mark.xfail(raises=RtError, strict=True, reason="by_source form accepted by 1.10.0 and refused by the current engine")
+@pytest.mark.xfail(raises=RtError, strict=True, reason="by_source form refused by published 1.10.0 and by the current engine")
 @pytest.mark.parametrize("name", REFUSED)
-def test_by_source_forms_accepted_by_1_10_0(name, sources, tmp_path) -> None:
+def test_refused_by_source_forms_match_independent_fits(name, sources, tmp_path) -> None:
     _check_sources(REFUSED[name], sources, tmp_path)
 
 
@@ -191,10 +191,10 @@ def test_each_metadata_group_keeps_its_scores_without_a_merge(sources, sites, tm
     _check_groups([StandardScaler()], [SPLITTER, _by_site(StandardScaler(), Ridge())], sources, sites, tmp_path)
 
 
-@pytest.mark.xfail(raises=(RtError, ValueError, RuntimeError), strict=True, reason="metadata branch form accepted by 1.10.0 and not completed by the current engine")
+@pytest.mark.xfail(raises=(RtError, ValueError, RuntimeError), strict=True, reason="training completes, then the result is lost; published 1.10.0 returns it")
 @pytest.mark.parametrize("scalers, pipeline", [
     pytest.param([StandardScaler(), Normalizer()], [SPLITTER, _by_site(SCALERS, Ridge())], id="or-without-merge"),
     pytest.param([StandardScaler(), Normalizer()], [SPLITTER, _by_site(SCALERS, Ridge()), {"merge": "concat"}], id="or"),
 ])
-def test_metadata_forms_accepted_by_1_10_0(scalers, pipeline, sources, sites, tmp_path) -> None:
+def test_metadata_forms_lost_after_training_match_independent_fits(scalers, pipeline, sources, sites, tmp_path) -> None:
     _check_groups(scalers, pipeline, sources, sites, tmp_path)

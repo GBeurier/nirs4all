@@ -167,13 +167,13 @@ def test_two_source_models_match_independent_fits_and_replay(name: str, cohort: 
     _check(CASES[name], *cohort, tmp_path)
 
 
-@pytest.mark.xfail(raises=AssertionError, strict=True, reason="spectrum operators read the concatenated sources instead of each source, unlike 1.10.0")
+@pytest.mark.xfail(raises=AssertionError, strict=True, reason="spectrum operators read the concatenated sources instead of each source, as in published 1.10.0")
 @pytest.mark.parametrize("name", ROW_WISE)
 def test_spectrum_operators_process_each_source_separately(name: str, cohort: Any, tmp_path: Path) -> None:
     _check(ROW_WISE[name], *cohort, tmp_path)
 
 
-@pytest.mark.xfail(raises=RtError, strict=True, reason="target processing before duplication branches is refused by the current engine")
+@pytest.mark.xfail(raises=RtError, strict=True, reason="target processing before duplication branches is refused by published 1.10.0 and by the current engine")
 @pytest.mark.parametrize("name", REFUSED)
 def test_branches_with_target_processing(name: str, cohort: Any, tmp_path: Path) -> None:
     _check(REFUSED[name], *cohort, tmp_path)
@@ -228,7 +228,7 @@ def test_meta_model_stacks_out_of_fold_predictions(order: list[str] | None, coho
     _check_stack(_bases(), False, order, [], False, cohort, tmp_path)
 
 
-@pytest.mark.xfail(raises=RtError, strict=True, reason="documented MetaModel pipeline (user_guide/pipelines/stacking.md) refused by the current engine")
+@pytest.mark.xfail(raises=RtError, strict=True, reason="documented MetaModel pipeline (user_guide/pipelines/stacking.md) refused by published 1.10.0 and by the current engine")
 @pytest.mark.parametrize("named, order, prefix, scale_y", [
     pytest.param(False, None, [MinMaxScaler()], False, id="documented-quickstart"),
     pytest.param(False, None, [], True, id="target-processing"),

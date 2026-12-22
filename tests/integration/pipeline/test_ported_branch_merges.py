@@ -172,7 +172,8 @@ MIXED_CANDIDATES: dict[str, Case] = {
                             {"predictions": [_select(0, "best")], "features": [1]}, [Ridge(alpha=0.5)], [_predictions(0, 1), ("features", 1)]),
 }
 
-# Accepted and documented by 1.10.0 (user_guide/pipelines/merging.md) and refused before any fit today.
+# Documented (user_guide/pipelines/merging.md) and run by the private engine of the 1.10.0 test suite.
+# Published 1.10.0 refused them before any fit, and so does the current engine.
 REFUSED: dict[str, Case] = {
     "features-original": FEATURES.pop("original"),
     "features-two-terminals": FEATURES.pop("two-terminals"),
@@ -343,13 +344,13 @@ def test_mixed_merge_selects_among_branch_models(name, cohort, tmp_path, monkeyp
     _check_merge(MIXED_CANDIDATES[name], cohort, tmp_path, monkeypatch, save_artifacts=False)
 
 
-@pytest.mark.xfail(raises=(RtError, ValueError), strict=True, reason="merge form refused by the current engine")
+@pytest.mark.xfail(raises=(RtError, ValueError), strict=True, reason="documented merge form refused by published 1.10.0 and by the current engine")
 @pytest.mark.parametrize("name", REFUSED)
-def test_merge_forms_accepted_by_1_10_0(name, cohort, tmp_path, monkeypatch) -> None:
+def test_refused_merge_forms_match_recomputed_columns(name, cohort, tmp_path, monkeypatch) -> None:
     _check_merge(REFUSED[name], cohort, tmp_path, monkeypatch)
 
 
-@pytest.mark.xfail(raises=RuntimeError, strict=True, reason="workspace publication rejects the unselected branch models after training")
+@pytest.mark.xfail(raises=RuntimeError, strict=True, reason="workspace publication rejects the unselected branch models after training; published 1.10.0 saves and replays this run")
 def test_mixed_merge_selecting_a_branch_model_can_be_saved(cohort, tmp_path, monkeypatch) -> None:
     _check_merge(MIXED_CANDIDATES["best"], cohort, tmp_path, monkeypatch)
 
@@ -381,7 +382,7 @@ def test_invalid_merge_is_refused_before_the_terminal_fit(name, cohort, tmp_path
 
 
 def test_mixed_merge_refuses_training_rows_without_out_of_fold_predictions(cohort, tmp_path) -> None:
-    """1.10.0 filled the uncovered rows with column means, then zeros."""
+    """Published 1.10.0 refuses this too. The private engine of its test suite filled the rows with column means, then zeros."""
     x, y, _ = cohort
     case = replace(MIXED["predictions-then-features"], splitter=_shuffle())
     with pytest.raises(DagMlValidationError, match="do not cover the refit sample universe"):

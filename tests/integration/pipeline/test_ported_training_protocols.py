@@ -155,7 +155,7 @@ def test_tagging_alone_never_removes_a_row(tag: Any, cohort: Any, tmp_path: Path
 
 
 def test_exclusion_after_a_tag_removes_the_outliers_from_every_fit(cohort: Any, tmp_path: Path) -> None:
-    """1.10.0 spelled this with the retired ``sample_filter`` keyword."""
+    """The replaced tests used the ``sample_filter`` keyword, which published 1.10.0 already refused."""
     x, y, outliers = _outlying(cohort)
     with _run([{"tag": {"y_outliers": _iqr()}}, {"exclude": _iqr()}, MinMaxScaler(), SHUFFLE, PLSRegression(5)], x, y, tmp_path) as result:
         rows = _rows(result)
@@ -185,7 +185,7 @@ def test_retired_filter_and_branch_spellings_are_refused_before_any_fit(step: An
 
 @pytest.mark.parametrize("scalers", [[MinMaxScaler()], [StandardNormalVariate(), FirstDerivative()]], ids=["range", "or-and-range"])
 def test_generated_variants_match_direct_fits(scalers: list[Any], cohort: Any, tmp_path: Path) -> None:
-    """1.10.0 compared the step cache on and off. The current engine has no such cache; direct fits are the reference."""
+    """The replaced tests compared a step cache on and off. The public engine has none; direct fits are the reference."""
     x, y = cohort
     first = {"_or_": scalers} if len(scalers) > 1 else scalers[0]
     steps = [first, SHUFFLE, {"model": PLSRegression(), "_range_": [2, 8, 2], "param": "n_components"}]
@@ -310,9 +310,9 @@ def test_spxy_holds_out_its_own_rows_for_a_classifier(cohort: Any, tmp_path: Pat
     np.testing.assert_array_equal(np.ravel(validation["y_pred"]), fitted.predict(x[validation["sample_indices"]]))
 
 
-@pytest.mark.xfail(raises=RtError, strict=True, reason="a splitter after another splitter is refused by the current engine")
+@pytest.mark.xfail(raises=RtError, strict=True, reason="a splitter after another splitter is refused by published 1.10.0 and by the current engine")
 def test_folds_after_a_declared_split_are_kept(cohort: Any, tmp_path: Path) -> None:
-    """1.10.0 trained on the last declared splitter when the dataset already had a test partition."""
+    """The private engine of the 1.10.0 test suite trained on the last splitter. Published 1.10.0 refuses the pair."""
     x, continuous = cohort
     y = (continuous > np.median(continuous)).astype(int)
     with _run([roles.SPXY(test_size=0.25), SHUFFLE, _forest()], x, y, tmp_path) as result:

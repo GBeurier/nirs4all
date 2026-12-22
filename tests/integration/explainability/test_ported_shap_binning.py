@@ -66,7 +66,7 @@ def test_figure_bins_sum_exact_attributions(explained: Any, monkeypatch: pytest.
     ({"visualizations": [], "explainer_type": "invalid_explainer_type"}, "explainer"),
 ], ids=["overlapping-waterfall", "unknown-explainer"])
 def test_wrong_explanation_requests_are_refused(options: dict[str, Any], reason: str, explained: Any) -> None:
-    """1.10.0 drew overlapping waterfall bins, which count a column twice."""
+    """Overlapping waterfall bins count a column twice. Published 1.10.0 refuses them too; its private test engine drew them."""
     archive, x, _, _ = explained
     with pytest.raises(ValueError, match=reason):
         nirs4all.explain(archive, x, engine="dag-ml", plots_visible=False, verbose=0, **options)
