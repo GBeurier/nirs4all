@@ -137,10 +137,12 @@ tests/integration/api/test_structural_hpo_ridge_pls.py::test_native_parallel_wor
 tests/integration/api/test_structural_hpo_source_subsets.py::test_source_subset_parallel_workers_match_sequential_and_close_resources
 tests/integration/api/test_structural_hpo_torch.py
 tests/integration/api/test_target_column.py
+tests/integration/api/test_torch_patience.py
 tests/integration/api/test_torch_runtime_initialization.py
 tests/integration/api/test_training_only_stack_workspace.py::test_training_only_stack_refuses_mismatched_archive_artifact_before_hydration
 tests/integration/api/test_tuning_identities_and_scores.py
 tests/integration/api/test_tuning_measured_targets.py
+tests/integration/api/test_undeclared_axis_unit.py
 tests/integration/api/test_workspace_chain_explain.py
 tests/integration/api/test_workspace_chain_export.py
 tests/integration/api/test_workspace_chain_publish.py
@@ -151,6 +153,7 @@ tests/integration/api/test_workspace_display_metrics.py
 tests/integration/api/test_workspace_input_retention.py
 tests/integration/api/test_workspace_inspector_views.py
 tests/integration/api/test_workspace_live_refit.py
+tests/integration/api/test_workspace_maintenance.py
 tests/integration/api/test_workspace_measured_autogluon.py
 tests/integration/api/test_workspace_measured_boosters.py
 tests/integration/api/test_workspace_measured_transforms.py

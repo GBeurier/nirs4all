@@ -6,8 +6,10 @@ tests/integration/api/test_array_partition_identity.py
 tests/integration/api/test_attested_by_source_packages.py::test_native_source_packages_preserve_experimental_units
 tests/integration/api/test_attested_by_source_packages.py::test_ranked_source_archive_cold_installed_replay_never_fits
 tests/integration/api/test_attested_by_source_packages.py::test_real_by_source_training_retains_native_packages_and_ranked_replay
+tests/integration/api/test_augmentation_shared_settings.py
 tests/integration/api/test_binned_targets_without_folds.py
 tests/integration/api/test_branch_merge_fold_scope.py
+tests/integration/api/test_calibrate_measured_targets.py
 tests/integration/api/test_calibration_identities.py
 tests/integration/api/test_calibration_overlap.py
 tests/integration/api/test_checkpoint_selection.py
@@ -211,6 +213,7 @@ tests/integration/api/test_repetition_selection_scope.py
 tests/integration/api/test_resampled_dag_stacking.py
 tests/integration/api/test_separation_feature_join.py
 tests/integration/api/test_sequential_dag_models.py
+tests/integration/api/test_single_precision_probabilities.py
 tests/integration/api/test_source_concat_public.py::test_joined_sources_keep_the_class_probabilities
 tests/integration/api/test_source_concat_public.py::test_merged_matrix_cannot_claim_source_local_inputs[_requires_source_blocks]
 tests/integration/api/test_source_concat_public.py::test_merged_matrix_cannot_claim_source_local_inputs[_requires_wavelengths]
@@ -252,6 +255,7 @@ tests/integration/api/test_structural_hpo_typed_modalities.py::test_each_typed_r
 tests/integration/api/test_structural_hpo_typed_modalities.py::test_fresh_installed_typed_winner_requires_full_raw_contract_without_fit
 tests/integration/api/test_structural_hpo_typed_modalities.py::test_zero_weight_is_not_a_modality_exclusion
 tests/integration/api/test_supervised_transform_targets.py
+tests/integration/api/test_test_row_order.py
 tests/integration/api/test_text_targets.py
 tests/integration/api/test_top_aggregate_names.py
 tests/integration/api/test_training_only_stack_workspace.py::test_training_only_stack_keeps_real_oof_and_replays_its_retained_refit
@@ -613,6 +617,7 @@ tests/integration/pipeline/test_ported_multisource_models.py
 tests/integration/pipeline/test_ported_operator_pipelines.py
 tests/integration/pipeline/test_ported_separation_branches.py
 tests/integration/pipeline/test_ported_training_protocols.py
+tests/integration/pipeline/test_stacking_class_predictions.py
 tests/integration/pipeline/test_steps_around_a_feature_merge.py
 tests/integration/storage/test_fitted_class_votes.py
 tests/integration/storage/test_fitted_transform_replay.py
