@@ -1,117 +1,79 @@
-"""Integration tests for fold-key contract normalization across storage replay."""
-
-from __future__ import annotations
+"""Public fold measurements and retained REFIT replay keep separate identities."""
 
 import numpy as np
+from nirs4all_core import open_workspace
+from sklearn.linear_model import Ridge
+from sklearn.model_selection import KFold
+from sklearn.pipeline import make_pipeline
+from sklearn.preprocessing import StandardScaler
 
+import nirs4all
+from nirs4all.pipeline.storage import WorkspaceStore
 from nirs4all.pipeline.storage.chain_builder import ChainBuilder
-from nirs4all.pipeline.storage.workspace_store import WorkspaceStore
 from nirs4all.pipeline.trace.execution_trace import ExecutionStep, ExecutionTrace
 
 
-class _ShiftTransformer:
-    """Simple transformer used for replay assertions."""
+def test_fold_key_roundtrip_trace_chain_store_replay(tmp_path, monkeypatch):
+    """Preserve trace normalization and replay only the true retained REFIT."""
+    trace = ExecutionTrace(trace_id="trace_fold", pipeline_uid="fold_contract")
+    transform = ExecutionStep(step_index=0, operator_type="transform", operator_class="StandardScaler")
+    transform.artifacts.add_artifact("scaler", is_primary=True)
+    trace.add_step(transform)
+    model = ExecutionStep(step_index=1, operator_type="model", operator_class="Ridge")
+    model.artifacts.add_fold_artifact("0", "fold-model")
+    model.artifacts.add_fold_artifact("final", "final-model")
+    trace.add_step(model)
+    trace.set_model_step(1)
+    assert model.artifacts.fold_artifact_ids == {"fold_0": "fold-model", "fold_final": "final-model"}
+    assert ChainBuilder(trace).build()["fold_artifacts"] == model.artifacts.fold_artifact_ids
 
-    def __init__(self, shift: float):
-        self.shift = float(shift)
+    rng = np.random.default_rng(16)
+    x = rng.normal(size=(36, 4)).astype(np.float32)
+    y = (2 * x[:, 0] + np.sin(x[:, 1]) + x[:, 2] ** 2).astype(np.float32)
+    splitter = KFold(3)
+    requested = [32, 24, 34, 29]
+    probe = x[requested]
+    sample_ids = ["fourth", "first", "third", "second"]
 
-    def transform(self, X):  # noqa: ANN001
-        return np.asarray(X, dtype=float) + self.shift
+    def fit(indices):
+        return make_pipeline(StandardScaler(), Ridge(alpha=1.5)).fit(x[indices], y[indices])
 
-class _ScaledSumModel:
-    """Simple model used for replay assertions."""
+    final = fit(np.arange(24)).predict(probe)
+    folds = [fit(train).predict(probe) for train, _ in splitter.split(x[:24])]
+    assert np.max(np.abs(final - np.mean(folds, axis=0))) > 0.02
+    assert np.max(np.abs(final - folds[0])) > 0.02
 
-    def __init__(self, scale: float):
-        self.scale = float(scale)
+    path = tmp_path / "workspace"
+    with nirs4all.run(
+        [StandardScaler(), splitter, Ridge(alpha=1.5)], (x, y, {"train": 24}),
+        workspace_path=path, engine="dag-ml", refit=True, save_artifacts=True, save_charts=False, verbose=0,
+    ) as result:
+        (run,) = result.per_dataset.values()
+        chain_id = result.best_final["chain_id"]
+        observed = {(row["partition"], str(row["fold_id"])): row["id"] for row in result.predictions.to_dicts()}
 
-    def predict(self, X):  # noqa: ANN001
-        return np.asarray(X, dtype=float).sum(axis=1) * self.scale
+    with WorkspaceStore.open_readonly(path) as store, open_workspace(path) as workspace:
+        (entry,) = workspace.runs()
+        assert entry["run_id"] == run["run_id"]
+        chain = store.get_chain(chain_id)
+        assert chain["fold_artifacts"] == {"final": entry["host_refit"]["sha256"]}
+        for fold in ("0", "final"):
+            (row,) = store.get_chain_predictions(chain_id, partition="test", fold_id=fold).to_dicts()
+            assert row["prediction_id"] == observed["test", fold]
+            arrays = store.get_prediction(row["prediction_id"], load_arrays=True)
+            indices = np.asarray(arrays["sample_indices"])
+            np.testing.assert_array_equal(np.sort(indices), np.arange(24, 36))
+            expected = fit(next(splitter.split(x[:24]))[0] if fold == "0" else np.arange(24)).predict(x[indices])
+            np.testing.assert_allclose(np.ravel(arrays["y_pred"]), np.ravel(expected), atol=2e-6, rtol=0)
+        assert observed["test", "0"] != observed["test", "final"]
 
-def test_fold_key_roundtrip_trace_chain_store_replay(tmp_path):
-    """Fold keys stay canonical across trace -> chain -> store -> replay."""
-    workspace = tmp_path / "workspace"
-    store = WorkspaceStore(workspace)
+    def no_fit(*args, **kwargs):
+        raise AssertionError("Cold workspace replay attempted another fit")
 
-    try:
-        run_id = store.begin_run("fold_contract", config={}, datasets=[{"name": "ds"}])
-        pipeline_id = store.begin_pipeline(
-            run_id=run_id,
-            name="fold_contract_pipe",
-            expanded_config=[{"step": "Shift"}, {"model": "ScaledSum"}],
-            generator_choices=[],
-            dataset_name="ds",
-            dataset_hash="hash-ds",
-        )
-
-        shared_artifact_id = store.save_artifact(
-            _ShiftTransformer(shift=1.0),
-            operator_class="tests._ShiftTransformer",
-            artifact_type="transformer",
-            format="joblib",
-        )
-        fold0_model_id = store.save_artifact(
-            _ScaledSumModel(scale=10.0),
-            operator_class="tests._ScaledSumModel",
-            artifact_type="model",
-            format="joblib",
-        )
-        final_model_id = store.save_artifact(
-            _ScaledSumModel(scale=2.0),
-            operator_class="tests._ScaledSumModel",
-            artifact_type="model",
-            format="joblib",
-        )
-
-        trace = ExecutionTrace(trace_id="trace_fold", pipeline_uid="fold_contract_pipe")
-
-        transform_step = ExecutionStep(
-            step_index=0,
-            operator_type="transform",
-            operator_class="Shift",
-        )
-        transform_step.artifacts.add_artifact(shared_artifact_id, is_primary=True)
-        trace.add_step(transform_step)
-
-        model_step = ExecutionStep(
-            step_index=1,
-            operator_type="model",
-            operator_class="ScaledSum",
-        )
-        # Intentionally use legacy-style keys ("0", "final") to assert normalization.
-        model_step.artifacts.add_fold_artifact("0", fold0_model_id)
-        model_step.artifacts.add_fold_artifact("final", final_model_id)
-        trace.add_step(model_step)
-        trace.set_model_step(1)
-
-        assert model_step.artifacts.fold_artifact_ids == {
-            "fold_0": fold0_model_id,
-            "fold_final": final_model_id,
-        }
-
-        chain_payload = ChainBuilder(trace).build()
-        assert set(chain_payload["fold_artifacts"]) == {"fold_0", "fold_final"}
-
-        chain_id = store.save_chain(
-            pipeline_id=pipeline_id,
-            steps=chain_payload["steps"],
-            model_step_idx=chain_payload["model_step_idx"],
-            model_class=chain_payload["model_class"],
-            preprocessings=chain_payload["preprocessings"],
-            fold_strategy=chain_payload["fold_strategy"],
-            fold_artifacts=chain_payload["fold_artifacts"],
-            shared_artifacts={"0": [shared_artifact_id]},
-            branch_path=chain_payload["branch_path"],
-        )
-
-        stored_chain = store.get_chain(chain_id)
-        assert stored_chain is not None
-        assert set(stored_chain["fold_artifacts"]) == {"fold_0", "fold_final"}
-
-        X = np.array([[1.0, 2.0], [3.0, 4.0]], dtype=float)
-        y_pred = store.replay_chain(chain_id=chain_id, X=X)
-
-        # replay_chain should prefer fold_final instead of averaging all fold models.
-        expected = (X + 1.0).sum(axis=1) * 2.0
-        assert np.allclose(y_pred, expected)
-    finally:
-        store.close()
+    monkeypatch.setattr(Ridge, "fit", no_fit)
+    replayed = nirs4all.predict(
+        data={"X": probe, "sample_ids": sample_ids}, chain_id=chain_id,
+        workspace_path=path, trust_host_state=True, verbose=0,
+    )
+    assert replayed.sample_ids == sample_ids
+    np.testing.assert_allclose(np.ravel(replayed.y_pred), np.ravel(final), atol=2e-6, rtol=0)

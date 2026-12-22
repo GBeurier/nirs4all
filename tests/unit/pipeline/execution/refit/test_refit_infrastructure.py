@@ -457,54 +457,48 @@ class TestPredictionsRefitContext:
         assert row is not None
         assert row["refit_context"] is None
 
-    def test_flush_preserves_refit_context(self, tmp_path):
-        """Flushing predictions to store preserves refit_context."""
-        from nirs4all.data.predictions import Predictions
+    def test_native_publication_preserves_refit_context(self, tmp_path):
+        """Read the exact standalone REFIT row and its distinct CV observations."""
+        import numpy as np
+        from nirs4all_core import open_workspace
+        from sklearn.linear_model import Ridge
+        from sklearn.model_selection import KFold
 
-        store = _make_store(tmp_path)
-        run_id = store.begin_run("run", config={}, datasets=[])
-        pipeline_id = store.begin_pipeline(
-            run_id=run_id,
-            name="pipe",
-            expanded_config=[],
-            generator_choices=[],
-            dataset_name="ds",
-            dataset_hash="h",
-        )
+        import nirs4all
 
-        # Create a chain (required by FK constraint)
-        chain_id = store.save_chain(
-            pipeline_id=pipeline_id,
-            steps=[{"step_idx": 0, "operator_class": "PLS", "params": {}, "artifact_id": None, "stateless": False}],
-            model_step_idx=0,
-            model_class="PLS",
-            preprocessings="",
-            fold_strategy="per_fold",
-            fold_artifacts={},
-            shared_artifacts={},
-        )
+        rng = np.random.default_rng(42)
+        x = rng.normal(size=(24, 4)).astype(np.float32)
+        y = (x[:, 0] + x[:, 1] ** 2).astype(np.float32)
+        path = tmp_path / "workspace"
+        with nirs4all.run(
+            [KFold(3), Ridge()], (x, y, {"train": 18}), workspace_path=path,
+            engine="dag-ml", refit=True, save_artifacts=True, save_charts=False, verbose=0,
+        ) as result:
+            (run,) = result.per_dataset.values()
+            chain_id = result.best_final["chain_id"]
+            rows = result.predictions.to_dicts()
+            (expected,) = [row for row in rows if row["partition"] == "train" and row["fold_id"] == "final"]
+            assert expected["refit_context"] == REFIT_CONTEXT_STANDALONE
 
-        preds = Predictions(store=store)
-        preds.add_prediction(
-            dataset_name="ds",
-            model_name="PLS",
-            model_classname="PLS",
-            fold_id="final",
-            partition="train",
-            val_score=0.10,
-            metric="rmse",
-            task_type="regression",
-            refit_context=REFIT_CONTEXT_STANDALONE,
-        )
-
-        preds.flush(pipeline_id=pipeline_id, chain_id=chain_id)
-
-        # Query from store
-        store_preds = store.query_predictions(pipeline_id=pipeline_id)
-        assert len(store_preds) == 1
-        assert store_preds["refit_context"][0] == "standalone"
-        assert store_preds["fold_id"][0] == "final"
-        store.close()
+        with WorkspaceStore.open_readonly(path) as store, open_workspace(path) as workspace:
+            (stored,) = store.get_chain_predictions(chain_id, partition="train", fold_id="final").to_dicts()
+            assert stored["prediction_id"] == expected["id"]
+            assert stored["refit_context"] == REFIT_CONTEXT_STANDALONE
+            assert stored["fold_id"] == "final"
+            cv = store.get_chain_predictions(chain_id, partition="val").to_dicts()
+            assert {row["prediction_id"] for row in cv} == {row["id"] for row in rows if row["partition"] == "val"}
+            native = workspace.query_predictions(run["run_id"])
+            cv_context = {row["fold_id"]: row["refit_context"] for row in native if row["partition"] == "val"}
+            assert set(cv_context.values()) == {""}
+            assert {row["fold_id"]: row["refit_context"] for row in cv} == cv_context
+            (block,) = [row for row in native if row["partition"] == "train" and row["fold_id"] == "final"]
+            assert block["refit_context"] == REFIT_CONTEXT_STANDALONE
+            arrays = store.get_prediction(stored["prediction_id"], load_arrays=True)
+            assert arrays["sample_ids"] == block["sample_ids"]
+            indices = np.asarray(arrays["sample_indices"])
+            np.testing.assert_array_equal(np.sort(indices), np.arange(18))
+            estimate = Ridge().fit(x[:18], y[:18]).predict(x[indices])
+            np.testing.assert_allclose(np.ravel(arrays["y_pred"]), estimate, atol=2e-6, rtol=0)
 
 # =========================================================================
 # Task 2.2: refit_params keyword support

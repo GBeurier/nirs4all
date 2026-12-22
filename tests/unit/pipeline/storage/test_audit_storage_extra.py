@@ -196,47 +196,83 @@ def test_trace_identity_survives_empty_uid(uid, provided, expected):
     assert recorder.current_chain().pipeline_id == expected
 
 
-def _scope_predictions(store, refit_via_context=False):
-    run = store.begin_run("scopes", config={}, datasets=[])
-    pipeline = store.begin_pipeline(run, "scopes", [], [], "dataset", "hash")
-    chains, ids = [], {}
-    for model, cv_score, final_score in (("A", 0.1, 0.9), ("B", 0.4, 0.2), ("CVOnly", 0.3, None)):
-        chain = store.save_chain(pipeline, [{"step_idx": 0, "operator_class": model}], 0, model, "", "per_fold", {}, {})
-        chains.append(chain)
-        for fold, score in (("fold_0", cv_score), ("fold_final", final_score), ("fold_avg", 999)):
-            if score is None:
-                continue
-            persisted_fold = "uuid-refit-fold" if fold == "fold_final" and refit_via_context else fold
-            context = "{\"refit\": true}" if fold == "fold_final" and refit_via_context else None
-            pid = store.save_prediction(pipeline, chain, "dataset", model, model, persisted_fold, "test",
-                                        score, score, score, "rmse", "regression", 3, 2, {}, {}, None, None, 0, 0, refit_context=context)
-            ids[(chain, fold)] = pid
-        store.update_chain_summary(chain)
-    return chains, ids
+@pytest.mark.parametrize("shift_test_truth", [False, True])
+def test_score_scopes_change_membership_aggregates_and_ranked_pagination(tmp_path, shift_test_truth):
+    """Validation selects the output. Final test evidence remains separate by ID."""
+    from sklearn.linear_model import Ridge
+    from sklearn.model_selection import KFold
 
+    import nirs4all
+    from nirs4all.data.dataset import SpectroDataset
 
-@pytest.mark.parametrize("refit_via_context", [False, True])
-def test_score_scopes_change_membership_aggregates_and_ranked_pagination(tmp_path, refit_via_context):
-    with WorkspaceStore(tmp_path) as store:
-        chains, ids = _scope_predictions(store, refit_via_context)
-        cv = store.query_aggregated_predictions(score_scope="cv")
-        final = store.query_aggregated_predictions(score_scope="final")
-        all_rows = store.query_aggregated_predictions(score_scope="all")
-        assert cv.height == all_rows.height == 3 and final.height == 2
-        assert set(final["chain_id"]) == set(chains[:2])
-        for scope, frame, count, expected in (("cv", cv, 1, .1), ("final", final, 1, .9), ("all", all_rows, 2, .5)):
-            row = frame.filter(frame["chain_id"] == chains[0]).row(0, named=True)
-            assert row["score_scope"] == scope
-            assert row["avg_test_score"] == pytest.approx(expected)
-            assert row["prediction_count"] == row["fold_count"] == count
-            assert ids[(chains[0], "fold_avg")] not in json.loads(row["prediction_ids"])
-        assert store.query_top_aggregated_predictions("rmse", n=1, score_scope="cv")["chain_id"][0] == chains[0]
-        assert store.query_top_aggregated_predictions("rmse", n=1, score_scope="final")["chain_id"][0] == chains[1]
-        assert store.query_top_aggregated_predictions("rmse", n=1, offset=1, score_scope="final")["chain_id"][0] == chains[0]
-        assert store.query_top_aggregated_predictions("rmse", n=1, score_scope="all")["chain_id"][0] == chains[2]
-        for query in (store.query_aggregated_predictions, lambda **kw: store.query_top_aggregated_predictions("rmse", **kw)):
-            with pytest.raises(ValueError, match="score_scope"):
-                query(score_scope="typo")
+    x = np.arange(-6, 6, dtype=np.float32).reshape(-1, 1)
+    y = np.array([6, -12, -14, -4, -11, -6, 3, 10, 2, 3, 11, 7], dtype=np.float32)
+    test_x = np.array([[-7.0], [1.5], [6.0]], dtype=np.float32)
+    test_y = Ridge(alpha=0.2).fit(x, y).predict(test_x) + (0.25 if shift_test_truth else 0.1)
+    dataset = SpectroDataset("score-scopes")
+    dataset.set_task_type("regression")
+    dataset.add_samples(x, indexes={"partition": "train"})
+    dataset.add_samples(test_x, indexes={"partition": "test"})
+    dataset.add_targets(np.concatenate([y, test_y]))
+    project = tmp_path / "project"
+    splitter = KFold(3)
+    expected = {}
+    for alpha, refit in ((45.0, True), (0.2, True), (1000.0, False)):
+        errors, test_rmse = [], []
+        for fit, val in splitter.split(x):
+            model = Ridge(alpha=alpha).fit(x[fit], y[fit])
+            errors.append(np.square(model.predict(x[val]).astype(float) - y[val]))
+            test_rmse.append(np.sqrt(np.mean(np.square(model.predict(test_x).astype(float) - test_y))))
+        pooled = np.sqrt(np.mean(np.concatenate(errors)))
+        final = Ridge(alpha=alpha).fit(x, y).predict(test_x).astype(float)
+        final_rmse = np.sqrt(np.mean(np.square(final - test_y))) if refit else None
+        with nirs4all.run(
+            [splitter, Ridge(alpha=alpha)], dataset, workspace_path=project, engine="dag-ml",
+            refit=refit, save_artifacts=True, save_charts=False, verbose=0,
+        ) as result:
+            (run,) = result.per_dataset.values()
+            ids = {(row["partition"], str(row["fold_id"])): row["id"] for row in result.predictions.to_dicts()}
+            expected[run["run_id"]] = (pooled, np.mean(test_rmse), final_rmse, ids)
+
+    strong, light, cv_only = expected
+    assert expected[strong][0] < expected[light][0]
+    assert expected[strong][2] > expected[light][2]
+    ranked_ids = sorted(expected, key=lambda run_id: expected[run_id][0])
+    assert ranked_ids[0] == strong
+
+    with WorkspaceStore.open_readonly(project) as store:
+        cv = {row["native_run_id"]: row for row in store.query_aggregated_predictions(score_scope="cv").to_dicts()}
+        assert len(cv) == 3 and set(cv) == set(expected)
+        by_final = set()
+        for run_id, (pooled, test_mean, final_score, ids) in expected.items():
+            aggregate = cv[run_id]
+            chain = aggregate["chain_id"]
+            assert aggregate["cv_fold_count"] == 3
+            assert aggregate["selection_val_score"] == pytest.approx(pooled, abs=2e-6)
+            assert aggregate["cv_test_score"] == pytest.approx(test_mean, abs=2e-6)
+            assert aggregate["prediction_id"] == ids["val", "avg"]
+            assert (aggregate["point_prediction"]["partition"], aggregate["point_prediction"]["fold_id"]) == ("val", "avg")
+            test_rows = store.get_chain_predictions(chain, partition="test").to_dicts()
+            assert {row["prediction_id"] for row in test_rows if str(row["fold_id"]).isdigit()} == {ids["test", str(i)] for i in range(3)}
+            assert aggregate["prediction_id"] not in {row["prediction_id"] for row in test_rows}
+            if final_score is not None:
+                by_final.add(run_id)
+                (final,) = [row for row in test_rows if row["fold_id"] == "final"]
+                assert final["prediction_id"] == ids["test", "final"]
+                assert final["test_score"] == aggregate["final_test_score"] == pytest.approx(final_score, abs=2e-6)
+            else:
+                assert aggregate["final_test_score"] is None
+                assert not any(row["fold_id"] == "final" for row in test_rows)
+        assert by_final == {strong, light} and cv_only in cv
+        for offset, run_id in enumerate(ranked_ids):
+            (row,) = store.query_top_aggregated_predictions("rmse", n=1, offset=offset, score_scope="cv").to_dicts()
+            assert (row["native_run_id"], row["prediction_id"]) == (run_id, expected[run_id][3]["val", "avg"])
+        assert store.query_top_aggregated_predictions("rmse", n=1, offset=3).is_empty()
+        for scope in ("final", "all", "typo"):
+            with pytest.raises(ValueError, match="CV validation scope"):
+                store.query_aggregated_predictions(score_scope=scope)
+            with pytest.raises(ValueError, match="CV validation score"):
+                store.query_top_aggregated_predictions("rmse", score_scope=scope)
 
 
 def test_full_trained_jax_artifact_roundtrip(tmp_path, record_property):
