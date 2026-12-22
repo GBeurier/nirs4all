@@ -173,6 +173,8 @@ def project_named_stacking(
         # is the deployable output, even when a branch has a better score.
         combined._dagml_selected_run = children[-1]
     combined._dagml_score_set = outcome["scores"]
-    combined._dagml_refit_artifacts = captures
+    # A mixed join captures a single model closed over its feature and
+    # prediction inputs. Each child keeps its own original export view.
+    combined._dagml_refit_artifacts = meta_captures if meta_captures and "mixed_producers" in meta_captures[0] else captures
     combined._dagml_node_results = outcome["results"]
     return combined

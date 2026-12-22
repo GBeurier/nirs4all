@@ -94,5 +94,28 @@ def test_branch_transform_fits_only_declared_training_populations(monkeypatch, t
             assert scope in fits
             assert any(fit_ids < scope for fit_ids in fits)
         assert all(ids == train or any(ids <= scope for scope in outer) for ids in fits)
+        if not with_meta:
+            from nirs4all_core import open_workspace
+
+            held, = result.runs[-1].predictions.filter_predictions(partition="test", fold_id="final", load_arrays=True)
+            np.testing.assert_array_equal(held["sample_indices"], [12, 13, 14, 15])
+            with open_workspace(tmp_path) as workspace:
+                run, = workspace.runs()
+                assert run["model_retained"] is True
+                assert workspace.experiment(run["run_id"]).view["score_set"] == result._dagml_score_set
+                rows = workspace.query_predictions(run["run_id"])
+                for index, (_, validation) in enumerate(KFold(3).split(X[:12])):
+                    matching = [r for r in rows if r["partition"] == "val" and r["fold_id"] == str(index)]
+                    assert len(matching) == 3
+                    for row in matching:
+                        np.testing.assert_array_equal(row["sample_indices"], validation)
     finally:
         result.close()
+    if not with_meta:
+        def unexpected_fit(*args, **kwargs):
+            pytest.fail("A retained mixed join must not refit on replay")
+
+        monkeypatch.setattr(Ridge, "fit", unexpected_fit)
+        monkeypatch.setattr(StandardScaler, "fit", unexpected_fit)
+        replay = nirs4all.predict(chain_id=run["run_id"], workspace_path=tmp_path, data=X[12:][::-1], trust_host_state=True)
+        np.testing.assert_allclose(np.ravel(replay.y_pred), np.ravel(held["y_pred"])[::-1], atol=1e-5, rtol=1e-6)

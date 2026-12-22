@@ -517,10 +517,19 @@ def _workspace_rows(
     remaining: set[tuple[str, str | None]] = set()
     task = None
     if producer is not None:
+        mixed = None
+        if len(result._dagml_refit_artifacts) == 1:
+            (capture,) = result._dagml_refit_artifacts
+            if capture["artifact_id"] == _artifact_id(producer, winner):
+                mixed = capture.get("mixed_producers")
         for report in reports.values():
             if report["producer_node"] != producer:
                 if len(result._dagml_refit_artifacts) == 1:
-                    raise ValueError("Workspace results require one producer and one DAG variant")
+                    # A mixed REFIT closes over measured branch dependencies in the same variant.
+                    secondary_summary = report.get("fold_id") in ("avg", "w_avg", "macro") and report.get("variant_id") is None
+                    if (not mixed or report["producer_node"] not in mixed
+                            or (report.get("variant_id") != winner and not secondary_summary)):
+                        raise ValueError("Workspace results require one producer and one DAG variant")
                 continue
             partition, fold = report["partition"], report.get("fold_id")
             summary = fold in ("avg", "w_avg", "macro") and report.get("variant_id") is None
@@ -542,9 +551,16 @@ def _workspace_rows(
             # Host adapters need not implement scikit-learn's estimator tags.
             # Keep the task resolved for the DAG, checking any concrete tag.
             task = projected[0]["task_type"]
+            estimator = terminal["estimator"]
+            if mixed:
+                from nirs4all.api.result import _DagmlNativeStackingModel
+
+                if not isinstance(estimator, _DagmlNativeStackingModel):
+                    raise ValueError("Mixed REFIT requires a captured stacking model")
+                estimator = estimator.meta_member.estimator
             if (task not in ("classification", "regression")
-                    or (task == "classification" and is_regressor(terminal["estimator"]))
-                    or (task == "regression" and is_classifier(terminal["estimator"]))):
+                    or (task == "classification" and is_regressor(estimator))
+                    or (task == "regression" and is_classifier(estimator))):
                 raise ValueError("Workspace results must match the fitted task")
         first = projected[0]
         with _scores_to_run_result(scores, first["dataset"], first["model_name"], first["metric"],
