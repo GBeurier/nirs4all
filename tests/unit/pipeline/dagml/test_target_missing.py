@@ -338,6 +338,7 @@ def test_successive_models_share_a_fold_file_with_held_out_samples(tmp_path) -> 
 
 @pytest.mark.parametrize("retain", [True, False])
 def test_learned_target_bins_keep_their_protocol_with_prediction_rows(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, retain: bool) -> None:
+    import nirs4all_core
     from sklearn.linear_model import LogisticRegression
 
     from nirs4all.pipeline.dagml import target_missing
@@ -365,6 +366,30 @@ def test_learned_target_bins_keep_their_protocol_with_prediction_rows(tmp_path: 
         return predictions
 
     monkeypatch.setattr(target_missing, "_archive_predictions", replay)
+    publish = nirs4all_core.native_workspace
+    refused = []
+
+    def check_refit_domain(path, operation, **kwargs):
+        if operation in {"import_experiment", "import_host_experiment"} and "unscored_prediction" in kwargs:
+            declaration = kwargs["unscored_prediction"]
+            refit = declaration["target_domain"]
+            scores = json.loads((Path(kwargs["artifact"]) / "results" / "score_set.json").read_text(encoding="utf-8"))
+            # The same bin edges can occur on a strictly smaller fold. The
+            # state fingerprint alone cannot identify the fitted population.
+            fold = next(report["target_domain"] for report in scores["reports"] if report["partition"] == "validation"
+                        and report.get("target_domain", {}).get("state_json") == refit["state_json"])
+            assert fold["state_fingerprint"] == refit["state_fingerprint"]
+            assert set(fold["fit_sample_ids"]) < set(refit["fit_sample_ids"])
+            before = publish(path, "list", read_only=True)
+            for wrong_domain in (fold, None):
+                invalid = {**declaration, "target_domain": wrong_domain}
+                with pytest.raises(RuntimeError, match="unscored_prediction_domain_mismatch"):
+                    publish(path, operation, **{**kwargs, "unscored_prediction": invalid})
+                assert publish(path, "list", read_only=True) == before
+                refused.append(operation)
+        return publish(path, operation, **kwargs)
+
+    monkeypatch.setattr(nirs4all_core, "native_workspace", check_refit_domain)
     result = nirs4all.run(
         [{"y_processing": roles.IntegerKBinsDiscretizer(n_bins=2, strategy="uniform", return_centers=True)}, KFold(3), LogisticRegression()],
         dataset,
@@ -375,6 +400,7 @@ def test_learned_target_bins_keep_their_protocol_with_prediction_rows(tmp_path: 
     )
 
     assert result.cv_best["fold_id"] == "macro" and np.isfinite(result.cv_best_score)
+    assert refused == ["import_host_experiment" if retain else "import_experiment"] * 2
     (prediction,) = _prediction_rows(result)
     assert set(np.asarray(prediction["y_pred"], dtype=float)) <= {0.0, 1.0}
     assert prediction["metadata"]["physical_sample_id"] == sample_ids
