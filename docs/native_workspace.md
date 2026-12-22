@@ -155,6 +155,7 @@ does not establish rollback. List the catalog before deciding whether to retry.
 | register | `artifact_id`, `controller`, `requirements`. Record an unavailable external prediction dependency. Each node has a unique `node`, a `runtime` identifier and a lowercase `lock_sha256` reference. Optionally retain opaque state as described below. |
 | verify_objects | Check the SHA-256 of every referenced object at one revision. Return `object_count` and `total_bytes` by distinct digest. |
 | remove_run | Retire one `run_id` from the specified `workspace_id`. Requires the current `expected_revision`. |
+| retire_referenced_runs | Publish a host record and retire all runs named by its typed references in a single transaction. Requires `expected_workspace_id` and `expected_revision`. |
 | backup | `destination`. Copy the committed revision to a new directory outside the project. |
 | pack | `destination`. Export a pinned committed revision as a stored `.n4w` ZIP outside the source workspace. Returns the archive SHA-256. |
 | unpack | `archive`. Verify and publish a native `.n4w` archive at the absent directory named by `--workspace`. |
@@ -491,6 +492,21 @@ host records remain available. Historical references retain their digests.
 Check `removed_runs` before following a reference to a retired run.
 The catalog reserves the retired ID and lists the receipt in
 `result.removed_runs`, including the original digest and removal revision.
+
+For a closed group, use `retire_referenced_runs` with the same record fields
+as `append_record`. Include at least one typed record reference, typically
+the group header and its completion record. Include one typed run reference
+per remaining member. A group with no active members can still be retired.
+Core checks the referenced digests, rejects duplicate run IDs and dataset
+references, and reserves every retired ID. Each run receipt carries the same
+`removed_revision` as the new marker. The response includes `record` and
+`retired_count`, counting each run once even if two retention choices exist.
+
+The host determines group membership and closure at the pinned revision.
+Use a stable marker ID. A stale revision or a conflicting marker aborts the
+whole operation. After a lost response, reopen and inspect that marker
+before deciding whether to submit another request. References from other
+host records remain historical evidence and may point to a retired run.
 An identical retry with the current revision returns that receipt.
 Older readers that do not recognize this entry kind refuse to list the
 updated catalog.

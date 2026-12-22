@@ -138,6 +138,31 @@ impl Record {
         self.stage(root)
     }
 
+    /// The immutable marker names exactly the runs to retire. Require a
+    /// parent record even when its host has no active runs left.
+    pub(super) fn stage_retirement(
+        self,
+        root: &Path,
+    ) -> Result<(Staged, std::collections::BTreeSet<String>)> {
+        let mut members = std::collections::BTreeSet::new();
+        let mut parent = false;
+        for reference in &self.references {
+            match reference {
+                Reference::Run { run_id, .. } => {
+                    if !members.insert(run_id.clone()) {
+                        return Err("duplicate_retirement_run".into());
+                    }
+                }
+                Reference::Record { .. } => parent = true,
+                Reference::Dataset { .. } => return Err("invalid_retirement_reference".into()),
+            }
+        }
+        if !parent {
+            return Err("retirement_record_reference_required".into());
+        }
+        Ok((self.stage(root)?, members))
+    }
+
     pub(super) fn stage(mut self, root: &Path) -> Result<Staged> {
         let id = key(&self.profile, &self.record_id)?;
         self.validate()?;

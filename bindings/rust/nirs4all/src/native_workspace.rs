@@ -141,6 +141,7 @@ workspace_operations! {
         workspace_id: String,
         run_id: String,
     },
+    write "retire_referenced_runs" => RetireReferencedRuns(records::Record),
     read "verify_objects" => VerifyObjects {},
     read "backup" => Backup {
         destination: PathBuf,
@@ -802,13 +803,29 @@ fn remove_run(
             receipt,
         ));
     }
-    let entry = lookup(&tx, run_id, "run")?;
+    let receipt = retirement_receipt(&tx, run_id, revision)?;
+    // This receipt publishes the new revision even when a complementary
+    // index used to hold the highest revision.
+    tx.execute(
+        "UPDATE entries SET revision=?1,kind='removed_run',metadata=?2 WHERE id=?3",
+        params![revision, receipt.to_string(), run_id],
+    )?;
+    tx.commit()?;
+    Ok((revision, receipt))
+}
+
+fn retirement_receipt(
+    tx: &rusqlite::Transaction<'_>,
+    run_id: &str,
+    revision: i64,
+) -> Result<Value> {
+    let entry = lookup(tx, run_id, "run")?;
     let mut receipt = json!({
         "run_id":run_id, "profile":entry["profile"], "sha256":reference(&entry)?,
         "removed_revision":revision
     });
     if is_experiment(&entry)? {
-        if let Some(other) = experiment::variant(&tx, run_id)? {
+        if let Some(other) = experiment::variant(tx, run_id)? {
             receipt["variant_sha256"] = json!(reference(&other)?);
             tx.execute(
                 "DELETE FROM entries WHERE kind='experiment_variant' AND id=?1",
@@ -816,14 +833,7 @@ fn remove_run(
             )?;
         }
     }
-    // Use the precondition from before removing any complementary index.
-    // The highest revision may have belonged to that index.
-    tx.execute(
-        "UPDATE entries SET revision=?1,kind='removed_run',metadata=?2 WHERE id=?3",
-        params![revision, receipt.to_string(), run_id],
-    )?;
-    tx.commit()?;
-    Ok((revision, receipt))
+    Ok(receipt)
 }
 
 /// Execute one versioned request. The caller supplies local paths separately.
@@ -962,6 +972,29 @@ pub fn execute(root: &Path, request: &str, library: Option<&Path>) -> Result<Val
             let (committed, receipt) = remove_run(&mut db, &workspace_id, &run_id, expected)?;
             revision = committed;
             receipt
+        }
+        RetireReferencedRuns(marker) => {
+            expected_workspace_id.ok_or("workspace_identity_required")?;
+            let previous = expected.ok_or("revision_required")?;
+            let (staged, members) = marker.stage_retirement(root)?;
+            let (tx, next) = publication(&mut db, Some(previous))?;
+            let (committed, entry) = staged.insert(&tx, next)?;
+            if committed != next {
+                return Err("identity_conflict".into());
+            }
+            // The marker owns the publication revision. Keep each run's
+            // original slot (one entry per kind and revision) and record
+            // the common removal revision in every receipt.
+            for run_id in &members {
+                let receipt = retirement_receipt(&tx, run_id, next)?;
+                tx.execute(
+                    "UPDATE entries SET kind='removed_run',metadata=?1 WHERE id=?2",
+                    params![receipt.to_string(), run_id],
+                )?;
+            }
+            tx.commit()?;
+            revision = next;
+            json!({"record":entry, "retired_count":members.len()})
         }
         VerifyObjects {} => {
             let view = list(&db)?;
@@ -1263,7 +1296,7 @@ mod tests {
         );
         assert_eq!(description["request_schema"], SCHEMA);
         let operations = &description["operations"];
-        assert_eq!(operations.as_object().unwrap().len(), 35);
+        assert_eq!(operations.as_object().unwrap().len(), 36);
         for (request, read_only) in [
             (json!({"name":"identity"}), true),
             (
@@ -1304,6 +1337,11 @@ mod tests {
                 false,
             ),
             (
+                json!({"name":"retire_referenced_runs","profile":"host.end.v1",
+                    "record_id":"g","fingerprint":"f","payload_json":"{}"}),
+                false,
+            ),
+            (
                 json!({"name":"export_training","run_id":"run","destination":"pair"}),
                 true,
             ),
@@ -1321,6 +1359,78 @@ mod tests {
                 read_only
             );
         }
+    }
+
+    #[test]
+    fn retirement_pins_every_member_before_committing_one_revision() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = &temp.path().join("project");
+        let call = |request: Value| execute(root, &request.to_string(), None);
+        let created =
+            call(json!({"schema":SCHEMA,"operation":{"name":"create","project_id":"project"}}))?;
+        let header = call(json!({"schema":SCHEMA,"operation":{"name":"append_record",
+            "profile":"group.v1","record_id":"g","fingerprint":"f","payload_json":"{}"}}))?;
+        // Exercise the catalog transaction without depending on a numerical backend.
+        let mut db = Connection::open(root.join(CATALOG))?;
+        for id in ["a", "b"] {
+            insert(
+                &mut db,
+                id,
+                "run",
+                json!({"run_id":id,"profile":experiment::PROFILE,
+                "sha256":id.repeat(64)}),
+                None,
+            )?;
+        }
+        let (tx, revision) = publication(&mut db, Some(3))?;
+        insert_entry(
+            &tx,
+            revision,
+            &experiment::variant_key("a"),
+            "experiment_variant",
+            json!({"run_id":"a","profile":experiment::PROFILE,"sha256":"c".repeat(64)}),
+        )?;
+        tx.commit()?;
+        let before = list(&db)?;
+        let request = json!({"schema":SCHEMA,"expected_revision":4,
+        "expected_workspace_id":created["workspace_id"],"operation":{
+            "name":"retire_referenced_runs","profile":"retired.v1","record_id":"g",
+            "fingerprint":"f","payload_json":"{}","references":[
+                {"kind":"record","profile":"group.v1","record_id":"g","sha256":header["result"]["sha256"]},
+                {"kind":"run","run_id":"a","sha256":"c".repeat(64)},
+                {"kind":"run","run_id":"b","sha256":"b".repeat(64)}
+            ]}});
+        for (key, value) in [
+            ("/expected_workspace_id", json!("foreign")),
+            ("/expected_revision", json!(3)),
+            ("/operation/references/2/run_id", json!("a")),
+            ("/operation/references/2/run_id", json!("unknown")),
+            ("/operation/references/0/sha256", json!("f".repeat(64))),
+        ] {
+            let mut bad = request.clone();
+            *bad.pointer_mut(key).unwrap() = value;
+            assert!(call(bad).is_err());
+            assert_eq!(
+                serde_json::to_value(list(&db)?)?,
+                serde_json::to_value(&before)?
+            );
+        }
+        let outcome = call(request.clone())?;
+        assert_eq!(outcome["revision"], 5);
+        assert_eq!(outcome["result"]["retired_count"], 2);
+        let after = list(&db)?;
+        assert!(after.runs.is_empty() && after.experiment_variants.is_empty());
+        assert_eq!(after.records.len(), 2);
+        assert_eq!(after.removed_runs.len(), 2);
+        assert!(after
+            .removed_runs
+            .iter()
+            .all(|r| r["removed_revision"] == 5));
+        assert!(after.removed_runs.iter().any(|r| r["run_id"] == "a"
+            && r["sha256"] == "a".repeat(64)
+            && r["variant_sha256"] == "c".repeat(64)));
+        assert_eq!(call(request).unwrap_err().to_string(), "revision_conflict");
+        Ok(())
     }
 
     #[test]
