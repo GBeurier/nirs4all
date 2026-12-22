@@ -188,9 +188,9 @@ def check_host_pipeline(pipeline: Any, *, n_sources: int = 1) -> set[str]:
             return
         target = isinstance(step, dict) and set(step) == {"y_processing"}
         model_step = isinstance(step, dict) and "model" in step
-        if model_step:
+        if model_step and type(step["model"]) is not ResidualModel:
             component, model = step["model"], True
-        elif isinstance(step, dict) and set(step) == {"residual"} and type(step["residual"]) in (dict, ResidualModel):
+        elif model_step or (isinstance(step, dict) and set(step) == {"residual"} and type(step["residual"]) in (dict, ResidualModel)):
             component, model = residual_operator([step]), True
         else:
             component = step["y_processing"] if target else step

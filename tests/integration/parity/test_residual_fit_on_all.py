@@ -10,7 +10,6 @@ from sklearn.preprocessing import StandardScaler
 import nirs4all
 from nirs4all.data.dataset import SpectroDataset
 from nirs4all.operators.models.residual import ResidualModel
-from tests import _legacy_oracle
 
 from ._dagml_cli import dagml_cli_path
 
@@ -45,14 +44,10 @@ def test_residual_preprocessing_fit_on_all_runs_and_replays(
         {"model": ResidualModel(base=PLSRegression(n_components=2),
                                 learner=Ridge(alpha=0.3), gate=False)},
     ]
-    legacy_data, _, _ = _dataset()
-    legacy = _legacy_oracle.run(pipeline, legacy_data, engine="legacy", allow_fallback=False,
-                          workspace_path=tmp_path / "legacy", save_artifacts=False, save_charts=False, verbose=0)
     native_data, features, x_test = _dataset()
     native = nirs4all.run(pipeline, native_data, engine="dag-ml", allow_fallback=False,
                           workspace_path=tmp_path / "native", save_artifacts=True, save_charts=False, verbose=0)
     try:
-        assert np.isfinite(legacy.best_rmse)
         assert np.isfinite(native.best_rmse)
         assert native.execution_engine == "dag-ml"
         assert len(native._dagml_refit_artifacts) == 2
@@ -61,12 +56,20 @@ def test_residual_preprocessing_fit_on_all_runs_and_replays(
         np.testing.assert_allclose(fitted_chain.steps[0].mean_, features.mean(axis=0), atol=1e-6)
         assert not np.allclose(fitted_chain.steps[0].mean_, features[:30].mean(axis=0), atol=1e-3)
         archive = native.export(tmp_path / "residual_fit_on_all.n4a")
-        replay = nirs4all.predict(archive, x_test)
+        def forbid_fit(*args, **kwargs):
+            pytest.fail("Residual preprocessing replay attempted fitting")
+
+        with monkeypatch.context() as no_fit:
+            for model in (Ridge, PLSRegression, StandardScaler):
+                no_fit.setattr(model, "fit", forbid_fit)
+            replay = nirs4all.predict(archive, x_test)
         y_test = np.asarray(native_data.y({"partition": "test"})).ravel()
         rows = native.predictions.filter_predictions()
-        for fold_id in (0, 1):
+        folds = list(KFold(2, shuffle=True, random_state=1).split(features[:30]))
+        for fold_id, (_, expected_indices) in enumerate(folds):
             validation = next(row for row in rows if row["partition"] == "val"
                               and str(row["fold_id"]) == str(fold_id))
+            assert sorted(validation["sample_indices"]) == sorted(expected_indices)
             assert len(validation["y_pred"]) == 15
             assert np.isfinite(np.asarray(validation["y_pred"])).all()
         final = next(row for row in rows if row["partition"] == "test"
@@ -78,4 +81,3 @@ def test_residual_preprocessing_fit_on_all_runs_and_replays(
         assert replay_rmse == pytest.approx(native.best_rmse, abs=1e-5)
     finally:
         native.close()
-        legacy.close()

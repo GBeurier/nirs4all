@@ -63,7 +63,10 @@ def residual_operator(pipeline: list[Any]) -> ResidualModel | None:
         isinstance(pipeline[-1].get("model"), ResidualModel) or isinstance(pipeline[-1].get("residual"), (ResidualModel, dict))
     ):
         raise DagMlUnsupported("residual model requires one terminal residual step")
-    return residuals[0]
+    operator = residuals[0]
+    if isinstance(operator.base, ResidualModel) or isinstance(operator.learner, ResidualModel):
+        raise DagMlUnsupported("Nested ResidualModel requires a separate residual graph for each level")
+    return operator
 
 
 def run_residual_model(
