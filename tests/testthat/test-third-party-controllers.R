@@ -137,13 +137,17 @@ for (name in names(libraries)) local({
   })
 })
 
-test_that("a ranger seed is always a seed", {
+test_that("ranger seed 0 runs and warns that it is not a seed", {
   skip_if_not_installed("ranger")
   # ranger draws a new seed from the system when it receives 0.
-  expect_error(nirs4all_ranger(seed = 0L), "positive integer")
-  expect_error(nirs4all_ranger_classifier(seed = 0L), "positive integer")
-  expect_error(nirs4all_r_pipeline_from_recipe(
-    '{"pipeline":[{"model":{"class":"r.ranger.regression","params":{"seed":0}}}]}'), "seed")
+  expect_warning(controller <- nirs4all_ranger(20L, seed = 0L), "no seed")
+  expect_warning(nirs4all_ranger_classifier(seed = 0L), "no seed")
+  expect_warning(nirs4all_r_pipeline_from_recipe(
+    '{"pipeline":[{"model":{"class":"r.ranger.regression","params":{"seed":0}}}]}'), "no seed")
+  X <- as.matrix(iris[, 2:4])
+  fitted <- nirs4all_fit(nirs4all_pipeline(learner = controller), X, iris$Sepal.Length)
+  expect_true(all(is.finite(predict(fitted, X))))
+  expect_error(nirs4all_ranger(seed = -1L), "non-negative integer")
   expect_error(nirs4all_ranger(10L, 1L, 3), "must be named")
 })
 

@@ -32,9 +32,9 @@
   2^53 or more. It used to round it, so a seed could change without a message.
   `nirs4all_import_trained_pipeline()` checks the recipe of an envelope in the
   same way.
-- `nirs4all_ranger()`, `nirs4all_ranger_classifier()` and their recipes refuse
-  `seed = 0`, which ranger treats as no seed: two fits gave different models.
-  Unnamed extra arguments are refused too.
+- `nirs4all_ranger()`, `nirs4all_ranger_classifier()` and their recipes warn
+  when `seed = 0`: ranger reads it as "no seed", so each fit gives another
+  model. Unnamed extra arguments are refused.
 - `nirs4all_dataset()`, `nirs4all_core_archive()`, the multimodal functions and
   the DAG campaigns use the executable named by `NIRS4ALL_CORE_CLI` or
   `NIRS4ALL_DAGML_CLI` before the one on `PATH`, like all other functions. With

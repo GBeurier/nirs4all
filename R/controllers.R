@@ -99,10 +99,14 @@ nirs4all_lm <- function() {
   controller
 }
 
+# ranger reads seed 0 as "no seed" and then draws one from the system.
+.nirs4all_ranger_unseeded <- function()
+  warning("ranger reads seed 0 as \"no seed\": each fit gives another forest", call. = FALSE)
+
 #' Optional ranger random-forest controller
 #' @param num.trees Number of trees.
-#' @param seed Explicit positive random seed (the global R RNG state is not
-#'   used). Seed 0 is refused: ranger treats it as no seed.
+#' @param seed Explicit random seed (the global R RNG state is not used). ranger
+#'   reads 0 as "no seed", so results then change between fits; a warning says so.
 #' @param ... Additional `ranger::ranger()` parameters. Avoid parameters that
 #'   override `formula`, `data`, `num.trees`, or `seed`.
 #' @export
@@ -113,10 +117,10 @@ nirs4all_ranger <- function(num.trees = 500L, seed = 1L, ...) {
       num.trees < 1L || num.trees > .Machine$integer.max ||
       num.trees != floor(num.trees))
     stop("num.trees must be a positive integer", call. = FALSE)
-  # ranger reads seed 0 as "no seed" and then draws one from the system.
   if (length(seed) != 1L || !is.numeric(seed) || !is.finite(seed) ||
-      seed < 1L || seed > .Machine$integer.max || seed != floor(seed))
-    stop("seed must be a positive integer (ranger ignores seed 0)", call. = FALSE)
+      seed < 0L || seed > .Machine$integer.max || seed != floor(seed))
+    stop("seed must be a non-negative integer", call. = FALSE)
+  if (seed == 0) .nirs4all_ranger_unseeded()
   extra <- .nirs4all_numbers(list(...), "ranger parameter")
   if (length(extra) && (is.null(names(extra)) || any(!nzchar(names(extra))) ||
       any(names(extra) %in% c("formula", "data", "num.trees", "seed", "dependent.variable.name"))))
@@ -146,7 +150,8 @@ nirs4all_ranger <- function(num.trees = 500L, seed = 1L, ...) {
 #' probabilities retain those levels as column names. The explicit seed makes
 #' refits independent of the caller's global R RNG state.
 #' @param num.trees Number of trees.
-#' @param seed Explicit positive random seed; ranger treats 0 as no seed.
+#' @param seed Explicit non-negative random seed. ranger reads 0 as "no seed",
+#'   so results then change between fits; a warning says so.
 #' @param ... Additional `ranger::ranger()` parameters; model identity and
 #'   probability mode cannot be overridden.
 #' @export
@@ -157,10 +162,10 @@ nirs4all_ranger_classifier <- function(num.trees = 500L, seed = 1L, ...) {
       num.trees < 1L || num.trees > .Machine$integer.max ||
       num.trees != floor(num.trees))
     stop("num.trees must be a positive integer", call. = FALSE)
-  # ranger reads seed 0 as "no seed" and then draws one from the system.
   if (length(seed) != 1L || !is.numeric(seed) || !is.finite(seed) ||
-      seed < 1L || seed > .Machine$integer.max || seed != floor(seed))
-    stop("seed must be a positive integer (ranger ignores seed 0)", call. = FALSE)
+      seed < 0L || seed > .Machine$integer.max || seed != floor(seed))
+    stop("seed must be a non-negative integer", call. = FALSE)
+  if (seed == 0) .nirs4all_ranger_unseeded()
   extra <- .nirs4all_numbers(list(...), "ranger parameter")
   if (length(extra) && (is.null(names(extra)) || any(!nzchar(names(extra))) ||
       any(names(extra) %in% c("formula", "data", "num.trees", "seed",
