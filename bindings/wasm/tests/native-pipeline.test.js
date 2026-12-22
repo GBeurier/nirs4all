@@ -1,17 +1,10 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
-import { NativePipeline, runMultimodal, runPipeline, tune } from 'nirs4all';
+import { NativePipeline, runPipeline } from 'nirs4all';
 
 test('native pipeline refuses a contradictory stack request before dispatch', async () => {
   await assert.rejects(runPipeline(null, { stack: {}, steps: [], candidates: [] }), /exactly one/);
-});
-
-test('native runs refuse the options they cannot apply', async () => {
-  // The native route takes its folds from the dataset and its seeds from the recipe.
-  await assert.rejects(runPipeline(null, { steps: [], candidates: [{}] }, { folds: 4, seed: 5 }), /no option folds, seed/);
-  await assert.rejects(runMultimodal(null, {}, {}, { fold: 4 }), /no option fold/);
-  await assert.rejects(tune(null, { trial: 4 }), /no option trial/);
 });
 
 test('native prediction reads typed-array rows and refuses values JSON cannot carry', {

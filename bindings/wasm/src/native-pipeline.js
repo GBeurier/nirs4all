@@ -1,5 +1,4 @@
 import { invoke, library } from './native-cli.js';
-import { knownOptions } from './host-options.js';
 import { exactJson, parseExact } from './methods/browser-operations.mjs';
 
 export class NativePipeline {
@@ -34,8 +33,6 @@ export class NativePipeline {
   }
 }
 export async function runPipeline(value, recipe, options = {}) {
-  // The native route takes its folds from the dataset and its seeds from the recipe.
-  knownOptions('runPipeline', options, ['sourceId', 'operands', 'runId', 'methodsLibrary', 'cli', 'io']);
   const isStack = recipe != null && Object.hasOwn(recipe, 'stack');
   if (isStack && (recipe.stack == null || Object.keys(recipe).length !== 1)) {
     throw new TypeError('Provide exactly one pipeline or stack recipe');

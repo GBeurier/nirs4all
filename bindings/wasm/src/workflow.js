@@ -2,7 +2,7 @@
 import { loadDagMl, loadMethodsWasm } from './index.js';
 import { loadArchiveV2Native, readPortableArchiveV2, writeNativePredictorPackage, replayMethodsArchiveV2 } from './archive-v2.js';
 import { trainingResultView } from './result-view.js';
-import { knownOptions, ownerAsync } from './host-options.js';
+import { ownerAsync } from './host-options.js';
 
 const json = JSON.stringify;
 const ordered = value => Array.isArray(value) ? value.map(ordered) : value && typeof value === 'object'
@@ -119,11 +119,8 @@ function envelope(dag, hash, sourceId, dense, raw) {
     target_content_fingerprint: dense.y ? hash(dense.y) : null, metadata: {} };
 }
 
-const RUN_OPTIONS = ['sourceId', 'components', 'preprocessing', 'seed', 'folds', 'runId', 'inputSampleIds',
-  'dagMl', 'methods', 'io'];
 /** Native CV -> OOF selection -> full-data refit, with no caller-authored manifests. */
 export async function run(value, options = {}) {
-  knownOptions('run', options, RUN_OPTIONS);
   return ownerAsync(() => runWorkflow(value, options));
 }
 async function runWorkflow(value, options) {

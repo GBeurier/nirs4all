@@ -1,5 +1,4 @@
 import { invoke, library } from './native-cli.js';
-import { knownOptions } from './host-options.js';
 import { parseExact } from './methods/browser-operations.mjs';
 
 export class NativeMultimodal {
@@ -34,7 +33,6 @@ export class NativeMultimodal {
   }
 }
 export async function runMultimodal(value, pipeline, sourcePolicies, options = {}) {
-  knownOptions('runMultimodal', options, ['runId', 'methodsLibrary', 'cli', 'io']);
   const io = options.io ?? await import('@nirs4all/io-wasm/public-dataset');
   const record = io.dataset(typeof value?.toJSON === 'function' ? value.toJSON() : value).toJSON();
   // A workspace recipe can distinguish a floating parameter (1.0) from an

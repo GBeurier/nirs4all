@@ -1,5 +1,4 @@
 import { archivedResultView, loadArchiveV2Native } from './archive-v2.js';
-import { knownOptions } from './host-options.js';
 import { exactJson } from './methods/browser-operations.mjs';
 
 /** Native WASM constrained variants, including JSON array-valued shapes. */
@@ -43,8 +42,7 @@ async function resultView(archivePath) {
 
 /** Native OOF HPO with a durable N4MOPT checkpoint inside the winner archive. */
 export async function tune(data, { trials = 8, seed = 91, sampler = 'random', metric = 'rmse', sourceId = 'spectra',
-  checkpoint, methodsLibrary, archive, runId = `run:tuning:${Date.now()}`, cli = globalThis.process?.env?.NIRS4ALL_CORE_CLI ?? 'nirs4all-core-archive', ...unknown } = {}) {
-  knownOptions('tune', unknown, []);
+  checkpoint, methodsLibrary, archive, runId = `run:tuning:${Date.now()}`, cli = globalThis.process?.env?.NIRS4ALL_CORE_CLI ?? 'nirs4all-core-archive' } = {}) {
   if (!Number.isInteger(trials) || trials < 1 || trials > 256) throw new RangeError('trials must be a total budget between 1 and 256');
   if (!Number.isSafeInteger(seed) || seed < 0) throw new RangeError('seed must be a nonnegative safe integer');
   if (!methodsLibrary || !archive) throw new TypeError('Native tuning requires methodsLibrary and archive destination');

@@ -1,7 +1,7 @@
 // Options and buffers are adapted here; native DAG owns search, CV, selection and replay.
 import { workflowDependencies, workflowHashes, workflowSourceSchema, workflowController,
   workflowEnvelope, workflowRecipe } from './workflow.js';
-import { knownOptions, ownerAsync } from './host-options.js';
+import { ownerAsync } from './host-options.js';
 import { loadArchiveV2Native } from './archive-v2.js';
 
 const json = JSON.stringify;
@@ -72,8 +72,6 @@ function validateTraining(ds, sourceId) {
 
 /** Browser-native Methods optimizer and native DAG CV with paired durable checkpoints. */
 export async function tuneBrowser(data, options = {}) {
-  knownOptions('tuneBrowser', options, ['trials', 'seed', 'sampler', 'metric', 'folds', 'sourceId', 'runId',
-    'checkpoint', 'persist', 'storageKey', 'dagMl', 'methods', 'io']);
   return ownerAsync(() => tuneWorkflow(data, options));
 }
 async function tuneWorkflow(data, options) {

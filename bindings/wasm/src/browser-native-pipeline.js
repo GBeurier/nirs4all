@@ -5,7 +5,6 @@ import { loadMethodsWasm } from './index.js';
 import { loadArchiveV2Native } from './archive-v2.js';
 import { trainingResultView } from './result-view.js';
 import { workflowHashes } from './workflow.js';
-import { knownOptions } from './host-options.js';
 import { exactJson, parseExact } from './methods/browser-operations.mjs';
 
 const models = new WeakMap();
@@ -28,11 +27,7 @@ export async function executeBrowserMethods(operation, request, options) {
   );
 }
 
-const RUN_OPTIONS = ['pipeline', 'stack', 'operands', 'predictionNames', 'sourceId', 'seed', 'folds', 'runId',
-  'onTrainingAugmentation', 'dagMl', 'methods', 'methodsWasmSha256', 'estimatorAdapter', 'io'];
-
 export async function runBrowserPipeline(value, options = {}) {
-  knownOptions('runBrowserPipeline', options, RUN_OPTIONS);
   const { pipeline, stack, operands, predictionNames, sourceId = 'spectra', seed = 91, folds = 2 } = options;
   if (!Number.isSafeInteger(seed) || seed < 0 || !Number.isSafeInteger(folds) || folds < 2)
     throw new TypeError('Safe nonnegative seed and at least two folds required');
@@ -41,9 +36,6 @@ export async function runBrowserPipeline(value, options = {}) {
     throw new TypeError('Training augmentation observer must be a function');
   const io = await ioPeer(options);
   const dataset = value.toJSON?.() ?? value;
-  const declared = new Set(dataset.fold_ids?.filter((id) => id != null));
-  if (declared.size > 0 && options.folds !== undefined && options.folds !== declared.size)
-    throw new TypeError(`The dataset declares ${declared.size} folds; folds is ${options.folds}`);
   const schema = io.publicSourceSchema(dataset, sourceId);
   if (
     dataset.dataset.task_type === 'classification' &&
@@ -81,8 +73,7 @@ export class BrowserNativePipeline {
     const { campaign, fold_set } = this.outcome.effective_plan;
     // Only the automatic KFold count transfers. IO assigns the new rows.
     const defaults = { seed: campaign.root_seed ?? undefined };
-    const declaresFolds = (value.toJSON?.() ?? value).fold_ids?.some((id) => id != null);
-    if (fold_set?.id === 'native:folds' && !declaresFolds) defaults.folds = fold_set.folds.length;
+    if (fold_set?.id === 'native:folds') defaults.folds = fold_set.folds.length;
     return runBrowserPipeline(value, { ...defaults, ...options, sourceId: source_id, pipeline, stack });
   }
   compare(query = {}) {

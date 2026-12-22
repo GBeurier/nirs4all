@@ -161,12 +161,10 @@ test('A group crossing declared folds cannot reach Methods', {skip:!qualified}, 
   finally {deps.methods.NativeEstimator.prototype.fit=fit;}
 });
 
-test('training refuses unknown options and a fold count that contradicts the dataset', {skip:!qualified}, async()=>{
+test('the folds of the dataset win over the option and an unknown option is ignored', {skip:!qualified}, async()=>{
   const options={...await dependencies(),pipeline};
   const input=options.io.Dataset.fromSources({spectra:X},{sampleIds:X.map((_,i)=>`id-${i}`),y:X.map(row=>row[0]),targetNames:['a'],foldIds:X.map((_,i)=>`fold-${i%3}`)}).toJSON();
-  await assert.rejects(runBrowserPipeline(input,{...options,fold:3}),/no option fold/);
-  await assert.rejects(runBrowserPipeline(input,{...options,folds:5}),/declares 3 folds; folds is 5/);
-  const model=await runBrowserPipeline(input,{...options,folds:3});
+  const model=await runBrowserPipeline(input,{...options,folds:5,fold:4});
   assert.equal(model.outcome.effective_plan.fold_set.folds.length,3);
 });
 
