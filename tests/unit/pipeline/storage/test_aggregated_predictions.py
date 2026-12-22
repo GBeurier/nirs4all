@@ -461,7 +461,7 @@ class TestAggregation:
             assert json.loads(row["best_params"]) == chain["best_params"] == {"n_components": 10}
             for prediction_id, (fold, params) in live.items():
                 reopened = store.get_prediction(prediction_id, load_arrays=True)
-                assert reopened["best_params"] == params == ({"n_components": 10} if fold == "final" else {})
+                assert reopened["best_params"] == params == ({} if fold in {"avg", "w_avg"} else {"n_components": 10})
             (final,) = store.get_chain_predictions(chain_id, partition="test", fold_id="final").to_dicts()
             arrays = store.get_prediction(final["prediction_id"], load_arrays=True)
             np.testing.assert_array_equal(arrays["sample_indices"], np.arange(60, 68))
