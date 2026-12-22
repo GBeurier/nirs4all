@@ -102,9 +102,21 @@ struct HostRefit {
     sha256: String,
     controllers: BTreeMap<String, Value>,
     requirements: BTreeMap<String, super::Requirement>,
+    inventories: Option<Value>,
 }
 
 impl HostRefit {
+    /// Keep the measured installations, so that a later reader can name what changed.
+    fn measured(
+        mut self,
+        inventories: Option<Vec<super::installation::Inventory>>,
+    ) -> Result<Self> {
+        self.inventories = inventories
+            .map(|items| super::installation::retain(self.requirements.values(), items))
+            .transpose()?;
+        Ok(self)
+    }
+
     fn add_controller(
         &mut self,
         id: String,
@@ -145,6 +157,7 @@ impl HostRefit {
             sha256: sha256.clone(),
             controllers: BTreeMap::new(),
             requirements: BTreeMap::new(),
+            inventories: None,
         };
         let unmeasured = native.manifest.get("refit_lineage").is_some();
         let winner = &verified.winner_variant_id;
@@ -216,7 +229,7 @@ pub(super) fn import(
     source: &Path,
     companion: Option<super::records::Record>,
     unscored: Option<Box<super::standalone::Unscored>>,
-    host: bool,
+    host: Option<Option<Vec<super::installation::Inventory>>>,
     expected: Option<i64>,
 ) -> Result<(i64, Value)> {
     if companion.is_some() && super::catalog_layout(db)? == 1 {
@@ -250,7 +263,7 @@ pub(super) fn import(
     let verified = open_experiment_results(stage.path())?;
     identifier(&verified.run_id)?;
     let index_hash = digest(&index);
-    if host != verified.native.manifest.get("host_refit").is_some() {
+    if host.is_some() != verified.native.manifest.get("host_refit").is_some() {
         return Err("host_refit_profile_mismatch".into());
     }
     // A refused link must leave no orphaned data, model or companion blobs.
@@ -258,8 +271,8 @@ pub(super) fn import(
         .map(|input| input.admit(&verified, &index_hash))
         .transpose()?;
     let mut inventory = json!({});
-    let refit = if host {
-        let state = HostRefit::read(&verified)?;
+    let refit = if let Some(inventories) = host {
+        let state = HostRefit::read(&verified)?.measured(inventories)?;
         let file = source.join(HOST_STATE);
         regular_file(&file)?;
         super::copy_verified(&file, &objects.join(&state.sha256), &state.sha256, true)?;
@@ -345,6 +358,9 @@ fn catalog_entry(
         entry["host_refit"] = verified.native.manifest["host_refit"].clone();
         entry["controllers"] = json!(state.controllers);
         entry["requirements"] = json!(state.requirements.into_values().collect::<Vec<_>>());
+        if let Some(items) = state.inventories {
+            entry["inventories"] = items;
+        }
         entry["validation_level"] = if verified.native.manifest.get("refit_lineage").is_some() {
             json!("native_results_and_unmeasured_host_refit")
         } else {
@@ -386,7 +402,8 @@ pub(super) fn admit_snapshot(
     }
     let verified = open_experiment_results(stage.path())?;
     let refit = if verified.native.manifest.get("host_refit").is_some() {
-        let state = HostRefit::read(&verified)?;
+        let retained = serde_json::from_value(entry["inventories"].clone())?;
+        let state = HostRefit::read(&verified)?.measured(retained)?;
         inventory[HOST_STATE] = json!({"sha256":state.sha256});
         Some(state)
     } else {

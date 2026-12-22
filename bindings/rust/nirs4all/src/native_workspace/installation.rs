@@ -13,6 +13,8 @@ use std::path::{Path, PathBuf};
 pub(super) struct Installation {
     runtime: String,
     executable: PathBuf,
+    /// Readable release of the runtime, such as `Python 3.12.4`.
+    version: Option<String>,
     components: Vec<Component>,
 }
 
@@ -21,6 +23,8 @@ pub(super) struct Installation {
 struct Component {
     id: String,
     path: PathBuf,
+    /// Readable release that supplies the component, such as `numpy 2.4.6`.
+    version: Option<String>,
 }
 
 fn local_root(path: &Path) -> Result<PathBuf> {
@@ -71,6 +75,10 @@ const SCHEMA: &str = "nirs4all.local-inventory.v1";
 pub(super) struct Inventory {
     lock: Lock,
     lock_sha256: String,
+    /// Releases that the host declared, by component ID. The runtime name
+    /// stands for the executable. The lock covers content only.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    versions: BTreeMap<String, String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     resolution: Option<super::resolution::Resolution>,
 }
@@ -95,12 +103,12 @@ fn lock_digest(lock: &Lock) -> Result<String> {
 
 /// Keep exactly one path-free inventory per declared runtime and digest.
 /// Inspection must work on a machine with a different OS and architecture.
-pub(super) fn retain(
-    requirements: &[Requirement],
+pub(super) fn retain<'a>(
+    requirements: impl IntoIterator<Item = &'a Requirement>,
     mut inventories: Vec<Inventory>,
 ) -> Result<Value> {
     let mut wanted: BTreeSet<_> = requirements
-        .iter()
+        .into_iter()
         .map(|r| (r.runtime.clone(), r.lock_sha256.clone()))
         .collect();
     if wanted.len() != inventories.len() {
@@ -133,6 +141,9 @@ impl Inventory {
                 .iter()
                 .any(|(id, hash)| identifier(id).is_err() || !is_digest(hash))
             || self.lock_sha256 != lock_digest(lock)?
+            || self.versions.iter().any(|(id, version)| {
+                version.is_empty() || (*id != lock.runtime && !lock.components.contains_key(id))
+            })
         {
             return Err("runtime_inventory_mismatch".into());
         }
@@ -146,11 +157,19 @@ impl Installation {
     }
 
     fn measure_inventory(self) -> Result<Inventory> {
+        let versions = self
+            .components
+            .iter()
+            .map(|component| (&component.id, &component.version))
+            .chain([(&self.runtime, &self.version)])
+            .filter_map(|(id, version)| Some((id.clone(), version.clone()?)))
+            .collect();
         let lock = self.measure_lock()?;
         let lock_sha256 = lock_digest(&lock)?;
         Ok(Inventory {
             lock,
             lock_sha256,
+            versions,
             resolution: None,
         })
     }
@@ -286,27 +305,86 @@ fn assign(mut wanted: Groups, inventories: &[Inventory]) -> Result<Indices> {
     Ok(installation_indices)
 }
 
-fn measure_candidates(
-    wanted: Groups,
-    installations: Vec<Installation>,
-) -> Result<(Indices, Vec<Inventory>)> {
+fn measure_all(wanted: &Groups, installations: Vec<Installation>) -> Result<Vec<Inventory>> {
     if installations.len() != wanted.len() {
         return Err("runtime_installation_coverage".into());
     }
-    let inventories = installations
+    installations
         .into_iter()
         .map(Installation::measure_inventory)
-        .collect::<Result<Vec<_>>>()?;
-    Ok((assign(wanted, &inventories)?, inventories))
+        .collect()
 }
 
-pub(super) fn verify(entry: &Value, installations: Vec<Installation>) -> Result<Value> {
-    let (installation_indices, _) = measure_candidates(groups(entry)?, installations)?;
-    Ok(
-        json!({"run_id":entry["run_id"], "package_sha256":entry["sha256"],
-              "requirements":entry["requirements"], "controllers":entry["controllers"],
-              "installation_indices":installation_indices}),
-    )
+/// Name each component whose content or declared release differs.
+fn changes(trained: &Inventory, installed: &Inventory) -> Vec<Value> {
+    let mut parts = BTreeMap::<&str, [Option<&str>; 2]>::new();
+    for (side, lock) in [&trained.lock, &installed.lock].into_iter().enumerate() {
+        for (id, hash) in &lock.components {
+            parts.entry(id.as_str()).or_default()[side] = Some(hash.as_str());
+        }
+        parts.entry(lock.runtime.as_str()).or_default()[side] = Some(lock.executable.as_str());
+    }
+    let platform = |lock: &Lock| format!("{} {}", lock.os, lock.arch);
+    let [old, new] = [platform(&trained.lock), platform(&installed.lock)];
+    let mut found = Vec::new();
+    if old != new {
+        found.push(json!({"id":"platform","status":"changed","trained":old,"installed":new}));
+    }
+    for (id, content) in parts {
+        let [old, new] = [trained, installed].map(|inventory| inventory.versions.get(id));
+        let status = match content {
+            [Some(a), Some(b)] if a == b && old == new => continue,
+            [Some(_), Some(_)] => "changed",
+            [Some(_), None] => "missing",
+            _ => "added",
+        };
+        found.push(json!({"id":id,"status":status,"trained":old,"installed":new}));
+    }
+    found
+}
+
+/// Match the installations of the caller to the ones that trained the run.
+/// With `report_changes`, an installation of the same runtime with other
+/// content is listed instead of refused. The caller decides about it.
+pub(super) fn verify(
+    entry: &Value,
+    installations: Vec<Installation>,
+    report_changes: bool,
+) -> Result<Value> {
+    let wanted = groups(entry)?;
+    let mut inventories = measure_all(&wanted, installations)?;
+    let mut changed = Vec::new();
+    if report_changes {
+        let exact: BTreeSet<_> = inventories.iter().map(|i| i.lock_sha256.clone()).collect();
+        let retained: Option<Vec<Inventory>> =
+            serde_json::from_value(entry["inventories"].clone())?;
+        let retained = retained.unwrap_or_default();
+        for installed in &mut inventories {
+            let runtime = &installed.lock.runtime;
+            let same = wanted.contains_key(&(runtime.clone(), installed.lock_sha256.clone()));
+            let mut candidates = retained.iter().filter(|i| {
+                if same {
+                    i.lock_sha256 == installed.lock_sha256
+                } else {
+                    i.lock.runtime == *runtime && !exact.contains(&i.lock_sha256)
+                }
+            });
+            let trained = match (candidates.next(), candidates.next()) {
+                (Some(trained), None) => trained,
+                (None, _) if same => continue,
+                _ => return Err("runtime_inventory_mismatch".into()),
+            };
+            changed.extend(changes(trained, installed));
+            installed.lock_sha256 = trained.lock_sha256.clone();
+        }
+    }
+    let mut receipt = json!({"run_id":entry["run_id"], "package_sha256":entry["sha256"],
+        "requirements":entry["requirements"], "controllers":entry["controllers"],
+        "installation_indices":assign(wanted, &inventories)?});
+    if report_changes {
+        receipt["changes"] = json!(changed);
+    }
+    Ok(receipt)
 }
 
 #[derive(Deserialize)]
@@ -412,7 +490,8 @@ pub(crate) fn bind_training(request: &str, input: &str) -> Result<Value> {
     }
     let controllers = super::training::controllers(&projection.plan, planned.keys());
     let groups = group_requirements(&bindings.requirements, &controllers)?;
-    let (installation_indices, inventories) = measure_candidates(groups, bindings.installations)?;
+    let inventories = measure_all(&groups, bindings.installations)?;
+    let installation_indices = assign(groups, &inventories)?;
     Ok(json!({
         "schema":BINDING_SCHEMA,
         "training_request_fingerprint":projection.request_fingerprint,
@@ -487,18 +566,18 @@ mod tests {
             "controllers":{"a":{"controller_id":"one"},"b":{"controller_id":"one"}},
             "requirements":[{"node":"a","runtime":"example","lock_sha256":inventory["lock_sha256"]},
                             {"node":"b","runtime":"example","lock_sha256":inventory["lock_sha256"]}]});
-        assert!(verify(&entry, vec![installation()]).is_ok());
-        assert!(verify(&entry, vec![]).is_err());
+        assert!(verify(&entry, vec![installation()], false).is_ok());
+        assert!(verify(&entry, vec![], false).is_err());
         fs::write(library.join("module"), b"two").unwrap();
         assert_eq!(
-            verify(&entry, vec![installation()])
+            verify(&entry, vec![installation()], false)
                 .unwrap_err()
                 .to_string(),
             "runtime_inventory_mismatch"
         );
         entry["requirements"][1]["lock_sha256"] = json!("a".repeat(64));
         assert_eq!(
-            verify(&entry, vec![installation()])
+            verify(&entry, vec![installation()], false)
                 .unwrap_err()
                 .to_string(),
             "conflicting_controller_installations"
@@ -514,14 +593,70 @@ mod tests {
         let verified = verify(
             &entry,
             vec![installation(), serde_json::from_value(original).unwrap()],
+            false,
         )
         .unwrap();
         assert_eq!(verified["installation_indices"], json!({"a":1,"b":0}));
-        assert!(verify(&entry, vec![installation(), installation()]).is_err());
+        assert!(verify(&entry, vec![installation(), installation()], false).is_err());
         #[cfg(unix)]
         {
             std::os::unix::fs::symlink(&binary, library.join("redirect")).unwrap();
             assert!(installation().inventory().is_err());
+        }
+    }
+
+    #[test]
+    fn verify_names_what_changed_since_the_training() {
+        let root = tempfile::tempdir().unwrap();
+        let path = |name: &str, content: &str| {
+            let path = root.path().join(name);
+            fs::write(&path, content).unwrap();
+            path
+        };
+        let measured = |engine: &str, extra: &str| -> Installation {
+            serde_json::from_value(json!({"runtime":"example","version":"Example 3",
+                "executable":path("interpreter", "inert fixture"),
+                "components":[
+                    {"id":"engine","path":path("engine", engine),"version":format!("engine {engine}")},
+                    {"id":"same","path":path("same", "one"),"version":"same 1"},
+                    {"id":extra,"path":path(extra, "own code")}]}))
+            .unwrap()
+        };
+        let trained = measured("1", "before").inventory().unwrap();
+        assert_eq!(trained["versions"]["example"], "Example 3");
+        assert_eq!(trained["versions"]["engine"], "engine 1");
+        let requirements =
+            json!([{"node":"a","runtime":"example","lock_sha256":trained["lock_sha256"]}]);
+        let entry = json!({"profile":super::super::training::PROFILE,"requirements":requirements,
+            "controllers":{"a":{"controller_id":"one"}},"inventories":[trained]});
+        let same = verify(&entry, vec![measured("1", "before")], true).unwrap();
+        assert_eq!(same["changes"], json!([]));
+        let mut release = measured("1", "before");
+        release.components[1].version = Some("same 2".into());
+        assert_eq!(
+            verify(&entry, vec![release], true).unwrap()["changes"],
+            json!([{"id":"same","status":"changed","trained":"same 1","installed":"same 2"}])
+        );
+        let updated = verify(&entry, vec![measured("2", "after")], true).unwrap();
+        assert_eq!(updated["installation_indices"], json!({"a":0}));
+        assert_eq!(
+            updated["changes"],
+            json!([
+                {"id":"after","status":"added","trained":null,"installed":null},
+                {"id":"before","status":"missing","trained":null,"installed":null},
+                {"id":"engine","status":"changed","trained":"engine 1","installed":"engine 2"},
+            ])
+        );
+        // Without the retained inventory, nothing can be named.
+        let mut external = entry.clone();
+        external.as_object_mut().unwrap().remove("inventories");
+        for (entry, report) in [(&entry, false), (&external, true)] {
+            assert_eq!(
+                verify(entry, vec![measured("2", "after")], report)
+                    .unwrap_err()
+                    .to_string(),
+                "runtime_inventory_mismatch"
+            );
         }
     }
 }

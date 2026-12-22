@@ -150,11 +150,11 @@ process can write while you read. In JavaScript, pass `atRevision` to
 | save_recipe | `recipe_id`, `pipeline`, `source_policies`. Save an immutable typed draft. A new revision needs a new ID. Scientific admission happens in the native run. |
 | append | `run_id`, `recipe_id`, local `artifact` path and optional `dataset_id`. Core checks the package, DAG outcomes, ordered per-target run IDs and recipe. The original bytes are copied by SHA-256. |
 | import_experiment | `artifact`, a closed experiment directory. Core validates the DAG results and optional model before retaining the original members. |
-| import_host_experiment | `artifact`, `workspace_id` and the current `expected_revision`. Publish a closed experiment and its opaque host REFIT in one revision. |
+| import_host_experiment | `artifact`, `workspace_id` and the current `expected_revision`. Publish a closed experiment and its opaque host REFIT in one revision. Optional `inventories` keep the measured installations. |
 | import_training | `outcome`, `package` and `requirements`, optional `workspace_id`, `inventories`, `binding` and `training_request`. Retain a linked DAG training outcome and predictor package under the run ID supplied by DAG. |
 | runtime_inventory | `installation`. Measure host-supplied local components without launching them. |
 | plan_installations | `run_id`. Group retained predictor requirements without inspecting or running local software. |
-| verify_installations | `run_id`, `installations`. Match explicit installations to a retained training pair. |
+| verify_installations | `run_id`, `installations`. Match explicit installations to a retained training pair. With `report_changes`, list the differences instead of refusing them. |
 | identity | Return the schema, workspace ID, project ID and revision with a null result. No receipt enumeration or artifact reads. |
 | list | Read a consistent catalog revision including recipes, run references, unavailable host requirements and standalone prediction summaries. By default, this reads metadata only. Pass `verify_objects: true` to check the SHA-256 of every object referenced by that same revision before returning the catalog. |
 | query | `run_id`. Return the checked experiment view, the score set for an imported training pair, or the verified multimodal projection provenance and per-target DAG evidence including folds, training influence, OOF predictions, truth masks and score sets. |
@@ -844,6 +844,19 @@ identities and original package digest. Missing coverage, changed content,
 duplicates and conflicting locks for one controller ID fail. Keep the raw
 JSON when a host rewrites map keys. Verification only reads the catalog
 and supplied paths. Use `export_run` to check the package bytes separately.
+
+To open a model after an update, a host can ask what changed. Give the
+installation and its components an optional `version` text, such as
+`"numpy 2.4.6"`. The inventory returns these texts in `versions`. They are
+outside the lock and its digest. Pass the inventory in `inventories` at import,
+then call `verify_installations` with `report_changes=True`. An installation of
+the same runtime with other content is then accepted, and `changes` lists each
+difference with `id`, `status` (`changed`, `missing` or `added`) and the
+`trained` and `installed` versions. The ID of the executable is the runtime
+name, and `platform` stands for the OS and architecture. The host decides
+whether to load the model. Without retained inventories, or when several
+retained installations of one runtime differ, the call still fails with
+`runtime_inventory_mismatch`.
 
 The path-free `nirs4all.local-inventory.v1` lock includes the Core build's
 OS and architecture, runtime name, executable fingerprint and component

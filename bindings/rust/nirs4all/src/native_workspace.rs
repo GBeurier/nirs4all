@@ -165,6 +165,7 @@ workspace_operations! {
     write "import_host_experiment" => ImportHostExperiment {
         artifact: PathBuf,
         workspace_id: String,
+        inventories: Option<Vec<installation::Inventory>>,
         companion: Option<records::Record>,
         unscored_prediction: Option<Box<standalone::Unscored>>,
     },
@@ -178,6 +179,8 @@ workspace_operations! {
     read "verify_installations" => VerifyInstallations {
         run_id: String,
         installations: Vec<installation::Installation>,
+        #[serde(default)]
+        report_changes: bool,
     },
     read "export_run" => ExportRun {
         run_id: String,
@@ -1069,7 +1072,7 @@ pub fn execute(root: &Path, request: &str, library: Option<&Path>) -> Result<Val
                 &artifact,
                 companion,
                 unscored_prediction,
-                false,
+                None,
                 expected,
             )?;
             revision = committed;
@@ -1078,6 +1081,7 @@ pub fn execute(root: &Path, request: &str, library: Option<&Path>) -> Result<Val
         ImportHostExperiment {
             artifact,
             workspace_id,
+            inventories,
             companion,
             unscored_prediction,
         } => {
@@ -1093,7 +1097,7 @@ pub fn execute(root: &Path, request: &str, library: Option<&Path>) -> Result<Val
                 &artifact,
                 companion,
                 unscored_prediction,
-                true,
+                Some(inventories),
                 expected,
             )?;
             revision = committed;
@@ -1183,10 +1187,11 @@ pub fn execute(root: &Path, request: &str, library: Option<&Path>) -> Result<Val
         VerifyInstallations {
             run_id,
             installations,
+            report_changes,
         } => {
             let entry = lookup(&db, &run_id, "run")?;
             drop(db);
-            installation::verify(&entry, installations)?
+            installation::verify(&entry, installations, report_changes)?
         }
         QueryObservations(query) => {
             let entry = lookup(&db, &query.run_id, "run")?;

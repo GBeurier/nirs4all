@@ -11,6 +11,10 @@
   request field `at_revision` for this, `atRevision` in JavaScript. They fail
   with `revision_conflict` once a run was removed since. Writes, `export` and
   backups still need the current revision.
+- `verify_installations` accepts `report_changes` and lists what differs from
+  the installation that trained a run. A host can then open a model after an
+  update. `import_host_experiment` accepts `inventories` for this. See
+  [native workspaces](docs/native_workspace.md).
 - Native Methods estimators and mixed host operators now predict separately
   attested test rows with each fold model, including after feature joins.
   Rust integrations must update `FeatureStore::invoke_host` and
