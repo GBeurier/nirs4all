@@ -957,9 +957,11 @@ When a `PredictResult` carries the actual `X`/spectra matrix in metadata,
 `nirs4all.robustness()` can consume that matrix and the published bundle path as
 defaults; provenance-only strings remain non-executable metadata.
 
-Workspace-loaded prediction records use the same boundary. Load them with
-arrays and convert them explicitly before invoking native conformal or
-robustness helpers:
+For an evaluation row in a trained experiment, use
+`Predictions.from_workspace(..., load_arrays=True)` and its record accessors.
+The public `load_workspace_predict_result()` and plural loader also read
+standalone predictions. Load the arrays before passing a result to native
+conformal or robustness helpers.
 
 ```python
 from nirs4all.data.predictions import Predictions
@@ -1016,12 +1018,13 @@ robustness_id = nirs4all.save_workspace_robustness_report(
 restored = nirs4all.load_workspace_robustness_report("workspace/", robustness_id)
 ```
 
-Python-side publishers should write executable spectral evidence through the
-store-backed `Predictions.add_prediction(..., X=..., spectra=...,
-result_metadata=...)` path. `X` and `spectra` are stored in the Parquet sidecar,
-`result_metadata.robustness_evidence` records the replay bundle or model path,
-and `Predictions.merge_stores(...)` preserves those sidecar fields when
-consolidating workspaces.
+Publish row-aligned spectral inputs through
+`nirs4all.save_workspace_predict_result(..., X=..., spectra=...,
+result_metadata=...)`. Core keeps `X` and `spectra` as distinct typed inputs.
+`result_metadata["robustness_evidence"]` carries a `predictor_bundle` or
+`model_path` locator. Supply a compatible model from a trusted source when
+replaying the recipe. A Core workspace backup preserves the prediction and
+its attachments. See the [storage reference](storage.md#publish-and-load-standalone-predictions).
 
 Studio and other products should consume `summary.json` or
 `RobustnessReport.summary_artifact()` for cards and tables, then link to the

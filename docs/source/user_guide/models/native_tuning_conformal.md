@@ -738,7 +738,7 @@ previous conformal result must be treated as stale.
 | `predict.coverage` | `prediction` | `selected_prediction_bounds` | `not_applicable` | Selects already materialized calibrated coverages at prediction time for calibrated replayed-array results/stores/bundles and model `.n4a` bundles with a conformal sidecar. |
 | `predict.all_predictions` | `prediction` | `prediction_entries` | `not_applicable` | Requests all model prediction entries. With a conformal sidecar and `coverage=...`, `all_predictions=True` remains fail-closed until each entry carries calibrated identity mapping. |
 | `predict.save_to_workspace` | `prediction_storage` | `workspace_prediction_rows, prediction_arrays, result_metadata, workspace_prediction_id` | `not_applicable` | Publishes the returned `PredictResult` through the workspace prediction store, including executable `X`/`spectra` when available from `data`; it does not persist conformal artifacts or renew guarantees. |
-| `predict.workspace_metadata` | `prediction_storage` | `prediction_sample_metadata` | `not_applicable` | Stores caller-provided strict JSON-native sample-level metadata alongside the workspace prediction sidecar when `predict.save_to_workspace` is true. |
+| `predict.workspace_metadata` | `prediction_storage` | `prediction_sample_metadata` | `not_applicable` | Stores caller-provided strict JSON-native sample-level metadata in the SDK prediction annotation when `predict.save_to_workspace` is true. |
 | `predict.workspace_result_metadata` | `prediction_storage` | `result_metadata, robustness_evidence` | `not_applicable` | Stores strict JSON-native result-level metadata for the workspace prediction row, including `robustness_evidence.predictor_bundle` for later spectral/OOD replay. |
 
 Workspace prediction ids are canonical non-empty strings without surrounding
@@ -1574,13 +1574,15 @@ spectral/OOD scenarios.
 one persisted prediction: it performs the same conversion and then calls
 `robustness()`, optionally saving the report back into the workspace with a
 `prediction_id` link.
-Python publishers can make the evidence executable by writing it through
-`Predictions.add_prediction(..., X=..., spectra=..., result_metadata=...)`
-before `flush()`. `X`/`spectra` are stored in the array sidecar,
-`result_metadata.robustness_evidence` records the `predictor_bundle` or
-`model_path`, and `Predictions.merge_stores()` preserves those fields during
-workspace consolidation. This is the supported Python publisher path for
-spectral/OOD replay evidence; provenance-only strings remain non-executable.
+Publish spectral inputs with
+`nirs4all.save_workspace_predict_result(..., X=..., spectra=...,
+result_metadata=...)`. The Core prediction record can retain row-aligned
+`X` and `spectra` in a typed input attachment. Put a `predictor_bundle` or
+`model_path` locator in `result_metadata["robustness_evidence"]`.
+Replay requires the recorded matrices and a compatible model from a
+trusted source. Core backup preserves the prediction and attached inputs.
+See the [storage reference](../../reference/storage.md#publish-and-load-standalone-predictions).
+
 `spectral_noise` adds seeded noise to `X`; `normal` uses `severity` as standard
 deviation and `uniform` samples from `[-severity, +severity]`.
 `spectral_offset` applies a deterministic additive offset; `spectral_scale` multiplies every feature by

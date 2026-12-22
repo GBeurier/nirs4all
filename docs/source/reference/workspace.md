@@ -153,6 +153,72 @@ shape on raw Core reads. SDK array readers expose those cells as `NaN`
 and preserve observed zeros and measured scores. Replay points remain
 aligned with the original sample IDs and target columns.
 
+### Read scores by independent experimental unit
+
+The `dag-ml.score-links.v3` profile distinguishes a physical sample, such
+as one scan, from its independent experimental unit, such as the leaf
+scanned several times. Declare that relationship with
+`independent_unit_ids`. Splitter groups are a separate input. For example,
+a batch can keep several leaves together in a fold while each leaf still
+contributes one observation to the independent-unit score.
+
+Physical train and test rows retain their sample IDs, predictions and
+truth. Where an independent-unit measurement is available, the same row
+also has `independent_units.predictions` and `independent_units.y_true`
+blocks with explicit unit IDs and target names. Read the full
+`score_set.reports` through Core's `query` operation or
+`workspace.experiment(run_id).view`. Use the report's producer node,
+producer port, variant, partition, fold and level as its key. Validation
+`avg` and `w_avg` reports can have null variant and prediction IDs. Match
+their native keys, including the nulls. Optional train and test ensembles
+are measured only at sample level.
+
+A physical row's primary score link names its Sample report. For a row
+with independent-unit points, use the same key with level `group` to
+find the Group report. Read the native partition and fold from the
+link. For example, the display row `val` in fold `0` can link to
+`validation` in `fold0`, and the final `train` row can link to
+`final` with a null fold. Other reports,
+such as `train_pool` diagnostics, can be present without a projected
+row. `query_score_summaries` returns the recorded validation selection
+score with `selection_level="group"` when applicable.
+
+For partially observed labels, use `y_true_mask` on the physical row
+and `validity_masks` on the independent-unit truth block when present.
+False cells are unobserved, even when the serialized value is zero.
+
+Use the run ID from an existing linked-v3 project. This single-target
+regression example uses producer `model:compat.0`, port `oof` and target
+`a`. Use the producer identifiers and metric names from your report.
+`rmse` is the aggregate metric and `rmse:a` is the metric for target
+`a` when the report provides it.
+
+```python
+from nirs4all_core import open_workspace
+
+def report_key(report, *, level):
+    return (
+        report["producer_node"], report.get("producer_port"), report.get("variant_id"),
+        report["partition"], report.get("fold_id"), level,
+    )
+
+with open_workspace(project) as workspace:
+    view = workspace.experiment(run_id).view
+    group_reports = {
+        report_key(report, level="group"): report
+        for report in view["score_set"]["reports"]
+        if report["level"] == "group"
+    }
+    key = ("model:compat.0", "oof", None, "validation", "avg", "group")
+    print(group_reports[key]["metrics"]["rmse:a"])
+
+    for row in view["predictions"]:
+        if units := row.get("independent_units"):
+            physical_report = row["score_links"][row["partition"]]["report"]
+            report = group_reports[report_key(physical_report, level="group")]
+            print(report["partition"], report.get("fold_id"), units["predictions"]["unit_ids"], report["metrics"])
+```
+
 ### Select an independent source output
 
 A `by_source` branch with a fitted model per source followed by
@@ -233,7 +299,8 @@ assert restored.metadata["native_prediction"]["source_run"]["output_binding_id"]
 
 `Predictions.from_workspace(path)` loads the requested native project
 snapshot and returns a detached in-memory result. Pass
-`load_arrays=False` for a metadata-only read. To keep several queries
+`load_arrays=False` to omit arrays from that result. The reader may still
+load blocks while projecting the metadata. To keep several queries
 on the same revision, use a read-only workspace handle.
 
 ```python
@@ -257,6 +324,32 @@ nirs4all workspace conformal export RESULT_ID --workspace ./trial --output ./cal
 ```
 
 These reads use stored results without training or tuning.
+
+### Recover original class labels
+
+The workspace and portable Parquet export retain each prediction ID.
+For a native classifier the stored points are numeric IDs. The recorded
+class axis preserves the original strings or signed 64-bit integers,
+including integers outside the exact range of a double. Read decisions
+on the fitted vocabulary and observations on their own declared axis.
+
+```python
+from nirs4all.data import Predictions
+
+with Predictions.from_workspace("classifier-project") as table:
+    for row in table.filter_predictions(partition="test", fold_id="final", task_type="classification"):
+        observed = table.classification_labels(row, "y_true")
+        decisions = table.classification_labels(row)
+        axis = row["result_metadata"]["dagml_projection"]["classification_axis"]
+        print(row["id"], observed, decisions)
+        if row.get("y_proba") is not None:
+            print("Fitted probability columns", axis["label_names"])
+```
+
+The same calls work with `Predictions.from_parquet("cohort.parquet")`.
+A class first observed on held-out data never adds a probability column.
+The label reader refuses missing arrays, fractional points and IDs outside
+the recorded vocabulary.
 
 ## Check an older Python multimodal archive
 
