@@ -127,10 +127,10 @@ test('native candidates select OOF, refit, export, fresh replay and retrain', { 
   } finally { fs.rmSync(directory, { recursive: true, force: true }); }
 });
 
-test('Savitzky-Golay archives written with the mirror default replay as fitted and refuse retraining', { skip: !qualified }, async () => {
+test('Savitzky-Golay archives written with the mirror default replay as fitted and retrain with the same edges', { skip: !qualified }, async () => {
   const methods = await import(pathToFileURL(methodsPath)), io = await import(pathToFileURL(ioPath));
   dag.initSync({ module: fs.readFileSync(new URL(import.meta.resolve('dag-ml-wasm/dag_ml_wasm_bg.wasm'))) });
-  assert.equal(workflowRecipe.steps[1].params.mode, 'interp');
+  assert.deepEqual(workflowRecipe.steps[1].params, { window_length: 5, polyorder: 2 });
   const X = Array.from({ length: 12 }, (_, row) => Array.from({ length: 7 }, (_, col) => Math.sin((row + 1) * (col + 1) * 0.13) + row * 0.11 + col * 0.2));
   const y = X.map((row, i) => 2 * row[0] - row[2] + i * 0.13), ids = X.map((_, i) => `s${i}`);
   const options = { dagMl: dag, methods, io }, heldout = record(X.slice(0, 2), null, ['fresh1', 'fresh2']);
@@ -139,8 +139,7 @@ test('Savitzky-Golay archives written with the mirror default replay as fitted a
   const archived = await load(archive, options);
   const values = (await predict(archived, heldout, options)).outputs[0].predictions[0].values.flat();
   [0.0047884327683453964, -0.23681843851069936].forEach((expected, i) => assert.ok(Math.abs(values[i] - expected) <= 1e-12, `${values[i]}`));
-  await assert.rejects(retrain(archived, record(X, y, ids), options), /mode mirror; retraining would change it to interp/);
-  const current = await run(record(X, y, ids), { ...options, ...archived.config });
-  const interp = (await predict(current, heldout, options)).outputs[0].predictions[0].values.flat();
-  assert.ok(Math.abs(interp[0] - values[0]) > 0.1, 'a new workflow uses interp');
+  // The same rows give the same model, so the same edges. With interp edges the values differ by more than 0.1.
+  const again = (await predict(await retrain(archived, record(X, y, ids), options), heldout, options)).outputs[0].predictions[0].values.flat();
+  again.forEach((value, i) => assert.ok(Math.abs(value - values[i]) <= 1e-10, `${value} ${values[i]}`));
 });

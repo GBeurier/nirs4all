@@ -1,6 +1,6 @@
 // Options and buffers are adapted here; native DAG owns search, CV, selection and replay.
 import { workflowDependencies, workflowHashes, workflowSourceSchema, workflowController,
-  workflowEnvelope, workflowRecipe, workflowMirrorRecipe } from './workflow.js';
+  workflowEnvelope, workflowRecipe } from './workflow.js';
 import { knownOptions, ownerAsync } from './host-options.js';
 import { loadArchiveV2Native } from './archive-v2.js';
 
@@ -181,10 +181,7 @@ async function loadStudy(record, options) {
   const committed = typeof record.snapshot?.committed_json === 'string' ? JSON.parse(record.snapshot.committed_json) : null;
   const pkg = JSON.parse(record.packageJson), graph = pkg.effective_plan.graph_plan.graph;
   const equal = (left, right) => workflowHashes(deps.digest)(left) === workflowHashes(deps.digest)(right);
-  // Studies saved before the recipe declared the Savitzky-Golay mode name it without one. They were
-  // fitted with the resolved Methods contract (interp), which prediction reads again: same model.
-  const declared = [workflowRecipe, workflowMirrorRecipe].some(recipe => equal(graph.nodes[0].operator, recipe));
-  if (graph.nodes.length !== 1 || graph.nodes[0].id !== 'model:pls' || !declared
+  if (graph.nodes.length !== 1 || graph.nodes[0].id !== 'model:pls' || !equal(graph.nodes[0].operator, workflowRecipe)
     || pkg.execution_root_seed !== c.seed || contracts.request.trial_budget !== c.trials
     || contracts.request.metric !== c.metric || contracts.request.direction !== direction(c.metric)
     || contracts.request.optimizer_descriptor.seed !== c.seed || contracts.request.optimizer_descriptor.sampler !== c.sampler

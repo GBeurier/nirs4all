@@ -53,14 +53,10 @@ function deepFreeze(value) {
 }
 const recipe = deepFreeze({ type: 'N4mRolePipeline', steps: [
   { class: 'n4m:preprocessing.scatter.snv', params: {} },
-  { class: 'n4m:preprocessing.derivatives.savitzky_golay', params: { window_length: 5, polyorder: 2, mode: 'interp' } },
+  { class: 'n4m:preprocessing.derivatives.savitzky_golay', params: { window_length: 5, polyorder: 2 } },
   { class: 'n4m:models.pls.pls_regression', params: {} },
 ] });
 const rawRecipe = deepFreeze({ type: 'N4mRolePipeline', steps: [recipe.steps[2]] });
-// Archives trained before the mode was declared hold the Methods default
-// (mirror). They replay with their own recipe and cannot be retrained as interp.
-const mirrorRecipe = deepFreeze({ type: 'N4mRolePipeline', steps: [recipe.steps[0],
-  { ...recipe.steps[1], params: { window_length: 5, polyorder: 2 } }, recipe.steps[2]] });
 function boundedProfile(pkg) {
   const nodes = pkg.template?.graph?.nodes;
   if (!Array.isArray(nodes) || nodes.length !== 1 || nodes[0].id !== 'model:pls'
@@ -84,13 +80,11 @@ function boundedProfile(pkg) {
     && Object.keys(node.params).every(key => ['n_components', 'pipeline'].includes(key))
     && (!Object.hasOwn(node.params, 'pipeline') || json(ordered(node.params?.pipeline)) === json(ordered(expectedCpuPipeline)))
     && pkg.effective_plan.node_plans['model:pls']?.controller_id === 'controller:methods.pls';
-  const archived = json(ordered(node.operator)), isMirror = archived === json(ordered(mirrorRecipe));
-  const isRole = (isMirror || [recipe, rawRecipe].some(candidate => archived === json(ordered(candidate))))
+  const isRole = [recipe, rawRecipe].some(candidate => json(ordered(node.operator)) === json(ordered(candidate)))
     && Object.keys(node.params).every(key => key === 'n_components')
     && pkg.effective_plan.node_plans['model:pls']?.controller_id === 'controller:methods.wasm.regression';
   if (!isCpu && !isRole) throw new TypeError('Archive preprocessing differs from supported raw or snv_savgol recipes');
-  if (isCpu) return 'native_n4mm';
-  return isMirror ? 'wasm_role_pipeline_mirror' : 'wasm_role_pipeline';
+  return isCpu ? 'native_n4mm' : 'wasm_role_pipeline';
 }
 function controller(deps, operators, targetNames, sourceId, dense) {
   const positions = new Map(dense.sample_ids.map((id, i) => [id, i]));
@@ -273,9 +267,6 @@ export async function retrain(model, value, options = {}) {
   if (!(model instanceof Workflow)) throw new TypeError('retrain requires a Workflow');
   const validated = await load(model.archive, options);
   if (nativeProfiles.get(validated) === 'native_n4mm') throw new TypeError('C-native N4MM retraining requires a native CPU host; browser retraining cannot preserve this profile');
-  if (nativeProfiles.get(validated) === 'wasm_role_pipeline_mirror') {
-    throw new TypeError('This archive uses Savitzky-Golay mode mirror; retraining would change it to interp. Train a new workflow instead');
-  }
   return run(value, { ...validated.config, ...Object.fromEntries(Object.entries(options).filter(([, value]) => value !== undefined)) });
 }
 export function exportWorkflow(model) {
@@ -308,5 +299,4 @@ export async function load(value, options = {}) {
 }
 
 export { sourceSchema as workflowSourceSchema, controller as workflowController,
-  envelope as workflowEnvelope, hashes as workflowHashes, recipe as workflowRecipe,
-  mirrorRecipe as workflowMirrorRecipe };
+  envelope as workflowEnvelope, hashes as workflowHashes, recipe as workflowRecipe };
