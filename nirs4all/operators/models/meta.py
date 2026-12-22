@@ -47,15 +47,18 @@ class CoverageStrategy(Enum):
     IMPUTE_FOLD_MEAN = "impute_fold_mean"
 
 class TestAggregation(Enum):
-    """Strategy for aggregating test predictions from multiple folds.
+    """Which base models give the final meta-model its test features.
 
-    When base models are trained with cross-validation, each fold produces
-    predictions for the test set. This determines how to combine them.
+    The final meta-model always learns from out-of-fold predictions. No
+    strategy computes the simple average of the fold models.
 
     Attributes:
-        MEAN: Simple average across folds (default).
-        WEIGHTED_MEAN: Weighted average by validation scores.
-        BEST_FOLD: Use prediction from best-scoring fold only.
+        MEAN: Base models refitted on all training rows (default). The value
+            is kept for existing recipes; nothing is averaged.
+        WEIGHTED_MEAN: Fold models, averaged with weights from their validation scores.
+            For classification, use it with ``use_proba=True``: it averages
+            class numbers otherwise.
+        BEST_FOLD: The fold model with the best validation score.
     """
 
     MEAN = "mean"
@@ -105,7 +108,7 @@ class StackingConfig:
 
     Attributes:
         coverage_strategy: How to handle samples with missing predictions.
-        test_aggregation: How to aggregate test predictions across folds.
+        test_aggregation: Which base models give the test features.
         branch_scope: Which branches to include as source models.
         allow_no_cv: If True, allow stacking without cross-validation (with warning).
         min_coverage_ratio: Minimum ratio of source models required per sample.
@@ -271,8 +274,8 @@ class MetaModel(BaseModelOperator):
                 - List[str]: Explicit list of model names to use
             use_proba: For classification tasks, if True use class probabilities
                 as features instead of class predictions. For binary classification,
-                uses probability of positive class. For multiclass, uses all
-                class probabilities. Default False.
+                uses the probability of the second class. For multiclass, uses
+                the probability of the first class only. Default False.
             stacking_config: Configuration for OOF reconstruction and multi-level
                 stacking. If None, uses default StackingConfig.
             selector: Optional SourceModelSelector instance for custom selection.

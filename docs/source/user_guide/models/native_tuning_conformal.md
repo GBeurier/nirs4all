@@ -1113,6 +1113,12 @@ must carry a canonical non-empty chain id without surrounding whitespace or NULs
 nirs4all rejects invalid values before calling `predict(chain_id=...)` or
 publishing replay provenance.
 
+Use a calibration cohort that the model never saw. Leave these samples, and
+every other measurement of the same physical samples, out of training, tuning
+and model selection. nirs4all does not check this. Residuals on training samples
+are too small, so the intervals cover fewer new samples than requested, even
+if the reported status is `active`.
+
 ```python
 calibrated = nirs4all.calibrate(
     calibration_data={

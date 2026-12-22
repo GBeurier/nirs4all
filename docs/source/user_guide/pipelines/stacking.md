@@ -78,13 +78,15 @@ When some samples lack OOF predictions (e.g., excluded samples), coverage strate
 
 ### Test Aggregation
 
-Multiple folds produce multiple test predictions. Aggregation strategies combine them:
+The final meta-model learns from the out-of-fold predictions. On new samples, it reads the predictions of base models. This option selects these base models:
 
-| Strategy | Enum | Behavior |
-|----------|------|----------|
-| Mean | `TestAggregation.MEAN` | Simple average (default) |
-| Weighted | `TestAggregation.WEIGHTED_MEAN` | Weight by validation scores |
-| Best | `TestAggregation.BEST_FOLD` | Use only best-scoring fold |
+| Enum | Base models used on the test set |
+|------|----------|
+| `TestAggregation.MEAN` (default) | Each base model is refitted on all training rows |
+| `TestAggregation.WEIGHTED_MEAN` | The fold models, averaged with weights from their validation scores |
+| `TestAggregation.BEST_FOLD` | The fold model with the best validation score |
+
+`MEAN` does not average the fold models, despite its name. No option gives their simple average.
 
 ## Configuration Reference
 
@@ -106,7 +108,7 @@ from nirs4all.operators.models import StackingConfig, CoverageStrategy, TestAggr
 
 config = StackingConfig(
     coverage_strategy=CoverageStrategy.STRICT,    # How to handle missing OOF
-    test_aggregation=TestAggregation.MEAN,        # How to aggregate test preds
+    test_aggregation=TestAggregation.MEAN,        # Base models for the test set
     branch_scope=BranchScope.CURRENT_ONLY,        # Which branches to use
     min_coverage_ratio=1.0,                       # Minimum required coverage
     allow_no_cv=False,                            # Allow non-CV pipelines
@@ -260,6 +262,10 @@ pipeline = [
 ]
 ```
 
+With two classes, each base model gives the probability of the second class. With three classes or more, it gives the probability of the first class only. The other classes are not passed on, and the result depends on the class that comes first. Compare with `use_proba=False` in this case.
+
+`TestAggregation.WEIGHTED_MEAN` averages the outputs of the fold models. Use it with `use_proba=True` for classification: without it, it averages class numbers.
+
 ## Best Practices
 
 ### ✅ DO
@@ -365,7 +371,7 @@ class StackingConfig:
     coverage_strategy : CoverageStrategy
         How to handle missing OOF predictions
     test_aggregation : TestAggregation
-        How to combine fold predictions for test set
+        Which base models give the test features
     branch_scope : BranchScope
         Which branches contribute source models
     min_coverage_ratio : float
@@ -385,9 +391,9 @@ class CoverageStrategy(Enum):
     IMPUTE_MEAN = "impute_mean"    # Fill with column mean
 
 class TestAggregation(Enum):
-    MEAN = "mean"                  # Simple average
-    WEIGHTED_MEAN = "weighted"     # Weight by val scores
-    BEST_FOLD = "best"             # Use best fold only
+    MEAN = "mean"                  # Base models refitted on all training rows
+    WEIGHTED_MEAN = "weighted"     # Fold models, weighted by validation scores
+    BEST_FOLD = "best"             # The best fold model only
 
 class BranchScope(Enum):
     CURRENT_ONLY = "current"       # Only current branch
