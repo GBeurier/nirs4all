@@ -37,7 +37,7 @@ classdef Workspace < handle
         end
         function value = predictions(obj, runId)
             view = obj.read('query', struct('run_id', char(runId)));
-            value = view.predictions;
+            value = nirs4all.predictionRows(view.predictions);
         end
         function value = scoreSummaries(obj, runId)
             % Read the owner-derived linked score summaries for this run.

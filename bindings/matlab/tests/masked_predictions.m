@@ -14,6 +14,9 @@ stored = nirs4all.openWorkspaceExperiment(project, view.run_id);
 assert(iscell(stored.view.predictions), 'the fixture must mix rows with different fields');
 raw = stored; raw.predictions = stored.view.predictions;
 views = {view, stored, raw};
+workspace = nirs4all.openWorkspace(project);
+assert(isequaln(workspace.predictions(view.run_id), stored.predictions));
+workspace.close();
 for k = 1:numel(views)
     rows = nirs4all.resultPredictions(views{k});
     assert(isstruct(rows) && numel(rows) == 17 && isequal(views{k}.variant_ids(:), {'variant:base'}));

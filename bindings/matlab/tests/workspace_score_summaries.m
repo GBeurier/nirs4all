@@ -4,7 +4,7 @@ fixture = getenv('NIRS4ALL_LINKED_SUMMARY_FIXTURE');
 unlinked = getenv('NIRS4ALL_EXPERIMENT_FIXTURE');
 assert(~isempty(fixture), 'Set NIRS4ALL_LINKED_SUMMARY_FIXTURE to the linked score summary fixture directory');
 assert(~isempty(unlinked), 'Set NIRS4ALL_EXPERIMENT_FIXTURE to an unlinked native experiment');
-oracle = jsondecode(fileread(fullfile(fixture, 'summary.json')));
+oracle = nirs4all.fromNativeJSON(fileread(fullfile(fixture, 'summary.json')));
 root = tempname();
 mkdir(root);
 cleanup = onCleanup(@() rmdir(root, 's')); %#ok<NASGU>
