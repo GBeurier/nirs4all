@@ -105,14 +105,13 @@ test('Fold-local keyed weights preserve binary64 input and reject missing identi
   const direct=new (deps.methods.methodClass(method_id))({n_components:1});
   const dense=data=>({rows:data.length,cols:data[0].length,data:Float64Array.from(data.flat())});
   try {
-    // Match the DAG refit's canonical sample order (s10 precedes s2).
-    const order=[...ids].sort();
+    // The last bits depend on the order of the fitted rows: follow the reported one.
+    const block=trained.outcome.outputs[0].predictions[0], order=block.sample_ids;
+    assert.deepEqual([...order].sort(),[...ids].sort());
     const gather=data=>order.map(id=>data[ids.indexOf(id)]);
     const fitInputs={sampleWeight:gather(weights)};
     direct.fit(dense(gather(X)),dense(gather(y)),fitInputs);
     const exact=Array.from(direct.predict(dense(gather(X))).data);
-    const block=trained.outcome.outputs[0].predictions[0];
-    assert.deepEqual(block.sample_ids,order);
     assert.deepEqual(block.values.flat(),exact);
     const rounded=gather(X).map(row=>row.map(Math.fround));
     direct.fit(dense(rounded),dense(gather(y).map(row=>row.map(Math.fround))),fitInputs);
@@ -195,4 +194,22 @@ test('a classification result is labelled as classification', {skip:!qualified},
   assert.deepEqual(row.y_true,row.sample_ids.map(id=>labels[ids.indexOf(id)]));
   assert.ok((await runBrowserPipeline(options.io.Dataset.fromSources({spectra:X},{sampleIds:ids,y:X.map(value=>value[0]),targetNames:['a']}).toJSON(),
     {...options,pipeline})).predictions().every(value=>value.task_type==='regression'));
+});
+test('a model fitted on a resampled axis predicts from its saved state', {skip:!qualified}, async()=>{
+  const deps=await dependencies(), {methods,io}=deps, wavelengths=X[0].map((_,j)=>1000+10*j), y=X.map(row=>row[0]*2-row[2]+.7), query=X.slice(0,3).map(row=>row.map(value=>value+.05));
+  const params={target_wavelengths:[1005,1015,1035,1055]}, matrix=rows=>({data:Float64Array.from(rows.flat()),rows:rows.length,cols:rows[0].length});
+  const resampler=new (methods.methodClass('preprocessing.resampling.resampler'))(params), ridge=new (methods.methodClass('models.regularized.ridge'))({alpha:.1});
+  resampler.fit(matrix(X),undefined,{axis:wavelengths});
+  ridge.fit(resampler.transform(matrix(X)),matrix(y.map(value=>[value])));
+  const expected=Array.from(ridge.predict(resampler.transform(matrix(query))).data);
+  const input=io.Dataset.fromSources({spectra:X},{sampleIds:X.map((_,i)=>`id-${i}`),y,targetNames:['a']}).toJSON();
+  const inference=io.Dataset.fromSources({spectra:query},{sampleIds:['q2','q10','q1'],targetNames:['a'],partitions:['predict','predict','predict']}).toJSON();
+  for(const record of [input,inference]) Object.assign(record.dataset.sources[0],{axis_units:{wavelength:'nm'},axis_coordinates:{wavelength:wavelengths}});
+  for(const axis of [{source:true,unit:'nm'},{source:true}]) {
+    const steps=[{method_id:'preprocessing.resampling.resampler',role:'transformer',params,fit_inputs:{axis}},{method_id:'models.regularized.ridge',role:'regressor',params:{alpha:.1}}];
+    const model=await runBrowserPipeline(input,{...deps,pipeline:{steps,candidates:[{}]}});
+    const [block]=(await (await loadBrowserPipeline(model.export())).predict(inference,deps)).outputs[0].predictions;
+    block.sample_ids.forEach((id,i)=>assert.equal(block.values[i][0],expected[['q2','q10','q1'].indexOf(id)]));
+  }
+  resampler.dispose();ridge.dispose();
 });

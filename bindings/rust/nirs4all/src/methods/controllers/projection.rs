@@ -165,10 +165,18 @@ impl Layout {
                     return Err(invalid("invalid fitted output axis"));
                 }
                 let unit = match unit {
-                    Some(unit) => unit,
-                    None => self.axis_values(spec)?.0.to_owned(),
+                    Some(unit) => Some(unit),
+                    // A fit always has the source axis. Rows to predict can come
+                    // without it; the fitted steps then need no coordinates.
+                    None if matches!(spec, AxisRef::Source { .. })
+                        && self.derived_axis.is_none()
+                        && self.data.axis.is_none() =>
+                    {
+                        None
+                    }
+                    None => Some(self.axis_values(spec)?.0.to_owned()),
                 };
-                layout.derived_axis = Some(Arc::new((unit, values)));
+                layout.derived_axis = unit.map(|unit| Arc::new((unit, values)));
             }
         }
         for (name, table) in &mut layout.paired {
