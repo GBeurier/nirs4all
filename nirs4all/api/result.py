@@ -2220,6 +2220,8 @@ class RunResult:
                 - rank_partition: Partition to rank on (default: "val")
                 - display_partition: Partition for display metrics (default: "test")
                 - aggregate_partitions: If True, include train/val/test data
+                - by_repetition: Metadata column whose rows are combined before scoring
+                  (also accepted as aggregate, as in the charts)
                 - ascending: Sort order (None = infer from metric)
                 - group_by: Group predictions by column(s). Returns top N per group.
                   Each result includes 'group_key' for easy filtering.

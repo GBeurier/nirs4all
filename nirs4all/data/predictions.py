@@ -671,10 +671,13 @@ class Predictions:
                   (requires :meth:`set_repetition_column` to be called).
                 - ``str``: Explicit column name or ``"y"`` for target grouping.
                 - ``False``/``None`` (default): No aggregation.
+                ``aggregate`` is accepted as another name, as in the charts.
             repetition_method: Aggregation method for repetitions.
                 ``"mean"`` (default), ``"median"``, or ``"vote"``.
+                ``aggregate_method`` is accepted as another name.
             repetition_exclude_outliers: If ``True``, exclude outlier
                 measurements before aggregating within each group.
+                ``aggregate_exclude_outliers`` is accepted as another name.
             group_by: Group predictions by column(s) for ranking.
             return_grouped: Return dict of group->results.
             task_type: Filter by task type.  Supports aliases:
@@ -698,6 +701,14 @@ class Predictions:
             ``PredictionResultsList`` or grouped dict.
         """
         # Phase 1: resolve repetition options from caller args + dataset context.
+        # ``aggregate``, ``aggregate_method`` and ``aggregate_exclude_outliers`` are the
+        # names of the same options in the charts and in the dataset configuration.
+        aggregate = filters.pop("aggregate", None)
+        aggregate_method = filters.pop("aggregate_method", None)
+        aggregate_exclude_outliers = filters.pop("aggregate_exclude_outliers", None)
+        by_repetition = (aggregate or None) if by_repetition is None else by_repetition
+        repetition_method = aggregate_method if repetition_method is None else repetition_method
+        repetition_exclude_outliers = repetition_exclude_outliers or bool(aggregate_exclude_outliers)
         effective_by_repetition, effective_repetition_method, effective_repetition_exclude_outliers = self._resolve_repetition_options(by_repetition, repetition_method, repetition_exclude_outliers)
 
         # Phase 2: strip non-filter kwargs and normalise the score_scope alias.
@@ -853,9 +864,6 @@ class Predictions:
         _ = filters.pop("ascending", None)
         _ = filters.pop("group_by_fold", None)
         _ = filters.pop("score_scope", None)
-        _ = filters.pop("aggregate", None)
-        _ = filters.pop("aggregate_method", None)
-        _ = filters.pop("aggregate_exclude_outliers", None)
 
     def _collect_candidates(
         self,

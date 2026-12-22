@@ -103,6 +103,8 @@ selected on the score per spectrum. To rank by the score per sample, pass
 result.top(5, rank_metric="rmse", by_repetition="sample_id")
 ```
 
+`aggregate="sample_id"`, the name that the charts use, gives the same result.
+
 `aggregate=True` adds no `_agg` rows. Pass `by_repetition="y"` to `top`, or
 `default_aggregate="y"` to the analyzer.
 
