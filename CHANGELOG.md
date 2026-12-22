@@ -101,6 +101,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Loading files
 
+- **Load the data again if you wrote `key`, `variable`, `sheet_name` or
+  `member` at the root of a dataset configuration.** SDK 1.10.0 ignored them
+  there, although it accepts the other loading options at the root, and read
+  the first table of the file.
+  - *What changes.* The declared table is read for the feature files (`.npz`,
+    `.mat`, Excel and archives). A name that the file does not hold is refused.
+  - *What stays.* The same options in `train_x_params` or `global_params`
+    worked before and still win. Target and metadata files do not use the
+    options of the root: declare their table in `train_y_params`.
 - **Load files without a header again if you declared `header_unit: none`.**
   The documentation describes this value as "No header row", but SDK 1.10.0
   still read the first row as column names and lost the first sample of X, y

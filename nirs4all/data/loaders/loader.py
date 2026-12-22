@@ -77,6 +77,22 @@ def _get_effective_global_params(config: dict[str, Any]) -> dict[str, Any] | Non
 
     return effective if effective else None
 
+# Options that choose one table of a file, with the formats that know them.
+_TABLE_OPTIONS = {
+    'key': ('.npz',),
+    'variable': ('.mat',),
+    'sheet_name': ('.xlsx', '.xls'),
+    'member': ('.zip', '.tar', '.tar.gz', '.tgz', '.tar.bz2', '.tar.xz'),
+}
+
+def _feature_params(config: dict[str, Any], path: Any, params: dict[str, Any]) -> dict[str, Any]:
+    """Add the table that the root of the configuration declares for the feature files. More specific settings win."""
+    if not isinstance(path, (str, Path)):
+        return params
+    name = str(path).lower()
+    root = {option: config[option] for option, suffixes in _TABLE_OPTIONS.items() if config.get(option) is not None and name.endswith(suffixes)}
+    return {**root, **params}
+
 def refuses_missing_targets(config: dict[str, Any], t_set: str) -> bool:
     """Whether the configuration of one partition declares ``na_policy='abort'`` for its targets."""
     params = _merge_params(config.get(f'{t_set}_y_params'), config.get(f'{t_set}_params'), _get_effective_global_params(config))
@@ -675,6 +691,7 @@ def handle_data(config, t_set):
                 # No params or unsupported format
                 source_x_params = _merge_params(None, config.get(f'{t_set}_params'), effective_global_params)
 
+            source_x_params = _feature_params(config, single_x_path, source_x_params)
             y_params = _merge_params(config.get(f'{t_set}_y_params'), config.get(f'{t_set}_params'), effective_global_params)
             m_params = _merge_params(config.get(f'{t_set}_group_params'), config.get(f'{t_set}_params'), effective_global_params)
 
@@ -727,7 +744,7 @@ def handle_data(config, t_set):
         return x_arrays, y_array, m_data, headers_arrays, m_headers, header_units, signal_types
     else:
         # Single source
-        x_params = _merge_params(config.get(f'{t_set}_x_params'), config.get(f'{t_set}_params'), effective_global_params)
+        x_params = _feature_params(config, x_path, _merge_params(config.get(f'{t_set}_x_params'), config.get(f'{t_set}_params'), effective_global_params))
         y_params = _merge_params(config.get(f'{t_set}_y_params'), config.get(f'{t_set}_params'), effective_global_params)
         m_params = _merge_params(config.get(f'{t_set}_group_params'), config.get(f'{t_set}_params'), effective_global_params)
         return load_XY(x_path, x_filter, x_params, y_path, y_filter, y_params, m_path, m_filter, m_params)
