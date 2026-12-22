@@ -200,8 +200,15 @@ def plan_split(role: Any, x: np.ndarray, y: np.ndarray, ids: list[str], groups: 
 
 def augment_rows(role: Any, x: np.ndarray, wavelengths: Any) -> np.ndarray:
     """Apply a seeded draw to the rows selected by the sample augmentation controller."""
+    from n4m import N4MError
+
     USED_METHODS_STEP.set(True)
-    return np.asarray(role.augment(x, axis=wavelengths), dtype=np.float64)
+    try:
+        return np.asarray(role.augment(x, axis=wavelengths), dtype=np.float64)
+    except N4MError as error:
+        # INVALID_ARGUMENT is written InvalidArgument, as in the messages of 1.10.0.
+        status = error.status_name.title().replace("_", "")
+        raise ValueError(f"libn4m {status}: {error}") from error
 
 
 def filter_mask(role: Any, x: np.ndarray, y: np.ndarray | None, pool: list[int]) -> np.ndarray:
