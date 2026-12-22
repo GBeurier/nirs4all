@@ -317,3 +317,50 @@ def test_reopen_rerun_parity(artifacts_dir: Path) -> None:
         },
     }
     _write_json(artifacts_dir / "reopened-result.json", evidence)
+
+
+def test_native_paper_recipe_reopens_and_replays_held_out_by_id(tmp_path, monkeypatch) -> None:
+    saved_pipeline = tmp_path / "saved-pipeline.json"
+    _write_json(saved_pipeline, PIPELINE_DESCRIPTOR)
+    dataset = DatasetConfigs(dataset_path("regression"), task_type="regression").get_dataset_at(0)
+    x_train = dataset.x({"partition": "train"}, include_augmented=False, layout="2d")
+    x_test = dataset.x({"partition": "test"}, include_augmented=False, layout="2d")
+    train_ids = dataset.index_column("sample", {"partition": "train"})
+    test_ids = dataset.index_column("sample", {"partition": "test"})
+    assert len(set(train_ids)) == len(x_train) and len(set(test_ids)) == len(x_test)
+    assert set(train_ids).isdisjoint(test_ids)
+    assert x_train.dtype == x_test.dtype == np.float32
+
+    def snv(values: np.ndarray) -> np.ndarray:
+        exact = values.astype(np.float64)
+        return ((exact - exact.mean(axis=1, keepdims=True)) / exact.std(axis=1, keepdims=True)).astype(values.dtype)
+
+    y_train = dataset.y({"partition": "train"})
+    y_test = _vector(dataset.y({"partition": "test"}))
+    model = PLSRegression(n_components=5).fit(snv(x_train), y_train)
+    expected_test = _vector(model.predict(snv(x_test)))
+    with nirs4all.run(
+        _load_saved_pipeline(saved_pipeline), dataset, engine="dag-ml", random_state=42, refit=True,
+        workspace_path=tmp_path / "project", save_charts=False, verbose=0,
+    ) as result:
+        assert result.execution_engine == "dag-ml"
+        final = result.final
+        assert final is not None
+        assert (final["partition"], final["fold_id"]) == ("test", "final")
+        np.testing.assert_array_equal(final["sample_indices"], test_ids)
+        np.testing.assert_array_equal(_vector(final["y_true"]), y_test)
+        np.testing.assert_allclose(_vector(final["y_pred"]), expected_test, rtol=0, atol=1e-8)
+        rmse = np.sqrt(np.mean((expected_test - y_test) ** 2))
+        np.testing.assert_allclose(final["test_score"], rmse, rtol=0, atol=1e-9)
+        archive = result.export(tmp_path / "retained-paper-refit.n4a")
+
+    def unexpected_fit(*args, **kwargs):
+        raise AssertionError("Cold paper archive replay fitted a model")
+
+    monkeypatch.setattr(PLSRegression, "fit", unexpected_fit)
+    for matrix, expected, ids in ((x_test, expected_test, test_ids), (x_train, _vector(model.predict(snv(x_train))), train_ids)):
+        replay_ids = [f"sample.{index}" for index in reversed(ids)]
+        replay = nirs4all.predict(archive, {"X": matrix[::-1], "sample_ids": replay_ids}, engine="dag-ml")
+        assert replay.sample_ids == replay_ids
+        assert not replay.metadata["training_performed"]
+        np.testing.assert_allclose(_vector(replay.y_pred), expected[::-1], rtol=0, atol=1e-8)

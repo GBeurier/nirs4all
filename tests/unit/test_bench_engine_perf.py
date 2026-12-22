@@ -217,3 +217,23 @@ def test_reference_child_runs_the_private_oracle_without_public_engine_selection
     assert reference["engine_evidence"]["is_dagml_result"] is False
     assert reference["engine_evidence"]["entry_point"] == "tests._legacy_oracle"
     assert len(reference["test_predictions"]) == 16
+
+
+def test_small_public_native_child_checks_execution_and_scoped_predictions(monkeypatch):
+    import sys
+
+    module = _load_bench_module()
+    monkeypatch.setenv("N4A_ENGINE", "legacy")
+    child = module._run_child("pls_small", "dag-ml", sys.executable)
+    assert "error" not in child, child
+    assert child["engine_requested"] == child["engine_observed"] == "dag-ml"
+    assert child["engine_verified"] is True
+    assert child["engine_evidence"] == {
+        "per_dataset_engine_tags": ["dag-ml"],
+        "entry_point": "nirs4all.api.run",
+        "is_dagml_result": True,
+        "fallback_diagnostics": [],
+    }
+    assert len(child["test_predictions"]) == 16
+    assert child["cv_score_semantics"] == "rmse_after_mean_prediction_per_unique_sample"
+    assert abs(child["best_score"] - child["reported_cv_score"]) <= 1e-5
