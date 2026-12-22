@@ -522,9 +522,16 @@ def _scores_to_run_result(
     # one producer (all variants reuse the SAME node id — keying by producer alone WOULD collide). Every
     # other call site passes neither → an empty index → score-only (empty arrays) unchanged.
     sample_blocks_by_variant: dict[Any, dict[tuple[str, str | None], tuple[dict[str, Any], dict[str, Any] | None]]] = {}
+    fit_widths: dict[tuple[Any, str], dict[str, int]] = {}
     if identity is not None or identities_by_variant:
         variant_results = results_by_variant if results_by_variant is not None else ({"variant:base": results} if results is not None else {})
         for variant_id, variant_frames in variant_results.items():
+            for frame in variant_frames:
+                lineage = frame.get("result", frame).get("lineage") or {}
+                width = (lineage.get("metrics") or {}).get("n_features")
+                if width is not None:
+                    scope = (variant_id, lineage["node_id"])
+                    fit_widths.setdefault(scope, {})[lineage.get("fold_id") or "final"] = int(width)
             sample_blocks_by_variant[variant_id] = {
                 (partition, fold_id): pair
                 for (block_producer, partition, fold_id), pair in _index_sample_blocks(variant_frames).items()
@@ -574,6 +581,17 @@ def _scores_to_run_result(
             kwargs["y_pred"] = y_pred
             if y_proba is not None:
                 kwargs["y_proba"] = y_proba
+        primary = score_provenance.get(partition)
+        if primary and "producer_node" in primary:
+            widths = fit_widths.get((variant_id, primary["producer_node"]), {})
+            if fold_id in ("avg", "w_avg"):
+                # Selection or preprocessing can produce different fitted
+                # widths. A pooled row only has a width if all folds agree.
+                shared = {widths.get(fold) for fold in fold_keys}
+                if len(shared) == 1 and None not in shared:
+                    kwargs["n_features"] = next(iter(shared))
+            elif (width := widths.get(primary.get("fold_id") or "final")) is not None:
+                kwargs["n_features"] = width
         predictions.add_prediction(
             dataset_name=dataset_name,
             config_name=row_config_name,

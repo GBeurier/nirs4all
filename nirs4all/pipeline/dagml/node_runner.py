@@ -2713,6 +2713,12 @@ def run_model_node(
         artifact_handles[artifact_id] = {"handle": artifact_handle, "kind": "model", "owner_controller": controller_id}
 
     result = _build_result(task, predictions, artifacts, artifact_handles, regression_targets, classification_probabilities)
+    if phase in ("FIT_CV", "REFIT"):
+        width = getattr(model, "n_features_in_", None)
+        if width is None and estimator is model and isinstance(x_train, np.ndarray) and x_train.ndim == 2:
+            width = x_train.shape[1]
+        if isinstance(width, (int, np.integer)) and width > 0:
+            result["lineage"]["metrics"]["n_features"] = float(width)
     if isinstance(joined_chain, _PredictionFeatureChain) and joined_chain.branches and phase in ("FIT_CV", "REFIT"):
         result["lineage"]["metrics"]["n_features"] = float(x_train.shape[1])
         if phase == "REFIT":
@@ -3129,7 +3135,9 @@ def run_meta_model_node(
             ))
             fold_targets.append(target)
 
-    return _build_result(task, fold_predictions, artifacts, artifact_handles, fold_targets, fold_class_probabilities)
+    result = _build_result(task, fold_predictions, artifacts, artifact_handles, fold_targets, fold_class_probabilities)
+    result["lineage"]["metrics"]["n_features"] = float(x_meta.shape[1])
+    return result
 
 
 def _meta_prediction_block(
