@@ -23,6 +23,19 @@ META_CONTROLLER = "controller:methods.python.classification"
 HEAD = "models.classification.pls_logistic"
 MAX_CLASSES = 65536
 MAX_LABEL_UTF8_BYTES = 1 << 20
+POOLED_BINARY_PROFILE = "classification_report.pooled_binary.v1"
+
+
+def binary_indicator_targets(dataset: Any) -> bool:
+    """Admit only unmasked, unrecoded binary columns for the shared 0/1 axis."""
+    if not dataset.is_classification or dataset.describe()["num_targets"] < 2:
+        return False
+    raw = np.asarray(dataset.y({"y": "raw"}, include_augmented=False))
+    encoded = np.asarray(dataset.y({}, include_augmented=False))
+    if (raw.ndim != 2 or raw.shape[1] < 2 or raw.dtype.kind not in "biuf"
+            or not np.all((raw == 0) | (raw == 1)) or not np.array_equal(encoded, raw)):
+        raise ValueError("Multi-target classification requires complete unencoded 0/1 indicator columns")
+    return True
 
 
 def classifier_head(model: Any) -> dict[str, Any]:

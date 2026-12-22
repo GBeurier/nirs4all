@@ -64,6 +64,7 @@ def check_host_pipeline(pipeline: Any, *, n_sources: int = 1) -> set[str]:
     from sklearn.compose import ColumnTransformer, TransformedTargetRegressor
     from sklearn.ensemble import StackingClassifier, StackingRegressor
     from sklearn.feature_selection import SequentialFeatureSelector
+    from sklearn.multioutput import ClassifierChain, MultiOutputClassifier
     from sklearn.pipeline import Pipeline
 
     from nirs4all.api.general_transfer import FrozenTransferTransform
@@ -215,6 +216,19 @@ def check_host_pipeline(pipeline: Any, *, n_sources: int = 1) -> set[str]:
             return
         if model_step and (declared := framework_template_provider(component)) is not None:
             check_framework_factory(step, declared[0], None, declared[1])
+            return
+        if model and type(component) in (MultiOutputClassifier, ClassifierChain):
+            params = component.get_params(deep=False)
+            member = params.pop("estimator")
+            if (not type(member).__module__.startswith("sklearn.") or not isinstance(member, BaseEstimator)
+                    or not is_classifier(member) or type(member) in (MultiOutputClassifier, ClassifierChain)):
+                raise ValueError("A multi-output classifier requires a concrete scikit-learn classifier")
+            if params.get("cv") is not None and (type(params["cv"]) is not int or params["cv"] < 2):
+                raise ValueError("A classifier chain requires default or integer CV")
+            if model_step and set(step) != {"model"}:
+                raise ValueError("A multi-output classifier requires fixed training controls")
+            check_inert_config(params, "multi-output classifier parameters")
+            check_component(member, model=True, structural=True)
             return
         if model and type(component) in (StackingClassifier, StackingRegressor):
             params = component.get_params(deep=False)

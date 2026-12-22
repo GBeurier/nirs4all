@@ -1922,6 +1922,9 @@ def run_model_node(
         raise ValueError("generated data views do not yet support branch-local finetune_params")
     proba_output = (graph_node.get("metadata") or {}).get("nirs4all_prediction_output") == "proba"
     dual_probability_output = "proba" in (graph_node.get("metadata") or {}).get("auxiliary_prediction_ports", [])
+    indicators = (graph_metadata or {}).get("classification_report", {}).get("node_id") == node_id
+    if indicators and (proba_output or dual_probability_output):
+        raise ValueError("Multi-target binary classification only supports hard decisions")
     # A host callback can be captured before the DAG scheduler normalizes
     # its result. Identify the declared model handle in that capture too.
     declares_oof = any(port.get("name") == "oof" and port.get("kind") == "prediction"
@@ -2269,6 +2272,8 @@ def run_model_node(
         target_block = resolver.resolve_targets(resolver.target_sample_ids(fit_ids))
         y_train = np.asarray(target_block["values"], dtype=float)
         fitted_names = target_block.get("target_names", ["y"] if y_train.ndim == 1 else [f"y{i}" for i in range(y_train.shape[1])])
+        if len(fitted_names) > 1 and not indicators and resolver._dataset.is_classification:
+            raise ValueError("Multi-target classification requires an explicit binary indicator report")
         if residual_mode:
             residual_targets = task.get("residual_targets")
             if not isinstance(residual_targets, dict):
@@ -2622,7 +2627,7 @@ def run_model_node(
             "target_names": names,
         }
         predictions.append(point)
-        capture = (not proba_output and target_domain_policy is None
+        capture = (not proba_output and not indicators and target_domain_policy is None
                    and (resolver._dataset.is_classification or isinstance(y_transform, CategoricalTargetTransform))
                    and callable(getattr(estimator, "predict_proba", None)))
         if dual_probability_output or capture:

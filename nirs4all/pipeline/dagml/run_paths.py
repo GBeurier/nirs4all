@@ -26,7 +26,7 @@ from nirs4all.core.metrics import is_higher_better, prediction_classes, predicti
 from nirs4all.data.predictions import Predictions
 from nirs4all.pipeline.dagml_bridge import controller_manifests
 
-from .cli_runner import assemble_constrained_cv_refit_dsl, assemble_cv_refit_dsl
+from .cli_runner import assemble_constrained_cv_refit_dsl, assemble_cv_refit_dsl, model_node_id
 from .detect import _is_augmentation_step, _is_constrained_operator_generator, _is_rep_fusion_step, _is_unconstrained_operator_generator
 from .envelope import attach_test_cohort, build_envelope, build_fold_set, expand_data_branches
 from .errors import DagMlUnsupported, _raise_run_failure, _reject_multi_model
@@ -621,6 +621,9 @@ def _run_concrete_scores(
     steps = _apply_model_params(steps)
 
     identity = mint_identity(spectro)
+    from .methods_classification import POOLED_BINARY_PROFILE, binary_indicator_targets
+
+    indicators = binary_indicator_targets(spectro)
     pool, folds, envelope = _cv_materialization(splitter, spectro, identity, cv_pool, excluded, tags_by_sample, grouped=grouped)
     def recipe(bound_envelope: dict[str, Any]) -> dict[str, Any]:
         compiled = assemble_cv_refit_dsl(
@@ -628,6 +631,10 @@ def _run_concrete_scores(
             holdout_train=splitter is None,
             force_fitted_x_chain=getattr(spectro, "_generated_view_store", None) is not None and len(steps) == 2,
         )
+        if indicators:
+            compiled.setdefault("metadata", {})["classification_report"] = {
+                "profile": POOLED_BINARY_PROFILE, "node_id": model_node_id(steps),
+            }
         compiled["root_seed"] = random_state if random_state is not None else 0
         return compiled
 
