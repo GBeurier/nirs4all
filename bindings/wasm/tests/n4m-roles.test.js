@@ -931,10 +931,22 @@ test('a cell is read as its number, and refused when it has none', async (t) => 
   }
   const written = X.map((row) => row.map(String));
   assert.deepEqual(await fitted(written, y.map(String)), await fitted(X, y));
-  assert.throws(() => model.predict(matrix(X.with(1, [0, 1, 2n ** 53n + 1n]))), /cannot hold exactly/);
+  // A BigInt that no double holds becomes the nearest one, as the same number written as text.
+  assert.deepEqual(await fitted(X.with(1, [0, 1, 2n ** 53n + 1n]), y), await fitted(X.with(1, [0, 1, 2 ** 53]), y));
   // Only a final classifier takes labels: a supervised transformer reads responses.
   const supervised = { pipeline: [{ class: 'n4m:preprocessing.orthogonalization.osc' }] };
   await assert.rejects(N4mRolePipeline.fit(supervised, { ...matrix(X), y: y.with(1, '') }, { methods }), /cell 1 .* not a number/);
+  const epo = (differences) => ({ pipeline: [{ class: 'n4m:preprocessing.orthogonalization.epo', params: differences ? { differences } : {} }] });
+  const labels = X.map((_, i) => (i % 2 ? 'ripe' : 'green')), groups = X.map((_, i) => i % 3);
+  await assert.rejects(N4mRolePipeline.fit(epo(), { ...matrix(X), y: labels }, { methods }), /cell 0 .* not a number/);
+  // A target that no step reads has no effect, whatever it holds.
+  const output = async (recipe, dataset) => (await N4mRolePipeline.fit(recipe, { ...matrix(X), ...dataset }, { methods }))
+    .pipeline.transform({ data: Float64Array.from(X.flat()), rows: 8, cols: 3 });
+  const snv = { pipeline: [{ class: 'n4m:preprocessing.scatter.snv' }] };
+  for (const y of [labels, labels.map((label) => [label]), labels.with(1, null)]) {
+    assert.deepEqual(await output(snv, { y }), await output(snv, {}));
+  }
+  assert.deepEqual(await output(epo('groups'), { y: labels, fitInputs: { groups } }), await output(epo('groups'), { fitInputs: { groups } }));
   // JSON writes NaN as null, and null means "use the default penalty".
   for (const alpha of [NaN, Infinity]) {
     const bad = { pipeline: [{ class: 'n4m:models.regularized.ridge', params: { alpha } }] };

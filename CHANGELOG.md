@@ -71,10 +71,11 @@
 - JavaScript results from a dataset with a target mask can be compared.
   `predictions()` still refuses them, because its dense rows have no mask.
   Results of a classifier are labelled as classification.
-- JavaScript calls refuse the matrix cells that have no exact number: `null`,
-  `undefined`, empty or blank text, text that is not a number, and a `BigInt`
-  that a double cannot hold. `null` and empty text were read as 0. Numeric text
-  such as `"1.5"`, booleans and other `BigInt` cells are still accepted.
+- JavaScript calls refuse the matrix cells that are not a number: `null`,
+  `undefined`, empty or blank text, and other text without a number. `null` and
+  empty text were read as 0. Numeric text such as `"1.5"`, booleans and `BigInt`
+  cells are still accepted. A `BigInt` that a double cannot hold exactly becomes
+  the nearest double. A target that no step reads can still hold text labels.
 - JavaScript calls refuse a non-finite parameter, which was replaced by its
   default. Refusals of the WASM module are `Error` objects.
 - Typed-array rows and integers beyond 2^53 keep their exact values in the

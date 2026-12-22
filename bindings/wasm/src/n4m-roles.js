@@ -177,8 +177,11 @@ export class N4mRolePipeline {
     const attested = clone(recipe);
     checkColumnNames(dataset.featureNames);
     const steps = recipeSteps(attested);
-    const classifies = manifestOf(methods).get(stepMethodId(steps.at(-1)))?.roles.includes('classifier');
-    const y = fitTarget(dataset.y, X.rows, classifies);
+    const manifest = manifestOf(methods);
+    const y = fitTarget(dataset.y, X.rows, {
+      responses: steps.some((step) => readsResponses(manifest, step)),
+      labels: manifest.get(stepMethodId(steps.at(-1)))?.roles.includes('classifier'),
+    });
     const pipeline = methods.RolePipeline.fromSteps(steps);
     try {
       pipeline.fit(X, y, { ...fitInputs, featureNames: dataset.featureNames });
@@ -620,12 +623,21 @@ function recipeSteps(recipe) {
   return pipeline;
 }
 
+// True when the manifest requires y for this step, always or for its parameter values.
+// Most transformers declare y as optional: they accept it and do not read it.
+function readsResponses(manifest, step) {
+  const entry = manifest.get(stepMethodId(step));
+  return entry?.inputs.y === 'required' || (entry?.required_when ?? []).some(({ input, parameter, values }) =>
+    input === 'y' && values.includes(step.params?.[parameter] ?? entry.params.find(({ name }) => name === parameter)?.default));
+}
+
 // One row of targets per sample becomes a row-major response matrix once every row is
-// checked. A vector of responses is read cell by cell. The class labels of a final
-// classifier pass as they are: Methods encodes and checks them.
-function fitTarget(y, rows, classifies) {
+// checked. Responses that a step reads are read cell by cell. The class labels of a final
+// classifier pass as they are, because Methods encodes and checks them. So does a target
+// that no step reads: it has no effect on the fit.
+function fitTarget(y, rows, { responses, labels }) {
   if (!(Array.isArray(y) && Array.isArray(y[0]))) {
-    return Array.isArray(y) && !classifies ? numericCells(y, 'Dataset y') : y;
+    return Array.isArray(y) && responses && !labels ? numericCells(y, 'Dataset y') : y;
   }
   const cols = y[0].length;
   if (y.length !== rows) {
@@ -637,7 +649,8 @@ function fitTarget(y, rows, classifies) {
       throw new RangeError(`y row ${r} has ${row?.length} targets but row 0 has ${cols}.`);
     }
   });
-  return { data: numericCells(y.flat(), 'Dataset y'), rows, cols };
+  const cells = y.flat();
+  return { data: responses || labels ? numericCells(cells, 'Dataset y') : Float64Array.from(cells), rows, cols };
 }
 
 // Column names reach the native pipeline as C strings: refuse NUL first.
