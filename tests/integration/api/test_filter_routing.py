@@ -68,8 +68,9 @@ def test_target_free_routing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, by
 
         return np.asarray(Ridge().fit(features(X[train]), y[train]).predict(features(query)))
 
+    # User-defined predicates can execute locally without publishing fitted workspace state.
     archive = tmp_path / "routed.n4a"
-    result = nirs4all.run(_pipeline(predicate, by_tag), (X, y, {"train": 24}), workspace_path=tmp_path, save_charts=False, verbose=0)
+    result = nirs4all.run(_pipeline(predicate, by_tag), (X, y, {"train": 24}), workspace_path=tmp_path, save_artifacts=native, save_charts=False, verbose=0)
     assert isinstance(result, RunResult)
     with result:
         assert result._dagml_score_set
@@ -85,6 +86,8 @@ def test_target_free_routing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, by
         assert sorted(ids) == list(range(24, 30))
         np.testing.assert_allclose(np.ravel(test["y_pred"]), oracle(np.arange(24), X[ids]), rtol=0, atol=1e-5)
         result.export(archive)
+        if native:
+            chain = result.best["chain_id"]
 
     expected = oracle(np.arange(24), fresh)
 
@@ -94,11 +97,25 @@ def test_target_free_routing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, by
     for operator in (type(predicate), StandardScaler, MinMaxScaler, Ridge):
         monkeypatch.setattr(operator, "fit", forbid_fit)
     np.testing.assert_allclose(np.ravel(nirs4all.predict(archive, fresh).y_pred), expected, rtol=0, atol=1e-5)
+    if native:
+        ids = [f"routed.{index}" for index in range(len(fresh) - 1, -1, -1)]
+        with pytest.raises(ValueError, match="trust_host_state=True"):
+            nirs4all.predict(data=fresh, chain_id=chain, workspace_path=tmp_path)
+        replay = nirs4all.predict(
+            data=fresh, sample_ids=ids, chain_id=chain, workspace_path=tmp_path, trust_host_state=True,
+        )
+        assert replay.sample_ids == ids
+        np.testing.assert_allclose(np.ravel(replay.y_pred), expected, rtol=0, atol=1e-5)
 
 
 @pytest.mark.parametrize("by_tag", [False, True])
 def test_distinct_chains_cannot_route_using_held_out_targets(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, by_tag: bool) -> None:
     monkeypatch.setenv("N4A_DAGML_INPROCESS", "1")
     X = np.random.default_rng(42).normal(size=(30, 5))
+    with pytest.raises(ValueError, match="requires measured Methods branch and tag filters"):
+        nirs4all.run(
+            _pipeline(_UsesResponse(tag_name="flag"), by_tag), (X, X[:, 0], {"train": 24}),
+            workspace_path=tmp_path / "retained", verbose=0,
+        )
     with pytest.raises(DagMlRuntimeError, match="without targets"):
-        nirs4all.run(_pipeline(_UsesResponse(tag_name="flag"), by_tag), (X, X[:, 0], {"train": 24}), workspace_path=tmp_path, verbose=0)
+        nirs4all.run(_pipeline(_UsesResponse(tag_name="flag"), by_tag), (X, X[:, 0], {"train": 24}), workspace_path=tmp_path, save_artifacts=False, verbose=0)

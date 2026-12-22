@@ -60,6 +60,7 @@ def check_host_pipeline(pipeline: Any, *, n_sources: int = 1) -> set[str]:
     """Return optional providers for the concrete components executed by the DAG."""
     from sklearn.base import BaseEstimator, is_classifier, is_regressor
     from sklearn.compose import ColumnTransformer, TransformedTargetRegressor
+    from sklearn.ensemble import StackingClassifier, StackingRegressor
     from sklearn.pipeline import Pipeline
 
     from nirs4all.api.general_transfer import FrozenTransferTransform
@@ -208,6 +209,28 @@ def check_host_pipeline(pipeline: Any, *, n_sources: int = 1) -> set[str]:
             return
         if model_step and (declared := framework_template_provider(component)) is not None:
             check_framework_factory(step, declared[0], None, declared[1])
+            return
+        if model and type(component) in (StackingClassifier, StackingRegressor):
+            params = component.get_params(deep=False)
+            estimators = params.pop("estimators")
+            final_estimator = params.pop("final_estimator")
+            if params["cv"] is not None and (type(params["cv"]) is not int or params["cv"] < 2):
+                raise ValueError("A native workspace stacking estimator requires default or integer CV")
+            check_inert_config(params, "stacking parameters")
+            if (type(estimators) is not list or not estimators
+                    or any(type(pair) is not tuple or len(pair) != 2 or type(pair[0]) is not str for pair in estimators)):
+                raise ValueError("A native workspace stacking estimator requires named concrete estimators")
+            members = [item for _, item in estimators]
+            if final_estimator is not None:
+                members.append(final_estimator)
+            matches_task = is_classifier if type(component) is StackingClassifier else is_regressor
+            for child in members:
+                if (not type(child).__module__.startswith("sklearn.") or not isinstance(child, BaseEstimator)
+                        or not matches_task(child)):
+                    raise ValueError("A native workspace stacking estimator requires matching scikit-learn models")
+                check_component(child, model=True, structural=True)
+            if model_step and set(step) != {"model"}:
+                raise ValueError("A native workspace stacking estimator requires fixed training controls")
             return
         if model and type(component) is TransformedTargetRegressor:
             if component.func is not None or component.inverse_func is not None:

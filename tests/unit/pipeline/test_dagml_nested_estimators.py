@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 from sklearn.base import clone
 from sklearn.ensemble import StackingClassifier, StackingRegressor, VotingRegressor
-from sklearn.linear_model import LogisticRegression, Ridge
+from sklearn.linear_model import LinearRegression, LogisticRegression, Ridge
 from sklearn.model_selection import KFold
 from sklearn.multioutput import MultiOutputRegressor
 from sklearn.pipeline import Pipeline
@@ -70,14 +70,16 @@ def test_dataclass_constructor_parameter_roundtrips_as_its_runtime_type():
     assert restored.config == config
 
 
-@pytest.mark.parametrize("classification", [False, True])
-def test_public_stacking_executes_real_dag_and_captures_fitted_model(classification, monkeypatch, tmp_path):
+@pytest.mark.parametrize("classification, defaults", [(False, False), (True, False), (False, True)], ids=["False", "True", "sklearn-defaults"])
+def test_public_stacking_executes_real_dag_and_captures_fitted_model(classification, defaults, monkeypatch, tmp_path):
     import nirs4all
 
     forbid_pipeline_runner(monkeypatch)
     X = np.random.default_rng(314159).normal(size=(48, 30))
     y = X[:, 0] * 2 - X[:, 1]
     model = StackingRegressor([("first", Ridge(1)), ("second", Ridge(2))], final_estimator=Ridge(0.2), cv=3)
+    if defaults:
+        model = StackingRegressor([("first", Ridge()), ("second", LinearRegression())])
     if classification:
         y = (y > np.median(y)).astype(int)
         model = StackingClassifier([("first", LogisticRegression(C=1)), ("second", LogisticRegression(C=2))], final_estimator=LogisticRegression(), cv=3)
@@ -93,5 +95,44 @@ def test_public_stacking_executes_real_dag_and_captures_fitted_model(classificat
         result.export_model(tmp_path / "stacking.joblib")
         fitted = joblib.load(tmp_path / "stacking.joblib")
         assert np.isfinite(fitted.predict(X)).all()
+        chain = result.best["chain_id"]
     finally:
         result.close()
+
+
+    fresh = X[[12, 3, 21, 4]].copy()
+    ids = ["scan.12", "scan.3", "scan.21", "scan.4"]
+    # Independent sklearn fit uses the SDK's dense feature precision.
+    features = X.astype(np.float32)
+    scaler = StandardScaler().fit(features)
+    oracle = clone(model).fit(scaler.transform(features), y)
+    expected = oracle.predict(scaler.transform(fresh.astype(np.float32)))
+
+    def forbid_refit(*args, **kwargs):
+        pytest.fail("Cold stacking replay invoked fit")
+
+    for cls in (type(model), *(type(member) for _, member in model.estimators), StandardScaler):
+        monkeypatch.setattr(cls, "fit", forbid_refit)
+    with pytest.raises(ValueError, match="trust_host_state=True"):
+        nirs4all.predict(data=fresh, chain_id=chain, workspace_path=tmp_path)
+    replay = nirs4all.predict(
+        data=fresh, sample_ids=ids, chain_id=chain, workspace_path=tmp_path, trust_host_state=True,
+    )
+    assert replay.sample_ids == ids
+    np.testing.assert_allclose(np.ravel(replay.y_pred), expected, rtol=0, atol=1e-5)
+
+
+@pytest.mark.parametrize("model, message", [
+    (StackingRegressor([("base", Ridge())], final_estimator=Ridge(), cv="prefit"), "default or integer CV"),
+    (StackingRegressor([("base", LogisticRegression())], final_estimator=Ridge(), cv=3), "requires matching scikit-learn"),
+])
+def test_retained_stacking_refuses_unmeasured_scope(model, message, tmp_path, monkeypatch):
+    import nirs4all
+
+    def forbid_fit(*args, **kwargs):
+        pytest.fail("Refused stacking scope reached fit")
+
+    monkeypatch.setattr(StackingRegressor, "fit", forbid_fit)
+    X = np.random.default_rng(42).normal(size=(24, 4))
+    with pytest.raises(ValueError, match=message):
+        nirs4all.run([KFold(3), model], (X, X[:, 0]), workspace_path=tmp_path, verbose=0)
