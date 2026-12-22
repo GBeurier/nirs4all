@@ -75,7 +75,7 @@ nirs4all_load_tuning <- function(directory,
     cli = Sys.getenv("NIRS4ALL_CORE_CLI", "nirs4all-core-archive")) {
   cli <- .nirs4all_native_cli(cli)
   archive <- normalizePath(file.path(directory, "model.n4a"), mustWork = TRUE)
-  saved <- jsonlite::fromJSON(file.path(directory, "tuning.json"), simplifyVector = FALSE, bigint_as_char = TRUE)
+  saved <- .nirs4all_decode_json_file(file.path(directory, "tuning.json"))
   native <- .nirs4all_workflow_native_call("tuning-load", list(archive = archive), cli = cli)
   .nirs4all_tuning_seed_decimal(native$config$seed)
   same_config <- identical(sort(names(saved$config)), sort(names(native$config))) &&

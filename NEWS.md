@@ -9,6 +9,9 @@
 - `nirs4all_export_pipeline()` writes every number exactly. JSON recipes were
   rounded to 4 decimals and YAML recipes to 7 digits, so a small penalty could
   be exported as 0. Export affected recipes again.
+- `nirs4all_run_portable_pipeline()` and `nirs4all_parse_execution_plan()`
+  accept the Methods sample filters (`n4m:filters.*`), which Core already ran
+  for the other hosts. A local fitted pipeline still refuses them.
 - Sample IDs may be strings, factors or integers on every native prediction,
   calibration and workspace route. An integer of 2^53 or more, which R rounds,
   is refused and must be given as a string. Names of `X`, or of the targets
@@ -16,7 +19,8 @@
   `nirs4all_fit_role_recipe()`, that name other rows are refused.
 - New `nirs4all_native_json()` returns the exact JSON that Core or DAG-ML wrote
   for a result. Integers above 2^53 in archive inventories, datasets and result
-  views are kept as text instead of being rounded.
+  views are kept as text instead of being rounded. This includes unsigned
+  integers of 2^63 or more, such as the seeds of a DAG-ML lineage.
 - Vector arguments of `nirs4all_ranger()` and `nirs4all_ranger_classifier()`,
   such as `split.select.weights`, work in DAG campaigns.
 - `integer64` values (targets, features, weights, external parameters, IDs)
@@ -26,6 +30,8 @@
   or more is refused. Refit affected models.
 - `nirs4all_load_pipeline()` refuses a JSON or YAML recipe with an integer of
   2^53 or more. It used to round it, so a seed could change without a message.
+  `nirs4all_import_trained_pipeline()` checks the recipe of an envelope in the
+  same way.
 - `nirs4all_ranger()`, `nirs4all_ranger_classifier()` and their recipes refuse
   `seed = 0`, which ranger treats as no seed: two fits gave different models.
   Unnamed extra arguments are refused too.

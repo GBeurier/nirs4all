@@ -150,3 +150,24 @@ test_that("the exact owner JSON of a portable run is available", {
   expect_identical(exact$identities$sample_ids, as.list(data$ids))
   expect_error(nirs4all_native_json(list(a = 1)), "no owner JSON")
 })
+
+test_that("a sample filter removes outlying labels from the training rows only", {
+  skip_if_not(core_available, "nirs4all-core-archive")
+  data <- fixture()
+  train <- kennard_stone(data$X, 14L)
+  # One outlier on each side of the split.
+  data$y[c(train[3L], setdiff(1:20, train)[2L])] <- 30
+  recipe <- list(pipeline = append(holdout$pipeline, after = 1L, list(
+    list(class = "n4m:filters.y_outlier", params = list(method = "zscore", threshold = 2.5)))))
+  result <- nirs4all_run_portable_pipeline(recipe, list(X = data$X, y = data$y))
+  held <- result$split$testIndices + 1L
+  expect_setequal(held, setdiff(1:20, train))
+  kept <- setdiff(train, train[3L])
+  expect_equal(result$selected$predictions, ridge(data$X[kept, ], data$y[kept], data$X[held, ], 0.5),
+               tolerance = 1e-12)
+  expect_equal(result$targets, data$y[held])
+  # The owner decides where a filter may stand; a local fitted pipeline has none.
+  expect_error(nirs4all_run_portable_pipeline(list(pipeline = recipe$pipeline[c(2L, 1L, 3L)]),
+                                              list(X = data$X, y = data$y)), "after the splitter")
+  expect_error(nirs4all_pipeline_from_portable(list(pipeline = recipe$pipeline[2:3])), "unsupported portable")
+})

@@ -1,8 +1,23 @@
-# Decode one owner JSON file and keep its exact text. Integers above 2^53 stay
-# text because an R double would round them.
+# Decode JSON text and keep every integer above 2^53 as text, because an R double
+# would round it. jsonlite does so up to 2^63 only, and owner seeds are unsigned
+# 64-bit integers: the pattern skips strings and quotes the longer integers.
+.nirs4all_decode_json <- function(text) {
+  if (grepl("[0-9]{19}", text, useBytes = TRUE)) {
+    encoding <- Encoding(text)
+    text <- gsub(paste0('"[^"\\\\]*+(?:\\\\.[^"\\\\]*+)*+"(*SKIP)(*FAIL)|',
+                        '(?<![-+.0-9eE])(-?[0-9]{19,})(?![.0-9eE])'),
+                 '"\\1"', text, perl = TRUE, useBytes = TRUE)
+    Encoding(text) <- encoding
+  }
+  jsonlite::fromJSON(text, simplifyVector = FALSE, bigint_as_char = TRUE)
+}
+.nirs4all_decode_json_file <- function(path) .nirs4all_decode_json(
+  paste(readLines(path, warn = FALSE, encoding = "UTF-8"), collapse = "\n"))
+
+# Decode one owner JSON file and keep its exact text.
 .nirs4all_read_owner_json <- function(path) {
   text <- paste(readLines(path, warn = FALSE, encoding = "UTF-8"), collapse = "\n")
-  value <- jsonlite::fromJSON(text, simplifyVector = FALSE, bigint_as_char = TRUE)
+  value <- .nirs4all_decode_json(text)
   if (!is.null(value))
     attr(value, "native_json") <- structure(text, class = "nirs4all_native_json")
   value

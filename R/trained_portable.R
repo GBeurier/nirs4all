@@ -137,10 +137,17 @@ nirs4all_export_trained_pipeline <- function(object, file = NULL,
 # Parse envelope JSON text. jsonlite ends a string at the escape \u0000
 # ("a\u0000x" is read as "a"), so an envelope holding one (an odd run of
 # backslashes before u0000) is refused before parsing (shared label contract).
-nirs4all_parse_envelope <- function(text, ...) {
+nirs4all_parse_envelope <- function(text, exact = FALSE) {
   if (grepl("(?<!\\\\)(\\\\\\\\)*\\\\u0000", text, perl = TRUE))
     stop("trained pipeline envelope contains the JSON escape \\u0000 (NUL)", call. = FALSE)
-  jsonlite::fromJSON(text, simplifyVector = FALSE, ...)
+  if (exact) .nirs4all_decode_json(text) else jsonlite::fromJSON(text, simplifyVector = FALSE)
+}
+# The manifest holds the recipe, so an integer that R rounds is refused there too.
+nirs4all_parse_manifest <- function(text) {
+  manifest <- nirs4all_parse_envelope(text)
+  if (!identical(manifest, nirs4all_parse_envelope(text, exact = TRUE)))
+    .nirs4all_portable_rounded()
+  manifest
 }
 
 #' Import a trained native pipeline from R or Python
@@ -174,7 +181,7 @@ nirs4all_import_trained_pipeline <- function(source) {
     return(nirs4all_import_trained_n4mp(document))
   if (is.list(document) && identical(document$schema, .nirs4all_role_schema))
     return(nirs4all_import_trained_roles(
-      document, nirs4all_parse_envelope(input, bigint_as_char = TRUE)))
+      document, nirs4all_parse_envelope(input, exact = TRUE)))
   if (!is.list(document) ||
       !setequal(names(document), c("schema", "manifest_json",
         "manifest_sha256", "model")) ||
@@ -200,7 +207,7 @@ nirs4all_import_trained_pipeline <- function(source) {
       !identical(digest::digest(document$manifest_json, algo = "sha256",
                                serialize = FALSE), document$manifest_sha256))
     stop("trained pipeline manifest hash mismatch", call. = FALSE)
-  manifest <- nirs4all_parse_envelope(document$manifest_json)
+  manifest <- nirs4all_parse_manifest(document$manifest_json)
   required <- c("recipe", "input_n_features", "feature_names",
                 "preprocessing_owner", "step_states")
   if (classification) required <- c(required, "task", "classes")

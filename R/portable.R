@@ -131,7 +131,7 @@ nirs4all_portable_parse_text <- function(value, extension = "", lists = FALSE) {
   read_json <- function() jsonlite::fromJSON(value, simplifyVector = FALSE)
   # The second reading keeps such an integer as text, and only that.
   exact <- function(parsed) {
-    if (!identical(parsed, jsonlite::fromJSON(value, simplifyVector = FALSE, bigint_as_char = TRUE)))
+    if (!identical(parsed, .nirs4all_decode_json(value)))
       .nirs4all_portable_rounded()
     parsed
   }
@@ -698,12 +698,13 @@ nirs4all_portable_parse_source <- function(source) {
         preprocessing[[length(preprocessing) + 1L]] <- list(
           type = "N4MSelector", params = list(method = selected$method,
             method_params = selected$params))
-      } else if (startsWith(class_name, "n4m:preprocessing.")) {
+      } else if (grepl("^n4m:(preprocessing|filters)[.]", class_name)) {
         # Keep catalog steps opaque. Core and Methods check the role, parameters
         # and fit inputs. The local fitted-pipeline constructor stays bounded.
         preprocessing[[length(preprocessing) + 1L]] <- list(
-          type = "MethodsPreprocessing", method_id = substring(class_name, 5L),
-          params = params)
+          type = if (startsWith(class_name, "n4m:filters.")) "MethodsSampleFilter" else
+            "MethodsPreprocessing",
+          method_id = substring(class_name, 5L), params = params)
       } else {
         stop(sprintf("unsupported portable class: %s", class_name), call. = FALSE)
       }

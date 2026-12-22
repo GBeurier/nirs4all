@@ -102,7 +102,7 @@ nirs4all_open_experiment <- function(directory,
   if (nzchar(Sys.readlink(index_path)) || !file.exists(index_path))
     stop("experiment index must be a regular file", call. = FALSE)
   # Integers above 2^53 stay text on both sides of the comparisons below.
-  read <- function(path) jsonlite::fromJSON(path, simplifyVector = FALSE, bigint_as_char = TRUE)
+  read <- .nirs4all_decode_json_file
   index <- read(index_path)
   if (!identical(index$schema, "nirs4all.experiment.v1") ||
       !is.character(index$run_id) || !is.character(index$winner_variant_id) ||

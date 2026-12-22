@@ -40,7 +40,8 @@ test_that("a recipe integer that R rounds is refused, a smaller one is exact", {
   yaml <- function(seed, form = "%s") sprintf(paste0("pipeline:\n- class: n4m.SNV\n- model:\n    class: n4m.PLS\n",
                                                      "    params:\n      seed: ", form, "\n"), seed)
   for (text in c(json("9007199254740993"), yaml("9007199254740993"), yaml("9007199254740993", "[1, %s]"),
-                 yaml("-9007199254740993")))
+                 yaml("-9007199254740993"),
+                 json("9223372036854775809"), yaml("9223372036854775809")))
     expect_error(nirs4all_load_pipeline(text), "integer of 2^53 or more", fixed = TRUE)
   for (text in c(json("9007199254740991"), yaml("9007199254740991")))
     expect_identical(sprintf("%.0f", nirs4all_load_pipeline(text)$pipeline[[2L]]$model$params$seed),

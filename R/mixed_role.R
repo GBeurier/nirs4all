@@ -72,7 +72,7 @@ nirs4all_prepare_mixed_role <- function(payload, workdir, phase) {
   .nirs4all_role_require(is.character(workdir) && length(workdir) == 1L &&
     !is.na(workdir) && nzchar(workdir), "Expected a private work directory")
   if (inherits(payload, "connection"))
-    payload <- jsonlite::fromJSON(payload, simplifyVector = FALSE, bigint_as_char = TRUE)
+    payload <- .nirs4all_decode_json_file(payload)
   payload <- .nirs4all_role_map(payload, "Mixed role payload", TRUE)
   leased <- "x_lease" %in% names(payload)
   .nirs4all_role_require(!leased || (!fit && !"x" %in% names(payload)),

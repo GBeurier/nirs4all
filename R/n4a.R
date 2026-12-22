@@ -40,7 +40,7 @@
                                  operation, detail))
   }
   native_json <- paste(readLines(output, warn = FALSE, encoding = "UTF-8"), collapse = "\n")
-  report <- jsonlite::fromJSON(native_json, simplifyVector = FALSE, bigint_as_char = TRUE)
+  report <- .nirs4all_decode_json(native_json)
   attr(report, "native_json") <- native_json
   report
 }

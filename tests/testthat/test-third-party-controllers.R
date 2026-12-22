@@ -58,6 +58,12 @@ libraries <- list(
       if (!is.matrix(values)) values <- matrix(values, ncol = 3L, byrow = TRUE)
       unname(values)
     }),
+  parsnip_classifier = list(package = c("parsnip", "glmnet"), classification = TRUE,
+    controller = function() nirs4all_parsnip_classifier(parsnip::set_engine(
+      parsnip::multinom_reg(penalty = 0.05, mixture = 0.5), "glmnet")),
+    # glmnet warns about a class of fewer than 8 rows in a fold.
+    direct = function(X, y, new) suppressWarnings(stats::predict(glmnet::glmnet(
+      X, y, family = "multinomial", alpha = 0.5), new, s = 0.05, type = "response")[, , 1L])),
   mlr3_classifier = list(package = c("mlr3", "rpart"), classification = TRUE,
     controller = function() nirs4all_mlr3_classifier(
       mlr3::lrn("classif.rpart", predict_type = "prob", minsplit = 4L, cp = 0.01)),

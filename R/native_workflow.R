@@ -44,7 +44,7 @@
     stop(paste(readLines(file.path(directory, "log"), warn = FALSE),
                collapse = "\n"), call. = FALSE)
   native_json <- paste(readLines(output, warn = FALSE, encoding = "UTF-8"), collapse = "\n")
-  result <- jsonlite::fromJSON(native_json, simplifyVector = FALSE, bigint_as_char = TRUE)
+  result <- .nirs4all_decode_json(native_json)
   attr(result, "native_json") <- native_json
   result
 }
