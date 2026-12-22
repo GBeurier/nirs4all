@@ -786,7 +786,6 @@ tests/unit/data/indexer/test_sample_filtering.py::TestSchemaChanges
 tests/unit/data/indexer/test_tag_columns.py
 tests/unit/data/indexer/test_tag_serialization.py
 tests/unit/data/loaders/test_base.py
-tests/unit/data/loaders/test_loader_fixtures.py
 tests/unit/data/performance/test_exports.py
 tests/unit/data/predictions/test_predictions.py::TestAddPrediction
 tests/unit/data/predictions/test_predictions.py::TestClearAndSlice
@@ -1170,7 +1169,6 @@ tests/unit/test_bench_engine_perf.py::test_reference_requires_separate_checkout_
 tests/unit/test_bench_engine_perf.py::test_small_public_native_child_checks_execution_and_scoped_predictions
 tests/unit/test_bench_engine_perf.py::test_unavailable_historical_child_cannot_pass_active_performance_gates
 tests/unit/test_classification_evidence.py
-tests/unit/test_conftest_fixtures.py
 tests/unit/test_execution_phase.py
 tests/unit/test_phase0_connection_lifecycle.py
 tests/unit/test_scoring_invariants.py::test_auto_mode_defaults_to_nirs

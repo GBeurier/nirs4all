@@ -279,6 +279,56 @@ class TestCSVVariationGenerator:
         for name, path in paths.items():
             assert path.exists(), f"{name} path does not exist"
 
+    def test_every_variation_keeps_all_rows_values_and_partitions(self, tmp_path, sample_data):
+        """Each layout stores the same samples, with X and y of a row kept together."""
+        import pandas as pd
+
+        from nirs4all.synthesis import CSVVariationGenerator
+
+        X, y, wavelengths = sample_data
+        paths = CSVVariationGenerator().generate_all_variations(tmp_path, X, y, wavelengths=wavelengths, random_state=42)
+        columns = [str(float(value)) for value in wavelengths]
+        order = np.random.default_rng(42).permutation(len(X))
+        expected = {"train": order[:40], "test": order[40:]}
+
+        def check(name, partition, features, targets, decimals=6):
+            rows = expected[partition]
+            atol = 0.5 * 10.0**-decimals + 1e-12
+            np.testing.assert_allclose(features, X[rows], rtol=0, atol=atol, err_msg=f"{name} {partition} X")
+            np.testing.assert_allclose(np.ravel(targets), y[rows], rtol=0, atol=atol, err_msg=f"{name} {partition} y")
+
+        standard = {
+            "standard_semicolon": (";", ".csv", 6),
+            "comma_separated": (",", ".csv", 6),
+            "tab_separated": ("\t", ".tsv", 6),
+            "low_precision": (";", ".csv", 2),
+            "high_precision": (";", ".csv", 10),
+        }
+        for name, (separator, extension, decimals) in standard.items():
+            for partition, suffix in (("train", "cal"), ("test", "val")):
+                features = pd.read_csv(paths[name] / f"X{suffix}{extension}", sep=separator)
+                assert list(features.columns) == columns, name
+                check(name, partition, features, pd.read_csv(paths[name] / f"Y{suffix}{extension}", sep=separator), decimals)
+
+        for partition, suffix in (("train", "cal"), ("test", "val")):
+            indexed = [pd.read_csv(paths["with_index"] / f"{kind}{suffix}.csv", sep=";") for kind in "XY"]
+            assert list(indexed[0].columns[1:]) == columns
+            for frame in indexed:
+                assert frame.iloc[:, 0].tolist() == list(range(len(expected[partition])))
+            check("with_index", partition, indexed[0].iloc[:, 1:], indexed[1].iloc[:, 1:])
+            check("no_headers", partition, *(np.loadtxt(paths["no_headers"] / f"{kind}{suffix}.csv", delimiter=";") for kind in "XY"))
+
+        single = pd.read_csv(paths["single_file"] / "data.csv", sep=";")
+        for partition, rows in expected.items():
+            assert set(np.flatnonzero(single["partition"] == partition)) == set(rows)
+            check("single_file", partition, single.loc[rows, columns], single.loc[rows, "target"])
+
+        folder = paths["fragmented"]
+        parts = range(len(list((folder / "train").glob("X_part*.csv"))))
+        assert len(parts) == 4
+        check("fragmented", "train", *(pd.concat([pd.read_csv(folder / "train" / f"{kind}_part{i}.csv", sep=";") for i in parts]) for kind in "XY"))
+        check("fragmented", "test", *(pd.read_csv(folder / "test" / f"{kind}.csv", sep=";") for kind in "XY"))
+
     def test_semicolon_delimiter(self, tmp_path, sample_data):
         """Test semicolon delimiter export."""
         from nirs4all.synthesis import CSVVariationGenerator

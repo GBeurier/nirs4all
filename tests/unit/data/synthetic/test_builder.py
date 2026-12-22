@@ -442,13 +442,13 @@ class TestClassificationOutput:
 
     def test_multiclass_classification(self):
         """Test multiclass classification labels."""
-        builder = SyntheticDatasetBuilder(n_samples=50, random_state=42)
-        builder.with_classification(n_classes=3)
-        builder.with_output(as_dataset=False)
-        _, y = builder.build()
+        for n_classes in (3, 5):
+            builder = SyntheticDatasetBuilder(n_samples=50, random_state=42)
+            builder.with_classification(n_classes=n_classes)
+            builder.with_output(as_dataset=False)
+            _, y = builder.build()
 
-        assert len(np.unique(y)) == 3
-        assert set(np.unique(y)) == {0, 1, 2}
+            assert set(np.unique(y)) == set(range(n_classes))
 
     def test_imbalanced_classes(self):
         """Test imbalanced class generation."""
@@ -479,6 +479,22 @@ class TestDatasetPartitioning:
 
         assert train_count == 40
         assert test_count == 10
+
+    def test_partitions_keep_grid_targets_and_all_rows(self):
+        """The dataset splits the rows of the same build returned as arrays, on the default 350-2500 nm grid."""
+        def configured():
+            return SyntheticDatasetBuilder(n_samples=50, random_state=42).with_targets(range=(10, 50), component=0)
+
+        X, y = configured().build_arrays()
+        dataset = configured().build_dataset()
+        parts = [(dataset.x({"partition": name}), np.ravel(dataset.y({"partition": name}))) for name in ("train", "test")]
+
+        assert [block.shape for block, _ in parts] == [(40, 1076), (10, 1076)]
+        rows = np.concatenate([[np.abs(X - row).max(axis=1).argmin() for row in block] for block, _ in parts])
+        assert sorted(rows) == list(range(50))
+        np.testing.assert_allclose(np.vstack([block for block, _ in parts]), X[rows], rtol=1e-6, atol=1e-6)
+        np.testing.assert_allclose(np.concatenate([targets for _, targets in parts]), np.ravel(y)[rows], rtol=1e-6)
+        assert 10 - 1e-6 <= np.min(y) and np.max(y) <= 50 + 1e-6
 
     def test_custom_train_ratio(self):
         """Test custom train ratio."""
