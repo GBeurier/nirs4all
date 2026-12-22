@@ -481,6 +481,19 @@ SDK 1.10.0 refused these recipes before the first fit.
   the status `incomplete`, and `error` gives the reason. SDK 1.10.0 listed
   them as `completed`.
 - `predict` and `explain` say when a model file does not exist.
+- A run without folds has no `avg_val_score` in
+  `query_aggregated_predictions(score_scope="final")` or `"all"`. SDK 1.10.0
+  gave the test score there: in one example 0.718, the RMSE of the test rows.
+- `nirs4all workspace query-best` ranks on validation scores. It still ranks on
+  a test or training score when you ask for it.
+- A list with several datasets gives a warning, because their raw errors are
+  not comparable. Filter the query to one dataset before you choose a model.
+- `Predictions.merge_stores` copies each run with its name, scores and final
+  model. In SDK 1.10.0 a merged run had the status `running` and no scores.
+- The summary of a run with an `aggregate` column has the test score of the
+  aggregated rows in `final_agg_test_score`. It was empty.
+- `WorkspaceStore.replay_chain` requires `trust_host_state=True`. In SDK 1.10.0
+  it stopped with an error on every run of `nirs4all.run`.
 - See the [migration guide](docs/source/migration/python_1_11.md) for the
   removed store methods and their replacements.
 

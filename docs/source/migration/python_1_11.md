@@ -399,11 +399,12 @@ use the exported file.
 | --- | --- |
 | `from nirs4all.pipeline.storage import WorkspaceStore` | The same import works. `nirs4all.workspace.store` is the module that defines it. |
 | `store.begin_pipeline`, `save_chain`, `save_prediction`, `save_artifact` | Removed. `nirs4all.run` writes the project. Use `nirs4all.save_workspace_predict_result` for a prediction made elsewhere. |
-| `store.replay_chain(chain_id, X)` | `nirs4all.predict(data=X, chain_id=..., workspace_path=..., trust_host_state=True)` |
-| `store.get_or_create_project`, `list_projects`, `set_run_project` | Removed. Give a text label with `run(..., project="wheat")`. |
-| `store.top_predictions(...)` | `store.query_top_chains(...)` or `store.query_predictions(...)` |
-| `Predictions.query`, `remove_run`, `remove_dataset`, `merge_stores`, `compact`, `store_stats` | Removed. Use `WorkspaceStore.query_predictions` and `WorkspaceStore.delete_run`. |
-| `nirs4all.data.MergeReport` | Removed with `merge_stores`. |
+| `store.replay_chain(chain_id, X)` | `store.replay_chain(chain_id, X, trust_host_state=True)`, or `nirs4all.predict` with the same argument. |
+| `store.create_project`, `get_or_create_project`, `update_project`, `delete_project`, `set_run_project` | Removed. Give a text label with `run(..., project="wheat")`. `list_projects`, `get_project` and `get_project_by_name` read these labels. |
+| `store.delete_prediction`, `Predictions.flush`, `compact`, `clean_dead_links`, `remove_bottom` | Removed. `store.delete_run` and `Predictions.remove_dataset` remove whole runs and datasets. |
+| `Predictions.merge_stores` | The same call. A merged run keeps its name, date, scores and model. A run that you removed from the target cannot be merged into it again. |
+| `Predictions.query` | The same call. A statement that writes is an error. Dates in the results of store readers have a time zone (UTC). |
+| `store.list_pipelines()["best_val"]` | The same value: the score of all out-of-fold predictions together. |
 | `nirs4all workspace convert`, `nirs4all workspace copy-v5` | Removed. There is no conversion. |
 
 `query_top_chains` lists the chains of several datasets together, as before, and

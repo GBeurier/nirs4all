@@ -33,9 +33,15 @@ with WorkspaceStore.open_readonly("trial") as workspace:
 | `list_pipelines(run_id=...)`, `get_chain(chain_id)` | Pipeline and chain presentation for the selected run or chain. |
 | `query_chain_summaries(...)`, `count_chain_summaries(...)` | Per-output summaries without selecting a winner. |
 | `query_top_chains(metric=..., n=..., offset=...)` | Chains ranked by the mean of their validation fold scores, or by `score_column`. Missing scores come last. A list with several datasets gives a warning, because their raw errors are not comparable. |
+| `top_predictions(n, metric=..., group_by=...)` | Prediction rows with the best score, of one partition. |
 | `query_predictions(...)`, `get_chain_predictions(chain_id, partition=..., fold_id=...)` | Projection of prediction records with IDs and reporting scopes. |
 | `iter_prediction_records(...)` | Stored measurements. Use `measurements_only=False` to include linked unscored outputs. Display aliases are excluded. |
 | `get_prediction(prediction_id, load_arrays=True)` | One prediction with its ordered sample IDs and arrays, or `None` if absent. |
+| `list_projects()`, `get_project(name)` | Project labels of the runs. |
+| `get_pipeline_log(pipeline_id)`, `get_run_log_summary(run_id)` | Recorded events and their counts. |
+| `replay_chain(chain_id, X, trust_host_state=True)` | Predictions of the retained final model for new rows. |
+
+In a text filter, `%` stands for any text: `query_predictions(model_class="%Ridge")`.
 
 The ranking uses `cv_val_score`, the mean of the validation fold scores. Training
 selects on `selection_val_score`, which is the pooled out-of-fold score when
@@ -69,6 +75,34 @@ specific standalone prediction or saved evaluation. The plural loader
 point-bearing results at one revision. Use the store's descriptive reads
 for score-only rows.
 
+## Query with SQL, export and merge
+
+`Predictions(store=store).query(sql)` runs a read-only SQLite query on a copy
+of the metadata. The tables are `runs`, `pipelines`, `chains`, `predictions`,
+`artifacts`, `logs`, `projects`, `conformal_results`, `tuning_results`,
+`robustness_results` and `v_chain_summary`.
+
+```python
+from nirs4all.data import Predictions
+from nirs4all.workspace.store import WorkspaceStore
+
+with WorkspaceStore("trial") as store:
+    table = Predictions(store=store)
+    counts = table.query("SELECT dataset_name, COUNT(*) AS n FROM predictions GROUP BY dataset_name")
+    store.export_predictions_parquet("scores.parquet", dataset_name="wheat")
+    table.remove_dataset("wheat", dry_run=True)
+
+report = Predictions.merge_stores(["trial", "other"], "merged")
+```
+
+`export_run(run_id, path)` writes the history of a run as YAML, and
+`export_pipeline_config(pipeline_id, path)` its recipe as JSON.
+
+`merge_stores` copies complete runs with their scores and models. Two rows
+with the same dataset, recipe, model, fold and partition are in conflict.
+`on_conflict` keeps the better validation score (`"keep_best"`), the row of
+the target (`"keep_existing"`) or the incoming row (`"overwrite"`).
+
 ## Retention and transport
 
 Choose fitted state retention at training time with `save_artifacts`.
@@ -81,7 +115,12 @@ Core `open_workspace(path).export(destination)` writes a whole-project
 a fresh directory. See the [workspace introduction](../concepts/workspace_intro.md)
 for examples.
 
-### Core run removal
+### Removal
+
+`WorkspaceStore.delete_run(run_id)` removes a run, or a closed group with its
+runs, and returns the number of removed rows. `Predictions.remove_dataset(name)`
+removes the predictions of a dataset. The files stay in the project for
+readers that are still open, so the disk space is not freed.
 
 The lower-level `nirs4all_core.native_workspace(path, "remove_run", ...)`
 operation accepts an exact Core `run_id`, `workspace_id` and
