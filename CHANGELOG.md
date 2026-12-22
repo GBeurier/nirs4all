@@ -390,6 +390,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   with every model. In SDK 1.10.0 each trial of a scikit-learn model failed,
   because its `fit` method does not take them. They now go only to models that
   accept them.
+  The same holds for the identifiers of `score_data` and `winner`, and for
+  `calibrate` on a dataset with `predictor=`: a scikit-learn `Pipeline`,
+  `TransformedTargetRegressor`, bagging or stacking model stopped with an
+  error, because its `predict` method does not take them.
 - `run(tuning=...)` warns when no trial completed, and shows the first error.
   SDK 1.10.0 returned the best value 1e308 without a message. With a `winner`,
   the run is refused with this error.

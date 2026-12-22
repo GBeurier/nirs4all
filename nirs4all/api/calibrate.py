@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import inspect
 import warnings
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -33,6 +32,7 @@ from nirs4all.pipeline.dagml.conformal_store import (
     load_conformal_result_store,
     save_conformal_result_store,
 )
+from nirs4all.pipeline.dagml.pipeline_objective import _identity_predict_kwargs
 from nirs4all.pipeline.dagml.target_capture import with_measured_targets
 from nirs4all.workspace._fields import strict_json_mapping as _strict_json_mapping
 
@@ -939,18 +939,7 @@ def _predict_with_optional_identity(
 ) -> Any:
     if not hasattr(predictor, "predict"):
         raise TypeError("Dataset-backed calibration_data predictor must expose predict(X)")
-    predict = predictor.predict
-    accepted = _accepted_kwargs(predict)
-    kwargs: dict[str, Any] = {}
-    if sample_ids is not None and ("sample_ids" in accepted or "**" in accepted):
-        kwargs["sample_ids"] = sample_ids
-    if groups is not None and ("groups" in accepted or "**" in accepted):
-        kwargs["groups"] = groups
-    if metadata is not None and ("metadata" in accepted or "**" in accepted):
-        kwargs["metadata"] = metadata
-    if kwargs:
-        return predict(X, **kwargs)
-    return predict(X)
+    return predictor.predict(X, **_identity_predict_kwargs(predictor, sample_ids=sample_ids, groups=groups, metadata=metadata))
 
 
 def _predict_with_saved_predictor(
@@ -1135,20 +1124,6 @@ def _public_type_name(value: Any) -> str:
     if cls.__module__ in {"builtins", "__main__"}:
         return cls.__qualname__
     return f"{cls.__module__}.{cls.__qualname__}"
-
-
-def _accepted_kwargs(callable_obj: Any) -> set[str]:
-    try:
-        signature = inspect.signature(callable_obj)
-    except (TypeError, ValueError):
-        return set()
-    accepted: set[str] = set()
-    for parameter in signature.parameters.values():
-        if parameter.kind is inspect.Parameter.VAR_KEYWORD:
-            accepted.add("**")
-        elif parameter.kind in (inspect.Parameter.KEYWORD_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD):
-            accepted.add(parameter.name)
-    return accepted
 
 
 def _first_present(mapping: Mapping[str, Any], *keys: str) -> Any:

@@ -9,7 +9,6 @@ pipeline syntax fail-closed.
 from __future__ import annotations
 
 import importlib
-import inspect
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -18,7 +17,7 @@ from typing import TYPE_CHECKING, Any
 if TYPE_CHECKING:
     from nirs4all.api.result import RunResult
 
-from .pipeline_objective import PipelineObjective, PipelineObjectiveResult, _identity_fit_kwargs
+from .pipeline_objective import PipelineObjective, PipelineObjectiveResult, _identity_fit_kwargs, _identity_predict_kwargs
 from .training_contracts import tcv1_sha256
 from .tuning_contracts import DagMLTuningSpec, OrderedSearchSpaceSpec, ParameterPatch, parse_tuning_spec
 
@@ -307,17 +306,7 @@ class _LinearPipelineEstimator:
         X_current = X
         for _, transformer in self.steps[:-1]:
             X_current = transformer.transform(X_current)
-        kwargs: dict[str, Any] = {}
-        accepted = _accepted_kwargs(self.model.predict)
-        if sample_ids is not None and ("sample_ids" in accepted or "**" in accepted):
-            kwargs["sample_ids"] = sample_ids
-        if groups is not None and ("groups" in accepted or "**" in accepted):
-            kwargs["groups"] = groups
-        if metadata is not None and ("metadata" in accepted or "**" in accepted):
-            kwargs["metadata"] = metadata
-        if kwargs:
-            return self.model.predict(X_current, **kwargs)
-        return self.model.predict(X_current)
+        return self.model.predict(X_current, **_identity_predict_kwargs(self.model, sample_ids=sample_ids, groups=groups, metadata=metadata))
 
 
 class _PassthroughTransformer:
@@ -355,20 +344,6 @@ def _fit_transformer(transformer: Any, X: Any, y: Any) -> Any:
         except TypeError:
             return transformer.fit(X)
     return transformer
-
-
-def _accepted_kwargs(callable_obj: Any) -> set[str]:
-    try:
-        signature = inspect.signature(callable_obj)
-    except (TypeError, ValueError):
-        return set()
-    accepted: set[str] = set()
-    for parameter in signature.parameters.values():
-        if parameter.kind is inspect.Parameter.VAR_KEYWORD:
-            accepted.add("**")
-        elif parameter.kind in (inspect.Parameter.KEYWORD_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD):
-            accepted.add(parameter.name)
-    return accepted
 
 
 def final_model_steps(pipeline: Any) -> list[dict[str, Any]]:

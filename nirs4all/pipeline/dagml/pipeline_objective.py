@@ -19,7 +19,9 @@ import numpy as np
 from sklearn import get_config
 from sklearn.base import clone
 from sklearn.compose import TransformedTargetRegressor
+from sklearn.ensemble import StackingClassifier, StackingRegressor
 from sklearn.model_selection._search import BaseSearchCV
+from sklearn.pipeline import Pipeline
 
 from nirs4all.core.metrics import eval as evaluate_metric
 
@@ -359,7 +361,16 @@ def _fit_with_optional_identity(
 def _identity_fit_kwargs(estimator: Any, **identities: Any) -> dict[str, Any]:
     """Return the given identities that the ``fit`` method of the estimator takes."""
 
-    accepted = _accepted_fit_kwargs(estimator)
+    return _select_identities(_accepted_fit_kwargs(estimator), identities)
+
+
+def _identity_predict_kwargs(estimator: Any, **identities: Any) -> dict[str, Any]:
+    """Return the given identities that the ``predict`` method of the fitted estimator takes."""
+
+    return _select_identities(_accepted_predict_kwargs(estimator), identities)
+
+
+def _select_identities(accepted: set[str], identities: Mapping[str, Any]) -> dict[str, Any]:
     return {name: value for name, value in identities.items() if value is not None and (name in accepted or "**" in accepted)}
 
 
@@ -374,6 +385,22 @@ def _accepted_fit_kwargs(estimator: Any) -> set[str]:
         accepted.add("groups")
     wrapped = getattr(estimator, "regressor", None) if isinstance(estimator, TransformedTargetRegressor) else getattr(estimator, "estimator", None)
     return accepted if wrapped is None else accepted | _accepted_fit_kwargs(wrapped)
+
+
+def _accepted_predict_kwargs(estimator: Any) -> set[str]:
+    accepted = _accepted_kwargs(estimator.predict)
+    if "**" not in accepted or not type(estimator).__module__.startswith("sklearn.") or get_config().get("enable_metadata_routing"):
+        return accepted
+    # These wrappers hand extra arguments to one fitted estimator. Others, such as bagging, refuse them.
+    accepted.discard("**")
+    wrapped = None
+    if isinstance(estimator, Pipeline):
+        wrapped = estimator.steps[-1][1]
+    elif isinstance(estimator, TransformedTargetRegressor):
+        wrapped = getattr(estimator, "regressor_", None)
+    elif isinstance(estimator, (StackingClassifier, StackingRegressor)):
+        wrapped = getattr(estimator, "final_estimator_", None)
+    return accepted if wrapped is None else accepted | _accepted_predict_kwargs(wrapped)
 
 
 def _non_scalar_array(value: Any, *, name: str) -> np.ndarray:
@@ -418,18 +445,7 @@ def _predict_with_optional_identity(
     groups: Any = None,
     metadata: Any = None,
 ) -> Any:
-    predict = estimator.predict
-    accepted = _accepted_kwargs(predict)
-    kwargs: dict[str, Any] = {}
-    if sample_ids is not None and ("sample_ids" in accepted or "**" in accepted):
-        kwargs["sample_ids"] = sample_ids
-    if groups is not None and ("groups" in accepted or "**" in accepted):
-        kwargs["groups"] = groups
-    if metadata is not None and ("metadata" in accepted or "**" in accepted):
-        kwargs["metadata"] = metadata
-    if kwargs:
-        return predict(X, **kwargs)
-    return predict(X)
+    return estimator.predict(X, **_identity_predict_kwargs(estimator, sample_ids=sample_ids, groups=groups, metadata=metadata))
 
 
 def _accepted_kwargs(callable_obj: Any) -> set[str]:

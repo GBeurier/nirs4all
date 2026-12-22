@@ -9,12 +9,14 @@ import numpy as np
 import pytest
 from sklearn.base import BaseEstimator, RegressorMixin, clone
 from sklearn.compose import TransformedTargetRegressor
+from sklearn.ensemble import BaggingRegressor, StackingRegressor
 from sklearn.linear_model import Ridge
 from sklearn.model_selection import GridSearchCV, GroupKFold
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
 import nirs4all
+from nirs4all.data import SpectroDataset
 
 _RNG = np.random.default_rng(1)
 X = _RNG.normal(size=(40, 4))
@@ -51,6 +53,11 @@ def _tune(model: Any, path: str, values: list[float], workspace: Path, data: Any
     return nirs4all.run(model, data, engine="dag-ml", workspace_path=workspace, tuning=tuning, verbose=0)
 
 
+def _trial_scores(result: Any) -> dict[float, float]:
+    """Score of each value of the one searched parameter. The grid sampler visits the values in its own order."""
+    return {next(iter(trial.params.values())): trial.value for trial in result.tuning_result.trials}
+
+
 def _rmse(truth: np.ndarray, prediction: np.ndarray) -> float:
     return float(np.sqrt(np.mean((truth - prediction) ** 2)))
 
@@ -74,8 +81,67 @@ def test_training_identities_do_not_reach_a_scikit_learn_model(model: Any, path:
     result = _tune([{"model": model}], path, values, tmp_path, (X[TRAIN], Y[TRAIN], SAMPLES, GROUPS, None),
                    y_true=Y[HELD_OUT], score=_rmse(Y[HELD_OUT], expected))
 
-    np.testing.assert_allclose([trial.value for trial in result.tuning_result.trials], scores, rtol=1e-9)
+    assert _trial_scores(result) == pytest.approx(dict(zip(values, scores, strict=True)), rel=1e-9)
     np.testing.assert_allclose(np.ravel(result.filter(fold_id="final")[0]["y_pred"]), expected, rtol=1e-9)
+
+
+class _IdentityPredictor(_IdentityRidge):
+    """A model whose ``predict`` names the sample identities."""
+
+    predicted: list[Any] = []
+
+    def fit(self, X: Any, y: Any) -> _IdentityPredictor:
+        super().fit(X, y)
+        return self
+
+    def predict(self, X: Any, sample_ids: Any = None) -> np.ndarray:
+        self.predicted.append(sample_ids)
+        return super().predict(X)
+
+
+@pytest.mark.parametrize(
+    ("model", "path"),
+    [
+        (make_pipeline(StandardScaler(), Ridge()), "ridge__alpha"),
+        (TransformedTargetRegressor(make_pipeline(StandardScaler(), Ridge())), "regressor__ridge__alpha"),
+        (BaggingRegressor(Ridge(), random_state=0), "estimator__alpha"),
+        (StackingRegressor([("ridge", Ridge())], Ridge()), "final_estimator__alpha"),
+    ],
+    ids=["pipeline", "transformed_target", "bagging", "stacking"],
+)
+def test_scored_identities_do_not_reach_a_scikit_learn_model(model: Any, path: str, tmp_path: Path) -> None:
+    values = [0.05, 80.0]
+    fitted = [clone(model).set_params(**{path: value}).fit(X[TRAIN], Y[TRAIN]) for value in values]
+    scores = [_rmse(Y[SCORE], estimator.predict(X[SCORE])) for estimator in fitted]
+    scored = {"X": X[SCORE], "y": Y[SCORE], "sample_ids": [f"scored-{index}" for index in range(8)]}
+
+    result = nirs4all.run([{"model": model}], (X[TRAIN], Y[TRAIN], SAMPLES, GROUPS, None), engine="dag-ml", workspace_path=tmp_path, verbose=0, tuning={
+        "engine": "optuna", "sampler": "grid", "n_trials": 2, "space": {path: values}, "metric": "rmse", "direction": "minimize", "score_data": scored,
+    })
+    assert _trial_scores(result) == pytest.approx(dict(zip(values, scores, strict=True)), rel=1e-9)
+
+    # The same models as the predictor of a calibration dataset: 8 samples, 50 %, rank ceil(9 * 0.5) = 5.
+    assert _calibrated_radius(fitted[0]) == pytest.approx(np.sort(np.abs(Y[SCORE] - fitted[0].predict(X[SCORE])))[4], rel=1e-5)
+
+
+def test_scored_identities_reach_the_last_step_that_names_them() -> None:
+    model = make_pipeline(StandardScaler(), _IdentityPredictor()).fit(X[TRAIN], Y[TRAIN])
+    _IdentityPredictor.predicted.clear()
+    _calibrated_radius(model)
+    [received] = _IdentityPredictor.predicted
+    assert list(received) == [f"scored-{index}" for index in range(8)]
+
+
+def _calibrated_radius(predictor: Any) -> float:
+    dataset = SpectroDataset("calibration")
+    dataset.add_samples(X[SCORE].astype(np.float32), {"partition": "test"})
+    dataset.add_targets(Y[SCORE])
+    dataset.add_metadata(np.array([[f"scored-{index}"] for index in range(8)], dtype=object), headers=["sample"])
+    calibrated = nirs4all.calibrate(
+        {"dataset": dataset, "selector": {"partition": "test"}, "sample_id_column": "sample", "predictor": predictor},
+        y_pred=[0.0], prediction_sample_ids=["new"], coverage=0.5,
+    )
+    return float(np.ravel(calibrated.prediction.interval(0.5).upper)[0])
 
 
 def test_training_identities_reach_a_model_that_names_them(tmp_path: Path) -> None:
