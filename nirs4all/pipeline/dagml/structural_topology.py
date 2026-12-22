@@ -20,7 +20,7 @@ from nirs4all.data.multimodal import MultimodalSpectroDataset
 
 from .cli_runner import data_bindings_for_nodes, split_invocation_for
 from .envelope import build_envelope, build_test_envelope, source_ids
-from .folds import _build_folds, _split_group_grain
+from .folds import plan_folds
 from .identity import mint_identity
 from .methods_multimodal import (
     SOURCE_ORDER,
@@ -183,8 +183,7 @@ def prepare_topology_structure(steps: list[Any], splitter: Any, dataset: Any, sp
         validate_alpha_space(parse_tuning_spec({"engine": "n4m", "space": {"model.alpha": declaration}}))
     pool = dataset.index_column("sample", {"partition": "train"})
     identity = mint_identity(dataset)
-    folds = _build_folds(splitter, dataset, pool, set())
-    groups = _split_group_grain(splitter, dataset, pool)
+    folds, groups = plan_folds(splitter, dataset, pool)
     if groups is None or len(folds) != 3 or any(not train or not heldout for train, heldout in folds):
         raise ValueError("early/late tuning requires three complete nonempty grouped folds")
     envelope = build_envelope(dataset, identity, sample_ints=pool, group_by_sample=groups)

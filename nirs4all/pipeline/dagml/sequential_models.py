@@ -167,7 +167,7 @@ def freeze_splitter(splitter: Any, pool: list[int], folds: list[tuple[list[int],
 
 
 def _share_model_folds(pipelines: list[list[Any]], spectro: Any) -> list[list[Any]]:
-    from .folds import _build_folds, _build_group_folds, _is_repetition_dataset
+    from .folds import _build_folds
     from .run_backend import _strip_chart_steps, _unwrap_preprocessing_steps
 
     captured: dict[tuple[int, tuple[int, ...]], FrozenDagMlSplitStep] = {}
@@ -192,7 +192,7 @@ def _share_model_folds(pipelines: list[list[Any]], spectro: Any) -> list[list[An
         wrapper = splitter if isinstance(splitter, DagMlSplitStep) else DagMlSplitStep(splitter=splitter)
         key = id(original), tuple(map(id, wrapper.distance_prefix))
         if key not in captured:
-            folds = _build_group_folds(splitter, spectro, pool) if _is_repetition_dataset(spectro) else _build_folds(splitter, spectro, pool, set())
+            folds = _build_folds(splitter, spectro, pool, set())
             captured[key] = freeze_splitter(wrapper, pool, folds)
         result.append([captured[key] if step is original else step for step in pipeline])
     return result

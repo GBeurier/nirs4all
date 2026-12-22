@@ -421,25 +421,33 @@ def test_classifier_weighted_refit_preserves_full_vocabulary_and_native_unit_vot
         result.close()
 
 
-@pytest.mark.parametrize("case", ["unsupported_encoder", "cross_fold_unit", "conflicting_truth"])
+def test_ordinary_folds_keep_every_unit_whole(tmp_path: Path) -> None:
+    """KFold over observations would cut units. The run keeps the observations of a unit in one fold."""
+    cohort = _cohort(grouped=False)
+    units = np.asarray(cohort.independent_unit_ids)
+    train = np.flatnonzero(np.asarray(cohort.partitions) == "train")
+    assert any(set(units[train[fit]]) & set(units[train[held_out]]) for fit, held_out in KFold(5).split(train))
+
+    result = nirs4all.run([KFold(5), *_pipeline(split=False)], cohort, engine="dag-ml", save_artifacts=False,
+                          save_charts=False, verbose=0, workspace_path=tmp_path)
+    try:
+        rows = result.predictions.filter_predictions(partition="val", load_arrays=True)
+        held_out = [set(units[np.asarray(row["sample_indices"], dtype=int)]) for row in rows if str(row["fold_id"]).isdigit()]
+        observations = [int(sample) for row in rows if str(row["fold_id"]).isdigit() for sample in row["sample_indices"]]
+    finally:
+        result.close()
+    assert len(held_out) == 5 and sorted(observations) == sorted(train)
+    # Each unit is validated in exactly one fold, so it is never in training at the same time.
+    assert sum(map(len, held_out)) == len(set().union(*held_out)) == len(set(units[train]))
+
+
+@pytest.mark.parametrize("case", ["unsupported_encoder", "conflicting_truth"])
 def test_unit_contract_refusals_precede_all_numerical_fit(case: str, tmp_path: Path,
                                                         monkeypatch: pytest.MonkeyPatch) -> None:
-    # Explicit split groups correctly wrap KFold and protect whole units.
-    # Omit those optional groups only in the deliberately leaking fixture.
-    cohort = _cohort(conflicting_truth=case == "conflicting_truth", grouped=case != "cross_fold_unit")
+    cohort = _cohort(conflicting_truth=case == "conflicting_truth")
     pipeline = _pipeline()
     if case == "unsupported_encoder":
         pipeline[-1]["model"].set_params(transformers={"nir": PCA(1), "metadata": StandardScaler()})
-    elif case == "cross_fold_unit":
-        # Unequal scan counts make five ordinary folds cut real units. Verify
-        # that this fixture, without the group-preserving wrapper, leaks.
-        pipeline[0] = KFold(5)
-        train = [row for row, partition in enumerate(cohort.partitions) if partition == "train"]
-        assert any(
-            {cohort.independent_unit_ids[train[row]] for row in fit}
-            & {cohort.independent_unit_ids[train[row]] for row in validation}
-            for fit, validation in pipeline[0].split(np.zeros((len(train), 1)))
-        )
     fitted: list[str] = []
     for model in (Ridge, StandardScaler, PCA):
         original = model.fit

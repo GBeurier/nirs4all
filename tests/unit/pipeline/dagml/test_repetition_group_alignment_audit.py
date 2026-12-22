@@ -5,7 +5,7 @@ import pytest
 from sklearn.model_selection import GroupKFold, KFold
 
 from nirs4all.data.dataset import SpectroDataset
-from nirs4all.pipeline.dagml.folds import _build_group_folds, _repetition_grain, _repetition_groups_for_pool
+from nirs4all.pipeline.dagml.folds import _repetition_groups_for_pool, plan_folds
 
 GROUPS = np.array(["A", "B", "A", "C", "B", "C", "D", "D"])
 
@@ -29,7 +29,6 @@ def test_repetition_groups_follow_physical_pool_order(excluded, augmented):
     dataset = repetition_dataset(excluded, augmented)
     pool = [sample for sample in range(7, -1, -1) if sample not in excluded]
     np.testing.assert_array_equal(_repetition_groups_for_pool(dataset, pool), GROUPS[pool])
-    assert _repetition_grain(dataset, pool) == {sample: GROUPS[sample] for sample in pool}
 
 
 def test_repetition_groups_select_only_the_requested_subset():
@@ -43,7 +42,8 @@ def test_repetition_groups_select_only_the_requested_subset():
 def test_group_folds_keep_noncontiguous_ids_and_repetition_members_together(splitter):
     dataset = repetition_dataset([1, 3], True)
     pool = [7, 5, 4, 2, 0, 6]
-    folds = _build_group_folds(splitter, dataset, pool)
+    folds, groups = plan_folds(splitter, dataset, pool)
+    assert groups == {sample: GROUPS[sample] for sample in pool}
     validated = []
     for train, validation in folds:
         assert set(train) | set(validation) == set(pool)

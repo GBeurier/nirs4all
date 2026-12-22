@@ -130,6 +130,20 @@ def _freeze_group_value(value: Any) -> Any:
     return value
 
 
+def _is_missing_label(value: Any) -> bool:
+    """Say whether a group label is unknown: null, NaN, blank text, or a combination with an unknown part."""
+    if isinstance(value, tuple):
+        return any(_is_missing_label(part) for part in value)
+    return value is None or value is _NAN_GROUP or (isinstance(value, str) and not value.strip())
+
+
+def _separate_unlabelled_rows(groups: np.ndarray) -> np.ndarray:
+    """Return the labels unchanged, or as blocks where each row without a label stands alone."""
+    if not any(_is_missing_label(_freeze_group_value(group)) for group in groups):
+        return groups
+    return _compute_connected_group_components([groups])
+
+
 def _build_group_constraint(
     dataset: SpectroDataset,
     columns: list[str],
@@ -157,7 +171,7 @@ def _build_group_constraint(
 def _compute_connected_group_components(
     constraints: list[np.ndarray],
 ) -> np.ndarray:
-    """Resolve multiple grouping constraints into connected component labels."""
+    """Join rows that share a label in any constraint. A missing label joins nothing."""
     if not constraints:
         return np.array([], dtype=int)
 
@@ -183,6 +197,8 @@ def _compute_connected_group_components(
         first_seen_by_value: dict[Any, int] = {}
         for sample_idx, raw_value in enumerate(constraint):
             value = _freeze_group_value(raw_value)
+            if _is_missing_label(value):
+                continue
             first_idx = first_seen_by_value.get(value)
             if first_idx is None:
                 first_seen_by_value[value] = sample_idx
@@ -230,7 +246,8 @@ def split_identities(dataset: SpectroDataset, sample_ids: list[int]) -> tuple[np
     if column is None:
         return origins, origins.tolist()
     groups = dataset._metadata.get_column(column, origins)
-    return origins, [_freeze_group_value(value) for value in groups]
+    keys = [_freeze_group_value(value) for value in groups]
+    return origins, [("unlabelled", int(origin)) if _is_missing_label(key) else key for origin, key in zip(origins, keys, strict=True)]
 
 
 def compute_effective_groups(
@@ -253,6 +270,9 @@ def compute_effective_groups(
     it guarantees that raw ``group_by`` values cannot leak across folds when
     the dataset repetition column is also enforced.
 
+    A row whose label is missing (null, NaN or blank) is related to no other
+    row through that column.
+
     Parameters
     ----------
     dataset : SpectroDataset
@@ -261,9 +281,9 @@ def compute_effective_groups(
         Additional column(s) to group by. Combined with repetition
         column if repetition is defined and not ignored.
     ignore_repetition : bool, default=False
-        If True, ignore the dataset's repetition column and only use
-        group_by columns for grouping. Use for specific experiments
-        where you want to split within repetitions.
+        If True, compute the labels of ``group_by`` alone. A run never
+        separates replicates, whatever the ``ignore_repetition`` option
+        of its split step says.
     context : Any, optional
         Execution context for selecting samples (e.g., partition filter).
         If None, uses all samples.
@@ -320,7 +340,7 @@ def compute_effective_groups(
         extra_columns = [column for column in columns_to_use if column not in required]
         if extra_columns:
             constraints.append(_build_group_constraint(dataset, extra_columns, context, include_augmented))
-        return constraints[0] if len(constraints) == 1 else _compute_connected_group_components(constraints)
+        return _separate_unlabelled_rows(constraints[0]) if len(constraints) == 1 else _compute_connected_group_components(constraints)
 
     if not columns_to_use:
         return None
@@ -335,11 +355,11 @@ def compute_effective_groups(
             )
 
     if len(columns_to_use) == 1:
-        return dataset.metadata_column(
+        return _separate_unlabelled_rows(dataset.metadata_column(
             columns_to_use[0],
             context,
             include_augmented=include_augmented,
-        )
+        ))
 
     if repetition_column and columns_to_use[0] == repetition_column:
         repetition_constraint = dataset.metadata_column(
@@ -358,12 +378,12 @@ def compute_effective_groups(
             [repetition_constraint, explicit_group_constraint],
         )
 
-    return _build_group_constraint(
+    return _separate_unlabelled_rows(_build_group_constraint(
         dataset,
         columns_to_use,
         context,
         include_augmented,
-    )
+    ))
 
 def _is_native_group_splitter(splitter: Any) -> bool:
     """Check if splitter has native group support.

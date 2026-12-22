@@ -1,0 +1,196 @@
+"""Rows that share a repetition or a group must never be on both sides of a fit."""
+
+from __future__ import annotations
+
+import warnings
+from typing import Any
+
+import numpy as np
+import polars as pl
+import pytest
+from sklearn.base import BaseEstimator, TransformerMixin
+from sklearn.linear_model import Lasso, LinearRegression, Ridge
+from sklearn.model_selection import GroupKFold, KFold, cross_val_score
+from sklearn.neighbors import KNeighborsRegressor
+from sklearn.preprocessing import MinMaxScaler, StandardScaler
+
+import nirs4all
+from nirs4all.data.dataset import SpectroDataset
+from nirs4all.pipeline.dagml.rt import RtError
+
+RNG = np.random.default_rng(11)
+
+
+def _dataset(n_train: int, metadata: dict[str, list[Any]], *, repetition: str | None = None, X: np.ndarray | None = None, y: np.ndarray | None = None) -> SpectroDataset:
+    total = len(next(iter(metadata.values())))
+    X = RNG.normal(size=(total, 6)) if X is None else X
+    y = X @ np.arange(1.0, X.shape[1] + 1.0) if y is None else y
+    dataset = SpectroDataset("related")
+    for partition, rows in (("train", slice(0, n_train)), ("test", slice(n_train, total))):
+        dataset.add_samples(X[rows], {"partition": partition}, headers=[str(1000 + i) for i in range(X.shape[1])], header_unit="nm")
+        dataset.add_targets(y[rows])
+        dataset.add_metadata(pl.DataFrame({name: values[rows] for name, values in metadata.items()}))
+    if repetition:
+        dataset.set_repetition(repetition)
+    return dataset
+
+
+def _validation_rows(result: Any) -> dict[tuple[str, str], tuple[int, ...]]:
+    """Validation rows of each fold, by candidate."""
+    return {
+        (row["config_name"], str(row["fold_id"])): tuple(sorted(int(i) for i in row["sample_indices"]))
+        for row in result.predictions.filter_predictions(partition="val", load_arrays=True)
+        if str(row["fold_id"]).isdigit()
+    }
+
+
+@pytest.mark.parametrize(("values", "missing"), [
+    ([f"u{i // 2}" for i in range(30)], None),
+    ([f"u{i // 2}" for i in range(30)], " "),
+    ([float(i // 2) for i in range(30)], float("nan")),
+])
+def test_rows_without_a_group_label_are_not_one_group(values: list[Any], missing: Any) -> None:
+    """Twelve unlabelled rows are twelve unknown groups: they can be validated in different folds."""
+    unlabelled = set(range(12))
+    labels = [missing if i in unlabelled else value for i, value in enumerate(values)]
+    result = nirs4all.run(
+        [{"split": GroupKFold(3), "group_by": "unit"}, Ridge()], _dataset(24, {"unit": labels}),
+        verbose=0, save_artifacts=False, save_charts=False, plots_visible=False,
+    )
+    folds = list(_validation_rows(result).values())
+    # 12 single rows and 6 pairs in three folds of eight rows: no fold can hold all twelve.
+    assert sorted(row for fold in folds for row in fold) == list(range(24))
+    assert [len(fold) for fold in folds] == [8, 8, 8]
+    assert all(not unlabelled <= set(fold) for fold in folds)
+    for fold in folds:
+        assert all((row ^ 1) in fold for row in fold if row not in unlabelled)
+
+
+def _run(pipeline: list[Any], dataset: SpectroDataset, **options: Any) -> Any:
+    return nirs4all.run(pipeline, dataset, verbose=0, save_artifacts=False, save_charts=False, plots_visible=False, **options)
+
+
+def test_a_site_may_be_in_training_and_test_but_not_on_both_sides_of_a_fold() -> None:
+    """Folds test new sites. The declared test set holds new samples of known sites, and one warning says so."""
+    sites = ["ABCD"[i % 4] for i in range(24)] + ["ABE"[i % 3] for i in range(6)]
+    dataset = _dataset(24, {"site": sites})
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        result = _run([{"split": GroupKFold(4), "group_by": "site"}, Ridge()], dataset)
+    messages = [str(item.message) for item in caught if "known groups" in str(item.message)]
+    assert len(messages) == 1
+    assert messages[0].startswith("2 group(s) of 'site'")
+    folds = list(_validation_rows(result).values())
+    assert {frozenset(sites[row] for row in fold) for fold in folds} == {frozenset(site) for site in "ABCD"}
+
+
+def test_a_repetition_shared_with_the_test_partition_is_refused() -> None:
+    samples = [f"s{i // 2}" for i in range(24)] + ["s0", "s90", "s91", "s92", "s93", "s94"]
+    sites = ["ABC"[(i // 2) % 3] for i in range(30)]
+    with pytest.raises(ValueError, match="same sample in train and test"):
+        _run([{"split": GroupKFold(3), "group_by": "site"}, Ridge()], _dataset(24, {"sample": samples, "site": sites}, repetition="sample"))
+
+
+def test_folds_keep_repetitions_and_groups_together() -> None:
+    """A sample measured at two sites joins these sites, so three independent blocks remain."""
+    samples = [f"s{i // 2}" for i in range(24)] + [f"t{i}" for i in range(6)]
+    sites = ["ABCD"[i // 6] for i in range(24)] + ["Z"] * 6
+    sites[5] = "B"  # s2 is measured at A and B.
+    result = _run([{"split": GroupKFold(3), "group_by": "site"}, Ridge()], _dataset(24, {"sample": samples, "site": sites}, repetition="sample"))
+    assert sorted(_validation_rows(result).values()) == [tuple(range(12)), tuple(range(12, 18)), tuple(range(18, 24))]
+
+
+@pytest.mark.parametrize("choices", [
+    {"_or_": [Ridge(alpha=1.0), Lasso(alpha=0.1)]},
+    {"_or_": [Ridge(alpha=1.0), Ridge(alpha=2.0)]},
+    {"model": {"_or_": [Ridge(), KNeighborsRegressor()]}},
+    {"model": Ridge(), "_range_": [1, 3, 1], "param": "alpha"},
+])
+@pytest.mark.parametrize("repetition", [None, "sample"])
+def test_candidates_are_compared_on_the_same_folds(choices: dict[str, Any], repetition: str | None) -> None:
+    """An unseeded splitter is drawn once per run, not once per candidate."""
+    dataset = _dataset(40, {"sample": [f"s{i // 2}" for i in range(48)]}, repetition=repetition)
+    rows = _validation_rows(_run([KFold(4, shuffle=True), choices], dataset))
+    by_candidate: dict[str, set[tuple[int, ...]]] = {}
+    for (candidate, _fold), validation in rows.items():
+        by_candidate.setdefault(candidate, set()).add(validation)
+    assert len(by_candidate) >= 2
+    assert all(folds == next(iter(by_candidate.values())) for folds in by_candidate.values())
+
+
+class _Copy(TransformerMixin, BaseEstimator):
+    """Augment with an exact copy."""
+
+    def fit(self, X: np.ndarray, y: np.ndarray | None = None) -> _Copy:
+        return self
+
+    def transform(self, X: np.ndarray) -> np.ndarray:
+        return np.array(X, copy=True)
+
+
+def test_candidates_that_precede_an_augmentation_use_the_same_folds() -> None:
+    """A choice before the augmentation builds one augmented dataset per candidate, on one draw of the folds."""
+    choices = {"_or_": [StandardScaler(), MinMaxScaler()]}
+    augment = {"sample_augmentation": {"transformers": [_Copy()], "count": 1, "selection": "all", "random_state": 0}}
+    rows = _validation_rows(_run([choices, augment, KFold(4, shuffle=True), Ridge()], _dataset(40, {"sample": [f"s{i}" for i in range(48)]})))
+    by_candidate: dict[str, set[tuple[int, ...]]] = {}
+    for (candidate, _fold), validation in rows.items():
+        by_candidate.setdefault(candidate, set()).add(validation)
+    assert len(by_candidate) == 2
+    first, second = by_candidate.values()
+    assert first == second
+
+
+class _RowRecorder(LinearRegression):
+    """Record the row numbers (stored in the last column) of every fit."""
+
+    fits: list[tuple[str, frozenset[int]]] = []
+
+    def __init__(self, tag: str = "model", alpha: float = 0.0) -> None:
+        super().__init__()
+        self.tag = tag
+        self.alpha = alpha
+
+    def fit(self, X: np.ndarray, y: np.ndarray) -> _RowRecorder:
+        type(self).fits.append((self.tag, frozenset(int(round(value)) for value in np.asarray(X)[:, 7])))
+        super().fit(X, y)
+        return self
+
+
+@pytest.mark.parametrize("relation", ["repetition", "group_by"])
+@pytest.mark.parametrize("recipe", ["residual", "grouped", "individual"])
+def test_inner_fits_never_separate_related_rows(relation: str, recipe: str) -> None:
+    """Every fit, inner ones included, holds both measurements of a sample or neither."""
+    from nirs4all.operators.models.residual import ResidualModel
+
+    X = np.column_stack([RNG.normal(size=(76, 7)), np.arange(76.0)])
+    dataset = _dataset(60, {"sample": [f"s{i // 2}" for i in range(76)]}, repetition="sample" if relation == "repetition" else None, X=X, y=X[:, 0] + X[:, 1])
+    split = KFold(3, shuffle=True, random_state=3) if relation == "repetition" else {"split": GroupKFold(3), "group_by": "sample"}
+    model = (
+        {"model": ResidualModel(base=_RowRecorder("base"), learner=_RowRecorder("learner"))} if recipe == "residual" else
+        {"model": _RowRecorder(), "finetune_params": {"n_trials": 2, "sampler": "grid", "approach": recipe, "model_params": {"alpha": [0.0, 1.0]}}}
+    )
+    _RowRecorder.fits = []
+    _run([split, model], dataset)
+    assert len({rows for _tag, rows in _RowRecorder.fits}) > 4, "the inner fits must be observed"
+    assert all((row ^ 1) in rows for _tag, rows in _RowRecorder.fits for row in rows)
+
+
+def test_tuning_selects_the_parameter_that_grouped_validation_selects() -> None:
+    """Three near-copies per sample make k=1 look perfect when the copies are separated."""
+    base = np.random.default_rng(1).normal(size=(50, 5))
+    noise = np.random.default_rng(2)
+    X = np.repeat(base, 3, 0) + 1e-3 * noise.normal(size=(150, 5))
+    y = np.repeat(base[:, 0] + noise.normal(size=50), 3)
+    samples = np.repeat([f"s{i}" for i in range(50)], 3)
+    choices = [1, 3, 9, 15, 30]
+    grouped = {k: -cross_val_score(KNeighborsRegressor(k), X[:120], y[:120], cv=GroupKFold(3), groups=samples[:120], scoring="neg_root_mean_squared_error").mean() for k in choices}
+    result = _run(
+        [{"split": GroupKFold(3), "group_by": "sample"}, {"model": KNeighborsRegressor(), "finetune_params": {"n_trials": 5, "sampler": "grid", "eval_mode": "mean", "model_params": {"n_neighbors": choices}}}],
+        _dataset(120, {"sample": samples.tolist()}, X=X, y=y),
+    )
+    best = min(grouped, key=grouped.__getitem__)
+    assert best > 3
+    expected = KNeighborsRegressor(best).fit(X[:120], y[:120]).predict(X[120:])
+    final = result.predictions.filter_predictions(partition="test", fold_id="final", load_arrays=True)[0]
+    np.testing.assert_allclose(np.ravel(final["y_pred"]), expected, rtol=1e-6)

@@ -20,7 +20,7 @@ from nirs4all.operators.models.multimodal import MultimodalRegressor
 from . import tuning_adapters
 from .cli_runner import data_bindings_for_nodes, split_invocation_for
 from .envelope import build_envelope, build_test_envelope, source_ids
-from .folds import _build_folds, _split_group_grain
+from .folds import plan_folds
 from .identity import mint_identity
 from .methods_multimodal import controller_sources, execute_methods_training, recipe_from_estimator, source_schemas_from_cohort, validate_training_profile
 from .tuning_contracts import DagMLTuningSpec, tcv1_sha256
@@ -119,7 +119,7 @@ def prepare_typed_structure(steps: list[Any], splitter: Any, dataset: Any, spec:
     schemas = source_schemas_from_cohort(cohort)
     pool = dataset.index_column("sample", {"partition": "train"})
     identity = mint_identity(dataset)
-    folds = _build_folds(splitter, dataset, pool, set())
+    folds, groups = plan_folds(splitter, dataset, pool)
     if len(folds) != 3 or any(not train or not validation for train, validation in folds):
         raise ValueError("typed structural tuning requires three nonempty grouped training folds")
     for model in steps[0]["model"]["_or_"]:
@@ -127,7 +127,6 @@ def prepare_typed_structure(steps: list[Any], splitter: Any, dataset: Any, spec:
         for name, encoder in recipe["encoders"].items():
             if encoder["kind"] == "tensor_pca" and encoder["n_components"] > min(math.prod(schemas[name]["input_shape"]), *(len(train) for train, _ in folds)):
                 raise ValueError(f"typed structural {name} PCA components exceed its raw width or a fold training size")
-    groups = _split_group_grain(splitter, dataset, pool)
     if groups is None:
         raise ValueError("typed structural tuning requires complete cohort groups")
     envelope = build_envelope(dataset, identity, sample_ints=pool, group_by_sample=groups)

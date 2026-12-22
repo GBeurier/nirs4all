@@ -18,11 +18,11 @@ from nirs4all.pipeline.dagml_bridge import (
 from .cli_runner import data_bindings_for_fitted_x_chain, data_bindings_for_nodes, split_invocation_for
 from .envelope import build_envelope
 from .errors import DagMlUnsupported, _raise_run_failure
-from .folds import _build_folds, _split_group_grain
+from .folds import plan_folds
 from .identity import mint_identity
 from .in_process_runner import run_cv_refit_bundle_router as run_cv_refit_bundle
 from .result import _scores_to_run_result
-from .run_paths import _canonical_branch, _canonical_branch_step, _metadata_feature_steps, _supported_body_steps
+from .run_paths import _canonical_branch, _canonical_branch_step, _metadata_feature_steps, _stacking_inner_cv, _supported_body_steps
 from .steps import _is_split_step, _split_pipeline
 from .training_controls import encode_training_controls
 
@@ -176,8 +176,7 @@ def run_residual_model(
 
     identity = mint_identity(spectro)
     pool = spectro.index_column("sample", {"partition": "train"})
-    folds = _build_folds(splitter, spectro, pool, set())
-    groups = _split_group_grain(splitter, spectro, pool)
+    folds, groups = plan_folds(splitter, spectro, pool)
     sample_metadata = None
     metadata_by_sample = None
     if metadata_branch_body is not None:
@@ -229,6 +228,8 @@ def run_residual_model(
             "fit_capacity": _model_fit_capacity(operator.base),
         }
     inner_cv = (
+        _stacking_inner_cv(task_type, spectro, pool, folds, identity, random_state, groups)
+        if groups else
         {"kind": "capacity_kfold", "min_splits": 2, "max_splits": 10, "shuffle": False, "seed": random_state}
         if prediction_branch_bodies is not None else
         {"kind": "kfold", "n_splits": 2, "shuffle": False, "seed": random_state}

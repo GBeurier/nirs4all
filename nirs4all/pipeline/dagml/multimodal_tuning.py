@@ -18,7 +18,7 @@ from nirs4all.pipeline.dagml_bridge import controller_manifests
 
 from .cli_runner import assemble_cv_refit_dsl
 from .envelope import build_envelope
-from .folds import _build_folds, _split_group_grain
+from .folds import plan_folds
 from .host_finetune import attach_host_finetune_splitter
 from .host_search_checkpoint import HostSearchOptimizer
 from .identity import mint_identity
@@ -214,8 +214,7 @@ def run_multimodal_tuning(pipeline: Any, cohort: Any, tuning: Any, *, run_option
             raise ValueError("late-fusion tuning requires complete sources unless missing_source_policy='zero_with_indicator' is explicit")
     pool = list(range(dataset.num_samples))
     identity = mint_identity(dataset)
-    folds = _build_folds(splitter, dataset, pool, set())
-    groups = _split_group_grain(splitter, dataset, pool)
+    folds, groups = plan_folds(splitter, dataset, pool)
     envelope = build_envelope(dataset, identity, sample_ints=pool, group_by_sample=groups)
     native = importlib.import_module("dag_ml")
     if recipe is None:

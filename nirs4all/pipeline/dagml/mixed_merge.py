@@ -16,7 +16,7 @@ from .detect import _DUPLICATION_BRANCH_CONFIG_KEYS, _branch_local_meta_model_st
 from .envelope import build_envelope
 from .errors import DagMlUnsupported, _raise_run_failure
 from .exclude import _resolve_tags
-from .folds import _build_folds, _split_base_samples, _split_group_grain
+from .folds import _split_base_samples, plan_folds
 from .identity import mint_identity
 from .in_process_runner import _dagml_extension_loads, in_process_enabled, run_cv_refit_bundle_router
 from .native_results import _producer_node_from_artifact_id
@@ -111,8 +111,7 @@ def run_mixed_merge(
         if spectro.features_sources() != 1 or pool != _split_base_samples(spectro):
             raise DagMlUnsupported("Mixed stacking with sample_augmentation requires one source and unmodified training rows")
         prefix = []
-    folds = _build_folds(splitter, spectro, pool, set())
-    groups = _split_group_grain(splitter, spectro, pool)
+    folds, groups = plan_folds(splitter, spectro, pool)
     children: list[int] = []
     labels = None
     if augmentation is not None:

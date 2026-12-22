@@ -24,6 +24,7 @@ import nirs4all.api  # noqa: F401 - initialize public exports before importing b
 from nirs4all.api.result import RunResult
 from nirs4all.data import SpectroDataset
 from nirs4all.operators.models.meta import MetaModel
+from nirs4all.pipeline.dagml import folds as folds_module
 from nirs4all.pipeline.dagml import run_backend, run_paths
 from nirs4all.pipeline.dagml.dataset import _materialize_dataset
 from nirs4all.pipeline.dagml.errors import DagMlUnsupported
@@ -195,7 +196,8 @@ def test_checkpoint_paths_parse_splitters_and_keep_group_constraints(
         captured.extend(folds)
         raise _BeforeNativeExecution
 
-    monkeypatch.setattr(run_paths, "_build_folds", capture_folds)
+    for module in (run_paths, folds_module):
+        monkeypatch.setattr(module, "_build_folds", capture_folds)
     with pytest.raises(_BeforeNativeExecution):
         if path == "interleaved":
             pipeline = [splitter, {"exclude": None}, first, last]

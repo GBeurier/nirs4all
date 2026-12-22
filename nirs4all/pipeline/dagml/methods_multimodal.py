@@ -463,7 +463,7 @@ def _prepare_methods_regression(pipeline: Any, spectro: Any, *, random_state: in
     from nirs4all.data.multimodal import MultimodalSpectroDataset
 
     from .cli_runner import assemble_cv_refit_dsl
-    from .folds import _build_folds, _split_group_grain
+    from .folds import plan_folds
     from .identity import mint_identity
 
     if not isinstance(spectro, MultimodalSpectroDataset):
@@ -475,8 +475,7 @@ def _prepare_methods_regression(pipeline: Any, spectro: Any, *, random_state: in
         raise ImportError("installed nirs4all-methods lacks MultimodalPipeline; install the matching native encoder build")
     pool = spectro.index_column("sample", {"partition": "train"})
     identity = mint_identity(spectro)
-    folds = _build_folds(splitter, spectro, pool, set())
-    groups = _split_group_grain(splitter, spectro, pool)
+    folds, groups = plan_folds(splitter, spectro, pool)
     if groups is None:
         raise ValueError("Methods multimodal training requires explicit sample groups")
     envelope = _regression_envelope(spectro, identity, pool, groups)

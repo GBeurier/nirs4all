@@ -22,7 +22,7 @@ from nirs4all.pipeline.dagml_bridge import controller_manifests
 
 from .cli_runner import data_bindings_for_nodes, split_invocation_for
 from .envelope import build_envelope
-from .folds import _build_folds, _split_group_grain
+from .folds import plan_folds
 from .identity import mint_identity
 from .resources import current_execution_resources
 from .torch_estimator import DagMLTorchEstimator
@@ -246,8 +246,7 @@ def prepare_torch_structure(steps: list[Any], splitter: Any, dataset: Any, spec:
     identity = mint_identity(dataset)
     if any(sample.augmented for sample in identity.identities):
         raise ValueError("Torch structural HPO refuses augmented sample views")
-    folds = _build_folds(splitter, dataset, pool, set())
-    groups = _split_group_grain(splitter, dataset, pool)
+    folds, groups = plan_folds(splitter, dataset, pool)
     if groups is None or len(folds) != 3 or any(not train or not validation for train, validation in folds):
         raise ValueError("Torch structural HPO requires three complete grouped outer folds")
     envelope = build_envelope(dataset, identity, sample_ints=pool, group_by_sample=groups)

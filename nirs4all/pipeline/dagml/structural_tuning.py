@@ -25,7 +25,7 @@ from .cancellation import DagRunCancelled
 from .cli_runner import data_bindings_for_nodes, split_invocation_for
 from .dataset import _materialize_dataset
 from .envelope import build_envelope, build_test_envelope
-from .folds import _build_folds, _pool_features, _pool_targets, _split_group_grain, _splitter_operator
+from .folds import _pool_features, _pool_targets, _splitter_operator, plan_folds
 from .host_search_checkpoint import HostSearchOptimizer
 from .identity import mint_identity
 from .multimodal_tuning import _evaluate_host_task
@@ -269,11 +269,10 @@ def _prepare_structure(pipeline: Any, dataset_input: Any, tuning: Any, run_optio
         min_features = min(sum(widths[index] for index in selection) for selection in selections)
     preproc = steps[1] if source_selections else steps[0]
     _validate_preprocessing_alternatives(preproc["_or_"], n_features=min_features)
-    folds = _build_folds(splitter, dataset, pool, set())
+    folds, groups = plan_folds(splitter, dataset, pool)
     if not folds or any(not train or not validation for train, validation in folds):
         raise ValueError("structural tuning requires nonempty train and validation rows in every fold")
     _validate_numeric_space(spec, min(min_features, *(len(train) for train, _validation in folds)))
-    groups = _split_group_grain(splitter, dataset, pool)
     if groups is None:
         raise ValueError("structural tuning requires complete declared sample groups")
     envelope = build_envelope(dataset, identity, sample_ints=pool, group_by_sample=groups)

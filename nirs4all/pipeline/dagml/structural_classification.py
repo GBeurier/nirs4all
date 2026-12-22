@@ -15,7 +15,7 @@ from nirs4all.operators.models.multimodal import MultimodalClassifier
 
 from .cli_runner import data_bindings_for_nodes, split_invocation_for
 from .envelope import build_envelope, build_test_envelope, source_ids
-from .folds import _build_folds, _split_group_grain
+from .folds import plan_folds
 from .identity import mint_identity
 from .methods_classification import (
     HEAD,
@@ -198,8 +198,7 @@ def prepare_classification_structure(steps: list[Any], splitter: Any, dataset: A
     for declaration in spec.space.values():
         validate_count_space(declaration)
     identity = mint_identity(dataset)
-    folds = _build_folds(splitter, dataset, pool, set())
-    groups = _split_group_grain(splitter, dataset, pool)
+    folds, groups = plan_folds(splitter, dataset, pool)
     if groups is None or len(folds) != 3 or any(not train or not heldout for train, heldout in folds):
         raise ValueError("native classification requires three complete nonempty grouped folds")
     envelope = build_envelope(dataset, identity, sample_ints=pool, group_by_sample=groups)

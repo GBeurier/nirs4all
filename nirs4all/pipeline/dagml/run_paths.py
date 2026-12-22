@@ -31,7 +31,7 @@ from .detect import PREPARED_ROWS, _is_augmentation_step, _is_constrained_operat
 from .envelope import attach_test_cohort, build_envelope, build_fold_set, expand_data_branches
 from .errors import DagMlUnsupported, _raise_run_failure, _reject_multi_model
 from .exclude import FoldLocalExclusion
-from .folds import FoldLocalFolds, _build_folds, _build_group_folds, _is_repetition_dataset, _repetition_grain, _split_base_samples, _split_group_grain, fold_population
+from .folds import FoldDraws, FoldLocalFolds, _build_folds, _is_repetition_dataset, _split_base_samples, _split_group_grain, fold_population, plan_folds
 from .identity import mint_identity
 from .in_process_runner import run_cv_refit_bundle_router as run_cv_refit_bundle
 from .methods_lane import HOST_CALLBACK_LANE, lane_record, merge_lane_records, record_execution_lane, run_cv_refit_lane
@@ -227,7 +227,7 @@ def _native_param_config_map_from_catalog(
 
 def _cv_materialization(
     splitter: Any, spectro: Any, identity: Any, cv_pool: list[int] | None, excluded: set[int] | None,
-    tags_by_sample: dict[int, list[str]] | None, *, grouped: bool = False,
+    tags_by_sample: dict[int, list[str]] | None, *, draws: FoldDraws | None = None,
 ) -> tuple[list[int], list[tuple[list[int], list[int]]], dict[str, Any]]:
     """Bind the owner FoldSet and its relations to the same calibration population."""
     pool = list(cv_pool) if cv_pool is not None else spectro.index_column("sample", {"partition": "train"})
@@ -239,19 +239,13 @@ def _cv_materialization(
             raise ValueError("A declared validation holdout requires nonempty training data")
         folds = [(pool, validation)]
         pool = [*pool, *validation]
-    elif grouped:
-        folds = _build_group_folds(splitter, spectro, pool)
-        if isinstance(excluded, FoldLocalExclusion):
-            folds = excluded.apply(spectro, folds)
     else:
-        folds = _build_folds(splitter, spectro, pool, excluded or set())
+        folds = (draws or FoldDraws()).folds(splitter, spectro, pool, excluded or set())
     # A partial split may omit rows from every training and validation view.
     if all(len(train) + len(val) < len(pool) for train, val in folds):
         represented = fold_population(folds)
         pool = [sample for sample in pool if sample in represented]
     groups = _split_group_grain(splitter, spectro, pool)
-    if grouped and not groups:
-        groups = _repetition_grain(spectro, pool)
     envelope = build_envelope(
         spectro, identity, sample_ints=pool, excluded_sample_ints=excluded or None,
         tags_by_sample=tags_by_sample, group_by_sample=groups,
@@ -582,6 +576,7 @@ class _SweepCandidate:
 
     grouped: bool
     defer_refit: bool = True
+    draws: FoldDraws | None = None
     fit_selected: Callable[[], dict[str, Any]] | None = None
 
 
@@ -624,7 +619,7 @@ def _run_concrete_scores(
     from .methods_classification import POOLED_BINARY_PROFILE, binary_indicator_targets
 
     indicators = binary_indicator_targets(spectro)
-    pool, folds, envelope = _cv_materialization(splitter, spectro, identity, cv_pool, excluded, tags_by_sample, grouped=grouped)
+    pool, folds, envelope = _cv_materialization(splitter, spectro, identity, cv_pool, excluded, tags_by_sample, draws=candidate.draws if candidate is not None else None)
     def recipe(bound_envelope: dict[str, Any]) -> dict[str, Any]:
         compiled = assemble_cv_refit_dsl(
             steps, identity, bound_envelope, folds, dsl_id="nirs4all-pipeline", n_splits=len(folds),
@@ -720,7 +715,9 @@ def _run_operator_variants(
             variants[0], spectro, dataset_arg, cli, venv_python, run_dir / "variant0", metric, task_type,
             cv_pool, excluded, tags_by_sample, dataset_pickle, config_name, random_state, refit, grouped=grouped,
         )
-    candidates = [_SweepCandidate(grouped) for _ in variants]
+    # Candidates are compared on the same rows: an unseeded splitter is drawn once.
+    draws = FoldDraws()
+    candidates = [_SweepCandidate(grouped, draws=draws) for _ in variants]
     runs = [
         _run_concrete_scores(
             variant, spectro, dataset_arg, cli, venv_python, run_dir / f"variant{index}", cv_pool, excluded,
@@ -1701,7 +1698,7 @@ def _run_interleaved_augmentation_checkpoints(
     return result
 
 
-def _run_augmentation(pipeline: list[Any], spectro: Any, dataset_arg: str, cli: str, venv_python: str, run_dir: Path, metric: str, task_type: str, config_name: str = "", random_state: int | None = None, capture: dict[str, Any] | None = None, refit: bool = True, base_folds_override: list[tuple[list[int], list[int]]] | None = None) -> RunResult:
+def _run_augmentation(pipeline: list[Any], spectro: Any, dataset_arg: str, cli: str, venv_python: str, run_dir: Path, metric: str, task_type: str, config_name: str = "", random_state: int | None = None, capture: dict[str, Any] | None = None, refit: bool = True, base_folds_override: list[tuple[list[int], list[int]]] | None = None, draws: FoldDraws | None = None) -> RunResult:
     """Run a ``sample_augmentation`` pipeline as ONE native dag-ml CV+refit on augmented train.
 
     Adds the synthetic train rows (real augmentation machinery), builds BASE-grain folds (each base
@@ -1764,11 +1761,7 @@ def _run_augmentation(pipeline: list[Any], spectro: Any, dataset_arg: str, cli: 
         _, original_split = _split_pipeline(design)
         if _uses_split_features(original_split):
             original_pool = _split_base_samples(spectro)
-            base_folds_override = (
-                _build_group_folds(original_split, spectro, original_pool)
-                if _is_repetition_dataset(spectro)
-                else _build_folds(original_split, spectro, original_pool, set())
-            )
+            base_folds_override = _build_folds(original_split, spectro, original_pool, set())
 
     # Keep the splitter on the post-augmentation execution path. Its original
     # partition, when sensitive to X, was captured before reordering.
@@ -1886,8 +1879,6 @@ def _run_augmentation(pipeline: list[Any], spectro: Any, dataset_arg: str, cli: 
     if allowed_base is not None:
         base_train = [sample for sample in base_train if sample in allowed_base]
     group_by_sample = _split_group_grain(splitter, spectro, base_train)
-    if _is_repetition_dataset(spectro):
-        group_by_sample = group_by_sample or _repetition_grain(spectro, base_train)
 
     # BASE-grain folds: split the base train pool only; train = base-train, val = base-val. The children
     # are NEVER listed in a fold (the FoldSet stays a clean base-grain OOF partition); they are pulled
@@ -1902,10 +1893,8 @@ def _run_augmentation(pipeline: list[Any], spectro: Any, dataset_arg: str, cli: 
              [sample for sample in validation if sample in remaining])
             for train, validation in base_folds_override
         ]
-    elif _is_repetition_dataset(spectro):
-        base_folds = _build_group_folds(splitter, spectro, base_train)
     else:
-        base_folds = _build_folds(splitter, spectro, base_train, set())
+        base_folds = (draws or FoldDraws()).folds(splitter, spectro, base_train, set())
 
     # GLOBAL stateless augmentation (#8): fit once on the whole train (leakage-free only for stateless
     # per-sample augmenters), children shared across all folds (resolver discovers them from identity).
@@ -2159,7 +2148,7 @@ def _run_separation_branch(pipeline: list[Any], branch_step: dict[str, Any], bra
     identity = mint_identity(spectro)
     pool = cv_pool if cv_pool is not None else (_split_base_samples(spectro) if augmentation_by_sample is not None else spectro.index_column("sample", {"partition": "train"}))
     excluded = excluded_sample_ints or set()
-    folds = folds_override if folds_override is not None else (_build_group_folds(splitter, spectro, pool) if _is_repetition_dataset(spectro) else _build_folds(splitter, spectro, pool, excluded))
+    folds = folds_override if folds_override is not None else _build_folds(splitter, spectro, pool, excluded)
     if isinstance(excluded, FoldLocalExclusion) and not isinstance(folds, FoldLocalFolds):
         folds = excluded.apply(spectro, folds)
 
@@ -2167,8 +2156,6 @@ def _run_separation_branch(pipeline: list[Any], branch_step: dict[str, Any], bra
     # partition values from it); the second is the adapter's sample_id→metadata map for branch_view.
     metadata_by_sample, sample_metadata = _branch_metadata(spectro, identity, mode, key)
     group_by_sample = _split_group_grain(splitter, spectro, pool)
-    if _is_repetition_dataset(spectro):
-        group_by_sample = group_by_sample or _repetition_grain(spectro, pool)
     if augmentation_by_sample is not None:
         samples = [int(sample) for sample in spectro.index_column("sample", {})]
         origins = [int(origin) for origin in spectro.index_column("origin", {})]
@@ -2399,9 +2386,8 @@ def _run_checkpoint_before_duplication_branch(
     operators, splitter = _split_pipeline(pipeline)
     identity = mint_identity(spectro)
     pool = list(spectro.index_column("sample", {"partition": "train"}))
-    folds = _build_folds(splitter, spectro, pool, set())
-    envelope = build_envelope(spectro, identity, sample_ints=pool,
-                              group_by_sample=_split_group_grain(splitter, spectro, pool))
+    folds, groups = plan_folds(splitter, spectro, pool)
+    envelope = build_envelope(spectro, identity, sample_ints=pool, group_by_sample=groups)
     prior_id = "model:checkpoint_before_branch"
     dsl: dict[str, Any] = {"id": "nirs4all-checkpoint-duplication", "root_seed": random_state if random_state is not None else 0}
     if first_model is not None:
@@ -2479,9 +2465,8 @@ def _run_checkpoint_inside_duplication_feature_merge(
     _, splitter = _split_pipeline(pipeline)
     identity = mint_identity(spectro)
     pool = list(spectro.index_column("sample", {"partition": "train"}))
-    folds = _build_folds(splitter, spectro, pool, set())
-    envelope = build_envelope(spectro, identity, sample_ints=pool,
-                              group_by_sample=_split_group_grain(splitter, spectro, pool))
+    folds, groups = plan_folds(splitter, spectro, pool)
+    envelope = build_envelope(spectro, identity, sample_ints=pool, group_by_sample=groups)
     canonical_dsl: dict[str, Any] = {
         "id": "nirs4all-checkpoint-duplication-feature-merge",
         "steps": [
@@ -2898,8 +2883,7 @@ def _run_separation_preproc_concat(
             route = _PartitionedXChain([({"metadata": {key: values[0]}}, _FittedXChain())])
             artifact["estimator"] = _PartitionJoinedEstimator(artifact["estimator"], route, key)
         return result
-    folds = _build_folds(splitter, spectro, pool, set())
-    groups = _split_group_grain(splitter, spectro, pool)
+    folds, groups = plan_folds(splitter, spectro, pool)
     envelope = build_envelope(spectro, identity, sample_ints=pool, group_by_sample=groups, metadata_by_sample=metadata)
     shared = isinstance(preproc_body, list)
     producer = "model:metadata"
@@ -2976,8 +2960,8 @@ def _run_source_concat_merge(
 
     identity = mint_identity(spectro)
     pool = spectro.index_column("sample", {"partition": "train"})
-    folds = _build_folds(splitter, spectro, pool, set())
-    envelope = build_envelope(spectro, identity, sample_ints=pool, group_by_sample=_split_group_grain(splitter, spectro, pool))
+    folds, groups = plan_folds(splitter, spectro, pool)
+    envelope = build_envelope(spectro, identity, sample_ints=pool, group_by_sample=groups)
     source_layout = (envelope.get("plan") or {}).get("source_layout")
     source_preprocessing = _source_preprocessing_metadata(source_steps, source_layout)
     if len(downstream_steps) > 1:
@@ -3084,8 +3068,8 @@ def _run_by_source_branch(pipeline: list[Any], branch_body: list[Any], aggregate
     identity = mint_identity(spectro)
     # The handled shape rejects any exclude step, so the CV universe is the full train pool.
     pool = spectro.index_column("sample", {"partition": "train"})
-    folds = _build_folds(splitter, spectro, pool, set())
-    envelope = build_envelope(spectro, identity, sample_ints=pool, group_by_sample=_split_group_grain(splitter, spectro, pool))
+    folds, groups = plan_folds(splitter, spectro, pool)
+    envelope = build_envelope(spectro, identity, sample_ints=pool, group_by_sample=groups)
 
     # Canonical DSL: one duplication-mode branch with N per-source sub-pipelines (each the shared body
     # bound to its source via metadata.source_index) + a fusion merge. The branch is `duplication` mode
@@ -3213,8 +3197,8 @@ def _run_by_source_auto_models(
         raise DagMlUnsupported("by_source per-source model comparison requires a cross-validator")
     identity = mint_identity(spectro)
     pool = spectro.index_column("sample", {"partition": "train"})
-    folds = _build_folds(splitter, spectro, pool, set())
-    envelope = build_envelope(spectro, identity, sample_ints=pool, group_by_sample=_split_group_grain(splitter, spectro, pool))
+    folds, groups = plan_folds(splitter, spectro, pool)
+    envelope = build_envelope(spectro, identity, sample_ints=pool, group_by_sample=groups)
     has_operator_generator = any(
         isinstance(step, dict) and "_or_" in step
         for body in source_bodies.values() for step in body
@@ -3246,7 +3230,7 @@ def _run_by_source_auto_models(
         dsl=canonical_dsl, envelope=envelope, graph=graph, spectro=spectro,
         identity=identity, folds=folds, source_names=names,
         selection_metric=metric, random_state=random_state, refit_top_k=refit_top_k, refit=refit,
-        group_by_sample=_split_group_grain(splitter, spectro, pool),
+        group_by_sample=groups,
         cli=None if use_in_process else cli, python=venv_python, dataset_path=dataset_arg,
         dataset_pickle=dataset_pickle, workdir=run_dir,
     )
@@ -3405,8 +3389,8 @@ def _run_duplication_branch(pipeline: list[Any], branches: list[list[Any]], aggr
     identity = mint_identity(spectro)
     # The handled shape rejects any exclude step, so the CV universe is the full train pool.
     pool = spectro.index_column("sample", {"partition": "train"})
-    folds = _build_folds(splitter, spectro, pool, set())
-    envelope = build_envelope(spectro, identity, sample_ints=pool, group_by_sample=_split_group_grain(splitter, spectro, pool))
+    folds, groups = plan_folds(splitter, spectro, pool)
+    envelope = build_envelope(spectro, identity, sample_ints=pool, group_by_sample=groups)
 
     # Canonical DSL: one duplication branch with N sub-pipelines (each on the FULL data) + a fusion merge.
     canonical_dsl: dict[str, Any] = {
@@ -3827,13 +3811,12 @@ def _run_stacking_branch(pipeline: list[Any], branches: list[list[Any]], meta_le
         branch_names = None
     # The handled shape rejects any exclude step, so the CV universe is the full train pool.
     pool = spectro.index_column("sample", {"partition": "train"})
-    folds = _build_folds(splitter, spectro, pool, set())
+    folds, group_by_sample = plan_folds(splitter, spectro, pool)
 
     outer_fold_set = build_fold_set(identity, folds, set_id="folds.stacking.outer")
     outer_partition_mode = outer_fold_set.get("partition_mode")
     refit_oof = {"stacking_refit_oof": "partitioned_inner_v1"} if outer_partition_mode == "resampled" else {}
 
-    group_by_sample = _split_group_grain(splitter, spectro, pool)
     envelope = build_envelope(spectro, identity, sample_ints=pool, group_by_sample=group_by_sample)
 
     canonical_dsl, graph, base_model_ids = _assemble_stacking_dsl(

@@ -74,7 +74,7 @@ from .finetune_lowering import (
     lower_deterministic_finetune_params_to_generators,
     reject_native_training_param_overrides,
 )
-from .folds import _build_folds, _build_group_folds, _is_repetition_dataset, _repetition_groups_for_pool, lower_fold_file_holdout, validate_repetition_holdout
+from .folds import FoldDraws, _build_folds, _is_repetition_dataset, _repetition_groups_for_pool, lower_fold_file_holdout, validate_repetition_holdout, warn_groups_shared_with_test
 from .methods_lane import NATIVE_METHODS_LANE, lane_record, merge_lane_records, record_execution_lane, result_lane_record
 from .methods_operands import USED_METHODS_STEP, bind_reference_source
 from .native_results import native_results_enabled, write_native_results
@@ -140,7 +140,6 @@ __all__ = [
     "_FUSION_MERGE_NODE_ID",
     "_augmentation_is_leakage_free",
     "_build_folds",
-    "_build_group_folds",
     "_canonical_source_branch",
     "_detect_all_branches_metamodel",
     "_detect_by_source_branch",
@@ -642,6 +641,7 @@ def run_via_dagml(
     try:
         with isolate_target_missing(spectro, target_missing):
             validate_repetition_holdout(spectro, holdout_train_sample_ids)
+            warn_groups_shared_with_test(execution_pipeline, spectro, holdout_train_sample_ids)
             result = _dispatch_run(
                 execution_pipeline,
                 spectro,
@@ -1483,13 +1483,14 @@ def _dispatch_run(
             variants = _expand_operator_generators(configurations or list(pipeline))
             variant_labels = variant_config_names or [config_name]
             captures: list[dict[str, Any]] = []
+            draws = FoldDraws()  # Candidates are compared on the same rows: an unseeded splitter is drawn once.
             for index, variant in enumerate(variants):
                 capture: dict[str, Any] = {}
                 _run_augmentation(
                     variant, copy.deepcopy(spectro), dataset_arg, cli, venv_python or sys.executable,
                     base_dir / f"augmentation_variant_{index}", metric, task_type,
                     config_name=variant_labels[index],
-                    random_state=random_state, capture=capture, refit=refit,
+                    random_state=random_state, capture=capture, refit=refit, draws=draws,
                 )
                 if not capture:
                     raise DagMlUnsupported("generator before augmentation with a separation branch needs variant-scoped data views")

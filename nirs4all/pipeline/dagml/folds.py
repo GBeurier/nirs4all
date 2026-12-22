@@ -7,13 +7,16 @@ folds — including group-aware folds for repetition datasets and the exclude-aw
 
 from __future__ import annotations
 
+import json
+import warnings
 from collections.abc import Iterable
-from typing import Any
+from dataclasses import fields
+from typing import Any, cast
 
 import numpy as np
 
 from .errors import DagMlUnsupported
-from .steps import DagMlSplitStep, FoldFileDagMlSplitStep, FrozenDagMlSplitStep
+from .steps import DagMlSplitStep, FoldFileDagMlSplitStep, FrozenDagMlSplitStep, _uses_split_features
 
 
 def _distance_transform(step: Any, features: np.ndarray) -> np.ndarray:
@@ -159,33 +162,34 @@ def _groups_aligned_to_pool(spectro: Any, pool: list[int], groups_all: np.ndarra
         raise ValueError(f"split group resolution missed sample {exc.args[0]}") from exc
 
 
-def _explicit_groups_for_pool(splitter: Any, spectro: Any, pool: list[int]) -> np.ndarray | None:
-    """Resolve explicit ``split``-step groups, aligned to ``pool`` order."""
-    if isinstance(splitter, FoldFileDagMlSplitStep):
-        return None
+def _blocks_for_pool(splitter: Any, spectro: Any, pool: list[int]) -> np.ndarray | None:
+    """Label the rows of ``pool`` that a fold must keep together, or return ``None`` when all rows are independent.
+
+    A block joins rows that share a repetition, a declared unit or group, or a
+    ``group_by`` value of the splitter. ``ignore_repetition`` never separates
+    replicates. This is the only place that decides it.
+    """
+    from nirs4all.controllers.splitters.split import _compute_connected_group_components, resolve_split_groups
     from nirs4all.data.multimodal import MultimodalSpectroDataset
 
-    if isinstance(spectro, MultimodalSpectroDataset) and spectro.cohort.groups is not None:
-        return spectro.groups_for_rows(pool)
-    if not isinstance(splitter, DagMlSplitStep):
-        return None
-
-    from nirs4all.controllers.splitters.split import resolve_split_groups
-
-    context = _split_train_context()
-    resolved = resolve_split_groups(
-        spectro,
-        splitter.splitter,
-        splitter.group_by,
-        legacy_group=splitter.legacy_group,
-        group_required=splitter.group_required,
-        ignore_repetition=splitter.ignore_repetition,
-        context=context,
-        include_augmented=False,
-    )
-    if resolved.effective_groups is None:
-        return None
-    return _groups_aligned_to_pool(spectro, pool, resolved.effective_groups)
+    constraints: list[np.ndarray] = []
+    if isinstance(spectro, MultimodalSpectroDataset):
+        units = spectro.independent_unit_ids
+        declared = (spectro.groups_for_rows(pool), None if units is None else np.asarray(units, dtype=object)[pool])
+        constraints = [labels for labels in declared if labels is not None]
+    step = splitter if isinstance(splitter, DagMlSplitStep) and not isinstance(splitter, FoldFileDagMlSplitStep) else None
+    if step is not None and (not constraints or step.group_by is not None or step.legacy_group is not None):
+        resolved = resolve_split_groups(
+            spectro, step.splitter, step.group_by, legacy_group=step.legacy_group, group_required=step.group_required,
+            context=_split_train_context(), include_augmented=False,
+        )
+        if resolved.effective_groups is not None:
+            constraints.append(_groups_aligned_to_pool(spectro, pool, resolved.effective_groups))
+    elif step is None and _is_repetition_dataset(spectro):
+        constraints.append(_repetition_groups_for_pool(spectro, pool))
+    if len(constraints) > 1:
+        return _compute_connected_group_components(constraints)
+    return constraints[0] if constraints else None
 
 
 def _group_ids_for_pool(pool: list[int], groups: np.ndarray, *, reserved: set[str] | None = None) -> dict[int, str]:
@@ -217,8 +221,8 @@ def _group_ids_for_pool(pool: list[int], groups: np.ndarray, *, reserved: set[st
 
 
 def _split_group_grain(splitter: Any, spectro: Any, pool: list[int]) -> dict[int, str] | None:
-    """``{sample_int: group_id}`` for explicit ``split``-step group constraints."""
-    groups = _explicit_groups_for_pool(splitter, spectro, pool)
+    """``{sample_int: group_id}`` for the blocks of ``pool``, or ``None`` when all rows are independent."""
+    groups = _blocks_for_pool(splitter, spectro, pool)
     if groups is None:
         return None
     return _group_ids_for_pool(pool, groups)
@@ -234,14 +238,14 @@ def _split_pool(splitter: Any, spectro: Any, pool: list[int]) -> list[tuple[Any,
     splitting on a bare index list, which the parity gate verifies.
 
     ``y`` is supplied when the splitter declares it and the dataset has targets.
-    Explicit split-step groups and multimodal cohort groups are aligned to the same pool.
+    Rows of one block (repetition, unit or group) stay on the same side of each split.
     Splitters that require groups refuse requests without a group source.
     """
     from nirs4all.controllers.splitters.split import _needs, get_split_grouping_capability
     from nirs4all.operators.splitters import GroupedSplitterWrapper
 
     split_step = splitter if isinstance(splitter, DagMlSplitStep) else None
-    groups = _explicit_groups_for_pool(splitter, spectro, pool)
+    groups = _blocks_for_pool(splitter, spectro, pool)
     splitter = _splitter_operator(splitter)
     capability = get_split_grouping_capability(splitter)
     if groups is None and capability.group_required:
@@ -365,6 +369,34 @@ def validate_repetition_holdout(spectro: Any, train_ids: list[int] | None) -> No
             raise ValueError(f"Grouping column {name!r} overlaps validation and another declared partition")
 
 
+def warn_groups_shared_with_test(pipeline: Any, spectro: Any, train_ids: list[int] | None) -> None:
+    """Say once what the test score measures when ``group_by`` groups are in both training and test."""
+    from nirs4all.controllers.splitters.split import _freeze_group_value, _normalize_group_alias, compute_effective_groups
+
+    from .steps import _split_pipeline
+
+    _, splitter = _split_pipeline(pipeline)
+    test = {int(sample) for sample in spectro.index_column("sample", {"partition": "test"})}
+    if not test or not isinstance(splitter, DagMlSplitStep) or isinstance(splitter, FoldFileDagMlSplitStep):
+        return
+    columns = _normalize_group_alias(splitter.group_by, splitter.legacy_group)
+    if columns is None:
+        return
+    train = train_ids if train_ids is not None else spectro.index_column("sample", {"partition": "train"})
+    selector = {"sample": [*(int(sample) for sample in train), *sorted(test)]}
+    labels = compute_effective_groups(spectro, columns, ignore_repetition=True, context=selector, include_augmented=False)
+    rows = spectro._indexer.x_indices(selector, include_augmented=False, include_excluded=False).tolist()
+    groups: dict[bool, set[Any]] = {False: set(), True: set()}
+    for row, label in zip(rows, cast(np.ndarray, labels), strict=True):
+        groups[row in test].add(_freeze_group_value(label))
+    if shared := groups[False] & groups[True]:
+        warnings.warn(
+            f"{len(shared)} group(s) of {columns!r} are in both the training and the test partition. The folds keep each group "
+            "together, but the test score measures new samples of known groups, not new groups.",
+            UserWarning, stacklevel=2,
+        )
+
+
 def _repetition_groups_for_pool(spectro: Any, pool: list[int]) -> np.ndarray:
     """Per-row group value for ``pool`` (the repetition column), aligned to ``pool`` order.
 
@@ -388,88 +420,6 @@ def _repetition_groups_for_pool(spectro: Any, pool: list[int]) -> np.ndarray:
     return groups_all[[row_of_sample[sample_int] for sample_int in pool]]
 
 
-def _repetition_refit_order(spectro: Any, pool: list[int]) -> list[int]:
-    """Return legacy's full-train repetition ordering.
-
-    ``SpectroDataset`` refit groups all stored repetitions of one physical
-    sample together, ordering groups by their first stored row and retaining
-    storage order inside each group.  A FoldSet's ``sample_ids`` is the native
-    full-train materialization order; preserving this permutation is essential
-    for deterministic order-sensitive estimators such as random forests.
-    """
-    group_by_sample = _repetition_grain(spectro, pool)
-    first_group_position: dict[str, int] = {}
-    storage_position: dict[int, int] = {}
-    for position, sample_int in enumerate(pool):
-        storage_position[sample_int] = position
-        first_group_position.setdefault(group_by_sample[sample_int], position)
-    return sorted(
-        pool,
-        key=lambda sample_int: (
-            first_group_position[group_by_sample[sample_int]],
-            storage_position[sample_int],
-        ),
-    )
-
-
-def _repetition_grain(spectro: Any, pool: list[int]) -> dict[int, str]:
-    """``{sample_int: group_id}`` for ``pool`` — the ``group_id`` emitted onto the relations.
-
-    The group IDs preserve the declared repetitions; dag-ml-data then
-    refuses any fold that splits a group across train/validation (native group-leakage check).
-    """
-    return _group_ids_for_pool(pool, _repetition_groups_for_pool(spectro, pool))
-
-
-def _build_group_folds(splitter: Any, spectro: Any, pool: list[int]) -> list[tuple[list[int], list[int]]]:
-    """Group-aware folds over ``pool``: all repetitions of a sample land on the SAME fold side.
-
-    Mirrors the legacy :class:`CrossValidatorController` fold construction for a repetition /
-    group-by dataset: resolve the per-row group vector, wrap an index-only splitter with
-    :class:`GroupedSplitterWrapper` (a native group splitter — ``GroupKFold`` etc. — consumes
-    ``groups`` directly), split the REAL X/y (in ``pool`` order, so a distance/supervised
-    splitter still partitions on real data), and map the positional fold indices back to ``pool``
-    sample ints. Each repetition ROW is its own sample int in the resulting folds; because a
-    group is never split, every rep row is validated exactly once → a clean OOF partition that
-    dag-ml-data accepts, with the group constraint enforced by the emitted ``group_id``.
-    """
-    if isinstance(splitter, FrozenDagMlSplitStep):
-        return splitter.materialized_folds(pool, set())
-    if isinstance(splitter, FoldFileDagMlSplitStep):
-        return _fold_file_folds(splitter, spectro, pool, set())
-
-    from nirs4all.controllers.splitters.split import _needs, get_split_grouping_capability
-    from nirs4all.operators.splitters import GroupedSplitterWrapper
-
-    split_step = splitter if isinstance(splitter, DagMlSplitStep) else None
-    groups = _explicit_groups_for_pool(splitter, spectro, pool)
-    if groups is None:
-        groups = _repetition_groups_for_pool(spectro, pool)
-    splitter = _splitter_operator(splitter)
-    features = _pool_features(spectro, pool, split_step)
-    needs_y, _ = _needs(splitter)
-
-    op = splitter
-    capability = get_split_grouping_capability(splitter)
-    if capability.group_handling == "wrapper":
-        op = GroupedSplitterWrapper(
-            splitter=splitter,
-            aggregation=split_step.aggregation if split_step is not None else "mean",
-            y_aggregation=split_step.y_aggregation if split_step is not None else None,
-        )
-
-    kwargs: dict[str, Any] = {"groups": capability.groups_for_split(groups)}
-    if needs_y:
-        targets = _pool_targets(spectro, pool)
-        if targets.size:
-            kwargs["y"] = targets
-
-    return [
-        ([pool[i] for i in train_idx], [pool[i] for i in val_idx])
-        for train_idx, val_idx in op.split(features, **kwargs)
-    ]
-
-
 class FoldLocalFolds(list[tuple[list[int], list[int]]]):
     """Folds whose train lists already carry a fold-local exclusion.
 
@@ -490,6 +440,45 @@ def fold_population(folds: list[tuple[list[int], list[int]]]) -> set[int]:
         seen.update(training)
         seen.update(validation)
     return seen
+
+
+class FoldDraws:
+    """Folds drawn during one campaign: an equal splitter on equal rows is drawn once, seeded or not."""
+
+    def __init__(self) -> None:
+        self._drawn: dict[tuple[str, tuple[int, ...]], list[tuple[list[int], list[int]]]] = {}
+
+    def folds(self, splitter: Any, spectro: Any, pool: list[int], excluded: Any) -> list[tuple[list[int], list[int]]]:
+        """Return the drawn folds, with ``excluded`` rows removed from the training sides."""
+        if isinstance(splitter, FrozenDagMlSplitStep):
+            return _build_folds(splitter, spectro, pool, excluded)
+        key = _splitter_key(splitter), tuple(pool)
+        if key not in self._drawn:
+            self._drawn[key] = _build_folds(splitter, spectro, pool, set())
+        folds = [(list(train), list(validation)) for train, validation in self._drawn[key]]
+        from .exclude import FoldLocalExclusion
+
+        if isinstance(excluded, FoldLocalExclusion):
+            return excluded.apply(spectro, folds)
+        return [([row for row in train if row not in excluded], validation) for train, validation in folds]
+
+
+def _splitter_key(splitter: Any) -> str:
+    """Describe a splitter by its settings. Preprocessing counts only when the splitter reads the spectra."""
+    from nirs4all.pipeline.config.component_serialization import serialize_component
+
+    step = splitter if isinstance(splitter, DagMlSplitStep) else DagMlSplitStep(splitter=splitter)
+    settings = {field.name: getattr(step, field.name) for field in fields(step)}
+    if not _uses_split_features(step):
+        del settings["distance_prefix"]
+    return json.dumps({name: serialize_component(value) for name, value in settings.items()}, sort_keys=True, default=lambda value: type(value).__name__)
+
+
+def plan_folds(
+    splitter: Any, spectro: Any, pool: list[int], excluded: Any = frozenset(),
+) -> tuple[list[tuple[list[int], list[int]]], dict[int, str] | None]:
+    """Return the folds of ``pool`` and the block of each row. No fold separates a block."""
+    return _build_folds(splitter, spectro, pool, excluded), _split_group_grain(splitter, spectro, pool)
 
 
 def _build_folds(splitter: Any, spectro: Any, pool: list[int], excluded: set[int]) -> list[tuple[list[int], list[int]]]:

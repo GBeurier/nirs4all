@@ -253,34 +253,53 @@ def attach_host_finetune_splitter(pipeline: list[Any]) -> list[Any]:
                 prefix = _unwrap_preprocessing_steps(_strip_chart_steps(list(distance_prefix)))
                 context["distance_prefix_json"] = json.dumps(serialize_component(prefix))
             result.append({**step, "finetune_params": {**config, "__dagml_inner_splitter": context}})
+        elif isinstance(config, dict) and is_host_finetune(config) and (split_options.get("group_by") or split_options.get("legacy_group")):
+            # One holdout replaces the folds, but it still may not separate the declared groups.
+            result.append({**step, "finetune_params": {**config, "__dagml_inner_splitter": {**context, "single_holdout": True}}})
         else:
             result.append(step)
     return result
 
 
+def _holdout_splitter(engine: str, seed: int) -> Any:
+    """The historical search without a splitter holds out 20 % of the training rows once."""
+    from sklearn.model_selection import ShuffleSplit
+
+    return ShuffleSplit(1, test_size=0.2, random_state=42 if engine == "n4m" else seed)
+
+
 def scoped_inner_cv(config: dict[str, Any], resolver: Any, train_ids: list[str]) -> dict[str, Any] | None:
-    """Materialize the configured inner CV using only native outer-train rows."""
-    context = config.get("__dagml_inner_splitter")
-    if context is None:
-        return None
+    """Split the native outer-training rows for tuning, without separating related rows.
+
+    Return ``None`` when no splitter is configured and all rows are independent.
+    """
     from nirs4all.pipeline.config.component_serialization import deserialize_component
 
-    from .folds import _build_folds, _split_group_grain
+    from .folds import plan_folds
     from .steps import DagMlSplitStep
 
-    splitter = deserialize_component(json.loads(context["operator_json"]))
-    if context["options"]:
-        prefix = deserialize_component(json.loads(context["distance_prefix_json"])) if "distance_prefix_json" in context else ()
-        splitter = DagMlSplitStep(splitter=splitter, distance_prefix=tuple(prefix), **context["options"])
     pool = [resolver._identity.to_int(sample) for sample in train_ids]  # noqa: SLF001
     dataset = resolver._dataset  # noqa: SLF001
-    folds = _build_folds(splitter, dataset, pool, set())
+    context = config.get("__dagml_inner_splitter")
+    holdout = context is None or context.get("single_holdout", False)
+    if holdout:
+        params = validate_host_finetune(config, internal=True)
+        splitter = _holdout_splitter(params["engine"], params.get("seed", 0 if params["engine"] == "n4m" else 42))
+        if context is not None:
+            splitter = DagMlSplitStep(splitter=splitter, **{**context["options"], "group_required": None})
+    else:
+        splitter = deserialize_component(json.loads(context["operator_json"]))
+        if context["options"]:
+            prefix = deserialize_component(json.loads(context["distance_prefix_json"])) if "distance_prefix_json" in context else ()
+            splitter = DagMlSplitStep(splitter=splitter, distance_prefix=tuple(prefix), **context["options"])
+    folds, groups = plan_folds(splitter, dataset, pool)
+    if holdout and groups is None:
+        return None
     positions = {sample: index for index, sample in enumerate(pool)}
-    groups = _split_group_grain(splitter, dataset, pool)
     return {
         "folds": [([positions[sample] for sample in train], [positions[sample] for sample in val]) for train, val in folds],
         "group_by_sample": {positions[sample]: group for sample, group in groups.items()} if groups is not None else None,
-        "splitter": context,
+        "splitter": None if holdout else context,
         "source_fold_rows": [{"train": [train_ids[positions[sample]] for sample in train],
                               "validation": [train_ids[positions[sample]] for sample in val]} for train, val in folds],
     }
@@ -303,7 +322,6 @@ def run_scoped_finetune(
     """
     import dag_ml
     from sklearn.base import clone
-    from sklearn.model_selection import ShuffleSplit
 
     from nirs4all.data.dataset import SpectroDataset
     from nirs4all.pipeline.dagml_bridge import _canonical_branch_step, controller_manifests, pipeline_to_dsl
@@ -336,8 +354,7 @@ def run_scoped_finetune(
             raise ValueError("Local HPO scoped dataset must contain only the native task's training rows")
     identity = mint_identity(dataset)
     pool = dataset.index_column("sample", {"partition": "train"})
-    # Historical single search uses a deterministic 80/20 training-only holdout.
-    splitter = ShuffleSplit(1, test_size=0.2, random_state=42 if engine == "n4m" else seed)
+    splitter = _holdout_splitter(engine, seed)
     folds = inner_cv["folds"] if inner_cv is not None else [(train.tolist(), val.tolist()) for train, val in splitter.split(np.arange(len(y)), y)]
     pipeline = [*upstream]
     pipeline.extend({"y_processing": clone(step)} for step in target_steps)
@@ -357,7 +374,7 @@ def run_scoped_finetune(
         from .cli_runner import data_bindings_for_nodes
         from .run_paths import _stacking_inner_cv
 
-        if inner_cv is None:
+        if inner_cv is None or inner_cv["splitter"] is None:
             raise ValueError("MetaModel tuning requires a splitter for whole-stack CV")
         groups = inner_cv["group_by_sample"]
         target = stack_steps[-1]["id"]
