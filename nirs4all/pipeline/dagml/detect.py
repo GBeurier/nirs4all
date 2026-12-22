@@ -1148,7 +1148,8 @@ def _detect_checkpoint_before_duplication_branch(pipeline: list[Any]) -> tuple[l
     if len(prefix) == 2 and _is_split_step(prefix[0]) and isinstance(prefix[1], dict) and _model_step_is_plain_estimator(prefix[1]):
         first = prefix[1]
     elif set(last) - {"model", "name"} or any(
-        not _is_split_step(step) and not (hasattr(step, "transform") and not hasattr(step, "predict")) for step in prefix
+        not _is_split_step(step) and not (hasattr(step, "transform") and not hasattr(step, "predict"))
+        and not (isinstance(step, dict) and set(step) == {"y_processing"}) for step in prefix
     ):
         return None
     branches = _duplication_branch_bodies(branch_step, minimum=1)

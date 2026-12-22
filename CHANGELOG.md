@@ -186,6 +186,7 @@ SDK 1.10.0 refused these recipes before the first fit.
   `{"predictions": [0, 2]}`, and a merge that reads one branch only.
 - Preprocessing or `y_processing` before the branches of a feature merge, and
   preprocessing between the merge and the model.
+- `y_processing` before branches that share a later model.
 - Several models after a merge. Each one is trained and scored on the same
   folds.
 
