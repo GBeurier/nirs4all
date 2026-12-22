@@ -85,6 +85,33 @@ def test_auto_shap_on_spectral_axis_avoids_kernel_regression_and_keeps_additivit
     np.testing.assert_allclose(explained.values.sum(axis=1) + explained.base_value, predictor.predict(X[[2, 8]]), atol=1e-5)
 
 
+@pytest.mark.parametrize("backend", ["shap", "methods"])
+@pytest.mark.parametrize("labels", [[0, 1, 2], [10, 20, 40], ["barley", "oat", "wheat"]], ids=["consecutive", "numbers", "text"])
+def test_classifier_shap_sums_to_the_probability_of_the_selected_class(labels, backend, tmp_path):
+    """Compared with a scikit-learn classifier fitted without the package."""
+    rng = np.random.default_rng(61)
+    codes = np.arange(36) % 3
+    X = (np.eye(3, 4)[codes] * 2 + rng.normal(size=(36, 4))).astype(np.float32)
+    y = np.array(labels)[codes]
+    if backend == "methods":
+        pytest.importorskip("n4m.explain")
+    reference = LogisticRegression().fit(X, y)
+    archive, _ = _capture_archive(tmp_path, [LogisticRegression()], X, y)
+    options = {"verbose": 0, "plots_visible": False, "visualizations": [], "explainer_backend": backend,
+               "explainer_type": "kernel" if backend == "shap" else "permutation"}
+    for index, label in enumerate(reference.classes_):
+        explained = explain(archive, X[:6], n_samples=20, output_index=index, **options)
+        np.testing.assert_allclose(explained.values.sum(axis=1) + explained.base_value,
+                                   reference.predict_proba(X[:6])[:, index], atol=1e-5)
+        output = explained.to_explanation_v1()["output"]
+        assert output["space"] == "class_probability"
+        assert output["label"] == (label if isinstance(labels[0], str) else output["label"])
+        if not isinstance(labels[0], str):
+            assert float(output["label"]) == label
+    with pytest.raises(ValueError, match="output_index"):
+        explain(archive, X[:6], n_samples=20, output_index=3, **options)
+
+
 @pytest.mark.parametrize("kind", ["regression", "multi_target", "classification"])
 def test_captured_shap_additivity_and_no_predictor_fit(kind, tmp_path, monkeypatch):
     import nirs4all

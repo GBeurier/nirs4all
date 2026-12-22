@@ -124,6 +124,7 @@ def explain(
             - max_display: Max features to show in plots
             - sample_indices: Rows of ``data`` to explain (default all)
             - output_index: Explained target or class-probability column
+              (classes in the order of their sorted labels)
             - explainer_backend: ``"shap"`` (default, the ``shap`` package)
               or ``"methods"`` (nirs4all-methods kernels; general lane only).
               With ``"methods"``, ``explainer_type`` accepts ``"auto"``,

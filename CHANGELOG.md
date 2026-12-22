@@ -365,6 +365,16 @@ SDK 1.10.0 refused these recipes before the first fit.
   followed by a classifier, without a splitter, now also store the class
   probabilities. A bin without any training sample has the probability zero.
 
+### Classifiers and networks
+
+- **Run SHAP again for a classifier whose labels are not 0, 1, 2, ... or are bins.** With
+  labels 10, 20 and 40, SDK 1.10.0 explained the label number of the predicted
+  class: the values and the base summed to a number from 10 to 40. It refused
+  `output_index` 1 and 2, and text labels failed. The values now sum to the
+  probability of the class that you select, in the order of the sorted labels.
+  This applies to both explainer backends. Labels 0, 1, 2, ... and regressors
+  keep their values.
+
 ### Workspaces
 
 - **`nirs4all.run` writes a Core project. SDK 1.11 does not open the

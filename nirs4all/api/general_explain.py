@@ -36,6 +36,15 @@ class _CapturedPredictor:
         return matrix[:, self.output_index]
 
 
+def _public_class_labels(classes: Any, inverses: Sequence[Any]) -> list[str]:
+    """Name the probability columns of a fitted classifier with the labels of the user."""
+    labels = np.asarray(classes).reshape(-1, 1)
+    for inverse in inverses:
+        if inverse is not None:
+            labels = np.asarray(inverse.inverse_transform(labels)).reshape(-1, 1)
+    return [str(label) for label in labels[:, 0].tolist()]
+
+
 def _is_affine_transform(operator: Any) -> bool:
     from sklearn.decomposition import PCA
     from sklearn.preprocessing import MaxAbsScaler, MinMaxScaler, RobustScaler, StandardScaler
@@ -256,11 +265,12 @@ def explain_general(
     axis = recorded_axis(dataset, X.shape[1]) if relation is None else feature_index_axis(X.shape[1])
     captured = loaded["artifact"]["estimator"]
     # General exports retain the complete X-chain and optional target inverse.
-    # Classification probabilities are read from that fitted X-chain only when
-    # no target inverse changes its meaning; no class is trained or inferred here.
+    # A target inverse decodes labels. It names the probability columns of a
+    # classifier and never applies to the probabilities.
     estimator = getattr(captured, "estimator", captured)
     target_inverse = loaded["artifact"].get("y_transform")
-    probabilities = callable(getattr(estimator, "predict_proba", None)) and getattr(captured, "y_transform", None) is None and target_inverse is None
+    classes = getattr(estimator, "classes_", None)
+    probabilities = callable(getattr(estimator, "predict_proba", None)) and not isinstance(classes, list)
 
     def function(values: Any) -> Any:
         if probabilities:
@@ -273,9 +283,11 @@ def explain_general(
 
     predictor = _CapturedPredictor(function, output_index)
     predictor.predict(X[:1])  # Validate output selection before lengthy SHAP work.
-    classes = getattr(estimator, "classes_", None) if probabilities else None
-    output_label = str(classes[output_index]) if classes is not None and output_index < len(classes) else None
+    output_label = None
+    if probabilities and classes is not None and output_index < len(classes):
+        output_label = _public_class_labels(classes, [getattr(captured, "y_transform", None), target_inverse])[output_index]
     unit = "class probability" if probabilities else "original target"
+    output_text = f"{unit} output {output_index}" + (f" (class {output_label})" if output_label is not None else "")
     level = relation.explanation_level if relation is not None else "raw_observation"
     lineage = relation.feature_lineage if relation is not None else {feature: {"representation": "raw_input"} for feature in names}
 
@@ -302,7 +314,7 @@ def explain_general(
                                         "member_lineage": [lineage[feature] for feature in explained_names[group["feature_start"]:group["feature_end"]]]}
                        for group in envelope["groups"]}
         summary = (f"{actual_explainer} attributions from {engine['name']} {engine['version']} for captured REFIT predictor, {computed.attribution_space} space, "
-                   f"{level} features, {unit} output {output_index}; {len(values)} rows, {len(result_names)} groups. No training performed.")
+                   f"{level} features, {output_text}; {len(values)} rows, {len(result_names)} groups. No training performed.")
     else:
         import shap
 
@@ -354,7 +366,7 @@ def explain_general(
                           "background_selection": "seeded_without_replacement", "seed": LINEAR_BACKGROUND_SEED if actual_explainer == "LinearExplainer" else 42}),
                       "explainer": actual_explainer, "model_output_index": output_index, "grouping": "per_feature"},
         )
-        summary = f"SHAP for captured REFIT predictor, {level} input columns, {unit} output {output_index}; {len(values)} rows. No training performed."
+        summary = f"SHAP for captured REFIT predictor, {level} input columns, {output_text}; {len(values)} rows. No training performed."
     if relation is not None and relation.lineage_warning:
         summary += " " + relation.lineage_warning
     lineage = {feature: {**entry, "output_index": output_index, "output_space": unit} for feature, entry in lineage.items()}

@@ -213,7 +213,7 @@ def _affine_inverse(inverse: Any) -> tuple[np.ndarray, np.ndarray] | None:
     return None
 
 
-def _decompose(captured: Any, target_inverse: Any) -> _CaptureParts:
+def _decompose(captured: Any, target_inverse: Any, *, probabilities: bool = False) -> _CaptureParts:
     from sklearn.pipeline import Pipeline
 
     from .result import _DagmlExportedModel
@@ -230,6 +230,8 @@ def _decompose(captured: Any, target_inverse: Any) -> _CaptureParts:
             inverses.append(captured.y_transform)
     if target_inverse is not None:
         inverses.append(target_inverse)
+    if probabilities:
+        inverses = []  # A target inverse decodes labels, not class probabilities.
     affine = [_affine_inverse(inverse) for inverse in inverses]
     affine_inverses = None if any(item is None for item in affine) else tuple(item for item in affine if item is not None)
     if isinstance(inner, Pipeline):
@@ -352,7 +354,7 @@ def explain_with_methods(
     X = np.asarray(X, dtype=np.float64)
     raw_rows = X[np.asarray(rows, dtype=np.int64)]
     background_index = np.sort(np.random.default_rng(settings.seed).choice(len(X), size=min(background_samples, len(X)), replace=False))
-    parts = _decompose(captured, target_inverse)
+    parts = _decompose(captured, target_inverse, probabilities=probabilities)
 
     def raw_output(values: np.ndarray) -> np.ndarray:
         return np.asarray(function(values), dtype=np.float64).reshape(len(values), -1)

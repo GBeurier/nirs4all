@@ -391,6 +391,9 @@ the attribution array), while `ExplainResult` keeps the selected `output_index`.
 The `shap` backend explains only the selected column, so its envelope holds one
 output (`output.index` 0) and records the model column as
 `settings.model_output_index`.
+For a classifier with `predict_proba`, `output_index` selects a class in the
+order of the sorted labels: with classes 10, 20 and 40, `output_index=1`
+explains the probability of class 20.
 
 ### Performance notes
 
