@@ -2273,7 +2273,7 @@ def _run_separation_branch(pipeline: list[Any], branch_step: dict[str, Any], bra
 
 def _predictable_test_rows(spectro: Any, key: str, group_of: dict[int, str], fitted: Iterable[int], folds: list[tuple[list[int], list[int]]]) -> list[int]:
     """Return the test rows of the groups that have a model. Warn about the rows that no model predicts."""
-    unscored = set()
+    unscored: set[int] = set()
     for train, validation in folds:
         trained = {group_of[int(sample)] for sample in train}
         unscored.update(row for row in validation if group_of[int(row)] not in trained)
@@ -2300,12 +2300,12 @@ def _join_groups(predictions: Predictions, variant_id: Any) -> Predictions:
             groups.setdefault(row["branch_name"], {})[str(row["fold_id"]), row["partition"]] = row
     averaged = any(("avg", "val") in rows for rows in groups.values())
     blocks: dict[tuple[str, str], list[dict[str, Any]]] = {}
-    for rows in groups.values():
-        folds = {fold for fold, partition in rows if partition == "val"}
+    for group_rows in groups.values():
+        folds = {fold for fold, partition in group_rows if partition == "val"}
         if averaged and len(folds) == 1:
             # A group that a single fold validates has no average row. That fold is its average.
-            rows = {**rows, **{("avg", partition): row for (fold, partition), row in rows.items() if fold in folds}}
-        for block, row in rows.items():
+            group_rows = {**group_rows, **{("avg", partition): row for (fold, partition), row in group_rows.items() if fold in folds}}
+        for block, row in group_rows.items():
             blocks.setdefault(block, []).append(row)
     arrays: dict[tuple[str, str], dict[str, Any]] = {}
     scores: dict[tuple[str, str], dict[str, float]] = {}
@@ -2314,7 +2314,7 @@ def _join_groups(predictions: Predictions, variant_id: Any) -> Predictions:
         order = np.argsort(np.concatenate([row["sample_indices"] for row in rows]))
         joined = {name: np.concatenate([np.asarray(row[name]) for row in rows])[order] for name in ("sample_indices", "y_true", "y_pred")}
         labels = [prediction_classes(row) for row in rows]
-        if labels[0] is not None and all(row.get("y_proba") is not None and np.array_equal(label, labels[0]) for row, label in zip(rows, labels, strict=True)):
+        if labels[0] is not None and all(row.get("y_proba") is not None and np.array_equal(np.asarray(label), np.asarray(labels[0])) for row, label in zip(rows, labels, strict=True)):
             joined["y_proba"] = np.concatenate([np.asarray(row["y_proba"]) for row in rows])[order]
         arrays[block] = joined
         names = [name for name in rows[0]["scores"][partition] if all(name in row["scores"][partition] for row in rows)]
@@ -2329,12 +2329,12 @@ def _join_groups(predictions: Predictions, variant_id: Any) -> Predictions:
         sources = {"train": (fold, "train"), "val": (selection if fold == "final" else fold, "val"), "test": (fold, "test")}
         block_scores = {part: scores[source] for part, source in sources.items() if source in scores}
         projection = first["result_metadata"]["dagml_projection"]
+        values_of: dict[str, Any] = {f"{part}_score": values.get(first["metric"]) for part, values in block_scores.items()}
+        values_of |= {name: joined[name] for name in ("y_true", "y_pred", "y_proba") if name in joined}
         result.add_prediction(
             **{name: first[name] for name in ("dataset_name", "config_name", "model_name", "metric", "task_type", "refit_context")},
             fold_id=fold, partition=partition, scores=block_scores,
-            **{f"{part}_score": values.get(first["metric"]) for part, values in block_scores.items()},
-            sample_indices=joined["sample_indices"].tolist(), n_samples=len(joined["sample_indices"]),
-            **{name: joined[name] for name in ("y_true", "y_pred", "y_proba") if name in joined},
+            sample_indices=joined["sample_indices"].tolist(), n_samples=len(joined["sample_indices"]), **values_of,
             result_metadata={"dagml_projection": {**{name: projection[name] for name in ("schema", "config_name", "variant_id", "role")},
                                                   "groups": [row["branch_name"] for row in rows]}},
         )

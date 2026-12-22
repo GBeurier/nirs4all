@@ -120,8 +120,8 @@ def query(store: WorkspaceStore, sql: str) -> pl.DataFrame:
         cursor = database.execute(sql)
         if cursor.description is None:
             return pl.DataFrame()
-        names = [column[0] for column in cursor.description]
-        return pl.DataFrame([dict(zip(names, row, strict=True)) for row in cursor.fetchall()], infer_schema_length=None)
+        selected = [column[0] for column in cursor.description]
+        return pl.DataFrame([dict(zip(selected, row, strict=True)) for row in cursor.fetchall()], infer_schema_length=None)
 
 
 def stats(store: WorkspaceStore) -> dict[str, Any]:

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import warnings
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 from uuid import uuid4
 
 from nirs4all.api.result import RunResult
@@ -192,7 +192,7 @@ class DagMLBatchResult(RunResult):
         # runs. Without CV, picking between them would rank on test aliases.
         if len(self.runs) > 1 and any(map(_is_unsplit, self.runs)):
             self._validate_cv_target_contexts()
-            ranked = self._refit_predictions().top(n=1, score_scope="refit")
+            ranked = cast(list[dict[str, Any]], self._refit_predictions().top(n=1, score_scope="refit"))
             return ranked[0] if ranked and ranked[0].get("refit_context") != "full_train" else {}
         return super().best_final
 

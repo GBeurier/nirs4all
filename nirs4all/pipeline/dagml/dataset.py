@@ -67,11 +67,11 @@ def _materialize_dataset(dataset: Any) -> Any:
                 features = np.asarray(features)
             wrapped = _wrap_in_memory_arrays((features, np.asarray(dataset["y"])) if "y" in dataset else features)
             if supplied_metadata:
-                columns = [str(key) for key in supplied_metadata]
+                names = [str(key) for key in supplied_metadata]
                 values = [np.asarray(value).reshape(-1) for value in supplied_metadata.values()]
                 if any(len(value) != wrapped.num_samples for value in values):
                     raise ValueError("dataset metadata columns must match X row count")
-                wrapped.add_metadata(pl.DataFrame(dict(zip(columns, values, strict=True))))
+                wrapped.add_metadata(pl.DataFrame(dict(zip(names, values, strict=True))))
             return wrapped
         # The public array mapping uses X/y; the file/config loader uses
         # partition-prefixed keys. In particular an unnormalized lowercase y

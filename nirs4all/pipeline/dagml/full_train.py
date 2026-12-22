@@ -11,7 +11,7 @@ from __future__ import annotations
 import importlib
 import json
 import warnings
-from typing import Any
+from typing import Any, cast
 
 import numpy as np
 
@@ -613,7 +613,8 @@ def _project_full_train(
                 ordered_ids = [identity.to_wire(sample) for sample in expected_partitions[native_partition]]
                 block, target = _ordered_concat_block(block, target, ordered_ids)
             elif native_partition == "test":
-                block, target = _in_dataset_order(block, target, identity.to_int)
+                block, ordered = _in_dataset_order(block, target, identity.to_int)
+                target = cast(dict[str, Any], ordered)
             ids = block["sample_ids"]
             target_ids = [unit["id"] for unit in target["unit_ids"]]
             if ids != target_ids:

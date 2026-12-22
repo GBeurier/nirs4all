@@ -11,7 +11,7 @@ from __future__ import annotations
 import math
 import warnings
 from collections.abc import Mapping, Sequence
-from typing import Any
+from typing import Any, cast
 
 import numpy as np
 
@@ -74,7 +74,7 @@ def _winner_score(y_true: Any | None, y_pred: Any, metric: str, given: float) ->
     if y_true is None:
         return given
     try:
-        computed = float(evaluate_metric(y_true, y_pred, metric))
+        computed = float(cast(float, evaluate_metric(y_true, y_pred, metric)))
     except ValueError as exc:
         warnings.warn(f"The winner score {given:g} is reported as given: {exc}", UserWarning, stacklevel=4)
         return given
