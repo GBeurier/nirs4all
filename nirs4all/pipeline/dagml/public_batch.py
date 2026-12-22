@@ -236,6 +236,8 @@ def run_dagml_public(pipeline: Any, dataset: Any, *, _model_steps: tuple[int, ..
         from .sequential_models import sequential_model_checkpoints, share_model_folds
 
         runtime = deserialize_component(_normalize_public_pipeline_input(single_pipeline))
+        if isinstance(runtime, list) and not runtime:
+            raise ValueError("The pipeline is empty. Add at least a model step, for example {\"model\": Ridge()}.")
         outputs = independent_outputs(runtime)
         if outputs:
             return run_outputs(outputs, single_dataset, child_options)

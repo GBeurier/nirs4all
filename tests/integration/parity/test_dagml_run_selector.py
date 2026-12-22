@@ -13,6 +13,7 @@ from pathlib import Path
 
 import pytest
 from sklearn.cross_decomposition import PLSRegression
+from sklearn.linear_model import Ridge
 from sklearn.model_selection import KFold
 
 import nirs4all
@@ -88,7 +89,7 @@ def test_default_general_run_dispatches_to_dagml(monkeypatch: pytest.MonkeyPatch
     monkeypatch.setattr(native_module, "run_native_methods_archive", lambda *_args, **_kwargs: pytest.fail("general request selected Archive V2"))
     monkeypatch.setattr(run_backend, "run_via_dagml", lambda *_args, **_kwargs: sentinel)
     monkeypatch.delenv("N4A_ENGINE", raising=False)
-    assert nirs4all.run([], {}) is sentinel
+    assert nirs4all.run([Ridge()], {}) is sentinel
 
 
 def test_default_general_dataset_selects_dagml_without_legacy(monkeypatch: pytest.MonkeyPatch) -> None:
