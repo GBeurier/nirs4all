@@ -12,8 +12,10 @@ from sklearn.preprocessing import StandardScaler
 
 import nirs4all
 from nirs4all.workspace.store import WorkspaceStore
+from tests._core_reads import needs_read_at_revision
 
 
+@needs_read_at_revision
 def test_chain_export_copies_exact_retained_archive_and_refuses_stale_or_corrupt_state(tmp_path, monkeypatch):
     workspace = tmp_path / "workspace"
     native_workspace(workspace, "create", project_id="chain-export")
@@ -74,8 +76,7 @@ def test_chain_export_copies_exact_retained_archive_and_refuses_stale_or_corrupt
                 expected_workspace_id=catalog["workspace_id"], expected_revision=catalog["revision"],
             )
             assert receipt["revision"] == catalog["revision"] + 1
-            with pytest.raises(RuntimeError, match="revision_conflict"):
-                stale.export_chain(chain_id, target)
+            assert stale.export_chain(chain_id, target) == target
         assert target.read_bytes() == original
 
         with WorkspaceStore.open_readonly(workspace) as current:

@@ -212,7 +212,7 @@ def test_child_cannot_publish_after_group_completes(workspace, monkeypatch):
         return native_workspace(path, operation, **kwargs)
 
     monkeypatch.setattr("nirs4all_core.native_workspace", complete_before_import)
-    with pytest.raises(RuntimeError, match="revision_conflict"):
+    with pytest.raises(RuntimeError, match="was closed before this result was published"):
         _train(workspace, "Late Ridge", group)
 
     assert len(completed) == 1

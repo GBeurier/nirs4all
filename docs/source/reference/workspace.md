@@ -7,10 +7,15 @@ or appends to an existing project. To initialize one explicitly, use
 project_id=...)`.
 
 Use the workspace ID, revision and run ID together when reading a
-specific snapshot. Opening a Core or SDK read-only handle pins the
-workspace identity and revision. A competing commit makes the handle
-stale. Close it and open a fresh handle to see later runs. Use Core's
-`backup` operation to take a consistent directory snapshot.
+specific snapshot. A Core or SDK read-only handle reads the revision that
+was current when it was opened. Other processes can write at the same time.
+Open a fresh handle to see their runs. Reads fail with `revision_conflict`
+only after a run has been removed. Use Core's `backup` operation to take a
+consistent directory snapshot.
+
+Several processes can train in one workspace at the same time. Each run is
+stored after the last commit of the others. Create the workspace first, or
+let the first run create it.
 
 Previous SDK SQLite, DuckDB and filesystem workspace formats require the
 software that wrote them. The current SDK provides no conversion. Keep old
@@ -59,9 +64,11 @@ Core build that accepts `workspace_id` on `import_training`. Core verifies
 the original project identity on the same catalog connection used for
 publication. A different project gives `workspace_identity_mismatch` even
 at the same revision. Keep the directory and measured files stable during
-the operation. Core checks the original revision in the write transaction. A competing
-commit causes `revision_conflict`. Inspect the catalog before retrying.
-The exception retains the completed result for explicit export.
+the operation. A commit by another process during the training does not
+stop the publication. If other writers commit at each of 50 attempts, the
+run fails with `revision_conflict` and stores nothing. A run in a group
+also fails when the group was closed during the training. In all these
+cases the exception keeps the completed result, which you can export.
 
 To check the recorded files on a trusted host, supply the same component
 IDs and their local paths. The inventory includes Python, the Core and SDK

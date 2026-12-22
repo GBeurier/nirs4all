@@ -76,7 +76,7 @@ def _measure_runtime(path: Path, *, classification: bool) -> dict[str, Any]:
 
 def publish_native_workspace_result(path: Path, measured: dict[str, Any], result: MethodsMultimodalRunResult) -> None:
     """Let Core validate the signed request and linked DAG roots in one append."""
-    from nirs4all_core import native_workspace
+    from nirs4all.workspace._project import publish_at_current_revision
 
     from .cancellation import check_cancellation
     from .methods_classification import PROFILE as CLASSIFICATION_PROFILE
@@ -100,9 +100,9 @@ def publish_native_workspace_result(path: Path, measured: dict[str, Any], result
             current = _measure_runtime(path, classification=result.native_profile == CLASSIFICATION_PROFILE)
             if current["result"] != inventory:
                 raise RuntimeError("inventory_changed: the measured runtime changed during training")
-            # Core checks both preconditions on the same catalog connection.
-            receipt = native_workspace(
-                path, "import_training", workspace_id=measured["workspace_id"], expected_revision=measured["revision"],
+            # Core checks the workspace and the revision on the same catalog connection.
+            receipt = publish_at_current_revision(
+                path, "import_training", expected_workspace_id=measured["workspace_id"], workspace_id=measured["workspace_id"],
                 training_request=str(request_path),
                 outcome=str(outcome_path), package=str(package_path), requirements=requirements, inventories=[inventory],
             )

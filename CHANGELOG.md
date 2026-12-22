@@ -177,6 +177,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The `n4a.py` script export format is removed. `export` refuses other formats
   with a message that names `.n4a`.
 - Runs without a splitter now report `n_features`.
+- Several processes can train in one workspace at the same time, and every
+  run is stored. A reader keeps the revision that it opened while another
+  process writes.
 - See the [migration guide](docs/source/migration/python_1_11.md) for the
   removed store methods and their replacements.
 

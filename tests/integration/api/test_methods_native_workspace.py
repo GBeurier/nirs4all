@@ -146,7 +146,28 @@ def test_native_project_rejects_unsupported_projection_before_fit(tmp_path: Path
     assert not (project / "native_results").exists()
 
 
-@pytest.mark.parametrize("conflict", ["revision_conflict", "workspace_identity_mismatch", "inventory_changed"])
+def test_a_commit_during_training_does_not_lose_the_result(tmp_path: Path) -> None:
+    project = tmp_path / "project"
+    native_workspace(project, "create", project_id="trial")
+    execute = dag_ml.execute_training
+
+    def concurrent_write(*args: Any, **kwargs: Any) -> Any:
+        native_workspace(project, "register", artifact_id="external", controller="external",
+                         requirements=[{"runtime": "python", "node": "other", "lock_sha256": "1" * 64}])
+        return execute(*args, **kwargs)
+
+    pipeline = example.make_pipeline(backend="methods")
+    pipeline[-1].pop("_grid_")
+    with patch.object(dag_ml, "execute_training", side_effect=concurrent_write) as trained:
+        result = nirs4all.run(pipeline, example.make_cohort(), engine="dag-ml", workspace_path=project, verbose=0)
+    trained.assert_called_once()
+    catalog = native_workspace(project, "list", read_only=True)
+    assert catalog["revision"] == 2
+    (dataset,) = result.per_dataset.values()
+    assert [run["run_id"] for run in catalog["result"]["runs"]] == [dataset["run_id"]]
+
+
+@pytest.mark.parametrize("conflict", ["workspace_identity_mismatch", "inventory_changed"])
 def test_publication_conflict_retains_the_completed_result(tmp_path: Path, conflict: str, monkeypatch: pytest.MonkeyPatch) -> None:
     project = tmp_path / "project"
     original = native_workspace(project, "create", project_id="trial")
@@ -159,10 +180,7 @@ def test_publication_conflict_retains_the_completed_result(tmp_path: Path, confl
 
     def concurrent_write(*args: Any, **kwargs: Any) -> Any:
         training = execute(*args, **kwargs)
-        if conflict == "revision_conflict":
-            native_workspace(project, "register", artifact_id="external", controller="external",
-                             requirements=[{"runtime": "python", "node": "other", "lock_sha256": "1" * 64}])
-        elif conflict == "workspace_identity_mismatch":
+        if conflict == "workspace_identity_mismatch":
             project.rename(tmp_path / "original")
             replacement = native_workspace(project, "create", project_id="trial")
             assert original["workspace_id"] != replacement["workspace_id"]
@@ -177,7 +195,7 @@ def test_publication_conflict_retains_the_completed_result(tmp_path: Path, confl
         nirs4all.run(pipeline, example.make_cohort(), engine="dag-ml", workspace_path=project, verbose=0)
     trained.assert_called_once()
     catalog = native_workspace(project, "list", read_only=True)
-    assert catalog["revision"] == (1 if conflict == "revision_conflict" else 0)
+    assert catalog["revision"] == 0
     assert not catalog["result"]["runs"]
     with patch.object(dag_ml, "execute_training", side_effect=AssertionError("unexpected training")):
         result = error.value.result

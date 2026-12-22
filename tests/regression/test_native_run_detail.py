@@ -14,6 +14,7 @@ from sklearn.model_selection import KFold
 
 import nirs4all
 from nirs4all.pipeline.storage import WorkspaceStore, studio_run_detail_http_inputs_v1
+from tests._core_reads import needs_read_at_revision
 
 
 @pytest.fixture(scope="module")
@@ -199,7 +200,8 @@ def test_native_run_detail_refuses_wrong_identity_and_corrupted_record(published
     assert _snapshot(corrupt) == before
 
 
-def test_native_run_detail_http_inputs_refuse_commit_between_detail_and_runtime(published_group, tmp_path, monkeypatch):
+@needs_read_at_revision
+def test_native_run_detail_http_inputs_keep_one_revision_during_a_commit(published_group, tmp_path, monkeypatch):
     source, group_id, children = published_group
     workspace = tmp_path / "concurrent"
     native_workspace(source, "backup", read_only=True, destination=str(workspace), **_pin(source))
@@ -216,8 +218,8 @@ def test_native_run_detail_http_inputs_refuse_commit_between_detail_and_runtime(
 
     with monkeypatch.context() as hook:
         hook.setattr(WorkspaceStore, "run_detail", read_then_complete)
-        with pytest.raises(RuntimeError, match="revision_conflict"):
-            studio_run_detail_http_inputs_v1(workspace, group_id, **old_pin)
+        during = studio_run_detail_http_inputs_v1(workspace, group_id, **old_pin)
+    assert during["run_detail"]["status"] == "running" and during["run_detail"]["completed_at"] is None
     assert read_status == ["running"]
 
     new_pin = _pin(workspace)

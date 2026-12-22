@@ -35,7 +35,7 @@ from nirs4all.pipeline.dagml.conformal_contracts import (
 )
 from nirs4all.pipeline.dagml.training_contracts import tcv1_sha256
 from nirs4all.pipeline.dagml.workspace_inputs import INPUT_SOURCES, input_arrays
-from nirs4all.workspace._project import ensure_project, require_project
+from nirs4all.workspace._project import ensure_project, publish_at_current_revision
 
 if TYPE_CHECKING:
     from nirs4all_io import Dataset
@@ -192,18 +192,17 @@ def save_native_prediction(
     tcv1_sha256(payload)
     prediction_id = f"sdk.prediction.{uuid4().hex}"
     if source is None:
-        project = ensure_project(workspace_path)
-        workspace_id, revision = project["workspace_id"], project["revision"]
+        workspace_id = ensure_project(workspace_path)["workspace_id"]
     else:
-        workspace_id, revision = source.workspace_id, source.revision
+        # Core refuses the record when this run is no longer in the project.
+        workspace_id = source.workspace_id
         fields["source_run"] = {"run_id": source.run_id, "sha256": source.sha256}
         if source.output_binding_id is not None:
             fields["source_run"]["output_binding_id"] = source.output_binding_id
-    native_workspace(
+    publish_at_current_revision(
         workspace_path,
         "append_prediction",
         expected_workspace_id=workspace_id,
-        expected_revision=revision,
         prediction_id=prediction_id,
         prediction=prediction,
         annotation={"profile": _ANNOTATION_PROFILE, "payload": payload},
@@ -291,14 +290,6 @@ def _classification_block(
     }
 
 
-def _verify_revision(workspace_path: str | Path, receipt: Mapping[str, Any]) -> None:
-    """Require an unchanged catalog across standalone and evaluation reads."""
-    native_workspace(
-        workspace_path, "identity", read_only=True,
-        expected_workspace_id=receipt["workspace_id"], expected_revision=receipt["revision"],
-    )
-
-
 def load_native_prediction(workspace_path: str | Path, prediction_id: str) -> PredictResult:
     """Load one standalone result or one SDK evaluation from a Core project.
 
@@ -309,18 +300,12 @@ def load_native_prediction(workspace_path: str | Path, prediction_id: str) -> Pr
 
     if not isinstance(prediction_id, str):
         raise TypeError("prediction_id must be a string")
-    identity = require_project(workspace_path)
-    receipt = native_workspace(
-        workspace_path, "read_predictions", read_only=True, prediction_id=prediction_id,
-        expected_workspace_id=identity["workspace_id"],
-    )
-    if receipt["result"] and "experiment_output" not in receipt["result"][0]:
-        record, = receipt["result"]
-        return _to_predict_result(record)
     with WorkspaceStore.open_readonly(workspace_path) as store:
-        store.check_identity(receipt["workspace_id"], receipt["revision"])
+        receipt = native_workspace(workspace_path, "read_predictions", read_only=True, prediction_id=prediction_id, **store.snapshot())
+        if receipt["result"] and "experiment_output" not in receipt["result"][0]:
+            record, = receipt["result"]
+            return _to_predict_result(record)
         evaluation = store.get_prediction(prediction_id, load_arrays=True, include_inputs=True)
-    _verify_revision(workspace_path, receipt)
     if evaluation is None:
         if receipt["result"]:
             return _to_predict_result(receipt["result"][0])
@@ -340,14 +325,12 @@ def native_prediction_records(
 
     with WorkspaceStore.open_readonly(workspace_path) as store:
         filters = {"prediction_id": prediction_id} if prediction_id is not None else {}
-        receipt = native_workspace(workspace_path, "read_predictions", read_only=True, **filters)
-        store.check_identity(receipt["workspace_id"], receipt["revision"])
+        receipt = native_workspace(workspace_path, "read_predictions", read_only=True, **filters, **store.snapshot())
         if prediction_id is None:
             rows = list(store.iter_prediction_records(dataset_name=dataset_name, measurements_only=False, include_inputs=True))
         else:
             selected = store.get_prediction(prediction_id, load_arrays=True, include_inputs=True)
             rows = [selected] if selected is not None and (dataset_name is None or selected["dataset_name"] == dataset_name) else []
-    _verify_revision(workspace_path, receipt)
     # A same-run prediction has both a typed Core block and an SDK
     # descriptor. Present it once, using the descriptor when available.
     linked = {row["prediction_id"] for row in rows if row["partition"] == "prediction"}

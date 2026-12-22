@@ -11,8 +11,8 @@ for supported training and replay profiles.
 ## Read runs and predictions
 
 Use `WorkspaceStore.open_readonly(path)` as a context manager. The handle
-pins the workspace ID and revision. A competing writer can make it stale.
-Open a fresh handle to see the new revision. Inspection keeps retained model
+reads the revision that was current when it was opened, also while another
+process writes. Open a fresh handle to see the new revision. Inspection keeps retained model
 bytes inert.
 
 ```python

@@ -14,6 +14,7 @@ from pathlib import Path
 import pytest
 
 from nirs4all.pipeline.storage.workspace_store import WorkspaceStore
+from tests._core_reads import needs_read_at_revision
 
 
 def _make_store(tmp_path: Path) -> WorkspaceStore:
@@ -57,6 +58,7 @@ class TestSQLiteConcurrency:
 
         assert errors == [], f"Concurrent reader errors: {errors}"
 
+    @needs_read_at_revision
     def test_writer_does_not_block_readers(self, tmp_path: Path) -> None:
         """Read a committed catalog while a writer continues publishing groups."""
         from concurrent.futures import ThreadPoolExecutor
@@ -83,11 +85,10 @@ class TestSQLiteConcurrency:
             try:
                 assert one_committed.wait(timeout=10)
                 # The writer is still active. A one-shot Core catalog read selects one
-                # committed revision. The earlier SDK reader must refuse a mixed revision.
+                # committed revision. The earlier SDK reader still sees its own.
                 view = native_workspace(workspace, "list", read_only=True)
                 assert len(view["result"]["records"]) == 4  # start and completion for two runs
-                with pytest.raises(RuntimeError, match="revision_conflict"):
-                    pinned.list_runs()
+                assert pinned.list_runs()["run_id"].to_list() == [initial]
             finally:
                 reader_observed.set()
             written = future.result(timeout=10)

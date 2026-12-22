@@ -112,7 +112,7 @@ def test_publish_live_and_reopened_chain_predictions(tmp_path: Path, request: py
             assert restored.metadata["result_metadata"]["operator_note"] == note
 
 
-def test_chain_publication_refuses_forgery_and_revision_race(tmp_path: Path, regression, monkeypatch: pytest.MonkeyPatch):
+def test_chain_publication_refuses_forgery_and_survives_another_commit(tmp_path: Path, regression, monkeypatch: pytest.MonkeyPatch):
     estimator, splitter, x_train, y_train, holdout, held_truth = regression
     project = tmp_path / "source"
     native_workspace(project, "create", project_id="chain-pin")
@@ -158,10 +158,12 @@ def test_chain_publication_refuses_forgery_and_revision_race(tmp_path: Path, reg
         return prediction
 
     monkeypatch.setattr(Ridge, "predict", advance_project_during_predict)
-    with pytest.raises(RuntimeError, match="revision_conflict"):
-        nirs4all.predict(**request)
+    predicted = nirs4all.predict(**request)
     assert len(advanced) == 1
     assert advanced[0]["revision"] == before["revision"] + 1
-    assert "predictions" not in before["result"] and "predictions" not in advanced[0]["result"]
-    assert native_workspace(project, "read_predictions", read_only=True)["result"] == []
-    assert _catalog(project) == advanced[0]
+    (stored,) = native_workspace(project, "read_predictions", read_only=True)["result"]
+    (run,) = before["result"]["runs"]
+    assert stored["source_run"] == {"run_id": chain_id, "sha256": run["sha256"]}
+    assert stored["prediction"]["sample_labels"] == ["new.Z", "new.2", "new.A"]
+    np.testing.assert_array_equal(np.ravel(stored["prediction"]["points"]), np.ravel(predicted.y_pred))
+    assert _catalog(project)["revision"] == advanced[0]["revision"] + 1

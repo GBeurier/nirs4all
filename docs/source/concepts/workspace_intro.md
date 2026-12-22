@@ -22,9 +22,8 @@ nirs4all workspace list-runs --workspace trial
 
 The Core project stores its catalog in `catalog.sqlite` and immutable,
 content-addressed payloads under `objects/`. Use the SDK and Core APIs to read
-the catalog. Each read-only handle pins the workspace identity and revision at
-that directory. If another writer commits, close the stale handle and reopen
-it before reading again.
+the catalog. Each read-only handle reads the revision that was current when it
+was opened. If another process stores a run, open a new handle to see it.
 
 ## Publish and inspect a run
 

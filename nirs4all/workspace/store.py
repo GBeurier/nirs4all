@@ -16,7 +16,8 @@ import polars as pl
 
 from nirs4all.core.task_type import matches_task_type
 
-from ._project import ensure_project, require_project, run_timestamp
+from ._project import RUN_END as _END
+from ._project import ensure_project, group_is_open, publish_at_current_revision, require_project, run_timestamp, snapshot_pin
 
 if TYPE_CHECKING:
     from nirs4all.data.predictions import Predictions
@@ -24,7 +25,6 @@ if TYPE_CHECKING:
 _Filter = str | list[str] | None
 _Key = tuple[str, str, str | None]
 _GROUP = "nirs4all.python.run-group.v1"
-_END = "nirs4all.python.run-end.v1"
 _RETIRED = "nirs4all.python.run-retired.v1"
 
 
@@ -94,7 +94,7 @@ class WorkspaceStore:
 
     @classmethod
     def open_readonly(cls, workspace_path: str | Path) -> WorkspaceStore:
-        """Pin the current revision. Reopen after a writer commits."""
+        """Read the current revision. Later commits stay invisible: reopen to see them."""
         return cls(workspace_path, read_only=True)
 
     def __enter__(self) -> WorkspaceStore:
@@ -110,40 +110,56 @@ class WorkspaceStore:
         if revision is not None and revision != self._project.revision:
             raise RuntimeError("revision_conflict")
 
+    def snapshot(self) -> dict[str, Any]:
+        """Return the Core read fields for the revision of this handle."""
+        return snapshot_pin(self._workspace_id, self._project.revision)
+
     def close(self) -> None:
         """Release the pinned reader and its descriptive score cache."""
         self._project.close()
         self._history = None
         self._summaries.clear()
 
-    def _publish(self, operation: str, **fields: Any) -> None:
-        from nirs4all_core import native_workspace, open_workspace
-
+    def _require_writable(self) -> None:
         if self._project.closed or self._read_only:
             raise RuntimeError("This workspace handle is closed or read-only")
-        native_workspace(
-            self.workspace_path, operation, **fields,
-            expected_workspace_id=self._workspace_id, expected_revision=self._project.revision,
-        )
+
+    def _reopen(self) -> None:
+        """Move this handle to the last committed revision."""
+        from nirs4all_core import open_workspace
+
         self.close()
         self._project = open_workspace(self.workspace_path)
         if self._project.workspace_id != self._workspace_id:
             self.close()
-            raise RuntimeError("The workspace identity changed after publication")
+            raise RuntimeError("workspace_identity_mismatch: the project was replaced while it was open")
+
+    def _publish(self, operation: str, **fields: Any) -> None:
+        """Write what was derived from this revision. A commit by another writer refuses it."""
+        from nirs4all_core import native_workspace
+
+        self._require_writable()
+        native_workspace(
+            self.workspace_path, operation, **fields,
+            expected_workspace_id=self._workspace_id, expected_revision=self._project.revision,
+        )
+        self._reopen()
 
     def begin_run(self, name: str, config: dict[str, Any], datasets: list[dict[str, Any]]) -> str:
         """Create a group whose completion is controlled by its caller, independently of child fits."""
+        self._require_writable()
         key = str(uuid4())
-        self._publish("append_record", **_record(_GROUP, key, {
+        publish_at_current_revision(self.workspace_path, "append_record", expected_workspace_id=self._workspace_id, **_record(_GROUP, key, {
             "run_id": key, "name": name, "config": config, "datasets": datasets, "status": "running",
             "created_at": datetime.now(UTC).isoformat(), "completed_at": None, "summary": None, "error": None,
         }, []))
+        self._reopen()
         return key
 
     def running_group(self, run_id: str, *, expected: dict[str, Any] | None = None) -> dict[str, Any]:
         """Return the immutable start reference of an open parent group."""
         if expected is not None:
-            self.check_identity(expected["workspace_id"], expected["revision"])
+            self.check_identity(expected["workspace_id"], None)
         entry = next((r for r in self._project.index.get("records", [])
                       if r["profile"] == _GROUP and r["record_id"] == run_id), None)
         if not entry or self._project.record(_END, run_id) is not None:
@@ -151,10 +167,15 @@ class WorkspaceStore:
         return {"kind": "record", "profile": _GROUP, "record_id": run_id, "sha256": entry["sha256"]}
 
     def _finish(self, run_id: str, status: str, summary: dict[str, Any] | None, error: str | None) -> None:
+        self._require_writable()
+        self._reopen()
         parent = self.running_group(run_id)
-        self._publish("append_record", **_record(_END, run_id, {
-            "status": status, "completed_at": datetime.now(UTC).isoformat(), "summary": summary, "error": error,
-        }, [parent]))
+        publish_at_current_revision(
+            self.workspace_path, "append_record", expected_workspace_id=self._workspace_id,
+            check=group_is_open(self.workspace_path, self._workspace_id, run_id), **_record(_END, run_id, {
+                "status": status, "completed_at": datetime.now(UTC).isoformat(), "summary": summary, "error": error,
+            }, [parent]))
+        self._reopen()
 
     def complete_run(self, run_id: str, summary: dict[str, Any]) -> None:
         """Finish a group once, without rewriting the scientific records."""
@@ -622,7 +643,7 @@ class WorkspaceStore:
             experiment = Path(directory) / "experiment"
             native_workspace(
                 self.workspace_path, "export_run", read_only=True, run_id=run_id,
-                expected_workspace_id=self._workspace_id, expected_revision=self._project.revision,
+                **self.snapshot(),
                 experiment_sha256=entry["sha256"], destination=str(experiment),
             )
             return copy_general_archive(experiment / "host_state", output_path, expected_fingerprint=f"sha256:{digest}")
@@ -632,9 +653,7 @@ class WorkspaceStore:
 
         from nirs4all.pipeline.dagml.result import unit_validation_projection, unit_validation_reports
 
-        view = open_workspace_experiment(
-            self.workspace_path, run_id, expected_workspace_id=self._workspace_id, expected_revision=self._project.revision,
-        ).view
+        view = open_workspace_experiment(self.workspace_path, run_id, **self.snapshot()).view
         units = unit_validation_reports(view["score_set"]) if "independent_units" in view["manifest"] else {}
         axes = {
             (axis["variant_id"], axis["producer_node"], axis.get("producer_port")): axis
@@ -934,10 +953,7 @@ class WorkspaceStore:
                 })
             if len(receipts) == before:
                 raise ValueError("The run has no published prediction records")
-        native_workspace(
-            self.workspace_path, "identity", read_only=True,
-            expected_workspace_id=self._workspace_id, expected_revision=self._project.revision,
-        )
+        native_workspace(self.workspace_path, "identity", read_only=True, **self.snapshot())
         return receipts
 
     def get_prediction(self, prediction_id: str, load_arrays: bool = False, *, include_inputs: bool = False) -> dict[str, Any] | None:

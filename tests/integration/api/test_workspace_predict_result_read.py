@@ -11,6 +11,7 @@ from sklearn.linear_model import LogisticRegression, Ridge
 from sklearn.model_selection import KFold
 
 import nirs4all
+from tests._core_reads import needs_read_at_revision
 
 
 @pytest.fixture
@@ -21,21 +22,28 @@ def project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return path
 
 
-def test_prediction_reader_rejects_mixed_revisions(project, monkeypatch):
+@needs_read_at_revision
+def test_prediction_reader_keeps_the_revision_it_opened(project, monkeypatch):
     from nirs4all.api import _native_prediction
+
+    saved = nirs4all.PredictResult(y_pred=np.array([21.0, 22.0]), sample_ids=["lot.2", "lot.1"])
+    nirs4all.save_workspace_predict_result(project, saved)
+    commits = []
 
     original = _native_prediction.native_workspace
 
     def publish_after_standalone_read(path, operation, **options):
         response = original(path, operation, **options)
         if operation == "read_predictions":
-            original(path, "append_record", profile="note", record_id="one",
-                     fingerprint="v1", payload_json='{"name":"concurrent"}')
+            commits.append(original(path, "append_record", profile="note", record_id="one",
+                                    fingerprint="v1", payload_json='{"name":"concurrent"}'))
         return response
 
     monkeypatch.setattr(_native_prediction, "native_workspace", publish_after_standalone_read)
-    with pytest.raises(RuntimeError, match="revision_conflict"):
-        nirs4all.load_workspace_predict_results(project)
+    (loaded,) = nirs4all.load_workspace_predict_results(project)
+    assert len(commits) == 1
+    np.testing.assert_array_equal(loaded.y_pred, saved.y_pred)
+    assert loaded.sample_ids == saved.sample_ids
 
 
 def test_public_predict_result_loads_evaluations_and_standalone_points(project):

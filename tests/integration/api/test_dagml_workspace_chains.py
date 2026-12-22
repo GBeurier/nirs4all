@@ -8,6 +8,7 @@ from sklearn.linear_model import Ridge
 from sklearn.model_selection import KFold
 from sklearn.preprocessing import StandardScaler
 
+from tests._core_reads import needs_read_at_revision
 from tests._runner_guard import forbid_pipeline_runner
 
 
@@ -282,8 +283,8 @@ def test_workspace_replay_reads_committed_snapshot_with_active_writer(tmp_path, 
             verify_writer_lock()
 
 
-def test_workspace_replay_refuses_stale_snapshot_during_concurrent_commit(tmp_path, monkeypatch):
-    import joblib
+@needs_read_at_revision
+def test_workspace_replay_keeps_one_snapshot_during_concurrent_commit(tmp_path, monkeypatch):
     import nirs4all_core
 
     import nirs4all
@@ -295,13 +296,14 @@ def test_workspace_replay_refuses_stale_snapshot_during_concurrent_commit(tmp_pa
         [KFold(3), Ridge()], (X, X[:, 0] + 0.12), workspace_path=tmp_path, save_artifacts=True, save_charts=False,
     ) as result:
         selected = result.best
+    expected = nirs4all.predict(selected, X, trust_host_state=True)
     original = native_workspace(tmp_path, "list", read_only=True)
     commits = []
     attempted_exports = []
 
     def commit_after_verification(path, operation, **fields):
         if operation == "export_run":
-            attempted_exports.append((fields["expected_workspace_id"], fields["expected_revision"]))
+            attempted_exports.append((fields["expected_workspace_id"], fields["at_revision"]))
         response = native_workspace(path, operation, **fields)
         if operation == "verify_installations":
             assert response["revision"] == original["revision"]
@@ -310,9 +312,10 @@ def test_workspace_replay_refuses_stale_snapshot_during_concurrent_commit(tmp_pa
         return response
 
     monkeypatch.setattr(nirs4all_core, "native_workspace", commit_after_verification)
-    monkeypatch.setattr(joblib, "load", lambda *args, **kwargs: pytest.fail("stale snapshot reached unpickling"))
-    with pytest.raises(RuntimeError, match="revision_conflict"):
-        nirs4all.predict(selected, X, trust_host_state=True)
+    monkeypatch.setattr(Ridge, "fit", lambda *args, **kwargs: pytest.fail("workspace replay fitted a model"))
+    actual = nirs4all.predict(selected, X, trust_host_state=True)
+    np.testing.assert_array_equal(actual.y_pred, expected.y_pred)
+    assert actual.sample_ids == expected.sample_ids
 
     (commit,) = commits
     assert commit["revision"] == original["revision"] + 1

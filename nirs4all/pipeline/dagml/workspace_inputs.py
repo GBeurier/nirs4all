@@ -105,6 +105,8 @@ class RetainedInputs:
         from nirs4all_core import native_workspace
         from nirs4all_io import Dataset
 
+        from nirs4all.workspace._project import snapshot_pin
+
         from .workspace_record import PROFILE
 
         record = project.record(PROFILE, run_id)
@@ -118,7 +120,7 @@ class RetainedInputs:
             path = Path(directory) / "dataset.json"
             receipt = native_workspace(
                 project.path, "export_dataset", read_only=True, dataset_id=reference["dataset_id"], destination=str(path),
-                expected_workspace_id=project.workspace_id, expected_revision=project.revision,
+                **snapshot_pin(project.workspace_id, project.revision),
             )
             if receipt["result"]["sha256"] != reference["sha256"]:
                 raise ValueError("Retained dataset differs from the experiment reference")

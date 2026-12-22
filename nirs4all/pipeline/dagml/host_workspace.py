@@ -8,7 +8,7 @@ import os
 import sys
 import tempfile
 import warnings
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
 from copy import deepcopy
 from dataclasses import dataclass
@@ -17,6 +17,7 @@ from typing import Any
 from weakref import WeakValueDictionary
 
 from nirs4all.api.result import PredictResult, RunResult
+from nirs4all.workspace._project import group_is_open, project_pin, publish_at_current_revision, snapshot_pin
 
 from .workspace_inputs import attach_inputs
 from .workspace_record import PROFILE, run_companion
@@ -26,10 +27,9 @@ _CODEC = "nirs4all-sdk-host-n4a.v1"
 
 @dataclass(frozen=True)
 class RetainedExperiment:
-    """Source verified at the revision used to open a fitted model."""
+    """Stored run that a fitted model was opened from."""
 
     workspace_id: str
-    revision: int
     run_id: str
     sha256: str
     output_binding_id: str | None = None
@@ -781,7 +781,7 @@ def measure_host_installation(path: Path, identity: dict[str, Any], providers: s
     from nirs4all_core import native_workspace
 
     measured = native_workspace(path, "runtime_inventory", installation=installation(providers), read_only=True,
-                                expected_workspace_id=identity["workspace_id"], expected_revision=identity["revision"])
+                                expected_workspace_id=identity["workspace_id"])
     identity["result"] = measured["result"]
     identity["python_providers"] = sorted(providers)
 
@@ -982,8 +982,6 @@ def _entry_identity(experiment: Path, refit: dict[str, Any] | None = None) -> di
 
 def publish_report(path: Path, measured: dict[str, Any], result: RunResult, header: dict[str, Any], *, inputs: bytes | None = None) -> None:
     """Keep the original score and prediction evidence without serializing Python state."""
-    from nirs4all_core import native_workspace
-
     from .cancellation import DagRunCancelled, check_cancellation
     from .native_results import write_workspace_experiment
     from .native_workspace_projection import NativeWorkspacePublicationError
@@ -1000,9 +998,8 @@ def publish_report(path: Path, measured: dict[str, Any], result: RunResult, head
             if inputs is not None:
                 attach_inputs(fields, Path(directory), inputs)
             check_cancellation()
-            receipt = native_workspace(path, "import_experiment", expected_workspace_id=measured["workspace_id"],
-                                       **({"expected_revision": measured["revision"]} if "parent_reference" in measured else {}),
-                                       artifact=str(experiment), **fields)
+            receipt = publish_at_current_revision(path, "import_experiment", expected_workspace_id=measured["workspace_id"],
+                                                  check=_parent_is_open(path, measured), artifact=str(experiment), **fields)
     except DagRunCancelled:
         raise
     except (RuntimeError, ValueError, OSError, TypeError, KeyError) as exc:
@@ -1010,8 +1007,13 @@ def publish_report(path: Path, measured: dict[str, Any], result: RunResult, head
     _attach_receipt(result, path, run_id, receipt, entry, chains)
 
 
+def _parent_is_open(path: Path, measured: dict[str, Any]) -> Callable[[int], None] | None:
+    parent = measured.get("parent_reference")
+    return group_is_open(path, measured["workspace_id"], parent["record_id"]) if parent is not None else None
+
+
 def publish(path: Path, measured: dict[str, Any], result: RunResult, header: dict[str, Any], *, inputs: bytes | None = None) -> None:
-    """Commit a complete result only if the project and runtime still match."""
+    """Commit a complete result if the project, its open run group and the runtime still match."""
     from nirs4all_core import native_workspace
 
     from nirs4all import __version__
@@ -1079,9 +1081,9 @@ def publish(path: Path, measured: dict[str, Any], result: RunResult, header: dic
             if current["result"] != measured["result"]:
                 raise RuntimeError("inventory_changed: the measured runtime changed during training")
             check_cancellation()
-            receipt = native_workspace(
-                path, "import_host_experiment", workspace_id=measured["workspace_id"], expected_revision=measured["revision"],
-                artifact=str(experiment), **fields,
+            receipt = publish_at_current_revision(
+                path, "import_host_experiment", expected_workspace_id=measured["workspace_id"], workspace_id=measured["workspace_id"],
+                check=_parent_is_open(path, measured), artifact=str(experiment), **fields,
             )
     except (RuntimeError, ValueError, OSError, TypeError, KeyError) as exc:
         from .cancellation import DagRunCancelled
@@ -1164,7 +1166,6 @@ def verified_host_refit(
     from nirs4all_core import native_workspace, open_experiment
 
     from nirs4all import __version__
-    from nirs4all.workspace._project import project_pin
 
     pin = project_pin(expected_workspace_id, expected_revision)
     chain_id = run_id
@@ -1180,12 +1181,14 @@ def verified_host_refit(
     else:
         record = native_workspace(path, "read_record", read_only=True, profile=PROFILE, record_id=run_id, **pin)
         companion = record["result"]
-        pin = {"expected_workspace_id": record["workspace_id"], "expected_revision": record["revision"]}
+        # Only the first read checks the revision that a caller requires. The next ones see the same project.
+        pin = snapshot_pin(record["workspace_id"], record["revision"])
         if companion is None:
             from nirs4all.workspace.store import WorkspaceStore
 
             with WorkspaceStore.open_readonly(path) as store:
-                store.check_identity(record["workspace_id"], record["revision"])
+                store.check_identity(record["workspace_id"], expected_revision)
+                pin = store.snapshot()
                 chain = store.get_chain(chain_id)
             if chain is not None:
                 binding = chain.get("output_binding_id")
@@ -1259,7 +1262,7 @@ def verified_host_refit(
                 raise ValueError("Named workspace outputs disagree with the original training captures")
         else:
             _check_archive(archive, run_id, refit["requirement"]["node"], entry["winner_variant_id"], replay=replay)
-        yield archive, "sha256:" + refit["sha256"], RetainedExperiment(revision=receipt["revision"], output_binding_id=output, **locator)
+        yield archive, "sha256:" + refit["sha256"], RetainedExperiment(output_binding_id=output, **locator)
 
 
 @contextmanager

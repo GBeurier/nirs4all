@@ -6,6 +6,7 @@ from sklearn.linear_model import Ridge
 from sklearn.model_selection import KFold
 
 from nirs4all.workspace.store import WorkspaceStore
+from tests._core_reads import needs_read_at_revision
 
 
 def _snapshot(root):
@@ -15,6 +16,7 @@ def _snapshot(root):
     }
 
 
+@needs_read_at_revision
 def test_readonly_store_predictions_arrays_and_wal_snapshot(tmp_path):
     import nirs4all
 
@@ -29,10 +31,9 @@ def test_readonly_store_predictions_arrays_and_wal_snapshot(tmp_path):
         assert prediction is not None and np.isfinite(prediction["y_pred"]).all()
         original = set(reader.list_runs()["run_id"])
         concurrent = writer.begin_run("Concurrent", {}, [])
-        with pytest.raises(RuntimeError, match="revision_conflict"):
-            reader.list_runs()
-        with pytest.raises(RuntimeError, match="revision_conflict"):
-            reader.get_prediction(prediction_id, load_arrays=True)
+        assert set(reader.list_runs()["run_id"]) == original
+        repeated = reader.get_prediction(prediction_id, load_arrays=True)
+        np.testing.assert_array_equal(repeated["y_pred"], prediction["y_pred"])
 
     before = _snapshot(tmp_path)
     assert (tmp_path / "catalog.sqlite").relative_to(tmp_path) in before

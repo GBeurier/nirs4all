@@ -232,25 +232,46 @@ np.save('pred.npy', result.y_pred)
     assert native_workspace(backup, "list")["revision"] == 1
 
 
+def _commit_before_each_import(project: Path, monkeypatch: pytest.MonkeyPatch, *, times: int | None = None) -> list[int]:
+    """Let another writer commit between the last check of the SDK and its publication."""
+    commits: list[int] = []
+
+    def compete(path: Path, operation: str, **fields: Any) -> dict[str, Any]:
+        if operation == "import_host_experiment" and (times is None or len(commits) < times):
+            other = f"other.{len(commits)}"
+            commits.append(native_workspace(project, "register", artifact_id=other, controller="other",
+                                            requirements=[{"runtime": "python", "node": other, "lock_sha256": "1" * 64}])["revision"])
+        return native_workspace(path, operation, **fields)
+
+    monkeypatch.setattr("nirs4all_core.native_workspace", compete)
+    monkeypatch.setattr("nirs4all.workspace._project.time.sleep", lambda seconds: None)
+    return commits
+
+
 def test_concurrent_commit_preserves_the_completed_host_fit(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     project = tmp_path / "project"
     native_workspace(project, "create", project_id="trial")
+    commits = _commit_before_each_import(project, monkeypatch, times=2)
     x, y = _data()
-    publish = host_workspace.publish
+    with nirs4all.run([KFold(3), Ridge()], (x, y, {"train": 24}), workspace_path=project, verbose=0) as result:
+        (dataset,) = result.per_dataset.values()
+    assert commits == [1, 2]
+    catalog = native_workspace(project, "list")
+    assert catalog["revision"] == dataset["workspace_revision"] == 3
+    assert [run["run_id"] for run in catalog["result"]["runs"]] == [dataset["run_id"]]
 
-    def compete(*args: Any, inputs: bytes | None = None) -> None:
-        assert inputs is None
-        native_workspace(project, "register", artifact_id="other", controller="other",
-                         requirements=[{"runtime": "python", "node": "other", "lock_sha256": "1" * 64}])
-        publish(*args, inputs=inputs)
 
-    monkeypatch.setattr(host_workspace, "publish", compete)
-    with pytest.raises(NativeWorkspacePublicationError, match="revision_conflict") as raised:
+def test_a_writer_that_never_stops_leaves_the_completed_host_fit_exportable(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    project = tmp_path / "project"
+    native_workspace(project, "create", project_id="trial")
+    commits = _commit_before_each_import(project, monkeypatch)
+    x, y = _data()
+    with pytest.raises(NativeWorkspacePublicationError, match="revision_conflict.*Nothing was stored") as raised:
         nirs4all.run([KFold(3), Ridge()], (x, y, {"train": 24}), workspace_path=project, verbose=0)
     with raised.value.result as result, patch.object(Ridge, "fit", side_effect=AssertionError("repeated fit")):
         assert result.export(tmp_path / "recovered.n4a").is_file()
     catalog = native_workspace(project, "list")
-    assert catalog["revision"] == 1 and not catalog["result"]["runs"]
+    assert catalog["revision"] == len(commits) and not catalog["result"]["runs"]
 
 class _LocalRidge(Ridge):
     """A caller's own estimator, defined outside the installed packages."""
@@ -475,15 +496,7 @@ def test_session_publication_conflict_leaves_result_exportable(tmp_path: Path, m
     monkeypatch.setenv("N4A_DAGML_INPROCESS", "1")
     project = tmp_path / "project"
     native_workspace(project, "create", project_id="trial")
-    publish = host_workspace.publish
-
-    def compete(*args: Any, inputs: bytes | None = None) -> None:
-        assert inputs is None
-        native_workspace(project, "register", artifact_id="other", controller="other",
-                         requirements=[{"runtime": "python", "node": "other", "lock_sha256": "1" * 64}])
-        publish(*args, inputs=inputs)
-
-    monkeypatch.setattr(host_workspace, "publish", compete)
+    commits = _commit_before_each_import(project, monkeypatch)
     x, y = _data()
     with nirs4all.Session([KFold(3), Ridge()], workspace_path=project, engine="dag-ml", save_artifacts=True, save_charts=False, verbose=0) as session:
         with pytest.raises(NativeWorkspacePublicationError, match="revision_conflict") as raised:
@@ -494,4 +507,4 @@ def test_session_publication_conflict_leaves_result_exportable(tmp_path: Path, m
     with raised.value.result as result, patch.object(Ridge, "fit", side_effect=AssertionError("repeated fit")):
         assert result.export(tmp_path / "recovered.n4a").is_file()
     catalog = native_workspace(project, "list", read_only=True)
-    assert catalog["revision"] == 1 and not catalog["result"]["runs"]
+    assert catalog["revision"] == len(commits) and not catalog["result"]["runs"]

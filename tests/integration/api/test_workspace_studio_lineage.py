@@ -14,8 +14,10 @@ from nirs4all.api.studio_lineage import STUDIO_LINEAGE_PROFILE, record_studio_ru
 from nirs4all.api.studio_scientific import StudioScientificJobError
 from nirs4all.data import SpectroDataset
 from nirs4all.workspace.store import WorkspaceStore
+from tests._core_reads import needs_read_at_revision
 
 
+@needs_read_at_revision
 def test_studio_lineage_is_exact_atomic_and_snapshot_bound(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("N4A_DAGML_INPROCESS", "1")
     project = tmp_path / "source"
@@ -42,8 +44,7 @@ def test_studio_lineage_is_exact_atomic_and_snapshot_bound(tmp_path: Path, monke
         with open_workspace(project) as pinned:
             assert pinned.records(STUDIO_LINEAGE_PROFILE) == []
             assert record_studio_run_provenance(project, [first], provenance) == {first: "studio.grain"}
-            with pytest.raises(RuntimeError, match="revision_conflict"):
-                pinned.records(STUDIO_LINEAGE_PROFILE)
+            assert pinned.records(STUDIO_LINEAGE_PROFILE) == []
 
         linked = native_workspace(project, "list", read_only=True)
         with pytest.raises(StudioScientificJobError, match="already belongs"):

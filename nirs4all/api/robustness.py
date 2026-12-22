@@ -1644,8 +1644,7 @@ class _WorkspaceRefit:
 
 
 def _workspace_predictor(
-    stack: ExitStack, workspace_path: Path, prediction_id: str, prediction: PredictResult,
-    identity: Mapping[str, Any], y_true: Any,
+    stack: ExitStack, workspace_path: Path, prediction_id: str, prediction: PredictResult, y_true: Any,
 ) -> _WorkspaceRefit:
     from nirs4all.pipeline.dagml.host_workspace import open_host_refit
     from nirs4all.pipeline.dagml.workspace_record import PROFILE
@@ -1668,7 +1667,6 @@ def _workspace_predictor(
     }
     loaded = stack.enter_context(open_host_refit(
         workspace_path, refit["chain_id"], selection=selection, trust_host_state=True, for_prediction=True,
-        expected_workspace_id=identity["workspace_id"], expected_revision=identity["revision"],
     ))
     if loaded["archive_fingerprint"] != "sha256:" + refit["sha256"]:
         raise ValueError("Spectral replay REFIT differs from the retained prediction")
@@ -1726,7 +1724,7 @@ def robustness_from_workspace_prediction(
         raise TypeError("trust_host_state must be a bool")
     if trust_host_state and any(value is not None for value in (X, predictor, predictor_bundle)):
         raise ValueError("Trusted workspace replay cannot override the retained inputs or predictor")
-    identity = require_project(workspace_path) if save_to_workspace or trust_host_state else None
+    identity = require_project(workspace_path) if save_to_workspace else None
     prediction = load_workspace_predict_result(workspace_path, prediction_id)
     if y_true is None:
         y_true = prediction.metadata.get("y_true")
@@ -1735,8 +1733,7 @@ def robustness_from_workspace_prediction(
     with ExitStack() as stack:
         if predictor is None and predictor_bundle is None and any(_scenario_requires_spectral_replay(s) for s in _normalize_scenarios(scenarios)):
             if trust_host_state:
-                assert identity is not None
-                predictor = _workspace_predictor(stack, Path(workspace_path), prediction_id, prediction, identity, y_true)
+                predictor = _workspace_predictor(stack, Path(workspace_path), prediction_id, prediction, y_true)
             elif (prediction.robustness_evidence or {}).get("predictor_refit"):
                 raise ValueError("Replaying a stored Python REFIT requires trust_host_state=True")
         report = robustness(

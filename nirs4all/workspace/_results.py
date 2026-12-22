@@ -88,16 +88,14 @@ def read_result(
     """Verify a result by exact ID or by fingerprint in revision order."""
     from nirs4all_core import native_workspace
 
-    from ._project import require_project
+    from ._project import require_project, snapshot_pin
 
     label = "robustness report" if kind == "robustness" else f"{kind} result"
     try:
         identity = require_project(path, pin=pin)
     except FileNotFoundError as exc:
         raise KeyError(f"{label} not found: {key}") from exc
-    pin = {
-        "read_only": True, "expected_workspace_id": identity["workspace_id"], "expected_revision": identity["revision"],
-    }
+    pin = {"read_only": True, **snapshot_pin(identity["workspace_id"], identity["revision"])}
     profile = _profile(kind)
     record = native_workspace(path, "read_record", profile=profile, record_id=key, **pin)["result"]
     by_fingerprint = record is None
@@ -161,13 +159,13 @@ def list_result_rows(path: str | Path, kind: ResultKind, *, limit: int, offset: 
     """Verify and project one native history page in newest-first revision order."""
     from nirs4all_core import native_workspace
 
-    from ._project import require_project
+    from ._project import require_project, snapshot_pin
 
     identity = require_project(path)
     records = native_workspace(
         path, "read_records", profile=_profile(kind), offset=max(0, offset),
         limit=None if limit < 0 else limit, read_only=True,
-        expected_workspace_id=identity["workspace_id"], expected_revision=identity["revision"],
+        **snapshot_pin(identity["workspace_id"], identity["revision"]),
     )["result"]
     rows = []
     for record in records:

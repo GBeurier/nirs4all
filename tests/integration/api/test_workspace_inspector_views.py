@@ -15,6 +15,7 @@ import nirs4all
 from nirs4all.api.inspector_views import read_inspector_view
 from nirs4all.data import SpectroDataset
 from nirs4all.workspace.store import WorkspaceStore
+from tests._core_reads import needs_read_at_revision
 
 TRAIN = 24
 
@@ -341,8 +342,11 @@ def test_every_view_refuses_a_different_workspace_or_revision(project):
             _view(project, "data", {}, **partial)
 
 
-def test_a_commit_after_the_pin_check_stops_the_view(project, monkeypatch):
+@needs_read_at_revision
+def test_a_commit_after_the_pin_check_does_not_change_the_view(project, monkeypatch):
     public, dataset = _publish_ridge(project)
+    request = {"chain_ids": [_chain_id(public)], "partition": "test"}
+    expected = _view(project, "scatter", request, **_pin(dataset))
     check_identity = WorkspaceStore.check_identity
 
     def commit_after_check(store, workspace_id, revision):
@@ -354,8 +358,8 @@ def test_a_commit_after_the_pin_check_stops_the_view(project, monkeypatch):
         )
 
     monkeypatch.setattr(WorkspaceStore, "check_identity", commit_after_check)
-    with pytest.raises(RuntimeError, match="revision_conflict"):
-        _view(project, "scatter", {"chain_ids": [_chain_id(public)], "partition": "test"}, **_pin(dataset))
+    assert _view(project, "scatter", request, **_pin(dataset)) == expected
+    assert native_workspace(project, "identity", read_only=True)["revision"] == dataset["workspace_revision"] + 1
 
 
 def test_mixed_tasks_are_refused_and_confusion_counts_each_sample_once(project):

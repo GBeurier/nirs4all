@@ -2,12 +2,19 @@
 
 from __future__ import annotations
 
+import random
 import re
+import time
+from collections.abc import Callable
 from datetime import UTC, datetime
+from inspect import signature
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeVar
 
 from .compat import NATIVE_WORKSPACE_FORMAT, UnsupportedWorkspace, inspect_workspace_format
+
+RUN_END = "nirs4all.python.run-end.v1"
+_T = TypeVar("_T")
 
 
 def run_timestamp(run_id: str, created_at: str | None) -> datetime | None:
@@ -30,6 +37,15 @@ def project_pin(workspace_id: str | None, revision: int | None) -> dict[str, Any
     if not isinstance(workspace_id, str) or not workspace_id or type(revision) is not int or revision < 0:
         raise ValueError("A workspace pin requires both expected_workspace_id and expected_revision")
     return {"expected_workspace_id": workspace_id, "expected_revision": revision}
+
+
+def snapshot_pin(workspace_id: str, revision: int) -> dict[str, Any]:
+    """Return the fields of a Core read that sees one revision, whatever other writers commit later."""
+    from nirs4all_core import open_workspace_experiment
+
+    # A Core without this field can only refuse the read when the revision is no longer the last one.
+    reads_history = "at_revision" in signature(open_workspace_experiment).parameters
+    return {"expected_workspace_id": workspace_id, "at_revision" if reads_history else "expected_revision": revision}
 
 
 def require_project(path: str | Path, *, pin: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -59,4 +75,61 @@ def ensure_project(path: str | Path) -> dict[str, Any]:
     if info.format != "new-or-empty":
         raise UnsupportedWorkspace(info)
     root.parent.mkdir(parents=True, exist_ok=True)
-    return native_workspace(root, "create", project_id="workspace", allow_existing_directory=True)
+    try:
+        return native_workspace(root, "create", project_id="workspace", allow_existing_directory=True)
+    except RuntimeError:
+        # Core publishes the catalog last. Another process may have created the project first.
+        for _ in range(50):
+            if (root / "catalog.sqlite").exists():
+                return require_project(root)
+            time.sleep(0.02)
+        raise
+
+
+def retry_on_conflict(action: Callable[[], _T]) -> _T:
+    """Run a read and the write that depends on it again when another writer commits between them."""
+    attempts = 50
+    while True:
+        attempts -= 1
+        try:
+            return action()
+        except RuntimeError as exc:
+            if "revision_conflict" not in str(exc):
+                raise
+            if not attempts:
+                raise RuntimeError("revision_conflict: other writers changed the workspace at each of 50 attempts to publish. "
+                                   "Nothing was stored. Try again when they have finished.") from exc
+        time.sleep(random.uniform(0.0, 0.1))
+
+
+def publish_at_current_revision(
+    path: str | Path, operation: str, *, expected_workspace_id: str, check: Callable[[int], None] | None = None, **fields: Any,
+) -> dict[str, Any]:
+    """Publish one record or run after the last commit, whatever other writers add to the workspace.
+
+    Only for records that another commit cannot make wrong: a new run, or the
+    start or end of a group. ``check(revision)`` verifies what the record
+    depends on at the revision of the publication, and raises if it changed.
+    """
+    from nirs4all_core import native_workspace
+
+    def attempt() -> dict[str, Any]:
+        revision = native_workspace(path, "identity", read_only=True, expected_workspace_id=expected_workspace_id)["revision"]
+        if check is not None:
+            check(revision)
+        return native_workspace(path, operation, expected_workspace_id=expected_workspace_id, expected_revision=revision, **fields)
+
+    return retry_on_conflict(attempt)
+
+
+def group_is_open(path: str | Path, workspace_id: str, run_id: str) -> Callable[[int], None]:
+    """Return a check that a run group is still open at the revision of a publication."""
+    from nirs4all_core import native_workspace
+
+    def check(revision: int) -> None:
+        end = native_workspace(path, "read_record", read_only=True, profile=RUN_END, record_id=run_id,
+                               expected_workspace_id=workspace_id, expected_revision=revision)["result"]
+        if end is not None:
+            raise ValueError(f"The run group {run_id} was closed before this result was published")
+
+    return check

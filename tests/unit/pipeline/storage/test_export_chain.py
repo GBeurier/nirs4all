@@ -19,6 +19,7 @@ import nirs4all
 from nirs4all.pipeline.bundle.generator import BundleGenerator
 from nirs4all.pipeline.dagml.host_container import BUNDLE_MANIFEST_MEMBER, JOBLIB_CONTENT_TYPE, open_n4a_source
 from nirs4all.pipeline.storage.workspace_store import WorkspaceStore
+from tests._core_reads import needs_read_at_revision
 
 
 class TestExportFromChain:
@@ -116,6 +117,7 @@ class TestExportChainHostContainer:
         np.testing.assert_allclose(np.ravel(replay.y_pred), reference.predict(x[idx]), rtol=0, atol=1e-6)
         assert native_workspace(project, "list", read_only=True) == catalog
 
+    @needs_read_at_revision
     def test_a_stale_store_hash_is_refused_before_publication_and_keeps_the_destination(self, tmp_path, retained_project):
         project, chain_id, retained, catalog, *_ = retained_project
         destination = tmp_path / "chain.n4a"
@@ -134,8 +136,9 @@ class TestExportChainHostContainer:
                     payload_json=payload, fingerprint=hashlib.sha256(payload.encode()).hexdigest(),
                     expected_workspace_id=catalog["workspace_id"], expected_revision=catalog["revision"],
                 )
-                with pytest.raises(RuntimeError, match="revision_conflict"):
-                    stale.export_chain(chain_id, destination)
+                # Another commit does not change the archive of this chain.
+                assert stale.export_chain(chain_id, tmp_path / "after-commit.n4a").read_bytes() == previous
+                (tmp_path / "after-commit.n4a").unlink()
             with WorkspaceStore.open_readonly(project) as fresh:
                 retained.write_bytes(previous[:-1] + bytes([previous[-1] ^ 1]))
                 with pytest.raises(RuntimeError, match="object_integrity"):

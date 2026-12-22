@@ -128,9 +128,15 @@ def _associate(project: Workspace, runs: _Runs, run_ids: list[str], provenance: 
 
 def record_studio_run_provenance(workspace_path: str | Path, run_ids: list[str], provenance: dict[str, Any]) -> dict[str, str]:
     """Attach the declared identities once to the exact published experiments."""
+    from nirs4all.workspace._project import retry_on_conflict
+
     provenance = validate_studio_provenance(provenance, provenance.get("job_id", ""))
-    with _open_workspace(workspace_path) as project:
-        return _associate(project, _published_runs(project), run_ids, provenance)
+
+    def attach() -> dict[str, str]:
+        with _open_workspace(workspace_path) as project:
+            return _associate(project, _published_runs(project), run_ids, provenance)
+
+    return retry_on_conflict(attach)
 
 
 def recover_studio_job_lineage(workspace_path: str | Path, *, pipeline: list[Any], datasets: list[dict[str, Any]],

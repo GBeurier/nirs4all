@@ -12,6 +12,7 @@ import nirs4all
 from nirs4all.pipeline.dagml.target_domains import fold_local_domains_available
 from nirs4all.pipeline.storage.target_domain_summary import TargetDomainComparisonError
 from nirs4all.pipeline.storage.workspace_store import WorkspaceStore
+from tests._core_reads import needs_read_at_revision
 
 
 def run_native(workspace, strategy="quantile", *, seed=29, store_run_id=None):
@@ -137,6 +138,7 @@ def test_existing_macro_without_context_remains_visible_but_cannot_be_ranked(tmp
                 query(metric="balanced_accuracy", n=1)
 
 
+@needs_read_at_revision
 def test_context_validation_and_rank_query_share_one_snapshot(tmp_path, monkeypatch):
     from nirs4all.pipeline.storage import target_domain_summary
 
@@ -163,8 +165,7 @@ def test_context_validation_and_rank_query_share_one_snapshot(tmp_path, monkeypa
         assert row["chain_id"] == macro["chain_id"]
         assert row["target_domain_context"] == context
         assert row["selection_val_score"] == macro["val_score"]
-        with pytest.raises(RuntimeError, match="revision_conflict"):
-            reader.query_top_chains(metric="balanced_accuracy")
+        assert reader.query_top_chains(metric="balanced_accuracy").to_dicts() == [row]
 
     (new,) = writes
     with WorkspaceStore.open_readonly(tmp_path) as fresh, open_workspace(tmp_path) as updated:
