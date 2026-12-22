@@ -23,7 +23,7 @@ from nirs4all.core import metrics as evaluator
 from nirs4all.core.logging import get_logger
 from nirs4all.core.task_type import matches_task_type
 
-from ._predictions.result import PredictionResult, PredictionResultsList
+from ._predictions.result import PredictionResult, PredictionResultsList, _specimen_probabilities
 from ._predictions.target_codec import decode_target_array
 
 if TYPE_CHECKING:
@@ -1156,7 +1156,7 @@ class Predictions:
                 agg_y_true, agg_y_pred, agg_proba, was_agg = self._apply_aggregation(
                     y_true,
                     y_pred,
-                    row.get("y_proba"),
+                    _specimen_probabilities(row),
                     metadata,
                     by_repetition,
                     row.get("model_name", ""),
@@ -1642,6 +1642,44 @@ class Predictions:
         store = self._require_store()
         removed = len(store._dataset_prediction_ids(dataset_name)) if dry_run else store.delete_dataset_predictions(dataset_name)
         return {"predictions_removed": removed, "parquet_deleted": removed > 0}
+
+    def remove_bottom(
+        self, fraction: float, metric: str = "val_score", *, partition: str = "val", dataset_name: str | None = None, dry_run: bool = False,
+    ) -> dict[str, Any]:
+        """Remove the worst predictions of the attached store.
+
+        Args:
+            fraction: Part of the predictions to remove (0.0 to 1.0), rounded
+                down within each stored metric when ranking partition scores.
+            metric: Score column to rank by.
+            partition: Partition to filter.
+            dataset_name: Optional dataset filter.
+            dry_run: If ``True``, report counts without removing.
+
+        Returns:
+            ``{removed, remaining, threshold_score}``
+        """
+        if not 0 <= fraction <= 1:
+            raise ValueError("fraction must be between 0 and 1")
+        store = self._require_store()
+        rows = store.query_predictions(dataset_name=dataset_name, partition=partition)
+        if rows.is_empty():
+            return {"removed": 0, "remaining": 0, "threshold_score": None}
+        if metric not in rows.columns:
+            raise ValueError(f"Column '{metric}' not found in predictions")
+        # Partition scores use the metric of each row. Different metrics have different units, so rank within each.
+        by_metric = metric in {"val_score", "test_score", "train_score"}
+        groups = rows.partition_by("metric", maintain_order=True) if by_metric else [rows]
+        removals = []
+        for group in groups:
+            ascending = evaluator.infer_ascending((group["metric"][0] if by_metric else metric) or "rmse")
+            if group.schema[metric].is_float():
+                group = group.with_columns(pl.col(metric).fill_nan(None))
+            removals.append(group.sort(metric, descending=not ascending, nulls_last=True).tail(int(len(group) * fraction)))
+        worst = pl.concat(removals)
+        threshold = worst[metric][0] if len(worst) and len(groups) == 1 else None
+        removed = 0 if dry_run else store._delete_predictions(worst["prediction_id"].to_list())
+        return {"removed": removed, "remaining": len(rows) - removed, "threshold_score": threshold}
 
     def remove_run(self, run_id: str, *, dry_run: bool = False) -> dict[str, int]:
         """Remove a run and all its descendants.
@@ -2249,7 +2287,7 @@ class Predictions:
             was_aggregated = False
             if by_repetition and source is not None and y_pred is not None and np.size(y_pred):
                 y_true, y_pred, proba, was_aggregated = self._apply_aggregation(
-                    y_true, y_pred, proba, self._grouping_metadata(source, by_repetition),
+                    y_true, y_pred, _specimen_probabilities(source), self._grouping_metadata(source, by_repetition),
                     by_repetition, row.get("model_name", ""), repetition_method, repetition_exclude_outliers,
                     class_labels=labels, task_type=source.get("task_type"),
                 )
@@ -2285,7 +2323,7 @@ class Predictions:
         # Apply aggregation to display arrays if requested
         y_true = row.get("y_true")
         y_pred = row.get("y_pred")
-        y_proba = row.get("y_proba")
+        y_proba = _specimen_probabilities(row)
         was_aggregated = False
 
         if by_repetition and y_pred is not None and isinstance(y_pred, np.ndarray) and y_pred.size > 0:

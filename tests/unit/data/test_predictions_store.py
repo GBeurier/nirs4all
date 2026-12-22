@@ -572,35 +572,6 @@ class TestFlushAndQueryStore:
 # ---------------------------------------------------------------------------
 
 
-def _flush_predictions_to_store(
-    store: WorkspaceStore,
-    pipeline_id: str,
-    chain_id: str,
-    n: int = 10,
-    dataset_name: str = "wheat",
-) -> Predictions:
-    """Create, add, and flush *n* predictions to the store."""
-    preds = Predictions(store=store)
-    for i in range(n):
-        preds.add_prediction(
-            dataset_name=dataset_name,
-            model_name=f"PLS_{i + 1}",
-            model_classname="PLSRegression",
-            fold_id=0,
-            partition="val",
-            y_true=np.array([1.0, 2.0, 3.0, 4.0, 5.0]),
-            y_pred=np.array([1.0, 2.0, 3.0, 4.0, 5.0]) + 0.1 * (i + 1),
-            val_score=0.1 * (i + 1),
-            test_score=0.12 * (i + 1),
-            metric="rmse",
-            task_type="regression",
-            n_samples=5,
-            n_features=100,
-        )
-    preds.flush(pipeline_id=pipeline_id, chain_id=chain_id)
-    return preds
-
-
 class TestPredictionsFromWorkspacePath:
     """Test Predictions(db_path=workspace_dir)."""
 
@@ -797,23 +768,44 @@ class TestMergeStores:
 class TestRemoveBottom:
     """Test remove_bottom maintenance helper."""
 
-    def test_remove_bottom_20_percent(self, tmp_path):
+    def test_remove_bottom_20_percent(self, native_project):
         """remove_bottom(0.2) removes the worst 20% of predictions."""
-        store = _make_store(tmp_path)
-        pipeline_id, chain_id = _setup_store_hierarchy(store)
-        _flush_predictions_to_store(store, pipeline_id, chain_id, n=10)
+        x, y, original = _publish(native_project, Ridge())
+        with WorkspaceStore(native_project) as store:
+            preds = Predictions(store=store)
+            before = store.query_predictions()
+            validation = before.filter(pl.col("partition") == "val")
+            assert len(validation) == 7  # Five folds and two averages.
+            result = preds.remove_bottom(0.2, metric="val_score")
 
-        preds = Predictions(store=store)
-        result = preds.remove_bottom(0.2, metric="val_score")
+            assert result["removed"] == 1
+            assert result["remaining"] == 6
+            errors = []
+            for train, val in KFold(5).split(x[:25]):
+                points = Ridge().fit(x[train], y[train]).predict(x[val])
+                errors.append(float(np.sqrt(np.mean((points - y[val]) ** 2))))
+            assert result["threshold_score"] == pytest.approx(max(errors), abs=1e-6)
 
-        assert result["removed"] == 2
-        assert result["remaining"] == 8
-        assert result["threshold_score"] is not None
+            # Verify the store has the other rows
+            after = store.query_predictions()
+            assert len(after) == len(original) - 1
+            (gone,) = set(before["prediction_id"]) - set(after["prediction_id"])
+            assert before.filter(pl.col("prediction_id") == gone)["fold_id"].item() == str(int(np.argmax(errors)))
+            assert store.get_prediction(gone) is None
 
-        # Verify store has 8 remaining
-        df = store.query_predictions()
-        assert len(df) == 8
-        store.close()
+    def test_delete_prediction(self, native_project):
+        """delete_prediction removes one row and leaves the scores of its chain."""
+        _, _, original = _publish(native_project, Ridge())
+        with WorkspaceStore(native_project) as store:
+            before = store.query_chain_summaries().to_dicts()
+            assert store.delete_prediction(original[0]["id"]) is True
+            assert store.delete_prediction(original[0]["id"]) is False
+            assert store.delete_prediction("missing") is False
+            assert set(store.query_predictions()["prediction_id"]) == {row["id"] for row in original[1:]}
+            (row,) = store.query_chain_summaries().to_dicts()
+        assert (row["cv_val_score"], row["final_test_score"]) == (before[0]["cv_val_score"], before[0]["final_test_score"])
+        with WorkspaceStore.open_readonly(native_project) as store, pytest.raises(PermissionError):
+            store.delete_prediction(original[1]["id"])
 
 
 class TestRemoveDataset:

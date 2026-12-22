@@ -538,7 +538,8 @@ use the exported file.
 | `store.begin_pipeline`, `save_chain`, `save_prediction`, `save_artifact` | Removed. `nirs4all.run` writes the project. Use `nirs4all.save_workspace_predict_result` for a prediction made elsewhere. |
 | `store.replay_chain(chain_id, X)` | `store.replay_chain(chain_id, X, trust_host_state=True)`, or `nirs4all.predict` with the same argument. |
 | `store.create_project`, `get_or_create_project`, `update_project`, `delete_project`, `set_run_project` | Removed. Give a text label with `run(..., project="wheat")`. `list_projects`, `get_project` and `get_project_by_name` read these labels. |
-| `store.delete_prediction`, `Predictions.flush`, `compact`, `clean_dead_links`, `remove_bottom` | Removed. `store.delete_run` and `Predictions.remove_dataset` remove whole runs and datasets. |
+| `Predictions.flush`, `compact`, `clean_dead_links` | Removed. |
+| `store.delete_prediction`, `Predictions.remove_bottom` | The same calls. The scores of the chain do not change when one of its rows is removed. |
 | `Predictions.merge_stores` | The same call. A merged run keeps its name, date, scores and model. A run that you removed from the target cannot be merged into it again. |
 | `Predictions.query` | The same call. A statement that writes is an error. Dates in the results of store readers have a time zone (UTC). |
 | `store.list_pipelines()["best_val"]` | The same value: the score of all out-of-fold predictions together. |
@@ -546,7 +547,9 @@ use the exported file.
 
 `query_top_chains` lists the chains of several datasets together, as before, and
 now warns that their raw errors are not comparable. Filter the query to one dataset
-before you choose a model.
+before you choose a model. A workspace with several metrics needs one call for each
+metric, for example `store.query_top_chains(metric="balanced_accuracy")`: version 1.10.0
+sorted them together and could place the worst classifier first.
 
 ## Calls that are refused
 

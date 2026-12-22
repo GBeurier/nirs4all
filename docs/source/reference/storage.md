@@ -119,8 +119,16 @@ for examples.
 
 `WorkspaceStore.delete_run(run_id)` removes a run, or a closed group with its
 runs, and returns the number of removed rows. `Predictions.remove_dataset(name)`
-removes the predictions of a dataset. The files stay in the project for
-readers that are still open, so the disk space is not freed.
+removes the predictions of a dataset, `remove_bottom(fraction)` the worst ones
+and `WorkspaceStore.delete_prediction(prediction_id)` a single one. The files stay in the project for
+readers that are still open, so the disk space is not freed. A Core `backup` copies only the
+files that the project still uses:
+
+```python
+from nirs4all_core import native_workspace
+
+native_workspace("trial", "backup", read_only=True, destination="trial-small")
+```
 
 The lower-level `nirs4all_core.native_workspace(path, "remove_run", ...)`
 operation accepts an exact Core `run_id`, `workspace_id` and

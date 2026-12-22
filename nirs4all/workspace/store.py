@@ -237,8 +237,8 @@ class WorkspaceStore:
                 if any(row["prediction_id"] in wanted for chain in run["chains"] for row in chain["predictions"])]
         self._publish("append_record", **_record(_PREDICTION_LIST, str(uuid4()), {"prediction_ids": sorted(wanted), "listed": listed}, refs))
 
-    def _dataset_prediction_ids(self, dataset_name: str) -> list[str]:
-        """List the predictions of a dataset: those of its runs, and those saved without a run."""
+    def _dataset_prediction_ids(self, dataset_name: str | None = None) -> list[str]:
+        """List the predictions of one or every dataset: those of its runs, and those saved without a run."""
         from nirs4all.api._native_prediction import standalone_records
 
         rows = [row["prediction_id"] for _, _, chain in self._chains(dataset_name=dataset_name) for row in chain["predictions"]]
@@ -250,12 +250,24 @@ class WorkspaceStore:
         The runs stay in the history without predictions. Core keeps the bytes
         of a published run, so the files do not become smaller.
         """
+        return self._delete_predictions(self._dataset_prediction_ids(dataset_name))
+
+    def delete_prediction(self, prediction_id: str) -> bool:
+        """Remove one prediction from the workspace. Return ``False`` if it does not exist.
+
+        The chain keeps its scores, because they describe the trained models and
+        not the listed rows. Core keeps the bytes of the run.
+        """
+        return self._delete_predictions([prediction_id]) == 1
+
+    def _delete_predictions(self, prediction_ids: list[str]) -> int:
+        """Remove the listed predictions in one revision and return their number."""
         if self._read_only:
             raise PermissionError("Removing predictions requires a writable workspace")
-        ids = self._dataset_prediction_ids(dataset_name)
-        if ids:
-            self._list_predictions(ids, listed=False)
-        return len(ids)
+        known = set(self._dataset_prediction_ids()).intersection(prediction_ids)
+        if known:
+            self._list_predictions(sorted(known), listed=False)
+        return len(known)
 
     def delete_run(self, run_id: str, delete_artifacts: bool = True) -> int:
         """Remove a standalone run, or a closed group with all its runs, in one revision.
@@ -641,9 +653,10 @@ class WorkspaceStore:
         validate_comparison(contexts)
         metrics = {row["metric"] for row in candidates}
         if len(metrics) != 1:
-            raise ValueError("Chain ranking requires one comparable validation metric")
+            raise ValueError(f"A ranking has one metric, found {', '.join(sorted(map(str, metrics)))}. "
+                             f"Give one: query_top_chains(metric={min(map(str, metrics))!r}), or --evaluation-metric on the command line.")
         if len({row["task_type"] for row in candidates}) != 1:
-            raise ValueError("Chain ranking requires a comparable task type")
+            raise ValueError("A ranking has one task type. Filter by run or dataset, and make one call for each task.")
         if len({(row["dataset_name"], row["dataset_hash"]) for row in candidates}) != 1:
             warnings.warn("This ranking lists results of several datasets. Their raw errors are not comparable. Filter by run or dataset.",
                           UserWarning, stacklevel=3)
