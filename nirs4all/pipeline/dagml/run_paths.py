@@ -2459,11 +2459,15 @@ def _run_checkpoint_inside_duplication_feature_merge(
     metric: str, task_type: str, dataset_pickle: str | None, config_name: str,
     random_state: int | None, refit: bool,
 ) -> RunResult:
-    """Keep branch-local model scores and fitted feature joins in one native graph."""
+    """Score the first model in every branch, and fit the last model on the merged features."""
     import dag_ml
 
     from .cli_runner import data_bindings_for_nodes, split_invocation_for
+    from .detect import _selected_duplication_feature_branches
 
+    merged_branches = _selected_duplication_feature_branches(branches, pipeline[3])
+    if merged_branches is None:
+        raise DagMlUnsupported("checkpoint feature merge has an invalid feature selection")
     _, splitter = _split_pipeline(pipeline)
     identity = mint_identity(spectro)
     pool = list(spectro.index_column("sample", {"partition": "train"}))
@@ -2473,16 +2477,15 @@ def _run_checkpoint_inside_duplication_feature_merge(
         "id": "nirs4all-checkpoint-duplication-feature-merge",
         "steps": [
             {"kind": "branch", "mode": "duplication", "branches": [
-                _canonical_branch([*body, first_model, last_model], index) for index, body in enumerate(branches)
+                *(_canonical_branch([*body, first_model], index) for index, body in enumerate(branches)),
+                _canonical_branch([_branch_merge_transformer_step(merged_branches, "features"), last_model], len(branches)),
             ]},
-            {"kind": "merge", "id": "merge:features", "merge_mode": "concat",
-             "output_as": "features", "include_original_data": False},
         ],
     }
     canonical_dsl["root_seed"] = random_state if random_state is not None else 0
     graph = dag_ml.compile_pipeline_dsl_artifact_with_controllers(canonical_dsl, controller_manifests()).graph.to_dict()
     producer_ids = [node["id"] for node in graph["nodes"] if node["kind"] == "model"]
-    if len(producer_ids) != 2 * len(branches):
+    if len(producer_ids) != len(branches) + 1:
         raise DagMlUnsupported("checkpoint feature merge compilation did not preserve every model producer")
     bound_ids = [node["id"] for node in graph["nodes"] if node["kind"] in {"transform", "model"}]
     canonical_dsl["data_bindings"] = data_bindings_for_nodes(bound_ids, envelope)
@@ -2498,7 +2501,8 @@ def _run_checkpoint_inside_duplication_feature_merge(
 
     predictions = Predictions()
     for index, producer in enumerate(producer_ids):
-        model_name = _model_name([first_model if index % 2 == 0 else last_model])
+        merged = index == len(branches)
+        model_name = _model_name([last_model if merged else first_model])
         frames = [frame for frame in outcome["results"]
                   if (frame.get("result") if frame.get("type") == "result" else frame).get("node_id") == producer]
         projected = _scores_to_run_result(
@@ -2507,14 +2511,8 @@ def _run_checkpoint_inside_duplication_feature_merge(
             identity=identity, refit_artifacts=outcome["refit_artifacts"],
         )
         for row in projected.predictions.filter_predictions(load_arrays=True):
-            branch_index = index // 2
-            if index % 2 == 0:
-                if row["fold_id"] != "final":
-                    row["branch_id"] = branch_index
-                    row["branch_name"] = f"branch_{branch_index}"
-            elif branch_index and row["fold_id"] != "final":
-                # Legacy computes the second Ridge only in its terminal branch replay.
-                continue
+            if not merged:
+                row["branch_id"], row["branch_name"] = index, f"branch_{index}"
             predictions.extend_from_list([row])
     result = RunResult(predictions=predictions, per_dataset={spectro.name: {
         "engine": "dag-ml", "refit_enabled": refit, "checkpoint_producers": producer_ids,

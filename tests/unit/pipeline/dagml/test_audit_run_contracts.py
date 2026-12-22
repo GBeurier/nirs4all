@@ -401,6 +401,8 @@ def test_public_dict_split_checkpoint_branches(spectro: SpectroDataset, inside_m
     try:
         rows = result.predictions.filter_predictions(load_arrays=True)
         assert rows and all(row["fold_id"] != "final" for row in rows)
-        assert len(result.per_dataset[spectro.name]["checkpoint_producers"]) == (4 if inside_merge else 3)
+        # Inside the merge: one first model per branch, then a single last model on the merged features.
+        # Before the branch: a single first model, then one last model per branch.
+        assert len(result.per_dataset[spectro.name]["checkpoint_producers"]) == 3
     finally:
         result.close()

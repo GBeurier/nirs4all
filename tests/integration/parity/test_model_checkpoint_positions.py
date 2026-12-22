@@ -9,14 +9,13 @@ from n4m import roles
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.linear_model import Ridge
 from sklearn.model_selection import KFold, ShuffleSplit
-from sklearn.pipeline import make_pipeline
+from sklearn.pipeline import FeatureUnion, make_pipeline
 from sklearn.preprocessing import MinMaxScaler, StandardScaler
 
 import nirs4all
 from nirs4all.data.dataset import SpectroDataset
 
 from ._dagml_cli import dagml_cli_path
-
 
 # Measured SDK 1.10.0 final rows retain their historical branch order.
 _CHECKPOINT_REFERENCES = json.loads(Path(__file__).with_name("model_checkpoint_reference.json").read_text(encoding="utf-8"))
@@ -276,35 +275,38 @@ def test_model_checkpoint_before_duplication_branch_replays_selected_native_prod
 
 @pytest.mark.parity
 @pytest.mark.parametrize("mechanism", ["pyo3", "cli"])
-def test_model_checkpoint_inside_duplication_feature_merge_preserves_legacy_refits(tmp_path, monkeypatch, mechanism: str) -> None:
-    """Branch-local model refits and selected archive agree across the native transports."""
+def test_model_before_a_feature_merge_is_an_extra_output(tmp_path, monkeypatch, mechanism: str) -> None:
+    """The first model is scored in each branch. The last model is fitted once, on the merged features.
+
+    Releases up to 1.10.0 fitted the last model on each branch alone. Its
+    expected values come from scikit-learn; those of the first model are unchanged.
+    """
     _transport(mechanism, monkeypatch)
     historical = _CHECKPOINT_REFERENCES["merge"]
-    native_data, x_test, _ = _dataset()
+    native_data, x_test, y_test = _dataset()
+    features = np.asarray(native_data.x({"partition": "train"}, layout="2d"))
+    targets = np.asarray(native_data.y({"partition": "train"})).ravel()
+    merged = make_pipeline(FeatureUnion([("standard", StandardScaler()), ("minmax", MinMaxScaler())]), Ridge(alpha=0.3))
     native = nirs4all.run(_pipeline("merge"), native_data, engine="dag-ml", allow_fallback=False,
                          workspace_path=tmp_path / "native", save_artifacts=True, save_charts=False, verbose=0)
     try:
         assert native.execution_engine == "dag-ml"
-        assert native.get_models() == historical["models"] == ["PLSRegression", "Ridge"]
-        assert native.per_dataset["checkpoint_positions"]["checkpoint_producers"] == [
-            "branch:0.node:1", "branch:0.node:2", "branch:1.node:1", "branch:1.node:2",
-        ]
+        assert native.get_models() == ["PLSRegression", "Ridge"]
         native_rows = native.predictions.filter_predictions()
-        legacy_rows = historical["rows"]
-        assert len(native_rows) == historical["row_count"] == 44
-        # Legacy's feature merge keeps the two terminal branch models, but
-        # emits CV evidence for only the first Ridge.  Both native REFIT
-        # artifacts must still reproduce their exact legacy test predictions.
-        for model in ("PLSRegression", "Ridge"):
-            native_final = [row for row in native_rows if row["model_name"] == model
-                            and row["partition"] == "test" and row["fold_id"] == "final"]
-            legacy_final = [row for row in legacy_rows if row["model_name"] == model
-                            and row["partition"] == "test" and row["fold_id"] == "final"]
-            assert len(native_final) == len(legacy_final) == 2
-            for actual, expected in zip(native_final, legacy_final, strict=True):
-                assert actual["test_score"] == pytest.approx(expected["test_score"], abs=1e-5)
-                np.testing.assert_allclose(np.asarray(actual["y_pred"]).ravel(),
-                                           np.asarray(expected["y_pred"]).ravel(), atol=1e-5)
+        assert len(native_rows) == 3 * 14  # One model in each of two branches, and one after the merge.
+        actual = [row for row in native_rows if row["model_name"] == "PLSRegression" and row["partition"] == "test" and row["fold_id"] == "final"]
+        reference = [row for row in historical["rows"] if row["model_name"] == "PLSRegression" and row["partition"] == "test" and row["fold_id"] == "final"]
+        assert [row["branch_id"] for row in actual] == [0, 1]
+        for row, expected in zip(actual, reference, strict=True):
+            np.testing.assert_allclose(np.ravel(row["y_pred"]), np.ravel(expected["y_pred"]), atol=1e-5)
+        ridge = {(row["partition"], str(row["fold_id"])): row for row in native_rows if row["model_name"] == "Ridge"}
+        final = merged.fit(features, targets).predict(x_test)
+        np.testing.assert_allclose(np.ravel(ridge["test", "final"]["y_pred"]), final, atol=1e-5)
+        assert ridge["test", "final"]["test_score"] == pytest.approx(np.sqrt(np.mean((final - y_test) ** 2)), abs=1e-5)
+        for fold, (train, validation) in enumerate(_splitter().split(features)):
+            row = ridge["val", str(fold)]
+            expected = dict(zip(validation, merged.fit(features[train], targets[train]).predict(features[validation]), strict=True))
+            np.testing.assert_allclose(np.ravel(row["y_pred"]), [expected[int(sample)] for sample in row["sample_indices"]], atol=1e-5)
         winner = native.cv_best
         selected_final = next(row for row in native_rows if row["model_name"] == winner["model_name"]
                               and row["partition"] == "test" and row["fold_id"] == "final")
