@@ -177,7 +177,8 @@ export class N4mRolePipeline {
     const attested = clone(recipe);
     checkColumnNames(dataset.featureNames);
     const steps = recipeSteps(attested);
-    const y = fitTarget(dataset.y, X.rows, manifestOf(methods).get(stepMethodId(steps.at(-1)))?.roles ?? []);
+    const classifies = manifestOf(methods).get(stepMethodId(steps.at(-1)))?.roles.includes('classifier');
+    const y = fitTarget(dataset.y, X.rows, classifies);
     const pipeline = methods.RolePipeline.fromSteps(steps);
     try {
       pipeline.fit(X, y, { ...fitInputs, featureNames: dataset.featureNames });
@@ -620,15 +621,11 @@ function recipeSteps(recipe) {
 }
 
 // One row of targets per sample becomes a row-major response matrix once every row is
-// checked. Vectors of responses are checked cell by cell. Methods checks class labels, and
-// the length of both.
-function fitTarget(y, rows, roles) {
+// checked. A vector of responses is read cell by cell. The class labels of a final
+// classifier pass as they are: Methods encodes and checks them.
+function fitTarget(y, rows, classifies) {
   if (!(Array.isArray(y) && Array.isArray(y[0]))) {
-    if (!Array.isArray(y)) return y;
-    if (roles.includes('regressor')) return numericCells(y, 'Dataset y');
-    if (roles.includes('classifier')) return y;
-    if (y.some((value) => value == null)) throw new TypeError('Dataset y has a missing value.');
-    return y;
+    return Array.isArray(y) && !classifies ? numericCells(y, 'Dataset y') : y;
   }
   const cols = y[0].length;
   if (y.length !== rows) {

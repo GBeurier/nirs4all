@@ -907,13 +907,13 @@ test('external parameter reaches EPO by sample ID; projections give component sc
   }
 });
 
-test('a missing or text cell is refused, and a boolean counts as 0 or 1', async (t) => {
+test('a cell is read as its number, and refused when it has none', async (t) => {
   const methods = await loadMethods(t); if (!methods) return;
   const X = Array.from({ length: 8 }, (_, i) => [Math.sin(i), Math.cos(2 * i), i / 7]);
   const y = X.map((row) => 2 * row[0] - row[2]);
   const recipe = { pipeline: [{ class: 'n4m:models.regularized.ridge', params: { alpha: 0.1 } }] };
   const model = await N4mRolePipeline.fit(recipe, { ...matrix(X), y }, { methods });
-  for (const cell of [null, undefined, '', '3']) {
+  for (const cell of [null, undefined, '', ' ', 'n/a', 'NaN']) {
     const rows = structuredClone(X); rows[1][2] = cell;
     const text = /cell .* not a number/;
     assert.throws(() => model.predict(matrix(rows)), text);
@@ -925,10 +925,16 @@ test('a missing or text cell is refused, and a boolean counts as 0 or 1', async 
   }
   const binary = (cell) => X.map((row, i) => [row[0], row[1], cell(i % 2)]);
   const fitted = async (rows, target) => (await N4mRolePipeline.fit(recipe, { ...matrix(rows), y: target }, { methods })).predict(matrix(X)).data;
-  for (const cell of [Boolean, BigInt]) {
+  for (const cell of [Boolean, BigInt, String]) {
     assert.deepEqual(await fitted(binary(cell), y), await fitted(binary(Number), y));
     assert.deepEqual(await fitted(X, y.map((_, i) => cell(i % 2))), await fitted(X, y.map((_, i) => i % 2)));
   }
+  const written = X.map((row) => row.map(String));
+  assert.deepEqual(await fitted(written, y.map(String)), await fitted(X, y));
+  assert.throws(() => model.predict(matrix(X.with(1, [0, 1, 2n ** 53n + 1n]))), /cannot hold exactly/);
+  // Only a final classifier takes labels: a supervised transformer reads responses.
+  const supervised = { pipeline: [{ class: 'n4m:preprocessing.orthogonalization.osc' }] };
+  await assert.rejects(N4mRolePipeline.fit(supervised, { ...matrix(X), y: y.with(1, '') }, { methods }), /cell 1 .* not a number/);
   // JSON writes NaN as null, and null means "use the default penalty".
   for (const alpha of [NaN, Infinity]) {
     const bad = { pipeline: [{ class: 'n4m:models.regularized.ridge', params: { alpha } }] };
