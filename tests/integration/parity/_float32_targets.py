@@ -72,3 +72,18 @@ def assert_float64_targets(result: Any, path: str | Path, **dataset_kwargs: Any)
                 np.testing.assert_array_equal(value, by_id[sample], err_msg=f"{row['partition']} sample {sample}")
                 checked += 1
     assert checked, "no recorded target matched a source sample"
+
+
+def assert_complete_oof_rows(result: Any, path: str | Path, variants: int) -> None:
+    """Every row carries its arrays, and each variant's OOF row covers the training pool and yields its score."""
+    dataset = DatasetConfigs(str(path)).get_dataset_at(0)
+    training = {int(sample) for sample in dataset.index_column("sample", {"partition": "train"})}
+    rows = result.predictions.filter_predictions(load_arrays=True)
+    assert rows
+    assert all(len(row["y_true"]) == len(row["y_pred"]) == len(row["sample_indices"]) > 0 for row in rows)
+    oof = [row for row in rows if row["partition"] == "val" and str(row["fold_id"]) == "avg"]
+    assert len(oof) == variants
+    for row in oof:
+        assert sorted(int(sample) for sample in row["sample_indices"]) == sorted(training)
+        error = np.asarray(row["y_true"]).reshape(-1) - np.asarray(row["y_pred"]).reshape(-1)
+        np.testing.assert_allclose(np.sqrt(np.mean(error**2)), row["val_score"], rtol=0, atol=1e-12)

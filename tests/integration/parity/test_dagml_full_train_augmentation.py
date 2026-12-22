@@ -31,7 +31,7 @@ from nirs4all.pipeline.dagml.full_train import NoSplitEvaluationWarning
 from nirs4all.pipeline.dagml.run_paths import _apply_sample_augmentation
 
 from ._datasets import PARSER_FIXTURES, dataset_path
-from ._float32_targets import assert_float64_targets, float32_target_copy
+from ._float32_targets import assert_complete_oof_rows, assert_float64_targets, float32_target_copy
 
 pytestmark = pytest.mark.parity
 
@@ -394,12 +394,9 @@ def test_public_augmentation_operator_generator_matches_legacy_and_replays(
         replay_rmse = root_mean_squared_error(y_test, np.asarray(prediction.y_pred))
         assert replay_rmse == pytest.approx(result.best_rmse, abs=1e-9)
     current = nirs4all.run(pipeline, source, engine="dag-ml", save_artifacts=False, verbose=0)
+    assert_float64_targets(current, source)
     if with_splitter:
-        # Variants generated after augmentation record no per-sample target rows.
-        # Rounded targets would reproduce the float32-copy score bit for bit.
-        assert current.cv_best_score != native.cv_best_score
-    else:
-        assert_float64_targets(current, source)
+        assert_complete_oof_rows(current, source, variants=2)
 
 
 @pytest.mark.parametrize("placement", ["before", "between"])
@@ -494,12 +491,8 @@ def test_public_augmented_cv_without_refit_matches_legacy(
                     if report["partition"] == "validation" and report.get("variant_id")}
         assert len(variants) == 2
     current = nirs4all.run(pipeline, source, engine="dag-ml", refit=False, save_artifacts=False, verbose=0)
-    if generator_position == "after":
-        # Variants generated after augmentation record no per-sample target rows.
-        # Rounded targets would reproduce the float32-copy score bit for bit.
-        assert current.cv_best_score != native.cv_best_score
-    else:
-        assert_float64_targets(current, source)
+    assert_float64_targets(current, source)
+    assert_complete_oof_rows(current, source, variants=1 if generator_position == "none" else 2)
 
 
 @pytest.mark.parametrize("with_augmentation", [False, True])

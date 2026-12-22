@@ -2083,6 +2083,8 @@ def _run_augmentation(pipeline: list[Any], spectro: Any, dataset_arg: str, cli: 
             emit_all_refits=True,
         )
     else:
+        # Generated variants are tagged per frame; bind rows to the owner's selection.
+        winner = outcome["selected_refit_variant_ids"][0]
         result = _scores_to_run_result(
             outcome["scores"],
             spectro.name,
@@ -2090,9 +2092,10 @@ def _run_augmentation(pipeline: list[Any], spectro: Any, dataset_arg: str, cli: 
             metric,
             task_type,
             config_name=config_name,
-            results=outcome["results"],
+            results_by_variant=_frames_by_variant(outcome["results"], winner),
             identity=identity,
             refit_artifacts=outcome["refit_artifacts"],
+            selected_variant_id=winner,
         )
     record_execution_lane(result, outcome["execution_lane"])
     result = _attach_pre_augmentation_replay(result, replay_stages)
