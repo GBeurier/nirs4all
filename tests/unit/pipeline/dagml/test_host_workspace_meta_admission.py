@@ -79,6 +79,21 @@ def test_wrapper_owns_its_controls_and_refuses_a_custom_selector():
         check_host_pipeline([MetaModel(Ridge(), selector=object())])
 
 
+def test_native_meta_selector_is_measured_and_refuses_custom_implementations():
+    from nirs4all.operators.models.selection import DiversitySelector, ExplicitModelSelector, TopKByMetricSelector
+
+    class CustomSelector(TopKByMetricSelector):
+        pass
+
+    for selector in (TopKByMetricSelector(2), ExplicitModelSelector(["Ridge"]), DiversitySelector()):
+        providers = check_host_pipeline([Ridge(), MetaModel(Ridge(), selector=selector)])
+        assert providers == {"sdk-meta-model", "sdk-meta-selector"}
+        sources = {c["id"]: Path(c["path"]).name for c in installation(providers)["components"]}
+        assert sources["sdk-meta-selector"] == "selection.py"
+    with pytest.raises(ValueError, match="custom selector"):
+        check_host_pipeline([MetaModel(Ridge(), selector=CustomSelector(1))])
+
+
 def test_fit_on_all_checks_the_actual_transform_without_changing_its_scope():
     class UnmeasuredScaler(StandardScaler):
         pass

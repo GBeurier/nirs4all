@@ -263,8 +263,17 @@ def check_host_pipeline(pipeline: Any, *, n_sources: int = 1) -> set[str]:
             controls = {"step": overrides, "finetune_space": component.finetune_space}
             children: tuple[Any, ...]
             if type(component) is MetaModel:
-                if component.selector is not None or type(component.stacking_config) is not StackingConfig:
+                from nirs4all.operators.models.selection import DiversitySelector, ExplicitModelSelector, TopKByMetricSelector
+
+                selector = component.selector
+                if (type(component.stacking_config) is not StackingConfig
+                        or selector is not None and type(selector) not in (TopKByMetricSelector, ExplicitModelSelector, DiversitySelector)):
                     raise ValueError("A native workspace MetaModel requires built-in stacking configuration without a custom selector")
+                if selector is not None:
+                    # The concrete selector is lowered to a DAG selection policy.
+                    # The host records its constructor, never a Python selection callback.
+                    controls["selector"] = vars(selector)
+                    providers.add("sdk-meta-selector")
                 controls["source_models"] = component.source_models
                 wrapper_provider, children = "sdk-meta-model", (component.model,)
             else:
@@ -686,6 +695,11 @@ def installation(providers: Iterable[str] = ()) -> dict[str, Any]:
 
         files["sdk-meta-model"] = meta.__file__
         extensions.remove("sdk-meta-model")
+    if "sdk-meta-selector" in extensions:
+        from nirs4all.operators.models import selection
+
+        files["sdk-meta-selector"] = selection.__file__
+        extensions.remove("sdk-meta-selector")
     if "sdk-residual-model" in extensions:
         from nirs4all.operators.models import residual
 
