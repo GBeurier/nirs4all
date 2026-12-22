@@ -23,7 +23,8 @@ nirs4all_from_formats <- function(source, target = NULL, signal = NULL) {
   structure(project(source, target, signal), class = "nirs4all_dataset")
 }
 
-# The projection of version 0.11.1, for an installation without nirs4allio.
+# The projection of version 0.11.1, for an installation without nirs4allio. IO
+# owns this work: remove this function when nirs4allio is a required package.
 .nirs4all_formats_projection <- function(source, target, signal) {
   if (is.character(source) && length(source) == 1L && !is.na(source)) {
     dataset <- nirs4allformats::nirs4allformats_open_dataset(source, signal = signal)
