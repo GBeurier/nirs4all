@@ -452,23 +452,30 @@ def test_explicit_aom_fold_request_requires_folds() -> None:
         n4m_fit_inputs(roles.AOMPLS(), data, range(24), ExecutionContext(custom={"fit_inputs": {"fold_ids": "pipeline"}}))
 
 
-@pytest.mark.parametrize("transfer", ["DS", "DIPLS"])
-def test_forced_layout_fold_predictions_and_export(tmp_path, transfer) -> None:
+def _forced_layout_transfer(transfer):
     from sklearn.feature_selection import SelectKBest, f_regression
     from sklearn.linear_model import Ridge
     from sklearn.model_selection import KFold
-
 
     data = _paired_dataset()
     test = np.random.default_rng(7).normal(size=(6, 3))
     data.add_samples([test, test + 0.1], {"partition": "test"})
     data.add_targets(test[:, 0] + test[:, 1])
-    primary, reference = data.x({}, concat_source=False)
-    y = data.y({}).ravel()
     ds = {"preprocessing": roles.DS(), "fit_inputs": {"target_source": 1}}
     stages = [ds, KFold(3), {"model": Ridge(), "force_layout": "3d_transpose"}] if transfer == "DS" else [
         SelectKBest(f_regression, k=3), KFold(3), {"model": roles.DIPLS(), "force_layout": "3d_transpose"},
     ]
+    return data, stages
+
+
+@pytest.mark.parametrize("transfer", ["DS", "DIPLS"])
+def test_forced_layout_fold_predictions_and_export(tmp_path, transfer) -> None:
+    from sklearn.linear_model import Ridge
+    from sklearn.model_selection import KFold
+
+    data, stages = _forced_layout_transfer(transfer)
+    primary, reference = data.x({}, concat_source=False)
+    y = data.y({}).ravel()
     expected = []
     for train, _ in KFold(3).split(primary[:24]):
         if transfer == "DS":
@@ -490,6 +497,32 @@ def test_forced_layout_fold_predictions_and_export(tmp_path, transfer) -> None:
             np.testing.assert_allclose(actual.y_pred.ravel(), np.mean(expected, axis=0), rtol=1e-5, atol=1e-6)
             replay = _legacy_oracle.predict(result.best, matrix, engine="legacy", workspace_path=tmp_path / "ws", verbose=0)
             np.testing.assert_allclose(replay.y_pred.ravel(), np.mean(expected, axis=0), rtol=1e-5, atol=1e-6)
+
+
+
+@pytest.mark.parametrize("transfer", ["DS", "DIPLS"])
+def test_native_forced_layout_requires_shaped_binding(tmp_path, transfer, monkeypatch) -> None:
+    from nirs4all_core import native_workspace
+    from sklearn.linear_model import Ridge
+
+    import nirs4all
+    from nirs4all.pipeline.dagml.rt import RtError
+
+    data, stages = _forced_layout_transfer(transfer)
+    project = tmp_path / "workspace"
+    native_workspace(project, "create", project_id="forced-layout-transfer")
+    before = native_workspace(project, "list", read_only=True, verify_objects=True)
+
+    def unexpected_fit(*args, **kwargs):
+        pytest.fail("The unsupported shaped route must refuse before fitting")
+
+    for cls in (roles.DS, roles.DIPLS, Ridge):
+        monkeypatch.setattr(cls, "fit", unexpected_fit)
+    with pytest.raises(RtError, match="non-2D force_layout .* requires a shaped data-plane binding") as error:
+        nirs4all.run(stages, data, engine="dag-ml", workspace_path=project, save_charts=False, verbose=0, refit=False)
+    assert error.value.cause == "unsupported_shape"
+    assert native_workspace(project, "list", read_only=True, verify_objects=True) == before
+    assert not list((project / "objects").iterdir())
 
 
 @pytest.mark.parametrize("engine,phases", [("optuna", False), ("optuna", True), ("n4m", False)])

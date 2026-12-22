@@ -2,6 +2,7 @@
 
 import numpy as np
 import pytest
+from nirs4all_core import native_workspace
 from sklearn.base import clone
 from sklearn.cluster import KMeans
 from sklearn.cross_decomposition import PLSSVD, PLSRegression
@@ -13,6 +14,7 @@ from sklearn.preprocessing import StandardScaler, TargetEncoder
 
 import nirs4all
 from nirs4all.controllers.transforms.transformer import TransformerMixinController
+from nirs4all.workspace.store import WorkspaceStore
 
 
 @pytest.mark.parametrize("operator", [
@@ -67,14 +69,24 @@ def test_real_pipeline_passes_training_targets_to_selector(tmp_path, monkeypatch
         return original_fit(self, features, labels, *args, **kwargs)
 
     monkeypatch.setattr(type(transformer), "fit", fit_on_training_rows)
+    project = tmp_path / "workspace"
+    native_workspace(project, "create", project_id="supervised-transform")
     with nirs4all.run([selector, RidgeClassifier()], (X, y, {"train": 32}), engine="dag-ml",
-                      workspace_path=tmp_path, verbose=0, save_charts=False) as result:
+                      workspace_path=project, verbose=0, save_charts=False) as result:
         row, = result.predictions.filter_predictions(partition="test", fold_id="final", load_arrays=True)
         np.testing.assert_array_equal(row["sample_indices"], np.arange(32, 40))
         np.testing.assert_array_equal(np.asarray(row["y_true"]).ravel(), y[32:])
         assert np.isfinite(np.asarray(row["y_pred"])).all()
         assert len(row["y_pred"]) == 8
         np.testing.assert_array_equal(np.asarray(row["y_pred"]).ravel(), expected)
+        sample_ids = row["metadata"]["physical_sample_id"]
+
+    with WorkspaceStore.open_readonly(project) as workspace:
+        restored = workspace.get_prediction(row["id"], load_arrays=True)
+    assert restored["sample_ids"] == sample_ids
+    np.testing.assert_array_equal(restored["sample_indices"], np.arange(32, 40))
+    np.testing.assert_array_equal(restored["y_true"].ravel(), y[32:])
+    np.testing.assert_array_equal(restored["y_pred"].ravel(), expected)
     assert fit_calls == [32]
 
 
