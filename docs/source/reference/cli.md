@@ -65,9 +65,8 @@ nirs4all workspace init my_workspace
 ```
 ✓ Workspace initialized at: my_workspace
   Created:
-    - store.sqlite (workspace database)
-    - arrays/
-    - artifacts/
+    - catalog.sqlite (Core project)
+    - objects/
     - exports/
     - library/
 ```

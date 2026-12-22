@@ -70,6 +70,17 @@ Architecture, internals, the controller pattern, and contribution guidelines.
 {bdg-danger}`Advanced` {bdg-info}`Contribute`
 :::
 
+:::{grid-item-card} From 1.10 to 1.11
+:link: ../migration/python_1_11
+:link-type: doc
+:class-card: sd-bg-light
+
+Results that change, old workspaces, refused calls and new abilities for Python users.
+
++++
+{bdg-warning}`Migration`
+:::
+
 :::{grid-item-card} Native V1 migration
 :link: ../migration/native_v1
 :link-type: doc
@@ -97,6 +108,7 @@ support window, examples, and FAQ.
 ../developer/index
 ../examples/index
 ../api/modules
+../migration/python_1_11
 ../migration/native_v1
 ```
 

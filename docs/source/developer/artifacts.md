@@ -1,5 +1,10 @@
 # Artifacts & Storage
 
+:::{note}
+This page describes the store of version 1.10 and older. From version 1.11, results
+are saved in a Core project. See the {doc}`workspace reference </reference/workspace>`.
+:::
+
 This guide covers the artifact storage system and workspace structure in nirs4all.
 
 ## Overview

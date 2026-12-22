@@ -41,8 +41,9 @@ native_workspace("/data/new-project", "create", project_id="trial")
 Use `nirs4all workspace inspect PATH` to identify a workspace read-only.
 Historical DuckDB, filesystem and older SQLite stores should be kept intact
 and reopened with the software version that wrote them. Workspace migration
-is unavailable. A supported SDK v5 store and a native Core project have
-distinct storage formats. A fitted model archive has its own replay contract.
+is unavailable. This includes the SQLite store that version 1.10.0 wrote. See
+[Move from 1.10 to 1.11](python_1_11.md#old-workspaces). A fitted model archive
+has its own replay contract.
 
 ## Public API examples
 
@@ -337,7 +338,7 @@ see {doc}`public interfaces </reference/public_interfaces>` for the exact contra
 | Methods C ABI | `libn4m` ABI `2.5.0`, SONAME major `2` | Call `n4m_check_abi_compatibility` before other ABI calls; bindings remain thin. |
 | Methods model payload | N4MM formats `1`, `2` and `3` | Native PLS fits from Methods 1.3.7 use format `3`; legacy plain `1` and embedded `2` remain readable. A fitted-model payload is not a complete `.n4a` pipeline archive. |
 | Portable model/run archive | Core native Package V2 container (`native-methods-package@1`) | Validate format, bounds, Methods identity and fingerprint before replay; no refit or legacy fallback on import. |
-| Workspace | SDK v5 and Core `nirs4all.native-workspace.v1` | Choose the storage format supported by the workflow. Use separate directories for SDK and Core projects. |
+| Workspace | Core `nirs4all.native-workspace.v1` | From version 1.11, the SDK opens Core projects only. Older workspaces need the version that wrote them. |
 | Runtime envelopes | `rt_run_request.v1`, `rt_result.v1`, `rt_error.v1` | Producers and consumers use the frozen JSON schemas; no product-specific reinterpretation. |
 | Studio product contract | Studio V1 HTTP/OpenAPI/WS snapshots | Rust is the sole control-plane owner; plugin-host responses cross bounded JSON stdio only. |
 

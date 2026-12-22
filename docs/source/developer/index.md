@@ -18,6 +18,7 @@ metadata
 outputs_vs_artifacts
 synthetic
 testing
+sdk_testing
 documentation_style
 ../migration/duckdb_to_sqlite
 ../migration/storage_migration_webapp

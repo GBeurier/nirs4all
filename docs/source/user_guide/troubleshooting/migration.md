@@ -2,6 +2,8 @@
 
 This guide helps you migrate from older versions of nirs4all to the current version. It covers API changes, prediction format updates, and dataset configuration migrations.
 
+If you come from version 1.10, read {doc}`/migration/python_1_11` instead.
+
 ## Table of Contents
 
 1. [API Migration (v0.5 → v0.6+)](#api-migration-v05--v06)

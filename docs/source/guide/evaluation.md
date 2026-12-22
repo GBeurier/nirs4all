@@ -4,6 +4,9 @@
 
 Ask first: **what will the next unknown observation be?** Another scan of a known specimen, a new specimen, a new batch or a new instrument? The split should imitate that situation. If specimens have repeated scans, separate specimens rather than random rows.
 
+The page [Scientific guarantees of a run](https://github.com/GBeurier/nirs4all-core/blob/main/docs/SCIENTIFIC_GUARANTEES.md) says which rows fit
+each step, how the winner is chosen, and what the library cannot check for you.
+
 ## Keep partitions distinct
 
 | Evidence | Use | Avoid |

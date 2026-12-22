@@ -1,5 +1,10 @@
 # Artifacts Developer Guide
 
+:::{note}
+This page describes the store of version 1.10 and older. From version 1.11, results
+are saved in a Core project. See the {doc}`workspace reference </reference/workspace>`.
+:::
+
 This guide covers internal implementation details and extension points for the nirs4all artifacts system. For user-facing documentation, see {doc}`artifacts`.
 
 ## Architecture Overview

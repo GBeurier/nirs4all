@@ -1,0 +1,389 @@
+# Move from 1.10 to 1.11 (Python)
+
+This page is for people who used the Python SDK 1.10.0 and install 1.11.
+Each entry says what you see, why, and what to write now. The examples run in
+order, in one session and one empty directory.
+
+:::{note}
+Version 1.11 is not released yet. This page describes the code that will become
+that release.
+:::
+
+## Before you upgrade
+
+1. Keep a copy of the environment that runs 1.10.0. Version 1.11 does not read
+   1.10 workspaces.
+2. In that environment, export the models you still need with
+   `result.export("model.n4a")`, or with `WorkspaceStore.export_chain` for a
+   model that is already stored.
+3. Keep the original data of every stacking model. Its archive must be
+   trained again (see [Stacking archives](#stacking-archives)).
+
+What to check first:
+
+| You have | Go to |
+| --- | --- |
+| A project directory with `store.sqlite` | [Old workspaces](#old-workspaces) |
+| Scores that moved in the seventh decimal, or a tree model that moved more | [Regression targets keep their full precision](#regression-targets-keep-their-full-precision) |
+| A comparison of models without cross-validation | [No winner without validation](#no-winner-without-validation) |
+| `val_x` or `validation_x` in your data | [Validation data is used for selection](#validation-data-is-used-for-selection) |
+| A random search with `random_state` | [Seeded random search](#seeded-random-search) |
+| Code that predicts from a workspace | [Reopened models need your trust](#reopened-models-need-your-trust) |
+
+The examples share these data:
+
+```python
+from pathlib import Path
+
+import numpy as np
+from sklearn.ensemble import RandomForestRegressor
+from sklearn.linear_model import Ridge
+from sklearn.model_selection import KFold
+from sklearn.preprocessing import StandardScaler
+
+import nirs4all
+
+rng = np.random.default_rng(0)
+X = rng.normal(size=(60, 8))
+y = 2 * X[:, 0] + X[:, 3] + 0.1 + rng.normal(0, 0.3, 60)
+data = {"train_x": X[:48], "train_y": y[:48], "test_x": X[48:], "test_y": y[48:]}
+quiet = {"verbose": 0, "save_charts": False}
+```
+
+## Results that change
+
+### Regression targets keep their full precision
+
+**What you see.** Scores of linear and PLS models differ from 1.10.0 by about
+one part in 10 million. Tree models can differ by several percent on a small
+dataset.
+
+**Why.** Version 1.10.0 rounded regression targets to 32-bit floats before the
+fit. Version 1.11 fits and scores the 64-bit values you give. The rounding
+changes linear models very little. A tree compares candidate splits, so a tiny
+difference in the target can choose another split and then another tree. Spectra
+from NumPy arrays are still converted to 32-bit floats, as in 1.10.0.
+
+**What to write now.** Nothing. To check that an old result differs only for this
+reason, round the targets yourself:
+
+```python
+rounded = dict(
+    data,
+    train_y=data["train_y"].astype(np.float32).astype(np.float64),
+    test_y=data["test_y"].astype(np.float32).astype(np.float64),
+)
+forest = [KFold(3), RandomForestRegressor(n_estimators=5, random_state=0)]
+with nirs4all.run(forest, data, workspace_path="forest", **quiet) as exact:
+    print("1.11:", exact.final_score)
+with nirs4all.run(forest, rounded, workspace_path="forest", **quiet) as as_before:
+    print("targets rounded as in 1.10.0:", as_before.final_score)
+
+direct = RandomForestRegressor(n_estimators=5, random_state=0).fit(X[:48], y[:48])
+direct_rmse = np.sqrt(np.mean((direct.predict(X[48:]) - y[48:]) ** 2))
+assert np.isclose(exact.final_score, direct_rmse, rtol=1e-12)
+```
+
+### No winner without validation
+
+**What you see.** You compare several models without a splitter. `result.best`
+is empty, `result.best_score` is `nan`, and `result.export()` raises
+`ValueError: Cannot identify the source run for this batch export`.
+
+**Why.** Version 1.10.0 ranked these models on the test rows. Changing only the
+test targets could then change the best model, so the test score was no longer an
+independent measure. Version 1.11 never uses test targets to choose.
+
+**What to write now.** Add a splitter, or [declare validation data](#validation-data-is-used-for-selection).
+If you choose the model yourself, name it at export:
+
+```python
+models = [
+    {"model": Ridge(alpha=1.0), "name": "light"},
+    {"model": Ridge(alpha=100.0), "name": "strong"},
+]
+with nirs4all.run(models, data, workspace_path="compare", **quiet) as result:
+    assert not result.best
+    rows = result.predictions.filter_predictions(partition="test", fold_id="final")
+    chosen = next(row for row in rows if row["model_name"] == "light")
+    result.export("light.n4a", source=chosen)
+
+with nirs4all.run([KFold(3), *models], data, workspace_path="compare", **quiet) as result:
+    print(result.best["model_name"], result.cv_best_score)
+```
+
+A single model without a splitter still works. It is fitted once on all training
+rows. When a recipe declares several models one after the other, the last one is
+the output, and the evaluation record says `selection="declared_terminal"`.
+
+### Validation data is used for selection
+
+**What you see.** `val_x` and `val_y` (or `validation_x` and `validation_y`) now
+give a validation score in `cv_best_score`. The selected model can differ. Data
+with `val_x` but no `test_x` no longer has a test score.
+
+**Why.** Version 1.10.0 treated these rows as test rows. They are now a real
+holdout. Candidates are fitted on the training rows, compared on the validation
+rows, and the winner is fitted again on the training rows only.
+
+**What to write now.** Use `val_x` for the rows that choose, and `test_x` for the
+rows that only measure. If your `val_x` meant "test", rename it.
+
+```python
+holdout = {
+    "train_x": X[:36], "train_y": y[:36],
+    "val_x": X[36:48], "val_y": y[36:48],
+    "test_x": X[48:], "test_y": y[48:],
+}
+sweep = [{"model": Ridge, "_grid_": {"alpha": [1.0, 100.0]}}]
+with nirs4all.run(sweep, holdout, workspace_path="holdout", **quiet) as result:
+    print("validation:", result.cv_best_score, "test:", result.final_score)
+
+candidate = Ridge(alpha=1.0).fit(X[:36], y[:36])
+validation_rmse = np.sqrt(np.mean((candidate.predict(X[36:48]) - y[36:48]) ** 2))
+assert np.isclose(result.cv_best_score, validation_rmse, rtol=1e-6)
+```
+
+A splitter and declared validation data cannot be combined. The run stops with
+`A declared validation partition cannot be combined with a second outer splitter`.
+In a tuple dataset, once you give `val`, name the test rows too:
+`(X, y, {"train": 36, "val": list(range(36, 48)), "test": list(range(48, 60))})`.
+See {doc}`/user_guide/data/loading_data`.
+
+### Seeded random search
+
+**What you see.** A `_sample_` or weighted `_or_` search with `random_state` runs
+other parameter values than in 1.10.0. Two runs with the same seed now agree.
+
+**Why.** Version 1.10.0 did not pass `random_state` to these generators when it
+ran the pipeline, so the values changed from one run to the next.
+
+**What to write now.** Keep `random_state`. A `_seed_` inside a generator still has
+priority over it.
+
+```python
+search = [
+    KFold(3),
+    {"_sample_": {"distribution": "uniform", "from": 0, "to": 1, "num": 2},
+     "param": "alpha", "model": Ridge},
+]
+scores = []
+for _ in range(2):
+    with nirs4all.run(search, data, workspace_path="search", random_state=42, **quiet) as result:
+        scores.append(result.cv_best_score)
+assert scores[0] == scores[1]
+```
+
+### More test predictions per fold
+
+**What you see.** Some runs, mostly native Methods and mixed Python and R
+pipelines, store more prediction rows. Each fold model now has its own
+predictions on the test rows, also with `refit=False`.
+
+**Why.** Fold models were already fitted. Their test predictions were lost on
+these routes. The cross-validation score does not change.
+
+**What to write now.** Do not count rows to find the final model. Filter by
+`fold_id`:
+
+```python
+with nirs4all.run([KFold(3), Ridge()], data, workspace_path="folds", refit=False, **quiet) as result:
+    per_fold = result.predictions.filter_predictions(partition="test", load_arrays=True)
+print(sorted(row["fold_id"] for row in per_fold))  # folds, then their averages
+```
+
+With `refit=True`, the final model has `fold_id="final"`.
+
+### Conformal intervals
+
+**What you see.** A saved grouped calibration is refused on reload, or a
+calculation raises an error instead of returning a half-infinite interval.
+
+**Why.** Reload now checks the scores of each group against the calibration
+rows. Before, only the total count was checked, so scores of one group could be
+used for another one.
+
+**What to write now.** Calibrate again from the original observations. A grouped
+calibrator also needs the group of each new row. Pass `prediction_groups` or
+`prediction_metadata` to `nirs4all.predict_calibrated`. See
+{doc}`/user_guide/models/native_tuning_conformal`.
+
+## Workspaces
+
+### Old workspaces
+
+**What you see.** `UnsupportedWorkspace: ... SDK SQLite workspaces are
+unsupported. Choose a new Core project.`
+
+**Why.** Results are now stored in a Core project, which the Python, R,
+MATLAB/Octave and JavaScript SDKs can read. The SQLite store of 1.10.0 is no
+longer opened, and there is no converter. The SDK does not change or delete the
+old directory.
+
+The default directory is `./workspace`, or the value of `NIRS4ALL_WORKSPACE`. If
+your scripts used the default in 1.10.0, the first run in the same directory is
+refused.
+
+**What to write now.** Choose a new directory for new runs:
+
+```python
+import sqlite3
+
+from nirs4all.workspace.compat import UnsupportedWorkspace, inspect_workspace_format
+
+old = Path("old-workspace")  # stands for a directory written by 1.10.0
+old.mkdir()
+sqlite3.connect(old / "store.sqlite").close()
+print(inspect_workspace_format(old).supported)
+try:
+    nirs4all.run([KFold(3), Ridge()], data, workspace_path=old, **quiet)
+except UnsupportedWorkspace as error:
+    print(error)
+
+with nirs4all.run([KFold(3), StandardScaler(), Ridge()], data, workspace_path="project", **quiet) as result:
+    result.export("model.n4a")
+```
+
+`nirs4all workspace inspect PATH` gives the same information in a terminal.
+
+To consult old results or export an old model, open the old directory with the
+1.10.0 environment. An archive exported there can be used in 1.11 to predict and
+to retrain, except for the [stacking archives](#stacking-archives).
+
+### Reopened models need your trust
+
+**What you see.** `ValueError: Reopening a Python workspace REFIT requires
+trust_host_state=True`.
+
+**Why.** A Python model is stored as serialized Python objects. Loading them can
+run code. Reading scores and predictions never loads them. Predicting from a
+reopened project does.
+
+**What to write now.** Add `trust_host_state=True` for a project that you or people
+you trust have written. While the result of `run()` is still open, it is not
+needed.
+
+```python
+from nirs4all.workspace.store import WorkspaceStore
+
+with WorkspaceStore.open_readonly("project") as store:
+    chain_id = store.query_chain_summaries()["chain_id"][0]
+    store.export_chain(chain_id, "stored-model.n4a")
+
+reopened = nirs4all.predict(
+    data=X[48:], chain_id=chain_id, workspace_path="project", trust_host_state=True,
+)
+from_file = nirs4all.predict("model.n4a", X[48:])
+np.testing.assert_allclose(reopened.y_pred, from_file.y_pred, rtol=1e-12)
+```
+
+`trust_host_state=True` is your statement about the origin of the file. It does
+not check anything. Open `.n4a` files with Python models only from sources you
+trust too.
+
+You can also retrain or explain a stored model without exporting it:
+
+```python
+stored = {"chain_id": chain_id, "workspace_path": "project"}
+retrained = nirs4all.retrain(stored, (X, y), verbose=0, trust_host_state=True)
+print(retrained.predictions.num_predictions)
+```
+
+If you changed the source code of a custom step since the run, the stored model is
+refused. Restore that version of the code, or train again.
+
+### A fold model as the source of a prediction
+
+**What you see.** `predict` refuses a prediction row of one fold or of a fold average:
+`Selected prediction has no retained workspace REFIT`.
+
+**Why.** Version 1.10.0 accepted the row and answered with the final model, without
+saying so.
+
+**What to write now.** Give the row of the final model, with `fold_id` `"final"`, or
+use the exported file.
+
+### Stacking archives
+
+**What you see.** `predict` on a stacking archive written by 1.10.0 fails with
+`'_DagmlNativeStackingModel' object has no attribute 'projection_columns'`.
+
+**Why.** Version 1.11 stores which columns, members and weights each stacking
+stage used. Archives written before do not have this information.
+
+**What to write now.** Train the recipe again on the original data, with
+`nirs4all.run(...)` or `nirs4all.retrain("old-stack.n4a", (X, y))`, and export the
+new model.
+
+### Code that used the old store
+
+| In 1.10.0 | In 1.11 |
+| --- | --- |
+| `from nirs4all.pipeline.storage import WorkspaceStore` | The same import works. `nirs4all.workspace.store` is the module that defines it. |
+| `store.begin_pipeline`, `save_chain`, `save_prediction`, `save_artifact` | Removed. `nirs4all.run` writes the project. Use `nirs4all.save_workspace_predict_result` for a prediction made elsewhere. |
+| `store.replay_chain(chain_id, X)` | `nirs4all.predict(data=X, chain_id=..., workspace_path=..., trust_host_state=True)` |
+| `store.get_or_create_project`, `list_projects`, `set_run_project` | Removed. Give a text label with `run(..., project="wheat")`. |
+| `store.top_predictions(...)` | `store.query_top_chains(...)` or `store.query_predictions(...)` |
+| `Predictions.query`, `remove_run`, `remove_dataset`, `merge_stores`, `compact`, `store_stats` | Removed. Use `WorkspaceStore.query_predictions` and `WorkspaceStore.delete_run`. |
+| `nirs4all.data.MergeReport` | Removed with `merge_stores`. |
+| `nirs4all workspace convert`, `nirs4all workspace copy-v5` | Removed. There is no conversion. |
+
+Ranking chains that were validated on different rows now raises
+`IncomparableValidationError`. Filter the query to one dataset and one split
+before you rank.
+
+## Calls that are refused
+
+| Message | Why | What to write now |
+| --- | --- | --- |
+| `project must be a string run label or None` | `project=` is a label. A path was accepted by the signature but failed later. | `run(..., project="wheat", workspace_path="projects/wheat")` |
+| `A declared validation partition cannot be combined with a second outer splitter` | Two definitions of the validation rows. | Keep the splitter or `val_x`, not both. |
+| `This workspace run has multiple named outputs. Pass output= to predict.` | The stored run has several final models, for example one per sensor. | Pass `output="output:source_0"`, or the chain ID of the model you want. |
+
+```python
+try:
+    nirs4all.run([KFold(3), Ridge()], data, project=Path("wheat"), **quiet)
+except TypeError as error:
+    print(error)
+```
+
+## What is new
+
+- **Projects shared between languages.** A project written by Python can be
+  opened with Core from Python, R, MATLAB/Octave and Node.js to read scores and
+  predictions. A Python model still needs Python to predict.
+
+  ```python
+  from nirs4all_core import open_workspace
+
+  with open_workspace("project") as project:
+      run_id = project.runs()[0]["run_id"]
+      rows = project.query_predictions(run_id)
+      print([(row["partition"], row["fold_id"]) for row in rows][-1])
+  ```
+
+- **Input spectra kept with the results.** `run(..., retain_inputs=True)` stores the
+  input rows, so you can test the robustness of a stored model later. See
+  {doc}`/reference/workspace`.
+- **One model after several branches.** `{"branch": [[...], [...]]}` followed by a
+  model fits that model once per branch and reports each result. Version 1.10.0
+  refused this recipe:
+
+  ```python
+  from sklearn.decomposition import PCA
+
+  branches = [KFold(3), {"branch": {"scaled": [StandardScaler()], "pca": [PCA(3)]}}, {"model": Ridge()}]
+  with nirs4all.run(branches, data, workspace_path="branches", **quiet) as result:
+      for row in result.predictions.filter_predictions(partition="test", fold_id="final"):
+          print(row["branch_name"], row["test_score"])
+  ```
+
+- **Several outputs in one run.** `predict(..., output=...)` selects one of them.
+- **Linear models in ONNX.** `nirs4all.export_onnx_linear` writes a fitted
+  scikit-learn linear model that JavaScript can apply. See
+  {doc}`/reference/public_interfaces`.
+- **Row identities on predictions.** `PredictResult.sample_ids` gives the
+  identities in the order of `y_pred`.
+
+The [changelog](https://github.com/GBeurier/nirs4all/blob/main/CHANGELOG.md) lists
+the other additions.

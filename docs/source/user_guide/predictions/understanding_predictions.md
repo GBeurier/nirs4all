@@ -24,15 +24,18 @@ A **chain** is the complete, ordered sequence of fitted steps that were executed
 
 Chains are the unit of **export** and **replay**. When you export a model or predict on new data, nirs4all loads the chain and replays each step in order -- applying fitted transformers, then running the model.
 
-For cross-validation, the chain stores artifacts per fold. A chain with 3-fold CV has three fitted model artifacts (one per fold) plus shared preprocessing artifacts that were fitted on the full training set.
+In cross-validation, every fold fits its own preprocessing and its own model on the training rows of that fold. After selection, unless you pass `refit=False`, the final refit fits the whole chain once more on all training rows. This final chain is the one that is exported and replayed.
 
 ```
 Chain: MinMaxScaler -> SNV -> PLSRegression(10)
-       |                      |
-       shared artifact        fold_0 artifact
-       (fitted scaler)        fold_1 artifact
-                              fold_2 artifact
+
+fold 0   scaler and PLS fitted on the training rows of fold 0
+fold 1   scaler and PLS fitted on the training rows of fold 1
+fold 2   scaler and PLS fitted on the training rows of fold 2
+final    scaler and PLS fitted on all training rows  -> exported model
 ```
+
+[Scientific guarantees of a run](https://github.com/GBeurier/nirs4all-core/blob/main/docs/SCIENTIFIC_GUARANTEES.md) lists which rows each step uses.
 
 ## Partitions
 
@@ -84,9 +87,8 @@ The full lifecycle of a prediction, from training to deployment:
 2. STORE
    For each pipeline x fold x partition:
        - Compute predictions (y_pred) and scores
-       - Save prediction record to store.sqlite
-       - Save arrays (y_true, y_pred) to arrays/*.parquet (via ArrayStore)
-       - Save chain (fitted artifacts) to store.sqlite + artifacts/
+       - Save scores, y_true and y_pred in the project
+   Save the final refitted model
        |
        v
 3. QUERY
@@ -103,45 +105,23 @@ The full lifecycle of a prediction, from training to deployment:
    nirs4all.predict("model.n4a", X_new)
        - Load chain from bundle
        - Replay preprocessing steps
-       - Average predictions across folds
+       - Apply the final refitted model
        - Return PredictResult
 ```
 
 ## Workspace Storage
 
-Prediction data uses a hybrid SQLite + Parquet architecture inside the workspace directory:
+`run()` saves its results in a Core project, in the directory given by `workspace_path`:
 
 ```
 workspace/
-    store.sqlite          # Structured metadata (runs, pipelines, chains, predictions)
-    arrays/               # Prediction arrays (Parquet sidecar files per dataset)
-        wheat.parquet
-        corn.parquet
-    artifacts/            # Flat content-addressed binaries (fitted models, transformers)
-        ab/abc123.joblib
-    exports/              # User-triggered exports (on demand)
+    catalog.sqlite        # index of the runs and their records
+    objects/              # results, predictions and models, stored by content
 ```
 
-The SQLite database contains seven tables:
+Do not edit or read these files directly. Use `WorkspaceStore` from Python, or `open_workspace` from Core in any supported language. No export file is written until you call `export()`. The {doc}`workspace reference </reference/workspace>` describes the queries.
 
-| Table | Contents |
-|-------|----------|
-| `runs` | Top-level grouping of pipeline executions |
-| `pipelines` | Individual pipeline configurations (one per generator expansion) |
-| `chains` | Fitted preprocessing-to-model paths with artifact references |
-| `predictions` | Scalar scores, metadata, and chain links |
-| `artifacts` | Metadata for binary files (path, hash, type, reference count) |
-| `logs` | Structured step-level execution logs |
-| `projects` | Project grouping for runs |
-
-Dense arrays (`y_true`, `y_pred`, `y_proba`, optional spectral replay `X`/`spectra`, `sample_indices`, `weights`, `sample_metadata` and `result_metadata`) are stored in per-dataset Parquet sidecar files under `arrays/`, managed by `ArrayStore`. This separation enables efficient I/O with Zstd compression and per-dataset file granularity.
-
-This architecture means:
-
-- All predictions are queryable from a single location, across all datasets and runs
-- No filesystem hierarchy to manage -- no manifests, no nested directories
-- Deletion cascades cleanly (delete a run and all its predictions, chains, and orphaned artifacts are removed)
-- Export is on-demand: files are only created when you explicitly call `export()`
+Version 1.10 and older used another format (`store.sqlite` with `arrays/` and `artifacts/`). See {doc}`/migration/python_1_11`.
 
 ## Next Steps
 

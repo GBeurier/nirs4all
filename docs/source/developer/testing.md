@@ -2,6 +2,11 @@
 
 Run and write tests for nirs4all development.
 
+To decide in which repository a test belongs, and to test a model of another library,
+read {doc}`sdk_testing` first. The
+[test README](https://github.com/GBeurier/nirs4all/blob/main/tests/README.md) describes the
+current folders and the test selectors.
+
 ## Overview
 
 nirs4all uses **pytest** for testing, with a comprehensive test suite covering:

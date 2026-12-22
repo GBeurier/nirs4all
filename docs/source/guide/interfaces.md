@@ -32,6 +32,9 @@ Several languages use the package name `nirs4all`. The table shows where to get 
 | Native CPU multimodal | `run_multimodal`, `NativeMultimodal` | `nirs4all_run_multimodal`, `nirs4all_native_multimodal_export/load` | Node `runMultimodal`, `NativeMultimodal` | `nirs4all.runMultimodal`, `nirs4all.NativeMultimodal` |
 | Native Core project and workspace archive | `save_workspace`, `open_workspace`, `import_workspace` | `nirs4all_open_workspace`, `nirs4all_import_workspace` | Browser `openWorkspace(indexBytes, members)` reads extracted archive bytes | `nirs4all.openWorkspace`, `nirs4all.importWorkspace` |
 
+The [table of functions by language](https://github.com/GBeurier/nirs4all-core/blob/main/docs/SDK_API_PARITY.md) covers more tasks, such as
+stacking, explanation and archives, with the exact limit of each language.
+
 R also has a distinct local `nirs4all_run(X, y, …)` workflow. Its inputs and fitted object are not interchangeable with `nirs4all_native_run(dataset, archive, …)`. JavaScript `tuneBrowser` uses a browser-native initial-full-refit package; native CPU tuning uses its own archive contract. Consult {doc}`deployment` before transporting either.
 
 ## What does “supported” mean for an example?

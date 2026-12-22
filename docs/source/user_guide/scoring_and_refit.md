@@ -4,6 +4,9 @@ This page explains how nirs4all evaluates pipeline performance across
 cross-validation, ensemble scoring, and refit. It clarifies the meaning of
 every score you see in reports, how refit works, and how to control it.
 
+For the rows that each step may use, see
+[Scientific guarantees of a run](https://github.com/GBeurier/nirs4all-core/blob/main/docs/SCIENTIFIC_GUARANTEES.md).
+
 ---
 
 ## The Two Phases of a Run
