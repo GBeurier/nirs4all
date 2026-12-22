@@ -129,6 +129,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - *What is refused.* Folds without training rows for a group. The transform
     has nothing to learn there, and the message names the fold and the group.
     A row-wise step still runs.
+- **Recheck the scores of a `by_metadata` model branch without a merge.**
+  `cv_best_score`, `best_score` and `result.models` now cover the rows of all
+  groups, as with `{"merge": "concat"}`. SDK 1.10.0 gave the scores of the
+  group that was easiest to predict: 0.155 in cross-validation and 0.141 on
+  the test rows, where all rows together give 0.718 and 1.944. The scores of
+  each group stay in `result.predictions` and in `result.top()`.
 
 ### Loading files
 

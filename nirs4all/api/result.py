@@ -1721,6 +1721,9 @@ class RunResult:
     # Independent candidates can reuse the same node and fold IDs. Keep their
     # original frame references grouped under the projected variant.
     _dagml_variant_frames: dict[str, list[dict[str, Any]]] | None = field(default=None, init=False, repr=False)
+    # Rows that rank when they differ from ``predictions``: a branch without a merge scores each group apart,
+    # and the headline scores cover the rows of all groups.
+    _ranked_predictions: Predictions | None = field(default=None, init=False, repr=False)
     _dagml_selected_variant_id: str | None = field(default=None, init=False, repr=False)
     _dagml_ranked_variants: tuple[str, ...] = field(default=(), init=False, repr=False)
     _dagml_target_names: list[str] = field(default_factory=lambda: ["y"], repr=False)
@@ -1977,14 +1980,15 @@ class RunResult:
             ds_preds = ds_info.get("run_predictions") if isinstance(ds_info, dict) else None
             if ds_preds is not None:
                 entries.extend(ds_preds.filter_predictions(fold_id="final"))
+        ranked = self._ranked_predictions or self.predictions
         if not entries:
-            return self.predictions
+            return ranked
         from nirs4all.data.predictions import Predictions
 
         combined = Predictions()
         unique: list[dict[str, Any]] = []
         positions: dict[tuple[str | None, str, str | None, str, str], int] = {}
-        rows = [*self.predictions.filter_predictions(fold_id="final"), *entries]
+        rows = [*ranked.filter_predictions(fold_id="final"), *entries]
         contexts: dict[tuple[str, str, str], tuple[set[str], set[str]]] = {}
         for row in rows:
             for first, second in (("id", "prediction_id"), ("pipeline_uid", "pipeline_id"), ("model_classname", "model_class")):
@@ -2080,17 +2084,18 @@ class RunResult:
             Best CV prediction dict, or empty dict if no CV predictions.
         """
         self._validate_cv_target_contexts()
-        results = self.predictions.top(n=1, score_scope="folds", fold_id="macro")
+        ranked = self._ranked_predictions or self.predictions
+        results = ranked.top(n=1, score_scope="folds", fold_id="macro")
         top = cast(list[dict[str, Any]], results)
         if top:
             return top[0]
 
-        results = self.predictions.top(n=1, score_scope="folds", fold_id="avg")
+        results = ranked.top(n=1, score_scope="folds", fold_id="avg")
         top = cast(list[dict[str, Any]], results)
         if top:
             return top[0]
 
-        results = self.predictions.top(n=1, score_scope="folds")
+        results = ranked.top(n=1, score_scope="folds")
         top = cast(list[dict[str, Any]], results)
         return top[0] if top else {}
 
@@ -2115,6 +2120,7 @@ class RunResult:
     def models(self) -> dict[str, ModelRefitResult]:
         """Read completed per-model refits without scheduling any training."""
         refit_predictions = self._refit_predictions()
+        ranked_predictions = self._ranked_predictions or self.predictions
         result: dict[str, ModelRefitResult] = {}
         for model_name in refit_predictions.get_models():
             ranked = cast(list[dict[str, Any]], refit_predictions.top(n=1, score_scope="refit", model_name=model_name))
@@ -2129,11 +2135,11 @@ class RunResult:
             config_name = final_entry.get("config_name")
             if config_name:
                 filters["config_name"] = config_name.rsplit("_refit", 1)[0]
-            cv_ranked = cast(list[dict[str, Any]], self.predictions.top(n=1, score_scope="folds", fold_id="macro", **filters))
+            cv_ranked = cast(list[dict[str, Any]], ranked_predictions.top(n=1, score_scope="folds", fold_id="macro", **filters))
             if not cv_ranked:
-                cv_ranked = cast(list[dict[str, Any]], self.predictions.top(n=1, score_scope="folds", fold_id="avg", **filters))
+                cv_ranked = cast(list[dict[str, Any]], ranked_predictions.top(n=1, score_scope="folds", fold_id="avg", **filters))
             if not cv_ranked:
-                cv_ranked = cast(list[dict[str, Any]], self.predictions.top(n=1, score_scope="folds", **filters))
+                cv_ranked = cast(list[dict[str, Any]], ranked_predictions.top(n=1, score_scope="folds", **filters))
             cv_entry = cv_ranked[0] if cv_ranked else {}
             final_score_val = final_entry.get("test_score")
             cv_score_val = final_entry.get("selection_score", final_entry.get("val_score"))

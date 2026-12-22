@@ -761,11 +761,11 @@ changes the two pass/fail branch labels.
 | `by_filter` | Filter definitions | Check overlaps and unmatched rows |
 | `by_source` | Multiple declared sources | Match `steps` to source names |
 
-Models that end a `by_metadata` branch without a merge are scored one group at
-a time. `result.cv_best_score` is then the score of the best group, not of all
-held-out rows. Read `result.predictions` for the other groups. Add
-`{"merge": "concat"}` after the branch to get one score over the held-out rows
-of all groups.
+Models that end a `by_metadata` branch without a merge keep one line of
+predictions and scores per group in `result.predictions`.
+`result.cv_best_score` and `result.best_score` cover the rows of all groups
+together, as after `{"merge": "concat"}`. `result.top()` still ranks the
+groups one by one.
 
 A target-outlier tag can diagnose training data but usually cannot route a new
 sample whose target is unknown. Tiny separated cohorts may lack sufficient rows

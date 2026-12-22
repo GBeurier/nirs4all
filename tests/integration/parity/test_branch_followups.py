@@ -78,7 +78,7 @@ def test_by_source_auto_cv_exports_only_explicit_source(tmp_path, monkeypatch, m
 
 
 @pytest.mark.parametrize("mechanism", ["in_process", "subprocess"])
-def test_metadata_branch_cv_without_refit_matches_legacy(monkeypatch: pytest.MonkeyPatch, mechanism: str) -> None:
+def test_metadata_branch_cv_without_refit_scores_all_groups(monkeypatch: pytest.MonkeyPatch, mechanism: str) -> None:
     """Native fan-out evaluates both metadata groups without fitting final models."""
     if mechanism == "subprocess":
         from ._dagml_cli import dagml_cli_path
@@ -93,9 +93,19 @@ def test_metadata_branch_cv_without_refit_matches_legacy(monkeypatch: pytest.Mon
         ShuffleSplit(n_splits=2, random_state=42),
         {"branch": {"by_metadata": "site", "steps": [{"model": Ridge(alpha=1.0)}]}},
     ]
-    historical_cv_score = 0.4511533791189849
-    native = nirs4all.run(pipeline, create_dataset_with_metadata(), engine="dag-ml", refit=False, save_artifacts=False, verbose=0)
-    assert native.cv_best_score == pytest.approx(historical_cv_score, rel=1e-6)
+    dataset = create_dataset_with_metadata()
+    x, y = np.asarray(dataset.x({"partition": "train"}, layout="2d")), np.ravel(dataset.y({"partition": "train"}))
+    site = np.asarray(dataset.metadata_column("site", {"partition": "train"})).astype(str)
+    held_out = defaultdict(list)
+    for train, validation in ShuffleSplit(n_splits=2, random_state=42).split(x):
+        for name in ("site_A", "site_B"):
+            fit, rows = train[site[train] == name], validation[site[validation] == name]
+            for row, value in zip(rows, Ridge(alpha=1.0).fit(x[fit], y[fit]).predict(x[rows]), strict=True):
+                held_out[row].append(value)
+    # One score for the rows of both sites. SDK 1.10.0 gave the score of site_A alone, 0.4512.
+    expected = np.sqrt(np.mean([(np.mean(values) - y[row]) ** 2 for row, values in held_out.items()]))
+    native = nirs4all.run(pipeline, dataset, engine="dag-ml", refit=False, save_artifacts=False, verbose=0)
+    assert native.cv_best_score == pytest.approx(expected, rel=1e-6)
     assert native._dagml_refit_artifacts == []
     rows = native.predictions.filter_predictions(load_arrays=True)
     assert {row["partition"] for row in rows} == {"train", "val", "test"}

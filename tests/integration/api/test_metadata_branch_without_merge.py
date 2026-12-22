@@ -1,9 +1,11 @@
 """A metadata branch without a merge trains one independent model per partition."""
 
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import pytest
+from sklearn.base import clone
 from sklearn.linear_model import Ridge
 from sklearn.model_selection import KFold
 from sklearn.pipeline import make_pipeline
@@ -68,3 +70,52 @@ def test_each_partition_keeps_its_own_scores_and_export_routes_new_rows(tmp_path
         for name in ("north", "south"):
             expected[site == name] = direct(train[site[train] == name], np.flatnonzero(site == name))
         np.testing.assert_allclose(routed, expected, rtol=0, atol=2e-6)
+
+
+def _three_sites() -> tuple[SpectroDataset, np.ndarray, np.ndarray, np.ndarray]:
+    """80 training and 25 test rows. The model of ``north`` is accurate, the one of ``west`` is not."""
+    rng = np.random.default_rng(17)
+    x = rng.normal(size=(105, 5)).astype(np.float32)
+    site = np.array(["north", "south", "north", "south", "west"])[np.arange(105) % 5]
+    slope = {"north": 3.0, "south": -2.0, "west": 0.5}
+    noise = {"north": 0.05, "south": 0.3, "west": 2.0}
+    y = x[:, 0] * [slope[name] for name in site] + rng.normal(size=105) * [noise[name] for name in site]
+    return _sites_dataset(x, y, site), x, y, site
+
+
+def _sites_dataset(x: np.ndarray, y: np.ndarray, site: np.ndarray, task: str = "regression") -> SpectroDataset:
+    data = SpectroDataset("sites")
+    data.add_samples(x, {"partition": ["train"] * 80 + ["test"] * (len(x) - 80)})
+    data.add_targets(y)
+    data.add_metadata(site[:, None], headers=["site"])
+    data.set_task_type(task)
+    return data
+
+
+def _by_group(model: Any, x: np.ndarray, y: np.ndarray, site: np.ndarray, fit: np.ndarray, rows: np.ndarray) -> np.ndarray:
+    """One scikit-learn model per site. Rows of a site without training rows stay NaN."""
+    predicted = np.full(len(rows), np.nan)
+    for name in set(site[fit]) & set(site[rows]):
+        predicted[site[rows] == name] = clone(model).fit(x[fit[site[fit] == name]], y[fit[site[fit] == name]]).predict(x[rows[site[rows] == name]])
+    return predicted
+
+
+def _rmse(predicted: np.ndarray, measured: np.ndarray) -> float:
+    return float(np.sqrt(np.mean((predicted - measured) ** 2)))
+
+
+@pytest.mark.parametrize("merge", [[], [{"merge": "concat"}]], ids=["no-merge", "concat"])
+@pytest.mark.filterwarnings("ignore:The workspace keeps the scores")
+def test_the_headline_scores_cover_the_rows_of_all_groups(tmp_path: Path, merge: list[Any]) -> None:
+    data, x, y, site = _three_sites()
+    train, test = np.arange(80), np.arange(80, 105)
+    held_out = np.concatenate([_by_group(Ridge(), x, y, site, fit, rows) for fit, rows in KFold(4).split(train)])
+    tested = _by_group(Ridge(), x, y, site, train, test)
+    recipe = [KFold(4), {"branch": {"by_metadata": "site", "steps": [{"model": Ridge()}]}}, *merge]
+    with nirs4all.run(recipe, data, workspace_path=tmp_path, save_charts=False, verbose=0) as result:
+        assert (result.cv_best_score, result.best_score) == pytest.approx((_rmse(held_out, y[train]), _rmse(tested, y[test])), abs=2e-6)
+        by_name = {row["branch_name"]: row["val_score"] for row in result.predictions.filter_predictions(partition="val", fold_id="avg")}
+    if not merge:
+        # Each group keeps its own score. SDK 1.10.0 gave the lowest one as the score of the run.
+        assert by_name == pytest.approx({name: _rmse(held_out[site[train] == name], y[train][site[train] == name]) for name in ("north", "south", "west")}, abs=2e-6)
+        assert min(by_name.values()) < _rmse(held_out, y[train]) / 5

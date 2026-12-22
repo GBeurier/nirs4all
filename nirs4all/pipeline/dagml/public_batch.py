@@ -126,6 +126,10 @@ class DagMLBatchResult(RunResult):
                     if isinstance(info.get("run_predictions"), Predictions) and isinstance(aggregate.get("run_predictions"), Predictions):
                         aggregate["run_predictions"].merge_predictions(info["run_predictions"])
         super().__init__(predictions=predictions, per_dataset=per_dataset)
+        if any(result._ranked_predictions is not None for result in results):
+            self._ranked_predictions = Predictions()
+            for result in results:
+                self._ranked_predictions.merge_predictions(result._ranked_predictions or result.predictions)
 
     @property
     def runs(self) -> tuple[RunResult, ...]:
