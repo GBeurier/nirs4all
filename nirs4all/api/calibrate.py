@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import inspect
+import warnings
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -274,6 +275,7 @@ def calibrate(
         }
     )
     calibration_replay_source: dict[str, Any] | None = None
+    invalidation_reasons: tuple[str, ...] = ()
     if calibration_data is not None:
         extracted = _extract_calibration_data(calibration_data, spec)
         if extracted.get("y_true") is not None:
@@ -290,6 +292,14 @@ def calibrate(
             predictor_fingerprint = extracted["predictor_fingerprint"]
         if extracted.get("calibration_replay_source") is not None:
             calibration_replay_source = dict(extracted["calibration_replay_source"])
+        known = extracted.get("known_samples")
+        if known:
+            invalidation_reasons = ("calibration samples were used to train or select the model",)
+            names = ", ".join(map(str, known[:5])) + (f", ... (+{len(known) - 5} more)" if len(known) > 5 else "")
+            warnings.warn(
+                f"{len(known)} of {len(extracted['sample_ids'])} calibration samples were used to train or select this model: {names}. "
+                "Its errors on them are too small, so the intervals can cover far fewer new samples than requested. The coverage "
+                "guarantee is marked as invalidated. Calibrate on samples that the model never saw.", UserWarning, stacklevel=2)
         if y_pred_calibration is None and _is_explicit_dataset_calibration_data(calibration_data):
             raise ValueError("Dataset-backed calibration_data requires replayed calibration predictions in y_pred/y_pred_calibration or an explicit predictor replay source")
     if calibration_replay_source is None:
@@ -336,6 +346,7 @@ def calibrate(
         target_name=target_name,
         predictor_fingerprint=predictor_fingerprint,
         calibration_replay_source=calibration_replay_source,
+        invalidation_reasons=invalidation_reasons,
     )
     if store_path is not None:
         save_conformal_result_store(result, store_path, overwrite=overwrite_store)
@@ -454,6 +465,7 @@ def predict_calibrated(
         effective_engine="nirs4all.python.replayed_array_apply",
         calibration_replay_source=calibration_replay_source,
         source_calibrated_result_fingerprint=source.fingerprint,
+        invalidation_reasons=tuple((source.conformal_guarantee_status or {}).get("invalidation_reasons") or ()),
     )
     metadata["source_calibrated_result_fingerprint"] = source.fingerprint
     result = CalibratedRunResult(
@@ -821,6 +833,10 @@ def _extract_dataset_backed_calibration_data(
     return {
         "calibration_replay_source": replay_source,
         "groups": groups,
+        "known_samples": _samples_known_to_model(
+            spectro, selector_dict, include_augmented, sample_ids,
+            predictor_result=predictor_result, chain_id=predictor_chain_id, workspace_path=calibration_data.get("workspace_path"),
+        ),
         "metadata": metadata,
         "predictor_fingerprint": calibration_data.get("predictor_fingerprint")
         or _default_replayed_predictor_fingerprint(
@@ -859,6 +875,52 @@ def _coerce_calibration_dataset_source(
 
 def _is_explicit_dataset_calibration_data(calibration_data: Any) -> bool:
     return isinstance(calibration_data, Mapping) and ("dataset" in calibration_data or "spectro_dataset" in calibration_data)
+
+
+def _samples_known_to_model(
+    spectro: SpectroDataset,
+    selector: dict[str, Any],
+    include_augmented: bool,
+    sample_ids: Any,
+    *,
+    predictor_result: Any,
+    chain_id: str | None,
+    workspace_path: Any,
+) -> list[Any]:
+    """The calibration samples that the rows of the model list as training or validation samples.
+
+    A run result, a prediction row and a workspace chain record these samples. An archive, an
+    estimator and plain arrays do not, so their overlap is not known here.
+    """
+    from nirs4all.data.predictions import Predictions
+    from nirs4all.pipeline.dagml.identity import mint_identity
+
+    if predictor_result is not None:
+        row = _coerce_predictor_result_model(predictor_result)
+        chain_id, workspace_path = row.get("chain_id"), workspace_path or row.get("workspace_path")
+    if not chain_id:
+        return []
+    predictions = getattr(predictor_result, "predictions", None)
+    if not isinstance(predictions, Predictions):
+        if workspace_path is None or not (Path(workspace_path) / "catalog.sqlite").exists():
+            return []
+        predictions = Predictions.from_workspace(workspace_path)
+    seen = {
+        sample
+        for row in predictions.filter_predictions(load_arrays=True)
+        if row.get("chain_id") == chain_id and row["partition"] in {"train", "val"}
+        for sample in (row.get("metadata") or {}).get("physical_sample_id") or ()
+    }
+    if not seen:
+        return []
+    try:
+        identities = {row.sample_int: row.sample_id for row in mint_identity(spectro).identities}
+    except ValueError:  # Declared IDs that no run accepts cannot name a training sample.
+        return []
+    rows = spectro.index_column("sample", selector)
+    if not include_augmented:
+        rows = [row for row, origin in zip(rows, spectro.index_column("origin", selector), strict=True) if row == origin]
+    return [name for row, name in zip(rows, sample_ids, strict=True) if identities[row] in seen]
 
 
 def _predict_with_optional_identity(

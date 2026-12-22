@@ -1,0 +1,91 @@
+"""A calibration on samples that trained the model does not claim its coverage guarantee."""
+
+from __future__ import annotations
+
+import warnings
+from typing import Any
+
+import numpy as np
+import pytest
+from sklearn.linear_model import Ridge
+from sklearn.model_selection import KFold
+
+import nirs4all
+from nirs4all.data.dataset import SpectroDataset
+
+pytestmark = pytest.mark.sklearn
+
+TRAIN, HELD_OUT, NEW = 80, 80, 4000
+
+
+@pytest.fixture(scope="module")
+def cohorts() -> tuple[np.ndarray, np.ndarray]:
+    rng = np.random.default_rng(0)
+    x = rng.normal(size=(TRAIN + HELD_OUT + NEW, 60))
+    return x, x @ rng.normal(size=60) + rng.normal(size=len(x))
+
+
+def _dataset(x: np.ndarray, y: np.ndarray, parts: dict[str, int]) -> SpectroDataset:
+    dataset, start = SpectroDataset("cohorts"), 0
+    for partition, count in parts.items():
+        dataset.add_samples(x[start:start + count], {"partition": partition})
+        start += count
+    dataset.add_targets(y[:start])
+    dataset.add_metadata(np.array([f"sample_{row}" for row in range(start)], dtype=object)[:, None], headers=["Sample_ID"])
+    return dataset
+
+
+@pytest.fixture(scope="module")
+def trained(cohorts, tmp_path_factory) -> Any:
+    x, y = cohorts
+    workspace = tmp_path_factory.mktemp("overlap") / "workspace"
+    dataset = _dataset(x, y, {"train": TRAIN, "test": HELD_OUT})
+    with nirs4all.run([KFold(4), {"model": Ridge(1e-3)}], dataset, engine="dag-ml", workspace_path=workspace, save_charts=False, verbose=0) as result:
+        yield result, dataset, workspace
+
+
+def _source(kind: str, trained: Any) -> dict[str, Any]:
+    result, _, workspace = trained
+    return {
+        "run result": {"predictor_result": result},
+        "prediction row": {"predictor_result": result.best, "workspace_path": workspace},
+        "workspace chain": {"predictor_chain_id": result.best["chain_id"], "workspace_path": workspace},
+    }[kind]
+
+
+def _calibrate(dataset: SpectroDataset, partition: Any, source: dict[str, Any], cohorts: Any) -> Any:
+    x, y = cohorts
+    points = Ridge(1e-3).fit(x[:TRAIN], y[:TRAIN]).predict(x[-NEW:])
+    return nirs4all.calibrate(
+        {"dataset": dataset, "selector": {"partition": partition}, "sample_id_column": "Sample_ID", **source},
+        y_pred=points, prediction_sample_ids=[f"new_{row}" for row in range(NEW)], coverage=0.9,
+    )
+
+
+@pytest.mark.parametrize("kind", ["run result", "prediction row", "workspace chain"])
+@pytest.mark.parametrize("partition", ["train", ["train", "test"]], ids=["training", "mixture"])
+def test_training_samples_invalidate_the_guarantee(kind, partition, trained, cohorts, tmp_path) -> None:
+    with pytest.warns(UserWarning, match=r"80 of (80|160) calibration samples were used to train or select this model: sample_0, sample_1"):
+        calibrated = _calibrate(trained[1], partition, _source(kind, trained), cohorts)
+    status = calibrated.conformal_guarantee_status
+    assert status["status"] == "invalidated"
+    assert status["invalidation_reasons"]
+    assert nirs4all.conformal_metrics(calibrated, y_true=cohorts[1][-NEW:])[0.9].observed_coverage < 0.8
+
+    nirs4all.save_workspace_calibrated_result(tmp_path / "workspace", calibrated, conformal_id="overlap")
+    stored = nirs4all.load_workspace_calibrated_result(tmp_path / "workspace", "overlap")
+    applied = nirs4all.predict_calibrated(stored, y_pred=[0.0], prediction_sample_ids=["later"], as_predict_result=False)
+    assert applied.conformal_guarantee_status["status"] == "invalidated"
+
+
+@pytest.mark.parametrize("kind", ["run result", "prediction row", "workspace chain"])
+@pytest.mark.parametrize("own_dataset", [False, True], ids=["same-dataset", "own-dataset"])
+def test_unseen_samples_keep_the_guarantee(kind, own_dataset, trained, cohorts) -> None:
+    x, y = cohorts
+    held_out = slice(TRAIN, TRAIN + HELD_OUT)
+    dataset, partition = (_dataset(x[held_out], y[held_out], {"train": HELD_OUT}), "train") if own_dataset else (trained[1], "test")
+    with warnings.catch_warnings():
+        warnings.filterwarnings("error", message=".*calibration samples were used")
+        calibrated = _calibrate(dataset, partition, _source(kind, trained), cohorts)
+    assert calibrated.conformal_guarantee_status["status"] == "active"
+    assert nirs4all.conformal_metrics(calibrated, y_true=y[-NEW:])[0.9].observed_coverage > 0.85

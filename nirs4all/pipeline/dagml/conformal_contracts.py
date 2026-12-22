@@ -876,6 +876,7 @@ def calibrate_replayed_predictions(
     target_name: str | None = None,
     predictor_fingerprint: str | None = None,
     calibration_replay_source: Mapping[str, Any] | None = None,
+    invalidation_reasons: tuple[str, ...] = (),
 ) -> CalibratedRunResult:
     """Calibrate already replayed predictions against an explicit calibration cohort."""
 
@@ -906,6 +907,7 @@ def calibrate_replayed_predictions(
             artifact,
             effective_engine="nirs4all.python.replayed_array_calibration",
             calibration_replay_source=calibration_replay_source,
+            invalidation_reasons=invalidation_reasons,
         ),
     }
     if calibration_replay_source is not None:

@@ -213,6 +213,12 @@ SDK 1.10.0 refused these recipes before the first fit.
 - Stacking archives store the fitted input columns, members and weights of
   each estimator and fold. **SDK 1.11 cannot predict from a stacking archive
   written by SDK 1.10.0.** Train it again with `nirs4all.retrain`.
+- **Recheck intervals calibrated on samples that trained the model.** They
+  cover fewer new samples than requested: 36 % instead of 90 % in one example.
+  `nirs4all.calibrate` still accepts these samples. For a run result, a
+  prediction row or a workspace chain, it now names them in a warning and
+  marks the guarantee as `invalidated`. It cannot check an archive, an
+  estimator or an array.
 - General archive, session and workspace predictions expose the ordered
   sample IDs on `PredictResult.sample_ids`.
 - `nirs4all.predict` returns the class probabilities of a classifier on new

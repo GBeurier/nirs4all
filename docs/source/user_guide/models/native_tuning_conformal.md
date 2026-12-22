@@ -1115,9 +1115,23 @@ publishing replay provenance.
 
 Use a calibration cohort that the model never saw. Leave these samples, and
 every other measurement of the same physical samples, out of training, tuning
-and model selection. nirs4all does not check this. Residuals on training samples
-are too small, so the intervals cover fewer new samples than requested, even
-if the reported status is `active`.
+and model selection. Residuals on training samples are too small, so the
+intervals cover fewer new samples than requested.
+
+`nirs4all.calibrate` compares the calibration samples with the training and
+validation samples of the model if the model comes from a run result, a
+prediction row or a workspace chain. If they overlap, it gives a warning that
+names the samples, and the guarantee status is `invalidated`. The comparison uses
+declared sample IDs, or the content of the dataset if no ID is declared.
+It cannot find these overlaps:
+
+- the model is an archive, an estimator or an array of predictions, which do
+  not record the training samples;
+- the same samples come from another dataset and have no declared ID;
+- other scans of a training sample have a different ID.
+
+In these cases the status stays `active`, and you must keep the cohorts apart.
+Native calibration in DAG-ML refuses an overlap itself.
 
 ```python
 calibrated = nirs4all.calibrate(
