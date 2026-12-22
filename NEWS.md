@@ -45,13 +45,12 @@
   host-declared split-conformal intervals. Native workflow and archive
   responses preserve UTF-8 labels even in the C locale.
 
-- `nirs4all_from_formats()` requires the optional `nirs4allformats` and
-  `nirs4allio` packages. Install both before converting spectral files or
-  decoded Formats datasets. IO now validates and assembles the rectangular
-  data with the same R matrix, target, sample identities, axes and provenance.
-- This route targets Formats R 0.5 (minimum 0.5.0) and IO R 0.8 (minimum
-  0.8.0). Missing categorical labels, including an explicit missing factor
-  level, are refused.
+- `nirs4all_from_formats()` uses the optional `nirs4allio` package, when it is
+  installed, to validate and assemble the rectangular data. The matrix, target,
+  sample identities, axes and provenance are the same. `nirs4allformats` alone
+  is still enough.
+- This route targets Formats R 0.5 and IO R 0.8. Missing categorical labels,
+  including an explicit missing factor level, are refused.
 - The default CV planner requires DAG-ML 0.13 (R package and CLI). Its
   interleaved assignments preserve the input order. For grouped CV, R sends
   the group order in the session locale to resolve ties between equal sizes.

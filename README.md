@@ -284,10 +284,11 @@ Core/WASM recipe qualification remains open.
 Other train-fitted preprocessing such as baseline centering still needs an
 explicitly serialized fit state.
 
-Install the optional `nirs4allformats` (0.5.0 or later in the 0.5 series)
-and `nirs4allio` (0.8.0 or later in the 0.8 series) packages to use
-`nirs4all_from_formats()`. The reader and adapter preserve sample IDs,
-spectral axes, units and signal types for homogeneous one-dimensional signals.
+Install the optional `nirs4allformats` package (0.5 series) to use
+`nirs4all_from_formats()`. With `nirs4allio` (0.8 series) also installed, IO
+assembles the data; the result is the same. The reader and adapter preserve
+sample IDs, spectral axes, units and signal types for homogeneous
+one-dimensional signals.
 
 ```r
 pipeline <- nirs4all_pipeline(list(nirs4all_snv()), nirs4all_pls(2))

@@ -1,9 +1,8 @@
 xgboost_available <- requireNamespace("xgboost", quietly = TRUE)
-formats_available <- requireNamespace("nirs4allformats", quietly = TRUE) &&
-  requireNamespace("nirs4allio", quietly = TRUE)
+formats_available <- requireNamespace("nirs4allformats", quietly = TRUE)
 if (identical(Sys.getenv("NIRS4ALL_REQUIRE_FORMATS"), "1") &&
     !(xgboost_available && formats_available))
-  stop("strict XGBoost Formats integration requires xgboost, nirs4allformats and nirs4allio")
+  stop("strict XGBoost Formats integration requires xgboost and nirs4allformats")
 
 if (xgboost_available) {
   library(nirs4all)

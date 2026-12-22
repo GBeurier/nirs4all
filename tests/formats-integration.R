@@ -1,7 +1,6 @@
 strict <- identical(Sys.getenv("NIRS4ALL_REQUIRE_FORMATS"), "1")
-available <- requireNamespace("nirs4allformats", quietly = TRUE) &&
-  requireNamespace("nirs4allio", quietly = TRUE)
-if (!available && strict) stop("strict formats integration requires nirs4allformats and nirs4allio")
+available <- requireNamespace("nirs4allformats", quietly = TRUE)
+if (!available && strict) stop("strict formats integration requires nirs4allformats")
 
 if (available) {
   library(nirs4all)
@@ -73,5 +72,26 @@ if (available) {
   stopifnot(inherits(bad, "error"), grepl("unique", conditionMessage(bad)))
   bad <- tryCatch(nirs4all_from_formats(raw, "missing"), error = identity)
   stopifnot(inherits(bad, "error"), grepl("not present", conditionMessage(bad)))
+
+  # nirs4allio is optional: a fresh R process without it returns the same dataset.
+  if (.Platform$OS.type == "unix" && !dir.exists(file.path(.Library, "nirs4allio"))) {
+    directory <- tempfile("without-io-")
+    library_path <- file.path(directory, "library")
+    dir.create(library_path, recursive = TRUE)
+    packages <- list.dirs(.libPaths(), recursive = FALSE)
+    packages <- packages[!duplicated(basename(packages)) & basename(packages) != "nirs4allio"]
+    stopifnot(all(file.symlink(normalizePath(packages),
+                               file.path(library_path, basename(packages)))))
+    output <- file.path(directory, "dataset.rds")
+    script <- file.path(directory, "read.R")
+    writeLines(c("arguments <- commandArgs(TRUE)",
+                 "stopifnot(!requireNamespace('nirs4allio', quietly = TRUE))",
+                 "saveRDS(nirs4all::nirs4all_from_formats(arguments[1], 'protein'), arguments[2])"),
+               script)
+    status <- system2(file.path(R.home("bin"), "Rscript"), shQuote(c(script, path, output)),
+                      env = c(paste0("R_LIBS=", shQuote(library_path)), "R_LIBS_USER=NULL",
+                              "R_LIBS_SITE=NULL", "R_TESTS="))
+    stopifnot(identical(status, 0L), identical(readRDS(output), dataset))
+  }
   message("nirs4all-formats → nirs4all R matrix/target/axis integration passed")
 }

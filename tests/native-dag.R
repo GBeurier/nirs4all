@@ -1,9 +1,8 @@
 strict <- identical(Sys.getenv("NIRS4ALL_REQUIRE_DAG_PARITY"), "1")
 strict_formats <- identical(Sys.getenv("NIRS4ALL_REQUIRE_FORMATS"), "1")
-formats_available <- requireNamespace("nirs4allformats", quietly = TRUE) &&
-  requireNamespace("nirs4allio", quietly = TRUE)
+formats_available <- requireNamespace("nirs4allformats", quietly = TRUE)
 if (strict_formats && !formats_available)
-  stop("strict native DAG Formats integration requires nirs4allformats and nirs4allio")
+  stop("strict native DAG Formats integration requires nirs4allformats")
 
 cli <- Sys.getenv("NIRS4ALL_DAGML_CLI")
 if (!nzchar(cli)) cli <- Sys.which("dag-ml-cli")
