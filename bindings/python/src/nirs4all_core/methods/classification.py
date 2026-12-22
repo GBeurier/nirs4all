@@ -118,6 +118,8 @@ def _classification_result(owner, task, surfaces, model, classification, refs, a
         predictions.extend([{**common, "producer_port":"y_hat", "values":labels.reshape(-1,1).tolist(), "target_names":["y"]}, {**common, "producer_port":"probabilities", "values":probabilities.tolist(), "target_names":[f"class:{i}" for i in classification["class_labels"]]}])
         if partition in {"validation", "test"} and task["phase"] != "PREDICT":
             evidence.append({**common, "producer_port":"y_hat", "class_labels":classification["class_labels"], "values":probabilities.tolist()})
+        elif task["phase"] == "PREDICT":
+            evidence.append({**common, "producer_port":"y_hat", "class_labels":classification["class_labels"], "values":probabilities.tolist(), "point_is_class_label":True})
         if owner.targets is not None:
             targets.append({"level":"sample", "unit_ids":[{"level":"sample", "id":sample} for sample in ids], "values":owner._targets(ids).reshape(-1,1).tolist(), "target_names":["y"]})
     owner._event(task["phase"], node=node["node_id"], sample_ids=[sample for ids, _, _ in surfaces for sample in ids])

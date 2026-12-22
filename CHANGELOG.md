@@ -30,6 +30,9 @@
   the result did not say so.
 - Python `validation_diagnostics` aligns fold probabilities by class label
   when folds saw different classes. It paired them by position before.
+- Replaying a classifier on new rows now returns its class probabilities, with
+  the class labels and sample IDs, in `classification_probabilities`. The
+  replayed result held only the predicted label.
 - The JavaScript training workflow now fits Savitzky–Golay with `interp`
   edges, like the native hosts and as documented. It used the Methods default,
   `mirror`, so its predictions could differ from the other hosts. Existing
