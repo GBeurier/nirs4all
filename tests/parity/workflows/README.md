@@ -240,8 +240,9 @@ selection. They share the request and grouped folds.
 
 The test compares both exported training outcomes, including all 47 score
 reports, the eight candidates, their OOF predictions and the selected recipe.
-It verifies the fit populations for every candidate, the repeated winner CV
-and the single full refit against the 36 training samples. The 12 held-out
+It verifies the fit populations in all 24 candidate folds and confirms that
+the winner reuses its original CV predictions before a single refit on the
+36 training samples. The 12 held-out
 samples belong to separate groups. Independent sklearn fits check per-fold
 and pooled validation RMSE, the winner and held-out RMSE. The two test
 ensembles average the winner's three fold predictions with equal weights

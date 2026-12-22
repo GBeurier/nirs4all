@@ -134,7 +134,7 @@ def verify_grid(outcome, audits, data, train, test, declaration):
     assert list(variants.values()) == list(ParameterGrid(declaration["_grid_"]))
     (node,) = plan["node_plans"].values()
     assert node["params"] == variants[winner]
-    # Each candidate runs once per fold. Only the winner repeats CV and refits.
+    # The retained winner reuses its original CV fits. Only its full REFIT is new.
     (graph_node,) = plan["graph_plan"]["graph"]["nodes"]
     recipes = {
         key: recipe_for_node(graph_node["operator"], params)
@@ -142,7 +142,8 @@ def verify_grid(outcome, audits, data, train, test, declaration):
     }
     keys = {json.dumps(value, sort_keys=True): key for key, value in recipes.items()}
     expected_fits = Counter((key, fold) for key in variants for fold in validation)
-    expected_fits.update((winner, fold) for fold in scopes)
+    assert len(keys) == len(variants)
+    expected_fits[winner, None] = 1
     for audit in audits:
         fits = Counter()
         for event in audit:
