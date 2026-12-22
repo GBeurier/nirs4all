@@ -279,6 +279,17 @@ SDK 1.10.0 refused these recipes before the first fit.
 
 ### Calibration and prediction
 
+- **Test rows come back in the order of your test data.** SDK 1.10.0 sorted
+  them by the text of their number, so row 100 came before row 99. If you
+  compared `y_pred` with your own `y`, the accuracy or error you computed was
+  wrong. `y_true`, `sample_indices` and the reported scores always followed the
+  same order and were right.
+  - *Who is affected.* Runs whose test rows cross a number such as 10, 100 or
+    1000 in the dataset, training rows first. For Methods models: the final
+    entry. For every model with folds: the test rows of each fold, `avg` and
+    `w_avg`. The validation rows of a stack had the same defect.
+  - *What stays.* Scores, and the value of each sample. `nirs4all.predict`
+    always kept the given order.
 - **Recheck grouped intervals** if a stored calibration artifact was
   assembled or edited outside the SDK. Previous versions checked the
   total score count across groups. They could accept a group's scores

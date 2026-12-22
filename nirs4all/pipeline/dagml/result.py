@@ -13,7 +13,7 @@ the refitted model. Native reports and predictions remain authoritative.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from copy import deepcopy
 from typing import TYPE_CHECKING, Any
 
@@ -222,6 +222,27 @@ def _ordered_concat_block(
     if "y_proba" in block:
         points["y_proba"] = block["y_proba"][order]
     return points, aligned
+
+
+def _in_dataset_order(
+    block: dict[str, Any], target: dict[str, Any] | None, to_int: Callable[[str], int],
+) -> tuple[dict[str, Any], dict[str, Any] | None]:
+    """Give the rows of a block, and its paired truth, in the order of the dataset.
+
+    DAG-ML sorts test rows by the text of their ID: row 100 comes before row 99.
+    """
+    samples = [to_int(sample_id) for sample_id in block["sample_ids"]]
+    order = sorted(range(len(samples)), key=samples.__getitem__)
+    if order == list(range(len(samples))):
+        return block, target
+
+    def take(source: dict[str, Any], fields: tuple[str, ...]) -> dict[str, Any]:
+        return {**source, **{field: [source[field][row] for row in order] for field in fields if source.get(field) is not None}}
+
+    rows = take(block, ("sample_ids", "values"))
+    if "y_proba" in block:
+        rows["y_proba"] = block["y_proba"][order]
+    return rows, None if target is None else take(target, ("unit_ids", "values", "validity_masks"))
 
 
 def _project_truth(block: dict[str, Any], target: dict[str, Any], task_type: str) -> tuple[np.ndarray, dict[str, Any]]:
@@ -653,7 +674,7 @@ def _scores_to_run_result(
         variant_identity = (identities_by_variant or {}).get(variant_id, identity)
         if pair is None or variant_identity is None:
             return None
-        block, target = pair
+        block, target = _in_dataset_order(*pair, variant_identity.to_int) if partition == "test" else pair
         sample_indices = [variant_identity.to_int(sample_id) for sample_id in block["sample_ids"]]
         y_pred = np.asarray(block["values"], dtype=float)
         y_pred = y_pred.ravel() if y_pred.ndim == 2 and y_pred.shape[1] == 1 else y_pred

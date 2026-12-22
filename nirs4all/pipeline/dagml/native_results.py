@@ -616,7 +616,7 @@ def _workspace_rows(
             block, target = blocks[row["variant_id"]][key]
             if target is None:
                 raise ValueError("Missing workspace target evidence")
-            if row["refit_context"] == "full_train" and report["producer_node"] == "merge:concat":
+            if report["partition"] == "test" or row["refit_context"] == "full_train" and report["producer_node"] == "merge:concat":
                 block, target = _ordered_concat_block(block, target, row["sample_ids"])
             _check_workspace_block(row, source, report, block, target, task if terminal_row and task else row["task_type"], indices)
         elif row["sample_indices"] or row["sample_ids"]:

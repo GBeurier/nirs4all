@@ -3120,6 +3120,9 @@ def run_meta_model_node(
                 "nested scheduler evidence is required"
             )
         outer_ids, x_outer = feature_matrix(outer_specs)
+        # DAG-ML delivers the rows sorted by the text of their ID: 10 before 2.
+        rows = sorted(range(len(outer_ids)), key=lambda row: resolver._identity.to_int(outer_ids[row]))
+        outer_ids, x_outer = [outer_ids[row] for row in rows], x_outer[rows]
         target = _meta_target_block(outer_ids, resolver.resolve_targets(outer_ids), allow_partial=partial_profile and target_policy == "per_target")
         fold_predictions.extend(prediction_blocks(fit_estimator, x_outer, outer_ids, "validation", task.get("fold_id"), target["target_names"]))
         fold_targets.append(target)

@@ -259,6 +259,10 @@ The tables below show the **store** field names. When using `result.top()` or `r
 | `sample_indices` | numpy array or None | Original dataset indices |
 | `weights` | numpy array or None | Per-sample weights |
 
+Test rows are in the order of your test data. The `val` and `train` rows of an
+`avg` or `w_avg` entry come fold by fold. Use `sample_indices` to compare them
+with your own targets.
+
 ## Visualization with PredictionAnalyzer
 
 `PredictionAnalyzer` provides a suite of chart types for visual analysis of predictions. It works directly with the `Predictions` object from a run result.

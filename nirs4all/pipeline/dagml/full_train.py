@@ -30,7 +30,7 @@ from .public_normalization import normalize_model_steps
 from .raw_training_lowerer import _array_content_fingerprint
 from .resolver import MaterializationResolver
 from .resources import current_execution_resources
-from .result import _index_sample_blocks, _ordered_concat_block, _project_truth, _score_source
+from .result import _in_dataset_order, _index_sample_blocks, _ordered_concat_block, _project_truth, _score_source
 from .steps import _apply_model_params, _assert_supported_operators, _model_name, _split_pipeline
 
 
@@ -607,6 +607,8 @@ def _project_full_train(
             if expected_partitions is not None:
                 ordered_ids = [identity.to_wire(sample) for sample in expected_partitions[native_partition]]
                 block, target = _ordered_concat_block(block, target, ordered_ids)
+            elif native_partition == "test":
+                block, target = _in_dataset_order(block, target, identity.to_int)
             ids = block["sample_ids"]
             target_ids = [unit["id"] for unit in target["unit_ids"]]
             if ids != target_ids:
