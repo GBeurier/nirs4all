@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING, Any
 if TYPE_CHECKING:
     from nirs4all.api.result import RunResult
 
-from .pipeline_objective import PipelineObjective, PipelineObjectiveResult
+from .pipeline_objective import PipelineObjective, PipelineObjectiveResult, _identity_fit_kwargs
 from .training_contracts import tcv1_sha256
 from .tuning_contracts import DagMLTuningSpec, OrderedSearchSpaceSpec, ParameterPatch, parse_tuning_spec
 
@@ -290,14 +290,7 @@ class _LinearPipelineEstimator:
             X_current = fitted_transformer.transform(X_current)
             fitted_steps.append((name, fitted_transformer))
         model_name, estimator = self.steps[-1]
-        fit_kwargs = {}
-        if sample_ids is not None:
-            fit_kwargs["sample_ids"] = sample_ids
-        if groups is not None:
-            fit_kwargs["groups"] = groups
-        if metadata is not None:
-            fit_kwargs["metadata"] = metadata
-        fitted_estimator = estimator.fit(X_current, y, **fit_kwargs) if fit_kwargs else estimator.fit(X_current, y)
+        fitted_estimator = estimator.fit(X_current, y, **_identity_fit_kwargs(estimator, sample_ids=sample_ids, groups=groups, metadata=metadata))
         fitted_steps.append((model_name, fitted_estimator))
         self.steps = tuple(fitted_steps)
         self._assign_step_attributes()

@@ -149,9 +149,10 @@ tuning subset, so do not provide both in the same call.
 Without either calibration form, the same call returns a `RunResult`.
 
 ```{note}
-Identifiers in the training dataset, as in `(X, y, sample_ids)`, are given to the
-`fit` method of the model. A scikit-learn model does not accept them, and every trial
-fails. Leave them out for such a model. A run in which every trial failed can end
+Identifiers in the training dataset, as in `(X, y, sample_ids, groups)`, are given to
+the `fit` method of a model that accepts them. Other models, such as those of
+scikit-learn, are fitted without them. `GridSearchCV` receives the groups for its splitter.
+A run in which every trial failed can end
 without an error: read `state` and `diagnostics["error"]` of
 `result.tuning_result.trials`.
 

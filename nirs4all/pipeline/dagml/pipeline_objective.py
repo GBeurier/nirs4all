@@ -16,7 +16,10 @@ from dataclasses import dataclass
 from typing import Any
 
 import numpy as np
+from sklearn import get_config
 from sklearn.base import clone
+from sklearn.compose import TransformedTargetRegressor
+from sklearn.model_selection._search import BaseSearchCV
 
 from nirs4all.core.metrics import eval as evaluate_metric
 
@@ -350,16 +353,27 @@ def _fit_with_optional_identity(
     groups: Any = None,
     metadata: Any = None,
 ) -> Any:
-    fit_kwargs = {}
-    if sample_ids is not None:
-        fit_kwargs["sample_ids"] = sample_ids
-    if groups is not None:
-        fit_kwargs["groups"] = groups
-    if metadata is not None:
-        fit_kwargs["metadata"] = metadata
-    if fit_kwargs:
-        return estimator.fit(X, y, **fit_kwargs)
-    return estimator.fit(X, y)
+    return estimator.fit(X, y, **_identity_fit_kwargs(estimator, sample_ids=sample_ids, groups=groups, metadata=metadata))
+
+
+def _identity_fit_kwargs(estimator: Any, **identities: Any) -> dict[str, Any]:
+    """Return the given identities that the ``fit`` method of the estimator takes."""
+
+    accepted = _accepted_fit_kwargs(estimator)
+    return {name: value for name, value in identities.items() if value is not None and (name in accepted or "**" in accepted)}
+
+
+def _accepted_fit_kwargs(estimator: Any) -> set[str]:
+    accepted = _accepted_kwargs(estimator.fit)
+    if "**" not in accepted or not type(estimator).__module__.startswith("sklearn.") or get_config().get("enable_metadata_routing"):
+        return accepted
+    # A scikit-learn wrapper hands its extra arguments to the wrapped estimator. A
+    # Pipeline or a voting ensemble takes no argument without a step name.
+    accepted.discard("**")
+    if isinstance(estimator, BaseSearchCV):
+        accepted.add("groups")
+    wrapped = getattr(estimator, "regressor", None) if isinstance(estimator, TransformedTargetRegressor) else getattr(estimator, "estimator", None)
+    return accepted if wrapped is None else accepted | _accepted_fit_kwargs(wrapped)
 
 
 def _non_scalar_array(value: Any, *, name: str) -> np.ndarray:
