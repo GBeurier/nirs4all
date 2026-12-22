@@ -37,6 +37,8 @@ def _augmentation_transformers(step: dict[str, Any]) -> list[Any]:
 
 def _augmentation_is_leakage_free(step: dict[str, Any]) -> bool:
     """Only independent, unbalanced augmentation can precede splitting."""
+    if step["sample_augmentation"].get("prepared_rows"):
+        return True
     transformers = _augmentation_transformers(step)
     return "balance" not in step["sample_augmentation"] and bool(transformers) and all(TransformerMixinController._is_stateless(op) for op in transformers)
 

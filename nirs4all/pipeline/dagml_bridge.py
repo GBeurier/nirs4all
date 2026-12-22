@@ -1182,6 +1182,8 @@ def _step_to_dsl(step: Any) -> dict[str, Any]:
             # modifier/constraint/multi-step/multi-model) raises NotImplementedError → the Python expand
             # path (which stays on the dag-ml engine) owns it.
             return _lower_operator_generator(step)
+        if "merge_sources" in step:
+            raise NotImplementedError("merge_sources requires a supported full source concatenation: feature steps, the merge, a splitter and one model")
         offending = sorted(set(step) & _UNSUPPORTED_STEP_KEYS) or sorted(step)
         raise NotImplementedError(
             f"dag-ml bridge spike does not yet serialize step keyword(s) {offending}; "

@@ -561,6 +561,13 @@ class ArrayStorage:
         if new_proc_data is not None:
             self._add_processing_for_augmented(new_proc_data, total_augmentations)
 
+    def replace_last_rows(self, proc_idx: int, data: np.ndarray) -> None:
+        """Write one processing of the rows that were just appended."""
+        self._prepare_for_mutation()
+        rows = self._prepare_data_for_storage(data)
+        self._blocks[proc_idx][self.num_samples - len(rows):, :] = rows
+        self._invalidate_cache()
+
     def _add_processing_for_augmented(
         self,
         data: np.ndarray,

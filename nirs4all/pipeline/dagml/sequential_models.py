@@ -172,7 +172,9 @@ def _share_model_folds(pipelines: list[list[Any]], spectro: Any) -> list[list[An
 
     captured: dict[tuple[int, tuple[int, ...]], FrozenDagMlSplitStep] = {}
     result = []
-    pool = [int(sample) for sample in spectro.index_column("sample", {"partition": "train"})]
+    # Synthetic rows follow their origin: only observed rows own a fold.
+    rows = zip(spectro.index_column("sample", {"partition": "train"}), spectro.index_column("origin", {"partition": "train"}), strict=True)
+    pool = [int(sample) for sample, origin in rows if sample == origin]
     for pipeline in pipelines:
         split_steps = [step for step in pipeline if _is_split_step(step)]
         if not split_steps:

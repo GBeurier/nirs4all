@@ -21,6 +21,39 @@ def _is_augmentation_step(step: Any) -> bool:
     return isinstance(step, dict) and "sample_augmentation" in step
 
 
+# Stands for the synthetic rows a dataset already holds when a run starts. It
+# selects the augmentation path, which keeps each row with its origin, and adds
+# no row itself.
+PREPARED_ROWS = {"sample_augmentation": {"prepared_rows": True}}
+
+
+def with_prepared_rows(pipeline: list[Any], spectro: Any) -> list[Any]:
+    """Route a dataset that already holds synthetic training rows through augmentation."""
+    origins = dict(zip(spectro.index_column("sample", {}), spectro.index_column("origin", {}), strict=True))
+    synthetic = [row for row, origin in origins.items() if row != origin]
+    if not synthetic:
+        return pipeline
+    from .errors import DagMlUnsupported
+
+    training = set(spectro.index_column("sample", {"partition": "train"}))
+    if any(origins[row] not in training for row in synthetic):
+        raise DagMlUnsupported(
+            'Synthetic rows can only train a model. Create them with augment_samples(..., selector={"partition": "train"}).'
+        )
+    measured = sorted(training.difference(synthetic))
+    blocks = [spectro.x_rows(rows, layout="3d", concat_source=False) for rows in (measured, synthetic)]
+    base, added = (block if isinstance(block, list) else [block] for block in blocks)
+    for source in range(spectro.features_sources()):
+        names = spectro.features_processings(source)
+        for index, name in enumerate(names):
+            if not base[source][:, index].any() and added[source][:, index].any():
+                raise DagMlUnsupported(
+                    f"The processing {name!r} has values for the synthetic rows only. "
+                    f"Pass an existing processing to augment_samples, for example processings=[{names[0]!r}]."
+                )
+    return pipeline if any(_is_augmentation_step(step) for step in pipeline) else [PREPARED_ROWS, *pipeline]
+
+
 # `rep_to_sources` / `rep_to_pp` are one-time HOST dataset RESHAPES (RepToSourcesController /
 # RepToPPController, priority 3 — applied BEFORE the CV splitter). `rep_to_sources` turns each
 # replicate of a physical sample into a separate feature SOURCE (N reps → N sources × n_unique

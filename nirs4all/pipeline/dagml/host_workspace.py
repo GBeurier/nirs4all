@@ -1028,9 +1028,15 @@ def publish(path: Path, measured: dict[str, Any], result: RunResult, header: dic
             ranked = len(result._dagml_ranked_variants) > 1
             named = bool(result._dagml_source_training_captures) or result._dagml_initial_full_refit_package is not None
             archive = result._dagml_native_export_bundle(root / "model.n4a", "n4a", independent_outputs=named, retain=retained.append)
-            if archive is None:
+            # Partition models without a merge have separate scores, so no single
+            # measured output describes the archive that routes between them.
+            unjoined = any("separation_replay" in item for item in result.per_dataset.values()) and not any(
+                report["producer_node"] == "merge:concat" for report in (result._dagml_score_set or {}).get("reports", []))
+            if archive is None or unjoined:
                 warnings.warn("The workspace keeps the scores and predictions of this run, but not its fitted model: "
-                              "this pipeline has no single replayable REFIT.", UserWarning, stacklevel=2)
+                              "this pipeline has no single replayable REFIT."
+                              + (" Use result.export() to keep the models of all partitions in one file." if unjoined and archive is not None else ""),
+                              UserWarning, stacklevel=2)
                 publish_report(path, measured, result, header, inputs=inputs)
                 return
             if len(retained) != 1:

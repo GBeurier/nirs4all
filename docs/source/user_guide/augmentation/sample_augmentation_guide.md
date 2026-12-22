@@ -235,14 +235,18 @@ pipeline:
 ### Python API
 
 ```python
-# Augment samples manually
+# Augment the training samples manually. `transformed_data` holds one row per
+# synthetic sample: the `count` rows of the first sample, then of the second.
 dataset.augment_samples(
     data=transformed_data,
-    processings=["proc_name"],
+    processings=["raw"],
     augmentation_id="unique_id",
-    selector={"partition": "train"},  # Optional
+    selector={"partition": "train"},
     count=2
 )
+
+# Synthetic rows train with their origin and are never validated.
+result = nirs4all.run([KFold(5), PLSRegression(10)], dataset)
 
 # Get data with/without augmented
 X_all = dataset.x({}, include_augmented=True)

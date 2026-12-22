@@ -373,7 +373,9 @@ class FeatureSource:
         Args:
             sample_indices: List of sample indices to augment.
             data: Augmented feature data of shape (total_augmented_samples, n_features).
-            processings: Processing names for the augmented data.
+            processings: Processing names for the augmented data. Existing names
+                receive the data in the new rows. A new name is added to every
+                row, padded for the samples that have no augmented data.
             count_list: Number of augmentations per sample.
         """
         # Validate inputs
@@ -393,14 +395,12 @@ class FeatureSource:
         # Augment samples in storage (duplicates existing samples)
         self._storage.augment_samples(sample_indices, count_list, new_proc_data=None)
 
-        # Add new processings for augmented samples
-        for proc_name in proc_list:
-            if not self._processing_mgr.has_processing(proc_name):
-                self._add_new_processing_for_augmentation(
-                    proc_name,
-                    data,
-                    total_augmentations
-                )
+        new_names = [name for name in proc_list if not self._processing_mgr.has_processing(name)]
+        for proc_name in new_names:
+            self._add_new_processing_for_augmentation(proc_name, data, total_augmentations)
+        if not new_names:
+            for proc_name in proc_list:
+                self._storage.replace_last_rows(self._processing_mgr.get_index(proc_name), data)
 
     def _add_new_processing_for_augmentation(
         self,

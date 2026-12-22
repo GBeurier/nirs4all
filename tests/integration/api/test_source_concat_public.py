@@ -8,6 +8,7 @@ from sklearn.preprocessing import MinMaxScaler, StandardScaler
 
 from nirs4all.data import SpectroDataset
 from nirs4all.pipeline.dagml.detect import _detect_by_source_distinct_preproc_concat, _detect_separation_branch
+from nirs4all.pipeline.dagml.rt import RtError
 from tests._runner_guard import forbid_pipeline_runner
 
 
@@ -175,7 +176,7 @@ def test_source_merge_refuses_target_transform_before_training(tmp_path, monkeyp
     data.add_targets(np.arange(12.0) ** 2)
     monkeypatch.setattr(Ridge, "fit", lambda *args, **kwargs: pytest.fail("unexpected model fit"))
     pipeline = [StandardScaler(), {"merge_sources": "concat"}, {"y_processing": MinMaxScaler()}, KFold(3), {"model": Ridge()}]
-    with pytest.raises(ValueError, match="supported full source concatenation"):
+    with pytest.raises(RtError, match="supported full source concatenation"):
         nirs4all.run(pipeline, data, workspace_path=tmp_path / "workspace", verbose=0)
 
 

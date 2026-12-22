@@ -59,6 +59,7 @@ from .detect import (
     _fusion_merge_aggregate,
     _generation_kind,
     _is_augmentation_step,
+    with_prepared_rows,
     _is_constrained_operator_generator,
     _is_duplication_branch_step,
     _is_flat_single_operator_generator,
@@ -488,6 +489,7 @@ def run_via_dagml(
             raise ValueError("A declared validation partition requires measured targets for every validation row")
         if (
             generated_view_store is not None or methods_model is not None or _is_repetition_dataset(spectro)
+            or spectro.index_column("sample", {}) != spectro.index_column("origin", {})
             or any(_is_augmentation_step(step) or isinstance(step, dict) and (
                 {"branch", "merge", "rep_to_sources", "rep_to_pp", "exclude"} & step.keys() or step.get("fit_on_all")
             ) for step in pipeline)
@@ -1243,6 +1245,7 @@ def _dispatch_run(
         native_workspace[1]["python_unmeasured_modules"] = sorted(unmeasured)
         measure_host_installation(*native_workspace, providers)
     expanded_pipeline = pipeline
+    pipeline = with_prepared_rows(pipeline, spectro)
     observer = execution_progress()
     if observer is not None:
         observer.configure(len(variant_config_names) or 1, spectro.name)

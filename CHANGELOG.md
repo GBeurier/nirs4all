@@ -16,6 +16,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   of an inferred regression.
 - `PredictResult.scoring_targets` no longer rounds the observed targets to
   32 bits. A value on a bin edge could get another class than in training.
+- **Recheck runs on data that you augmented with
+  `dataset.augment_samples(data, ["raw"], ...)`.** The dataset ignored
+  `data` and stored a copy of each original spectrum. It now stores the
+  values you give.
+- A dataset augmented before `nirs4all.run` now trains, with or without a
+  splitter. Synthetic rows stay in the training side of their original
+  sample and are never validated. The run refuses synthetic rows outside
+  the training partition, and a processing that only they have.
 - With a declared test set, native Methods and mixed Python pipelines
   retain predictions from each fitted fold even when `refit=False`.
   Inspect them with `result.predictions.filter_predictions(partition="test",
@@ -213,6 +221,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   including your own transforms, filters, estimators and Torch modules.
   The workspace records the source file or wheel version that defines each
   component and refuses the replay when it has changed.
+  A metadata branch with one model per partition and no merge keeps its
+  scores and predictions, and the run warns that its models are not stored.
+  Use `result.export("model.n4a")` to keep them.
 - Reopening a Python model from a workspace executes stored Python state.
   `predict`, `explain` and `retrain` therefore require
   `trust_host_state=True` for a project that you or someone you trust

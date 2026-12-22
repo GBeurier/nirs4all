@@ -27,7 +27,7 @@ from nirs4all.data.predictions import Predictions
 from nirs4all.pipeline.dagml_bridge import controller_manifests
 
 from .cli_runner import assemble_constrained_cv_refit_dsl, assemble_cv_refit_dsl, model_node_id
-from .detect import _is_augmentation_step, _is_constrained_operator_generator, _is_rep_fusion_step, _is_unconstrained_operator_generator
+from .detect import PREPARED_ROWS, _is_augmentation_step, _is_constrained_operator_generator, _is_rep_fusion_step, _is_unconstrained_operator_generator
 from .envelope import attach_test_cohort, build_envelope, build_fold_set, expand_data_branches
 from .errors import DagMlUnsupported, _raise_run_failure, _reject_multi_model
 from .exclude import FoldLocalExclusion
@@ -1105,6 +1105,8 @@ def _apply_sample_augmentation(aug_step: dict[str, Any], spectro: Any, context: 
     children land in ``partition: train`` with their ``origin`` set to the base sample, which is what
     the base→child fold expansion and the envelope's augmentation grain key off.
     """
+    if aug_step == PREPARED_ROWS:
+        return
     from nirs4all.controllers.data.sample_augmentation import SampleAugmentationController
     from nirs4all.pipeline.config.context import DataSelector, ExecutionContext, PipelineState, RuntimeContext, StepMetadata
     from nirs4all.pipeline.steps.parser import ParsedStep, StepType
@@ -1921,6 +1923,8 @@ def _run_augmentation(pipeline: list[Any], spectro: Any, dataset_arg: str, cli: 
                 trimmed.append(([row for row in train if row not in removed], val))
             base_folds = trimmed
     elif fold_local:
+        if spectro.index_column("sample", {}) != spectro.index_column("origin", {}):
+            raise DagMlUnsupported("A dataset that already holds synthetic rows supports only augmenters that need no fitting and no balancing")
         fold_children, augmentation_by_sample_int = _build_fold_local_children(aug_steps, spectro, base_folds, base_train, prefix_context, chart_snapshots)
     elif interleaved and not materialized_early:
         replay_stages = _materialize_augmentation_prefix(
@@ -2254,6 +2258,7 @@ def _run_separation_branch(pipeline: list[Any], branch_step: dict[str, Any], bra
         result = RunResult(predictions=predictions, per_dataset={spectro.name: {"engine": "dag-ml"}})
         result._dagml_score_set = outcome["scores"]  # noqa: SLF001
         result._dagml_refit_artifacts = outcome["refit_artifacts"]  # noqa: SLF001
+        result._dagml_node_results = outcome["results"]  # noqa: SLF001
     from .native_results import separation_replay_manifest
 
     replay_manifest = separation_replay_manifest(graph, key, outcome["refit_artifacts"])
