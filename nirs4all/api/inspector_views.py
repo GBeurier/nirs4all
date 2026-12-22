@@ -981,6 +981,22 @@ class ConfusionMatrixResponse(_StrictModel):
     reason: str | None = None
 
 
+def _confusion_labels(block: dict[str, Any], truth: Any, predicted: Any) -> tuple[str | None, list[str], list[str]]:
+    """Resolve the fitted class IDs and any measured Test-only truth names."""
+    axis = block["result_metadata"]["dagml_projection"].get("classification_axis")
+    if axis is None:
+        return None, [str(value) for value in truth], [str(value) for value in predicted]
+    names = axis["label_names"]
+    fitted = dict(zip(axis["class_labels"], names, strict=True))
+    observed = fitted
+    if axis["schema_version"] == 2 and block["native_partition"] == "test":
+        observed = {**fitted, **dict(enumerate(axis["held_out_label_names"], start=len(names)))}
+    try:
+        return axis["label_type"], [observed[value] for value in truth], [fitted[value] for value in predicted]
+    except KeyError as exc:
+        raise InspectorViewError(status_code=422, detail="A class ID is outside the recorded classification axis") from exc
+
+
 def get_confusion_matrix(request: ConfusionMatrixRequest):
     """Confusion matrix for classification chains.
 
@@ -998,8 +1014,9 @@ def get_confusion_matrix(request: ConfusionMatrixRequest):
             return ConfusionMatrixResponse(cells=[], labels=[], total_samples=0, partition=request.partition, normalize=request.normalize, reason="Confusion matrix is only available for classification chains.")
         # Equal labels of different datasets do not name the same class.
         _require_one_dataset(eligible)
-        all_y_true: list[Any] = []
-        all_y_pred: list[Any] = []
+        y_true_labels: list[str] = []
+        y_pred_labels: list[str] = []
+        comparison: tuple[str, str | None] | None = None
         missing: list[str] = []
         for record in eligible:
             block = _partition_block(store, record, request.partition)
@@ -1007,14 +1024,19 @@ def get_confusion_matrix(request: ConfusionMatrixRequest):
                 missing.append(record["chain_id"])
                 continue
             y_true, y_pred, _ = _target_pairs(block, request.target_index)
-            all_y_true.extend(y_true.tolist())
-            all_y_pred.extend(y_pred.tolist())
-        if not all_y_true or not all_y_pred:
+            if not len(y_true):
+                continue
+            label_type, observed, predicted = _confusion_labels(block, y_true.tolist(), y_pred.tolist())
+            identity = _target_names(block)[request.target_index], label_type
+            if comparison is not None and comparison != identity:
+                raise InspectorViewError(status_code=422, detail="Confusion matrix requires one target and compatible class label identities")
+            comparison = identity
+            y_true_labels.extend(observed)
+            y_pred_labels.extend(predicted)
+        if not y_true_labels:
             return ConfusionMatrixResponse(
                 cells=[], labels=[], total_samples=0, partition=request.partition, normalize=request.normalize, reason="Selected classification chains do not have prediction arrays for this partition."
             )
-        y_true_labels = [str(v) for v in all_y_true]
-        y_pred_labels = [str(v) for v in all_y_pred]
         labels = sorted(set(y_true_labels) | set(y_pred_labels))
         if len(labels) > 24:
             return ConfusionMatrixResponse(

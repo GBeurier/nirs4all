@@ -437,3 +437,88 @@ def test_requests_outside_the_stored_evidence_are_refused(project):
     ):
         with pytest.raises(ValueError, match=message):
             _view(project, operation, request, **pin)
+
+
+def test_confusion_displays_public_unicode_labels_from_workspace(project):
+    x, _ = _data()
+    names = np.where(np.arange(len(x)) % 2, "blé", "orge")
+    predictions, run = _publish(project, [KFold(3), LogisticRegression()], (x, names, {"train": TRAIN}))
+    expected = LogisticRegression().fit(x[:TRAIN], names[:TRAIN]).predict(x[TRAIN:])
+    confusion = _view(project, "confusion", {"chain_ids": [_chain_id(predictions)], "partition": "test"}, **_pin(run))
+    assert confusion["labels"] == ["blé", "orge"]
+    assert confusion["total_samples"] == len(x) - TRAIN
+    for cell in confusion["cells"]:
+        assert cell["count"] == np.sum((names[TRAIN:] == cell["true_label"]) & (expected == cell["pred_label"]))
+
+
+def test_confusion_counts_real_test_only_classes_without_a_prediction_column(project):
+    x, _ = _data()
+    fitted = np.array([9007199254740993, 9007199254740997], dtype=np.int64)
+    held_out = -9007199254740995
+    dataset = SpectroDataset("closed-classifier")
+    dataset.set_task_type("classification")
+    dataset.add_samples(x[:TRAIN], {"partition": "train"})
+    dataset.add_targets(np.tile(fitted, TRAIN // 2))
+    dataset.add_samples(x[TRAIN:], {"partition": "test"})
+    dataset.add_targets(np.tile([fitted[0], held_out], 4))
+    rows, run = _publish(project, [KFold(3), LogisticRegression()], dataset)
+    result = _view(project, "confusion", {"chain_ids": [_chain_id(rows)], "partition": "test"}, **_pin(run))
+    assert result["total_samples"] == 8
+    assert sum(cell["count"] for cell in result["cells"] if cell["true_label"] == str(held_out)) == 4
+    assert sum(cell["count"] for cell in result["cells"] if cell["pred_label"] == str(held_out)) == 0
+    assert str(fitted[0]) in result["labels"]
+    assert set(result["labels"]) <= {str(held_out), *map(str, fitted)}
+
+
+def test_confusion_joins_measured_class_names_and_keeps_unseen_truth(project, monkeypatch):
+    x, _ = _data()
+    labels = (np.arange(len(x)) % 2).astype(int)
+    declarations = [KFold(3), LogisticRegression()]
+    first, _ = _publish(project, declarations, (x, labels, {"train": TRAIN}))
+    second, run = _publish(project, declarations, (x, labels, {"train": TRAIN}))
+    chains = [_chain_id(first), _chain_id(second)]
+    assert len(set(chains)) == 2
+    exact = "9007199254740993"
+    other = "9007199254740997"
+    unseen = "-9007199254740995"
+    originals = WorkspaceStore.get_prediction
+    use_axis = True
+    mixed_types = False
+
+    def v2_projection(store, prediction_id, load_arrays=False):
+        row = originals(store, prediction_id, load_arrays=load_arrays)
+        assert row is not None and row["native_partition"] == "test"
+        # Two controllers for one dataset can have different encodings. Exercise
+        # the join independently of the SDK's own canonical encoder.
+        axis = row["result_metadata"]["dagml_projection"]["classification_axis"]
+        if not use_axis:
+            row["result_metadata"]["dagml_projection"].pop("classification_axis")
+            return row
+        first_axis = row["chain_id"] == chains[0]
+        names = [exact, other] if first_axis else ["-5", exact]
+        axis.update(
+            schema_version=2, label_type="str" if mixed_types and not first_axis else "int64", class_labels=[0, 1], label_names=names,
+            held_out_label_names=[unseen],
+        )
+        row["y_true"] = np.tile([0 if first_axis else 1, 2], 4)
+        row["y_pred"] = np.tile([1, 0] if first_axis else [0, 1], 4)
+        assert len(row["y_true"]) == len(row["sample_ids"])
+        return row
+
+    monkeypatch.setattr(WorkspaceStore, "get_prediction", v2_projection)
+    result = _view(project, "confusion", {"chain_ids": chains, "partition": "test", "normalize": "row"}, **_pin(run))
+    assert result["total_samples"] == 16
+    counts = {(cell["true_label"], cell["pred_label"]): (cell["count"], cell["normalized"])
+              for cell in result["cells"] if cell["count"]}
+    assert counts == {(exact, other): (4, 0.5), (exact, "-5"): (4, 0.5), (unseen, exact): (8, 1.0)}
+    assert all(cell["count"] == 0 for cell in result["cells"] if cell["pred_label"] == unseen)
+
+
+    mixed_types = True
+    with pytest.raises(ValueError, match="compatible class label identities"):
+        _view(project, "confusion", {"chain_ids": chains, "partition": "test"}, **_pin(run))
+
+    use_axis = False
+    legacy = _view(project, "confusion", {"chain_ids": chains, "partition": "test"}, **_pin(run))
+    assert legacy["labels"] == ["0.0", "1.0"]
+    assert legacy["total_samples"] == 16
