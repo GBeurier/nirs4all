@@ -306,6 +306,7 @@ tests/integration/test_resolver_determinism.py
 tests/regression/test_bundle_contract.py
 tests/regression/test_lazy_imports.py
 tests/regression/test_native_run_detail.py
+tests/regression/test_native_workspace_history.py
 tests/regression/test_native_workspace_summary.py
 tests/regression/test_public_api_contract.py
 tests/test_verify_local_qualification.py
@@ -843,6 +844,7 @@ tests/unit/data/test_metadata.py::TestMetadataNumericConversion
 tests/unit/data/test_metadata.py::TestMetadataRetrieval
 tests/unit/data/test_metadata_row_id_collision.py
 tests/unit/data/test_multimodal_adapter.py::test_full_dense_content_hash_passes_the_source_buffer_to_hashlib
+tests/unit/data/test_native_prediction_store_audit.py
 tests/unit/data/test_prediction_ranking.py::TestConsistentResults
 tests/unit/data/test_prediction_ranking.py::TestGroupByFiltering
 tests/unit/data/test_prediction_ranking.py::TestMakeGroupKey

@@ -114,9 +114,29 @@ def test_workspace_retains_experimental_unit_scores_and_physical_sample_rows(tmp
             assert best["rank_score"] == group_oof
             assert best["selection_level"] == "group"
             assert best["val_score"] == average["sample"]["metrics"]["rmse"]
+        physical_oof, = (row for row in view["predictions"] if (row["partition"], row["fold_id"]) == ("val", "avg"))
+        with WorkspaceStore.open_readonly(path) as store:
+            row, = store.query_aggregated_predictions(run_id=run_id).to_dicts()
+            ranked, = store.query_top_aggregated_predictions(metric="rmse", run_id=run_id).to_dicts()
+            oof, = store.get_chain_predictions(summary["chain_id"], partition="val", fold_id="avg").to_dicts()
+            with pytest.raises(ValueError, match="requires a CV validation score"):
+                store.query_top_aggregated_predictions(metric="rmse", run_id=run_id, score_scope="refit")
+        for aggregate in (row, ranked):
+            assert (aggregate["chain_id"], aggregate["prediction_id"]) == (summary["chain_id"], oof["prediction_id"])
+            assert (aggregate["selection_level"], aggregate["selection_val_score"]) == ("group", group_oof)
+            assert aggregate["avg_val_score"] == summary["cv_val_score"]
+            assert aggregate["prediction_basis"] == "oof"
+            points = aggregate["point_prediction"]
+            assert points["score_links"]["val"]["report"]["level"] == "sample"
+            assert points["sample_ids"] == physical_oof["sample_ids"]
+            np.testing.assert_array_equal(points["y_true"], physical_oof["y_true"])
+            np.testing.assert_array_equal(points["y_pred"], physical_oof["y_pred"])
     else:
         assert np.isnan(live_selection)
         assert {(r["partition"], r["fold_id"], r["level"]) for r in reports} == {
             (partition, None, level) for partition in ("final", "test") for level in ("sample", "group")
         }
         assert summary["selection_val_score"] is None
+        with WorkspaceStore.open_readonly(path) as store:
+            assert store.query_aggregated_predictions(run_id=run_id).is_empty()
+            assert store.query_top_aggregated_predictions(metric="rmse", run_id=run_id).is_empty()
