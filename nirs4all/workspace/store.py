@@ -682,7 +682,9 @@ class WorkspaceStore:
                     "native_partition": native_role, "validation_alias": "test" if alias else None,
                     "validation_level": entry["validation_level"],
                     "n_samples": len(block["sample_ids"]), "branch_path": _json(chain.get("branch_path")),
-                    "scores": _json(scores), "best_params": _json(chain.get("best_params")), "val_score": val,
+                    "scores": _json(scores), "val_score": val,
+                    # The selected REFIT may have tuned different values than any CV fold.
+                    "best_params": _json(chain.get("best_params") if block["fold_id"] == "final" else {}),
                     **{k: chain.get(k) for k in ("model_class", "preprocessings", "branch_id", "branch_name")},
                     **{k: item[k] for k in ("branch_id", "branch_name") if k in item},
                     **{k: block.get(k) for k in ("model_name", "config_name", "variant_id", "task_type", "metric", "test_score",

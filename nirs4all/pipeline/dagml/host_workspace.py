@@ -9,6 +9,7 @@ import sys
 import tempfile
 from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
+from copy import deepcopy
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -1056,6 +1057,8 @@ def _attach_receipt(
         chain = by_id[evidence["source_prediction_id"] if evidence else row["id"]]
         row.update(workspace_path=str(path), chain_id=chain["chain_id"], pipeline_uid=chain["pipeline_id"],
                    model_classname=chain["model_class"], preprocessings=chain["preprocessings"])
+        if row["fold_id"] in {"final", "final_agg"}:
+            row["best_params"] = deepcopy(chain["best_params"])
         row["result_metadata"]["workspace_run"] = dict(locator)
         if "output_binding_id" in chain:
             row["result_metadata"]["dagml_projection"]["output_binding_id"] = chain["output_binding_id"]

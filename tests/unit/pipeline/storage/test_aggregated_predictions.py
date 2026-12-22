@@ -452,11 +452,16 @@ class TestAggregation:
             pipeline, (x, y, {"train": 60}), workspace_path=path, save_artifacts=True, save_charts=False, verbose=0,
         ) as result:
             chain_id = result.best_final["chain_id"]
+            live = {row["id"]: (row["fold_id"], row["best_params"]) for row in result.predictions.to_dicts()}
+            assert {fold for fold, _ in live.values()} >= {"0", "1", "2", "final"}
         expected = PLSRegression(n_components=10).fit(x[:60], y[:60]).predict(x[60:])
         with WorkspaceStore.open_readonly(path) as store:
             (row,) = store.query_aggregated_predictions(chain_id=chain_id).to_dicts()
             chain = store.get_chain(chain_id)
             assert json.loads(row["best_params"]) == chain["best_params"] == {"n_components": 10}
+            for prediction_id, (fold, params) in live.items():
+                reopened = store.get_prediction(prediction_id, load_arrays=True)
+                assert reopened["best_params"] == params == ({"n_components": 10} if fold == "final" else {})
             (final,) = store.get_chain_predictions(chain_id, partition="test", fold_id="final").to_dicts()
             arrays = store.get_prediction(final["prediction_id"], load_arrays=True)
             np.testing.assert_array_equal(arrays["sample_indices"], np.arange(60, 68))
@@ -485,6 +490,7 @@ class TestAggregation:
             (run,) = result.per_dataset.values()
             run_id = run["run_id"]
             selected = run["selected_refit_variant_ids"]
+            live = {row["chain_id"]: row["best_params"] for row in result.predictions.to_dicts() if row["fold_id"] == "final"}
         with WorkspaceStore.open_readonly(path) as store:
             ranked = store.query_top_aggregated_predictions(run_id=run_id, metric="rmse").to_dicts()
             assert [row["variant_id"] for row in ranked] == selected
@@ -499,6 +505,7 @@ class TestAggregation:
                 np.testing.assert_array_equal(np.sort(positions), np.arange(30, 38))
                 np.testing.assert_allclose(np.ravel(arrays["y_pred"]), final_predictions[alpha][positions - 30], atol=2e-6, rtol=0)
                 assert json.loads(row["best_params"]) == chain["best_params"]
+                assert arrays["best_params"] == live[row["chain_id"]] == chain["best_params"]
                 selected_params.append(chain["best_params"])
             assert selected_params == [{"alpha": 2}, {"alpha": 10}]
 
