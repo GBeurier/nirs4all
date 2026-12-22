@@ -1,16 +1,22 @@
 """Physical typed-label persistence, compatibility and portable reconstruction."""
 from __future__ import annotations
 
+import base64
 import json
 
 import numpy as np
 import pyarrow.parquet as pq
 import pytest
+from sklearn.linear_model import LogisticRegression
+from sklearn.model_selection import KFold
 
+import nirs4all
+from nirs4all.data import SpectroDataset
 from nirs4all.data._predictions.target_codec import decode_target_array
 from nirs4all.data.predictions import Predictions
 from nirs4all.pipeline.storage.array_store import ArrayStore
-from nirs4all.pipeline.storage.workspace_store import WorkspaceStore
+from nirs4all.pipeline.storage.prediction_export import export_prediction_arrays
+from nirs4all.workspace.store import WorkspaceStore
 
 
 def _record(identifier, labels, *, task_type="binary_classification"):
@@ -176,32 +182,51 @@ def test_physical_corrupt_codec_is_rejected_by_workspace_and_portable_readers(tm
         Predictions.from_parquet(path)
 
 
-@pytest.mark.parametrize("labels", [np.array(["blue", "astral \U0001f680"]), np.array([(1 << 53) + 1, -7], dtype=np.int64)])
-def test_real_prediction_flush_workspace_reload_and_portable_export_preserve_labels(tmp_path, labels):
-    workspace = tmp_path / "workspace"
-    store = WorkspaceStore(workspace)
-    try:
-        run_id = store.begin_run("typed", config={"metric": "accuracy"}, datasets=[{"name": "cohort"}])
-        pipeline_id = store.begin_pipeline(run_id=run_id, name="typed", expanded_config=[{"model": "PLSLogistic"}],
-            generator_choices=[], dataset_name="cohort", dataset_hash="source-owned")
-        chain_id = store.save_chain(pipeline_id=pipeline_id, steps=[{"step_idx": 0, "operator_class": "PLSLogistic", "params": {},
-            "artifact_id": None, "stateless": False}], model_step_idx=0, model_class="n4m.roles.PLSLogistic", preprocessings="",
-            fold_strategy="per_fold", fold_artifacts={}, shared_artifacts={})
-        predictions = Predictions(store=store)
-        proba = np.array([[0.75, 0.25], [0.125, 0.875]])
-        metadata = {"class_names": labels.tolist(), "signed_column_order": True}
-        predictions.add_prediction(dataset_name="cohort", model_name="PLSLogistic", model_classname="PLSLogistic", partition="test",
-            fold_id=0, task_type="binary_classification", metric="accuracy", val_score=1.0,
-            y_true=labels, y_pred=labels, y_proba=proba, sample_indices=np.array([5, 9]), result_metadata=metadata)
-        predictions.flush(pipeline_id=pipeline_id, chain_id=chain_id)
-        exported = tmp_path / "portable.parquet"
-        store.array_store.load_dataset("cohort").write_parquet(exported)
-    finally:
-        store.close()
-    for predictions in (Predictions.from_workspace(workspace), Predictions.from_parquet(exported)):
-        rows = predictions.filter_predictions(load_arrays=True)
-        assert len(rows) == 1
-        for field in ("y_true", "y_pred"):
-            np.testing.assert_array_equal(rows[0][field], labels)
-        np.testing.assert_array_equal(rows[0]["y_proba"], proba)
-        assert rows[0]["result_metadata"] == metadata
+@pytest.mark.parametrize("labels", [np.array(["blue", "astral 🚀"]), np.array([(1 << 53) + 1, -7], dtype=np.int64)])
+def test_native_classification_measurement_reload_and_portable_export_preserve_labels(tmp_path, labels):
+    # The task grain is binary even for labels outside binary64's exact integers.
+    x = np.array([[-3, 0], [1, 0.5], [-2, 1], [2, -1], [-1, -2], [3, 1.5], [2.5, 0.3], [-2.5, -0.5]])
+    classes = np.unique(labels)
+    indices = np.array([0, 1, 0, 1, 0, 1, 1, 0])
+    y = classes[indices]
+    cohort = SpectroDataset("cohort")
+    cohort.set_task_type("binary_classification")
+    cohort.add_samples(x[:6], {"partition": "train"})
+    cohort.add_samples(x[6:], {"partition": "test"})
+    cohort.add_targets(y)
+    params = {"random_state": 3}
+    direct = LogisticRegression(**params).fit(x[:6], indices[:6])
+    predicted = direct.predict(x[6:])
+    proba = direct.predict_proba(x[6:])
+    project = tmp_path / "workspace"
+    with nirs4all.run(
+        [KFold(3), LogisticRegression(**params)], cohort, workspace_path=project,
+        save_artifacts=False, save_charts=False, verbose=0,
+    ) as result:
+        (measured,) = result.predictions.filter_predictions(partition="test", fold_id="final", load_arrays=True)
+    with WorkspaceStore.open_readonly(project) as workspace:
+        (native,) = [row for row in workspace.iter_prediction_records() if row["prediction_id"] == measured["id"]]
+    parquet = tmp_path / "portable.parquet"
+    receipt = export_prediction_arrays(str(project), {"format": "parquet", "partition": "test"})
+    parquet.write_bytes(base64.b64decode(receipt["content_base64"]))
+    (raw,) = [row for row in pq.read_table(parquet).to_pylist() if row["prediction_id"] == measured["id"]]
+    assert raw["y_true"] is None and raw["y_pred"] is None
+    for field in ("y_true_labels", "y_pred_labels"):
+        assert json.loads(raw[field])["label_type"] == "int64"
+    for predictions in (Predictions.from_workspace(project), Predictions.from_parquet(parquet)):
+        (loaded,) = predictions.filter_predictions(partition="test", fold_id="final", load_arrays=True)
+        assert loaded["id"] == measured["id"]
+        assert loaded["metadata"]["physical_sample_id"] == native["sample_ids"] == measured["metadata"]["physical_sample_id"]
+        np.testing.assert_array_equal(loaded["sample_indices"], [6, 7])
+        axis = loaded["result_metadata"]["dagml_projection"]["classification_axis"]
+        assert axis["label_type"] == ("str" if labels.dtype.kind == "U" else "int64")
+        assert axis["label_names"] == [str(label) for label in classes]
+        assert axis["class_labels"] == [0, 1]
+        vocabulary = np.asarray(axis["label_names"], dtype=classes.dtype)
+        for field, expected in (("y_true", indices[6:]), ("y_pred", predicted)):
+            coded = np.asarray(loaded[field]).ravel()
+            np.testing.assert_array_equal(coded, expected)
+            np.testing.assert_array_equal(vocabulary[coded.astype(int)], classes[expected], strict=True)
+        np.testing.assert_allclose(loaded["y_proba"], proba, rtol=1e-6, atol=1e-6)
+        np.testing.assert_array_equal(loaded["y_proba"], measured["y_proba"])
+        assert axis == measured["result_metadata"]["dagml_projection"]["classification_axis"]

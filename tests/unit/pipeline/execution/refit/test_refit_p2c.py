@@ -512,33 +512,42 @@ class TestRunResultRefitProperties:
         result = self._make_run_result(include_refit=False)
         assert result.models == {}
 
-    def test_export_prefers_refit_entry(self, tmp_path):
-        """RunResult.export() prefers the refit entry as default source."""
-        from nirs4all.api.result import RunResult
+    def test_export_prefers_refit_entry(self, tmp_path, monkeypatch):
+        """The default archive is the retained final model, never a CV aggregate."""
+        import hashlib
 
-        preds = Predictions()
-        preds.add_prediction(
-            dataset_name="ds",
-            model_name="PLS",
-            fold_id="w_avg",
-            partition="val",
-            val_score=0.08,
-            metric="rmse",
-        )
-        preds.add_prediction(
-            dataset_name="ds",
-            model_name="PLS",
-            fold_id="final",
-            partition="train",
-            test_score=0.06,
-            refit_context="standalone",
-        )
+        from nirs4all_core import open_workspace
+        from sklearn.linear_model import Ridge
+        from sklearn.model_selection import KFold
 
-        result = RunResult(predictions=preds, per_dataset={}, _workspace_path=tmp_path)
+        import nirs4all
+
+        rng = np.random.default_rng(16)
+        x = rng.normal(size=(36, 4)).astype(np.float32)
+        y = (2 * x[:, 0] + np.sin(x[:, 1]) + x[:, 2] ** 2).astype(np.float32)
+        tr, probe = x[:24], x[24:]
+        split = KFold(3)
+        final = Ridge(alpha=1.5).fit(tr, y[:24]).predict(probe)
+        cv_members = [Ridge(alpha=1.5).fit(tr[fit], y[fit]).predict(probe) for fit, _ in split.split(tr)]
+        assert np.max(np.abs(final - np.mean(cv_members, axis=0))) > 0.02
+        project = tmp_path / "workspace"
         output = tmp_path / "model.n4a"
-        with patch("nirs4all.pipeline.bundle.BundleGenerator.export", return_value=output) as export:
+        with nirs4all.run(
+            [split, Ridge(alpha=1.5)], (x, y, {"train": 24}), workspace_path=project, engine="dag-ml",
+            refit=True, save_artifacts=True, save_charts=False, verbose=0,
+        ) as result:
+            (run,) = result.per_dataset.values()
+            assert result.best_final["fold_id"] == "final"
+            assert result.cv_best["fold_id"] == "avg"
             assert result.export(output) == output
-        assert export.call_args.kwargs["source"]["fold_id"] == "final"
+
+        with open_workspace(project) as workspace:
+            (entry,) = workspace.runs()
+            assert entry["run_id"] == run["run_id"]
+            assert hashlib.sha256(output.read_bytes()).hexdigest() == entry["host_refit"]["sha256"]
+        with patch.object(Ridge, "fit", side_effect=AssertionError("Archive replay must not fit")):
+            cold = nirs4all.predict(output, probe, verbose=0)
+        np.testing.assert_allclose(np.ravel(cold.y_pred), final, atol=2e-6, rtol=0)
 
 # =========================================================================
 # Task 2.8: Bundle export/replay for single refit model
