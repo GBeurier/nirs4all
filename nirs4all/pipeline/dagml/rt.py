@@ -25,6 +25,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+import dag_ml
 import numpy as np
 
 if TYPE_CHECKING:
@@ -139,10 +140,12 @@ class RtError(Exception):
           (neither dag-ml execution mechanism is installed — the wheel is missing the native backend).
         * :class:`~nirs4all.pipeline.dagml.errors.DagMlUnsupported` / any other ``NotImplementedError``
           → ``cause="unsupported_shape"`` (a pipeline shape the dag-ml path does not yet cover).
+        * ``dag_ml.DagMlValidationError`` → :class:`RtValidationError`, ``cause="invalid_request"``
+          (DAG-ML refused the pipeline or its data).
 
         Each carries a derived ``mitigation`` (the remedy the original error documents). ANY other
-        exception is a genuine bug that must NOT be masked as an RtError — callers catch only the two
-        fallback signals, so this method is only ever handed one of them.
+        exception is a genuine bug that must NOT be masked as an RtError — callers catch only these
+        signals, so this method is only ever handed one of them.
         """
         # Local import keeps this module importable without loading the backend error module eagerly.
         from nirs4all.pipeline.dagml.errors import DagMlUnavailable
@@ -154,6 +157,13 @@ class RtError(Exception):
                 f"the dag-ml backend is not available: {exc}",
                 mitigation="Install the DAG-ML backend required by this profile.",
             )
+        if isinstance(exc, dag_ml.DagMlValidationError):
+            return RtValidationError(
+                verb,
+                "invalid_request",
+                f"DAG-ML refused the pipeline or its data: {exc}",
+                mitigation="Correct the pipeline, the splitter or the data that the message names.",
+            )
         # DagMlUnsupported is a NotImplementedError subclass; both land here as an unsupported SHAPE.
         return cls(
             verb,
@@ -161,6 +171,10 @@ class RtError(Exception):
             f"engine='dag-ml' does not support this pipeline shape: {exc}",
             mitigation="Rewrite the pipeline using supported DAG-ML operators and check the coverage matrix.",
         )
+
+
+class RtValidationError(RtError, dag_ml.DagMlValidationError):
+    """DAG-ML refused the pipeline or its data. Code that catches the DAG-ML type still catches it."""
 
 
 def _to_jsonable_array(value: Any) -> list[Any] | None:

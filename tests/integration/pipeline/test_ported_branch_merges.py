@@ -14,7 +14,6 @@ from typing import Any
 
 import numpy as np
 import pytest
-from dag_ml import DagMlValidationError
 from n4m import roles
 from n4m.roles import FirstDerivative
 from sklearn.base import clone
@@ -375,7 +374,7 @@ def test_invalid_merge_is_refused_before_the_terminal_fit(name, cohort, tmp_path
     branches, merge = INVALID[name]
     monkeypatch.setattr(LinearRegression, "fit", lambda *args, **kwargs: pytest.fail("an invalid merge was trained"))
     steps = [] if branches is None else [{"branch": [branch.steps() for branch in branches]}]
-    with pytest.raises((RtError, DagMlValidationError)):
+    with pytest.raises(RtError):
         nirs4all.run([_kfold(), *steps, {"merge": merge}, {"model": LinearRegression()}], (x, y, {"train": TRAIN}), engine="dag-ml",
                      workspace_path=tmp_path, save_charts=False, verbose=0)
 
@@ -384,5 +383,5 @@ def test_mixed_merge_refuses_training_rows_without_out_of_fold_predictions(cohor
     """Published 1.10.0 refuses this too. The private engine of its test suite filled the rows with column means, then zeros."""
     x, y, _ = cohort
     case = replace(MIXED["predictions-then-features"], splitter=_shuffle())
-    with pytest.raises(DagMlValidationError, match="do not cover the refit sample universe"):
+    with pytest.raises(RtError, match="do not cover the refit sample universe"):
         nirs4all.run(_pipeline(case), (x, y, {"train": TRAIN}), engine="dag-ml", workspace_path=tmp_path, save_charts=False, verbose=0)

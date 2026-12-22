@@ -791,6 +791,8 @@ def run(
     # availability errors become typed errors; ordinary operator failures
     # propagate untouched. Neither case reruns work on the legacy engine.
     if selected_engine == "dag-ml":
+        import dag_ml
+
         from nirs4all.pipeline.dagml.errors import DagMlUnavailable, DagMlUnsupported
         from nirs4all.pipeline.dagml.public_batch import run_dagml_public
         from nirs4all.pipeline.dagml.rt import RtError
@@ -824,7 +826,7 @@ def run(
             )
         except DagMlUnavailable as e:
             return _native_error(e)
-        except (DagMlUnsupported, NotImplementedError) as e:
+        except (DagMlUnsupported, NotImplementedError, dag_ml.DagMlValidationError) as e:
             return _native_error(e)
 
     raise AssertionError(f"unhandled execution engine {selected_engine!r}")
