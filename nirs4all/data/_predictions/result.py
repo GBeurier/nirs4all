@@ -29,6 +29,19 @@ def _has_hidden_truth(row: dict[str, Any]) -> bool:
     return mask is not None and not np.asarray(mask, dtype=bool).all()
 
 
+def _specimen_probabilities(row: dict[str, Any]) -> Any:
+    """Probabilities that decide the class of a specimen, or None when its scans vote.
+
+    The scans of a DAG-ML run vote, unless its rows say that they average. Rows of 1.10.0 say it
+    with ``classification_evidence``.
+    """
+    metadata = row.get("result_metadata") or {}
+    projection = metadata.get("dagml_projection")
+    if projection is not None and "averages_specimens" not in projection and "classification_evidence" not in metadata:
+        return None
+    return row.get("y_proba")
+
+
 def _linked_measurement_scores(row: dict[str, Any], partition: str) -> dict[str, float]:
     """Find the recorded measurement for this presented partition."""
     metadata = row.get("result_metadata") or {}

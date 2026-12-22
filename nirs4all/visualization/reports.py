@@ -18,7 +18,7 @@ import nirs4all.core.metrics as evaluator
 from nirs4all.core.logging import get_logger
 from nirs4all.core.task_detection import detect_task_type
 from nirs4all.core.task_type import TaskType
-from nirs4all.data._predictions.result import _has_hidden_truth, _linked_measurement_scores
+from nirs4all.data._predictions.result import _has_hidden_truth, _linked_measurement_scores, _specimen_probabilities
 from nirs4all.visualization.naming import get_metric_names
 
 logger = get_logger(__name__)
@@ -99,7 +99,7 @@ class TabReportManager:
                     from nirs4all.data.predictions import Predictions
 
                     truth, predicted, probabilities, aggregated = Predictions._apply_aggregation(
-                        y_true, y_pred, entry.get("y_proba"), Predictions._grouping_metadata(entry, effective_aggregate), effective_aggregate,
+                        y_true, y_pred, _specimen_probabilities(entry), Predictions._grouping_metadata(entry, effective_aggregate), effective_aggregate,
                         partition_name, aggregate_method, aggregate_exclude_outliers, class_labels=labels, task_type=task_type,
                     )
                     if aggregated and truth is not None and predicted is not None:
@@ -567,7 +567,7 @@ class TabReportManager:
             return None
         labels = evaluator.prediction_classes(test_entry)
         truth, predicted, probabilities, aggregated = Predictions._apply_aggregation(
-            np.asarray(test_entry["y_true"]), np.asarray(test_entry["y_pred"]), test_entry.get("y_proba"),
+            np.asarray(test_entry["y_true"]), np.asarray(test_entry["y_pred"]), _specimen_probabilities(test_entry),
             Predictions._grouping_metadata(test_entry, aggregate), aggregate, "test", aggregate_method, aggregate_exclude_outliers,
             class_labels=labels, task_type=test_entry.get("task_type"),
         )

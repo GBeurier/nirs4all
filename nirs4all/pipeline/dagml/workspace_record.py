@@ -344,7 +344,7 @@ def run_companion(
                if branch_view is not None else {}),
             "native_partition": role, "created_at": row["created_at"], "step_idx": row["step_idx"],
             "n_features": row["n_features"],
-            "projection": {key: source[key] for key in ("schema", "producer_node", "role", "unavailable_partitions",
+            "projection": {key: source[key] for key in ("schema", "producer_node", "role", "unavailable_partitions", "averages_specimens",
                                                        "target_domains", "target_domain_context") if key in source},
             "aggregations": {role: link["aggregation"] for role, link in source["score_provenance"].items() if "aggregation" in link},
         })

@@ -114,10 +114,13 @@ def _index_sample_blocks(
     wrong y_true.
     """
     index: dict[tuple[str, str, str | None], tuple[dict[str, Any], dict[str, Any] | None]] = {}
+    host_models = set()
     for frame in results or []:
         result = frame.get("result") if frame.get("type") == "result" else frame
         if not result:
             continue
+        if (result.get("lineage") or {}).get("controller_id") == "controller:nirs4all.model":
+            host_models.add(result["node_id"])
         targets = result.get("regression_targets", []) or []
         # A classifier can emit both its label and a probability vector for
         # stacking. Only the label consumes a truth block and owns this row.
@@ -155,6 +158,8 @@ def _index_sample_blocks(
     for key, (block, target) in index.items():
         if key[0] in voted and "y_proba" in block:
             index[key] = ({field: value for field, value in block.items() if field not in ("y_proba", "class_labels")}, target)
+        elif key[0] in host_models and "y_proba" in block:
+            index[key] = ({**block, "host_probabilities": True}, target)
     return index
 
 
@@ -695,6 +700,8 @@ def _scores_to_run_result(
         if "y_proba" in block:
             target_metadata["class_labels"] = (classification_vocabulary["label_names"]
                                                  if classification_vocabulary is not None else block["class_labels"])
+            if "host_probabilities" in block:
+                target_metadata["host_probabilities"] = True
         return sample_indices, list(block["sample_ids"]), y_true, y_pred, target_metadata, block.get("y_proba")
 
     # The refit-train / held-out test blocks are looked up PER-VARIANT below (`(variant_id, final/test,

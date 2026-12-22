@@ -24,7 +24,7 @@ from nirs4all.controllers.data.sample_augmentation import _augmentation_is_leaka
 from nirs4all.controllers.data.sample_augmentation import _augmentation_transformers
 from nirs4all.controllers.transforms.transformer import TransformerMixinController
 from nirs4all.core.metrics import is_higher_better, prediction_classes, prediction_scores
-from nirs4all.data._predictions.result import _averages_specimens, _specimen_probabilities
+from nirs4all.data._predictions.result import _specimen_probabilities
 from nirs4all.data.predictions import Predictions
 from nirs4all.pipeline.dagml_bridge import controller_manifests
 
@@ -814,9 +814,12 @@ def _attach_repetition_prediction_context(result: RunResult, spectro: Any) -> No
         aggregate, getattr(spectro, "aggregate_method", None),
         bool(getattr(spectro, "aggregate_exclude_outliers", False)),
     )
+    # As in 1.10.0, a scikit-learn classifier with folds averages its probabilities if the dataset asks for a vote.
+    averages = repetition and predictions.aggregate_method == "vote"
     for row in predictions.iter_entries():
-        if _averages_specimens(repetition, predictions.aggregate_method, row["result_metadata"].get("evaluation"), row["model_classname"]):
-            row["result_metadata"]["classification_evidence"] = {}
+        projection = row["result_metadata"]["dagml_projection"]
+        if projection.pop("host_probabilities", False) and averages:
+            projection["averages_specimens"] = True
     required = {repetition, aggregate}
     columns = [name for name in spectro.metadata_columns if name != "y"]
     if not columns:
