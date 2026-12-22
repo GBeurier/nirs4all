@@ -565,7 +565,8 @@ fn default_folds_use_provider_order_and_the_caller_order_is_signed() {
     );
     // Without an audited order the rows are numbered as the provider serves
     // them. The folds are the same.
-    let unordered = json!(native_pipeline_training_request(&facts, &recipe(), &manifests()).unwrap());
+    let unordered =
+        json!(native_pipeline_training_request(&facts, &recipe(), &manifests()).unwrap());
     assert_eq!(
         unordered["campaign"]["metadata"]["input_sample_ids"],
         json!(["train-06", "train-05", "train-04", "train-03", "train-02", "train-01"])
