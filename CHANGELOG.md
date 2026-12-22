@@ -71,9 +71,9 @@
 - JavaScript results from a dataset with a target mask can be compared.
   `predictions()` still refuses them, because its dense rows have no mask.
   Results of a classifier are labelled as classification.
-- JavaScript calls refuse a missing, boolean or text cell in a matrix, which
-  was read as 0 or 1, and a non-finite parameter, which was replaced by its
-  default. Refusals of the WASM module are `Error` objects.
+- JavaScript calls refuse a missing or text cell in a matrix, because a
+  missing or empty cell was read as 0, and a non-finite parameter, which was
+  replaced by its default. Refusals of the WASM module are `Error` objects.
 - Typed-array rows and integers beyond 2^53 keep their exact values in the
   JavaScript calls that use the native command.
 

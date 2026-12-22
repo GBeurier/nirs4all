@@ -907,13 +907,13 @@ test('external parameter reaches EPO by sample ID; projections give component sc
   }
 });
 
-test('a missing, boolean or text cell is refused, never read as a number', async (t) => {
+test('a missing or text cell is refused, and a boolean counts as 0 or 1', async (t) => {
   const methods = await loadMethods(t); if (!methods) return;
   const X = Array.from({ length: 8 }, (_, i) => [Math.sin(i), Math.cos(2 * i), i / 7]);
   const y = X.map((row) => 2 * row[0] - row[2]);
   const recipe = { pipeline: [{ class: 'n4m:models.regularized.ridge', params: { alpha: 0.1 } }] };
   const model = await N4mRolePipeline.fit(recipe, { ...matrix(X), y }, { methods });
-  for (const cell of [null, undefined, '', '3', true]) {
+  for (const cell of [null, undefined, '', '3']) {
     const rows = structuredClone(X); rows[1][2] = cell;
     const text = /cell .* not a number/;
     assert.throws(() => model.predict(matrix(rows)), text);
@@ -923,10 +923,28 @@ test('a missing, boolean or text cell is refused, never read as a number', async
     await assert.rejects(N4mRolePipeline.fit(recipe, { ...matrix(X), y: target }, { methods }), text);
     await assert.rejects(N4mRolePipeline.fit(recipe, { ...matrix(X), y: target.map((value) => [value]) }, { methods }), text);
   }
+  const binary = (cell) => X.map((row, i) => [row[0], row[1], cell(i % 2)]);
+  const fitted = async (rows, target) => (await N4mRolePipeline.fit(recipe, { ...matrix(rows), y: target }, { methods })).predict(matrix(X)).data;
+  for (const cell of [Boolean, BigInt]) {
+    assert.deepEqual(await fitted(binary(cell), y), await fitted(binary(Number), y));
+    assert.deepEqual(await fitted(X, y.map((_, i) => cell(i % 2))), await fitted(X, y.map((_, i) => i % 2)));
+  }
   // JSON writes NaN as null, and null means "use the default penalty".
   for (const alpha of [NaN, Infinity]) {
     const bad = { pipeline: [{ class: 'n4m:models.regularized.ridge', params: { alpha } }] };
     await assert.rejects(N4mRolePipeline.fit(bad, { ...matrix(X), y }, { methods }), /finite JSON numbers/);
+  }
+});
+
+test('a model fitted with a seed above 2^53 is saved and read again', async (t) => {
+  const methods = await loadMethods(t); if (!methods) return;
+  const X = Array.from({ length: 12 }, (_, i) => [Math.sin(i), Math.cos(2 * i), i / 7]);
+  const y = X.map((row) => 2 * row[0] - row[2]);
+  for (const seed of [2 ** 60, 2 ** 53 + 2]) {
+    const recipe = { pipeline: [{ class: 'n4m:models.ensembles.bagging_pls', params: { seed } }] };
+    const model = await N4mRolePipeline.fit(recipe, { ...matrix(X), y }, { methods });
+    const loaded = await N4mRolePipeline.fromJSON(JSON.stringify(model.toJSON()), { methods });
+    assert.deepEqual(loaded.predict(matrix(X)), model.predict(matrix(X)));
   }
 });
 

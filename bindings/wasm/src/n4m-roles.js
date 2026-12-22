@@ -21,7 +21,7 @@
 // and import, so the exported recipe is the one the states attest.
 
 import { loadMethodsWasm } from './index.js';
-import { exactJson, parseExact } from './methods/browser-operations.mjs';
+import { numericCells } from './host-options.js';
 import {
   binary64Matrix,
   checkSpectra,
@@ -32,6 +32,7 @@ import {
   spectralAxis,
 } from './n4m-role-spectra.js';
 
+const BIGINT = 'nirs4all:bigint';
 export const N4M_ROLE_PREFIX = 'n4m:';
 export const N4M_TRAINED_PIPELINE_SCHEMA = 'nirs4all.n4m.trained_pipeline.v8';
 
@@ -176,8 +177,7 @@ export class N4mRolePipeline {
     const attested = clone(recipe);
     checkColumnNames(dataset.featureNames);
     const steps = recipeSteps(attested);
-    const regresses = manifestOf(methods).get(stepMethodId(steps.at(-1)))?.roles.includes('regressor');
-    const y = fitTarget(dataset.y, X.rows, regresses);
+    const y = fitTarget(dataset.y, X.rows, manifestOf(methods).get(stepMethodId(steps.at(-1)))?.roles ?? []);
     const pipeline = methods.RolePipeline.fromSteps(steps);
     try {
       pipeline.fit(X, y, { ...fitInputs, featureNames: dataset.featureNames });
@@ -191,7 +191,7 @@ export class N4mRolePipeline {
   /** Rebuilds the fitted pipeline of a v8 envelope (object or JSON text) from its N4ME states. */
   static async fromJSON(source, options = {}) {
     const methods = await readyMethods(options);
-    const envelope = typeof source === 'string' ? parseExact(source) : source;
+    const envelope = typeof source === 'string' ? parseEnvelope(source) : source;
     if (!envelope || typeof envelope !== 'object' || envelope.schema !== N4M_TRAINED_PIPELINE_SCHEMA) {
       throw new Error('Unsupported trained n4m pipeline envelope.');
     }
@@ -620,12 +620,15 @@ function recipeSteps(recipe) {
 }
 
 // One row of targets per sample becomes a row-major response matrix once every row is
-// checked; vectors and labels pass as they are (Methods checks their length and the class
-// labels), except that responses are numbers: only a labelled step takes text.
-function fitTarget(y, rows, regresses) {
+// checked. Vectors of responses are checked cell by cell. Methods checks class labels, and
+// the length of both.
+function fitTarget(y, rows, roles) {
   if (!(Array.isArray(y) && Array.isArray(y[0]))) {
-    const labels = !regresses && Array.isArray(y) && y.some((value) => typeof value === 'string');
-    return Array.isArray(y) && !labels ? numbers(y, 'y') : y;
+    if (!Array.isArray(y)) return y;
+    if (roles.includes('regressor')) return numericCells(y, 'Dataset y');
+    if (roles.includes('classifier')) return y;
+    if (y.some((value) => value == null)) throw new TypeError('Dataset y has a missing value.');
+    return y;
   }
   const cols = y[0].length;
   if (y.length !== rows) {
@@ -637,7 +640,7 @@ function fitTarget(y, rows, regresses) {
       throw new RangeError(`y row ${r} has ${row?.length} targets but row 0 has ${cols}.`);
     }
   });
-  return { data: numbers(y.flat(), 'y'), rows, cols };
+  return { data: numericCells(y.flat(), 'Dataset y'), rows, cols };
 }
 
 // Column names reach the native pipeline as C strings: refuse NUL first.
@@ -689,22 +692,26 @@ function base64ToBytes(text) {
   return Uint8Array.from(atob(text), (char) => char.charCodeAt(0));
 }
 
-// Keeps integers beyond 2^53 as BigInt and refuses non-finite numbers, which JSON would turn
+// A JSON copy that keeps each BigInt, and refuses non-finite numbers: JSON would turn them
 // into null, the Methods notation for "use the default".
 function clone(value) {
-  return value == null ? value : parseExact(exactJson(value));
+  if (value == null) return value;
+  const text = JSON.stringify(value, (_, item) => {
+    if (typeof item === 'bigint') return { [BIGINT]: String(item) };
+    if (typeof item === 'number' && !Number.isFinite(item)) throw new TypeError('Expected finite JSON numbers');
+    return ArrayBuffer.isView(item) ? Array.from(item) : item;
+  });
+  return JSON.parse(text, (_, item) => (item?.[BIGINT] === undefined ? item : BigInt(item[BIGINT])));
 }
 
-// A missing, boolean or text cell is not a measurement: refuse it instead of reading 0 or 1.
-function numbers(value, label) {
-  const out = new Float64Array(value.length);
-  for (let i = 0; i < value.length; i += 1) {
-    if (typeof value[i] !== 'number') {
-      throw new TypeError(`Dataset ${label} cell ${i} is ${JSON.stringify(value[i]) ?? String(value[i])}, not a number.`);
-    }
-    out[i] = value[i];
-  }
-  return out;
+// Envelope text written by JSON.stringify holds the shortest digits of a double, which Number
+// reads back exactly. An integer that Number would change comes from another host: keep it.
+function parseEnvelope(text) {
+  return JSON.parse(text, (_, value, context) => {
+    const digits = context?.source;
+    return typeof value === 'number' && !Number.isSafeInteger(value) && /^-?\d+$/.test(digits)
+      && String(value) !== digits && BigInt(value) !== BigInt(digits) ? BigInt(digits) : value;
+  });
 }
 
 function coerceFeatures(dataset, binary64 = false) {
@@ -740,14 +747,14 @@ function flattenMatrix(value, rows, cols, label) {
       }
     });
     const out = new Float64Array(rows * cols);
-    value.forEach((row, r) => out.set(numbers(row, `${label} row ${r}`), r * cols));
+    value.forEach((row, r) => out.set(numericCells(row, `Dataset ${label} row ${r}`), r * cols));
     return out;
   }
   if (Array.isArray(value) || ArrayBuffer.isView(value)) {
     if (value.length !== rows * cols) {
       throw new RangeError(`Dataset ${label} length ${value.length} does not match ${rows}x${cols}.`);
     }
-    return numbers(value, label);
+    return numericCells(value, `Dataset ${label}`);
   }
   throw new TypeError(`Dataset ${label} must be a Float64Array, a flat array, or a nested row array.`);
 }

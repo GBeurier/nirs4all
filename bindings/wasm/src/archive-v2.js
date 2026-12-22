@@ -1,4 +1,5 @@
 import { loadMethodsWasm } from './index.js';
+import { numericCells } from './host-options.js';
 import { nativeResultView } from './result-view.js';
 
 let archiveNativePromise = null;
@@ -465,12 +466,12 @@ function numericMatrix(value, rows, cols) {
       throw new RangeError('Archive V2 feature matrix is ragged.');
     }
     result = new Float64Array(expected);
-    value.forEach((row, index) => result.set(numbers(row), index * cols));
+    value.forEach((row, index) => result.set(numericCells(row, 'Archive V2 feature matrix'), index * cols));
   } else if (Array.isArray(value) || ArrayBuffer.isView(value)) {
     if (!Number.isInteger(value.length) || value.length !== expected) {
       throw new RangeError('Archive V2 feature matrix shape or finite-value contract is invalid.');
     }
-    result = numbers(value);
+    result = numericCells(value, 'Archive V2 feature matrix');
   } else {
     throw new TypeError('Archive V2 feature matrix must be numeric array data.');
   }
@@ -478,14 +479,6 @@ function numericMatrix(value, rows, cols) {
     throw new RangeError('Archive V2 feature matrix shape or finite-value contract is invalid.');
   }
   return result;
-}
-
-// A missing, boolean or text cell is not a measurement: refuse it instead of reading 0 or 1.
-function numbers(values) {
-  return Float64Array.from(values, (value) => {
-    if (typeof value !== 'number') throw new TypeError('Archive V2 feature matrix cells must be numbers.');
-    return value;
-  });
 }
 
 function hasNonFinite(values) {
