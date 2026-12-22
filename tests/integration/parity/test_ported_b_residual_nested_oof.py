@@ -1,6 +1,6 @@
 """ResidualModel predictions recomputed with scikit-learn for every fold and for the refit.
 
-SDK 1.10.0 parity tests ran the retired engine beside DAG-ML and compared finite scores.
+The frozen parity tests ran a private engine beside DAG-ML and compared finite scores.
 Here an independent oracle fits the same models on the declared rows only:
 
 - the base model learns the target on the fold's training rows;
@@ -391,7 +391,7 @@ def test_residual_without_splitter_uses_training_rows_only(tmp_path, monkeypatch
 
 
 def test_multi_target_residual_corrects_each_column(tmp_path, monkeypatch) -> None:
-    """SDK 1.10.0 flattened two targets into twice as many rows and failed."""
+    """The private engine of the frozen tests failed here; the published 1.10.0 package did not."""
     _transport("in_process", monkeypatch)
     targets = np.column_stack([Y, X[:, 5] - 3 * X[:, 6] + X[:, 7] ** 2])
     operator = _operator()
@@ -400,7 +400,7 @@ def test_multi_target_residual_corrects_each_column(tmp_path, monkeypatch) -> No
 
 
 @pytest.mark.xfail(strict=True, reason=(
-    "Defect: merge='all' before a ResidualModel lowers to DuplicationBranchMergeTransformer (run_paths.py), which fits the branch "
+    "Defect, also in the published 1.10.0 package: merge='all' before a ResidualModel lowers to DuplicationBranchMergeTransformer (run_paths.py), which fits the branch "
     "models and predicts the same rows, and refits them on residuals for the learner. Training rows need OOF prediction columns."
 ))
 def test_residual_after_merge_all_uses_oof_prediction_columns(tmp_path, monkeypatch) -> None:
