@@ -1362,7 +1362,7 @@ def open_host_refit(
             )
         loaded = _read_general_archive(archive, expected_archive_fingerprint=fingerprint, live_model=live.model if live else None)
         loaded["workspace_source"] = experiment
-        loaded["model_name"] = selection["model_name"] if selection is not None else _chain_model_name(path, run_id)
+        loaded["model_name"] = (selection or {}).get("model_name") or _chain_model_name(path, run_id)
         loaded["source_provenance"] = {
             "source_type": "workspace", "chain_id": run_id, "workspace_id": experiment.workspace_id,
             "run_sha256": experiment.sha256, "artifact_fingerprint": fingerprint,
