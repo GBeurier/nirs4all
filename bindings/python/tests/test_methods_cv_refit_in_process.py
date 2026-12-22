@@ -170,7 +170,25 @@ class MethodsCvRefitInProcessTests(unittest.TestCase):
         probabilities = [
             block for frame in payload["node_results"] for block in frame.get("classification_probabilities", [])
         ]
-        self.assertEqual({block["partition"] for block in probabilities}, {"validation", "train", "train_pool"})
+        cv = [block for block in probabilities if block.get("fold_id") is not None]
+        self.assertEqual({block["partition"] for block in cv}, {"validation", "train", "train_pool"})
+        expected = {
+            (partition, f"fold:{number}")
+            for number in range(3)
+            for partition in ("validation", "train", "train_pool")
+        }
+        expected.update((partition, fold) for fold in ("avg", "w_avg") for partition in ("validation", "train"))
+        expected.add(("final", None))
+        self.assertEqual(len(probabilities), len(expected))
+        self.assertEqual({(block["partition"], block.get("fold_id")) for block in probabilities}, expected)
+        final, = (block for block in probabilities if block["partition"] == "final")
+        self.assertEqual(final["sample_ids"], _inputs(labels=True)["transform:compat.0.x"]["sample_ids"])
+        self.assertEqual(final["class_labels"], [0.0, 1.0, 2.0])
+        self.assertEqual(len(final["values"]), N_SAMPLES)
+        for row in final["values"]:
+            self.assertEqual(len(row), 3)
+            self.assertTrue(all(0 <= value <= 1 for value in row))
+            self.assertAlmostEqual(sum(row), 1.0, places=12)
 
     def test_host_operators_and_unattested_targets_are_refused(self) -> None:
         envelope = _envelope()
@@ -218,6 +236,104 @@ class MethodsCvRefitInProcessTests(unittest.TestCase):
         # The relation bit still removes it from the REFIT training cohort.
         self.assertEqual(fit_rows(relations, "final"), fit_rows(fold_local, "final"))
         self.assertNotIn(excluded, [sample for rows in fit_rows(fold_local, "final").values() for sample in rows])
+
+    def test_external_test_is_separate_through_transform_cv_and_refit(self) -> None:
+        import numpy as np
+        from sklearn.linear_model import Ridge
+        from sklearn.pipeline import make_pipeline
+        from sklearn.preprocessing import StandardScaler
+
+        from nirs4all_core import methods
+
+        envelope = _envelope()
+        inputs = _inputs()
+        source = inputs["transform:compat.0.x"]
+        train_ids = source["sample_ids"]
+        test_ids = ["heldout:z", "heldout:a"]
+        test_x = [[23.0, -31.0, 4.0, 12.0, 9.0, -14.0], [-4.0, 4.0, 28.0, -13.0, 8.0, 3.0]]
+        test_y = [[910.0], [-450.0]]
+
+        def fingerprint(value: object) -> str:
+            return hashlib.sha256(json.dumps(value).encode("utf-8")).hexdigest()
+
+        attested = dag_ml.attach_predict_cohort_to_envelope(envelope, {
+            "role": "external_test",
+            "relations": {"records": [
+                {"observation_id": f"obs:{sample}", "sample_id": sample} for sample in test_ids
+            ]},
+            "target_names": ["y"],
+            "data_content_fingerprint": fingerprint(test_x),
+            "target_content_fingerprint": fingerprint(test_y),
+        }).to_dict()
+        probe = {"transform:compat.0.x": {
+            **source,
+            "sample_ids": [*train_ids, *test_ids],
+            "x": [*source["x"], *test_x],
+            "y": [*source["y"], *test_y],
+        }}
+        steps = [
+            {"ref": "n4m:preprocessing.scaling.standard_scale", "params": {"method_id": "preprocessing.scaling.standard_scale"}},
+            {"model": "n4m:models.regularized.ridge", "params": {
+                "method_id": "models.regularized.ridge", "alpha": 0.3,
+                "center_x": True, "center_y": True, "scale_x": False,
+            }},
+        ]
+        dsl = _dsl(attested, steps)
+        dsl["data_bindings"][0]["view_policy"] = {"include_refit_test_view": True}
+
+        def run(data: dict, rows: dict, *, refit: bool) -> dict:
+            payload, _ = methods.run_cv_refit_methods_in_process(
+                json.dumps(dsl), json.dumps(data), json.dumps(rows), LIBRARY, "rmse", refit=refit,
+            )
+            return json.loads(payload)
+
+        def blocks(payload: dict) -> dict:
+            model_blocks = [
+                block for frame in payload["node_results"] for block in frame.get("predictions", [])
+                if block["producer_node"] == "model:compat.1"
+            ]
+            by_scope = {(block["partition"], block.get("fold_id")): block for block in model_blocks}
+            self.assertEqual(len(by_scope), len(model_blocks))
+            return by_scope
+
+        baseline = blocks(run(envelope, inputs, refit=True))
+        x = np.asarray(source["x"])
+        y = np.asarray(source["y"])
+        future = dict(zip(test_ids, test_x, strict=True))
+        canonical = sorted(test_ids)
+        expected_test = np.array([future[sample] for sample in canonical])
+        folds = dsl["split_invocation"]["fold_set"]["folds"]
+        for refit in (False, True):
+            with self.subTest(refit=refit):
+                payload = run(attested, probe, refit=refit)
+                self.assertEqual(len(payload["refit_artifacts"]), 2 if refit else 0)
+                actual = blocks(payload)
+                expected_scopes = {("test", fold["fold_id"]) for fold in folds}
+                if refit:
+                    expected_scopes.add(("test", None))
+                self.assertEqual({key for key in actual if key[0] == "test"}, expected_scopes)
+                self.assertEqual(
+                    {key: block for key, block in actual.items() if key[0] != "test"},
+                    {key: block for key, block in baseline.items() if refit or key[0] != "final"},
+                )
+                for fold in folds:
+                    fold_id = fold["fold_id"]
+                    self.assertEqual(actual["train", fold_id]["sample_ids"], fold["train_sample_ids"])
+                    self.assertEqual(actual["validation", fold_id]["sample_ids"], fold["validation_sample_ids"])
+                if refit:
+                    self.assertEqual(actual["final", None]["sample_ids"], train_ids)
+                else:
+                    self.assertNotIn(("final", None), actual)
+
+                training_by_fold = {fold["fold_id"]: fold["train_sample_ids"] for fold in folds}
+                for _, fold_id in expected_scopes:
+                    fitting = [train_ids.index(sample) for sample in training_by_fold.get(fold_id, train_ids)]
+                    oracle = make_pipeline(StandardScaler(), Ridge(alpha=0.3)).fit(x[fitting], y[fitting])
+                    test = actual["test", fold_id]
+                    self.assertEqual(test["sample_ids"], canonical)
+                    self.assertEqual(test["target_names"], ["y"])
+                    values = oracle.predict(expected_test).reshape(len(test_ids), 1)
+                    np.testing.assert_allclose(test["values"], values, rtol=1e-10, atol=1e-10)
 
     def test_core_binding_exposes_the_lane(self) -> None:
         from nirs4all_core import methods

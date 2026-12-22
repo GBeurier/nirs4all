@@ -195,24 +195,48 @@ impl<P: RuntimeDataProvider> MethodsInputProvider<P> {
             indices,
         })
     }
+}
 
-    fn dataset_for_view(
-        dataset: &NumericView,
+/// Resolve identities once per request. Preflight checks indices without
+/// gathering wide spectra, and the test request never gathers the fit again.
+struct SelectedRows<'a> {
+    dataset: &'a NumericView,
+    sample_ids: &'a [SampleId],
+    indices: Vec<usize>,
+}
+
+impl<'a> SelectedRows<'a> {
+    fn resolve(
+        dataset: &'a NumericView,
         index_by_id: &BTreeMap<SampleId, usize>,
-        sample_ids: &[SampleId],
-        require_targets: bool,
+        sample_ids: Option<&'a [SampleId]>,
         label: &str,
-    ) -> dag_ml_core::Result<NumericView> {
-        let indices = sample_ids
-            .iter()
-            .map(|sample_id| {
-                index_by_id.get(sample_id).copied().ok_or_else(|| {
-                    dag_ml_core::DagMlError::RuntimeValidation(format!(
-                        "native Methods training {label} view requests sample `{sample_id}` absent from its attested input"
-                    ))
-                })
+    ) -> dag_ml_core::Result<Self> {
+        let sample_ids = sample_ids.ok_or_else(|| {
+            dag_ml_core::DagMlError::RuntimeValidation(format!(
+                "native Methods training {label} view lacks scheduler-selected sample identities"
+            ))
+        })?;
+        let indices = sample_ids.iter().map(|sample_id| {
+            index_by_id.get(sample_id).copied().ok_or_else(|| {
+                dag_ml_core::DagMlError::RuntimeValidation(format!(
+                    "native Methods training {label} view requests sample `{sample_id}` absent from its attested input"
+                ))
             })
-            .collect::<dag_ml_core::Result<Vec<_>>>()?;
+        }).collect::<dag_ml_core::Result<Vec<_>>>()?;
+        Ok(SelectedRows {
+            dataset,
+            sample_ids,
+            indices,
+        })
+    }
+
+    fn materialize(self) -> NumericView {
+        let Self {
+            dataset,
+            sample_ids,
+            indices,
+        } = self;
         let select = |matrix: &NumericMatrix| NumericMatrix {
             values: indices
                 .iter()
@@ -224,28 +248,24 @@ impl<P: RuntimeDataProvider> MethodsInputProvider<P> {
             rows: indices.len(),
             cols: matrix.cols,
         };
-        let y = match &dataset.y {
-            Some(matrix) => Some(select(matrix)),
-            None if require_targets => {
-                return Err(dag_ml_core::DagMlError::RuntimeValidation(format!(
-                    "native Methods training {label} view requires targets"
-                )))
-            }
-            None => None,
-        };
-        Ok(NumericView {
+        NumericView {
             y_validity_masks: dataset
                 .y_validity_masks
                 .as_ref()
                 .map(|masks| indices.iter().map(|i| masks[*i].clone()).collect()),
             sample_ids: sample_ids.to_vec(),
             x: select(&dataset.x),
-            y,
+            y: dataset.y.as_ref().map(select),
             target_names: dataset.target_names.clone(),
-        })
+        }
     }
+}
 
-    fn data_for(&self, request: &NumericViewRequest) -> dag_ml_core::Result<NumericViewData> {
+impl<P: RuntimeDataProvider> MethodsInputProvider<P> {
+    fn input_for(
+        &self,
+        request: &NumericViewRequest,
+    ) -> dag_ml_core::Result<(&NumericView, &BTreeMap<SampleId, usize>)> {
         request.validate()?;
         if !matches!(
             request.phase,
@@ -273,40 +293,38 @@ impl<P: RuntimeDataProvider> MethodsInputProvider<P> {
                 "native Methods training has no input for `{key}`"
             ))
         })?;
-        let fit_ids = request.fit_view.sample_ids.as_deref().ok_or_else(|| {
-            dag_ml_core::DagMlError::RuntimeValidation(
-                "native Methods training fit view lacks scheduler-selected sample identities"
-                    .to_string(),
+        if dataset.y.is_none()
+            && matches!(
+                request.phase,
+                dag_ml_core::Phase::FitCv | dag_ml_core::Phase::Refit
             )
-        })?;
-        let requires_targets = matches!(
-            request.phase,
-            dag_ml_core::Phase::FitCv | dag_ml_core::Phase::Refit
-        );
-        let prediction = match &request.prediction_view {
-            Some(view) => Some(Self::dataset_for_view(
-                dataset,
-                &self.indices[&key],
-                view.sample_ids.as_deref().ok_or_else(|| {
-                    dag_ml_core::DagMlError::RuntimeValidation(
-                        "native Methods training prediction view lacks scheduler-selected sample identities".to_string(),
-                    )
-                })?,
-                requires_targets,
-                "prediction",
-            )?),
-            None => None,
-        };
-        Ok(NumericViewData {
-            fit: Self::dataset_for_view(
-                dataset,
-                &self.indices[&key],
-                fit_ids,
-                requires_targets,
-                "fit",
-            )?,
-            prediction,
-        })
+        {
+            return Err(dag_ml_core::DagMlError::RuntimeValidation(
+                "native Methods training fit view requires targets".into(),
+            ));
+        }
+        Ok((dataset, &self.indices[&key]))
+    }
+
+    fn rows_for<'a>(
+        &'a self,
+        request: &'a NumericViewRequest,
+    ) -> dag_ml_core::Result<(SelectedRows<'a>, Option<SelectedRows<'a>>)> {
+        let (dataset, indices) = self.input_for(request)?;
+        let fit = SelectedRows::resolve(
+            dataset,
+            indices,
+            request.fit_view.sample_ids.as_deref(),
+            "fit",
+        )?;
+        let prediction = request
+            .prediction_view
+            .as_ref()
+            .map(|view| {
+                SelectedRows::resolve(dataset, indices, view.sample_ids.as_deref(), "prediction")
+            })
+            .transpose()?;
+        Ok((fit, prediction))
     }
 }
 
@@ -370,11 +388,27 @@ impl<P: RuntimeDataProvider> RuntimeDataProvider for MethodsInputProvider<P> {
     }
 
     fn preflight_numeric_view(&self, request: &NumericViewRequest) -> dag_ml_core::Result<()> {
-        self.data_for(request).map(|_| ())
+        self.rows_for(request).map(|_| ())
     }
 
     fn numeric_view(&self, request: &NumericViewRequest) -> dag_ml_core::Result<NumericViewData> {
-        self.data_for(request)
+        let (fit, prediction) = self.rows_for(request)?;
+        Ok(NumericViewData {
+            fit: fit.materialize(),
+            prediction: prediction.map(SelectedRows::materialize),
+        })
+    }
+
+    fn numeric_prediction_view(
+        &self,
+        request: &NumericViewRequest,
+    ) -> dag_ml_core::Result<NumericView> {
+        let (dataset, indices) = self.input_for(request)?;
+        let ids = request
+            .prediction_view
+            .as_ref()
+            .and_then(|view| view.sample_ids.as_deref());
+        Ok(SelectedRows::resolve(dataset, indices, ids, "prediction")?.materialize())
     }
 }
 
@@ -2758,7 +2792,7 @@ impl dag_ml_core::RuntimeController for HostOperator {
         provider: &dyn RuntimeDataProvider,
     ) -> Result<dag_ml_core::NodeResult, CoreDagMlError> {
         self.store
-            .invoke_host(task, provider, |fit, prediction, columns| {
+            .invoke_host(task, provider, |fit, validation, test, columns| {
                 Python::attach(|py| {
                     fn view(rows: &NumericView) -> (&[SampleId], &[f64], usize) {
                         (&rows.sample_ids, &rows.x.values, rows.x.cols)
@@ -2766,22 +2800,24 @@ impl dag_ml_core::RuntimeController for HostOperator {
                     let result = self.callback.bind(py).call1((
                         pythonize::pythonize(py, task)?,
                         pythonize::pythonize(py, &view(fit))?,
-                        pythonize::pythonize(py, &prediction.map(view))?,
+                        pythonize::pythonize(py, &validation.map(view))?,
+                        pythonize::pythonize(py, &test.map(view))?,
                         columns,
                     ))?;
                     type Matrix = (Vec<f64>, usize, usize);
                     type Response = (
                         dag_ml_core::NodeResult,
-                        Option<(Matrix, Option<Matrix>, bool)>,
+                        Option<(Matrix, Option<Matrix>, Option<Matrix>, bool)>,
                     );
                     let (node, output): Response = pythonize::depythonize(&result)?;
                     let numeric = |(values, rows, cols)| NumericMatrix { values, rows, cols };
                     Ok::<_, PyErr>((
                         node,
-                        output.map(|(fit, prediction, column_aligned)| {
+                        output.map(|(fit, validation, test, column_aligned)| {
                             nirs4all::methods::HostTransform {
                                 fit: numeric(fit),
-                                prediction: prediction.map(numeric),
+                                validation: validation.map(numeric),
+                                test: test.map(numeric),
                                 column_aligned,
                             }
                         }),

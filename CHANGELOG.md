@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.11.0 (unreleased)
+
+- Native projects can publish and reopen complete snapshots across hosts.
+  Inspection of run history, scores and typed records does not load fitted
+  host objects. See [native workspaces](docs/native_workspace.md) for
+  revision checks and the requirements for prediction.
+- Native Methods estimators and mixed host operators now predict separately
+  attested test rows with each fold model, including after feature joins.
+  Rust integrations must update `FeatureStore::invoke_host` and
+  `HostTransform` for the separate validation and test matrices.
+  [Methods runtime](docs/METHODS_RUNTIME.md) describes the callback contract.
+
 ## 0.10.0 (2026-12-19)
 
 - Portable regression pipelines now use the preprocessing steps before

@@ -311,7 +311,7 @@ impl FeatureStore {
                     fold_id: result.lineage.fold_id.clone(),
                     training: materialize(rows),
                     feature_ids: features.layout.columns.clone(),
-                    validation: features.prediction.as_ref().map(materialize),
+                    validation: features.validation.as_ref().map(materialize),
                     mask,
                     generated,
                 });
@@ -324,7 +324,8 @@ impl FeatureStore {
 /// Feature changes returned by a host transformer, in the supplied view order.
 pub struct HostTransform {
     pub fit: NumericMatrix,
-    pub prediction: Option<NumericMatrix>,
+    pub validation: Option<NumericMatrix>,
+    pub test: Option<NumericMatrix>,
     pub column_aligned: bool,
 }
 
@@ -337,6 +338,7 @@ impl FeatureStore {
         provider: &dyn RuntimeDataProvider,
         callback: impl FnOnce(
             &NumericView,
+            Option<&NumericView>,
             Option<&NumericView>,
             Option<&[String]>,
         ) -> Result<(NodeResult, Option<HostTransform>)>,
@@ -351,7 +353,8 @@ impl FeatureStore {
         }
         let (mut result, output) = callback(
             &input.fit,
-            input.prediction.as_ref(),
+            input.validation.as_ref(),
+            input.test.as_ref(),
             input.layout.columns.as_deref(),
         )?;
         if let Some(output) = output {
@@ -372,18 +375,18 @@ impl FeatureStore {
                 keep.resize(fit.sample_ids.len(), false);
                 keep_rows(&fit, &keep)
             });
+            let companion = |view: Option<&NumericView>, x, partition| match (view, x) {
+                (Some(view), Some(x)) => project(view, x).map(Some),
+                (None, None) => Ok(None),
+                _ => Err(DagMlError::RuntimeValidation(format!(
+                    "host transform changed {partition} partition"
+                ))),
+            };
             let features = FeatureSet {
                 layout: input.layout.host_output(aligned)?,
                 fit,
-                prediction: match (&input.prediction, output.prediction) {
-                    (Some(view), Some(x)) => Some(project(view, x)?),
-                    (None, None) => None,
-                    _ => {
-                        return Err(DagMlError::RuntimeValidation(
-                            "host transform changed validation partition".into(),
-                        ))
-                    }
-                },
+                validation: companion(input.validation.as_ref(), output.validation, "validation")?,
+                test: companion(input.test.as_ref(), output.test, "test")?,
                 fit_scoring,
                 mixed_targets: false,
             };

@@ -395,8 +395,9 @@ fn inspect_descriptor(
     Ok(descriptor)
 }
 
-/// Identity-keyed rows produced by one node: the rows it fits on and, when
-/// the scheduler supplied one, the separately selected prediction rows.
+/// Identity-keyed rows produced by one node. The same fitted state applies
+/// to validation and external test rows. Only validation participates in
+/// fold selection and the train-pool report.
 ///
 /// After a train augmenter, `fit` holds the augmented fit rows and
 /// `fit_scoring` the raw fit rows (same ids, order, targets and masks) carried
@@ -406,7 +407,8 @@ fn inspect_descriptor(
 struct FeatureSet {
     layout: Layout,
     fit: NumericView,
-    prediction: Option<NumericView>,
+    validation: Option<NumericView>,
+    test: Option<NumericView>,
     fit_scoring: Option<NumericView>,
     /// The fit rows hold targets mixed by an appending augmenter; a
     /// classifier refuses them (no probability-target contract).
@@ -468,6 +470,19 @@ impl SharedState {
                 data.fit.target_names.clear();
             }
             data.validate_for(&request)?;
+            let (validation, test) = if task.phase == Phase::FitCv {
+                let test = if let Some(view) = task.data_views.get("data:x:test") {
+                    request.prediction_view = Some(view.clone());
+                    let rows = provider.numeric_prediction_view(&request)?;
+                    request.validate_prediction(&data.fit, &rows)?;
+                    Some(rows)
+                } else {
+                    None
+                };
+                (data.prediction, test)
+            } else {
+                (None, data.prediction)
+            };
             let mut layout = self.layout(&request.binding, &data.fit)?;
             let fit_scoring = if parents.is_empty() {
                 None
@@ -481,7 +496,8 @@ impl SharedState {
             return Ok(Arc::new(FeatureSet {
                 layout,
                 fit: data.fit,
-                prediction: data.prediction,
+                validation,
+                test,
                 fit_scoring,
                 mixed_targets: false,
             }));
@@ -526,16 +542,19 @@ impl SharedState {
                 "native Methods estimator node `{node_id}` received fit rows outside its scheduler-selected view"
             )));
         }
-        let validation_ids = task
-            .data_views
-            .get("data:x:validation")
-            .and_then(|view| view.sample_ids.as_ref());
-        if task.phase == Phase::FitCv
-            && features.prediction.as_ref().map(|rows| &rows.sample_ids) != validation_ids
-        {
-            return Err(DagMlError::RuntimeValidation(format!(
-                "native Methods estimator node `{node_id}` validation rows do not match its scheduler-selected view"
-            )));
+        for (partition, rows) in [
+            ("validation", &features.validation),
+            ("test", &features.test),
+        ] {
+            let view = task.data_views.get(&format!("data:x:{partition}"));
+            if (task.phase == Phase::FitCv || rows.is_some())
+                && rows.as_ref().map(|rows| &rows.sample_ids)
+                    != view.and_then(|view| view.sample_ids.as_ref())
+            {
+                return Err(DagMlError::RuntimeValidation(format!(
+                    "native Methods estimator node `{node_id}` {partition} rows do not match its scheduler-selected view"
+                )));
+            }
         }
         Ok(features)
     }
@@ -1472,7 +1491,8 @@ impl MethodsEstimatorController {
                 fit.x.cols,
             )?,
             fit,
-            prediction: features.prediction.as_ref().map(apply).transpose()?,
+            validation: features.validation.as_ref().map(apply).transpose()?,
+            test: features.test.as_ref().map(apply).transpose()?,
             fit_scoring: features.fit_scoring.as_ref().map(apply).transpose()?,
             mixed_targets: features.mixed_targets,
         });
@@ -1564,7 +1584,8 @@ impl MethodsEstimatorController {
                 let output = Arc::new(FeatureSet {
                     layout: features.layout.clone(),
                     fit,
-                    prediction: features.prediction.clone(),
+                    validation: features.validation.clone(),
+                    test: features.test.clone(),
                     fit_scoring,
                     mixed_targets: features.mixed_targets,
                 });
@@ -1786,7 +1807,7 @@ impl MethodsEstimatorController {
                         crate::bridge::call("augmentation",&[serde_json::json!({
                             "methodId":method_id,"seed":params.get("seed"),"nodeId":node_id,
                             "phase":task.phase,"foldId":task.fold_id,"calibrationIds":fit.sample_ids,
-                            "evaluationIds":features.prediction.as_ref().map(|p|&p.sample_ids),
+                            "evaluationIds":features.validation.as_ref().or(features.test.as_ref()).map(|p|&p.sample_ids),
                             "mixing":mixing
                         }).to_string().into(),matrix(&x)?.into(), y.as_ref().map(matrix).transpose()?.map(Into::into).unwrap_or_default()]).map_err(invalid)?;
                     }
@@ -1828,7 +1849,8 @@ impl MethodsEstimatorController {
                 Arc::new(FeatureSet {
                     layout,
                     fit: augmented,
-                    prediction: features.prediction.clone(),
+                    validation: features.validation.clone(),
+                    test: features.test.clone(),
                     fit_scoring: Some(raw),
                     mixed_targets: features.mixed_targets || mixes,
                 })
@@ -1875,7 +1897,8 @@ impl MethodsEstimatorController {
             selected = FeatureSet {
                 layout: features.layout.clone(),
                 fit: project(&features.fit)?,
-                prediction: features.prediction.as_ref().map(project).transpose()?,
+                validation: features.validation.as_ref().map(project).transpose()?,
+                test: features.test.as_ref().map(project).transpose()?,
                 fit_scoring: features.fit_scoring.as_ref().map(project).transpose()?,
                 mixed_targets: features.mixed_targets,
             };
@@ -1908,14 +1931,17 @@ impl MethodsEstimatorController {
                         );
                 }
                 let mut surfaces = Vec::new();
-                if let Some(validation) = &features.prediction {
+                if let Some(validation) = &features.validation {
                     surfaces.push((Cow::Borrowed(validation), PredictionPartition::Validation));
+                }
+                if let Some(test) = &features.test {
+                    surfaces.push((Cow::Borrowed(test), PredictionPartition::Test));
                 }
                 surfaces.push((Cow::Borrowed(scoring), PredictionPartition::Train));
                 // Report-only: the fold model on its whole training pool.
                 surfaces.push((
                     features
-                        .prediction
+                        .validation
                         .as_ref()
                         .map_or(Cow::Borrowed(scoring), |validation| {
                             Cow::Owned(union_rows(scoring, validation))
@@ -1946,7 +1972,7 @@ impl MethodsEstimatorController {
                 let artifact = self.refit_artifact(task, &context, &estimator, method)?;
                 let mut surfaces = vec![(Cow::Borrowed(scoring), PredictionPartition::Final)];
                 // A REFIT prediction view is an explicitly held-out cohort.
-                if let Some(held_out) = &features.prediction {
+                if let Some(held_out) = &features.test {
                     surfaces.push((Cow::Borrowed(held_out), PredictionPartition::Test));
                 }
                 (estimator, Some(artifact), surfaces)
@@ -2541,7 +2567,8 @@ mod tests {
                     y: None,
                     target_names: vec![],
                 },
-                prediction: None,
+                validation: None,
+                test: None,
                 fit_scoring: None,
                 mixed_targets: false,
             })
@@ -7048,34 +7075,32 @@ impl RuntimeController for MethodsFeatureJoinController {
             ));
         }
         let fit = join_feature_datasets(&branches.iter().map(|b| &b.fit).collect::<Vec<_>>())?;
-        let prediction = if branches.iter().all(|b| b.prediction.is_none()) {
-            None
-        } else {
-            let predicted = branches
-                .iter()
-                .map(|b| {
-                    b.prediction.as_ref().ok_or_else(|| {
-                        DagMlError::RuntimeValidation(
-                            "feature join prediction populations disagree".into(),
-                        )
+        let join_companion =
+            |select: fn(&FeatureSet) -> Option<&NumericView>| -> Result<Option<NumericView>> {
+                if branches.iter().all(|branch| select(branch).is_none()) {
+                    return Ok(None);
+                }
+                let rows = branches
+                    .iter()
+                    .map(|branch| {
+                        let rows = select(branch).ok_or_else(|| {
+                            DagMlError::RuntimeValidation(
+                                "feature join prediction populations disagree".into(),
+                            )
+                        })?;
+                        if rows.x.cols != branch.fit.x.cols {
+                            return Err(DagMlError::RuntimeValidation(
+                                "feature join fit/prediction widths disagree".into(),
+                            ));
+                        }
+                        Ok(rows)
                     })
-                })
-                .collect::<Result<Vec<_>>>()?;
-            Some(join_feature_datasets(&predicted)?)
-        };
+                    .collect::<Result<Vec<_>>>()?;
+                Ok(Some(join_feature_datasets(&rows)?))
+            };
+        let validation = join_companion(|branch| branch.validation.as_ref())?;
+        let test = join_companion(|branch| branch.test.as_ref())?;
         let blocks = serde_json::json!(inputs.iter().zip(&branches).map(|(input, data)| serde_json::json!({"branch_id":input.branch_id,"column_count":data.fit.x.cols})).collect::<Vec<_>>());
-        if let Some(prediction) = &prediction {
-            if branches.iter().any(|b| {
-                b.prediction
-                    .as_ref()
-                    .is_none_or(|p| p.x.cols != b.fit.x.cols)
-            }) || prediction.x.cols != fit.x.cols
-            {
-                return Err(DagMlError::RuntimeValidation(
-                    "feature join fit/prediction widths disagree".into(),
-                ));
-            }
-        }
         let before = format!(
             "{:x}",
             Sha256::digest(serde_json::to_vec(
@@ -7107,7 +7132,8 @@ impl RuntimeController for MethodsFeatureJoinController {
                     Arc::new(FeatureSet {
                         layout: Layout::joined(&branches)?,
                         fit,
-                        prediction,
+                        validation,
+                        test,
                         fit_scoring: None,
                         mixed_targets: false,
                     }),

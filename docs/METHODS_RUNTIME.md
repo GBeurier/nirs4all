@@ -3,7 +3,7 @@
 A Core build reaches libn4m, the native Methods library, in exactly one way,
 chosen once per build. The choice is two exclusive Cargo features of the
 `nirs4all` crate. They forward to `n4m` 0.7. A build with neither or both
-stops in `n4m`. DAG-ML 0.12 has no Methods runtime features.
+stops in `n4m`. DAG-ML 0.13 has no Methods runtime features.
 
 | Feature | Reach | Default |
 | --- | --- | --- |
@@ -14,6 +14,22 @@ Both modes expose the same single root role surface (`N4mRolePipeline`,
 `n4m_role_capabilities`, the `.n4a` and Archive V2 entries) and one
 process-wide Methods runtime container. `python-native` and WASM do not
 select a feature and stay dynamic.
+
+## Fold predictions and host callbacks
+
+In the native estimator path, DAG-ML selects the ordered samples for
+training, validation and external testing. If a separate test cohort is
+available, every fitted fold model can predict it, even with refit disabled.
+Only the training rows feed the estimator's fit. The training-pool report
+includes the fold's training and validation rows and excludes the test set.
+
+`FeatureStore::invoke_host` supplies fit rows, optional validation rows,
+optional test rows and column names, in that order. Fit a transformer once
+and apply it to each present view. Return a `HostTransform` with the same
+view membership and row order. Core retains the targets, masks and sample
+identities and checks the output dimensions. A native feature join requires
+matching identities in each view. During refit the optional test view is
+independent of the full training cohort and there is no validation view.
 
 ## Sealed prediction input
 
@@ -119,7 +135,7 @@ identical bytes.
 
 ## Local checks
 
-The Rust crates require `n4m` 0.7 and DAG-ML 0.12.
+The Rust crates require `n4m` 0.7 and DAG-ML 0.13.
 The runtime requires Methods ABI 2.31 or later in the 2.x series.
 Dynamic tests that use the native library need a regular, non-symlink file:
 
@@ -167,7 +183,7 @@ predictive registry (105 eligible cases) and classification routes (8 cases),
 ## Release order
 
 1. Verify Methods 1.10 artifacts, including the Rust `n4m` 0.7 binding.
-2. Verify DAG-ML 0.12 against the declared DMD contract series and publish
+2. Verify DAG-ML 0.13 against the declared DMD contract series and publish
    its artifacts independently of Methods.
 3. Refresh Core's registry lock records, reconfirm the parity refs, and
-   rerun the Core 0.10.0 gates. Publication needs maintainer authority.
+   rerun the Core 0.11.0 gates. Publication needs maintainer authority.
