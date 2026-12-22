@@ -1,4 +1,4 @@
-"""Scientific support and refusal contracts for fold-local legacy preprocessing."""
+"""Scientific support and refusal contracts for fold-local preprocessing."""
 
 from copy import deepcopy
 
@@ -15,6 +15,7 @@ import nirs4all
 from nirs4all.data.dataset import SpectroDataset
 from nirs4all.operators.augmentation.native import NativeRoleAugmenter
 from nirs4all.pipeline.config.context import ExecutionContext, RuntimeContext
+from nirs4all.pipeline.dagml.rt import RtError
 from nirs4all.pipeline.steps.step_runner import StepRunner
 from nirs4all.utils import framework
 from tests import _legacy_oracle
@@ -30,6 +31,17 @@ def _dataset(sources=1):
     dataset.add_samples(X[0][24:] if sources == 1 else [x[24:] for x in X], {"partition": "test"})
     dataset.add_targets(y)
     return dataset, X, y
+
+
+def _assert_cv_test_mean(result, expected, archive):
+    rows = result.predictions.filter_predictions(partition="test", load_arrays=True)
+    (average,) = [row for row in rows if row["fold_id"] == "avg"]
+    np.testing.assert_array_equal(average["sample_indices"], np.arange(24, 30))
+    np.testing.assert_allclose(average["y_pred"].ravel(), expected, atol=1e-6)
+    with pytest.raises(RtError, match="requires captured native artifacts") as refused:
+        result.export(archive)
+    assert (refused.value.verb, refused.value.cause) == ("export", "unsupported_capability")
+    assert not archive.exists()
 
 
 @pytest.mark.parametrize("kind", ["native", "local_native", "wrapped_native", "pipeline"])
@@ -91,7 +103,7 @@ def test_catalog_mixup_uses_training_parents_for_both_spectra_and_targets(method
             assert block["targets"][row][0] == pytest.approx(w * y[i] + (1 - w) * y[j])
 
 
-@pytest.mark.parametrize("engine", ["legacy", "dag-ml"])
+@pytest.mark.parametrize("engine", [None, "dag-ml"], ids=["default", "dag-ml"])
 @pytest.mark.parametrize("kind", ["native", "local_native"])
 def test_public_sample_augmentation_refuses_unmixed_targets(tmp_path, engine, kind):
     from n4m import roles
@@ -103,7 +115,7 @@ def test_public_sample_augmentation_refuses_unmixed_targets(tmp_path, engine, ki
     before = deepcopy(dataset)
     pipeline = [{"sample_augmentation": {"transformers": [FunctionTransformer(), operator], "count": 2}}, KFold(2), Ridge()]
     with pytest.raises((ValueError, RuntimeError), match="joint X/y mixing"):
-        (_legacy_oracle.run if engine == "legacy" else nirs4all.run)(pipeline, dataset, engine=engine, workspace_path=tmp_path, refit=False, verbose=0, save_charts=False)
+        nirs4all.run(pipeline, dataset, engine=engine, workspace_path=tmp_path, refit=False, verbose=0, save_charts=False)
     np.testing.assert_array_equal(dataset.x({}), before.x({}))
     np.testing.assert_array_equal(dataset.y({}), before.y({}))
     assert dataset._indexer.df.equals(before._indexer.df)
@@ -190,7 +202,7 @@ def test_augmentation_after_learning_is_fold_local(tmp_path, learned_before):
         model = Ridge().fit(features[doubled], y[doubled])
         expected[val] = model.predict(features[val])
         test.append(model.predict(features[24:]))
-    with _legacy_oracle.run(prefix + [KFold(3), Ridge()], dataset, engine="legacy", workspace_path=tmp_path,
+    with nirs4all.run(prefix + [KFold(3), Ridge()], dataset, engine="dag-ml", workspace_path=tmp_path,
                       refit=False, verbose=0, save_charts=False) as result:
         seen = []
         for record in result.predictions.filter_predictions(partition="val", load_arrays=True):
@@ -198,9 +210,21 @@ def test_augmentation_after_learning_is_fold_local(tmp_path, learned_before):
                 seen.extend(record["sample_indices"])
                 np.testing.assert_allclose(record["y_pred"].ravel(), expected[record["sample_indices"]], atol=1e-6)
         assert sorted(seen) == list(range(24))
-        archive = result.export(tmp_path / "augmentation.n4a")
-        replay = _legacy_oracle.predict(archive, X[24:], engine="legacy", verbose=0)
-        np.testing.assert_allclose(replay.y_pred.ravel(), np.mean(test, axis=0), atol=1e-6)
+        _assert_cv_test_mean(result, np.mean(test, axis=0), tmp_path / "augmentation.n4a")
+
+    train = np.arange(24)
+    doubled = np.tile(train, 2)
+    scaled = X if learned_before else StandardScaler().fit(X[train]).transform(X)
+    fit_ids = train if learned_before else doubled
+    features = deepcopy(selector).fit(scaled[fit_ids], y[fit_ids]).transform(scaled)
+    expected_refit = Ridge().fit(features[doubled], y[doubled]).predict(features[24:])
+    with nirs4all.run(
+        prefix + [KFold(3), Ridge()], dataset, engine="dag-ml", workspace_path=tmp_path / "retained",
+        refit=True, verbose=0, save_charts=False,
+    ) as result:
+        archive = result.export(tmp_path / "augmentation-refit.n4a")
+    replay = nirs4all.predict(archive, X[24:], engine="dag-ml", verbose=0)
+    np.testing.assert_allclose(replay.y_pred.ravel(), expected_refit, atol=1e-6)
 
 
 @pytest.mark.parametrize("per_source", [False, True])
@@ -209,8 +233,15 @@ def test_supervised_source_branch_routing_is_explicitly_refused(tmp_path, per_so
     selection = [SelectKBest(f_regression, k=3)]
     stages = {"source_0": selection, "source_1": selection} if per_source else selection
     pipeline = [{"branch": {"by_source": True, "steps": stages}}, {"merge_sources": "concat"}, KFold(3), Ridge()]
-    with pytest.raises(RuntimeError, match="by_source branch routing is unsupported"):
-        _legacy_oracle.run(pipeline, dataset, engine="legacy", workspace_path=tmp_path, refit=False, verbose=0, save_charts=False)
+    before = deepcopy(dataset)
+    with pytest.raises(RtError, match="raw branch/merge composition") as refused:
+        nirs4all.run(pipeline, dataset, engine="dag-ml", workspace_path=tmp_path, refit=False, verbose=0, save_charts=False)
+
+    assert (refused.value.verb, refused.value.cause) == ("run", "unsupported_shape")
+    for actual, original in zip(dataset.x({}, concat_source=False), before.x({}, concat_source=False), strict=True):
+        np.testing.assert_array_equal(actual, original)
+    np.testing.assert_array_equal(dataset.y({}), before.y({}))
+    assert dataset._indexer.df.equals(before._indexer.df)
 
 
 def test_augmentation_before_preprocessing_keeps_fold_children_local(tmp_path):
@@ -222,10 +253,13 @@ def test_augmentation_before_preprocessing_keeps_fold_children_local(tmp_path):
         duplicated_x, duplicated_y = np.tile(X[0][train], (2, 1)), np.tile(y[train], 2)
         model = make_pipeline(StandardScaler(), SelectKBest(f_regression, k=3), Ridge()).fit(duplicated_x, duplicated_y)
         expected_oof[val] = model.predict(X[0][val])
-    with _legacy_oracle.run(stages, dataset, engine="legacy", workspace_path=tmp_path, refit=False, verbose=0, save_charts=False) as result:
+    with nirs4all.run(stages, dataset, engine="dag-ml", workspace_path=tmp_path, refit=False, verbose=0, save_charts=False) as result:
+        seen = []
         for record in result.predictions.filter_predictions(partition="val", load_arrays=True):
             if record["fold_id"] not in ("avg", "w_avg", "final"):
+                seen.extend(record["sample_indices"])
                 np.testing.assert_allclose(record["y_pred"].ravel(), expected_oof[record["sample_indices"]], rtol=1e-5, atol=1e-6)
+    assert sorted(seen) == list(range(24))
 
 
 @framework("tensorflow")
@@ -299,7 +333,7 @@ def test_cv_fits_scaler_only_on_training_rows(tmp_path, monkeypatch):
         return fit(self, X, *args, **kwargs)
 
     monkeypatch.setattr(StandardScaler, "fit", capture)
-    with _legacy_oracle.run([StandardScaler(), KFold(3), Ridge()], dataset, engine="legacy", workspace_path=tmp_path, refit=False, verbose=0, save_charts=False):
+    with nirs4all.run([StandardScaler(), KFold(3), Ridge()], dataset, engine="dag-ml", workspace_path=tmp_path, refit=False, verbose=0, save_charts=False):
         assert seen == [16, 16, 16]
 
 
@@ -313,7 +347,7 @@ def test_cv_exclusion_fits_and_removes_only_training_rows(tmp_path):
         kept = train[filt.get_mask(X[train], y[train])]
         expected[val] = Ridge().fit(X[kept], y[kept]).predict(X[val])
     stages = [{"exclude": [roles.YOutlierFilter(method="iqr", threshold=0.5)]}, KFold(3), Ridge()]
-    with _legacy_oracle.run(stages, data, engine="legacy", workspace_path=tmp_path, refit=False, verbose=0, save_charts=False) as result:
+    with nirs4all.run(stages, data, engine="dag-ml", workspace_path=tmp_path, refit=False, verbose=0, save_charts=False) as result:
         seen = []
         for record in result.predictions.filter_predictions(partition="val", load_arrays=True):
             if record["fold_id"] not in ("avg", "w_avg"):
@@ -338,27 +372,30 @@ def test_cv_branch_feature_merge_matches_fold_fits_and_replay(tmp_path, selectio
         expected[val] = model.predict(features[val])
         test.append(model.predict(features[24:]))
     stages = [{"branch": [[first], [StandardScaler()]]}, {"merge": "features"}, KFold(3), Ridge()]
-    with _legacy_oracle.run(stages, data, engine="legacy", workspace_path=tmp_path, refit=refit, verbose=0, save_charts=False) as result:
+    with nirs4all.run(stages, data, engine="dag-ml", workspace_path=tmp_path, refit=refit, verbose=0, save_charts=False) as result:
         seen = []
         for record in result.predictions.filter_predictions(partition="val", load_arrays=True):
             if record["fold_id"] not in ("avg", "w_avg"):
                 seen.extend(record["sample_indices"])
                 np.testing.assert_allclose(record["y_pred"].ravel(), expected[record["sample_indices"]], atol=1e-6)
         assert sorted(seen) == list(range(24))
-        expected_test = np.mean(test, axis=0)
-        if refit:
-            features = np.hstack([op.fit(X[:24], y[:24]).transform(X) for op in (deepcopy(first), StandardScaler())])
-            expected_test = Ridge().fit(features[:24], y[:24]).predict(features[24:])
+        if not refit:
+            _assert_cv_test_mean(result, np.mean(test, axis=0), tmp_path / "branches.n4a")
+            return
+        features = np.hstack([op.fit(X[:24], y[:24]).transform(X) for op in (deepcopy(first), StandardScaler())])
+        expected_test = Ridge().fit(features[:24], y[:24]).predict(features[24:])
         archive = result.export(tmp_path / "branches.n4a")
-        for source in (archive, result.best):
-            replay = _legacy_oracle.predict(source, X[24:], engine="legacy", workspace_path=tmp_path, verbose=0)
-            np.testing.assert_allclose(replay.y_pred.ravel(), expected_test, atol=1e-6)
+        selection = result.best
+    np.testing.assert_allclose(nirs4all.predict(archive, X[24:], engine="dag-ml", verbose=0).y_pred.ravel(), expected_test, atol=1e-6)
+    replay = nirs4all.predict(model=selection, data=X[24:], engine="dag-ml", workspace_path=tmp_path, trust_host_state=True, verbose=0)
+    assert not replay.metadata["training_performed"]
+    np.testing.assert_allclose(replay.y_pred.ravel(), expected_test, atol=1e-6)
 
 
 def test_cv_target_scaler_fits_only_training_rows_and_replays(tmp_path, monkeypatch):
     from sklearn.dummy import DummyRegressor
 
-    dataset, sources, y = _dataset()
+    dataset, _, y = _dataset()
     seen = []
     fit = StandardScaler.fit
 
@@ -368,13 +405,21 @@ def test_cv_target_scaler_fits_only_training_rows_and_replays(tmp_path, monkeypa
 
     monkeypatch.setattr(StandardScaler, "fit", capture)
     stages = [{"y_processing": StandardScaler()}, KFold(3), DummyRegressor(strategy="constant", constant=0)]
-    with _legacy_oracle.run(stages, dataset, engine="legacy", workspace_path=tmp_path, refit=False, verbose=0, save_charts=False) as result:
+    with nirs4all.run(stages, dataset, engine="dag-ml", workspace_path=tmp_path, refit=False, verbose=0, save_charts=False) as result:
         assert seen == [16, 16, 16]
         folds = list(KFold(3).split(y[:24]))
         for row in result.predictions.filter_predictions(partition="val", load_arrays=True):
             if row["fold_id"] not in ("avg", "w_avg"):
                 train, _ = folds[int(row["fold_id"])]
                 np.testing.assert_allclose(row["y_pred"], np.mean(y[train]), atol=1e-6)
-        archive = result.export(tmp_path / "targets.n4a")
-        predicted = _legacy_oracle.predict(archive, sources[0][24:], engine="legacy", verbose=0)
-        np.testing.assert_allclose(predicted.y_pred, np.mean(y[:24]), atol=1e-6)
+        _assert_cv_test_mean(result, np.full(6, np.mean(y[:24])), tmp_path / "targets.n4a")
+
+    seen.clear()
+    with nirs4all.run(
+        stages, dataset, engine="dag-ml", workspace_path=tmp_path / "retained",
+        refit=True, verbose=0, save_charts=False,
+    ) as result:
+        assert seen == [16, 16, 16, 24]
+        archive = result.export(tmp_path / "target-refit.n4a")
+    predicted = nirs4all.predict(archive, dataset.x({"partition": "test"}, layout="2d"), engine="dag-ml", verbose=0)
+    np.testing.assert_allclose(predicted.y_pred, np.mean(y[:24]), atol=1e-6)
