@@ -16,6 +16,24 @@ class UnmeasuredRidge(Ridge):
     """Provide an otherwise sklearn-compatible estimator outside the inventory."""
 
 
+def test_single_branch_admits_the_same_measured_transform_as_its_instance():
+    spec = {"class": "sklearn.preprocessing.StandardScaler", "params": {"with_mean": False}}
+    concrete = [{"branch": [[StandardScaler(with_mean=False)]]}, Ridge()]
+    assert check_host_pipeline([{"branch": [[spec]]}, Ridge()]) == check_host_pipeline(concrete)
+
+
+@pytest.mark.parametrize("spec", [
+    {"class": "unmeasured_module.Example"},
+    {"class": "sklearn.preprocessing.StandardScaler", "params": {"copy": "example.factory"}},
+    {"class": "sklearn.preprocessing.StandardScaler", "params": {"copy": {"class": "example.factory"}}},
+    {"class": "sklearn.linear_model.Ridge"},
+    {"class": "sklearn.preprocessing.scale"},
+])
+def test_single_branch_refuses_unmeasured_or_executable_transform_spec(spec):
+    with pytest.raises(ValueError, match="measured branch transformer"):
+        check_host_pipeline([{"branch": [[spec]]}, Ridge()])
+
+
 def test_measured_meta_and_residual_include_their_runtime_sources():
     meta = MetaModel(Ridge(), stacking_config=StackingConfig(coverage_strategy=CoverageStrategy.IMPUTE_ZERO))
     residual = ResidualModel(Ridge(), PLSRegression(n_components=2), gate=False)

@@ -94,6 +94,14 @@ def check_host_pipeline(pipeline: Any, *, n_sources: int = 1) -> set[str]:
             return any(contains_constructor_component(item) for item in value)
         return False
 
+    def inert(value: Any) -> bool:
+        if type(value) is str:
+            # Component serialization resolves dotted references.
+            return not ("." in value and all(part.isidentifier() for part in value.split(".")))
+        if type(value) in (tuple, list):
+            return all(inert(item) for item in value)
+        return type(value) in (type(None), bool, int, float)
+
     def check_component(step: Any, *, model: bool = False, structural: bool = False) -> None:
         if not model and isinstance(step, dict) and "auto_transfer_preproc" in step:
             from nirs4all.controllers.data.auto_transfer_preproc import AutoTransferPreprocessingController
@@ -117,14 +125,6 @@ def check_host_pipeline(pipeline: Any, *, n_sources: int = 1) -> set[str]:
                     raise ValueError(refusal)
                 if PICK_KEYWORD in spec and type(spec[PICK_KEYWORD]) is not int:
                     raise ValueError(refusal)
-
-                def inert(value: Any) -> bool:
-                    if type(value) is str:
-                        # Component serialization resolves dotted references.
-                        return not ("." in value and all(part.isidentifier() for part in value.split(".")))
-                    if type(value) in (tuple, list):
-                        return all(inert(item) for item in value)
-                    return type(value) in (type(None), bool, int, float)
 
                 for candidate in candidates:
                     if not isinstance(candidate, BaseEstimator) or any(callable(value) for value in vars(candidate).values()):
@@ -462,6 +462,24 @@ def check_host_pipeline(pipeline: Any, *, n_sources: int = 1) -> set[str]:
             raise ValueError("A native workspace host experiment requires measured transform classes")
         return cast(type[Any], value)()
 
+    def branch_transform(spec: dict[str, Any]) -> Any:
+        """Check the serialized checkpoint transform before resolving any parameters."""
+        from importlib import import_module
+
+        from nirs4all.pipeline.config.component_serialization import deserialize_component
+
+        path, params = spec["class"], spec.get("params", {})
+        refusal = "Native workspace requires a measured branch transformer with inert parameters"
+        if (set(spec) - {"class", "params"} or type(path) is not str or not path.startswith(("sklearn.", "n4m."))
+                or type(params) is not dict or not all(type(k) is str and inert(v) for k, v in params.items())):
+            raise ValueError(refusal)
+        module, _, name = path.rpartition(".")
+        cls = getattr(import_module(module), name, None)
+        if (not isinstance(cls, type) or not issubclass(cls, BaseEstimator) or not callable(getattr(cls, "transform", None))
+                or not cls.__module__.startswith(("sklearn.", "n4m.")) or hasattr(cls, "predict")):
+            raise ValueError(refusal)
+        return deserialize_component(spec, strict_imports=True)
+
     def check_filter(predicate: Any) -> None:
         role = predicate
         if type(predicate) is NativeRoleFilter:
@@ -528,7 +546,7 @@ def check_host_pipeline(pipeline: Any, *, n_sources: int = 1) -> set[str]:
             providers.add("sdk-multimodal")
             bodies = _branch_body_lists(step["branch"].get("steps"))
         else:
-            bodies = _duplication_branch_bodies(step)
+            bodies = _duplication_branch_bodies(step, minimum=1)
         if bodies is None:
             check_component(step, model=terminal)
         else:
@@ -536,6 +554,8 @@ def check_host_pipeline(pipeline: Any, *, n_sources: int = 1) -> set[str]:
                 for member in body:
                     if member is None:
                         continue
+                    if type(member) is dict and "class" in member:
+                        member = branch_transform(member)
                     check_component(member, model=isinstance(member, BaseEstimator) and (is_regressor(member) or is_classifier(member)),
                                     structural=separation_step)
     return providers
