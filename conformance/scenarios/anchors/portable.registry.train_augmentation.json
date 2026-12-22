@@ -1,0 +1,79 @@
+{
+ "provenance": {
+  "method": "owner-composition",
+  "tool": "tools/derive_registry_scenarios.py",
+  "owners": {
+   "nirs4all-methods": "1.10.1"
+  },
+  "origin": "nirs4all/tests/integration/parity/cases_augmentation.py::sample_augmentation_gaussian",
+  "cross_checks": {},
+  "shares_component": "the seeded n4m augmenter generates the noisy rows"
+ },
+ "split": {
+  "train": [
+   3,
+   20,
+   12,
+   27,
+   8,
+   30,
+   15,
+   25,
+   33,
+   37,
+   0,
+   17,
+   6,
+   10,
+   23,
+   28,
+   26,
+   29,
+   11,
+   31,
+   4,
+   14,
+   32,
+   13,
+   39,
+   22,
+   35,
+   1
+  ],
+  "validation": [
+   2,
+   5,
+   7,
+   9,
+   16,
+   18,
+   19,
+   21,
+   24,
+   34,
+   36,
+   38
+  ]
+ },
+ "variants": [
+  {
+   "n_components": 4,
+   "rmse": 0.17709033172955804,
+   "predictions": [
+    0.9630705533965831,
+    1.1366134775619505,
+    1.0495721933340267,
+    0.9415232521670885,
+    0.27581031028664355,
+    0.3875895658336899,
+    0.444323503383182,
+    0.2781852222002377,
+    0.3510243532611636,
+    1.111646535089494,
+    1.0764175655917967,
+    1.1451300446251254
+   ]
+  }
+ ],
+ "selected_index": 0
+}

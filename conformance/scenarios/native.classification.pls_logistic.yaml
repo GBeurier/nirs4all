@@ -1,0 +1,31 @@
+schema: nirs4all.test-scenario.v0
+id: native.classification.pls_logistic
+title: "Three-class PLS-logistic: labels, probabilities and scores recomputed from OOF"
+families: [T05, T07]
+origin:
+  kind: legacy
+  ref: "nirs4all/tests/integration/parity/cases_baseline.py::baseline_classification_rf_stratified"
+  adaptation: "The random forest is a Python third-party model; PLS-logistic replaces it. The three declared folds hold every class. Integer class codes, because the native route takes int64 classes only."
+route: native
+data: data/native_spectra_classes.json
+query: data/native_spectra_40x28.query.json
+operations: [fit, export, load, predict]
+recipe:
+  steps:
+    - {method_id: preprocessing.scatter.snv, role: transformer}
+    - {method_id: models.classification.pls_logistic, role: classifier, params: {n_components: 3}}
+  candidates:
+    - {}
+expect:
+  outcome: run
+  anchor: anchors/native.classification.pls_logistic.json
+  selection: {metric: balanced_accuracy, objective: maximize, scope: oof, atol: 1.0e-12}
+  oof: {atol: 1.0e-12}
+  scores: {kind: classification, atol: 1.0e-12}
+  fit_scope: {folds: declared}
+  fit_rows: {appended: 0}
+  replay: {atol: 1.0e-12}
+  probabilities: {atol: 1.0e-09}
+  cross_host:
+    fields: [training_request_fingerprint, effective_plan_fingerprint, selected_variant_fingerprint]
+    numeric_atol: 0.0

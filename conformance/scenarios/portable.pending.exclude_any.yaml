@@ -1,0 +1,24 @@
+schema: nirs4all.test-scenario.v0
+id: portable.pending.exclude_any
+title: "`exclude` with two filters and `mode: any`"
+families: [T04]
+origin:
+  kind: legacy
+  ref: "nirs4all/tests/integration/parity/cases_tags_exclude.py::exclude_multi_any_y_and_x"
+route: portable
+data: data/portable_dense_40x28.json
+operations: [fit]
+recipe:
+  random_state: 42
+  pipeline:
+    - {exclude: [{class: n4m:filters.y_outlier}, {class: n4m:filters.x_outlier}], mode: any}
+    - {class: n4m.KennardStone, params: {test_size: 0.3}}
+    - {class: n4m.SNV}
+    - {model: {class: n4m.PLS, params: {n_components: 4}}}
+expect:
+  outcome:
+    pending:
+      refused:
+        default: "exclude: unsupported portable field"
+        r: "unsupported portable step field"
+      gap: "The portable recipe language does not lower this DAG-ML form; no shared route accepts it"

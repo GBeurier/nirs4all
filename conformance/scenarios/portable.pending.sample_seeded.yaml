@@ -1,0 +1,26 @@
+schema: nirs4all.test-scenario.v0
+id: portable.pending.sample_seeded
+title: "`_sample_` with `_seed_`"
+families: [T03]
+origin:
+  kind: legacy
+  ref: "nirs4all/tests/integration/parity/cases_generators_conformance.py::generator_sample_seeded_alpha"
+route: portable
+data: data/portable_dense_40x28.json
+operations: [fit]
+recipe:
+  random_state: 42
+  pipeline:
+    - {class: n4m.KennardStone, params: {test_size: 0.3}}
+    - {class: n4m.SNV}
+    - model: {class: n4m.Ridge}
+      param: alpha
+      _sample_: {distribution: log_uniform, from: 0.0001, to: 1.0, num: 5}
+      _seed_: 123
+expect:
+  outcome:
+    pending:
+      refused:
+        default: "_sample_: unsupported execution intent"
+        r: "unsupported portable step field"
+      gap: "The portable recipe language does not lower this DAG-ML form; no shared route accepts it"

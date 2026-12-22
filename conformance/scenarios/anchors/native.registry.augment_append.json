@@ -1,0 +1,70 @@
+{
+ "provenance": {
+  "method": "owner-composition",
+  "tool": "tools/derive_registry_scenarios.py",
+  "owners": {
+   "nirs4all-methods": "1.10.1"
+  },
+  "origin": "nirs4all/tests/integration/parity/cases_augmentation.py::sample_augmentation_gaussian",
+  "cross_checks": {},
+  "shares_component": "the seeded n4m augmenter generates the noisy rows. The order in which it receives them (dataset row order) is not documented by the owner: it was read from a run of Core 0.11, so this anchor pins it"
+ },
+ "selection": {
+  "ranked_scores": [
+   0.18147153702749125
+  ],
+  "selected_patch": {}
+ },
+ "oof": {
+  "nir-36": 1.085684371207056,
+  "nir-37": 0.635268274555469,
+  "nir-03": 0.3305762765047429,
+  "nir-04": 0.34836169037630266,
+  "nir-39": 0.3052259314367076,
+  "nir-05": 0.3279518532997032,
+  "nir-00": 0.7172403405840234,
+  "nir-06": 0.8744925303471752,
+  "nir-01": 1.122517401417978,
+  "nir-07": 1.0406798786382288,
+  "nir-19": 1.2660848173413115,
+  "nir-08": 1.114702296812475,
+  "nir-20": 0.46819594975332757,
+  "nir-09": 0.20162766969190027,
+  "nir-21": 0.2049301555031821,
+  "nir-10": 0.302763987924097,
+  "nir-22": 0.39872410487068805,
+  "nir-23": 1.1049911662832232,
+  "nir-12": 1.3481131677117055,
+  "nir-30": 0.9797012574682715,
+  "nir-13": 0.8840265873613349,
+  "nir-25": 1.1375985847981291,
+  "nir-31": 0.721658102896939,
+  "nir-14": 0.8385209633714142,
+  "nir-26": 0.297027753722957,
+  "nir-32": 0.37498540448035445,
+  "nir-15": 0.32494499688365164,
+  "nir-27": 0.2441513727877529,
+  "nir-33": 0.2305088132669086,
+  "nir-16": 0.29648526130446834,
+  "nir-28": 0.4510538668279416,
+  "nir-34": 0.4673051226103369,
+  "nir-17": 0.8569557658272046,
+  "nir-29": 0.843839789965328,
+  "nir-35": 0.989576138347733,
+  "nir-18": 1.0990467844725185
+ },
+ "replay": {
+  "sample_ids": [
+   "nir-17",
+   "nir-02",
+   "nir-13",
+   "unseen"
+  ],
+  "values": [
+   0.8047273047599759,
+   1.2024237339011528,
+   0.9229479466613544,
+   0.05374689879559381
+  ]
+ }
+}

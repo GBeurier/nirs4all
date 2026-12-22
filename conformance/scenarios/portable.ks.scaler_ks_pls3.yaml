@@ -1,0 +1,23 @@
+schema: nirs4all.test-scenario.v0
+id: portable.ks.scaler_ks_pls3
+title: Column standardization before Kennard-Stone, unscaled PLS(3)
+families: [T07]
+origin:
+  kind: catalogue
+  ref: nirs4all-core/tests/parity/workflows/kennard_stone.py::run_scaler (scaler_ks_pls3)
+route: portable
+data: data/ks_catalogue_40x28_f32.json
+operations: [fit]
+recipe:
+  pipeline:
+    - {class: 'n4m:preprocessing.scaling.standard_scale'}
+    - {class: n4m.KennardStone, params: {test_size: 0.3}}
+    - model: {class: n4m.PLS, params: {n_components: 3, scale_x: false, scale_y: false}}
+# Trap: the split geometry uses the scaler fitted on all calibration rows; the model must refit it on training rows. Reusing the partition scaler moves a prediction by 0.0038.
+expect:
+  outcome: run
+  anchor: anchors/portable.ks.scaler_ks_pls3.json
+  variants: {param: n_components, atol: 1.0e-9, splitter: {type: KennardStone, params: {test_size: 0.3}, distance_prefix_length: 1}, evaluation: {scope: selection_validation, independent_test: false}}
+  cross_host:
+    fields: []
+    numeric_atol: 0.0

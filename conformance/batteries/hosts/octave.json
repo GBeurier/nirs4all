@@ -1,0 +1,56 @@
+{
+  "schema": "nirs4all.node-battery-host.v0",
+  "host": "octave",
+  "augmentation_scope": "training rows of each fold",
+  "refusals": {
+    "splitters.binned_strat_group_kfold#splitter": {
+      "stage": "pipeline",
+      "message": "the folds differ from the direct folds",
+      "kind": "defect",
+      "reason": "The pipeline gives the splitter the rows sorted by sample ID, not in dataset order, so a splitter that depends on the row order draws other folds."
+    },
+    "splitters.binned_strat_group_kfold#splitter.repetitions": {
+      "stage": "pipeline",
+      "message": "the folds differ from the direct folds",
+      "kind": "defect",
+      "reason": "The pipeline gives the splitter the rows sorted by sample ID, not in dataset order, so a splitter that depends on the row order draws other folds."
+    },
+    "splitters.kbins_stratified#splitter": {
+      "stage": "pipeline",
+      "message": "the out-of-fold sample IDs differ",
+      "kind": "defect",
+      "reason": "The pipeline gives the splitter the rows sorted by sample ID, not in dataset order, so a splitter that depends on the row order draws other folds."
+    },
+    "splitters.kmeans#splitter": {
+      "stage": "pipeline",
+      "message": "the out-of-fold sample IDs differ",
+      "kind": "defect",
+      "reason": "The pipeline gives the splitter the rows sorted by sample ID, not in dataset order, so a splitter that depends on the row order draws other folds."
+    },
+    "splitters.split_splitter#splitter": {
+      "stage": "pipeline",
+      "message": "the out-of-fold sample IDs differ",
+      "kind": "defect",
+      "reason": "The pipeline gives the splitter the rows sorted by sample ID, not in dataset order, so a splitter that depends on the row order draws other folds."
+    },
+    "preprocessing.resampling.resampler#transform": {
+      "stage": "replay",
+      "message": "missing source axis",
+      "kind": "defect",
+      "reason": "The node reads the wavelengths when it is applied, and the cold replay of Core has no axis: pipeline-predict cannot receive one and n4a-predict drops the one of the IO record."
+    },
+    "preprocessing.resampling.resampler#transform.active": {
+      "stage": "replay",
+      "message": "missing source axis",
+      "kind": "defect",
+      "reason": "The node reads the wavelengths when it is applied, and the cold replay of Core has no axis: pipeline-predict cannot receive one and n4a-predict drops the one of the IO record."
+    }
+  },
+  "tolerances": {
+    "role:splitter": {
+      "rtol": 0,
+      "atol": 1e-12,
+      "reason": "The row order of a fit inside a drawn fold is not a public contract, and the sums of the downstream ridge depend on it in the last bits (observed: 1.3e-14)."
+    }
+  }
+}

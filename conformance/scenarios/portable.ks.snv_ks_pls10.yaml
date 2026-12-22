@@ -1,0 +1,23 @@
+schema: nirs4all.test-scenario.v0
+id: portable.ks.snv_ks_pls10
+title: SNV, then Kennard-Stone on SNV spectra and PLS(10)
+families: [T07]
+origin:
+  kind: catalogue
+  ref: nirs4all-core/tests/parity/workflows/kennard_stone.py::run_order (snv_first=True) (snv_ks_pls10)
+route: portable
+data: data/ks_regression_130x2151.json
+operations: [fit]
+recipe:
+  pipeline:
+    - {class: n4m.SNV}
+    - {class: n4m.KennardStone, params: {test_size: 0.3}}
+    - model: {class: sklearn.cross_decomposition.PLSRegression, params: {n_components: 10}}
+# The split must see the SNV representation at its position (frozen ordered split).
+expect:
+  outcome: run
+  anchor: anchors/portable.ks.snv_ks_pls10.json
+  variants: {param: n_components, atol: 1.0e-9, splitter: {type: KennardStone, params: {test_size: 0.3}, distance_prefix_length: 1}, evaluation: {scope: selection_validation, independent_test: false}}
+  cross_host:
+    fields: []
+    numeric_atol: 0.0

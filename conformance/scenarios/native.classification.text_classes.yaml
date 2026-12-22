@@ -1,0 +1,21 @@
+schema: nirs4all.test-scenario.v0
+id: native.classification.text_classes
+title: "Text class labels"
+families: [T07]
+origin:
+  kind: legacy
+  ref: "nirs4all/tests/integration/parity/cases_baseline.py::baseline_classification_rf_stratified"
+route: native
+data: data/native_spectra_text_classes.json
+operations: [fit]
+recipe:
+  steps:
+    - {method_id: preprocessing.scatter.snv, role: transformer}
+    - {method_id: models.classification.pls_logistic, role: classifier, params: {n_components: 3}}
+  candidates:
+    - {}
+expect:
+  outcome:
+    pending:
+      refused: "Matrix classification requires one int64 target vector"
+      gap: "The native route accepts int64 class vectors only; the DAG-ML class vocabulary for text labels is not reachable from Core run_pipeline"

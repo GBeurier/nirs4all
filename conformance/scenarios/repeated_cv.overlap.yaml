@@ -1,0 +1,27 @@
+schema: nirs4all.test-scenario.v0
+id: repeated_cv.overlap
+title: "A fold that trains on one of its validation rows is refused"
+families: [T05]
+origin:
+  kind: new
+  ref: "tools/derive_repeated_cv.py"
+route: fold-cv
+data: data/repeated_cv_12x3.json
+folds: data/repeated_cv.overlap.folds.json
+query: data/native_dense_14x3.query.json
+operations: [fit]
+recipe: {method_id: models.pls.pls_regression, params: {n_components: 2, scale_x: true, scale_y: true}}
+expect:
+  outcome:
+    refused:
+      default: "has train/validation overlap at sample"
+      node: "DAG-ML fold train and validation cohorts overlap"
+hosts:
+  r:
+    pending:
+      refused: "folds must be an integer from two to the sample count"
+      gap: "nirs4all_dag_cv_refit_predict takes a number of folds or a fold splitter; no public R function takes a fold list"
+  octave:
+    pending:
+      refused: "argument 'foldSet' is not a declared parameter"
+      gap: "No public Octave function takes a fold list; the dataset record holds one fold label per row"

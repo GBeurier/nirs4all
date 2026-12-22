@@ -1,0 +1,23 @@
+schema: nirs4all.test-scenario.v0
+id: native.multimodal.origin_across_test
+title: "A specimen split between training and Test rows is refused"
+families: [T05, T08]
+origin:
+  kind: catalogue
+  ref: "nirs4all-core/tests/parity/workflows/fit_scope.py (cross_test)"
+route: native-multimodal
+data: data/ragged_12.origin_across_test.json
+operations: [fit]
+recipe:
+  source_policies:
+    - {source_id: spectra, encoder: identity, missing_policy: reject}
+    - {source_id: kinetics, encoder: ragged_summary, missing_policy: zero_with_indicator}
+  pipeline:
+    steps:
+      - {method_id: preprocessing.scaling.standard_scale, role: transformer}
+      - {method_id: models.regularized.ridge, role: regressor, params: {scale_x: false}}
+    candidates:
+      - {alpha: 5.0}
+      - {alpha: 0.1}
+expect:
+  outcome: {refused: "An origin cannot cross partitions or folds"}

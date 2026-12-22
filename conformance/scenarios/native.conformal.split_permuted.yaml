@@ -1,0 +1,34 @@
+schema: nirs4all.test-scenario.v0
+id: native.conformal.split_permuted
+title: Split conformal at coverages 0.6 and 0.8 after permuting spectra, identities and truth together
+families: [T15]
+origin:
+  kind: catalogue
+  ref: nirs4all-core/tests/parity/workflows/conformal.py (metrics permuted)
+  adaptation: >-
+    The driver trains once in Core Python and lets R, Octave and Node consume the
+    calibrated archive. Here every host fits the same native workflow, calibrates
+    and predicts through its own public API. Calibration labels are the stored
+    base-model points plus the driver's known residuals.
+route: native-conformal
+data: data/workflow_dense_12x7.json
+calibration: data/conformal_calibration_12x7.json
+query: data/conformal_query_permuted.json
+query_record: data/conformal_query_permuted.record.json
+operations: [fit, calibrate, predict, metrics]
+recipe:
+  components: [1, 2]
+  preprocessing: snv_savgol
+  coverages: [0.6, 0.8]
+  small_sample_policy: error
+# The same permutation of spectra, IDs and truth must give the same per-sample bands.
+expect:
+  outcome: run
+  anchor: anchors/native.conformal.json
+  conformal:
+    atol: 1.0e-10
+    metrics: true
+    reversed_truth_refusal: "identities"
+  cross_host:
+    fields: []
+    numeric_atol: 0.0

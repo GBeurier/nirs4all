@@ -1,0 +1,26 @@
+schema: nirs4all.test-scenario.v0
+id: portable.pending.merge_predictions
+title: "Branch models stacked by `merge: predictions`"
+families: [T02]
+origin:
+  kind: legacy
+  ref: "nirs4all/tests/integration/parity/cases_branches_merges.py::branch_dup_three_way_merge_predictions"
+route: portable
+data: data/portable_dense_40x28.json
+operations: [fit]
+recipe:
+  random_state: 42
+  pipeline:
+    - {class: n4m.KennardStone, params: {test_size: 0.3}}
+    - branch:
+        snv: [{class: n4m.SNV}, {model: {class: n4m.PLS, params: {n_components: 3}}}]
+        msc: [{class: n4m.MSC}, {model: {class: n4m.PLS, params: {n_components: 3}}}]
+    - {merge: predictions}
+    - {model: {class: n4m.PLS, params: {n_components: 2}}}
+expect:
+  outcome:
+    pending:
+      refused:
+        default: "prediction merging is unavailable"
+        r: "portable feature branches require preprocessing-only step lists"
+      gap: "The portable recipe language does not lower this DAG-ML form; no shared route accepts it"

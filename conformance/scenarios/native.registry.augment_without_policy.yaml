@@ -1,0 +1,19 @@
+schema: nirs4all.test-scenario.v0
+id: native.registry.augment_without_policy
+title: "An augmenter without an explicit policy is refused"
+families: [T04]
+origin:
+  kind: new
+  ref: "Core native pipeline contract"
+route: native
+data: data/native_spectra_40x28.json
+operations: [fit]
+recipe:
+  steps:
+    - {method_id: preprocessing.scatter.snv, role: transformer}
+    - {method_id: augmentation.noise.gaussian_noise, role: augmenter, params: {sigma: 0.01, seed: 1}}
+    - {method_id: models.pls.pls_regression, role: regressor, params: {n_components: 2}}
+  candidates:
+    - {}
+expect:
+  outcome: {refused: augmentation_policy}

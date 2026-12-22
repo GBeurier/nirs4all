@@ -1,0 +1,22 @@
+schema: nirs4all.test-scenario.v0
+id: portable.registry.sparse_pls_da
+title: "Sparse PLS-DA scored by accuracy"
+families: [T07]
+origin:
+  kind: legacy
+  ref: "nirs4all/tests/integration/parity/cases_baseline.py::baseline_classification_rf_stratified"
+  adaptation: "The random forest is a Python third-party model; the portable classification profile provides sparse PLS-DA. Integer class codes."
+route: portable
+data: data/portable_dense_40x28.classes.json
+operations: [fit]
+recipe:
+  random_state: 42
+  pipeline:
+    - {class: n4m.KennardStone, params: {test_size: 0.3}}
+    - {class: n4m.SNV}
+    - {model: {class: n4m.SparsePLSDA, params: {n_components: 2}}}
+expect:
+  outcome: run
+  anchor: anchors/portable.registry.sparse_pls_da.json
+  variants: {param: n_components, metric: accuracy, atol: 1.0e-12}
+  cross_host: {fields: [], numeric_atol: 0.0}

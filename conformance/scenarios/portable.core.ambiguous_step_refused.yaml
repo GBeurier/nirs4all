@@ -1,0 +1,17 @@
+schema: nirs4all.test-scenario.v0
+id: portable.core.ambiguous_step_refused
+title: "A step that is both a transform and a model is refused"
+families: [T01]
+origin:
+  kind: core-fixture
+  ref: "nirs4all-core/tests/parity/fixtures/execution_contract_cases.json::ambiguous_step"
+route: portable
+data: data/portable_dense_40x28.json
+operations: [fit]
+recipe:
+  random_state: 42
+  pipeline:
+    - {class: n4m.SNV, model: {class: n4m.PLS, params: {n_components: 2}}}
+expect:
+  outcome:
+    refused: {default: "class and model conflict", r: "a step cannot contain both class and model"}

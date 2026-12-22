@@ -1,0 +1,43 @@
+schema: nirs4all.test-scenario.v0
+id: native.registry.grid_duplicates
+title: "Twelve grid candidates of which four are duplicates"
+families: [T03, T06]
+origin:
+  kind: legacy
+  ref: "nirs4all/tests/integration/parity/cases_generators_conformance.py::generator_grid_twelve_variants"
+  adaptation: "Three declared folds replace ShuffleSplit(3), whose random and overlapping folds a dataset record cannot declare. 28 bands, so fewer components. The grid is written as its twelve combinations, including the repeated scale: true."
+route: native
+data: data/native_spectra_40x28.json
+query: data/native_spectra_40x28.query.json
+operations: [fit, export, load, predict]
+recipe:
+  steps:
+    - {method_id: preprocessing.scatter.snv, role: transformer}
+    - {method_id: models.pls.pls_regression, role: regressor}
+  candidates:
+    - {n_components: 2, scale_x: true, scale_y: true}
+    - {n_components: 2, scale_x: false, scale_y: false}
+    - {n_components: 2, scale_x: true, scale_y: true}
+    - {n_components: 3, scale_x: true, scale_y: true}
+    - {n_components: 3, scale_x: false, scale_y: false}
+    - {n_components: 3, scale_x: true, scale_y: true}
+    - {n_components: 4, scale_x: true, scale_y: true}
+    - {n_components: 4, scale_x: false, scale_y: false}
+    - {n_components: 4, scale_x: true, scale_y: true}
+    - {n_components: 5, scale_x: true, scale_y: true}
+    - {n_components: 5, scale_x: false, scale_y: false}
+    - {n_components: 5, scale_x: true, scale_y: true}
+# A duplicated candidate must keep its own rank and score. Equal scores keep the
+# order of declaration, so the first copy is ranked first.
+expect:
+  outcome: run
+  anchor: anchors/native.registry.grid_duplicates.json
+  selection: {metric: rmse, objective: minimize, scope: oof, atol: 1.0e-10}
+  oof: {atol: 1.0e-10}
+  scores: {kind: regression, atol: 1.0e-12}
+  fit_scope: {folds: declared}
+  fit_rows: {appended: 0}
+  replay: {atol: 1.0e-10}
+  cross_host:
+    fields: [training_request_fingerprint, effective_plan_fingerprint, selected_variant_fingerprint]
+    numeric_atol: 0.0

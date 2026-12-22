@@ -1,0 +1,82 @@
+{
+ "provenance": {
+  "method": "owner-composition",
+  "tool": "tools/derive_workflow_scenarios.py",
+  "owners": {
+   "nirs4all-methods": "1.10.1"
+  },
+  "origin": "nirs4all-core/tests/parity/workflows/kennard_stone.py::run_spxy (snv_spxy_scaler_pls3)",
+  "cross_checks": {
+   "frozen_split_sha256": "6b778e3c90f1eab395ee0dda0fe3aab1ff7270b3ec16623e63a9e5b94a86828c",
+   "numpy_spxy_reference": "identical membership and validation order",
+   "sklearn_max_abs": 2.7755575615628914e-15
+  }
+ },
+ "split": {
+  "train": [
+   5,
+   18,
+   1,
+   14,
+   29,
+   28,
+   20,
+   0,
+   11,
+   10,
+   39,
+   21,
+   8,
+   2,
+   7,
+   34,
+   33,
+   15,
+   4,
+   35,
+   24,
+   27,
+   13,
+   32,
+   36,
+   16,
+   22,
+   6
+  ],
+  "validation": [
+   3,
+   9,
+   12,
+   17,
+   19,
+   23,
+   25,
+   26,
+   30,
+   31,
+   37,
+   38
+  ]
+ },
+ "variants": [
+  {
+   "n_components": 3,
+   "rmse": 0.1883242692592752,
+   "predictions": [
+    0.40619134436376136,
+    1.1463452784987762,
+    0.37008606324647814,
+    0.41120850608866644,
+    0.35466405346113605,
+    1.2309426610094996,
+    1.164986321638325,
+    0.2947792448503529,
+    1.0882786979700376,
+    0.3747294848748463,
+    0.9979898863809636,
+    0.41371618811225996
+   ]
+  }
+ ],
+ "selected_index": 0
+}

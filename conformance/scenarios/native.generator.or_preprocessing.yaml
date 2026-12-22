@@ -1,0 +1,26 @@
+schema: nirs4all.test-scenario.v0
+id: native.generator.or_preprocessing
+title: _or_ over preprocessing operators before PLS
+families: [T03]
+origin:
+  kind: legacy
+  ref: nirs4all/tests/integration/parity/cases_generators.py::generator_or_preprocessing
+route: native
+data: data/native_dense_14x3.json
+operations: [fit]
+recipe:
+  steps:
+    - _or_:
+        - {method_id: preprocessing.scatter.snv, role: transformer}
+        - {method_id: preprocessing.scaling.standard_scale, role: transformer}
+    - {method_id: models.regularized.ridge, role: regressor, params: {alpha: 1.0}}
+  candidates:
+    - {alpha: 1.0}
+expect:
+  # Not a pass: the generator grammar is owned by DAG-ML, but no Core public
+  # recipe route accepts _or_ yet. The scenario records the gap and turns into
+  # an executed scenario once Core routes the DAG-ML DSL.
+  outcome:
+    pending:
+      refused: "unknown field `_or_`"
+      gap: "Core native and portable recipe routes do not lower DAG-ML _or_ generators"

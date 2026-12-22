@@ -1,0 +1,215 @@
+# Shared conformance pack
+
+The same analysis must give the same result in Python, R, Octave and JavaScript.
+This folder holds the tests that prove it, once for all four SDKs.
+
+- **`scenarios/`**: 132 scenarios. Each one names a dataset, a recipe, the
+  operations to run and the expected result, or the expected refusal.
+- **`verifier/`**: `n4t-verify`, the only program that judges a result.
+- **`batteries/`**: the declaration of every Methods node, which each SDK runs
+  directly, in a pipeline and from its archive. It has its own
+  [README](batteries/README.md).
+- **`tools/`**: the programs that compute the data and the expected values, and
+  the negative controls of the verifier.
+
+The program that calls an SDK is a *launcher*. It lives in the repository of the
+SDK, not here.
+
+Nothing in this folder is part of a released package. The verifier is its own
+Cargo workspace with `publish = false`, and no crate, wheel or npm package lists
+these files.
+
+## Run it
+
+One command per host, from the root of the repository named in the table:
+
+| Host | Repository | Command | Interpreter and package |
+| --- | --- | --- | --- |
+| Python | `nirs4all` | `tests/conformance/run.sh <out>` | `PYTHON`, with `nirs4all` installed |
+| R | `nirs4all-r` | `tests/conformance/run.sh <out>` | `RSCRIPT`, with `nirs4all` installed |
+| Octave | `nirs4all-core` | `bindings/matlab/tests/conformance/run.sh <out>` | `OCTAVE`, `NIRS4ALL_MATLAB` (default: this checkout) |
+| Node | `nirs4all-core` | `bindings/wasm/tests/conformance/run.sh <out>` | `NODE` (22), `NODE_CLIENT`: the folder whose `node_modules` holds `nirs4all`, `@nirs4all/methods` and `dag-ml-wasm` |
+
+All four, then the comparison between hosts:
+
+```sh
+conformance/run_all.sh <out>
+```
+
+- Every host needs `NIRS4ALL_CORE_CLI`, `NIRS4ALL_DAGML_CLI` and
+  `N4M_LIBRARY_PATH`, as for the workflow examples.
+- `NIRS4ALL_CONFORMANCE` locates this folder. Its default is the `nirs4all-core`
+  checkout next to the SDK. If the folder is absent, `run.sh` prints `SKIP` and
+  exits with 0. A CI job must therefore check that the folder is there.
+- `SCENARIOS='native.stack.*'` selects scenarios by file name.
+- `HOSTS="python r"` selects hosts in `run_all.sh`. With `HOSTS=""` it only
+  compares the observations that are already in `<out>`.
+
+For each scenario, `<out>/<id>/` holds the plan, one observation and one verdict
+per host, and `compare.json`.
+
+| Verdict | Meaning |
+| --- | --- |
+| `pass` | Every check named by the scenario ran and agrees |
+| `pending` | A declared gap showed exactly its declared symptom. It is never counted as a pass |
+| `fail` | A check failed, a refusal has another text, or a declared gap has closed |
+
+## Trust rules
+
+1. **Core never runs Python to validate R**, or any language to validate another.
+   Each host is judged against the scenario by the same verifier.
+2. **An expected value is recomputed, or stored with its origin.** The verifier
+   recomputes everything that follows from the data: training rows, folds, labels,
+   scores, averages, quantiles. The other values are *anchors*. Each anchor file
+   has a `provenance` that says how it was computed.
+3. **An anchor does not come from the code under test.** The tools apply the folds
+   themselves, call one Methods operator per step, and check the result against
+   NumPy, SciPy or scikit-learn where they have the algorithm. When no independent
+   reference exists, `provenance.shares_component` says what the anchor cannot prove.
+4. **Never copy a new output into an anchor.** If a value changes, prove with an
+   independent computation that the old one was wrong, change the tool, run it
+   again, and review the difference.
+5. **A check that cannot fail proves nothing.** Every verifier check has a negative
+   control. Run them on a finished output folder:
+
+   ```sh
+   python conformance/tools/negative_controls.py <out>
+   ```
+
+6. **Algorithms are proved by Methods**, not here. A scenario proves the wiring:
+   the right rows, parameters, order, identities and saved state.
+
+## Scenario format
+
+`nirs4all.test-scenario.v0`, one YAML file per scenario, named after its `id`.
+Paths are relative to `scenarios/`.
+[`native.ridge.candidates.yaml`](scenarios/native.ridge.candidates.yaml) is a
+complete example.
+
+| Field | Meaning |
+| --- | --- |
+| `id`, `title`, `families` | Stable name, one sentence, inventory themes |
+| `origin` | Where the case comes from, with any `adaptation` |
+| `route` | The public operation to call, see below |
+| `data`, `query` | Dataset in the format of its owner, and the rows to predict |
+| `operands`, `folds`, `retrain_data`, `recipe_file`, `calibration`, `query_record` | Optional inputs of some routes |
+| `operations` | `fit`, `export`, `load`, `predict`, `retrain`, `calibrate`, `metrics` |
+| `recipe` | The recipe of the owner, unchanged. Never code of a language |
+| `expect.outcome` | `run`, `{refused: text}` or `{pending: {refused: text, gap: reason}}` |
+| `expect.anchor` | File of stored values |
+| `expect.<check>` | The checks to run and their tolerance: `selection`, `oof`, `scores`, `probabilities`, `final`, `fit_scope`, `fit_rows`, `replay`, `retrain`, `variants`, `conformal`, `repeated_cv` |
+| `expect.cross_host` | Fields that must be identical on all hosts, and a numeric tolerance (0 means equal bits) |
+| `hosts.<host>.pending` | A gap of one host: `refused` (text of the refusal) or `failing` (the checks that fail, by prefix), and `gap`, the reason |
+
+A refusal text is part of the message. It can be a mapping `{default: ..., r: ...}`
+when hosts word it differently.
+
+| Route | Public operation |
+| --- | --- |
+| `native` | Native pipeline: folds from the dataset or a splitter, candidates, refit, replay |
+| `native-stack` | The same with stacked models |
+| `native-multimodal` | Several sources, one outcome per target |
+| `native-tune` | Native hyperparameter search |
+| `native-conformal` | Native workflow, calibration, intervals and their metrics |
+| `portable` | Portable pipeline document on a dense dataset or a dataset record |
+| `fold-cv` | Cross-validation on a fold list given by the user, refit, replay |
+
+## Add a scenario
+
+1. Check that the behaviour belongs to every SDK. A scikit-learn or mlr3 model is
+   tested in its own SDK.
+2. Choose the smallest dataset where a mistake changes the result: sample names
+   that are not sorted, test rows on another scale, a query that repeats a
+   training name.
+3. Compute the expected values in a tool of `tools/`, without the code under test.
+4. Write the YAML file. Prefer the checks that exist. A new check goes in
+   `verifier/src/main.rs`, with a control in `tools/negative_controls.py`.
+5. Run it: `SCENARIOS=<id> conformance/run_all.sh <out>`.
+6. If a host cannot run it, declare the exact symptom under
+   `hosts.<host>.pending`. When the gap closes, the scenario fails until the
+   declaration is removed.
+
+To compute the data and anchors again (offline, with `nirs4all-methods`,
+scikit-learn and SciPy installed), run the four `tools/derive_*.py`. Without a
+change, `git diff` shows at most the last digits of the errors under
+`cross_checks`.
+
+## Write a launcher
+
+A launcher reads a plan, calls public functions and writes what they returned. It
+does not compute, compare, sort or correct anything.
+
+`run_host.sh <host> <out> <command...>` does the rest: it builds the verifier,
+writes `<out>/<id>/plan.json` for each scenario, starts the command with `<out>`
+as its last argument, then judges the observations. The `run.sh` of an SDK only
+finds this folder and calls it.
+
+For each `<out>/<id>/plan.json` the launcher writes `<out>/<id>/<host>.observation.json`:
+
+```json
+{
+  "schema": "nirs4all.test-observation.v0",
+  "scenario": "native.ridge.candidates",
+  "host": "python",
+  "versions": {"nirs4all": "1.11.0"},
+  "status": "ok",
+  "message": "",
+  "fit": {},
+  "replay": {},
+  "retrain": null
+}
+```
+
+- `status` is `refused` when a public function refuses, with its text in `message`.
+  A refusal is a result, not a crash.
+- `fit`, `replay` and `retrain` are the JSON documents of the owner, byte for byte.
+  Do not decode and encode them: that loses digits and the difference between `4`
+  and `4.0`.
+- Pass the recipe with the number tokens of the plan.
+- The plan holds absolute paths. An input that the scenario does not use is `null`.
+- `native-conformal` puts `calibration`, `prediction`, `metrics` and
+  `reversed_truth_refusal` in `fit`.
+- `fold-cv` has no owner document on every host. `fit` is `{"folds": [{"fold_id",
+  "sample_ids", "values"}], "average": {"sample_ids", "values"}, "rmse"}` and
+  `replay` is `{"sample_ids", "values"}`. Write `null` for what the SDK does not return.
+- Export, then load the file again before the prediction.
+
+The Python launcher, `tests/conformance/run_scenarios.py` in the `nirs4all`
+repository, is the shortest one to copy.
+
+## Repeated cross-validation
+
+`repeated_cv.*` gives the folds as a list, so a row can be validated several times,
+once or never:
+
+- the out-of-fold value of a row is the mean over its visits;
+- a row without a visit has no out-of-fold value, and is not in the score;
+- the score is computed on these means, so each row counts once. It differs from the
+  mean of the fold scores and from the score of all visits together;
+- the refit uses every training row, also a row that no fold names;
+- a fold that trains on one of its validation rows is refused.
+
+Python runs these cases. Node runs the folds and the refit but returns no average. R
+and Octave have no public argument for a fold list. The `native` route holds one
+fold label per row, so it refuses a repeated visit
+(`native.structural.repeated_visits`).
+
+## Seeded augmentation follows the order of the rows
+
+An augmenter draws its random numbers row after row, in the order of the training
+rows of the dataset. The same samples in another order therefore get other noise,
+and the fitted model changes, with the same seed. On
+`native.registry.augment_append`, reversing the rows moves the out-of-fold RMSE from
+0.1815 to 0.1997. Without augmentation the difference is 9e-16.
+
+The three `native.registry.augment_*` anchors and
+`portable.registry.train_augmentation` fix this order: dataset order, training rows
+only. To compare two runs of a seeded augmentation, keep the rows in the same order.
+
+## Limits
+
+- The data are small and the hosts run on Linux. Speed, memory and other platforms
+  are not tested.
+- `ks_regression_130x2151.json` is the only real dataset. It is the regression sample
+  data of the Python SDK.
+- Exchanging an archive between two languages is not tested here.

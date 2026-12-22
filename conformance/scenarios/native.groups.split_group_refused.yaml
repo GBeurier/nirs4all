@@ -1,0 +1,19 @@
+schema: nirs4all.test-scenario.v0
+id: native.groups.split_group_refused
+title: "Folds that separate the repetitions of a specimen are refused"
+families: [T05]
+origin:
+  kind: new
+  ref: "task item 3 (grouped folds)"
+route: native
+data: data/native_spectra_split_groups.json
+operations: [fit]
+recipe:
+  steps:
+    - {method_id: preprocessing.scatter.msc, role: transformer}
+    - {method_id: models.regularized.ridge, role: regressor, params: {alpha: 1.0, scale_x: false}}
+  candidates:
+    - {}
+expect:
+  outcome:
+    refused: {default: "cannot cross partitions or folds", python: "A group cannot cross folds"}

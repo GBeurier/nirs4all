@@ -1,0 +1,21 @@
+schema: nirs4all.test-scenario.v0
+id: portable.core.savgol_pls
+title: "Savitzky-Golay smoothing and PLS(4) without a splitter"
+families: [T01]
+origin:
+  kind: core-fixture
+  ref: nirs4all-core/tests/parity/fixtures/portable_savgol_pls.json
+route: portable
+data: data/portable_dense_40x28.json
+operations: [fit]
+recipe:
+  random_state: 42
+  pipeline:
+    - class: nirs4all.operators.transforms.SavitzkyGolay
+      params: {window_length: 11, polyorder: 2, deriv: 0}
+    - {model: {class: sklearn.cross_decomposition.PLSRegression, params: {n_components: 4}}}
+expect:
+  outcome: run
+  anchor: anchors/portable.core.savgol_pls.json
+  variants: {param: n_components, atol: 1.0e-09}
+  cross_host: {fields: [], numeric_atol: 0.0}

@@ -1,0 +1,30 @@
+schema: nirs4all.test-scenario.v0
+id: native.tune.pls_r2
+title: Bounded native PLS tuning, four trials at seed 91, pooled OOF R2 maximization, refit and cold replay
+families: [T04, T05, T06, T14]
+origin:
+  kind: catalogue
+  ref: nirs4all-core/tests/parity/workflows/tuning_r2.py (pooled_r2_refit)
+route: native-tune
+data: data/workflow_dense_12x7.json
+query: data/workflow_dense_12x7.query.json
+operations: [fit, predict]
+recipe: {trials: 4, seed: 91, metric: r2}
+# Traps: lexical ID order differs from row order (s10 sorts before s2), so
+# positional folds fail; the repeated proposal keeps its own identity; trial 3
+# is the R2 minimum, so an inverted objective selects it.
+hosts:
+  octave:
+    pending:
+      refused: Expected finite real numbers
+      gap: "tune and predict return decoded structs only, whose null cells cannot be encoded again"
+expect:
+  outcome: run
+  anchor: anchors/native.tune.pls_r2.json
+  selection: {metric: r2, objective: maximize, scope: oof, atol: 2.0e-10}
+  oof: {atol: 2.0e-10}
+  fit_scope: {folds: sorted_interleaved, count: 2}
+  replay: {atol: 2.0e-10}
+  cross_host:
+    fields: [training_request_fingerprint, effective_plan_fingerprint, selected_variant_fingerprint]
+    numeric_atol: 0.0

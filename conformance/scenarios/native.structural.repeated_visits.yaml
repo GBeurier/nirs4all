@@ -1,0 +1,24 @@
+schema: nirs4all.test-scenario.v0
+id: native.structural.repeated_visits
+title: "Repeated cross-validation: two fold labels per training row"
+families: [T05]
+origin:
+  kind: new
+  ref: "task item 3"
+route: native
+data: data/native_dense_14x3.repeated_visits.json
+operations: [fit]
+recipe:
+  steps:
+    - {method_id: preprocessing.scaling.standard_scale, role: transformer}
+    - {method_id: models.regularized.ridge, role: regressor, params: {scale_x: false}}
+  candidates:
+    - {alpha: 1.0}
+expect:
+  outcome:
+    pending:
+      refused:
+        default: "Origin/fold alignment mismatch"
+        python: "fold_ids must contain one nonempty string or null per sample"
+        node: "Invalid origin/fold alignment"
+      gap: "The IO dataset record holds one fold label per training row, and no Methods splitter emits repeated or incomplete folds, so repeated CV with fold gaps and OOF averaging over repeated visits cannot be requested on any shared route. DAG-ML itself averages repeated visits (crates/dag-ml-core/src/oof.rs)."

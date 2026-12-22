@@ -1,0 +1,54 @@
+{
+ "provenance": {
+  "method": "owner-composition",
+  "tool": "tools/derive_registry_scenarios.py",
+  "owners": {
+   "nirs4all-methods": "1.10.1"
+  },
+  "origin": "task item 3 (ties in selection)",
+  "cross_checks": {
+   "reference": "NumPy, SciPy and sklearn",
+   "max_abs_oof": 7.105427357601002e-15,
+   "max_abs_replay": 2.6645352591003757e-15
+  },
+  "note": "Three candidates tie exactly. The winner is the first declared one."
+ },
+ "selection": {
+  "ranked_scores": [
+   3.60816612540925,
+   3.60816612540925,
+   3.60816612540925,
+   3.972802098801633
+  ],
+  "selected_patch": {
+   "n_components": 1,
+   "tol": 1e-06
+  }
+ },
+ "oof": {
+  "s00": -11.102151400035462,
+  "s05": -6.280802320819965,
+  "s10": -6.1024050101818155,
+  "s15": -3.164857584233416,
+  "s03": -1.4166255625393522,
+  "s08": -0.36287978985805114,
+  "s11": -0.218504935019185,
+  "s16": 3.9139975315942968,
+  "s04": 2.9716920714102746,
+  "s09": 5.523447208221968,
+  "s14": 5.898431189539438,
+  "s02": 6.86943899654934
+ },
+ "replay": {
+  "sample_ids": [
+   "s07",
+   "unseen",
+   "s13"
+  ],
+  "values": [
+   -7.912803938072741,
+   -2.0410163768816956,
+   -2.799549204327965
+  ]
+ }
+}

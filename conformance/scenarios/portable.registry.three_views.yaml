@@ -1,0 +1,26 @@
+schema: nirs4all.test-scenario.v0
+id: portable.registry.three_views
+title: "Three preprocessing views side by side"
+families: [T02]
+origin:
+  kind: legacy
+  ref: "nirs4all/tests/integration/parity/cases_augmentation.py::feature_augmentation_replace_three_views"
+  adaptation: "Kennard-Stone replaces ShuffleSplit; fewer components for 28 bands. `feature_augmentation` with action `replace` is written as three branches merged as features, which concatenates the same views."
+route: portable
+data: data/portable_dense_40x28.json
+operations: [fit]
+recipe:
+  random_state: 42
+  pipeline:
+    - {class: n4m.KennardStone, params: {test_size: 0.3}}
+    - branch:
+        snv: [{class: n4m.SNV}]
+        first_derivative: [{class: n4m:preprocessing.derivatives.first_derivative}]
+        detrend: [{class: n4m:preprocessing.baselines.detrend}]
+    - {merge: features}
+    - {model: {class: n4m.PLS, params: {n_components: 4}}}
+expect:
+  outcome: run
+  anchor: anchors/portable.registry.three_views.json
+  variants: {param: n_components, atol: 1.0e-09}
+  cross_host: {fields: [], numeric_atol: 0.0}

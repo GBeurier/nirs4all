@@ -1,0 +1,30 @@
+schema: nirs4all.test-scenario.v0
+id: native.weighted_pls.zero_role
+title: Identity-keyed weights with a zero weight on q7
+families: [T16, T06, T14]
+origin:
+  kind: catalogue
+  ref: nirs4all-core/tests/parity/workflows/weighted_pls.py (identity-weighted-pls-zero-role)
+route: native
+data: data/weighted_pls_10x2.json
+query: data/weighted_pls_10x2.query.json
+operands: data/weighted_pls_10x2.operands.zero_role.json
+operations: [fit, export, load, predict]
+recipe:
+  steps:
+    - method_id: models.regularized.weighted_pls
+      role: regressor
+      params: {n_components: 1, center_x: true, center_y: true, scale_x: false, scale_y: false}
+      fit_inputs: {sample_weight: {metadata: reliability}}
+  candidates: [{}]
+# Intervention: q7 weight 0 moves a cold prediction by 0.62.
+expect:
+  outcome: run
+  anchor: anchors/native.weighted_pls.zero_role.json
+  oof: {atol: 1.0e-10}
+  final: {atol: 1.0e-10}
+  fit_scope: {folds: declared, groups: origin}
+  replay: {atol: 1.0e-10}
+  cross_host:
+    fields: [training_request_fingerprint, effective_plan_fingerprint, selected_variant_fingerprint]
+    numeric_atol: 0.0

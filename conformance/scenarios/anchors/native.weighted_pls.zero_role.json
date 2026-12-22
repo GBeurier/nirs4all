@@ -1,0 +1,48 @@
+{
+ "provenance": {
+  "method": "independent-closed-form",
+  "tool": "tools/derive_workflow_scenarios.py",
+  "owners": {
+   "nirs4all-methods": "1.10.1"
+  },
+  "origin": "nirs4all-core/tests/parity/workflows/weighted_pls.py::oracle",
+  "cross_checks": {
+   "reason": "a one-component centered unscaled PLS lies along the weighted cross moment; an n4m WeightedPLS composition would share the component under test",
+   "baseline_cold_shift": 0.6227828051604627
+  }
+ },
+ "oof": {
+  "q6": -2.1755719915440546,
+  "q5": -1.1676909988872324,
+  "q7": -3.414689278889925,
+  "q4": 1.7814503157487702,
+  "q1": -0.8767585288305622,
+  "q3": -3.6403694236814577,
+  "q0": -0.14475394336722291,
+  "q2": 2.025815803367652
+ },
+ "final": {
+  "q6": 2.110552081421481,
+  "q1": 0.32392450591455524,
+  "q5": 3.9016256798521485,
+  "q3": -2.6957334271098574,
+  "q7": 5.800751108126459,
+  "q0": -1.4671490925161117,
+  "q4": -1.8001966278945234,
+  "q2": -0.9091058516029314,
+  "retained_a": 10.386486934046768,
+  "retained_b": 43.72856011885391
+ },
+ "replay": {
+  "sample_ids": [
+   "fresh-b",
+   "fresh-a",
+   "fresh-c"
+  ],
+  "values": [
+   5.01771216167851,
+   -2.5832355743424724,
+   -0.6841101460681628
+  ]
+ }
+}

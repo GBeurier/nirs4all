@@ -1,0 +1,34 @@
+schema: nirs4all.test-scenario.v0
+id: native.registry.log_range_alpha
+title: "Five logarithmic Ridge penalties ranked by pooled OOF error"
+families: [T03, T06]
+origin:
+  kind: legacy
+  ref: "nirs4all/tests/integration/parity/cases_generators.py::generator_log_range_alpha"
+  adaptation: "Three declared folds replace ShuffleSplit(3), whose random and overlapping folds a dataset record cannot declare. 28 bands, so fewer components. `_log_range_` is written as its five values; generator syntax is covered by portable.pending.log_range."
+route: native
+data: data/native_spectra_40x28.json
+query: data/native_spectra_40x28.query.json
+operations: [fit, export, load, predict]
+recipe:
+  steps:
+    - {method_id: preprocessing.scatter.snv, role: transformer}
+    - {method_id: models.regularized.ridge, role: regressor, params: {scale_x: false}}
+  candidates:
+    - {alpha: 0.0001}
+    - {alpha: 0.001}
+    - {alpha: 0.01}
+    - {alpha: 0.1}
+    - {alpha: 1.0}
+expect:
+  outcome: run
+  anchor: anchors/native.registry.log_range_alpha.json
+  selection: {metric: rmse, objective: minimize, scope: oof, atol: 1.0e-10}
+  oof: {atol: 1.0e-10}
+  scores: {kind: regression, atol: 1.0e-12}
+  fit_scope: {folds: declared}
+  fit_rows: {appended: 0}
+  replay: {atol: 1.0e-10}
+  cross_host:
+    fields: [training_request_fingerprint, effective_plan_fingerprint, selected_variant_fingerprint]
+    numeric_atol: 0.0

@@ -1,0 +1,18 @@
+{
+ "provenance": {
+  "method": "stored-catalogue-anchor",
+  "source": "nirs4all-core/tests/parity/fixtures/native_stack.json#cold_predictions"
+ },
+ "replay": {
+  "sample_ids": [
+   "s07",
+   "unseen",
+   "s13"
+  ],
+  "values": [
+   -7.41533375915227,
+   3.9512299228289924,
+   1.5952392684838634
+  ]
+ }
+}

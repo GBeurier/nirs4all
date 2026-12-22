@@ -1,0 +1,169 @@
+// Run the shared nirs4all scenarios through the public API of the npm package.
+//
+//   node run_scenarios.mjs <output-dir>
+//
+// Reads each <output-dir>/<id>/plan.json and writes the observation next to it.
+// The owner JSON goes into the observation unchanged whenever the API exposes
+// it. Nothing is judged here: the verifier of the pack does that. Recipe
+// numbers keep their plan tokens (4.0 stays 4.0) through JSON.rawJSON.
+// Start it with run.sh. NODE_CLIENT is the folder whose node_modules holds
+// nirs4all, @nirs4all/methods and dag-ml-wasm. The Core CLI and the Methods
+// library come from their usual environment variables.
+import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+
+const host = 'node';
+if (!process.env.NODE_CLIENT) throw new Error('NODE_CLIENT must name the folder whose node_modules holds nirs4all');
+const modules = join(resolve(process.env.NODE_CLIENT), 'node_modules');
+const entry = join(modules, 'nirs4all', 'src', 'index.js');
+const core = await import(pathToFileURL(entry).href);
+const methods = await import(pathToFileURL(join(modules, '@nirs4all', 'methods', 'dist', 'index.js')).href);
+const version = JSON.parse(readFileSync(join(modules, 'nirs4all', 'package.json'), 'utf8')).version;
+
+const exactTokens = text => JSON.parse(text, (_, value, context) =>
+  typeof value === 'number' ? JSON.rawJSON(context.source) : value);
+// JSON.stringify writes shortest round-trip doubles; BigInt keeps its digits.
+const encode = value => JSON.stringify(value, (_, v) => (typeof v === 'bigint' ? JSON.rawJSON(v.toString()) : v));
+const read = path => readFileSync(path, 'utf8');
+
+/** Cross-validate on a given fold set and refit, with a Methods model as a JavaScript controller. */
+async function foldCv(plan) {
+  const dagMl = await import(pathToFileURL(join(modules, 'dag-ml-wasm', 'dag_ml_wasm.js')).href);
+  dagMl.initSync({ module: readFileSync(join(modules, 'dag-ml-wasm', 'dag_ml_wasm_bg.wasm')) });
+  await methods.loadModule();
+  const { recipe } = plan;
+  const { sample_ids: sampleIds, x: X, y } = JSON.parse(read(plan.data));
+  const foldSet = JSON.parse(read(plan.folds));
+  const matrix = rows => ({ data: Float64Array.from(rows.flat()), rows: rows.length, cols: rows[0].length });
+  const controller = core.createJsEstimatorController({
+    dagMl, controllerId: 'controller:conformance', foldSet, dataset: { sampleIds, X, y },
+    createEstimator() {
+      const model = new (methods.methodClass(recipe.method_id))(recipe.params);
+      return {
+        fit(rows, targets) { model.fit(matrix(rows), matrix(targets.map(value => [value]))); },
+        predict(rows) { return [...model.predict(matrix(rows)).data]; },
+      };
+    },
+  });
+  // The model is the controller; the graph only needs one model node and its split.
+  const artifact = JSON.parse(dagMl.compile_pipeline_dsl_artifact_json(JSON.stringify({
+    id: 'conformance',
+    pipeline: [{ sources: ['x'] }, { split: { type: 'KFold', n_splits: 3 } },
+      { model: 'PLSRegression', params: { n_components: recipe.params.n_components } }],
+    root_seed: 0,
+  })));
+  artifact.campaign_template.split_invocation.fold_set = foldSet;
+  const manifest = JSON.stringify([controller.manifest]);
+  const graph = dagMl.build_execution_plan_json('plan:conformance', JSON.stringify(artifact.graph),
+    JSON.stringify(artifact.campaign_template), manifest);
+  const execute = phase => JSON.parse(dagMl.execute_execution_plan_phase_json(graph, manifest,
+    'run:conformance', 0, phase, controller.invoke));
+  const block = ({ sample_ids, values }) => ({ sample_ids, values: values.flat() });
+  const folds = execute('FIT_CV').map(result => ({ fold_id: result.lineage.fold_id, ...block(result.predictions[0]) }));
+  let replay = null;
+  if (plan.operations.includes('predict')) {
+    const query = JSON.parse(read(plan.query));
+    execute('REFIT');
+    controller.setPredictionDataset({ sampleIds: query.sample_ids, X: query.x });
+    replay = block(execute('PREDICT')[0].predictions[0]);
+  }
+  // This route returns no average over the visits and no score.
+  return { fit: encode({ folds, average: null, rmse: null }), replay: encode(replay) };
+}
+
+async function observe(plan, recipe, work) {
+  if (plan.route === 'fold-cv') return foldCv(plan);
+  const operands = plan.operands ? JSON.parse(read(plan.operands)) : undefined;
+  const query = plan.query ? JSON.parse(read(plan.query)) : undefined;
+  if (plan.route === 'portable') {
+    // The Node portable route runs in process on Methods WASM and returns a
+    // decoded result; it carries no owner JSON text.
+    const source = plan.recipe_file ? read(plan.recipe_file) : encode(recipe);
+    const result = await core.runBrowserPortablePipeline(source, JSON.parse(read(plan.data)), { methods });
+    return { fit: encode(result), replay: 'null' };
+  }
+  if (plan.route === 'native-conformal') {
+    const { components, preprocessing, coverages, small_sample_policy: smallSamplePolicy } = JSON.parse(encode(recipe));
+    const workflow = await core.run(JSON.parse(read(plan.data)), { methods, components, preprocessing });
+    let model = await core.calibrate(workflow, JSON.parse(read(plan.calibration)), { methods, coverages, smallSamplePolicy });
+    const fit = { calibration: model.calibration };
+    if (plan.operations.includes('predict')) {
+      model = await core.loadCalibrated(core.exportCalibrated(model));
+      // The calibrated prediction takes an IO record, not a matrix and IDs.
+      fit.prediction = await core.predictCalibrated(model, JSON.parse(read(plan.query_record)), { methods });
+    }
+    if (plan.operations.includes('metrics')) {
+      const truth = { sample_ids: query.sample_ids, values: query.y.map(y => [y]) };
+      fit.metrics = await core.conformalMetrics(model, fit.prediction, truth);
+      fit.reversed_truth_refusal = await core.conformalMetrics(model, fit.prediction,
+        { ...truth, sample_ids: [...truth.sample_ids].reverse() }).then(() => 'accepted', error => String(error?.message ?? error));
+    }
+    return { fit: encode(fit), replay: 'null' };
+  }
+  if (plan.route === 'native-tune') {
+    const { trials, seed, metric } = JSON.parse(encode(recipe));
+    const model = await core.tune(JSON.parse(read(plan.data)), {
+      trials, seed, metric, methodsLibrary: process.env.N4M_LIBRARY_PATH, archive: join(work, `${host}.n4a`),
+    });
+    let replay = 'null';
+    if (plan.operations.includes('predict')) {
+      replay = encode(await model.predict(query.x, { sampleIds: query.sample_ids }));
+    }
+    return { fit: encode(model.outcome), replay };
+  }
+  if (plan.route === 'native-multimodal') {
+    // The pipeline is passed as text so that the client keeps its number tokens.
+    let model = await core.runMultimodal(JSON.parse(read(plan.data)), encode(recipe.pipeline), recipe.source_policies);
+    const fit = model.toNativeJSON();
+    if (plan.operations.includes('export')) {
+      const archive = join(work, `${host}.model.json`);
+      await model.export(archive);
+      model = await core.NativeMultimodal.load(read(archive));
+    }
+    let retrain = 'null';
+    if (plan.operations.includes('retrain')) {
+      retrain = (await model.retrain(JSON.parse(read(plan.retrain_data)))).toNativeJSON();
+    }
+    let replay = 'null';
+    if (plan.operations.includes('predict')) replay = encode(await model.predict(JSON.parse(read(plan.query_record))));
+    return { fit, replay, retrain };
+  }
+  if (plan.route !== 'native' && plan.route !== 'native-stack') throw new Error(`unknown route ${plan.route}`);
+  const request = plan.route === 'native-stack' ? { stack: recipe } : recipe;
+  let model = await core.runPipeline(JSON.parse(read(plan.data)), request, operands ? { operands } : {});
+  const fit = model.toNativeJSON();
+  if (plan.operations.includes('export')) {
+    const archive = join(work, `${host}.model.json`);
+    await model.export(archive);
+    model = await core.NativePipeline.load(read(archive));
+  }
+  let retrain = 'null';
+  if (plan.operations.includes('retrain')) {
+    const retrained = await model.retrain(JSON.parse(read(plan.retrain_data)), operands ? { operands } : {});
+    retrain = retrained.toNativeJSON();
+  }
+  let replay = 'null';
+  if (plan.operations.includes('predict')) {
+    replay = encode(await model.predict(query.x, { sampleIds: query.sample_ids }));
+  }
+  return { fit, replay, retrain };
+}
+
+const output = resolve(process.argv[2]);
+for (const work of readdirSync(output).sort().map(id => join(output, id))) {
+  if (!existsSync(join(work, 'plan.json'))) continue;
+  const planText = read(join(work, 'plan.json'));
+  const plan = JSON.parse(planText);
+  let result;
+  try {
+    result = { status: 'ok', message: '', ...(await observe(plan, exactTokens(planText).recipe, work)) };
+  } catch (error) { // A public API refusal is an observation.
+    result = { status: 'refused', message: String(error?.message ?? error), fit: 'null', replay: 'null', retrain: 'null' };
+  }
+  const observation = `{"schema":"nirs4all.test-observation.v0","scenario":${JSON.stringify(plan.id)}`
+    + `,"host":${JSON.stringify(host)},"versions":${JSON.stringify({ nirs4all: version, node: process.version })}`
+    + `,"status":${JSON.stringify(result.status)},"message":${JSON.stringify(result.message)}`
+    + `,"fit":${result.fit},"replay":${result.replay},"retrain":${result.retrain ?? 'null'}}`;
+  writeFileSync(join(work, `${host}.observation.json`), observation);
+}

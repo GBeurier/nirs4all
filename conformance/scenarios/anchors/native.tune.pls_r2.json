@@ -1,0 +1,52 @@
+{
+ "provenance": {
+  "method": "owner-composition",
+  "tool": "tools/derive_workflow_scenarios.py",
+  "owners": {
+   "nirs4all-methods": "1.10.1"
+  },
+  "origin": "nirs4all-core/tests/parity/workflows/tuning_r2.py::oracle",
+  "cross_checks": {
+   "proposals": "stored: native sampler sequence at seed 91, frozen in the driver",
+   "frozen_scores_max_abs": 0.0,
+   "sklearn_scipy_scores_max_abs": 2.220446049250313e-16,
+   "sklearn_scipy_cold_max_abs": 1.3322676295501878e-15
+  }
+ },
+ "selection": {
+  "ranked_scores": [
+   0.9494844150840375,
+   0.9486783985607619,
+   0.9486783985607619,
+   0.9198371463771471
+  ],
+  "selected_patch": {
+   "n_components": 3,
+   "scale": true
+  }
+ },
+ "oof": {
+  "s0": 0.3269701667097018,
+  "s1": -0.07175315852910796,
+  "s2": -0.36535240085133985,
+  "s3": -0.643231436406307,
+  "s4": 1.322289254439298,
+  "s5": 1.7004442509893352,
+  "s6": 2.1900152042037004,
+  "s7": 2.7785059894093562,
+  "s8": 3.2784619659685577,
+  "s9": 4.264979469747605,
+  "s10": 5.161137549264592,
+  "s11": 4.950352936607335
+ },
+ "replay": {
+  "sample_ids": [
+   "new-z",
+   "new-a"
+  ],
+  "values": [
+   2.4365662035818585,
+   0.26363623183537904
+  ]
+ }
+}

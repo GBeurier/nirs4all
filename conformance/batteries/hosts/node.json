@@ -1,0 +1,88 @@
+{
+  "schema": "nirs4all.node-battery-host.v0",
+  "host": "node",
+  "augmentation_scope": "training rows of each fold",
+  "refusals": {
+    "splitters.binned_strat_group_kfold#splitter": {
+      "stage": "pipeline",
+      "message": "the folds differ from the direct folds",
+      "kind": "defect",
+      "reason": "The pipeline gives the splitter the rows sorted by sample ID, not in dataset order, so a splitter that depends on the row order draws other folds."
+    },
+    "splitters.binned_strat_group_kfold#splitter.repetitions": {
+      "stage": "pipeline",
+      "message": "the folds differ from the direct folds",
+      "kind": "defect",
+      "reason": "The pipeline gives the splitter the rows sorted by sample ID, not in dataset order, so a splitter that depends on the row order draws other folds."
+    },
+    "splitters.kbins_stratified#splitter": {
+      "stage": "pipeline",
+      "message": "the folds differ from the direct folds",
+      "kind": "defect",
+      "reason": "The pipeline gives the splitter the rows sorted by sample ID, not in dataset order, so a splitter that depends on the row order draws other folds."
+    },
+    "splitters.kmeans#splitter": {
+      "stage": "pipeline",
+      "message": "the folds differ from the direct folds",
+      "kind": "defect",
+      "reason": "The pipeline gives the splitter the rows sorted by sample ID, not in dataset order, so a splitter that depends on the row order draws other folds."
+    },
+    "splitters.split_splitter#splitter": {
+      "stage": "pipeline",
+      "message": "the folds differ from the direct folds",
+      "kind": "defect",
+      "reason": "The pipeline gives the splitter the rows sorted by sample ID, not in dataset order, so a splitter that depends on the row order draws other folds."
+    }
+  },
+  "tolerances": {
+    "role:splitter": {
+      "rtol": 0,
+      "atol": 1e-12,
+      "reason": "The row order of a fit inside a drawn fold is not a public contract, and the sums of the downstream ridge depend on it in the last bits (observed: 1.8e-15)."
+    }
+  },
+  "archive_refusals": [
+    {
+      "message": "portable profile requires a final regressor",
+      "cases": 12,
+      "kind": "scope",
+      "reason": "The canonical .n4a profile holds regressors only."
+    },
+    {
+      "message": "Unknown native parameter fit_inputs_v1",
+      "cases": 20,
+      "kind": "scope",
+      "reason": "The JavaScript controller of the .n4a route does not read declared fit inputs (axis, weights, groups, blocks, domains)."
+    },
+    {
+      "message": "Native method/role mismatch",
+      "cases": 43,
+      "kind": "scope",
+      "reason": "The JavaScript controller of the .n4a route has no augmenter role."
+    },
+    {
+      "message": "Unsupported generic browser role",
+      "cases": 5,
+      "kind": "scope",
+      "reason": "The JavaScript controller of the .n4a route has no sample filter role."
+    },
+    {
+      "message": "controller influence requirements need an explicit fold_set",
+      "cases": 11,
+      "kind": "scope",
+      "reason": "The .n4a route takes its folds from the dataset, not from a splitter."
+    },
+    {
+      "message": "Native prediction target width mismatch",
+      "cases": 1,
+      "kind": "scope",
+      "reason": "The .n4a route requires one output per target column; a survival model has two target columns and one risk output."
+    },
+    {
+      "message": "This browser profile refuses training-row state retention",
+      "cases": 9,
+      "kind": "scope",
+      "reason": "The .n4a route refuses models whose state holds training rows. The pipeline route accepts them with allow_training_rows_in_artifact."
+    }
+  ]
+}

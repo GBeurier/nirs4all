@@ -1,0 +1,23 @@
+schema: nirs4all.test-scenario.v0
+id: portable.pending.refit_params
+title: "`refit_params` on the model step"
+families: [T04]
+origin:
+  kind: legacy
+  ref: "nirs4all/tests/integration/parity/cases_refit_predict.py::refit_params_use_all_partitions"
+route: portable
+data: data/portable_dense_40x28.json
+operations: [fit]
+recipe:
+  random_state: 42
+  pipeline:
+    - {class: n4m.KennardStone, params: {test_size: 0.3}}
+    - {class: n4m.SNV}
+    - {model: {class: n4m.PLS, params: {n_components: 4}}, refit_params: {use_all_partitions: true}}
+expect:
+  outcome:
+    pending:
+      refused:
+        default: "refit_params: unsupported portable field"
+        r: "unsupported portable step field"
+      gap: "The portable recipe language does not lower this DAG-ML form; no shared route accepts it"

@@ -1,0 +1,86 @@
+{
+ "provenance": {
+  "method": "owner-composition",
+  "tool": "tools/derive_registry_scenarios.py",
+  "owners": {
+   "nirs4all-methods": "1.10.1"
+  },
+  "origin": "nirs4all-core/tests/parity/fixtures/portable_kennard_stone_snv_pls.json",
+  "cross_checks": {
+   "frozen_oracle": {
+    "source": "expected/portable_python_oracle.json",
+    "rmse": 0.18406656812302355,
+    "bound": 1e-09
+   },
+   "reference": "NumPy, SciPy and sklearn",
+   "max_abs_predictions": 2.220446049250313e-15
+  }
+ },
+ "split": {
+  "train": [
+   3,
+   20,
+   12,
+   27,
+   8,
+   30,
+   15,
+   25,
+   33,
+   37,
+   0,
+   17,
+   6,
+   10,
+   23,
+   28,
+   26,
+   29,
+   11,
+   31,
+   4,
+   14,
+   32,
+   13,
+   39,
+   22,
+   35,
+   1
+  ],
+  "validation": [
+   2,
+   5,
+   7,
+   9,
+   16,
+   18,
+   19,
+   21,
+   24,
+   34,
+   36,
+   38
+  ]
+ },
+ "variants": [
+  {
+   "n_components": 4,
+   "rmse": 0.18406656812302347,
+   "predictions": [
+    0.959799213661492,
+    1.1357251673000412,
+    1.0507330122046812,
+    0.9432300071948172,
+    0.2769733558548775,
+    0.40093229408267844,
+    0.4717168374329015,
+    0.2784640172568258,
+    0.35607376762178516,
+    1.1048823935804837,
+    1.0862154563924555,
+    1.129737423212762
+   ]
+  }
+ ],
+ "selected_index": 0
+}

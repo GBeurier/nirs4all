@@ -1,0 +1,17 @@
+schema: nirs4all.test-scenario.v0
+id: portable.core.model_then_transform_refused
+title: "A step after the model is refused"
+families: [T01]
+origin:
+  kind: core-fixture
+  ref: "nirs4all-core/tests/parity/fixtures/execution_contract_cases.json::model_then_transform"
+route: portable
+data: data/portable_dense_40x28.json
+operations: [fit]
+recipe:
+  random_state: 42
+  pipeline:
+    - {model: {class: n4m.PLS, params: {n_components: 2}}}
+    - {class: n4m.SNV}
+expect:
+  outcome: {refused: {default: "model must be the final step", r: "the model must be final"}}

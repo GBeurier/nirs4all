@@ -1,0 +1,67 @@
+{
+ "provenance": {
+  "method": "owner-composition",
+  "tool": "tools/derive_registry_scenarios.py",
+  "owners": {
+   "nirs4all-methods": "1.10.1"
+  },
+  "origin": "DAG-ML KFoldSpec: two unshuffled folds over the training rows in dataset order",
+  "cross_checks": {
+   "reference": "NumPy, SciPy and sklearn",
+   "max_abs_oof": 8.881784197001252e-15,
+   "max_abs_replay": 1.7763568394002505e-15
+  }
+ },
+ "selection": {
+  "ranked_scores": [
+   3.8623811305576847
+  ],
+  "selected_patch": {
+   "alpha": 1.0
+  }
+ },
+ "oof": {
+  "s00": -11.082749934232584,
+  "s05": -7.724268690613233,
+  "s10": -4.191542082690738,
+  "s15": -4.550289629988962,
+  "s03": 2.080127637031515,
+  "s08": -1.9958487011842885,
+  "s11": 0.7138117942071589,
+  "s16": 2.0804032084838715,
+  "s04": 3.6223931732228913,
+  "s09": 4.719266747759683,
+  "s14": 6.4860215789486375,
+  "s02": 7.313177313745505
+ },
+ "replay": {
+  "sample_ids": [
+   "s07",
+   "unseen",
+   "s13"
+  ],
+  "values": [
+   -9.09709318120613,
+   2.722820070242165,
+   0.3147768138134137
+  ]
+ },
+ "folds": [
+  [
+   "s00",
+   "s03",
+   "s05",
+   "s08",
+   "s10",
+   "s15"
+  ],
+  [
+   "s02",
+   "s04",
+   "s09",
+   "s11",
+   "s14",
+   "s16"
+  ]
+ ]
+}

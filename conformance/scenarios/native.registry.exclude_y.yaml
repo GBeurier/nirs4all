@@ -1,0 +1,33 @@
+schema: nirs4all.test-scenario.v0
+id: native.registry.exclude_y
+title: "Outlying labels excluded from each fit but still predicted out of fold"
+families: [T04, T05]
+origin:
+  kind: legacy
+  ref: "nirs4all/tests/integration/parity/cases_tags_exclude.py::exclude_single_y_zscore"
+  adaptation: "Three declared folds replace ShuffleSplit(3), whose random and overlapping folds a dataset record cannot declare. 28 bands, so fewer components. Threshold 1.5 instead of 3, so that every fold really excludes rows."
+route: native
+data: data/native_spectra_40x28.json
+query: data/native_spectra_40x28.query.json
+operations: [fit, export, load, predict]
+recipe:
+  steps:
+    - {method_id: filters.y_outlier, role: sample_filter, params: {method: zscore, threshold: 1.5}}
+    - {method_id: preprocessing.scatter.snv, role: transformer}
+    - {method_id: models.pls.pls_regression, role: regressor, params: {n_components: 4}}
+  candidates:
+    - {}
+# The filter sees the training rows of each fit only: the removed rows differ between
+# folds and refit, and every training row keeps its out-of-fold prediction.
+expect:
+  outcome: run
+  anchor: anchors/native.registry.exclude_y.json
+  selection: {metric: rmse, objective: minimize, scope: oof, atol: 1.0e-10}
+  oof: {atol: 1.0e-10}
+  scores: {kind: regression, atol: 1.0e-12}
+  fit_scope: {folds: declared}
+  fit_rows: {appended: 0}
+  replay: {atol: 1.0e-10}
+  cross_host:
+    fields: [training_request_fingerprint, effective_plan_fingerprint, selected_variant_fingerprint]
+    numeric_atol: 0.0

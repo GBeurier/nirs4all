@@ -1,0 +1,34 @@
+schema: nirs4all.test-scenario.v0
+id: native.multimodal.target_refit
+title: "Two visits per specimen; each target keeps its own winning penalty"
+families: [T05, T06, T08]
+origin:
+  kind: catalogue
+  ref: "nirs4all-core/tests/parity/workflows/fit_scope.py (target_refit)"
+route: native-multimodal
+data: data/ragged_12.grouped.json
+query_record: data/ragged_12.query_record.json
+operations: [fit, export, load, predict]
+recipe:
+  source_policies:
+    - {source_id: spectra, encoder: identity, missing_policy: reject}
+    - {source_id: kinetics, encoder: ragged_summary, missing_policy: zero_with_indicator}
+  pipeline:
+    steps:
+      - {method_id: preprocessing.scaling.standard_scale, role: transformer}
+      - {method_id: models.regularized.ridge, role: regressor, params: {scale_x: false}}
+    candidates:
+      - {alpha: 5.0}
+      - {alpha: 0.1}
+expect:
+  outcome: run
+  anchor: anchors/native.multimodal.target_refit.json
+  selection: {metric: rmse, objective: minimize, scope: oof, atol: 1.0e-10}
+  oof: {atol: 1.0e-10}
+  scores: {kind: regression, atol: 1.0e-12}
+  fit_scope: {folds: declared, groups: origin}
+  fit_rows: {appended: 0}
+  replay: {atol: 1.0e-10}
+  cross_host:
+    fields: [training_request_fingerprint, effective_plan_fingerprint, selected_variant_fingerprint]
+    numeric_atol: 0.0

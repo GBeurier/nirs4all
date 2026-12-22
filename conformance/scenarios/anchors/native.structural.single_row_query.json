@@ -1,0 +1,45 @@
+{
+ "provenance": {
+  "method": "owner-composition",
+  "tool": "tools/derive_registry_scenarios.py",
+  "owners": {
+   "nirs4all-methods": "1.10.1"
+  },
+  "origin": "task item 3 (single-row query)",
+  "cross_checks": {
+   "reference": "NumPy, SciPy and sklearn",
+   "max_abs_oof": 8.881784197001252e-15,
+   "max_abs_replay": 0.0
+  }
+ },
+ "selection": {
+  "ranked_scores": [
+   3.8623811305576847
+  ],
+  "selected_patch": {
+   "alpha": 1.0
+  }
+ },
+ "oof": {
+  "s00": -11.082749934232584,
+  "s05": -7.724268690613233,
+  "s10": -4.191542082690738,
+  "s15": -4.550289629988962,
+  "s03": 2.080127637031515,
+  "s08": -1.9958487011842885,
+  "s11": 0.7138117942071589,
+  "s16": 2.0804032084838715,
+  "s04": 3.6223931732228913,
+  "s09": 4.719266747759683,
+  "s14": 6.4860215789486375,
+  "s02": 7.313177313745505
+ },
+ "replay": {
+  "sample_ids": [
+   "lonely"
+  ],
+  "values": [
+   2.4078862423064344
+  ]
+ }
+}

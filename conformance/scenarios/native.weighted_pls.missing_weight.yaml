@@ -1,0 +1,20 @@
+schema: nirs4all.test-scenario.v0
+id: native.weighted_pls.missing_weight
+title: Refuse a missing training weight
+families: [T16]
+origin:
+  kind: catalogue
+  ref: nirs4all-core/tests/parity/workflows/weighted_pls.py (identity-weighted-pls missing_weight)
+route: native
+data: data/weighted_pls_10x2.json
+operands: data/weighted_pls_10x2.operands.missing.json
+operations: [fit]
+recipe:
+  steps:
+    - method_id: models.regularized.weighted_pls
+      role: regressor
+      params: {n_components: 1, center_x: true, center_y: true, scale_x: false, scale_y: false}
+      fit_inputs: {sample_weight: {metadata: reliability}}
+  candidates: [{}]
+expect:
+  outcome: {refused: "missing requested operand for sample q6"}

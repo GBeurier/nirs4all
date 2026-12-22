@@ -1,0 +1,21 @@
+schema: nirs4all.test-scenario.v0
+id: portable.pending.range_dict
+title: "`_range_` written as a mapping"
+families: [T03]
+origin:
+  kind: legacy
+  ref: "nirs4all/tests/integration/parity/cases_generators_conformance.py::generator_range_dict_form"
+route: portable
+data: data/portable_dense_40x28.json
+operations: [fit]
+recipe:
+  random_state: 42
+  pipeline:
+    - {class: n4m.KennardStone, params: {test_size: 0.3}}
+    - {class: n4m.SNV}
+    - {model: {class: n4m.PLS}, param: n_components, _range_: {from: 2, to: 6, step: 2}}
+expect:
+  outcome:
+    pending:
+      refused: {default: "range requires [start,stop,step]", r: "range requires [start,stop,step]"}
+      gap: "The portable recipe language does not lower this DAG-ML form; no shared route accepts it"

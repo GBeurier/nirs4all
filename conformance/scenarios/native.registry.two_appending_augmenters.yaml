@@ -1,0 +1,26 @@
+schema: nirs4all.test-scenario.v0
+id: native.registry.two_appending_augmenters
+title: "A second appending augmenter is refused at plan time"
+families: [T04]
+origin:
+  kind: legacy
+  ref: "nirs4all/tests/integration/parity/cases_augmentation.py::sample_augmentation_chained"
+route: native
+data: data/native_spectra_40x28.json
+operations: [fit]
+recipe:
+  steps:
+    - {method_id: preprocessing.scatter.snv, role: transformer}
+    - method_id: augmentation.noise.gaussian_noise
+      role: augmenter
+      params: {sigma: 0.01, seed: 1}
+      augmentation_policy: {sample_scope: train_only, feature_scope: none}
+    - method_id: augmentation.noise.multiplicative_noise
+      role: augmenter
+      params: {sigma_gain: 0.01, seed: 2}
+      augmentation_policy: {sample_scope: train_only, feature_scope: none}
+    - {method_id: models.pls.pls_regression, role: regressor, params: {n_components: 2}}
+  candidates:
+    - {}
+expect:
+  outcome: {refused: "is a second appending augmenter downstream of appending augmenter"}

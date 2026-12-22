@@ -1,0 +1,18 @@
+schema: nirs4all.test-scenario.v0
+id: native.groups.no_folds_refused
+title: "Grouped rows without folds or a group splitter are refused"
+families: [T05]
+origin:
+  kind: new
+  ref: "task item 3 (grouped folds)"
+route: native
+data: data/native_spectra_grouped_no_folds.json
+operations: [fit]
+recipe:
+  steps:
+    - {method_id: preprocessing.scatter.msc, role: transformer}
+    - {method_id: models.regularized.ridge, role: regressor, params: {alpha: 1.0, scale_x: false}}
+  candidates:
+    - {}
+expect:
+  outcome: {refused: "dependent/grouped samples require explicit leakage-safe fold_ids"}

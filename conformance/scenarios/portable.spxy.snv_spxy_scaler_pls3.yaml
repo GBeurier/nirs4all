@@ -1,0 +1,29 @@
+schema: nirs4all.test-scenario.v0
+id: portable.spxy.snv_spxy_scaler_pls3
+title: SNV, SPXY, standardization after the split, unscaled PLS(3), declared IDs
+families: [T07]
+origin:
+  kind: catalogue
+  ref: nirs4all-core/tests/parity/workflows/kennard_stone.py::run_spxy (snv_spxy_scaler_pls3)
+  adaptation: >-
+    Declared IDs: the IO record is the scenario dataset (source rows in reverse
+    order, as in the driver's R input); data_dense is the same rows in the dense
+    portable form for hosts whose portable API takes only dense input (Octave).
+route: portable
+data: data/spxy_permuted.record.json
+data_dense: data/spxy_permuted.dense.json
+operations: [fit]
+recipe:
+  pipeline:
+    - {class: n4m.SNV}
+    - {class: n4m.SPXY, params: {test_size: 0.3}}
+    - {class: 'n4m:preprocessing.scaling.standard_scale'}
+    - model: {class: n4m.PLS, params: {n_components: 3, scale_x: false, scale_y: false}}
+# Traps: SPXY must see SNV but not the later scaler; a scaler fitted on all rows moves a prediction by more than 0.01.
+expect:
+  outcome: run
+  anchor: anchors/portable.spxy.snv_spxy_scaler_pls3.json
+  variants: {param: n_components, atol: 1.0e-9, splitter: {type: SPXY, params: {test_size: 0.3}, distance_prefix_length: 1}, evaluation: {scope: selection_validation, independent_test: false}}
+  cross_host:
+    fields: []
+    numeric_atol: 0.0

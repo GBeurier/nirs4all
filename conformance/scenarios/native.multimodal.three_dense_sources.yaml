@@ -1,0 +1,36 @@
+schema: nirs4all.test-scenario.v0
+id: native.multimodal.three_dense_sources
+title: "Three dense sources, each in its own row order, fused before Ridge"
+families: [T05, T08]
+origin:
+  kind: legacy
+  ref: "nirs4all/tests/integration/parity/cases_multi_source.py::multi_source_sources_concat_then_rf"
+  adaptation: "Ridge replaces the random forest and column scaling replaces SNV per source: the shared route applies one pipeline after fusion."
+route: native-multimodal
+data: data/dense_three_sources.json
+query_record: data/dense_three_sources.query_record.json
+operations: [fit, export, load, predict]
+recipe:
+  source_policies:
+    - {source_id: spectra, encoder: identity, missing_policy: reject}
+    - {source_id: swir, encoder: identity, missing_policy: reject}
+    - {source_id: mir, encoder: identity, missing_policy: reject}
+  pipeline:
+    steps:
+      - {method_id: preprocessing.scaling.standard_scale, role: transformer}
+      - {method_id: models.regularized.ridge, role: regressor, params: {scale_x: false}}
+    candidates:
+      - {alpha: 0.1}
+      - {alpha: 10.0}
+expect:
+  outcome: run
+  anchor: anchors/native.multimodal.three_dense_sources.json
+  selection: {metric: rmse, objective: minimize, scope: oof, atol: 1.0e-10}
+  oof: {atol: 1.0e-10}
+  scores: {kind: regression, atol: 1.0e-12}
+  fit_scope: {folds: declared}
+  fit_rows: {appended: 0}
+  replay: {atol: 1.0e-10}
+  cross_host:
+    fields: [training_request_fingerprint, effective_plan_fingerprint, selected_variant_fingerprint]
+    numeric_atol: 0.0

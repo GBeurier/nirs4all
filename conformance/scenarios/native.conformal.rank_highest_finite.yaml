@@ -1,0 +1,33 @@
+schema: nirs4all.test-scenario.v0
+id: native.conformal.rank_highest_finite
+title: "Highest finite order statistic, coverage 0.92 uses rank 12 of 12"
+families: [T15]
+origin:
+  kind: catalogue
+  ref: nirs4all-core/tests/parity/workflows/conformal.py (strict-rank-finite)
+  adaptation: >-
+    The driver trains once in Core Python and lets R, Octave and Node consume the
+    calibrated archive. Here every host fits the same native workflow, calibrates
+    and predicts through its own public API. Calibration labels are the stored
+    base-model points plus the driver's known residuals.
+route: native-conformal
+data: data/workflow_dense_12x7.json
+calibration: data/conformal_calibration_12x7.json
+query: data/conformal_query_ordered.json
+query_record: data/conformal_query_ordered.record.json
+operations: [fit, calibrate, predict]
+recipe:
+  components: [1, 2]
+  preprocessing: snv_savgol
+  coverages: [0.92]
+  small_sample_policy: error
+# Distinguishes the last valid rank from rank exhaustion.
+expect:
+  outcome: run
+  anchor: anchors/native.conformal.json
+  conformal:
+    atol: 1.0e-10
+    metrics: false
+  cross_host:
+    fields: []
+    numeric_atol: 0.0
