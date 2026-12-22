@@ -98,9 +98,8 @@ class NativeRoleAugmenter(SpectraTransformerMixin):
         return generated if inverse is None else generated[:, inverse]
 
 
-# With rows given together, the amplitude of this method uses the range of all of
-# them. Methods does not declare this dependency yet.
-_BATCH_STATISTICS = frozenset({"augmentation.splines.spline_y_perturbations"})
+# Methods libraries before ABI 2.32 do not declare "batch_dependent".
+_BATCH_DEPENDENT = frozenset({"augmentation.splines.spline_y_perturbations"})
 
 
 def is_native_augmenter(obj: Any) -> bool:
@@ -112,8 +111,13 @@ def is_native_augmenter(obj: Any) -> bool:
 
 def uses_batch_statistics(obj: Any) -> bool:
     """Whether a row drawn together with others depends on them."""
+    from nirs4all.pipeline.config.component_serialization import _methods_descriptor
+
     role = obj.role if isinstance(obj, NativeRoleAugmenter) else obj
-    return is_native_augmenter(role) and role._method_id in _BATCH_STATISTICS
+    if not is_native_augmenter(role):
+        return False
+    descriptor = _methods_descriptor(role) or {}
+    return "batch_dependent" in descriptor.get("capabilities", ()) or role._method_id in _BATCH_DEPENDENT
 
 
 def as_augmenter(obj: Any) -> Any:
