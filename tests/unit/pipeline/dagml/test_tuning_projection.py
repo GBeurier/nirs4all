@@ -59,24 +59,26 @@ def test_project_objective_tuning_to_run_result_carries_tuning_without_predictio
 
 def test_project_objective_tuning_to_run_result_projects_explicit_winner_prediction() -> None:
     tuning_result = _result()
-    projected = project_objective_tuning_to_run_result(
-        ObjectiveTuningRunResult(tuning_result=tuning_result, refit_estimator=_PredictingEstimator(), tuning_id="tune-main"),
-        winner_x=np.asarray([[1.0], [2.0]]),
-        winner_y_true=np.asarray([1.5, 2.5]),
-        winner_score=0.1,
-        winner_metric="rmse",
-        winner_sample_ids=("sample-a", "sample-b"),
-        winner_dataset_name="heldout",
-        winner_model_name="WinnerEstimator",
-        winner_metadata={"split": "external_test"},
-    )
+    with pytest.warns(UserWarning, match="given winner score 0.1 is not the rmse"):
+        projected = project_objective_tuning_to_run_result(
+            ObjectiveTuningRunResult(tuning_result=tuning_result, refit_estimator=_PredictingEstimator(), tuning_id="tune-main"),
+            winner_x=np.asarray([[1.0], [2.0]]),
+            winner_y_true=np.asarray([1.5, 2.5]),
+            winner_score=0.1,
+            winner_metric="rmse",
+            winner_sample_ids=("sample-a", "sample-b"),
+            winner_dataset_name="heldout",
+            winner_model_name="WinnerEstimator",
+            winner_metadata={"split": "external_test"},
+        )
 
     assert projected.num_predictions == 1
     assert projected.best["dataset_name"] == "heldout"
     assert projected.best["model_name"] == "WinnerEstimator"
     assert projected.best["fold_id"] == "final"
     assert projected.best["refit_context"] == "tuning_winner"
-    assert projected.best_score == pytest.approx(0.1)
+    # The RMSE of 1.25 and 2.75 against 1.5 and 2.5. SDK 1.10.0 repeated the typed winner_score.
+    assert projected.best_score == pytest.approx(0.25)
     assert projected.tuning_best_params == {"alpha": 0.2}
     assert projected.validate(raise_on_failure=False)["valid"] is True
 
@@ -84,7 +86,7 @@ def test_project_objective_tuning_to_run_result_projects_explicit_winner_predict
     np.testing.assert_allclose(entry["y_pred"], [1.25, 2.75])
     np.testing.assert_allclose(entry["y_true"], [1.5, 2.5])
     assert entry["best_params"] == {"alpha": 0.2}
-    assert entry["scores"] == {"test": {"rmse": 0.1}}
+    assert entry["scores"] == {"test": {"rmse": pytest.approx(0.25)}}
     assert entry["metadata"] == {
         "split": "external_test",
         "physical_sample_id": ["sample-a", "sample-b"],
