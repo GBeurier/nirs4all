@@ -386,7 +386,7 @@ result = nirs4all.run(
     dataset="sample_data/regression",
     verbose=1
 )
-print(f"Total configurations: {result.num_predictions}")
+print(f"Total prediction rows: {result.num_predictions}")
 ```
 
 **Example - Cartesian product (pipelines × datasets):**

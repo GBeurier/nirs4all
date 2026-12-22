@@ -420,7 +420,7 @@ result_combined = nirs4all.run(
     verbose=1
 )
 
-print(f"\nTotal configurations: {result_combined.num_predictions}")
+print(f"\nPrediction rows: {result_combined.num_predictions}")
 print(f"Best RMSE: {result_combined.best_score:.4f}")
 
 # Show top results

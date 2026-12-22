@@ -169,7 +169,7 @@ NIRS4ALL provides specialized transforms for spectral data:
 Instead of manually defining multiple pipelines, use **feature augmentation** to explore combinations:
 
 ```python
-from n4m.roles import FirstDerivative, Gaussian, Haar
+from n4m.roles import Detrend, FirstDerivative, Gaussian, Haar
 from nirs4all.operators.transforms import SavitzkyGolay
 
 pipeline = [
@@ -227,7 +227,7 @@ analyzer.plot_candlestick(variable="model_name")
 ```python
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.preprocessing import StandardScaler
-from n4m.roles import FirstDerivative, Haar
+from n4m.roles import MSC, FirstDerivative, Haar
 from nirs4all.operators.transforms import StandardNormalVariate
 
 pipeline = [
@@ -236,7 +236,7 @@ pipeline = [
         FirstDerivative,
         StandardNormalVariate,
         Haar,
-        MultiplicativeScatterCorrection
+        MSC
     ]},
 
     StandardScaler(),

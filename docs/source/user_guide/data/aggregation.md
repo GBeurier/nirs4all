@@ -11,7 +11,7 @@ In NIRS applications, it's common to have multiple spectral measurements (repeti
 The **repetition** feature handles this by:
 
 1. **Fold grouping**: Keeping all spectra from the same sample in the same cross-validation fold (prevents data leakage)
-2. **Prediction aggregation**: Combining predictions from multiple spectra into one prediction per physical sample, then reporting both raw and aggregated metrics
+2. **Prediction aggregation**: Combining predictions from multiple spectra into one prediction per physical sample, and storing the scores per sample beside the scores per spectrum
 
 Setting `repetition` automatically enables both behaviors. You only need a single parameter.
 
@@ -31,9 +31,7 @@ dataset = DatasetConfigs(
     repetition="sample_id"  # Metadata column identifying physical samples
 )
 
-# Define pipeline
-
-# Run pipeline — folds are grouped by sample_id, aggregated metrics are reported
+# Folds are grouped by sample_id, and per-sample scores are stored too
 result = nirs4all.run(pipeline=[
     MinMaxScaler(),
     ShuffleSplit(n_splits=3, test_size=0.25),
@@ -41,7 +39,7 @@ result = nirs4all.run(pipeline=[
 ], dataset=dataset, name="PLS", verbose=1)
 
 # Create analyzer with same aggregate setting
-analyzer = PredictionAnalyzer(result.predictions, default_aggregate=result.last_aggregate)
+analyzer = PredictionAnalyzer(result.predictions, default_aggregate="sample_id")
 
 # All plots now use aggregation by default
 fig = analyzer.plot_top_k(k=5)  # Automatically aggregated by sample_id
@@ -81,23 +79,32 @@ dataset = DatasetConfigs("path/to/data", aggregate=True)
 dataset = DatasetConfigs("path/to/data", repetition="sample_id", aggregate="batch_id")
 ```
 
-## Pipeline Output
+## Results per Sample
 
-When aggregation is enabled, the TabReport shows both raw and aggregated metrics:
+A run with `repetition` stores two sets of rows. The rows of a fold, such as
+`fold_id="0"`, are scored per spectrum. The rows ending in `_agg`, such as
+`fold_id="0_agg"`, are scored per sample, after the predictions of its spectra
+are combined:
 
-```
-|-----------|--------|----------|------|-------|
-| Partition | Nsamp  | Nfeat    | R2   | RMSE  |
-|-----------|--------|----------|------|-------|
-| Cros Val  | 400    | 200      | 0.87 | 0.712 |
-| Cros Val* | 100    | 200      | 0.92 | 0.598 |  <- Aggregated
-| Test      | 100    | 200      | 0.85 | 0.756 |
-| Test*     | 25     | 200      | 0.90 | 0.632 |  <- Aggregated
-|-----------|--------|----------|------|-------|
-* Aggregated by sample_id
+```python
+for row in result.predictions.filter_predictions(partition="val"):
+    if str(row["fold_id"]).endswith("_agg"):
+        print(row["fold_id"], row["n_samples"], row["val_score"])
 ```
 
-The asterisk (`*`) rows show performance when predictions for repeated measurements are averaged before computing metrics.
+In an `_agg` row, only the score of its own partition is per sample: read
+`val_score` on the `val` rows and `test_score` on the `test` rows.
+
+`result.cv_best_score` and `result.best_score` are per spectrum, and the model is
+selected on the score per spectrum. To rank by the score per sample, pass
+`by_repetition` to `top`:
+
+```python
+result.top(5, rank_metric="rmse", by_repetition="sample_id")
+```
+
+`aggregate=True` adds no `_agg` rows. Pass `by_repetition="y"` to `top`, or
+`default_aggregate="y"` to the analyzer.
 
 ## Visualization with Aggregation
 
@@ -107,7 +114,7 @@ When you set `default_aggregate` on the analyzer, all visualization methods use 
 
 ```python
 # Get aggregate setting from last run
-analyzer = PredictionAnalyzer(result.predictions, default_aggregate=result.last_aggregate)
+analyzer = PredictionAnalyzer(result.predictions, default_aggregate="sample_id")
 
 # All these plots use aggregation automatically
 fig1 = analyzer.plot_top_k(k=5)
@@ -140,7 +147,7 @@ analyzer = PredictionAnalyzer(predictions)
 
 # Explicit aggregation
 fig = analyzer.plot_top_k(k=5, aggregate='sample_id')
-fig = analyzer.plot_heatmap('model', 'preprocessing', aggregate='sample_id')
+fig = analyzer.plot_heatmap('model_name', 'preprocessings', aggregate='sample_id')
 ```
 
 ## Multi-Dataset Configuration
@@ -250,7 +257,7 @@ for n in [5, 10, 15, 20]:
 result = nirs4all.run(pipeline=pipeline, dataset=dataset, name="SoilPLS", verbose=1)
 
 # Analyze with aggregation
-analyzer = PredictionAnalyzer(result.predictions, default_aggregate=result.last_aggregate)
+analyzer = PredictionAnalyzer(result.predictions, default_aggregate="sample_id")
 
 # All visualizations use aggregated metrics
 fig1 = analyzer.plot_top_k(k=3, rank_metric='rmse')
@@ -261,177 +268,53 @@ plt.show()
 
 ## Repetition Details
 
-### How Repetition Works
+### Statistics and Groups
 
-The repetition column identifies which spectra belong to the same physical sample. When set, it enables two behaviors:
-
-1. **Cross-validation grouping**: All spectra from the same sample stay in the same fold, preventing data leakage
-2. **Prediction aggregation**: Both raw (per-spectrum) and aggregated (per-sample) metrics are reported
+The loaded dataset knows how the spectra are distributed. `DatasetConfigs` only
+describes the files, so load the dataset first:
 
 ```python
 from nirs4all.data import DatasetConfigs
 
-# Set repetition at creation time (recommended)
-dataset = DatasetConfigs("path/to/data", repetition="Sample_ID")
+spectra = DatasetConfigs("path/to/data", repetition="sample_id").get_dataset_at(0)
 
-# Check current setting
-print(f"Repetition column: {dataset.repetition}")
-```
-
-### Repetition Statistics
-
-Query statistics about how repetitions are distributed across samples:
-
-```python
-# Get detailed statistics
-stats = dataset.repetition_stats
-
+stats = spectra.repetition_stats
 print(f"Number of unique samples: {stats['n_groups']}")
 print(f"Repetitions per sample: {stats['min']}-{stats['max']} (avg: {stats['mean']:.1f})")
 print(f"Variable counts: {stats['is_variable']}")
+
+groups = spectra.repetition_groups  # sample identifier -> row numbers
 ```
 
-The statistics dictionary includes:
-- `n_groups`: Number of unique samples
-- `min`: Minimum repetitions per sample
-- `max`: Maximum repetitions per sample
-- `mean`: Average repetitions per sample
-- `std`: Standard deviation of repetition counts
-- `is_variable`: True if samples have different numbers of repetitions
+`stats` also holds `std`, the standard deviation of the counts.
 
-### Repetition Groups
+### Aggregation Method
 
-Access the raw grouping information:
+| `aggregate_method` | Prediction of a sample |
+|--------|----------|
+| `"mean"` (default) | Average of the predictions of its spectra. For a classifier with probabilities, the class with the highest average probability |
+| `"median"` | Median of the predictions, less sensitive to one bad scan |
+| `"vote"` | Most frequent prediction. For classification |
 
-```python
-# Get mapping of sample IDs to row indices
-groups = dataset.repetition_groups
-# Example: {'sample_001': [0, 1, 2, 3], 'sample_002': [4, 5, 6, 7], ...}
-
-# Count samples
-n_samples = len(groups)
-
-# Find which samples have most repetitions
-max_reps = max(len(v) for v in groups.values())
-print(f"Maximum repetitions: {max_reps}")
-```
-
-## Advanced Aggregation Configuration
-
-In most cases, setting `repetition` is sufficient — aggregation is automatically enabled with the same column. The following options are for advanced use cases where you need finer control.
-
-### Independent Aggregation
-
-Use `set_aggregate()` directly when the aggregation column differs from the repetition column:
+`aggregate_exclude_outliers=True` leaves out the predictions that lie far from
+the others of the same sample (Hotelling's T² test, 95% threshold):
 
 ```python
-# Aggregate by a different column than repetition
-dataset.set_aggregate('batch_id')
-
-# Aggregate by target values (y_true)
-dataset.set_aggregate(True)
-
-# Disable aggregation (keep fold grouping only)
-dataset.set_aggregate(None)
-
-# Check current setting
-agg_setting = dataset.aggregate
-print(f"Aggregation: {agg_setting}")
-```
-
-### Aggregation Methods
-
-Different aggregation methods are available depending on your task:
-
-| Method | Use Case | Description |
-|--------|----------|-------------|
-| `mean` | Regression (default) | Average predictions within each sample group |
-| `median` | Regression (robust) | Median prediction within each group (outlier-resistant) |
-| `robust_mean` | Regression (robust) | Mean after excluding outliers using T² statistic |
-| `vote` | Classification | Majority voting or probability averaging |
-
-Set the aggregation method:
-
-```python
-# Use median instead of mean
-dataset.set_aggregate_method('median')
-
-# Use robust mean (with automatic outlier exclusion)
-dataset.set_aggregate_method('robust_mean')
-
-# Check current method
-method = dataset.aggregate_method
-print(f"Aggregation method: {method}")
-```
-
-### Outlier Exclusion
-
-For robust aggregation, you can enable Hotelling's T² based outlier exclusion:
-
-```python
-# Enable outlier exclusion with 95% confidence threshold
-dataset.set_aggregate_exclude_outliers(True, threshold=0.95)
-
-# Use stricter threshold (99%)
-dataset.set_aggregate_exclude_outliers(True, threshold=0.99)
-
-# Disable outlier exclusion
-dataset.set_aggregate_exclude_outliers(False)
-
-# Check settings
-is_enabled = dataset.aggregate_exclude_outliers
-threshold = dataset.aggregate_outlier_threshold
-print(f"Outlier exclusion: {is_enabled} (threshold: {threshold})")
-```
-
-When enabled, outlier repetitions are identified using the T² statistic and excluded before averaging. This is useful when you have occasional bad measurements within an otherwise good set of repetitions.
-
-## Complete Example
-
-Here's a complete workflow showing repetition handling with aggregation:
-
-```python
-import nirs4all
-from nirs4all.data import DatasetConfigs
-from nirs4all.visualization.predictions import PredictionAnalyzer
-from sklearn.cross_decomposition import PLSRegression
-from sklearn.preprocessing import MinMaxScaler
-from sklearn.model_selection import ShuffleSplit
-
-# Load data with repetition — automatically enables fold grouping AND aggregation
 dataset = DatasetConfigs(
-    "soil_samples/",
-    repetition="Sample_ID",          # Single entry point for both features
-    aggregate_method="robust_mean",  # Optional: override aggregation method
-    aggregate_exclude_outliers=True,  # Optional: T² outlier exclusion
+    "path/to/data",
+    repetition="sample_id",
+    aggregate_method="median",
+    aggregate_exclude_outliers=True,
 )
-
-# Run pipeline
-result = nirs4all.run(
-    pipeline=[
-        MinMaxScaler(),
-        ShuffleSplit(n_splits=5, test_size=0.2),
-        {"model": PLSRegression(n_components=10)}
-    ],
-    dataset=dataset,
-    name="SoilPLS",
-    verbose=1,
-)
-
-# Results show both raw and aggregated metrics automatically
-# Create analyzer with aggregation from the run
-analyzer = PredictionAnalyzer(result.predictions, default_aggregate=result.last_aggregate)
-
-# All visualizations use aggregated metrics
-fig = analyzer.plot_top_k(k=3, rank_metric='rmse')
-
-# Top models ranked by aggregated metrics
-top_models = result.top(5, rank_metric='rmse', by_repetition='Sample_ID')
-for i, model in enumerate(top_models, 1):
-    print(f"{i}. RMSE={model.best_rmse:.4f}")
 ```
+
+These options change the `_agg` rows only. The folds, the models and the scores
+per spectrum stay the same.
 
 ## Properties and Methods Reference
+
+These belong to `SpectroDataset`, the loaded dataset. `DatasetConfigs` accepts
+the same settings as constructor options.
 
 ### Properties
 
@@ -453,7 +336,7 @@ for i, model in enumerate(top_models, 1):
 
 - `dataset.aggregate_method` → str
 
-  Get the aggregation method ('mean', 'median', 'robust_mean', or 'vote').
+  Get the aggregation method ('mean', 'median' or 'vote').
 
 - `dataset.aggregate_exclude_outliers` → bool
 
@@ -475,7 +358,7 @@ for i, model in enumerate(top_models, 1):
 
 - `dataset.set_aggregate_method(value: Optional[str])` → None
 
-  Set aggregation method ('mean', 'median', 'robust_mean', or 'vote').
+  Set aggregation method ('mean', 'median' or 'vote').
 
 - `dataset.set_aggregate_exclude_outliers(value: bool, threshold: float = 0.95)` → None
 

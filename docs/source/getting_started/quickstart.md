@@ -52,14 +52,16 @@ print(f"Best RMSE: {result.best_rmse:.4f}")
 print(f"Best R²: {result.best_r2:.4f}")
 print(f"Number of predictions: {result.num_predictions}")
 
-# Get top 3 models
+# Best rows, scored by cross-validation
 for pred in result.top(n=3, display_metrics=['rmse', 'r2']):
     print(f"  {pred['model_name']}: RMSE={pred['rmse']:.4f}, R²={pred['r2']:.4f}")
 ```
 
 ### Step 4b: Understand Prediction Entries
 
-Each prediction returned by `top()` is a dictionary with detailed information:
+`top()` returns one row per fold, per fold average and per final model, so one
+model can fill several rows. Add `fold_id="avg"` to get one row per model
+configuration. Each row is a dictionary:
 
 ```python
 # Get the best prediction
@@ -77,9 +79,10 @@ print(f"Train: {best['train_score']:.6f}")
 print(f"Val: {best['val_score']:.6f}")
 print(f"Test: {best['test_score']:.6f}")
 
-# Additional metrics (when using display_metrics)
-print(f"RMSE: {best.get('rmse', 0):.4f}")
-print(f"R²: {best.get('r2', 0):.4f}")
+# Other metrics are in the rows only when you ask for them
+row = result.top(n=1, display_metrics=['rmse', 'r2'])[0]
+print(f"RMSE: {row['rmse']:.4f}")
+print(f"R²: {row['r2']:.4f}")
 ```
 
 **Key fields in each prediction entry:**
@@ -89,11 +92,11 @@ print(f"R²: {best.get('r2', 0):.4f}")
 | `model_name` | Name of the model (e.g., "PLSRegression") |
 | `model_classname` | Class name of the model |
 | `dataset_name` | Dataset name |
-| `fold_id` | Cross-validation fold index |
+| `fold_id` | Fold number, `avg` or `w_avg` for the fold averages, `final` for the model fitted on all training samples |
 | `preprocessings` | Preprocessing steps applied |
-| `metric` | Primary metric name (e.g., 'mse') |
+| `metric` | Primary metric name (e.g., 'rmse') |
 | `train_score`, `val_score`, `test_score` | Scores by partition (primary metric) |
-| `rmse`, `r2`, `mse`, `mae` | Metrics (when using `display_metrics`) |
+| `rmse`, `r2`, `mse`, `mae` | Test metrics, when listed in `display_metrics`. `None` without test samples |
 | `n_samples`, `n_features` | Data shape info |
 | `task_type` | 'regression' or 'classification' |
 
@@ -123,8 +126,6 @@ dataset = nirs4all.generate.regression(
     random_state=42
 )
 
-# Define pipeline
-
 # Run pipeline
 result = nirs4all.run(
     pipeline=[
@@ -144,8 +145,8 @@ print(f"   Best RMSE: {result.best_rmse:.4f}")
 print(f"   Best R²: {result.best_r2:.4f}")
 print(f"   Total predictions: {result.num_predictions}")
 
-# Top models with detailed metrics
-print("\n🏆 Top 3 Models:")
+# Best rows with detailed metrics
+print("\n🏆 Top 3 rows:")
 for i, pred in enumerate(result.top(n=3, display_metrics=['rmse', 'r2']), 1):
     print(f"   {i}. {pred['model_name']}: RMSE={pred['rmse']:.4f}, R²={pred['r2']:.4f}")
 

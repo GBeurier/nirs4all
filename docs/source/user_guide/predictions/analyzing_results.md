@@ -85,7 +85,7 @@ pls_preds = result.filter(model_name="PLSRegression")
 val_preds = result.filter(partition="val")
 
 # Filter by fold
-fold0_preds = result.filter(fold_id="fold_0")
+fold0_preds = result.filter(fold_id="0")
 
 # Filter by branch
 branch0_preds = result.filter(branch_id=0)
@@ -139,6 +139,7 @@ if not report["valid"]:
 
 For cross-run analysis or workspace-wide model comparison, you can query the `WorkspaceStore` directly:
 
+<!-- docs-test: skip, the reader puts an identifier of the workspace -->
 ```python
 import polars as pl
 
@@ -177,6 +178,7 @@ y_pred = pred["y_pred"]  # numpy array
 
 All store query methods return `polars.DataFrame` objects, enabling efficient downstream analysis:
 
+<!-- docs-test: skip, uses the store of the block before -->
 ```python
 import polars as pl
 
@@ -378,6 +380,7 @@ fig = analyzer.plot_top_k(k=10, rank_metric="rmse")
 `query_predictions` returns a Polars table with one row per model, fold and partition.
 Write it as a Parquet file for external analysis:
 
+<!-- docs-test: skip, needs an existing workspace -->
 ```python
 from nirs4all.pipeline.storage import WorkspaceStore
 
@@ -397,6 +400,7 @@ The table holds scores and descriptions. Read the predicted values of one row wi
 
 The exported Parquet file is readable by Polars, pandas, or any Parquet-compatible tool:
 
+<!-- docs-test: skip, uses a file of the block before -->
 ```python
 import polars as pl
 

@@ -108,6 +108,7 @@ alternative.
 import nirs4all
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.model_selection import ShuffleSplit
+from n4m.roles import MSC, Detrend
 from nirs4all.operators.transforms import SNV
 
 dataset = nirs4all.generate(n_samples=200, random_state=42)
@@ -121,21 +122,17 @@ pipeline = [
 result = nirs4all.run(pipeline=pipeline, dataset=dataset, verbose=1)
 
 print("Top 3 configurations:")
-for pred in result.top(n=3, display_metrics=["rmse", "r2"]):
-    print(f"  {pred.get('preprocessings', '')}: "
-          f"RMSE={pred.get('rmse', 0):.4f}, "
-          f"R2={pred.get('r2', 0):.4f}")
+for pred in result.top(n=3, fold_id="avg", display_metrics=["rmse", "r2"]):
+    print(f"  {pred['preprocessings']}: validation RMSE={pred['val_score']:.4f}")
+    if pred["rmse"] is not None:
+        print(f"    test RMSE={pred['rmse']:.4f}, test R2={pred['r2']:.4f}")
 ```
 
-`_or_` takes a list of classes (not instances). nirs4all instantiates each one,
-creating 3 pipeline variants that are all evaluated. `result.top(3)` returns the
-best 3, ranked by validation score by default.
-
-:::{tip}
-Pass classes (e.g. `SNV`) to `_or_`, not instances (e.g. `SNV()`). nirs4all
-handles instantiation internally so it can apply generator combinations
-correctly.
-:::
+`_or_` takes a list of classes or configured instances, creating 3 pipeline
+variants that are all evaluated. `fold_id="avg"` keeps one row per variant.
+The rows are ranked by validation score. Only the variant with the best
+validation score has test scores: `run` does not predict the test samples with
+the others, and their `rmse` and `r2` are `None`.
 
 ---
 
@@ -158,10 +155,7 @@ result = nirs4all.run(pipeline=[
     {"n_components": {"_range_": [2, 20, 3]}, "model": PLSRegression},
 ], dataset=dataset, verbose=1)
 
-print("Top 3 component counts:")
-for pred in result.top(n=3, display_metrics=["rmse"]):
-    print(f"  n_components={pred.get('model_name', '')}: "
-          f"RMSE={pred.get('rmse', 0):.4f}")
+print(f"Validation RMSE of the best variant: {result.cv_best_score:.4f}")
 ```
 
 `{"_range_": [2, 20, 3]}` generates the values `[2, 5, 8, 11, 14, 17, 20]`
@@ -169,6 +163,24 @@ for pred in result.top(n=3, display_metrics=["rmse"]):
 `PLSRegression` variant. Note that the model is passed as a class (`PLSRegression`)
 rather than an instance, because nirs4all constructs each variant with the
 swept parameter.
+
+The result rows do not show the swept value. To read which value won, name each
+candidate:
+
+```python
+result = nirs4all.run(pipeline=[
+    SNV(),
+    ShuffleSplit(n_splits=5, test_size=0.25, random_state=42),
+    {"_or_": [
+        {"model": PLSRegression(n_components=n), "name": f"PLS-{n}"}
+        for n in range(2, 21, 3)
+    ]},
+], dataset=dataset, verbose=1)
+
+print("Top 3 component counts:")
+for pred in result.top(n=3, fold_id="avg"):
+    print(f"  {pred['model_name']}: validation RMSE={pred['val_score']:.4f}")
+```
 
 You can combine `_or_` on preprocessing with `_range_` on model parameters to
 search a larger space. nirs4all evaluates the full Cartesian product of all

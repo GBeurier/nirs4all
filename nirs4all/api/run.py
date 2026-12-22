@@ -490,7 +490,7 @@ def run(
         ...     dataset="sample_data/regression",
         ...     verbose=1
         ... )
-        >>> print(f"Total configs: {result.num_predictions}")
+        >>> print(f"Total prediction rows: {result.num_predictions}")
 
         Cartesian product of pipelines × datasets:
 

@@ -22,8 +22,10 @@ Fold 2:  [=VAL=]         [====TRAIN====] -> predictions for VAL samples
                                             All samples predicted once
 ```
 
-After all folds are done, every training sample has been predicted exactly
-once -- by a model that was not trained on it. These are called **out-of-fold
+With `KFold`, every training sample has been predicted exactly once after all
+folds, by a model that was not trained on it. `ShuffleSplit` draws the
+validation samples at random: some are predicted several times, others never.
+These are called **out-of-fold
 (OOF)** predictions.
 
 ---
@@ -45,15 +47,17 @@ pipeline = [
 
 When this pipeline is executed:
 
-1. Pre-splitter steps (SNV) are applied to the entire training partition.
-2. The splitter writes 5 fold definitions into the dataset.
-3. For each fold (0 through 4):
-   - Post-splitter transforms are fitted on the fold's train subset and
-     applied to train, val, and test.
+1. The splitter defines 5 folds over the training partition.
+2. For each fold (0 through 4):
+   - Every step that learns from the data is fitted on the fold's train subset,
+     then applied to train, val, and test. This includes the steps written before
+     the splitter.
    - The model is fitted on the fold's train subset.
-   - Predictions are made on val, test, and optionally train.
-4. OOF predictions from all 5 folds are pooled.
-5. Metrics are computed on the pooled OOF predictions.
+   - Predictions are made on val, test, and train.
+3. The validation predictions of the 5 folds are pooled. A sample that several
+   folds predicted, as with `ShuffleSplit`, counts once, with the average of its
+   predictions.
+4. Metrics are computed on the pooled predictions.
 
 ---
 
@@ -172,7 +176,7 @@ The `RunResult` object distinguishes between CV results and refit results:
 | `result.cv_best`    | Best CV entry (all fold details)            |
 | `result.final`      | Refit entry (`fold_id="final"`)             |
 | `result.final_score`| Refit model's test score (RMSEP)            |
-| `result.top(n)`     | Top N variants, ranked by CV or final score |
+| `result.top(n)`     | Best N rows, ranked by validation score     |
 
 `result.best` prefers the selected refit entry when available and otherwise
 returns the best CV entry. Its `best_score` reads that entry's `test_score`;

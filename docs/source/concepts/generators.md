@@ -32,14 +32,14 @@ values, producing a list of fully-specified pipeline variants.
 Pipeline with generators       Expansion           Execution
 
 [{_or_: [SNV, MSC]},    -->  [SNV, PLS(5)]    -->  train + score
- PLS({_range_: [5,10]})]     [SNV, PLS(10)]   -->  train + score
+ PLS, n in {_range_}]        [SNV, PLS(10)]   -->  train + score
                               [MSC, PLS(5)]    -->  train + score
                               [MSC, PLS(10)]   -->  train + score
 ```
 
 All variants are executed one after the other, and the
-results are ranked by cross-validation score. `result.top(n)` shows the best
-performers.
+results are ranked by cross-validation score. `result.top(n, fold_id="avg")`
+shows the best performers.
 
 ---
 
@@ -69,13 +69,16 @@ Creates a linear sweep of numeric values. Useful for parameters like
 ```python
 pipeline = [
     SNV(),
-    PLSRegression(n_components={"_range_": [5, 25, 5]}),
+    {"model": PLSRegression, "n_components": {"_range_": [5, 25, 5]}},
 ]
 # Expands to 5 variants: n_components = 5, 10, 15, 20, 25
 ```
 
 The three arguments are `[start, stop, step]`. The range is inclusive on
 both ends. If the step is omitted, it defaults to 1.
+
+Write the generator beside `model`, next to the class, not inside the
+constructor. `PLSRegression(n_components={"_range_": [5, 25, 5]})` is refused.
 
 ---
 
@@ -91,7 +94,7 @@ Spaces values on a logarithmic scale. Ideal for regularisation parameters and
 learning rates that span several orders of magnitude:
 
 ```python
-{"alpha": {"_log_range_": [1e-4, 1e0, 5]}}
+{"model": Ridge, "alpha": {"_log_range_": [1e-4, 1e0, 5]}}
 # Values: 0.0001, 0.001, 0.01, 0.1, 1.0
 ```
 
@@ -125,7 +128,8 @@ from n4m import roles
 Pairs values element-by-element. The lists must have the same length:
 
 ```python
-{"_zip_": {"n_components": [5, 10, 15], "scale": [True, False, True]}}
+{"_zip_": {"n_components": [5, 10, 15], "scale": [True, False, True]},
+ "model": PLSRegression}
 # 3 variants: (5, True), (10, False), (15, True)
 ```
 
@@ -135,7 +139,11 @@ Like `_or_`, but guarantees evaluation in the order listed. Useful when order
 matters for reporting:
 
 ```python
-{"_chain_": [config_a, config_b, config_c]}
+{"_chain_": [
+    {"model": PLSRegression(5)},
+    {"model": PLSRegression(10)},
+    {"model": Ridge()},
+]}
 # 3 variants, evaluated in that exact order
 ```
 
@@ -145,7 +153,7 @@ Samples values from a statistical distribution. Useful for random search in
 large parameter spaces:
 
 ```python
-{"alpha": {"_sample_": {
+{"model": Ridge, "alpha": {"_sample_": {
     "distribution": "log_uniform",
     "from": 1e-4, "to": 1e-1, "num": 20,
 }}}
@@ -163,7 +171,7 @@ and nirs4all generates the Cartesian product of all of them:
 from n4m import roles
 pipeline = [
     {"_or_": [SNV(), roles.MSC(), roles.Detrend()]},     # 3 alternatives
-    PLSRegression(n_components={"_range_": [5, 15, 5]}),  # 3 values
+    {"model": PLSRegression, "n_components": {"_range_": [5, 15, 5]}},  # 3 values
 ]
 # 3 x 3 = 9 total variants
 ```
@@ -183,7 +191,7 @@ estimators that support it, so that each fit uses several CPU cores:
 ```python
 pipeline = [
     KFold(n_splits=5),
-    {"_or_": [SNV(), MSC()]},
+    {"_or_": [SNV(), roles.MSC()]},
     RandomForestRegressor(n_estimators=300, n_jobs=-1, random_state=0),
 ]
 ```
@@ -198,16 +206,28 @@ The searches that accept `n_jobs` in their tuning options are described in
 After execution, the `RunResult` gives you access to ranked results:
 
 ```python
-# Best overall
-print(result.best_score)
+# Cross-validation score of the selected variant
+print(result.cv_best_score)
 
-# Top 5 variants
-for entry in result.top(5):
-    print(entry["pipeline_name"], entry["rmse"])
+# Top 5 variants: one row per variant, scored over its folds
+for entry in result.top(5, fold_id="avg"):
+    print(entry["model_name"], entry["preprocessings"], entry["val_score"])
 ```
 
-`result.top(n)` returns the N best-performing variants, ranked by the primary
-metric (RMSECV for regression, balanced accuracy for classification).
+Rows are ranked by the primary metric: RMSE for regression, balanced accuracy
+for classification. Without `fold_id="avg"`, `result.top(n)` ranks every row,
+so one variant can appear several times: once per fold, for its averages and
+for its refit.
+
+The rows show the preprocessing and the model name, but not the value taken by
+a swept parameter. Give each candidate a name when you need to read it back:
+
+```python
+pipeline = [
+    KFold(n_splits=5),
+    {"_or_": [{"model": PLSRegression(n), "name": f"PLS-{n}"} for n in (5, 10, 15)]},
+]
+```
 
 ---
 

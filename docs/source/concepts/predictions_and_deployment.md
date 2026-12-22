@@ -36,12 +36,17 @@ When you use generators to produce multiple variants, `result.top(n)` gives
 you the best N configurations:
 
 ```python
-for entry in result.top(5):
-    print(entry["pipeline_name"], entry["rmse"], entry["r2"])
+for entry in result.top(5, fold_id="avg", display_metrics=["rmse", "r2"]):
+    print(entry["model_name"], entry["preprocessings"], entry["val_score"], entry["rmse"], entry["r2"])
 ```
 
-By default, ranking uses the cross-validation score. You can switch to refit
-scores:
+`fold_id="avg"` keeps one row per configuration. Without it, the folds, the
+averages and the refit of one configuration are separate rows. `val_score` is
+the cross-validation score used for the ranking. The metrics listed in
+`display_metrics` are computed on the test partition, and are `None` when the
+dataset has no test samples.
+
+To list only the refitted models:
 
 ```python
 result.top(5, score_scope="refit")

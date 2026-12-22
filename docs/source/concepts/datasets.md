@@ -128,10 +128,10 @@ signal_type, confidence, reason = dataset.detect_signal_type(src=0)
 
 # Manual override
 dataset.set_signal_type("absorbance", src=0, forced=True)
-
-# Conversion
-dataset.convert_to_absorbance(src=0)
 ```
+
+To convert reflectance to absorbance, add `n4m.roles.ToAbsorbance()` as a
+pipeline step.
 
 See {doc}`/user_guide/data/signal_types` for detection logic and conversion
 details.

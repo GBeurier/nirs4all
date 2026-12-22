@@ -281,7 +281,7 @@ from nirs4all.sklearn import NIRSPipeline
 model = NIRSPipeline.from_bundle("my_model.n4a")
 
 # Use with SHAP
-explainer = shap.Explainer(model, X_train)
+explainer = shap.Explainer(model.predict, X_train)
 shap_values = explainer(X_test)
 ```
 

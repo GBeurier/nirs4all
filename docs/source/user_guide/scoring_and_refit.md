@@ -344,7 +344,7 @@ The `score_scope` parameter controls which entries are considered:
 |-------|----------|
 | `"folds"` / `"cv"` | Only cross-validation entries |
 | `"refit"` / `"final"` | Only refit entries (`fold_id="final"`) |
-| `"all"` / `"mix"` | Refit and CV entries ranked together (default) |
+| `"all"` / `"mix"` | Refit and CV entries ranked together by validation score (default) |
 | `"flat"` | All entries, without special treatment of refit entries |
 
 ---

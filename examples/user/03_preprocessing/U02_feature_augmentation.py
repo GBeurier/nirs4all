@@ -102,7 +102,7 @@ result_extend = nirs4all.run(
     verbose=1
 )
 
-print(f"\nNumber of variants explored: {result_extend.num_predictions}")
+print(f"\nPrediction rows: {result_extend.num_predictions}")
 print(f"Best Score (MSE): {result_extend.best_score:.4f}")
 
 # Show top results with display_metrics
@@ -141,7 +141,7 @@ result_add = nirs4all.run(
     verbose=1
 )
 
-print(f"\nNumber of variants: {result_add.num_predictions}")
+print(f"\nPrediction rows: {result_add.num_predictions}")
 print("Variants include: SNV alone, SNV + FirstDerivative")
 
 for pred in result_add.top(5, display_partition="val", display_metrics=['rmse']):
@@ -181,7 +181,7 @@ result_replace = nirs4all.run(
     verbose=1
 )
 
-print(f"\nNumber of variants: {result_replace.num_predictions}")
+print(f"\nPrediction rows: {result_replace.num_predictions}")
 print("Both variants end with: _FirstDerivative_SNV")
 
 for pred in result_replace.top(5, display_partition="val", display_metrics=['rmse']):
@@ -224,7 +224,7 @@ result_search = nirs4all.run(
     verbose=1
 )
 
-print(f"\nTotal variants explored: {result_search.num_predictions}")
+print(f"\nPrediction rows: {result_search.num_predictions}")
 print(f"Best Score (MSE): {result_search.best_score:.4f}")
 
 # Show all results ranked
@@ -322,11 +322,11 @@ res_rep = nirs4all.run(engine="dag-ml", pipeline=[
 print(f"""
 Given: MinMaxScaler → [FirstDerivative, SecondDerivative]
 
-Mode      Variants  What's Included
---------  --------  ---------------
-EXTEND       {res_ext.num_predictions}      raw_MinMax, raw_FirstDeriv, raw_SecondDeriv
-ADD          {res_add.num_predictions}      MinMax, MinMax_FirstDeriv, MinMax_SecondDeriv
-REPLACE      {res_rep.num_predictions}      MinMax_FirstDeriv, MinMax_SecondDeriv (no MinMax-only)
+Mode      Validation RMSE  Views given to the model
+--------  ---------------  ------------------------
+EXTEND    {res_ext.cv_best_score:<15.4f}  MinMax, FirstDeriv, SecondDeriv
+ADD       {res_add.cv_best_score:<15.4f}  MinMax, MinMax_FirstDeriv, MinMax_SecondDeriv
+REPLACE   {res_rep.cv_best_score:<15.4f}  The same views; a next step changes only the new ones
 """)
 
 # =============================================================================

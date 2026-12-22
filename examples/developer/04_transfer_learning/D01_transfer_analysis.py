@@ -243,7 +243,7 @@ result = nirs4all.run(
     plots_visible=args.show
 )
 
-print(f"\nEvaluated {result.num_predictions} preprocessing variants")
+print(f"\nPrediction rows: {result.num_predictions}")
 
 # =============================================================================
 # Section 5: Preprocessing Robustness Metrics

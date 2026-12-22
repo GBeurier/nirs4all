@@ -516,7 +516,7 @@ result_complex = nirs4all.run(
     verbose=1
 )
 
-print(f"\nTotal configurations: {result_complex.num_predictions}")
+print(f"\nPrediction rows: {result_complex.num_predictions}")
 print(f"Best RMSE: {result_complex.best_score:.4f}")
 
 # Show top results

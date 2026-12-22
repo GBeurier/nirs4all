@@ -67,7 +67,7 @@ Each expanded variant receives a generated identity.
 from n4m import roles
 pipeline = [
     {"_or_": [SNV(), roles.MSC(), roles.Detrend()]},
-    PLSRegression(n_components={"_range_": [5, 10, 15]}),
+    {"model": PLSRegression, "n_components": {"_range_": [5, 15, 5]}},
 ]
 
 # Expands to 9 variants:
@@ -325,11 +325,11 @@ from n4m import roles
 
 ### Separation Branches
 
-Samples are partitioned across branches (by metadata, tag, or source):
+Samples are partitioned across branches (by metadata):
 
 ```python
-{"branch": {"by_metadata": "site"}}
-{"branch": {"by_tag": "outlier_flag", "values": {"clean": False, "outliers": True}}}
+{"branch": {"by_metadata": "site", "steps": [SNV(), PLSRegression(10)]}},
+{"merge": "concat"},
 ```
 
 **Use case**: Subgroup-specific models (e.g., one model per site).

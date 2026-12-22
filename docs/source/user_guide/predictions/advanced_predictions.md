@@ -248,7 +248,7 @@ from nirs4all.sklearn import NIRSPipeline
 
 model = NIRSPipeline.from_bundle("model.n4a")
 
-explainer = shap.Explainer(model, X_background)
+explainer = shap.Explainer(model.predict, X_background)
 shap_values = explainer(X_test)
 shap.plots.beeswarm(shap_values)
 ```

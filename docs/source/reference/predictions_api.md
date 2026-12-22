@@ -61,7 +61,7 @@ nirs4all.run(
     plots_visible=False,
     random_state=None,
     refit=True,           # Refit the best variant; {"top_k": n} refits the best n; False: no refit
-    cache=None,           # Optional CacheConfig for step-level caching
+    cache=None,           # Leave unset: every CacheConfig is refused
     project=None,         # Optional project name to tag the run with
     report_naming="nirs", # Metric naming in reports: "nirs", "ml", or "auto"
     **runner_kwargs,

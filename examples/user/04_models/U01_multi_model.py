@@ -115,7 +115,7 @@ result = nirs4all.run(
     verbose=1
 )
 
-print(f"\nNumber of model configurations: {result.num_predictions}")
+print(f"\nPrediction rows: {result.num_predictions}")
 print(f"Best RMSE: {result.best_score:.4f}")
 
 # Show all results
@@ -161,7 +161,7 @@ result_or = nirs4all.run(
     verbose=1
 )
 
-print(f"\nVariants generated: {result_or.num_predictions}")
+print(f"\nPrediction rows: {result_or.num_predictions}")
 print(f"Best RMSE: {result_or.best_score:.4f}")
 
 for pred in result_or.top(5, display_partition="val", display_metrics=['rmse', 'r2']):
@@ -218,7 +218,7 @@ result_comp = nirs4all.run(
     verbose=1
 )
 
-print(f"\nTotal configurations tested: {result_comp.num_predictions}")
+print(f"\nPrediction rows: {result_comp.num_predictions}")
 print(f"Best RMSE: {result_comp.best_score:.4f}")
 
 # Show top 10
@@ -266,7 +266,7 @@ result_combined = nirs4all.run(
     verbose=1
 )
 
-print(f"\nTotal configurations: {result_combined.num_predictions}")
+print(f"\nPrediction rows: {result_combined.num_predictions}")
 print(f"Best RMSE: {result_combined.best_score:.4f}")
 
 # Show top results with preprocessing info
@@ -353,7 +353,7 @@ Common Model Families for NIRS:
 Result Analysis:
     result.top(n)       # Get top n configurations
     result.best_score    # Best RMSE achieved
-    result.num_predictions  # Total configurations tested
+    result.num_predictions  # Number of prediction rows
 
 Next: U02_hyperparameter_tuning.py - Automated hyperparameter search
 """)

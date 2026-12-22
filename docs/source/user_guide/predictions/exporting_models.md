@@ -26,6 +26,7 @@ This writes the final model of the run, with its preprocessing, to a `.n4a` file
 
 If you want to export a model other than the best, pass a `chain_id`:
 
+<!-- docs-test: skip, the reader puts an identifier of the workspace -->
 ```python
 # Export a specific chain by ID
 result.export("specific_model.n4a", chain_id="abc123-def456")
@@ -59,6 +60,7 @@ result.export("model.n4a", format="n4a")          # Explicit
 
 Export the pipeline configuration for re-running with different data:
 
+<!-- docs-test: skip, the reader puts an identifier of the workspace -->
 ```python
 import json
 from pathlib import Path
@@ -76,6 +78,7 @@ Path("config.json").write_text(json.dumps(config))
 
 Write the full run metadata for archival:
 
+<!-- docs-test: skip, the reader puts an identifier of the workspace -->
 ```python
 with WorkspaceStore.open_readonly("workspace") as store:
     detail = store.run_detail("run_id")
@@ -129,7 +132,7 @@ y_pred = model.predict(X_new)
 
 # Works with SHAP
 import shap
-explainer = shap.Explainer(model, X_background)
+explainer = shap.Explainer(model.predict, X_background)
 shap_values = explainer(X_test)
 ```
 
@@ -149,6 +152,7 @@ The archive holds the final model. Models of single cross-validation folds are n
 
 For programmatic exports (e.g., in scripts or the webapp), use the `WorkspaceStore` directly:
 
+<!-- docs-test: skip, the reader puts an identifier of the workspace -->
 ```python
 from pathlib import Path
 

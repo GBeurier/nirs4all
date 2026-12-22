@@ -51,13 +51,13 @@ perturbations to existing spectra.
 from n4m import roles
 
 pipeline = [
-    {"sample_augmentation": roles.GaussianNoise(sigma=0.01)},
+    {"sample_augmentation": {"transformers": [roles.GaussianNoise(sigma=0.01)], "count": 2}},
     ShuffleSplit(n_splits=5),
     {"model": PLSRegression(10)},
 ]
 ```
 
-Each base sample produces one or more augmented copies. The augmented copies
+Each training sample produces `count` augmented copies. The augmented copies
 share the same target value (y) as the original. For mixup, use a catalog
 step with training-only sample scope so the same weight combines both
 spectra and targets. Entries beginning with `augmentation.` are Methods IDs.
@@ -87,6 +87,7 @@ By default, augmentation produces a fixed number of copies per sample
 switch to **balanced mode**, which generates more copies for under-represented
 classes:
 
+<!-- docs-test: classes -->
 ```python
 from n4m import roles
 {"sample_augmentation": {
@@ -110,14 +111,19 @@ concatenating the results.
 {"feature_augmentation": [SNV(), SavitzkyGolay()], "action": "extend"}
 ```
 
-The `action` parameter controls how the new features are combined with
-existing ones:
+The model receives the raw spectra and every view, side by side: with the two
+transforms above and 100 wavelengths, 300 columns. The `action` parameter
+matters when several feature augmentation steps follow each other:
 
-| Action      | Effect                                                 |
-|-------------|--------------------------------------------------------|
-| `"extend"`  | Add new processing chains alongside existing ones      |
-| `"add"`     | Add derived features to the current processing chain   |
-| `"replace"` | Replace the current processing with the new one        |
+| Action            | New views                                        | Earlier views                             |
+|-------------------|--------------------------------------------------|-------------------------------------------|
+| `"add"` (default) | Each transform applied to every active view      | Kept, and transformed by the next steps   |
+| `"extend"`        | Each transform applied to the first view only    | Kept, and transformed by the next steps   |
+| `"replace"`       | Each transform applied to every active view      | Kept in the model input, but no longer changed by the next steps |
+
+No action removes the raw spectra from the model input. To train on the
+transformed spectra only, write the transform as a plain step, or use
+`concat_transform`.
 
 Feature augmentation is useful when you want a model to see both raw spectra
 and derived features (e.g., SNV-corrected, first-derivative) simultaneously,

@@ -53,6 +53,7 @@ Bundles are portable -- copy the `.n4a` file to another machine and predict with
 
 If you are working within a workspace that has a store, you can predict directly from a stored chain without exporting first:
 
+<!-- docs-test: skip, the reader puts an identifier of the workspace -->
 ```python
 import nirs4all
 
@@ -97,22 +98,15 @@ print(f"Expected features: {best.get('n_features')}")
 
 For spectroscopic data, the wavelengths of the new data should align with the training data. If you are using wavelength-aware operators (e.g., `CropTransformer`, `ResampleTransformer`), the wavelength arrays must be compatible.
 
-## Cross-Validation Ensemble Averaging
+## Which Model Predicts
 
-When a model was trained with cross-validation (e.g., 5-fold CV), the chain contains 5 fitted model artifacts -- one per fold. During prediction, nirs4all:
+By default, `run` ends by training the selected pipeline again on all training
+rows. An exported archive holds this final model and its fitted preprocessing. The
+models of the folds only serve to score the pipeline: `predict` does not average
+them.
 
-1. Loads all fold models from the chain
-2. Applies the shared preprocessing steps to `X_new`
-3. Runs `model.predict(X_preprocessed)` for each fold model
-4. Averages the fold predictions element-wise
-
-This ensemble averaging typically improves prediction stability compared to using a single fold's model.
-
-```
-X_new --> Preprocessing (shared) --> fold_0 model --> y_pred_0
-                                 --> fold_1 model --> y_pred_1  --> mean --> y_pred
-                                 --> fold_2 model --> y_pred_2
-```
+With `refit=False` there is no final model, and `result.export` stops with an
+error. {doc}`/user_guide/scoring_and_refit` describes both scores.
 
 ## Preprocessing Replay
 
@@ -134,9 +128,9 @@ If the new data has a different number of features than the training data:
 ```python
 try:
     preds = nirs4all.predict(model="model.n4a", data=X_wrong_shape)
-except ValueError as e:
+except Exception as e:
     print(f"Feature mismatch: {e}")
-    # Fix: ensure X_new has the correct number of columns
+    # The message ends with the expected and the received number of columns
 ```
 
 ### Missing Bundle File
@@ -151,13 +145,13 @@ except FileNotFoundError as e:
 
 ### Corrupt or Incomplete Bundle
 
-If a bundle is missing artifact files:
+If the file is damaged or is not an archive:
 
 ```python
 try:
     preds = nirs4all.predict(model="corrupt.n4a", data=X_new)
-except (KeyError, FileNotFoundError) as e:
-    print(f"Missing artifact: {e}")
+except ValueError as e:
+    print(f"Unreadable archive: {e}")
     # Fix: re-export the model from the workspace
 ```
 

@@ -180,20 +180,19 @@ pipeline = [
 NIRS4ALL automatically loads data from various formats:
 
 ```python
-# From a folder containing CSV files
+# From a folder containing CSV files such as Xcal.csv and Ycal.csv
 result = nirs4all.run(pipeline, dataset="data/wheat/")
 
-# From specific files
-result = nirs4all.run(pipeline, dataset="data/spectra.csv")
+# From arrays
+result = nirs4all.run(pipeline, dataset=(X, y))
 
-# With explicit configuration
+# With explicit files
 from nirs4all.data import DatasetConfigs
-dataset = DatasetConfigs(
-    path="data/wheat/",
-    target_column="protein",
-    wavelength_start=900,
-    wavelength_end=2500
-)
+dataset = DatasetConfigs({
+    "train_x": "data/spectra.csv",
+    "train_y": "data/protein.csv",
+})
+result = nirs4all.run(pipeline, dataset)
 ```
 
 ### 3. Results

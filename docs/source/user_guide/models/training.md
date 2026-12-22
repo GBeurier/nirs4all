@@ -321,8 +321,8 @@ result.top(n=5)                                    # Top 5 by default metric
 result.top(n=5, rank_metric='r2')                  # Top 5 by R²
 result.top(n=5, display_metrics=['rmse', 'r2'])    # Include specific metrics
 
-# Full predictions list
-result.predictions       # PredictionResultsList object
+# All prediction rows
+result.predictions       # Predictions object, see "Filtering Results"
 ```
 
 ### Prediction Entry Structure
@@ -330,11 +330,11 @@ result.predictions       # PredictionResultsList object
 Each prediction entry contains:
 
 ```python
-pred = result.best
+pred = result.top(n=1, display_metrics=['rmse', 'r2'])[0]
 print(pred['model_name'])      # "PLSRegression"
-print(pred['rmse'])            # 0.1234
-print(pred['r2'])              # 0.9876
-print(pred['fold_id'])         # 0
+print(pred['rmse'])            # 0.1234, only with display_metrics
+print(pred['r2'])              # 0.9876, only with display_metrics
+print(pred['fold_id'])         # "0", "1", …, "avg", "w_avg" or "final"
 print(pred['preprocessings'])  # "MinMaxScaler | SNV"
 print(pred['y_true'])          # numpy array
 print(pred['y_pred'])          # numpy array
@@ -343,14 +343,14 @@ print(pred['y_pred'])          # numpy array
 ### Filtering Results
 
 ```python
-# Get predictions for specific model
-pls_preds = [p for p in result.predictions if 'PLS' in p['model_name']]
+# Rows of one model
+pls_preds = result.predictions.filter_predictions(model_name='PLSRegression')
 
-# Get predictions for specific fold
-fold_0 = [p for p in result.predictions if p['fold_id'] == 0]
+# Rows of one fold
+fold_0 = result.predictions.filter_predictions(fold_id='0')
 
-# Get test partition only
-test_preds = [p for p in result.predictions if p['partition'] == 'test']
+# Rows of the test partition
+test_preds = result.predictions.filter_predictions(partition='test')
 ```
 
 ## Regression Models
@@ -486,10 +486,8 @@ result.export("exports/my_model.n4a")
 ### Load and Use
 
 ```python
-from nirs4all.pipeline import load_bundle
-
-bundle = load_bundle("exports/my_model.n4a")
-y_pred = bundle.predict(X_new)
+predictions = nirs4all.predict("exports/my_model.n4a", X_new)
+y_pred = predictions.y_pred
 ```
 
 ## Tips and Best Practices

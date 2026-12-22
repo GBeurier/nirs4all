@@ -100,7 +100,7 @@ result = nirs4all.run(
         ShuffleSplit(n_splits=5, test_size=0.2, random_state=42),
         PLSRegression(n_components=10),
     ],
-    dataset="path/to/data.csv"
+    dataset="path/to/data"
 )
 ```
 
@@ -157,7 +157,7 @@ pipeline = [
 
 | Data Issue | Recommended Preprocessing |
 |------------|---------------------------|
-| Baseline drift | `Detrend`, `BaselineCorrection` |
+| Baseline drift | `roles.Detrend`, `roles.AsLS` |
 | Scatter effects | `SNV`, `MSC` |
 | Noise | `SavitzkyGolay`, `Gaussian` |
 | Scale differences | `StandardScaler`, `MinMaxScaler` |
@@ -280,7 +280,7 @@ Reduce batch size or use a smaller model:
 
 - Enable GPU: Install `tensorflow[and-cuda]` or `torch` with CUDA
 - Reduce epochs for quick tests
-- Use `hyperband` for efficient hyperparameter search
+- Stop poor trials early with `"pruner": "median"` or `"hyperband"`
 
 ---
 
@@ -294,9 +294,9 @@ result = nirs4all.run(pipeline, dataset)
 # Best score
 print(result.best_score)
 
-# All predictions
-for pred in result.predictions:
-    print(pred.get('rmse'))
+# All prediction rows
+for pred in result.predictions.filter_predictions():
+    print(pred['model_name'], pred['fold_id'], pred['partition'], pred['val_score'])
 
 # Top 5 configurations
 for pred in result.top(5):

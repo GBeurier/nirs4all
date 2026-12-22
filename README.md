@@ -184,14 +184,14 @@ with nirs4all.session(verbose=1, save_artifacts=True) as s:
     # Compare models with shared configuration
     pls_result = nirs4all.run(
         pipeline=[MinMaxScaler(), PLSRegression(n_components=10)],
-        dataset="data/wheat.csv",
+        dataset="data/wheat",
         name="PLS",
         session=s
     )
 
     rf_result = nirs4all.run(
         pipeline=[MinMaxScaler(), RandomForestRegressor(n_estimators=100)],
-        dataset="data/wheat.csv",
+        dataset="data/wheat",
         name="RandomForest",
         session=s
     )
@@ -220,21 +220,16 @@ shap.summary_plot(shap_values)
 
 ---
 
-## Public API (v0.9.0+)
+## Public API
 
-The following entry points and result objects are **stable contracts** — their signatures and return types are guaranteed within the 0.9.x series:
-
-```python
-import nirs4all
-
-result = nirs4all.run(pipeline=[...], dataset="path/to/data", verbose=1)
-preds  = nirs4all.predict("model.n4a", new_data)
-expl   = nirs4all.explain("model.n4a", data)
-result = nirs4all.retrain("model.n4a", new_data, mode="transfer")
-sess   = nirs4all.session(...)
-sess   = nirs4all.load_session(path)
-ds     = nirs4all.generate(n_samples=500, complexity="realistic")
-```
+| Call | Purpose |
+|------|---------|
+| `nirs4all.run(pipeline, dataset, verbose=1)` | Train, cross-validate and select |
+| `nirs4all.predict("model.n4a", X_new)` | Predict with an exported model |
+| `nirs4all.explain("model.n4a", X_new)` | Compute SHAP values |
+| `nirs4all.retrain("model.n4a", dataset, mode="transfer")` | Fit a saved pipeline on new samples and targets |
+| `nirs4all.session(...)`, `nirs4all.load_session(path)` | Share options between runs, or reopen a saved session |
+| `nirs4all.generate(n_samples=500, complexity="realistic")` | Create synthetic spectra |
 
 **Result objects**: `RunResult`, `PredictResult`, `ExplainResult` — expose `best_score`, `best_rmse`, `best_r2`, `best_accuracy`, `top(n)`, `export()`, `filter(**kwargs)`, `get_datasets()`, `get_models()`.
 
@@ -245,7 +240,7 @@ ds     = nirs4all.generate(n_samples=500, complexity="realistic")
 NIRS4ALL uses a declarative syntax for defining pipelines:
 
 ```python
-from n4m.roles import FirstDerivative
+from nirs4all.operators.models.pytorch.nicon import nicon  # needs torch
 from nirs4all.operators.transforms import SNV, SavitzkyGolay
 
 pipeline = [
@@ -275,13 +270,18 @@ pipeline = [
 
 ### Advanced Features
 
+Each block below is one step, or a few consecutive steps, of a pipeline.
+
 ```python
-# Feature augmentation - generate preprocessing combinations
+from n4m.roles import FirstDerivative, MSC
+from nirs4all.operators.transforms import SNV, SavitzkyGolay
+
+# Feature augmentation: try 3 random pairs of views
 {
     "feature_augmentation": {
-        "_or_": [SNV, FirstDerivative, SavitzkyGolay],
-        "size": [1, (1, 2)],
-        "count": 5
+        "_or_": [SNV, FirstDerivative, SavitzkyGolay, MSC],
+        "pick": 2,
+        "count": 3
     }
 }
 
@@ -294,16 +294,17 @@ pipeline = [
     }
 }
 
-# Branching for parallel preprocessing paths
-{
-    "branch": [
-        [SNV(), PLSRegression(n_components=10)],
-        [MSC(), RandomForestRegressor()]
-    ]
-}
-
-# Merge branch outputs (stacking)
-{"merge": "predictions"}
+# Stacking: two branches, then a model fitted on their out-of-fold predictions
+[
+    {
+        "branch": [
+            [SNV(), PLSRegression(n_components=10)],
+            [MSC(), RandomForestRegressor()]
+        ]
+    },
+    {"merge": "predictions"},
+    {"model": Ridge()}
+]
 ```
 
 ---
@@ -315,52 +316,55 @@ pipeline = [
 | Transform | Description |
 |-----------|-------------|
 | `SNV` / `StandardNormalVariate` | Standard Normal Variate normalization |
-| `RNV` / `RobustStandardNormalVariate` | Robust Normal Variate (outlier-resistant) |
-| `MSC` / `MultiplicativeScatterCorrection` | Multiplicative Scatter Correction |
-| `SavitzkyGolay` | Smoothing and derivative computation |
-| `n4m.roles.FirstDerivative` / `n4m.roles.SecondDerivative` | Spectral derivatives |
-| `n4m.roles.NorrisWilliams` | Gap derivative with segment smoothing |
-| `WaveletDenoise` | Multi-level wavelet denoising with thresholding |
-| `OSC` | Orthogonal Signal Correction (DOSC) |
-| `EPO` | External Parameter Orthogonalization |
-| `Detrend` | Remove linear/polynomial trends |
-| `n4m.roles.Gaussian` | Gaussian smoothing |
-| `n4m.roles.Haar` | Haar approximation and detail coefficients |
+| `roles.RNV` | Robust normal variate, less sensitive to outliers |
+| `roles.MSC` | Multiplicative scatter correction |
+| `SavitzkyGolay` | Smoothing and derivatives |
+| `roles.FirstDerivative` / `roles.SecondDerivative` | Spectral derivatives |
+| `roles.NorrisWilliams` | Gap derivative with segment smoothing |
+| `roles.WaveletDenoise` | Wavelet denoising |
+| `roles.OSC` | Orthogonal signal correction |
+| `roles.EPO` | External parameter orthogonalization |
+| `roles.Detrend` | Remove a linear or polynomial trend |
+| `roles.Gaussian` | Gaussian smoothing |
+| `roles.Haar` | Haar approximation and detail coefficients |
+
+Import `SNV` and `SavitzkyGolay` from `nirs4all.operators.transforms`, and the names
+that start with `roles.` with `from n4m import roles`.
 
 ### Signal Processing
 
 | Transform | Description |
 |-----------|-------------|
-| `n4m.roles.BaselineCenter` | Subtract training column means |
-| `n4m.roles.AsLS` / `n4m.roles.AirPLS` | Estimate and remove a spectral baseline |
-| `n4m.roles.ToAbsorbance` | Convert R to A using Beer-Lambert |
-| `ToAbsorbance` / `n4m.roles.FromAbsorbance` | Signal type conversion |
-| `n4m.roles.KubelkaMunk` | Kubelka-Munk transform |
-| `Resampler` | Wavelength interpolation |
-| `CARS` / `MCUVE` | Feature selection methods |
+| `roles.BaselineCenter` | Subtract training column means |
+| `roles.AsLS` / `roles.AirPLS` | Estimate and remove a spectral baseline |
+| `roles.ToAbsorbance` / `roles.FromAbsorbance` | Convert reflectance to absorbance and back |
+| `roles.KubelkaMunk` | Kubelka-Munk transform |
+| `roles.Resampler` | Interpolate to other wavelengths |
+| `roles.CARS` / `roles.UVE` | Wavelength selection |
 
 ### Built-in NIRS Models
 
 | Model | Description |
 |-------|-------------|
 | `AOMPLSRegressor` / `AOMPLSClassifier` | Adaptive Operator-Mixture PLS — auto-selects best preprocessing |
-| `POPPLSRegressor` / `POPPLSClassifier` | Per-Operator-Per-component PLS via PRESS |
-| `PLSDA` | PLS Discriminant Analysis |
-| `OPLS` / `OPLSDA` | Orthogonal PLS |
-| `MBPLS` | Multi-Block PLS |
-| `DiPLS` | Dynamic PLS with time-lagged variables |
-| `IKPLS` | Improved Kernel PLS |
+| `POPPLSRegressor` / `POPPLSClassifier` | Per-Operator-Per-component PLS |
 | `FCKPLS` | Fractional Convolution Kernel PLS |
+| `roles.PLSDA` / `roles.OPLSDA` | PLS and orthogonal PLS discriminant analysis |
+| `roles.OPLS` | Orthogonal PLS |
+| `roles.MBPLS` | Multi-block PLS |
+| `roles.RobustPLS` | PLS that gives less weight to outliers |
+
+The names without `roles.` come from `nirs4all.operators.models`.
 
 ### Splitting Methods
 
 | Splitter | Description |
 |----------|-------------|
-| `KennardStoneSplitter` | Kennard-Stone algorithm |
-| `SPXYSplitter` | Sample set Partitioning based on X and Y |
-| `SPXYFold` / `SPXYGFold` | SPXY-based K-Fold cross-validation (with group support) |
-| `KMeansSplitter` | K-means clustering based split |
-| `KBinsStratifiedSplitter` | Binned stratification for continuous targets |
+| `roles.KennardStone` | Kennard-Stone algorithm |
+| `roles.SPXY` | Kennard-Stone on X and y together |
+| `roles.SPXYFold` / `roles.SPXYGroupFold` | SPXY-based K-fold cross-validation, without or with groups |
+| `roles.KMeans` | K-means clustering based split |
+| `roles.KBinsStratified` | Stratification by bins of a continuous target |
 
 See [Preprocessing Guide](docs/source/user_guide/preprocessing/) for complete reference.
 
@@ -401,10 +405,10 @@ cd examples
 
 | Section | Description |
 |---------|-------------|
-| [**User Guide**](docs/user_guide/) | Preprocessing, API migration, augmentation |
-| [**API Reference**](docs/api/) | Module-level API, sklearn integration, data handling |
-| [**Specifications**](docs/specifications/) | Pipeline syntax, config format, metrics |
-| [**Explanations**](docs/explanations/) | SHAP, resampling, SNV theory |
+| [**User Guide**](docs/source/user_guide/) | Data, preprocessing, pipelines, models, deployment |
+| [**API Reference**](docs/source/api/) | Module-level API, sklearn integration, data handling |
+| [**Reference**](docs/source/reference/) | Pipeline syntax, operators, configuration, metrics |
+| [**Concepts**](docs/source/concepts/) | How pipelines, folds and results work |
 
 Common user and developer guide: [documentation](https://GBeurier.github.io/nirs4all/).
 The previous Python guides and detailed references are under [Legacy — Python](https://GBeurier.github.io/nirs4all/legacy/index.html).
