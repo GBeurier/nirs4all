@@ -18,6 +18,7 @@ references for shared behaviour. Use `--collect-only` to inspect a selection.
 | [owner.txt](suites/owner.txt) | References for numerical kernels, loading, data contracts and execution semantics owned upstream |
 | [legacy.txt](suites/legacy.txt) | Historical engine, storage and transition checks retained during the migration |
 | [duplicate.txt](suites/duplicate.txt) | Possible overlaps retained for comparison until the surviving test covers the same behaviour |
+| [historical-reference.txt](suites/historical-reference.txt) | Exact IDs for the 1.10.0 runner smoke and baseline checks and the retired SQL storage contracts |
 
 These categories describe the main purpose of each test. A shared reference
 may still depend on Python or the historical runner. Run the corresponding
@@ -37,16 +38,21 @@ and compare fit scope before scores. Document any scientifically necessary
 difference with an independent reference. A successful refusal test only
 establishes the refusal.
 
-The [pipeline oracle](integration/parity/README.md) includes five checks
-per historical recipe. Run the following modules for construction, legacy
-execution, frozen results, admission and differential checks.
+Run the [pipeline comparisons](integration/parity/README.md) in the current
+checkout. They exercise construction and native execution against detached
+observations, including documented scientific differences.
 
 ```sh
 python -m pytest tests/integration/parity/test_parity_compiles.py \
-    tests/integration/parity/test_parity_smoke.py \
-    tests/integration/parity/test_parity_baseline.py \
     tests/integration/parity/test_conformance_dual_engine.py
 ```
+
+To verify historical behaviour, pass the **absolute path** of the
+`historical-reference.txt` manifest to `python -m pytest @/absolute/path/to/historical-reference.txt`
+from a clean 1.10.0 checkout with the matching installed SDK. These tests
+call the former engine or SQL store directly. Their results must stay
+separate from candidate outcomes. The manifest assigns ownership only.
+It removes no tests from full collection or execution.
 
 ## Add a test
 
@@ -57,7 +63,9 @@ Name modules `test_*.py`, classes `Test*` and functions `test_*`.
 
 Add the file to one selector. If a file spans responsibilities, use
 `path::Class`, `path::function` or a parametrized node ID on its own line.
-A file selector already includes every test in that file. Check the
+A file selector already includes every test in that file. The historical
+manifest accepts exact node IDs only, so new tests cannot be assigned
+there implicitly by a file or class selector. Check the
 selections against full collection in the same environment. Optional
 dependencies can change which tests pytest discovers. The fast CI job runs
 this collection-only check after installing the declared CPU cohort.

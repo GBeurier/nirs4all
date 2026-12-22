@@ -1,27 +1,22 @@
 # nirs4all parity oracle
 
-This directory holds the **frozen pipeline contract** that the legacy
-`PipelineRunner` / `SpectroDataset` backend implements today, and that the
-future `dag-ml` + `dag-ml-data` backend must reproduce without regression.
+This suite checks public Python pipeline behaviour against reproducible
+observations from SDK 1.10.0. The installed SDK executes the recipe with
+DAG-ML. The comparisons use the [frozen measurements](fixtures/historical_dual_observations.json)
+and the [documented compatibility policy](../../../docs/compatibility.md).
 
-Every case here is a real-world pipeline shape (branches, merges, multi-source,
-aggregation, repetition, tags/exclude, augmentation, generators, refit/predict)
-expressed in the public nirs4all 0.9.x DSL. Each case is registered with the
-keywords it exercises so the parity runner can prove coverage of every
-load-bearing public feature.
+## What a comparison establishes
 
-## Why it exists
+Each case identifies its dataset, authored pipeline and numerical tolerances.
+`_historical_dual.py` checks the recipe digest before comparing the selected
+variant, scalar results, and predictions joined by sample ID. Where the old
+algorithm violated fit scope or used a different aggregation, an independent
+reference checks the current result. The historical observation remains
+available as evidence. Never regenerate an expected result from the candidate.
 
-The integration roadmap (`/home/delete/.claude/plans/use-4-agents-et-immutable-axolotl.md`)
-makes a thin vertical slice + a gold-standard parity suite the gate before any
-backend cutover. This directory is the seed of that suite. Each case must:
-
-- run today on the legacy backend (or carry an explicit `skip_reason`);
-- have a stable name, stable keywords, and a stable expected shape;
-- exercise public nirs4all API only — never internal symbols.
-
-Once the dag-ml bridge lands, the bridge runs every case here through both
-backends and compares results within the tolerance declared in ADR-01.
+The historical runner smoke and baseline tests require the original SDK.
+See the [suite guide](../../README.md) for the frozen reference and the
+separate roles of shared, host-specific and upstream owner tests.
 
 ## Layout
 
@@ -41,12 +36,14 @@ tests/integration/parity/
 ├── cases_refit_predict.py   ← refit → predict → retrain → session → .n4a round-trip
 ├── conftest.py              ← pytest fixtures (auto-loads all cases)
 ├── test_parity_compiles.py  ← fast: every case constructs PipelineConfigs cleanly
-└── test_parity_smoke.py     ← slow: every case actually runs and returns predictions
+├── test_parity_smoke.py     ← frozen runner reference
+├── _historical_dual.py      ← detached reference checks
+└── test_conformance_dual_engine.py  ← public DAG execution and admission
 ```
 
 ## Coverage matrix
 
-`test_parity_compiles.py` asserts that every canonical CLAUDE.md DSL
+`test_parity_compiles.py` asserts that every canonical DSL
 keyword has at least one parity case — uncovered keywords go through an
 explicit `intentionally_uncovered` allowlist with a written justification
 (currently: `auto_transfer_preproc`, `fill_value`, `na_policy` —
@@ -139,17 +136,17 @@ pytest disposition:
 ## Running
 
 ```bash
-# Fast: only check every case compiles to a PipelineConfigs
-pytest tests/integration/parity/test_parity_compiles.py -v
+# Check construction of every registered pipeline
+python -m pytest tests/integration/parity/test_parity_compiles.py -v
 
-# Slow: run every case end-to-end on the legacy backend
-pytest tests/integration/parity/test_parity_smoke.py -v
+# Compare the live DAG-ML path with frozen observations
+python -m pytest tests/integration/parity/test_conformance_dual_engine.py -v
 
 # Subset by tag (registered on each case)
-pytest tests/integration/parity/ -v -k "branches or multi_source"
+python -m pytest tests/integration/parity/test_conformance_dual_engine.py -v -k "branches or multi_source"
 
 # Single case by name
-pytest tests/integration/parity/ -v -k "branch_separation_by_source"
+python -m pytest tests/integration/parity/test_conformance_dual_engine.py -v -k "baseline_snv_plsr_shuffle"
 ```
 
 ## Adding a case
@@ -157,16 +154,12 @@ pytest tests/integration/parity/ -v -k "branch_separation_by_source"
 1. Pick (or create) the `cases_*.py` file that fits the keyword family.
 2. Write a `pipeline_factory()` returning a fresh pipeline list (factories
    exist because some operators are mutable and must not be shared across cases).
-3. Register via `@register` decorator with: name, description, keywords,
-   dataset_key, task, expected_min_predictions (lower bound), tags.
-4. If the case can't run yet on the legacy backend, set `skip_reason` to the
-   GitHub issue or ADR explaining why.
-5. `ruff check .` and `mypy nirs4all/` must stay green; the docstring rule
-   (lead with invariant + failure mode + example) applies to every helper.
-
-## Promotion to the dag-ml bridge
-
-The bridge under construction (workstream E in the roadmap) reads this exact
-registry. Cases here are the source of truth for the keywords the bridge
-must translate. **Do not delete a case to make the bridge easier** — open an
-ADR (managed-debt policy, ADR-14) instead.
+3. Use `@register` with the name, description, keywords, dataset key, task,
+   expected minimum prediction count and tags.
+4. For historical comparisons, record the original SDK version, logical
+   sample IDs, reference observations and declared tolerance. For a new
+   portable behaviour, add a scenario to the
+   [Core catalogue](https://github.com/GBeurier/nirs4all-core/tree/main/tests/parity)
+   and exercise the public API from each applicable SDK.
+5. Add the test to the appropriate [responsibility suite](../../suites/).
+   Run Ruff and mypy and verify the collection is disjoint.
