@@ -86,6 +86,7 @@ equal.
 
 When a row is validated several times, for example with repeated or shuffled
 splits, its predictions are averaged first. For classes, the folds vote.
+A row that is never validated has no out-of-fold prediction and is not in the score.
 <!-- SRC/aggregation.rs cross_fold_reduction_concats_disjoint_and_averages_shared; SRC/oof.rs producer_oof_coverage_resampled_allows_multiply_validated_sample; SRC/metrics.rs reduce_classification_folds -->
 
 In a stack, the second-level model needs an OOF prediction for every training row.
@@ -98,10 +99,12 @@ The result tables contain these rows:
 | --- | --- |
 | `0`, `1`, ... | One fold model. |
 | `avg` in validation | The assembled OOF predictions. Its score chooses the winner. |
+| `avg` in training | The mean of all fold models on the training rows. Most of these models were fitted on the row, so this is not a validation score. |
 | `avg` in test | The mean of the fold models on the test rows. |
 | `w_avg` in test | The same mean, weighted by the validation score of each fold model. For an error such as RMSE, the weight is one divided by the error. |
 | `final` | The refitted model, which is the one you export. |
 
+<!-- avg in training: probe of nirs4all.run, KFold(4) and Ridge on 40 rows, against the mean of four direct scikit-learn fits: 3e-7 -->
 <!-- avg and w_avg on test: SRC/metrics.rs cross_fold_test_reports, validation_score_weights -->
 
 ## How the winner is chosen
@@ -142,6 +145,11 @@ choose it. Report the test score, or use nested cross-validation.
 The refit fits every step of the winning pipeline again on all training rows, with
 the winning parameters. With a declared validation holdout, it uses the training
 rows only, and the holdout rows stay out.
+
+A splitter that makes one single split, such as Kennard-Stone, depends on the function.
+With `nirs4all.run` in Python, the refit uses all training rows. With `run_pipeline` in
+Core and its equivalents, the reserved rows stay out of the refit too.
+<!-- probe, 40 rows, test_size 0.25: nirs4all.run with ShuffleSplit(1) or Kennard-Stone fits 30 then 40 rows; nirs4all_core.run_pipeline with splitters.kennard_stone fits 30 then 30 -->
 <!-- SRC/runtime/tests/nested_stacking.rs holdout_refit_readers_keep_holdout_rows_out_of_every_refit_fit; nirs4all/docs/source/user_guide/data/loading_data.md "Declare a Validation Holdout" -->
 
 With `refit=False`, or with its equivalent in the other languages, there is no

@@ -4,8 +4,6 @@ The same analysis must give the same result in Python, R, MATLAB/Octave and
 JavaScript. This page explains which test proves what, where a new test goes, and
 how to read a result.
 
-Some parts exist today. Others are planned. Each section says which.
-
 ## The idea in four rules
 
 1. **The owner of an algorithm proves the algorithm.** Methods compares its models
@@ -20,86 +18,82 @@ Some parts exist today. Others are planned. Each section says which.
 
 ## Who proves what
 
-| What is tested | Where | Status |
-| --- | --- | --- |
-| Numerical results of an algorithm | [Methods](https://github.com/GBeurier/nirs4all-methods/tree/main/parity) | Exists |
-| Folds, out-of-fold predictions, selection, refit, leakage refusals | [DAG-ML](https://github.com/GBeurier/dag-ml) | Exists |
-| Sample identity and alignment | [DAG-ML-Data](https://github.com/GBeurier/dag-ml-data) | Exists |
-| File reading, dataset assembly | Formats and IO | Exists |
-| Complete workflows in several languages | Core, [`tests/parity/workflows`](https://github.com/GBeurier/nirs4all-core/tree/main/tests/parity/workflows) | Exists, one program per example |
-| The same workflows as shared data, with one judge for all languages | Core | Planned |
-| A node gives the same result alone, in a pipeline and from its archive | Each SDK, from one shared list of nodes | In preparation |
-| Controllers of other libraries (scikit-learn, PyTorch, mlr3) | The SDK of that language | Exists |
-| What a binding adds: memory, integer sizes, missing values, error messages | Each binding | Exists |
-| Packaging, versions, links | Each repository | Exists |
+| What is tested | Where |
+| --- | --- |
+| Numerical results of an algorithm | [Methods](https://github.com/GBeurier/nirs4all-methods/tree/main/parity) |
+| Folds, out-of-fold predictions, selection, refit, leakage refusals | [DAG-ML](https://github.com/GBeurier/dag-ml) |
+| Sample identity and alignment | [DAG-ML-Data](https://github.com/GBeurier/dag-ml-data) |
+| File reading, dataset assembly | Formats and IO |
+| The same scenario in Python, R, Octave and Node.js, with one judge | Core, [`conformance/scenarios`](https://github.com/GBeurier/nirs4all-core/blob/main/conformance/README.md) |
+| A node gives the same result alone, in a pipeline and from its archive | Each SDK, from the list in Core, [`conformance/batteries`](https://github.com/GBeurier/nirs4all-core/blob/main/conformance/batteries/README.md) |
+| Archives and projects exchanged between languages | Core, [`tests/parity/workflows`](https://github.com/GBeurier/nirs4all-core/tree/main/tests/parity/workflows) |
+| Controllers of other libraries (scikit-learn, PyTorch, mlr3) | The SDK of that language |
+| What a binding adds: memory, integer sizes, missing values, error messages | Each binding |
+| Packaging, versions, links | Each repository |
 
-## Run the shared workflows (exists)
+The scenarios and node lists are new. Their GitHub workflow has not run yet: it needs
+Methods 1.10.1, DAG-ML 0.13 and IO 0.8, which are not released. Until then, they run on
+a local computer. MATLAB itself, other systems than Linux, and speed are not tested by
+the scenarios.
 
-From the root of this repository, list the examples and their checks:
+## Shared scenarios
 
-```sh
-python tests/parity/workflows/qualify.py --list-examples
-python tests/parity/workflows/qualify.py --list-examples r
-```
+A scenario is one data file. It contains a small dataset, a recipe with Methods
+identifiers, the operations to run, and the expected result or refusal. It contains no
+code of any language.
 
-Each line gives the language, the example, the operation, the case and the expected
-result. If a language is absent from an example, nothing is claimed for it.
-
-Then run one example:
-
-```sh
-python tests/parity/workflows/qualify.py --example portable_selection --client r
-```
-
-`portable_selection` can run for one language. The other examples run all their
-languages together. The
-[workflow README](https://github.com/GBeurier/nirs4all-core/blob/main/tests/parity/workflows/README.md)
-lists the programs to install first.
-
-## Shared scenarios (planned)
-
-A scenario will replace the program of each example by one data file. The format
-below is a draft and can change. The files, the judge and their commands are not in
-this repository yet.
-
-A scenario contains:
-
-- a dataset with sample names, targets, folds and test rows;
-- new rows to predict;
-- the recipe, written with Methods identifiers and without code of any language;
-- the operations: fit, export, load, predict;
-- what is expected: a result, or a refusal with its message.
-
-Each SDK has one small program that reads a scenario, calls its public functions and
-writes down what they returned. It does not judge. One verifier in Core does it for
-every language. It checks:
+Each SDK has one small program, the launcher. It reads the scenario, calls the public
+functions and writes what they returned. It does not judge. One verifier, `n4t-verify`,
+judges every language. It checks:
 
 - which rows each fit used, and that no test row was fitted;
-- that every training row has its out-of-fold prediction;
+- the out-of-fold prediction of each training row;
 - the scores, the ranking and the winner;
 - the predictions of the reloaded archive, by sample name;
 - that all languages gave the same values.
+
+### Run them
+
+Install the SDKs, then give the paths of the native programs in `NIRS4ALL_CORE_CLI`,
+`NIRS4ALL_DAGML_CLI` and `N4M_LIBRARY_PATH`. From the root of this repository:
+
+```sh
+conformance/run_all.sh results
+```
+
+To run fewer cases, set the languages and the scenario names:
+
+```sh
+HOSTS="python r" SCENARIOS='native.stack.*' conformance/run_all.sh results
+```
+
+For one language, run `tests/conformance/run.sh results` in the `nirs4all` or
+`nirs4all-r` repository. The [conformance guide](https://github.com/GBeurier/nirs4all-core/blob/main/conformance/README.md)
+gives the commands for Octave and Node.js, and every variable.
 
 ### Add a scenario
 
 1. Check that the behaviour belongs to all languages. If it needs a scikit-learn or
    an R model, write a test in that SDK instead.
 2. Choose the smallest dataset that can fail. Include traps: sample names that are not
-   sorted, test rows with extreme values, a new row that repeats a training name.
-3. Compute the expected values without the code you test. For folds, call the Methods
-   steps on each fold yourself. Write how you computed them.
-4. Check that the scenario fails when it should. Fit one validation row, swap two
-   sample names, or change one parameter: each change must be detected.
-5. If a language cannot run it, declare the exact refusal and its reason.
+   sorted, test rows on another scale, a new row that repeats a training name.
+3. Compute the expected values without the code you test, in a program of
+   `conformance/tools`. Record how you computed them.
+4. Write the YAML file in `conformance/scenarios`. Start from
+   `native.ridge.candidates.yaml`.
+5. Run it with `SCENARIOS=<id> conformance/run_all.sh results`.
+6. If a language cannot run it, declare the exact message and the reason.
+7. If you add a new check, show that it can fail: add a case to
+   `conformance/tools/negative_controls.py`.
 
-Until the scenarios are here, add a workflow example with the same content to
-`tests/parity/workflows` and register its checks in `qualify.py`.
+The [conformance guide](https://github.com/GBeurier/nirs4all-core/blob/main/conformance/README.md)
+describes every field of the file, and how to write a launcher.
 
-## Node declarations (in preparation)
+## Node declarations
 
 A node is one step of a pipeline: a preprocessing, a splitter, a model. For every node
-of Methods, a shared list gives its identifier, its role, its inputs, its parameters
-with their defaults, and one or more cases with small data.
+of Methods, `conformance/batteries/nodes.v0.json` gives its identifier, its role, its
+inputs, its parameters with their defaults, and one or more cases with small data.
 
 Each SDK reads the list and runs each case in three ways:
 
@@ -113,17 +107,36 @@ tolerance and its cause.
 
 To add a node:
 
-1. Add the method to Methods, with its catalogue entry and its reference tests. The
-   shared list is generated from this catalogue, so do not edit the list by hand.
-2. If a parameter has no default, give a value for the test.
-3. If the default values return the input unchanged, add a case with values that do
-   something.
-4. Run the battery of each SDK. If an SDK cannot run the node, declare it with the
-   exact message and one of two kinds: `scope`, the SDK does not offer it, or `defect`,
-   it should work. A declared refusal is still executed: when the node starts to work,
-   the test fails until the declaration is removed.
+1. Add the method to Methods, with its catalogue entry and its reference tests.
+2. Run `python conformance/batteries/generate_nodes.py --write`. It reads the compiled Methods
+   catalogue. Do not edit `nodes.v0.json` by hand.
+3. If a parameter has no default, or if the default values return the input unchanged,
+   add test values in that program.
+4. Update the copies of the list in `nirs4all` and `nirs4all-r`.
+5. Run the battery of each SDK. If an SDK cannot run the node, declare it in
+   `conformance/batteries/hosts/<language>.json` with the exact message and one of two
+   kinds: `scope`, the SDK does not offer it, or `defect`, it should work. A declared
+   refusal is still executed: when the node starts to work, the test fails until the
+   declaration is removed.
 
-## Controllers of other libraries (exists)
+The [battery guide](https://github.com/GBeurier/nirs4all-core/blob/main/conformance/batteries/README.md) describes
+the format and the rules of the comparison.
+
+## Workflow examples
+
+The older workflow examples also test the exchange of archives and projects between
+languages. List them and their checks:
+
+```sh
+python tests/parity/workflows/qualify.py --list-examples
+python tests/parity/workflows/qualify.py --list-examples r
+```
+
+If a language is absent from an example, nothing is claimed for it. The
+[workflow README](https://github.com/GBeurier/nirs4all-core/blob/main/tests/parity/workflows/README.md)
+lists the programs to install first and the commands to run an example.
+
+## Controllers of other libraries
 
 A controller connects a library of one language to DAG-ML. Its test belongs to the SDK
 of that language. The library itself is the reference:
@@ -145,11 +158,13 @@ has a complete example. R controller tests are in
 | --- | --- | --- |
 | `pass` | Every expected check was run and agrees. | Nothing. |
 | `fail` | A value, a row, a refusal or a message is not the expected one. | Read the first check that failed, below. |
-| `pending` | A known gap. The scenario describes what should work. | It is never counted as a pass. When the gap closes, it fails until its declaration is updated. |
-| Skipped or absent | The test did not run. | It proves nothing. Install the missing program or say that it was not run. |
+| `pending` | A known gap showed its declared message. | It is never counted as a pass. When the gap closes, it fails until its declaration is updated. |
+| `SKIP`, skipped or absent | The test did not run. | It proves nothing. Install the missing program or say that it was not run. |
 
-The verdicts `pass`, `fail` and `pending` belong to the planned verifier. The rule on
-skipped tests applies to every test today.
+A scenario writes its results in `results/<scenario>/`: the plan, one observation and
+one verdict per language, and `compare.json` for the difference between languages. If
+the scenarios are not found, `run.sh` prints `SKIP` and ends without an error. Read the
+output, not only the exit code.
 
 When a test fails, read the checks in this order. The first wrong one is usually the
 cause of the others.
