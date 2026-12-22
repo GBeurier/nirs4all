@@ -86,7 +86,8 @@ def test_native_prediction_filters_page_and_reopen_exact_fold_arrays(published):
         with WorkspaceStore.open_readonly(path) as store:
             rows = store.query_predictions(**filters).to_dicts()
             assert {row["prediction_id"] for row in rows} == expected_ids
-            timestamp = [datetime.fromisoformat(row["created_at"]) for row in rows]
+            timestamp = [row["created_at"] for row in rows]
+            assert all(isinstance(stamp, datetime) for stamp in timestamp)
             assert timestamp == sorted(timestamp, reverse=True)
             assert [
                 store.query_predictions(**filters, limit=1, offset=offset)["prediction_id"].item()

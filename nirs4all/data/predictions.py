@@ -10,6 +10,7 @@ import contextlib
 import json
 import warnings
 from collections.abc import Sequence
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, cast
@@ -27,12 +28,24 @@ from ._predictions.target_codec import decode_target_array
 
 if TYPE_CHECKING:
     from nirs4all.api.result import PredictResult
+    from nirs4all.workspace.store import WorkspaceStore
 
 logger = get_logger(__name__)
 
-__all__ = ["Predictions", "PredictionResult", "PredictionResultsList"]
+__all__ = ["MergeReport", "Predictions", "PredictionResult", "PredictionResultsList"]
 
 _PREDICTION_ARRAY_KEYS = {"y_true", "y_pred", "y_proba", "X", "spectra"}
+
+@dataclass
+class MergeReport:
+    """Report returned by :meth:`Predictions.merge_stores`."""
+
+    total_sources: int = 0
+    predictions_merged: int = 0
+    conflicts_resolved: int = 0
+    datasets_merged: list[str] = field(default_factory=list)
+    errors: list[str] = field(default_factory=list)
+
 
 # ---------------------------------------------------------------------------
 # Internal helpers
@@ -175,6 +188,8 @@ class Predictions:
         db_path: Optional native Core project directory or standalone Parquet file.
         dataset_name: Optional dataset filter for a workspace read.
         load_arrays: Include point arrays when opening a workspace.
+        store: Open :class:`WorkspaceStore` for :meth:`query`, :meth:`store_stats`,
+            :meth:`remove_run` and :meth:`remove_dataset`. Its rows are not loaded.
 
     Examples:
         >>> rows = Predictions()
@@ -188,7 +203,10 @@ class Predictions:
         *,
         dataset_name: str | None = None,
         load_arrays: bool = True,
+        store: WorkspaceStore | None = None,
     ) -> None:
+        self._store = store
+        self._workspace_path: Path | None = None
         # In-memory buffer for predictions accumulated during a pipeline run.
         self._buffer: list[dict[str, Any]] = []
         # Dataset repetition column for by_repetition=True resolution
@@ -218,8 +236,11 @@ class Predictions:
         else:
             from nirs4all.workspace.store import WorkspaceStore
 
+            if path.suffix in (".sqlite", ".duckdb"):  # The database file inside a workspace.
+                path = path.parent
             with WorkspaceStore.open_readonly(path) as store:
                 store.load_predictions(self, dataset_name, load_arrays)
+            self._workspace_path = path
 
     def _load_portable_parquet(self, path: Path) -> None:
         """Load a standalone .parquet file into the in-memory buffer."""
@@ -1562,6 +1583,105 @@ class Predictions:
             self._dataset_aggregate_method = other._dataset_aggregate_method
         if not self._dataset_aggregate_exclude_outliers and other._dataset_aggregate_exclude_outliers:
             self._dataset_aggregate_exclude_outliers = other._dataset_aggregate_exclude_outliers
+
+    # =========================================================================
+    # WORKSPACE MAINTENANCE
+    # =========================================================================
+
+    def _require_store(self) -> WorkspaceStore:
+        if self._store is None:
+            raise RuntimeError("This operation requires a workspace store (not available in portable/in-memory mode).")
+        return self._store
+
+    @classmethod
+    def merge_stores(
+        cls,
+        sources: list[str | Path],
+        target: str | Path,
+        *,
+        on_conflict: str = "keep_best",
+        datasets: list[str] | None = None,
+    ) -> MergeReport:
+        """Merge the runs of several workspaces into a target.
+
+        Each run is copied complete, with its scores, arrays and final model.
+        Two rows are in conflict when they have the same dataset, model, fold,
+        partition, metric and pipeline specification. The row that loses is
+        removed from the lists of the target.
+
+        Args:
+            sources: Existing workspaces to read. Unavailable sources are reported in the merge errors.
+            target: Target workspace directory (created if needed).
+            on_conflict: Conflict resolution strategy:
+
+                - ``"keep_best"``: keep the prediction with the best
+                  ``val_score`` (lowest for error metrics).
+                - ``"keep_existing"``: keep the target's prediction.
+                - ``"overwrite"``: always overwrite with the source.
+            datasets: If given, only merge predictions for these datasets.
+
+        Returns:
+            A :class:`MergeReport` summarising the operation.
+        """
+        from nirs4all.workspace._merge import merge_stores
+
+        return merge_stores(sources, target, on_conflict=on_conflict, datasets=datasets)
+
+    def remove_dataset(self, dataset_name: str, *, dry_run: bool = False) -> dict[str, Any]:
+        """Remove all predictions of a dataset from the workspace. The runs stay in the history.
+
+        Args:
+            dataset_name: Dataset to remove.
+            dry_run: If ``True``, report counts without removing.
+
+        Returns:
+            ``{predictions_removed, parquet_deleted}``. Core keeps the files of
+            published runs, so ``parquet_deleted`` says that the arrays can no
+            longer be read, not that the disk space is free.
+        """
+        store = self._require_store()
+        removed = len(store._dataset_prediction_ids(dataset_name)) if dry_run else store.delete_dataset_predictions(dataset_name)
+        return {"predictions_removed": removed, "parquet_deleted": removed > 0}
+
+    def remove_run(self, run_id: str, *, dry_run: bool = False) -> dict[str, int]:
+        """Remove a run and all its descendants.
+
+        Args:
+            run_id: Run to delete.
+            dry_run: If ``True``, count its predictions without deleting.
+
+        Returns:
+            ``{rows_removed}``
+        """
+        store = self._require_store()
+        return {"rows_removed": store.query_predictions(run_id=run_id).height if dry_run else store.delete_run(run_id)}
+
+    def store_stats(self) -> dict[str, Any]:
+        """Count the stored rows and arrays of the attached store, or of the workspace that was read."""
+        from nirs4all.workspace import _tables
+        from nirs4all.workspace.store import WorkspaceStore
+
+        if self._store is not None or self._workspace_path is None:
+            return _tables.stats(self._require_store())
+        with WorkspaceStore.open_readonly(self._workspace_path) as store:
+            return _tables.stats(store)
+
+    def query(self, sql: str) -> pl.DataFrame:
+        """Run a read-only SQLite query on the metadata of the attached store.
+
+        The tables are ``runs``, ``pipelines``, ``chains``, ``predictions``,
+        ``artifacts``, ``logs``, ``projects``, ``conformal_results``,
+        ``tuning_results``, ``robustness_results`` and ``v_chain_summary``.
+
+        Args:
+            sql: SQL query string.
+
+        Returns:
+            Query result as a :class:`polars.DataFrame`.
+        """
+        from nirs4all.workspace import _tables
+
+        return _tables.query(self._require_store(), sql)
 
     def clear(self) -> None:
         """Clear all buffered predictions."""

@@ -97,7 +97,9 @@ def test_delete_closed_group_atomically_and_preserve_history(workspace, running_
             with pytest.raises(ValueError):
                 store.delete_run(children[0])
             assert _inventory(workspace) == before
-            assert store.delete_run(group) == 2
+            predictions = store.query_predictions(run_id=group).height
+            # The group, and one pipeline and one chain for each of its two runs.
+            assert store.delete_run(group) == 1 + 2 + 2 + predictions
             assert store.run_detail(group) is None
 
         after = _inventory(workspace)
@@ -137,8 +139,7 @@ def test_delete_standalone_checks_permissions_identity_and_revision(workspace):
         with pytest.raises(PermissionError):
             reader.delete_run(run_id)
     with WorkspaceStore(workspace) as stale:
-        with pytest.raises(KeyError):
-            stale.delete_run("missing")
+        assert stale.delete_run("missing") == 0
         assert _inventory(workspace) == original
 
         with WorkspaceStore(workspace) as other:
@@ -150,11 +151,13 @@ def test_delete_standalone_checks_permissions_identity_and_revision(workspace):
         assert _inventory(workspace) == current
 
     with WorkspaceStore(workspace) as writer:
-        assert writer.delete_run(run_id) == 1
+        predictions = writer.query_predictions(run_id=run_id).height
+        assert predictions
+        assert writer.delete_run(run_id) == 3 + predictions
         assert writer.get_run(run_id) is None
         assert writer.get_run(group)["status"] == "completed"
         group_revision = _inventory(workspace)["revision"]
-        assert writer.delete_run(group) == 0
+        assert writer.delete_run(group) == 1
         assert writer.get_run(group) is None
     after = _inventory(workspace)
     assert after["workspace_id"] == original["workspace_id"]

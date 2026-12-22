@@ -241,6 +241,9 @@ def studio_run_detail_http_inputs_v1(
         if not isinstance(raw_pipelines, list) or not all(isinstance(pipeline, dict) for pipeline in raw_pipelines):
             raise RuntimeError("studio run-detail owner input requires an ordered pipeline list")
         pipelines = cast(list[dict[str, Any]], raw_pipelines)
+        for pipeline in pipelines:
+            for field in ("created_at", "completed_at"):
+                pipeline[field] = pipeline[field].isoformat()
         pipeline_ids = [pipeline.get("pipeline_id") for pipeline in pipelines]
 
         raw_pipeline_runtime = runtime.get("pipeline_runtime")

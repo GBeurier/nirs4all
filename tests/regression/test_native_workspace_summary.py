@@ -169,7 +169,7 @@ def test_native_summary_links_complete_descriptive_source_to_real_pipelines(read
         if cv:
             assert row["selection_val_score"] == pytest.approx(expected[components][0], abs=2e-6)
             assert row["cv_val_score"] == pytest.approx(expected[components][1], abs=2e-6)
-            assert pipeline["best_val"] == row["cv_val_score"]
+            assert pipeline["best_val"] == row["selection_val_score"]
         else:
             assert row["selection_val_score"] is None
             assert pipeline["best_val"] is None

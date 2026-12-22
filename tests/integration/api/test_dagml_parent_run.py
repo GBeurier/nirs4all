@@ -41,7 +41,7 @@ def test_existing_parent_run_retains_external_lifecycle(tmp_path):
             assert started <= child["created_at"] <= child["completed_at"]
             times = store.list_pipelines(run_id=children[-1]).select("created_at", "completed_at")
             assert times.height == 1
-            begin, end = (datetime.fromisoformat(stamp) for stamp in times.row(0))
+            begin, end = times.row(0)
             assert child["created_at"] <= begin <= end <= child["completed_at"]
     with WorkspaceStore(tmp_path) as store:
         assert store.query_predictions().height > result.num_predictions

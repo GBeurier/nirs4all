@@ -41,6 +41,7 @@ if TYPE_CHECKING:
     from nirs4all_io import Dataset
 
     from nirs4all.pipeline.dagml.host_workspace import RetainedExperiment
+    from nirs4all.workspace.store import WorkspaceStore
 
 _CLASSIFICATION_PROFILE = "dag-ml.standalone-classification-prediction.v1"
 _CLASSIFICATION_TASKS = frozenset({"classification", "binary_classification", "multiclass_classification"})
@@ -301,6 +302,8 @@ def load_native_prediction(workspace_path: str | Path, prediction_id: str) -> Pr
     if not isinstance(prediction_id, str):
         raise TypeError("prediction_id must be a string")
     with WorkspaceStore.open_readonly(workspace_path) as store:
+        if prediction_id in store._removed_predictions():
+            raise KeyError(f"workspace prediction not found: {prediction_id}")
         receipt = native_workspace(workspace_path, "read_predictions", read_only=True, prediction_id=prediction_id, **store.snapshot())
         if receipt["result"] and "experiment_output" not in receipt["result"][0]:
             record, = receipt["result"]
@@ -311,6 +314,17 @@ def load_native_prediction(workspace_path: str | Path, prediction_id: str) -> Pr
             return _to_predict_result(receipt["result"][0])
         raise KeyError(f"workspace prediction not found: {prediction_id}")
     return _evaluation_result(evaluation)
+
+
+def standalone_records(store: WorkspaceStore, dataset_name: str | None = None) -> list[dict[str, Any]]:
+    """Read the listed predictions that were saved without a run."""
+    receipt = native_workspace(store.workspace_path, "read_predictions", read_only=True, **store.snapshot())
+    removed = store._removed_predictions()
+    return [
+        record for record in receipt["result"]
+        if "experiment_output" not in record and record["prediction_id"] not in removed
+        and (dataset_name is None or (_sdk_payload(record) or {}).get("dataset_name") == dataset_name)
+    ]
 
 
 def native_prediction_records(
@@ -324,6 +338,7 @@ def native_prediction_records(
     from nirs4all.workspace.store import WorkspaceStore
 
     with WorkspaceStore.open_readonly(workspace_path) as store:
+        removed = store._removed_predictions()
         filters = {"prediction_id": prediction_id} if prediction_id is not None else {}
         receipt = native_workspace(workspace_path, "read_predictions", read_only=True, **filters, **store.snapshot())
         if prediction_id is None:
@@ -336,7 +351,8 @@ def native_prediction_records(
     linked = {row["prediction_id"] for row in rows if row["partition"] == "prediction"}
     standalone = [
         record for record in receipt["result"]
-        if not ("experiment_output" in record and record["prediction_id"] in linked)
+        if record["prediction_id"] not in removed
+        and not ("experiment_output" in record and record["prediction_id"] in linked)
         and (dataset_name is None or (_sdk_payload(record) or {}).get("dataset_name") == dataset_name)
     ]
     return standalone, rows

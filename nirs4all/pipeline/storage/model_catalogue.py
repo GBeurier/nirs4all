@@ -77,7 +77,7 @@ def read_model_catalogue(
             if chain is None or pipeline is None or run is None:
                 raise RuntimeError("Model catalogue chain is missing its native descriptor")
             replay = _retained_replay(store, chain)
-            created_at = pipeline["created_at"]
+            created_at = pipeline["created_at"].isoformat()
             branch_path = chain["branch_path"]
             result.append({
                 "summary": {**summary, "created_at": created_at},

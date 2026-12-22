@@ -4,21 +4,26 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import warnings
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from copy import deepcopy
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 from uuid import uuid4
 
 import numpy as np
 import polars as pl
+import yaml
 
 from nirs4all.core.task_type import matches_task_type
 
+from ._fields import canonical_optional_id
 from ._project import RUN_END as _END
 from ._project import ensure_project, group_is_open, open_snapshot, publish_at_current_revision, require_project, run_timestamp, snapshot_pin
+from ._results import ResultKind, list_result_rows, read_result
+from ._tables import PREDICTION_COLUMNS, RELATION_COLUMNS
 
 if TYPE_CHECKING:
     from nirs4all.data.predictions import Predictions
@@ -28,6 +33,7 @@ _Key = tuple[str, str, str | None]
 _GROUP = "nirs4all.python.run-group.v1"
 _RETIRED = "nirs4all.python.run-retired.v1"
 _INCOMPLETE = "nirs4all.python.run-incomplete.v1"
+_PREDICTION_LIST = "nirs4all.python.prediction-list.v1"
 _SCORE_COLUMNS = ("cv_val_score", "cv_test_score", "cv_train_score", "final_test_score", "final_train_score", "selection_val_score")
 _SCORE_ALIASES = {f"{part}_{role}_score": f"cv_{role}_score" for part in ("avg", "min", "max") for role in ("val", "test", "train")}
 _SCORE_SCOPES = ("cv", "final", "all")
@@ -60,8 +66,12 @@ def _json(value: Any) -> str | None:
 
 
 def _matches(value: Any, requested: Any) -> bool:
-    if isinstance(requested, list):
+    """Compare with one value or a list of values. A text with ``%`` is a pattern, as in SQL ``LIKE``."""
+    if isinstance(requested, (list, tuple)):
         return value in requested
+    if isinstance(requested, str) and "%" in requested:
+        pattern = re.escape(requested).replace("%", ".*").replace("_", ".")
+        return value is not None and re.fullmatch(pattern, str(value), re.IGNORECASE | re.DOTALL) is not None
     return requested is None or value == requested
 
 
@@ -69,11 +79,38 @@ def _frame(rows: list[dict[str, Any]]) -> pl.DataFrame:
     return pl.DataFrame(rows, infer_schema_length=None)
 
 
-def _page(rows: list[dict[str, Any]], limit: int | None, offset: int) -> pl.DataFrame:
+def _prediction_frame(rows: list[dict[str, Any]]) -> pl.DataFrame:
+    return _frame([{**row, "created_at": datetime.fromisoformat(row["created_at"])} for row in rows])
+
+
+def _page(rows: list[dict[str, Any]], limit: int | None, offset: int) -> list[dict[str, Any]]:
     if offset < 0 or (limit is not None and limit < 0):
         raise ValueError("Page offset and limit must be non-negative")
     rows.sort(key=lambda r: (r["created_at"] is not None, r["created_at"]), reverse=True)
-    return _frame(rows[offset:None if limit is None else offset + limit])
+    return rows[offset:None if limit is None else offset + limit]
+
+
+def _require_run_id(run_id: Any) -> None:
+    if canonical_optional_id(run_id, "run_id") is None:
+        raise ValueError("run_id must be a canonical non-empty string")
+
+
+def _json_native(value: Any) -> Any:
+    """Write dates as ISO text and non-finite numbers as null."""
+    if isinstance(value, datetime):
+        return value.isoformat()
+    if isinstance(value, float) and not np.isfinite(value):
+        return None
+    if isinstance(value, dict):
+        return {key: _json_native(item) for key, item in value.items()}
+    return [_json_native(item) for item in value] if isinstance(value, (list, tuple)) else value
+
+
+def _output_file(path: str | Path, suffix: str) -> Path:
+    path = Path(path)
+    path = path if path.suffix else path.with_suffix(suffix)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    return path
 
 
 class WorkspaceStore:
@@ -193,11 +230,41 @@ class WorkspaceStore:
                                         **_record(_INCOMPLETE, str(uuid4()), {"error": error}, refs))
             self._reopen()
 
-    def delete_run(self, run_id: str) -> int:
-        """Retire a standalone run or all active members of a closed group in one revision.
+    def _list_predictions(self, prediction_ids: list[str], *, listed: bool) -> None:
+        """Take stored predictions out of every list, or put them back. The immutable run keeps its bytes."""
+        wanted = set(prediction_ids)
+        refs = [{"kind": "run", "run_id": run_id, "sha256": entry["sha256"]} for run_id, (entry, run) in self._run_records().items()
+                if any(row["prediction_id"] in wanted for chain in run["chains"] for row in chain["predictions"])]
+        self._publish("append_record", **_record(_PREDICTION_LIST, str(uuid4()), {"prediction_ids": sorted(wanted), "listed": listed}, refs))
 
-        Return the number of physical runs retired. Historical records and
+    def _dataset_prediction_ids(self, dataset_name: str) -> list[str]:
+        """List the predictions of a dataset: those of its runs, and those saved without a run."""
+        from nirs4all.api._native_prediction import standalone_records
+
+        rows = [row["prediction_id"] for _, _, chain in self._chains(dataset_name=dataset_name) for row in chain["predictions"]]
+        return rows + [record["prediction_id"] for record in standalone_records(self, dataset_name)]
+
+    def delete_dataset_predictions(self, dataset_name: str) -> int:
+        """Remove all predictions of a dataset from the workspace and return their number.
+
+        The runs stay in the history without predictions. Core keeps the bytes
+        of a published run, so the files do not become smaller.
+        """
+        if self._read_only:
+            raise PermissionError("Removing predictions requires a writable workspace")
+        ids = self._dataset_prediction_ids(dataset_name)
+        if ids:
+            self._list_predictions(ids, listed=False)
+        return len(ids)
+
+    def delete_run(self, run_id: str, delete_artifacts: bool = True) -> int:
+        """Remove a standalone run, or a closed group with all its runs, in one revision.
+
+        Return the number of removed rows: the run and its pipelines, chains
+        and predictions, or 0 for an unknown run. Historical records and
         digests remain readable. Individual group members cannot be detached.
+        Core keeps the files of a removed run for readers that are still open,
+        with either value of ``delete_artifacts``.
         """
         if self._read_only:
             raise PermissionError("Removing a run requires a writable workspace")
@@ -207,23 +274,30 @@ class WorkspaceStore:
         if run_id in runs:
             if run_id in parents or runs[run_id][1].get("parent_run_id"):
                 raise ValueError("Remove the parent run group instead of an individual member")
+            rows = self._row_count(run_id)
             self._publish("remove_run", workspace_id=self._workspace_id, run_id=run_id)
-            return 1
+            return rows
         if run_id not in self._groups():
-            raise KeyError(run_id)
+            return 0
         headers = {
             entry["profile"]: entry["sha256"] for entry in catalog["records"]
             if entry["record_id"] == run_id and entry["profile"] in (_GROUP, _END)
         }
         if _END not in headers:
-            raise ValueError("Cannot remove a running group")
+            raise ValueError("Cannot remove a running group. Close it first with complete_run or fail_run.")
         refs = [{"kind": "record", "profile": profile, "record_id": run_id, "sha256": headers[profile]} for profile in (_GROUP, _END)]
         members = {child for child, (_, run) in runs.items() if run.get("parent_run_id") == run_id}
         if members != {child for child, parent in parents.items() if parent == run_id and child in runs}:
             raise ValueError("Run group membership disagrees with the published parent references")
         refs.extend({"kind": "run", "run_id": child, "sha256": runs[child][0]["sha256"]} for child in sorted(members))
+        rows = self._row_count(run_id)
         self._publish("retire_referenced_runs", **_record(_RETIRED, run_id, {"run_id": run_id}, refs))
-        return len(members)
+        return rows
+
+    def _row_count(self, run_id: str) -> int:
+        """Count a run and its pipelines, chains and predictions."""
+        chains = [chain for _, _, chain in self._chains(run_id=run_id)]
+        return 1 + len({chain["pipeline_id"] for chain in chains}) + len(chains) + sum(len(chain["predictions"]) for chain in chains)
 
     def _groups(self) -> dict[str, dict[str, Any]]:
         catalog = self._project.index
@@ -249,11 +323,33 @@ class WorkspaceStore:
         return groups
 
     def _runs(self) -> dict[str, tuple[dict[str, Any], dict[str, Any]]]:
+        """Read the active runs without the predictions that were removed from the lists."""
+        if self._history is not None:
+            return self._history
+        history = self._run_records()
+        removed = self._removed_predictions()
+        if removed:
+            for _, run in history.values():
+                for chain in run["chains"]:
+                    chain["predictions"] = [row for row in chain["predictions"] if row["prediction_id"] not in removed]
+                run["chains"] = [chain for chain in run["chains"] if chain["predictions"]]
+        self._history = history
+        return history
+
+    def _removed_predictions(self) -> set[str]:
+        """Return the IDs that were taken out of every list. Core still holds their records."""
+        listed: dict[str, bool] = {}
+        if any(record["profile"] == _PREDICTION_LIST for record in self._project.index.get("records", [])):
+            for record in self._project.records(_PREDICTION_LIST):  # Newest first.
+                change = json.loads(record["payload_json"])
+                for prediction_id in change["prediction_ids"]:
+                    listed.setdefault(prediction_id, change["listed"])
+        return {prediction_id for prediction_id, visible in listed.items() if not visible}
+
+    def _run_records(self) -> dict[str, tuple[dict[str, Any], dict[str, Any]]]:
         from nirs4all.pipeline.dagml.workspace_record import PROFILE
 
         catalog = self._project.index
-        if self._history is not None:
-            return self._history
         active = {(item["run_id"], item["sha256"]): item
                   for item in [*catalog["runs"], *catalog.get("experiment_variants", [])]}
         history = {}
@@ -278,7 +374,6 @@ class WorkspaceStore:
             associations = studio_run_associations(self._project.records(profile))
             for run_id, (entry, run) in history.items():
                 attach_studio_association(run_id, entry, run, associations)
-        self._history = history
         return history
 
     @staticmethod
@@ -353,7 +448,74 @@ class WorkspaceStore:
             row = self._run(entry, run)
             if _matches(row["status"], status):
                 rows.append({**row, **{key: _json(row[key]) for key in ("config", "datasets", "summary")}})
-        return _page(rows, limit, offset)
+        return _frame(_page(rows, limit, offset))
+
+    def list_projects(self) -> pl.DataFrame:
+        """List the project labels of the runs, newest first. The label is also the project ID."""
+        rows: dict[str, dict[str, Any]] = {}
+        for run in self.list_runs(limit=None).iter_rows(named=True):
+            name = run["project_id"]
+            if name is None:
+                continue
+            started, ended = run["created_at"], run["completed_at"] or run["created_at"]
+            row = rows.setdefault(name, {"project_id": name, "name": name, "description": "", "color": "#14b8a6",
+                                         "created_at": started, "updated_at": ended})
+            if started is not None:
+                row.update(created_at=min(row["created_at"] or started, started), updated_at=max(row["updated_at"] or ended, ended))
+        return _frame(_page(list(rows.values()), None, 0))
+
+    def get_project(self, project_id: str) -> dict[str, Any] | None:
+        """Return one project of :meth:`list_projects`, or ``None``."""
+        return next((row for row in self.list_projects().to_dicts() if row["project_id"] == project_id), None)
+
+    def get_project_by_name(self, name: str) -> dict[str, Any] | None:
+        """Return the project with this name, or ``None``."""
+        return self.get_project(name)
+
+    def _log_summary(self, run_id: str) -> list[dict[str, Any]]:
+        rows = []
+        for entry, run, chain in self._chains(run_id=run_id):
+            pipeline = self._pipeline(entry, run, chain)
+            logs = chain.get("logs", [])
+            rows.append((pipeline["created_at"], pipeline["pipeline_id"], {
+                "pipeline_id": pipeline["pipeline_id"], "pipeline_name": pipeline["name"], "pipeline_status": pipeline["status"],
+                "log_count": len(logs), "total_duration_ms": sum(row.get("duration_ms") or 0 for row in logs if row.get("event") == "end"),
+                **{f"{level}_count": sum(row.get("level") == level for row in logs) for level in ("warning", "error")},
+            }))
+        return [row for _, _, row in sorted(rows, key=lambda item: item[:2])]
+
+    def get_run_log_summary(self, run_id: str) -> pl.DataFrame:
+        """Count the recorded events of each pipeline of a run."""
+        return _frame(self._log_summary(run_id))
+
+    @staticmethod
+    def get_studio_run_detail_v1(workspace_path: str | Path, run_id: str) -> dict[str, Any] | None:
+        """Read one run with its pipelines and log counts as JSON-native values.
+
+        Raises:
+            FileNotFoundError: If the workspace does not exist.
+            ValueError: If the run ID is empty or has surrounding spaces.
+        """
+        _require_run_id(run_id)
+        with WorkspaceStore.open_readonly(workspace_path) as store:
+            detail = store.run_detail(run_id)
+            if detail is None:
+                return None
+            logs = store._log_summary(run_id)
+            refit = any(row["fold_id"] == "final" for _, _, chain in store._chains(run_id=run_id) for row in chain["predictions"])
+        detail["config"] = {"has_refit": refit, **{key: value for key, value in detail["config"].items() if value is not None}}
+        detail["summary"] = detail["summary"] or {}
+        counts = {row["pipeline_id"]: row for row in logs}
+        for pipeline in detail["pipelines"]:
+            pipeline.update(counts[pipeline["pipeline_id"]])
+        return cast(dict[str, Any], _json_native({**detail, "log_summary": logs}))
+
+    @staticmethod
+    def get_studio_run_detail_runtime_v1(workspace_path: str | Path, run_id: str) -> dict[str, Any] | None:
+        """Read the engine and runtime requirements of each pipeline of a run, with the origin of each field."""
+        _require_run_id(run_id)
+        with WorkspaceStore.open_readonly(workspace_path) as store:
+            return cast("dict[str, Any] | None", _json_native(store.run_runtime(run_id)))
 
     def _chains(
         self, *, run_id: _Filter = None, pipeline_id: _Filter = None, chain_id: _Filter = None, dataset_name: _Filter = None,
@@ -392,8 +554,27 @@ class WorkspaceStore:
             **{key: chain.get(key) for key in ("chain_id", "pipeline_id", "model_name", "model_class", "model_step_idx",
                                                "preprocessings", "variant_id", "producer_node", "producer_port")},
             "best_params": _json(chain.get("best_params") or None), "branch_path": _json(chain.get("branch_path")),
+            "source_index": None, **self._aggregated_scores(chain, metric), **self._relation_replay(run),
             "target_domain_context": chain.get("target_domain_context"),
         }
+
+    @staticmethod
+    def _aggregated_scores(chain: dict[str, Any], metric: str) -> dict[str, Any]:
+        """Read the scores of the final model after the declared aggregation of repeated rows."""
+        view = next((row["aggregate_view"]["scores"] for row in chain["predictions"]
+                     if row["fold_id"] == "final" and row["partition"] == "test" and "aggregate_view" in row), None)
+        scores = view or {}
+        return {
+            **{f"final_agg_{role}_score": scores.get(role, {}).get(metric) for role in ("test", "train")},
+            "final_agg_scores": _json(view),
+        }
+
+    @staticmethod
+    def _relation_replay(run: dict[str, Any]) -> dict[str, Any]:
+        manifest = run["provenance"].get("relation_replay_manifest")
+        fields = manifest or {}
+        return {"relation_replay_manifest": _json(manifest), "relation_replay_version": fields.get("version"),
+                "relation_replay_fingerprint": fields.get("fingerprint")}
 
     def query_chain_summaries(
         self, run_id: _Filter = None, pipeline_id: _Filter = None, chain_id: _Filter = None,
@@ -495,7 +676,7 @@ class WorkspaceStore:
             items = measured[summary["chain_id"]]
             if not items and score_scope != "cv":
                 continue
-            scores: dict[str, Any] = {"score_scope": score_scope}
+            scores: dict[str, Any] = {"scope_chain_id": summary["chain_id"], "score_scope": score_scope}
             for role in ("val", "test", "train"):
                 values = [item[f"{role}_score"] for item in items if item[f"{role}_score"] is not None]
                 scores[f"avg_{role}_score"] = summary[f"cv_{role}_score"] if score_scope == "cv" else float(np.mean(values)) if values else None
@@ -527,12 +708,12 @@ class WorkspaceStore:
                     report = point["score_links"]["val"]["report"]
                     if (report["partition"], report["fold_id"], report["level"]) != ("validation", "avg", "sample"):
                         raise ValueError("Native OOF points require a linked sample-level validation average")
-                    (prediction_id,) = (
-                        item["prediction_id"] for item in chains[summary["chain_id"]]["predictions"]
-                        if item["partition"] == item["native_partition"] == "val" and item["fold_id"] == "avg"
-                    )
-                    block = point
-                    basis = "oof"
+                    prediction_id = next(
+                        (item["prediction_id"] for item in chains[summary["chain_id"]]["predictions"]
+                         if item["partition"] == item["native_partition"] == "val" and item["fold_id"] == "avg"), None)
+                    if prediction_id is not None:  # The row can have been removed from the lists.
+                        block = point
+                        basis = "oof"
             rows.append({**summary, "prediction_basis": basis, "prediction_id": prediction_id})
             points.append(block)
         # A Struct column would pad distinct native ScoreSet objects with
@@ -614,15 +795,16 @@ class WorkspaceStore:
         expanded = chain.get("expanded_config")
         if resolved is not None:
             expanded = resolved.get(chain["config_name"]) if resolved else run["config"]["pipeline"]
+        times = [datetime.fromisoformat(row["created_at"]) for row in chain["predictions"]]
+        started, completed = min(times), max(times)
         return {
             "pipeline_id": chain["pipeline_id"], "run_id": run.get("parent_run_id") or entry["run_id"], "name": chain["config_name"],
             "dataset_name": run["dataset"]["name"], "dataset_hash": run["dataset"]["hash"],
             "status": "completed", "engine": run["config"]["engine"], "metric": summary["metric"],
-            "best_val": summary["cv_val_score"], "best_test": summary["final_test_score"],
-            "created_at": min(p["created_at"] for p in chain["predictions"]),
-            "completed_at": max(p["created_at"] for p in chain["predictions"]),
+            "best_val": summary["selection_val_score"], "best_test": summary["final_test_score"],
+            "created_at": started, "completed_at": completed, "duration_ms": round((completed - started).total_seconds() * 1000), "error": None,
             "original_template": run["config"]["pipeline"], "expanded_config": expanded,
-            "variant_id": chain["variant_id"], "generator_choices": chain.get("generator_choices"),
+            "variant_id": chain["variant_id"], "generator_choices": chain.get("generator_choices") or [],
         }
 
     def get_pipeline(self, pipeline_id: str) -> dict[str, Any] | None:
@@ -645,29 +827,159 @@ class WorkspaceStore:
             rows.append({**row, **{key: _json(row[key]) for key in ("original_template", "expanded_config", "generator_choices")}})
         return _frame(rows).sort(["created_at", "pipeline_id"], descending=[True, False]) if rows else pl.DataFrame()
 
+    def _chain_rows(self, pipeline_id: str | None = None) -> list[dict[str, Any]]:
+        """List the chain summaries with the steps and files of each chain, as JSON text."""
+        fields = ("steps", "fold_artifacts", "shared_artifacts", "best_params", "relation_replay_manifest")
+        rows = (self._chain(*item) for item in self._chains(pipeline_id=pipeline_id))
+        return [{**row, **{key: _json(row[key]) for key in fields}} for row in rows]
+
     def get_chains_for_pipeline(self, pipeline_id: str) -> pl.DataFrame:
         """Return measured output chains for a pipeline."""
-        return self.query_chain_summaries(pipeline_id=pipeline_id)
+        return _frame(self._chain_rows(pipeline_id))
 
     def get_chain(self, chain_id: str) -> dict[str, Any] | None:
         """Return the binding to the retained terminal only for its actual chain."""
-        for entry, run, chain in self._chains(chain_id=chain_id):
-            summary = self._summary(entry, run, chain)
-            host = entry.get("host_refit")
-            artifacts = {}
-            if host:
-                if "outputs" in host:
-                    for item in host["outputs"]:
-                        if item["output_binding_id"] == chain.get("output_binding_id"):
-                            if _output(chain) != (item["variant_id"], item["requirement"]["node"], item["producer_port"]):
-                                raise ValueError("Named workspace chain does not match the retained output")
-                            artifacts["final"] = host["sha256"]
-                elif (entry["run_id"] == chain_id and entry["winner_variant_id"] == chain["variant_id"]
-                      and host["requirement"]["node"] == chain["producer_node"]):
-                    artifacts["final"] = host["sha256"]
-            return {**summary, "fold_artifacts": artifacts,
-                    "shared_artifacts": {}, "best_params": deepcopy(chain.get("best_params")) or None}
-        return None
+        return next((self._chain(*item) for item in self._chains(chain_id=chain_id)), None)
+
+    def _chain(self, entry: dict[str, Any], run: dict[str, Any], chain: dict[str, Any]) -> dict[str, Any]:
+        summary = self._summary(entry, run, chain)
+        host = entry.get("host_refit")
+        artifacts = {}
+        if host:
+            if "outputs" in host:
+                for item in host["outputs"]:
+                    if item["output_binding_id"] == chain.get("output_binding_id"):
+                        if _output(chain) != (item["variant_id"], item["requirement"]["node"], item["producer_port"]):
+                            raise ValueError("Named workspace chain does not match the retained output")
+                        artifacts["final"] = host["sha256"]
+            elif (entry["run_id"] == chain["chain_id"] and entry["winner_variant_id"] == chain["variant_id"]
+                  and host["requirement"]["node"] == chain["producer_node"]):
+                artifacts["final"] = host["sha256"]
+        params = deepcopy(chain.get("best_params")) or None
+        # The archive holds the transforms and the model of the final fit as one object.
+        steps = [{
+            "step_idx": chain["model_step_idx"], "operator_class": chain["model_class"], "params": params or {},
+            "stateless": False, "artifact_id": artifacts["final"],
+        }] if artifacts else []
+        return {
+            **summary, "steps": steps, "fold_strategy": "refit_only" if artifacts else "score_only",
+            "fold_artifacts": artifacts, "shared_artifacts": {}, "best_params": params,
+            "relation_replay_manifest": deepcopy(run["provenance"].get("relation_replay_manifest")),
+            "created_at": min(datetime.fromisoformat(row["created_at"]) for row in chain["predictions"]),
+        }
+
+    def replay_chain(self, chain_id: str, X: np.ndarray, wavelengths: np.ndarray | None = None, *, trust_host_state: bool = False) -> np.ndarray:
+        """Predict new rows with the retained final model of a chain.
+
+        The model is stored Python state, so the call needs ``trust_host_state=True``
+        for a workspace that you or someone you trust wrote.
+        """
+        from nirs4all.pipeline.storage.chain_replay import replay_chain
+
+        if self.get_chain(chain_id) is None:
+            raise KeyError(f"Chain not found: {chain_id}")
+        return replay_chain(self, chain_id, X, wavelengths, trust_host_state=trust_host_state,
+                            expected_workspace_id=self._workspace_id, expected_revision=self._project.revision)
+
+    def export_pipeline_config(self, pipeline_id: str, output_path: str | Path) -> Path:
+        """Write the steps of a pipeline as JSON, after the expansion of its generators."""
+        pipeline = self.get_pipeline(pipeline_id)
+        if pipeline is None:
+            raise KeyError(f"Pipeline not found: {pipeline_id}")
+        path = _output_file(output_path, ".json")
+        path.write_text(json.dumps(pipeline["expanded_config"], indent=2, default=str), encoding="utf-8")
+        return path
+
+    def export_run(self, run_id: str, output_path: str | Path) -> Path:
+        """Write a run with its pipelines and chains as YAML, without models and arrays."""
+        run = self.get_run(run_id)
+        if run is None:
+            raise KeyError(f"Run not found: {run_id}")
+        path = _output_file(output_path, ".yaml")
+        fields = ("pipeline_id", "name", "status", "dataset_name", "best_val", "best_test", "metric", "duration_ms")
+        pipelines = [{**{key: row[key] for key in fields}, "chains": self._chain_rows(row["pipeline_id"])}
+                     for row in self.list_pipelines(run_id=run_id).iter_rows(named=True)]
+        document = {**{key: run[key] for key in ("run_id", "name", "status", "created_at", "completed_at", "config", "datasets", "summary")},
+                    "pipelines": pipelines}
+        path.write_text(yaml.safe_dump(_json_native(document), sort_keys=False, allow_unicode=True), encoding="utf-8")
+        return path
+
+    def export_predictions_parquet(self, output_path: str | Path, **filters: Any) -> Path:
+        """Write the rows of :meth:`query_predictions`, without arrays, as a Parquet file."""
+        path = _output_file(output_path, ".parquet")
+        self.query_predictions(**filters).write_parquet(path)
+        return path
+
+    def _list_results(self, kind: ResultKind, limit: int, offset: int) -> pl.DataFrame:
+        return _frame(list_result_rows(self.workspace_path, kind, limit=limit, offset=offset))
+
+    def save_conformal_result(
+        self, result: Any, *, name: str = "", run_id: str | None = None, pipeline_id: str | None = None,
+        chain_id: str | None = None, prediction_id: str | None = None, conformal_id: str | None = None,
+        metadata: Mapping[str, Any] | None = None,
+    ) -> str:
+        """Store a calibration result with the optional IDs of its source and return its own ID."""
+        from nirs4all.api.calibrate import save_workspace_calibrated_result
+
+        self._require_writable()
+        key = save_workspace_calibrated_result(
+            self.workspace_path, result, name=name, conformal_id=conformal_id, metadata=metadata, run_id=run_id,
+            pipeline_id=pipeline_id, chain_id=chain_id, prediction_id=prediction_id)
+        self._reopen()
+        return key
+
+    def load_conformal_result(self, conformal_id_or_fingerprint: str) -> Any:
+        """Read a calibration result by its ID or fingerprint. An unknown one raises ``KeyError``."""
+        return read_result(self.workspace_path, "conformal", conformal_id_or_fingerprint)
+
+    def list_conformal_results(self, *, limit: int = 100, offset: int = 0) -> pl.DataFrame:
+        """List the stored calibration results, newest first."""
+        return self._list_results("conformal", limit, offset)
+
+    def save_robustness_result(
+        self, report: Any, *, name: str = "", run_id: str | None = None, pipeline_id: str | None = None,
+        chain_id: str | None = None, conformal_id: str | None = None, prediction_id: str | None = None,
+        robustness_id: str | None = None, metadata: Mapping[str, Any] | None = None,
+    ) -> str:
+        """Store a robustness report with the optional IDs of its source and return its own ID."""
+        from nirs4all.api.robustness import save_workspace_robustness_report
+
+        self._require_writable()
+        key = save_workspace_robustness_report(
+            self.workspace_path, report, name=name, robustness_id=robustness_id, metadata=metadata, run_id=run_id,
+            pipeline_id=pipeline_id, chain_id=chain_id, conformal_id=conformal_id, prediction_id=prediction_id)
+        self._reopen()
+        return key
+
+    def load_robustness_result(self, robustness_id_or_fingerprint: str) -> Any:
+        """Read a robustness report by its ID or fingerprint. An unknown one raises ``KeyError``."""
+        return read_result(self.workspace_path, "robustness", robustness_id_or_fingerprint)
+
+    def list_robustness_results(self, *, limit: int = 100, offset: int = 0) -> pl.DataFrame:
+        """List the stored robustness reports, newest first."""
+        return self._list_results("robustness", limit, offset)
+
+    def save_tuning_result(
+        self, result: Any, *, name: str = "", run_id: str | None = None, pipeline_id: str | None = None,
+        chain_id: str | None = None, tuning_id: str | None = None, metadata: Mapping[str, Any] | None = None,
+    ) -> str:
+        """Store a tuning study with the optional IDs of its source and return its own ID."""
+        from nirs4all.pipeline.dagml.tuning_adapters import save_objective_tuning_result
+
+        self._require_writable()
+        key = save_objective_tuning_result(
+            self.workspace_path, result, name=name, tuning_id=tuning_id, metadata=metadata, run_id=run_id,
+            pipeline_id=pipeline_id, chain_id=chain_id)
+        self._reopen()
+        return key
+
+    def load_tuning_result(self, tuning_id_or_fingerprint: str) -> Any:
+        """Read a tuning study by its ID or fingerprint. An unknown one raises ``KeyError``."""
+        return read_result(self.workspace_path, "tuning", tuning_id_or_fingerprint)
+
+    def list_tuning_results(self, *, limit: int = 100, offset: int = 0) -> pl.DataFrame:
+        """List the stored tuning studies, newest first."""
+        return self._list_results("tuning", limit, offset)
 
     def _validate_chain_export(self, chain_id: str) -> None:
         """Check that the chain has its own retained host archive."""
@@ -843,7 +1155,8 @@ class WorkspaceStore:
                     "pipeline_id": chain["pipeline_id"], "chain_id": chain["chain_id"],
                     "dataset_name": block["dataset"], "prediction_id": item["prediction_id"],
                     "created_at": item["created_at"], "step_idx": item["step_idx"], "partition": role,
-                    "n_features": item.get("n_features", 0),
+                    "n_features": item.get("n_features", 0), "exclusion_count": 0, "exclusion_rate": 0.0,
+                    **dict.fromkeys(RELATION_COLUMNS),
                     "native_partition": native_role, "validation_alias": "test" if alias else None,
                     "validation_level": entry["validation_level"],
                     "n_samples": len(block["sample_ids"]), "branch_path": _json(chain.get("branch_path")),
@@ -906,8 +1219,8 @@ class WorkspaceStore:
 
     def get_chain_predictions(self, chain_id: str, partition: str | None = None, fold_id: str | None = None) -> pl.DataFrame:
         """Read individual fold or terminal descriptors without loading fitted state."""
-        return _frame(sorted(self._predictions(chain_id=chain_id, partition=partition, fold_id=fold_id),
-                             key=lambda r: (r["partition"], r["fold_id"])))
+        return _prediction_frame(sorted(self._predictions(chain_id=chain_id, partition=partition, fold_id=fold_id),
+                                        key=lambda r: (r["partition"], r["fold_id"])))
 
     def query_predictions(
         self, dataset_name: str | None = None, model_class: str | None = None, partition: str | None = None,
@@ -925,7 +1238,30 @@ class WorkspaceStore:
             if _matches(row["model_class"], model_class) and _matches(row["branch_id"], branch_id)
             and (task_type is None or matches_task_type(row["task_type"], task_type))
         ]
-        return _page(rows, limit, offset)
+        return _prediction_frame(_page(rows, limit, offset))
+
+    def top_predictions(
+        self, n: int, metric: str = "val_score", ascending: bool = True, partition: str = "val",
+        dataset_name: str | None = None, task_type: str | None = None, group_by: str | None = None,
+    ) -> pl.DataFrame:
+        """List the ``n`` best stored predictions of a partition by one score column, with missing scores last.
+
+        With ``group_by``, list the ``n`` best rows for each value of that column.
+        Set ``ascending=False`` for a metric whose higher values are better.
+        """
+        from nirs4all.pipeline.storage.target_domain_summary import TargetDomainComparisonError
+
+        for name, column in (("metric", metric), ("group_by", group_by)):
+            if column is not None and column not in PREDICTION_COLUMNS:
+                raise ValueError(f"Invalid {name} column: {column!r}")
+        if any(chain.get("target_domain_context") is not None for _, _, chain in self._chains(dataset_name=dataset_name)):
+            raise TargetDomainComparisonError(
+                "Cannot rank individual fold predictions across fitted target domains; use native macro chain summaries.")
+        rows = self.query_predictions(dataset_name=dataset_name, partition=partition, task_type=task_type)
+        if rows.is_empty():
+            return rows
+        rows = rows.sort(metric, descending=not ascending, nulls_last=True, maintain_order=True)
+        return rows.head(n) if group_by is None else rows.group_by(group_by, maintain_order=True).head(n).select(rows.columns)
 
     def _prediction_records(
         self, *, dataset_name: str | None = None, run_id: str | None = None,
@@ -1036,7 +1372,8 @@ class WorkspaceStore:
 
     def get_prediction(self, prediction_id: str, load_arrays: bool = False, *, include_inputs: bool = False) -> dict[str, Any] | None:
         """Read one identified output with optional native-shaped arrays."""
-        return next(self._prediction_records(prediction_id=prediction_id, load_arrays=load_arrays, include_inputs=include_inputs), None)
+        row = next(self._prediction_records(prediction_id=prediction_id, load_arrays=load_arrays, include_inputs=include_inputs), None)
+        return {"X": None, "spectra": None, **row} if row is not None and load_arrays else row
 
     def load_predictions(self, target: Predictions, dataset_name: str | None, load_arrays: bool) -> None:
         """Restore the public Python presentation from each native block exactly once."""
@@ -1073,5 +1410,5 @@ class WorkspaceStore:
                 role = derived["partition"]
                 derived.update(n_samples=view["n_samples"], scores=view["scores"])
                 derived[role + "_score"] = view["scores"][role].get(derived["metric"])
-        contexts = [run["dataset"] for _, run in self._runs().values() if _matches(run["dataset"]["name"], dataset_name)]
+        contexts = [run["dataset"] for _, run in self._runs().values() if run["chains"] and _matches(run["dataset"]["name"], dataset_name)]
         target._restore_dataset_contexts(contexts)
