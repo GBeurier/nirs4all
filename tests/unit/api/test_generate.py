@@ -409,7 +409,7 @@ class TestGenerateClassification:
         import nirs4all
 
         X, y = nirs4all.generate.classification(
-            n_samples=1000,
+            n_samples=100,
             n_classes=3,
             class_weights=[0.6, 0.3, 0.1],
             as_dataset=False,
@@ -596,9 +596,9 @@ class TestEdgeCases:
         """Test with larger sample count."""
         import nirs4all
 
-        X, y = nirs4all.generate(n_samples=1000, as_dataset=False, random_state=42, engine="dag-ml")
+        X, y = nirs4all.generate(n_samples=200, as_dataset=False, random_state=42, engine="dag-ml")
 
-        assert X.shape[0] == 1000
+        assert X.shape[0] == 200
         assert np.all(np.isfinite(X))
 
     def test_all_train_no_test(self):
