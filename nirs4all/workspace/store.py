@@ -17,7 +17,7 @@ import polars as pl
 from nirs4all.core.task_type import matches_task_type
 
 from ._project import RUN_END as _END
-from ._project import ensure_project, group_is_open, publish_at_current_revision, require_project, run_timestamp, snapshot_pin
+from ._project import ensure_project, group_is_open, open_snapshot, publish_at_current_revision, require_project, run_timestamp, snapshot_pin
 
 if TYPE_CHECKING:
     from nirs4all.data.predictions import Predictions
@@ -81,13 +81,11 @@ class WorkspaceStore:
 
     def __init__(self, workspace_path: str | Path, *, read_only: bool = False, create: bool = True) -> None:
         """Open a pinned handle. Read-only and create=False require an existing project."""
-        from nirs4all_core import open_workspace
-
         self.workspace_path = Path(workspace_path)
         self._read_only = read_only
         identity = (require_project if read_only or not create else ensure_project)(self.workspace_path)
         self._workspace_id = identity["workspace_id"]
-        self._project = open_workspace(self.workspace_path)
+        self._project = open_snapshot(self.workspace_path)
         if self._project.workspace_id != self._workspace_id:
             raise RuntimeError("The workspace identity changed while opening the project")
         self._history: dict[str, tuple[dict[str, Any], dict[str, Any]]] | None = None
@@ -127,10 +125,8 @@ class WorkspaceStore:
 
     def _reopen(self) -> None:
         """Move this handle to the last committed revision."""
-        from nirs4all_core import open_workspace
-
         self.close()
-        self._project = open_workspace(self.workspace_path)
+        self._project = open_snapshot(self.workspace_path)
         if self._project.workspace_id != self._workspace_id:
             self.close()
             raise RuntimeError("workspace_identity_mismatch: the project was replaced while it was open")

@@ -9,9 +9,12 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from inspect import signature
 from pathlib import Path
-from typing import Any, TypeVar
+from typing import TYPE_CHECKING, Any, TypeVar
 
 from .compat import NATIVE_WORKSPACE_FORMAT, UnsupportedWorkspace, inspect_workspace_format
+
+if TYPE_CHECKING:
+    from nirs4all_core import Workspace
 
 RUN_END = "nirs4all.python.run-end.v1"
 _T = TypeVar("_T")
@@ -46,6 +49,15 @@ def snapshot_pin(workspace_id: str, revision: int) -> dict[str, Any]:
     # A Core without this field can only refuse the read when the revision is no longer the last one.
     reads_history = "at_revision" in signature(open_workspace_experiment).parameters
     return {"expected_workspace_id": workspace_id, "at_revision" if reads_history else "expected_revision": revision}
+
+
+def open_snapshot(path: str | Path) -> Workspace:
+    """Open a project whose reads keep the opened state, whatever other writers commit later."""
+    from nirs4all_core import open_workspace
+
+    # A Core without this option can only refuse the read after a foreign write.
+    reads_history = "snapshot" in signature(open_workspace).parameters
+    return open_workspace(path, snapshot=True) if reads_history else open_workspace(path)
 
 
 def require_project(path: str | Path, *, pin: dict[str, Any] | None = None) -> dict[str, Any]:
