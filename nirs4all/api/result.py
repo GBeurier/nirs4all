@@ -2147,7 +2147,10 @@ class RunResult:
             cv_entry = cv_ranked[0] if cv_ranked else {}
             final_score_val = final_entry.get("test_score")
             cv_score_val = final_entry.get("selection_score", final_entry.get("val_score"))
-            if cv_score_val is None:
+            if final_entry.get("refit_context") == "full_train":
+                # Without a splitter, ``val_score`` repeats the test score.
+                cv_score_val = None
+            elif cv_score_val is None:
                 cv_score_val = cv_entry.get("val_score")
             result[model_name] = ModelRefitResult(
                 model_name=model_name,

@@ -65,6 +65,15 @@ def _json_default(obj: Any) -> Any:
 _CASE_INSENSITIVE_COLS = {"model_name", "model_classname", "preprocessings", "dataset_name", "config_name"}
 
 
+def _final_identity(row: dict[str, Any]) -> tuple:
+    """Identify the fitted model of a final row, whatever its partition."""
+    return (
+        row.get("dataset_name"), row.get("config_name"), row.get("pipeline_id"), row.get("pipeline_uid"), row.get("chain_id"),
+        row.get("model_name"), row.get("model_classname"), row.get("preprocessings"), row.get("step_idx"),
+        row.get("branch_id"), tuple(row.get("branch_path") or []), row.get("target_processing"), row.get("refit_context"),
+    )
+
+
 def _make_group_key(row: dict[str, Any], group_by: list[str]) -> tuple:
     """Create a hashable group key from row values.
 
@@ -957,12 +966,7 @@ class Predictions:
         non_final_candidates: list[dict[str, Any]] = []
         for c in candidates:
             if c["is_final"]:
-                identity = (
-                    c.get("dataset_name"), c.get("config_name"), c.get("pipeline_id"), c.get("pipeline_uid"), c.get("chain_id"),
-                    c.get("model_name"), c.get("model_classname"), c.get("preprocessings"), c.get("step_idx"),
-                    c.get("branch_id"), tuple(c.get("branch_path") or []), c.get("target_processing"), c.get("refit_context"),
-                )
-                final_groups.setdefault(identity, []).append(c)
+                final_groups.setdefault(_final_identity(c), []).append(c)
             else:
                 non_final_candidates.append(c)
         deduped_finals: list[dict[str, Any]] = []
@@ -1042,11 +1046,13 @@ class Predictions:
         """
         partition_key = f"{rank_partition}_score" if rank_partition in ("val", "test", "train") else "val_score"
         by_rep_str = effective_by_repetition if isinstance(effective_by_repetition, str) else None
+        # One model trained without a splitter: nothing is chosen, so its rows show their own scores.
+        single_model = all(r["is_final"] and r.get("refit_context") == "full_train" for r in candidates) and len({_final_identity(r) for r in candidates}) == 1
         for r in candidates:
             projection = (r.get("result_metadata") or {}).get("dagml_projection") or {}
             unit_validation = projection.get("unit_validation")
-            selection_rank = r["is_final"] and (effective_scope == "refit" or rank_partition == "val")
-            if selection_rank and r.get("refit_context") == "full_train":
+            selection_rank = r["is_final"] and (effective_scope == "refit" or rank_partition == "val" and not single_model)
+            if selection_rank and r.get("refit_context") == "full_train" and not single_model:
                 # Display aliases for unsplit runs are never selection evidence.
                 r["rank_score"] = None
                 continue

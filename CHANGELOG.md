@@ -80,6 +80,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   one example the exported model changed from `alpha=0.001` to `alpha=3000` when
   only the test targets changed. Such a run now has no winner. Add a splitter,
   or choose a model yourself with `result.export(..., source=row)`.
+  - *One model.* Its test score stays in `best_score`, `result.top()` and
+    `result.models`. `result.models[...].cv_score` is `None`, where SDK 1.10.0
+    repeated the test score.
+  - *One model on several datasets.* There is no common winner either. SDK
+    1.10.0 took the dataset with the lowest test error. Use
+    `result.top(dataset_name=...)`, and `source=row` to export.
 - **Recheck a model that you took from the first row of `result.top()`.** After
   a cross-validation of several models, SDK 1.10.0 placed the final models by
   their test score. The first row could be the model with the worst
