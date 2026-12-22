@@ -1,0 +1,72 @@
+"""Binned SHAP figures show exact sums of exact linear attributions.
+
+The model is linear, so the attribution of a column is its slope times its distance to the background mean.
+Replaces 1.10.0 tests which only checked that a result object exists.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import pytest
+from sklearn.cross_decomposition import PLSRegression
+from sklearn.pipeline import make_pipeline
+from sklearn.preprocessing import MinMaxScaler
+
+import nirs4all
+from nirs4all.operators.transforms import SavitzkyGolay
+
+pytestmark = pytest.mark.sklearn
+
+
+@pytest.fixture(scope="module")
+def explained(tmp_path_factory: pytest.TempPathFactory) -> tuple[Path, np.ndarray, np.ndarray, Any]:
+    pytest.importorskip("shap")
+    rng = np.random.default_rng(5)
+    x = rng.normal(size=(40, 60)) + 3
+    y = 2 * x[:, 4] - x[:, 31] + 0.5 * x[:, 45]
+    folder = tmp_path_factory.mktemp("shap")
+    with nirs4all.run([MinMaxScaler(), SavitzkyGolay(), PLSRegression(6)], (x, y), engine="dag-ml", workspace_path=folder, save_charts=False, verbose=0) as result:
+        archive = result.export(folder / "model.n4a")
+    model = make_pipeline(MinMaxScaler(), SavitzkyGolay(), PLSRegression(6)).fit(x, y)
+    # An affine model gives its slopes by finite differences, whatever its preprocessing.
+    origin = np.zeros((1, x.shape[1]))
+    slopes = np.ravel(model.predict(np.eye(x.shape[1]))) - np.ravel(model.predict(origin))
+    return archive, x, slopes * (x - x.mean(axis=0)), model
+
+
+def test_figure_bins_sum_exact_attributions(explained: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    import matplotlib.axes
+    import shap
+
+    archive, x, attributions, model = explained
+    bars: list[np.ndarray] = []
+    waterfalls: list[Any] = []
+    draw_bars, draw_waterfall = matplotlib.axes.Axes.bar, shap.plots.waterfall
+    monkeypatch.setattr(matplotlib.axes.Axes, "bar", lambda self, x, height, *a, **k: (bars.append(np.asarray(height)), draw_bars(self, x, height, *a, **k))[1])
+    monkeypatch.setattr(shap.plots, "waterfall", lambda explanation, *a, **k: (waterfalls.append(explanation), draw_waterfall(explanation, *a, **k))[1])
+    result = nirs4all.explain(
+        archive, x, engine="dag-ml", explainer_type="linear", n_samples=len(x), plots_visible=False, verbose=0, visualizations=["spectral", "waterfall"],
+        bin_size={"spectral": 10, "waterfall": 20}, bin_stride={"spectral": 5, "waterfall": 20}, bin_aggregation={"spectral": "mean", "waterfall": "sum"},
+    )
+    np.testing.assert_allclose(result.values, attributions, atol=1e-6)
+    np.testing.assert_allclose(np.asarray(result.values).sum(axis=1) + result.base_value, np.ravel(model.predict(x)), atol=1e-6)
+    importance = np.abs(attributions).mean(axis=0)
+    assert any(len(heights) == 11 and np.allclose(heights, [importance[start:start + 10].mean() for start in range(0, 51, 5)], atol=1e-6) for heights in bars)
+    waterfall, = waterfalls
+    np.testing.assert_allclose(waterfall.values, attributions[0].reshape(3, 20).sum(axis=1), atol=1e-6)
+    assert np.sum(waterfall.values) + waterfall.base_values == pytest.approx(np.ravel(model.predict(x[:1]))[0], abs=1e-6)
+    assert all(Path(result.visualizations[kind]).stat().st_size > 0 for kind in ("spectral", "waterfall"))
+
+
+@pytest.mark.parametrize("options, reason", [
+    ({"visualizations": ["waterfall"], "bin_size": {"waterfall": 20}, "bin_stride": {"waterfall": 10}}, "disjoint"),
+    ({"visualizations": [], "explainer_type": "invalid_explainer_type"}, "explainer"),
+], ids=["overlapping-waterfall", "unknown-explainer"])
+def test_wrong_explanation_requests_are_refused(options: dict[str, Any], reason: str, explained: Any) -> None:
+    """1.10.0 drew overlapping waterfall bins, which count a column twice."""
+    archive, x, _, _ = explained
+    with pytest.raises(ValueError, match=reason):
+        nirs4all.explain(archive, x, engine="dag-ml", plots_visible=False, verbose=0, **options)
