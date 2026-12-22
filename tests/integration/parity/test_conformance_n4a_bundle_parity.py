@@ -66,3 +66,94 @@ def test_n4a_bundle_roundtrip_cross_engine_parity(case_name: str, tmp_path: Path
         assert _max_abs_delta(historical_by_id, points_by_id) <= _CROSS_ENGINE_YPRED_TOL
     finally:
         dagml.close()
+
+
+def test_retrained_bundle_preserves_historical_test_points(tmp_path, monkeypatch) -> None:
+    """Compare a fresh fit to both sklearn and the original measured retrain."""
+    import hashlib
+    import json
+
+    from sklearn.cross_decomposition import PLSRegression
+
+    from tests._runner_guard import forbid_pipeline_runner
+
+    from ._datasets import dataset_path
+
+    case = get("retrain_path_baseline")
+    reference = json.loads((Path(__file__).parent / "fixtures/historical_retrain_points.json").read_text(encoding="utf-8"))
+    root = Path(dataset_path(case.dataset_key))
+    for name, digest in reference["input_files_sha256"].items():
+        assert hashlib.sha256((root / name).read_bytes()).hexdigest() == digest
+    dataset = H.make_dataset(case)
+    cohort = dataset.get_dataset_at(0)
+    train, test = {"partition": "train"}, {"partition": "test"}
+    x_train = cohort.x(train, layout="2d")
+    y_train = cohort.y(train).ravel()
+    ids, x_test = holdout_test_x(case.dataset_key)
+    y_test = cohort.y(test).ravel()
+    historical = dict(reference["points"])
+    assert len(reference["points"]) == len(historical) == len(ids) == 59
+    assert set(historical) == set(ids)
+    old = np.asarray([historical[i] for i in ids])
+    np.testing.assert_allclose(np.sqrt(np.mean((old - y_test) ** 2)), reference["metrics"]["rmse"], rtol=0, atol=1e-12)
+
+    def snv(x):
+        return (x - x.mean(axis=1, keepdims=True)) / x.std(axis=1, keepdims=True)
+
+    expected = PLSRegression(n_components=10).fit(snv(x_train), y_train).predict(snv(x_test)).ravel()
+    monkeypatch.chdir(tmp_path)
+    with nirs4all.run(case.pipeline, dataset, engine="dag-ml", verbose=0, save_charts=False) as initial:
+        bundle = initial.export(tmp_path / "source.n4a")
+    source_bytes = bundle.read_bytes()
+
+    splits = list(case.pipeline[1].split(x_train))
+    fit_populations = [indices for indices, _ in splits] + [np.arange(len(x_train))]
+    fits = []
+    fit = PLSRegression.fit
+
+    def train_only(self, x, y, *args, **kwargs):
+        assert self.n_components == 10
+        population = fit_populations[len(fits)]
+        expected_x = snv(x_train[population])
+        assert x.shape == expected_x.shape
+        actual_order = np.argsort(x[:, 0])
+        expected_order = np.argsort(expected_x[:, 0])
+        np.testing.assert_allclose(x[actual_order], expected_x[expected_order], rtol=0, atol=_BUNDLE_IO_EXACT_TOL)
+        np.testing.assert_array_equal(np.asarray(y).ravel()[actual_order], y_train[population][expected_order])
+        fits.append(len(population))
+        return fit(self, x, y, *args, **kwargs)
+
+    forbid_pipeline_runner(monkeypatch)
+    monkeypatch.setattr(PLSRegression, "fit", train_only)
+    with nirs4all.retrain(
+        bundle,
+        dataset,
+        engine="dag-ml",
+        verbose=0,
+        save_charts=False,
+        save_artifacts=False,
+        results_path=tmp_path / "retrained-results",
+    ) as retrained:
+        assert retrained.execution_engine == "dag-ml"
+        assert np.isfinite(retrained.cv_best_score)
+        for fold, (_, validation) in enumerate(splits):
+            (assessed,) = retrained.predictions.filter_predictions(partition="val", fold_id=str(fold), load_arrays=True)
+            assert sorted(assessed["sample_indices"]) == sorted(validation)
+        (heldout,) = retrained.predictions.filter_predictions(partition="test", fold_id="final", load_arrays=True)
+        lineage = retrained._retrain_lineage  # noqa: SLF001 - retrain evidence in exported host bundle.
+        assert lineage["learned_state_reused"] is False
+        assert lineage["new_artifact_count"] == 1
+        assert list(heldout["sample_indices"]) == ids
+        np.testing.assert_array_equal(np.asarray(heldout["y_true"]).ravel(), y_test)
+        actual = np.asarray(heldout["y_pred"]).ravel()
+        assert actual.shape == old.shape == expected.shape
+        np.testing.assert_allclose(actual, expected, rtol=0, atol=_CROSS_ENGINE_YPRED_TOL)
+        np.testing.assert_allclose(actual, old, rtol=0, atol=_CROSS_ENGINE_YPRED_TOL)
+        np.testing.assert_allclose(retrained.best_rmse, reference["metrics"]["rmse"], rtol=0, atol=_CROSS_ENGINE_YPRED_TOL)
+        retrained_bundle = retrained.export(tmp_path / "retrained.n4a")
+    identity = [f"sample-{i}" for i in ids]
+    cold = nirs4all.predict(retrained_bundle, x_test, sample_ids=identity, verbose=0)
+    assert list(cold.sample_ids) == identity
+    np.testing.assert_allclose(np.asarray(cold.y_pred).ravel(), actual, atol=_BUNDLE_IO_EXACT_TOL, rtol=0)
+    assert fits == [117, 117, 117, 130]
+    assert bundle.read_bytes() == source_bytes
