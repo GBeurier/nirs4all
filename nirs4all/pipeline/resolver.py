@@ -1248,6 +1248,13 @@ class PredictionResolver:
             store, or ``None`` if resolution should fall through to the
             filesystem path.
         """
+        from nirs4all.workspace.store import WorkspaceStore
+
+        if isinstance(self.store, WorkspaceStore):
+            raise ValueError(
+                "A workspace run keeps its fitted model as one archive, not as step artifacts. Export it with "
+                "store.export_chain(chain_id, 'model.n4a') or result.export('model.n4a'), then predict from that file."
+            )
         lookup = self._lookup_store_chain(prediction, verbose)
         if lookup is None:
             return None

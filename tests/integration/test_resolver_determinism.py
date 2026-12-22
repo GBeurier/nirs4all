@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 from unittest.mock import MagicMock
 
 import polars as pl
@@ -81,3 +82,19 @@ def test_mode_policy_auto_and_store_only(tmp_path):
 
     with pytest.raises(FileNotFoundError):
         resolver.resolve(prediction, resolution_mode="store")
+
+
+def test_a_workspace_prediction_names_the_way_to_export_it(tmp_path: Path) -> None:
+    """A current workspace has no step artifacts to resolve: the refusal says what to do."""
+    import numpy as np
+    from sklearn.linear_model import Ridge
+
+    import nirs4all
+    from nirs4all.workspace.store import WorkspaceStore
+
+    x = np.random.default_rng(0).normal(size=(20, 4))
+    result = nirs4all.run([Ridge()], (x, x[:, 0]), workspace_path=tmp_path, save_charts=False, verbose=0)
+    row = dict(result.best)
+    result.close()
+    with WorkspaceStore(tmp_path) as store, pytest.raises(ValueError, match="export_chain"):
+        PredictionResolver(tmp_path, store=store).resolve(row)
