@@ -4,7 +4,24 @@ import numpy as np
 import pytest
 
 from nirs4all.core.task_type import TaskType
+from nirs4all.data.dataset import SpectroDataset
 from nirs4all.data.targets import Targets
+
+
+@pytest.mark.parametrize("forced", [False, True])
+def test_dataset_keeps_wider_appended_measurements(forced: bool) -> None:
+    dataset = SpectroDataset("measurement precision")
+    if forced:
+        dataset.set_task_type("regression")
+    train = np.linspace(0.1, 0.9, 20, dtype=np.float32)
+    held_out = np.array([1.0, 1.0 + 1e-10])
+    dataset.add_samples(np.ones((len(train), 2)), {"partition": "train"})
+    dataset.add_targets(train)
+    assert dataset.y({}).dtype == np.float32
+    dataset.add_samples(np.ones((len(held_out), 2)), {"partition": "test"})
+    dataset.add_targets(held_out)
+    assert dataset.task_type == TaskType.REGRESSION
+    np.testing.assert_array_equal(dataset.y({}).ravel(), np.concatenate((train, held_out)), strict=True)
 
 
 @pytest.mark.parametrize("offset", [1e-8, -1e-8])

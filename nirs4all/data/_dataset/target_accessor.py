@@ -150,7 +150,8 @@ class TargetAccessor:
             >>> print(dataset.task_type)
             TaskType.REGRESSION
         """
-        self._block.add_targets(y)
+        values = np.asarray(y)
+        self._block.add_targets(values, preserve_regression_precision=not np.can_cast(values.dtype, np.float32))
 
     def add_processed_targets(self,
                               processing_name: str,

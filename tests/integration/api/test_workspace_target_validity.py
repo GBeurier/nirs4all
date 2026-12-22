@@ -1,4 +1,4 @@
-"""Round-trip partially observed multimodal targets through native workspaces."""
+"""Round-trip target precision and partial observations through native workspaces."""
 
 import base64
 import json
@@ -8,11 +8,33 @@ from unittest.mock import patch
 import numpy as np
 import polars as pl
 from nirs4all_core import native_workspace, open_workspace
+from sklearn.dummy import DummyRegressor
+from sklearn.model_selection import KFold
 
 import nirs4all
 from nirs4all.pipeline.storage.prediction_export import export_prediction_arrays
 from nirs4all.workspace.store import WorkspaceStore
 from tests.integration.api.test_multimodal_partial_targets import _partial_cohort, _run, _updated
+
+
+def test_native_workspace_preserves_regression_measurements_with_large_baseline(tmp_path: Path) -> None:
+    x = np.arange(60).reshape(30, 2).astype(np.float32)
+    truth = 1e9 + (np.arange(30, dtype=float) + 1) / 32
+    assert np.unique(truth.astype(np.float32)).size == 1
+    data = {"x_train": x[:24], "y_train": truth[:24], "x_test": x[24:], "y_test": truth[24:]}
+    with nirs4all.run(
+        [KFold(3), DummyRegressor()], data, workspace_path=tmp_path, save_artifacts=False, save_charts=False, verbose=0,
+    ) as result:
+        assert result.cv_best_score > 0
+    with open_workspace(tmp_path) as store:
+        (run,) = store.runs()
+        rows = store.query_predictions(run["run_id"])
+    (held_out,) = [row for row in rows if row["partition"] == "test" and row["fold_id"] == "final"]
+    np.testing.assert_array_equal(held_out["sample_indices"], np.arange(24, 30))
+    np.testing.assert_array_equal(np.ravel(held_out["y_true"]), truth[24:])
+    np.testing.assert_array_equal(np.ravel(held_out["y_pred"]), np.full(6, np.mean(truth[:24])))
+    expected = np.sqrt(np.mean((truth[24:] - np.mean(truth[:24])) ** 2))
+    np.testing.assert_allclose(held_out["test_score"], expected, rtol=0, atol=1e-14)
 
 
 def test_native_workspace_restores_target_validity_by_cell_and_sample_id(tmp_path: Path) -> None:

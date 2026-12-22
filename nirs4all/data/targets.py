@@ -357,9 +357,10 @@ class Targets:
                 # Infer from original training precision: float32 storage may
                 # round continuous measurements to apparent integer classes.
                 detected_task = detect_task_type(fit_targets)
-            dtype = np.float64 if preserve_regression_precision and self._task_type == TaskType.REGRESSION else np.float32
+            preserve = preserve_regression_precision and detected_task == TaskType.REGRESSION
+            dtype = np.float64 if preserve else np.float32
             numeric_fit, transformer = self._converter.convert(
-                fit_targets, task_type=self._task_type if self._task_type_forced else None,
+                fit_targets, task_type=detected_task if self._task_type_forced or preserve else None,
                 numeric_dtype=dtype,
             )
             if detected_task is None and numeric_fit.size > 0:
@@ -396,7 +397,8 @@ class Targets:
             numeric_data, _ = self._converter.convert(
                 targets,
                 self._processing_chain.get_transformer("numeric"),
-                numeric_dtype=self._data["numeric"].dtype.type,
+                numeric_dtype=np.float64 if preserve_regression_precision and self._task_type == TaskType.REGRESSION
+                else self._data["numeric"].dtype.type,
             )
             self._data["raw"] = np.vstack([self._data["raw"], targets])
             self._data["numeric"] = np.vstack([self._data["numeric"], numeric_data])
