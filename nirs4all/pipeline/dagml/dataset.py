@@ -59,12 +59,14 @@ def _materialize_dataset(dataset: Any) -> Any:
     if isinstance(dataset, dict) and "X" in dataset:
         supplied_metadata = dataset.get("metadata")
         if isinstance(supplied_metadata, dict) and set(dataset) <= {"X", "y", "metadata"}:
-            features = np.asarray(dataset["X"])
+            features = dataset["X"]
+            if not (isinstance(features, list) and features and all(isinstance(source, np.ndarray) and source.ndim > 1 for source in features)):
+                features = np.asarray(features)
             wrapped = _wrap_in_memory_arrays((features, np.asarray(dataset["y"])) if "y" in dataset else features)
             if supplied_metadata:
                 columns = [str(key) for key in supplied_metadata]
                 values = [np.asarray(value).reshape(-1) for value in supplied_metadata.values()]
-                if any(len(value) != len(features) for value in values):
+                if any(len(value) != wrapped.num_samples for value in values):
                     raise ValueError("dataset metadata columns must match X row count")
                 wrapped.add_metadata(pl.DataFrame(dict(zip(columns, values, strict=True))))
             return wrapped
@@ -85,7 +87,8 @@ def _wrap_in_memory_arrays(dataset: np.ndarray | tuple) -> Any:
     """Build a ``SpectroDataset`` from a feature array or an ``(X, y[, partition_info])`` tuple.
 
     A bare array supplies test rows for prediction. A tuple supplies training
-    rows unless its third element declares explicit partitions.
+    rows unless its third element declares explicit partitions. In a tuple, a
+    list of arrays as ``X`` holds one array per source.
     """
     from nirs4all.data.dataset import SpectroDataset
 
@@ -96,26 +99,33 @@ def _wrap_in_memory_arrays(dataset: np.ndarray | tuple) -> Any:
 
     x = dataset[0]
     y = dataset[1] if len(dataset) > 1 else None
-    if y is not None and (not np.shape(x) or not np.shape(y) or np.shape(x)[0] != np.shape(y)[0]):
+    sources = x if isinstance(x, list) else [x]
+    if not sources or not all(isinstance(source, np.ndarray) and source.ndim for source in sources):
+        raise TypeError("X must be an array, or a list with one array per source")
+    if len({len(source) for source in sources}) != 1:
+        raise ValueError(f"All sources of X must have the same number of rows, got {[len(source) for source in sources]}")
+    if y is not None and (not np.shape(y) or len(sources[0]) != np.shape(y)[0]):
         raise ValueError("X and y must have the same number of rows")
     partition_info = dataset[2] if len(dataset) > 2 else None
+    if len(dataset) > 3 or not isinstance(partition_info, (dict, type(None))):
+        raise TypeError("A dataset tuple is (X, y) or (X, y, {'train': rows, 'test': rows}); use {'train_x', 'train_y', 'test_x', 'test_y'} for separate arrays")
     if partition_info is None:
         spectro.add_samples(x, indexes={"partition": "train"})
         if y is not None:
             spectro.add_targets(y)
     else:
-        _split_and_add_in_memory(spectro, x, y, partition_info)
+        _split_and_add_in_memory(spectro, sources, y, partition_info)
     return spectro
 
 
-def _split_and_add_in_memory(spectro: Any, x: np.ndarray, y: np.ndarray | None, partition_info: dict[str, Any]) -> None:
+def _split_and_add_in_memory(spectro: Any, sources: list[np.ndarray], y: np.ndarray | None, partition_info: dict[str, Any]) -> None:
     """Add features and targets using the same row selection for each partition.
 
     Integers select prefixes. Resolve masks, slices and negative indices in
     the original row space before assigning any new observation IDs. A lone
     train selector retains the suffix following its last selected source row.
     """
-    source_rows = np.arange(x.shape[0])
+    source_rows = np.arange(len(sources[0]))
     partition_indices: dict[str, np.ndarray] = {}
     for name, spec in partition_info.items():
         if isinstance(spec, (int, np.integer)) and not isinstance(spec, bool):
@@ -141,10 +151,9 @@ def _split_and_add_in_memory(spectro: Any, x: np.ndarray, y: np.ndarray | None, 
                          "Use unique, disjoint rows for train and test, and for any declared validation partition.")
 
     for partition_name, indices_spec in partition_indices.items():
-        x_partition = x[indices_spec]
         y_partition = y[indices_spec] if y is not None else None
-        if len(x_partition) > 0:
-            spectro.add_samples(x_partition, indexes={"partition": partition_name})
+        if len(indices_spec) > 0:
+            spectro.add_samples([source[indices_spec] for source in sources], indexes={"partition": partition_name})
             if y_partition is not None:
                 spectro.add_targets(y_partition)
 
