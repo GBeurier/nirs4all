@@ -372,12 +372,26 @@ def validate_repetition_holdout(spectro: Any, train_ids: list[int] | None) -> No
 
 
 def warn_about_split_options(pipeline: Any, spectro: Any, train_ids: list[int] | None) -> None:
-    """Warn once per run about an ineffective option, and about ``group_by`` groups in both training and test."""
-    from nirs4all.controllers.splitters.split import _freeze_group_value, _normalize_group_alias, compute_effective_groups
+    """Warn once per run about an ineffective option, missing labels, and ``group_by`` groups in both training and test."""
+    from nirs4all.controllers.splitters.split import _freeze_group_value, _is_missing_label, _normalize_group_alias, _repetition_column, compute_effective_groups
 
     from .steps import _split_pipeline
 
     _, splitter = _split_pipeline(pipeline)
+    if splitter is None or isinstance(splitter, FoldFileDagMlSplitStep):
+        return
+    train = train_ids if train_ids is not None else spectro.index_column("sample", {"partition": "train"})
+    declared = _normalize_group_alias(splitter.group_by, splitter.legacy_group) if isinstance(splitter, DagMlSplitStep) else None
+    grouping = [_repetition_column(spectro), *([declared] if isinstance(declared, str) else declared or [])]
+    for column in dict.fromkeys(name for name in grouping if name):
+        labels = spectro._metadata.get_column(column, spectro.index_column("origin", {"sample": [int(sample) for sample in train]}))
+        if missing := sum(_is_missing_label(_freeze_group_value(label)) for label in labels):
+            warnings.warn(
+                f"{missing} of {len(labels)} training rows have no label in {column!r}, so their sample or group is unknown. The folds keep "
+                "them together as one group, but can separate them from labelled rows of the same sample. Scores can then be too good. "
+                "Fill in the labels.",
+                UserWarning, stacklevel=2,
+            )
     if not isinstance(splitter, DagMlSplitStep) or isinstance(splitter, FoldFileDagMlSplitStep):
         return
     if splitter.ignore_repetition and _is_repetition_dataset(spectro):
@@ -389,10 +403,9 @@ def warn_about_split_options(pipeline: Any, spectro: Any, train_ids: list[int] |
     test = {int(sample) for sample in spectro.index_column("sample", {"partition": "test"})}
     if not test:
         return
-    columns = _normalize_group_alias(splitter.group_by, splitter.legacy_group)
+    columns = declared
     if columns is None:
         return
-    train = train_ids if train_ids is not None else spectro.index_column("sample", {"partition": "train"})
     selector = {"sample": [*(int(sample) for sample in train), *sorted(test)]}
     labels = compute_effective_groups(spectro, columns, ignore_repetition=True, context=selector, include_augmented=False)
     rows = spectro._indexer.x_indices(selector, include_augmented=False, include_excluded=False).tolist()

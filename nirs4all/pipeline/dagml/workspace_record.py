@@ -245,6 +245,7 @@ def _record_group_labels(
             raise ValueError(f"Missing observation grouping column {column!r}")
         table = labels.setdefault(column, {})
         for key, value in zip(identities, values, strict=True):
+            value = None if value != value else value  # NaN is a missing label. It differs from itself and is not JSON.
             if table.setdefault(key, value) != value:
                 raise ValueError(f"Conflicting {column!r} labels for observation {key!r}")
 

@@ -117,8 +117,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Recheck runs whose grouping column has empty cells.** Rows without a label
   form one group, but a fold can still separate them from labelled rows of
   the same sample. This happens if only the first scan of a sample has a
-  label. `run` now gives a warning with the number of these rows. NaN labels
-  in a numeric column now follow the same rule: `KFold` separated these rows.
+  label. `run` now gives a warning with the number of these rows.
+- **Recheck cross-validation scores with NaN labels in a numeric grouping
+  column.** SDK 1.10.0 treated each of these rows as a group of its own with
+  splitters such as `KFold`, so replicates of one sample could be in training
+  and in validation. They now form one group. In an example with half of the
+  labels missing, the CV error was 9.53. It is now 11.92, and 13.50 with all
+  labels filled in.
 - **Recheck `ResidualModel` after `{"merge": "all"}`.** Its base and its
   learner were trained on branch predictions of rows that the branch models
   had already learned. They are now trained on out-of-fold predictions, from

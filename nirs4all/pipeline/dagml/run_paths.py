@@ -964,6 +964,8 @@ def _aggregate_entry_payload(
     labels = Predictions._grouping_metadata(entry, aggregate).get(aggregate)
     if labels is None or len(labels) != len(y_pred):
         raise ValueError(f"Missing observation labels for aggregate column {aggregate!r}")
+    if not any(isinstance(label, str) for label in labels):
+        labels = [np.nan if label is None else label for label in labels]  # The workspace stores a NaN label as null.
     group_ids = np.asarray(labels)
     if len(np.unique(group_ids)) == len(y_pred):
         return None

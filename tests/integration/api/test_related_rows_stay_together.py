@@ -16,6 +16,7 @@ from sklearn.preprocessing import MinMaxScaler, StandardScaler
 
 import nirs4all
 from nirs4all.data.dataset import SpectroDataset
+from nirs4all.data.predictions import Predictions
 from nirs4all.pipeline.dagml.rt import RtError
 
 RNG = np.random.default_rng(11)
@@ -49,21 +50,35 @@ def _validation_rows(result: Any) -> dict[tuple[str, str], tuple[int, ...]]:
     ([f"u{i // 2}" for i in range(30)], " "),
     ([float(i // 2) for i in range(30)], float("nan")),
 ])
-def test_rows_without_a_group_label_are_not_one_group(values: list[Any], missing: Any) -> None:
-    """Twelve unlabelled rows are twelve unknown groups: they can be validated in different folds."""
+def test_rows_without_a_group_label_stay_together_with_a_warning(values: list[Any], missing: Any) -> None:
+    """Unlabelled rows can be replicates of one sample, so no fold separates them, as in SDK 1.10.0."""
     unlabelled = set(range(12))
     labels = [missing if i in unlabelled else value for i, value in enumerate(values)]
-    result = nirs4all.run(
-        [{"split": GroupKFold(3), "group_by": "unit"}, Ridge()], _dataset(24, {"unit": labels}),
-        verbose=0, save_artifacts=False, save_charts=False, plots_visible=False,
-    )
+    with pytest.warns(UserWarning, match="12 of 24 training rows have no label in 'unit'"):
+        result = nirs4all.run(
+            [{"split": GroupKFold(3), "group_by": "unit"}, Ridge()], _dataset(24, {"unit": labels}),
+            verbose=0, save_artifacts=False, save_charts=False, plots_visible=False,
+        )
     folds = list(_validation_rows(result).values())
-    # 12 single rows and 6 pairs in three folds of eight rows: no fold can hold all twelve.
     assert sorted(row for fold in folds for row in fold) == list(range(24))
-    assert [len(fold) for fold in folds] == [8, 8, 8]
-    assert all(not unlabelled <= set(fold) for fold in folds)
+    assert sum(unlabelled <= set(fold) for fold in folds) == 1
     for fold in folds:
         assert all((row ^ 1) in fold for row in fold if row not in unlabelled)
+
+
+def test_a_run_with_missing_numeric_repetitions_is_stored(tmp_path) -> None:
+    """The workspace returns the rows and scores of the live result, as in SDK 1.10.0."""
+    labels = [float("nan") if i < 12 else float(i // 3) for i in range(30)]
+    dataset = _dataset(24, {"sample": labels}, repetition="sample")
+    dataset.set_aggregate("sample")
+    with pytest.warns(UserWarning, match="12 of 24 training rows have no label in 'sample'"):
+        result = nirs4all.run([KFold(3, shuffle=True, random_state=2), Ridge()], dataset, workspace_path=tmp_path, verbose=0, save_charts=False)
+    stored = Predictions.from_workspace(tmp_path)
+
+    def scores(predictions: Predictions) -> list[tuple[Any, ...]]:
+        return sorted((str(row["fold_id"]), row["partition"], repr(row["val_score"]), repr(row["test_score"])) for row in predictions.to_dicts())
+
+    assert scores(stored) == scores(result.predictions)
 
 
 def _run(pipeline: list[Any], dataset: SpectroDataset, **options: Any) -> Any:

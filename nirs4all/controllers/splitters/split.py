@@ -137,9 +137,9 @@ def _is_missing_label(value: Any) -> bool:
     return value is None or value is _NAN_GROUP or (isinstance(value, str) and not value.strip())
 
 
-def _separate_unlabelled_rows(groups: np.ndarray) -> np.ndarray:
-    """Return the labels unchanged, or as blocks where each row without a label stands alone."""
-    if not any(_is_missing_label(_freeze_group_value(group)) for group in groups):
+def _sortable_labels(groups: np.ndarray) -> np.ndarray:
+    """Return the labels unchanged, or as numbered blocks if a null or NaN label prevents their comparison."""
+    if not any(_freeze_group_value(group) in (None, _NAN_GROUP) for group in groups):
         return groups
     return _compute_connected_group_components([groups])
 
@@ -171,7 +171,7 @@ def _build_group_constraint(
 def _compute_connected_group_components(
     constraints: list[np.ndarray],
 ) -> np.ndarray:
-    """Join rows that share a label in any constraint. A missing label joins nothing."""
+    """Join rows that share a label in any constraint. Rows without a label form one block."""
     if not constraints:
         return np.array([], dtype=int)
 
@@ -197,8 +197,6 @@ def _compute_connected_group_components(
         first_seen_by_value: dict[Any, int] = {}
         for sample_idx, raw_value in enumerate(constraint):
             value = _freeze_group_value(raw_value)
-            if _is_missing_label(value):
-                continue
             first_idx = first_seen_by_value.get(value)
             if first_idx is None:
                 first_seen_by_value[value] = sample_idx
@@ -246,8 +244,7 @@ def split_identities(dataset: SpectroDataset, sample_ids: list[int]) -> tuple[np
     if column is None:
         return origins, origins.tolist()
     groups = dataset._metadata.get_column(column, origins)
-    keys = [_freeze_group_value(value) for value in groups]
-    return origins, [("unlabelled", int(origin)) if _is_missing_label(key) else key for origin, key in zip(origins, keys, strict=True)]
+    return origins, [_freeze_group_value(value) for value in groups]
 
 
 def compute_effective_groups(
@@ -270,8 +267,8 @@ def compute_effective_groups(
     it guarantees that raw ``group_by`` values cannot leak across folds when
     the dataset repetition column is also enforced.
 
-    A row whose label is missing (null, NaN or blank) is related to no other
-    row through that column.
+    Rows whose label is missing (null, NaN or blank) form one block, because
+    the sample that they belong to is unknown.
 
     Parameters
     ----------
@@ -340,7 +337,7 @@ def compute_effective_groups(
         extra_columns = [column for column in columns_to_use if column not in required]
         if extra_columns:
             constraints.append(_build_group_constraint(dataset, extra_columns, context, include_augmented))
-        return _separate_unlabelled_rows(constraints[0]) if len(constraints) == 1 else _compute_connected_group_components(constraints)
+        return _sortable_labels(constraints[0]) if len(constraints) == 1 else _compute_connected_group_components(constraints)
 
     if not columns_to_use:
         return None
@@ -355,7 +352,7 @@ def compute_effective_groups(
             )
 
     if len(columns_to_use) == 1:
-        return _separate_unlabelled_rows(dataset.metadata_column(
+        return _sortable_labels(dataset.metadata_column(
             columns_to_use[0],
             context,
             include_augmented=include_augmented,
@@ -378,7 +375,7 @@ def compute_effective_groups(
             [repetition_constraint, explicit_group_constraint],
         )
 
-    return _separate_unlabelled_rows(_build_group_constraint(
+    return _sortable_labels(_build_group_constraint(
         dataset,
         columns_to_use,
         context,
