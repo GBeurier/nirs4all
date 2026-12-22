@@ -20,6 +20,7 @@ from nirs4all.core.logging import get_logger
 from nirs4all.workspace.compat import UnsupportedWorkspace
 
 if TYPE_CHECKING:
+    from nirs4all.api.result import PredictResult
     from nirs4all.workspace._results import ResultKind
 
 logger = get_logger(__name__)
@@ -626,7 +627,9 @@ def workspace_robustness_from_prediction(args):
     _write_robustness_report_cli_output(report, args)
 
 
-def _prediction_robustness_evidence_payload(record, *, error: Exception | None = None) -> dict:
+def _prediction_robustness_evidence_payload(
+    record, *, result: PredictResult | None = None, error: Exception | None = None,
+) -> dict:
     """Build a JSON-safe spectral/OOD replay evidence diagnostic for one prediction row."""
 
     prediction_id = str(record.get("id") or record.get("prediction_id") or "")
@@ -646,9 +649,11 @@ def _prediction_robustness_evidence_payload(record, *, error: Exception | None =
         payload["error"] = str(error)
         return payload
 
-    from nirs4all.api.result import PredictResult
+    if result is None:
+        from nirs4all.api.result import PredictResult
 
-    result = PredictResult.from_prediction_record(record)
+        result = PredictResult.from_prediction_record(record)
+    payload["model_name"] = payload["model_name"] or result.model_name
     status = _json_safe_value(result.spectral_replay_evidence_status)
     payload["ready"] = status.get("status") == "ready_for_spectral_replay"
     payload["spectral_replay_evidence_status"] = status
@@ -666,21 +671,27 @@ def _prediction_robustness_evidence_payload(record, *, error: Exception | None =
 
 def workspace_robustness_evidence(args):
     """Inspect prediction-level spectral/OOD replay evidence in a workspace."""
-
-    from nirs4all.data.predictions import Predictions
+    from nirs4all.api._native_prediction import _sdk_payload, _to_predict_result, native_prediction_records
 
     workspace_path = Path(args.workspace)
     with _workspace_access_errors(workspace_path):
-        predictions = Predictions.from_workspace(workspace_path, dataset_name=args.dataset, load_arrays=True)
-    rows = predictions.to_dicts(load_arrays=True)
-    if args.id:
-        wanted = str(args.id)
-        rows = [row for row in rows if str(row.get("id") or row.get("prediction_id") or "") == wanted]
+        standalone, rows = native_prediction_records(workspace_path, args.dataset, prediction_id=str(args.id) if args.id else None)
 
     diagnostics = []
     for row in rows:
         try:
             diagnostics.append(_prediction_robustness_evidence_payload(row))
+        except Exception as exc:
+            diagnostics.append(_prediction_robustness_evidence_payload(row, error=exc))
+    for record in standalone:
+        prediction_id = record["prediction_id"]
+        annotation = _sdk_payload(record) or {}
+        row = {
+            "prediction_id": prediction_id, "dataset_name": annotation.get("dataset_name"),
+            "model_name": annotation.get("model_name"), "partition": "prediction",
+        }
+        try:
+            diagnostics.append(_prediction_robustness_evidence_payload(row, result=_to_predict_result(record)))
         except Exception as exc:
             diagnostics.append(_prediction_robustness_evidence_payload(row, error=exc))
 

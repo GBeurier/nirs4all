@@ -21,6 +21,23 @@ def project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return path
 
 
+def test_prediction_reader_rejects_mixed_revisions(project, monkeypatch):
+    from nirs4all.api import _native_prediction
+
+    original = _native_prediction.native_workspace
+
+    def publish_after_standalone_read(path, operation, **options):
+        response = original(path, operation, **options)
+        if operation == "read_predictions":
+            original(path, "append_record", profile="note", record_id="one",
+                     fingerprint="v1", payload_json='{"name":"concurrent"}')
+        return response
+
+    monkeypatch.setattr(_native_prediction, "native_workspace", publish_after_standalone_read)
+    with pytest.raises(RuntimeError, match="revision_conflict"):
+        nirs4all.load_workspace_predict_results(project)
+
+
 def test_public_predict_result_loads_evaluations_and_standalone_points(project):
     x = np.random.default_rng(42).normal(size=(30, 4)).astype(np.float32)
     y = np.column_stack((x[:, 0] + x[:, 1] ** 2, 2 * x[:, 2] - x[:, 3]))

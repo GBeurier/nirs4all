@@ -34,7 +34,7 @@ from nirs4all.pipeline.dagml.conformal_contracts import (
     ConformalIntervalBlock,
 )
 from nirs4all.pipeline.dagml.training_contracts import tcv1_sha256
-from nirs4all.workspace._project import ensure_project
+from nirs4all.workspace._project import ensure_project, require_project
 
 if TYPE_CHECKING:
     from nirs4all_io import Dataset
@@ -330,11 +330,16 @@ def load_native_prediction(workspace_path: str | Path, prediction_id: str) -> Pr
 
     if not isinstance(prediction_id, str):
         raise TypeError("prediction_id must be a string")
-    receipt = native_workspace(workspace_path, "read_predictions", read_only=True, prediction_id=prediction_id)
+    identity = require_project(workspace_path)
+    receipt = native_workspace(
+        workspace_path, "read_predictions", read_only=True, prediction_id=prediction_id,
+        expected_workspace_id=identity["workspace_id"],
+    )
     if receipt["result"] and "experiment_output" not in receipt["result"][0]:
         record, = receipt["result"]
         return _to_predict_result(record)
     with WorkspaceStore.open_readonly(workspace_path) as store:
+        store.check_identity(receipt["workspace_id"], receipt["revision"])
         evaluation = store.get_prediction(prediction_id, load_arrays=True)
     _verify_revision(workspace_path, receipt)
     if evaluation is None:
@@ -344,29 +349,41 @@ def load_native_prediction(workspace_path: str | Path, prediction_id: str) -> Pr
     return _evaluation_result(evaluation)
 
 
-def load_native_predictions(workspace_path: str | Path, dataset_name: str | None = None) -> list[PredictResult]:
-    """Load standalone predictions followed by evaluations at one revision.
+def native_prediction_records(
+    workspace_path: str | Path, dataset_name: str | None = None, *, prediction_id: str | None = None,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Return standalone records and SDK evaluations from a single revision.
 
-    A dataset filter selects only records with an SDK dataset label. Score-only
-    evaluation rows have no points and remain available through WorkspaceStore.
+    Preserve score-only rows for diagnostics. A dataset filter selects only
+    records with an SDK dataset label.
     """
     from nirs4all.data import Predictions
     from nirs4all.workspace.store import WorkspaceStore
 
-    receipt = native_workspace(workspace_path, "read_predictions", read_only=True)
     with Predictions() as evaluations, WorkspaceStore.open_readonly(workspace_path) as store:
+        filters = {"prediction_id": prediction_id} if prediction_id is not None else {}
+        receipt = native_workspace(workspace_path, "read_predictions", read_only=True, **filters)
+        store.check_identity(receipt["workspace_id"], receipt["revision"])
         store.load_predictions(evaluations, dataset_name=dataset_name, load_arrays=True)
         rows = evaluations.to_dicts()
     _verify_revision(workspace_path, receipt)
+    if prediction_id is not None:
+        rows = [row for row in rows if row["prediction_id"] == prediction_id]
     # A same-run prediction has both a typed Core block and an SDK
     # descriptor. Present it once, using the descriptor when available.
     linked = {row["prediction_id"] for row in rows if row["partition"] == "prediction"}
     standalone = [
-        _to_predict_result(record) for record in receipt["result"]
+        record for record in receipt["result"]
         if not ("experiment_output" in record and record["prediction_id"] in linked)
         and (dataset_name is None or (_sdk_payload(record) or {}).get("dataset_name") == dataset_name)
     ]
-    return standalone + [_evaluation_result(row) for row in rows if row["n_samples"]]
+    return standalone, rows
+
+
+def load_native_predictions(workspace_path: str | Path, dataset_name: str | None = None) -> list[PredictResult]:
+    """Load point-bearing standalone predictions followed by evaluations."""
+    standalone, rows = native_prediction_records(workspace_path, dataset_name)
+    return [_to_predict_result(record) for record in standalone] + [_evaluation_result(row) for row in rows if row["n_samples"]]
 
 
 def _evaluation_result(row: Mapping[str, Any]) -> PredictResult:

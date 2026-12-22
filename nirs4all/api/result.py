@@ -395,23 +395,9 @@ def load_workspace_predict_result(workspace_path: str | Path, prediction_id: str
             arrays, propagated from ``PredictResult.from_prediction_record``.
     """
 
-    from nirs4all.workspace.compat import is_native_project
+    from ._native_prediction import load_native_prediction
 
-    if is_native_project(workspace_path):
-        from ._native_prediction import load_native_prediction
-
-        return load_native_prediction(workspace_path, prediction_id)
-
-    from nirs4all.data.predictions import Predictions
-
-    predictions = Predictions(Path(workspace_path), load_arrays=True)
-    try:
-        result = predictions.get_predict_result_by_id(prediction_id)
-    finally:
-        predictions.close()
-    if result is None:
-        raise KeyError(f"workspace prediction not found: {prediction_id}")
-    return result
+    return load_native_prediction(workspace_path, prediction_id)
 
 
 def load_workspace_predict_results(
@@ -439,20 +425,9 @@ def load_workspace_predict_results(
             are unavailable or incomplete.
     """
 
-    from nirs4all.workspace.compat import is_native_project
+    from ._native_prediction import load_native_predictions
 
-    if is_native_project(workspace_path):
-        from ._native_prediction import load_native_predictions
-
-        return load_native_predictions(workspace_path, dataset_name)
-
-    from nirs4all.data.predictions import Predictions
-
-    predictions = Predictions(Path(workspace_path), dataset_name=dataset_name, load_arrays=True)
-    try:
-        return predictions.to_predict_results()
-    finally:
-        predictions.close()
+    return load_native_predictions(workspace_path, dataset_name)
 
 
 def _materialization_manifest(value: Any) -> dict[str, Any] | None:
