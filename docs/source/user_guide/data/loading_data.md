@@ -267,7 +267,8 @@ value that no training row has.
 
 A regressor also reads numbers written as text, such as `"28.5"`. A cell that is
 no number, such as `<LOD`, `n.d.` or `1,234.5`, is then a
-[missing target](#handle-missing-values), and a warning names it. A classifier
+[missing target](#handle-missing-values), and a warning names it. When the whole
+column is written as `1,234.5` or `1234,5`, a regression refuses it. A classifier
 keeps text as labels.
 
 Declare the task of the dataset:

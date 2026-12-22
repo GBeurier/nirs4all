@@ -328,13 +328,25 @@ def validate_classification_target_domains(pipeline: list[Any], *, refit: bool =
         )
 
 
+def _separated_number(columns: np.ndarray) -> str | None:
+    """Return a cell of the first text column that holds only numbers written with commas or spaces."""
+    from nirs4all.data._targets.converters import read_numbers
+
+    for column in columns.T:
+        cells = [str(cell) for cell in column[read_numbers(column)[1]]]
+        if cells and not read_numbers(np.array(["".join(cell.replace(",", " ").split()) for cell in cells]))[1].any():
+            return cells[0]
+    return None
+
+
 def with_measured_targets(spectro: Any, pipeline: Any = None) -> Any:
     """Give the measured values to a regressor or a target binning, never label codes.
 
     A dataset reads integer targets and text as class labels and numbers them
     0, 1, 2... The recipe decides: a regression on moisture 28, 29, 31 learns
     these values, and so does a regression on "28.5", "29.1". A text cell that
-    is no number is a missing target. Text without any number stays a label.
+    is no number is a missing target. Text without any number stays a label, but
+    a regression refuses a column of numbers such as "1,234.5" or "1234,5".
     A step that chooses between a regressor and a classifier of two classes keeps the labels.
     Without a ``pipeline``, the caller declares a regression.
     Returns another dataset when the targets change, and ``spectro`` otherwise.
@@ -356,7 +368,13 @@ def with_measured_targets(spectro: Any, pipeline: Any = None) -> Any:
     fallback = "classification"
     if raw.dtype.kind in "OUS":
         values, _ = read_numbers(raw)
-        if np.isnan(values).all(axis=0).any():
+        if (labels := np.isnan(values).all(axis=0)).any():
+            number = _separated_number(raw[:, labels])
+            if number and not spectro._targets.task_type_forced and pipeline_task_type(pipeline or [], "regression" if pipeline is None else fallback) == "regression":
+                raise ValueError(
+                    f"The regression targets are numbers with a comma or a space, such as {number!r}, and would be read as labels. "
+                    "Write a decimal point and no thousands separator, as in 1234.5."
+                )
             return spectro
         fallback = "classification" if detect_task_type(values).is_classification else "regression"
     elif spectro.is_classification:

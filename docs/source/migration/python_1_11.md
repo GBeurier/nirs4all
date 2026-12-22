@@ -139,7 +139,7 @@ ranks, when the dataset had no declared task. This happened with arrays of strin
 with object arrays that hold `None`, and with files where one cell is no number, such
 as `<LOD`, `n.d.` or `1,234.5`. Version 1.11 reads the numbers. A cell that is no number
 is a missing target: its row takes no part in the fits and scores, and the final model
-predicts it.
+predicts it. A column written entirely as `1,234.5` or `1234,5` is refused.
 
 **What to do.** Read the warning and correct the cells it names. Write a decimal
 point and no thousands separator. Then train again: a model or `.n4a` file trained by

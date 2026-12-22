@@ -144,6 +144,26 @@ def test_a_text_cell_in_a_target_file(row: int, task: str, tmp_path: Path) -> No
         _check(DatasetConfigs(_files(tmp_path, _with("<LOD", row)), task_type=task), tmp_path, missing=row)
 
 
+@pytest.mark.parametrize("form", ["{:,.1f}", "comma", "space"])
+@pytest.mark.parametrize("source", ["array", "file"])
+def test_a_column_of_numbers_with_separators_is_refused(form: str, source: str, tmp_path: Path) -> None:
+    """``1,234.5``, ``1234,5`` and ``1 234,5`` are numbers, not labels for a regressor."""
+    values = [f"{1000 + 100 * value:,.1f}" for value in PROTEIN]
+    if form != "{:,.1f}":
+        values = [value.replace(",", " " if form == "space" else "").replace(".", ",") for value in values]
+    values[BAD] = ""
+    data = _dataset(np.array(values)) if source == "array" else _files(tmp_path, np.array(values))
+    with pytest.raises(ValueError, match=f"such as '{values[0]}'.*Write a decimal point and no thousands separator"):
+        nirs4all.run([KFold(3), Ridge()], data, workspace_path=tmp_path / "workspace", save_charts=False, verbose=0)
+
+
+def test_a_classifier_accepts_labels_with_commas(tmp_path: Path) -> None:
+    labels = np.array(["1,2", "1,3", "2,3"])[GRADE]
+    with nirs4all.run([StratifiedKFold(3), LogisticRegression()], _dataset(labels), workspace_path=tmp_path / "workspace", save_charts=False, verbose=0) as result:
+        archive = result.export(tmp_path / "model.n4a")
+    np.testing.assert_array_equal(np.ravel(nirs4all.predict(archive, X[48:60]).y_pred), LogisticRegression().fit(X[:48], labels[:48]).predict(X[48:60]))
+
+
 def test_abort_refuses_a_text_cell(tmp_path: Path) -> None:
     data = _files(tmp_path, _with("<LOD"), global_params={"na_policy": "abort"})
     with pytest.raises(ValueError, match=rf"row {BAD}: '<LOD'.*abort"):

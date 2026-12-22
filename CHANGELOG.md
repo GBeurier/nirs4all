@@ -41,6 +41,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     the cell, and its row takes no part in the fits and scores.
     `na_policy="abort"` refuses it. With `task_type="regression"`, SDK 1.10.0
     refused such a cell. It is now read in the same way.
+  - *Separators.* A regression refuses a target column written entirely as
+    `1,234.5` or `1234,5`. SDK 1.10.0 trained on ranks: the RMSECV was 7.3 in
+    one example, where the right value is 210.7. Write `1234.5`.
   - *What stays.* A classifier keeps its text labels. A regressor on text
     without any number, such as `"low"` and `"high"`, still learns the label
     numbers.
