@@ -7,6 +7,7 @@ dataset keeps every sample, and the refit model predicts the excluded ones in a 
 from __future__ import annotations
 
 import json
+from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -20,7 +21,7 @@ from sklearn.model_selection import KFold
 from sklearn.preprocessing import MinMaxScaler, StandardScaler
 
 import nirs4all
-from nirs4all.data import SpectroDataset
+from nirs4all.data import Predictions, SpectroDataset
 from nirs4all.pipeline.dagml import in_process_runner
 from nirs4all.pipeline.dagml.envelope import build_fold_set
 from nirs4all.pipeline.dagml.identity import mint_identity
@@ -144,16 +145,37 @@ def test_missing_test_targets_are_predicted_not_scored() -> None:
     np.array([0.0, 1.0, 2.0] * 20),
     np.array(["low", "mid", "high"] * 20, dtype=object),
 ])
-def test_classification_excludes_missing_labels_and_predicts_class_ids(labels: np.ndarray, declared_fold_sets: list[dict[str, Any]]) -> None:
+def test_classification_excludes_missing_labels_and_predicts_class_ids(
+    labels: np.ndarray, declared_fold_sets: list[dict[str, Any]], tmp_path: Path,
+) -> None:
     targets = labels.copy()
     targets[MISSING] = None if targets.dtype == object else np.nan
-    result = _run([StandardScaler(), KFold(3), {"model": RandomForestClassifier(n_estimators=20, random_state=0)}], _dataset(_features(), targets))
+    project = tmp_path / "classification"
+    result = _run([StandardScaler(), KFold(3), {"model": RandomForestClassifier(n_estimators=20, random_state=0)}],
+                  _dataset(_features(), targets), workspace_path=project)
 
     assert len(declared_fold_sets[0]["target_missing_sample_ids"]) == len(MISSING)
     (prediction,) = _prediction_rows(result)
     final_train = result.predictions.filter_predictions(partition="train", fold_id="final")[0]
     # Prediction rows share the run's class-id space, not the user's raw labels.
     assert set(np.asarray(prediction["y_pred"], dtype=float)) <= set(np.unique(final_train["y_true"]))
+    classes, codes = np.unique(labels[OBSERVED], return_inverse=True)
+    X = _features()
+    scaler = StandardScaler().fit(X[OBSERVED])
+    model = RandomForestClassifier(n_estimators=20, random_state=0).fit(scaler.transform(X[OBSERVED]), codes)
+    transformed = scaler.transform(X[MISSING])
+    result.close()
+    with Predictions.from_workspace(project, load_arrays=True) as restored:
+        (reopened,) = restored.filter_predictions(partition="prediction")
+        for row in (prediction, reopened):
+            np.testing.assert_array_equal(row["sample_indices"], MISSING)
+            np.testing.assert_array_equal(row["y_pred"], model.predict(transformed))
+            np.testing.assert_array_equal(row["y_proba"], model.predict_proba(transformed))
+            assert np.size(row["y_true"]) == 0 and not row["scores"]
+        axis = reopened["result_metadata"]["dagml_projection"]["classification_axis"]
+        assert axis["label_type"] == ("str" if labels.dtype == object else "int64")
+        assert axis["label_names"] == [str(x) if labels.dtype == object else str(int(x)) for x in classes]
+        assert reopened["result_metadata"]["class_labels"] == [0, 1, 2]
 
 
 def test_sparse_multi_target_excludes_per_selected_targets() -> None:
@@ -314,19 +336,61 @@ def test_successive_models_share_a_fold_file_with_held_out_samples(tmp_path) -> 
     assert [list(row["sample_indices"]) for row in _prediction_rows(result)] == [MISSING, MISSING]
 
 
-def test_learned_target_bins_keep_their_protocol_with_prediction_rows(tmp_path) -> None:
+@pytest.mark.parametrize("retain", [True, False])
+def test_learned_target_bins_keep_their_protocol_with_prediction_rows(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, retain: bool) -> None:
     from sklearn.linear_model import LogisticRegression
 
+    from nirs4all.pipeline.dagml import target_missing
     from nirs4all.pipeline.dagml.target_domains import fold_local_domains_available
 
     if not fold_local_domains_available():
         pytest.skip("native fold-local target domains schema v1 unavailable")
-    result = nirs4all.run([{"y_processing": roles.IntegerKBinsDiscretizer(n_bins=2, strategy="uniform", return_centers=True)}, KFold(3), LogisticRegression()],
-                          _dataset(_features(), _regression_targets()), verbose=0, save_artifacts=True,
-                          save_charts=False, workspace_path=tmp_path / "workspace")
+    dataset = _dataset(_features(), _regression_targets())
+    identity = mint_identity(dataset)
+    sample_ids = [identity.to_wire(sample) for sample in MISSING]
+    original = target_missing._archive_predictions
+    expected: dict[str, int] = {}
+
+    def replay(archive: Path, spectro: SpectroDataset) -> list[tuple[dict[str, Any] | None, Any]]:
+        predictions = original(archive, spectro)
+        ((_, prediction),) = predictions
+        (block,) = [
+            block for node in prediction.metadata["node_results"] for block in node["predictions"]
+            if block["prediction_id"] == prediction.metadata["native_prediction_id"]
+        ]
+        expected.update({sample_id: point[0] for sample_id, point in zip(block["sample_ids"], block["values"], strict=True)})
+        # Pair rows in the owner block while deliberately changing its transport order.
+        block["sample_ids"].reverse()
+        block["values"].reverse()
+        return predictions
+
+    monkeypatch.setattr(target_missing, "_archive_predictions", replay)
+    result = nirs4all.run(
+        [{"y_processing": roles.IntegerKBinsDiscretizer(n_bins=2, strategy="uniform", return_centers=True)}, KFold(3), LogisticRegression()],
+        dataset,
+        verbose=0,
+        save_artifacts=retain,
+        save_charts=False,
+        workspace_path=tmp_path / "workspace",
+    )
 
     assert result.cv_best["fold_id"] == "macro" and np.isfinite(result.cv_best_score)
     (prediction,) = _prediction_rows(result)
     assert set(np.asarray(prediction["y_pred"], dtype=float)) <= {0.0, 1.0}
+    assert prediction["metadata"]["physical_sample_id"] == sample_ids
+    np.testing.assert_array_equal(prediction["y_pred"], [expected[sample_id] for sample_id in sample_ids])
+    assert np.size(prediction["y_true"]) == 0 and not prediction["scores"]
+    final = result.predictions.filter_predictions(partition="train", fold_id="final")[0]
+    origin = prediction["result_metadata"]["target_missing_prediction"]
+    domain = final["result_metadata"]["dagml_projection"]["target_domains"]["train"]
+    assert origin["target_domain"] == domain
     contexts = {row["result_metadata"]["dagml_projection"]["target_domain_context"] for row in result.predictions.filter_predictions()}
     assert len(contexts) == 1
+    result.close()
+    with Predictions.from_workspace(tmp_path / "workspace", load_arrays=True) as restored:
+        (reopened,) = restored.filter_predictions(partition="prediction")
+        assert reopened["result_metadata"]["target_missing_prediction"] == origin
+        assert reopened["metadata"]["physical_sample_id"] == sample_ids
+        np.testing.assert_array_equal(reopened["y_pred"], [expected[sample_id] for sample_id in sample_ids])
+        assert np.size(reopened["y_true"]) == 0 and not reopened["scores"]
+        assert np.size(reopened["y_proba"]) == 0

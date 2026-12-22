@@ -21,8 +21,8 @@ def _reopen(path, pipeline, cohort):
     with nirs4all.run(
         pipeline, cohort, engine="dag-ml", refit=True, save_artifacts=True,
         save_charts=False, verbose=0, random_state=23, workspace_path=path,
-    ):
-        pass
+    ) as result:
+        raw_reports = result._dagml_score_set["reports"]
     with open_workspace(path) as workspace:
         (run,) = workspace.runs()
         view = workspace.experiment(run["run_id"]).view
@@ -31,7 +31,7 @@ def _reopen(path, pipeline, cohort):
     for row in rows:
         if row["partition"] in {"train", "test"} and row["fold_id"] in {"avg", "w_avg"}:
             assert row.get("independent_units") is None
-    return rows, view["score_set"]["reports"]
+    return rows, view["score_set"]["reports"], raw_reports
 
 
 def _check_axis(row, reports, cohort):
@@ -83,7 +83,7 @@ def test_partial_late_targets_preserve_missing_truth_at_the_unit_level(tmp_path)
         original, y=np.where(mask, original.y, -1e6), target_mask=mask,
         independent_unit_ids=original.independent_unit_ids, repetition_ids=original.repetition_ids,
     )
-    rows, reports = _reopen(tmp_path / "partial-units", _pipeline(partial=True), cohort)
+    rows, reports, _ = _reopen(tmp_path / "partial-units", _pipeline(partial=True), cohort)
     for partition, fold in (("val", "0"), ("val", "avg"), ("test", "final")):
         (row,) = [
             row for row in rows if (row["partition"], row["fold_id"]) == (partition, fold)
@@ -121,12 +121,32 @@ def test_reopened_classification_preserves_vote_tie_and_distinct_scores(tmp_path
         independent_unit_ids=original.independent_unit_ids, repetition_ids=original.repetition_ids,
     )
     model = MultimodalClassifier({name: StandardScaler() for name in cohort.sources}, LogisticRegression(C=0.4, max_iter=500))
-    rows, reports = _reopen(tmp_path / "vote-units", [GroupKFold(3), {"model": model}], cohort)
+    rows, reports, raw_reports = _reopen(tmp_path / "vote-units", [GroupKFold(3), {"model": model}], cohort)
     assert {(row["partition"], row["fold_id"]) for row in rows} >= {
         (partition, fold) for partition in ("train", "test") for fold in ("avg", "w_avg")
     }
     (row,) = [row for row in rows if (row["partition"], row["fold_id"]) == ("test", "final")]
     indices, members, sample, group, unit_points, unit_truth = _check_axis(row, reports, cohort)
+    expected_scopes = Counter(
+        (level, partition, fold)
+        for level in ("sample", "group")
+        for partition in ("train", "train_pool", "validation", "test")
+        for fold in ("fold0", "fold1", "fold2")
+    )
+    for level in ("sample", "group"):
+        expected_scopes.update((level, partition, None) for partition in ("final", "test"))
+        expected_scopes.update((level, "validation", fold) for fold in ("avg", "w_avg"))
+    expected_scopes.update(("sample", partition, fold) for partition in ("train", "test") for fold in ("avg", "w_avg"))
+    class_metrics = {f"{metric}{suffix}" for metric in ("accuracy", "balanced_accuracy", "f1") for suffix in ("", ":diagnosis")}
+    for surface, output_reports in (("runtime", raw_reports), ("reopened", reports)):
+        selected = [
+            report for report in output_reports
+            if all(report.get(key) == sample.get(key) for key in ("producer_node", "producer_port"))
+        ]
+        assert Counter((report["level"], report["partition"], report["fold_id"]) for report in selected) == expected_scopes, surface
+        for report in selected:
+            assert report["target_names"] == ["diagnosis"]
+            assert set(report["metrics"]) == class_metrics, (surface, report["level"], report["partition"], report["fold_id"])
     train = np.flatnonzero(np.asarray(cohort.partitions) == "train")
     assert indices == [index for index, label in enumerate(cohort.partitions) if label == "test"]
     weights = _weight_oracle(cohort, [cohort.sample_ids[i] for i in train])

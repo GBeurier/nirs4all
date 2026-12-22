@@ -9,6 +9,7 @@ from n4m import roles
 from nirs4all_core import native_workspace
 from sklearn.linear_model import LogisticRegression, Ridge
 from sklearn.model_selection import KFold
+from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
 import nirs4all
@@ -42,7 +43,11 @@ def _roundtrip(project, original, dataset, selection, selected_id, *, child_by_p
                 assert len(rows) == len(original)
                 assert {row["id"] for row in rows} == orig_by_id.keys()
                 selected = reopened.get_best(**selection)
-                assert selected is not None
+                if child_by_prediction is None:
+                    assert selected is not None and selected["id"] == selected_id
+                else:
+                    # The child experiments have no common validation evidence.
+                    assert selected is None and selected_id is None
                 for row in rows:
                     source = orig_by_id[row["id"]]
                     assert row["chain_id"] and row["pipeline_uid"]
@@ -68,7 +73,6 @@ def _roundtrip(project, original, dataset, selection, selected_id, *, child_by_p
                 if not load_arrays:
                     for row in reopened.to_dicts(load_arrays=True):
                         assert all(row.get(key) is None or np.asarray(row[key]).size == 0 for key in ("y_true", "y_pred", "y_proba"))
-                assert selected["id"] == selected_id
 
         with Predictions.from_workspace(project, dataset_name="absent-dataset") as absent:
             assert absent.to_dicts() == []
@@ -141,6 +145,12 @@ def test_public_predictions_roundtrip_full_train_variants(project):
         assert set(child_by_prediction) == {row["id"] for row in original}
         assert len(set(child_by_prediction.values())) == 2
         assert set(child_by_prediction.values()) == {run["run_id"] for run in dataset["runs"]}
-        selected = result.predictions.get_best(**selection)
-        assert selected is not None
-    _roundtrip(project, original, dataset, selection, selected["id"], child_by_prediction=child_by_prediction)
+        assert result.predictions.get_best(**selection) is None
+        assert not result.best and np.isnan(result.best_rmse)
+        for alpha, child in zip((0.1, 10.0), result.runs, strict=True):
+            reference = make_pipeline(StandardScaler(), Ridge(alpha)).fit(x[:24], y[:24])
+            (row,) = child.predictions.filter_predictions(partition="test", fold_id="final")
+            np.testing.assert_array_equal(row["sample_indices"], np.arange(24, 32))
+            np.testing.assert_allclose(row["y_pred"], reference.predict(x[24:]), atol=1e-6, rtol=1e-6)
+            assert row["test_score"] == pytest.approx(np.sqrt(np.mean((reference.predict(x[24:]) - y[24:]) ** 2)), abs=1e-6)
+    _roundtrip(project, original, dataset, selection, None, child_by_prediction=child_by_prediction)

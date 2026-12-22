@@ -300,9 +300,15 @@ def test_host_classification_keeps_dag_labels_and_scores(tmp_path: Path, classes
         reports = stored["score_set"]["reports"]
         rows = stored["predictions"]
         assert len(rows) == 17 and len(reports) == 20
-        assert all(row["task_type"] == "classification" and not row["y_proba"] and not row["y_proba_shape"] for row in rows)
+        assert all(row["task_type"] == "classification" for row in rows)
+        for report in reports:
+            assert {metric.split(":")[0] for metric in report["metrics"]} == {"accuracy", "balanced_accuracy", "f1"}
         for row in rows:
             np.testing.assert_array_equal(row["y_true"], y[row["sample_indices"]])
+            assert row["y_proba_shape"] == [len(row["sample_indices"]), classes]
+            matrix = np.asarray(row["y_proba"]).reshape(row["y_proba_shape"])
+            np.testing.assert_allclose(matrix.sum(axis=1), 1.0, atol=1e-14)
+            assert np.all((matrix >= 0.0) & (matrix <= 1.0))
         for number, (fit, valid) in enumerate(folds.split(train)):
             oracle = make_pipeline(StandardScaler(), LogisticRegression(max_iter=1000)).fit(x[train[fit]], y[train[fit]])
             row, = [r for r in rows if r["partition"] == "val" and r["fold_id"] == str(number)]
@@ -310,8 +316,15 @@ def test_host_classification_keeps_dag_labels_and_scores(tmp_path: Path, classes
             assert set(indices) == set(train[valid])
             predicted = oracle.predict(x[indices])
             np.testing.assert_array_equal(row["y_pred"], predicted)
+            np.testing.assert_allclose(np.asarray(row["y_proba"]).reshape(row["y_proba_shape"]), oracle.predict_proba(x[indices]),
+                                       rtol=1e-6, atol=1e-7)
             assert row["val_score"] == pytest.approx(balanced_accuracy_score(y[indices], predicted))
         final = make_pipeline(StandardScaler(), LogisticRegression(max_iter=1000)).fit(x[train], y[train])
+        for partition, scope in (("train", train), ("test", test)):
+            (row,) = [r for r in rows if r["partition"] == partition and r["fold_id"] == "final"]
+            assert set(row["sample_indices"]) == set(scope)
+            np.testing.assert_allclose(np.asarray(row["y_proba"]).reshape(row["y_proba_shape"]), final.predict_proba(x[row["sample_indices"]]),
+                                       rtol=1e-6, atol=1e-7)
         artifact, = run._dagml_refit_artifacts
         np.testing.assert_allclose(artifact["estimator"].predict_proba(x[test]), final.predict_proba(x[test]), rtol=1e-6, atol=1e-7)
     with patch.object(LogisticRegression, "fit", side_effect=AssertionError("fit on replay")):
