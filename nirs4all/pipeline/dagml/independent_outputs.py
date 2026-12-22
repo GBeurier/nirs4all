@@ -92,13 +92,17 @@ def independent_outputs(pipeline: Any) -> list[Output]:
 
 
 def _validation_rows(result: RunResult) -> dict[str, dict[str, Any]]:
-    """Keep actual validation folds indexed independently of completion order."""
+    """Keep the actual validation folds of the winning variant, independently of completion order."""
+    def variant(row: dict[str, Any]) -> Any:
+        return ((row.get("result_metadata") or {}).get("dagml_projection") or {}).get("variant_id")
+
+    winner = variant(result.cv_best or {})
     rows = {}
     for row in result.predictions._buffer:
         if row["partition"] != "val" or row["fold_id"] in {"final", "avg", "w_avg", "macro"}:
             continue
         metadata = row["result_metadata"]
-        if metadata.get("aggregate_evidence"):
+        if metadata.get("aggregate_evidence") or winner is not None and variant(row) != winner:
             continue
         key = str(row["fold_id"])
         ids = row["metadata"].get("physical_sample_id")
