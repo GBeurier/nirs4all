@@ -624,7 +624,7 @@ class _DagmlExportedModel:
 
 
 class _DagmlNativeFusionModel:
-    """Replay fitted models, delegating sample-aligned means to DAG-ML."""
+    """Replay fitted regressors, delegating sample-aligned means to DAG-ML."""
 
     def __init__(
         self, members: Sequence[_DagmlExportedModel], replay: dict[str, Any], target_names: Sequence[str],
@@ -642,15 +642,7 @@ class _DagmlNativeFusionModel:
         self.__dict__.update(state)
 
     def predict(self, X: Any) -> np.ndarray:
-        """Return the labels of the user for a classifier."""
-        return self.decode(self.predict_fused(X, None))
-
-    def decode(self, values: np.ndarray) -> np.ndarray:
-        """Restore the labels of the user from class numbers."""
-        from nirs4all.pipeline.dagml.target_capture import CapturedTargetTransform
-
-        target = self.members[0].y_transform
-        return np.asarray(target.decode(values)) if isinstance(target, CapturedTargetTransform) else values
+        return self.predict_fused(X, None)
 
     def _member_inputs(self, X: Any) -> list[Any]:
         return [X] * len(self.members)
@@ -658,13 +650,11 @@ class _DagmlNativeFusionModel:
     def predict_fused(self, X: Any, sample_ids: Sequence[str] | None) -> np.ndarray:
         """Use the DAG cohort IDs, or a request-local axis for a bare matrix."""
         import dag_ml
-        from sklearn.base import is_classifier
 
-        classifier = all(is_classifier(member.estimator) for member in self.members)
-        if classifier and any(len(getattr(member.estimator, "classes_", ())) > 2 for member in self.members):
+        if any(getattr(member.estimator, "classes_", None) is not None for member in self.members):
             from nirs4all.pipeline.dagml.run_paths import MEAN_OF_CLASS_NUMBERS
 
-            raise ValueError(MEAN_OF_CLASS_NUMBERS)
+            raise ValueError(f"This model was saved by nirs4all 1.10 or older. {MEAN_OF_CLASS_NUMBERS}")
         inputs = self._member_inputs(X)
         ids = list(sample_ids) if sample_ids is not None else [f"row:{i}" for i in range(len(inputs[0]))]
         names = self.target_names
@@ -684,10 +674,6 @@ class _DagmlNativeFusionModel:
         reduced = dag_ml.reduce_predictions_across_branches(blocks, self.replay["producer_node"])
         if reduced["sample_ids"] != ids or reduced["target_names"] != names:
             raise ValueError("Mean fusion changed its prediction axes")
-        if classifier:
-            from nirs4all.pipeline.dagml.target_capture import nearest_class
-
-            return nearest_class(reduced["values"])
         return np.asarray(reduced["values"], dtype=float)
 
 

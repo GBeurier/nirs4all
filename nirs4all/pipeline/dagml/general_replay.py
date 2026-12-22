@@ -324,8 +324,6 @@ def predict_captured_artifact(
     }
     if public_target_transform is not None:
         values = np.asarray(public_target_transform.decode(values))
-    elif isinstance(estimator, _DagmlNativeFusionModel):
-        values = estimator.decode(values)
     if probabilities is not None:
         from .prediction_targets import CAPTURED_PROBABILITIES_KEY
 

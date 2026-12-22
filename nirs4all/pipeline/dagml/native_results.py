@@ -546,9 +546,9 @@ def _workspace_rows(
                     raise ValueError("Workspace results require unique sample-level reports")
                 remaining.add((partition, fold))
         if prediction_join:
-            # DAG-ML emits this output at the prediction join.
+            # DAG-ML emits this regression output at the prediction join.
             # The fitted artifacts belong to its input nodes.
-            task = projected[0]["task_type"]
+            task = "regression"
         else:
             terminal, = [a for a in result._dagml_refit_artifacts if a["artifact_id"] == _artifact_id(producer, winner)]
             # Host adapters need not implement scikit-learn's estimator tags.

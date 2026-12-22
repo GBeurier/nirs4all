@@ -481,26 +481,17 @@ SDK 1.10.0 refused these recipes before the first fit.
 
 ### Classifiers and networks
 
-- **Recheck `{"merge": "mean"}` of classifier branches.** SDK 1.10.0 averaged
-  the class numbers.
-  - *Three classes or more: refused.* The mean of classes 0 and 2 is class 1,
-    which no branch chose: this happened for 9 of 60 test samples with three
-    branches. Use one scikit-learn `VotingClassifier`, or
-    `{"merge": "predictions"}` followed by a classifier.
-  - *Two classes: the scores stay the same.* They are the vote of the branches;
-    a tie gives the second class. The exported model now returns that class. It
-    returned means such as 0.5, or 5.0 for the classes 3 and 7, and failed on
-    text labels.
-- **Recheck `{"merge": "mean"}` of classifier branches.** SDK 1.10.0 averaged
-  the class numbers.
-  - *Three classes or more: refused.* The mean of classes 0 and 2 is class 1,
-    which no branch chose: this happened for 9 of 60 test samples with three
-    branches. Use one scikit-learn `VotingClassifier`, or
-    `{"merge": "predictions"}` followed by a classifier.
-  - *Two classes: the scores stay the same.* They are the vote of the branches;
-    a tie gives the second class. The exported model now returns that class. It
-    returned means such as 0.5, or 5.0 for the classes 3 and 7, and failed on
-    text labels.
+- **Run classifiers merged with `{"merge": "mean"}` again in another form.**
+  This merge is now refused for classifiers. SDK 1.10.0 averaged the class
+  numbers.
+  - *Predictions.* The exported model returned that average, such as 0.5 for
+    the classes 0 and 1, or 6.5 for the classes 5, 8 and 11. Text labels failed.
+  - *Scores.* They described the average rounded to a class, not the values
+    returned. With three classes and three branches, 9 of 60 test samples got a
+    class that no branch chose.
+  - *What to use.* `{"merge": "predictions"}` followed by a classifier, or one
+    scikit-learn `VotingClassifier`. Regressors keep their results.
+  - *Saved models.* An archive of such a merge no longer predicts.
 - **Run SHAP again for a classifier whose labels are not 0, 1, 2, ... or are bins.** With
   labels 10, 20 and 40, SDK 1.10.0 explained the label number of the predicted
   class: the values and the base summed to a number from 10 to 40. It refused
