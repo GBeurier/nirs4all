@@ -1,4 +1,8 @@
-"""A width-changing transform invalidates wavelengths before optional selectors."""
+"""A width-changing transform invalidates wavelengths before optional selectors.
+
+Full-precision reference scores were measured with released SDK 1.10.0 on
+the same seeded recipes and train/test partitions on both transports.
+"""
 
 from __future__ import annotations
 
@@ -11,7 +15,6 @@ from sklearn.model_selection import KFold
 
 import nirs4all
 from nirs4all.data import SpectroDataset
-from tests import _legacy_oracle
 
 from ._dagml_cli import dagml_cli_path
 
@@ -46,13 +49,12 @@ def test_resampler_before_sample_augmentation_replays_with_source_axis(
         KFold(2),
         {"model": Ridge()},
     ]
-    legacy = _legacy_oracle.run(pipeline, dataset(), engine="legacy", workspace_path=tmp_path / "legacy", save_artifacts=False, verbose=0)
+    historical_cv, historical_rmse = 0.8621521898085764, 0.3162686437267967
     native = nirs4all.run(pipeline, dataset(), engine="dag-ml", workspace_path=tmp_path / mechanism, save_artifacts=False, verbose=0)
-    assert native.cv_best_score == pytest.approx(legacy.cv_best_score, abs=1e-5)
-    assert native.best_rmse == pytest.approx(legacy.best_rmse, abs=1e-5)
+    assert native.cv_best_score == pytest.approx(historical_cv, abs=1e-5)
+    assert native.best_rmse == pytest.approx(historical_rmse, abs=1e-5)
     archive = native.export(tmp_path / f"resampler_before_augmentation_{mechanism}.n4a")
     assert np.asarray(nirs4all.predict(archive, x[16:]).y_pred).shape == (4,)
-    legacy.close()
     native.close()
 
 
@@ -90,13 +92,13 @@ def test_feature_augmentation_resampler_receives_axis_and_replays(
         KFold(2),
         {"model": Ridge()},
     ]
-    legacy = _legacy_oracle.run(pipeline, dataset(), engine="legacy", workspace_path=tmp_path / "legacy", save_artifacts=False, verbose=0)
+    # The measured references agree for all six unit/action combinations.
+    historical_cv, historical_rmse = 0.8605944564485651, 0.40322010190066443
     native = nirs4all.run(pipeline, dataset(), engine="dag-ml", workspace_path=tmp_path / mechanism, save_artifacts=False, verbose=0)
-    assert native.cv_best_score == pytest.approx(legacy.cv_best_score, abs=1e-5)
-    assert native.best_rmse == pytest.approx(legacy.best_rmse, abs=1e-5)
+    assert native.cv_best_score == pytest.approx(historical_cv, abs=1e-5)
+    assert native.best_rmse == pytest.approx(historical_rmse, abs=1e-5)
     archive = native.export(tmp_path / f"feature_augmentation_resampler_{action}_{mechanism}.n4a")
     assert np.asarray(nirs4all.predict(archive, x[16:]).y_pred).shape == (4,)
-    legacy.close()
     native.close()
 
 
@@ -130,13 +132,17 @@ def test_width_change_before_optional_selector_uses_legacy_index_axis(
     selection = (roles.CARS(n_components=2, n_runs=10, seed=42, fit_samples_ratio=0.8, n_variables_ratio_end=0.1) if selector == "cars"
                  else roles.UVE(n_components=2, n_runs=20, noise_seed=42, resampling="monte_carlo", ratio=0.8, threshold_percentile=99, min_features=2))
     pipeline = [width_transform, selection, KFold(2), {"model": Ridge()}]
-    legacy = _legacy_oracle.run(pipeline, dataset(), engine="legacy", workspace_path=tmp_path / "legacy", save_artifacts=False, verbose=0)
+    historical_rmse = {
+        ("cars", "crop"): 0.1060795141986859,
+        ("cars", "resample"): 0.7781346577117784,
+        ("mcuve", "crop"): 0.14055984365142188,
+        ("mcuve", "resample"): 1.4684249842975559,
+    }[selector, width_step]
     native = nirs4all.run(pipeline, dataset(), engine="dag-ml", workspace_path=tmp_path / mechanism, save_artifacts=False, verbose=0)
     assert np.isfinite(native.cv_best_score)
-    assert native.best_rmse == pytest.approx(legacy.best_rmse, abs=1e-5)
+    assert native.best_rmse == pytest.approx(historical_rmse, abs=1e-5)
     archive = native.export(tmp_path / f"{width_step}_{selector}_{mechanism}.n4a")
     assert np.asarray(nirs4all.predict(archive, x[14:]).y_pred).shape == (4,)
-    legacy.close()
     native.close()
 
 
@@ -169,13 +175,12 @@ def test_resampler_crop_range_keeps_target_grid_for_legacy_and_dag(
     direct = roles.Resampler(target_wavelengths=targets, use_crop=True, crop_min=1040, crop_max=1160).fit(x[:14], axis=wavelengths)
     assert direct.transform(x).shape == (18, len(targets))
     pipeline = [operator, KFold(2), {"model": Ridge()}]
-    legacy = _legacy_oracle.run(pipeline, dataset(), engine="legacy", workspace_path=tmp_path / "legacy", save_artifacts=False, verbose=0)
+    historical_cv, historical_rmse = 0.9102532331015843, 2.1673985736703894
     native = nirs4all.run(pipeline, dataset(), engine="dag-ml", workspace_path=tmp_path / mechanism, save_artifacts=False, verbose=0)
-    assert native.cv_best_score == pytest.approx(legacy.cv_best_score, abs=1e-5)
-    assert native.best_rmse == pytest.approx(legacy.best_rmse, abs=1e-5)
+    assert native.cv_best_score == pytest.approx(historical_cv, abs=1e-5)
+    assert native.best_rmse == pytest.approx(historical_rmse, abs=1e-5)
     archive = native.export(tmp_path / f"cropped_resampler_{mechanism}.n4a")
     assert np.asarray(nirs4all.predict(archive, x[14:]).y_pred).shape == (4,)
-    legacy.close()
     native.close()
 
 
@@ -206,10 +211,9 @@ def test_each_source_drops_invalidated_wavelengths_independently(tmp_path, monke
         return samples
 
     pipeline = [roles.CropTransformer(start=2, end=14), roles.CARS(n_components=2, n_runs=10, seed=42, fit_samples_ratio=0.8, n_variables_ratio_end=0.1), KFold(2), {"model": Ridge()}]
-    legacy = _legacy_oracle.run(pipeline, dataset(), engine="legacy", workspace_path=tmp_path / "legacy", save_artifacts=False, verbose=0)
+    historical_rmse = 0.3015077659862509
     native = nirs4all.run(pipeline, dataset(), engine="dag-ml", workspace_path=tmp_path / mechanism, save_artifacts=False, verbose=0)
-    assert native.best_rmse == pytest.approx(legacy.best_rmse, abs=1e-5)
+    assert native.best_rmse == pytest.approx(historical_rmse, abs=1e-5)
     archive = native.export(tmp_path / f"multisource_{mechanism}.n4a")
     assert np.asarray(nirs4all.predict(archive, np.hstack([left[14:], right[14:]])).y_pred).shape == (4,)
-    legacy.close()
     native.close()
