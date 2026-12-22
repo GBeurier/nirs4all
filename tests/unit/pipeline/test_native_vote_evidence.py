@@ -451,11 +451,13 @@ def test_vote_projection_preserves_native_score_aliases_and_their_population():
         direct, = result.predictions.filter_predictions(partition="test", fold_id="0", load_arrays=True)
         ensemble, = result.predictions.filter_predictions(partition="test", fold_id="avg", load_arrays=True)
 
-    np.testing.assert_allclose(direct["y_proba"], [[.1, .9], [.8, .2], [.2, .8]])
-    assert direct["n_samples"] == len(direct["sample_indices"]) == 3
-    assert direct["metadata"]["physical_sample_id"] == ["a", "b", "c"]
+    # Test rows follow the order of the dataset: c is row 2, a is row 4 and b is row 7.
+    np.testing.assert_allclose(direct["y_proba"], [[.2, .8], [.1, .9], [.8, .2]])
+    assert direct["n_samples"] == 3
+    np.testing.assert_array_equal(direct["sample_indices"], [2, 4, 7])
+    assert direct["metadata"]["physical_sample_id"] == ["c", "a", "b"]
     assert direct["scores"]["test"] == {"accuracy": 2 / 3, "accuracy:y": 2 / 3}
-    np.testing.assert_array_equal(direct["y_pred"], [2.0, 0.0, 2.0])
+    np.testing.assert_array_equal(direct["y_pred"], [2.0, 2.0, 0.0])
     assert ensemble["n_samples"] == len(ensemble["sample_indices"]) == 2
     assert ensemble["metadata"]["physical_sample_id"] == ["c", "a"]
     assert ensemble["scores"]["test"] == scores
