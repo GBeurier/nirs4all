@@ -166,7 +166,8 @@ def test_repetition_display_aggregation_restores_noncontiguous_class_ids(project
     assert aggregated["accuracy"] == pytest.approx(2 / 3)
 
 
-def test_classification_projection_keeps_original_order_for_repetition_groups(project_predictions):
+def test_classification_projection_follows_the_dataset_order_for_repetition_groups(project_predictions):
+    """The engine gives rows 3, 2, 1, 0. Each label and probability moves with its sample."""
     predictions = project_predictions((3, 2, 1, 0))
     row = _test_row(predictions)
     aggregated = predictions.top(
@@ -178,13 +179,13 @@ def test_classification_projection_keeps_original_order_for_repetition_groups(pr
     )[0]
 
     assert aggregated["accuracy"] == pytest.approx(2 / 3)
-    assert row["sample_indices"] == [3, 2, 1, 0]
-    np.testing.assert_array_equal(row["y_true"], [7, 7, 3, 3])
-    np.testing.assert_array_equal(row["y_pred"], [3, 7, 3, 3])
-    np.testing.assert_array_equal(row["y_proba"][:, 1], [0.4, 0.9, 0.2, 0.1])
-    wire_ids = ["heldout-d", "heldout-c", "heldout-b", "heldout-a"]
+    assert row["sample_indices"] == [0, 1, 2, 3]
+    np.testing.assert_array_equal(row["y_true"], [3, 3, 7, 7])
+    np.testing.assert_array_equal(row["y_pred"], [3, 3, 7, 3])
+    np.testing.assert_array_equal(row["y_proba"][:, 1], [0.1, 0.2, 0.9, 0.4])
+    wire_ids = ["heldout-a", "heldout-b", "heldout-c", "heldout-d"]
     assert row["metadata"]["physical_sample_id"] == wire_ids
-    assert row["metadata"]["specimen"] == ["c", "b", "a", "a"]
+    assert row["metadata"]["specimen"] == ["a", "a", "b", "c"]
 
 
 @pytest.mark.parametrize("bad_axis", ["duplicate_sample", "substituted_sample", "duplicate_class"])
@@ -194,18 +195,18 @@ def test_classification_projection_refuses_invalid_axes(project_predictions, bad
 
 
 @pytest.mark.parametrize("fold_id", ["avg", "w_avg"])
-def test_ensemble_projection_keeps_the_native_subset_in_order(project_predictions, fold_id):
+def test_ensemble_projection_keeps_the_native_subset_in_dataset_order(project_predictions, fold_id):
     predictions = project_predictions((3, 1), fold_id=fold_id)
     row = _test_row(predictions, fold_id)
 
-    assert row["sample_indices"] == [3, 1]
-    np.testing.assert_array_equal(row["y_true"], [7, 3])
+    assert row["sample_indices"] == [1, 3]
+    np.testing.assert_array_equal(row["y_true"], [3, 7])
     np.testing.assert_array_equal(row["y_pred"], [3, 3])
     assert row["result_metadata"]["class_labels"] == [3, 7]
     assert row["scores"]["test"]["accuracy"] == 0.5
-    np.testing.assert_allclose(row["y_proba"][:, 1], [0.4, 0.2])
-    assert row["metadata"]["specimen"] == ["c", "a"]
-    assert row["metadata"]["physical_sample_id"] == ["heldout-d", "heldout-b"]
+    np.testing.assert_allclose(row["y_proba"][:, 1], [0.2, 0.4])
+    assert row["metadata"]["specimen"] == ["a", "c"]
+    assert row["metadata"]["physical_sample_id"] == ["heldout-b", "heldout-d"]
 
 
 @pytest.mark.parametrize("consumer", ["display", "csv"])
