@@ -127,6 +127,19 @@ does not establish rollback. List the catalog before deciding whether to retry.
 {"schema":"nirs4all.native-workspace.v1","read_only":true,"operation":{"name":"list"}}
 ```
 
+Two optional fields next to `operation` select a revision:
+
+- `expected_revision` is a precondition for reads and writes. The request
+  fails with `revision_conflict` when the catalog has another revision.
+- `at_revision` is for reads. Core answers from the catalog as it was at that
+  revision, without later entries, and reports that revision. The request
+  fails with `revision_conflict` when a run was removed since then. Core
+  refuses the field for writes, `backup` and `pack`, and together with
+  `expected_revision`. Core builds before 0.11 do not have it.
+
+The Python `open_workspace` handle reads with `at_revision`, so another
+process can write while you read.
+
 | Operation | Fields and semantics |
 | --- | --- |
 | create | `project_id`. Starts at revision zero. By default, requires a new directory under an existing parent. Set `allow_existing_directory=true` to initialize a directory allocated by the host. Core reserves `objects/` and `catalog.sqlite` without replacing either name and leaves unrelated files alone. |
@@ -217,7 +230,7 @@ always validated. Objects outside the page are not opened, so use
 does not match its profile and ID fails the read when the scan reaches it.
 The limit counts records and does not bound their size in bytes. For
 consistent paging, pass the first response's `revision` as
-`expected_revision` in later requests. Check for `read_records` in the
+`at_revision` in later requests. Check for `read_records` in the
 workspace capabilities before use, since older Core builds refuse it.
 
 `list` includes the `records` summaries in publication order when present.

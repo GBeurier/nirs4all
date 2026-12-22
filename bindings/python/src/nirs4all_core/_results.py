@@ -318,6 +318,7 @@ def open_workspace_experiment(
     run_id: str,
     *,
     expected_revision: int | None = None,
+    at_revision: int | None = None,
     expected_workspace_id: str | None = None,
     cli: str | Path | None = None,
 ) -> Experiment:
@@ -325,13 +326,16 @@ def open_workspace_experiment(
 
     The returned experiment holds the results at the receipt's workspace
     revision. Its model archive is unavailable through this read surface.
-    Supply `expected_revision` to require a specific catalog revision.
+    Supply `expected_revision` to require a specific catalog revision, or
+    `at_revision` to read an earlier one after later writes.
     """
     from ._native_workspace import native_workspace
 
     fields: dict[str, Any] = {}
     if expected_revision is not None:
         fields["expected_revision"] = expected_revision
+    if at_revision is not None:
+        fields["at_revision"] = at_revision
     if expected_workspace_id is not None:
         fields["expected_workspace_id"] = expected_workspace_id
     receipt = native_workspace(path, "query", run_id=run_id, read_only=True, cli=cli, **fields)

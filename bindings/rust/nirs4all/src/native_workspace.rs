@@ -50,6 +50,9 @@ struct Request {
     read_only: bool,
     #[serde(default, deserialize_with = "expected_revision")]
     expected_revision: Option<i64>,
+    /// Read the catalog as it was at this revision, after later commits.
+    #[serde(default, deserialize_with = "expected_revision")]
+    at_revision: Option<i64>,
     #[serde(default, deserialize_with = "expected_workspace_id")]
     expected_workspace_id: Option<String>,
     operation: Operation,
@@ -550,6 +553,25 @@ fn checked_revision(db: &Connection, expected: Option<i64>) -> Result<i64> {
     Ok(current)
 }
 
+// Entries are immutable, so an earlier state is the rows up to its revision.
+// Removing a run is the exception: it rewrites that run's older rows.
+// Unqualified queries on this connection then see the view, not the table.
+fn select_revision(db: &Connection, revision: i64) -> Result<i64> {
+    let rewritten = db
+        .prepare(
+            "SELECT 1 FROM entries WHERE kind='removed_run'
+             AND json_extract(metadata,'$.removed_revision')>?1",
+        )?
+        .exists([revision])?;
+    if rewritten || revision > checked_revision(db, None)? {
+        return Err("revision_conflict".into());
+    }
+    db.execute_batch(&format!(
+        "CREATE TEMP VIEW entries AS SELECT * FROM main.entries WHERE revision<={revision}"
+    ))?;
+    Ok(revision)
+}
+
 // Take the writer lock only after staging. A competing writer cannot advance
 // the catalog between the comparison and publication, even for a multi-row import.
 fn publication(
@@ -873,6 +895,14 @@ pub fn execute(root: &Path, request: &str, library: Option<&Path>) -> Result<Val
     {
         return Err("revision_not_applicable".into());
     }
+    // Backup and Pack copy the whole catalog, not a selection of its rows.
+    if request.at_revision.is_some()
+        && (write
+            || expected.is_some()
+            || matches!(&request.operation, Backup { .. } | Pack { .. }))
+    {
+        return Err("revision_not_applicable".into());
+    }
     match &request.operation {
         Create {
             project_id,
@@ -905,6 +935,8 @@ pub fn execute(root: &Path, request: &str, library: Option<&Path>) -> Result<Val
     // Reads pin one revision. Immutable object reads and inference need no SQL lock.
     let mut revision = if write {
         0
+    } else if let Some(revision) = request.at_revision {
+        select_revision(&db, revision)?
     } else {
         checked_revision(&db, expected)?
     };
@@ -1529,6 +1561,99 @@ mod tests {
         assert_eq!(call(register("two"), json!(1)).unwrap()["revision"], 2);
         // A retry against the current catalog still returns the original entry revision.
         assert_eq!(call(register("one"), json!(2)).unwrap(), first);
+    }
+
+    #[test]
+    fn a_reader_keeps_its_revision_until_a_run_is_removed() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = &temp.path().join("project");
+        let call = |operation: Value, pins: Value| {
+            let mut request = json!({"schema":SCHEMA,"operation":operation});
+            request
+                .as_object_mut()
+                .unwrap()
+                .extend(pins.as_object().unwrap().clone());
+            execute(root, &request.to_string(), None)
+        };
+        let record = |id| {
+            json!({"name":"append_record","profile":"note","record_id":id,
+                "fingerprint":"f","payload_json":"{}"})
+        };
+        let list = json!({"name":"list","verify_objects":true});
+        let created = call(json!({"name":"create","project_id":"project"}), json!({}))?;
+        call(record("one"), json!({}))?;
+        let mut db = Connection::open(root.join(CATALOG))?;
+        for id in ["a", "b"] {
+            insert(
+                &mut db,
+                id,
+                "run",
+                json!({"run_id":id,"profile":experiment::PROFILE,"sha256":id.repeat(64)}),
+                None,
+            )?;
+        }
+        let list_only = json!({"name":"list"});
+        let opened = call(list_only.clone(), json!({}))?;
+        assert_eq!(opened["revision"], 3);
+        call(record("two"), json!({}))?;
+
+        let at = |revision: i64| json!({"at_revision":revision});
+        assert_eq!(call(list_only.clone(), at(3))?, opened);
+        assert_eq!(
+            call(list, at(1))?["result"]["records"]
+                .as_array()
+                .unwrap()
+                .len(),
+            1
+        );
+        let page = json!({"name":"read_records","profile":"note"});
+        assert_eq!(
+            call(page.clone(), at(3))?["result"]
+                .as_array()
+                .unwrap()
+                .len(),
+            1
+        );
+        assert_eq!(call(page, at(4))?["result"].as_array().unwrap().len(), 2);
+        let second = json!({"name":"read_record","profile":"note","record_id":"two"});
+        assert_eq!(call(second.clone(), at(3))?["result"], Value::Null);
+        assert_ne!(call(second, at(4))?["result"], Value::Null);
+
+        let refused = |operation: Value, pins: Value, code: &str| {
+            assert_eq!(call(operation, pins).unwrap_err().to_string(), code);
+        };
+        let target = temp.path().join("copy");
+        refused(list_only.clone(), at(5), "revision_conflict");
+        refused(
+            list_only.clone(),
+            json!({"expected_revision":3}),
+            "revision_conflict",
+        );
+        for (operation, pins) in [
+            (record("three"), at(4)),
+            (
+                list_only.clone(),
+                json!({"at_revision":4,"expected_revision":4}),
+            ),
+            (json!({"name":"backup","destination":target}), at(4)),
+            (json!({"name":"pack","destination":target}), at(4)),
+        ] {
+            refused(operation, pins, "revision_not_applicable");
+        }
+        assert!(!target.exists());
+
+        remove_run(
+            &mut db,
+            created["workspace_id"].as_str().unwrap(),
+            "a",
+            Some(4),
+        )?;
+        refused(list_only.clone(), at(4), "revision_conflict");
+        call(record("three"), json!({}))?;
+        let after = call(list_only, at(5))?;
+        assert_eq!(after["result"]["runs"].as_array().unwrap().len(), 1);
+        assert_eq!(after["result"]["records"].as_array().unwrap().len(), 2);
+        Ok(())
     }
 
     #[test]

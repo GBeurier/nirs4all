@@ -23,6 +23,8 @@ def native_workspace(
     The append operation takes the path to a native multimodal export.
     Pass expected_workspace_id and expected_revision to pin a project at
     a directory. A stale precondition fails even on an identical retry.
+    A read can pass at_revision instead, to see the project as it was at that
+    revision after later writes. It fails once a run was removed since then.
     For ``append_prediction``, an optional ``source_run`` with ``run_id``
     and ``sha256`` requires both pins and a matching retained experiment.
     For a named output set include the selected ``output_binding_id`` in
@@ -36,7 +38,7 @@ def native_workspace(
         "schema": "nirs4all.native-workspace.v1",
         "read_only": read_only,
     }
-    for key in ("expected_revision", "expected_workspace_id"):
+    for key in ("expected_revision", "at_revision", "expected_workspace_id"):
         if key in fields:
             request[key] = fields.pop(key)
     request["operation"] = {"name": operation, **fields}

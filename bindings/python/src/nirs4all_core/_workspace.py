@@ -20,7 +20,11 @@ def _new_path(path: str | Path) -> Path:
 
 
 class Workspace:
-    """Pin one local project revision. Reopen after writing to the catalog.
+    """Read one local project at the revision where it was opened.
+
+    Later writes stay invisible: reopen to see them. Reads fail with
+    ``revision_conflict`` once a run was removed, and ``export`` fails after
+    any write, because it copies the whole project.
 
     A backup retains the original workspace identity. The pin is a local
     concurrency precondition, not an identity for the contents of two copies.
@@ -39,7 +43,7 @@ class Workspace:
     def _pin(self) -> dict[str, Any]:
         if self.closed:
             raise RuntimeError("workspace is closed")
-        return {"expected_revision": self.revision, "expected_workspace_id": self.workspace_id}
+        return {"at_revision": self.revision, "expected_workspace_id": self.workspace_id}
 
     def _read(self, operation: str, **fields: Any) -> dict[str, Any]:
         return native_workspace(self.path, operation, read_only=True, cli=self._cli, **self._pin(), **fields)
@@ -130,7 +134,8 @@ class Workspace:
         """Pack the complete revision, including opaque records and states."""
         self._pin()
         target = _new_path(destination)
-        self._read("pack", destination=str(target))
+        native_workspace(self.path, "pack", destination=str(target), read_only=True, cli=self._cli,
+                         expected_revision=self.revision, expected_workspace_id=self.workspace_id)
         return target
 
 

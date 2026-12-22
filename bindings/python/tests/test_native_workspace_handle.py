@@ -104,8 +104,7 @@ def test_fresh_open_returns_verified_snapshot_even_if_a_writer_commits_before_re
     with pinned:
         assert operations == ["list"]
         assert pinned.revision == 0
-        with pytest.raises(RuntimeError, match="revision_conflict"):
-            pinned.records("note")
+        assert pinned.records("note") == []
     with open_workspace(root) as latest:
         assert latest.revision == 1
         assert [row["record_id"] for row in latest.records("note")] == ["one"]
@@ -127,6 +126,31 @@ def test_handles_pin_identity_and_revision_before_writing_an_archive(tmp_path):
         with pytest.raises(RuntimeError, match="workspace_identity_mismatch"):
             handle.export(archive)
         assert not archive.exists()
+
+
+def test_an_open_project_keeps_its_state_until_a_run_is_removed(tmp_path, trained):
+    root = tmp_path / "project"
+    with save_workspace([trained], root) as handle:
+        [run] = handle.runs()
+        index = handle.index
+        added = native_workspace(root, "append_record", profile="note", record_id="one",
+                                 fingerprint="v1", payload_json='{"name":"first"}')
+        assert handle.index == index
+        assert handle.runs() == [run]
+        assert handle.query_predictions(run["run_id"]) == trained.predictions()
+        assert handle.experiment(run["run_id"]).predictions() == trained.predictions()
+        assert handle.records("note") == []
+        with pytest.raises(RuntimeError, match="revision_conflict"):
+            native_workspace(root, "append_record", expected_revision=handle.revision, profile="note",
+                             record_id="two", fingerprint="v1", payload_json="{}")
+        native_workspace(root, "remove_run", expected_revision=added["revision"],
+                         workspace_id=handle.workspace_id, run_id=run["run_id"])
+        for read in (lambda: handle.index, handle.runs, lambda: handle.query_predictions(run["run_id"])):
+            with pytest.raises(RuntimeError, match="revision_conflict"):
+                read()
+    with open_workspace(root) as latest:
+        assert latest.runs() == []
+        assert len(latest.records("note")) == 1
 
 
 def test_group_publication_rejects_duplicate_complementary_and_incomplete_runs(tmp_path, trained):
@@ -213,8 +237,7 @@ def test_records_are_pinned_and_preserve_host_json_and_links(tmp_path, trained):
         for key in ("first", "second"):
             native_workspace(root, "append_record", profile="note", record_id=key, fingerprint="v1",
                              references=[link], payload_json=payload)
-        with pytest.raises(RuntimeError, match="revision_conflict"):
-            handle.record("note", "first")
+        assert handle.record("note", "first") is None
     with open_workspace(root) as handle:
         archive = handle.export(tmp_path / "valid.n4w")
     with import_workspace(archive, tmp_path / "new") as restored:
