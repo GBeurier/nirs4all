@@ -149,6 +149,12 @@ def _index_sample_blocks(
             unit_ids = [unit["id"] for unit in block.get("unit_ids", [])]
             target = _id_matched_sample_target(unit_ids, sample_targets)
             index[key] = (_with_class_probabilities({**block, "sample_ids": unit_ids}, result), target)
+    # Folds that repeat samples vote: their validation rows have no probabilities.
+    # A stored output is either voted or averaged, so its other rows show none either.
+    voted = {producer for (producer, partition, _), (block, _) in index.items() if partition == "validation" and "y_proba" not in block}
+    for key, (block, target) in index.items():
+        if key[0] in voted and "y_proba" in block:
+            index[key] = ({field: value for field, value in block.items() if field not in ("y_proba", "class_labels")}, target)
     return index
 
 

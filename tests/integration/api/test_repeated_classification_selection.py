@@ -5,8 +5,9 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import accuracy_score, balanced_accuracy_score, f1_score
-from sklearn.model_selection import GroupShuffleSplit, ShuffleSplit
+from sklearn.model_selection import GroupShuffleSplit, RepeatedStratifiedKFold, ShuffleSplit, StratifiedKFold
 from sklearn.neighbors import KNeighborsClassifier
 
 import nirs4all
@@ -94,3 +95,56 @@ def test_repeated_classification_selects_by_sample_vote(tmp_path: Path, refit: b
     fresh = rng.normal(size=(7, 4))
     replay = nirs4all.predict(archive, fresh, engine="dag-ml")
     np.testing.assert_array_equal(replay.values.ravel(), fitted.predict(fresh))
+
+
+def _validation_evidence(steps: list, splitter, X: np.ndarray, y: np.ndarray, workspace: Path) -> tuple[set[str], list[dict]]:
+    """Nodes that sent validation probabilities, and the stored rows of the last model."""
+    data = SpectroDataset("votes")
+    data.add_samples(X, {"partition": ["train"] * 60 + ["test"] * 30})
+    data.add_targets(y)
+    result = nirs4all.run([splitter, *steps], data, engine="dag-ml", verbose=0, workspace_path=workspace, random_state=0, save_charts=False)
+    assert isinstance(result, RunResult)
+    with result:
+        frames = [frame.get("result", frame) for frame in result._dagml_node_results or []]
+        senders = {block["producer_node"] for frame in frames for block in frame.get("classification_probabilities") or ()
+                   if block["partition"] == "validation"}
+        rows = result.predictions.filter_predictions(load_arrays=True)
+        last = steps[-1]["model"]
+        return senders, [row for row in rows if type(last).__name__ in row["model_name"]]
+
+
+@pytest.mark.sklearn
+@pytest.mark.parametrize("stacked", [False, True])
+def test_folds_that_repeat_samples_vote(tmp_path: Path, stacked: bool) -> None:
+    """A mean of the fold probabilities would give another class for some samples."""
+    rng = np.random.default_rng(0)
+    y = rng.choice(3, size=90, p=(0.45, 0.3, 0.25))
+    X = rng.normal(size=(90, 12))
+    X[:, :3] += np.eye(3)[y] * 0.9
+    steps: list = [{"model": LogisticRegression(max_iter=500)}]
+    if stacked:
+        members = [[{"model": LogisticRegression(max_iter=500)}], [{"model": KNeighborsClassifier(5)}]]
+        steps = [{"branch": members}, {"merge": "predictions"}, {"model": LogisticRegression(max_iter=500, C=0.3)}]
+
+    repeated = RepeatedStratifiedKFold(n_splits=3, n_repeats=4, random_state=0)
+    senders, rows = _validation_evidence(steps, repeated, X, y, tmp_path / "repeated")
+    assert not senders
+    votes = np.zeros((60, 3))
+    if stacked:
+        for row in rows:
+            if row["partition"] == "val" and str(row["fold_id"]).isdigit():
+                votes[row["sample_indices"], np.asarray(row["y_pred"], dtype=int).ravel()] += 1
+    else:
+        for train, validation in repeated.split(X[:60], y[:60]):
+            fitted = LogisticRegression(max_iter=500).fit(X[train], y[train])
+            votes[validation, fitted.predict(X[validation])] += 1
+    assert (votes.sum(axis=1) == 4).all()
+    average, = [row for row in rows if row["fold_id"] == "avg" and row["partition"] == "val"]
+    np.testing.assert_array_equal(np.ravel(average["y_pred"]), votes.argmax(axis=1)[average["sample_indices"]])
+    assert average["val_score"] == pytest.approx(balanced_accuracy_score(y[:60], votes.argmax(axis=1)), abs=1e-14)
+
+    senders, rows = _validation_evidence(steps, StratifiedKFold(3), X, y, tmp_path / "plain")
+    assert senders
+    validated = [row for row in rows if row["partition"] == "val" and str(row["fold_id"]).isdigit()]
+    assert len(validated) == 3
+    assert all(np.shape(row["y_proba"]) == (len(row["sample_indices"]), 3) for row in validated)

@@ -1864,6 +1864,19 @@ def _probability_matrix(estimator: Any, features: Any, count: int, **options: An
     return values
 
 
+def _votes_over_folds(task: dict[str, Any], metadata: dict[str, Any]) -> bool:
+    """Whether a sample of this CV task is validated in more than one fold.
+
+    DAG-ML averages the class probabilities that it receives for such a sample.
+    A classifier that predicts classes sends none, so its folds vote, as in SDK 1.10.0.
+    """
+    if task["phase"] != "FIT_CV":
+        return False
+    folds = (metadata.get("nirs4all_pipeline_fold_set") or {}).get("folds", [])
+    validated = [sample_id for fold in folds for sample_id in fold["validation_sample_ids"]]
+    return len(set(validated)) != len(validated)
+
+
 def _probability_block(
     point: dict[str, Any], estimator: Any, values: list[list[float]], *, hard: bool = True,
     training_classes: tuple[float, ...] | None = None,
@@ -2637,6 +2650,7 @@ def run_model_node(
     predictions: list[dict[str, Any]] = []
     regression_targets: list[dict[str, Any]] = []
     classification_probabilities: list[dict[str, Any]] = []
+    votes_over_folds = _votes_over_folds(task, graph_node.get("metadata") or {})
     for spec_ids, partition, spec_fold, spec_include_augmented in specs:
         if partial_profile and spec_ids:
             assert isinstance(availability, dict) and source_index is not None and isinstance(partial_source_name, str)
@@ -2678,6 +2692,7 @@ def run_model_node(
         }
         predictions.append(point)
         capture = (not proba_output and not indicators and target_domain_policy is None
+                   and not (votes_over_folds and partition == "validation")
                    and (resolver._dataset.is_classification or isinstance(y_transform, CategoricalTargetTransform))
                    and callable(getattr(estimator, "predict_proba", None)))
         if dual_probability_output or capture:
@@ -2950,6 +2965,7 @@ def run_meta_model_node(
     probability_output = metadata.get("nirs4all_prediction_output") == "proba"
     dual_probability_output = "proba" in metadata.get("auxiliary_prediction_ports", [])
 
+    votes_over_folds = not probability_output and not dual_probability_output and _votes_over_folds(task, metadata)
     fold_class_probabilities: list[dict[str, Any]] = []
 
     def feature_matrix(specs: list[dict[str, Any]]) -> tuple[list[str], np.ndarray]:
@@ -2982,7 +2998,8 @@ def run_meta_model_node(
             values, target_names,
             producer_port="oof" if dual_probability_output else None,
         )
-        if distribution is not None and (phase != "PREDICT" or not probability_output):
+        if (distribution is not None and (phase != "PREDICT" or not probability_output)
+                and not (votes_over_folds and partition == "validation")):
             fixed = phase == "FIT_CV" and resolver._dataset.is_classification and not probability_output
             fold_class_probabilities.append(_probability_block(
                 primary, estimator, distribution.tolist(), hard=not probability_output,
