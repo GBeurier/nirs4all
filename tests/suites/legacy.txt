@@ -87,7 +87,7 @@ tests/integration/pipeline/test_branch_nested.py
 tests/integration/pipeline/test_branch_predict_mode.py
 tests/integration/pipeline/test_branch_roundtrip.py
 tests/integration/pipeline/test_classification_integration.py
-tests/integration/pipeline/test_comprehensive_integration.py
+tests/integration/pipeline/test_comprehensive_integration.py::TestNirs4allIntegration::test_error_handling_robustness
 tests/integration/pipeline/test_exclude_migration.py::TestExcludeSyntaxComparison::test_exclude_different_from_old_sample_filter_keyword
 tests/integration/pipeline/test_finetune_integration.py
 tests/integration/pipeline/test_fold_file_loading.py
@@ -119,7 +119,6 @@ tests/integration/pipeline/test_retrain_integration.py
 tests/integration/pipeline/test_separation_branch_generators.py
 tests/integration/pipeline/test_sequential_meta_fitted_closure.py
 tests/integration/pipeline/test_source_stacking_fitted_closure.py
-tests/integration/pipeline/test_spectra_transformer_pipeline.py
 tests/integration/pipeline/test_stacking_branching.py
 tests/integration/pipeline/test_stacking_fitted_classification.py
 tests/integration/pipeline/test_stacking_fitted_closure.py

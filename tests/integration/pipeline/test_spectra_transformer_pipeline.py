@@ -6,16 +6,31 @@ Tests end-to-end pipeline execution with wavelength-aware transformers.
 
 
 import numpy as np
+import polars as pl
 import pytest
+from dag_ml import DagMlRuntimeError
 from n4m import roles
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.model_selection import ShuffleSplit
 from sklearn.preprocessing import StandardScaler
 
-from nirs4all.data import DatasetConfigs
+import nirs4all
+from nirs4all.data import DatasetConfigs, SpectroDataset
 from nirs4all.operators.base import SpectraTransformerMixin
-from tests._legacy_runner import PipelineRunner
 from tests.fixtures.data_generators import TestDataManager
+
+
+def _assert_refit_rows(result, data):
+    if isinstance(data, DatasetConfigs):
+        data = data.get_dataset_at(0)
+    final = result.final
+    indices = np.asarray(final["sample_indices"])
+    assert (final["partition"], final["fold_id"]) == ("test", "final")
+    np.testing.assert_array_equal(np.sort(indices), data.index_column("sample", {"partition": "test"}))
+    assert len(set(final["metadata"]["physical_sample_id"])) == len(indices)
+    np.testing.assert_array_equal(np.asarray(final["y_true"]).ravel(), data.y({}).ravel()[indices])
+    assert np.isfinite(final["y_pred"]).all()
+    return final, indices
 
 
 class WavelengthRecordingTransformer(SpectraTransformerMixin):
@@ -98,6 +113,17 @@ class TestSpectraTransformerPipeline:
     """Integration tests for SpectraTransformerMixin in pipelines."""
 
     @pytest.fixture
+    def measured_spectra(self):
+        x = np.random.default_rng(42).normal(size=(30, 12)).astype(np.float32)
+        axis = [970, 1040, 1120, 1220, 1310, 1420, 1500, 1580, 1670, 1750, 1860, 1900]
+        data = SpectroDataset("measured")
+        data.set_task_type("regression")
+        data.add_samples(x[:24], indexes={"partition": "train"}, headers=list(map(str, axis)), header_unit="nm")
+        data.add_samples(x[24:], indexes={"partition": "test"})
+        data.add_targets(x[:, 0] + x[:, 1] ** 2)
+        return data
+
+    @pytest.fixture
     def test_data_manager(self):
         """Create test data manager with datasets."""
         manager = TestDataManager()
@@ -120,9 +146,21 @@ class TestSpectraTransformerPipeline:
         WavelengthRecordingTransformer.reset_records()
         yield
 
-    def test_spectra_transformer_in_simple_pipeline(self, dataset_config):
+    def test_feature_indices_are_not_wavelengths(self, dataset_config):
+        """A strict wavelength callback needs a physical axis before fitting."""
+        pipeline = [
+            WavelengthRecordingTransformer(),
+            ShuffleSplit(n_splits=2, test_size=0.25, random_state=42),
+            {"model": PLSRegression(n_components=5)},
+        ]
+        with pytest.raises((DagMlRuntimeError, RuntimeError), match="wavelength-aware transform requires feature-axis coordinates"):
+            nirs4all.run(pipeline, dataset_config, save_artifacts=False, save_charts=False, verbose=0)
+        assert WavelengthRecordingTransformer.get_fit_wavelengths() is None
+        assert WavelengthRecordingTransformer.get_transform_wavelengths() is None
+
+    def test_spectra_transformer_in_simple_pipeline(self, measured_spectra):
         """Test that SpectraTransformerMixin receives wavelengths in a simple pipeline."""
-        dataset = dataset_config.get_datasets()[0]
+        dataset = measured_spectra
 
         # Get expected wavelengths from dataset
         n_features = dataset.x({"partition": "all"}).shape[-1]
@@ -133,13 +171,15 @@ class TestSpectraTransformerPipeline:
             {"model": PLSRegression(n_components=5)},
         ]
 
-        runner = PipelineRunner(save_artifacts=False, save_charts=False, verbose=0)
-        predictions, _ = runner.run(pipeline, dataset_config)
+        with nirs4all.run(pipeline, dataset, save_artifacts=False, save_charts=False, verbose=0) as result:
+            predictions = result.predictions
+            _assert_refit_rows(result, dataset)
 
         # Verify wavelengths were passed to transform (controller extracts from dataset)
         transform_wavelengths = WavelengthRecordingTransformer.get_transform_wavelengths()
         assert transform_wavelengths is not None
         assert len(transform_wavelengths) == n_features
+        np.testing.assert_allclose(transform_wavelengths, dataset.float_headers(), atol=2e-12, rtol=0)
 
         # Verify wavelengths were passed to fit
         fit_wavelengths = WavelengthRecordingTransformer.get_fit_wavelengths()
@@ -152,9 +192,9 @@ class TestSpectraTransformerPipeline:
         # Verify pipeline ran successfully
         assert predictions.num_predictions > 0
 
-    def test_spectra_transformer_with_standard_transformer(self, dataset_config):
+    def test_spectra_transformer_with_standard_transformer(self, measured_spectra):
         """Test SpectraTransformerMixin mixed with standard sklearn transformers."""
-        dataset = dataset_config.get_datasets()[0]
+        dataset = measured_spectra
 
         # Get expected wavelengths from dataset
         n_features = dataset.x({"partition": "all"}).shape[-1]
@@ -166,30 +206,49 @@ class TestSpectraTransformerPipeline:
             {"model": PLSRegression(n_components=5)},
         ]
 
-        runner = PipelineRunner(save_artifacts=False, save_charts=False, verbose=0)
-        predictions, _ = runner.run(pipeline, dataset_config)
+        with nirs4all.run(pipeline, dataset, save_artifacts=False, save_charts=False, verbose=0) as result:
+            predictions = result.predictions
+            _assert_refit_rows(result, dataset)
 
         # Verify spectra transformer received wavelengths
         transform_wavelengths = WavelengthRecordingTransformer.get_transform_wavelengths()
         assert transform_wavelengths is not None
         assert len(transform_wavelengths) == n_features
+        np.testing.assert_allclose(transform_wavelengths, dataset.float_headers(), atol=2e-12, rtol=0)
 
         # Verify pipeline ran successfully
         assert predictions.num_predictions > 0
 
-    def test_wavelength_dependent_transformation(self, dataset_config):
-        """Test that wavelength-dependent transformations work correctly."""
+    def test_wavelength_dependent_transformation(self):
+        """Apply a unit-sensitive transform and independently check the final held-out predictions."""
+        x = np.random.default_rng(42).normal(size=(30, 12)).astype(np.float32)
+        y = (x[:, 0] + x[:, 1] ** 2).astype(np.float32)
+        wavelengths = np.array([970, 1040, 1120, 1220, 1310, 1420, 1500, 1580, 1670, 1750, 1860, 1900])
+        train, held = np.arange(24), np.array([28, 24, 29, 25, 27, 26])
+        ids = [f"scan.{i:02d}" for i in np.r_[train, held]]
+        data = SpectroDataset("physical-axis")
+        data.set_task_type("regression")
+        data.add_samples(x[train], indexes={"partition": "train"}, headers=wavelengths.astype(str).tolist(), header_unit="nm")
+        data.add_samples(x[held], indexes={"partition": "test"})
+        data.add_targets(y[np.r_[train, held]])
+        data.add_metadata(pl.DataFrame({"observation": ids}))
+        data.set_identity_columns(observation_id="observation")
         pipeline = [
-            WavelengthDependentScaler(target_wavelength=100.0, boost_factor=1.5),
+            WavelengthDependentScaler(target_wavelength=1500.0, boost_factor=1.5),
             ShuffleSplit(n_splits=2, test_size=0.25, random_state=42),
-            {"model": PLSRegression(n_components=5)},
+            {"model": PLSRegression(n_components=5, scale=False)},
         ]
+        # Independent arithmetic for this test-only transform, using declared nm and untouched training targets.
+        scaled = x * (1.0 + 0.5 * np.exp(-np.abs(wavelengths - 1500.0) / 100.0))
+        oracle = PLSRegression(n_components=5, scale=False).fit(scaled[train], y[train]).predict(scaled[held])
+        without_axis_weight = PLSRegression(n_components=5, scale=False).fit(x[train], y[train]).predict(x[held])
+        assert np.max(np.abs(oracle - without_axis_weight)) > 1e-2
+        with nirs4all.run(pipeline, data, save_artifacts=False, save_charts=False, verbose=0) as result:
+            assert result.predictions.num_predictions > 0
+            final, indices = _assert_refit_rows(result, data)
+        assert final["metadata"]["physical_sample_id"] == [ids[i] for i in indices]
+        np.testing.assert_allclose(np.asarray(final["y_pred"]).ravel(), oracle[indices - 24], atol=1e-8, rtol=0)
 
-        runner = PipelineRunner(save_artifacts=False, save_charts=False, verbose=0)
-        predictions, _ = runner.run(pipeline, dataset_config)
-
-        # Verify pipeline ran successfully
-        assert predictions.num_predictions > 0
 
     def test_optional_wavelength_transformer(self, dataset_config):
         """Test that transformers with optional wavelengths work without wavelengths."""
@@ -199,34 +258,37 @@ class TestSpectraTransformerPipeline:
             {"model": PLSRegression(n_components=5)},
         ]
 
-        runner = PipelineRunner(save_artifacts=False, save_charts=False, verbose=0)
-        predictions, _ = runner.run(pipeline, dataset_config)
+        with nirs4all.run(pipeline, dataset_config, save_artifacts=False, save_charts=False, verbose=0) as result:
+            predictions = result.predictions
+            _assert_refit_rows(result, dataset_config)
 
         # Verify pipeline ran successfully
         assert predictions.num_predictions > 0
 
-    def test_multiple_spectra_transformers_in_pipeline(self, dataset_config):
+    def test_multiple_spectra_transformers_in_pipeline(self, measured_spectra):
         """Test multiple SpectraTransformerMixin operators in sequence."""
-        dataset = dataset_config.get_datasets()[0]
+        dataset = measured_spectra
 
         # Get expected wavelengths from dataset
         n_features = dataset.x({"partition": "all"}).shape[-1]
 
         pipeline = [
-            WavelengthDependentScaler(target_wavelength=50.0, boost_factor=1.2),
-            WavelengthDependentScaler(target_wavelength=150.0, boost_factor=1.3),
+            WavelengthDependentScaler(target_wavelength=1100.0, boost_factor=1.2),
+            WavelengthDependentScaler(target_wavelength=1500.0, boost_factor=1.3),
             WavelengthRecordingTransformer(scale=1.0),
             ShuffleSplit(n_splits=2, test_size=0.25, random_state=42),
             {"model": PLSRegression(n_components=5)},
         ]
 
-        runner = PipelineRunner(save_artifacts=False, save_charts=False, verbose=0)
-        predictions, _ = runner.run(pipeline, dataset_config)
+        with nirs4all.run(pipeline, dataset, save_artifacts=False, save_charts=False, verbose=0) as result:
+            predictions = result.predictions
+            _assert_refit_rows(result, dataset)
 
         # Verify the last spectra transformer received wavelengths
         transform_wavelengths = WavelengthRecordingTransformer.get_transform_wavelengths()
         assert transform_wavelengths is not None
         assert len(transform_wavelengths) == n_features
+        np.testing.assert_allclose(transform_wavelengths, dataset.float_headers(), atol=2e-12, rtol=0)
 
         # Verify pipeline ran successfully
         assert predictions.num_predictions > 0
@@ -253,8 +315,9 @@ class TestSpectraTransformerBackwardCompatibility:
             {"model": PLSRegression(n_components=5)},
         ]
 
-        runner = PipelineRunner(save_artifacts=False, save_charts=False, verbose=0)
-        predictions, _ = runner.run(pipeline, dataset_config)
+        with nirs4all.run(pipeline, dataset_config, save_artifacts=False, save_charts=False, verbose=0) as result:
+            predictions = result.predictions
+            _assert_refit_rows(result, dataset_config)
 
         # Verify pipeline ran successfully
         assert predictions.num_predictions > 0
@@ -273,8 +336,9 @@ class TestSpectraTransformerBackwardCompatibility:
             {"model": PLSRegression(n_components=5)},
         ]
 
-        runner = PipelineRunner(save_artifacts=False, save_charts=False, verbose=0)
-        predictions, _ = runner.run(pipeline, dataset_config)
+        with nirs4all.run(pipeline, dataset_config, save_artifacts=False, save_charts=False, verbose=0) as result:
+            predictions = result.predictions
+            _assert_refit_rows(result, dataset_config)
 
         # Verify pipeline ran successfully
         assert predictions.num_predictions > 0
@@ -286,7 +350,7 @@ class TestEnvironmentalAugmentersPipeline:
     def test_data_manager(self):
         """Create test data manager with datasets."""
         manager = TestDataManager()
-        manager.create_regression_dataset("regression")
+        manager.create_regression_dataset("regression", n_train=24, n_val=8)
         yield manager
         manager.cleanup()
 
@@ -308,8 +372,9 @@ class TestEnvironmentalAugmentersPipeline:
             {"model": PLSRegression(n_components=5)},
         ]
 
-        runner = PipelineRunner(save_artifacts=False, save_charts=False, verbose=0)
-        predictions, _ = runner.run(pipeline, dataset_config)
+        with nirs4all.run(pipeline, dataset_config, save_artifacts=False, save_charts=False, verbose=0) as result:
+            predictions = result.predictions
+            _assert_refit_rows(result, dataset_config)
 
         # Verify pipeline ran successfully
         assert predictions.num_predictions > 0
@@ -323,8 +388,9 @@ class TestEnvironmentalAugmentersPipeline:
             {"model": PLSRegression(n_components=5)},
         ]
 
-        runner = PipelineRunner(save_artifacts=False, save_charts=False, verbose=0)
-        predictions, _ = runner.run(pipeline, dataset_config)
+        with nirs4all.run(pipeline, dataset_config, save_artifacts=False, save_charts=False, verbose=0) as result:
+            predictions = result.predictions
+            _assert_refit_rows(result, dataset_config)
 
         # Verify pipeline ran successfully
         assert predictions.num_predictions > 0
@@ -338,8 +404,9 @@ class TestEnvironmentalAugmentersPipeline:
             {"model": PLSRegression(n_components=5)},
         ]
 
-        runner = PipelineRunner(save_artifacts=False, save_charts=False, verbose=0)
-        predictions, _ = runner.run(pipeline, dataset_config)
+        with nirs4all.run(pipeline, dataset_config, save_artifacts=False, save_charts=False, verbose=0) as result:
+            predictions = result.predictions
+            _assert_refit_rows(result, dataset_config)
 
         # Verify pipeline ran successfully
         assert predictions.num_predictions > 0
@@ -353,8 +420,9 @@ class TestEnvironmentalAugmentersPipeline:
             {"model": PLSRegression(n_components=5)},
         ]
 
-        runner = PipelineRunner(save_artifacts=False, save_charts=False, verbose=0)
-        predictions, _ = runner.run(pipeline, dataset_config)
+        with nirs4all.run(pipeline, dataset_config, save_artifacts=False, save_charts=False, verbose=0) as result:
+            predictions = result.predictions
+            _assert_refit_rows(result, dataset_config)
 
         # Verify pipeline ran successfully
         assert predictions.num_predictions > 0
@@ -370,8 +438,9 @@ class TestEnvironmentalAugmentersPipeline:
             {"model": PLSRegression(n_components=5)},
         ]
 
-        runner = PipelineRunner(save_artifacts=False, save_charts=False, verbose=0)
-        predictions, _ = runner.run(pipeline, dataset_config)
+        with nirs4all.run(pipeline, dataset_config, save_artifacts=False, save_charts=False, verbose=0) as result:
+            predictions = result.predictions
+            _assert_refit_rows(result, dataset_config)
 
         # Verify pipeline ran successfully
         assert predictions.num_predictions > 0
@@ -390,8 +459,9 @@ class TestEnvironmentalAugmentersPipeline:
             {"model": PLSRegression(n_components=5)},
         ]
 
-        runner = PipelineRunner(save_artifacts=False, save_charts=False, verbose=0)
-        predictions, _ = runner.run(pipeline, dataset_config)
+        with nirs4all.run(pipeline, dataset_config, save_artifacts=False, save_charts=False, verbose=0) as result:
+            predictions = result.predictions
+            _assert_refit_rows(result, dataset_config)
 
         # Verify pipeline ran successfully
         assert predictions.num_predictions > 0
@@ -407,8 +477,9 @@ class TestEnvironmentalAugmentersPipeline:
             {"model": PLSRegression(n_components=5)},
         ]
 
-        runner = PipelineRunner(save_artifacts=False, save_charts=False, verbose=0)
-        predictions, _ = runner.run(pipeline, dataset_config)
+        with nirs4all.run(pipeline, dataset_config, save_artifacts=False, save_charts=False, verbose=0) as result:
+            predictions = result.predictions
+            _assert_refit_rows(result, dataset_config)
 
         # Verify pipeline ran successfully
         assert predictions.num_predictions > 0

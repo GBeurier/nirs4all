@@ -223,12 +223,19 @@ class _CoordinateTransform(TransformerMixin, BaseEstimator):
             self.transformer = roles.NativeEstimator.from_n4me(state)
             USED_METHODS_STEP.set(True)
         else:
+            from nirs4all.operators.base import SpectraTransformerMixin
+
+            if isinstance(self.transformer, SpectraTransformerMixin):
+                # A custom fit can consume the axis without storing it.
+                self.wavelengths_ = wavelengths
             self.transformer.fit(X, y, wavelengths=wavelengths)
         return self
 
     def transform(self, X: Any) -> Any:
         if getattr(self, "descending_", False):
             X = X[:, ::-1]
+        if hasattr(self, "wavelengths_"):
+            return self.transformer.transform(X, wavelengths=self.wavelengths_)
         return self.transformer.transform(X)
 
 
