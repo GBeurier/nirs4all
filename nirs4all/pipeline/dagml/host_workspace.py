@@ -770,7 +770,9 @@ def host_providers(steps: Any, *, n_sources: int = 1, checked: Iterable[str] = (
     except ValueError:
         pass
     known = {name for name in profiles if measurable({name})}
-    providers, unmeasured = caller_providers(steps, profiles - known)
+    # AutoGluon is a namespace package: its predictor lives in one submodule.
+    packages = {"autogluon.tabular" if name == "autogluon" else name for name in profiles - known}
+    providers, unmeasured = caller_providers(steps, packages)
     return providers | known, unmeasured
 
 

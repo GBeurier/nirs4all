@@ -619,3 +619,18 @@ def test_named_metamodel_chain_uses_native_nested_oof_and_archive(tmp_path, mech
         np.testing.assert_allclose(replay, expected.reshape(-1))
     finally:
         native.close()
+
+
+def test_metamodel_after_an_exclusion_is_refused_with_its_cause(tmp_path, monkeypatch):
+    from n4m.roles import YOutlierFilter
+    from sklearn.linear_model import Ridge
+    from sklearn.model_selection import KFold
+
+    import nirs4all
+    from nirs4all.pipeline.dagml.rt import RtError
+
+    monkeypatch.setattr(Ridge, "fit", lambda *args, **kwargs: pytest.fail("unexpected model fit"))
+    x = np.random.default_rng(3).normal(size=(30, 4)).astype(np.float32)
+    recipe = [{"exclude": YOutlierFilter(method="iqr", threshold=0.8)}, KFold(3), {"model": Ridge()}, {"model": MetaModel(model=Ridge())}]
+    with pytest.raises(RtError, match="does not support an exclude step"):
+        nirs4all.run(recipe, (x, x[:, 0]), workspace_path=tmp_path, save_charts=False, verbose=0)

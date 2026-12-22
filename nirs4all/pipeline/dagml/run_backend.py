@@ -59,12 +59,12 @@ from .detect import (
     _fusion_merge_aggregate,
     _generation_kind,
     _is_augmentation_step,
-    with_prepared_rows,
     _is_constrained_operator_generator,
     _is_duplication_branch_step,
     _is_flat_single_operator_generator,
     _is_stacking_merge_step,
     _is_unconstrained_operator_generator,
+    with_prepared_rows,
 )
 from .errors import DagMlUnavailable, DagMlUnsupported, _OperatorLoweringUnsupported
 from .exclude import _excluded_from_pool, _resolve_exclude, _resolve_tags
@@ -1450,6 +1450,8 @@ def _dispatch_run(
 
         models = [step["model"] for step in pipeline if isinstance(step, dict) and "model" in step]
         if len(models) >= 2 and isinstance(models[-1], MetaModel):
+            if any(isinstance(step, dict) and "exclude" in step for step in pipeline):
+                raise DagMlUnsupported("A MetaModel over earlier models does not support an exclude step. Remove these samples from the dataset before the run")
             raise DagMlUnsupported(
                 "sequential MetaModel requires a supported native OOF feature contract; "
                 "probability features and non-default stacking options are not yet lowered"

@@ -399,8 +399,9 @@ class FeatureSource:
         for proc_name in new_names:
             self._add_new_processing_for_augmentation(proc_name, data, total_augmentations)
         if not new_names:
-            for proc_name in proc_list:
-                self._storage.replace_last_rows(self._processing_mgr.get_index(proc_name), data)
+            for index, proc_name in enumerate(self._processing_mgr.processing_ids):
+                if proc_name in proc_list:
+                    self._storage.replace_last_rows(index, data)
 
     def _add_new_processing_for_augmentation(
         self,

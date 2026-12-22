@@ -110,7 +110,7 @@ def test_partial_oof_coverage_ratio_matches_legacy_gate_and_replays_archive(tmp_
     with pytest.raises(Exception) as rejected:
         nirs4all.run(_pipeline(0.8), path, engine="dag-ml", allow_fallback=False,
                      workspace_path=tmp_path / "native_rejected", save_artifacts=False, save_charts=False, verbose=0)
-    assert ("coverage ratio" if mechanism == "in_process" else "bundle capture failed") in str(rejected.value)
+    assert "coverage ratio 51.5%" in str(rejected.value)
 
 
 @pytest.mark.parametrize("mechanism", ["in_process", "subprocess"])

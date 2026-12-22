@@ -14,6 +14,7 @@ from sklearn.ensemble import RandomForestClassifier
 from sklearn.model_selection import KFold, ShuffleSplit
 
 from nirs4all.api.result import RunResult
+from nirs4all.data.dataset import SpectroDataset
 from nirs4all.data.predictions import Predictions
 from nirs4all.operators.transforms import StandardNormalVariate as SNV
 from nirs4all.pipeline.dagml.detect import _generation_kind
@@ -50,6 +51,13 @@ class _FitPredictSplit:
 
     def split(self) -> tuple[()]:
         return ()
+
+
+def _four_samples() -> SpectroDataset:
+    dataset = SpectroDataset("regression")
+    dataset.add_samples(np.arange(12, dtype=np.float32).reshape(4, 3), {"partition": "train"})
+    dataset.add_targets(np.asarray([0.1, 1.5, 2.7, 3.9]))
+    return dataset
 
 
 def test_local_loss_routing_treats_allowed_train_params_as_concrete_metadata() -> None:
@@ -98,16 +106,6 @@ def test_public_dispatch_routes_proven_refit_noop_without_mutating_config(monkey
 
     from nirs4all.pipeline.dagml import run_backend, run_paths
 
-    class FakeSpectro:
-        name = "regression"
-
-        def y(self, query: dict[str, str]) -> np.ndarray:
-            assert query == {"partition": "train"}
-            return np.asarray([0.1, 1.5, 2.7, 3.9])
-
-        def features_sources(self) -> int:
-            return 1
-
     model = PLSRegression(n_components=8)
     refit_params = {"use_all_partitions": True}
     model_step = {"name": "PLS_with_refit", "model": model, "refit_params": refit_params}
@@ -133,7 +131,7 @@ def test_public_dispatch_routes_proven_refit_noop_without_mutating_config(monkey
 
     result = run_backend._dispatch_run(
         pipeline,
-        FakeSpectro(),
+        _four_samples(),
         Path("/tmp/nirs4all-test"),
         "dataset",
         None,
@@ -690,14 +688,6 @@ def test_deterministic_finetune_rejects_trial_train_params_until_optimizer_adapt
 def test_public_dispatch_lowers_deterministic_finetune_to_native_generation(monkeypatch: pytest.MonkeyPatch) -> None:
     from nirs4all.pipeline.dagml import run_backend
 
-    class FakeSpectro:
-        def y(self, query: dict[str, str]) -> np.ndarray:
-            assert query == {"partition": "train"}
-            return np.asarray([0.1, 1.5, 2.7, 3.9])
-
-        def features_sources(self) -> int:
-            return 1
-
     captured: dict[str, Any] = {}
 
     def fake_run_native_generation(
@@ -744,7 +734,7 @@ def test_public_dispatch_lowers_deterministic_finetune_to_native_generation(monk
                 },
             },
         ],
-        FakeSpectro(),
+        _four_samples(),
         Path("/tmp/nirs4all-test"),
         "dataset",
         None,

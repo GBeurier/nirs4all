@@ -360,21 +360,23 @@ def test_autogluon_controller_supplies_exact_holdout_to_tuning_data(tmp_path, re
     assert regression_double.fit_calls == [(6, 6), (6, 6), (12, None)]
 
 
-def test_measured_autogluon_refuses_the_report_only_double(tmp_path, regression_double):
-    for package in ("autogluon-tabular", "autogluon-common", "lightgbm"):
-        try:
-            version(package)
-        except PackageNotFoundError:
-            pytest.skip(f"optional dependency not installed: {package} is required for the measured installation check")
-    import nirs4all
-    from nirs4all.pipeline.dagml.host_workspace import check_host_pipeline
+def test_unknown_autogluon_build_trains_and_is_recorded(tmp_path, regression_double):
+    """An AutoGluon package outside the supported build still trains; the workspace names its module."""
+    from nirs4all_core import native_workspace
 
+    import nirs4all
+
+    rng = np.random.default_rng(12)
+    x = rng.normal(size=(12, 4)).astype(np.float32)
+    y = x @ np.array([0.5, -1.5, 2.0, 0.25]) + 0.3  # the fake predictor is ordinary least squares
     pipeline = [KFold(2), {"framework": "autogluon", "train_params": {
         "hyperparameters": {"GBM": {"num_boost_round": 3}},
         "presets": "medium_quality", "num_cpus": 1, "num_gpus": 0, "time_limit": 30,
     }}]
-    assert check_host_pipeline(pipeline) == {"autogluon"}
-    x = np.arange(48, dtype=np.float32).reshape(12, 4)
-    with pytest.raises(ValueError, match="Unmeasured installed module: 'autogluon.common"):
-        nirs4all.run(pipeline, (x, x[:, 0]), engine="dag-ml", workspace_path=tmp_path / "measured", save_charts=False)
-    assert regression_double.fit_calls == []
+    with nirs4all.run(pipeline, (x, y), engine="dag-ml", workspace_path=tmp_path / "unknown", save_charts=False, verbose=0) as result:
+        assert result.cv_best_score == pytest.approx(0.0, abs=1e-5)
+        metadata, = result.per_dataset.values()
+    assert [rows for rows, _ in regression_double.fit_calls] == [6, 6, 12]
+    record = native_workspace(tmp_path / "unknown", "read_record", read_only=True, profile="nirs4all.python.run.v1", record_id=metadata["run_id"])
+    provenance = json.loads(record["result"]["payload_json"])["provenance"]
+    assert provenance["python_providers"] == ["python-module:autogluon.tabular"]
