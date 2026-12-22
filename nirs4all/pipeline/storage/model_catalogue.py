@@ -16,6 +16,8 @@ def _retained_replay(store: WorkspaceStore, chain: dict[str, Any]) -> dict[str, 
 
     chain_id = chain["chain_id"]
     rows = store.get_chain_predictions(chain_id, fold_id="final").to_dicts()
+    if not rows:
+        return None  # A selection names a final prediction, and these were removed.
     # Use the actual final test descriptor when it exists. Full-train
     # experiments may also have an SDK display alias for that same row.
     (terminal,) = [row for row in rows if row["partition"] == "test"] or [
@@ -86,7 +88,7 @@ def read_model_catalogue(
                     "created_at": created_at,
                     "branch_path": json.loads(branch_path) if branch_path is not None else None,
                     "steps": None,
-                    "fold_strategy": "refit_only" if replay is not None else "score_only",
+                    "fold_strategy": chain["fold_strategy"],
                     "relation_replay_manifest": run["summary"].get("relation_replay_manifest"),
                     "replay": replay,
                 },

@@ -189,6 +189,20 @@ class ModelFileNotFoundError(RtError, FileNotFoundError, ValueError):
         )
 
 
+class ChainNotFoundError(RtError, ValueError):
+    """The workspace has no model with this chain ID, or its run was removed.
+
+    SDK 1.10.0 raised :class:`RtError` in ``predict`` and ``retrain`` and
+    ``ValueError`` in ``explain``. Code that catches one of them still works.
+    """
+
+    def __init__(self, path: object, chain_id: str) -> None:
+        super().__init__(
+            "replay", "invalid_request", f"The workspace {path} has no model with the chain ID {chain_id!r}",
+            mitigation="take a chain_id of WorkspaceStore.query_top_chains()",
+        )
+
+
 class UnsupportedShapeError(RtError, ValueError):
     """The pipeline has a shape that DAG-ML does not run.
 
