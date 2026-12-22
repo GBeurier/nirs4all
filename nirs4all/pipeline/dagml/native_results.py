@@ -892,13 +892,15 @@ def write_workspace_experiment(
         dag_ml.write_native_results_v2(staging, header, scores, rows)
         nirs4all_core.save_experiment(staging, destination, run_id=run_id, winner_variant_id=variant)
     if axes:
+        from .workspace_record import measurement_partition
+
         # Expose the same validated vocabulary on the live rows and on reopen.
         # A display name can cover several output ports or model variants.
         for prediction in result.predictions.iter_entries():
             if prediction["task_type"] != "classification" or prediction["partition"] == "prediction":
                 continue
             projection = prediction["result_metadata"]["dagml_projection"]
-            link = projection["score_provenance"][prediction["partition"]]
+            link = projection["score_provenance"][measurement_partition(prediction)]
             axis = axes[(link["producer_node"], link["producer_port"], projection["variant_id"])]
             projection["classification_axis"] = axis
             projection["class_labels"] = prediction["result_metadata"]["class_labels"] = axis["class_labels"]

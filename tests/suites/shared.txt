@@ -563,6 +563,7 @@ tests/integration/pipeline/test_methods_grouped_splitters.py::test_methods_split
 tests/integration/pipeline/test_mixed_augmentation_scope.py
 tests/integration/storage/test_fitted_class_votes.py
 tests/integration/storage/test_fitted_transform_replay.py
+tests/integration/storage/test_native_class_votes.py
 tests/integration/storage/test_native_workspace_relations.py
 tests/integration/test_native_v3_refit_cycle.py
 tests/unit/api/test_calibrate.py::test_calibration_checks_predictor_rows_before_computing_residuals

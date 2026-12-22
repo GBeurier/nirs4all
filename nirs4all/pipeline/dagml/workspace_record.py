@@ -20,6 +20,12 @@ if TYPE_CHECKING:
 PROFILE = "nirs4all.python.run.v1"
 
 
+def measurement_partition(row: dict[str, Any]) -> str:
+    """Resolve the SDK's full-train validation alias to its only native measurement."""
+    role: str = row["partition"]
+    return "test" if role == "val" and row.get("refit_context") == "full_train" else role
+
+
 def _observed_labels(dataset: Any, partition: str) -> tuple[np.ndarray, np.ndarray]:
     """Keep the original-to-encoded mapping of observed rows in one physical partition."""
     from .target_missing import missing_target_rows
@@ -236,15 +242,13 @@ def run_companion(
             base["aggregate_view"] = {key: row[key] for key in ("id", "created_at", "scores", "n_samples")}
             continue
         source = row["result_metadata"]["dagml_projection"]
-        role = row["partition"]
+        role = measurement_partition(row)
         if role == "prediction":
             if unscored is not None:
                 raise ValueError("A workspace import supports one unscored REFIT output")
             unscored = row, source
             continue
         _record_group_labels(observations, row, header["dataset"])
-        if row.get("refit_context") == "full_train" and role == "val":
-            role = "test"
         primary = source["score_provenance"][role]
         key = (source["variant_id"], primary["producer_node"], primary["producer_port"])
         if key not in outputs:
