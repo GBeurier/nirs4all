@@ -777,3 +777,131 @@ fn retrain_uses_the_owner_api_and_leaves_the_source_unchanged() {
     );
     assert!(!refused.exists());
 }
+
+/// `fit_inputs.target_source` names the second source of the record as the
+/// paired reference of a transfer step. The archive then predicts from the
+/// features alone, and a retrain reads its own reference.
+#[test]
+fn a_reference_source_is_a_fit_input_of_the_archive() {
+    let Some(runtime) = runtime() else { return };
+    let directory = tempfile::tempdir().unwrap();
+    let directory = directory.path();
+    let mut fixtures = fixtures();
+    fixtures.recipe = json!({"steps":[
+        {"method_id":"preprocessing.transfer.direct_standardization","role":"transformer",
+            "fit_inputs":{"target_source":1}},
+        {"method_id":"models.regularized.ridge","role":"regressor","params":{"alpha":0.5}}
+    ],"candidates":[{}]});
+    let features = fixtures.train["dataset"]["sources"][0].clone();
+    // The reference instrument reads the same samples, in another row order.
+    let with_reference = |scale: f64| {
+        let mut record = fixtures.train.clone();
+        let mut reference = features.clone();
+        reference["name"] = json!("reference");
+        let rows = matrix(&features["array"]["values"])
+            .into_iter()
+            .enumerate()
+            .map(|(i, row)| {
+                let bend = |(j, v): (usize, f64)| scale * v + 0.05 * ((i * j) as f64).cos();
+                row.into_iter().enumerate().map(bend).collect()
+            })
+            .rev()
+            .collect::<Vec<Vec<f64>>>();
+        reference["array"]["values"] = json!(rows);
+        reference["sample_ids"].as_array_mut().unwrap().reverse();
+        record["dataset"]["sources"]
+            .as_array_mut()
+            .unwrap()
+            .push(reference);
+        record
+    };
+    let single = fixtures.train.clone();
+    let (first, second) = (with_reference(1.2), with_reference(0.4));
+    let future = write_json(directory, "future.json", &fixtures.future);
+    fixtures.train = first.clone();
+    let source = produce(directory, &fixtures, &runtime, true);
+    let external = |name: &str, model: &Source| {
+        predict(
+            directory,
+            name,
+            model,
+            &runtime,
+            "predict-external",
+            Some(&future),
+            "predict",
+        )
+    };
+    let gap = |a: &Value, b: &Value| {
+        assert_eq!(a["sample_ids"], b["sample_ids"]);
+        let (a, b) = (matrix(&a["values"]), matrix(&b["values"]));
+        a.iter()
+            .flatten()
+            .zip(b.iter().flatten())
+            .map(|(p, q)| (p - q).abs())
+            .fold(0.0, f64::max)
+    };
+    let before = external("before", &source);
+
+    // The stored training rows and the same rows as a new record agree.
+    let stored = predict(
+        directory, "stored", &source, &runtime, "predict", None, "train",
+    );
+    let mut rows = single.clone();
+    rows["dataset"]["y"] = Value::Null;
+    rows["dataset"]["target_names"] = json!([]);
+    rows["dataset"]["partitions"]["values"] = json!(vec!["predict"; 18]);
+    rows["fold_ids"] = json!(vec![Value::Null; 18]);
+    let rows = write_json(directory, "rows.json", &rows);
+    let replayed = predict(
+        directory,
+        "replayed",
+        &source,
+        &runtime,
+        "predict-external",
+        Some(&rows),
+        "predict",
+    );
+    assert!(gap(&stored, &replayed) < TOLERANCE);
+
+    let retrain = |name: &str, record: &Value| {
+        let input = write_json(directory, &format!("{name}-input.json"), record);
+        let archive = directory.join(format!("{name}.n4a"));
+        let output = directory.join(format!("{name}-report.json"));
+        let result = run(&[
+            "n4a-retrain",
+            "--archive",
+            s(&source.archive),
+            "--expected-archive-sha256",
+            &source.sha256,
+            "--input",
+            s(&input),
+            "--run-id",
+            &format!("run:cli:{name}"),
+            "--container-id",
+            name,
+            "--destination",
+            s(&archive),
+            "--methods-library",
+            s(&runtime.library),
+            "--methods-library-sha256",
+            &runtime.sha256,
+            "--output",
+            s(&output),
+        ]);
+        if !result.status.success() {
+            return Err(text(&result));
+        }
+        Ok(Source {
+            sha256: sha256_file(&archive),
+            archive,
+        })
+    };
+    let same = retrain("same-reference", &first).unwrap();
+    assert!(gap(&before, &external("same", &same)) < TOLERANCE);
+    let other = retrain("other-reference", &second).unwrap();
+    assert!(gap(&before, &external("other", &other)) > 1e-3);
+    let Err(message) = retrain("no-reference", &single) else {
+        panic!("a retrain without the reference must be refused");
+    };
+    assert!(message.contains("exactly two sources"), "{message}");
+}
