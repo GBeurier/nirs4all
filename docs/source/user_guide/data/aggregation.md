@@ -213,8 +213,11 @@ For **regression** tasks:
 - y_true values are also averaged (for consistent comparison)
 
 For **classification** tasks:
-- Probabilities (if available) are averaged, then argmax is applied
-- Without probabilities, majority voting is used
+- The predicted classes of the scans vote, and the most frequent class wins.
+- A scikit-learn classifier with folds, a declared `repetition` and
+  `aggregate_method="vote"` averages the class probabilities of the scans
+  instead, and takes the most probable class. If validation folds overlap
+  (`RepeatedKFold`), the scans vote.
 
 ## Complete Example
 
