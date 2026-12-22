@@ -21,6 +21,7 @@
 // and import, so the exported recipe is the one the states attest.
 
 import { loadMethodsWasm } from './index.js';
+import { exactJson, parseExact } from './methods/browser-operations.mjs';
 import {
   binary64Matrix,
   checkSpectra,
@@ -174,8 +175,10 @@ export class N4mRolePipeline {
   static async #fit(methods, recipe, X, dataset, fitInputs) {
     const attested = clone(recipe);
     checkColumnNames(dataset.featureNames);
-    const y = fitTarget(dataset.y, X.rows);
-    const pipeline = methods.RolePipeline.fromSteps(recipeSteps(attested));
+    const steps = recipeSteps(attested);
+    const regresses = manifestOf(methods).get(stepMethodId(steps.at(-1)))?.roles.includes('regressor');
+    const y = fitTarget(dataset.y, X.rows, regresses);
+    const pipeline = methods.RolePipeline.fromSteps(steps);
     try {
       pipeline.fit(X, y, { ...fitInputs, featureNames: dataset.featureNames });
       return await N4mRolePipeline.#wrap(attested, pipeline, methods);
@@ -188,7 +191,7 @@ export class N4mRolePipeline {
   /** Rebuilds the fitted pipeline of a v8 envelope (object or JSON text) from its N4ME states. */
   static async fromJSON(source, options = {}) {
     const methods = await readyMethods(options);
-    const envelope = typeof source === 'string' ? JSON.parse(source) : source;
+    const envelope = typeof source === 'string' ? parseExact(source) : source;
     if (!envelope || typeof envelope !== 'object' || envelope.schema !== N4M_TRAINED_PIPELINE_SCHEMA) {
       throw new Error('Unsupported trained n4m pipeline envelope.');
     }
@@ -617,9 +620,13 @@ function recipeSteps(recipe) {
 }
 
 // One row of targets per sample becomes a row-major response matrix once every row is
-// checked; vectors and labels pass as they are (Methods checks their length).
-function fitTarget(y, rows) {
-  if (!(Array.isArray(y) && Array.isArray(y[0]))) return y;
+// checked; vectors and labels pass as they are (Methods checks their length and the class
+// labels), except that responses are numbers: only a labelled step takes text.
+function fitTarget(y, rows, regresses) {
+  if (!(Array.isArray(y) && Array.isArray(y[0]))) {
+    const labels = !regresses && Array.isArray(y) && y.some((value) => typeof value === 'string');
+    return Array.isArray(y) && !labels ? numbers(y, 'y') : y;
+  }
   const cols = y[0].length;
   if (y.length !== rows) {
     throw new RangeError(`y has ${y.length} rows but X has ${rows}.`);
@@ -630,7 +637,7 @@ function fitTarget(y, rows) {
       throw new RangeError(`y row ${r} has ${row?.length} targets but row 0 has ${cols}.`);
     }
   });
-  return { data: Float64Array.from(y.flat()), rows, cols };
+  return { data: numbers(y.flat(), 'y'), rows, cols };
 }
 
 // Column names reach the native pipeline as C strings: refuse NUL first.
@@ -682,8 +689,22 @@ function base64ToBytes(text) {
   return Uint8Array.from(atob(text), (char) => char.charCodeAt(0));
 }
 
+// Keeps integers beyond 2^53 as BigInt and refuses non-finite numbers, which JSON would turn
+// into null, the Methods notation for "use the default".
 function clone(value) {
-  return value == null ? value : JSON.parse(JSON.stringify(value));
+  return value == null ? value : parseExact(exactJson(value));
+}
+
+// A missing, boolean or text cell is not a measurement: refuse it instead of reading 0 or 1.
+function numbers(value, label) {
+  const out = new Float64Array(value.length);
+  for (let i = 0; i < value.length; i += 1) {
+    if (typeof value[i] !== 'number') {
+      throw new TypeError(`Dataset ${label} cell ${i} is ${JSON.stringify(value[i]) ?? String(value[i])}, not a number.`);
+    }
+    out[i] = value[i];
+  }
+  return out;
 }
 
 function coerceFeatures(dataset, binary64 = false) {
@@ -719,18 +740,14 @@ function flattenMatrix(value, rows, cols, label) {
       }
     });
     const out = new Float64Array(rows * cols);
-    for (let r = 0; r < rows; r += 1) {
-      for (let c = 0; c < cols; c += 1) {
-        out[r * cols + c] = Number(value[r][c]);
-      }
-    }
+    value.forEach((row, r) => out.set(numbers(row, `${label} row ${r}`), r * cols));
     return out;
   }
   if (Array.isArray(value) || ArrayBuffer.isView(value)) {
     if (value.length !== rows * cols) {
       throw new RangeError(`Dataset ${label} length ${value.length} does not match ${rows}x${cols}.`);
     }
-    return Float64Array.from(value);
+    return numbers(value, label);
   }
   throw new TypeError(`Dataset ${label} must be a Float64Array, a flat array, or a nested row array.`);
 }

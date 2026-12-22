@@ -13,7 +13,7 @@ export class NativePipeline {
   readonly config: Record<string, unknown>;
   readonly outcome: Record<string, unknown>;
   toNativeJSON(): string;
-  predict(X: number[][], options?: NativePipelineOptions & {sampleIds?: string[]}): Promise<unknown>;
+  predict(X: ArrayLike<number>[], options?: NativePipelineOptions & {sampleIds?: string[]}): Promise<unknown>;
   export(path: string): Promise<string>;
   retrain(data: unknown, options?: NativePipelineOptions & { operands?: BrowserOperands }): Promise<NativePipeline>;
   static load(nativeJson: string, options?: NativePipelineOptions): Promise<NativePipeline>;

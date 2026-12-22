@@ -1,3 +1,5 @@
+import { exactJson } from './methods/browser-operations.mjs';
+
 // Local CLI transport. Import Node modules only when a host invokes a command.
 export async function invoke(operation, record, options, flags = {}) {
   if (typeof process === 'undefined' || !process.versions?.node) {
@@ -11,7 +13,7 @@ export async function invoke(operation, record, options, flags = {}) {
     const input = path.join(directory, 'input.json'), output = path.join(directory, 'output.json');
     const args = [operation, '--output', output];
     if (record !== undefined) {
-      await writeFile(input, typeof record === 'string' ? record : JSON.stringify(record), { flag: 'wx' });
+      await writeFile(input, typeof record === 'string' ? record : exactJson(record), { flag: 'wx' });
       args.push('--input', input);
     }
     for (const [key, value] of Object.entries(flags)) if (value !== undefined) args.push('--' + key.replaceAll('_', '-'), String(value));

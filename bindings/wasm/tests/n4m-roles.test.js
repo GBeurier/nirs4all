@@ -906,3 +906,37 @@ test('external parameter reaches EPO by sample ID; projections give component sc
     }
   }
 });
+
+test('a missing, boolean or text cell is refused, never read as a number', async (t) => {
+  const methods = await loadMethods(t); if (!methods) return;
+  const X = Array.from({ length: 8 }, (_, i) => [Math.sin(i), Math.cos(2 * i), i / 7]);
+  const y = X.map((row) => 2 * row[0] - row[2]);
+  const recipe = { pipeline: [{ class: 'n4m:models.regularized.ridge', params: { alpha: 0.1 } }] };
+  const model = await N4mRolePipeline.fit(recipe, { ...matrix(X), y }, { methods });
+  for (const cell of [null, undefined, '', '3', true]) {
+    const rows = structuredClone(X); rows[1][2] = cell;
+    const text = /cell .* not a number/;
+    assert.throws(() => model.predict(matrix(rows)), text);
+    assert.throws(() => model.predict({ X: rows.flat(), rows: 8, cols: 3 }), text);
+    await assert.rejects(N4mRolePipeline.fit(recipe, { ...matrix(rows), y }, { methods }), text);
+    const target = y.with(1, cell);
+    await assert.rejects(N4mRolePipeline.fit(recipe, { ...matrix(X), y: target }, { methods }), text);
+    await assert.rejects(N4mRolePipeline.fit(recipe, { ...matrix(X), y: target.map((value) => [value]) }, { methods }), text);
+  }
+  // JSON writes NaN as null, and null means "use the default penalty".
+  for (const alpha of [NaN, Infinity]) {
+    const bad = { pipeline: [{ class: 'n4m:models.regularized.ridge', params: { alpha } }] };
+    await assert.rejects(N4mRolePipeline.fit(bad, { ...matrix(X), y }, { methods }), /finite JSON numbers/);
+  }
+});
+
+test('an exported recipe keeps integers beyond 2^53', async (t) => {
+  const methods = await loadMethods(t); if (!methods) return;
+  const X = Array.from({ length: 12 }, (_, i) => [Math.sin(i), Math.cos(2 * i), i / 7]);
+  const y = X.map((row) => 2 * row[0] - row[2]);
+  const recipe = { pipeline: [{ class: 'n4m:models.ensembles.bagging_pls', params: { seed: 9007199254740991 } }] };
+  const text = JSON.stringify((await N4mRolePipeline.fit(recipe, { ...matrix(X), y }, { methods })).toJSON());
+  // Read as a double, ...993 rounds to ...992: the refusal has to name the integer in the file.
+  await assert.rejects(N4mRolePipeline.fromJSON(text.replaceAll('9007199254740991', '9007199254740993'), { methods }),
+    /9007199254740991 in the state but 9007199254740993 in the recipe/);
+});

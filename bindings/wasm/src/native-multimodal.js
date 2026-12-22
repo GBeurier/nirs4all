@@ -1,10 +1,12 @@
 import { invoke, library } from './native-cli.js';
+import { knownOptions } from './host-options.js';
+import { parseExact } from './methods/browser-operations.mjs';
 
 export class NativeMultimodal {
   #nativeJson; #options;
   constructor(nativeJson, options = {}) { this.#nativeJson = nativeJson; this.#options = { cli: options.cli, methodsLibrary: options.methodsLibrary }; }
-  get config() { return JSON.parse(this.#nativeJson).config; }
-  get outcomes() { return JSON.parse(this.#nativeJson).target_models.map(entry => entry.model.training_outcome); }
+  get config() { return parseExact(this.#nativeJson).config; }
+  get outcomes() { return parseExact(this.#nativeJson).target_models.map(entry => entry.model.training_outcome); }
   toNativeJSON() { return this.#nativeJson; }
   async predict(value, options = {}) {
     const merged = { ...this.#options, ...options };
@@ -32,6 +34,7 @@ export class NativeMultimodal {
   }
 }
 export async function runMultimodal(value, pipeline, sourcePolicies, options = {}) {
+  knownOptions('runMultimodal', options, ['runId', 'methodsLibrary', 'cli', 'io']);
   const io = options.io ?? await import('@nirs4all/io-wasm/public-dataset');
   const record = io.dataset(typeof value?.toJSON === 'function' ? value.toJSON() : value).toJSON();
   // A workspace recipe can distinguish a floating parameter (1.0) from an
