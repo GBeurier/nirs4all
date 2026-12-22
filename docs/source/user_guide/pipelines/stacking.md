@@ -303,6 +303,7 @@ With `use_proba=False`, each base model gives one column, the number of the pred
 - **Use complex meta-learner** - Simple models (Ridge, Linear) often best
 - **Forget the outer coverage** - `ShuffleSplit` leaves rows without validation, and the default does not report it
 - **Over-engineer** - Sometimes a single good model is enough
+- **Leave repeated scans to scikit-learn's inner folds** - An estimator with its own `cv` (`StackingRegressor`, `GridSearchCV`, `RidgeCV`) draws them by rows, so scans of one sample can be on both sides. nirs4all warns when the dataset declares repetitions. Both forms on this page keep the scans together when the split step names their column: `{"split": KFold(5), "group_by": "sample_id"}`. They refuse a declared repetition
 
 ## Troubleshooting
 

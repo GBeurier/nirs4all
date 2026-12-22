@@ -432,6 +432,34 @@ def validate_repetition_holdout(spectro: Any, train_ids: list[int] | None) -> No
             raise ValueError(f"Grouping column {name!r} overlaps validation and another declared partition")
 
 
+def warn_about_inner_folds(pipeline: Any, spectro: Any) -> None:
+    """Warn once per run when a scikit-learn estimator of the recipe can cross-validate rows of repeated samples by itself."""
+    if not _is_repetition_dataset(spectro):
+        return
+    names: set[str] = set()
+    pending = [pipeline]
+    while pending:
+        item = pending.pop()
+        if isinstance(item, dict):
+            pending.extend(item.values())
+        elif isinstance(item, (list, tuple)):
+            pending.extend(item)
+        elif hasattr(item, "get_params") and not isinstance(item, type):
+            params = item.get_params(deep=True)
+            for name, value in params.items():
+                owner = item if name == "cv" else params.get(name[:-4]) if name.endswith("__cv") else None
+                if owner is not None and type(owner).__module__.startswith("sklearn.") and not isinstance(value, str):
+                    names.add(type(owner).__name__)
+    if names:
+        warnings.warn(
+            f"The dataset declares repetitions, but the folds that {', '.join(sorted(names))} can make with its own `cv` are drawn by rows: scans of "
+            "one sample can be on both sides, and the inner scores are then too good. The folds of the pipeline keep them together. A stack written as "
+            'a `branch` and `{"merge": "predictions"}` does so in its inner folds too, with this column as `group_by` of the split step in place of '
+            "the declared repetition.",
+            UserWarning, stacklevel=2,
+        )
+
+
 def warn_about_split_options(pipeline: Any, spectro: Any, train_ids: list[int] | None) -> None:
     """Warn once per run about an ineffective option, unused or missing group labels, and ``group_by`` groups in both training and test."""
     from nirs4all.controllers.splitters.split import _freeze_group_value, _is_missing_label, _normalize_group_alias, _repetition_column, compute_effective_groups

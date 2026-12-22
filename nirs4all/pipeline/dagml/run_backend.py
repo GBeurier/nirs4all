@@ -87,6 +87,7 @@ from .folds import (
     use_declared_groups,
     validate_repetition_holdout,
     validation_holdout_conflict,
+    warn_about_inner_folds,
     warn_about_split_options,
 )
 from .methods_lane import NATIVE_METHODS_LANE, lane_record, merge_lane_records, record_execution_lane, result_lane_record
@@ -665,6 +666,7 @@ def run_via_dagml(
         with isolate_target_missing(spectro, target_missing):
             validate_repetition_holdout(spectro, holdout_train_sample_ids)
             warn_about_split_options(execution_pipeline, spectro, holdout_train_sample_ids)
+            warn_about_inner_folds(execution_pipeline, spectro)
             result = _dispatch_run(
                 execution_pipeline,
                 spectro,
