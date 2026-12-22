@@ -530,7 +530,9 @@ def _expand_operator_generators(
         return [_flatten_steps(deserialize_component(pipeline))]
     else:
         return [pipeline]
-    return [_flatten_steps(deserialize_component(steps)) for steps in configs.steps]
+    from .public_normalization import normalize_model_steps
+
+    return [normalize_model_steps(_flatten_steps(deserialize_component(steps))) for steps in configs.steps]
 
 
 def _model_name(steps: list[Any]) -> str:

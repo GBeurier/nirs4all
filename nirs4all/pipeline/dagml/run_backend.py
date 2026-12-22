@@ -445,7 +445,13 @@ def run_via_dagml(
     # Public PipelineConfigs/Studio declarations use the library's existing
     # canonical serialization. Resolve operators before splitter/shape checks;
     # a serialized KFold must not accidentally enter the no-splitter route.
+    from nirs4all.pipeline.config.pipeline_config import PipelineConfigs
+
+    configurations = pipeline if isinstance(pipeline, PipelineConfigs) else None
+    if configurations is not None:
+        pipeline = configurations.original_template
     pipeline = deserialize_component(pipeline)
+    configuration_source = pipeline
     from .methods_multimodal import methods_model_in_pipeline
 
     methods_model = methods_model_in_pipeline(pipeline)
@@ -518,6 +524,8 @@ def run_via_dagml(
             if isinstance(chart_splitter, FoldFileDagMlSplitStep):
                 chart_pre_holdout_spectro = copy.deepcopy(spectro)
     execution_pipeline, holdout_train_sample_ids = lower_fold_file_holdout(pipeline, spectro)
+    if configurations is not None:
+        configurations = _rebase_configurations(configurations, configuration_source, execution_pipeline)
     if holdout_train_sample_ids is None:
         chart_pre_holdout_spectro = None
     if holdout_train_sample_ids is not None and resolved_config_name is None:
@@ -608,6 +616,7 @@ def run_via_dagml(
                 refit=quota > 0,
                 refit_top_k=quota or 1,
                 holdout_train_sample_ids=holdout_train_sample_ids,
+                configurations=configurations,
                 native_workspace=(workspace_path, native_inventory) if workspace_path is not None and native_inventory is not None and retain_state else None,
             )
         if generated_view_store is not None:
@@ -1021,6 +1030,7 @@ def _dispatch_run(
     refit_top_k: int = 1,
     holdout_train_sample_ids: list[int] | None = None,
     native_workspace: tuple[Path, dict[str, Any]] | None = None,
+    configurations: PipelineConfigs | None = None,
 ) -> RunResult:
     """Route the materialized run to the matching native dag-ml path and map its scores.
 
@@ -1045,10 +1055,13 @@ def _dispatch_run(
     from .methods_multimodal import methods_model_in_pipeline, run_methods_multimodal
 
     if methods_model_in_pipeline(pipeline) is not None:
+        if configurations is not None:
+            raise DagMlUnsupported("Methods multimodal training does not accept pre-expanded PipelineConfigs")
         if refit_top_k != 1 or holdout_train_sample_ids is not None:
             raise ValueError("Methods multimodal profile supports one full REFIT and explicit IO train/test partitions")
         return run_methods_multimodal(pipeline, spectro, name=name, random_state=random_state, refit=refit, native_workspace=native_workspace is not None)
 
+    configuration_source = pipeline
     pipeline, finetune_overrides = _lower_public_finetune_params(pipeline)
     refit_params_noop = _is_supported_native_refit_params_noop(pipeline)
     reject_native_training_param_overrides(
@@ -1111,25 +1124,30 @@ def _dispatch_run(
             if bin_splitter is not None and (num_targets(spectro) != 1 or getattr(spectro, "repetition", None) or finetune_overrides):
                 raise DagMlUnsupported("fold-local target domains support one complete target without repetition grouping or host finetuning")
 
-    # Lower supported step-local NA replacement to a preceding native transform,
-    # then unwrap equivalent `{"preprocessing": op}` wrappers before dispatch.
-    pipeline = _strip_chart_steps(list(pipeline))
-    from .public_normalization import normalize_model_steps
-
-    pipeline = normalize_model_steps(pipeline)
-    pipeline = _lower_step_na_replacement(list(pipeline))
-    pipeline = _unwrap_preprocessing_steps(list(pipeline))
-
     from nirs4all.pipeline.config.pipeline_config import PipelineConfigs
 
     from .progress import execution_progress
+    from .public_normalization import normalize_model_steps
 
-    # Anonymous draws must also be shared. Repeating an expansion with the same
-    # options would draw new entropy and label different models than we train.
-    configurations = None
-    variant_config_names: list[str] = []
-    if PipelineConfigs._has_gen_keys(pipeline):
+    # Names identify the submitted recipe. A bare Ridge and an explicit
+    # model step lower identically but have distinct public config hashes.
+    preexpanded = configurations is not None
+    pipeline = _strip_chart_steps(list(pipeline))
+    if configurations is not None:
+        configurations = _rebase_configurations(configurations, configuration_source, pipeline)
+    elif PipelineConfigs._has_gen_keys(pipeline):
         configurations = PipelineConfigs(pipeline, name=f"{name}_p0" if name else "", random_state=random_state)
+
+    # Each resolved branch gets the same model normalization when materialized.
+    # Rebasing a normalized template would discard its nested generator choices.
+    pipeline = normalize_model_steps(pipeline)
+    configuration_source = pipeline
+    pipeline = _lower_step_na_replacement(list(pipeline))
+    pipeline = _unwrap_preprocessing_steps(list(pipeline))
+
+    variant_config_names: list[str] = []
+    if configurations is not None:
+        configurations = _rebase_configurations(configurations, configuration_source, pipeline)
         variant_config_names = _derive_variant_config_names(configurations, name)
         if configurations.expansion_count == 1 and resolved_config_name is None:
             config_name = configurations.names[0]
@@ -1181,6 +1199,31 @@ def _dispatch_run(
             base_dir / "generated_view", metric, task_type,
             dataset_pickle=host_pickle, config_name=config_name,
             random_state=random_state, refit=True,
+        )
+    # The caller already supplied the selected configurations. Execute those
+    # candidates rather than rebuilding the campaign from its template.
+    if preexpanded and configurations is not None:
+        if not any(_is_split_step(step) for step in pipeline):
+            raise DagMlUnsupported("Pre-expanded PipelineConfigs require a cross-validator")
+        if (reason := _unsupported_fallback_reason(pipeline)) is not None:
+            raise DagMlUnsupported(reason)
+        if _is_repetition_dataset(spectro):
+            if refit_top_k > 1:
+                raise DagMlUnsupported("A submitted repetition campaign supports one retained variant")
+            return _run_repetition(
+                configurations, spectro, dataset_arg, cli, venv_python or sys.executable, base_dir / "repetition",
+                metric, task_type, dataset_pickle=host_pickle, config_name=config_name, random_state=random_state,
+                refit=refit, variant_config_names=variant_config_names,
+            )
+        filtered, cv_pool, excluded = _resolve_exclude(pipeline, spectro)
+        lowered, tags = _resolve_tags(filtered, spectro, cv_pool)
+        configurations = _rebase_configurations(configurations, pipeline, lowered)
+        submitted = _expand_operator_generators(configurations)
+        return _run_native_operator_generation(
+            submitted[0], spectro, dataset_arg, cli, venv_python or sys.executable, base_dir, metric, task_type,
+            cv_pool=cv_pool, excluded=excluded, tags_by_sample=tags, dataset_pickle=host_pickle, config_name=config_name,
+            variant_config_names=variant_config_names, random_state=random_state, refit=refit,
+            refit_top_k=refit_top_k, submitted=submitted,
         )
     from .residual_run import residual_operator, run_residual_model
 

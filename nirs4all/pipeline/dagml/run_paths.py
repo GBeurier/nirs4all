@@ -328,30 +328,71 @@ def _run_native_generation(
         if variant_config_names else None
     )
 
-    # FILL the strict direct-block rows with this run's per-sample y_pred/y_true/sample_indices (the
-    # winner's refit `(final, train)` + `(final, test)` + per-fold OOF; each loser's per-fold OOF). dag-ml
-    # emits ONE bundle here with every variant's reports correctly tagged (only the winner refits), so the
-    # NodeResult frames key per-variant exactly like the reports — bucket them with `_frames_by_variant`
-    # under each frame's own `variant_id` (the winner's untagged OOF-avg frame falls back to the winner id,
-    # the `(final, None)`-report owner). The projection then reads each row's arrays from ITS OWN variant's
-    # blocks (no cross-variant y_pred leakage), exactly as the operator-sweep / single-pipeline paths do.
-    winner_variant_id = next(
-        (report.get("variant_id") for report in (outcome["scores"] or {}).get("reports", []) if report["partition"] == "final" and report.get("fold_id") is None),
-        None,
+    return _project_native_campaign(
+        outcome, identity, spectro.name, _model_name(steps), metric, task_type, config_name,
+        variant_config_map or None, refit_top_k,
     )
-    if winner_variant_id is None and not refit:
-        winner_variant_id = next(
-            (report.get("variant_id") for report in (outcome["scores"] or {}).get("reports", []) if report["partition"] == "validation" and report.get("fold_id") != "avg"),
-            None,
-        )
-    results_by_variant = _frames_by_variant(outcome["results"], winner_variant_id)
+
+
+def _project_native_campaign(
+    outcome: dict[str, Any], identity: Any, dataset_name: str, model_name: str, metric: str,
+    task_type: str, config_name: str, config_names: dict[str, str] | None, refit_top_k: int,
+    *, model_names: dict[str, str] | None = None,
+) -> RunResult:
+    """Bind all result frames to the DAG selection, including CV without a final fit."""
+    selected = outcome["selected_refit_variant_ids"]
+    if not selected or len(selected) != len(set(selected)):
+        raise ValueError("A native campaign requires the ordered DAG selection")
+    winner = selected[0]
     result = _scores_to_run_result(
-        outcome["scores"], spectro.name, _model_name(steps), metric, task_type, config_name=config_name, variant_config_names=variant_config_map, results_by_variant=results_by_variant, identity=identity, refit_artifacts=outcome["refit_artifacts"], emit_all_refits=refit_top_k > 1, refit_name_suffix=f"_refit_rmsecvt{refit_top_k}" if refit_top_k > 1 else "_refit"
+        outcome["scores"], dataset_name, model_name, metric, task_type, config_name=config_name,
+        variant_config_names=config_names, variant_model_names=model_names,
+        results_by_variant=_frames_by_variant(outcome["results"], winner),
+        identity=identity, refit_artifacts=outcome["refit_artifacts"], selected_variant_id=winner,
+        emit_all_refits=refit_top_k > 1, refit_name_suffix=f"_refit_rmsecvt{refit_top_k}" if refit_top_k > 1 else "_refit",
     )
     if refit_top_k > 1:
-        result.per_dataset[spectro.name]["selected_refit_variant_ids"] = outcome.get("selected_refit_variant_ids", [])
+        result.per_dataset[dataset_name]["selected_refit_variant_ids"] = selected
     record_execution_lane(result, outcome["execution_lane"])
     return result
+
+
+def _submitted_candidates(
+    variants: list[list[Any]], labels: list[str], splitter: Any,
+) -> tuple[dict[str, Any], dict[str, str], dict[str, str]]:
+    """Lower an existing draw to model-terminated DAG branches without resampling."""
+    import json
+
+    import dag_ml
+
+    from nirs4all.pipeline.config.component_serialization import serialize_component
+    from nirs4all.pipeline.dagml_bridge import _canonical_branch_step, _step_to_dsl
+
+    split = serialize_component(splitter)
+    branches = []
+    configs: dict[str, str] = {}
+    models: dict[str, str] = {}
+    for index, (candidate, label) in enumerate(zip(variants, labels, strict=True)):
+        steps, candidate_splitter = _split_pipeline(candidate)
+        if serialize_component(candidate_splitter) != split:
+            raise DagMlUnsupported("Submitted variants require a shared cross-validator")
+        _reject_multi_model(steps)
+        _assert_supported_operators(steps)
+        lowered = []
+        for position, step in enumerate(_apply_model_params(steps)):
+            spec = _step_to_dsl(step)
+            if set(spec) - {"class", "model", "y_processing", "params"}:
+                raise DagMlUnsupported("Submitted candidates require concrete transforms and a single terminal estimator")
+            lowered.append(_canonical_branch_step(spec, f"step{position}"))
+        if not lowered or lowered[-1]["kind"] != "model":
+            raise DagMlUnsupported("A submitted candidate must terminate in an estimator")
+        key = dag_ml.canonical_operator_variant_label(json.dumps(lowered, allow_nan=False))
+        if key in configs and configs[key] != label:
+            raise DagMlUnsupported("Equivalent submitted candidates have ambiguous configuration names")
+        configs[key] = label
+        models[key] = _model_name(steps)
+        branches.append({"id": f"candidate{index}", "steps": lowered})
+    return {"kind": "generator", "id": "generator:submitted", "mode": "or", "branches": branches}, configs, models
 
 
 def _run_native_operator_generation(
@@ -372,6 +413,7 @@ def _run_native_operator_generation(
     random_state: int | None = None,
     refit: bool = True,
     refit_top_k: int = 1,
+    submitted: list[list[Any]] | None = None,
 ) -> RunResult:
     """Run a FLAT-SINGLE operator ``_or_`` as ONE native dag-ml operator-SELECT + refit run (#23 Phase 7).
 
@@ -407,7 +449,7 @@ def _run_native_operator_generation(
 
     from .cli_runner import data_bindings_for_nodes
     from .errors import _OperatorLoweringUnsupported
-    from .result import _frames_by_variant, _native_operator_config_by_label, _native_operator_variant_config_map
+    from .result import _native_operator_config_by_label, _native_operator_variant_config_map
 
     # --- LOWERING PHASE (narrow fallback scope) ---------------------------------------------------------
     # Only a LOWERING refusal demotes to Python-expand. The bridge `_or_` lowering raises NotImplementedError;
@@ -439,12 +481,23 @@ def _run_native_operator_generation(
         # Compute the content-keyed {variant_label -> config_name} map HERE too (it fingerprints each survivor
         # — a lowering step that can raise DagMlUnsupported on a non-finite / non-JSON param), so a label
         # failure demotes BEFORE the run.
-        if _is_constrained_operator_generator(pipeline) or _is_unconstrained_operator_generator(pipeline):
-            dsl = assemble_constrained_cv_refit_dsl(steps, identity, envelope, folds, dsl_id="nirs4all-pipeline", n_splits=len(folds))
+        model_by_label = None
+        if submitted is not None:
+            from .cli_runner import split_invocation_for
+
+            generator, config_by_label, model_by_label = _submitted_candidates(submitted, variant_config_names or [], splitter)
+            dsl: dict[str, Any] = {
+                "id": "nirs4all-pipeline", "pipeline": [generator], "data_bindings": [],
+                "split_invocation": split_invocation_for(identity, folds, n_splits=len(folds)),
+            }
         else:
-            dsl = assemble_cv_refit_dsl(steps, identity, envelope, folds, dsl_id="nirs4all-pipeline", n_splits=len(folds))
-        config_by_label = _native_operator_config_by_label(steps, variant_config_names or [])
+            assemble = (assemble_constrained_cv_refit_dsl if _is_constrained_operator_generator(pipeline)
+                        or _is_unconstrained_operator_generator(pipeline) else assemble_cv_refit_dsl)
+            dsl = assemble(steps, identity, envelope, folds, dsl_id="nirs4all-pipeline", n_splits=len(folds))
+            config_by_label = _native_operator_config_by_label(steps, variant_config_names or [])
     except (DagMlUnsupported, NotImplementedError) as exc:
+        if submitted is not None:
+            raise
         raise _OperatorLoweringUnsupported(f"operator generator lowering unsupported, demoting to Python expand: {exc}") from exc
 
     # --- COMPILE / RUN / RESULT-MAPPING (errors PROPAGATE — never reclassified as a coverage gap) --------
@@ -496,29 +549,13 @@ def _run_native_operator_generation(
     # carry real per-sample y_pred (2a-i/ii).
     scores = outcome["scores"]
     variant_config_map = _native_operator_variant_config_map(scores, config_by_label)
-    winner_variant_id = next(
-        (report.get("variant_id") for report in (scores or {}).get("reports", []) if report["partition"] == "final" and report.get("fold_id") is None),
-        None,
+    if submitted is not None and len(variant_config_map) != len(submitted):
+        raise ValueError("The DAG result does not identify every submitted configuration")
+    return _project_native_campaign(
+        outcome, identity, spectro.name, _model_name(steps), metric, task_type, config_name,
+        variant_config_map or None, refit_top_k,
+        model_names=_native_operator_variant_config_map(scores, model_by_label) if model_by_label else None,
     )
-    if winner_variant_id is None and not refit:
-        winner_variant_id = next(
-            (report.get("variant_id") for report in (scores or {}).get("reports", []) if report["partition"] == "validation" and report.get("fold_id") != "avg"),
-            None,
-        )
-    # Split the surfaced frames PER VARIANT so a LOSER variant's per-fold val rows fill from ITS OWN
-    # validation (OOF) predictions, not just the winner's. dag-ml surfaces each loser's per-fold val
-    # blocks re-tagged with the loser's variant_id (top-level in-process / `lineage.variant_id`
-    # subprocess); the winner's real per-fold + refit frames carry the winner's id. Untagged frames
-    # (the winner's OOF-average frame) default to the winner. NO cross-variant leakage: a frame routes
-    # to its OWN variant only.
-    results_by_variant = _frames_by_variant(outcome["results"], winner_variant_id) if winner_variant_id is not None else None
-    result = _scores_to_run_result(
-        scores, spectro.name, _model_name(steps), metric, task_type, config_name=config_name, variant_config_names=variant_config_map or None, results_by_variant=results_by_variant, identity=identity, refit_artifacts=outcome["refit_artifacts"], emit_all_refits=refit_top_k > 1, refit_name_suffix=f"_refit_rmsecvt{refit_top_k}" if refit_top_k > 1 else "_refit"
-    )
-    if refit_top_k > 1:
-        result.per_dataset[spectro.name]["selected_refit_variant_ids"] = outcome.get("selected_refit_variant_ids", [])
-    record_execution_lane(result, outcome["execution_lane"])
-    return result
 
 
 def _bind_experimental_unit_design(dsl: dict[str, Any], spectro: Any, identity: Any, pool: list[int]) -> None:

@@ -351,6 +351,42 @@ def test_public_random_operator_sweep_keeps_parameters_and_labels_aligned(
                     np.testing.assert_allclose(fold_rows[name, str(index)], rmse, rtol=1e-12)
 
 
+@pytest.mark.parametrize("refit", [False, {"top_k": 2}])
+def test_public_preexpanded_configs_keep_the_submitted_variants(spectro: SpectroDataset, refit) -> None:
+    from nirs4all import run
+    from nirs4all.pipeline.config.pipeline_config import PipelineConfigs
+
+    configs = PipelineConfigs(
+        [KFold(3), {"model": {"_or_": [Ridge(alpha=0.1), Ridge(alpha=0.5), Ridge(alpha=0.9)], "_weights_": [1, 2, 3], "count": 2}}],
+        name="submitted", random_state=42,
+    )
+    x = spectro.x({"partition": "train"}, layout="2d")
+    y = spectro.y({"partition": "train"}).reshape(-1)
+    train, validation = next(KFold(3).split(x))
+
+    # A different execution seed must not redraw or relabel the submitted candidates.
+    with run(configs, spectro, engine="dag-ml", random_state=17, refit=refit, save_artifacts=False, save_charts=False, verbose=0) as result:
+        assert result._dagml_selected_variant_id in result._dagml_variant_frames
+        assert len(result._dagml_variant_frames) == 2
+        if refit:
+            selected = result.per_dataset[spectro.name]["selected_refit_variant_ids"]
+            assert selected[0] == result._dagml_selected_variant_id
+            assert set(selected) == set(result._dagml_variant_frames)
+            assert len(result._dagml_refit_artifacts) == 2
+        else:
+            assert result._dagml_refit_artifacts == []
+        validation_rows = result.predictions.filter_predictions(partition="val", load_arrays=True)
+        numbered = {(row["config_name"], row["fold_id"]) for row in validation_rows if row["fold_id"] in {"0", "1", "2"}}
+        assert numbered == {(name, str(fold)) for name in configs.names for fold in range(3)}
+        first_fold = {row["config_name"]: row for row in validation_rows if row["fold_id"] == "0"}
+        for label, steps in zip(configs.names, configs.steps, strict=True):
+            alpha = steps[-1]["model"]["params"]["alpha"]
+            observed = first_fold[label]
+            np.testing.assert_array_equal(observed["sample_indices"], validation)
+            expected = Ridge(alpha=alpha).fit(x[train], y[train]).predict(x[validation])
+            np.testing.assert_allclose(observed["y_pred"], expected, rtol=1e-10, atol=1e-10)
+
+
 @pytest.mark.parametrize("inside_merge", [False, True])
 def test_public_dict_split_checkpoint_branches(spectro: SpectroDataset, inside_merge: bool) -> None:
     from nirs4all import run
