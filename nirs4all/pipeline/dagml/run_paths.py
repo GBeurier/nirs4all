@@ -822,7 +822,11 @@ def _attach_repetition_prediction_context(result: RunResult, spectro: Any) -> No
     if not columns:
         return
     # Match the metadata accessor's inclusion policy, so excluded rows cannot shift labels.
-    identity = mint_identity(spectro)
+    # A caller can supply physical IDs at execution time. Re-minting those
+    # IDs from the local sample numbers would lose the reporting join.
+    identity = result._dagml_identity or mint_identity(spectro)
+    if identity.fingerprint != spectro.content_hash():
+        raise ValueError("Prediction observations belong to another reporting cohort")
     observations = [identity.to_wire(int(index)) for index in spectro._indexer.x_indices({})]
     for column, values in spectro.metadata({}, columns=columns).to_dict(as_series=False).items():
         # A report may group by an additional key such as lot or site after

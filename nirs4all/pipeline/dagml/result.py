@@ -843,6 +843,7 @@ def _scores_to_run_result(
     # funnels through here, so this is the single capture point; it is in-memory metadata only and OFF
     # by default (the writer fires solely when native results are enabled), so a plain run is untouched.
     run_result._dagml_score_set = scores  # noqa: SLF001
+    run_result._dagml_identity = identity
     # Carry the captured fitted REFIT estimators (P3 Slice 2c-i) onto the result so the native-results
     # writer can joblib-persist them as loadable model artifacts. ``outcome["refit_artifacts"]`` is the
     # list captured host-side from the in-process model store (empty for the subprocess mechanism, which

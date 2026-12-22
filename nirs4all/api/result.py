@@ -38,6 +38,7 @@ if TYPE_CHECKING:
     from nirs4all.api.robustness import RobustnessReport
     from nirs4all.data.predictions import Predictions
     from nirs4all.pipeline.dagml.host_workspace import LiveRefit
+    from nirs4all.pipeline.dagml.identity import IdentityMap
     from nirs4all.pipeline.dagml.tuning_contracts import TuningResult
     from nirs4all.pipeline.storage.workspace_store import WorkspaceStore
 
@@ -1638,6 +1639,7 @@ class RunResult:
     per_dataset: dict[str, Any]
     _workspace_path: Path | None = field(default=None, repr=False)
     _live_workspace_refit: LiveRefit | None = field(default=None, init=False, repr=False, compare=False)
+    _dagml_identity: IdentityMap | None = field(default=None, init=False, repr=False, compare=False)
 
     # Frozen authoring inputs used for export metadata. Exports never fit a new model.
     _dagml_export_spec: dict[str, Any] | None = field(default=None, repr=False)
