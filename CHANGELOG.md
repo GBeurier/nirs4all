@@ -512,7 +512,8 @@ SDK 1.10.0 refused these recipes before the first fit.
 - Classifiers that return `float32` probabilities, such as `GaussianNB` on
   `float32` spectra, run on any number of rows. SDK 1.10.0 refused the run as
   soon as one row missed a sum of one by more than 0.000001. The limit for
-  these rows is now the one of scikit-learn, 0.000345.
+  these rows is now 0.000345, the value above which `log_loss` of scikit-learn
+  warns.
 - An AutoGluon classifier returns the labels of your dataset, as scikit-learn
   classifiers do. SDK 1.10.0 returned the values of AutoGluon, which can be class
   numbers.

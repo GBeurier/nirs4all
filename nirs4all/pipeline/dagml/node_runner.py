@@ -51,7 +51,7 @@ if TYPE_CHECKING:
 
 _PREDICTION_PARTITION = {"FIT_CV": "validation", "REFIT": "final", "PREDICT": "final", "EXPLAIN": "final"}
 _CV_WEIGHT_TRANSFER_STORE_KEY = ("cv_weight_transfer_store",)
-# Rows of a float32 classifier sum to one only in float32: the rule of scikit-learn, also used by DAG-ML.
+# Rows of a float32 classifier sum to one only in float32. DAG-ML uses the same limit.
 _PROBABILITY_SUM_TOLERANCE = float(np.sqrt(np.finfo(np.float32).eps))
 
 
