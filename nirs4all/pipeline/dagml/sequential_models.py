@@ -35,8 +35,9 @@ def sequential_model_checkpoints(pipeline: Any) -> list[tuple[int, list[Any]]] |
     A later splitter replaces the earlier checkpoint's splitter and receives its
     own native FoldSet. Legacy duplicates that later model's four CV test rows
     under the ``final`` label; DAG keeps those CV rows and a real full-train
-    REFIT artifact instead. A mixed join can feed independent terminal
-    estimators. Preserve the entire branch and its nested OOF contract.
+    REFIT artifact instead. The merge of a duplication branch can feed
+    independent terminal estimators. Preserve the entire branch and its nested
+    OOF contract.
     """
     if not isinstance(pipeline, list):
         return None
@@ -44,9 +45,13 @@ def sequential_model_checkpoints(pipeline: Any) -> list[tuple[int, list[Any]]] |
     from nirs4all.operators.models.meta import MetaModel
     from nirs4all.operators.models.residual import ResidualModel
 
+    from .detect import _merge_branch_steps
+
+    branch_steps = _merge_branch_steps(steps)
     for index, step in enumerate(steps):
         merge = step.get("merge") if isinstance(step, dict) else None
-        if not isinstance(merge, dict) or not {"predictions", "features"} <= merge.keys():
+        mixed = isinstance(merge, dict) and {"predictions", "features"} <= merge.keys()
+        if not mixed and (merge is None or len(branch_steps) != 1 or index == 0 or steps[index - 1] is not branch_steps[0]):
             continue
         terminals = steps[index + 1:]
         if len(terminals) < 2 or not all(

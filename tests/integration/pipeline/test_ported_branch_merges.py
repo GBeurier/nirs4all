@@ -19,6 +19,7 @@ from n4m.roles import FirstDerivative
 from sklearn.base import clone
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.decomposition import PCA
+from sklearn.ensemble import RandomForestRegressor
 from sklearn.linear_model import Lasso, LinearRegression, Ridge
 from sklearn.metrics import mean_absolute_error, r2_score, root_mean_squared_error
 from sklearn.model_selection import KFold, ShuffleSplit
@@ -172,7 +173,7 @@ MIXED_CANDIDATES: dict[str, Case] = {
 }
 
 # Documented (user_guide/pipelines/merging.md) and run by the private engine of the 1.10.0 test suite.
-# Published 1.10.0 refused them before any fit, and so does the current engine.
+# Published 1.10.0 refused them before any fit.
 REFUSED: dict[str, Case] = {
     "features-original": FEATURES.pop("original"),
     "features-two-terminals": FEATURES.pop("two-terminals"),
@@ -200,6 +201,12 @@ for _name, _case in list(REFUSED.items()):
             _case, branches=[*_case.branches, _MSC_RIDGE], columns=[*_case.columns, _predictions(1)],
             merge={"predictions": [*_case.merge["predictions"], {"branch": 1, "select": "all"}]})
 REFUSED["two-branches-top-k-above-available"] = PREDICTIONS.pop("top-k-above-available")
+REFUSED["predictions-original-resampled-folds"] = replace(REFUSED["predictions-original"], splitter=_shuffle())
+REFUSED["one-feature-branch"] = Case(_shuffle(3), [Branch([PCA(4)])], "features", [Ridge()], [("features", 0)])
+REFUSED["predictions-two-terminals"] = replace(REFUSED["predictions-two-of-three"], terminals=[Ridge(), *_pls(2)])
+# A seeded forest reads its columns in order: original features, branch features, predictions.
+REFUSED["mixed-original-order"] = replace(
+    REFUSED["mixed-original"], terminals=[RandomForestRegressor(n_estimators=5, random_state=0)], columns=[("original",), ("features", 1), _predictions(0)])
 PREDICTIONS["two-of-three-selectors"] = replace(REFUSED["predictions-two-of-three"], merge={"predictions": [{"branch": 0}, {"branch": 2}]})
 
 
@@ -343,8 +350,13 @@ def test_mixed_merge_selects_among_branch_models(name, cohort, tmp_path, monkeyp
     _check_merge(MIXED_CANDIDATES[name], cohort, tmp_path, monkeypatch, save_artifacts=False)
 
 
-@pytest.mark.xfail(raises=(RtError, ValueError), strict=True, reason="documented merge form refused by published 1.10.0 and by the current engine")
-@pytest.mark.parametrize("name", REFUSED)
+# DAG-ML refuses these: a top_k above the number of models, and an average that joins features.
+STILL_REFUSED = {"one-branch-top-k-above-available", "two-branches-top-k-above-available", "mixed-mean", "mixed-mean-of-two-classes"}
+
+
+@pytest.mark.parametrize("name", [
+    pytest.param(name, marks=pytest.mark.xfail(raises=(RtError, ValueError), strict=True, reason="documented merge form refused by DAG-ML"))
+    if name in STILL_REFUSED else name for name in REFUSED])
 def test_refused_merge_forms_match_recomputed_columns(name, cohort, tmp_path, monkeypatch) -> None:
     _check_merge(REFUSED[name], cohort, tmp_path, monkeypatch)
 

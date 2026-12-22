@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
 import numpy as np
-from sklearn.base import BaseEstimator, RegressorMixin, TransformerMixin
+from sklearn.base import BaseEstimator, RegressorMixin, TransformerMixin, clone
 
 from nirs4all.api.result import RunResult
 from nirs4all.controllers.data.sample_augmentation import _augmentation_is_leakage_free as _augmentation_is_leakage_free
@@ -101,20 +101,21 @@ class DuplicationBranchMergeTransformer:
         current = X
         model = None
         for spec in branch["steps"]:
-            operator = self._instantiate(spec)
-            if spec["kind"] == "transform":
+            # A recipe that was stored and read again already holds the operator.
+            operator, kind = (self._instantiate(spec), spec["kind"]) if isinstance(spec, dict) else (clone(spec), "transform")
+            if kind == "transform":
                 if model is not None:
                     raise ValueError("branch transforms after a branch model are unsupported for duplication merge")
                 operator.fit(current, y)
                 current = np.asarray(operator.transform(current))
                 transforms.append(operator)
-            elif spec["kind"] == "model" and self.merge_mode == "all":
+            elif kind == "model" and self.merge_mode == "all":
                 if model is not None:
                     raise ValueError("multiple branch-local models are unsupported for duplication merge='all'")
                 operator.fit(current, y)
                 model = operator
             else:
-                raise ValueError(f"unsupported branch merge step kind {spec['kind']!r}")
+                raise ValueError(f"unsupported branch merge step kind {kind!r}")
         if self.merge_mode == "all" and model is None:
             raise ValueError("duplication merge='all' requires every branch to contain one branch-local model")
         return {"transforms": transforms, "model": model}

@@ -1312,6 +1312,55 @@ def _selected_duplication_feature_branches(branches: list[list[Any]], merge_step
     return branches if selection in (True, "all") else None
 
 
+def _merge_branch_steps(pipeline: list[Any]) -> list[dict[str, Any]]:
+    """Duplication branch steps, one branch included: a merge can select or complete it."""
+    found = []
+    for step in pipeline:
+        if _duplication_branch_bodies(step, minimum=1) is None:
+            continue
+        if isinstance(step["branch"], dict) and any(str(key).startswith("_") for key in step["branch"]) and not _is_duplication_branch_step(step):
+            continue  # A generator beside one name is not a single branch.
+        found.append(step)
+    return found
+
+
+def _detect_feature_merge_step(pipeline: list[Any]) -> tuple[int, list[list[Any]]] | None:
+    """Position of a branch whose merged features are one ordinary feature step, and its branches.
+
+    ``include_original`` puts the features that enter the branch in front, as a branch without steps.
+    The caller replaces the branch and its merge by one transformer, which every model fits on its own
+    training rows. Steps and models before and after it then follow the usual routes.
+    """
+    branch_steps = _merge_branch_steps(pipeline)
+    if len(branch_steps) != 1 or _detect_duplication_branch(pipeline) is not None:
+        return None
+    position = next(index for index, step in enumerate(pipeline) if step is branch_steps[0])
+    merge_step = pipeline[position + 1] if position + 1 < len(pipeline) else None
+    if not isinstance(merge_step, dict) or set(merge_step) != {"merge"}:
+        return None
+    spec = merge_step["merge"]
+    original = isinstance(spec, dict) and spec.get("include_original", False)
+    if not isinstance(original, bool):
+        return None
+    if isinstance(spec, dict) and "features" in spec:
+        merge_step = {"merge": {key: value for key, value in spec.items() if key != "include_original"}}
+    if _simple_duplication_merge_mode(merge_step) != "features":
+        return None
+    branches = _duplication_branch_bodies(branch_steps[0], minimum=1)
+    assert branches is not None
+    if any(isinstance(step, dict) or not _is_shared_step(step) for branch in branches for step in branch):
+        return None
+    others = [step for index, step in enumerate(pipeline) if index not in (position, position + 1) and not _is_split_step(step)]
+    if not others or any(not _is_shared_step(step) and not (isinstance(step, dict) and "model" in step) for step in others):
+        return None
+    if any(isinstance(step, dict) and "model" in step for step in pipeline[:position]):
+        return None
+    selected = _selected_duplication_feature_branches(branches, merge_step)
+    if selected is None:
+        return None
+    return position, [[], *selected] if original else selected
+
+
 def _detect_duplication_branch(pipeline: list[Any]) -> tuple[list[list[Any]], str] | None:
     """Detect the handled duplication-branch merge shapes, else ``None`` (fail-loud).
 
@@ -1824,7 +1873,7 @@ def _detect_stacking_branch(pipeline: list[Any]) -> tuple[list[list[Any]], Any] 
     from nirs4all.operators.models.meta import BranchScope
     from nirs4all.pipeline.dagml_bridge import is_param_generator_spec
 
-    branch_steps = [step for step in pipeline if _is_duplication_branch_step(step)]
+    branch_steps = _merge_branch_steps(pipeline)
     merge_steps = [step for step in pipeline if _is_simple_predictions_merge_step(step)]
     model_steps = [step for step in pipeline if isinstance(step, dict) and "model" in step]
     if len(branch_steps) != 1 or len(merge_steps) != 1 or len(model_steps) != 1:
@@ -1854,7 +1903,7 @@ def _detect_stacking_branch(pipeline: list[Any]) -> tuple[list[list[Any]], Any] 
             continue
         return None
 
-    branches = _duplication_branch_bodies(branch_step)
+    branches = _duplication_branch_bodies(branch_step, minimum=1)
     if branches is None:
         return None
     if not all(any(isinstance(sub, dict) and "model" in sub for sub in branch) for branch in branches):
@@ -1907,8 +1956,8 @@ def _detect_all_branches_metamodel(pipeline: list[Any]) -> tuple[list[list[Any]]
 def _detect_proba_mean_stacking_branch(
     pipeline: list[Any],
 ) -> tuple[list[list[Any]], Any, list[dict[str, Any]]] | None:
-    """Recognize per-branch prediction aggregation before a meta-model."""
-    branch_steps = [step for step in pipeline if _is_duplication_branch_step(step)]
+    """Recognize per-branch prediction selection or aggregation before a meta-model."""
+    branch_steps = _merge_branch_steps(pipeline)
     merge_steps = [step for step in pipeline if isinstance(step, dict) and "merge" in step]
     model_steps = [step for step in pipeline if isinstance(step, dict) and "model" in step]
     if len(branch_steps) != 1 or len(merge_steps) != 1 or len(model_steps) != 1:
@@ -1916,15 +1965,21 @@ def _detect_proba_mean_stacking_branch(
     branch_step, merge_step, model_step = branch_steps[0], merge_steps[0], model_steps[0]
     if [step for step in pipeline if step is branch_step or step is merge_step or step is model_step] != [branch_step, merge_step, model_step]:
         return None
-    if any(step is not branch_step and step is not merge_step and step is not model_step and not _is_split_step(step) for step in pipeline):
+    position = next(index for index, step in enumerate(pipeline) if step is branch_step)
+    others = [(index, step) for index, step in enumerate(pipeline)
+              if step is not branch_step and step is not merge_step and step is not model_step and not _is_split_step(step)]
+    if any(index > position or not _is_shared_step(step) for index, step in others):
         return None
     spec = merge_step["merge"]
     if not isinstance(spec, dict) or set(spec) != {"predictions"}:
         return None
     configs = spec["predictions"]
-    branches = _duplication_branch_bodies(branch_step)
+    branches = _duplication_branch_bodies(branch_step, minimum=1)
     if not isinstance(configs, list) or not configs or branches is None:
         return None
+    branches = [[*(step for _, step in others), *branch] for branch in branches]
+    # A position alone asks for every model of that branch.
+    configs = [{"branch": config} if type(config) is int else config for config in configs]
     selectors: list[dict[str, Any]] = []
     seen: set[int] = set()
     for config in configs:

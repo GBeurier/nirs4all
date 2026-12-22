@@ -180,6 +180,14 @@ SDK 1.10.0 refused these recipes before the first fit.
 - Names of base models (`{"model": ..., "name": "PLS_3"}`) in `source_models`,
   and `source_models="all"` at the second level and above.
 - `y_processing` before the branches of a prediction merge.
+- `include_original` in a merge. The columns are the original features, the
+  features of the branches, then the predictions.
+- Branches chosen by position in a prediction merge or a mixed merge, such as
+  `{"predictions": [0, 2]}`, and a merge that reads one branch only.
+- Preprocessing or `y_processing` before the branches of a feature merge, and
+  preprocessing between the merge and the model.
+- Several models after a merge. Each one is trained and scored on the same
+  folds.
 
 ### Calibration and prediction
 

@@ -46,6 +46,7 @@ from .detect import (
     _detect_checkpoint_before_duplication_branch,
     _detect_checkpoint_inside_duplication_feature_merge,
     _detect_duplication_branch,
+    _detect_feature_merge_step,
     _detect_named_metamodel_feature_stack,
     _detect_named_multi_level_metamodel,
     _detect_proba_mean_stacking_branch,
@@ -83,6 +84,7 @@ from .result import _project_operator_sweep, _variant_cv_score
 from .run_paths import (
     _FUSION_MERGE_NODE_ID,
     _augmentation_is_leakage_free,
+    _branch_merge_transformer_step,
     _canonical_source_branch,
     _operator_is_stateless,
     _reshape_for_rep_fusion,
@@ -1445,6 +1447,10 @@ def _dispatch_run(
 
             pipeline = _lower_filter_preprocessing(list(pipeline), branch, body)
             detected_separation_preproc_concat = None
+    feature_merge = _detect_feature_merge_step(list(pipeline)) if spectro.features_sources() == 1 else None
+    if feature_merge is not None:
+        position, bodies = feature_merge
+        pipeline = [*pipeline[:position], _branch_merge_transformer_step(bodies, "features"), *pipeline[position + 2:]]
     if configurations is not None:
         configurations = _rebase_configurations(configurations, expanded_pipeline, pipeline)
         expanded_pipeline = pipeline
@@ -1602,7 +1608,8 @@ def _dispatch_run(
             variant_config_names=variant_config_names,
         )
 
-    if any(isinstance(step, dict) and isinstance(step.get("merge"), dict) and {"features", "predictions"} <= step["merge"].keys() for step in pipeline):
+    if any(isinstance(step, dict) and isinstance(step.get("merge"), dict) and "predictions" in step["merge"]
+           and ("features" in step["merge"] or step["merge"].get("include_original")) for step in pipeline):
         from .mixed_merge import run_mixed_merge
 
         return run_mixed_merge(

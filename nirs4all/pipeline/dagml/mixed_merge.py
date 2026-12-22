@@ -63,7 +63,11 @@ def run_mixed_merge(
     meta = _branch_local_meta_model_step(steps[-3]) if isinstance(steps[-3], dict) else None
     index = len(steps) - (4 if meta else 3)
     branch_step = steps[index]
-    branches = _duplication_branch_bodies(branch_step)
+    # The features that enter the branches are one more feature branch, without steps.
+    original = isinstance(spec, dict) and spec.get("include_original", False)
+    if not isinstance(original, bool):
+        raise DagMlUnsupported("include_original must be true or false")
+    branches = _duplication_branch_bodies(branch_step, minimum=1 if original else 2)
     if not branches or index < 0:
         raise DagMlUnsupported("Mixed stacking requires duplication branches and an optional branch-local MetaModel")
     if features_first:
@@ -74,7 +78,15 @@ def run_mixed_merge(
             "features": list(range(len(branches))),
             "predictions": [{"branch": i, "select": "all", "metric": metric} for i in range(len(branches))],
         }
-    if (not isinstance(spec, dict) or set(spec) - {"predictions", "features", "on_missing", "output_as", "feature_widths"}
+    # Published order of a merge: original features, branch features, predictions. A mixed merge without
+    # include_original keeps the order of its published results, with the predictions in front.
+    predictions_last = features_first or original
+    stacking_only = features_first or original and "features" not in spec
+    if original:
+        spec = {"features": [], **{key: value for key, value in spec.items() if key != "include_original"}}
+        if spec["predictions"] == "all":
+            spec["predictions"] = list(range(len(branches)))
+    if (not isinstance(spec, dict) or set(spec) - {"predictions", "features", "on_missing", "output_as", "feature_widths", "include_original"}
             or spec.get("output_as", "features") != "features" or not isinstance(final, dict) or "model" not in final):
         raise DagMlUnsupported("Mixed stacking requires output_as=features followed by one model")
     names = [name for name in branch_step["branch"] if isinstance(name, str) and not name.startswith("_")
@@ -91,10 +103,20 @@ def run_mixed_merge(
         raise DagMlUnsupported("Mixed stacking requires lists of prediction selectors and feature branches")
     selectors = []
     for item in spec["predictions"]:
-        if not isinstance(item, dict) or set(item) != {"branch", "metric", "select"}:
-            raise DagMlUnsupported("Mixed selectors require branch, metric and select")
+        # A position alone asks for every model of that branch.
+        item = {"branch": item} if type(item) is int else item
+        if isinstance(item, dict) and item.get("aggregate", "separate") != "separate":
+            raise DagMlUnsupported("DAG-ML does not average predictions that join features. Use one prediction column per model, or merge predictions only")
+        if not isinstance(item, dict) or "branch" not in item or set(item) - {"branch", "metric", "select", "aggregate"}:
+            raise DagMlUnsupported("Mixed selectors accept branch, metric and select")
+        item = {"select": "all", "metric": "rmse", **{key: value for key, value in item.items() if key != "aggregate"}}
         selectors.append({**item, "branch": branch_id(item["branch"])})
     features = [branch_id(value) for value in spec["features"]]
+    if original:
+        from sklearn.preprocessing import FunctionTransformer
+
+        features.insert(0, f"branch_{len(branches)}")
+        branches = [*branches, [FunctionTransformer()]]
     capacities = spec.get("feature_widths")
     if capacities is not None and (not isinstance(capacities, list) or len(capacities) != len(features)
                                    or any(type(n) is not int or n < 1 for n in capacities)):
@@ -136,7 +158,7 @@ def run_mixed_merge(
     if groups:
         split["fold_set"]["sample_groups"] = {identity.to_wire(sample): group for sample, group in groups.items()}
     nested = {"stacking_oof_execution": "nested_oof_v1", "stacking_oof_refit_contract": {"policy": "require_full_coverage"}}
-    if features_first and split["fold_set"].get("partition_mode") == "resampled":
+    if stacking_only and split["fold_set"].get("partition_mode") == "resampled":
         # A resampled outer split cannot provide a complete OOF matrix for REFIT.
         nested["stacking_refit_oof"] = "partitioned_inner_v1"
     canonical = []
@@ -172,7 +194,7 @@ def run_mixed_merge(
             {"kind": "merge", "id": "merge:mixed", "merge_mode": "mixed", "output_as": "features", "include_original_data": False,
              "selectors": selectors, "on_missing": spec.get("on_missing", "error"),
              "metadata": {**nested, "feature_branches": features, "prediction_feature_execution": "native_oof_v1",
-                          **({"nirs4all_features_first": True} if features_first else {}),
+                          **({"nirs4all_features_first": True} if predictions_last else {}),
                           "nirs4all_feature_widths": capacities, "controller_id": "controller:nirs4all.mixed_join"}},
             _canonical_branch_step(final, target),
         ],
