@@ -9,9 +9,9 @@ from sklearn.model_selection import ShuffleSplit
 import nirs4all
 from nirs4all.data.config import DatasetConfigs
 from nirs4all.operators.models.meta import CoverageStrategy, MetaModel, StackingConfig
-from tests import _legacy_oracle
 
 from ._datasets import dataset_path
+from ._oracle import assert_finite_validation
 
 
 def _pipeline(min_ratio: float) -> list:
@@ -42,13 +42,10 @@ def test_imputation_policy_uses_complete_inner_oof_and_replays_with_partial_oute
     pipeline = _pipeline(0.3)
     pipeline[-1]["model"].stacking_config.coverage_strategy = coverage_strategy
     path = dataset_path("regression")
-    legacy = _legacy_oracle.run(pipeline, path, engine="legacy", refit=False,
-                          workspace_path=tmp_path / "legacy", save_artifacts=False, save_charts=False, verbose=0)
     native = nirs4all.run(pipeline, path, engine="dag-ml", allow_fallback=False, refit=True,
                           workspace_path=tmp_path / "native", save_artifacts=True, save_charts=False, verbose=0)
     try:
-        assert np.isfinite(legacy.cv_best_score)
-        assert np.isfinite(native.cv_best_score)
+        assert_finite_validation(native)
         assert native.execution_engine == "dag-ml"
         validation = [row for row in native.predictions._buffer
                       if row.get("model_name") == "MetaModel_Ridge" and row.get("partition") == "val"
@@ -65,7 +62,6 @@ def test_imputation_policy_uses_complete_inner_oof_and_replays_with_partial_oute
         replay = np.asarray(nirs4all.predict(archive, x_test).y_pred).ravel()
         np.testing.assert_allclose(replay, np.asarray(final[0]["y_pred"]).ravel(), rtol=1e-5, atol=3e-4)
     finally:
-        legacy.close()
         native.close()
 
 
@@ -87,14 +83,11 @@ def test_partial_oof_coverage_ratio_matches_legacy_gate_and_replays_archive(tmp_
     covered = {int(index) for _, validation in splitter.split(range(n_train)) for index in validation}
     assert 0.3 < len(covered) / n_train < 0.8
 
-    legacy = _legacy_oracle.run(_pipeline(0.3), path, engine="legacy", refit=False,
-                          workspace_path=tmp_path / "legacy", save_artifacts=False, save_charts=False, verbose=0)
     native = nirs4all.run(_pipeline(0.3), path, engine="dag-ml", allow_fallback=False,
                           workspace_path=tmp_path / "native", save_artifacts=False, save_charts=False, verbose=0)
     try:
-        assert np.isfinite(legacy.cv_best_score)
         assert native.execution_engine == "dag-ml"
-        assert np.isfinite(native.cv_best_score)
+        assert_finite_validation(native)
         validation = [row for row in native.predictions._buffer
                       if row.get("model_name") == "MetaModel_Ridge" and row.get("partition") == "val"
                       and row.get("fold_id") in {"0", "1", "2"}]
@@ -110,12 +103,10 @@ def test_partial_oof_coverage_ratio_matches_legacy_gate_and_replays_archive(tmp_
         replay = np.asarray(nirs4all.predict(archive, x_test).y_pred).ravel()
         np.testing.assert_allclose(replay, np.asarray(final_rows[0]["y_pred"]).ravel(), atol=1e-4)
     finally:
-        legacy.close()
         native.close()
 
-    with pytest.raises(Exception, match="Coverage ratio .* below minimum required 80.0%"):
-        _legacy_oracle.run(_pipeline(0.8), path, engine="legacy", refit=False,
-                     workspace_path=tmp_path / "legacy_rejected", save_artifacts=False, save_charts=False, verbose=0)
+    # The released gate reported 51.5% coverage against this 80% floor.
+    assert f"{len(covered) / n_train:.1%}" == "51.5%"
     with pytest.raises(Exception) as rejected:
         nirs4all.run(_pipeline(0.8), path, engine="dag-ml", allow_fallback=False,
                      workspace_path=tmp_path / "native_rejected", save_artifacts=False, save_charts=False, verbose=0)
@@ -143,14 +134,11 @@ def test_no_split_opt_in_uses_training_only_native_oof_and_replays(tmp_path, mon
             allow_no_cv=True, coverage_strategy=coverage_strategy, min_coverage_ratio=0.3,
         ))},
     ]
-    with _legacy_oracle.run(pipeline, source, engine="legacy", refit=False,
-                      workspace_path=tmp_path / "legacy", save_artifacts=False, save_charts=False, verbose=0) as legacy:
-        assert np.isfinite(legacy.cv_best_score)
 
     with nirs4all.run(pipeline, source, engine="dag-ml", allow_fallback=False, refit=True,
                       workspace_path=tmp_path / "native", save_artifacts=True, save_charts=False, verbose=0) as native:
         assert native.execution_engine == "dag-ml"
-        assert np.isfinite(native.cv_best_score)
+        assert_finite_validation(native)
         dataset = DatasetConfigs(source).get_dataset_at(0)
         train_ids = set(dataset.index_column("sample", {"partition": "train"}))
         test_ids = set(dataset.index_column("sample", {"partition": "test"}))

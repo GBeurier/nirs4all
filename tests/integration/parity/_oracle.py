@@ -25,6 +25,8 @@ import math
 from pathlib import Path
 from typing import Any
 
+import numpy as np
+
 BASELINE_DIR = Path(__file__).resolve().parent / "baselines"
 
 # RunResult metric accessor per logical metric name.
@@ -40,6 +42,17 @@ _METRIC_ACCESSOR: dict[str, str] = {
 # ``metric_tolerances`` is *enforced*; the rest are recorded for context.
 _REGRESSION_METRICS = ("best_score", "rmse", "r2", "cv_best_score")
 _CLASSIFICATION_METRICS = ("best_score", "accuracy", "cv_best_score")
+
+
+def assert_finite_validation(result: Any) -> None:
+    """Check a live CV score and its public validation data, including sample axes."""
+    assert math.isfinite(result.cv_best_score)
+    rows = result.predictions.filter_predictions(partition="val", load_arrays=True)
+    assert rows
+    for row in rows:
+        predicted, measured = np.asarray(row["y_pred"]), np.asarray(row["y_true"])
+        assert len(row["sample_indices"]) == len(predicted) == len(measured) > 0
+        assert np.isfinite(predicted).all() and np.isfinite(measured).all()
 
 
 def pipeline_fingerprint(pipeline: list[Any]) -> str:

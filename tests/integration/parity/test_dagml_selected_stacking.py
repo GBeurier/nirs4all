@@ -24,6 +24,7 @@ from nirs4all.pipeline.dagml.detect import (
 from tests import _legacy_oracle
 
 from ._datasets import dataset_path
+from ._oracle import assert_finite_validation
 
 
 def _data():
@@ -145,15 +146,12 @@ def test_sequential_metamodel_selects_named_source(tmp_path):
         detected = _detect_sequential_metamodel(pipeline)
         assert detected is not None
         assert detected[2] == [{"model": "branch:0.node:0"}]
-        legacy = _legacy_oracle.run(pipeline, _data(), engine="legacy", refit=False,
-                             save_artifacts=False, save_charts=False, verbose=0)
-        assert np.isfinite(legacy.cv_best_score)
         native = nirs4all.run(pipeline, _data(), engine="dag-ml", refit=False,
                              allow_fallback=False, workspace_path=tmp_path / source,
                              save_artifacts=False, save_charts=False, verbose=0)
         try:
             assert native.execution_engine == "dag-ml"
-            assert np.isfinite(native.cv_best_score)
+            assert_finite_validation(native)
             meta_by_source[source] = {
                 block["fold_id"]: np.asarray(block["values"], dtype=float)
                 for node in native._dagml_node_results
@@ -190,15 +188,12 @@ def test_public_meta_selector_uses_native_producer_and_archive(tmp_path, monkeyp
     assert detected is not None
     assert detected[2] == [{"model": "branch:0.node:0"}]
     path = dataset_path("regression")
-    legacy = _legacy_oracle.run(pipeline, path, engine="legacy", refit=False,
-                          save_artifacts=False, save_charts=False, verbose=0)
-    assert np.isfinite(legacy.cv_best_score)
     native = nirs4all.run(pipeline, path, engine="dag-ml", allow_fallback=False,
                          workspace_path=tmp_path / "train", save_artifacts=False,
                          save_charts=False, verbose=0)
     try:
         assert native.execution_engine == "dag-ml"
-        assert np.isfinite(native.cv_best_score)
+        assert_finite_validation(native)
         fitted = next(artifact["estimator"] for artifact in native._dagml_refit_artifacts
                       if artifact["controller_id"] == "controller:nirs4all.meta_model")
         assert fitted.n_features_in_ == 1
@@ -233,14 +228,11 @@ def test_public_top_k_meta_selector_ranks_fold_candidates_natively(tmp_path, mon
     assert detected is not None
     assert detected[2] == [{"select": {"fold_candidates_top_k": 2}, "metric": "val_score"}]
     path = dataset_path("regression")
-    legacy = _legacy_oracle.run(pipeline, path, engine="legacy", refit=False,
-                          save_artifacts=False, save_charts=False, verbose=0)
-    assert np.isfinite(legacy.cv_best_score)
     native = nirs4all.run(pipeline, path, engine="dag-ml", allow_fallback=False,
                          workspace_path=tmp_path / "train", save_artifacts=False,
                          save_charts=False, verbose=0)
     try:
-        assert np.isfinite(native.cv_best_score)
+        assert_finite_validation(native)
         assert native._dagml_stacking_selectors == [
             {"select": {"fold_candidates_top_k": 2}, "metric": "rmse"}
         ]
@@ -285,14 +277,11 @@ def test_public_diversity_meta_selector_uses_native_classes_and_archive(tmp_path
     }
     assert detected[2] == [{"select": {"diverse_fold_candidates": expected}, "metric": "val_score"}]
     path = dataset_path("regression")
-    legacy = _legacy_oracle.run(pipeline, path, engine="legacy", refit=False,
-                          save_artifacts=False, save_charts=False, verbose=0)
-    assert np.isfinite(legacy.cv_best_score)
     native = nirs4all.run(pipeline, path, engine="dag-ml", allow_fallback=False,
                          workspace_path=tmp_path / "train", save_artifacts=False,
                          save_charts=False, verbose=0)
     try:
-        assert np.isfinite(native.cv_best_score)
+        assert_finite_validation(native)
         fitted = next(artifact["estimator"] for artifact in native._dagml_refit_artifacts
                       if artifact["controller_id"] == "controller:nirs4all.meta_model")
         assert fitted.n_features_in_ == 2
@@ -359,13 +348,11 @@ def test_sequential_fold_test_features_and_archive_replay(tmp_path, monkeypatch,
         ))},
     ]
     path = dataset_path("regression")
-    legacy = _legacy_oracle.run(pipeline, path, engine="legacy", refit=False,
-                          save_artifacts=False, save_charts=False, verbose=0)
-    assert np.isfinite(legacy.cv_best_score)
     native = nirs4all.run(pipeline, path, engine="dag-ml", allow_fallback=False,
                          workspace_path=tmp_path / "train", save_artifacts=False,
                          save_charts=False, verbose=0)
     try:
+        assert_finite_validation(native)
         assert native.execution_engine == "dag-ml"
         assert np.isfinite(native.best_rmse)
         fold_models = [artifact["estimator"] for artifact in native._dagml_refit_artifacts
@@ -381,12 +368,20 @@ def test_sequential_fold_test_features_and_archive_replay(tmp_path, monkeypatch,
         x_test = np.asarray(dataset.x({"partition": "test"}, layout="2d"))
         y_test = np.asarray(dataset.y({"partition": "test"})).ravel()
         if aggregation == FoldAggregation.WEIGHTED_MEAN:
-            for estimator, model_name in zip(fold_models, ("PLSRegression", "Ridge"), strict=True):
-                legacy_average = next(row for row in legacy.predictions._buffer
-                                      if row.get("model_name") == model_name and row.get("partition") == "test"
-                                      and row.get("fold_id") == "w_avg")
-                np.testing.assert_allclose(np.asarray(estimator.predict(x_test)).ravel(),
-                                           np.asarray(legacy_average["y_pred"]).ravel(), atol=1e-4)
+            from sklearn.base import clone
+
+            x_train = np.asarray(dataset.x({"partition": "train"}, layout="2d"))
+            y_train = np.asarray(dataset.y({"partition": "train"})).ravel()
+            splitter = KFold(3, shuffle=True, random_state=42)
+            for estimator, base in zip(fold_models, (PLSRegression(n_components=2), Ridge(alpha=10000)), strict=True):
+                points, errors = [], []
+                for train, validation in splitter.split(x_train):
+                    model = clone(base).fit(x_train[train], y_train[train])
+                    points.append(model.predict(x_test).ravel())
+                    errors.append(np.sqrt(np.mean((model.predict(x_train[validation]).ravel() - y_train[validation]) ** 2)))
+                expected = np.average(points, axis=0, weights=1 / np.asarray(errors))
+                np.testing.assert_allclose(np.asarray(estimator.predict(x_test)).ravel(), expected, atol=1e-4)
+                assert not np.allclose(expected, np.average(points, axis=0, weights=errors))
         replay = np.asarray(nirs4all.predict(archive, x_test).y_pred).ravel()
         assert replay.shape == y_test.shape
         assert np.sqrt(np.mean((y_test - replay) ** 2)) == pytest.approx(native.best_rmse, rel=1e-6, abs=1e-6)
@@ -439,9 +434,6 @@ def test_branch_numeric_prediction_aggregation(tmp_path):
         detected = _detect_proba_mean_stacking_branch(pipeline)
         assert detected is not None
         assert [selector["aggregate"] for selector in detected[2]] == [aggregate, aggregate]
-        legacy = _legacy_oracle.run(pipeline, _data(), engine="legacy", refit=False,
-                             save_artifacts=False, save_charts=False, verbose=0)
-        assert np.isfinite(legacy.cv_best_score)
         from nirs4all.pipeline.dagml.rt import RtError
 
         with pytest.raises(RtError, match="requires CV-only lowering") as refused:
@@ -453,6 +445,7 @@ def test_branch_numeric_prediction_aggregation(tmp_path):
                              allow_fallback=False, workspace_path=tmp_path / aggregate,
                              save_artifacts=False, save_charts=False, verbose=0)
         try:
+            assert_finite_validation(native)
             assert native.execution_engine == "dag-ml"
             assert native.cv_best_score == pytest.approx(expected_rmse, rel=1e-6, abs=1e-5)
             covered = []
@@ -472,7 +465,6 @@ def test_branch_numeric_prediction_aggregation(tmp_path):
             }
         finally:
             native.close()
-            legacy.close()
     assert meta_by_aggregate["mean"].keys() == meta_by_aggregate["weighted_mean"].keys()
     assert any(
         not np.allclose(meta_by_aggregate["mean"][fold], meta_by_aggregate["weighted_mean"][fold])
@@ -497,11 +489,6 @@ def test_branch_model_selection_feeds_native_stacking(tmp_path, selection):
     detected = _detect_proba_mean_stacking_branch(pipeline)
     assert detected is not None
     assert [selector["select"] for selector in detected[2]] == [selection, selection]
-    legacy = _legacy_oracle.run(
-        pipeline, _data(), engine="legacy", refit=False,
-        save_artifacts=False, save_charts=False, verbose=0,
-    )
-    assert np.isfinite(legacy.cv_best_score)
     from nirs4all.pipeline.dagml.rt import RtError
 
     with pytest.raises(RtError, match="requires CV-only lowering") as refused:
@@ -514,6 +501,7 @@ def test_branch_model_selection_feeds_native_stacking(tmp_path, selection):
         workspace_path=tmp_path / "native", save_artifacts=False, save_charts=False, verbose=0,
     )
     try:
+        assert_finite_validation(native)
         assert native.execution_engine == "dag-ml"
         assert native.cv_best_score == pytest.approx(expected_rmse, rel=1e-6, abs=1e-5)
         covered = []
@@ -526,7 +514,6 @@ def test_branch_model_selection_feeds_native_stacking(tmp_path, selection):
         assert sorted(covered) == list(range(len(expected))), "OOF must cover every base sample exactly once"
     finally:
         native.close()
-        legacy.close()
 
 
 @pytest.mark.parametrize("mechanism", ["in_process", "subprocess"])
@@ -632,15 +619,12 @@ def test_explicit_branch_model_names_and_archive_replay(tmp_path, monkeypatch, m
     assert detected is not None
     assert [selector["select"] for selector in detected[2]] == [["PLSRegression"], ["DecisionTreeRegressor"]]
     path = dataset_path("regression")
-    legacy = _legacy_oracle.run(pipeline, path, engine="legacy", refit=False,
-                          save_artifacts=False, save_charts=False, verbose=0)
-    assert np.isfinite(legacy.cv_best_score)
     native = nirs4all.run(pipeline, path, engine="dag-ml", allow_fallback=False,
                          workspace_path=tmp_path / "train", save_artifacts=False,
                          save_charts=False, verbose=0)
     try:
         assert native.execution_engine == "dag-ml"
-        assert np.isfinite(native.cv_best_score)
+        assert_finite_validation(native)
         assert [selector["select"]["models"] for selector in native._dagml_stacking_selectors] == [
             ["branch:0.node:1"], ["branch:1.node:1"],
         ]
@@ -678,13 +662,11 @@ def test_explicit_merge_model_order_survives_native_fit_and_archive(tmp_path, mo
         {"model": Ridge(alpha=0.1)},
     ]
     path = dataset_path("regression")
-    legacy = _legacy_oracle.run(pipeline, path, engine="legacy", refit=False,
-                          save_artifacts=False, save_charts=False, verbose=0)
-    assert np.isfinite(legacy.cv_best_score)
     native = nirs4all.run(pipeline, path, engine="dag-ml", allow_fallback=False,
                          workspace_path=tmp_path / "train", save_artifacts=False,
                          save_charts=False, verbose=0)
     try:
+        assert_finite_validation(native)
         assert native._dagml_stacking_source_orders["merge:stack"] == [
             "branch:0.node:1", "branch:0.node:0", "branch:1.node:0",
         ]
