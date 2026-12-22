@@ -330,6 +330,20 @@ def test_model_that_keeps_training_rows_needs_consent(data, method, params, tmp_
     np.testing.assert_allclose(np.ravel(nirs4all.predict(str(archive), X[:5], verbose=0).y_pred), np.ravel(expected), rtol=1e-6)
 
 
+def test_unseeded_drift_differs_between_rows(data, monkeypatch):
+    """Row i draws its offset and slope from NumPy's generator with seed i."""
+    X, _ = data
+    fits = []
+    fit = Ridge.fit
+    monkeypatch.setattr(Ridge, "fit", lambda model, X, y, **options: (fits.append(np.array(X)), fit(model, X, y, **options))[1])
+    with run([{"sample_augmentation": {"transformers": [roles.LinearDrift()], "count": 1}}, {"model": Ridge()}], data):
+        pass
+    axis = np.arange(X.shape[1]) - (X.shape[1] - 1) / 2
+    draws = [(rng.uniform(-0.05, 0.05), rng.uniform(-0.01, 0.01)) for rng in map(np.random.default_rng, range(len(X)))]
+    expected = np.array([row + offset + slope * axis for row, (offset, slope) in zip(X, draws, strict=True)])
+    np.testing.assert_allclose(max(fits, key=len)[len(X):], expected, rtol=0, atol=1e-6)
+
+
 def test_every_unseeded_augmenter_starts_from_zero(data, monkeypatch):
     """A second augmenter keeps the draw that it has alone, as in 1.10.0."""
     X, _ = data
