@@ -1,0 +1,96 @@
+name: Shared conformance
+
+# The shared scenarios and the node battery of nirs4all-core/conformance on this
+# package. R CMD check skips the battery, because it needs the Core checkout.
+# Here a skipped battery is a failure.
+on:
+  pull_request:
+    paths:
+      - R/**
+      - inst/**
+      - tests/**
+      - DESCRIPTION
+      - .github/workflows/conformance.yml
+  workflow_dispatch:
+    inputs:
+      core_ref:
+        description: nirs4all-core commit, branch or tag that holds the scenarios
+        default: main
+
+permissions:
+  contents: read
+
+jobs:
+  conformance:
+    name: Scenarios and node battery (ubuntu-latest, R release)
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      CUDA_VISIBLE_DEVICES: ""
+      OMP_NUM_THREADS: "1"
+      OPENBLAS_NUM_THREADS: "1"
+      METHODS_VERSION: "1.10.1"
+      NIRS4ALL_CONFORMANCE: ${{ github.workspace }}/nirs4all-core/conformance
+      NIRS4ALL_NODE_BATTERIES: ${{ github.workspace }}/nirs4all-core/conformance/batteries
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: GBeurier/nirs4all-core
+          ref: ${{ inputs.core_ref || 'main' }}
+          path: nirs4all-core
+          persist-credentials: false
+      - name: Require the scenario pack and its R entry
+        run: |
+          test -f "$NIRS4ALL_CONFORMANCE/run_host.sh"
+          cmp tests/fixtures/node_battery_r.json "$NIRS4ALL_NODE_BATTERIES/hosts/r.json"
+      - uses: r-lib/actions/setup-r@v2
+        with:
+          r-version: release
+          use-public-rspm: true
+          extra-repositories: https://gbeurier.r-universe.dev
+      # The battery and the native commands must load the same Methods library.
+      - name: Get the Methods library and the R sources of the same release
+        run: |
+          python3 -m pip install --only-binary=:all: --no-deps --target "$RUNNER_TEMP/methods" "nirs4all-methods==$METHODS_VERSION"
+          library=$(realpath -e "$RUNNER_TEMP/methods/n4m/lib/libn4m.so")
+          {
+            echo "N4M_LIBRARY_PATH=$library"
+            echo "N4M_LIB_PATH=$library"
+            echo "N4M_EXPECTED_LIBRARY_SHA256=$(sha256sum "$library" | cut -d' ' -f1)"
+          } >> "$GITHUB_ENV"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/n4m.tar.gz" \
+            "https://github.com/GBeurier/nirs4all-methods/releases/download/v$METHODS_VERSION/n4m_$METHODS_VERSION.tar.gz"
+          tar -xzf "$RUNNER_TEMP/n4m.tar.gz" -C "$RUNNER_TEMP"
+      - uses: r-lib/actions/setup-r-dependencies@v2
+        with:
+          dependencies: '"hard"'
+          install-pandoc: false
+          extra-packages: |
+            any::testthat
+            any::dagml
+            any::dagmldata
+            any::nirs4allformats
+            any::nirs4allio
+      - name: Install Methods for R on that library, then this package
+        run: |
+          export N4M_INCLUDE_DIR="$RUNNER_TEMP/n4m/src/vendor/cpp/include" N4M_GENERATED_DIR="$RUNNER_TEMP/n4m/src/vendor/generated"
+          export N4M_LIB_DIR="$(dirname "$N4M_LIBRARY_PATH")"
+          N4M_R_LINK_PREBUILT=1 R CMD INSTALL "$RUNNER_TEMP/n4m"
+          R CMD INSTALL .
+      - name: Install the native commands of Core and DAG-ML
+        run: |
+          cargo install nirs4all --version '~0.11' --locked --debug --bin nirs4all-core-archive
+          cargo install dag-ml-cli --version '~0.13.0' --locked --debug
+          echo "NIRS4ALL_CORE_CLI=$(command -v nirs4all-core-archive)" >> "$GITHUB_ENV"
+          echo "NIRS4ALL_DAGML_CLI=$(command -v dag-ml-cli)" >> "$GITHUB_ENV"
+      - name: Run the shared scenarios
+        run: tests/conformance/run.sh "$RUNNER_TEMP/conformance"
+      - name: Run the node battery and refuse a skip
+        run: Rscript tests/conformance/run_battery.R
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: conformance-r
+          path: ${{ runner.temp }}/conformance/**/*.json
+          if-no-files-found: warn
