@@ -520,9 +520,9 @@ export function createN4mModelController({ methods, modelType, ...options }) {
   });
   const asEstimator = (model = null, params = {}) => ({
     fit(X, y) {
-      const components = params.n_components;
+      const components = params.n_components ?? 1;
       if (!Number.isInteger(components) || components < 1) {
-        throw new TypeError('n_components is required and must be a positive integer.');
+        throw new TypeError('n_components must be a positive integer.');
       }
       const vector = params.params ?? [];
       if (!Array.isArray(vector) || vector.some((value) => !Number.isFinite(value))) {
