@@ -1,11 +1,23 @@
-function result = runPortablePipeline(source, dataset)
+function [result, nativeJson] = runPortablePipeline(source, dataset)
 %RUNPORTABLEPIPELINE Delegate portable evaluation to the native Core owner.
-%   The owner admits the original document without fitting, then executes
-%   training or one KS or SPXY holdout. Results retain owner order and score scope.
+%   RESULT = nirs4all.runPortablePipeline(SOURCE, DATASET) submits a recipe
+%   (file, JSON or YAML text, struct, or loadPipelineDefinition value, with its
+%   edits) to the owner, which admits the document without fitting, then
+%   executes training or one KS or SPXY holdout. Results retain owner order and
+%   score scope.
+%
+%   DATASET is a dense struct (X with one row per sample, y, and optionally
+%   sample_ids, axis, metadata and provenance), an IO nirs4all.dataset.v1 record
+%   as JSON text or nirs4all.dataset value, or dense dataset JSON text.
+%
+%   [RESULT, NATIVEJSON] = ... also returns the exact owner JSON. In the decoded
+%   RESULT, null becomes empty or NaN, one-element arrays become scalars and
+%   keys become valid field names. split.trainIndices and split.testIndices
+%   are zero-based; identities holds the matching sample IDs.
 
 if isstruct(source) && isscalar(source) && isfield(source, 'source') && ...
         isfield(source, 'original_root') && isfield(source, 'pipeline')
-    original = source.source;
+    original = definitionDocument(source);
     extension = '';
 else
     [original, extension] = nirs4all.pipelineSource(source);
@@ -46,26 +58,78 @@ if isempty(library)
     error('nirs4all:MissingMethods', ...
         'Portable execution requires a Methods library; set N4M_LIBRARY_PATH.');
 end
-if ~isstruct(dataset) || ~isscalar(dataset)
-    error('nirs4all:InvalidDataset', 'Portable execution requires a struct dataset.');
-end
-if ~isfield(dataset, 'schema') && (~isfield(dataset, 'X') || ~isfield(dataset, 'y'))
-    error('nirs4all:InvalidDataset', 'Dataset must contain X and y fields.');
-end
-% Preserve scalar/vector shape at the JSON boundary, without parsing IO data.
-if isfield(dataset, 'X') && isnumeric(dataset.X) && isscalar(dataset.X)
-    dataset.X = {dataset.X};
-end
-if isfield(dataset, 'y') && isnumeric(dataset.y) && isvector(dataset.y)
-    dataset.y = num2cell(dataset.y(:).');
-end
-payload = jsonencode(dataset, 'ConvertInfAndNaN', false);
 flags.methods_library = library;
-result = ownerCall('portable-pipeline-run', [request ',"dataset":' payload '}'], flags, false);
+[result, nativeJson] = ownerCall('portable-pipeline-run', ...
+    [request ',"dataset":' datasetText(dataset) '}'], flags, false);
 % Keep the established MATLAB cell-array presentation for ordered entries.
 if isstruct(result.variants), result.variants = num2cell(result.variants); end
 if isstruct(result.preprocessing), result.preprocessing = num2cell(result.preprocessing); end
 if isempty(result.preprocessing), result.preprocessing = {}; end
+end
+
+function original = definitionDocument(definition)
+% The untouched document, or the document with the edited visible fields.
+baseline = nirs4all.loadPipelineDefinition(definition.source);
+original = definition.source;
+fields = {'name', 'description', 'random_state', 'pipeline'};
+edited = fields(cellfun(@(name) isfield(definition, name) ~= isfield(baseline, name) || ...
+    (isfield(definition, name) && ~isequaln(definition.(name), baseline.(name))), fields));
+if isempty(edited), return; end
+original = definition.original_root;
+if ~isstruct(original) || ~isscalar(original) || ~any(isfield(original, {'pipeline', 'steps'}))
+    original = struct();
+end
+for i = 1:numel(edited)
+    name = edited{i}; key = name;
+    if strcmp(name, 'pipeline') && ~isfield(original, 'pipeline') && isfield(original, 'steps'), key = 'steps'; end
+    if isfield(definition, name), original.(key) = definition.(name);
+    elseif isfield(original, key), original = rmfield(original, key); end
+end
+if ~any(isfield(original, {'pipeline', 'steps'})), original.pipeline = definition.pipeline; end
+end
+
+function text = datasetText(dataset)
+% Dense arrays become explicit rows. The owner validates everything else.
+if ~isstruct(dataset)
+    if ischar(dataset) || isstring(dataset) || isa(dataset, 'nirs4all.PublicDataset')
+        text = nirs4all.datasetJSON(dataset); return;
+    end
+elseif isscalar(dataset)
+    if isfield(dataset, 'schema'), text = nirs4all.datasetJSON(dataset); return; end
+    if all(isfield(dataset, {'X', 'y'}))
+        text = denseText(dataset); return;
+    end
+    error('nirs4all:InvalidDataset', 'Dataset must contain X and y fields.');
+end
+error('nirs4all:InvalidDataset', ...
+    'Portable execution requires a struct dataset, dataset JSON text or a nirs4all.dataset value.');
+end
+
+function text = denseText(dataset)
+for key = {'X', 'y'}
+    if isnumeric(dataset.(key{1})) && any(~isfinite(dataset.(key{1})(:)))
+        error('nirs4all:InvalidDataset', 'dataset.%s must be finite', key{1});
+    end
+end
+names = fieldnames(dataset); parts = cell(1, numel(names));
+% A vector with both dimensions declared is the flat row-major form.
+flat = any(isfield(dataset, {'rows', 'n_samples'})) && any(isfield(dataset, {'cols', 'n_features'}));
+for i = 1:numel(names)
+    value = dataset.(names{i});
+    if strcmp(names{i}, 'X') && isnumeric(value) && isvector(value) && flat
+        encoded = nirs4all.matrixJSON(value(:).'); encoded = encoded(2:end-1);
+    elseif strcmp(names{i}, 'X') && isnumeric(value)
+        encoded = nirs4all.matrixJSON(value);
+    elseif strcmp(names{i}, 'y') && isnumeric(value) && isvector(value)
+        encoded = nirs4all.matrixJSON(value(:).'); encoded = encoded(2:end-1);
+    elseif strcmp(names{i}, 'sample_ids') && (iscellstr(value) || ischar(value) || isstring(value))
+        encoded = nirs4all.sampleIdsJSON(value);
+    else
+        encoded = nirs4all.nativeJSON(value, true);
+    end
+    parts{i} = [jsonencode(names{i}) ':' encoded];
+end
+text = ['{' strjoin(parts, ',') '}'];
 end
 
 function text = documentJSON(original)
@@ -80,7 +144,7 @@ if isstruct(original) && isscalar(original)
 else
     original = stepSequence(original);
 end
-text = jsonencode(original, 'ConvertInfAndNaN', false);
+text = nirs4all.nativeJSON(original, true);
 end
 
 function steps = stepSequence(steps)
@@ -106,9 +170,9 @@ for i = 1:numel(steps)
 end
 end
 
-function result = ownerCall(operation, request, flags, admission)
+function [result, nativeJson] = ownerCall(operation, request, flags, admission)
 try
-    result = nirs4all.workflowCli('', operation, request, flags);
+    [result, nativeJson] = nirs4all.workflowCli('', operation, request, flags);
 catch err
     if ~strcmp(err.identifier, 'nirs4all:NativeWorkflow'), rethrow(err); end
     detail = err.message;

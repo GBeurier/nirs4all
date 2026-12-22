@@ -1,5 +1,5 @@
-fixture=getenv('NIRS4ALL_TUNING_DATASET');
-assert(~isempty(fixture),'Native tuning fixture required');
+root=fileparts(fileparts(mfilename('fullpath'))); addpath(root);
+fixture=fullfile(root,'tests','fixtures','workflow_dense.json');
 directory=tempname(); mkdir(directory); cleanup=onCleanup(@() rmdir(directory,'s'));
 choices=struct('shape',{{[2 3],[4 5]}},'selection',{{'one','two'}});
 constraints=struct('exclude',{{{struct('dimension','shape','label','choice:1'),struct('dimension','selection','label','choice:1')}}});

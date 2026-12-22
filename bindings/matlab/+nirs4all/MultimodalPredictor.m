@@ -23,7 +23,7 @@ classdef MultimodalPredictor < handle
                 for i = 1:numel(names), schemas.(names{i}).input_shape = num2cell(schemas.(names{i}).input_shape(:).'); end
                 if strcmp(collection{1},'current'), current = schemas; else, saved = schemas; end
             end
-            saved = jsondecode(ds.invoke(struct('current',current,'saved',saved), 'dataset-compatible-schemas'));
+            [~, saved] = ds.invoke(struct('current',current,'saved',saved), 'dataset-compatible-schemas');
             values = obj.native.predict(blocks(raw), saved);
             result = struct('sample_ids', {raw.sample_ids}, 'target_names', {obj.targetNames}, 'values', values);
         end
@@ -41,7 +41,7 @@ classdef MultimodalPredictor < handle
             end
             record = struct('schema', 'nirs4all.multimodal-predictor.v1', 'schema_version', 1, ...
                 'recipe', recipeRecord, 'source_schemas', schemas, 'state', double(state(:).'), 'target_names', {obj.targetNames});
-            result = jsonencode(record);
+            result = nirs4all.nativeJSON(record, true);
             if nargin >= 2
                 if exist(path, 'file') == 2, error('nirs4all:multimodal', 'Predictor output already exists'); end
                 fid = fopen(path, 'wb'); if fid < 0, error('nirs4all:multimodal', 'Cannot create predictor output'); end
@@ -78,7 +78,7 @@ classdef MultimodalPredictor < handle
             if ischar(value)
                 if exist(value, 'file') == 2, value = fileread(value); end
                 nirs4all.workflowCli(coreCli, 'multimodal-predictor-check', value, struct());
-                record = jsondecode(value);
+                record = nirs4all.fromNativeJSON(value);
             else
                 record = value;
             end

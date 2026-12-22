@@ -120,7 +120,7 @@ if fid < 0
 end
 cleanup = onCleanup(@() fclose(fid));
 bytes = fread(fid, Inf, '*uint8');
-value = jsondecode(char(bytes.'));
+value = nirs4all.fromNativeJSON(char(bytes.'));
 end
 
 function checkHash(path, expected)

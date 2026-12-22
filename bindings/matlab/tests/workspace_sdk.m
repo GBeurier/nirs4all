@@ -1,9 +1,9 @@
 function workspace_sdk()
-fixture = getenv('NIRS4ALL_EXPERIMENT_FIXTURE');
-assert(~isempty(fixture), 'Set NIRS4ALL_EXPERIMENT_FIXTURE to a native model experiment');
+here = fileparts(mfilename('fullpath')); addpath(fileparts(here)); addpath(here);
 root = tempname();
 mkdir(root);
 cleanup = onCleanup(@() rmdir(root, 's')); %#ok<NASGU>
+[fixture, workflow, X, sampleIds] = experiment_fixture(root);
 project = fullfile(root, 'project');
 createProject(project, fixture);
 recordId = ['caf' native2unicode(uint8([195, 169]), 'UTF-8') '.1'];
@@ -34,11 +34,12 @@ assert(strcmp(otherRecord.payload_json, '{}'));
 
 runs = workspace.runs(); run = runs(1).run_id;
 rows = workspace.predictions(run); assert(numel(rows) == 5);
-expected = jsondecode(fileread(fullfile(fixture, 'result_view.json')));
+expected = nirs4all.fromNativeJSON(fileread(fullfile(fixture, 'result_view.json')));
 assert(isequaln(rows, expected.predictions));
 
-data = jsondecode(fileread(getenv('NIRS4ALL_WORKSPACE_PREDICT_DATA')));
-oracle = jsondecode(fileread(getenv('NIRS4ALL_WORKSPACE_PREDICT_ORACLE')));
+data = struct('x', X, 'sample_ids', {sampleIds});
+direct = nirs4all.predict(workflow, X, 'sampleIds', sampleIds);
+oracle.y_pred = direct.outputs(1).predictions(1).values;
 session = workspace.session(run);
 predicted = session.predict(data.x, data.sample_ids);
 assert(isequal(predicted.sample_ids, data.sample_ids));

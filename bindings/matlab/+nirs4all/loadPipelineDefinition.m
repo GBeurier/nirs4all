@@ -45,9 +45,9 @@ function data = parsePipelineText(text, extension)
 trimmed = strtrim(text);
 if strcmp(extension, '.json') || (~isempty(trimmed) && any(trimmed(1) == '[{'))
     if exist('OCTAVE_VERSION', 'builtin')
-        data = jsondecode(text, 'makeValidName', false);
+        data = nirs4all.fromNativeJSON(text, 'makeValidName', false);
     else
-        data = jsondecode(text);
+        data = nirs4all.fromNativeJSON(text);
     end
     if ~isempty(trimmed) && trimmed(1) == '[' && isstruct(data)
         data = num2cell(data);
@@ -137,192 +137,115 @@ end
 end
 
 function data = parsePortableYaml(text)
-lines = regexp(text, '\r\n|\n|\r', 'split');
-data = struct();
-i = 1;
-while i <= numel(lines)
-    line = strtrim(lines{i});
-    if isempty(line) || line(1) == '#'
-        i = i + 1;
-        continue
-    end
+% Block mappings and sequences with scalar or flat list values. Other YAML is
+% refused here; runPortablePipeline submits the original text to the owner.
+raw = regexp(text, '\r\n|\n|\r', 'split');
+lines = struct('indent', {}, 'text', {});
+for i = 1:numel(raw)
+    body = strtrim(stripYamlComment(raw{i}));
+    if isempty(body) || strcmp(body, '---'), continue; end
+    lines(end + 1) = struct('indent', find(raw{i} ~= ' ', 1) - 1, 'text', body); %#ok<AGROW>
+end
+if isempty(lines), error('nirs4all:InvalidPipeline', 'Pipeline definition is empty.'); end
+[data, lines] = parseYamlNode(lines);
+if ~isempty(lines), error('nirs4all:InvalidYaml', 'Invalid YAML indentation: %s', lines(1).text); end
+end
 
-    [key, rawValue] = splitKeyValue(line);
-    if any(strcmp(key, {'pipeline', 'steps'})) && isempty(rawValue)
-        [pipeline, i] = parseYamlPipeline(lines, i + 1);
-        data.(key) = pipeline;
-        continue
+function line = stripYamlComment(line)
+quoted = '';
+for i = 1:numel(line)
+    if ~isempty(quoted)
+        if line(i) == quoted, quoted = ''; end
+    elseif any(line(i) == '''"') && (i == 1 || any(line(i - 1) == ' [,{'))
+        quoted = line(i);
+    elseif line(i) == '#' && (i == 1 || line(i - 1) == ' ')
+        line = line(1:i - 1); return
     end
-    if isempty(rawValue)
-        [nested, i] = parseYamlMap(lines, i + 1, lineIndent(lines{i}) + 2);
-        data.(key) = nested;
-        continue
-    end
-
-    if strcmp(rawValue, '>-')
-        [value, i] = parseFoldedBlock(lines, i + 1);
-        data.(key) = value;
-        continue
-    end
-
-    data.(key) = parseYamlScalar(rawValue);
-    i = i + 1;
 end
 end
 
-function [pipeline, i] = parseYamlPipeline(lines, i)
-pipeline = {};
-while i <= numel(lines)
-    raw = lines{i};
-    trimmed = strtrim(raw);
-    if isempty(trimmed) || trimmed(1) == '#'
-        i = i + 1;
-        continue
-    end
-    indent = lineIndent(raw);
-    trimmed = strtrim(raw);
-    if indent < 2 || numel(trimmed) < 2 || trimmed(1) ~= '-'
-        break
-    end
-
-    step = struct();
-    first = strtrim(trimmed(2:end));
-    if ~isempty(first)
-        [key, rawValue] = splitKeyValue(first);
-        if isempty(rawValue)
-            [nested, i] = parseYamlMap(lines, i + 1, indent + 4);
-            step.(key) = nested;
+function [value, lines] = parseYamlNode(lines)
+indent = lines(1).indent;
+if isYamlItem(lines(1).text)
+    value = {};
+    while ~isempty(lines) && lines(1).indent == indent && isYamlItem(lines(1).text)
+        rest = strtrim(lines(1).text(2:end));
+        if isempty(rest)
+            lines(1) = [];
+            if isempty(lines) || lines(1).indent <= indent, item = [];
+            else, [item, lines] = parseYamlNode(lines); end
+        elseif isYamlItem(rest) || ~isempty(splitYamlKey(rest))
+            lines(1).indent = indent + find(lines(1).text(2:end) ~= ' ', 1);
+            lines(1).text = rest;
+            [item, lines] = parseYamlNode(lines);
         else
-            step.(key) = parseYamlScalar(rawValue);
-            i = i + 1;
+            item = parseYamlScalar(rest); lines(1) = [];
         end
+        value{end + 1} = item; %#ok<AGROW>
+    end
+    return
+end
+value = struct();
+while ~isempty(lines) && lines(1).indent == indent && ~isYamlItem(lines(1).text)
+    [key, rest] = splitYamlKey(lines(1).text);
+    if isempty(key), error('nirs4all:InvalidYaml', 'Invalid YAML line: %s', lines(1).text); end
+    if isfield(value, key), error('nirs4all:InvalidYaml', 'Duplicate YAML key: %s', key); end
+    lines(1) = [];
+    if strcmp(rest, '>-')
+        parts = {};
+        while ~isempty(lines) && lines(1).indent > indent
+            parts{end + 1} = lines(1).text; lines(1) = []; %#ok<AGROW>
+        end
+        value.(key) = strjoin(parts, ' ');
+    elseif ~isempty(rest)
+        value.(key) = parseYamlScalar(rest);
+    elseif ~isempty(lines) && (lines(1).indent > indent || ...
+            (lines(1).indent == indent && isYamlItem(lines(1).text)))
+        [value.(key), lines] = parseYamlNode(lines);
     else
-        i = i + 1;
-    end
-
-    while i <= numel(lines)
-        raw = lines{i};
-        trimmed = strtrim(raw);
-        if isempty(trimmed) || trimmed(1) == '#'
-            i = i + 1;
-            continue
-        end
-        indent = lineIndent(raw);
-        if indent < 4 || (indent == 2 && trimmed(1) == '-')
-            break
-        end
-        [key, rawValue] = splitKeyValue(trimmed);
-        if isempty(rawValue)
-            [nested, i] = parseYamlMap(lines, i + 1, indent + 2);
-            step.(key) = nested;
-        else
-            step.(key) = parseYamlScalar(rawValue);
-            i = i + 1;
-        end
-    end
-
-    pipeline{end + 1} = step; %#ok<AGROW>
-end
-end
-
-function [map, i] = parseYamlMap(lines, i, expectedIndent)
-map = struct();
-while i <= numel(lines)
-    raw = lines{i};
-    trimmed = strtrim(raw);
-    if isempty(trimmed) || trimmed(1) == '#'
-        i = i + 1;
-        continue
-    end
-    indent = lineIndent(raw);
-    if indent < expectedIndent
-        break
-    end
-    if trimmed(1) == '-'
-        error('nirs4all:InvalidYaml', 'Nested YAML sequences require JSON or a struct.');
-    end
-    [key, rawValue] = splitKeyValue(trimmed);
-    if isempty(rawValue)
-        [nested, i] = parseYamlMap(lines, i + 1, indent + 2);
-        map.(key) = nested;
-    else
-        map.(key) = parseYamlScalar(rawValue);
-        i = i + 1;
+        value.(key) = [];
     end
 end
 end
 
-function [value, i] = parseFoldedBlock(lines, i)
-parts = {};
-while i <= numel(lines)
-    raw = lines{i};
-    if lineIndent(raw) == 0 && ~isempty(strtrim(raw))
-        break
-    end
-    if ~isempty(strtrim(raw))
-        parts{end + 1} = strtrim(raw); %#ok<AGROW>
-    end
-    i = i + 1;
-end
-value = strtrim(strjoin(parts, ' '));
+function yes = isYamlItem(text)
+yes = strcmp(text, '-') || strncmp(text, '- ', 2);
 end
 
-function [key, value] = splitKeyValue(line)
-idx = find(line == ':', 1);
-if isempty(idx)
-    error('nirs4all:InvalidYaml', 'Invalid YAML line: %s', line);
-end
-key = strtrim(line(1:idx - 1));
-value = strtrim(line(idx + 1:end));
+function [key, rest] = splitYamlKey(text)
+key = ''; rest = '';
+parts = regexp(text, '^("[^"]*"|''[^'']*''|[^"''\[{].*?)\s*:(\s.*)?$', 'tokens', 'once');
+if isempty(parts), return; end
+key = parts{1};
+if any(key(1) == '''"'), key = key(2:end - 1); end
+if numel(parts) > 1, rest = strtrim(parts{2}); end
 end
 
 function value = parseYamlScalar(raw)
-raw = strtrim(raw);
-if isempty(raw)
-    value = '';
-    return
-end
-
-if numel(raw) >= 2 && raw(1) == '[' && raw(end) == ']'
+if any(raw(1) == '''"')
+    if numel(raw) < 2 || raw(end) ~= raw(1) || any(raw(2:end - 1) == raw(1)) || (raw(1) == '"' && any(raw == '\'))
+        error('nirs4all:InvalidYaml', 'Quoted YAML value requires JSON: %s', raw);
+    end
+    value = raw(2:end - 1);
+elseif raw(1) == '['
+    if raw(end) ~= ']' || any(ismember('[]{}', raw(2:end - 1)))
+        error('nirs4all:InvalidYaml', 'Nested YAML lists require block style or JSON: %s', raw);
+    end
     inner = strtrim(raw(2:end - 1));
-    if isempty(inner)
-        value = [];
-        return
-    end
-    parts = regexp(inner, '\s*,\s*', 'split');
-    numbers = str2double(parts);
-    if all(~isnan(numbers))
-        value = numbers;
-    else
-        value = parts;
-    end
-    return
-end
-
-if strcmpi(raw, 'true')
-    value = true;
-    return
-end
-if strcmpi(raw, 'false')
-    value = false;
-    return
-end
-
-number = str2double(raw);
-if ~isnan(number)
-    value = number;
-    return
-end
-
-if numel(raw) >= 2 && ((raw(1) == '''' && raw(end) == '''') || (raw(1) == '"' && raw(end) == '"'))
-    raw = raw(2:end - 1);
-end
-value = raw;
-end
-
-function indent = lineIndent(line)
-indent = 0;
-while indent < numel(line) && line(indent + 1) == ' '
-    indent = indent + 1;
+    if isempty(inner), value = []; return; end
+    value = cellfun(@(item) parseYamlScalar(item), regexp(inner, '\s*,\s*', 'split'), 'UniformOutput', false);
+    if all(cellfun(@isnumeric, value)) && all(cellfun(@isscalar, value)), value = [value{:}]; end
+elseif strcmp(raw, '{}')
+    value = struct();
+elseif any(raw(1) == '{&*!|>%@`')
+    error('nirs4all:InvalidYaml', 'This YAML value requires JSON or a struct: %s', raw);
+elseif any(strcmp(raw, {'null', 'Null', 'NULL', '~'}))
+    value = [];
+elseif strcmpi(raw, 'true') || strcmpi(raw, 'false')
+    value = strcmpi(raw, 'true');
+elseif ~isempty(regexp(raw, '^[-+]?(\.\d+|\d+(\.\d*)?)([eE][-+]?\d+)?$', 'once'))
+    value = str2double(raw);
+else
+    value = raw;
 end
 end

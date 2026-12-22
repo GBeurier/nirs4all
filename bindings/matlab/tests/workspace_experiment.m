@@ -1,13 +1,14 @@
-fixture = getenv('NIRS4ALL_EXPERIMENT_FIXTURE');
-assert(~isempty(fixture), 'Set NIRS4ALL_EXPERIMENT_FIXTURE to a native-written experiment');
-addpath(fileparts(fileparts(mfilename('fullpath'))));
+% NIRS4ALL_EXPERIMENT_FIXTURE replaces the experiment written here.
+here = fileparts(mfilename('fullpath')); addpath(fileparts(here)); addpath(here);
 root = tempname();
 mkdir(root);
 cleanup = onCleanup(@() rmdir(root, 's')); %#ok<NASGU>
+fixture = getenv('NIRS4ALL_EXPERIMENT_FIXTURE');
+if isempty(fixture), fixture = experiment_fixture(root); end
 project = fullfile(root, 'project');
 backup = fullfile(root, 'backup');
 exact = fileread(fullfile(fixture, 'result_view.json'));
-projection = jsondecode(exact);
+projection = nirs4all.fromNativeJSON(exact);
 runId = projection.manifest.run_id;
 created = nirs4all.nativeWorkspace(project, 'create', struct('project_id', 'experiment'));
 fields = struct('artifact', fixture, 'expected_revision', created.revision);
@@ -40,7 +41,7 @@ assert(isequaln(view.view, projection));
 assert(isequaln(nirs4all.resultPredictions(view), projection.predictions));
 scores = nirs4all.resultCompare(view);
 assert(numel(scores) == numel(projection.score_set.reports));
-receipt = jsondecode(nativeJson);
+receipt = nirs4all.fromNativeJSON(nativeJson);
 assert(isequaln(receipt.result, projection));
 if ~isempty(strfind(exact, '9007199254740993'))
     assert(~isempty(strfind(nativeJson, '9007199254740993')));

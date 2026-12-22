@@ -35,7 +35,7 @@ invoke([{coreCli, 'replay-process', '--archive', path, '--expected-archive-sha25
     '--trusted-controllers', fullfile(nativeDir, 'trusted-controllers.json'), ...
     '--adapter', adapter, '--output', output, '--outcome-id', 'outcome:public.octave.multimodal', ...
     '--run-id', 'run:public.octave.multimodal', '--process-timeout-ms', '60000'}]);
-outcome = jsondecode(fileread(output));
+outcome = nirs4all.fromNativeJSON(fileread(output));
 if numel(outcome.outputs) ~= 1 || numel(outcome.outputs.predictions) ~= 1
     error('nirs4all:RawReplay', 'One complete native sample prediction required');
 end

@@ -1,10 +1,12 @@
+% NIRS4ALL_EXPERIMENT_FIXTURE replaces the experiment written here.
+here = fileparts(mfilename('fullpath')); addpath(fileparts(here)); addpath(here);
+root = tempname(); mkdir(root); cleanup = onCleanup(@() rmdir(root, 's'));
 fixture = getenv('NIRS4ALL_EXPERIMENT_FIXTURE');
-assert(~isempty(fixture), 'Set NIRS4ALL_EXPERIMENT_FIXTURE to native-written experiment');
-addpath(fileparts(fileparts(mfilename('fullpath'))));
+if isempty(fixture), fixture = experiment_fixture(root); end
 view = nirs4all.resultView(fixture);
 assert(strcmp(view.validation_level, 'native_results_and_model_prediction_closure'));
 assert(~isempty(view.model_archive));
-native = jsondecode(fileread(fullfile(fixture, 'result_view.json')));
+native = nirs4all.fromNativeJSON(fileread(fullfile(fixture, 'result_view.json')));
 assert(isequaln(nirs4all.resultPredictions(view), native.predictions));
 scores = nirs4all.resultCompare(view);
 assert(isequaln(scores(1).metrics, native.score_set.reports(1).metrics));

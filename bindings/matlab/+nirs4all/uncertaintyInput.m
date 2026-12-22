@@ -10,15 +10,11 @@ if structured
 else
     if isempty(sampleIds), error('nirs4all:Uncertainty','Positional uncertainty requires sampleIds'); end
     if ~isempty(sourceId), error('nirs4all:Uncertainty','sourceId requires a structured Dataset'); end
-    if ~isnumeric(X) || ndims(X)~=2 || any(~isfinite(X(:)))
-        error('nirs4all:Uncertainty','Finite numeric matrix required');
-    end
-    rows = arrayfun(@(i) num2cell(double(X(i,:))), 1:size(X,1), 'UniformOutput', false);
-    fields = {['"x":' jsonencode(rows)], ['"sample_ids":' jsonencode(cellstr(sampleIds))]};
+    fields = {['"x":' nirs4all.featuresJSON(X)], ['"sample_ids":' nirs4all.sampleIdsJSON(sampleIds)]};
 end
 names = fieldnames(extras);
 for k=1:numel(names)
-    fields{end+1} = [jsonencode(names{k}) ':' jsonencode(extras.(names{k}))]; %#ok<AGROW>
+    fields{end+1} = [jsonencode(names{k}) ':' nirs4all.nativeJSON(extras.(names{k}))]; %#ok<AGROW>
 end
 payload = ['{' strjoin(fields, ',') '}'];
 end

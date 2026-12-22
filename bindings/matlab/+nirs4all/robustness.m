@@ -1,4 +1,4 @@
-function result = robustness(model, X, y, sampleIds, varargin)
+function [result, nativeJson] = robustness(model, X, y, sampleIds, varargin)
 %ROBUSTNESS Audit frozen native observed/Gaussian replay with keyed truth.
 p = inputParser(); addParameter(p, 'cli', '');
 addParameter(p, 'sourceId', '');
@@ -9,10 +9,11 @@ parse(p, varargin{:}); o = p.Results;
 if isempty(o.cli) && isstruct(model) && isfield(model,'cli'), o.cli = model.cli; end
 if isempty(o.methodsLibrary), o.methodsLibrary = getenv('N4M_LIB_PATH'); end
 if isstruct(model), archive = model.archive; else, archive = model; end
-values = arrayfun(@(i) num2cell(y(i,:)), (1:size(y,1)).', 'UniformOutput', false);
 if nargin < 4, sampleIds = {}; end
-record = nirs4all.uncertaintyInput(X, sampleIds, o.sourceId, struct('truth',{values},'scenarios',{o.scenarios}), o.cli);
+if isstruct(o.scenarios), o.scenarios = num2cell(o.scenarios); end
+record = nirs4all.uncertaintyInput(X, sampleIds, o.sourceId, struct('scenarios',{o.scenarios}), o.cli);
+record = [record(1:end-1) ',"truth":' nirs4all.truthJSON(y, sampleIds) '}'];
 flags = struct('archive', archive, 'methods_library', o.methodsLibrary, ...
     'run_id', nirs4all.temporaryRunId('run:robustness:'));
-result = nirs4all.workflowCli(o.cli, 'robustness', record, flags);
+[result, nativeJson] = nirs4all.workflowCli(o.cli, 'robustness', record, flags);
 end

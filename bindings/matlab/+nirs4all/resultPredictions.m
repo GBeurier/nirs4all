@@ -1,5 +1,7 @@
 function rows = resultPredictions(result, variantId, partition, foldId)
 %RESULTPREDICTIONS Extract stored native rows with sample identity preserved.
+%   Rows keep the owner order. sample_indices are zero-based; use sample_ids to
+%   join y_true and y_pred with your data.
 if nargin < 2, variantId = ''; end
 if nargin < 3, partition = ''; end
 if nargin < 4, foldId = ''; end

@@ -23,8 +23,7 @@ classdef WorkspaceSession < handle
             if isempty(library)
                 error('nirs4all:workspace', 'Set N4M_LIBRARY_PATH for fitted Methods replay');
             end
-            rows = arrayfun(@(index) num2cell(X(index,:)), 1:size(X,1), 'UniformOutput', false);
-            request = struct('run_id', obj.runId, 'x', {rows}, 'sample_ids', {reshape(sampleIds, 1, [])});
+            request = struct('run_id', obj.runId, 'x', {nirs4all.matrixRows(double(X))}, 'sample_ids', {reshape(sampleIds, 1, [])});
             value = obj.workspace.read('predict_matrix', request, nirs4all.n4aAbsolutePath(library));
             if ~isequal(value.sample_ids(:), sampleIds(:))
                 error('nirs4all:workspace', 'Returned sample IDs do not match the request');

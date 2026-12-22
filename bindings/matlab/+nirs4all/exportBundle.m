@@ -1,8 +1,9 @@
 function directory = exportBundle(archive, directory, metadata, metadataName, cli)
 %EXPORTBUNDLE Stage the export and publish through Core's exclusive writer.
+directory = regexprep(directory, '(?<=[^/\\:])[/\\]+$', '');   % a trailing separator names the same directory
 if exist(directory, 'file'), error('nirs4all:Export', 'Destination must be new'); end
 if nargin < 5, cli = ''; end
-payload = jsonencode(metadata);
+payload = nirs4all.nativeJSON(metadata, true);
 parent = fileparts(directory);
 if isempty(parent), parent = '.'; end
 if ~exist(parent, 'dir'), mkdir(parent); end
