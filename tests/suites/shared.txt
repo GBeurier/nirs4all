@@ -46,6 +46,7 @@ tests/integration/api/test_data_provider.py::test_provider_lineage_is_retained_b
 tests/integration/api/test_declared_validation.py
 tests/integration/api/test_filter_routing.py
 tests/integration/api/test_full_train_dag_run.py
+tests/integration/api/test_feature_augmentation_generator.py
 tests/integration/api/test_full_train_dag_variants.py
 tests/integration/api/test_general_dag_archive.py
 tests/integration/api/test_general_dag_replay.py

@@ -96,6 +96,8 @@ def _wrap_in_memory_arrays(dataset: np.ndarray | tuple) -> Any:
 
     x = dataset[0]
     y = dataset[1] if len(dataset) > 1 else None
+    if y is not None and (not np.shape(x) or not np.shape(y) or np.shape(x)[0] != np.shape(y)[0]):
+        raise ValueError("X and y must have the same number of rows")
     partition_info = dataset[2] if len(dataset) > 2 else None
     if partition_info is None:
         spectro.add_samples(x, indexes={"partition": "train"})

@@ -1261,9 +1261,14 @@ def _dispatch_run(
             dataset_pickle=host_pickle, config_name=config_name,
             random_state=random_state, refit=True,
         )
-    # The caller already supplied the selected configurations. Execute those
-    # candidates rather than rebuilding the campaign from its template.
-    if preexpanded and configurations is not None:
+    # Feature augmentation draws are already materialized by DAG's ordered
+    # template. Each candidate has its own channel graph and concrete bindings.
+    channel_sweep = any(
+        isinstance(step, dict) and "feature_augmentation" in step
+        and PipelineConfigs._has_gen_keys(step["feature_augmentation"])
+        for step in configuration_source
+    )
+    if configurations is not None and (preexpanded or channel_sweep):
         if not declared_validation and not any(_is_split_step(step) for step in pipeline):
             raise DagMlUnsupported("Pre-expanded PipelineConfigs require a cross-validator")
         if (reason := _unsupported_fallback_reason(pipeline)) is not None:
@@ -1280,6 +1285,31 @@ def _dispatch_run(
         lowered, tags = _resolve_tags(filtered, spectro, cv_pool)
         configurations = _rebase_configurations(configurations, pipeline, lowered)
         submitted = _expand_operator_generators(configurations)
+        if channel_sweep:
+            if refit_top_k > 1:
+                raise DagMlUnsupported("Feature augmentation campaigns support one retained variant")
+            from nirs4all.pipeline.config.component_serialization import serialize_component
+
+            from .sequential_models import freeze_splitter
+            from .steps import _split_pipeline
+
+            _, splitter = _split_pipeline(submitted[0])
+            split_spec = serialize_component(splitter)
+            if any(
+                sum(_is_split_step(step) for step in steps) != (0 if declared_validation else 1)
+                or serialize_component(_split_pipeline(steps)[1]) != split_spec
+                for steps in submitted
+            ):
+                raise DagMlUnsupported("Feature augmentation campaigns require a shared cross-validator")
+            if splitter is not None:
+                # Bind all candidates to one draw, including unseeded splitters.
+                frozen = freeze_splitter(splitter, cv_pool, _build_folds(splitter, spectro, cv_pool, set()))
+                submitted = [[frozen if _is_split_step(step) else step for step in steps] for steps in submitted]
+            return _run_operator_variants(
+                submitted, spectro, dataset_arg, cli, venv_python or sys.executable, base_dir, metric, task_type,
+                config_name, variant_config_names, is_classification, cv_pool=cv_pool, excluded=excluded,
+                tags_by_sample=tags, dataset_pickle=host_pickle, random_state=random_state, refit=refit,
+            )
         return _run_native_operator_generation(
             submitted[0], spectro, dataset_arg, cli, venv_python or sys.executable, base_dir, metric, task_type,
             cv_pool=cv_pool, excluded=excluded, tags_by_sample=tags, dataset_pickle=host_pickle, config_name=config_name,

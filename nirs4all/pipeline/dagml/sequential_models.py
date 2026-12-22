@@ -156,6 +156,16 @@ def share_model_folds(pipelines: list[list[Any]], spectro: Any) -> list[list[Any
         return _share_model_folds(pipelines, spectro)
 
 
+def freeze_splitter(splitter: Any, pool: list[int], folds: list[tuple[list[int], list[int]]]) -> FrozenDagMlSplitStep:
+    """Keep the original splitter and bind one ordered set of folds to its input rows."""
+    wrapper = splitter if isinstance(splitter, DagMlSplitStep) else DagMlSplitStep(splitter=splitter)
+    fields = {name: getattr(wrapper, name) for name in DagMlSplitStep.__dataclass_fields__}
+    return FrozenDagMlSplitStep(
+        **fields, sample_pool=tuple(pool),
+        folds=tuple((tuple(train), tuple(validation)) for train, validation in folds),
+    )
+
+
 def _share_model_folds(pipelines: list[list[Any]], spectro: Any) -> list[list[Any]]:
     from .folds import _build_folds, _build_group_folds, _is_repetition_dataset
     from .run_backend import _strip_chart_steps, _unwrap_preprocessing_steps
@@ -181,12 +191,6 @@ def _share_model_folds(pipelines: list[list[Any]], spectro: Any) -> list[list[An
         key = id(original), tuple(map(id, wrapper.distance_prefix))
         if key not in captured:
             folds = _build_group_folds(splitter, spectro, pool) if _is_repetition_dataset(spectro) else _build_folds(splitter, spectro, pool, set())
-            # Preserve the original operator object, not dataclasses.asdict's
-            # recursive deep copy of mutable/user-provided splitter state.
-            fields = {name: getattr(wrapper, name) for name in DagMlSplitStep.__dataclass_fields__}
-            captured[key] = FrozenDagMlSplitStep(
-                **fields, sample_pool=tuple(pool),
-                folds=tuple((tuple(train), tuple(validation)) for train, validation in folds),
-            )
+            captured[key] = freeze_splitter(wrapper, pool, folds)
         result.append([captured[key] if step is original else step for step in pipeline])
     return result
