@@ -326,7 +326,6 @@ tests/regression/test_native_run_detail.py
 tests/regression/test_native_workspace_history.py
 tests/regression/test_native_workspace_summary.py
 tests/regression/test_public_api_contract.py
-tests/test_verify_local_qualification.py
 tests/unit/analysis/test_audit_transfer_metrics.py
 tests/unit/analysis/test_playground_dataset_facade.py
 tests/unit/analysis/test_playground_execution.py
