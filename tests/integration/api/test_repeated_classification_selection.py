@@ -5,6 +5,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+from n4m import roles
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import accuracy_score, balanced_accuracy_score, f1_score
 from sklearn.model_selection import GroupShuffleSplit, RepeatedStratifiedKFold, ShuffleSplit, StratifiedKFold
@@ -148,3 +149,38 @@ def test_folds_that_repeat_samples_vote(tmp_path: Path, stacked: bool) -> None:
     validated = [row for row in rows if row["partition"] == "val" and str(row["fold_id"]).isdigit()]
     assert len(validated) == 3
     assert all(np.shape(row["y_proba"]) == (len(row["sample_indices"]), 3) for row in validated)
+
+
+@pytest.mark.sklearn
+def test_folds_vote_after_a_methods_step(tmp_path: Path) -> None:
+    """The votes choose among scikit-learn classifiers behind an n4m transformer. 1.10.0 gives 0.396051."""
+    rng = np.random.default_rng(11)
+    y = rng.choice(3, size=130, p=(0.45, 0.3, 0.25))
+    X = rng.normal(size=(130, 12))
+    X[:, :3] += np.eye(3)[y] * 0.9
+    X = X.astype(np.float32)
+    data = SpectroDataset("votes")
+    data.add_samples(X, {"partition": ["train"] * 90 + ["test"] * 40})
+    data.add_targets(y)
+
+    splitter, neighbours = ShuffleSplit(5, test_size=0.3, random_state=1), (1, 3, 5, 9)
+    smooth = roles.Gaussian().fit_transform(X[:90])  # Each row is smoothed by itself, so the folds share the result.
+    scores: dict[str, list[float]] = {"vote": [], "mean": []}
+    for k in neighbours:
+        votes, distributions = np.zeros((90, 3)), np.zeros((90, 3))
+        for train, validation in splitter.split(X[:90]):
+            fitted = KNeighborsClassifier(k).fit(smooth[train], y[train])
+            votes[validation, fitted.predict(smooth[validation])] += 1
+            distributions[validation] += fitted.predict_proba(smooth[validation])
+        seen = np.flatnonzero(votes.sum(axis=1))
+        for rule, totals in (("vote", votes), ("mean", distributions)):
+            scores[rule].append(balanced_accuracy_score(y[seen], totals[seen].argmax(axis=1)))
+    assert max(scores["vote"]) == pytest.approx(0.396051, abs=1e-6)
+    assert max(scores["vote"]) != pytest.approx(max(scores["mean"]), abs=1e-3)
+
+    pipeline = [roles.Gaussian(), splitter, {"_or_": [{"model": KNeighborsClassifier(k)} for k in neighbours]}]
+    with nirs4all.run(pipeline, data, verbose=0, save_charts=False, workspace_path=tmp_path, random_state=0) as result:
+        assert isinstance(result, RunResult)
+        measured = [row["val_score"] for row in result.predictions.filter_predictions(partition="val", fold_id="avg")]
+        assert sorted(measured) == pytest.approx(sorted(scores["vote"]), abs=1e-12)
+        assert result.cv_best_score == pytest.approx(max(scores["vote"]), abs=1e-12)

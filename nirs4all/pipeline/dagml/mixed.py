@@ -25,8 +25,9 @@ class _EdgeResolver(MaterializationResolver):
 class HostOperators:
     """Invoke only the scheduled host node. Upstream features are already fitted."""
 
-    def __init__(self, graph: dict[str, Any], resolver: MaterializationResolver) -> None:
-        self.nodes = {node["id"]: node for node in graph["nodes"]}
+    def __init__(self, graph: dict[str, Any], resolver: MaterializationResolver, fold_set: dict[str, Any] | None = None) -> None:
+        # Classifiers read the folds to know if they vote (`_votes_over_folds`).
+        self.nodes = {node["id"]: {**node, "metadata": {**(node.get("metadata") or {}), "nirs4all_vote_fold_set": fold_set}} for node in graph["nodes"]}
         self.resolver = resolver
         self.transforms: dict[tuple[str, str], Any] = {}
         self.refits: list[tuple[str, str, dict[str, Any]]] = []

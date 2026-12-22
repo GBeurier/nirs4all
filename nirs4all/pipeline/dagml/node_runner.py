@@ -1888,7 +1888,9 @@ def _votes_over_folds(task: dict[str, Any], metadata: dict[str, Any]) -> bool:
     """
     if task["phase"] != "FIT_CV":
         return False
-    folds = (metadata.get("nirs4all_pipeline_fold_set") or {}).get("folds", [])
+    # A graph with Methods nodes has its own key: the other one also gives the folds to AOM models.
+    fold_set = metadata.get("nirs4all_pipeline_fold_set") or metadata.get("nirs4all_vote_fold_set") or {}
+    folds = fold_set.get("folds", [])
     validated = [sample_id for fold in folds for sample_id in fold["validation_sample_ids"]]
     return len(set(validated)) != len(validated)
 

@@ -373,7 +373,7 @@ def _run_native_methods(
     from .mixed import HostOperators
     from .node_runner import collect_cv_searches
 
-    host = HostOperators(graph, resolver) if hosts else None
+    host = HostOperators(graph, resolver, (native_dsl.get("split_invocation") or {}).get("fold_set")) if hosts else None
     payload_json, payloads = methods.run_cv_refit_methods_in_process(
         json.dumps(native_dsl),
         json.dumps(native_envelope),
