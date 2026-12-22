@@ -1,7 +1,14 @@
 function workspace_retained_inputs(project, output)
-    % Exercise a real SDK-published Core project without mutating it.
+    % The training dataset that a run record retains, read back byte for byte.
+    % Without arguments the project is written here from fixtures/workflow_dense.json.
+    % Pass a project published by another SDK to read that one instead.
+    here = fileparts(mfilename('fullpath')); addpath(fileparts(here)); addpath(here);
     if nargin < 1, project = getenv('NIRS4ALL_WORKSPACE_RETAINED_INPUTS_FIXTURE'); end
-    assert(~isempty(project), 'Set the retained-input workspace fixture');
+    if isempty(project)
+        root = tempname(); mkdir(root);
+        rootCleanup = onCleanup(@() rmdir(root, 's')); %#ok<NASGU>
+        project = publish(root, fullfile(here, 'fixtures', 'workflow_dense.json'));
+    end
     if nargin < 2
         output = tempname();
         mkdir(output);
@@ -10,7 +17,6 @@ function workspace_retained_inputs(project, output)
     profile = 'nirs4all.python.run.v1';
     original = nirs4all.openWorkspace(project);
     cleanup = onCleanup(@() original.close());
-    assert(original.revision == 1);
     first = check(original, fullfile(output, 'octave-direct.json'), profile);
     refs = first.references;
     for index = 1:numel(refs)
@@ -32,6 +38,21 @@ function workspace_retained_inputs(project, output)
     cleanupRestored = onCleanup(@() restored.close());
     assert(isequaln(first, check(restored, fullfile(output, 'octave-restored.json'), profile)));
     fprintf('PASS Octave %s\n', version());
+end
+
+function project = publish(root, dataset)
+    experiment = experiment_fixture(root);
+    project = fullfile(root, 'project');
+    created = nirs4all.nativeWorkspace(project, 'create', struct('project_id', 'retained-inputs'));
+    nirs4all.nativeWorkspace(project, 'import_experiment', ...
+        struct('artifact', experiment, 'expected_revision', created.revision));
+    catalog = nirs4all.nativeWorkspace(project, 'list', struct(), 'readOnly', true);
+    run = catalog.result.runs(1);
+    references = {struct('kind', 'run', 'run_id', run.run_id, 'sha256', run.sha256), ...
+        struct('kind', 'dataset', 'dataset_id', 'training', 'artifact', dataset, ...
+        'sha256', hash('sha256', fileread(dataset)))};
+    nirs4all.nativeWorkspace(project, 'append_record', struct('profile', 'nirs4all.python.run.v1', ...
+        'record_id', run.run_id, 'fingerprint', 'fixture', 'payload_json', '{}', 'references', {references}));
 end
 
 function record = check(workspace, destination, profile)
@@ -59,7 +80,6 @@ function record = check(workspace, destination, profile)
     receipt = nirs4all.nativeWorkspace(workspace.path, 'export_dataset', fields, 'readOnly', true);
     assert(strcmp(receipt.workspace_id, workspace.workspaceId) && receipt.revision == workspace.revision);
     assert(strcmp(hash('sha256', fileread(destination)), datasetRef.sha256));
-    disp(datasetRef);
 end
 
 function value = unwrap(array, index)
