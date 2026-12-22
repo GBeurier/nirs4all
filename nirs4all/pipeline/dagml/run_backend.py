@@ -380,6 +380,7 @@ def run_via_dagml(
     _several_candidates: bool = False,
     _folds_choose: bool = False,
     _multimodal_tuning: CompletedMultimodalTuning | None = None,
+    _random_numbers_continue: bool = False,
 ) -> RunResult:
     """Execute a general pipeline and project its scored results.
 
@@ -453,7 +454,7 @@ def run_via_dagml(
     # SUBPROCESS path (Mechanism A) the adapter re-execs a FRESH python whose global RNG is unseeded, so
     # `random_state` is THREADED down to cli_runner, which puts it in the PER-CALL child env dict only
     # (no os.environ mutation → no leak / concurrency hazard) so the adapter seeds the same way at startup.
-    if random_state is not None:
+    if random_state is not None and not _random_numbers_continue:
         from nirs4all.pipeline.random_state import init_global_random_state
 
         init_global_random_state(random_state)
@@ -474,6 +475,8 @@ def run_via_dagml(
     if configurations is not None:
         pipeline = configurations.original_template
     pipeline = deserialize_component(pipeline)
+    if isinstance(pipeline, list) and not pipeline:
+        raise ValueError("The pipeline is empty. Add at least a model step, for example {\"model\": Ridge()}.")
     configuration_source = pipeline
     from .methods_multimodal import methods_model_in_pipeline
 

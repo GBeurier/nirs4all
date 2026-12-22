@@ -195,7 +195,9 @@ def run_outputs(outputs: list[Output], dataset: Any, options: dict[str, Any]) ->
                     child["refit"] = False
             # Augmentation and filtering may mutate the dataset in place.
             isolated = any(_is_augmentation_step(step) or _is_exclude_step(step) for step in recipe)
-            children.append(run_via_dagml(recipe, copy.deepcopy(spectro) if isolated else spectro, output=output, **child))
+            # As in 1.10.0, an unseeded model of a named branch draws after the branch before it. Each model of a list starts again.
+            children.append(run_via_dagml(recipe, copy.deepcopy(spectro) if isolated else spectro, output=output,
+                                          _random_numbers_continue=i > 0 and output.branch_id is not None, **child))
         batch = DagMLBatchResult(children)
         for info in batch.per_dataset.values():
             info.pop("output_role", None)
