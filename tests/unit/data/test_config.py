@@ -14,6 +14,31 @@ from nirs4all.data.dataset import SpectroDataset
 class TestDatasetConfig:
     """Test suite for DatasetConfigs."""
 
+    def test_validation_is_not_a_test_alias(self):
+        x = np.arange(60, dtype=np.float32).reshape(15, 4)
+        y = np.arange(15, dtype=np.float64) + 2**-31
+        config = DatasetConfigs({
+            "train_x": x[:8], "train_y": y[:8],
+            "X_validation": x[8:11], "val_y": y[8:11],
+            "val_group": pd.DataFrame({"batch": ["a", "b", "c"]}),
+            "test_x": x[11:], "test_y": y[11:],
+        })
+        for _ in range(2):  # Repeat from the cache.
+            dataset = config.get_dataset_at(0)
+            for part, indices in (("train", range(8)), ("val", range(8, 11)), ("test", range(11, 15))):
+                selector = {"partition": part}
+                assert dataset.index_column("sample", selector) == list(indices)
+                np.testing.assert_array_equal(dataset.x(selector, layout="2d"), x[indices])
+                np.testing.assert_array_equal(dataset.y(selector).ravel(), y[indices])
+            assert dataset.metadata_column("batch", {"partition": "val"}).tolist() == ["a", "b", "c"]
+
+    @pytest.mark.parametrize("missing", ["val_x", "val_y"])
+    def test_incomplete_validation_is_refused(self, missing):
+        data = {"train_x": np.ones((5, 2)), "train_y": np.arange(5), "val_x": np.ones((3, 2)), "val_y": np.arange(3)}
+        del data[missing]
+        with pytest.raises(ValueError, match="both val_x and val_y"):
+            DatasetConfigs(data).get_dataset_at(0)
+
     def test_x_test_alias_loads_test_partition(self):
         """X_test alias should map to canonical test_x."""
         X = np.random.rand(4, 6).astype(np.float32)

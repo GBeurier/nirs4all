@@ -127,13 +127,16 @@ def _split_and_add_in_memory(spectro: Any, x: np.ndarray, y: np.ndarray | None, 
             raise ValueError(f"Expected a one-dimensional selector for partition '{name}'")
         partition_indices[name] = indices
 
-    if "train" in partition_indices and "test" not in partition_indices:
+    if "val" in partition_indices:
+        if not len(partition_indices.get("train", ())) or not len(partition_indices["val"]) or y is None:
+            raise ValueError("A declared validation partition requires nonempty training and validation rows with targets")
+    elif "train" in partition_indices and "test" not in partition_indices:
         train_end = int(partition_indices["train"].max(initial=-1)) + 1
         partition_indices["test"] = source_rows[train_end:]
 
     if partition_indices and np.any(np.bincount(np.concatenate(list(partition_indices.values()))) > 1):
         raise ValueError("A source row occurs more than once in the partition selectors. "
-                         "Use unique, disjoint rows for train and test.")
+                         "Use unique, disjoint rows for train and test, and for any declared validation partition.")
 
     for partition_name, indices_spec in partition_indices.items():
         x_partition = x[indices_spec]

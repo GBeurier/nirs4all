@@ -676,86 +676,55 @@ class DatasetConfigs:
         cache_key = self._make_cache_key(name, config)
 
         dataset = SpectroDataset(name=name)
-        if cache_key in self.cache:
-            (x_train, y_train, m_train, train_headers, m_train_headers, train_unit, train_signal_type,
-             x_test, y_test, m_test, test_headers, m_test_headers, test_unit, test_signal_type) = self.cache[cache_key]
-        else:
-            if config.get("train_x") is not None:
-                x_train, y_train, m_train, train_headers, m_train_headers, train_unit, train_signal_type = handle_data(config, "train")
+        if (config.get("val_x") is None) != (config.get("val_y") is None):
+            raise ValueError("A declared validation partition requires both val_x and val_y")
+        if config.get("val_x") is not None and config.get("train_x") is None:
+            raise ValueError("A declared validation partition requires training data")
+        partitions = self.cache.get(cache_key)
+        if partitions is None:
+            partitions = {
+                part: handle_data(config, part)
+                for part in ("train", "val", "test")
+                if config.get(f"{part}_x") is not None
+            }
+            self._cache_set(cache_key, partitions)
+
+        # Sample indices and target/metadata rows must refer to the same observations.
+        metadata_schema = next(((block[2].columns, block[4]) for block in partitions.values() if block[2] is not None), None)
+        first_sources = None
+        train_labeled = False
+        for part, (x, y, metadata, headers, metadata_headers, unit, signal_type) in partitions.items():
+            sources = x if isinstance(x, list) else [x]
+            rows = sources[0].shape[0]
+            labeled = y is not None and y.size > 0
+            if part == "val" and (not rows or not labeled):
+                raise ValueError("A declared validation partition requires nonempty validation features and targets")
+            if part == "train":
+                train_labeled = labeled
+            first = first_sources is None
+            if first_sources is None:
+                first_sources = sources
             else:
-                x_train, y_train, m_train, train_headers, m_train_headers, train_unit, train_signal_type = None, None, None, None, None, None, None
+                if len(first_sources) != len(sources):
+                    raise ValueError(f"Train/{part} source count mismatch")
+                for source, (train, other) in enumerate(zip(first_sources, sources, strict=True)):
+                    if train.shape[1] != other.shape[1]:
+                        raise ValueError(f"Feature dimension mismatch for source {source}: train has {train.shape[1]}, {part} has {other.shape[1]}")
+                if not train_labeled and labeled:
+                    raise ValueError(f"Labeled {part} with unlabeled train is not supported: target rows would not align with sample ids. Provide training targets or a test-only dataset.")
 
-            if config.get("test_x") is not None:
-                x_test, y_test, m_test, test_headers, m_test_headers, test_unit, test_signal_type = handle_data(config, "test")
-            else:
-                x_test, y_test, m_test, test_headers, m_test_headers, test_unit, test_signal_type = None, None, None, None, None, None, None
-
-            self._cache_set(cache_key, (
-                x_train, y_train, m_train, train_headers, m_train_headers, train_unit, train_signal_type,
-                x_test, y_test, m_test, test_headers, m_test_headers, test_unit, test_signal_type
-            ))
-
-        if x_train is not None and x_test is not None:
-            train_sources = x_train if isinstance(x_train, list) else [x_train]
-            test_sources = x_test if isinstance(x_test, list) else [x_test]
-            if len(train_sources) != len(test_sources):
-                raise ValueError("Train/test source count mismatch")
-            for source, (train, test) in enumerate(zip(train_sources, test_sources, strict=True)):
-                if train.shape[1] != test.shape[1]:
-                    raise ValueError(f"Feature dimension mismatch for source {source}: train has {train.shape[1]}, test has {test.shape[1]}")
-
-        # Metadata row ids follow sample ids even when only one partition has
-        # auxiliary data. Reserve null rows for the other partition before append.
-        if x_train is not None and x_test is not None:
-            if m_train is None and m_test is not None:
-                rows = (x_train[0] if isinstance(x_train, list) else x_train).shape[0]
-                m_train = pd.DataFrame(index=range(rows), columns=m_test.columns)
-                m_train_headers = m_test_headers
-            elif m_test is None and m_train is not None:
-                rows = (x_test[0] if isinstance(x_test, list) else x_test).shape[0]
-                m_test = pd.DataFrame(index=range(rows), columns=m_train.columns)
-                m_test_headers = m_train_headers
-            if (y_train is None or not y_train.size) and y_test is not None and y_test.size:
-                raise ValueError("Labeled test with unlabeled train is not supported: target rows would not align with sample ids. Provide training targets or a test-only dataset.")
-
-        # Add samples and targets only if they exist
-        if x_train is not None:
-            dataset.add_samples(x_train, {"partition": "train"}, headers=train_headers, header_unit=train_unit)
-
-            # Apply signal types from config (per source if multi-source)
-            if train_signal_type is not None:
-                if isinstance(train_signal_type, list):
-                    for src, sig_type in enumerate(train_signal_type):
-                        if sig_type is not None:
-                            dataset.set_signal_type(sig_type, src=src, forced=False)
-                else:
-                    dataset.set_signal_type(train_signal_type, src=0, forced=False)
-
-            if y_train is not None and y_train.size:
-                dataset.add_targets(y_train)
-            if m_train is not None:
-                dataset.add_metadata(m_train, headers=m_train_headers)
-
-        if x_test is not None:
-            # Existing source coordinates belong to the training matrix. A
-            # headerless/generated test matrix must not overwrite that metadata.
-            dataset.add_samples(x_test, {"partition": "test"}, headers=test_headers if x_train is None else None, header_unit=test_unit if x_train is None else None)
-
-            # Apply signal types from config (per source if multi-source)
-            # Note: test data adds to existing sources, so signal types should already match
-            if test_signal_type is not None and x_train is None:
-                # Only apply if we didn't load train data (test-only case)
-                if isinstance(test_signal_type, list):
-                    for src, sig_type in enumerate(test_signal_type):
-                        if sig_type is not None:
-                            dataset.set_signal_type(sig_type, src=src, forced=False)
-                else:
-                    dataset.set_signal_type(test_signal_type, src=0, forced=False)
-
-            if y_test is not None and y_test.size:
-                dataset.add_targets(y_test)
-            if m_test is not None:
-                dataset.add_metadata(m_test, headers=m_test_headers)
+            dataset.add_samples(x, {"partition": part}, headers=headers if first else None, header_unit=unit if first else None)
+            if first and signal_type is not None:
+                for src, sig_type in enumerate(signal_type if isinstance(signal_type, list) else [signal_type]):
+                    if sig_type is not None:
+                        dataset.set_signal_type(sig_type, src=src, forced=False)
+            if labeled:
+                dataset.add_targets(y)
+            if metadata is None and metadata_schema is not None:
+                columns, metadata_headers = metadata_schema
+                metadata = pd.DataFrame(index=range(rows), columns=columns)
+            if metadata is not None:
+                dataset.add_metadata(metadata, headers=metadata_headers)
 
         # Set NaN tracking flag based on loaded data
         dataset._may_contain_nan = dataset.has_nan

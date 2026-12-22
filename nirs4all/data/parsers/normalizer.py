@@ -104,19 +104,23 @@ class ConfigNormalizer:
             return aliases
 
         train_partitions = ["train", "trn", "cal", "calibration", "fit"]
-        test_partitions = ["test", "tst", "val", "validation", "eval", "holdout", "predict", "inference"]
+        val_partitions = ["val", "validation"]
+        test_partitions = ["test", "tst", "eval", "holdout", "predict", "inference"]
 
         feature_roles = ["x", "feature", "features", "spectrum", "spectra", "signal", "signals"]
         target_roles = ["y", "target", "targets", "label", "labels", "response", "responses"]
         metadata_roles = ["group", "groups", "meta", "metadata", "m", "samplemeta", "samplemetadata"]
 
-        # Base aliases for core train/test data keys.
+        # A declared validation cohort must stay distinct from the retained test.
         aliases_by_key: dict[str, list[str]] = {
             "train_x": _combine_partition_role(train_partitions, feature_roles),
+            "val_x": _combine_partition_role(val_partitions, feature_roles),
             "test_x": _combine_partition_role(test_partitions, feature_roles),
             "train_y": _combine_partition_role(train_partitions, target_roles),
+            "val_y": _combine_partition_role(val_partitions, target_roles),
             "test_y": _combine_partition_role(test_partitions, target_roles),
             "train_group": _combine_partition_role(train_partitions, metadata_roles),
+            "val_group": _combine_partition_role(val_partitions, metadata_roles),
             "test_group": _combine_partition_role(test_partitions, metadata_roles),
             "name": ["dataset_name", "data_name"],
             "description": ["desc", "dataset_description", "data_description"],
@@ -164,7 +168,7 @@ class ConfigNormalizer:
             "_params": ["params", "param", "config", "configs", "settings", "options"],
             "_filter": ["filter", "filters", "columns", "cols", "indices", "idx", "select", "selection"],
         }
-        partitioned_bases = ["train_x", "test_x", "train_y", "test_y", "train_group", "test_group"]
+        partitioned_bases = [f"{part}_{role}" for part in ("train", "val", "test") for role in ("x", "y", "group")]
 
         for base_key in partitioned_bases:
             base_aliases = list(aliases_by_key.get(base_key, []))
