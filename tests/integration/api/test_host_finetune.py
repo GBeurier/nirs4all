@@ -12,8 +12,6 @@ from sklearn.preprocessing import StandardScaler
 
 from tests._runner_guard import forbid_pipeline_runner
 
-# Some parallel Optuna trials produced different scores across transports.
-# Preserve each observation and the original scope of its comparison.
 _HISTORICAL = json.loads((Path(__file__).parents[1] / "parity" / "fixtures" / "host_finetune_reference.json").read_text(encoding="utf-8"))
 
 
@@ -27,6 +25,31 @@ def _data():
     rng = np.random.default_rng(234)
     X = rng.normal(size=(40, 6)).astype(np.float32)
     return X, (X @ np.arange(1.0, 7.0) + rng.normal(scale=0.25, size=40)).astype(np.float32)
+
+
+def _assert_matches_scikit_learn(result, X, y, *, eval_mode="best", splitter=None):
+    """Recompute every inner search and the outer CV score of a PLS run without nirs4all."""
+    def squared_errors(train, validation, params):
+        model = PLSRegression(**params).fit(X[train], y[train].astype(float))
+        return (model.predict(X[validation]).ravel() - y[validation]) ** 2
+
+    history = result._dagml_refit_artifacts[0]["estimator"]._nirs4all_host_hpo_history  # noqa: SLF001
+    folds = KFold(len(history) - 1)
+    rows = np.arange(len(X))
+    outer = []
+    for search, scope in zip(history, [*(train for train, _ in folds.split(X)), rows], strict=True):
+        assert [int(sample.rsplit(".s", 1)[1]) for sample in search["scope"]["training_sample_ids"]] == scope.tolist()
+        inner = [(scope[train], scope[validation]) for train, validation in (splitter or folds).split(scope)]
+        for trial in search["trials"]:
+            expected = [np.sqrt(np.mean(squared_errors(train, validation, trial["params"]))) for train, validation in inner]
+            if "objective_fold_scores" in trial:
+                np.testing.assert_allclose(list(trial["objective_fold_scores"].values()), expected, rtol=1e-6)
+            assert trial["score"] == pytest.approx(np.mean(expected) if eval_mode == "mean" else min(expected), rel=1e-6)
+        best = min(trial["score"] for trial in search["trials"])
+        assert search["selected_params"] in [trial["params"] for trial in search["trials"] if trial["score"] == best]
+        if search["scope"]["phase"] == "FIT_CV":
+            outer.append(squared_errors(scope, np.setdiff1d(rows, scope), search["selected_params"]))
+    assert result.cv_best_score == pytest.approx(np.sqrt(np.mean(np.concatenate(outer))), rel=1e-6)
 
 
 def _run(X, y, tmp_path, *, sampler="grid", model_params=None, n_trials=2, approach="single", eval_mode="best", splitter=None):
@@ -237,7 +260,7 @@ def test_private_inner_splitter_context_cannot_be_injected_by_public_config():
 
 @pytest.mark.parametrize("mechanism", ["in_process", "subprocess"])
 @pytest.mark.parametrize("approach", ["single", "grouped", "individual"])
-def test_n4m_finetune_params_use_native_scoped_search_and_export(tmp_path, monkeypatch, mechanism, approach, historical_cv_score):
+def test_n4m_finetune_params_use_native_scoped_search_and_export(tmp_path, monkeypatch, mechanism, approach):
     pytest.importorskip("n4m")
     import nirs4all
     from nirs4all.optimization.n4m_engine import N4MFinetuneManager
@@ -247,8 +270,6 @@ def test_n4m_finetune_params_use_native_scoped_search_and_export(tmp_path, monke
         "engine": "n4m", "sampler": "random", "seed": 7, "n_trials": 2, "approach": approach,
         "model_params": {"n_components": [1, 2]},
     }}]
-    assert np.isfinite(historical_cv_score)
-
     if mechanism == "subprocess":
         from tests.integration.parity._dagml_cli import dagml_cli_path
 
@@ -259,7 +280,9 @@ def test_n4m_finetune_params_use_native_scoped_search_and_export(tmp_path, monke
     monkeypatch.setenv("N4A_DAGML_INPROCESS", "0" if mechanism == "subprocess" else "1")
     monkeypatch.setattr(N4MFinetuneManager, "finetune", lambda *args, **kwargs: pytest.fail("legacy n4m CV execution"))
     result = nirs4all.run(pipeline, (X, y), engine="dag-ml", save_charts=False)
-    assert np.isfinite(result.cv_best_score)
+    # A single inner split is one 80/20 holdout with seed 42.
+    holdout = None if approach == "grouped" else ShuffleSplit(1, test_size=0.2, random_state=42)
+    _assert_matches_scikit_learn(result, X, y, splitter=holdout)
     fitted = result._dagml_refit_artifacts[0]["estimator"]  # noqa: SLF001
     history = fitted._nirs4all_host_hpo_history
     assert [search["scope"]["phase"] for search in history] == ["FIT_CV", "FIT_CV", "REFIT"]
@@ -276,7 +299,7 @@ def test_n4m_finetune_params_use_native_scoped_search_and_export(tmp_path, monke
 
 
 @pytest.mark.parametrize("mechanism", ["in_process", "subprocess"])
-def test_optuna_storage_keeps_outer_training_scopes_separate(tmp_path, monkeypatch, mechanism, historical_cv_score):
+def test_optuna_storage_keeps_outer_training_scopes_separate(tmp_path, monkeypatch, mechanism):
     optuna = pytest.importorskip("optuna")
     import nirs4all
 
@@ -284,8 +307,6 @@ def test_optuna_storage_keeps_outer_training_scopes_separate(tmp_path, monkeypat
     storage = f"sqlite:///{tmp_path / 'scoped_optuna.sqlite3'}"
     base = {"engine": "optuna", "approach": "grouped", "sampler": "random", "seed": 7,
             "n_trials": 2, "model_params": {"n_components": [1, 2]}, "storage": storage}
-    assert np.isfinite(historical_cv_score)
-
     if mechanism == "subprocess":
         from tests.integration.parity._dagml_cli import dagml_cli_path
 
@@ -300,7 +321,7 @@ def test_optuna_storage_keeps_outer_training_scopes_separate(tmp_path, monkeypat
     names = [search["optimizer"]["study_name"] for search in history]
     assert len(names) == len(set(names)) == 3
     assert all(name.startswith("dag:scope:") for name in names)
-    assert np.isfinite(result.cv_best_score)
+    _assert_matches_scikit_learn(result, X, y)
     first_score = result.cv_best_score
     result.close()
 
@@ -317,6 +338,7 @@ def test_optuna_storage_keeps_outer_training_scopes_separate(tmp_path, monkeypat
         (X, y), engine="dag-ml", save_charts=False,
     )
     assert all(len(optuna.load_study(study_name=name, storage=storage).trials) == 3 for name in names)
+    _assert_matches_scikit_learn(extended, X, y)
     extended.close()
 
     changed_y = y.copy()
@@ -341,7 +363,7 @@ def test_optuna_storage_keeps_outer_training_scopes_separate(tmp_path, monkeypat
 
 
 @pytest.mark.parametrize("mechanism", ["in_process", "subprocess"])
-def test_optuna_phases_follow_native_budgets_and_replay(tmp_path, monkeypatch, mechanism, historical_cv_score):
+def test_optuna_phases_follow_native_budgets_and_replay(tmp_path, monkeypatch, mechanism):
     pytest.importorskip("optuna")
     import nirs4all
     from nirs4all.optimization.optuna import OptunaManager
@@ -352,8 +374,6 @@ def test_optuna_phases_follow_native_budgets_and_replay(tmp_path, monkeypatch, m
                                           {"n_trials": 2, "sampler": "tpe"}],
                 "model_params": {"n_components": ["int", 1, 3]}}
     pipeline = [KFold(2), {"model": PLSRegression(), "finetune_params": settings}]
-    assert np.isfinite(historical_cv_score)
-
     if mechanism == "subprocess":
         from tests.integration.parity._dagml_cli import dagml_cli_path
 
@@ -373,6 +393,7 @@ def test_optuna_phases_follow_native_budgets_and_replay(tmp_path, monkeypatch, m
     result = nirs4all.run(pipeline, (X, y), engine="dag-ml", save_charts=False)
     history = result._dagml_refit_artifacts[0]["estimator"]._nirs4all_host_hpo_history  # noqa: SLF001
     assert len(history) == 3
+    _assert_matches_scikit_learn(result, X, y)
     assert all(len(search["trials"]) == 3 for search in history)
     assert all(search["optimizer"]["phase_trial_budgets"] == [1, 2] for search in history)
     if mechanism == "in_process":
@@ -385,7 +406,7 @@ def test_optuna_phases_follow_native_budgets_and_replay(tmp_path, monkeypatch, m
 
 
 @pytest.mark.parametrize("mechanism", ["in_process", "subprocess"])
-def test_optuna_pruner_receives_native_fold_scores(tmp_path, monkeypatch, mechanism, historical_cv_score):
+def test_optuna_pruner_receives_native_fold_scores(tmp_path, monkeypatch, mechanism):
     optuna = pytest.importorskip("optuna")
     import nirs4all
 
@@ -394,8 +415,6 @@ def test_optuna_pruner_receives_native_fold_scores(tmp_path, monkeypatch, mechan
     settings = {"engine": "optuna", "approach": "grouped", "sampler": "random", "seed": 7,
                 "n_trials": 3, "pruner": "median", "eval_mode": "mean", "storage": storage,
                 "model_params": {"n_components": ["int", 1, 3]}}
-    assert np.isfinite(historical_cv_score)
-
     if mechanism == "subprocess":
         from tests.integration.parity._dagml_cli import dagml_cli_path
 
@@ -410,6 +429,7 @@ def test_optuna_pruner_receives_native_fold_scores(tmp_path, monkeypatch, mechan
     )
     history = result._dagml_refit_artifacts[0]["estimator"]._nirs4all_host_hpo_history  # noqa: SLF001
     assert len(history) == 3
+    _assert_matches_scikit_learn(result, X, y, eval_mode="mean")
     for search in history:
         study = optuna.load_study(study_name=search["optimizer"]["study_name"], storage=storage)
         assert len(study.trials) == 3
@@ -488,7 +508,7 @@ def test_n4m_pruner_uses_native_fold_feedback_and_replay(tmp_path, monkeypatch, 
 
 
 @pytest.mark.parametrize("mechanism", ["in_process", "subprocess"])
-def test_optuna_parallel_trials_legacy_oracle_and_native_window(tmp_path, monkeypatch, mechanism, historical_cv_score):
+def test_optuna_parallel_trials_legacy_oracle_and_native_window(tmp_path, monkeypatch, mechanism):
     pytest.importorskip("optuna")
     import nirs4all
 
@@ -497,7 +517,6 @@ def test_optuna_parallel_trials_legacy_oracle_and_native_window(tmp_path, monkey
         "engine": "optuna", "approach": "grouped", "sampler": "random", "seed": 7,
         "n_trials": 2, "n_jobs": 2, "model_params": {"n_components": ["int", 1, 3]},
     }}]
-    assert np.isfinite(historical_cv_score)
     if mechanism == "subprocess":
         from tests.integration.parity._dagml_cli import dagml_cli_path
 
@@ -507,14 +526,14 @@ def test_optuna_parallel_trials_legacy_oracle_and_native_window(tmp_path, monkey
         monkeypatch.setenv("N4A_DAGML_CLI", str(cli))
     monkeypatch.setenv("N4A_DAGML_INPROCESS", "0" if mechanism == "subprocess" else "1")
     result = nirs4all.run(pipeline, (X, y), engine="dag-ml", save_charts=False, workspace_path=tmp_path)
-    assert np.isfinite(result.cv_best_score)
+    _assert_matches_scikit_learn(result, X, y)
     history = result._dagml_refit_artifacts[0]["estimator"]._nirs4all_host_hpo_history  # noqa: SLF001
     assert all(len(search["trials"]) == 2 and search["selected_trial_index"] in {0, 1} for search in history)
     result.close()
 
 
 @pytest.mark.parametrize("mechanism", ["in_process", "subprocess"])
-def test_optuna_parallel_pruner_uses_native_fold_feedback(tmp_path, monkeypatch, mechanism, historical_cv_score):
+def test_optuna_parallel_pruner_uses_native_fold_feedback(tmp_path, monkeypatch, mechanism):
     optuna = pytest.importorskip("optuna")
     import nirs4all
     from nirs4all.optimization.optuna import OptunaManager
@@ -536,7 +555,6 @@ def test_optuna_parallel_pruner_uses_native_fold_feedback(tmp_path, monkeypatch,
     settings = {"engine": "optuna", "approach": "grouped", "sampler": "random", "seed": 7,
                 "n_trials": 3, "n_jobs": 2, "pruner": "median", "eval_mode": "mean",
                 "model_params": {"n_components": ["int", 1, 3]}}
-    assert np.isfinite(historical_cv_score)
     result = nirs4all.run(
         [KFold(2), {"model": PLSRegression(), "finetune_params": settings}],
         (X, y), engine="dag-ml", save_charts=False, workspace_path=tmp_path,
@@ -549,12 +567,13 @@ def test_optuna_parallel_pruner_uses_native_fold_feedback(tmp_path, monkeypatch,
             assert len(search["pruned_trials"][0]["intermediate_scores"]) == 1
         else:
             assert len(search["trials"]) + len(search.get("pruned_trials", [])) == 3
+    _assert_matches_scikit_learn(result, X, y, eval_mode="mean")
     result.close()
 
 
 @pytest.mark.parametrize("mechanism", ["in_process", "subprocess"])
 @pytest.mark.parametrize("pruner", ["none", "median"])
-def test_optuna_parallel_storage_and_clean_resume(tmp_path, monkeypatch, mechanism, pruner, historical_cv_score):
+def test_optuna_parallel_storage_and_clean_resume(tmp_path, monkeypatch, mechanism, pruner):
     optuna = pytest.importorskip("optuna")
     import nirs4all
 
@@ -574,13 +593,13 @@ def test_optuna_parallel_storage_and_clean_resume(tmp_path, monkeypatch, mechani
     def pipeline(config):
         return [KFold(2), {"model": PLSRegression(), "finetune_params": config}]
 
-    assert np.isfinite(historical_cv_score)
     first = nirs4all.run(pipeline(settings), (X, y), engine="dag-ml", save_charts=False,
                          workspace_path=tmp_path / "first")
     searches = first._dagml_refit_artifacts[0]["estimator"]._nirs4all_host_hpo_history  # noqa: SLF001
     assert all(len(search["checkpoint"]["trials"]) == 2 for search in searches)
     assert all(len(optuna.load_study(study_name=search["optimizer"]["study_name"], storage=storage).trials) == 2
                for search in searches)
+    _assert_matches_scikit_learn(first, X, y)
     first.close()
     resumed = nirs4all.run(pipeline({**settings, "n_trials": 3, "resume": True}), (X, y),
                             engine="dag-ml", save_charts=False, workspace_path=tmp_path / "resumed")
@@ -592,6 +611,7 @@ def test_optuna_parallel_storage_and_clean_resume(tmp_path, monkeypatch, mechani
         assert len(study.trials) == 3
         assert all(trial.state.is_finished() for trial in study.trials)
         assert all(set(trial.intermediate_values) == {0, 1} for trial in study.trials) if pruner == "median" else True
+    _assert_matches_scikit_learn(resumed, X, y)
     resumed.close()
 
 
