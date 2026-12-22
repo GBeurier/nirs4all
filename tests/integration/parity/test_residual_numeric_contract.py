@@ -10,9 +10,20 @@ from sklearn.model_selection import KFold
 import nirs4all
 from nirs4all.data import DatasetConfigs
 from nirs4all.operators.models.residual import ResidualModel
-from tests import _legacy_oracle
 
 from ._datasets import dataset_path
+
+
+def _assert_residual_folds(native, operator):
+    rows = native.predictions.filter_predictions(model_name=operator.name, partition="val", load_arrays=True)
+    fold_rows = [row for row in rows if str(row["fold_id"]).removeprefix("fold").isdigit()]
+    assert len(fold_rows) == 2
+    assert {str(row["fold_id"]).removeprefix("fold") for row in fold_rows} == {"0", "1"}
+    for row in fold_rows:
+        points = np.asarray(row["y_pred"])
+        assert points.size and points.shape == np.asarray(row["y_true"]).shape
+        assert np.isfinite(points).all()
+        assert np.isfinite(row["val_score"])
 
 
 @pytest.mark.parity
@@ -35,17 +46,11 @@ def test_residual_lambda_and_rli_threshold_match_refit_and_replay(tmp_path, monk
         lam=0.6, gate=gate, rli_threshold=threshold,
     )
     pipeline = [KFold(2, shuffle=True, random_state=1), {"model": operator}]
-    legacy = _legacy_oracle.run(
-        pipeline, source, engine="legacy", refit=False,
-        workspace_path=tmp_path / "legacy", save_artifacts=False, save_charts=False, verbose=0,
-    )
-    assert np.isfinite(legacy.cv_best_score)
-    legacy.close()
-
     native = nirs4all.run(
         pipeline, source, engine="dag-ml", refit=True,
         workspace_path=tmp_path / "native", save_artifacts=False, save_charts=False, verbose=0,
     )
+    assert np.isfinite(native.cv_best_score)
     replay_contract = native.per_dataset[next(iter(native.per_dataset))]["residual_replay"]
     assert replay_contract["lambda"] == pytest.approx(0.6)
     if gate is True or gate is None or gate == "auto":
@@ -89,20 +94,12 @@ def test_residual_zero_and_negative_lambda_replay(tmp_path, monkeypatch, mechani
         KFold(2, shuffle=True, random_state=1),
         {"model": operator},
     ]
-    legacy = _legacy_oracle.run(
-        pipeline, source, engine="legacy", refit=False,
-        workspace_path=tmp_path / "legacy", save_artifacts=False, save_charts=False, verbose=0,
-    )
-    assert np.isfinite(legacy.cv_best_score)
-    legacy_rows = [row for row in legacy.predictions.filter_predictions(model_name=operator.name, load_arrays=True)
-                   if row["partition"] == "val" and np.asarray(row["y_pred"]).size]
-    assert legacy_rows and all(np.isfinite(row["val_score"]) for row in legacy_rows)
-    legacy.close()
-
     native = nirs4all.run(
         pipeline, source, engine="dag-ml", refit=True,
         workspace_path=tmp_path / "native", save_artifacts=False, save_charts=False, verbose=0,
     )
+    assert np.isfinite(native.cv_best_score)
+    _assert_residual_folds(native, operator)
     contract = native.per_dataset[next(iter(native.per_dataset))]["residual_replay"]
     assert contract["lambda"] == pytest.approx(lam)
     assert contract["gate"] == pytest.approx(1.0)
@@ -139,20 +136,12 @@ def test_residual_nonlinear_base_and_custom_name_replay(tmp_path, monkeypatch, m
     )
     assert operator.name == "named_residual_rf"
     pipeline = [KFold(2, shuffle=True, random_state=1), {"model": operator}]
-    legacy = _legacy_oracle.run(
-        pipeline, source, engine="legacy", refit=False,
-        workspace_path=tmp_path / "legacy", save_artifacts=False, save_charts=False, verbose=0,
-    )
-    assert np.isfinite(legacy.cv_best_score)
-    legacy_rows = [row for row in legacy.predictions.filter_predictions(model_name=operator.name, load_arrays=True)
-                   if row["partition"] == "val" and np.asarray(row["y_pred"]).size]
-    assert legacy_rows and all(np.isfinite(row["val_score"]) for row in legacy_rows)
-    legacy.close()
-
     native = nirs4all.run(
         pipeline, source, engine="dag-ml", refit=True,
         workspace_path=tmp_path / "native", save_artifacts=False, save_charts=False, verbose=0,
     )
+    assert np.isfinite(native.cv_best_score)
+    _assert_residual_folds(native, operator)
     contract = native.per_dataset[next(iter(native.per_dataset))]["residual_replay"]
     assert contract["lambda"] == pytest.approx(0.5)
     artifacts = {artifact["controller_id"]: artifact for artifact in native._dagml_refit_artifacts}
@@ -186,15 +175,9 @@ def test_residual_nonlinear_learner_signed_gate_replays(tmp_path, monkeypatch, m
         lam=-0.5, gate=0.4, name="named_rf_learner",
     )
     pipeline = [KFold(2, shuffle=True, random_state=11), {"model": operator}]
-    with _legacy_oracle.run(pipeline, source, engine="legacy", refit=False,
-                      workspace_path=tmp_path / "legacy", save_artifacts=False, save_charts=False, verbose=0) as legacy:
-        assert np.isfinite(legacy.cv_best_score)
-        rows = [row for row in legacy.predictions.filter_predictions(model_name=operator.name, load_arrays=True)
-                if row["partition"] == "val" and np.asarray(row["y_pred"]).size]
-        assert rows and all(np.isfinite(row["val_score"]) for row in rows)
-
     with nirs4all.run(pipeline, source, engine="dag-ml", allow_fallback=False, refit=True,
                       workspace_path=tmp_path / "native", save_artifacts=False, save_charts=False, verbose=0) as native:
+        _assert_residual_folds(native, operator)
         assert np.isfinite(native.cv_best_score)
         contract = native.per_dataset[next(iter(native.per_dataset))]["residual_replay"]
         assert contract["lambda"] == pytest.approx(-0.5)

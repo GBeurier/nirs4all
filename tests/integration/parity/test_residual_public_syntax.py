@@ -8,7 +8,6 @@ from sklearn.model_selection import KFold
 import nirs4all
 from nirs4all.data.dataset import SpectroDataset
 from nirs4all.operators.models.residual import ResidualModel
-from tests import _legacy_oracle
 
 from ._dagml_cli import dagml_cli_path
 
@@ -50,11 +49,6 @@ def test_residual_public_instance_forms_refit_and_replay(tmp_path, monkeypatch, 
             step = [{"residual": {"base": Ridge(alpha=1.0), "learner": Ridge(alpha=1.0), "gate": False}}]
         return [KFold(2, shuffle=True, random_state=1), step]
 
-    legacy = _legacy_oracle.run(pipeline(), dataset(), engine="legacy", refit=False,
-                          workspace_path=tmp_path / "legacy", save_artifacts=False, save_charts=False, verbose=0)
-    assert np.isfinite(legacy.cv_best_score)
-    legacy.close()
-
     native = nirs4all.run(pipeline(), dataset(), engine="dag-ml", allow_fallback=False, refit=True,
                           workspace_path=tmp_path / "native", save_artifacts=False, save_charts=False, verbose=0)
     try:
@@ -94,14 +88,6 @@ def test_residual_keyword_before_plain_model_is_independent_checkpoint(tmp_path,
     residual = ResidualModel(base=Ridge(alpha=1), learner=Ridge(alpha=1), gate=False)
     first = {"residual": residual if syntax == "residual_instance" else residual.get_params(deep=False)}
     pipeline = [KFold(2, shuffle=True, random_state=1), first, Ridge(alpha=2)]
-    legacy = _legacy_oracle.run(pipeline, dataset(), engine="legacy", refit=False,
-                          workspace_path=tmp_path / "legacy", save_artifacts=False,
-                          save_charts=False, verbose=0)
-    try:
-        assert np.isfinite(legacy.cv_best_score)
-    finally:
-        legacy.close()
-
     native = nirs4all.run(pipeline, dataset(), engine="dag-ml", allow_fallback=False, refit=True,
                          workspace_path=tmp_path / "native", save_artifacts=True,
                          save_charts=False, verbose=0)

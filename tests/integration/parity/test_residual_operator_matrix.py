@@ -10,7 +10,6 @@ from sklearn.model_selection import KFold
 import nirs4all
 from nirs4all.data import DatasetConfigs
 from nirs4all.operators.models.residual import ResidualModel
-from tests import _legacy_oracle
 
 from ._dagml_cli import dagml_cli_path
 from ._datasets import dataset_path
@@ -32,7 +31,7 @@ def _operator(kind: str):
     ("forest", "pls"), ("forest", "forest"),
 ])
 def test_residual_public_operator_pair_cv_refit_archive(tmp_path, monkeypatch, base, learner, mechanism):
-    """Every qualified pair runs in legacy and replays its native REFIT result."""
+    """Every qualified pair has validation evidence and replays its native REFIT result."""
     if mechanism == "subprocess":
         cli = dagml_cli_path()
         if not cli.exists():
@@ -43,19 +42,18 @@ def test_residual_public_operator_pair_cv_refit_archive(tmp_path, monkeypatch, b
     source = dataset_path("regression")
     model = ResidualModel(base=_operator(base), learner=_operator(learner), lam=0.5, gate=False)
     pipeline = [KFold(2, shuffle=True, random_state=1), {"model": model}]
-    legacy = _legacy_oracle.run(pipeline, source, engine="legacy", allow_fallback=False, refit=False,
-                          workspace_path=tmp_path / "legacy", save_artifacts=False, save_charts=False, verbose=0)
-    try:
-        assert np.isfinite(legacy.cv_best_score)
-        rows = [row for row in legacy.predictions.filter_predictions(model_name=model.name, load_arrays=True)
-                if row["partition"] == "val" and np.asarray(row["y_pred"]).size]
-        assert rows and all(np.isfinite(row["val_score"]) for row in rows)
-    finally:
-        legacy.close()
-
     native = nirs4all.run(pipeline, source, engine="dag-ml", allow_fallback=False, refit=True,
                           workspace_path=tmp_path / "native", save_artifacts=True, save_charts=False, verbose=0)
     try:
+        rows = native.predictions.filter_predictions(model_name=model.name, partition="val", load_arrays=True)
+        fold_rows = [row for row in rows if str(row["fold_id"]).removeprefix("fold").isdigit()]
+        assert len(fold_rows) == 2
+        assert {str(row["fold_id"]).removeprefix("fold") for row in fold_rows} == {"0", "1"}
+        for row in fold_rows:
+            points = np.asarray(row["y_pred"])
+            assert points.size and points.shape == np.asarray(row["y_true"]).shape
+            assert np.isfinite(points).all()
+            assert np.isfinite(row["val_score"])
         assert native.execution_engine == "dag-ml"
         assert np.isfinite(native.cv_best_score)
         features = DatasetConfigs(source).get_dataset_at(0).x({"partition": "test"}, layout="2d")

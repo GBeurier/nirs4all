@@ -10,7 +10,6 @@ from sklearn.preprocessing import MinMaxScaler, StandardScaler
 import nirs4all
 from nirs4all.data import DatasetConfigs
 from nirs4all.operators.models.residual import ResidualModel
-from tests import _legacy_oracle
 
 from ._datasets import dataset_path
 
@@ -19,7 +18,7 @@ from ._datasets import dataset_path
 @pytest.mark.parametrize("mechanism", ["in_process", "subprocess"])
 @pytest.mark.parametrize("target_chain", [False, True])
 def test_residual_target_preprocessing_refit_and_replay(tmp_path, monkeypatch, mechanism: str, target_chain: bool) -> None:
-    """Legacy accepts this prefix; DAG applies it once to the base target."""
+    """DAG applies the target preprocessing prefix once to the base target."""
     if mechanism == "subprocess":
         from ._dagml_cli import dagml_cli_path
 
@@ -35,13 +34,6 @@ def test_residual_target_preprocessing_refit_and_replay(tmp_path, monkeypatch, m
         {"model": ResidualModel(base=PLSRegression(n_components=2), learner=Ridge(), gate=False)},
     ]
     source = dataset_path("regression")
-    legacy = _legacy_oracle.run(
-        pipeline, source, engine="legacy", refit=False,
-        workspace_path=tmp_path / "legacy", save_artifacts=False, save_charts=False, verbose=0,
-    )
-    assert np.isfinite(legacy.cv_best_score)
-    legacy.close()
-
     native = nirs4all.run(
         pipeline, source, engine="dag-ml", refit=True,
         workspace_path=tmp_path / "native", save_artifacts=False, save_charts=False, verbose=0,
@@ -61,7 +53,7 @@ def test_residual_target_preprocessing_refit_and_replay(tmp_path, monkeypatch, m
 
 @pytest.mark.parity
 def test_residual_learner_train_params_reach_native_fit(tmp_path, monkeypatch) -> None:
-    """The legacy submodel receives train_params as estimator overrides."""
+    """The residual submodel receives train_params as estimator overrides."""
     monkeypatch.setenv("N4A_DAGML_INPROCESS", "1")
     pipeline = [
         KFold(2, shuffle=True, random_state=1),
@@ -70,17 +62,11 @@ def test_residual_learner_train_params_reach_native_fit(tmp_path, monkeypatch) -
             train_params={"alpha": 4.0},
         )},
     ]
-    legacy = _legacy_oracle.run(
-        pipeline, dataset_path("regression"), engine="legacy", refit=False,
-        workspace_path=tmp_path / "legacy-params", save_artifacts=False, save_charts=False, verbose=0,
-    )
-    assert np.isfinite(legacy.cv_best_score)
-    legacy.close()
-
     native = nirs4all.run(
         pipeline, dataset_path("regression"), engine="dag-ml", refit=True,
         workspace_path=tmp_path / "native-params", save_artifacts=False, save_charts=False, verbose=0,
     )
+    assert np.isfinite(native.cv_best_score)
     learner = next(artifact["estimator"] for artifact in native._dagml_refit_artifacts if artifact["controller_id"] == "controller:nirs4all.residual_learner")
     assert learner.get_params()["alpha"] == pytest.approx(4.0)
     assert learner._nirs4all_training_controls["model_params"]["alpha"] == pytest.approx(4.0)
@@ -132,12 +118,6 @@ def test_residual_framework_learner_train_params_refit_and_replay(
             gate=False, train_params={"epochs": 1, "batch_size": 4},
         )},
     ]
-    legacy = _legacy_oracle.run(pipeline, str(dataset), engine="legacy", refit=False,
-                          workspace_path=tmp_path / "legacy", save_artifacts=False,
-                          save_charts=False, verbose=0)
-    assert np.isfinite(legacy.cv_best_score)
-    legacy.close()
-
     native = nirs4all.run(pipeline, str(dataset), engine="dag-ml", allow_fallback=False,
                          workspace_path=tmp_path / "native", save_artifacts=False,
                          save_charts=False, verbose=0)
@@ -184,13 +164,6 @@ def test_residual_after_duplication_feature_merge_refit_and_replay(tmp_path, mon
         {"model": ResidualModel(base=PLSRegression(n_components=2), learner=Ridge(), gate=False)},
     ]
     source = dataset_path("regression")
-    legacy = _legacy_oracle.run(
-        pipeline, source, engine="legacy", refit=False,
-        workspace_path=tmp_path / "legacy-branch", save_artifacts=False, save_charts=False, verbose=0,
-    )
-    assert np.isfinite(legacy.cv_best_score)
-    legacy.close()
-
     native = nirs4all.run(
         pipeline, source, engine="dag-ml", refit=True,
         workspace_path=tmp_path / "native-branch", save_artifacts=False, save_charts=False, verbose=0,
