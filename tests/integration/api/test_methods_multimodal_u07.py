@@ -8,6 +8,7 @@ import json
 import os
 import shutil
 import subprocess
+from collections import Counter
 from copy import deepcopy
 from pathlib import Path
 from typing import Any
@@ -320,20 +321,31 @@ def test_public_grid_selects_independent_oracle_and_portable_archive(tmp_path: P
         for fit, validation in folds:
             oof[validation] = _oracle(model, cohort, train[fit], train[validation])[0]
         choices.append((float(np.sqrt(np.mean((oof - cohort.y[train]) ** 2))), model, oof))
-    expected_score, expected_model, _ = min(choices, key=lambda choice: choice[0])
+    expected_score, expected_model, expected_oof = min(choices, key=lambda choice: choice[0])
     result = _run(pipeline, cohort, tmp_path / "workspace")
     try:
         assert result.native_profile == PROFILE
         np.testing.assert_allclose(result.cv_best_score, expected_score, rtol=2e-7, atol=2e-7)
         fit_events = [event for event in result.methods_multimodal_audit if event["operation"] == "fit"]
-        # Native SELECT evaluates all candidates then reruns selected CV for
-        # retained OOF closure, followed by exactly one full REFIT.
-        assert len(fit_events) == 8 * 3 + 3 + 1
+        # DAG selection retains the original CV execution of the winner.
+        # Each candidate fits each fold once, followed by one full REFIT.
+        expected_fit_scopes = Counter({
+            (f"fold{fold}", model.model.alpha, model.source_weights["image"], model.transformers["image"].n_components): 1
+            for _, model, _ in choices for fold in range(len(folds))
+        })
+        expected_fit_scopes[None, expected_model.model.alpha, expected_model.source_weights["image"],
+                            expected_model.transformers["image"].n_components] = 1
+        actual_fit_scopes = Counter(
+            (event["fold"], event["recipe"]["model"]["params"]["alpha"], event["source_weights"]["image"],
+             event["recipe"]["encoders"]["image"]["n_components"])
+            for event in fit_events
+        )
+        assert actual_fit_scopes == expected_fit_scopes
         for event in fit_events:
             assert not set(event["sample_ids"]).intersection(cohort.sample_ids[index] for index in test)
-            if event["fold"] is not None:
-                number = int(event["fold"][4:])
-                assert set(event["sample_ids"]) == {cohort.sample_ids[train[index]] for index in folds[number][0]}
+            fit_rows = train if event["fold"] is None else train[folds[int(event["fold"][4:])][0]]
+            assert len(event["sample_ids"]) == len(fit_rows)
+            assert set(event["sample_ids"]) == {cohort.sample_ids[index] for index in fit_rows}
         test_rows = result.predictions.filter_predictions(partition="test", fold_id="final")
         assert len(test_rows) == 1
         test_indices = test_rows[0]["sample_indices"]
@@ -344,6 +356,13 @@ def test_public_grid_selects_independent_oracle_and_portable_archive(tmp_path: P
         expected_test_rmse = float(np.sqrt(np.mean((expected_test - cohort.y[test_indices]) ** 2)))
         np.testing.assert_allclose(result.best_rmse, expected_test_rmse, rtol=2e-7, atol=2e-7)
         native_outcome = result._methods_multimodal_outcome.to_dict()
+        expected_by_id = {cohort.sample_ids[index]: value for index, value in zip(train, expected_oof, strict=True)}
+        oof_blocks = [item["predictions"] for item in native_outcome["oof_averages"]]
+        assert {block["fold_id"] for block in oof_blocks} == {"avg", "w_avg"}
+        for block in oof_blocks:
+            ids = [unit["id"] for unit in block["unit_ids"]]
+            assert len(ids) == len(expected_by_id) and set(ids) == expected_by_id.keys()
+            np.testing.assert_allclose(np.asarray(block["values"]).ravel(), [expected_by_id[key] for key in ids], rtol=2e-7, atol=2e-7)
         test_reports = [report for report in native_outcome["score_set"]["reports"]
                         if report["partition"] == "test" and report.get("fold_id") is None
                         and report.get("variant_id") == native_outcome["selected_variant_id"]]

@@ -20,6 +20,7 @@ import nirs4all
 from nirs4all.api.portable_archive import read_portable_predictor_archive_v2, write_portable_predictor_archive_v2
 from nirs4all.pipeline.dagml import methods_multimodal
 from nirs4all.pipeline.dagml.native_workspace_projection import NativeWorkspacePublicationError
+from nirs4all.workspace.store import WorkspaceStore
 from tests.integration.api.test_methods_multimodal_u07 import example
 
 
@@ -98,16 +99,48 @@ def test_native_methods_project_reopens_and_predicts_without_training(tmp_path: 
         np.testing.assert_array_equal(nirs4all.predict(archive, prediction, verbose=0).y_pred, expected.y_pred)
 
 
+def test_native_project_accepts_measured_sklearn_projection(tmp_path: Path) -> None:
+    project = tmp_path / "project"
+    identity = native_workspace(project, "create", project_id="trial")
+    cohort = example.make_cohort()
+    with nirs4all.run(
+        example.make_pipeline(backend="sklearn"), cohort,
+        engine="dag-ml", verbose=0, random_state=17, workspace_path=project,
+    ) as result:
+        (run,) = result.per_dataset.values()
+        assert run["execution_lane"] == "host_callback"
+        assert np.isfinite(result.cv_best_score)
+        (final,) = result.predictions.filter_predictions(partition="test", fold_id="final", load_arrays=True)
+        assert np.isfinite(final["y_pred"]).all()
+        assert set(final["metadata"]["physical_sample_id"]) == {
+            identity for identity, partition in zip(cohort.sample_ids, cohort.partitions, strict=True) if partition == "test"
+        }
+    assert run["workspace_id"] == identity["workspace_id"]
+    assert run["workspace_revision"] == identity["revision"] + 1
+    with patch("joblib.load", side_effect=AssertionError("workspace inspection loaded the fitted predictor")):
+        with WorkspaceStore.open_readonly(project) as workspace:
+            workspace.check_identity(run["workspace_id"], run["workspace_revision"])
+            stored = workspace.get_prediction(final["id"], load_arrays=True)
+    assert stored is not None
+    assert stored["sample_ids"] == list(final["metadata"]["physical_sample_id"])
+    np.testing.assert_array_equal(stored["y_pred"], final["y_pred"])
+    assert not (project / "store.sqlite").exists()
+
+
 def test_native_project_rejects_unsupported_projection_before_fit(tmp_path: Path) -> None:
     project = tmp_path / "project"
     native_workspace(project, "create", project_id="trial")
     before = native_workspace(project, "list", read_only=True)
+    pipeline, cohort = example.make_pipeline(backend="methods"), example.make_cohort()
     with patch("nirs4all.pipeline.dagml.run_backend._dispatch_run", side_effect=AssertionError("unexpected execution")):
-        for backend, options in (("sklearn", {}), ("methods", {"save_artifacts": False}), ("methods", {"project": "another"})):
-            with pytest.raises(ValueError, match="native workspace"):
-                nirs4all.run(example.make_pipeline(backend=backend), example.make_cohort(), engine="dag-ml", verbose=0, workspace_path=project, **options)
+        for options, message in (
+            ({"save_artifacts": False}, "requires save_artifacts=True"),
+            ({"project": "another"}, "cannot be attached to a Python run group"),
+        ):
+            with pytest.raises(ValueError, match=message):
+                nirs4all.run(pipeline, cohort, engine="dag-ml", verbose=0, workspace_path=project, **options)
         with patch.object(n4m, "library_path", return_value=""), pytest.raises(ValueError, match="loaded Methods library"):
-            nirs4all.run(example.make_pipeline(backend="methods"), example.make_cohort(), engine="dag-ml", verbose=0, workspace_path=project)
+            nirs4all.run(pipeline, cohort, engine="dag-ml", verbose=0, workspace_path=project)
     assert native_workspace(project, "list", read_only=True) == before
     assert not (project / "store.sqlite").exists()
     assert not (project / "native_results").exists()
