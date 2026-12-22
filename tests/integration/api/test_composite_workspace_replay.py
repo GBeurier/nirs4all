@@ -119,7 +119,7 @@ def test_composite_workspace_live_and_cold_pinned_replay(tmp_path: Path, profile
         patch.object(PLSRegression, "fit", side_effect=AssertionError("cold replay fitted PLS")),
     ):
         with pytest.raises(ValueError, match="trust_host_state"):
-            nirs4all.predict(model=selected, data=data, workspace_path=project, engine="dag-ml")
+            nirs4all.predict(chain_id=selected["chain_id"], data=data, workspace_path=project, engine="dag-ml")
         forged = deepcopy(selected)
         forged["result_metadata"]["workspace_run"]["sha256"] = "0" * 64
         with (

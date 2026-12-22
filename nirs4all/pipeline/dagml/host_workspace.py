@@ -59,6 +59,32 @@ class LiveRefit:
 _live: WeakValueDictionary[tuple[int, Path, str], LiveRefit] = WeakValueDictionary()
 
 
+class ProducedRun(dict[str, Any]):
+    """Locator in the entries of a run of this process, with the digest of the model file that it wrote.
+
+    The digest lets ``retrain(result.best, ...)`` read this file after the result is closed. It stays in
+    memory: a row that is read from disk, pickled or rebuilt has a plain locator.
+    """
+
+    def __init__(self, locator: dict[str, Any], process: int, path: Path, archive_sha256: str) -> None:
+        super().__init__(locator)
+        self.process, self.path, self.archive_sha256 = process, path, archive_sha256
+
+    def __deepcopy__(self, memo: dict[int, Any]) -> ProducedRun:
+        return ProducedRun(dict(self), self.process, self.path, self.archive_sha256)
+
+    def __reduce__(self) -> tuple[Any, ...]:
+        return dict, (dict(self),)
+
+
+def _produced_archive(selection: dict[str, Any] | None, path: Path) -> str | None:
+    """Digest of the model file, when this process wrote it at this path for the selected entry."""
+    locator = selection["result_metadata"]["workspace_run"] if selection is not None else None
+    if isinstance(locator, ProducedRun) and (locator.process, locator.path) == (os.getpid(), path.resolve()):
+        return "sha256:" + locator.archive_sha256
+    return None
+
+
 def check_host_pipeline(pipeline: Any, *, n_sources: int = 1) -> set[str]:
     """Return optional providers for the concrete components executed by the DAG."""
     from sklearn.base import BaseEstimator, is_classifier, is_regressor
@@ -1104,7 +1130,8 @@ def _attach_receipt(
                    model_classname=chain["model_class"], preprocessings=chain["preprocessings"])
         if row["fold_id"] in {"final", "final_agg"}:
             row["best_params"] = deepcopy(chain["best_params"])
-        row["result_metadata"]["workspace_run"] = dict(locator)
+        refit = entry.get("host_refit")
+        row["result_metadata"]["workspace_run"] = ProducedRun(locator, os.getpid(), path.resolve(), refit["sha256"]) if refit else dict(locator)
         if "output_binding_id" in chain:
             row["result_metadata"]["dagml_projection"]["output_binding_id"] = chain["output_binding_id"]
 
@@ -1276,10 +1303,13 @@ def open_host_refit(
     if type(trust_host_state) is not bool:
         raise ValueError("trust_host_state must be a boolean")
     live = None if trust_host_state else _live.get((os.getpid(), path.resolve(), run_id))
-    if not trust_host_state and live is None:
+    produced = _produced_archive(selection, path)
+    if not trust_host_state and live is None and produced is None:
         raise ValueError(f"{'Retraining a Python workspace selection' if retrain else 'Reopening a Python workspace REFIT'} requires trust_host_state=True")
     with verified_host_refit(path, run_id, selection, live=live, output=output, retrain=retrain, expected_workspace_id=expected_workspace_id,
                              expected_revision=expected_revision) as (archive, fingerprint, experiment):
+        if not trust_host_state and live is None and fingerprint != produced:
+            raise ValueError("The stored model is not the one that this process wrote. Pass trust_host_state=True if you trust it")
         if experiment.output_binding_id is not None and not for_prediction:
             raise ValueError("A named workspace output supports prediction only")
         loaded = _read_general_archive(archive, expected_archive_fingerprint=fingerprint, live_model=live.model if live else None)

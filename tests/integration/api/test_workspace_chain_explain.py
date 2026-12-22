@@ -69,7 +69,7 @@ def test_workspace_chain_explain_reuses_exact_refit(tmp_path, monkeypatch, model
     with monkeypatch.context() as scoped:
         scoped.setattr(joblib, "load", forbid_load)
         with pytest.raises(ValueError, match="trust_host_state=True"):
-            nirs4all.explain(model=selected, data=X, output_dir=tmp_path / "untrusted", **options)
+            nirs4all.explain(model={"chain_id": chain_id, "workspace_path": workspace}, data=X, output_dir=tmp_path / "untrusted", **options)
         wrong_locator = deepcopy(selected)
         wrong_locator["result_metadata"]["workspace_run"]["sha256"] = "0" * 64
         with pytest.raises(ValueError, match=r"(?i)(locator|identify|fingerprint|digest)"):

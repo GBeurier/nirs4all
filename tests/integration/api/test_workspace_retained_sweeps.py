@@ -101,4 +101,4 @@ def test_retained_sweep_publishes_all_candidates_and_replays_only_winner(tmp_pat
 
     with patch("joblib.load", side_effect=AssertionError("cold replay must require explicit trust")):
         with pytest.raises(ValueError, match="trust_host_state"):
-            nirs4all.predict(model=sdk_final, data=x[30:])
+            nirs4all.predict(chain_id=run_id, workspace_path=project, data=x[30:])

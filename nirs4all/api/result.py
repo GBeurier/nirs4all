@@ -1778,7 +1778,7 @@ class RunResult:
         self.close()
 
     def close(self) -> None:
-        """Release live replay and temporary files. Export and trusted workspace replay remain available."""
+        """Release the model in memory and temporary files. Export and replay of the stored model remain available."""
         if self._live_workspace_refit is not None:
             self._live_workspace_refit.release()
             self._live_workspace_refit = None

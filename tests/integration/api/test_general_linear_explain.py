@@ -35,7 +35,7 @@ def _explain(model, X, explainer_type, tmp_path, *, trust_host_state=True):
 def test_linear_explainer_is_exact_for_a_linear_chain(tmp_path):
     model, X = _chain(tmp_path, [StandardScaler(), SavitzkyGolay(window_length=7, polyorder=2)])
     with pytest.raises(ValueError, match="Reopening a Python workspace REFIT requires trust_host_state=True"):
-        _explain(model, X, "linear", tmp_path, trust_host_state=False)
+        _explain({"chain_id": model["chain_id"], "workspace_path": str(tmp_path)}, X, "linear", tmp_path, trust_host_state=False)
     linear = _explain(model, X, "linear", tmp_path)
     assert linear.explainer_type == "LinearExplainer"
     assert linear.explanation["exactness"] == "exact"

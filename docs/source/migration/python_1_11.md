@@ -495,8 +495,8 @@ run code. Reading scores and predictions never loads them. Predicting from a
 reopened project does.
 
 **What to write now.** Add `trust_host_state=True` for a project that you or people
-you trust have written. While the result of `run()` is still open, it is not
-needed.
+you trust have written. A row such as `result.best` does not need it in the session
+that ran the pipeline, also after `result.close()`.
 
 ```python
 from nirs4all.workspace.store import WorkspaceStore

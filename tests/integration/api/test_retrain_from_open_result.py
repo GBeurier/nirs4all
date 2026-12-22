@@ -1,8 +1,10 @@
-"""``retrain`` from a row of a result that is still open, as in SDK 1.10.0.
+"""``retrain`` and ``predict`` from a row of a result of this session, open or closed, as in SDK 1.10.0.
 
 The fixed numbers come from the published SDK 1.10.0. Each one is computed again here with scikit-learn.
 """
 
+import gc
+import pickle
 from pathlib import Path
 from unittest.mock import patch
 
@@ -60,6 +62,30 @@ def test_every_row_of_the_winner_names_its_recipe(tmp_path: Path) -> None:
             _retrained_rmse(tmp_path, loser)
         with pytest.raises(ValueError, match="no retained workspace REFIT"):
             nirs4all.predict(winner, X[NEW])
+
+
+def test_a_result_that_is_gone_still_gives_its_model(tmp_path: Path) -> None:
+    """The first call keeps no result: only its best row reaches ``retrain``."""
+    pipeline = [KFold(4), Ridge(alpha=2.0)]
+    assert _retrained_rmse(tmp_path, _run(tmp_path / "chained", pipeline).best) == pytest.approx(0.622412, abs=1e-5)
+    with _run(tmp_path, pipeline) as result:
+        best = result.best
+    del result
+    gc.collect()
+    expected = Ridge(alpha=2.0).fit(X[OLD], Y[OLD]).predict(X[NEW])
+    np.testing.assert_allclose(np.ravel(nirs4all.predict(best, X[NEW]).y_pred), expected, atol=1e-5)
+    explained = nirs4all.explain(best, X[NEW], verbose=0, plots_visible=False, visualizations=[])
+    np.testing.assert_allclose(explained.values.sum(axis=1) + explained.base_value, expected, atol=1e-4)
+
+
+def test_only_the_rows_of_this_session_carry_the_trust(tmp_path: Path) -> None:
+    with _run(tmp_path, [KFold(4), Ridge(alpha=2.0)]) as result:
+        best = result.best
+    located = {"chain_id": best["chain_id"], "workspace_path": tmp_path / "workspace"}
+    with patch("joblib.load", side_effect=AssertionError("read a stored model")):
+        for source in (located, pickle.loads(pickle.dumps(dict(best)))):
+            with pytest.raises(ValueError, match="trust_host_state=True"):
+                nirs4all.predict(source, X[NEW])
 
 
 def test_a_reopened_workspace_needs_the_option(tmp_path: Path) -> None:

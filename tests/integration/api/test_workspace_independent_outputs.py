@@ -47,7 +47,7 @@ def test_workspace_replays_each_ranked_source_by_named_output(tmp_path: Path, mo
             live = nirs4all.predict(live_row, request, verbose=0)
 
     with pytest.raises(ValueError, match="trust_host_state"):
-        nirs4all.predict(live_row, request, verbose=0)
+        nirs4all.predict({"chain_id": live_row["chain_id"], "workspace_path": project}, request, verbose=0)
     with open_workspace(project) as workspace:
         (run,) = workspace.runs()
         assert run["model_retained"]

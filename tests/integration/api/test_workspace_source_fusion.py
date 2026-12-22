@@ -70,7 +70,7 @@ def test_workspace_retains_oof_and_heldout_mean_of_source_local_predictions(tmp_
         np.testing.assert_allclose(np.ravel(live.y_pred), heldout[::-1], atol=1e-5, rtol=0)
 
     with pytest.raises(ValueError, match="trust_host_state"):
-        nirs4all.predict(selected, request, verbose=0)
+        nirs4all.predict({"chain_id": selected["chain_id"], "workspace_path": path}, request, verbose=0)
     cold = nirs4all.predict(selected, request, trust_host_state=True, verbose=0)
     assert list(cold.sample_ids) == ids
     assert cold.metadata["training_performed"] is False
@@ -182,7 +182,7 @@ def test_workspace_keeps_unsplit_source_models_separate_and_unranked(tmp_path, s
             live = nirs4all.predict(selected, request, verbose=0)
 
     with pytest.raises(ValueError, match="trust_host_state"):
-        nirs4all.predict(selected, request, verbose=0)
+        nirs4all.predict({"chain_id": selected["chain_id"], "workspace_path": path}, request, verbose=0)
 
     with WorkspaceStore.open_readonly(path) as store:
         summaries = {row["branch_name"]: row for row in store.query_chain_summaries().to_dicts()}

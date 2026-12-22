@@ -572,9 +572,10 @@ SDK 1.10.0 refused these recipes before the first fit.
 - Reopening a Python model from a workspace executes stored Python state.
   `predict`, `explain` and `retrain` therefore require
   `trust_host_state=True` for a project that you or someone you trust
-  wrote. A result that is still open does not need it, nor does a file
-  written with `result.export("model.n4a")`. For example,
-  `nirs4all.retrain(result.best, (X, y))` works before `result.close()`.
+  wrote. A row of a run of the same session does not need it, nor does a
+  file written with `result.export("model.n4a")`. For example,
+  `nirs4all.retrain(result.best, (X, y))` also works after `result.close()`.
+  A row read from the workspace, or a `chain_id`, needs it.
 - `predict`, `explain` and `retrain` accept
   `{"chain_id": ..., "workspace_path": ...}` for a retained model.
 - A cross-validation fold row is refused as a prediction source. SDK 1.10.0

@@ -11,6 +11,7 @@ from sklearn.model_selection import KFold
 from sklearn.preprocessing import MinMaxScaler, StandardScaler
 
 import nirs4all
+from nirs4all.data.predictions import Predictions
 
 
 @pytest.mark.parametrize("mode", ["full", "transfer"])
@@ -60,10 +61,11 @@ def test_selected_workspace_row_retrains_only_the_intended_state(
         retrain_args["new_model"] = Ridge(alpha=7.0)
 
     with patch("joblib.load", side_effect=AssertionError("unapproved hydration")):
+        stored, = Predictions.from_workspace(project).top(1, score_scope="refit")
         with pytest.raises(ValueError, match="trust_host_state"):
-            nirs4all.retrain({**selected, "trust_host_state": True}, new_data, **retrain_args)
+            nirs4all.retrain({**stored, "trust_host_state": True}, new_data, **retrain_args)
         with pytest.raises(ValueError, match="trust_host_state"):
-            nirs4all.predict(selected, held_out, engine="dag-ml")
+            nirs4all.predict(stored, held_out, engine="dag-ml")
         incomplete = {key: selected[key] for key in ("workspace_path", "chain_id")}
         with pytest.raises(ValueError, match="trust_host_state"):
             nirs4all.retrain(incomplete, new_data, **retrain_args)

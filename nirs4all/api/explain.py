@@ -80,9 +80,9 @@ def explain(
     Args:
         model: Captured training result, exported host archive or intact final
             prediction row identifying a retained Core workspace REFIT.
-            A live result provides the fitted model directly. After closing
-            the result, pass ``trust_host_state=True`` only for a trusted
-            workspace. Loading Python fitted state can execute code.
+            A row of a run of this process needs no option. For a row read
+            from a workspace, pass ``trust_host_state=True`` only if you trust
+            the workspace. Loading Python fitted state can execute code.
 
         data: Data to explain. Can be:
             - Path to data folder: ``"test_data/"``

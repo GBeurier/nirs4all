@@ -144,9 +144,9 @@ def predict(
 
         trust_host_state: Explicitly allow Python code execution from a trusted native
             project's fitted host archive. Requires a retained result dictionary
-            or a chain_id and workspace_path. Without this flag, the original
-            open RunResult can replay its own live model in the publishing process.
-            Reopening an archive after close requires explicit trust.
+            or a chain_id and workspace_path. A result dictionary of a run
+            of this process does not need it, also after the result is closed.
+            A row read from a workspace does.
 
         workspace_path: Workspace root directory.  Required when using
             ``chain_id`` outside a session.  Ignored when a ``session``

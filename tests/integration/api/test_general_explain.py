@@ -194,7 +194,8 @@ def test_general_explain_best_dict_reopens_workspace_without_training(tmp_path, 
     output = tmp_path / "explanation"
     with patch.object(general_archive, "load_host_joblib", wraps=general_archive.load_host_joblib) as hydrate:
         with pytest.raises(ValueError, match="Reopening a Python workspace REFIT requires trust_host_state=True"):
-            explain(selected, X[:3], verbose=0, plots_visible=False, n_samples=3, visualizations=[], output_dir=output)
+            explain({"chain_id": selected["chain_id"], "workspace_path": tmp_path / "workspace"}, X[:3], verbose=0, plots_visible=False,
+                    n_samples=3, visualizations=[], output_dir=output)
         hydrate.assert_not_called()
         explanation = explain(selected, X[:3], trust_host_state=True, verbose=0, plots_visible=False,
                               n_samples=3, visualizations=[], output_dir=output)

@@ -44,7 +44,7 @@ def test_publisher_reuses_only_its_exact_exported_wrapper(tmp_path):
                     nirs4all.predict(selected, x[:5], trust_host_state=True)
     with patch("joblib.load", side_effect=AssertionError("unexpected deserialization")):
         with pytest.raises(ValueError, match="trust_host_state"):
-            nirs4all.predict(selected, x[:5])
+            nirs4all.predict({"chain_id": run_id, "workspace_path": workspace}, x[:5])
         copied = original.export(tmp_path / "saved.n4a", chain_id=run_id)
         rows = native_workspace(workspace, "list", read_only=True)["result"]["runs"]
         entry = next(row for row in rows if row["run_id"] == run_id)
