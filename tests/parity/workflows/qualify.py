@@ -85,6 +85,7 @@ def required_cells():
         yield "u07", host, "select", "grid", "passed"
     for host in ("cli", "python", "node", "go", "r", "octave"):
         yield "score_links", host, "query", "ridge-experiment-backup", "passed"
+        yield "score_links", host, "query", "ridge-full-train-no-validation", "passed"
     for host in ("cli", "sdk", "python", "node", "r", "octave"):
         for operation in ("fit", "predict"):
             yield "stacking", host, operation, "nested-oof-ridge", "passed"

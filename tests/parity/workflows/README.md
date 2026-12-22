@@ -48,6 +48,12 @@ search path. The test compares the full result and verifies the exported
 bytes. This separate check does not imply that either reader can execute
 the Python model.
 
+The same gate trains two Ridge runs under one Python group, closes it,
+and retires the group in one publication. Python, R, Octave and Node
+inspect a newly packed snapshot without the original workspace. They
+check the two retirement receipts, the five historical records and the
+empty active inventory. Node must refuse prediction for both retired IDs.
+
 The installed gate also runs [a native snapshot exchange](native_snapshot.py).
 Python fits the shared dense PLS fixture once, saves a native experiment and
 packs and unpacks the whole project as `.n4w`. The installed Python, R and
@@ -380,15 +386,21 @@ verify the calculation.
 ## Linked score reports in a closed Ridge experiment
 
 Run `python tests/parity/workflows/qualify.py --example score_links` with the
-same installed clients. The SDK publishes one small Ridge experiment using
-the existing host fixture. Core takes a pinned backup, then the six clients
-read that backup at the same revision. The check compares all 17 prediction
+same installed clients. The SDK publishes two small Ridge experiments.
+Core takes a pinned backup of each, then the six clients read that backup
+at the same revision. The cross-validation case compares all 17 prediction
 rows and 20 score reports. It requires the SDK writer to emit
 `dag-ml.score-links.v1` and resolves the declared report identities for
 fold measurements, weighted and unweighted summaries, held-out refit
 measurements and OOF model-selection context. The Go example is built
 once with the other workflow readers. The earlier host-experiment backup
 and export check remains a separate installed gate.
+
+The second case fits on four training observations without validation.
+It requires final training and test measurements, with no selection report.
+For Ridge with `alpha=2`, the intercept is 1 and the slope is 5/3. At
+inputs 3 and −3 the expected predictions are 6 and −4. The test targets
+are 7 and −5, giving RMSE 1. The absolute tolerance is `2e-6`.
 
 ## Nested OOF regression stack
 
@@ -473,7 +485,9 @@ writer. Each runtime predicts from the other writer's archive. The test
 requires byte equality, graph and container hashes, exact row and target
 order, and agreement with the fitted sklearn pipeline to an absolute
 tolerance of `3e-5` on three unseen rows. Both readers must refuse a
-permutation of the features. The scenario covers dense float32 point
+permutation of the features. For the scaler pipeline they must also refuse
+inputs declared as already scaled when the archive requires raw values.
+The scenario covers dense float32 point
 predictions on ORT CPU and ORT Web WASM. It does not exercise retraining.
 
 ## Combined check

@@ -32,8 +32,17 @@ await assert.rejects(
   () => core.predictOnnxLinear(archive, { ...input, featureNames: [...input.featureNames].reverse() }, { ort }),
   /invalid_feature_order/,
 );
+let representationRefusal;
+if (info.scaled) {
+  await assert.rejects(
+    () => core.predictOnnxLinear(archive, { ...input, inputRepresentation: 'already_scaled' }, { ort }),
+    /input_representation_mismatch/,
+  );
+  representationRefusal = 'input_representation_mismatch';
+}
 await writeFile('node.json', JSON.stringify({
   info,
   prediction: { ...prediction, values: Array.from(prediction.values) },
   refused: 'invalid_feature_order',
+  representation_refusal: representationRefusal,
 }));

@@ -1,4 +1,4 @@
-"""Read one SDK Ridge backup through the installed Core workspace clients."""
+"""Read SDK Ridge backups through the installed Core workspace clients."""
 
 import hashlib
 import json
@@ -8,6 +8,8 @@ import subprocess
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+CV_CASE = "ridge-experiment-backup"
+REFIT_CASE = "ridge-full-train-no-validation"
 REFERENCE_FIELDS = (
     "producer_node",
     "producer_port",
@@ -76,8 +78,89 @@ def check_links(view):
     )
 
 
-def inspect_backup(root, backup, env, go_reader, *, linked=True):
-    """Compare one immutable backup; the catalogue always exercises linked mode."""
+def check_full_train_links(view):
+    import numpy as np
+
+    assert view["manifest"]["score_links"] == "dag-ml.score-links.v1"
+    rows = {row["partition"]: row for row in view["predictions"]}
+    score_set = view["score_set"]
+    reports = {report["partition"]: report for report in score_set["reports"]}
+    assert len(view["predictions"]) == len(score_set["reports"]) == 2
+    assert set(rows) == {"train", "test"}
+    assert set(reports) == {"final", "test"}
+    assert score_set.get("selection_metric") is None
+    references = {
+        role: {field: reports[part].get(field) for field in REFERENCE_FIELDS}
+        for role, part in (("train", "final"), ("test", "test"))
+    }
+    producer = view["manifest"]["host_refit"]["requirement"]["node"]
+    variant = view["manifest"]["selected_variant_id"]
+    for row in rows.values():
+        assert row["fold_id"] == "final"
+        assert set(row["scores"]) == set(row["score_links"]) == {"train", "test"}
+        for role, reference in references.items():
+            assert row["score_links"][role] == {
+                "report": reference,
+                "purpose": "measurement",
+            }
+            assert reference["producer_node"] == producer
+            assert reference["producer_port"] == "oof"
+            assert reference["variant_id"] == variant
+            assert reference["fold_id"] is None and reference["level"] == "sample"
+
+    train, test = rows["train"], rows["test"]
+    assert train["sample_indices"] == [0, 1, 2, 3]
+    assert test["sample_indices"] == [4, 5]
+    ids = train["sample_ids"] + test["sample_ids"]
+    assert len(ids) == len(set(ids)) == 6
+    assert [sample_id.rsplit(".", 1)[-1] for sample_id in ids] == [
+        "s0",
+        "s1",
+        "s2",
+        "s3",
+        "s4",
+        "s5",
+    ]
+    assert test["target_names"] == reports["test"]["target_names"] == ["y"]
+    assert test["target_width"] == reports["test"]["target_width"] == 1
+    assert reports["test"]["row_count"] == 2
+    assert test["y_true"] == [7.0, -5.0]
+    # The centered ridge coefficient is (2 * 10) / (10 + 2), with intercept 1.
+    np.testing.assert_allclose(test["y_pred"], [6.0, -4.0], rtol=0, atol=2e-6)
+    np.testing.assert_allclose(
+        reports["test"]["metrics"]["rmse"], 1.0, rtol=0, atol=2e-6
+    )
+    assert test["scores"]["test"]["rmse"] == reports["test"]["metrics"]["rmse"]
+
+
+def publish_full_train(project):
+    import nirs4all
+    import numpy as np
+    from nirs4all.data import SpectroDataset
+    from nirs4all_core import native_workspace
+    from sklearn.linear_model import Ridge
+
+    data = SpectroDataset("score-links-refit")
+    data.set_task_type("regression", forced=True)
+    data.add_samples(np.array([[-2.0], [-1.0], [1.0], [2.0]]), {"partition": "train"})
+    data.add_samples(np.array([[3.0], [-3.0]]), {"partition": "test"})
+    data.add_targets(np.array([-3.0, -1.0, 3.0, 5.0, 7.0, -5.0]))
+    native_workspace(project, "create", project_id="score-links-refit")
+    with nirs4all.run(
+        [Ridge(alpha=2.0)],
+        data,
+        engine="dag-ml",
+        workspace_path=project,
+        save_artifacts=True,
+        save_charts=False,
+        verbose=0,
+    ) as result:
+        (dataset,) = result.per_dataset.values()
+        return dataset["run_id"]
+
+
+def inspect_backup(root, backup, env, go_reader, *, linked=True, case=CV_CASE):
+    """Compare one immutable backup with the same readers for both cases."""
     from nirs4all_core import native_workspace, open_workspace_experiment
 
     catalog = native_workspace(backup, "list", read_only=True)
@@ -114,12 +197,17 @@ def inspect_backup(root, backup, env, go_reader, *, linked=True):
     )
     view = receipt["result"]
     assert view["manifest"]["run_id"] == run_id
-    assert len(view["predictions"]) == 17 and len(view["score_set"]["reports"]) == 20
-    if linked:
-        check_links(view)
+    if case == REFIT_CASE:
+        check_full_train_links(view)
     else:
-        assert "score_links" not in view["manifest"]
-        assert all("score_links" not in row for row in view["predictions"])
+        assert (
+            len(view["predictions"]) == 17 and len(view["score_set"]["reports"]) == 20
+        )
+        if linked:
+            check_links(view)
+        else:
+            assert "score_links" not in view["manifest"]
+            assert all("score_links" not in row for row in view["predictions"])
 
     experiment = open_workspace_experiment(
         backup, run_id, expected_revision=revision, cli=cli
@@ -162,7 +250,7 @@ def inspect_backup(root, backup, env, go_reader, *, linked=True):
         {
             "host": host,
             "operation": "query",
-            "case": "ridge-experiment-backup",
+            "case": case,
             "outcome": "passed",
             "response_sha256": hashlib.sha256(expected).hexdigest(),
         }
@@ -174,18 +262,23 @@ def run(root, env, go_reader):
     from host_experiment import publish
     from nirs4all_core import native_workspace
 
-    project, backup = root / "project", root / "backup"
-    run_id, _ = publish(project)
-    catalog = native_workspace(project, "list", read_only=True)
-    (entry,) = catalog["result"]["runs"]
-    assert entry["run_id"] == run_id
-    native_workspace(
-        project,
-        "backup",
-        read_only=True,
-        destination=str(backup),
-        expected_revision=catalog["revision"],
-    )
-    project.rename(root / "offline")
-    env = dict(env, NIRS4ALL_RAGGED_NODE=os.environ["NIRS4ALL_RAGGED_NODE"])
-    return inspect_backup(root, backup, env, go_reader)
+    rows = []
+    for case in (CV_CASE, REFIT_CASE):
+        case_root = root / case
+        case_root.mkdir()
+        project, backup = case_root / "project", case_root / "backup"
+        run_id = publish(project)[0] if case == CV_CASE else publish_full_train(project)
+        catalog = native_workspace(project, "list", read_only=True)
+        (entry,) = catalog["result"]["runs"]
+        assert entry["run_id"] == run_id
+        native_workspace(
+            project,
+            "backup",
+            read_only=True,
+            destination=str(backup),
+            expected_revision=catalog["revision"],
+        )
+        project.rename(case_root / "offline")
+        client_env = dict(env, NIRS4ALL_RAGGED_NODE=os.environ["NIRS4ALL_RAGGED_NODE"])
+        rows.extend(inspect_backup(case_root, backup, client_env, go_reader, case=case))
+    return rows

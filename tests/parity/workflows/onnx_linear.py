@@ -29,6 +29,14 @@ def expected_observations():
                 f"{case}-reordered-features",
                 "invalid_feature_order",
             )
+            if case == "scaled_ridge":
+                yield (
+                    "onnx_linear",
+                    host,
+                    "predict",
+                    f"{case}-wrong-input-representation",
+                    "input_representation_mismatch",
+                )
 
 
 def run():
@@ -108,6 +116,27 @@ def run():
                     **(options | {"feature_names": FEATURE_NAMES[::-1]}),
                 )
             assert js["refused"] == "invalid_feature_order"
+
+            if case == "scaled_ridge":
+                # Supplying prior-scaled data to a raw-input archive would scale twice.
+                with TestCase().assertRaisesRegex(
+                    ValueError, "input_representation_mismatch"
+                ):
+                    core.predict_onnx_linear(
+                        node_archive,
+                        probe,
+                        **(options | {"input_representation": "already_scaled"}),
+                    )
+                assert js["representation_refusal"] == "input_representation_mismatch"
+                observations.extend(
+                    {
+                        "host": host,
+                        "operation": "predict",
+                        "case": f"{case}-wrong-input-representation",
+                        "outcome": "input_representation_mismatch",
+                    }
+                    for host in ("python", "node")
+                )
 
             identity = {
                 key: info[key]
