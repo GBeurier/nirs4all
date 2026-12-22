@@ -697,10 +697,6 @@ def run(
         )
     if native_methods_session:
         raise ValueError("NativeMethodsSession requires engine='native'; it never falls back to another engine")
-    if selected_engine == "native" and (tuning is not None or calibration is not None):
-        raise NotImplementedError(
-            "engine='native' currently supports the strict Archive V2 Methods training subset only"
-        )
 
     if calibration is not None:
         if tuning is None:
@@ -715,54 +711,49 @@ def run(
 
     if tuning is not None:
         tuning = _coerce_public_tuning_payload(tuning)
-        if selected_engine == "dag-ml":
-            from nirs4all.pipeline.dagml.structural_tuning import is_structural_tuning_pipeline, run_structural_tuning
+        from nirs4all.pipeline.dagml.structural_tuning import is_structural_tuning_pipeline, run_structural_tuning
 
-            if is_structural_tuning_pipeline(pipeline):
-                if calibration is not None:
-                    raise ValueError("structural tuning does not support calibration")
-                return cast(RunResult, run_structural_tuning(pipeline, dataset, tuning, run_options={
-                    **runner_kwargs, "name": name, "verbose": verbose, "save_artifacts": save_artifacts,
-                    "save_charts": save_charts, "plots_visible": plots_visible, "random_state": random_state,
-                    "refit": refit, "cache": cache, "project": project, "report_naming": report_naming,
-                    "results_path": results_path, "session": session,
-                }))
-            import nirs4all_io
+        if is_structural_tuning_pipeline(pipeline):
+            if calibration is not None:
+                raise ValueError("structural tuning does not support calibration")
+            return cast(RunResult, run_structural_tuning(pipeline, dataset, tuning, run_options={
+                **runner_kwargs, "name": name, "verbose": verbose, "save_artifacts": save_artifacts,
+                "save_charts": save_charts, "plots_visible": plots_visible, "random_state": random_state,
+                "refit": refit, "cache": cache, "project": project, "report_naming": report_naming,
+                "results_path": results_path, "session": session,
+            }))
+        import nirs4all_io
 
-            if isinstance(dataset, getattr(nirs4all_io, "MultimodalDataset", ())):
-                from nirs4all.pipeline.dagml.multimodal_tuning import run_multimodal_tuning
+        if isinstance(dataset, getattr(nirs4all_io, "MultimodalDataset", ())):
+            from nirs4all.pipeline.dagml.multimodal_tuning import run_multimodal_tuning
 
-                if session is not None or calibration is not None:
-                    raise ValueError("multimodal tuning currently requires a standalone run without calibration")
-                tuning_run_options = {
-                    **runner_kwargs, "name": name, "verbose": verbose, "save_artifacts": save_artifacts,
-                    "save_charts": save_charts, "plots_visible": plots_visible, "random_state": random_state,
-                    "refit": refit, "cache": cache, "project": project, "report_naming": report_naming,
-                    "results_path": results_path,
-                }
-                if getattr(dataset, "_generated_view_store", None) is not None:
-                    from nirs4all.pipeline.dagml.in_process_runner import in_process_enabled
+            if session is not None or calibration is not None:
+                raise ValueError("multimodal tuning currently requires a standalone run without calibration")
+            tuning_run_options = {
+                **runner_kwargs, "name": name, "verbose": verbose, "save_artifacts": save_artifacts,
+                "save_charts": save_charts, "plots_visible": plots_visible, "random_state": random_state,
+                "refit": refit, "cache": cache, "project": project, "report_naming": report_naming,
+                "results_path": results_path,
+            }
+            if getattr(dataset, "_generated_view_store", None) is not None:
+                from nirs4all.pipeline.dagml.in_process_runner import in_process_enabled
 
-                    if not in_process_enabled():
-                        from nirs4all.pipeline.dagml.generated_hpo_subprocess import run_generated_hpo_subprocess
+                if not in_process_enabled():
+                    from nirs4all.pipeline.dagml.generated_hpo_subprocess import run_generated_hpo_subprocess
 
-                        return cast(RunResult, run_generated_hpo_subprocess(
-                            pipeline, dataset, tuning, run_options=tuning_run_options,
-                        ))
-                return cast(RunResult, run_multimodal_tuning(
-                    pipeline, dataset, tuning, run_options=tuning_run_options,
-                ))
-            return _run_single_estimator_tuning_subset(
-                pipeline,
-                dataset,
-                tuning,
-                name=name,
-                runner_kwargs=runner_kwargs,
-            )
-        from nirs4all.pipeline.dagml.tuning_contracts import DagMLTuningNotImplementedError, parse_tuning_spec
-
-        tuning_spec = parse_tuning_spec(_tuning_spec_payload(tuning))
-        raise DagMLTuningNotImplementedError(tuning_spec)
+                    return cast(RunResult, run_generated_hpo_subprocess(
+                        pipeline, dataset, tuning, run_options=tuning_run_options,
+                    ))
+            return cast(RunResult, run_multimodal_tuning(
+                pipeline, dataset, tuning, run_options=tuning_run_options,
+            ))
+        return _run_single_estimator_tuning_subset(
+            pipeline,
+            dataset,
+            tuning,
+            name=name,
+            runner_kwargs=runner_kwargs,
+        )
 
     if selected_engine == "native":
         from .native_archive_training import run_native_methods_archive

@@ -873,11 +873,6 @@ def _source_index(node: dict[str, Any]) -> int | None:
     return int(value) if value is not None else None
 
 
-def _source_concat_x_chain(node: dict[str, Any]) -> bool:
-    """Whether the model should apply its upstream X-chain per source, then concat."""
-    return bool((node.get("metadata") or {}).get("source_concat_x_chain"))
-
-
 def _source_concat_chains(node: dict[str, Any]) -> list[list[Any]] | None:
     """Per-source preprocessing chains carried by a distinct-preproc concat model node."""
     spec = (node.get("metadata") or {}).get("source_concat_preprocessing")
@@ -2134,7 +2129,7 @@ def run_model_node(
 
         source_concat = (
             source_chains is not None
-            or (_source_concat_x_chain(graph_node) and resolver.is_multi_source())
+            or ((graph_node.get("metadata") or {}).get("source_concat_x_chain") and resolver.is_multi_source())
             or (resolver.is_multi_source() and source_index is None and any(
                 getattr(step, "_requires_source_blocks", False) for step in upstream
             ))
