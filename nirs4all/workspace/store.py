@@ -29,6 +29,7 @@ _RETIRED = "nirs4all.python.run-retired.v1"
 _INCOMPLETE = "nirs4all.python.run-incomplete.v1"
 _SCORE_COLUMNS = ("cv_val_score", "cv_test_score", "cv_train_score", "final_test_score", "final_train_score", "selection_val_score")
 _SCORE_ALIASES = {f"{part}_{role}_score": f"cv_{role}_score" for part in ("avg", "min", "max") for role in ("val", "test", "train")}
+_SCORE_SCOPES = ("cv", "final", "all")
 
 
 def _record(profile: str, key: str, payload: dict[str, Any], references: list[dict[str, Any]]) -> dict[str, Any]:
@@ -482,6 +483,35 @@ class WorkspaceStore:
 
         return sorted(candidates, key=order)[offset:offset + n]
 
+    def _scoped(self, summaries: list[dict[str, Any]], score_scope: str) -> list[dict[str, Any]]:
+        """Describe the stored rows of each output: fold models (``cv``), final model (``final``) or both (``all``).
+
+        Fold averages, ``_agg`` twins and unscored predictions never count.
+        """
+        measured: dict[str, list[dict[str, Any]]] = {row["chain_id"]: [] for row in summaries if row["cv_basis"] != "macro"}
+        for item in self._predictions(chain_id=list(measured), measurements_only=True) if measured else ():
+            fold, final = str(item["fold_id"]), bool(item["refit_context"]) or item["fold_id"] == "final"
+            if fold not in ("avg", "w_avg") and not fold.endswith("_agg") and (score_scope == "all" or final == (score_scope == "final")):
+                measured[item["chain_id"]].append(item)
+        rows = []
+        for summary in summaries:
+            if summary["cv_basis"] == "macro":
+                rows.append({**summary, "avg_val_score": summary["cv_val_score"]})
+                continue
+            items = measured[summary["chain_id"]]
+            if not items and score_scope != "cv":
+                continue
+            scores: dict[str, Any] = {"score_scope": score_scope}
+            for role in ("val", "test", "train"):
+                values = [item[f"{role}_score"] for item in items if item[f"{role}_score"] is not None]
+                scores[f"avg_{role}_score"] = summary[f"cv_{role}_score"] if score_scope == "cv" else float(np.mean(values)) if values else None
+                scores[f"min_{role}_score"] = min(values, default=None)
+                scores[f"max_{role}_score"] = max(values, default=None)
+            folds = list(dict.fromkeys(str(item["fold_id"]) for item in items))
+            rows.append({**summary, **scores, "prediction_count": len(items), "fold_count": len(folds),
+                         "prediction_ids": _json([item["prediction_id"] for item in items]), "fold_ids": _json(folds)})
+        return rows
+
     def _attach_oof_predictions(self, summaries: pl.DataFrame) -> pl.DataFrame:
         """Attach only the native unweighted validation block for each output."""
         if summaries.is_empty():
@@ -509,8 +539,7 @@ class WorkspaceStore:
                     )
                     block = point
                     basis = "oof"
-            rows.append({**summary, "avg_val_score": summary["cv_val_score"], "prediction_basis": basis,
-                         "prediction_id": prediction_id})
+            rows.append({**summary, "prediction_basis": basis, "prediction_id": prediction_id})
             points.append(block)
         # A Struct column would pad distinct native ScoreSet objects with
         # synthetic null keys. Preserve the exact nested prediction record.
@@ -520,27 +549,58 @@ class WorkspaceStore:
         self, run_id: _Filter = None, pipeline_id: _Filter = None, chain_id: _Filter = None,
         dataset_name: _Filter = None, model_class: _Filter = None, metric: str | None = None, score_scope: str = "cv",
     ) -> pl.DataFrame:
-        """Read CV summaries and any native OOF point blocks without pooling predictions."""
+        """Read one summary per output with the scores of its stored rows.
+
+        ``score_scope`` selects the rows behind ``avg_*``, ``min_*``, ``max_*``
+        and ``prediction_count``: ``"cv"`` for the fold models, ``"final"`` for
+        the final model, ``"all"`` for both. The native OOF block is attached
+        without pooling predictions.
+        """
         from nirs4all.pipeline.storage.target_domain_summary import TargetDomainComparisonError
 
-        if score_scope != "cv":
-            raise ValueError("Aggregated predictions require the CV validation scope")
+        if score_scope not in _SCORE_SCOPES:
+            raise ValueError(f"Invalid score_scope: {score_scope!r}")
         summaries = self.query_chain_summaries(run_id, pipeline_id, chain_id, dataset_name, model_class, metric)
-        if any(row["cv_basis"] == "macro" for row in summaries.iter_rows(named=True)):
+        rows = list(summaries.iter_rows(named=True))
+        if any(row["cv_basis"] == "macro" for row in rows):
             raise TargetDomainComparisonError("Cannot aggregate prediction arrays across fitted target domains")
-        if not summaries.is_empty():
-            summaries = summaries.filter(pl.col("cv_basis") != "none")
-        return self._attach_oof_predictions(summaries)
+        if score_scope == "cv":
+            rows = [row for row in rows if row["cv_basis"] != "none"]
+        rows = self._scoped(rows, score_scope)
+        return self._attach_oof_predictions(_frame(rows) if rows else summaries.head(0))
 
     def query_top_aggregated_predictions(
         self, metric: str, n: int = 10, offset: int = 0, score_column: str = "avg_val_score",
         ascending: bool | None = None, score_scope: str = "cv", **filters: Any,
     ) -> pl.DataFrame:
-        """Rank linked validation summaries and attach the separate native OOF evidence."""
-        if score_scope != "cv" or score_column not in ("avg_val_score", "cv_val_score"):
-            raise ValueError("Aggregated prediction ranking requires a CV validation score")
-        ranked = self.query_top_chains(metric, n, offset, score_column, ascending, **filters)
-        return self._attach_oof_predictions(ranked)
+        """Rank the aggregated predictions by one of their scores.
+
+        ``score_scope`` is described in :meth:`query_aggregated_predictions`.
+        With ``"final"``, the default order uses the test scores of the final
+        models. It describes them and must not choose one.
+        """
+        from nirs4all.pipeline.storage.target_domain_summary import TargetDomainComparisonError
+
+        if score_scope not in _SCORE_SCOPES:
+            raise ValueError(f"Invalid score_scope: {score_scope!r}")
+        if score_column not in _SCORE_COLUMNS and score_column not in _SCORE_ALIASES:
+            raise ValueError(f"Invalid score column: {score_column!r}")
+        summaries = self.query_chain_summaries(metric=metric, **filters)
+        rows = list(summaries.iter_rows(named=True))
+        if score_scope == "cv":
+            rows = [row for row in rows if row["cv_basis"] != "none"]
+            if score_column.startswith("avg_"):
+                score_column = _SCORE_ALIASES[score_column]
+        elif any(row["cv_basis"] == "macro" for row in rows):
+            raise TargetDomainComparisonError("Native target domains require explicit macro CV summaries; no pooled scope is available")
+        elif score_scope == "final" and score_column == "avg_val_score":
+            score_column = "avg_test_score"
+        # The default order reads the summaries. Only its page needs the stored rows.
+        if score_scope == "cv" and score_column in _SCORE_COLUMNS:
+            page = self._scoped(self._ranked(rows, score_column, n, offset, ascending), score_scope)
+        else:
+            page = self._ranked(self._scoped(rows, score_scope), score_column, n, offset, ascending)
+        return self._attach_oof_predictions(_frame(page) if page else summaries.head(0))
 
     def update_chain_summary(self, chain_id: str) -> None:
         """Recompute a descriptive summary from the same pinned evidence."""
@@ -748,7 +808,7 @@ class WorkspaceStore:
         }
 
     def _predictions(
-        self, *, run_id: str | None = None, pipeline_id: str | None = None, chain_id: str | None = None,
+        self, *, run_id: str | None = None, pipeline_id: str | None = None, chain_id: _Filter = None,
         dataset_name: str | None = None, partition: str | None = None, fold_id: str | None = None,
         prediction_id: str | None = None, load_arrays: bool = False, presentation: bool = False, measurements_only: bool = False,
         include_display_aliases: bool = True,

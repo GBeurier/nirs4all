@@ -119,7 +119,7 @@ def test_workspace_retains_experimental_unit_scores_and_physical_sample_rows(tmp
             row, = store.query_aggregated_predictions(run_id=run_id).to_dicts()
             ranked, = store.query_top_aggregated_predictions(metric="rmse", run_id=run_id).to_dicts()
             oof, = store.get_chain_predictions(summary["chain_id"], partition="val", fold_id="avg").to_dicts()
-            with pytest.raises(ValueError, match="requires a CV validation score"):
+            with pytest.raises(ValueError, match="Invalid score_scope"):
                 store.query_top_aggregated_predictions(metric="rmse", run_id=run_id, score_scope="refit")
         for aggregate in (row, ranked):
             assert (aggregate["chain_id"], aggregate["prediction_id"]) == (summary["chain_id"], oof["prediction_id"])

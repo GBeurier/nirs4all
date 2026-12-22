@@ -198,7 +198,7 @@ def test_trace_identity_survives_empty_uid(uid, provided, expected):
 
 @pytest.mark.parametrize("shift_test_truth", [False, True])
 def test_score_scopes_change_membership_aggregates_and_ranked_pagination(tmp_path, shift_test_truth):
-    """Validation selects the output. Final test evidence remains separate by ID."""
+    """Each scope counts its own stored rows and gives its own order."""
     from sklearn.linear_model import Ridge
     from sklearn.model_selection import KFold
 
@@ -269,11 +269,29 @@ def test_score_scopes_change_membership_aggregates_and_ranked_pagination(tmp_pat
             (row,) = store.query_top_aggregated_predictions("rmse", n=1, offset=offset, score_scope="cv").to_dicts()
             assert (row["native_run_id"], row["prediction_id"]) == (run_id, expected[run_id][3]["val", "avg"])
         assert store.query_top_aggregated_predictions("rmse", n=1, offset=3).is_empty()
-        for scope in ("final", "all", "typo"):
-            with pytest.raises(ValueError, match="CV validation scope"):
-                store.query_aggregated_predictions(score_scope=scope)
-            with pytest.raises(ValueError, match="CV validation score"):
-                store.query_top_aggregated_predictions("rmse", score_scope=scope)
+        final = {row["native_run_id"]: row for row in store.query_aggregated_predictions(score_scope="final").to_dicts()}
+        all_rows = {row["native_run_id"]: row for row in store.query_aggregated_predictions(score_scope="all").to_dicts()}
+        assert set(final) == by_final and set(all_rows) == set(expected)
+        for scope, frame in (("cv", cv), ("final", final), ("all", all_rows)):
+            for run_id, row in frame.items():
+                _, test_mean, final_score, ids, _ = expected[run_id]
+                # Every fold model measures train, val and test, the final model train and test.
+                counts = {"cv": 9, "final": 2, "all": 9 if final_score is None else 11}
+                average = {"cv": test_mean, "final": final_score,
+                           "all": test_mean if final_score is None else (9 * test_mean + 2 * final_score) / 11}
+                assert row["score_scope"] == scope
+                assert row["avg_test_score"] == pytest.approx(average[scope], abs=2e-6)
+                assert row["prediction_count"] == counts[scope] == len(json.loads(row["prediction_ids"]))
+                assert row["fold_count"] == {"cv": 3, "final": 1, "all": 3 if final_score is None else 4}[scope]
+                assert ids["val", "avg"] not in json.loads(row["prediction_ids"])
+        assert store.query_top_aggregated_predictions("rmse", n=1, score_scope="cv")["native_run_id"][0] == light
+        assert store.query_top_aggregated_predictions("rmse", n=1, score_scope="final")["native_run_id"][0] == light
+        assert store.query_top_aggregated_predictions("rmse", n=1, offset=1, score_scope="final")["native_run_id"][0] == strong
+        by_all = store.query_top_aggregated_predictions("rmse", score_scope="all")
+        assert by_all["avg_val_score"].to_list() == sorted(row["avg_val_score"] for row in all_rows.values())
+        for query in (store.query_aggregated_predictions, lambda **kw: store.query_top_aggregated_predictions("rmse", **kw)):
+            with pytest.raises(ValueError, match="score_scope"):
+                query(score_scope="typo")
 
 
 def test_full_trained_jax_artifact_roundtrip(tmp_path, record_property):

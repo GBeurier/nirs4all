@@ -595,9 +595,11 @@ class TestMetricAwareRanking:
             ordered = store.query_top_aggregated_predictions(metric="rmse", dataset_name="corn").to_dicts()
             chains = store.query_top_chains(metric="rmse", dataset_name="corn")["chain_id"].to_list()
             pooled = store.query_top_chains(metric="rmse", dataset_name="corn", score_column="selection_val_score")["chain_id"].to_list()
-            for column in ("avg_test_score", "final_test_score"):
-                with pytest.raises(ValueError, match="requires a CV validation score"):
-                    store.query_top_aggregated_predictions(metric="rmse", score_column=column, dataset_name="corn")
+            for column in ("avg_test_score", "min_val_score", "max_val_score", "final_test_score"):
+                scores = store.query_top_aggregated_predictions(metric="rmse", score_column=column, dataset_name="corn")[column].to_list()
+                assert len(scores) == 3 and scores == sorted(scores)
+            with pytest.raises(ValueError, match="Invalid score column"):
+                store.query_top_aggregated_predictions(metric="rmse", score_column="unknown", dataset_name="corn")
         assert [row["chain_id"] for row in ordered] == chains == [item["chain_id"] for item in expected_order]
         assert chains.index(ridge["chain_id"]) < chains.index(linear["chain_id"])
         assert pooled.index(linear["chain_id"]) < pooled.index(ridge["chain_id"])

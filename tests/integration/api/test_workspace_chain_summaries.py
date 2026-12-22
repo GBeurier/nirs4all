@@ -72,10 +72,11 @@ def test_native_ridge_chain_summary_uses_mean_fold_scores(project):
             (final,) = store.get_chain_predictions(chain_id, partition="test", fold_id="final").to_dicts()
             (ranked,) = store.query_top_aggregated_predictions(metric="rmse").to_dicts()
             assert store.query_aggregated_predictions(chain_id=chain_id).to_dicts() == [ranked]
-            with pytest.raises(ValueError, match="requires a CV validation score"):
-                store.query_top_aggregated_predictions(metric="rmse", score_scope="final")
-            with pytest.raises(ValueError, match="requires a CV validation score"):
-                store.query_top_aggregated_predictions(metric="rmse", score_column="avg_test_score")
+            (by_final,) = store.query_top_aggregated_predictions(metric="rmse", score_scope="final").to_dicts()
+            assert by_final["chain_id"] == chain_id and by_final["score_scope"] == "final"
+            assert by_final["avg_test_score"] == summary["final_test_score"]
+            (by_test,) = store.query_top_aggregated_predictions(metric="rmse", score_column="avg_test_score").to_dicts()
+            assert by_test["avg_test_score"] == summary["cv_test_score"]
             assert store.get_chain("missing-chain") is None
             assert store.get_chain_predictions("missing-chain").is_empty()
 
@@ -131,6 +132,8 @@ def test_native_macro_chain_summary_keeps_score_only_validation_row(project):
             assert ranked["point_prediction"] is None and ranked["prediction_id"] is None
             with pytest.raises(TargetDomainComparisonError, match="aggregate prediction arrays"):
                 store.query_aggregated_predictions(metric="balanced_accuracy")
+            with pytest.raises(TargetDomainComparisonError, match="no pooled scope"):
+                store.query_top_aggregated_predictions(metric="balanced_accuracy", score_scope="all")
             chain = store.get_chain(chain_id)
             assert chain is not None and not chain["fold_artifacts"]
             (macro,) = store.get_chain_predictions(chain_id, partition="val", fold_id="macro").to_dicts()
