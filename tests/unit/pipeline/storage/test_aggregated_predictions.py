@@ -16,8 +16,13 @@ from pathlib import Path
 import numpy as np
 import polars as pl
 import pytest
+from nirs4all_core import native_workspace, open_workspace
+from sklearn.linear_model import Ridge
+from sklearn.model_selection import KFold
 
+import nirs4all
 from nirs4all.core.metrics import infer_ascending as _infer_metric_ascending
+from nirs4all.data.dataset import SpectroDataset
 from nirs4all.pipeline.storage.workspace_store import WorkspaceStore
 
 # =========================================================================
@@ -605,6 +610,34 @@ class TestMetricAwareRanking:
 # Drill-down: chain → partition → fold → arrays
 # =========================================================================
 
+@pytest.fixture(scope="module")
+def native_chain(tmp_path_factory):
+    path = tmp_path_factory.mktemp("aggregate-chain") / "project"
+    native_workspace(path, "create", project_id="aggregate-chain")
+    rng = np.random.default_rng(42)
+    x = rng.normal(size=(28, 4)).astype(np.float32)
+    y = (4 + x[:, 0] + x[:, 1] ** 2 + rng.normal(0, 0.1, len(x))).astype(np.float32)
+    dataset = SpectroDataset("wheat")
+    dataset.set_task_type("regression")
+    dataset.add_samples(x[:21], indexes={"partition": "train"})
+    dataset.add_samples(x[21:], indexes={"partition": "test"})
+    dataset.add_targets(y)
+    splitter = KFold(3)
+    with nirs4all.run(
+        [splitter, Ridge(alpha=2.0)], dataset, engine="dag-ml", workspace_path=path,
+        save_artifacts=False, save_charts=False, verbose=0,
+    ) as result:
+        (dataset_result,) = result.per_dataset.values()
+        run_id = dataset_result["run_id"]
+        ids = {(row["partition"], str(row["fold_id"])): row["id"] for row in result.predictions.to_dicts()}
+    with WorkspaceStore.open_readonly(path) as store:
+        (summary,) = store.query_chain_summaries(run_id=run_id).to_dicts()
+    assert summary["dataset_name"] == "wheat"
+    assert summary["cv_fold_count"] == 3
+    assert not (path / "store.sqlite").exists()
+    return path, run_id, summary["chain_id"], ids, x, y, splitter
+
+
 class TestDrillDown:
     """Verify drill-down from chain summary to individual predictions."""
 
@@ -616,34 +649,58 @@ class TestDrillDown:
         assert len(df) == 6  # 3 folds × 2 partitions
         store.close()
 
-    def test_get_chain_predictions_by_partition(self, tmp_path):
-        """Filtering by partition returns only that partition."""
-        store = _make_store(tmp_path)
-        ids = _populate_store(store, n_folds=3)
-        df = store.get_chain_predictions(ids["chain_id"], partition="val")
-        assert len(df) == 3
-        assert all(row["partition"] == "val" for row in df.iter_rows(named=True))
-        store.close()
+    def test_get_chain_predictions_by_partition(self, native_chain):
+        path, _, chain_id, ids, *_ = native_chain
+        with WorkspaceStore.open_readonly(path) as store:
+            rows = store.get_chain_predictions(chain_id, partition="val").to_dicts()
+        assert {row["prediction_id"] for row in rows} == {
+            prediction_id for (partition, _), prediction_id in ids.items() if partition == "val"
+        }
+        assert len([row for row in rows if row["fold_id"].isdigit()]) == 3
+        assert all(row["partition"] == "val" for row in rows)
 
-    def test_get_chain_predictions_by_fold(self, tmp_path):
-        """Filtering by fold_id returns only that fold."""
-        store = _make_store(tmp_path)
-        ids = _populate_store(store, n_folds=3)
-        df = store.get_chain_predictions(ids["chain_id"], fold_id="fold_0")
-        assert len(df) == 2  # fold_0 for val and test
-        assert all(row["fold_id"] == "fold_0" for row in df.iter_rows(named=True))
-        store.close()
 
-    def test_get_chain_predictions_by_partition_and_fold(self, tmp_path):
-        """Filtering by both partition and fold returns one prediction."""
-        store = _make_store(tmp_path)
-        ids = _populate_store(store, n_folds=3)
-        df = store.get_chain_predictions(ids["chain_id"], partition="val", fold_id="fold_1")
-        assert len(df) == 1
-        row = df.row(0, named=True)
+    def test_get_chain_predictions_by_fold(self, native_chain):
+        path, _, chain_id, ids, *_ = native_chain
+        with WorkspaceStore.open_readonly(path) as store:
+            rows = store.get_chain_predictions(chain_id, fold_id="0").to_dicts()
+        assert len(rows) == 3  # Native CV also stores the training measurement.
+        assert {row["partition"]: row["prediction_id"] for row in rows} == {
+            partition: ids[partition, "0"] for partition in ("train", "val", "test")
+        }
+        assert all(row["fold_id"] == "0" for row in rows)
+
+
+    def test_get_chain_predictions_by_partition_and_fold(self, native_chain):
+        path, run_id, chain_id, ids, x, y, splitter = native_chain
+        fit, validation = list(splitter.split(x[:21]))[1]
+        labels = Ridge(alpha=2.0).fit(x[fit], y[fit]).predict(x[validation])
+        rmse = float(np.sqrt(np.mean((labels.astype(float) - y[validation]) ** 2)))
+        with WorkspaceStore.open_readonly(path) as store:
+            (row,) = store.get_chain_predictions(chain_id, partition="val", fold_id="1").to_dicts()
+            array = store.get_prediction(row["prediction_id"], load_arrays=True)
         assert row["partition"] == "val"
-        assert row["fold_id"] == "fold_1"
-        store.close()
+        assert row["fold_id"] == "1"
+        assert row["prediction_id"] == ids["val", "1"]
+        assert array is not None
+        with open_workspace(path) as workspace:
+            (stored,) = [
+                p for p in workspace.query_predictions(run_id)
+                if (p["partition"], p["fold_id"]) == ("val", "1")
+            ]
+            report_key = stored["score_links"]["val"]["report"]
+            (report,) = [
+                candidate for candidate in workspace.experiment(run_id).view["score_set"]["reports"]
+                if all(candidate.get(key) == value for key, value in report_key.items())
+            ]
+        assert report["level"] == "sample"
+        assert report["metrics"]["rmse"] == stored["val_score"]
+        assert array["sample_ids"] == stored["sample_ids"]
+        assert list(array["sample_indices"]) == stored["sample_indices"] == validation.tolist()
+        np.testing.assert_array_equal(np.ravel(array["y_true"]), y[validation])
+        np.testing.assert_allclose(np.ravel(array["y_pred"]), labels, rtol=0, atol=1e-6)
+        assert stored["val_score"] == row["val_score"] == pytest.approx(rmse, abs=1e-6)
+
 
     def test_array_store_load_single(self, tmp_path):
         """array_store.load_single returns numpy arrays."""
@@ -763,40 +820,33 @@ class TestChainSummaryCountAndPagination:
         assert store.count_chain_summaries() == 0
         store.close()
 
-    def test_count_matches_query(self, tmp_path):
-        store = _make_store(tmp_path)
-        ids = _populate_store(store)
-        total = store.count_chain_summaries()
-        df = store.query_chain_summaries()
-        assert total == len(df) == 1
-        # Filtered count
-        assert store.count_chain_summaries(run_id=ids["run_id"]) == 1
-        assert store.count_chain_summaries(run_id="nonexistent") == 0
-        assert store.count_chain_summaries(dataset_name="wheat") == 1
-        store.close()
+    def test_count_matches_query(self, native_chain):
+        path, run_id, *_ = native_chain
+        with WorkspaceStore.open_readonly(path) as store:
+            assert store.count_chain_summaries() == len(store.query_chain_summaries()) == 1
+            assert store.count_chain_summaries(run_id=run_id) == 1
+            assert store.count_chain_summaries(run_id="nonexistent") == 0
+            assert store.count_chain_summaries(dataset_name="wheat") == 1
 
-    def test_count_accepts_list_filters(self, tmp_path):
-        store = _make_store(tmp_path)
-        ids = _populate_store(store)
-        assert store.count_chain_summaries(run_id=[ids["run_id"], "other"]) == 1
-        assert store.count_chain_summaries(run_id=["other", "another"]) == 0
-        store.close()
 
-    def test_top_chains_offset_paginates(self, tmp_path):
-        store = _make_store(tmp_path)
-        _populate_store(store)
-        page1 = store.query_top_chains(n=1, offset=0, score_column="cv_val_score")
-        page2 = store.query_top_chains(n=1, offset=1, score_column="cv_val_score")
-        assert len(page1) == 1
-        # Only one chain exists: the second page must be empty.
-        assert len(page2) == 0
-        store.close()
+    def test_count_accepts_list_filters(self, native_chain):
+        path, run_id, *_ = native_chain
+        with WorkspaceStore.open_readonly(path) as store:
+            assert store.count_chain_summaries(run_id=[run_id, "other"]) == 1
+            assert store.count_chain_summaries(run_id=["other", "another"]) == 0
 
-    def test_top_chains_accepts_list_filters(self, tmp_path):
-        store = _make_store(tmp_path)
-        ids = _populate_store(store)
-        df = store.query_top_chains(n=5, run_id=[ids["run_id"], "other"])
-        assert len(df) == 1
-        df_none = store.query_top_chains(n=5, run_id=["other"])
-        assert len(df_none) == 0
-        store.close()
+
+    def test_top_chains_offset_paginates(self, native_chain):
+        path, _, chain_id, *_ = native_chain
+        with WorkspaceStore.open_readonly(path) as store:
+            (row,) = store.query_top_chains(n=1, offset=0, score_column="cv_val_score").to_dicts()
+            assert row["chain_id"] == chain_id
+            assert store.query_top_chains(n=1, offset=1, score_column="cv_val_score").is_empty()
+
+
+    def test_top_chains_accepts_list_filters(self, native_chain):
+        path, run_id, chain_id, *_ = native_chain
+        with WorkspaceStore.open_readonly(path) as store:
+            (row,) = store.query_top_chains(n=5, run_id=[run_id, "other"]).to_dicts()
+            assert row["chain_id"] == chain_id
+            assert store.query_top_chains(n=5, run_id=["other"]).is_empty()
