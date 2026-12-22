@@ -14,6 +14,8 @@ tests/integration/api/test_calibration_edited_groups.py
 tests/integration/api/test_calibration_identities.py
 tests/integration/api/test_calibration_overlap.py
 tests/integration/api/test_checkpoint_selection.py
+tests/integration/api/test_class_absent_from_a_fold.py
+tests/integration/api/test_cut_target.py
 tests/integration/api/test_dagml_native_methods_lane.py::test_captured_pipeline_retrains_without_fitting_methods_in_python
 tests/integration/api/test_dagml_native_methods_lane.py::test_catalog_session_public_prediction_and_fresh_fit
 tests/integration/api/test_dagml_native_methods_lane.py::test_feature_join_replays_declared_column_order
@@ -85,6 +87,7 @@ tests/integration/api/test_integer_regression.py
 tests/integration/api/test_integer_targets.py
 tests/integration/api/test_legacy_artifact_identity.py::test_existing_artifact_identity_refuses_changed_content
 tests/integration/api/test_managed_process.py
+tests/integration/api/test_mean_merge_of_classifiers.py
 tests/integration/api/test_meta_model_names.py
 tests/integration/api/test_metadata_branch_without_merge.py
 tests/integration/api/test_methods_classifier_native_workspace.py
@@ -199,6 +202,7 @@ tests/integration/api/test_octave_multimodal_role_archive.py
 tests/integration/api/test_operator_sweep_refit_scope.py
 tests/integration/api/test_parallel_typed_hpo.py::test_all_declared_choices_match_serial_and_independent_grouped_oracle
 tests/integration/api/test_parallel_typed_hpo.py::test_fresh_installed_parallel_late_winner_reuses_mixed_portable_closure
+tests/integration/api/test_partial_folds_warning.py
 tests/integration/api/test_portable_predictor_archive.py::test_capture_oof_reports_match_independent_metrics
 tests/integration/api/test_portable_predictor_archive.py::test_corrupt_archive_is_refused_before_callbacks
 tests/integration/api/test_portable_predictor_archive.py::test_native_outcome_rejects_inconsistent_oof_accuracy
@@ -230,6 +234,7 @@ tests/integration/api/test_source_concat_public.py::test_source_merge_preserves_
 tests/integration/api/test_source_concat_public.py::test_source_merge_refuses_target_transform_before_training
 tests/integration/api/test_source_concat_public.py::test_source_prefix_joined_selector_and_phase_controls
 tests/integration/api/test_source_stacking_native.py
+tests/integration/api/test_specimen_class_rule.py
 tests/integration/api/test_stack_with_missing_target.py
 tests/integration/api/test_structural_classification_installed.py
 tests/integration/api/test_structural_hpo_classification.py::test_direct_native_classifier_and_fixed_run_preserve_typed_labels_and_probabilities
@@ -625,6 +630,7 @@ tests/integration/pipeline/test_ported_operator_pipelines.py
 tests/integration/pipeline/test_ported_separation_branches.py
 tests/integration/pipeline/test_ported_training_protocols.py
 tests/integration/pipeline/test_stacking_class_predictions.py
+tests/integration/pipeline/test_stacking_default_metric.py
 tests/integration/pipeline/test_steps_around_a_feature_merge.py
 tests/integration/storage/test_fitted_class_votes.py
 tests/integration/storage/test_fitted_transform_replay.py

@@ -41,6 +41,7 @@ tests/integration/api/test_general_generation.py
 tests/integration/api/test_general_linear_explain.py
 tests/integration/api/test_general_retrain.py::test_clone_retaining_source_estimator_is_refused_before_fit
 tests/integration/api/test_general_retrain.py::test_corrupt_workspace_artifact_fails_before_any_new_fit
+tests/integration/api/test_groups_of_a_dataset.py
 tests/integration/api/test_header_unit_none.py
 tests/integration/api/test_host_finetune.py::test_failed_inner_fit_propagates_once_without_retry
 tests/integration/api/test_host_finetune.py::test_forced_first_trial_is_not_a_resume
@@ -337,6 +338,7 @@ tests/integration/pipeline/test_comprehensive_integration.py::TestNirs4allIntegr
 tests/integration/pipeline/test_comprehensive_integration.py::TestNirs4allIntegration::test_q7_style_classification_from_regression
 tests/integration/pipeline/test_comprehensive_integration.py::TestNirs4allIntegration::test_y_processing_variations
 tests/integration/pipeline/test_exclude_migration.py::TestExcludeControllerDirectly
+tests/integration/pipeline/test_inner_folds_of_estimators.py
 tests/integration/pipeline/test_merge_prediction_mode.py::TestMergeConfigSerialization
 tests/integration/pipeline/test_merge_strategies.py::TestConcatModeConfigParsing
 tests/integration/pipeline/test_merge_strategies.py::TestMergeDictConfig
