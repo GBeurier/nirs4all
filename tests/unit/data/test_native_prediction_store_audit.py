@@ -143,7 +143,7 @@ def test_native_ranked_views_do_not_remove_lower_scored_outputs(published):
                 assert row["selection_val_score"] == pytest.approx(scores[row["branch_name"]], abs=2e-6)
                 assert not store.get_chain_predictions(row["chain_id"], partition="val").is_empty()
             assert store.query_top_chains(**filters, n=1, offset=2).is_empty()
-        with pytest.raises(ValueError, match="comparable validation metric"):
+        with pytest.raises(ValueError, match="one metric, found balanced_accuracy, rmse"):
             store.query_top_chains()
     assert _snapshot(path) == before
 
