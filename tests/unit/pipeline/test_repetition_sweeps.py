@@ -71,7 +71,7 @@ def test_repetition_combines_neighboring_preprocessing_and_model_sweeps(monkeypa
 def test_repetition_fusion_expands_model_sweeps_and_keeps_variant_names(monkeypatch, tmp_path, fusion):
     observed = []
 
-    original = SimpleNamespace(name="fusion")
+    original = SimpleNamespace(name="fusion", aggregate=None)
     reshaped = []
 
     def reshape(step, dataset):

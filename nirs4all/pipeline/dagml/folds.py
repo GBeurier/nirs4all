@@ -332,29 +332,39 @@ def lower_fold_file_holdout(pipeline: list[Any], spectro: Any) -> tuple[list[Any
 
 
 def _is_repetition_dataset(spectro: Any) -> bool:
-    """True when the dataset declares a repetition column (sample-grain grouping of replicate rows)."""
-    from nirs4all.controllers.splitters.split import _repetition_column
+    """Return whether the split must keep related observations together."""
+    from nirs4all.controllers.splitters.split import _repetition_column, declared_split_columns
 
-    return bool(_repetition_column(spectro))
+    return bool(_repetition_column(spectro) or declared_split_columns(spectro))
 
 
 def validate_repetition_holdout(spectro: Any, train_ids: list[int] | None) -> None:
     """Reject the same physical sample on both sides of an external evaluation."""
-    from nirs4all.controllers.splitters.split import _repetition_column, split_identities
+    from nirs4all.controllers.splitters.split import _repetition_column, declared_split_columns, split_identities
 
     column = _repetition_column(spectro)
-    if column is None:
+    required = declared_split_columns(spectro)
+    if not column and not required:
         return
     test = spectro.index_column("sample", {"partition": "test"})
-    if not test:
-        return
     train = train_ids if train_ids is not None else spectro.index_column("sample", {"partition": "train"})
+    validation = spectro.index_column("sample", {"partition": "val"})
+    if not test and not validation:
+        return
     # Resolve both populations together. Separately encoded group IDs are local
     # to each pool and cannot establish independence across the boundary.
-    _, keys = split_identities(spectro, [*train, *test])
-    if not set(keys[:len(train)]).isdisjoint(keys[len(train):]):
-        raise ValueError(f"Repetition column {column!r} identifies the same sample in train and test partitions. "
-                         "Keep every measurement of one physical sample in a single partition.")
+    origins, keys = split_identities(spectro, [*train, *test, *validation])
+    constraints = {column: keys} if column else {}
+    for name in required:
+        if name != column:
+            constraints[name] = spectro._metadata.get_column(name, origins).tolist()
+    for name, labels in constraints.items():
+        boundary = len(train) + len(test)
+        if not set(labels[:len(train)]).isdisjoint(labels[len(train):boundary]):
+            raise ValueError(f"Grouping column {name!r} identifies the same sample in train and test partitions. "
+                             "Keep every measurement of one physical sample in a single partition.")
+        if not set(labels[:boundary]).isdisjoint(labels[boundary:]):
+            raise ValueError(f"Grouping column {name!r} overlaps validation and another declared partition")
 
 
 def _repetition_groups_for_pool(spectro: Any, pool: list[int]) -> np.ndarray:

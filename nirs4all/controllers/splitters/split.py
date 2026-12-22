@@ -210,6 +210,15 @@ def _repetition_column(dataset: SpectroDataset) -> str | None:
     return getattr(dataset, "repetition", None) or ("physical_sample_id" if "physical_sample_id" in getattr(dataset, "metadata_columns", ()) else None)
 
 
+def declared_split_columns(dataset: SpectroDataset) -> list[str]:
+    """Keep groups and specimens declared by IO intact across fold boundaries."""
+    roles = getattr(dataset, "identity_columns", {})
+    columns = [roles["group_id"]] if "group_id" in roles else []
+    if "sample_id" in roles and "observation_id" in roles and roles["sample_id"] != roles["observation_id"]:
+        columns.append(roles["sample_id"])
+    return list(dict.fromkeys(columns))
+
+
 def split_identities(dataset: SpectroDataset, sample_ids: list[int]) -> tuple[np.ndarray, list[Any]]:
     """Return storage origins and statistical keys in exact matrix order.
 
@@ -302,6 +311,16 @@ def compute_effective_groups(
             for col in group_by:
                 if col not in columns_to_use:
                     columns_to_use.append(col)
+
+    required = declared_split_columns(dataset)
+    if required:
+        if repetition_column and repetition_column not in required:
+            required.append(repetition_column)
+        constraints = [dataset.metadata_column(column, context, include_augmented=include_augmented) for column in required]
+        extra_columns = [column for column in columns_to_use if column not in required]
+        if extra_columns:
+            constraints.append(_build_group_constraint(dataset, extra_columns, context, include_augmented))
+        return constraints[0] if len(constraints) == 1 else _compute_connected_group_components(constraints)
 
     if not columns_to_use:
         return None
@@ -424,7 +443,7 @@ def resolve_split_groups(
     capability = get_split_grouping_capability(splitter)
     normalized_group_by = _normalize_group_alias(group_by, legacy_group)
     uses_repetition = bool(not ignore_repetition and _repetition_column(dataset))
-    uses_group_by = normalized_group_by is not None
+    uses_group_by = normalized_group_by is not None or bool(declared_split_columns(dataset))
     effective_group_required = (
         capability.group_required if group_required is None else group_required
     )

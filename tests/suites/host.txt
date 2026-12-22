@@ -158,6 +158,8 @@ tests/integration/cli/test_native_workspace_history.py
 tests/integration/data/test_dataset_with_context.py
 tests/integration/data/test_exclude_integration.py
 tests/integration/examples/test_plot_flags_smoke.py
+tests/integration/io/test_declared_dense_identity.py
+tests/integration/io/test_declared_observation_roles.py
 tests/integration/parity/test_auto_transfer_fail_closed.py
 tests/integration/parity/test_auto_transfer_preproc.py
 tests/integration/parity/test_auto_transfer_train_scope.py::test_selector_receives_only_training_targets
