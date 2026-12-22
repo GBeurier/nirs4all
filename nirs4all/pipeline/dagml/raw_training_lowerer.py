@@ -35,7 +35,7 @@ from .finetune_lowering import lower_deterministic_finetune_params_to_generators
 from .fit_identity import DagMLFitIdentityFrame, feature_content_fingerprint, target_content_fingerprint
 from .folds import _build_folds
 from .identity import IdentityMap, SampleIdentity
-from .node_runner import run_node
+from .node_runner import bind_target_inputs, run_node
 from .resolver import MaterializationResolver
 from .steps import _assert_supported_operators, _split_pipeline
 from .training_compiler import DagMLTrainingRequestCompiler, DagMLTrainingRequestContracts
@@ -1000,7 +1000,7 @@ def _op_callback(
     resolver = MaterializationResolver(dataset, identity)
     nodes = {node["id"]: node for node in graph["nodes"]}
     edges = graph.get("edges", [])
-    y_transform_node = next((node for node in graph["nodes"] if node["kind"] == "y_transform"), None)
+    target_inputs = bind_target_inputs(nodes, graph)
     store: dict[int, Any] = {}
     return lambda task: run_node(
         task,
@@ -1008,7 +1008,7 @@ def _op_callback(
         nodes.__getitem__,
         store,
         edges,
-        y_transform_node,
+        target_inputs(task),
         None,
     )
 

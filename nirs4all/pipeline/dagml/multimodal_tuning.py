@@ -23,7 +23,7 @@ from .host_finetune import attach_host_finetune_splitter
 from .host_search_checkpoint import HostSearchOptimizer
 from .identity import mint_identity
 from .late_tuning import prepare_late_tuning, validate_nested_local_finetune
-from .node_runner import clear_cv_weight_transfers, run_node
+from .node_runner import bind_target_inputs, clear_cv_weight_transfers, run_node
 from .public_normalization import normalize_model_steps
 from .resolver import MaterializationResolver
 from .steps import _split_pipeline
@@ -101,7 +101,8 @@ def _evaluate_host_task(
                 override["params"] = {key.replace(".", "__"): value for key, value in override.get("params", {}).items()}
         validate_cv_weight_transfer_graph(graph, resolver)
         generated_views = view_store.bind_task(host_task) if view_store is not None else None
-        return run_node(host_task, resolver, nodes.__getitem__, model_store, graph.get("edges", []), None,
+        target_inputs = bind_target_inputs(nodes, graph)
+        return run_node(host_task, resolver, nodes.__getitem__, model_store, graph.get("edges", []), target_inputs(host_task),
                         generated_views=generated_views, graph_metadata=graph.get("metadata", {}))
     finally:
         # Search callbacks are CV-only. Candidate snapshots cannot initialize a

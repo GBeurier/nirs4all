@@ -25,7 +25,7 @@ from .envelope import attach_test_cohort, build_envelope, expand_data_branches, 
 from .errors import DagMlUnavailable, DagMlUnsupported, _reject_multi_model
 from .identity import IdentityMap, mint_identity
 from .in_process_runner import _capture_refit_artifacts, in_process_enabled
-from .node_runner import run_node
+from .node_runner import bind_target_inputs, run_node
 from .public_normalization import normalize_model_steps
 from .raw_training_lowerer import _array_content_fingerprint
 from .resolver import MaterializationResolver
@@ -281,12 +281,12 @@ def run_full_train(
     from nirs4all.api.general_transfer import bind_transfer_operators
 
     bind_transfer_operators(nodes, steps)
-    target_transform = next((node for node in graph["nodes"] if node["kind"] == "y_transform"), None)
+    target_inputs = bind_target_inputs(nodes, graph)
     store: dict[int, Any] = {}
 
     def callback(task: dict[str, Any]) -> dict[str, Any]:
         return run_node(
-            task, resolver, nodes.__getitem__, store, graph.get("edges", []), target_transform,
+            task, resolver, nodes.__getitem__, store, graph.get("edges", []), target_inputs(task),
             generated_views=fixed_views.bind_task(task) if fixed_views is not None else None,
             graph_metadata=graph.get("metadata"),
         )
@@ -343,11 +343,11 @@ def _run_full_train_separation(
     dsl["data_bindings"] = data_bindings_for_nodes(model_ids, envelope)
     resolver = MaterializationResolver(spectro, identity)
     nodes = {node["id"]: node for node in graph["nodes"]}
-    target_transform = next((node for node in graph["nodes"] if node["kind"] == "y_transform"), None)
+    target_inputs = bind_target_inputs(nodes, graph)
     store: dict[int, Any] = {}
 
     def callback(task: dict[str, Any]) -> dict[str, Any]:
-        return run_node(task, resolver, nodes.__getitem__, store, graph.get("edges", []), target_transform, sample_metadata)
+        return run_node(task, resolver, nodes.__getitem__, store, graph.get("edges", []), target_inputs(task), sample_metadata)
 
     warnings.warn(
         "No splitter provided: fitting each metadata partition on all its training rows once; "
@@ -460,11 +460,11 @@ def run_by_source_auto_full_train(
     attach_test_cohort(envelope, spectro, identity, test)
     dsl["data_bindings"] = data_bindings_for_nodes(model_ids, envelope)
     nodes = {node["id"]: node for node in graph["nodes"]}
-    target_transform = next((node for node in graph["nodes"] if node["kind"] == "y_transform"), None)
+    target_inputs = bind_target_inputs(nodes, graph)
     store: dict[int, Any] = {}
 
     def callback(task: dict[str, Any]) -> dict[str, Any]:
-        return run_node(task, resolver, nodes.__getitem__, store, graph.get("edges", []), target_transform)
+        return run_node(task, resolver, nodes.__getitem__, store, graph.get("edges", []), target_inputs(task))
 
     warnings.warn(
         "Single-fold file: fitting each source model on its declared train IDs once; validation IDs are a test holdout, not cross-validation."

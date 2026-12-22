@@ -28,7 +28,7 @@ import hashlib
 import json
 import os
 import tempfile
-from collections.abc import Callable, MutableMapping, Sequence
+from collections.abc import Callable, Mapping, MutableMapping, Sequence
 from contextlib import contextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
@@ -1008,7 +1008,7 @@ def _ordered_sources(node_id: str, incoming: dict[str, str]) -> list[str]:
 
 
 def bind_target_inputs(
-    nodes: dict[str, dict[str, Any]], graph: dict[str, Any],
+    nodes: dict[str, dict[str, Any]], graph: Mapping[str, Any],
 ) -> Callable[[dict[str, Any]], tuple[dict[str, Any], ...]]:
     """Bind the compiled target input of each controller once per graph."""
     incoming: dict[str, str] = {}

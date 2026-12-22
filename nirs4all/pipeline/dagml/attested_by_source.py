@@ -18,7 +18,7 @@ from nirs4all.pipeline.dagml_bridge import controller_manifests
 from .host_container import HostContainer
 from .identity import IdentityMap
 from .in_process_runner import _capture_refit_artifacts, _load_subprocess_refit_artifacts
-from .node_runner import run_node
+from .node_runner import bind_target_inputs, run_node
 from .raw_training_lowerer import _array_content_fingerprint, _core_relation_fingerprint, _data_contracts_from_campaign, _output_request_for_node, _training_influence_manifest
 from .resolver import MaterializationResolver
 from .training_contracts import DagMLTrainingRequestSpec, assemble_training_request
@@ -329,7 +329,7 @@ def execute_attested_by_source_cv(*, dsl: dict[str, Any], envelope: dict[str, An
         output["output_id"] = f"output:source_{index}"
         outputs.append(output)
     nodes = {node["id"]: node for node in graph["nodes"]}
-    y_node = next((node for node in graph["nodes"] if node["kind"] == "y_transform"), None)
+    target_inputs = bind_target_inputs(nodes, graph)
     captures: list[dict[str, Any]] = []
     frames_by_variant: dict[str, list[dict[str, Any]]] = {}
     artifacts: list[dict[str, Any]] = []
@@ -350,7 +350,7 @@ def execute_attested_by_source_cv(*, dsl: dict[str, Any], envelope: dict[str, An
 
         def callback(task: dict[str, Any], store: dict[int, Any] = store,
                      local_frames: list[dict[str, Any]] = local_frames) -> dict[str, Any]:
-            result = run_node(task, resolver, nodes.__getitem__, store, graph.get("edges", []), y_node, graph_metadata=graph.get("metadata"))
+            result = run_node(task, resolver, nodes.__getitem__, store, graph.get("edges", []), target_inputs(task), graph_metadata=graph.get("metadata"))
             local_frames.append(result)
             return result
 
