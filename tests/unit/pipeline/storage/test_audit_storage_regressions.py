@@ -233,15 +233,47 @@ def test_permanent_sqlite_errors_are_not_retried(store, monkeypatch, wrapper, me
     sleep.assert_not_called()
 
 
+@pytest.fixture(scope="module")
+def published_literal_datasets(tmp_path_factory):
+    from nirs4all.data import SpectroDataset
+
+    project = tmp_path_factory.mktemp("literal-datasets") / "project"
+    nirs4all_core.native_workspace(project, "create", project_id="storage-literal-datasets")
+    x = np.random.default_rng(42).normal(size=(30, 4)).astype(np.float32)
+    y = (x[:, 0] + x[:, 1] ** 2).astype(np.float32)
+    expected = {}
+    quoted = 'quote"name'
+    with WorkspaceStore(project, create=False) as store:
+        group = store.begin_run("One published child", config={}, datasets=[{"name": quoted}])
+    for name in ("corn_2024", "wheat", quoted):
+        data = SpectroDataset(name)
+        data.set_task_type("regression")
+        data.add_samples(x[:24], indexes={"partition": "train"})
+        data.add_samples(x[24:], indexes={"partition": "test"})
+        data.add_targets(y)
+        with nirs4all.run(
+            [KFold(3), LinearRegression()], data, engine="dag-ml", workspace_path=project, name=name,
+            store_run_id=group if name == quoted else None, save_artifacts=True, save_charts=False, verbose=0,
+        ) as trained:
+            (result,) = trained.per_dataset.values()
+            expected[name] = result["run_id"]
+            if name == quoted:
+                child = result["native_run_id"]
+    assert expected[quoted] == group != child
+    with WorkspaceStore(project, create=False) as store:
+        store.complete_run(group, {})
+    return project, expected, child
+
+
 @pytest.mark.parametrize("query", ["corn", "co_n_2024", "%", "corn_2024", "quote\"name"])
-def test_list_runs_matches_exact_dataset_name(store, query):
-    expected = None
-    for name in ("corn_2024", "wheat", "quote\"name"):
-        run_id = store.begin_run(name, {}, [{"name": name}])
-        if name == query:
-            expected = run_id
-    rows = store.list_runs(dataset=query)
-    assert ([row["run_id"] for row in rows.to_dicts()]) == ([expected] if expected else [])
+def test_list_runs_matches_exact_dataset_name(published_literal_datasets, query):
+    project, expected, child = published_literal_datasets
+    with WorkspaceStore.open_readonly(project) as store:
+        group = expected['quote"name']
+        assert store.get_run(child)["parent_run_id"] == group
+        assert store.list_pipelines(run_id=group, dataset_name='quote"name').height == 1
+        rows = store.list_runs(dataset=query)
+        assert [row["run_id"] for row in rows.to_dicts()] == ([expected[query]] if query in expected else [])
 
 
 @pytest.mark.parametrize("final", [False, True])
