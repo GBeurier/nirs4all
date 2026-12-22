@@ -6,6 +6,8 @@ export interface NativeWorkspaceOptions {
   readOnly?: boolean;
   /** Require the catalog to be at this revision before the operation. */
   expectedRevision?: number;
+  /** Read the catalog as it was at this earlier revision. Not with `expectedRevision`. */
+  atRevision?: number;
   /** Require the catalog workspace ID returned by a previous Core receipt. */
   expectedWorkspaceId?: string;
   methodsLibrary?: string;
@@ -54,4 +56,4 @@ export interface NativeWorkspaceExperiment extends Omit<ExperimentResult,
 
 /** Node only. Read one closed experiment without opening its fitted state. */
 export function openWorkspaceExperiment(path: string, runId: string,
-  options?: Pick<NativeWorkspaceOptions, 'cli' | 'expectedRevision' | 'expectedWorkspaceId'>): Promise<NativeWorkspaceExperiment>;
+  options?: Pick<NativeWorkspaceOptions, 'cli' | 'expectedRevision' | 'atRevision' | 'expectedWorkspaceId'>): Promise<NativeWorkspaceExperiment>;

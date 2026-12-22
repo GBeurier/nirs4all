@@ -138,7 +138,8 @@ Two optional fields next to `operation` select a revision:
   `expected_revision`. Core builds before 0.11 do not have it.
 
 The Python `open_workspace` handle reads with `at_revision`, so another
-process can write while you read.
+process can write while you read. In JavaScript, pass `atRevision` to
+`nativeWorkspace` or `openWorkspaceExperiment`.
 
 | Operation | Fields and semantics |
 | --- | --- |

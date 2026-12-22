@@ -76,6 +76,23 @@ test('workspace identity guards snapshot packing after path substitution', {
   }), /workspace_identity_mismatch/);
 });
 
+test('a read can name an earlier revision', { skip: !process.env.NIRS4ALL_CORE_CLI }, async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'native revision-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const path = join(dir, 'project'), write = { readOnly: false };
+  const { revision } = await nativeWorkspace(path, { name: 'create', project_id: 'orchard' }, write);
+  const record = { name: 'append_record', profile: 'study.v1', record_id: 'one', fingerprint: 'score:1', payload_json: '{}' };
+  const appended = await nativeWorkspace(path, record, write);
+  assert.equal((await nativeWorkspace(path, { name: 'list' })).result.records.length, 1);
+  const earlier = await nativeWorkspace(path, { name: 'list' }, { atRevision: revision });
+  assert.equal(earlier.revision, revision);
+  assert.equal(earlier.result.records, undefined);
+  await assert.rejects(nativeWorkspace(path, { name: 'list' }, { expectedRevision: revision }), /revision_conflict/);
+  await assert.rejects(nativeWorkspace(path, { name: 'list' }, { atRevision: revision, expectedRevision: appended.revision }), /revision/);
+  await assert.rejects(nativeWorkspace(path, record, { ...write, atRevision: revision }), /revision/);
+  await assert.rejects(nativeWorkspace(path, { name: 'list' }, { atRevision: -1 }), RangeError);
+});
+
 const fixture = process.env.NIRS4ALL_EXPERIMENT_FIXTURE;
 
 test('public workspace experiment reader uses the exact view without fitted state', {
