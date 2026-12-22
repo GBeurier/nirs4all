@@ -8,7 +8,7 @@ ADDITIVE, OFF-by-default on-disk results for ``run(engine="dag-ml")``: a per-run
   RunResult; the manifest header + capability flags are correct.
 * (b) OFF by default — a plain dag-ml run writes NOTHING, creates no ``./nirs4all_results``, and the
   RunResult is unchanged.
-* (c) the LEGACY workspace is untouched — ``engine="legacy"`` ignores ``results_path`` (no native dir).
+* (c) the retired engine is refused before fitting or writing native results.
 * (d) a SWEEP writes per-variant predictions.
 * (e) MULTI-TARGET round-trips WITH shape (the parquet carries ``*_shape`` so a 2D y recovers its width).
 """
@@ -42,7 +42,6 @@ from nirs4all.pipeline.dagml.native_results import (
     write_native_results,
 )
 from nirs4all.pipeline.dagml.run_backend import run_via_dagml
-from tests import _legacy_oracle
 
 pytestmark = [pytest.mark.parity]
 
@@ -287,25 +286,32 @@ def test_public_run_results_path_writes(monkeypatch: pytest.MonkeyPatch, tmp_pat
 
 
 # ---------------------------------------------------------------------------
-# (c) LEGACY workspace untouched.
+# (c) Retired backend refuses before writing native results.
 # ---------------------------------------------------------------------------
 
 
-def test_legacy_engine_ignores_results_path(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    """engine="legacy" never writes native results, even with results_path set (additive, dag-ml-only)."""
+def test_retired_engine_refuses_before_writing_native_results(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """An explicit retired selector cannot write results or dispatch fitting."""
+    from nirs4all.pipeline.engine import ExecutionProfileError
+
+    def unexpected_fit(*args, **kwargs):
+        pytest.fail("the retired selector dispatched a fit")
+
     monkeypatch.delenv("N4A_NATIVE_RESULTS", raising=False)
+    monkeypatch.setattr(PLSRegression, "fit", unexpected_fit)
     results_root = tmp_path / "results"
-    result = _legacy_oracle.run(
-        [SNV(), KFold(n_splits=_N_SPLITS), {"model": PLSRegression(n_components=5)}],
-        dataset_path("regression"),
-        engine="legacy",
-        results_path=str(results_root),
-        save_artifacts=False,
-        save_charts=False,
-        verbose=0,
-    )
-    assert isinstance(result, RunResult)
-    assert not results_root.exists(), "the legacy path must not write native results"
+    with pytest.raises(ExecutionProfileError, match="engine='legacy' is retired") as exception:
+        nirs4all.run(
+            [SNV(), KFold(n_splits=_N_SPLITS), {"model": PLSRegression(n_components=5)}],
+            dataset_path("regression"),
+            engine="legacy",
+            results_path=str(results_root),
+            save_artifacts=False,
+            save_charts=False,
+            verbose=0,
+        )
+    assert exception.value.code == "legacy_execution_forbidden"
+    assert not results_root.exists(), "the retired path must not write native results"
 
 
 # ---------------------------------------------------------------------------

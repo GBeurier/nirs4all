@@ -121,6 +121,8 @@ def test_run_dagml_supports_full_train_without_splitter(monkeypatch: pytest.Monk
         [{"model": PLSRegression(n_components=2)}],
         dataset_path("regression"),
         engine="dag-ml",
+        save_artifacts=False,
+        save_charts=False,
     )
     assert result is sentinel
     assert len(calls) == 1
