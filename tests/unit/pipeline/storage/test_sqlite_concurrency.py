@@ -58,47 +58,42 @@ class TestSQLiteConcurrency:
         assert errors == [], f"Concurrent reader errors: {errors}"
 
     def test_writer_does_not_block_readers(self, tmp_path: Path) -> None:
-        """A write transaction does not block concurrent reads."""
+        """Read a committed catalog while a writer continues publishing groups."""
+        from concurrent.futures import ThreadPoolExecutor
+
+        from nirs4all_core import native_workspace
+
         workspace = tmp_path / "workspace"
-        store = WorkspaceStore(workspace)
-        _seed_run(store)
-        store.close()
+        with WorkspaceStore(workspace) as writer:
+            initial = _seed_run(writer)
 
-        read_ok = threading.Event()
-        write_done = threading.Event()
-        errors: list[str] = []
+        one_committed = threading.Event()
+        reader_observed = threading.Event()
 
-        def writer() -> None:
+        def write() -> list[str]:
+            with WorkspaceStore(workspace) as writer:
+                ids = [_seed_run(writer, suffix="_w0")]
+                one_committed.set()
+                assert reader_observed.wait(timeout=10)
+                ids.extend(_seed_run(writer, suffix=f"_w{i}") for i in range(1, 10))
+                return ids
+
+        with WorkspaceStore.open_readonly(workspace) as pinned, ThreadPoolExecutor(max_workers=1) as pool:
+            future = pool.submit(write)
             try:
-                s = WorkspaceStore(workspace)
-                for i in range(10):
-                    _seed_run(s, suffix=f"_w{i}")
-                s.close()
-                write_done.set()
-            except Exception as exc:
-                errors.append(f"writer: {exc}")
-                write_done.set()
-
-        def reader() -> None:
-            try:
-                s = WorkspaceStore(workspace)
-                df = s.list_runs()
-                assert len(df) >= 1
-                s.close()
-                read_ok.set()
-            except Exception as exc:
-                errors.append(f"reader: {exc}")
-                read_ok.set()
-
-        wt = threading.Thread(target=writer)
-        rt = threading.Thread(target=reader)
-        wt.start()
-        rt.start()
-        wt.join(timeout=15)
-        rt.join(timeout=15)
-
-        assert errors == [], f"Concurrent read/write errors: {errors}"
-        assert read_ok.is_set(), "Reader should have completed"
+                assert one_committed.wait(timeout=10)
+                # The writer is still active. A one-shot Core catalog read selects one
+                # committed revision. The earlier SDK reader must refuse a mixed revision.
+                view = native_workspace(workspace, "list", read_only=True)
+                assert len(view["result"]["records"]) == 4  # start and completion for two runs
+                with pytest.raises(RuntimeError, match="revision_conflict"):
+                    pinned.list_runs()
+            finally:
+                reader_observed.set()
+            written = future.result(timeout=10)
+        with WorkspaceStore.open_readonly(workspace) as current:
+            assert set(current.list_runs()["run_id"]) == {initial, *written}
+            assert current.list_runs()["status"].to_list() == ["completed"] * 11
 
     def test_successive_runs_same_workspace(self, tmp_path: Path) -> None:
         """Two sequential WorkspaceStore open/close cycles on the same workspace succeed."""

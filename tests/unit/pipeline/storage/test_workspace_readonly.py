@@ -1,14 +1,18 @@
-"""Real workspace readers preserve data and see consistent committed WAL state."""
-
-import sqlite3
+"""Read-only native workspace inspection pins revisions and preserves project files."""
 
 import numpy as np
 import pytest
 from sklearn.linear_model import Ridge
 from sklearn.model_selection import KFold
 
-from nirs4all.pipeline.storage.array_store import ArrayStore
-from nirs4all.pipeline.storage.workspace_store import WorkspaceStore
+from nirs4all.workspace.store import WorkspaceStore
+
+
+def _snapshot(root):
+    return {
+        path.relative_to(root): (path.read_bytes(), path.stat().st_mtime_ns, path.stat().st_ctime_ns)
+        for path in root.rglob("*") if path.is_file()
+    }
 
 
 def test_readonly_store_predictions_arrays_and_wal_snapshot(tmp_path):
@@ -17,55 +21,55 @@ def test_readonly_store_predictions_arrays_and_wal_snapshot(tmp_path):
     X = np.random.default_rng(18).normal(size=(30, 5))
     with nirs4all.run([KFold(3), Ridge()], (X, X[:, 0]), workspace_path=tmp_path, save_charts=False, verbose=0) as run:
         assert run.num_predictions > 0
-    with WorkspaceStore(tmp_path) as writer:
-        with WorkspaceStore.open_readonly(tmp_path) as reader:
-            assert reader.query_predictions().height > 0
-            assert reader.query_chain_summaries().height == 1
-            prediction_id = reader.query_predictions(partition="val")["prediction_id"][0]
-            prediction = reader.get_prediction(prediction_id, load_arrays=True)
-            assert prediction is not None and np.isfinite(prediction["y_pred"]).all()
-            original_count = reader.list_runs().height
-            writer.begin_run("Concurrent", {}, [])
-            assert reader.list_runs().height == original_count
-        with WorkspaceStore.open_readonly(tmp_path) as reader:
-            assert reader.list_runs().height == original_count + 1
-            expected = reader.query_predictions().select("prediction_id", "n_samples")
-    # Inspect the closed sidecars without opening another SQLite WAL reader.
-    before = {p.name: p.read_bytes() for p in tmp_path.glob("store.sqlite*")}
-    arrays = ArrayStore(tmp_path, read_only=True).load_batch(expected["prediction_id"].to_list())
-    assert len(arrays) == expected.height
-    for key, count in expected.iter_rows():
-        assert len(arrays[key]["y_pred"]) == count
-        assert len(arrays[key]["y_true"]) == count
-    np.testing.assert_array_equal(arrays[prediction_id]["y_pred"], prediction["y_pred"])
-    assert {p.name: p.read_bytes() for p in tmp_path.glob("store.sqlite*")} == before
+    with WorkspaceStore(tmp_path) as writer, WorkspaceStore.open_readonly(tmp_path) as reader:
+        assert reader.query_predictions().height > 0
+        assert reader.query_chain_summaries().height == 1
+        prediction_id = reader.query_predictions(partition="val")["prediction_id"][0]
+        prediction = reader.get_prediction(prediction_id, load_arrays=True)
+        assert prediction is not None and np.isfinite(prediction["y_pred"]).all()
+        original = set(reader.list_runs()["run_id"])
+        concurrent = writer.begin_run("Concurrent", {}, [])
+        with pytest.raises(RuntimeError, match="revision_conflict"):
+            reader.list_runs()
+        with pytest.raises(RuntimeError, match="revision_conflict"):
+            reader.get_prediction(prediction_id, load_arrays=True)
+
+    before = _snapshot(tmp_path)
+    assert (tmp_path / "catalog.sqlite").relative_to(tmp_path) in before
+    with WorkspaceStore.open_readonly(tmp_path) as reader:
+        assert set(reader.list_runs()["run_id"]) == original | {concurrent}
+        expected = reader.query_predictions().select("prediction_id", "n_samples")
+        arrays = {record["prediction_id"]: record for record in reader.iter_prediction_records()}
+        assert len(arrays) == expected.height
+        for key, count in expected.iter_rows():
+            assert len(arrays[key]["y_pred"]) == count
+            assert len(arrays[key]["y_true"]) == count
+        for field in ("y_pred", "y_true", "sample_indices"):
+            np.testing.assert_array_equal(arrays[prediction_id][field], prediction[field])
+    assert _snapshot(tmp_path) == before
 
 
-def test_readonly_store_never_initializes_or_reconciles_files(tmp_path, monkeypatch):
-    import nirs4all.pipeline.storage.workspace_store as module
+def test_readonly_store_never_initializes_or_reconciles_files(tmp_path):
+    from nirs4all_core import native_workspace
 
     with WorkspaceStore(tmp_path):
         pass
-    (tmp_path / "artifacts").rmdir()
-    sentinel = tmp_path / "arrays" / "writer.parquet.tmp"
-    sentinel.write_bytes(b"uncommitted arrays")
-    tombstones = tmp_path / "arrays" / "_tombstones.json"
-    tombstones.write_text('{"pending": "2026-09-19"}')
-    monkeypatch.setattr(module, "create_schema", lambda *a: pytest.fail("reader migrated schema"))
-    monkeypatch.setattr(WorkspaceStore, "compact_arrays", lambda *a: pytest.fail("reader reconciled arrays"))
+    sentinel = tmp_path / "writer.tmp"
+    sentinel.write_bytes(b"uncommitted data")
+    assert not (tmp_path / "store.sqlite").exists()
+    assert not (tmp_path / "artifacts").exists()
+    before = _snapshot(tmp_path)
     with WorkspaceStore.open_readonly(tmp_path) as reader:
         assert reader.query_predictions().is_empty()
         with pytest.raises(RuntimeError, match="read-only"):
             reader.begin_run("Forbidden", {}, [])
-        with pytest.raises(RuntimeError, match="read-only"):
-            reader.save_artifact({}, "dict", "model", "joblib")
-        with pytest.raises(RuntimeError, match="read-only"):
-            reader.array_store.save_batch([])
-        with pytest.raises(sqlite3.OperationalError):
-            reader._ensure_open().execute("DELETE FROM runs")
+        with pytest.raises(RuntimeError, match="read_only"):
+            native_workspace(tmp_path, "append_record", read_only=True, profile="note", record_id="forbidden",
+                             fingerprint="proof", payload_json='{"name":"uncommitted"}')
+    assert sentinel.read_bytes() == b"uncommitted data"
+    assert _snapshot(tmp_path) == before
+    assert not (tmp_path / "store.sqlite").exists()
     assert not (tmp_path / "artifacts").exists()
-    assert sentinel.read_bytes() == b"uncommitted arrays"
-    assert tombstones.read_text() == '{"pending": "2026-09-19"}'
 
 
 def test_readonly_missing_workspace_is_not_created(tmp_path):
@@ -86,8 +90,9 @@ def test_readonly_missing_workspace_is_not_created(tmp_path):
 )
 @pytest.mark.parametrize("exists", [False, True])
 def test_public_result_lookup_does_not_initialize_storage(tmp_path, monkeypatch, loader_name, message, exists):
-    import nirs4all
     import nirs4all_core
+
+    import nirs4all
 
     path = tmp_path / "workspace"
     if exists:
