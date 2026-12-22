@@ -60,10 +60,8 @@
   dataset. Instrument-transfer steps then read their reference spectra from the
   dataset, so `n4a-produce` and `n4a-retrain` accept them. The source is read by
   the fit only: predict with the feature source alone.
-- `predictCalibrated` returns its rows in the order of the query in
-  JavaScript, as the native hosts do, with the same fields:
-  `point_prediction`, `dimensions`, `target_names` and `guarantee`. The
-  former `point_predictions` field is removed.
+- `predictCalibrated` in JavaScript also returns the fields of the native
+  hosts: `point_prediction`, `dimensions`, `target_names` and `guarantee`.
 - `runBrowserPortablePipeline` also evaluates classification recipes and
   recipes with a feature branch and merge.
 - Portable training and retraining plans in the browser read parameters by

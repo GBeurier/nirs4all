@@ -153,6 +153,7 @@ pub fn calibrated_prediction_json(
     let mut result =
         crate::methods_robustness::calibrated_points(&package, calibration, point, interval);
     result["replay_outcome_fingerprint"] = json!(replay.outcome_fingerprint);
+    result["point_predictions"] = json!(presentation.point_predictions);
     result["presentation"] = json!(presentation);
     serde_json::to_string(&result).map_err(|e| e.to_string())
 }
