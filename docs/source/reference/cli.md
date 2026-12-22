@@ -105,7 +105,10 @@ Found 3 run(s):
 
 ### `query-best` - Query Best Pipelines
 
-Query the catalog for top-performing pipelines by a specific metric.
+Rank the stored results. The default ranks the chains by the mean of their
+validation fold scores. With `--metric` or `--partition`, the command lists the
+stored predictions by the score that you name. A test score describes a model and
+must not choose it.
 
 **Usage:**
 ```bash
@@ -115,15 +118,20 @@ nirs4all workspace query-best [options]
 **Options:**
 - `--workspace <path>`: Workspace root (default: `workspace`)
 - `--dataset <name>`: Filter by dataset name
-- `--metric <name>`: Metric to sort by (default: `test_score`)
+- `--metric <name>`: Score column: `val_score` (default), `test_score` or `train_score`
+- `--partition <name>`: Partition of the predictions: `val` (default), `test` or `train`
+- `--evaluation-metric <name>`: Keep one stored metric, for example `rmse`
 - `-n <number>`: Number of results (default: 10)
 - `--ascending`: Sort ascending (lower is better)
 
 **Examples:**
 
 ```bash
-# Get top 10 by test_score
+# Get the top 10 chains by validation score
 nirs4all workspace query-best --workspace my_workspace
+
+# List the test predictions by test score
+nirs4all workspace query-best --workspace my_workspace --metric test_score --partition test
 
 # Get top 5 wheat models by validation score
 nirs4all workspace query-best --workspace my_workspace --dataset wheat --metric val_score -n 5

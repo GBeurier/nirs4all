@@ -113,9 +113,21 @@ def test_query_best_selects_by_validation_and_keeps_each_chains_final_score(tmp_
     )
     explicit = cli(workspace, "query-best", "--metric", "val_score", "--partition", "val", "-n", "2")[1]
     assert explicit.index(winner["chain_id"]) < explicit.index(other["chain_id"])
-    for options in (("--metric", "test_score"), ("--metric", "train_score"), ("--partition", "test"), ("--partition", "train")):
-        error = cli(workspace, "query-best", *options, status=1)[1]
-        assert "Chain ranking requires --metric val_score and --partition val" in error
+
+    # A test score orders the list only when the user names it. The other chain is better there.
+    final = {row["chain_id"]: row["final_test_score"] for row in summaries}
+    with WorkspaceStore.open_readonly(workspace) as store:
+        rows = store.query_predictions(partition="test").to_dicts()
+    by_test = cli(workspace, "query-best", "--metric", "test_score", "--partition", "test")[1]
+    assert "Top 10 predictions by test_score" in by_test
+    scores = {row["prediction_id"]: row["test_score"] for row in rows}
+    printed = [key for line in by_test.splitlines() for key in scores if key in line]
+    assert len(printed) == min(10, len(rows)) and [scores[key] for key in printed] == sorted(scores.values())[:10]
+    refits = {row["chain_id"]: row["test_score"] for row in rows if row["fold_id"] == "final"}
+    assert refits == pytest.approx(final, abs=1e-9)
+    assert "Top 3 predictions by train_score" in cli(workspace, "query-best", "--metric", "train_score", "-n", "3")[1]
+    assert "Top 10 predictions by val_score" in cli(workspace, "query-best", "--partition", "train")[1]
+    assert "No predictions found" in cli(workspace, "query-best", "--partition", "test", "--dataset", "absent")[1]
 
 
 def test_native_cli_robustness_saves_at_original_revision(native_project, cli, monkeypatch):

@@ -88,21 +88,22 @@ def workspace_list_runs(args):
 
 
 def workspace_query_best(args):
-    """Rank stored chains on comparable cross-validation evidence."""
+    """Rank stored chains on validation, or the predictions of an explicitly requested train or test score."""
     from nirs4all.workspace.store import WorkspaceStore
 
     workspace_path = Path(args.workspace)
 
     try:
-        if args.metric != "val_score" or args.partition != "val":
-            raise ValueError("Chain ranking requires --metric val_score and --partition val. Use workspace filter for descriptive train or test rows.")
         if args.n < 1:
             raise ValueError("Select a positive result count")
+        if args.metric != "val_score" or args.partition != "val":
+            _query_best_predictions(args, workspace_path)
+            return
         with _workspace_access_errors(workspace_path), WorkspaceStore.open_readonly(workspace_path) as store:
-            ranked = store.query_top_chains(
-                metric=args.evaluation_metric, n=args.n, ascending=args.ascending,
-                dataset_name=args.dataset,
-            )
+            filters = {"metric": args.evaluation_metric, "dataset_name": args.dataset}
+            ranked = store.query_top_chains(n=store.count_chain_summaries(**filters), ascending=args.ascending, **filters)
+        if not ranked.is_empty():
+            ranked = ranked.filter(pl.col("cv_val_score").is_not_null()).head(args.n)
         if ranked.is_empty():
             logger.info("No chains with validation evidence found matching criteria.")
             return
@@ -112,6 +113,28 @@ def workspace_query_best(args):
     except Exception as e:
         logger.error(f"Error ranking chains: {e}")
         sys.exit(1)
+
+
+def _query_best_predictions(args, workspace_path):
+    """List stored predictions by the score column and partition that the user named."""
+    from nirs4all.core.metrics import infer_ascending
+    from nirs4all.workspace.store import WorkspaceStore
+
+    with _workspace_access_errors(workspace_path), WorkspaceStore.open_readonly(workspace_path) as store:
+        candidates = store.query_predictions(dataset_name=args.dataset, partition=args.partition)
+    if args.evaluation_metric and not candidates.is_empty():
+        candidates = candidates.filter(pl.col("metric") == args.evaluation_metric)
+    if candidates.is_empty():
+        logger.info("No predictions found matching criteria.")
+        return
+    metrics = candidates["metric"].unique().to_list()
+    if len(metrics) > 1:
+        raise ValueError("Multiple evaluation metrics found; select one with --evaluation-metric")
+    ascending = infer_ascending(metrics[0]) if args.ascending is None else args.ascending
+    ranked = candidates.sort(args.metric, descending=not ascending, nulls_last=True, maintain_order=True).head(args.n)
+    logger.info(f"Top {args.n} predictions by {args.metric}:")
+    logger.info(f"{'=' * 80}\n")
+    logger.info(ranked.to_pandas().to_string(index=False))
 
 
 def workspace_query_filter(args):
@@ -747,12 +770,12 @@ def add_workspace_commands(subparsers):
     list_runs_parser.set_defaults(func=workspace_list_runs)
 
     # workspace query-best
-    query_best_parser = workspace_subparsers.add_parser("query-best", help="Rank stored chains on cross-validation scores")
+    query_best_parser = workspace_subparsers.add_parser("query-best", help="Rank stored results, by default on cross-validation scores")
     query_best_parser.add_argument("--workspace", type=str, default="workspace", help="Workspace root directory (default: workspace)")
     query_best_parser.add_argument("--dataset", type=str, help="Filter by dataset name")
-    query_best_parser.add_argument("--metric", choices=["test_score", "val_score", "train_score"], default="val_score", help="Ranking requires val_score (the default)")
+    query_best_parser.add_argument("--metric", choices=["test_score", "val_score", "train_score"], default="val_score", help="Score column to sort by (default: val_score)")
     query_best_parser.add_argument("--evaluation-metric", type=str, help="Filter by stored evaluation metric name (e.g. rmse or r2)")
-    query_best_parser.add_argument("--partition", choices=["train", "val", "test"], default="val", help="Ranking requires the val partition (the default)")
+    query_best_parser.add_argument("--partition", choices=["train", "val", "test"], default="val", help="Partition of the stored predictions (default: val)")
     query_best_parser.add_argument("-n", type=int, default=10, help="Number of results (default: 10)")
     direction = query_best_parser.add_mutually_exclusive_group()
     direction.add_argument("--ascending", action="store_const", const=True, default=None, help="Sort ascending (lower is better)")

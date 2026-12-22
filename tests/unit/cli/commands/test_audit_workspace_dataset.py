@@ -116,7 +116,7 @@ def test_query_best_direction_partition_and_mixed_metric_selection(workspace, mo
         messages = _messages(log)
         assert messages.index(order[0]) < messages.index(order[1])
     for options, message in (
-        (("--partition", "test"), "Chain ranking requires --metric val_score and --partition val"),
+        (("--partition", "test"), "Multiple evaluation metrics found; select one with --evaluation-metric"),
         ((), "Chain ranking requires one comparable validation metric"),
     ):
         log.reset_mock()
