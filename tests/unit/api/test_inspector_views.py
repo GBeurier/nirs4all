@@ -20,81 +20,10 @@ from sklearn.model_selection import KFold, StratifiedKFold
 import nirs4all
 from nirs4all.api.inspector_views import read_inspector_view
 from nirs4all.data import Predictions, SpectroDataset
-from nirs4all.pipeline.storage import WorkspaceStore
 from nirs4all.pipeline.storage.prediction_export import export_prediction_arrays
 
 
-@pytest.fixture
-def populated(tmp_path):
-    path = tmp_path / "workspace"
-    with WorkspaceStore(path) as store:
-        run = store.begin_run("Inspector", config={}, datasets=[{"name": "Coffee labels"}])
-        pipeline = store.begin_pipeline(
-            run_id=run, name="RF", expanded_config=[{"class": "sklearn.ensemble.RandomForestClassifier", "params": {"n_estimators": 5}}], generator_choices=[], dataset_name="Coffee labels", dataset_hash="hash"
-        )
-        chain = store.save_chain(
-            pipeline_id=pipeline,
-            steps=[{"step_idx": 0, "operator_class": "sklearn.ensemble.RandomForestClassifier", "params": {"n_estimators": 5}, "artifact_id": None, "stateless": False}],
-            model_step_idx=0,
-            model_class="RandomForestClassifier",
-            preprocessings="SNV",
-            fold_strategy="per_fold",
-            fold_artifacts={},
-            shared_artifacts={},
-            dataset_name="Coffee labels",
-        )
-        prediction_ids = []
-        for index, partition in enumerate(("val", "val", "test")):
-            prediction = store.save_prediction(
-                pipeline_id=pipeline,
-                chain_id=chain,
-                dataset_name="Coffee labels",
-                model_name="RF",
-                model_class="RandomForestClassifier",
-                fold_id=f"fold_{index}",
-                partition=partition,
-                val_score=0.8 + index * 0.05,
-                test_score=0.85,
-                train_score=0.9,
-                metric="balanced_accuracy",
-                task_type="multiclass_classification",
-                n_samples=3,
-                n_features=2,
-                scores={partition: {"balanced_accuracy": 0.8}},
-                best_params={"n_estimators": 5},
-                branch_id=None,
-                branch_name=None,
-                exclusion_count=0,
-                exclusion_rate=0,
-            )
-            prediction_ids.append(prediction)
-            store.array_store.save_batch(
-                [
-                    {
-                        "prediction_id": prediction,
-                        "dataset_name": "Coffee labels",
-                        "model_name": "RF",
-                        "fold_id": f"fold_{index}",
-                        "partition": partition,
-                        "metric": "balanced_accuracy",
-                        "val_score": 0.8,
-                        "task_type": "multiclass_classification",
-                        "y_true": np.array(["A", "B", "A"]),
-                        "y_pred": np.array(["A", "A", "A"]),
-                        "sample_indices": np.arange(3),
-                    }
-                ]
-            )
-        store.update_chain_summary(chain)
-        store.complete_pipeline(pipeline, best_val=0.8, best_test=0.85, metric="balanced_accuracy", duration_ms=5)
-        store.complete_run(run, summary={"total_pipelines": 1})
-    return path, pipeline, chain, prediction_ids
-
-
-@pytest.fixture(scope="module")
-def native_classifier(tmp_path_factory):
-    path = tmp_path_factory.mktemp("inspector") / "workspace"
-    native_workspace(path, "create", project_id="inspector-coffee")
+def _train_classifier(path, seed):
     x = np.random.default_rng(42).normal(size=(27, 8)).astype(np.float32)
     y = np.where(x[:, 0] > x[:, 1], "A", "B")
     y[-3:] = ["A", "B", "A"]
@@ -105,19 +34,28 @@ def native_classifier(tmp_path_factory):
     dataset.add_targets(y)
     splitter = StratifiedKFold(2)
     with nirs4all.run(
-        [SNV(), splitter, RandomForestClassifier(n_estimators=5, random_state=21)],
+        [SNV(), splitter, RandomForestClassifier(n_estimators=5, random_state=seed)],
         dataset, engine="dag-ml", workspace_path=path, save_artifacts=False,
         save_charts=False, verbose=0,
     ) as result:
         public = result.predictions.to_dicts()
+    return public, x, y, splitter
+
+
+@pytest.fixture(scope="module")
+def native_classifier(tmp_path_factory):
+    path = tmp_path_factory.mktemp("inspector") / "workspace"
+    native_workspace(path, "create", project_id="inspector-coffee")
+    seed = 21
+    public, x, y, splitter = _train_classifier(path, seed)
     (chain,) = {row["chain_id"] for row in public}
     (pipeline,) = {row["pipeline_uid"] for row in public}
     normalized = (x - x.mean(axis=1, keepdims=True)) / x.std(axis=1, keepdims=True)
     validation_scores = []
     for train, validation in splitter.split(x[:-3], y[:-3]):
-        fitted = RandomForestClassifier(n_estimators=5, random_state=21).fit(normalized[train], y[train])
+        fitted = RandomForestClassifier(n_estimators=5, random_state=seed).fit(normalized[train], y[train])
         validation_scores.append(balanced_accuracy_score(y[validation], fitted.predict(normalized[validation])))
-    refit = RandomForestClassifier(n_estimators=5, random_state=21).fit(normalized[:-3], y[:-3])
+    refit = RandomForestClassifier(n_estimators=5, random_state=seed).fit(normalized[:-3], y[:-3])
     return path, pipeline, chain, public, y[-3:], refit.predict(normalized[-3:]), validation_scores
 
 
@@ -257,15 +195,58 @@ def test_export_missing_dataset_is_explicit(native_classifier):
 
 
 
-def test_export_omits_removed_metadata_arrays(populated):
-    path, _, _, ids = populated
-    with WorkspaceStore(path) as store:
-        with store._conn as connection:
-            connection.execute("DELETE FROM predictions WHERE prediction_id = ?", [ids[0]])
-    exported = export_prediction_arrays(str(path), {"format": "parquet", "dataset_names": ["Coffee labels"]})
-    frame = pl.read_parquet(io.BytesIO(base64.b64decode(exported["content_base64"])))
-    assert ids[0] not in frame["prediction_id"].to_list()
-    assert frame.height == 2
+def test_export_omits_removed_metadata_arrays(tmp_path):
+    """Core removes the live experiment reference without deleting its stored objects."""
+    path = tmp_path / "workspace"
+    native_workspace(path, "create", project_id="inspector-removal")
+    removed_rows, *_ = _train_classifier(path, 21)
+    kept_rows, x, y, _ = _train_classifier(path, 38)
+    removed_ids = {row["id"] for row in removed_rows}
+    kept_ids = {row["id"] for row in kept_rows}
+    assert removed_ids and kept_ids and not removed_ids & kept_ids
+    (removed_run,) = {row["result_metadata"]["workspace_run"]["run_id"] for row in removed_rows}
+    (kept_run,) = {row["result_metadata"]["workspace_run"]["run_id"] for row in kept_rows}
+    assert removed_run != kept_run
+    catalog = native_workspace(path, "list", read_only=True)
+    by_run = {entry["run_id"]: entry for entry in catalog["result"]["runs"]}
+    assert set(by_run) == {removed_run, kept_run}
+    exclusively_removed = (
+        {member["sha256"] for member in by_run[removed_run]["members"].values()}
+        - {member["sha256"] for member in by_run[kept_run]["members"].values()}
+    )
+    assert exclusively_removed
+    stored = {digest: (path / "objects" / digest).read_bytes() for digest in exclusively_removed}
+
+    def export():
+        result = export_prediction_arrays(str(path), {"format": "parquet", "dataset_names": ["Coffee labels"]})
+        payload = base64.b64decode(result["content_base64"])
+        return pl.read_parquet(io.BytesIO(payload)).sort("prediction_id"), payload
+
+    before, _ = export()
+    assert set(before["prediction_id"]) == removed_ids | kept_ids
+    assert before.height == len(removed_ids) + len(kept_ids)
+    removal = native_workspace(
+        path, "remove_run", run_id=removed_run, workspace_id=catalog["workspace_id"],
+        expected_workspace_id=catalog["workspace_id"], expected_revision=catalog["revision"],
+    )
+    assert removal["result"]["sha256"] == by_run[removed_run]["sha256"]
+    assert removal["revision"] == catalog["revision"] + 1
+    assert {digest: (path / "objects" / digest).read_bytes() for digest in exclusively_removed} == stored
+
+    after, payload = export()
+    assert set(after["prediction_id"]) == kept_ids
+    assert after.height == len(kept_ids)
+    assert after.equals(before.filter(pl.col("prediction_id").is_in(sorted(kept_ids))))
+    (final,) = [row for row in kept_rows if row["partition"] == "test" and row["fold_id"] == "final"]
+    member = tmp_path / "survivor.parquet"
+    member.write_bytes(payload)
+    with Predictions.from_parquet(member) as loaded:
+        observed = {row["id"]: row for row in loaded.to_dicts()}[final["id"]]
+    normalized = (x - x.mean(axis=1, keepdims=True)) / x.std(axis=1, keepdims=True)
+    oracle = RandomForestClassifier(n_estimators=5, random_state=38).fit(normalized[:-3], y[:-3])
+    np.testing.assert_array_equal(np.ravel(Predictions.classification_labels(observed, "y_true")), y[-3:])
+    np.testing.assert_array_equal(np.ravel(Predictions.classification_labels(observed, "y_pred")), oracle.predict(normalized[-3:]))
+    assert observed["metadata"]["physical_sample_id"] == final["metadata"]["physical_sample_id"]
 
 
 def test_structured_score_reference_selects_partition(tmp_path):

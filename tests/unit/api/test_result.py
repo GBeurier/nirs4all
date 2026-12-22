@@ -11,12 +11,15 @@ from unittest.mock import MagicMock, Mock, patch
 import joblib
 import numpy as np
 import pytest
+from nirs4all_core import native_workspace
+from sklearn.linear_model import Ridge
+from sklearn.model_selection import KFold
 
 import nirs4all
 from nirs4all.api.result import ExplainResult, PredictResult, RunResult
 from nirs4all.data.predictions import Predictions
+from nirs4all.pipeline.dagml.rt import RtError
 from nirs4all.pipeline.dagml.tuning_contracts import TrialResult, TuningResult, parse_tuning_spec
-from nirs4all.pipeline.storage.workspace_store import WorkspaceStore
 
 # =============================================================================
 # Fixtures
@@ -293,13 +296,38 @@ class TestRunResult:
         assert run_result.get_models() == ["PLSRegression", "RandomForest"]
 
     @pytest.mark.parametrize("source", [None, {"id": "specific_model"}])
-    def test_export(self, run_result, mock_predictions, tmp_path, source):
-        """Forward the selected or explicit source to the workspace generator."""
-        mock_predictions.top.return_value = [{"id": "best"}]
-        output = tmp_path / "model.n4a"
-        with patch("nirs4all.pipeline.bundle.BundleGenerator.export", return_value=output) as export:
-            assert run_result.export(output, source=source) == output
-        export.assert_called_once_with(source=source or {"id": "best"}, output_path=output, format="n4a")
+    def test_export(self, tmp_path, source):
+        """Export the retained selected chain and replay ordered held-out rows."""
+        project = tmp_path / "workspace"
+        x = np.random.default_rng(42).normal(size=(30, 4)).astype(np.float32)
+        y = (2 * x[:, 0] + np.sin(x[:, 1])).astype(np.float32)
+        with nirs4all.run(
+            [KFold(3), Ridge(alpha=2)], (x, y, {"train": 24}), workspace_path=project, engine="dag-ml",
+            save_artifacts=True, save_charts=False, verbose=0,
+        ) as result:
+            selected = result.final
+            chain = selected["chain_id"]
+            catalog = native_workspace(project, "list", read_only=True)
+            (entry,) = [row for row in catalog["result"]["runs"] if row["run_id"] == chain]
+            retained = project / "objects" / entry["members"]["host_state"]["sha256"]
+            output = tmp_path / "model.n4a"
+            with patch("joblib.load", side_effect=AssertionError("archive copy hydrated fitted state")):
+                if source is not None:
+                    with pytest.raises(NotImplementedError, match="source= for independent outputs"):
+                        result.export(output, source=source)
+                    assert not output.exists()
+                selectors = {} if source is None else {"chain_id": chain}
+                assert result.export(output, **selectors) == output
+            assert output.read_bytes() == retained.read_bytes()
+        assert native_workspace(project, "list", read_only=True) == catalog
+        order = np.array([4, 0, 5, 1, 3, 2])
+        ids = ["scan.10", "scan.2", "scan.1", "scan.8", "scan.40", "scan.11"]
+        expected = Ridge(alpha=2).fit(x[:24], y[:24]).predict(x[24:][order])
+        with patch.object(Ridge, "fit", side_effect=AssertionError("archive replay refitted the model")):
+            replay = nirs4all.predict(output, {"X": x[24:][order], "sample_ids": ids}, verbose=0)
+        assert replay.sample_ids == ids
+        np.testing.assert_array_equal(replay.y_pred, selected["y_pred"][order])
+        np.testing.assert_allclose(replay.y_pred, expected, rtol=0, atol=1e-6)
 
     def test_export_no_workspace(self, mock_predictions):
         """Test export() raises when no workspace path available."""
@@ -313,18 +341,25 @@ class TestRunResult:
         with pytest.raises(ValueError, match="No predictions available"):
             run_result.export("output/model.n4a")
 
-    def test_export_model(self, run_result, mock_predictions, tmp_path):
-        """Resolve the selected model and serialize the chosen fold."""
-        mock_predictions.top.return_value = [{"id": "best"}]
-        provider = Mock()
-        provider.get_artifacts_for_step.return_value = [("model:0", {"fold": 0}), ("model:1", {"fold": 1})]
-        resolved = SimpleNamespace(model_step_index=2, artifact_provider=provider)
+    def test_export_model(self, tmp_path):
+        """Export only the captured REFIT and refuse a fold selector."""
+        x = np.random.default_rng(68).normal(size=(30, 4)).astype(np.float32)
+        y = (x[:, 0] - x[:, 2] ** 2).astype(np.float32)
+        expected = Ridge(alpha=2).fit(x[:24], y[:24]).predict(x[24:])
         output = tmp_path / "model.joblib"
-        with patch("nirs4all.pipeline.resolver.PredictionResolver.resolve", return_value=resolved) as resolve:
-            assert run_result.export_model(output, fold=1) == output
-        resolve.assert_called_once_with({"id": "best"}, verbose=0)
-        provider.get_artifacts_for_step.assert_called_once_with(2)
-        assert joblib.load(output) == {"fold": 1}
+        with nirs4all.run(
+            [KFold(3), Ridge(alpha=2)], (x, y, {"train": 24}), engine="dag-ml",
+            workspace_path=tmp_path / "workspace", results_path=tmp_path / "native-results",
+            save_artifacts=True, save_charts=False, verbose=0,
+        ) as result, patch.object(Ridge, "fit", side_effect=AssertionError("export refitted Ridge")):
+            with pytest.raises(RtError, match="fold selector"):
+                result.export_model(output, fold=1)
+            assert not output.exists()
+            assert result.export_model(output) == output
+            restored = joblib.load(output)
+            predictions = restored.predict(x[24:])
+            np.testing.assert_array_equal(predictions, result.final["y_pred"])
+            np.testing.assert_allclose(predictions, expected, rtol=0, atol=1e-6)
 
     def test_summary(self, run_result, mock_predictions):
         """Test summary() returns formatted string."""
@@ -1105,68 +1140,34 @@ class TestResultIntegration:
         assert "TestModel" in str(result)
 
     def test_load_workspace_predict_result_converts_stored_prediction(self, tmp_path):
-        """Public helper loads a workspace prediction as native PredictResult."""
+        """Read a committed result, preserving ordered rows and provenance."""
         workspace = tmp_path / "workspace"
-        store = WorkspaceStore(workspace)
-        try:
-            run_id = store.begin_run("run", config={"metric": "rmse"}, datasets=[{"name": "wheat"}])
-            pipeline_id = store.begin_pipeline(
-                run_id=run_id,
-                name="pls",
-                expanded_config=[{"model": "PLSRegression"}],
-                generator_choices=[],
-                dataset_name="wheat",
-                dataset_hash="sha256:wheat",
-            )
-            chain_id = store.save_chain(
-                pipeline_id=pipeline_id,
-                steps=[{"step_idx": 0, "operator_class": "PLSRegression", "params": {}, "artifact_id": None, "stateless": False}],
-                model_step_idx=0,
-                model_class="sklearn.cross_decomposition.PLSRegression",
-                preprocessings='["SNV"]',
-                fold_strategy="final",
-                fold_artifacts={},
-                shared_artifacts={},
-            )
-            predictions = Predictions(store=store)
-            prediction_id = predictions.add_prediction(
-                dataset_name="wheat",
-                model_name="PLSRegression",
-                model_classname="sklearn.cross_decomposition.PLSRegression",
-                fold_id="final",
-                partition="test",
-                sample_indices=np.asarray([0, 1], dtype=np.int64),
-                metadata={"tuning_calibration_source": {"source": "tuning.winner"}},
-                y_true=np.asarray([1.0, 2.0], dtype=float),
-                y_pred=np.asarray([1.1, 1.9], dtype=float),
-                test_score=0.1,
-                metric="rmse",
-                task_type="regression",
-                n_samples=2,
-                n_features=100,
-                preprocessings='["SNV"]',
-                scores={"test": {"rmse": 0.1}},
-                best_params={"n_components": 4},
-            )
-            predictions.flush(pipeline_id=pipeline_id, chain_id=chain_id)
-        finally:
-            store.close()
-
-        result = nirs4all.load_workspace_predict_result(workspace, prediction_id)
-        results = nirs4all.load_workspace_predict_results(workspace)
-
-        assert isinstance(result, PredictResult)
-        np.testing.assert_allclose(result.y_pred, [1.1, 1.9])
-        np.testing.assert_array_equal(result.sample_indices, [0, 1])
-        assert result.model_name == "PLSRegression"
-        assert result.preprocessing_steps == ["SNV"]
-        assert result.tuning_calibration_source == {"source": "tuning.winner"}
-        assert len(results) == 1
-        assert all(isinstance(item, PredictResult) for item in results)
-        np.testing.assert_allclose(results[0].y_pred, [1.1, 1.9])
-
-        with pytest.raises(KeyError, match="workspace prediction not found"):
-            nirs4all.load_workspace_predict_result(workspace, "missing-prediction")
+        original = PredictResult(
+            y_pred=np.asarray([1.1, 1.9]), sample_indices=np.asarray([0, 1], dtype=np.int64),
+            sample_ids=["lot.2", "lot.1"], model_name="PLSRegression", preprocessing_steps=["SNV"],
+        )
+        prediction_id = nirs4all.save_workspace_predict_result(
+            workspace, original, dataset_name="wheat", model_classname="sklearn.cross_decomposition.PLSRegression",
+            metric="rmse", result_metadata={"tuning_calibration_source": {"source": "tuning.winner"}},
+        )
+        before = native_workspace(workspace, "list", read_only=True)
+        with patch("joblib.load", side_effect=AssertionError("prediction evidence hydrated fitted state")):
+            single = nirs4all.load_workspace_predict_result(workspace, prediction_id)
+            results = nirs4all.load_workspace_predict_results(workspace, dataset_name="wheat")
+            assert isinstance(single, PredictResult)
+            assert len(results) == 1
+            for result in [single, *results]:
+                assert isinstance(result, PredictResult)
+                np.testing.assert_array_equal(result.y_pred, [1.1, 1.9])
+                np.testing.assert_array_equal(result.sample_indices, [0, 1])
+                assert result.sample_ids == ["lot.2", "lot.1"]
+                assert result.model_name == "PLSRegression"
+                assert result.preprocessing_steps == ["SNV"]
+                assert result.tuning_calibration_source == {"source": "tuning.winner"}
+                assert result.metadata["native_prediction"]["dataset_name"] == "wheat"
+            with pytest.raises(KeyError, match="workspace prediction not found"):
+                nirs4all.load_workspace_predict_result(workspace, "missing-prediction")
+        assert native_workspace(workspace, "list", read_only=True) == before
 
     def test_save_workspace_predict_result_publishes_executable_evidence(self, tmp_path):
         """Public helper saves PredictResult rows with spectral/OOD evidence."""
