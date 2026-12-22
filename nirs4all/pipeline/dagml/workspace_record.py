@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
@@ -143,6 +144,8 @@ def describe_run(
         "execution_profile", "evaluation", "execution_lane", "refit_enabled", "fold_file_holdout", "output_role", "validation_source", "refit_scope",
         "relation_replay_manifest", "relation_materialization_manifest", "retrain_lineage", "tuning_profile", "target_missing",
     ) if key in metadata}
+    score = result.cv_best_score
+    provenance["cv_best_score"] = score if math.isfinite(score) else None
     if tuning is not None:
         provenance["tuning"] = tuning.to_dict()
     extra: dict[str, Any] = {}

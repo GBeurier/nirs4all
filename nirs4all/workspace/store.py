@@ -87,6 +87,23 @@ def _matches(value: Any, requested: Any) -> bool:
     return requested is None or value == requested
 
 
+def _only(value: Any) -> list[Any]:
+    """Filter on one exact ID, where ``%`` is a character and ``None`` matches nothing."""
+    return [] if value is None else [value]
+
+
+def _with_aggregates(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """List the ``_agg`` row of each measurement after it, as a prediction with its own ID."""
+    rows = []
+    for item in items:
+        rows.append(item)
+        if "aggregate_view" in item:
+            view = item["aggregate_view"]
+            rows.append({**item, "prediction_id": view["id"], "created_at": view["created_at"], "fold_id": f"{item['fold_id']}_agg",
+                         "aggregate_of": item})
+    return rows
+
+
 def _frame(rows: list[dict[str, Any]]) -> pl.DataFrame:
     return pl.DataFrame(rows, infer_schema_length=None)
 
@@ -95,11 +112,40 @@ def _prediction_frame(rows: list[dict[str, Any]]) -> pl.DataFrame:
     return _frame([{**row, "created_at": datetime.fromisoformat(row["created_at"])} for row in rows])
 
 
+def _aggregate_fields(row: dict[str, Any], view: dict[str, Any]) -> dict[str, Any]:
+    """Return the fields of an ``_agg`` row that differ from those of its measurement."""
+    role = row["partition"]
+    return {"prediction_id": view["id"], "created_at": view["created_at"], "fold_id": f"{row['fold_id']}_agg", "n_samples": view["n_samples"],
+            "scores": _json(view["scores"]), f"{role}_score": view["scores"][role].get(row["metric"])}
+
+
+def _aggregate_record(row: dict[str, Any], view: dict[str, Any], dataset: dict[str, Any], *, load_arrays: bool) -> dict[str, Any]:
+    """Turn the record of a measurement into its ``_agg`` record, with one point for each sample of the aggregate column."""
+    from nirs4all.data.predictions import Predictions
+    from nirs4all.pipeline.dagml.run_paths import _add_explicit_aggregate_twin
+
+    scores, best_params = json.loads(row["scores"]), json.loads(row["best_params"]) if row["best_params"] else row["best_params"]
+    twin = Predictions()
+    source = {**row, "id": row["prediction_id"], "scores": scores, "best_params": best_params, "metadata": row.get("sample_metadata") or {}}
+    _add_explicit_aggregate_twin(twin, source, dataset["aggregate"], dataset["aggregate_method"] or "mean", dataset["aggregate_exclude_outliers"])
+    derived = twin._buffer[-1]
+    record = {**row, **_aggregate_fields(row, view), "scores": view["scores"], "best_params": best_params, "result_metadata": derived["result_metadata"]}
+    if load_arrays:
+        record.update({name: derived[name] if np.size(derived[name]) else None for name in ("y_true", "y_pred", "y_proba")})
+        record.update(sample_indices=None, sample_metadata={}, sample_ids=None, weights=None)
+    return record
+
+
+def _slice(rows: list[dict[str, Any]], limit: int | None, offset: int) -> list[dict[str, Any]]:
+    """Take one page. A negative limit gives every row, as in SQL."""
+    if offset < 0:
+        raise ValueError("Page offset must be non-negative")
+    return rows[offset:None if limit is None or limit < 0 else offset + limit]
+
+
 def _page(rows: list[dict[str, Any]], limit: int | None, offset: int) -> list[dict[str, Any]]:
-    if offset < 0 or (limit is not None and limit < 0):
-        raise ValueError("Page offset and limit must be non-negative")
     rows.sort(key=lambda r: (r["created_at"] is not None, r["created_at"]), reverse=True)
-    return rows[offset:None if limit is None else offset + limit]
+    return _slice(rows, limit, offset)
 
 
 def _require_run_id(run_id: Any) -> None:
@@ -369,7 +415,7 @@ class WorkspaceStore:
 
     def _row_count(self, run_id: str) -> int:
         """Count a run and its pipelines, chains and predictions."""
-        chains = [chain for _, _, chain in self._chains(run_id=run_id)]
+        chains = [chain for _, _, chain in self._chains(run_id=_only(run_id))]
         return 1 + len({chain["pipeline_id"] for chain in chains}) + len(chains) + sum(len(chain["predictions"]) for chain in chains)
 
     def _groups(self) -> dict[str, dict[str, Any]]:
@@ -433,7 +479,10 @@ class WorkspaceStore:
             if entry is None:
                 # Core retains the link as a historical receipt on removal.
                 continue
-            history[run_id] = (entry, json.loads(record["payload_json"]))
+            run = json.loads(record["payload_json"])
+            for chain in run["chains"]:
+                chain["predictions"] = _with_aggregates(chain["predictions"])
+            history[run_id] = (entry, run)
         if any(record["profile"] == _INCOMPLETE for record in catalog.get("records", [])):
             for record in self._project.records(_INCOMPLETE):
                 error = json.loads(record["payload_json"])["error"]
@@ -455,6 +504,7 @@ class WorkspaceStore:
         summary = {
             "execution_engine": run["config"]["engine"], "num_predictions": len(rows),
             "native_score_set_available": True, **run["provenance"],
+            "evaluation": {run["dataset"]["name"]: run["provenance"]["evaluation"]} if "evaluation" in run["provenance"] else {},
         }
         return {
             "run_id": entry["run_id"], "name": run["name"], "project_id": run.get("project"),
@@ -547,7 +597,7 @@ class WorkspaceStore:
 
     def _log_summary(self, run_id: str) -> list[dict[str, Any]]:
         rows = []
-        for entry, run, chain in self._chains(run_id=run_id):
+        for entry, run, chain in self._chains(run_id=_only(run_id)):
             pipeline = self._pipeline(entry, run, chain)
             logs = chain.get("logs", [])
             rows.append((pipeline["created_at"], pipeline["pipeline_id"], {
@@ -702,8 +752,8 @@ class WorkspaceStore:
         from nirs4all.core.metrics import ranking_ascending
         from nirs4all.pipeline.storage.target_domain_summary import TargetDomainComparisonError, validate_comparison
 
-        if offset < 0 or n < 0:
-            raise ValueError("Page offset and limit must be non-negative")
+        if offset < 0:
+            raise ValueError("Page offset must be non-negative")
         if ascending is not None and type(ascending) is not bool:
             raise ValueError("Chain ranking requires a boolean sort direction")
         if not rows:
@@ -733,7 +783,7 @@ class WorkspaceStore:
             missing = score is None or not np.isfinite(score)
             return missing, 0.0 if missing else sign * score, row["chain_id"]
 
-        return sorted(rows, key=order)[offset:offset + n]
+        return _slice(sorted(rows, key=order), n, offset)
 
     def _scoped(self, summaries: list[dict[str, Any]], score_scope: str) -> list[dict[str, Any]]:
         """Describe the stored rows of each output: fold models (``cv``), final model (``final``) or both (``all``).
@@ -875,7 +925,8 @@ class WorkspaceStore:
         times = [datetime.fromisoformat(row["created_at"]) for row in chain["predictions"]]
         started, completed = min(times), max(times)
         return {
-            "pipeline_id": chain["pipeline_id"], "run_id": run.get("parent_run_id") or entry["run_id"], "name": chain["config_name"],
+            "pipeline_id": chain["pipeline_id"], "run_id": run.get("parent_run_id") or entry["run_id"],
+            "name": chain["config_name"] or run["name"],
             "dataset_name": run["dataset"]["name"], "dataset_hash": run["dataset"]["hash"],
             "status": "completed", "engine": run["config"]["engine"], "metric": summary["metric"],
             "best_val": summary["selection_val_score"], "best_test": summary["final_test_score"],
@@ -886,27 +937,27 @@ class WorkspaceStore:
 
     def get_pipeline(self, pipeline_id: str) -> dict[str, Any] | None:
         """Look up one recorded output configuration."""
-        for entry, run, chain in self._chains(pipeline_id=pipeline_id):
+        for entry, run, chain in self._chains(pipeline_id=_only(pipeline_id)):
             return deepcopy(self._pipeline(entry, run, chain))
         return None
 
     def get_pipeline_log(self, pipeline_id: str) -> pl.DataFrame:
         """Return recorded events only. Publication does not imply a training log. An unknown pipeline has no events."""
-        for _, _, chain in self._chains(pipeline_id=pipeline_id):
+        for _, _, chain in self._chains(pipeline_id=_only(pipeline_id)):
             return _frame(chain.get("logs", []))
         return pl.DataFrame()
 
     def list_pipelines(self, run_id: str | None = None, dataset_name: str | None = None) -> pl.DataFrame:
         """List newest SDK configurations first, breaking ties by ascending pipeline ID. The filters are exact values."""
         rows = []
-        for entry, run, chain in self._chains(run_id=run_id):
+        for entry, run, chain in self._chains(run_id=None if run_id is None else _only(run_id)):
             if dataset_name not in (None, run["dataset"]["name"]):
                 continue
             row = self._pipeline(entry, run, chain)
             rows.append({**row, **{key: _json(row[key]) for key in ("original_template", "expanded_config", "generator_choices")}})
         return _frame(rows).sort(["created_at", "pipeline_id"], descending=[True, False]) if rows else pl.DataFrame()
 
-    def _chain_rows(self, pipeline_id: str | None = None) -> list[dict[str, Any]]:
+    def _chain_rows(self, pipeline_id: _Filter = None) -> list[dict[str, Any]]:
         """List the chain summaries with the steps and files of each chain, as JSON text."""
         fields = ("steps", "fold_artifacts", "shared_artifacts", "best_params", "relation_replay_manifest")
         rows = (self._chain(*item) for item in self._chains(pipeline_id=pipeline_id))
@@ -914,11 +965,11 @@ class WorkspaceStore:
 
     def get_chains_for_pipeline(self, pipeline_id: str) -> pl.DataFrame:
         """Return measured output chains for a pipeline."""
-        return _frame(self._chain_rows(pipeline_id))
+        return _frame(self._chain_rows(_only(pipeline_id)))
 
     def get_chain(self, chain_id: str) -> dict[str, Any] | None:
         """Return the binding to the retained terminal only for its actual chain."""
-        return next((self._chain(*item) for item in self._chains(chain_id=chain_id)), None)
+        return next((self._chain(*item) for item in self._chains(chain_id=_only(chain_id))), None)
 
     def _chain(self, entry: dict[str, Any], run: dict[str, Any], chain: dict[str, Any]) -> dict[str, Any]:
         summary = self._summary(entry, run, chain)
@@ -1193,13 +1244,15 @@ class WorkspaceStore:
         }
 
     def _predictions(
-        self, *, run_id: str | None = None, pipeline_id: str | None = None, chain_id: _Filter = None,
-        dataset_name: str | None = None, partition: str | None = None, fold_id: str | None = None,
-        prediction_id: str | None = None, load_arrays: bool = False, presentation: bool = False, measurements_only: bool = False,
+        self, *, run_id: _Filter = None, pipeline_id: str | None = None, chain_id: _Filter = None,
+        dataset_name: _Filter = None, partition: _Filter = None, fold_id: str | int | None = None,
+        prediction_id: _Filter = None, load_arrays: bool = False, presentation: bool = False, measurements_only: bool = False,
         include_display_aliases: bool = True,
     ) -> Iterator[dict[str, Any]]:
         from nirs4all.pipeline.dagml.native_results import _restore_array
 
+        if isinstance(fold_id, (int, np.integer)):
+            fold_id = str(fold_id)
         current = None
         for entry, run, chain in self._chains(run_id=run_id, pipeline_id=pipeline_id, chain_id=chain_id, dataset_name=dataset_name):
             for item in chain["predictions"]:
@@ -1209,6 +1262,9 @@ class WorkspaceStore:
                 role = item["partition"]
                 native_role = item["native_partition"]
                 if measurements_only and native_role == "prediction":
+                    continue
+                base = item.get("aggregate_of")
+                if base is not None and (measurements_only or not include_display_aliases):
                     continue
                 if not include_display_aliases and (role != native_role or "branch_view_of" in item):
                     continue
@@ -1220,7 +1276,7 @@ class WorkspaceStore:
                     measured = next(row for (output, _, _), row in blocks.items() if output == _output(chain))
                     block = self._unscored_block(entry, run, chain, item, measured)
                 else:
-                    block = blocks[_output(chain), native_role, item["fold_id"]]
+                    block = blocks[_output(chain), native_role, (base or item)["fold_id"]]
                 if role != native_role and (role, native_role, block["refit_context"]) != ("val", "test", "full_train"):
                     raise ValueError("Invalid presentation alias for native prediction")
                 scores = block["scores"]
@@ -1249,6 +1305,13 @@ class WorkspaceStore:
                     **{k: block.get(k) for k in ("model_name", "config_name", "variant_id", "task_type", "metric", "test_score",
                                                "train_score", "refit_context", "fold_id")},
                 }
+                for key in ("branch_name", "refit_context"):
+                    row[key] = row[key] or None
+                if base is not None and presentation:
+                    # The reader computes the arrays of the aggregated row from this measurement.
+                    row.update(prediction_id=base["prediction_id"], created_at=base["created_at"], aggregate_view=(item["aggregate_view"], run["dataset"]))
+                elif base is not None:
+                    row.update(_aggregate_fields(row, item["aggregate_view"]))
                 if presentation:
                     projection = {
                         **item["projection"], "variant_id": block["variant_id"], "config_name": chain["config_name"],
@@ -1284,8 +1347,6 @@ class WorkspaceStore:
                         row["result_metadata"]["target_missing_prediction"] = origin
                     if alias:
                         row["result_metadata"]["evaluation"] = run["provenance"].get("evaluation")
-                    if "aggregate_view" in item:
-                        row["aggregate_view"] = item["aggregate_view"], run["dataset"]
                 if load_arrays:
                     row.update({name: _restore_array(block[name], block[name + "_shape"]) for name in ("y_true", "y_pred", "y_proba")})
                     row.update(sample_indices=np.asarray(block["sample_indices"]), sample_metadata={"physical_sample_id": block["sample_ids"]},
@@ -1298,14 +1359,14 @@ class WorkspaceStore:
                             destination[column] = [labels[key] for key in block["sample_ids"]]
                 yield row
 
-    def get_chain_predictions(self, chain_id: str, partition: str | None = None, fold_id: str | None = None) -> pl.DataFrame:
+    def get_chain_predictions(self, chain_id: str, partition: str | None = None, fold_id: str | int | None = None) -> pl.DataFrame:
         """Read individual fold or terminal descriptors without loading fitted state."""
-        return _prediction_frame(sorted(self._predictions(chain_id=chain_id, partition=partition, fold_id=fold_id),
+        return _prediction_frame(sorted(self._predictions(chain_id=_only(chain_id), partition=partition, fold_id=fold_id),
                                         key=lambda r: (r["partition"], r["fold_id"])))
 
     def query_predictions(
         self, dataset_name: str | None = None, model_class: str | None = None, partition: str | None = None,
-        fold_id: str | None = None, branch_id: int | None = None, pipeline_id: str | None = None,
+        fold_id: str | int | None = None, branch_id: int | None = None, pipeline_id: str | None = None,
         run_id: str | None = None, task_type: str | None = None, limit: int | None = None, offset: int = 0,
     ) -> pl.DataFrame:
         """List evaluation outputs, display aliases and unscored predictions by partition.
@@ -1314,8 +1375,8 @@ class WorkspaceStore:
         model or :meth:`iter_prediction_records` to enumerate measurements.
         """
         rows = [
-            row for row in self._predictions(run_id=run_id, pipeline_id=pipeline_id, dataset_name=dataset_name,
-                                             partition=partition, fold_id=fold_id)
+            row for row in self._predictions(run_id=None if run_id is None else _only(run_id), pipeline_id=pipeline_id,
+                                             dataset_name=dataset_name, partition=partition, fold_id=fold_id)
             if _matches(row["model_class"], model_class) and _matches(row["branch_id"], branch_id)
             and (task_type is None or matches_task_type(row["task_type"], task_type))
         ]
@@ -1338,15 +1399,23 @@ class WorkspaceStore:
         if any(chain.get("target_domain_context") is not None for _, _, chain in self._chains(dataset_name=dataset_name)):
             raise TargetDomainComparisonError(
                 "Cannot rank individual fold predictions across fitted target domains; use native macro chain summaries.")
-        rows = self.query_predictions(dataset_name=dataset_name, partition=partition, task_type=task_type)
-        if rows.is_empty():
-            return rows
-        rows = rows.sort(metric, descending=not ascending, nulls_last=True, maintain_order=True)
-        return rows.head(n) if group_by is None else rows.group_by(group_by, maintain_order=True).head(n).select(rows.columns)
+        dataset = None if dataset_name is None else _only(dataset_name)
+        rows = [row for row in self._predictions(dataset_name=dataset, partition=partition)
+                if task_type is None or matches_task_type(row["task_type"], task_type)]
+        if not rows:
+            return pl.DataFrame()
+        # Equal scores keep the order of writing: the plain average of the folds comes before the weighted one.
+        rows.sort(key=lambda row: row["created_at"])
+        ranked = _prediction_frame(rows).sort(metric, descending=not ascending, nulls_last=True, maintain_order=True)
+        n = ranked.height if n < 0 else n
+        if group_by is None:
+            return ranked.head(n)
+        best = ranked.group_by(group_by, maintain_order=True).head(n).select(ranked.columns)
+        return best.sort(group_by, maintain_order=True)
 
     def _prediction_records(
         self, *, dataset_name: str | None = None, run_id: str | None = None,
-        prediction_id: str | None = None, load_arrays: bool, measurements_only: bool = False,
+        prediction_id: _Filter = None, load_arrays: bool, measurements_only: bool = False,
         include_display_aliases: bool = True, include_inputs: bool = False,
     ) -> Iterator[dict[str, Any]]:
         from nirs4all.pipeline.dagml.workspace_inputs import RetainedInputs
@@ -1360,7 +1429,9 @@ class WorkspaceStore:
             load_arrays=load_arrays, presentation=True, measurements_only=measurements_only,
             include_display_aliases=include_display_aliases,
         ):
-            row.pop("aggregate_view", None)
+            if "aggregate_view" in row:
+                yield _aggregate_record(row, *row.pop("aggregate_view"), load_arrays=load_arrays)
+                continue
             if load_arrays:
                 row["sample_ids"] = row["sample_metadata"]["physical_sample_id"]
             if include_inputs and current != row["native_run_id"]:
@@ -1453,14 +1524,18 @@ class WorkspaceStore:
 
     def get_prediction(self, prediction_id: str, load_arrays: bool = False, *, include_inputs: bool = False) -> dict[str, Any] | None:
         """Read one identified output with optional native-shaped arrays."""
-        row = next(self._prediction_records(prediction_id=prediction_id, load_arrays=load_arrays, include_inputs=include_inputs), None)
+        row = next(self._prediction_records(prediction_id=_only(prediction_id), load_arrays=load_arrays, include_inputs=include_inputs), None)
+        if row is not None:
+            row["created_at"] = datetime.fromisoformat(row["created_at"])
         return {"X": None, "spectra": None, **row} if row is not None and load_arrays else row
 
     def load_predictions(self, target: Predictions, dataset_name: str | None, load_arrays: bool) -> None:
         """Restore the public Python presentation from each native block exactly once."""
         views = []
         for row in self._predictions(dataset_name=dataset_name, load_arrays=load_arrays, presentation=True):
-            target.add_prediction(
+            # An aggregated row is computed from its measurement, also when the list no longer shows that measurement.
+            holder = type(target)() if "aggregate_view" in row else target
+            holder.add_prediction(
                 dataset_name=row["dataset_name"], config_name=row["config_name"], pipeline_uid=row["pipeline_id"],
                 model_name=row["model_name"], model_classname=row["model_class"], step_idx=row["step_idx"],
                 fold_id=row["fold_id"], partition=row["partition"], metric=row["metric"], task_type=row["task_type"],
@@ -1473,12 +1548,12 @@ class WorkspaceStore:
                 y_true=row.get("y_true"), y_pred=row.get("y_pred"), y_proba=row.get("y_proba"),
                 sample_indices=row.get("sample_indices"), metadata=row.get("sample_metadata"), weights=row.get("weights"),
             )
-            target._buffer[-1].update(
+            holder._buffer[-1].update(
                 id=row["prediction_id"], prediction_id=row["prediction_id"], created_at=row["created_at"],
                 chain_id=row["chain_id"], pipeline_id=row["pipeline_id"], workspace_path=str(self.workspace_path),
             )
             if "aggregate_view" in row:
-                views.append((target._buffer[-1], *row["aggregate_view"]))
+                views.append((holder._buffer[-1], *row["aggregate_view"]))
         for source, view, dataset in views:
             from nirs4all.pipeline.dagml.run_paths import _add_explicit_aggregate_twin
 
@@ -1488,8 +1563,6 @@ class WorkspaceStore:
             derived.update(id=view["id"], prediction_id=view["id"], created_at=view["created_at"],
                            chain_id=source["chain_id"], pipeline_id=source["pipeline_id"], workspace_path=str(self.workspace_path))
             if not load_arrays:
-                role = derived["partition"]
-                derived.update(n_samples=view["n_samples"], scores=view["scores"])
-                derived[role + "_score"] = view["scores"][role].get(derived["metric"])
+                derived.update({**_aggregate_fields(derived, view), "scores": view["scores"], "fold_id": derived["fold_id"]})
         contexts = [run["dataset"] for _, run in self._runs().values() if run["chains"] and _matches(run["dataset"]["name"], dataset_name)]
         target._restore_dataset_contexts(contexts)
