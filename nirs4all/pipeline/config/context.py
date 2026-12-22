@@ -349,6 +349,7 @@ class StepMetadata:
         add_feature: Flag for feature augmentation mode
         replace_processing: Flag to replace processing chains
         target_samples: Target sample IDs for augmentation
+        fit_samples: Training rows an augmenter learns from; empty means all current rows
         target_features: Target feature indices for augmentation
 
     Example:
@@ -363,6 +364,7 @@ class StepMetadata:
     add_feature: bool = False
     replace_processing: bool = False
     target_samples: list[int] = field(default_factory=list)
+    fit_samples: list[int] = field(default_factory=list)
     target_features: list[int] = field(default_factory=list)
 
     def copy(self) -> "StepMetadata":
@@ -379,6 +381,7 @@ class StepMetadata:
             add_feature=self.add_feature,
             replace_processing=self.replace_processing,
             target_samples=self.target_samples.copy(),
+            fit_samples=self.fit_samples.copy(),
             target_features=self.target_features.copy()
         )
 
@@ -392,6 +395,7 @@ class StepMetadata:
         self.add_feature = False
         self.replace_processing = False
         self.target_samples.clear()
+        self.fit_samples.clear()
         self.target_features.clear()
 
 class ArtifactProvider(ABC):

@@ -103,6 +103,7 @@ _MODEL_DATA_REQUIREMENTS: dict[str, Any] = {
 # natively (``_grid_``/dict-form/modifier sweeps stay on the Python expand path).
 _RESERVED_MODEL_KEYS = frozenset(
     {
+        "allow_training_rows_in_artifact",
         "fit_inputs",
         "model",
         "model_params",
@@ -1078,6 +1079,12 @@ def _step_to_dsl(step: Any) -> dict[str, Any]:
                     from nirs4all.pipeline.dagml.training_controls import encode_training_controls
 
                     host_metadata[f"nirs4all_{control_key}"] = encode_training_controls(step[control_key], name=control_key)
+            if "allow_training_rows_in_artifact" in step:
+                from nirs4all.pipeline.config.component_serialization import _methods_descriptor
+
+                if type(step["allow_training_rows_in_artifact"]) is not bool or _methods_descriptor(op) is None:
+                    raise ValueError("allow_training_rows_in_artifact is true or false on a Methods model step")
+                host_metadata["allow_training_rows_in_artifact"] = step["allow_training_rows_in_artifact"]
             if host_metadata:
                 dsl_step["metadata"] = host_metadata
             if step.get("model_input") is not None:

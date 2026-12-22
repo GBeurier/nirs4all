@@ -401,6 +401,7 @@ def _taggers_from_step(step: Any) -> list[tuple[str, Any]] | None:
 # Keys on a step dict that are NOT model hyperparameters (mirrors StepParser.RESERVED_KEYWORDS).
 _RESERVED_STEP_KEYS = frozenset(
     {
+        "allow_training_rows_in_artifact",
         "fit_inputs",
         "model",
         "model_input",

@@ -98,15 +98,31 @@ class NativeRoleAugmenter(SpectraTransformerMixin):
         return generated if inverse is None else generated[:, inverse]
 
 
+# With rows given together, the amplitude of this method uses the range of all of
+# them. Methods does not declare this dependency yet.
+_BATCH_STATISTICS = frozenset({"augmentation.splines.spline_y_perturbations"})
+
+
+def is_native_augmenter(obj: Any) -> bool:
+    """Whether ``obj`` is an n4m augmenter role."""
+    # A role instance implies n4m.roles is loaded; nothing to import otherwise.
+    roles = sys.modules.get("n4m.roles")
+    return roles is not None and isinstance(obj, roles.NativeAugmenter)
+
+
+def uses_batch_statistics(obj: Any) -> bool:
+    """Whether a row drawn together with others depends on them."""
+    role = obj.role if isinstance(obj, NativeRoleAugmenter) else obj
+    return is_native_augmenter(role) and role._method_id in _BATCH_STATISTICS
+
+
 def as_augmenter(obj: Any) -> Any:
     """``obj``, or an n4m augmenter role wrapped as a sample augmenter.
 
     An explicit role seed becomes the adapter's ``random_state``, so the
     ``sample_augmentation`` step seed only reaches roles without one.
     """
-    # A role instance implies n4m.roles is loaded; nothing to import otherwise.
-    roles = sys.modules.get("n4m.roles")
-    if roles is not None and isinstance(obj, roles.NativeAugmenter):
+    if is_native_augmenter(obj):
         obj = NativeRoleAugmenter(obj)
     if isinstance(obj, NativeRoleAugmenter) and obj.random_state is None and obj.role.get_params().get("seed") is not None:
         obj = clone(obj).set_params(random_state=obj.role.get_params()["seed"])

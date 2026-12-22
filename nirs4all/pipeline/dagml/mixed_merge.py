@@ -21,7 +21,7 @@ from .identity import mint_identity
 from .in_process_runner import _dagml_extension_loads, in_process_enabled, run_cv_refit_bundle_router
 from .native_results import _producer_node_from_artifact_id
 from .result import _scores_to_run_result
-from .run_paths import _apply_sample_augmentation, _augmentation_grain, _augmentation_label, _canonical_branch, _canonical_branch_step, _stacking_inner_cv
+from .run_paths import _apply_sample_augmentation, _augmentation_grain, _augmentation_label, _canonical_branch, _canonical_branch_step, _record_augmentation_seeds, _stacking_inner_cv
 from .steps import _is_split_step, _split_pipeline
 
 
@@ -221,4 +221,6 @@ def run_mixed_merge(
     )
     for row in result.predictions._buffer:
         row["n_features"] = width
+    if augmentation is not None:
+        _record_augmentation_seeds(result, [augmentation])
     return result

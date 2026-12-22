@@ -18,6 +18,8 @@ MIXED_LANES = "mixed"
 
 _METHOD_OPERATOR_PREFIX = "n4m:"
 _METHOD_PARAM = "method_id"
+# Step option and Core flag: the fitted state of kernel and local models holds training rows.
+_ALLOW_TRAINING_ROWS = "allow_training_rows_in_artifact"
 _OPERATOR_KEYS = frozenset({"class", "function", "ref", "type", "model", "preprocessing"})
 
 
@@ -196,11 +198,12 @@ def bind_branches(steps: list[Any], dsl: dict[str, Any]) -> tuple[list[Any], dic
         branches.append({"id": f"branch{index}", "steps": body})
     native = dict(dsl)
     _, model = native.pop("pipeline")
-    if model.get("generators") or model.get("metadata"):
+    if model.get("generators") or set(model.get("metadata", {})) - {_ALLOW_TRAINING_ROWS}:
         raise ValueError("Methods feature joins require a fixed model without training controls")
     native["steps"] = [
         {"id": "join", "kind": "concat_transform", "branches": branches},
-        {"id": "model:main", "kind": "model", "operator": model["model"], "params": model["params"]},
+        {"id": "model:main", "kind": "model", "operator": model["model"], "params": model["params"],
+         **({"metadata": model["metadata"]} if "metadata" in model else {})},
     ]
     return [*flat, steps[1]], native
 
@@ -412,6 +415,8 @@ def _native_dsl(dsl: dict[str, Any], steps: list[Any], envelope: dict[str, Any],
     import dag_ml
     from n4m import roles
 
+    from nirs4all.pipeline.config.component_serialization import _methods_descriptor
+
     from .cli_runner import data_bindings_for_nodes
 
     native = copy.deepcopy(dsl)
@@ -430,8 +435,6 @@ def _native_dsl(dsl: dict[str, Any], steps: list[Any], envelope: dict[str, Any],
         declared = pipeline[position]
         controls = declared.get("metadata", {}) if isinstance(declared, dict) else {}
         if "nirs4all_finetune_params" in controls:
-            from nirs4all.pipeline.config.component_serialization import _methods_descriptor
-
             # Only a fixed, row-wise prefix whose entire fitted state is
             # input width can be shared across the host's inner training folds.
             prefix = [_methods_descriptor(role) for role in steps[:position]]
@@ -455,6 +458,16 @@ def _native_dsl(dsl: dict[str, Any], steps: list[Any], envelope: dict[str, Any],
         else:
             lowered["ref"] = reference
         lowered["params"] = {_METHOD_PARAM: estimator._method_id, **native_params(estimator)}
+        allowed = controls.pop(_ALLOW_TRAINING_ROWS, False)
+        if not controls:
+            lowered.pop("metadata", None)
+        if "retains_training_rows" in _methods_descriptor(estimator)["capabilities"]:
+            if not allowed:
+                raise ValueError(
+                    f"{estimator._method_id} keeps its training rows in the fitted model and in every exported archive. "
+                    f"Add `{_ALLOW_TRAINING_ROWS}: true` to the model step if these rows may be shared"
+                )
+            lowered["params"]["unsafe_flags"] = [_ALLOW_TRAINING_ROWS]
         if bindings[position]:
             lowered["params"]["fit_inputs_v1"] = bindings[position]
         declared.clear()

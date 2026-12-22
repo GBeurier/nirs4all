@@ -1428,6 +1428,15 @@ def _capture_pre_augmentation_replay(pre_aug_steps: list[Any], spectro: Any) -> 
     return _SourcePreAugmentationReplay(chains, [np.asarray(block).shape[1] for block in blocks])
 
 
+def _record_augmentation_seeds(result: RunResult, steps: list[dict[str, Any]]) -> RunResult:
+    """Report the seeds that each augmentation step drew with, step by step."""
+    from nirs4all.controllers.data.sample_augmentation import augmentation_seeds
+
+    for metadata in result.per_dataset.values():
+        metadata["augmentation_seeds"] = [augmentation_seeds(step) for step in steps if "transformers" in step["sample_augmentation"]]
+    return result
+
+
 def _attach_pre_augmentation_replay(result: RunResult, stages: list[Any]) -> RunResult:
     """Prepend the fitted, verified prefix to each captured final model."""
     if not stages:
@@ -1588,7 +1597,7 @@ def _run_augmentation_full_train(
         random_state=random_state, train_sample_ids=train_sample_ids,
         base_fit_model_count=len(checkpoint_steps),
     )
-    result = _attach_pre_augmentation_replay(result, replay_stages)
+    result = _record_augmentation_seeds(_attach_pre_augmentation_replay(result, replay_stages), [pipeline[index] for index in aug_indices])
     result._dagml_chart_aug_snapshots = chart_snapshots  # type: ignore[attr-defined]
     result._dagml_chart_transform_snapshots = chart_transform_snapshots  # type: ignore[attr-defined]
     return result
@@ -1735,10 +1744,11 @@ def _run_augmentation(pipeline: list[Any], spectro: Any, dataset_arg: str, cli: 
         or any(not _is_split_step(step) for step in pipeline[aug_indices[-1] + 1:next_model])
         or any(_is_exclude_step(step) for step in pipeline[aug_indices[-1] + 1:])
     ):
-        return _run_interleaved_augmentation_checkpoints(
+        result = _run_interleaved_augmentation_checkpoints(
             pipeline, spectro, dataset_arg, cli, venv_python, run_dir,
             metric, task_type, config_name, random_state, refit,
         )
+        return _record_augmentation_seeds(result, [pipeline[index] for index in aug_indices])
 
     # Materialization can change X in place or defer learned transforms until
     # fold training. Design distance splits now, before either can change the
@@ -1952,7 +1962,7 @@ def _run_augmentation(pipeline: list[Any], spectro: Any, dataset_arg: str, cli: 
             fold_children=fold_children, fold_feature_views=fold_feature_views, folds_override=base_folds,
             refit=refit,
         )
-        result = _attach_pre_augmentation_replay(result, replay_stages)
+        result = _record_augmentation_seeds(_attach_pre_augmentation_replay(result, replay_stages), aug_steps)
         result._dagml_chart_aug_snapshots = chart_snapshots  # type: ignore[attr-defined]
         result._dagml_chart_transform_snapshots = chart_transform_snapshots  # type: ignore[attr-defined]
         return result
@@ -2102,7 +2112,7 @@ def _run_augmentation(pipeline: list[Any], spectro: Any, dataset_arg: str, cli: 
             selected_variant_id=winner,
         )
     record_execution_lane(result, outcome["execution_lane"])
-    result = _attach_pre_augmentation_replay(result, replay_stages)
+    result = _record_augmentation_seeds(_attach_pre_augmentation_replay(result, replay_stages), aug_steps)
     result._dagml_chart_aug_snapshots = chart_snapshots  # type: ignore[attr-defined]
     result._dagml_chart_transform_snapshots = chart_transform_snapshots  # type: ignore[attr-defined]
     if capture is not None:

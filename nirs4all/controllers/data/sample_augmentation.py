@@ -9,7 +9,7 @@ from nirs4all.controllers.registry import register_controller
 from nirs4all.controllers.transforms.transformer import TransformerMixinController
 from nirs4all.core.logging import get_logger
 from nirs4all.data.binning import BinningCalculator  # noqa: F401 - used in _execute_balanced
-from nirs4all.operators.augmentation.native import NativeRoleAugmenter, as_augmenter
+from nirs4all.operators.augmentation.native import NativeRoleAugmenter, as_augmenter, is_native_augmenter, uses_batch_statistics
 from nirs4all.pipeline.config.component_serialization import deserialize_component
 
 logger = get_logger(__name__)
@@ -40,7 +40,59 @@ def _augmentation_is_leakage_free(step: dict[str, Any]) -> bool:
     if step["sample_augmentation"].get("prepared_rows"):
         return True
     transformers = _augmentation_transformers(step)
-    return "balance" not in step["sample_augmentation"] and bool(transformers) and all(TransformerMixinController._is_stateless(op) for op in transformers)
+    if "balance" in step["sample_augmentation"] or not transformers or not all(TransformerMixinController._is_stateless(op) for op in transformers):
+        return False
+    scopes = _variation_scopes(step["sample_augmentation"], transformers)
+    return not any(scope == "batch" and uses_batch_statistics(op) for op, scope in zip(transformers, scopes, strict=True))
+
+
+def _seeded_augmenters(step: dict[str, Any]) -> list[Any]:
+    """The augmenters of a step, each with the base seed that it draws with.
+
+    An explicit operator seed (an n4m role's ``seed`` included, see as_augmenter)
+    wins. Otherwise the seed is the step ``random_state`` plus the position of the
+    augmenter. Without ``random_state``, Methods roles count from 0; a Python
+    augmenter keeps its own unseeded generator.
+    """
+    transformers = [as_augmenter(op) for op in _augmentation_transformers(step)]
+    step_seed = step["sample_augmentation"].get("random_state")
+    for index, transformer in enumerate(transformers):
+        unseeded = hasattr(transformer, "random_state") and transformer.random_state is None
+        if unseeded and (step_seed is not None or isinstance(transformer, NativeRoleAugmenter)):
+            SampleAugmentationController._set_operator_random_state(transformer, int(step_seed or 0) + index)
+    return transformers
+
+
+def _seed_records(transformers: list[Any]) -> list[dict[str, Any]]:
+    return [
+        {"operator": type(t.role).__name__, "seed": t.base_seed} if isinstance(t, NativeRoleAugmenter)
+        else {"operator": type(t).__name__, "seed": getattr(t, "random_state", None)}
+        for t in transformers
+    ]
+
+
+def augmentation_seeds(step: dict[str, Any]) -> list[dict[str, Any]]:
+    """Base seed of every augmenter of a ``sample_augmentation`` step.
+
+    With one call per row, row ``i`` of an augmenter draws with its base seed + ``i``.
+    ``None`` means that the operator drew from its own unseeded generator.
+    """
+    return _seed_records(_seeded_augmenters(step))
+
+
+def _variation_scopes(config: dict[str, Any], transformers: list[Any]) -> list[str]:
+    """``"sample"`` or ``"batch"`` for each augmenter.
+
+    Its own entry wins, then the step value, then the ``variation_scope`` parameter
+    of a Methods role, then ``"sample"``.
+    """
+    scopes = []
+    for raw, op in zip(config["transformers"], transformers, strict=True):
+        role = op.role if isinstance(op, NativeRoleAugmenter) else op
+        own = role.get_params().get("variation_scope") if is_native_augmenter(role) else None
+        declared = raw.get("variation_scope") if isinstance(raw, dict) else None
+        scopes.append(str(declared or config.get("variation_scope") or own or "sample"))
+    return scopes
 
 
 @register_controller
@@ -166,25 +218,9 @@ class SampleAugmentationController(OperatorController):
         if not transformers_raw:
             raise ValueError("sample_augmentation requires at least one transformer")
 
-        transformers = [as_augmenter(op) for op in _augmentation_transformers(step)]
-
-        # Seed priority: an explicit operator seed (an n4m role's ``seed`` included, see
-        # as_augmenter) wins; the step-level random_state, which also drives selection, derives
-        # base + transformer index for unseeded stochastic augmenters only.
-        if config.get("random_state") is not None:
-            base_seed = int(config["random_state"])
-            for trans_idx, transformer in enumerate(transformers):
-                if hasattr(transformer, "random_state") and getattr(transformer, "random_state", None) is None:
-                    self._set_operator_random_state(transformer, base_seed + trans_idx)
+        transformers = _seeded_augmenters(step)
         self._record_seeds(transformers, runtime_context)
-
-        # Parse variation_scope per transformer (parallel to transformers list)
-        variation_scopes = [
-            self._parse_variation_scope(config, transformer_spec=raw)
-            if "variation_scope" in config or (isinstance(raw, dict) and "variation_scope" in raw) or not isinstance(op, NativeRoleAugmenter)
-            else op.role.get_params().get("variation_scope") or "sample"
-            for raw, op in zip(transformers_raw, transformers, strict=True)
-        ]
+        variation_scopes = _variation_scopes(config, transformers)
 
         # Determine mode
         is_balanced = "balance" in config
@@ -496,6 +532,8 @@ class SampleAugmentationController(OperatorController):
             elif scope == "sample":
                 # Per-sample execution: each sample gets a uniquely seeded clone
                 base_seed = getattr(transformer, 'random_state', None)
+                # Each call adds a child to the dataset. No call may learn from it.
+                fit_samples = dataset._indexer.x_indices({"partition": "train"}).tolist()
                 for i, sample_id in enumerate(sample_ids):
                     cloned = clone(transformer)
                     if base_seed is not None:
@@ -503,7 +541,8 @@ class SampleAugmentationController(OperatorController):
 
                     local_context = context.with_metadata(
                         augment_sample=True,
-                        target_samples=[sample_id]
+                        target_samples=[sample_id],
+                        fit_samples=fit_samples,
                     ).with_partition("train")
 
                     if runtime_context.step_runner:
@@ -766,42 +805,13 @@ class SampleAugmentationController(OperatorController):
         # Single batch insert for ALL augmented samples from ALL transformers
         dataset.add_samples_batch(data=combined_data, indexes_list=all_indexes)
 
-    def _parse_variation_scope(self, config: dict, transformer_spec=None) -> str:
-        """Get variation_scope for a transformer, with inheritance.
-
-        Resolution order:
-        1. Per-transformer override (dict spec with 'variation_scope' key)
-        2. Step-level default from config
-        3. Global default: "sample"
-
-        Args:
-            config: The sample_augmentation step config dict.
-            transformer_spec: Original transformer specification (may be a dict
-                with 'transformer' and 'variation_scope' keys).
-
-        Returns:
-            The resolved variation_scope string ("sample" or "batch").
-        """
-        step_scope: str = config.get("variation_scope", "sample")
-        if isinstance(transformer_spec, dict):
-            return str(transformer_spec.get("variation_scope", step_scope))
-        return step_scope
-
     @staticmethod
     def _record_seeds(transformers: list, runtime_context: 'RuntimeContext') -> None:
-        """Record the effective base seed of every augmenter in the execution trace.
-
-        Per-sample clones draw with base + sample position and native roles with base +
-        call index; None means the operator's own unseeded default.
-        """
+        """Record the base seed of every augmenter in the execution trace."""
         recorder = runtime_context.trace_recorder
         if recorder is None:
             return
-        recorder.add_step_metadata("augmentation_seeds", [
-            {"operator": type(t.role).__name__, "seed": t.base_seed} if isinstance(t, NativeRoleAugmenter)
-            else {"operator": type(t).__name__, "seed": getattr(t, "random_state", None)}
-            for t in transformers
-        ])
+        recorder.add_step_metadata("augmentation_seeds", _seed_records(transformers))
 
     @staticmethod
     def _set_operator_random_state(operator: Any, seed: int) -> None:

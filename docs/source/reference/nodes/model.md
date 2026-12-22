@@ -98,6 +98,7 @@ The JSON and YAML recipes refer to Python classes. The Python tab creates the sa
 | Bare Python estimator | Automatically detect an object with `predict()` | Short Python pipelines |
 | Constructor `params` | Configure scientific/model choices | Components, regularization, kernel |
 | `train_params` beside `model` | Supported fitting arguments | Neural epochs or batch size |
+| `allow_training_rows_in_artifact` beside `model` | Accept a Methods model that stores its training spectra (kernel, Gaussian process and local PLS). Off by default: the run is refused | `true` |
 | `finetune_params` beside `model` | Search inside the model fitting scope | See {doc}`/user_guide/models/hyperparameter_tuning` |
 | `name` | Human-readable result label | `PLS-2` |
 

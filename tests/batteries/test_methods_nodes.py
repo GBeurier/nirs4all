@@ -76,6 +76,12 @@ def test_augmenter(case: dict[str, Any], tmp_path: Path, replay: battery.ReplayP
     _check(case, tmp_path, replay)
 
 
+@pytest.mark.parametrize("case", [case for case in _cases("augmenter") if battery.draws_per_row(case.values[0])])
+def test_augmenter_batch(case: dict[str, Any], tmp_path: Path, replay: battery.ReplayProcess) -> None:
+    """The same nodes with one call for all rows."""
+    _check({**case, "scope": "batch"}, tmp_path, replay, key=f"{case['id']}@batch")
+
+
 @pytest.mark.parametrize("case", _cases("splitter"))
 def test_splitter(case: dict[str, Any], tmp_path: Path, replay: battery.ReplayProcess) -> None:
     _check(case, tmp_path, replay)
@@ -154,27 +160,6 @@ def test_missing_operands_are_refused(node: dict[str, Any]) -> None:
         assert refusal["detail"] in str(error.value)
 
 
-@pytest.mark.parametrize("case", _cases("augmenter"))
-def test_augmented_rows_do_not_depend_on_other_rows(case: dict[str, Any]) -> None:
-    """Children are drawn once, before the folds, so a draw must not mix rows.
-
-    Otherwise the validation rows of a fold change the rows it is fitted on.
-    """
-    if case["id"] in battery.host()["refusals"]:
-        pytest.skip("the pipeline refuses this node")
-    data = battery.fixture(case["fixture"])
-    rows, half = data.train, len(data.train) // 2
-    node = battery.methods_node(case["node"], case["parameters"])
-    changed = data.x[rows].copy()
-    changed[half:] *= 1.25
-    first, second = (node.augment(x, **battery.fit_inputs(case, data, rows)) for x in (data.x[rows], changed))
-    same = np.array_equal(first[:half], second[:half])
-    if case["id"] in battery.host()["defects"]:
-        assert not same, "the defect is fixed: remove its entry"
-        pytest.xfail(battery.host()["defects"][case["id"]])
-    assert same
-
-
 class _RecordingRidge(Ridge):
     """Keeps the rows of each fit, to look at the augmented training population."""
 
@@ -186,18 +171,45 @@ class _RecordingRidge(Ridge):
         return self
 
 
-def test_unseeded_augmentation_varies_between_samples() -> None:
-    """``sample_augmentation`` draws one variation per sample by default."""
-    import nirs4all
+def _augmented_fits(case: dict[str, Any], data: battery.Fixture) -> tuple[list[np.ndarray], Any]:
+    """Training rows of every model fit of an augmented run, and the seeds it reports."""
+    _RecordingRidge.fits.clear()
+    steps = [*battery.pipeline(case, data)[:-1], {"model": _RecordingRidge()}]
+    with battery.run(steps, battery.dataset(case, data)) as result:
+        (metadata,) = result.per_dataset.values()
+        return list(_RecordingRidge.fits), metadata["augmentation_seeds"]
 
+
+@pytest.mark.parametrize("scope", ["sample", "batch"])
+@pytest.mark.parametrize("case", _cases("augmenter"))
+def test_fold_training_rows_ignore_validation_rows(case: dict[str, Any], scope: str) -> None:
+    """Changing the validation rows of a fold leaves its training rows as they are."""
+    if case["id"] in battery.host()["refusals"]:
+        pytest.skip("the pipeline refuses this node")
+    case = {**case, "scope": scope}
+    data = battery.fixture(case["fixture"])
+    train, validation = data.folds()[0]
+    changed = battery.Fixture(data.raw)
+    changed.x = data.x.copy()
+    changed.x[validation] = changed.x[validation] * 1.25 + 3.0
+    parents = {row.tobytes() for row in data.x[train].astype(np.float32)}
+    folds = []
+    for source in (data, changed):
+        fits, _ = _augmented_fits(case, source)
+        # The fit of fold 0 holds its training rows, one child of each, and no validation row.
+        (rows,) = [x for x in fits if len(x) == 2 * len(train) and {row.tobytes() for row in x.astype(np.float32)} >= parents]
+        folds.append(rows)
+    np.testing.assert_array_equal(folds[0], folds[1])
+
+
+def test_unseeded_augmentation_varies_between_samples() -> None:
+    """``sample_augmentation`` draws one variation per sample, and the run reports the seed."""
     case = next(c for c in battery.cases("augmenter") if c["id"] == "augmentation.drift.linear_drift#augmenter")
     data = battery.fixture(case["fixture"])
-    _RecordingRidge.fits.clear()
-    steps = [{"sample_augmentation": {"transformers": [battery.node_token(case)], "count": 1}}, PredefinedSplit(data.fold), {"model": _RecordingRidge()}]
-    with nirs4all.run(steps, battery.dataset(case, data), engine="dag-ml", verbose=0, save_charts=False, save_artifacts=False):
-        (refit,) = [x for x in _RecordingRidge.fits if len(x) == 2 * len(data.train)]
+    fits, seeds = _augmented_fits(case, data)
+    assert seeds == [[{"operator": "LinearDrift", "seed": 0}]]
+    (refit,) = [x for x in fits if len(x) == 2 * len(data.train)]
     # Each child is its parent plus a straight line: its own offset and slope.
     drifts = [min((child - parent for parent in data.x[data.train]), key=lambda d: np.abs(np.diff(d, 2)).max()) for child in refit if not (child == data.x[data.train]).all(axis=1).any()]
     assert len(drifts) == len(data.train)
-    if np.ptp([drift[0] for drift in drifts]) < 0.01:
-        pytest.xfail("defect: without a seed, one call per row uses seed 0 each time, so all rows get the same draw")
+    assert np.ptp([drift[0] for drift in drifts]) > 0.01

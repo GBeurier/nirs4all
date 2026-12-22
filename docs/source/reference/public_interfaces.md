@@ -516,7 +516,8 @@ feature partition. A feature-group column can also hold the same list on every
 fit row.
 
 With two aligned sources the controller can provide the other source as
-`X_target`. Set `target_source` to select a reference source by zero-based index
+`X_target`. This source is a fit input only: the model does not receive its
+columns, and a new prediction takes the primary source alone. Set `target_source` to select a reference source by zero-based index
 or `target_partition` to select an independent reference partition. Independent
 references must be physically disjoint from all fitting and evaluation samples,
 including held-out repetitions. The names

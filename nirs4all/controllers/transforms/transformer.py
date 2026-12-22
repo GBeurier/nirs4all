@@ -720,6 +720,12 @@ class TransformerMixinController(OperatorController):
         if _methods_fit_requirements(operator):
             fit_ids = dataset._indexer.x_indices(selector, include_augmented=True)
         y_fit = TransformerMixinController._compute_y_fit(dataset, context, fit_on_all) if requires_y else None
+        if context.metadata.fit_samples:
+            rows = dataset._indexer.x_indices(selector, include_augmented=True)
+            keep = np.isin(rows, context.metadata.fit_samples)
+            fit_data = [source[keep] for source in fit_data]
+            fit_ids = fit_ids if fit_ids is None else fit_ids[keep]
+            y_fit = y_fit if y_fit is None else y_fit[keep]
         return fit_data, y_fit, fit_ids
 
     def _prefit_sample_aug_transformers(

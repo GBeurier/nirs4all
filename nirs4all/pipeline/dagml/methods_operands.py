@@ -11,10 +11,10 @@ from sklearn.base import BaseEstimator, TransformerMixin
 
 
 def requires_blocks(model: Any) -> bool:
-    """Whether a generated regressor requires block boundaries at fit time."""
+    """Whether a generated regressor takes the source boundaries at fit time."""
     from n4m import roles
 
-    return isinstance(model, roles.NativeRegressor) and model.input_requirements()["blocks"] == "required"
+    return isinstance(model, roles.NativeRegressor) and model.input_requirements()["blocks"] != "none"
 
 
 def fit_encoded_blocks(model: Any, blocks: list[np.ndarray], y: Any, **options: Any) -> Any:
@@ -45,6 +45,72 @@ def descending_grid(coordinates: np.ndarray, targets: Any) -> bool:
     if targets is not None and len(targets) and (np.max(targets) < low or np.min(targets) > high):
         raise ValueError("No overlap between source and requested wavelengths")
     return descending
+
+
+def bind_reference_source(pipeline: list[Any], spectro: Any) -> Any:
+    """Move the source that a Methods step fits against out of the feature table.
+
+    A paired reference holds the same samples measured in another domain. It is a
+    fit input: neither the model nor a new prediction receives it. Other
+    pipelines get their dataset back unchanged.
+    """
+    import copy
+
+    from .methods_lane import _leaves, _role
+
+    declared = []
+    for step in _leaves(pipeline):
+        spec = (step.get("fit_inputs") or {}) if isinstance(step, dict) else {}
+        role = _role(step)
+        if role is not None and _uses_reference(role, spec) and "target_partition" not in spec:
+            declared.append(spec)
+    if not declared or spectro.n_sources == 1:
+        return spectro
+    sources = {spec.get("target_source", 1) for spec in declared}
+    if spectro.n_sources != 2 or len(sources) != 1 or not all(type(source) is int and source in (0, 1) for source in sources):
+        raise ValueError("A paired Methods reference needs exactly two sources and one target_source, 0 or 1")
+    (reference,) = sources
+    bound = copy.deepcopy(spectro)
+    bound.keep_sources(1 - reference)
+    bound._dagml_reference = spectro, reference  # noqa: SLF001 - read by _reference_domain in this run only
+    return bound
+
+
+def _uses_reference(role: Any, spec: Mapping[str, Any]) -> bool:
+    need = role.input_requirements()["X_target"]
+    return need == "required" or need == "optional" and not {"target_source", "target_partition"}.isdisjoint(spec)
+
+
+def _reference_domain(dataset: Any, identity: Any, sample_ids: list[str], columns: list[str], spec: dict[str, Any]) -> dict[str, Any]:
+    """The paired or independent reference rows of one step, in the form that Core reads."""
+    from nirs4all.controllers.splitters.split import split_identities
+
+    source = spec.pop("target_source", None)
+    partition = spec.pop("target_partition", None)
+    if partition is None:
+        if not hasattr(dataset, "_dagml_reference"):
+            raise ValueError("A paired Methods reference needs a second aligned source, or declare target_partition")
+        owner, source = dataset._dagml_reference  # noqa: SLF001
+        ids, mode = [identity.to_int(key) for key in sample_ids], "paired"
+        if not set(ids) <= set(owner.index_column("sample", {})):
+            raise ValueError("Synthetic rows have no paired Methods reference")
+    else:
+        if partition in {"train", "test", "all", "val", "validation"}:
+            raise ValueError("Methods needs a separate target reference partition")
+        owner, mode = dataset, "independent"
+        ids = dataset.index_column("sample", {"partition": partition})
+        if not ids or source not in (None, 0) or dataset.n_sources != 1:
+            raise ValueError(f"No rows of a single source are available in the reference partition {partition!r}")
+        used = dataset.index_column("sample", {"partition": ["train", "test", "val", "validation"]})
+        _, keys = split_identities(dataset, [*ids, *used])
+        if not set(keys[:len(ids)]).isdisjoint(keys[len(ids):]):
+            raise ValueError("The target reference partition overlaps fitting or evaluation samples")
+    values = owner.x_rows(ids, layout="2d", concat_source=False)
+    rows = np.asarray(values[source or 0] if isinstance(values, list) else values, dtype=np.float64)
+    features = columns if rows.shape[1] == len(columns) else [f"r{i}" for i in range(rows.shape[1])]
+    # Core orders independent rows by key.
+    names = sample_ids if partition is None else [f"reference:{i:012d}" for i in range(len(ids))]
+    return {"mode": mode, "feature_ids": features, "rows": dict(zip(names, rows.tolist(), strict=True))}
 
 
 def dataset_operands(dataset: Any, identity: Any, sample_ids: list[str], width: int, roles: list[Any], declarations: list[dict[str, Any]]) -> tuple[dict[str, Any], list[dict[str, Any]]]:
@@ -79,6 +145,11 @@ def dataset_operands(dataset: Any, identity: Any, sample_ids: list[str], width: 
                 spec["axis"] = {"source": True}
         if needs.get("blocks", "none") != "none" and "blocks" not in spec and dataset.n_sources > 1:
             spec["blocks"] = [count * len(dataset.features_processings(i)) for i, count in enumerate(dataset.num_features)]
+        if _uses_reference(role, spec):
+            name = str(spec.get("target_partition", "paired source"))
+            domain = _reference_domain(dataset, identity, sample_ids, columns, spec)
+            data.setdefault("domains", {})[name] = domain
+            spec["target_domain"] = name
         for name, value in list(spec.items()):
             if name in {"y", "labels"} and isinstance(value, str):
                 spec[name] = {"target": value}
@@ -110,66 +181,20 @@ def dataset_operands(dataset: Any, identity: Any, sample_ids: list[str], width: 
 USED_METHODS_STEP = ContextVar("used_methods_step", default=False)
 
 
-def _run_step(step: dict[str, Any], dataset: Any) -> Any:
-    from nirs4all_io import Dataset
-
-    from nirs4all.api.catalog import CatalogSession
-
-    session = CatalogSession({"steps": [step], "candidates": [{}]})
-    record = session.run(Dataset(dataset).to_dict()).record
+def plan_split(role: Any, x: np.ndarray, y: np.ndarray, groups: Any) -> list[tuple[Any, Any]]:
+    """Folds of a Methods splitter as row positions, in the order that it returns."""
+    needs = role.input_requirements()
     USED_METHODS_STEP.set(True)
-    return record
-
-
-def plan_split(role: Any, x: np.ndarray, y: np.ndarray, ids: list[str], groups: Any) -> list[tuple[Any, Any]]:
-    """Submit the identified physical population to Core's PLAN controller."""
-    from nirs4all_io import MultimodalDataset, TensorSource
-
-    from .methods_lane import native_params
-
-    # Core canonicalizes both IDs and group labels lexically. Preserve the
-    # splitter input order (including s2 before s10) and the ordinal order
-    # of integer group codes. These keys are private to the PLAN request.
-    width = len(str(len(ids)))
-    ids = [f"{i:0{width}d}.{key}" for i, key in enumerate(ids)]
     if groups is not None:
-        _, codes = np.unique(groups, return_inverse=True)
-        groups = [f"g{code:0{width}d}" for code in codes]
-    source = TensorSource(x, ids, representation_id="signal_1d", axes=["sample", "wavelength"])
-    dataset = MultimodalDataset({"spectra": source}, sample_ids=ids, y=y if y.size else None, groups=groups, partitions=["train"] * len(ids))
-    step: dict[str, Any] = {"role": "splitter", "method_id": role._method_id, "params": native_params(role)}
-    if groups is not None:
-        step["fit_inputs"] = {"groups": {"relations": True}}
-    record = _run_step(step, dataset)
-    index = {key: i for i, key in enumerate(ids)}
-    return [([index[key] for key in fold["train_sample_ids"]], [index[key] for key in fold["validation_sample_ids"]]) for fold in record["split"]["fold_set"]["folds"]]
+        _, groups = np.unique(groups, return_inverse=True)
+    folds = role.split(x, y if y.size and needs["y"] != "none" else None, groups if needs["groups"] != "none" else None)
+    return [(train.tolist(), validation.tolist()) for train, validation in folds]
 
 
 def augment_rows(role: Any, x: np.ndarray, wavelengths: Any) -> np.ndarray:
     """Apply a seeded draw to the rows selected by the sample augmentation controller."""
-    from nirs4all_io import MultimodalDataset, TensorSource
-
-    from .methods_lane import native_params
-
-    # These are transient row keys for a single call, preserving the input order
-    # even when the owner sorts its training population by identity.
-    ids = [f"row-{i:0{len(str(len(x)))}d}" for i in range(len(x))]
-    step: dict[str, Any] = {
-        "role": "augmenter",
-        "method_id": role._method_id,
-        "params": native_params(role),
-        "augmentation_policy": {"sample_scope": "none", "feature_scope": "train_only"},
-    }
-    axes: dict[str, Any] = {}
-    if wavelengths is not None:
-        axes = {"axis_coordinates": {"wavelength": wavelengths}, "axis_units": {"wavelength": "nm"}}
-        step["fit_inputs"] = {"axis": {"source": True, "unit": "nm"}}
-    source = TensorSource(x, ids, representation_id="signal_1d", axes=["sample", "wavelength"], **axes)
-    dataset = MultimodalDataset({"spectra": source}, sample_ids=ids, partitions=["train"] * len(ids))
-    (block,) = _run_step(step, dataset)["blocks"]
-    if block["sample_ids"] != ids:
-        raise ValueError("Methods augmentation changed the input population")
-    return np.asarray(block["values"], dtype=np.float64)
+    USED_METHODS_STEP.set(True)
+    return np.asarray(role.augment(x, axis=wavelengths), dtype=np.float64)
 
 
 def filter_mask(role: Any, x: np.ndarray, y: np.ndarray | None, pool: list[int]) -> np.ndarray:

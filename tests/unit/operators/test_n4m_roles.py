@@ -11,6 +11,7 @@ from __future__ import annotations
 import numpy as np
 import pytest
 from sklearn.cross_decomposition import PLSRegression
+from sklearn.linear_model import Ridge
 from sklearn.model_selection import KFold
 
 import nirs4all
@@ -146,7 +147,7 @@ def test_augmenter_seed_priority(data):
     np.testing.assert_array_equal(second, roles.GaussianNoise(sigma=0.1, seed=1).augment(X))
 
 
-@pytest.mark.parametrize(("step_seed", "expected"), [(123, [7, 124, 125]), (None, [7, 0, 0])], ids=["step-seed", "no-step-seed"])
+@pytest.mark.parametrize(("step_seed", "expected"), [(123, [7, 124, 125]), (None, [7, 1, 2])], ids=["step-seed", "no-step-seed"])
 def test_sample_augmentation_keeps_explicit_role_seeds(data, step_seed, expected, monkeypatch):
     """F09: an explicit role seed wins; the step derives only unseeded roles."""
     from nirs4all.controllers.data.sample_augmentation import SampleAugmentationController
@@ -285,3 +286,90 @@ def test_dagml_branch_filter_resolves_default_role_token():
     token = serialize_component(roles.HighLeverageFilter())
     assert token == "n4m:filters.high_leverage"
     assert isinstance(_branch_filter_from_spec(token), NativeRoleFilter)
+
+
+@pytest.mark.parametrize("step_seed", [None, 11], ids=["unseeded", "seeded"])
+def test_result_reports_the_seed_of_every_augmented_row(data, step_seed, monkeypatch):
+    """Row i of an augmenter is its own draw, repeatable from the reported seed."""
+    X, _ = data
+    fits = []
+    fit = Ridge.fit
+
+    def record(model, X, y, **options):
+        fits.append(np.array(X))
+        return fit(model, X, y, **options)
+
+    monkeypatch.setattr(Ridge, "fit", record)
+    step = {"transformers": [roles.LinearDrift()], "count": 1}
+    if step_seed is not None:
+        step["random_state"] = step_seed
+    with run([{"sample_augmentation": step}, KFold(3), {"model": Ridge()}], data) as result:
+        ((seeds,),) = [metadata["augmentation_seeds"] for metadata in result.per_dataset.values()]
+    assert seeds == [{"operator": "LinearDrift", "seed": step_seed or 0}]
+    with pytest.warns(UserWarning, match="No splitter"), run([{"sample_augmentation": step}, {"model": Ridge()}], data) as result:
+        assert [metadata["augmentation_seeds"] for metadata in result.per_dataset.values()] == [[seeds]]
+    stored = X.astype(np.float32).astype(np.float64)
+    expected = np.vstack([roles.LinearDrift(seed=seeds[0]["seed"] + i).augment(stored[i : i + 1]) for i in range(len(X))]).astype(np.float32)
+    refit = {row.tobytes() for row in max(fits, key=len).astype(np.float32)}
+    assert {row.tobytes() for row in expected} <= refit
+    assert len({row.tobytes() for row in (expected - stored).astype(np.float32)}) == len(X)
+
+
+@pytest.mark.parametrize(("method", "params"), [("models.local.lw_pls", {"n_neighbors": 20}), ("models.specialized.gpr_pls", {})])
+def test_model_that_keeps_training_rows_needs_consent(data, method, params, tmp_path):
+    """The archive of these models holds spectra, so the recipe must allow it."""
+    X, y = data
+    model = roles.method_class(method)(n_components=2, **params)
+    with pytest.raises(Exception, match="allow_training_rows_in_artifact: true"):
+        run([KFold(3), {"model": model}], data)
+    with pytest.raises(Exception, match="allow_training_rows_in_artifact"):
+        run([KFold(3), {"model": Ridge(), "allow_training_rows_in_artifact": True}], data)
+    with run([KFold(3), {"model": model, "allow_training_rows_in_artifact": True}], data) as result:
+        archive = result.export(tmp_path / "model.n4a")
+    expected = roles.method_class(method)(n_components=2, **params).fit(X.astype(np.float32).astype(float), y).predict(X[:5].astype(np.float32).astype(float))
+    np.testing.assert_allclose(np.ravel(nirs4all.predict(str(archive), X[:5], verbose=0).y_pred), np.ravel(expected), rtol=1e-6)
+
+
+@pytest.mark.parametrize(("method", "columns", "groups"), [
+    ("splitters.kennard_stone", 0, None), ("splitters.spxy", 1, None), ("splitters.spxy", 2, None),
+    ("splitters.spxy_g_fold", 1, "text"), ("splitters.spxy_g_fold", 2, "text"),
+])
+def test_splitter_folds_equal_the_direct_call(data, method, columns, groups):
+    from nirs4all.pipeline.dagml.methods_operands import plan_split
+
+    X, y = data
+    targets = np.column_stack([y, y**2])[:, :columns]
+    labels = np.array([f"lot {i // 5}" for i in range(len(X))]) if groups else None
+    splitter = roles.method_class(method)()
+    direct = splitter.split(X, targets if columns else None, np.arange(len(X)) // 5 if groups else None)
+    codes = plan_split(splitter, X, targets, labels)
+    assert len(codes) > 0
+    for (train, validation), (expected_train, expected_validation) in zip(codes, direct, strict=True):
+        np.testing.assert_array_equal(train, expected_train)
+        np.testing.assert_array_equal(validation, expected_validation)
+
+
+def test_reference_partition_reaches_every_fit():
+    """Domain-invariant PLS fits against unlabelled rows that no fold holds."""
+    from nirs4all.data.dataset import SpectroDataset
+
+    rng = np.random.default_rng(5)
+    x = (rng.normal(size=(38, 3)) @ rng.normal(size=(3, 8)) + 0.01 * rng.normal(size=(38, 8))).astype(np.float32)
+    y = x[:, 0] - x[:, 3]
+    x[30:] += 0.4
+    stored = SpectroDataset("transfer")
+    stored.add_samples(x[:30], {"partition": "train"})
+    stored.add_samples(x[30:], {"partition": "new instrument"})
+    stored.add_targets(y)
+    x = x.astype(np.float64)
+    targets = stored.y({"partition": "train"}).astype(float).ravel()
+    model = roles.method_class("models.transfer.di_pls")
+    with run([KFold(3), {"model": model(n_components=2), "fit_inputs": {"target_partition": "new instrument"}}], stored) as result:
+        for index, (train, validation) in enumerate(KFold(3).split(x[:30])):
+            row, = result.predictions.filter_predictions(partition="val", fold_id=str(index), load_arrays=True)
+            expected = model(n_components=2).fit(x[train], targets[train], X_target=x[30:]).predict(x[validation])
+            order = np.argsort(row["sample_indices"])
+            np.testing.assert_array_equal(np.sort(row["sample_indices"]), validation)
+            np.testing.assert_allclose(np.ravel(row["y_pred"])[order], np.ravel(expected), rtol=1e-12)
+    with pytest.raises(Exception, match="separate target reference partition"):
+        run([KFold(3), {"model": model(n_components=2), "fit_inputs": {"target_partition": "test"}}], stored)

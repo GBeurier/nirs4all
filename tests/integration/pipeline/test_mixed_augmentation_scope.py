@@ -6,6 +6,7 @@ from typing import Any
 
 import numpy as np
 import pytest
+from sklearn.base import BaseEstimator, TransformerMixin
 from sklearn.linear_model import Ridge
 from sklearn.model_selection import KFold
 from sklearn.preprocessing import StandardScaler
@@ -75,6 +76,8 @@ def test_mixed_augmentation_scope(tmp_path: Path, monkeypatch: pytest.MonkeyPatc
         assert isinstance(result, nirs4all.RunResult)
         with result as run:
             assert original == mint_identity(data)
+            (metadata,) = run.per_dataset.values()
+            assert metadata["augmentation_seeds"] == [[{"operator": "GaussianNoise", "seed": 42}]]
             rows = run.predictions.filter_predictions(load_arrays=True)
             validation = [r for r in rows if r["partition"] == "val" and r["fold_id"] not in {"avg", "w_avg"}]
             for row, (_, expected) in zip(validation, folds, strict=True):
@@ -139,3 +142,35 @@ def test_mixed_augmentation_requires_independent_views(tmp_path: Path, case: str
     with pytest.raises(RtError, match=reason) as error:
         nirs4all.run(pipeline, (x, x[:, 0]), workspace_path=tmp_path, save_charts=False, verbose=0)
     assert error.value.cause == "unsupported_shape"
+
+
+class _HalfwayToMean(TransformerMixin, BaseEstimator):
+    """An augmenter that learns from data: each child is halfway to the fitted mean."""
+
+    def fit(self, X: np.ndarray, y: Any = None) -> "_HalfwayToMean":
+        self.mean_ = np.asarray(X).mean(axis=0)
+        return self
+
+    def transform(self, X: np.ndarray) -> np.ndarray:
+        return (np.asarray(X) + self.mean_) / 2
+
+
+def test_fitted_augmenter_never_learns_from_its_own_children(monkeypatch: pytest.MonkeyPatch) -> None:
+    x = np.random.default_rng(3).standard_normal((20, 6)).astype(np.float32)
+    original = {row.tobytes() for row in x}
+    fits = []
+    fit = Ridge.fit
+
+    def track(model: Ridge, features: np.ndarray, targets: np.ndarray, **options: Any) -> Ridge:
+        fits.append(np.asarray(features, dtype=np.float32))
+        return fit(model, features, targets, **options)
+
+    monkeypatch.setattr(Ridge, "fit", track)
+    pipeline = [KFold(2), {"sample_augmentation": {"transformers": [_HalfwayToMean()], "count": 1}}, Ridge()]
+    nirs4all.run(pipeline, (x, x[:, 0]), engine="dag-ml", verbose=0, save_artifacts=False, save_charts=False)
+    assert sorted(map(len, fits)) == [20, 20, 40]
+    for rows in fits:
+        known = np.array([row.tobytes() in original for row in rows])
+        parents, children = rows[known], rows[~known]
+        expected = (parents + parents.mean(axis=0)) / 2
+        np.testing.assert_allclose(children[np.lexsort(children.T)], expected[np.lexsort(expected.T)], atol=1e-6)

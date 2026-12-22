@@ -120,15 +120,31 @@ def downstream() -> Any:
     return methods_node(model["method_id"], model["parameters"])
 
 
+def draws_per_row(case: dict[str, Any]) -> bool:
+    """Whether the SDK gives such an augmenter one row at a time.
+
+    Methods varies the draw between rows itself when the node has a
+    ``variation_scope``. Otherwise the SDK calls it once per row: row ``i``
+    with seed ``i``. The step value ``"batch"`` asks for one call instead.
+    Mixing methods (input ``y``) combine rows, so they need them together.
+    """
+    parameters = {p["name"] for p in nodes()[case["node"]]["parameters"]}
+    return "variation_scope" not in parameters and "y" not in case["inputs"] and case.get("scope") != "batch"
+
+
 def augmented_rows(case: dict[str, Any], data: Fixture) -> tuple[np.ndarray, np.ndarray]:
     """One augmented child per training row, drawn once before the folds.
 
     The SDK stores spectra as float32, so a child has that precision.
     """
-    given = data.y[data.train] if "y" in case["inputs"] else None
-    children = methods_node(case["node"], case["parameters"]).augment(data.x[data.train], given, **fit_inputs(case, data, data.train))
-    x, y = children if isinstance(children, tuple) else (children, data.y[data.train])
-    return x.astype(np.float32).astype(np.float64), y
+    x, y, operands = data.x[data.train], data.y[data.train], fit_inputs(case, data, data.train)
+    if draws_per_row(case):
+        children = np.vstack([methods_node(case["node"], {**case["parameters"], "seed": i}).augment(x[i : i + 1], **operands) for i in range(len(x))])
+    elif "y" in case["inputs"]:
+        children, y = methods_node(case["node"], case["parameters"]).augment(x, y, **operands)
+    else:
+        children = methods_node(case["node"], case["parameters"]).augment(x, **operands)
+    return children.astype(np.float32).astype(np.float64), y
 
 
 def direct_predict(case: dict[str, Any], data: Fixture, fit: np.ndarray, query: np.ndarray, *, output: str = "predict", node: Any = None) -> np.ndarray:
@@ -242,13 +258,13 @@ def pipeline(case: dict[str, Any], data: Fixture, *, sources: bool = True) -> li
         return [{"exclude": token}, declared, final]
     if role == "augmenter":
         step: dict[str, Any] = {"transformers": [token], "count": 1}
-        if "variation_scope" not in {p["name"] for p in nodes()[case["node"]]["parameters"]}:
-            # One call for all rows, as in the direct call. The default makes
-            # one call per row (see test_unseeded_augmentation_varies_between_samples).
-            step["variation_scope"] = "batch"
+        if "scope" in case:
+            step["variation_scope"] = case["scope"]
         return [{"sample_augmentation": step}, declared, final]
     if "transform" in case["compare"]:
         return [{"preprocessing": token, **extra}, declared, final]
+    if "retains_training_rows" in nodes()[case["node"]]["capabilities"]:
+        extra["allow_training_rows_in_artifact"] = True
     return [declared, {"model": token, **extra}]
 
 

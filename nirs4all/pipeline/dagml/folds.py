@@ -271,11 +271,9 @@ def _split_pool(splitter: Any, spectro: Any, pool: list[int]) -> list[tuple[Any,
     from nirs4all.pipeline.config.component_serialization import _methods_descriptor
 
     if _methods_descriptor(op) is not None:
-        from .identity import mint_identity
         from .methods_operands import plan_split
 
-        identity = mint_identity(spectro)
-        return plan_split(op, features, _pool_targets(spectro, pool), [identity.to_wire(i) for i in pool], kwargs.get("groups"))
+        return plan_split(op, features, _pool_targets(spectro, pool), kwargs.get("groups"))
     return list(op.split(features, **kwargs))
 
 

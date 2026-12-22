@@ -116,7 +116,7 @@ Run this example with the supported **DAG-ML** augmentation workflow so validati
 | `count` | Requested copies per origin in ordinary mode |
 | `selection: random` | Randomly choose among the candidates |
 | `selection: all` | Cycle candidates to satisfy the requested count |
-| `random_state` | Reproduce selection and derive seeds for unseeded augmenters |
+| `random_state` | Reproduce selection and derive the seeds of unseeded augmenters: the first uses `random_state`, the second `random_state + 1`, and so on |
 | `balance: y` | Balance target classes, or concentration bins for regression |
 | `balance: metadata_column` | Balance a declared metadata cohort |
 | `target_size` | Target count per cohort |
@@ -130,6 +130,10 @@ Run this example with the supported **DAG-ML** augmentation workflow so validati
 Choose one balancing size strategy. Ordinary `count` mode and balanced mode answer different questions.
 
 For `roles.GaussianNoise(sigma=0.01)` in sample mode, noise standard deviation is **0.01 times each spectrum's standard deviation**, not an absolute absorbance 0.01. The `smoothing_kernel_width` can correlate neighboring noise. Explicit operator seeds take priority over the step seed.
+
+In `sample` mode every row gets its own draw. Row `i` of an augmenter uses the augmenter seed plus `i`. Without any seed, an `n4m` augmenter starts from its position in `transformers` (0, 1, ...). `result.per_dataset[<dataset>]["augmentation_seeds"]` lists the seed of each augmenter, step by step. A Python augmenter without a seed reports `None`: its draws cannot be repeated.
+
+With `variation_scope: batch`, `n4m:augmentation.splines.spline_y_perturbations` scales its perturbation by the range of all rows that it receives. The run therefore augments inside each training fold. This needs a Python model; a run with a Methods model is refused.
 
 **Expected result:** more training rows with the same feature width and declared target relationship. Validation/test rows and future prediction counts do not increase. Check physical plausibility in an {doc}`charts` comparison.
 

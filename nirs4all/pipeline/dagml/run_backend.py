@@ -76,7 +76,7 @@ from .finetune_lowering import (
 )
 from .folds import _build_folds, _build_group_folds, _is_repetition_dataset, _repetition_groups_for_pool, lower_fold_file_holdout, validate_repetition_holdout
 from .methods_lane import NATIVE_METHODS_LANE, lane_record, merge_lane_records, record_execution_lane, result_lane_record
-from .methods_operands import USED_METHODS_STEP
+from .methods_operands import USED_METHODS_STEP, bind_reference_source
 from .native_results import native_results_enabled, write_native_results
 from .result import _project_operator_sweep, _variant_cv_score
 from .run_paths import (
@@ -1246,6 +1246,7 @@ def _dispatch_run(
         measure_host_installation(*native_workspace, providers)
     expanded_pipeline = pipeline
     pipeline = with_prepared_rows(pipeline, spectro)
+    spectro = bind_reference_source(pipeline, spectro)
     observer = execution_progress()
     if observer is not None:
         observer.configure(len(variant_config_names) or 1, spectro.name)

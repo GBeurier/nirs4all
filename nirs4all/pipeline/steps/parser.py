@@ -49,7 +49,7 @@ class StepParser:
     SERIALIZATION_OPERATORS = ["class", "function", "module", "object", "pipeline", "instance"]
 
     # Reserved keywords that are not operators
-    RESERVED_KEYWORDS = ["params", "metadata", "steps", "name", "finetune_params", "train_params", "refit_params", "fit_on_all", "fit_inputs", "force_layout", "na_policy", "fill_value"]
+    RESERVED_KEYWORDS = ["params", "metadata", "steps", "name", "finetune_params", "train_params", "refit_params", "fit_on_all", "fit_inputs", "allow_training_rows_in_artifact", "force_layout", "na_policy", "fill_value"]
 
     # Valid layout values for force_layout
     VALID_LAYOUTS = {"2d", "2d_interleaved", "3d", "3d_transpose"}
