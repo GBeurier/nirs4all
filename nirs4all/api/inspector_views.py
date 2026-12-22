@@ -986,14 +986,14 @@ def _confusion_labels(block: dict[str, Any], truth: Any, predicted: Any) -> tupl
     axis = block["result_metadata"]["dagml_projection"].get("classification_axis")
     if axis is None:
         return None, [str(value) for value in truth], [str(value) for value in predicted]
-    names = axis["label_names"]
-    fitted = dict(zip(axis["class_labels"], names, strict=True))
-    observed = fitted
-    if axis["schema_version"] == 2 and block["native_partition"] == "test":
-        observed = {**fitted, **dict(enumerate(axis["held_out_label_names"], start=len(names)))}
+    from nirs4all.data.predictions import Predictions
+
+    row = {**block, "y_true": truth, "y_pred": predicted}
     try:
-        return axis["label_type"], [observed[value] for value in truth], [fitted[value] for value in predicted]
-    except KeyError as exc:
+        observed = Predictions.classification_labels(row, "y_true")
+        decisions = Predictions.classification_labels(row)
+        return axis["label_type"], list(map(str, observed)), list(map(str, decisions))
+    except (ValueError, KeyError) as exc:
         raise InspectorViewError(status_code=422, detail="A class ID is outside the recorded classification axis") from exc
 
 
@@ -1026,7 +1026,7 @@ def get_confusion_matrix(request: ConfusionMatrixRequest):
             y_true, y_pred, _ = _target_pairs(block, request.target_index)
             if not len(y_true):
                 continue
-            label_type, observed, predicted = _confusion_labels(block, y_true.tolist(), y_pred.tolist())
+            label_type, observed, predicted = _confusion_labels(block, y_true, y_pred)
             identity = _target_names(block)[request.target_index], label_type
             if comparison is not None and comparison != identity:
                 raise InspectorViewError(status_code=422, detail="Confusion matrix requires one target and compatible class label identities")

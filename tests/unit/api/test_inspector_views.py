@@ -230,6 +230,7 @@ def test_export_safe_dataset_name_filters_and_roundtrips_labels(native_classifie
         assert ids.dtype == np.int64
         np.testing.assert_array_equal(ids, np.ravel(final[key]))
         np.testing.assert_array_equal(np.asarray(axis["label_names"])[ids], expected_labels)
+        np.testing.assert_array_equal(np.ravel(Predictions.classification_labels(restored, key)), expected_labels)
     assert restored["metadata"]["physical_sample_id"] == final["metadata"]["physical_sample_id"]
 
 

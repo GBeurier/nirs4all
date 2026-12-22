@@ -1326,6 +1326,31 @@ class Predictions:
     # FILTERING OPERATIONS
     # =========================================================================
 
+    @staticmethod
+    def classification_labels(row: dict[str, Any], field: Literal["y_true", "y_pred"] = "y_pred") -> np.ndarray:
+        """Recover original class labels for a native workspace or Parquet row.
+
+        A column of model probabilities always follows the fitted vocabulary.
+        A class first seen in the test set may occur only in observed targets.
+        Scores, continuous averages and missing targets are not class IDs.
+        """
+        if field not in ("y_true", "y_pred") or row.get(field) is None:
+            raise ValueError("Classification labels require a loaded y_true or y_pred array")
+        projection = (row.get("result_metadata") or {}).get("dagml_projection") or {}
+        axis = projection.get("classification_axis")
+        if not axis or axis.get("label_type") not in {"str", "int64"} or axis.get("schema_version") not in (1, 2):
+            raise ValueError("Classification labels require a recorded native class axis")
+        labels = axis["label_names"]
+        if axis["class_labels"] != list(range(len(labels))):
+            raise ValueError("Class IDs must identify the fitted vocabulary in order")
+        if field == "y_true" and axis["schema_version"] == 2 and row.get("native_partition", row.get("partition")) == "test":
+            labels = [*labels, *axis["held_out_label_names"]]
+        ids = np.asarray(row[field])
+        if ids.dtype.kind not in "iuf" or not np.all((ids >= 0) & (ids < len(labels)) & (ids == np.floor(ids))):
+            raise ValueError("A class ID is outside the recorded classification axis")
+        names = np.asarray(labels, dtype=str if axis["label_type"] == "str" else np.int64)
+        return names[ids.astype(np.int64)]
+
     def filter_predictions(
         self,
         dataset_name: str | None = None,
