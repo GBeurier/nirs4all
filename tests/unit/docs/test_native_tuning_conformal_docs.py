@@ -482,18 +482,27 @@ def test_public_reference_docs_describe_composite_tuning_conformal_accessors() -
     assert "robustness_from_workspace_prediction" in normalized
     assert "workspace robustness from-prediction" in normalized
     assert "--scenarios-json" in normalized
-    assert "Predictions.add_prediction(..., X=..., spectra=..., result_metadata=...)" in normalized
-    assert "Predictions.merge_stores(...)" in normalized
+    prediction_reference = predictions_api.read_text(encoding="utf-8")
+    cli_reference = " ".join(cli.read_text(encoding="utf-8").split())
+    assert 'prediction_id = nirs4all.save_workspace_predict_result(' in prediction_reference
+    assert 'restored = nirs4all.load_workspace_predict_result("workspace/", prediction_id)' in prediction_reference
+    assert 'report = nirs4all.robustness_from_workspace_prediction(' in prediction_reference
+    assert "typed IO attachment" in prediction_reference
+    assert "Predictions.merge_stores(" not in prediction_reference
+    assert "Predictions.get_predict_result_by_id(prediction_id)" in prediction_reference
+    assert "Predictions.to_predict_results()" in prediction_reference
+    assert "from_prediction_record(record)" in prediction_reference
+    assert "Validation folds cannot use this final model" in prediction_reference
+    assert "The CLI has no opt-in for executing a retained Python workspace REFIT" in cli_reference
     assert "calibrated.to_predict_result()" in normalized
     assert "`PredictResult` with intervals and provenance accessors" in normalized
     assert "workspace conformal show --as-predict-result --json" in normalized
     assert "`tuning_calibration_source`. Use this form for bindings, Studio and notebook diagnostics" in normalized
     assert "`predictor.predict`, or `nirs4all.predict`" in normalized
     assert "str(result)` also reports the guarantee status, effective engine and selected coverages" in normalized
-    assert "Treat this as the supported bridge from workspace/store predictions into the native conformal and robustness API" in normalized
-    assert "Direct public one-record shortcut" in normalized
-    assert "Direct public bulk shortcut" in normalized
-    assert "rather than scraping sidecar rows or synthesizing missing replay inputs" in normalized
+    assert 'all_predictions = nirs4all.load_workspace_predict_results("workspace/", dataset_name="wheat")' in prediction_reference
+    assert "Use the public conformal result loaders" in prediction_reference
+    assert "Inspection does not execute a predictor" in cli_reference
 
 
 def test_cli_reference_documents_keyword_registry_force_params_export() -> None:

@@ -195,39 +195,23 @@ and interval API without re-parsing the serialized conformal payload.
 Bindings and notebooks can use
 `load_workspace_calibrated_predict_result(workspace, conformal_id)` for the same
 conversion in one public call.
-Use `prediction.spectral_replay_evidence_status` before requesting spectral/OOD
-robustness scenarios from a stored or published prediction. A status of
-`ready_for_spectral_replay` means the prediction metadata carries both an actual
-finite 2D `X`/spectra matrix and a saved replay bundle reference; any
-`needs_spectral_replay_evidence` status should be treated as a hard block rather
-than an invitation to infer or synthesize missing spectra. The diagnostic keeps
-`has_X_or_spectra` for publication markers and
+Use `prediction.spectral_replay_evidence_status` to inspect the available
+spectral/OOD inputs. The diagnostic reports
 `has_executable_X_or_spectra` for finite 2D arrays whose row count matches
-`len(prediction)` and can therefore be passed to `nirs4all.robustness()`.
-When `metadata["X"]` or `metadata["spectra"]` contains the actual row-aligned
-matrix and `robustness_evidence` carries `predictor_bundle` or `model_path`,
-`nirs4all.robustness(prediction, ...)` and `prediction.robustness(...)` use
-those values as defaults for spectral/OOD scenarios. Provenance-only markers
-such as `"prediction_arrays.X"` remain metadata and are not converted into
-arrays.
+`len(prediction)`. Provenance markers such as `"prediction_arrays.X"` do not
+supply a matrix. A bundle locator is evidence of a declared replay source.
+Execution still requires a compatible bundle from a trusted source.
 
-Workspace/store prediction records can be converted explicitly when arrays were
-loaded:
+Publish or load a standalone prediction through the public SDK:
 
 ```python
-from nirs4all.data.predictions import Predictions
+import nirs4all
 
-predictions = Predictions.from_workspace("workspace/", load_arrays=True)
-prediction = predictions.get_predict_result_by_id("pred-001")
-record = predictions.get_prediction_by_id("pred-001", load_arrays=True)
-
-# Direct public one-record shortcut:
-prediction = nirs4all.load_workspace_predict_result("workspace/", "pred-001")
-
-# Direct public bulk shortcut:
-all_predictions = nirs4all.load_workspace_predict_results("workspace/")
-
-# Direct public publisher shortcut:
+# X_new, sample_ids and y_true contain the same observations in the same order.
+prediction = nirs4all.predict(
+    model="model.n4a",
+    data={"X": X_new, "sample_ids": sample_ids},
+)
 prediction_id = nirs4all.save_workspace_predict_result(
     "workspace/",
     prediction,
@@ -236,86 +220,39 @@ prediction_id = nirs4all.save_workspace_predict_result(
     result_metadata={"robustness_evidence": {"predictor_bundle": "model.n4a"}},
 )
 
-# Direct prediction-time publisher shortcut:
-published = nirs4all.predict(
-    model="model.n4a",
-    data={"X": X_new},
-    workspace_path="workspace/",
-    save_to_workspace=True,
-    workspace_result_metadata={"robustness_evidence": {"predictor_bundle": "model.n4a"}},
-)
-prediction_id = published.metadata["workspace_prediction_id"]
-
-status = prediction.spectral_replay_evidence_status
-if status["status"] == "ready_for_spectral_replay":
-    report = prediction.robustness(y_true=record["y_true"], scenarios=[
-        {"kind": "spectral_noise", "severity": 0.01},
-    ])
-
-# Direct workspace-to-robustness shortcut:
+restored = nirs4all.load_workspace_predict_result("workspace/", prediction_id)
+all_predictions = nirs4all.load_workspace_predict_results("workspace/", dataset_name="wheat")
 report = nirs4all.robustness_from_workspace_prediction(
     "workspace/",
-    "pred-001",
-    y_true=record["y_true"],
-    scenarios=[{"kind": "spectral_noise", "severity": 0.01}],
+    prediction_id,
+    y_true=y_true,
+    scenarios=[{"kind": "spectral_offset", "severity": 0.01}],
     save_to_workspace=True,
-    workspace_robustness_id="pred-001-spectral-audit",
+    workspace_robustness_id="wheat-spectral-audit",
 )
 ```
 
-`nirs4all.save_workspace_predict_result(...)`,
-`nirs4all.load_workspace_predict_result(...)`,
-`nirs4all.load_workspace_predict_results(...)`,
-`Predictions.get_predict_result_by_id()` and the bulk
-`Predictions.to_predict_results()` call
-`PredictResult.from_prediction_record()` internally. The lower-level class
-method remains useful when a caller already has a store-shaped dictionary. All
-three forms preserve `result_metadata`, `robustness_evidence`, actual
-row-aligned `X`/`spectra` arrays, `sample_indices`, model name, preprocessing
-metadata, materialized intervals, `calibration_replay_source`, and
-`tuning_calibration_source`. Records loaded with `load_arrays=False` raise a
-clear error because they do not carry executable `y_pred`/spectral evidence.
-Treat this as the supported bridge from workspace/store predictions into the
-native conformal and robustness API: callers should inspect
-`prediction.tuning_calibration_source`,
-`prediction.calibration_replay_source`, and
-`prediction.spectral_replay_evidence_status` before launching downstream
-diagnostics, rather than scraping sidecar rows or synthesizing missing replay
-inputs.
-Use `nirs4all.robustness_from_workspace_prediction(...)` when the desired output
-is the report itself: it performs the same load/convert step, delegates to
-`nirs4all.robustness()`, and can persist the report back into the same workspace
-with a `prediction_id` link.
+`save_workspace_predict_result` retains row-aligned `X` or `spectra` as a
+typed IO attachment. `load_workspace_predict_result` returns the restored
+matrix, sample identities and replay metadata. The plural loader reads matching
+standalone predictions and point-bearing evaluations. To publish at prediction
+time, use `predict(..., save_to_workspace=True, workspace_result_metadata=...)`.
+The returned metadata carries the new `workspace_prediction_id`.
 
-Python publishers that already hold row-aligned spectra should persist them as
-first-class sidecar arrays instead of hiding them in ad-hoc metadata. The
-store-backed `Predictions.add_prediction(...)` accepts executable `X` or
-`spectra` arrays plus `result_metadata`:
+For a supported workspace run created with `retain_inputs=True`, pass the
+prediction ID of the measured final train or held-out test block to
+`nirs4all.robustness_from_workspace_prediction(..., trust_host_state=True)`.
+This authorizes Python execution of the recorded final REFIT. The SDK checks
+the retained inputs, observation identities and baseline prediction before
+perturbation. Validation folds cannot use this final model. The readiness
+diagnostic exposes `trust_host_state_required` for the retained REFIT route.
+Leave trusted execution disabled when inspecting results.
 
-```python
-predictions.add_prediction(
-    dataset_name="wheat",
-    model_name="PLSRegression",
-    fold_id="final",
-    partition="test",
-    y_pred=y_pred,
-    X=X_test,
-    sample_indices=sample_ids,
-    result_metadata={
-        "robustness_evidence": {
-            "X": "prediction_arrays.X",
-            "predictor_bundle": "models/pls.n4a",
-        }
-    },
-)
-predictions.flush(pipeline_id=pipeline_id, chain_id=chain_id)
-```
-
-After reload with `load_arrays=True`, `X`/`spectra` are restored both on the
-record and in `PredictResult.metadata`, while `result_metadata` supplies
-`PredictResult.robustness_evidence`. Store merges preserve the same sidecar
-fields, so workspace consolidation does not silently drop spectral/OOD replay
-evidence.
+`Predictions.from_workspace(..., load_arrays=True)` reads SDK evaluation rows.
+For the buffered table use `get_predict_result_by_id()` or
+`to_predict_results()`. Metadata-only rows do not carry the point and spectral
+arrays needed for these conversions. Use the public conformal result loaders
+for separately persisted calibration artifacts and guarantees.
 
 **Methods:**
 

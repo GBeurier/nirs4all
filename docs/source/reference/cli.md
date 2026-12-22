@@ -353,7 +353,7 @@ nirs4all workspace robustness evidence --workspace workspace --dataset wheat --j
 nirs4all workspace robustness from-prediction \
   --workspace workspace \
   --prediction-id pred-001 \
-  --y-true "1.0,2.0,3.0" \
+  --y-true-json '[1.0,2.0,3.0]' \
   --scenarios-json '[{"kind":"spectral_offset","severity":0.01}]' \
   --save-to-workspace \
   --workspace-robustness-id pred-001-spectral-audit \
@@ -365,32 +365,29 @@ nirs4all workspace robustness export pls-moisture-robustness \
   --output artifacts/robustness/pls-moisture/summary.json
 ```
 
-`workspace robustness evidence` inspects stored prediction rows with
-`load_arrays=True` and reports the native
-`PredictResult.spectral_replay_evidence_status` diagnostic for each prediction.
-It is read-only: it never synthesizes `X`, `spectra`, or predictor bundles.
-Rows become `ready_for_spectral_replay` only when the prediction carries an
-actual row-aligned executable `X`/`spectra` matrix and a
-`predictor_bundle`/`model_path`; provenance markers such as
-`prediction_arrays.X` remain diagnostic metadata unless the array is also
-loaded from the workspace sidecar. When the stored prediction also carries
-native conformal provenance, JSON output includes `calibration_replay_source`
-and `tuning_calibration_source` from the same `PredictResult` conversion so
-CI, bindings and Studio can audit replay/calibration boundaries without parsing
-raw workspace rows.
+`workspace robustness evidence` reads standalone predictions and linked
+evaluations from the native project. Use `--id` to select a prediction and
+`--ready-only` to filter to rows with executable spectral inputs and declared
+replay evidence. A provenance marker such as `prediction_arrays.X` does not
+supply a matrix. Inspection does not execute a predictor. A readiness result
+can include `trust_host_state_required` for an exact retained Python REFIT.
+When present, the same JSON includes `calibration_replay_source` and
+`tuning_calibration_source`.
 
-`workspace robustness from-prediction` is the executable CLI bridge from one
-stored prediction row to a `RobustnessReport`. It loads the row through
-`nirs4all.robustness_from_workspace_prediction()`, so executable `X`/`spectra`
-and saved `predictor_bundle`/`model_path` evidence are consumed as spectral/OOD
-defaults when present. `--y-true` accepts comma-separated targets;
-`--y-true-json` accepts the same values as JSON. `--scenarios-json`,
-`--metadata-json`, `--slice-by`, and `--seed` map directly to
-`nirs4all.robustness()`. Use `--save-to-workspace` with
-`--workspace-robustness-id` to persist the generated report back to the same
-workspace linked to the prediction id. Output formats match
-`workspace robustness export`: `json`, `summary`, `markdown`, `html`,
-`parquet`, and `artifacts`.
+`workspace robustness from-prediction` loads one prediction through
+`nirs4all.robustness_from_workspace_prediction()`. The spectral example above
+assumes a standalone prediction with retained row-aligned `X` or `spectra`
+and a compatible bundle available from a trusted source via its stored
+`predictor_bundle` or `model_path` locator. The CLI has no opt-in for executing
+a retained Python workspace REFIT. Use the Python API with
+`trust_host_state=True` for that route where supported.
+
+Supply targets with `--y-true` (comma-separated) or `--y-true-json`, in the
+prediction's original row order. `--scenarios-json`, `--metadata-json`,
+`--slice-by`, and `--seed` map directly to `nirs4all.robustness()`. Use
+`--save-to-workspace` with `--workspace-robustness-id` to persist and link the
+report to the prediction. Output formats match `workspace robustness export`:
+`json`, `summary`, `markdown`, `html`, `parquet`, and `artifacts`.
 
 `workspace robustness export --format summary` emits the compact
 `summary.json` contract used by CI, bindings, Studio/Web, and dashboards. Other
