@@ -18,7 +18,7 @@ side by ``build_dagml_plan``.
 Only ``model``/``tuner`` nodes produce predictions. Bound ``transform`` nodes fit their
 operators on the native data view and pass fitted chains through data-edge handles;
 unbound transforms use the legacy reconstructed chain at the model node.
-``y_transform`` nodes remain floating target transforms applied by the model callback.
+The model callback fits its own ordered target input path on the training cohort.
 """
 
 from __future__ import annotations
@@ -28,7 +28,7 @@ import hashlib
 import json
 import os
 import tempfile
-from collections.abc import Callable, MutableMapping
+from collections.abc import Callable, MutableMapping, Sequence
 from contextlib import contextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
@@ -73,7 +73,7 @@ def _cv_weight_transfer_store(model_store: MutableMapping[Any, Any], identity: T
 def _cv_weight_transfer_task_request(
     task: dict[str, Any], resolver: MaterializationResolver, graph_node: dict[str, Any],
     model_store: MutableMapping[Any, Any], edges: list[dict[str, Any]] | None,
-    y_transform_node: dict[str, Any] | None, generated_views: GeneratedTaskViews | None,
+    target_nodes: Sequence[dict[str, Any]], generated_views: GeneratedTaskViews | None,
 ) -> WarmStartRequest | None:
     """Refuse unsupported task representations before any model or local HPO fit."""
     if task["phase"] == "PREDICT":
@@ -97,7 +97,7 @@ def _cv_weight_transfer_task_request(
     if (resolver.is_multi_source() or resolver._dataset.is_classification
             or generated_views is not None or getattr(resolver._dataset, "_generated_view_store", None) is not None
             or resolver._augmented_observation_ids or resolver._fold_children or resolver._fold_feature_views
-            or y_transform_node is not None or _upstream_x_chain(node_plan["node_id"], edges)
+            or target_nodes or _upstream_x_chain(node_plan["node_id"], edges)
             or _fitted_input_chain(task, model_store) is not None):
         raise NotImplementedError("CV-weight transfer requires an unchanged single numeric source and regression target without preprocessing or augmentation")
     return request
@@ -988,16 +988,16 @@ def _artifact_id(node_id: str, variant_label: str) -> str:
 
 
 def _upstream_x_chain(node_id: str, edges: list[dict[str, Any]] | None) -> list[str]:
-    """Ordered upstream node ids feeding ``node_id``'s ``x`` input (furthest-upstream first).
+    """Resolve the model's linear feature input path in the compiled graph."""
+    incoming = {
+        edge["target"]["node_id"]: edge["source"]["node_id"] for edge in edges or []
+        if edge["target"]["port_name"] in {"x", "x_original"} and edge["contract"]["kind"] == "data"
+    }
+    return _ordered_sources(node_id, incoming)
 
-    Walks the linear data-edge chain backward so the model node can apply the real
-    preprocessing (e.g. SNV) before fitting — the process-adapter delivers only sample_ids
-    per node, so cross-node feature flow is reconstructed here. Linear chains only.
-    """
-    incoming: dict[str, str] = {}
-    for edge in edges or []:
-        if edge["target"]["port_name"] in {"x", "x_original"} and edge["contract"]["kind"] == "data":
-            incoming[edge["target"]["node_id"]] = edge["source"]["node_id"]
+
+def _ordered_sources(node_id: str, incoming: dict[str, str]) -> list[str]:
+    """Read an acyclic chain of input ports, starting at its first operator."""
     chain: list[str] = []
     current = incoming.get(node_id)
     while current is not None:
@@ -1005,6 +1005,41 @@ def _upstream_x_chain(node_id: str, edges: list[dict[str, Any]] | None) -> list[
         current = incoming.get(current)
     chain.reverse()
     return chain
+
+
+def bind_target_inputs(
+    nodes: dict[str, dict[str, Any]], graph: dict[str, Any],
+) -> Callable[[dict[str, Any]], tuple[dict[str, Any], ...]]:
+    """Bind the compiled target input of each controller once per graph."""
+    incoming: dict[str, str] = {}
+    for edge in graph.get("edges", []):
+        if edge["target"]["port_name"] != "y" or edge["contract"]["kind"] != "target":
+            continue
+        destination, source = edge["target"]["node_id"], edge["source"]["node_id"]
+        if destination in incoming or nodes[source]["kind"] != "y_transform":
+            raise ValueError("A model target requires a single upstream path of target transformers")
+        incoming[destination] = source
+    paths = {
+        key: tuple(nodes[source] for source in _ordered_sources(key, incoming))
+        for key in incoming if nodes[key]["kind"] in {"model", "tuner"}
+    }
+    return lambda task: paths.get(task["node_plan"]["node_id"], ())
+
+
+def _target_operators(task: dict[str, Any], nodes: Sequence[dict[str, Any]]) -> list[Any]:
+    """Bind the concrete operators selected by DAG for this model and variant."""
+    if not nodes:
+        return []
+    steps = [route_graph_node(node, variant_overrides=_variant_overrides(task, node["id"])) for node in nodes]
+    if len(steps) > 1:
+        from .errors import DagMlUnsupported
+        from .methods_lane import _role
+        from .target_capture import has_categorical_target_output
+
+        for step in steps:
+            if _role(step) is not None or has_categorical_target_output(step) or not callable(getattr(step, "inverse_transform", None)):
+                raise DagMlUnsupported("A composed target path requires invertible numeric host transformers")
+    return steps
 
 
 def _stable_handle(value: str) -> int:
@@ -1452,7 +1487,7 @@ def _resolve_finetune_best_params(
     train_ids: list[str],
     node_lookup: Callable[[str], dict[str, Any]],
     edges: list[dict[str, Any]] | None = None,
-    y_transform_node: dict[str, Any] | None = None,
+    target_nodes: Sequence[dict[str, Any]] = (),
 ) -> dict[str, Any]:
     """Tune only the native task's train scope, with separate evidence per fold."""
     metadata = graph_node.get("metadata") or {}
@@ -1544,7 +1579,7 @@ def _resolve_finetune_best_params(
             {"source": name, "values": _content_fingerprint(block), "headers": axis, "unit": unit}
             for name, block, axis, unit in zip(names, blocks, headers, units, strict=True)
         ], sort_keys=True).encode()).hexdigest()
-    recipe_nodes = [*ancestor_nodes, graph_node, *([y_transform_node] if y_transform_node is not None else [])]
+    recipe_nodes = [*ancestor_nodes, graph_node, *target_nodes]
     recipe_fingerprint = hashlib.sha256(json.dumps({
         "nodes": [{**node, "metadata": {key: value for key, value in (node.get("metadata") or {}).items()
                                         if key not in {"nirs4all_finetune_params", "nirs4all_finetune_model_param_order"}}}
@@ -1565,7 +1600,7 @@ def _resolve_finetune_best_params(
         model, inner_upstream, None, y_train, finetune_params,
         scope=scope, scoped_dataset=scoped_dataset, source_index=inner_source_index,
         task_type=resolver._dataset.task_type,  # noqa: SLF001 -- host resolver owns this dataset
-        y_transform=route_graph_node(y_transform_node, variant_overrides=_variant_overrides(task, y_transform_node["id"])) if y_transform_node is not None else None,
+        target_steps=_target_operators(task, target_nodes),
         inner_cv=scoped_inner_cv(finetune_params, resolver, train_ids),
         stack_steps=metadata.get("nirs4all_stack_search_steps"),
         source_concat_preprocessing=metadata.get("source_concat_preprocessing"),
@@ -1802,7 +1837,7 @@ def run_model_node(
     node_lookup: Callable[[str], dict[str, Any]],
     model_store: MutableMapping[Any, Any],
     edges: list[dict[str, Any]] | None = None,
-    y_transform_node: dict[str, Any] | None = None,
+    target_nodes: Sequence[dict[str, Any]] = (),
     sample_metadata: dict[str, dict[str, Any]] | None = None,
     generated_views: GeneratedTaskViews | None = None,
     *, graph_metadata: dict[str, Any] | None = None,
@@ -1812,8 +1847,8 @@ def run_model_node(
     When X transforms have native data bindings, the model consumes their fitted chain
     through a data-edge handle. Otherwise it reconstructs the upstream X-transform chain
     (e.g. SNV→PLS) into a sklearn ``Pipeline`` fitted on the model's fold-train rows. A
-    ``y_transform_node`` (a nirs4all ``y_processing`` step — a floating graph node with no edge
-    to the model) is fit on fold-train ``y`` and applied before fitting. Numeric
+    model consumes only its declared target path. Each target operator fits on
+    the preceding operator's fold-train output in DAG edge order. Numeric
     target scaling is inverted over predictions; classifiers after ordinal
     binning retain class IDs and score against the transformed targets.
 
@@ -1868,10 +1903,10 @@ def run_model_node(
                     "nirs4all_source_stacking", "source_concat_preprocessing", "nirs4all_prediction_output", "auxiliary_prediction_ports",
                 ))
                 or metadata.get("source_index") is not None
-                or _upstream_x_chain(node_id, edges) or y_transform_node is not None):
+                or _upstream_x_chain(node_id, edges) or target_nodes):
             raise ValueError("named Torch requires its admitted plain model topology and complete sources")
     torch_selection = (graph_node.get("metadata") or {}).get("source_selection") if graph_node.get("operator") in ("nirs4all.pipeline.dagml.torch_estimator.DagMLTorchEstimator", {"class": "nirs4all.pipeline.dagml.torch_estimator.DagMLTorchEstimator"}) and node_plan.get("params", {}).get("factory_path") == "nirs4all.operators.models.pytorch.mlp.structural_mlp" else None
-    transfer_request = _cv_weight_transfer_task_request(task, resolver, graph_node, model_store, edges, y_transform_node, generated_views)
+    transfer_request = _cv_weight_transfer_task_request(task, resolver, graph_node, model_store, edges, target_nodes, generated_views)
     if generated_views is not None and (graph_node.get("metadata") or {}).get("nirs4all_finetune_params"):
         raise ValueError("generated data views do not yet support branch-local finetune_params")
     proba_output = (graph_node.get("metadata") or {}).get("nirs4all_prediction_output") == "proba"
@@ -1895,7 +1930,7 @@ def run_model_node(
         if (not isinstance(availability, dict) or source_index is None or not isinstance(partial_source_name, str)
                 or partial_source_name != (graph_node.get("metadata") or {}).get("source_name")
                 or target_policy not in {"complete", "per_target"} or generated_views is not None
-                or y_transform_node is not None or residual_mode or transfer_request is not None):
+                or target_nodes or residual_mode or transfer_request is not None):
             raise ValueError("partial-source models require their signed raw IO availability and unchanged target space")
         from .source_missing import checked_source_presence, checked_target_validity
     partial_artifact_ref = None
@@ -2030,7 +2065,7 @@ def run_model_node(
             train_ids=train_ids,
             node_lookup=node_lookup,
             edges=edges,
-            y_transform_node=None if residual_mode else y_transform_node,
+            target_nodes=() if residual_mode else target_nodes,
         )
         from .host_finetune import split_trial_fit_overrides
 
@@ -2120,7 +2155,10 @@ def run_model_node(
         # The residual learner receives scheduler-derived targets in the original
         # numeric space. A pipeline target transform applies to the base model;
         # transforming residuals again would change the quantity being learned.
-        y_transform = route_graph_node(y_transform_node) if y_transform_node is not None and not residual_mode else None
+        target_steps = [] if residual_mode else _target_operators(task, target_nodes)
+        y_transform = None
+        if target_steps:
+            y_transform = target_steps[0] if len(target_steps) == 1 else make_pipeline(*target_steps)
         # Fit views materialize TRAINING rows (FIT_CV fold_train, REFIT full_train): the view carries
         # BASE ids (dag-ml keeps the FoldSet a clean base-grain OOF partition). The native view policy
         # controls whether this model sees augmented children; an earlier model checkpoint can fit only
@@ -3112,7 +3150,7 @@ def _run_node(
     node_lookup: Callable[[str], dict[str, Any]],
     model_store: MutableMapping[Any, Any],
     edges: list[dict[str, Any]] | None = None,
-    y_transform_node: dict[str, Any] | None = None,
+    target_nodes: Sequence[dict[str, Any]] = (),
     sample_metadata: dict[str, dict[str, Any]] | None = None,
     generated_views: GeneratedTaskViews | None = None,
     *, graph_metadata: dict[str, Any] | None = None,
@@ -3121,10 +3159,10 @@ def _run_node(
 
     A STACKING meta-model node (a ``model``-kind node bound to ``controller:nirs4all.meta_model``,
     recognised by its ``prediction_inputs`` of base-branch OOF) runs the meta-model over those OOF
-    meta-features. Other ``model``/``tuner`` nodes execute and (with ``edges``/``y_transform_node``)
-    apply their upstream X-transform chain + target scaling. Bound ``transform`` nodes fit
+    meta-features. Other ``model``/``tuner`` nodes apply their upstream feature
+    and target paths. Bound ``transform`` nodes fit
     their own operator and pass the fitted chain by data-edge handle; unbound transforms are
-    reconstructed at the model. ``y_transform`` remains a floating target transform.
+    reconstructed at the model.
     A ``prediction_join`` (concat-merge) node is also a
     passthrough here — the dag-ml runtime reassembles it natively before any controller runs.
 
@@ -3137,7 +3175,7 @@ def _run_node(
     node_plan = task["node_plan"]
     kind = node_plan["kind"]
     if kind in ("model", "tuner"):
-        _cv_weight_transfer_task_request(task, resolver, node_lookup(node_plan["node_id"]), model_store, edges, y_transform_node, generated_views)
+        _cv_weight_transfer_task_request(task, resolver, node_lookup(node_plan["node_id"]), model_store, edges, target_nodes, generated_views)
     if task.get("data_view_receipts") and generated_views is None:
         raise ValueError("native task has generated view receipts without bound IO views")
     if generated_views is not None:
@@ -3164,16 +3202,14 @@ def _run_node(
     if kind in ("model", "tuner"):
         if node_plan["controller_id"] == _META_MODEL_CONTROLLER_ID:
             return run_meta_model_node(task, resolver, node_lookup, model_store, graph_metadata=graph_metadata)
-        if node_plan["controller_id"] == _RESIDUAL_LEARNER_CONTROLLER_ID:
-            return run_model_node(task, resolver, node_lookup, model_store, edges, y_transform_node, sample_metadata, generated_views, graph_metadata=graph_metadata)
-        return run_model_node(task, resolver, node_lookup, model_store, edges, y_transform_node, sample_metadata, generated_views, graph_metadata=graph_metadata)
+        return run_model_node(task, resolver, node_lookup, model_store, edges, target_nodes, sample_metadata, generated_views, graph_metadata=graph_metadata)
     return _build_result(task, [], [], {})
 
 
 def run_node(
     task: dict[str, Any], resolver: MaterializationResolver,
     node_lookup: Callable[[str], dict[str, Any]], model_store: MutableMapping[Any, Any],
-    edges: list[dict[str, Any]] | None = None, y_transform_node: dict[str, Any] | None = None,
+    edges: list[dict[str, Any]] | None = None, y_transform_node: dict[str, Any] | tuple[dict[str, Any], ...] | None = None,
     sample_metadata: dict[str, dict[str, Any]] | None = None, generated_views: GeneratedTaskViews | None = None,
     *, graph_metadata: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
@@ -3181,6 +3217,8 @@ def run_node(
     from .named_torch import named_torch_task_scope
     from .torch_topology_replay import predict_torch_task, torch_task_scope
 
+    # Mixed-language controllers supply one pre-bound operator directly.
+    target_nodes = (y_transform_node,) if isinstance(y_transform_node, dict) else y_transform_node or ()
     if (task["node_plan"]["kind"] == "model"
             or task["node_plan"]["controller_id"].startswith("controller:nirs4all.named_torch.")):
         node = node_lookup(task["node_plan"]["node_id"])
@@ -3198,13 +3236,13 @@ def run_node(
                 raise ValueError("named Torch requires its native receipts and bound fixed-cohort views before the model callback")
             generated_views.validate_task(task)
             with named_torch_task_scope(task, node):
-                return _run_node(task, resolver, node_lookup, model_store, edges, y_transform_node, sample_metadata, generated_views, graph_metadata=graph_metadata)
-    if graph_metadata and "python_torch_profile" in graph_metadata and (y_transform_node is not None or generated_views is not None):
+                return _run_node(task, resolver, node_lookup, model_store, edges, target_nodes, sample_metadata, generated_views, graph_metadata=graph_metadata)
+    if graph_metadata and "python_torch_profile" in graph_metadata and (target_nodes or generated_views is not None):
         raise ValueError("Python Torch topology: unsigned target transforms or generated views are unsupported")
     with torch_task_scope(task, resolver, node_lookup, edges or [], graph_metadata):
         if graph_metadata and "python_torch_profile" in graph_metadata and task["phase"] == "PREDICT" and task["node_plan"]["kind"] == "model":
             return predict_torch_task(task, resolver, node_lookup, model_store, target_names=graph_metadata["python_torch_profile"]["target_names"])
-        return _run_node(task, resolver, node_lookup, model_store, edges, y_transform_node, sample_metadata, generated_views, graph_metadata=graph_metadata)
+        return _run_node(task, resolver, node_lookup, model_store, edges, target_nodes, sample_metadata, generated_views, graph_metadata=graph_metadata)
 
 
 def capture_torch_topology(training: Any, frames: list[dict[str, Any]], store: dict[Any, Any]) -> dict[str, Any]:

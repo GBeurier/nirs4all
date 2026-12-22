@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Sequence
 from hashlib import sha256
 from typing import Any, cast
 
@@ -288,7 +289,7 @@ def scoped_inner_cv(config: dict[str, Any], resolver: Any, train_ids: list[str])
 def run_scoped_finetune(
     model: Any, upstream: list[Any], x: np.ndarray | None, y: np.ndarray,
     config: dict[str, Any], *, scope: dict[str, Any], task_type: Any,
-    y_transform: Any = None, inner_cv: dict[str, Any] | None = None,
+    target_steps: Sequence[Any] = (), inner_cv: dict[str, Any] | None = None,
     training_controls: dict[str, Any] | None = None,
     scoped_dataset: Any = None, source_index: int | None = None,
     stack_steps: list[dict[str, Any]] | None = None,
@@ -310,7 +311,7 @@ def run_scoped_finetune(
     from .cli_runner import data_bindings_for_fitted_x_chain, split_invocation_for
     from .envelope import build_envelope, source_ids
     from .identity import mint_identity
-    from .node_runner import run_node
+    from .node_runner import bind_target_inputs, run_node
     from .operator_parameters import decode_constructor_value, encode_constructor_value
     from .resolver import MaterializationResolver
 
@@ -339,8 +340,7 @@ def run_scoped_finetune(
     splitter = ShuffleSplit(1, test_size=0.2, random_state=42 if engine == "n4m" else seed)
     folds = inner_cv["folds"] if inner_cv is not None else [(train.tolist(), val.tolist()) for train, val in splitter.split(np.arange(len(y)), y)]
     pipeline = [*upstream]
-    if y_transform is not None:
-        pipeline.append({"y_processing": clone(y_transform)})
+    pipeline.extend({"y_processing": clone(step)} for step in target_steps)
     model_step = {"model": clone(model)}
     if training_controls:
         model_step["train_params"] = training_controls
@@ -391,7 +391,7 @@ def run_scoped_finetune(
         target = next(node["id"] for node in graph["nodes"] if node["kind"] == "model")
         dsl["data_bindings"] = data_bindings_for_fitted_x_chain(graph, target, envelope, source_id=binding_source, force=bool(upstream))
     nodes = {node["id"]: node for node in graph["nodes"]}
-    target_transform = next((node for node in graph["nodes"] if node["kind"] == "y_transform"), None)
+    target_inputs = bind_target_inputs(nodes, graph)
     resolver = MaterializationResolver(dataset, identity)
     store: dict[Any, Any] = {}
     manager: Any
@@ -548,7 +548,7 @@ def run_scoped_finetune(
         return None
 
     def op_callback(task: dict[str, Any]) -> dict[str, Any]:
-        return cast(dict[str, Any], run_node(task, resolver, nodes.__getitem__, store, graph.get("edges", []), target_transform))
+        return cast(dict[str, Any], run_node(task, resolver, nodes.__getitem__, store, graph.get("edges", []), target_inputs(task)))
 
     def candidate_callback_factory(_trial_index: int) -> Any:
         candidate_resolver = MaterializationResolver(dataset, identity)
@@ -556,7 +556,7 @@ def run_scoped_finetune(
 
         def candidate_callback(task: dict[str, Any]) -> dict[str, Any]:
             return cast(dict[str, Any], run_node(task, candidate_resolver, nodes.__getitem__, candidate_store,
-                                                 graph.get("edges", []), target_transform))
+                                                 graph.get("edges", []), target_inputs(task)))
 
         return candidate_callback
 

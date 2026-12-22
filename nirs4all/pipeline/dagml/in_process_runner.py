@@ -35,7 +35,7 @@ from nirs4all.pipeline.dagml_bridge import controller_manifests, named_model_inp
 from .cancellation import DagRunCancelled
 from .diagram_trace import active_diagram_trace
 from .identity import mint_identity
-from .node_runner import clear_cv_weight_transfers, run_node
+from .node_runner import bind_target_inputs, clear_cv_weight_transfers, run_node
 from .resolver import MaterializationResolver
 from .resources import current_execution_resources
 from .training_controls import validate_cv_weight_transfer_graph
@@ -163,8 +163,8 @@ def run_cv_refit_bundle(
         view_store = FixedCohortViewStore(resolver, named_input, envelope)
     validate_cv_weight_transfer_graph(graph, resolver)
     nodes = {node["id"]: node for node in graph["nodes"]}
+    target_inputs = bind_target_inputs(nodes, graph)
     edges = graph.get("edges", [])
-    y_transform_node = next((node for node in graph["nodes"] if node["kind"] == "y_transform"), None)
     store: dict[Any, Any] = {}
     from .progress import execution_progress
 
@@ -185,7 +185,7 @@ def run_cv_refit_bundle(
         if observer is not None:
             observer.task(progress_bundle, progress_folds, task, node, completed=False)
         try:
-            result = run_node(task, resolver, nodes.__getitem__, store, edges, y_transform_node, sample_metadata, generated_views,
+            result = run_node(task, resolver, nodes.__getitem__, store, edges, target_inputs(task), sample_metadata, generated_views,
                               graph_metadata=graph.get("metadata"))
         except DagRunCancelled as exc:
             # The native bridge wraps Python callback failures in DagMlRuntimeError.

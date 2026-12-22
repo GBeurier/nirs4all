@@ -167,7 +167,7 @@ def _build_handler() -> NodeHandler:
     from nirs4all.data.config import DatasetConfigs
 
     from .identity import mint_identity
-    from .node_runner import clear_cv_weight_transfers, run_node
+    from .node_runner import bind_target_inputs, clear_cv_weight_transfers, run_node
     from .resolver import MaterializationResolver
     from .training_controls import validate_cv_weight_transfer_graph
 
@@ -190,9 +190,8 @@ def _build_handler() -> NodeHandler:
         graph = json.load(graph_file)
     validate_cv_weight_transfer_graph(graph, resolver)
     nodes = {node["id"]: node for node in graph["nodes"]}
+    target_inputs = bind_target_inputs(nodes, graph)
     edges = graph.get("edges", [])
-    # Linear-pipeline y_processing: a single floating y_transform node applies to the model.
-    y_transform_node = next((node for node in graph["nodes"] if node["kind"] == "y_transform"), None)
     # Optional sample_id -> metadata map: lets a separation-branch model honor its branch_view
     # selector (the runtime delivers the full fold + the selector; the adapter applies it). Absent
     # for non-branch pipelines, where every NodeTask data view carries no branch_view (a no-op).
@@ -212,7 +211,7 @@ def _build_handler() -> NodeHandler:
                 view_store=None, operator_seed=int(os.environ.get("N4A_RANDOM_STATE", "0")),
             )
         else:
-            result = run_node(task, resolver, nodes.__getitem__, store, edges, y_transform_node, sample_metadata,
+            result = run_node(task, resolver, nodes.__getitem__, store, edges, target_inputs(task), sample_metadata,
                               graph_metadata=graph.get("metadata"))
         capture = os.environ.get("N4A_DAGML_RESULT_CAPTURE")
         if capture and task["phase"] == "FIT_CV":
