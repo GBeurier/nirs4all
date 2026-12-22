@@ -28,7 +28,8 @@ def _identity(row):
 
 def _assert_checkpoint_display(predictions):
     before = predictions.to_dicts(load_arrays=False)
-    assert Counter(row["fold_id"] for row in before if row["partition"] == "test") == {"final": 4}
+    assert Counter(row["fold_id"] for row in before if row["partition"] == "test") == {"0": 4, "1": 4, "avg": 4, "w_avg": 4, "final": 4}
+    held_out = {_identity(row): _rmse(row) for row in predictions.to_dicts() if row["partition"] == "test"}
     numbered = [row for row in predictions.to_dicts() if row["partition"] == "val" and row["fold_id"] in {"0", "1"}]
     assert len(numbered) == 8
     expected = sorted(numbered, key=_rmse)[:3]
@@ -41,7 +42,7 @@ def _assert_checkpoint_display(predictions):
     assert [_identity(row) for row in displayed_test] == [_identity(row) for row in expected]
     np.testing.assert_allclose([row["rmse"] for row in displayed_val], [_rmse(row) for row in expected], rtol=0, atol=1e-8)
     np.testing.assert_allclose([row["rank_score"] for row in displayed_test], [_rmse(row) for row in expected], rtol=0, atol=1e-8)
-    assert all(row["rmse"] is None and row["test_score"] is None for row in displayed_test)
+    np.testing.assert_allclose([row["rmse"] for row in displayed_test], [held_out[_identity(row)] for row in expected], rtol=0, atol=1e-8)
     assert predictions.to_dicts(load_arrays=False) == before
 
 

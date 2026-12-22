@@ -762,8 +762,35 @@ def test_repetition_exclusion_without_augmentation_matches_legacy(tmp_path) -> N
     assert native.execution_engine == "dag-ml"
     assert native.best_rmse == pytest.approx(historical_best_rmse, abs=1e-9)
     assert native.cv_best_score == pytest.approx(historical_cv_best_score, abs=1e-9)
-    current = nirs4all.run(pipeline, DatasetConfigs(str(source), repetition="sample_id"), engine="dag-ml", save_artifacts=False, verbose=0)
-    assert_float64_targets(current, source, repetition="sample_id")
+    current_configs = DatasetConfigs(str(source), repetition="sample_id")
+    current = nirs4all.run(pipeline, current_configs, engine="dag-ml", save_artifacts=False, verbose=0)
+    dataset = current_configs.get_dataset_at(0)
+    y, specimens, x_train, y_train, x_test, y_test = (
+        np.asarray(values) for values in (
+            dataset.y({}).ravel(), dataset.metadata_column("sample_id", {}),
+            dataset.x({"partition": "train"}, layout="2d"), dataset.y({"partition": "train"}).ravel(),
+            dataset.x({"partition": "test"}, layout="2d"), dataset.y({"partition": "test"}).ravel(),
+        )
+    )
+    assert y.dtype == np.float64
+    lower, upper = np.percentile(y_train, [25, 75])
+    kept = (y_train >= 2 * lower - upper) & (y_train <= 2 * upper - lower)
+    assert not kept.all()
+    direct = PLSRegression(n_components=2).fit(x_train[kept], y_train[kept]).predict(x_test).ravel()
+    assert current.best_rmse == pytest.approx(root_mean_squared_error(y_test, direct), abs=1e-9)
+    # A scan row names its physical scans. An aggregated row has one value per
+    # specimen, so it has no physical scan identity.
+    source_targets = {int(sample): value for sample, value in zip(dataset.index_column("sample", {}), y, strict=True)}
+    specimen_means = {np.mean(y[specimens == name]) for name in set(specimens)}
+    rows = current.predictions.filter_predictions(load_arrays=True)
+    for row in rows:
+        truth = np.ravel(row["y_true"])
+        if str(row["fold_id"]).endswith("_agg"):
+            assert len(row["sample_indices"]) == 0
+            assert all(min(abs(value - mean) for mean in specimen_means) < 1e-12 for value in truth)
+        else:
+            np.testing.assert_array_equal(truth, [source_targets[int(sample)] for sample in row["sample_indices"]])
+    assert {str(row["fold_id"]).endswith("_agg") for row in rows} == {True, False}
 
 
 @pytest.mark.parametrize("with_splitter", [False, True])
