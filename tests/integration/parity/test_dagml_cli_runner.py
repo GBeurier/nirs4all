@@ -3903,9 +3903,62 @@ def test_w54_contract_sources_concat_rf_has_concat_layout() -> None:
     assert concat["namespace_columns"] is True
 
 
-@pytest.mark.xfail(raises=AssertionError, strict=True, reason="row-wise operators read the joined sources instead of each source")
 @pytest.mark.skipif(not _DAGML_CLI.exists(), reason=f"dag-ml-cli binary not built at {_DAGML_CLI}")
 def test_public_run_engine_dagml_multi_source_early_fusion() -> None:
+    """engine="dag-ml" runs a MULTI-SOURCE pipeline as native early fusion: the engine fuses the N
+    per-source blocks by sample_id (host-side, identity-keyed) and the model sees the fused matrix.
+
+    SNV → PLS on the 3-source `multi` corpus. ``cv_best_score`` + ``best_rmse`` == direct sklearn on
+    the host-concatenated (early-fused) multi-source matrix, within 1e-3 — proving the engine fusion
+    by identity gives the SAME matrix as the host's ``concat_source=True`` hstack (the rewiring is
+    behavior-preserving). LEAKAGE: folds/OOF partition over SAMPLES; a sample's per-source blocks all
+    land on the same fold side (the fusion is feature-axis, identity-keyed — no cross-sample mixing)."""
+    from sklearn.metrics import mean_squared_error
+    from sklearn.pipeline import make_pipeline
+
+    import nirs4all
+    from nirs4all.operators.transforms.scalers import StandardNormalVariate
+
+    pipeline = [StandardNormalVariate(), KFold(n_splits=_N_SPLITS, shuffle=True, random_state=42), {"model": PLSRegression(n_components=5)}]
+    result = nirs4all.run(pipeline, dataset_path("multi"), engine="dag-ml")
+
+    dataset = DatasetConfigs(dataset_path("multi")).get_dataset_at(0)
+    assert dataset.features_sources() == 3, "this exercises the >1-source early-fusion path"
+    train = dataset.index_column("sample", {"partition": "train"})
+    test_ints = dataset.index_column("sample", {"partition": "test"})
+    folds = [([train[i] for i in tr], [train[i] for i in va]) for tr, va in KFold(n_splits=_N_SPLITS, shuffle=True, random_state=42).split(train)]
+
+    # concat_source=True IS the host-fused (sample-aligned, feature-axis-concatenated) multi-source matrix.
+    def fused_x(sample_ints: list[int]) -> np.ndarray:
+        return np.asarray(dataset.x({"sample": sample_ints}, layout="2d", concat_source=True))
+
+    def y(sample_ints: list[int]) -> np.ndarray:
+        return np.asarray(dataset.y({"sample": sample_ints}), dtype=float)
+
+    # best_rmse == sklearn final-test on the fused matrix (refit on full train, predict test).
+    final = make_pipeline(StandardNormalVariate(), PLSRegression(n_components=5))
+    final.fit(fused_x(train), y(train))
+    sklearn_final_test = float(np.sqrt(mean_squared_error(y(test_ints).ravel(), np.asarray(final.predict(fused_x(test_ints))).ravel())))
+    assert abs(result.best_rmse - sklearn_final_test) < 1e-3, (result.best_rmse, sklearn_final_test)
+
+    # cv_best_score == sklearn OOF-concat on the fused matrix.
+    oof_pred: dict[int, float] = {}
+    oof_true: dict[int, float] = {}
+    for train_ints, val_ints in folds:
+        fold_model = make_pipeline(StandardNormalVariate(), PLSRegression(n_components=5))
+        fold_model.fit(fused_x(train_ints), y(train_ints))
+        pred = np.asarray(fold_model.predict(fused_x(val_ints))).ravel()
+        true = y(val_ints).ravel()
+        for position, sample_int in enumerate(val_ints):
+            oof_pred[sample_int], oof_true[sample_int] = float(pred[position]), float(true[position])
+    keys = sorted(oof_pred)
+    sklearn_oof = float(np.sqrt(mean_squared_error([oof_true[k] for k in keys], [oof_pred[k] for k in keys])))
+    assert abs(result.cv_best_score - sklearn_oof) < 1e-3, (result.cv_best_score, sklearn_oof)
+
+
+@pytest.mark.xfail(raises=AssertionError, strict=True, reason="row-wise operators read the joined sources instead of each source")
+@pytest.mark.skipif(not _DAGML_CLI.exists(), reason=f"dag-ml-cli binary not built at {_DAGML_CLI}")
+def test_snv_before_pls_treats_each_different_source_alone() -> None:
     """SNV then PLS on three different sources: SNV treats each source alone, then the sources are joined.
 
     The scores must equal scikit-learn PLS on the joined per-source SNV blocks, for the pooled out-of-fold
@@ -5133,8 +5186,54 @@ def test_public_run_engine_dagml_generator_or_with_pick() -> None:
 
 
 @pytest.mark.skipif(not _DAGML_CLI.exists(), reason=f"dag-ml-cli binary not built at {_DAGML_CLI}")
-@pytest.mark.xfail(raises=AssertionError, strict=True, reason="row-wise operators read the joined sources instead of each source")
 def test_public_run_engine_dagml_multi_source_baseline() -> None:
+    """`[SNV, ShuffleSplit, PLSR]` on the 3-source `multi` corpus runs + parity, no crash.
+
+    The multi-source baseline (early-fusion concat → SNV → PLSR) must re-materialize in the
+    process-adapter subprocess and run natively. Its final-test RMSE matches a direct sklearn baseline on
+    the concatenated sources within 1e-3."""
+    from sklearn.cross_decomposition import PLSRegression as _PLS
+    from sklearn.metrics import mean_squared_error
+    from sklearn.model_selection import ShuffleSplit
+    from sklearn.pipeline import make_pipeline
+
+    import nirs4all
+    from nirs4all.operators.transforms.scalers import StandardNormalVariate
+
+    result = nirs4all.run(_gen_case("multi_source_baseline_snv_plsr", "multi"), dataset_path("multi"), engine="dag-ml")
+    assert result.best_rmse == result.best_rmse, "must run (finite best_rmse), not crash"  # noqa: PLR0124
+
+    dataset = DatasetConfigs(dataset_path("multi")).get_dataset_at(0)
+    train = [int(s) for s in dataset.index_column("sample", {"partition": "train"})]
+    test = [int(s) for s in dataset.index_column("sample", {"partition": "test"})]
+
+    def fused(ids):
+        return np.asarray(dataset.x({"sample": [int(s) for s in ids]}, layout="2d", concat_source=True))
+
+    def yof(ids):
+        block = np.asarray(dataset.y({"sample": [int(s) for s in ids]}), dtype=float)
+        stored = dataset.index_column("sample", {"sample": [int(s) for s in ids]})
+        row = {int(s): r for r, s in enumerate(stored)}
+        return block[[row[int(s)] for s in ids]].ravel()
+
+    folds = [([train[i] for i in tr], [train[i] for i in va]) for tr, va in ShuffleSplit(n_splits=3, random_state=42).split(train)]
+    acc: dict[int, float] = {}
+    cnt: dict[int, int] = {}
+    for train_ids, val_ids in folds:
+        model = make_pipeline(StandardNormalVariate(), _PLS(n_components=10))
+        model.fit(fused(train_ids), yof(train_ids))
+        for sample_int, pred in zip(val_ids, np.asarray(model.predict(fused(val_ids))).ravel(), strict=True):
+            acc[sample_int] = acc.get(sample_int, 0.0) + float(pred)
+            cnt[sample_int] = cnt.get(sample_int, 0) + 1
+    final = make_pipeline(StandardNormalVariate(), _PLS(n_components=10))
+    final.fit(fused(train), yof(train))
+    baseline_test = float(np.sqrt(mean_squared_error(yof(test), np.asarray(final.predict(fused(test))).ravel())))
+    assert abs(result.best_rmse - baseline_test) < 1e-3, (result.best_rmse, baseline_test)
+
+
+@pytest.mark.skipif(not _DAGML_CLI.exists(), reason=f"dag-ml-cli binary not built at {_DAGML_CLI}")
+@pytest.mark.xfail(raises=AssertionError, strict=True, reason="row-wise operators read the joined sources instead of each source")
+def test_snv_before_pls_treats_each_different_source_alone_with_a_shuffle_split() -> None:
     """`[SNV, ShuffleSplit, PLSR]` on three different sources equals PLS on the joined per-source SNV blocks."""
     from sklearn.cross_decomposition import PLSRegression as _PLS
     from sklearn.metrics import mean_squared_error

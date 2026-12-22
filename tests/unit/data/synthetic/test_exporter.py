@@ -309,6 +309,8 @@ class TestCSVVariationGenerator:
                 features = pd.read_csv(paths[name] / f"X{suffix}{extension}", sep=separator)
                 assert list(features.columns) == columns, name
                 check(name, partition, features, pd.read_csv(paths[name] / f"Y{suffix}{extension}", sep=separator), decimals)
+                stored = pd.read_csv(paths[name] / f"X{suffix}{extension}", sep=separator, dtype=str)
+                assert stored.map(lambda text: len(text.partition(".")[2])).to_numpy().max() <= decimals, name
 
         for partition, suffix in (("train", "cal"), ("test", "val")):
             indexed = [pd.read_csv(paths["with_index"] / f"{kind}{suffix}.csv", sep=";") for kind in "XY"]
