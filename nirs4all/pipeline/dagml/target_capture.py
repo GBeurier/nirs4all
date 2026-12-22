@@ -8,6 +8,7 @@ prevents decoded labels from leaking back into DAG score blocks.
 
 from __future__ import annotations
 
+import copy
 from typing import Any
 
 import numpy as np
@@ -190,6 +191,7 @@ def pipeline_task_type(pipeline: list[Any], fallback: str) -> str:
     """
     from sklearn.base import is_regressor
 
+    from nirs4all.operators.models.residual import ResidualModel
     from nirs4all.pipeline.config.component_serialization import deserialize_component
 
     from .public_normalization import normalize_model_steps
@@ -200,10 +202,8 @@ def pipeline_task_type(pipeline: list[Any], fallback: str) -> str:
         fallback = "regression"
     tasks = set()
     unknown_tasks = False
-    for step in _executable_steps(normalize_model_steps(pipeline)):
-        if "model" not in step:
-            continue
-        model = step["model"]
+    declared = [step["model"] for step in _executable_steps(normalize_model_steps(pipeline)) if "model" in step]
+    for model in [choice for item in declared for choice in (item["_or_"] if isinstance(item, dict) and "_or_" in item else [item])]:
         if isinstance(model, (str, dict)):
             model = deserialize_component(model)
         if isinstance(model, type):
@@ -215,6 +215,8 @@ def pipeline_task_type(pipeline: list[Any], fallback: str) -> str:
                 continue
         if _predicts_encoded_classes(model):
             tasks.add("classification")
+        elif isinstance(model, ResidualModel):
+            tasks.add("regression")
         else:
             candidates, seen = [model], set()
             resolved = fallback
@@ -303,3 +305,25 @@ def validate_classification_target_domains(pipeline: list[Any], *, refit: bool =
             "Use explicitly declared fixed RangeDiscretizer cut points, or a single full-training "
             "fit without cross-validation. No target bins have been fitted on validation or test rows."
         )
+
+
+def with_measured_targets(spectro: Any, pipeline: Any) -> Any:
+    """Give the measured values to a regressor or a target binning, never label codes.
+
+    A dataset reads integer targets as class labels and numbers them 0, 1, 2...
+    The recipe decides: a regression on moisture 28, 29, 31 learns these values.
+    Returns another dataset when the targets change, and ``spectro`` otherwise.
+    """
+    from nirs4all.data.dataset import SpectroDataset
+
+    if not isinstance(spectro, SpectroDataset) or not isinstance(pipeline, list) or not spectro.is_classification:
+        return spectro
+    raw = spectro._targets._data["raw"]
+    if not np.issubdtype(raw.dtype, np.number) or np.array_equal(raw, spectro._targets._data["numeric"], equal_nan=True):
+        return spectro
+    binned = any(_contains_target_binning(step["y_processing"]) for step in _executable_steps(pipeline) if "y_processing" in step)
+    if not binned and (spectro._targets.task_type_forced or pipeline_task_type(pipeline, "classification") != "regression"):
+        return spectro
+    measured = copy.deepcopy(spectro)
+    measured.set_task_type("regression")
+    return measured

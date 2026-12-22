@@ -33,6 +33,7 @@ from .node_runner import clear_cv_weight_transfers
 from .resolver import MaterializationResolver
 from .steps import DagMlSplitStep, _split_pipeline
 from .structural_sources import validate_source_selection_alternatives
+from .target_capture import with_measured_targets
 from .tuning_contracts import SUPPORTED_TUNING_KEYS, DagMLTuningSpec, TrialResult, TuningResult, parse_tuning_spec, tcv1_sha256
 
 _PARAMETER_PATHS = {"model.alpha": "alpha", "model.n_components": "n_components"}
@@ -223,7 +224,7 @@ def _prepare_structure(pipeline: Any, dataset_input: Any, tuning: Any, run_optio
     native = importlib.import_module("dag_ml")
     if not callable(getattr(native, "prepare_host_hpo_structural_catalogue", None)):
         raise ImportError("installed DAG-ML lacks native structural HPO preparation; install the matching structural build")
-    dataset = _materialize_dataset(dataset_input)
+    dataset = with_measured_targets(_materialize_dataset(dataset_input), pipeline)
     from .structural_multimodal import is_methods_model_choice, prepare_typed_structure
     from .structural_topology import is_topology_choice, prepare_topology_structure
     from .structural_torch import is_torch_choice, prepare_torch_structure

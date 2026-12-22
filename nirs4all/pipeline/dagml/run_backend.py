@@ -474,7 +474,10 @@ def run_via_dagml(
             and provider_evidence.get("recipe", {}).get("params", {}).get("_io_assembly", {}).get("view_generation")
             and generated_view_store is None):
         raise ValueError("generated data provider lost its live view store before training")
-    spectro = _materialize_dataset(dataset)
+    from .target_capture import with_measured_targets
+
+    materialized = _materialize_dataset(dataset)
+    spectro = with_measured_targets(materialized, pipeline)
     declared_validation = spectro.index_column("sample", {"partition": "val"})
     if declared_validation:
         from nirs4all.operators.models.meta import MetaModel
@@ -614,7 +617,7 @@ def run_via_dagml(
             with isolate_target_missing(spectro, target_missing):
                 # Retention binds the materialized input. A mutable path
                 # must not be re-read independently in a worker process.
-                source = dataset if target_missing is None and not retain_inputs else None
+                source = dataset if target_missing is None and not retain_inputs and spectro is materialized else None
                 dataset_arg, host_pickle = _dataset_inputs(source, spectro, base_dir / "host")
         else:
             dataset_arg, host_pickle = _reloadable_path(dataset) or str(base_dir / "host" / "host_dataset.pkl"), None

@@ -373,7 +373,7 @@ class Targets:
                 if detected_task is not None and detected_task.is_classification:
                     for column in range(targets.shape[1]):
                         if not np.isin(targets[:, column], fit_targets[:, column]).all():
-                            raise ValueError(f"Classification target column {column} contains labels absent from training; unknown held-out classes are unsupported")
+                            raise ValueError(f"Classification target column {column} contains labels absent from training; unknown held-out classes are unsupported. For a regression on integer values, declare task_type='regression'")
                 numeric_data, _ = self._converter.convert(targets, existing_transformer=transformer, numeric_dtype=dtype)
             else:
                 numeric_data = numeric_fit

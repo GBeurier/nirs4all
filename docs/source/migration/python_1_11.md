@@ -24,6 +24,7 @@ What to check first:
 | You have | Go to |
 | --- | --- |
 | A project directory with `store.sqlite` | [Old workspaces](#old-workspaces) |
+| Regression on integer targets, such as whole percent, days or grades | [Regression on integer targets](#regression-on-integer-targets) |
 | Scores that moved in the seventh decimal, or a tree model that moved more | [Regression targets keep their full precision](#regression-targets-keep-their-full-precision) |
 | A comparison of models without cross-validation | [No winner without validation](#no-winner-without-validation) |
 | `val_x` or `validation_x` in your data | [Validation data is used for selection](#validation-data-is-used-for-selection) |
@@ -51,6 +52,33 @@ quiet = {"verbose": 0, "save_charts": False}
 ```
 
 ## Results that change
+
+### Regression on integer targets
+
+**What you see.** Predictions, scores and `y_true` of a regression are on another
+scale. They are now in the unit of your targets.
+
+**Why.** Version 1.10.0 read integer targets with 2 to 100 distinct values as class
+labels when the dataset had no declared task. It did the same with a few distinct
+decimals between 0 and 1. It numbered the labels 0, 1, 2... and
+trained regressors on these numbers. A moisture of 28, 40 and 29 % became 7, 18 and
+8. Version 1.11 gives a regressor the measured values. The results do not change if
+your targets already are 0, 1, 2..., if you declared `task_type="regression"`, or if
+the model is a classifier.
+
+**What to write now.** Keep the recipe and train again. Do not compare the new scores
+with the old ones. To recognize an old run, look at `y_true` in its predictions: it
+holds 0, 1, 2... instead of your values. A model or `.n4a` file trained by 1.10.0 on
+such targets keeps predicting label numbers. The file does not record which numbers it
+learned, so version 1.11 cannot warn you when you load it.
+
+```python
+moisture = np.round(30 + 5 * X[:, 0]).astype(int)
+whole = {"train_x": X[:48], "train_y": moisture[:48], "test_x": X[48:], "test_y": moisture[48:]}
+with nirs4all.run([KFold(3), Ridge()], whole, workspace_path="moisture", **quiet) as result:
+    row = result.predictions.filter_predictions(partition="test", fold_id="final", load_arrays=True)[0]
+assert np.array_equal(np.ravel(row["y_true"]), moisture[48:])
+```
 
 ### Regression targets keep their full precision
 

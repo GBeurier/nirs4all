@@ -1912,6 +1912,7 @@ def run_model_node(
     ``branch_view`` selector: train/predict ids are restricted to the partition, and the held-out
     TEST prediction (the refit best_rmse path) is likewise restricted to the branch's partition.
     """
+    from .prediction_targets import _bin_count
     from .target_capture import CategoricalTargetTransform, _predicts_encoded_classes, has_categorical_target_output
 
     node_plan = task["node_plan"]
@@ -2688,10 +2689,13 @@ def run_model_node(
                     "target_names": [json.dumps(float(label)) if partial_profile else str(label) for label in estimator.classes_],
                 })
             if capture:
-                fixed = phase == "FIT_CV" and resolver._dataset.is_classification and not isinstance(y_transform, CategoricalTargetTransform)
-                classification_probabilities.append(_probability_block(
-                    point, estimator, distribution, training_classes=resolver.training_class_ids if fixed else None,
-                ))
+                classes = None
+                if isinstance(y_transform, CategoricalTargetTransform):
+                    # A bin without any training sample keeps its column, with zero mass.
+                    classes = tuple(map(float, range(_bin_count(y_transform))))
+                elif phase == "FIT_CV" and resolver._dataset.is_classification:
+                    classes = resolver.training_class_ids
+                classification_probabilities.append(_probability_block(point, estimator, distribution, training_classes=classes))
         if phase != "PREDICT" and not residual_mode and not proba_output:
             target_block = resolver.resolve_targets(resolver.target_sample_ids(spec_ids))
             true_values = np.asarray(target_block["values"], dtype=float).reshape(len(spec_ids), -1)

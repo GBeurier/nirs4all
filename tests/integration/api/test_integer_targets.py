@@ -1,0 +1,212 @@
+"""The model decides the task: a regressor learns integer targets as measured.
+
+A dataset reads integer targets with few values as class labels. The labels are
+numbered 0, 1, 2... and these numbers must never reach a regression.
+"""
+
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import pytest
+from n4m import roles
+from nirs4all_io import MultimodalDataset
+from nirs4all_io.multimodal import TensorSource
+from sklearn.cross_decomposition import PLSRegression
+from sklearn.ensemble import RandomForestRegressor
+from sklearn.linear_model import LogisticRegression, Ridge
+from sklearn.model_selection import KFold, StratifiedKFold
+from sklearn.pipeline import make_pipeline
+from sklearn.preprocessing import MinMaxScaler, StandardScaler
+from sklearn.svm import SVR
+
+import nirs4all
+from nirs4all.data import DatasetConfigs, SpectroDataset
+from nirs4all.operators.models.meta import MetaModel
+from nirs4all.operators.models.multimodal import MultimodalRegressor
+from nirs4all.operators.models.residual import ResidualModel
+
+pytestmark = [pytest.mark.sklearn, pytest.mark.filterwarnings("ignore::nirs4all.pipeline.dagml.full_train.NoSplitEvaluationWarning")]
+
+RNG = np.random.default_rng(3)
+X = RNG.normal(size=(60, 6)).astype(np.float32)
+MOISTURE = np.round(30 + 5 * X[:, 0] + 2 * X[:, 1] + RNG.normal(0, 0.5, 60)).astype(int)
+PROTEIN = 2 * np.round(20 + 3 * X[:, 2]).astype(int)
+GRADE = 5 + 2 * np.digitize(MOISTURE, [27, 33])
+SITE = np.array(["a", "b"])[np.arange(60) % 2]
+TRAIN, TEST = np.arange(48), np.arange(48, 60)
+
+
+def _dataset(task: str | None = None, y: Any = MOISTURE) -> SpectroDataset:
+    dataset = SpectroDataset("integers")
+    for partition, rows in (("train", TRAIN), ("test", TEST)):
+        dataset.add_samples(X[rows], {"partition": partition})
+        dataset.add_targets(y[rows])
+    dataset.add_metadata(SITE[:, None], headers=["site"])
+    if task is not None:
+        dataset.set_task_type(task)
+    return dataset
+
+
+def _rows(pipeline: list[Any], data: Any, workspace: Path, **options: Any) -> dict[tuple[Any, ...], dict[str, Any]]:
+    with nirs4all.run(pipeline, data, workspace_path=workspace, save_charts=False, verbose=0, random_state=0, **options) as result:
+        return {(row["model_name"], row["partition"], str(row["fold_id"]), row.get("branch_id")): row
+                for row in result.predictions.filter_predictions(load_arrays=True)}
+
+
+def _pair(row: dict[str, Any]) -> tuple[np.ndarray, np.ndarray]:
+    return np.asarray(row["y_true"], dtype=float).squeeze(), np.asarray(row["y_pred"], dtype=float).squeeze()
+
+
+REFERENCES = {
+    "ridge": (lambda: [Ridge()], lambda: Ridge(), MOISTURE),
+    "scaled target": (lambda: [{"y_processing": MinMaxScaler()}, SVR()], None, MOISTURE),
+    "class by path": (lambda: [{"model": "sklearn.svm.SVR"}], lambda: SVR(), MOISTURE),
+    "preprocessing": (lambda: [StandardScaler(), Ridge()], lambda: make_pipeline(StandardScaler(), Ridge()), MOISTURE),
+    "two targets": (lambda: [PLSRegression(2)], lambda: PLSRegression(2), np.column_stack([MOISTURE, PROTEIN])),
+    "two values": (lambda: [Ridge()], lambda: Ridge(), np.where(MOISTURE > 30, 7, 3)),
+    "two decimals": (lambda: [Ridge()], lambda: Ridge(), np.where(MOISTURE > 30, 0.8, 0.2)),
+}
+
+
+@pytest.mark.parametrize("case", REFERENCES)
+def test_folds_final_model_and_archive_match_direct_fits_on_the_measured_values(case: str, tmp_path: Path) -> None:
+    steps, estimator, y = REFERENCES[case]
+
+    def fit_predict(train: Any, rows: Any) -> np.ndarray:
+        if estimator is None:
+            low, high = y[train].min(), y[train].max()
+            return SVR().fit(X[train], (y[train] - low) / (high - low)).predict(X[rows]) * (high - low) + low
+        return np.asarray(estimator().fit(X[train], y[train]).predict(X[rows])).squeeze()
+
+    with nirs4all.run([KFold(3), *steps()], _dataset(y=y), workspace_path=tmp_path / "workspace", save_charts=False, verbose=0) as result:
+        validation = {str(row["fold_id"]): row for row in result.predictions.filter_predictions(partition="val", load_arrays=True)}
+        errors = []
+        for fold, (train, held) in enumerate(KFold(3).split(TRAIN)):
+            truth, predicted = _pair(validation[str(fold)])
+            expected = fit_predict(train, held)
+            np.testing.assert_array_equal(truth, y[held])
+            np.testing.assert_allclose(predicted, expected, rtol=1e-4)
+            errors.append(y[held] - expected)
+            assert validation[str(fold)]["metric"] == "rmse"
+        assert result.cv_best_score == pytest.approx(np.mean(np.sqrt(np.mean(np.square(np.concatenate(errors)), axis=0))), rel=1e-4)
+        archive = result.export(tmp_path / "model.n4a")
+    np.testing.assert_allclose(np.squeeze(nirs4all.predict(archive, X[TEST]).y_pred), fit_predict(TRAIN, TEST), rtol=1e-4)
+
+
+def _multimodal(task: str | None) -> MultimodalDataset:
+    ids = [f"s{row}" for row in range(60)]
+    # A test value without any training row would be an unknown class.
+    known = set(MOISTURE[TRAIN])
+    y = np.array([value if value in known else MOISTURE[0] for value in MOISTURE])
+    return MultimodalDataset(
+        {"nir": TensorSource(X[:, :3].astype(float), ids, representation_id="signal_1d", axis_units={"wavelength": "nm"}, axis_coordinates={"wavelength": np.arange(3.0)}),
+         "lab": TensorSource(X[:, 3:].astype(float), ids, representation_id="tabular_numeric", feature_names=["p", "q", "r"])},
+        sample_ids=ids, y=y, partitions=["train"] * 48 + ["test"] * 12, name="cohort", task_type=task,
+    )
+
+
+def _late_fusion() -> list[Any]:
+    return [KFold(3), {"branch": {"by_source": True, "steps": [Ridge()]}}, {"merge": "predictions"}, Ridge()]
+
+
+ROUTES: dict[str, tuple[Any, Any, dict[str, Any]]] = {
+    "no splitter": (lambda: [Ridge()], _dataset, {}),
+    "stratified folds": (lambda: [StratifiedKFold(3, shuffle=True, random_state=1), Ridge()], lambda task: _dataset(task, GRADE), {}),
+    "tuned model": (lambda: [KFold(3), {"model": Ridge(), "finetune_params": {"n_trials": 3, "model_params": {"alpha": [0.1, 1.0, 50.0]}}}], _dataset, {}),
+    "choice of regressors": (lambda: [KFold(3), {"model": {"_or_": [Ridge(), SVR()]}}], _dataset, {}),
+    "stack": (lambda: [KFold(3), {"branch": [[Ridge()], [PLSRegression(2)]]}, {"merge": "predictions"}, Ridge()], _dataset, {}),
+    "meta-model": (lambda: [KFold(3), Ridge(), PLSRegression(2), MetaModel(model=Ridge())], _dataset, {}),
+    "residual model": (lambda: [KFold(3), ResidualModel(base=Ridge(), learner=RandomForestRegressor(5, random_state=0))], _dataset, {}),
+    "metadata branches": (lambda: [KFold(3), {"branch": {"by_metadata": "site", "steps": [Ridge()]}}, {"merge": "concat"}], _dataset, {}),
+    "outlier filter": (lambda: [{"exclude": roles.YOutlierFilter(method="iqr", threshold=0.7)}, KFold(3), Ridge()], _dataset, {}),
+    "fused sources": (lambda: [KFold(3), {"model": MultimodalRegressor({"nir": StandardScaler(), "lab": StandardScaler()}, Ridge())}], _multimodal, {}),
+    "late fusion": (_late_fusion, _multimodal, {}),
+}
+
+
+@pytest.mark.parametrize("route", ROUTES)
+def test_every_route_gives_the_results_of_the_declared_regression(route: str, tmp_path: Path) -> None:
+    steps, data, options = ROUTES[route]
+    inferred = _rows(steps(), data(None), tmp_path / "inferred", **options)
+    declared = _rows(steps(), data("regression"), tmp_path / "declared", **options)
+    assert inferred.keys() == declared.keys()
+    for key, row in inferred.items():
+        truth, predicted = _pair(row)
+        assert row["metric"] == "rmse"
+        assert row["partition"] == "train" or truth.min() >= 5
+        for actual, expected in zip((truth, predicted), _pair(declared[key]), strict=True):
+            np.testing.assert_array_equal(actual, expected)
+
+
+def test_durable_tuning_scores_the_measured_values(tmp_path: Path) -> None:
+    def tune(task: str | None) -> Any:
+        return nirs4all.run(
+            [KFold(3), {"model": MultimodalRegressor({"nir": StandardScaler(), "lab": StandardScaler()}, Ridge())}], _multimodal(task),
+            tuning={"engine": "n4m", "sampler": "random", "seed": 3, "n_trials": 3, "space": {"model__alpha": [0.1, 1.0, 50.0]},
+                    "storage": (tmp_path / f"study-{task}").as_uri(), "study_name": "integers"},
+            workspace_path=tmp_path / f"workspace-{task}", save_charts=False, verbose=0, random_state=0,
+        )
+
+    y = np.ravel(_multimodal(None).y)
+    alphas = {}
+    for alpha in (0.1, 1.0, 50.0):
+        errors = [y[held] - make_pipeline(StandardScaler(), Ridge(alpha)).fit(X[train], y[train]).predict(X[held]) for train, held in KFold(3).split(TRAIN)]
+        alphas[alpha] = np.mean([np.sqrt(np.mean(np.square(fold))) for fold in errors])
+    with tune(None) as inferred, tune("regression") as declared:
+        assert inferred.tuning_best_params == declared.tuning_best_params
+        assert inferred.tuning_best_value == declared.tuning_best_value
+        chosen, = inferred.tuning_best_params.values()
+        assert alphas[chosen] == min(alphas.values())
+        assert inferred.tuning_best_value == pytest.approx(alphas[chosen], rel=1e-3)
+
+
+@pytest.mark.parametrize("mode", ["full", "transfer"])
+def test_retraining_learns_the_measured_values(mode: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("NIRS4ALL_WORKSPACE", str(tmp_path / "retrained"))
+    with nirs4all.run([StandardScaler(), Ridge()], _dataset(), workspace_path=tmp_path / "workspace", save_charts=False, verbose=0) as result:
+        archive = result.export(tmp_path / "model.n4a")
+    options = {"plugin": "nirs4all-python-library"} if mode == "transfer" else {}
+    with nirs4all.retrain(archive, _dataset(y=PROTEIN), mode=mode, verbose=0, **options) as retrained:
+        row, = retrained.predictions.filter_predictions(partition="test", load_arrays=True)
+    truth, predicted = _pair(row)
+    np.testing.assert_array_equal(truth, PROTEIN[TEST])
+    np.testing.assert_allclose(predicted, make_pipeline(StandardScaler(), Ridge()).fit(X[TRAIN], PROTEIN[TRAIN]).predict(X[TEST]), rtol=1e-4)
+
+
+def test_one_loaded_dataset_serves_a_regressor_and_then_a_classifier(tmp_path: Path) -> None:
+    files = {}
+    for name, rows in (("train", TRAIN), ("test", TEST)):
+        files[f"{name}_x"], files[f"{name}_y"] = str(tmp_path / f"X{name}.csv"), str(tmp_path / f"Y{name}.csv")
+        np.savetxt(files[f"{name}_x"], X[rows], delimiter=";", header=";".join(map(str, range(1000, 1006))), comments="")
+        np.savetxt(files[f"{name}_y"], GRADE[rows], delimiter=";", header="grade", comments="", fmt="%d")
+    configs = DatasetConfigs(files)
+    regression = next(row for key, row in _rows([KFold(3), Ridge()], configs, tmp_path / "ridge").items() if key[1] == "test")
+    np.testing.assert_array_equal(_pair(regression)[0], GRADE[TEST])
+    with nirs4all.run([KFold(3), LogisticRegression()], configs, workspace_path=tmp_path / "logistic", save_charts=False, verbose=0) as result:
+        assert {row["metric"] for row in result.predictions.filter_predictions()} == {"balanced_accuracy"}
+        archive = result.export(tmp_path / "model.n4a")
+    predicted = np.ravel(nirs4all.predict(archive, X[TEST]).y_pred)
+    np.testing.assert_array_equal(predicted, LogisticRegression().fit(X[TRAIN], GRADE[TRAIN]).predict(X[TEST]))
+
+
+def test_a_run_leaves_the_dataset_of_the_caller_as_it_was(tmp_path: Path) -> None:
+    dataset = _dataset()
+    task, targets = dataset.task_type, dataset.y({}).copy()
+    _rows([KFold(3), Ridge()], dataset, tmp_path / "workspace")
+    assert dataset.task_type == task
+    np.testing.assert_array_equal(dataset.y({}), targets)
+
+
+def test_missing_integer_targets_are_left_out_and_predicted(tmp_path: Path) -> None:
+    y = MOISTURE.astype(float)
+    y[[4, 17]] = np.nan
+    measured = np.setdiff1d(TRAIN, [4, 17])
+    with nirs4all.run([Ridge()], _dataset(y=y), workspace_path=tmp_path / "workspace", save_charts=False, verbose=0) as result:
+        archive = result.export(tmp_path / "model.n4a")
+    np.testing.assert_allclose(np.ravel(nirs4all.predict(archive, X[TEST]).y_pred), Ridge().fit(X[measured], y[measured]).predict(X[TEST]), rtol=1e-4)
+
+
+def test_a_choice_between_a_regressor_and_a_classifier_is_refused(tmp_path: Path) -> None:
+    with pytest.raises(nirs4all.pipeline.dagml.rt.RtError, match="cannot mix classification and regression"):
+        _rows([KFold(3), {"model": {"_or_": [Ridge(), LogisticRegression()]}}], _dataset(), tmp_path / "workspace")

@@ -27,6 +27,7 @@ from .node_runner import bind_target_inputs, clear_cv_weight_transfers, run_node
 from .public_normalization import normalize_model_steps
 from .resolver import MaterializationResolver
 from .steps import _split_pipeline
+from .target_capture import with_measured_targets
 from .training_controls import validate_cv_weight_transfer_graph, validate_training_control_declarations
 from .tuning_contracts import SUPPORTED_TUNING_KEYS, TrialResult, TuningResult, normalize_parameter_path, parse_tuning_spec, tcv1_sha256
 
@@ -161,7 +162,7 @@ def run_multimodal_tuning(pipeline: Any, cohort: Any, tuning: Any, *, run_option
         raise NotImplementedError("generated-view tuning requires one concrete multimodal model")
     # Only training rows enter either the native search contract or callbacks.
     train_ids = [sample for sample, partition in zip(cohort.sample_ids, cohort.partitions, strict=True) if partition == "train"]
-    dataset = MultimodalSpectroDataset(cohort.take(train_ids))
+    dataset = with_measured_targets(MultimodalSpectroDataset(cohort.take(train_ids)), pipeline)
     if dataset.cohort.y is None:
         raise ValueError("multimodal tuning requires training targets")
     classification = isinstance(model, MultimodalClassifier) if model is not None else dataset.is_classification

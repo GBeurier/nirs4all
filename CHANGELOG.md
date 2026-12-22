@@ -9,6 +9,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [1.11.0] — Unreleased
 
+### Integer targets
+
+- **Recheck every regression on integer targets.** This concerns targets such
+  as moisture in whole percent, days, counts or grades, with 2 to 100
+  distinct values, and a few distinct decimals between 0 and 1, when the
+  dataset had no declared task. SDK 1.10.0 read
+  them as class labels, numbered them 0, 1, 2..., and trained the regressor
+  on these numbers. For targets 28, 40 and 29 the model learned 7, 18 and 8.
+  Scores and predictions were in label numbers.
+  - *Who is affected.* Regressors on undeclared integer targets, in every kind
+    of pipeline. Targets that already are 0, 1, 2... keep their results, and
+    so do classifiers and datasets with `task_type="regression"`.
+  - *How to recognize it.* `y_true` in the stored results holds 0, 1, 2...
+    instead of your values.
+  - *What to do.* Train again. The model now learns the measured values. A
+    model or `.n4a` file trained before keeps predicting label numbers, and
+    nothing in the file shows it.
+- The model decides the task and the default metric: a regressor is scored
+  with RMSE and a classifier with balanced accuracy, whatever the target
+  values. Networks and AutoGluon follow the task of the dataset.
+- Bins declared in `y_processing`, such as `RangeDiscretizer(edges=...)`, cut
+  the measured values. On integer targets SDK 1.10.0 cut the label numbers.
+- `{"model": {"_or_": [...]}}` with a regressor and a classifier is refused.
+  SDK 1.10.0 ranked the regressor by its balanced accuracy. Run them as two
+  pipelines.
+
 ### Data partitions
 
 - **Scores of regression models change slightly.** Regression targets keep
@@ -180,6 +206,10 @@ SDK 1.10.0 refused these recipes before the first fit.
 - `NIRSPipelineClassifier.classes_` gives the training labels in the order of
   the `predict_proba` columns. SDK 1.10.0 gave internal class numbers.
   `predict_proba` now also works for a stack.
+
+- Continuous targets cut into bins (`KBinsDiscretizer` in `y_processing`)
+  followed by a classifier, without a splitter, now also store the class
+  probabilities. A bin without any training sample has the probability zero.
 
 ### Workspaces
 

@@ -206,14 +206,13 @@ Any scikit-learn compatible model:
 
 ### How do I know if my task is regression or classification?
 
-nirs4all auto-detects based on your target variable:
-- **Continuous values** → Regression
-- **Discrete categories** → Classification
-
-Override with:
+The model decides. A regressor learns the measured values, whole numbers included,
+and a classifier learns the classes. Networks and AutoGluon follow the task of the
+dataset, which you can declare:
 ```python
-dataset = DatasetConfigs("data.csv", task="classification")
+dataset = DatasetConfigs("data/", task_type="regression")
 ```
+See [Task Type](../data/loading_data.md#task-type).
 
 ### How do I tune hyperparameters?
 

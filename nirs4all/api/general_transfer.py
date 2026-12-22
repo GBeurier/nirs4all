@@ -115,7 +115,7 @@ def _state_fingerprint(fitted: Any) -> str:
 
 def _frozen_transforms(operator: Any) -> list[FrozenTransferTransform]:
     values = [operator]
-    if callable(getattr(operator, "get_params", None)):
+    if not isinstance(operator, type) and callable(getattr(operator, "get_params", None)):
         values.extend(operator.get_params(deep=True).values())
     return [value for value in values if isinstance(value, FrozenTransferTransform)]
 

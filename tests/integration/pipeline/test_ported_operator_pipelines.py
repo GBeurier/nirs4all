@@ -139,7 +139,6 @@ def test_sampled_views_are_distinct_declared_combinations(pick: Any, count: int,
     assert len(set(found)) == count
 
 
-@pytest.mark.xfail(raises=RuntimeError, strict=True, reason="workspace publication loses the trained classifier of a discretized target; published 1.10.0 returns it")
 def test_discretized_targets_train_a_classifier_on_the_declared_ranges(cohort: Any, tmp_path: Path) -> None:
     x, y = cohort
     edges = [15, 25, 35, 45]

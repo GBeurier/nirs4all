@@ -4,7 +4,8 @@ This page documents all evaluation metrics available in NIRS4ALL.
 
 ## Overview
 
-NIRS4ALL automatically computes appropriate metrics based on the task type:
+NIRS4ALL automatically computes appropriate metrics based on the task type.
+The model decides this task, see [Task Type](../user_guide/data/loading_data.md#task-type).
 
 | Task Type | Default Metric | Direction |
 |-----------|----------------|-----------|

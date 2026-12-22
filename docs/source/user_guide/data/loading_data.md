@@ -229,7 +229,23 @@ dataset = DatasetConfigs("spectra.csv", signal_type="reflectance")
 
 ## Task Type
 
-Force regression or classification mode:
+The model decides the task of a run:
+
+| Model | Learns | Default metric |
+| --- | --- | --- |
+| Regressor | The target values as measured | RMSE |
+| Classifier | The class labels | Balanced accuracy |
+| Classifier after bins in `y_processing` | The bins of the measured values | Balanced accuracy |
+| Network or AutoGluon | The task of the dataset | From that task |
+
+The dataset has a task of its own. By default, it is a classification when the
+targets are text, whole numbers with 2 to 100 distinct values, or a few distinct
+decimals between 0 and 1. It is a regression otherwise. A regressor on whole numbers, such as a moisture of 28, 29 or 31 %,
+still learns these values. For a network or AutoGluon on such targets, declare
+the regression. Declare it also for a multimodal dataset whose test rows hold a
+value that no training row has.
+
+Declare the task of the dataset:
 
 ```python
 # Force regression

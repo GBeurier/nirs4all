@@ -124,6 +124,13 @@ def annotate_recipe(result: RunResult, pipeline: Any, recipes: dict[str, list[An
                 row["model_classname"] = projection["model_classname"] = reference
 
 
+def _target_bins(data: Any) -> list[int]:
+    """The bin numbers, when a classifier learned continuous targets cut into bins and gave probabilities."""
+    axes = {tuple(labels) for row in data._buffer
+            if (labels := row["result_metadata"].get("dagml_projection", {}).get("class_labels")) is not None}
+    return [int(label) for label in axes.pop()] if len(axes) == 1 else []
+
+
 def describe_run(
     result: RunResult, pipeline: Any, dataset: Any, *, name: str, project: str | None, started_at: datetime,
     report_naming: str, parent_run_id: str | None, random_state: int | None, tuning: TuningResult | None = None,
@@ -139,7 +146,10 @@ def describe_run(
     if tuning is not None:
         provenance["tuning"] = tuning.to_dict()
     extra: dict[str, Any] = {}
-    if dataset.is_classification and any(row["task_type"] == "classification" for row in data._buffer):
+    if not dataset.is_classification:
+        if bins := _target_bins(data):
+            extra["class_vocabulary"] = {"schema_version": 1, "class_labels": bins, "label_names": bins}
+    elif any(row["task_type"] == "classification" for row in data._buffer):
         from .methods_classification import classification_vocabulary, encode_labels
         raw, numeric = _observed_labels(dataset, "train")
         if raw.dtype.kind == "f":
