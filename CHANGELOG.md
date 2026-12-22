@@ -180,6 +180,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Several processes can train in one workspace at the same time, and every
   run is stored. A reader keeps the revision that it opened while another
   process writes.
+- When a later model of a pipeline fails, the runs of its earlier models have
+  the status `incomplete`, and `error` gives the reason. SDK 1.10.0 listed
+  them as `completed`.
 - See the [migration guide](docs/source/migration/python_1_11.md) for the
   removed store methods and their replacements.
 

@@ -26,6 +26,7 @@ _Filter = str | list[str] | None
 _Key = tuple[str, str, str | None]
 _GROUP = "nirs4all.python.run-group.v1"
 _RETIRED = "nirs4all.python.run-retired.v1"
+_INCOMPLETE = "nirs4all.python.run-incomplete.v1"
 
 
 def _record(profile: str, key: str, payload: dict[str, Any], references: list[dict[str, Any]]) -> dict[str, Any]:
@@ -185,6 +186,17 @@ class WorkspaceStore:
         """Record external group failure. Previously published child evidence remains inspectable."""
         self._finish(run_id, "failed", None, error)
 
+    def mark_incomplete(self, run_ids: list[str], error: str) -> None:
+        """Record that a later model of the same pipeline failed. These runs stay readable with status ``incomplete``."""
+        self._require_writable()
+        self._reopen()
+        runs = self._runs()
+        refs = [{"kind": "run", "run_id": run_id, "sha256": runs[run_id][0]["sha256"]} for run_id in run_ids if run_id in runs]
+        if refs:
+            publish_at_current_revision(self.workspace_path, "append_record", expected_workspace_id=self._workspace_id,
+                                        **_record(_INCOMPLETE, str(uuid4()), {"error": error}, refs))
+            self._reopen()
+
     def delete_run(self, run_id: str) -> int:
         """Retire a standalone run or all active members of a closed group in one revision.
 
@@ -257,6 +269,12 @@ class WorkspaceStore:
                 # Core retains the link as a historical receipt on removal.
                 continue
             history[run_id] = (entry, json.loads(record["payload_json"]))
+        if any(record["profile"] == _INCOMPLETE for record in catalog.get("records", [])):
+            for record in self._project.records(_INCOMPLETE):
+                error = json.loads(record["payload_json"])["error"]
+                for ref in record["references"]:
+                    if ref["run_id"] in history:
+                        history[ref["run_id"]][1].update(status="incomplete", error=error)
         profile = "nirs4all.python.studio-lineage.v1"
         if any(record["profile"] == profile for record in catalog.get("records", [])):
             from nirs4all.api.studio_lineage import attach_studio_association, studio_run_associations
@@ -276,7 +294,7 @@ class WorkspaceStore:
         }
         return {
             "run_id": entry["run_id"], "name": run["name"], "project_id": run.get("project"),
-            "parent_run_id": run.get("parent_run_id"), "status": "completed", "error": None,
+            "parent_run_id": run.get("parent_run_id"), "status": run.get("status", "completed"), "error": run.get("error"),
             "config": {**run["config"], "has_refit": any(row["fold_id"] == "final" for row in rows)},
             "datasets": [run["dataset"]], "summary": summary,
             "created_at": run_timestamp(entry["run_id"], run.get("created_at")),

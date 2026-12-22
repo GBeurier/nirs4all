@@ -96,7 +96,7 @@ def test_a_late_failure_keeps_only_the_completed_model(failing: Any, tmp_path: P
     np.testing.assert_allclose(np.ravel(replay.y_pred), make_pipeline(StandardScaler(), Ridge()).fit(x, y).predict(x), rtol=1e-5, atol=1e-5)
 
 
-@pytest.mark.xfail(strict=True, reason="a run whose second model failed is listed as completed")
 def test_a_run_with_a_failed_model_is_not_listed_as_completed(tmp_path: Path) -> None:
     _, _, runs, _ = _fail_after_a_completed_model(PLSRegression(n_components=99), tmp_path)
-    assert "completed" not in {run["status"] for run in runs}
+    assert [run["status"] for run in runs] == ["incomplete"]
+    assert "n_components" in runs[0]["error"]

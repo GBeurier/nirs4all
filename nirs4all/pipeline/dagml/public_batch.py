@@ -215,6 +215,23 @@ class DagMLBatchResult(RunResult):
             result.close()
 
 
+def _mark_incomplete(results: list[RunResult], failure: BaseException) -> None:
+    """Tell the workspace that the stored models of a pipeline do not include its failed model."""
+    from nirs4all.workspace.store import WorkspaceStore
+
+    leaves = [leaf for result in results for leaf in (result._batch_results if isinstance(result, DagMLBatchResult) else [result])]
+    stored = [metadata for leaf in leaves for metadata in leaf.per_dataset.values() if "workspace_id" in metadata]
+    if not stored:
+        return
+    message = (str(failure).strip().splitlines() or [""])[-1][:500]
+    try:
+        with WorkspaceStore(stored[0]["workspace_path"]) as store:
+            store.mark_incomplete([metadata.get("native_run_id", metadata["run_id"]) for metadata in stored],
+                                  f"Another model of the same pipeline failed: {type(failure).__name__}: {message}")
+    except (RuntimeError, ValueError, OSError) as exc:
+        failure.add_note(f"The workspace still lists the earlier models of this pipeline as completed: {exc}")
+
+
 def run_dagml_public(pipeline: Any, dataset: Any, *, _model_steps: tuple[int, ...] | None = None, **options: Any) -> RunResult:
     """Apply the public cartesian-product semantics using only DAG child runs.
 
@@ -375,7 +392,9 @@ def run_dagml_public(pipeline: Any, dataset: Any, *, _model_steps: tuple[int, ..
             # child happened to execute last. Individual histories remain exact.
             options["session"]._last_result = aggregate
         return aggregate
-    except BaseException:
+    except BaseException as exc:
+        if _model_steps is not None:
+            _mark_incomplete(results, exc)
         for result in results:
             result.close()
         raise
