@@ -982,28 +982,22 @@ def _entry_identity(experiment: Path, refit: dict[str, Any] | None = None) -> di
 
 def publish_report(path: Path, measured: dict[str, Any], result: RunResult, header: dict[str, Any], *, inputs: bytes | None = None) -> None:
     """Keep the original score and prediction evidence without serializing Python state."""
-    from .cancellation import DagRunCancelled, check_cancellation
+    from .cancellation import check_cancellation
     from .native_results import write_workspace_experiment
-    from .native_workspace_projection import NativeWorkspacePublicationError
 
     check_cancellation()
-    try:
-        with tempfile.TemporaryDirectory(prefix="n4a-report-") as directory:
-            experiment = Path(directory) / "experiment"
-            run_id = write_workspace_experiment(result, experiment, independent_units=header.pop("independent_units", None),
-                                                held_out_label_names=header.pop("held_out_label_names", None),
-                                                class_vocabulary=header.get("class_vocabulary"))
-            entry = _entry_identity(experiment)
-            fields, chains = run_companion(result, header, run_id, entry, parent=measured.get("parent_reference"))
-            if inputs is not None:
-                attach_inputs(fields, Path(directory), inputs)
-            check_cancellation()
-            receipt = publish_at_current_revision(path, "import_experiment", expected_workspace_id=measured["workspace_id"],
-                                                  check=_parent_is_open(path, measured), artifact=str(experiment), **fields)
-    except DagRunCancelled:
-        raise
-    except (RuntimeError, ValueError, OSError, TypeError, KeyError) as exc:
-        raise NativeWorkspacePublicationError(str(exc), result) from exc
+    with tempfile.TemporaryDirectory(prefix="n4a-report-") as directory:
+        experiment = Path(directory) / "experiment"
+        run_id = write_workspace_experiment(result, experiment, independent_units=header.pop("independent_units", None),
+                                            held_out_label_names=header.pop("held_out_label_names", None),
+                                            class_vocabulary=header.get("class_vocabulary"))
+        entry = _entry_identity(experiment)
+        fields, chains = run_companion(result, header, run_id, entry, parent=measured.get("parent_reference"))
+        if inputs is not None:
+            attach_inputs(fields, Path(directory), inputs)
+        check_cancellation()
+        receipt = publish_at_current_revision(path, "import_experiment", expected_workspace_id=measured["workspace_id"],
+                                              check=_parent_is_open(path, measured), artifact=str(experiment), **fields)
     _attach_receipt(result, path, run_id, receipt, entry, chains)
 
 
@@ -1020,77 +1014,69 @@ def publish(path: Path, measured: dict[str, Any], result: RunResult, header: dic
 
     from .cancellation import check_cancellation
     from .native_results import write_workspace_experiment
-    from .native_workspace_projection import NativeWorkspacePublicationError
 
     check_cancellation()
-    try:
-        with tempfile.TemporaryDirectory(prefix="n4a-host-refit-") as directory:
-            root = Path(directory)
-            retained: list[Any] = []
-            from .ranked_refit import CODEC as ranked_codec
+    with tempfile.TemporaryDirectory(prefix="n4a-host-refit-") as directory:
+        root = Path(directory)
+        retained: list[Any] = []
+        from .ranked_refit import CODEC as ranked_codec
 
-            ranked = len(result._dagml_ranked_variants) > 1
-            named = bool(result._dagml_source_training_captures) or result._dagml_initial_full_refit_package is not None
-            archive = result._dagml_native_export_bundle(root / "model.n4a", "n4a", independent_outputs=named, retain=retained.append)
-            # Partition models without a merge have separate scores, so no single
-            # measured output describes the archive that routes between them.
-            unjoined = any("separation_replay" in item for item in result.per_dataset.values()) and not any(
-                report["producer_node"] == "merge:concat" for report in (result._dagml_score_set or {}).get("reports", []))
-            if archive is None or unjoined:
-                warnings.warn("The workspace keeps the scores and predictions of this run, but not its fitted model: "
-                              "this pipeline has no single replayable REFIT."
-                              + (" Use result.export() to keep the models of all partitions in one file." if unjoined and archive is not None else ""),
-                              UserWarning, stacklevel=2)
-                publish_report(path, measured, result, header, inputs=inputs)
-                return
-            if len(retained) != 1:
-                raise ValueError("Workspace publication requires a replayable terminal REFIT")
-            with archive.open("rb") as stream:
-                digest = hashlib.file_digest(stream, "sha256").hexdigest()
-            descriptor: dict[str, Any] = {"codec": ranked_codec if ranked else _CODEC, "sha256": digest}
-            lock = measured["result"]["lock_sha256"]
-            replay = None
-            if named or ranked:
-                if result._dagml_results_dir is None or result._dagml_selected_variant_id is None:
-                    raise ValueError("Missing selected native experiment for named outputs")
-                outputs = _named_outputs(archive, result._dagml_results_dir.name, result._dagml_selected_variant_id, lock, ranked=ranked)
-                if ranked and tuple(item["variant_id"] for item in outputs) != result._dagml_ranked_variants:
-                    raise ValueError("Captured REFITs do not match the ordered DAG selection")
-                descriptor["outputs"] = outputs
-            else:
-                node, controller_id, replay = _terminal(result)
-                descriptor.update(controller_id=controller_id, controller_version=__version__,
-                                  requirement={"node": node, "runtime": "python", "lock_sha256": lock})
-            experiment = root / "experiment"
-            run_id = write_workspace_experiment(result, experiment, descriptor, replay=replay, independent_units=header.pop("independent_units", None),
-                                                held_out_label_names=header.pop("held_out_label_names", None),
-                                                class_vocabulary=header.get("class_vocabulary"))
-            entry = _entry_identity(experiment, descriptor)
-            providers = measured["python_providers"]
-            if providers:
-                header["provenance"]["python_providers"] = providers
-            if measured.get("python_unmeasured_modules"):
-                header["provenance"]["python_unmeasured_modules"] = measured["python_unmeasured_modules"]
-            fields, chains = run_companion(result, header, run_id, entry, parent=measured.get("parent_reference"))
-            if inputs is not None:
-                attach_inputs(fields, root, inputs)
-            if not named and not ranked:
-                _check_archive(archive, run_id, node, entry["winner_variant_id"], replay=replay)
-            archive.rename(experiment / "host_state")
-            current = native_workspace(path, "runtime_inventory", installation=installation(providers), read_only=True)
-            if current["result"] != measured["result"]:
-                raise RuntimeError("inventory_changed: the measured runtime changed during training")
-            check_cancellation()
-            receipt = publish_at_current_revision(
-                path, "import_host_experiment", expected_workspace_id=measured["workspace_id"], workspace_id=measured["workspace_id"],
-                check=_parent_is_open(path, measured), artifact=str(experiment), **fields,
-            )
-    except (RuntimeError, ValueError, OSError, TypeError, KeyError) as exc:
-        from .cancellation import DagRunCancelled
-
-        if isinstance(exc, DagRunCancelled):
-            raise
-        raise NativeWorkspacePublicationError(str(exc), result) from exc
+        ranked = len(result._dagml_ranked_variants) > 1
+        named = bool(result._dagml_source_training_captures) or result._dagml_initial_full_refit_package is not None
+        archive = result._dagml_native_export_bundle(root / "model.n4a", "n4a", independent_outputs=named, retain=retained.append)
+        # Partition models without a merge have separate scores, so no single
+        # measured output describes the archive that routes between them.
+        unjoined = any("separation_replay" in item for item in result.per_dataset.values()) and not any(
+            report["producer_node"] == "merge:concat" for report in (result._dagml_score_set or {}).get("reports", []))
+        if archive is None or unjoined:
+            warnings.warn("The workspace keeps the scores and predictions of this run, but not its fitted model: "
+                          "this pipeline has no single replayable REFIT."
+                          + (" Use result.export() to keep the models of all partitions in one file." if unjoined and archive is not None else ""),
+                          UserWarning, stacklevel=2)
+            publish_report(path, measured, result, header, inputs=inputs)
+            return
+        if len(retained) != 1:
+            raise ValueError("Workspace publication requires a replayable terminal REFIT")
+        with archive.open("rb") as stream:
+            digest = hashlib.file_digest(stream, "sha256").hexdigest()
+        descriptor: dict[str, Any] = {"codec": ranked_codec if ranked else _CODEC, "sha256": digest}
+        lock = measured["result"]["lock_sha256"]
+        replay = None
+        if named or ranked:
+            if result._dagml_results_dir is None or result._dagml_selected_variant_id is None:
+                raise ValueError("Missing selected native experiment for named outputs")
+            outputs = _named_outputs(archive, result._dagml_results_dir.name, result._dagml_selected_variant_id, lock, ranked=ranked)
+            if ranked and tuple(item["variant_id"] for item in outputs) != result._dagml_ranked_variants:
+                raise ValueError("Captured REFITs do not match the ordered DAG selection")
+            descriptor["outputs"] = outputs
+        else:
+            node, controller_id, replay = _terminal(result)
+            descriptor.update(controller_id=controller_id, controller_version=__version__,
+                              requirement={"node": node, "runtime": "python", "lock_sha256": lock})
+        experiment = root / "experiment"
+        run_id = write_workspace_experiment(result, experiment, descriptor, replay=replay, independent_units=header.pop("independent_units", None),
+                                            held_out_label_names=header.pop("held_out_label_names", None),
+                                            class_vocabulary=header.get("class_vocabulary"))
+        entry = _entry_identity(experiment, descriptor)
+        providers = measured["python_providers"]
+        if providers:
+            header["provenance"]["python_providers"] = providers
+        if measured.get("python_unmeasured_modules"):
+            header["provenance"]["python_unmeasured_modules"] = measured["python_unmeasured_modules"]
+        fields, chains = run_companion(result, header, run_id, entry, parent=measured.get("parent_reference"))
+        if inputs is not None:
+            attach_inputs(fields, root, inputs)
+        if not named and not ranked:
+            _check_archive(archive, run_id, node, entry["winner_variant_id"], replay=replay)
+        archive.rename(experiment / "host_state")
+        current = native_workspace(path, "runtime_inventory", installation=installation(providers), read_only=True)
+        if current["result"] != measured["result"]:
+            raise RuntimeError("inventory_changed: the measured runtime changed during training")
+        check_cancellation()
+        receipt = publish_at_current_revision(
+            path, "import_host_experiment", expected_workspace_id=measured["workspace_id"], workspace_id=measured["workspace_id"],
+            check=_parent_is_open(path, measured), artifact=str(experiment), **fields,
+        )
     _attach_receipt(result, path, run_id, receipt, entry, chains)
     # Native export read an independent copy of the captured artifacts. Neither
     # the caller's estimator nor the user-facing result buffers alias this model.

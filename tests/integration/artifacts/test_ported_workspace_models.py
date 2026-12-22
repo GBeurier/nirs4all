@@ -100,3 +100,36 @@ def test_a_run_with_a_failed_model_is_not_listed_as_completed(tmp_path: Path) ->
     _, _, runs, _ = _fail_after_a_completed_model(PLSRegression(n_components=99), tmp_path)
     assert [run["status"] for run in runs] == ["incomplete"]
     assert "n_components" in runs[0]["error"]
+
+
+@pytest.mark.parametrize("save_artifacts", [True, False], ids=["with-model", "scores-only"])
+@pytest.mark.parametrize("failure", [OSError("No space left on device"), dag_ml.DagMlValidationError("refused record")], ids=["disk", "record"])
+def test_the_error_of_a_failed_record_holds_the_completed_training(
+    failure: Exception, save_artifacts: bool, cohort: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    x, y = cohort
+    splitter, steps = KFold(3), [StandardScaler(), Ridge()]
+
+    def refuse(*args: Any, **kwargs: Any) -> None:
+        raise failure
+
+    def run() -> Any:
+        return nirs4all.run([splitter, *steps], (x, y, {"train": TRAIN}), workspace_path=tmp_path, save_artifacts=save_artifacts, save_charts=False, verbose=0)
+
+    with monkeypatch.context() as broken:
+        broken.setattr(dag_ml, "write_native_results_v2", refuse)
+        with pytest.raises(RuntimeError, match=f"The run is complete.*{failure}") as error:
+            run()
+    with error.value.result as result:
+        for fold, (fit, validation) in enumerate(splitter.split(x[:TRAIN])):
+            row, = result.predictions.filter_predictions(partition="val", fold_id=str(fold), load_arrays=True)
+            np.testing.assert_array_equal(row["sample_indices"], validation)
+            np.testing.assert_allclose(np.ravel(row["y_pred"]), make_pipeline(*steps).fit(x[fit], y[fit]).predict(x[validation]), rtol=1e-5, atol=1e-5)
+        archive = result.export(tmp_path / "model.n4a")
+        replay = nirs4all.predict(archive, x[TRAIN:])
+        np.testing.assert_allclose(np.ravel(replay.y_pred), make_pipeline(*steps).fit(x[:TRAIN], y[:TRAIN]).predict(x[TRAIN:]), rtol=1e-5, atol=1e-5)
+    with WorkspaceStore.open_readonly(tmp_path) as store:
+        assert store.list_runs().is_empty()
+    run().close()  # The workspace still accepts the next run.
+    with WorkspaceStore.open_readonly(tmp_path) as store:
+        assert store.list_runs()["status"].to_list() == ["completed"]

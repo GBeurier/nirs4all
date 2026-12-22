@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 import sys
 import tempfile
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -15,11 +17,26 @@ from .methods_multimodal import MethodsMultimodalRunResult
 
 
 class NativeWorkspacePublicationError(RuntimeError):
-    """Core publication failed after training. The completed result remains exportable."""
+    """The workspace did not store a completed run. ``result`` holds its scores, predictions and models."""
 
     def __init__(self, message: str, result: RunResult) -> None:
         super().__init__(message)
         self.result = result
+
+
+@contextmanager
+def keep_result(path: Path, result: RunResult) -> Iterator[None]:
+    """Attach the completed result to the error when the workspace cannot store it."""
+    from .cancellation import DagRunCancelled
+
+    try:
+        yield
+    except DagRunCancelled:
+        raise
+    except Exception as exc:
+        raise NativeWorkspacePublicationError(
+            f"The run is complete, but the workspace {path} did not store it. This exception has the result in its 'result' attribute: {exc}", result,
+        ) from exc
 
 
 def prepare_native_workspace(path: Path, *, model: Any, host_refit: bool, save_artifacts: bool | None) -> dict[str, Any]:
@@ -83,7 +100,7 @@ def publish_native_workspace_result(path: Path, measured: dict[str, Any], result
 
     inventory = measured["result"]
     if inventory is None:
-        raise NativeWorkspacePublicationError("Portable Methods publication requires a measured runtime inventory", result)
+        raise ValueError("Portable Methods publication requires a measured runtime inventory")
     package = result._methods_multimodal_package
     requirements = [
         {"node": node, "runtime": "python", "lock_sha256": inventory["lock_sha256"]}
@@ -96,18 +113,15 @@ def publish_native_workspace_result(path: Path, measured: dict[str, Any], result
         outcome_path.write_text(result._methods_multimodal_outcome.json(), encoding="utf-8")
         package_path.write_text(package.json(), encoding="utf-8")
         check_cancellation()
-        try:
-            current = _measure_runtime(path, classification=result.native_profile == CLASSIFICATION_PROFILE)
-            if current["result"] != inventory:
-                raise RuntimeError("inventory_changed: the measured runtime changed during training")
-            # Core checks the workspace and the revision on the same catalog connection.
-            receipt = publish_at_current_revision(
-                path, "import_training", expected_workspace_id=measured["workspace_id"], workspace_id=measured["workspace_id"],
-                training_request=str(request_path),
-                outcome=str(outcome_path), package=str(package_path), requirements=requirements, inventories=[inventory],
-            )
-        except (RuntimeError, ValueError, OSError) as exc:
-            raise NativeWorkspacePublicationError(str(exc), result) from exc
+        current = _measure_runtime(path, classification=result.native_profile == CLASSIFICATION_PROFILE)
+        if current["result"] != inventory:
+            raise RuntimeError("inventory_changed: the measured runtime changed during training")
+        # Core checks the workspace and the revision on the same catalog connection.
+        receipt = publish_at_current_revision(
+            path, "import_training", expected_workspace_id=measured["workspace_id"], workspace_id=measured["workspace_id"],
+            training_request=str(request_path),
+            outcome=str(outcome_path), package=str(package_path), requirements=requirements, inventories=[inventory],
+        )
     for metadata in result.per_dataset.values():
         metadata.update(run_id=receipt["result"]["run_id"], workspace_path=str(path), workspace_id=receipt["workspace_id"],
                         workspace_revision=receipt["revision"], workspace_schema=receipt["schema"])

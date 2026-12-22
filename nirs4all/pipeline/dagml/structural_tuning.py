@@ -666,14 +666,16 @@ def _train_selected_structure(
         _attach_export_spec(result, pipeline, dataset_input, run_options.get("name", ""), prepared["operator_seed"])
         if workspace is not None and inventory is not None:
             from .host_workspace import publish, publish_report
+            from .native_workspace_projection import keep_result
             from .workspace_record import describe_run
 
-            header = describe_run(
-                result, pipeline, dataset, name=run_options.get("name", ""), project=run_options.get("project"),
-                report_naming=run_options.get("report_naming", "nirs"), parent_run_id=run_options.get("store_run_id"),
-                random_state=prepared["operator_seed"], started_at=started_at,
-            )
-            (publish if retain else publish_report)(workspace, inventory, result, header)
+            with keep_result(workspace, result):
+                header = describe_run(
+                    result, pipeline, dataset, name=run_options.get("name", ""), project=run_options.get("project"),
+                    report_naming=run_options.get("report_naming", "nirs"), parent_run_id=run_options.get("store_run_id"),
+                    random_state=prepared["operator_seed"], started_at=started_at,
+                )
+                (publish if retain else publish_report)(workspace, inventory, result, header)
         return result
     finally:
         try:
