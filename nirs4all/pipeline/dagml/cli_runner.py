@@ -166,6 +166,16 @@ def data_bindings_for_fitted_x_chain(
 
 def split_invocation_for(identity: IdentityMap, folds: list[tuple[list[int], list[int]]], *, n_splits: int, shuffle: bool = True) -> dict[str, Any]:
     """A split_invocation with an embedded, materialized FoldSet (params alone are inert)."""
+    from .folds import DeclaredHoldout
+
+    if isinstance(folds, DeclaredHoldout):
+        return {
+            "id": "split:outer",
+            "controller_id": None,
+            "params": {"kind": "declared_holdout"},
+            "fold_set": build_fold_set(identity, folds, set_id="folds.outer"),
+            "refit_scope": "holdout_train",
+        }
     return {
         "id": "split:outer",
         "controller_id": None,

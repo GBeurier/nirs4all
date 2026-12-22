@@ -249,7 +249,7 @@ def run_dagml_public(pipeline: Any, dataset: Any, *, _model_steps: tuple[int, ..
         return run_dagml_public(children, spectro, _model_steps=tuple(index for index, _ in successive), **child_options)
 
     pipelines = _normalize_to_list(pipeline, _is_single_pipeline)
-    datasets = _normalize_to_list(dataset, _is_single_dataset)
+    datasets = list(_normalize_to_list(dataset, _is_single_dataset))
     if isinstance(dataset, DatasetConfigs) and len(dataset.configs) > 1:
         datasets = dataset.get_datasets()
     from nirs4all.pipeline.config.component_serialization import deserialize_component
@@ -276,7 +276,9 @@ def run_dagml_public(pipeline: Any, dataset: Any, *, _model_steps: tuple[int, ..
                 return True
         return False
 
-    pipeline_entries: list[tuple[Any, str, str | None, int | None]] = []
+    dataset_indices = list(range(len(datasets)))
+    declared_holdouts: list[int] | None = None
+    pipeline_entries: list[tuple[Any, str, str | None, int | None, list[int]]] = []
     residual_choice_campaign = False
     for index, single_pipeline in enumerate(pipelines):
         model_step = _model_steps[index] if _model_steps is not None else None
@@ -287,14 +289,33 @@ def run_dagml_public(pipeline: Any, dataset: Any, *, _model_steps: tuple[int, ..
         has_residual_choices = isinstance(runtime_steps, list) and residual_has_choices(runtime_steps)
         if has_residual_choices:
             residual_choice_campaign = True
-        if isinstance(runtime_steps, list) and (has_residual_choices or (
-            PipelineConfigs._has_gen_keys(runtime_steps) and not any(_is_split_step(step) for step in runtime_steps)
-        )):
+        indices = dataset_indices
+        unsplit_sweep = isinstance(runtime_steps, list) and PipelineConfigs._has_gen_keys(runtime_steps) and not any(_is_split_step(step) for step in runtime_steps)
+        if unsplit_sweep and not has_residual_choices:
+            # A declared validation set turns an otherwise unsplit sweep into
+            # one owner selection. Decide per dataset before drawing variants.
+            if declared_holdouts is None:
+                from nirs4all.data.dataset import SpectroDataset
+
+                from .dataset import _materialize_dataset
+
+                declared_holdouts = []
+                for position, supplied in enumerate(datasets):
+                    materialized = supplied if isinstance(supplied, SpectroDataset) else _materialize_dataset(supplied)
+                    datasets[position] = materialized
+                    if materialized.index_column("sample", {"partition": "val"}):
+                        declared_holdouts.append(position)
+            if declared_holdouts:
+                pipeline_entries.append((single_pipeline, pipeline_name, None, model_step, declared_holdouts))
+                indices = [position for position in indices if position not in declared_holdouts]
+                if not indices:
+                    continue
+        if has_residual_choices or unsplit_sweep:
             variants = expand_full_train_variants(runtime_steps, name=pipeline_name, random_state=options.get("random_state"))
         if variants:
-            pipeline_entries.extend((steps, pipeline_name, variant_name, model_step) for steps, variant_name in variants)
+            pipeline_entries.extend((steps, pipeline_name, variant_name, model_step, indices) for steps, variant_name in variants)
         else:
-            pipeline_entries.append((single_pipeline, pipeline_name, None, model_step))
+            pipeline_entries.append((single_pipeline, pipeline_name, None, model_step, indices))
     from .progress import execution_progress
 
     observer = execution_progress()
@@ -303,14 +324,14 @@ def run_dagml_public(pipeline: Any, dataset: Any, *, _model_steps: tuple[int, ..
         from .sequential_models import sequential_model_pipelines
 
         try:
-            dispatches = sum(len(sequential_model_pipelines(deserialize_component(entry)) or [[]]) for entry, _, _, _ in pipeline_entries)
+            dispatches = sum(len(sequential_model_pipelines(deserialize_component(entry)) or [[]]) * len(group) for entry, _, _, _, group in pipeline_entries)
         except Exception:
             # Counting is telemetry; the child run reports any genuine pipeline error itself.
             dispatches = 0
         if dispatches:
-            observer.plan_dispatches(dispatches * len(datasets))
+            observer.plan_dispatches(dispatches)
     if len(pipeline_entries) == len(datasets) == 1 and not residual_choice_campaign:
-        entry, _, resolved_name, model_step = pipeline_entries[0]
+        entry, _, resolved_name, model_step, _ = pipeline_entries[0]
         if model_step is not None:
             options["_model_step"] = model_step
         if resolved_name is not None:
@@ -321,8 +342,9 @@ def run_dagml_public(pipeline: Any, dataset: Any, *, _model_steps: tuple[int, ..
     results: list[RunResult] = []
     scratch_root = Path(options["workdir"]) / f"batch-{uuid4().hex}" if options.get("workdir") is not None else None
     try:
-        for index, (single_pipeline, pipeline_name, resolved_config_name, model_step) in enumerate(pipeline_entries):
-            for dataset_index, single_dataset in enumerate(datasets):
+        for index, (single_pipeline, pipeline_name, resolved_config_name, model_step, indices) in enumerate(pipeline_entries):
+            for dataset_index in indices:
+                single_dataset = datasets[dataset_index]
                 child_options = {**options, "name": pipeline_name}
                 if model_step is not None:
                     child_options["_model_step"] = model_step

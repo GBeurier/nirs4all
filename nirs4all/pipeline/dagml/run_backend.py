@@ -535,6 +535,22 @@ def run_via_dagml(
             _, chart_splitter = _split_pipeline(pipeline)
             if isinstance(chart_splitter, FoldFileDagMlSplitStep):
                 chart_pre_holdout_spectro = copy.deepcopy(spectro)
+    declared_validation = spectro.index_column("sample", {"partition": "val"})
+    if declared_validation:
+        from .target_missing import missing_target_rows
+
+        if any(_is_split_step(step) for step in pipeline):
+            raise ValueError("A declared validation partition cannot be combined with a second outer splitter")
+        val_targets = spectro.y({"partition": "val"})
+        if len(val_targets) != len(declared_validation) or missing_target_rows(val_targets).any():
+            raise ValueError("A declared validation partition requires measured targets for every validation row")
+        if (
+            generated_view_store is not None or methods_model is not None or _is_repetition_dataset(spectro)
+            or any(_is_augmentation_step(step) or isinstance(step, dict) and (
+                {"branch", "merge", "rep_to_sources", "rep_to_pp", "exclude"} & step.keys() or step.get("fit_on_all")
+            ) for step in pipeline)
+        ):
+            raise DagMlUnsupported("Declared validation requires a fixed observation cohort and training-only preprocessing")
     execution_pipeline, holdout_train_sample_ids = lower_fold_file_holdout(pipeline, spectro)
     if configurations is not None:
         configurations = _rebase_configurations(configurations, configuration_source, execution_pipeline)
@@ -631,6 +647,7 @@ def run_via_dagml(
                 refit=quota > 0,
                 refit_top_k=quota or 1,
                 holdout_train_sample_ids=holdout_train_sample_ids,
+                declared_validation=bool(declared_validation),
                 configurations=configurations,
                 native_workspace=(workspace_path, native_inventory) if workspace_path is not None and native_inventory is not None and retain_state else None,
             )
@@ -652,6 +669,10 @@ def run_via_dagml(
         if holdout_train_sample_ids is not None:
             for metadata in result.per_dataset.values():
                 metadata["fold_file_holdout"] = True
+        if declared_validation:
+            for metadata in result.per_dataset.values():
+                metadata["validation_source"] = "declared"
+                metadata["refit_scope"] = "holdout_train"
         if refit is False:
             for metadata in result.per_dataset.values():
                 metadata["refit_enabled"] = False
@@ -1059,6 +1080,7 @@ def _dispatch_run(
     refit: bool = True,
     refit_top_k: int = 1,
     holdout_train_sample_ids: list[int] | None = None,
+    declared_validation: bool = False,
     native_workspace: tuple[Path, dict[str, Any]] | None = None,
     configurations: PipelineConfigs | None = None,
 ) -> RunResult:
@@ -1116,7 +1138,8 @@ def _dispatch_run(
     config_name = resolved_config_name if resolved_config_name is not None else _derive_config_name(pipeline, name)
     from .host_finetune import attach_host_finetune_splitter
 
-    pipeline = attach_host_finetune_splitter(pipeline)
+    if not declared_validation:
+        pipeline = attach_host_finetune_splitter(pipeline)
 
     resolved_task_type = getattr(spectro, "task_type", None)
     if resolved_task_type is None:
@@ -1233,7 +1256,7 @@ def _dispatch_run(
     # The caller already supplied the selected configurations. Execute those
     # candidates rather than rebuilding the campaign from its template.
     if preexpanded and configurations is not None:
-        if not any(_is_split_step(step) for step in pipeline):
+        if not declared_validation and not any(_is_split_step(step) for step in pipeline):
             raise DagMlUnsupported("Pre-expanded PipelineConfigs require a cross-validator")
         if (reason := _unsupported_fallback_reason(pipeline)) is not None:
             raise DagMlUnsupported(reason)
@@ -1311,7 +1334,7 @@ def _dispatch_run(
             workdir=base_dir / "by_source_auto_full_train", random_state=random_state,
             train_sample_ids=holdout_train_sample_ids,
         )
-    if not any(_is_split_step(step) for step in pipeline) and pipeline and isinstance(pipeline[-1], dict):
+    if not declared_validation and not any(_is_split_step(step) for step in pipeline) and pipeline and isinstance(pipeline[-1], dict):
         from sklearn.model_selection import KFold
 
         from nirs4all.operators.models.meta import MetaModel
@@ -1325,7 +1348,7 @@ def _dispatch_run(
             if _detect_sequential_metamodel(training_stack) is not None:
                 pipeline = training_stack
 
-    if not any(_is_split_step(step) for step in pipeline):
+    if not declared_validation and not any(_is_split_step(step) for step in pipeline):
         from .full_train import run_full_train
 
         if any(_is_augmentation_step(step) for step in pipeline):

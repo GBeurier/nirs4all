@@ -231,7 +231,15 @@ def _cv_materialization(
 ) -> tuple[list[int], list[tuple[list[int], list[int]]], dict[str, Any]]:
     """Bind the owner FoldSet and its relations to the same calibration population."""
     pool = list(cv_pool) if cv_pool is not None else spectro.index_column("sample", {"partition": "train"})
-    if grouped:
+    if splitter is None:
+        from .folds import DeclaredHoldout
+
+        validation = spectro.index_column("sample", {"partition": "val"})
+        if not validation:
+            raise DagMlUnsupported("engine='dag-ml' requires a cross-validator step (e.g. KFold) in the pipeline")
+        folds: list[tuple[list[int], list[int]]] = DeclaredHoldout(pool, validation)
+        pool = [*pool, *validation]
+    elif grouped:
         folds = _build_group_folds(splitter, spectro, pool)
         if isinstance(excluded, FoldLocalExclusion):
             folds = excluded.apply(spectro, folds)
@@ -284,8 +292,6 @@ def _run_native_generation(
     in opt-in mode); ``excluded`` is marked in the envelope only in opt-in (``keep_in_oof=True``).
     """
     steps, splitter = _split_pipeline(pipeline)
-    if splitter is None:
-        raise DagMlUnsupported("engine='dag-ml' requires a cross-validator step (e.g. KFold) in the pipeline")
     _reject_multi_model(steps)
     _assert_supported_operators(steps)
     steps = _apply_plain_model_params(steps)
@@ -461,8 +467,6 @@ def _run_native_operator_generation(
         from nirs4all.pipeline.config._generator.keywords import GENERATION_KEYWORDS
 
         steps, splitter = _split_pipeline(pipeline)
-        if splitter is None:
-            raise DagMlUnsupported("engine='dag-ml' requires a cross-validator step (e.g. KFold) in the pipeline")
         _reject_multi_model(steps)
         # Reject UP FRONT the transform-side operators the X-chain cannot run — but skip the generator step
         # itself (its bare-operator choices were already routability-gated by the predicate, and are
@@ -607,8 +611,6 @@ def _run_concrete_scores(
     ``keep_in_oof=True``.
     """
     steps, splitter = _split_pipeline(pipeline)
-    if splitter is None:
-        raise DagMlUnsupported("engine='dag-ml' requires a cross-validator step (e.g. KFold) in the pipeline")
     grouped = candidate is not None and candidate.grouped
     if grouped:
         from .exclude import _resolve_exclude
@@ -665,9 +667,12 @@ def _run_concrete_scores(
         searches = outcome.get("cv_searches", [])
 
         def fit_selected() -> dict[str, Any]:
-            # Supply the entire attested universe in FoldSet order. DAG-ML drops
-            # excluded samples when it builds the selected FullTrain view.
-            fitted = execute(dsl["split_invocation"]["fold_set"]["sample_ids"])
+            # Deferred fits run without a splitter. Keep the same scope as a
+            # combined fit, including a declared validation holdout.
+            invocation = dsl["split_invocation"]
+            fold_set = invocation["fold_set"]
+            training = fold_set["folds"][0]["train_sample_ids"] if invocation.get("refit_scope") == "holdout_train" else fold_set["sample_ids"]
+            fitted = execute(training)
             if searches:
                 # The final search is independent. Retain the winning recipe's
                 # outer fold histories for the fitted object and archive.
