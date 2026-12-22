@@ -15,8 +15,10 @@ import nirs4all_core
 import numpy as np
 import pytest
 from sklearn.linear_model import LinearRegression
+from sklearn.model_selection import KFold
 from sklearn.preprocessing import StandardScaler
 
+import nirs4all
 from nirs4all.pipeline.bundle.generator import BundleGenerator, write_single_model_bundle
 from nirs4all.pipeline.bundle.loader import BundleLoader
 from nirs4all.pipeline.config.context import MapArtifactProvider
@@ -71,6 +73,55 @@ def test_shared_artifact_survives_sibling_deletion(store, tmp_path, delete_scope
     store.delete_run(second["run_id"])
     with pytest.raises(KeyError):
         store.load_artifact(first["shared_id"])
+
+
+def test_native_sibling_run_replays_and_exports_after_retirement(tmp_path):
+    project = tmp_path / "workspace"
+    rng = np.random.default_rng(42)
+    X = rng.normal(size=(24, 4)).astype(np.float32)
+    y = (X[:, 0] + X[:, 1] ** 2).astype(np.float32)
+    cold = X[[8, 2, 4, 1]]
+    scaler = StandardScaler().fit(X)
+    expected = LinearRegression().fit(scaler.transform(X), y).predict(scaler.transform(cold))
+    ids = []
+    for _ in range(2):
+        with nirs4all.run(
+            [StandardScaler(), KFold(3), LinearRegression()], (X, y), engine="dag-ml",
+            workspace_path=project, refit=True, save_charts=False, verbose=0, random_state=17,
+        ) as result:
+            ids.append(result.best["chain_id"])
+    retired, retained = ids
+    assert retired != retained
+    before = nirs4all_core.native_workspace(project, "list", read_only=True)
+    records = {row["run_id"]: row for row in before["result"]["runs"]}
+    assert set(records) == {retired, retained}
+    shared = {entry["sha256"] for entry in records[retired]["members"].values()} & {entry["sha256"] for entry in records[retained]["members"].values()}
+    assert shared
+
+    after = nirs4all_core.native_workspace(
+        project, "remove_run", workspace_id=before["workspace_id"], run_id=retired, expected_revision=before["revision"],
+    )
+    assert after["revision"] == before["revision"] + 1
+    current = nirs4all_core.native_workspace(project, "list", read_only=True)
+    assert current["result"]["runs"] == [records[retained]]
+    assert all((project / "objects" / digest).is_file() for digest in shared)
+    with WorkspaceStore.open_readonly(project) as workspace:
+        assert workspace.get_chain(retired) is None
+        archive = workspace.export_chain(retained, tmp_path / "survivor.n4a")
+    selected = nirs4all.predict(chain_id=retained, data=cold, workspace_path=project, trust_host_state=True, verbose=0)
+    exported = nirs4all.predict(archive, cold, verbose=0)
+    np.testing.assert_allclose(selected.y_pred, expected, rtol=2e-6, atol=2e-6)
+    np.testing.assert_array_equal(exported.y_pred, selected.y_pred)
+
+    after = nirs4all_core.native_workspace(
+        project, "remove_run", workspace_id=before["workspace_id"], run_id=retained, expected_revision=current["revision"],
+    )
+    compact = tmp_path / "compact"
+    nirs4all_core.native_workspace(project, "backup", destination=str(compact), expected_revision=after["revision"], read_only=True)
+    with WorkspaceStore.open_readonly(compact) as workspace:
+        assert workspace.get_chain(retired) is None and workspace.get_chain(retained) is None
+    assert all(not (compact / "objects" / digest).exists() for digest in shared)
+
 
 
 def test_transient_cleanup_keeps_winners_shared_preprocessing(store):
@@ -269,31 +320,37 @@ def test_store_reexport_failure_preserves_previous_bundle(store, tmp_path):
     np.testing.assert_allclose(BundleLoader(path).predict(ids["X"]), expected)
 
 
-@pytest.mark.parametrize("route", ["single_model", "resolver"])
-def test_zip_write_failure_preserves_previous_export(store, tmp_path, monkeypatch, route):
-    ids = _hierarchy(store)
+@pytest.mark.parametrize("route", ["single_model", "run_result"])
+def test_zip_write_failure_preserves_previous_export(tmp_path, monkeypatch, route):
+    X = np.random.default_rng(42).normal(size=(18, 3)).astype(np.float32)
+    y = (X[:, 0] + X[:, 1] ** 2).astype(np.float32)
+    fitted = LinearRegression().fit(X, y)
+    expected = fitted.predict(X[::-1])
     path = tmp_path / "model.n4a"
-    generator = BundleGenerator(store.workspace_path)
-    resolved = ResolvedPrediction(model_step_index=1, artifact_provider=MapArtifactProvider({1: [("pipeline$hash:final", ids["model"])]}))
+    with nirs4all.run(
+        [KFold(3), LinearRegression()], (X, y), engine="dag-ml", workspace_path=tmp_path / "project",
+        refit=True, save_artifacts=False, save_charts=False, verbose=0,
+    ) as result:
+        def export():
+            if route == "single_model":
+                return write_single_model_bundle(fitted, path)
+            return result.export(path)
 
-    def export():
-        if route == "single_model":
-            return write_single_model_bundle(ids["model"], path)
-        return generator._export_n4a(resolved, path, True)
+        assert export() == path
+        original = path.read_bytes()
 
-    export()
-    original = path.read_bytes()
+        def fail_mid_write(staged, *args, **kwargs):
+            Path(staged).write_bytes(b"partial container")
+            raise OSError("injected disk failure")
 
-    def fail_mid_write(staged, *args, **kwargs):
-        # Core's writer fails after part of the staged container reached the disk.
-        Path(staged).write_bytes(b"partial container")
-        raise OSError("injected disk failure")
-
-    monkeypatch.setattr(nirs4all_core, "write_n4a_file", fail_mid_write)
-    with pytest.raises(OSError, match="injected disk failure"):
-        export()
-    assert path.read_bytes() == original
-    assert sorted(entry.name for entry in tmp_path.iterdir() if entry.name.startswith(".")) == []
+        with monkeypatch.context() as scoped:
+            scoped.setattr(nirs4all_core, "write_n4a_file", fail_mid_write)
+            with pytest.raises(OSError, match="injected disk failure"):
+                export()
+        assert path.read_bytes() == original
+        assert sorted(entry.name for entry in tmp_path.iterdir() if entry.name.startswith(".")) == []
+    replay = BundleLoader(path).predict(X[::-1]) if route == "single_model" else nirs4all.predict(path, X[::-1], verbose=0).y_pred
+    np.testing.assert_allclose(replay, expected, rtol=2e-6, atol=2e-6)
 
 
 def test_duplicate_transformer_zip_members_remain_individually_loadable(store, tmp_path):
@@ -332,9 +389,30 @@ def test_serialization_failure_aborts_export_and_preserves_bundle(store, tmp_pat
     assert sorted(entry.name for entry in tmp_path.iterdir() if entry.name.startswith(".")) == []
 
 
-def test_export_chain_rejects_unknown_format_before_creating_file(store, tmp_path):
-    ids = _hierarchy(store)
-    path = tmp_path / "unexpected"
-    with pytest.raises(ValueError, match="Unsupported bundle format"):
-        store.export_chain(ids["chain_id"], path, format="unknown")
-    assert not path.exists()
+def test_single_model_serialization_failure_preserves_existing_archive(tmp_path):
+    X = np.random.default_rng(42).normal(size=(18, 3)).astype(np.float32)
+    model = LinearRegression().fit(X, X[:, 0] + X[:, 1] ** 2)
+    path = write_single_model_bundle(model, tmp_path / "model.n4a")
+    original = path.read_bytes()
+    expected = model.predict(X[::-1])
+    model.unserializable_test_artifact = _UnserializableArtifact()
+    with pytest.raises(ValueError, match="injected serialization failure"):
+        write_single_model_bundle(model, path)
+    assert path.read_bytes() == original
+    assert not list(tmp_path.glob(".*.tmp"))
+    np.testing.assert_allclose(BundleLoader(path).predict(X[::-1]), expected, rtol=2e-6, atol=2e-6)
+
+
+def test_export_chain_rejects_unknown_format_before_creating_file(tmp_path):
+    X = np.random.default_rng(42).normal(size=(18, 3)).astype(np.float32)
+    project = tmp_path / "project"
+    with nirs4all.run(
+        [KFold(3), LinearRegression()], (X, X[:, 0] + X[:, 1] ** 2), engine="dag-ml", workspace_path=project,
+        refit=True, save_charts=False, verbose=0,
+    ) as result:
+        chain_id = result.best["chain_id"]
+    path = tmp_path / "unexpected" / "model.n4a"
+    with WorkspaceStore.open_readonly(project) as workspace:
+        with pytest.raises(ValueError, match="Unsupported bundle format"):
+            workspace.export_chain(chain_id, path, format="unknown")
+    assert not path.parent.exists()
