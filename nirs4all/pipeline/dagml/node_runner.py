@@ -39,6 +39,7 @@ from sklearn.pipeline import make_pipeline
 from sklearn.utils.metaestimators import available_if
 
 from nirs4all.pipeline.dagml_bridge import _META_MODEL_CONTROLLER_ID, _RESIDUAL_LEARNER_CONTROLLER_ID
+from nirs4all.utils.transform_output import SpectralTransform, dense_transform, normalize_transform_output
 
 from .cv_weight_transfer import CVWeightTransferStore, TransferIdentity, TransferInputContract, WarmStartRequest, validate_transfer_input
 from .diagram_trace import active_diagram_trace
@@ -339,7 +340,7 @@ class _FittedXChain:
         for block, steps in zip(blocks, self.source_steps, strict=True):
             out = block
             for transformer in steps:
-                out = np.asarray(transformer.transform(out))
+                out = np.asarray(dense_transform(transformer, out))
             transformed.append(np.asarray(out))
         return transformed
 
@@ -352,7 +353,7 @@ class _FittedXChain:
             blocks = list(np.split(raw, np.cumsum(widths)[:-1], axis=1))
             return np.hstack(self.transform_blocks(blocks))
         for transformer in self.steps:
-            X = transformer.transform(X)
+            X = dense_transform(transformer, X)
         return X
 
 
@@ -672,19 +673,19 @@ class _MultiBlockEstimator:
         out = block
         for step in steps:
             if sample_weight is None:
-                out = np.asarray(step.fit_transform(out))
+                out = np.asarray(normalize_transform_output(step.fit_transform(out), type(step).__name__))
             else:
                 from .experimental_units import weighted_fit_kwargs
 
                 step.fit(out, **weighted_fit_kwargs(step, sample_weight))
-                out = np.asarray(step.transform(out))
+                out = np.asarray(dense_transform(step, out))
         return out
 
     @staticmethod
     def _transform_block(steps: list[Any], block: Any) -> Any:
         out = block
         for step in steps:
-            out = np.asarray(step.transform(out))
+            out = np.asarray(dense_transform(step, out))
         return out
 
     def _source_options(self, source_masks: dict[str, np.ndarray] | None) -> dict[str, Any]:
@@ -784,14 +785,14 @@ class _SourceConcatEstimator:
     def _fit_transform_chain(steps: list[Any], block: Any) -> np.ndarray:
         out = block
         for step in steps:
-            out = np.asarray(step.fit_transform(out))
+            out = np.asarray(normalize_transform_output(step.fit_transform(out), type(step).__name__))
         return np.asarray(out)
 
     @staticmethod
     def _transform_chain(steps: list[Any], block: Any) -> np.ndarray:
         out = block
         for step in steps:
-            out = np.asarray(step.transform(out))
+            out = np.asarray(dense_transform(step, out))
         return np.asarray(out)
 
     @staticmethod
@@ -1378,10 +1379,10 @@ def _run_fitted_transform_node(
                 raise ValueError("auto_transfer_preproc is missing its preceding feature-augmentation channels")
             before_concat = x_fit
             for prior in steps[:-1]:
-                before_concat = np.asarray(prior.transform(before_concat))
+                before_concat = np.asarray(dense_transform(prior, before_concat))
             channel_widths = steps[-1].channel_widths(before_concat)
         for transformer in steps:
-            x_fit = np.asarray(transformer.transform(x_fit))
+            x_fit = np.asarray(dense_transform(transformer, x_fit))
         transformer = route_graph_node(node_lookup(node_id), variant_overrides=_variant_overrides(task, node_id))
         transformer = _coordinate_chain([transformer], current_axes)[0]
         if channel_widths is not None:
@@ -2061,6 +2062,7 @@ def run_model_node(
 
         multimodal = isinstance(model, (MultimodalRegressor, MultimodalClassifier))
         multi_block = not source_concat and _is_multi_block_model(model) and (resolver.is_multi_source() or multimodal)
+        direct_chain = False
         if (missing_source or partial_profile) and (source_concat or multi_block or joined_chain is not None):
             raise ValueError("source-presence late fusion requires single-source base models with encoders inside each branch")
         source_templates = (
@@ -2109,6 +2111,7 @@ def run_model_node(
                 assert isinstance(partial_source_name, str)
                 estimator = _PerTargetLateEstimator(model, partial_source_name, upstream)
             else:
+                direct_chain = bool(upstream)
                 estimator = make_pipeline(*upstream, model) if upstream else model
         # The residual learner receives scheduler-derived targets in the original
         # numeric space. A pipeline target transform applies to the base model;
@@ -2311,10 +2314,17 @@ def run_model_node(
                 fit_options["sample_weight"] = weights
             else:
                 fit_options.update(weighted_fit_kwargs(estimator, weights))
+            if direct_chain:
+                # Resolve sample weights against the original names and signatures.
+                estimator.steps[:-1] = [(name, SpectralTransform(op)) for name, op in estimator.steps[:-1]]
             if diagram is None:
                 estimator.fit(x_train, y_fit, **fit_options)
             else:
                 diagram.model_call(task, "fit", estimator, diagram_upstream, x_train, estimator.fit, y_fit, **fit_options)
+            if direct_chain:
+                # Keep the conversion for sparse outputs on every later transform.
+                # Dense estimators keep their public fitted types and original state.
+                estimator.steps[:-1] = [(name, op if op.densified_ else op.operator) for name, op in estimator.steps[:-1]]
             if weights is not None:
                 estimator._nirs4all_fit_influence = copy.deepcopy(task["fit_influence"])
         if transfer_request is not None:

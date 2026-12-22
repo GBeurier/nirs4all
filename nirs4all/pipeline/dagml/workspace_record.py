@@ -12,6 +12,7 @@ import numpy as np
 
 from nirs4all.api.result import RunResult
 from nirs4all.pipeline.config.component_serialization import serialize_component
+from nirs4all.utils.transform_output import SpectralTransform
 
 if TYPE_CHECKING:
     from .tuning_contracts import TuningResult
@@ -127,7 +128,7 @@ def _output_chain(
         operator = type(steps[-1][1] if steps else estimator)
         model_class = f"{operator.__module__}.{operator.__qualname__}"
         if steps:
-            preprocessing = ">".join(type(step).__name__ for _, step in steps[:-1])
+            preprocessing = ">".join(type(step.operator if isinstance(step, SpectralTransform) else step).__name__ for _, step in steps[:-1])
     return {
         "chain_id": run_id if retained else str(uuid4()), "pipeline_id": str(uuid4()),
         **({"output_binding_id": binding} if binding is not None else {}),
