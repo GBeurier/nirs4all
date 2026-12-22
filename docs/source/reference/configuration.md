@@ -135,7 +135,7 @@ dataset = DatasetConfigs(
 | `delimiter` | str | `";"` | Column separator |
 | `decimal_separator` | str | `"."` | Decimal point character |
 | `has_header` | bool | `True` | First row is header |
-| `header_unit` | str | `"auto"` | Header interpretation |
+| `header_unit` | str | `"cm-1"` | Unit of the column names. Declare `"nm"` for wavelengths: the unit is not detected |
 | `signal_type` | str | `"auto"` | Spectral signal type |
 | `na_policy` | str | `"drop"` | Missing value handling |
 | `target_column` | str | `None` | Target column name (combined files) |
@@ -153,7 +153,6 @@ dataset = DatasetConfigs(
 | `"none"` | No header row. A first row of text is still read as a header |
 | `"text"` | Text labels (ignored) |
 | `"index"` | Numeric indices |
-| `"auto"` | Automatic detection |
 
 #### Signal Type Options
 

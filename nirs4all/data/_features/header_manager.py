@@ -2,7 +2,7 @@
 
 from typing import Optional
 
-from nirs4all.data._features.feature_constants import HeaderUnit, normalize_header_unit
+from nirs4all.data._features.feature_constants import AssumedUnit, HeaderUnit, normalize_header_unit
 
 
 class HeaderManager:
@@ -16,10 +16,13 @@ class HeaderManager:
         header_unit: Unit type for the headers.
         header_unit_recorded: Whether the unit was supplied explicitly rather
             than taken from the implicit ``cm-1`` default.
+        header_unit_assumed: Whether the user declared no unit. A file loader
+            supplies ``cm-1`` in that case.
     """
 
     # Class-level default keeps instances restored from older pickles readable.
     _header_unit_recorded: bool = False
+    header_unit_assumed: bool = False
 
     def __init__(self) -> None:
         """Initialize with no headers."""
@@ -65,6 +68,7 @@ class HeaderManager:
         self._headers = headers
         self._header_unit = normalize_header_unit(unit if unit is not None else HeaderUnit.WAVENUMBER)
         self._header_unit_recorded = unit is not None
+        self.header_unit_assumed = unit is None or isinstance(unit, AssumedUnit)
 
     def clear_headers(self) -> None:
         """Clear the headers."""

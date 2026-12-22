@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Any, Optional, Union, cast
 import numpy as np
 import pandas as pd
 
+from nirs4all.data._features.feature_constants import AssumedUnit
 from nirs4all.data.config_parser import parse_config
 
 # Import the new loader system
@@ -311,7 +312,7 @@ def load_XY(x_path: str, x_filter: Any, x_params: dict[str, Any], y_path: str | 
         x_params['data_type'] = 'x'
 
     # Extract header_unit from params (default to cm-1)
-    x_header_unit = x_params.pop('header_unit', 'cm-1')
+    x_header_unit = x_params.pop('header_unit', AssumedUnit('cm-1'))
 
     if x_header_unit == "none":
         # No header row in X: a first row of numbers in the other files is a sample too.
@@ -731,7 +732,7 @@ def handle_data(config, t_set):
                     if i < len(x_params_config['header_unit']):
                         source_params['header_unit'] = x_params_config['header_unit'][i]
                     else:
-                        source_params['header_unit'] = "cm-1"
+                        source_params['header_unit'] = AssumedUnit("cm-1")
 
                 # Handle signal_type list
                 if 'signal_type' in x_params_config and isinstance(x_params_config['signal_type'], list):

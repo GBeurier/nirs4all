@@ -141,6 +141,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - The file holds several arrays, variables, sheets or archive members, and
     none is declared. The warning names the one that was read. An array with
     more than two dimensions is also named.
+  - The columns are numbers up to 2600 without `header_unit`, and an operator
+    needs the axis in nm. The file loader reads such an axis as cm-1, so 1100
+    to 2480 becomes 9091 to 4032 nm. `Temperature` with 10 degrees then
+    changes nothing; with `header_unit: "nm"` it changed test spectra by up
+    to 0.09. Declare the unit. The configuration page wrongly gave `"auto"`
+    as the default.
 
 ### Folds, groups and tuning
 

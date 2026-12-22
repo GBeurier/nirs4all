@@ -6,6 +6,7 @@ operations, including data retrieval, augmentation, and wavelength conversions.
 """
 
 import copy
+import warnings
 from typing import Any, Optional, Union, cast
 
 import numpy as np
@@ -13,6 +14,9 @@ import numpy as np
 from nirs4all.data.features import Features
 from nirs4all.data.indexer import Indexer
 from nirs4all.data.types import IndexDict, InputData, InputFeatures, Layout, OutputData, ProcessingList, Selector, get_num_samples
+
+# An axis that stays below this value can hold wavelengths of a near-infrared instrument in nm.
+_LONGEST_NIR_WAVELENGTH = 2600.0
 
 
 def _selector_to_dict(selector: Selector | None) -> IndexDict:
@@ -589,6 +593,14 @@ class FeatureAccessor:
             return self._positive_spectral_headers(headers, "nm")
         elif unit == "cm-1":
             cm1_values = self._positive_spectral_headers(headers, "cm⁻¹")
+            if self._block.sources[source]._header_mgr.header_unit_assumed and len(cm1_values) and cm1_values.max() <= _LONGEST_NIR_WAVELENGTH:  # noqa: SLF001
+                low, high = cm1_values.min(), cm1_values.max()
+                warnings.warn(
+                    f"The axis of source {source} ({low:g} to {high:g}) has no declared unit and is read as wavenumbers in cm-1, "
+                    f"that is {1e7 / high:.0f} to {1e7 / low:.0f} nm. Declare header_unit: \"nm\" if the values are wavelengths, "
+                    "or header_unit: \"cm-1\" to confirm.",
+                    UserWarning, stacklevel=2,
+                )
             return 10_000_000.0 / cm1_values
         elif unit in ["none", "index"]:
             return np.arange(len(headers), dtype=float)

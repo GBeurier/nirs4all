@@ -51,6 +51,10 @@ def normalize_layout(layout: LayoutType) -> FeatureLayout:
         valid = [e.value for e in FeatureLayout]
         raise ValueError(f"Invalid layout '{layout}'. Valid options: {valid}") from None
 
+class AssumedUnit(str):
+    """A header unit that a loader filled in because the user declared none."""
+
+
 def normalize_header_unit(unit: str | HeaderUnit) -> HeaderUnit:
     """Convert string header unit to enum.
 
