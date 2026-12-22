@@ -1773,11 +1773,22 @@ def _probability_matrix(estimator: Any, features: Any, count: int, **options: An
 
 def _probability_block(
     point: dict[str, Any], estimator: Any, values: list[list[float]], *, hard: bool = True,
+    training_classes: tuple[float, ...] | None = None,
 ) -> dict[str, Any]:
-    """Bind the unmodified distribution to this exact output and prediction scope."""
+    """Bind predict_proba columns by fitted class ID on the declared training axis."""
+    labels = np.asarray(estimator.classes_, dtype=float).tolist()
+    if training_classes is not None and tuple(labels) != training_classes:
+        # A sklearn fit may omit a class from its fold. Such a model assigns
+        # that class zero mass. Do not shift the remaining columns or rescale.
+        columns = {label: index for index, label in enumerate(training_classes)}
+        if len(set(labels)) != len(labels) or any(label not in columns for label in labels):
+            raise ValueError("Fitted probability columns disagree with the fixed training vocabulary")
+        expanded = np.zeros((len(values), len(training_classes)), dtype=float)
+        expanded[:, [columns[label] for label in labels]] = values
+        labels, values = list(training_classes), expanded.tolist()
     return {
         **{key: point[key] for key in ("producer_node", "producer_port", "partition", "fold_id", "sample_ids") if key in point},
-        "class_labels": np.asarray(estimator.classes_, dtype=float).tolist(),
+        "class_labels": labels,
         "values": values,
         "point_is_class_label": hard,
     }
@@ -2558,7 +2569,10 @@ def run_model_node(
                     "target_names": [json.dumps(float(label)) if partial_profile else str(label) for label in estimator.classes_],
                 })
             if capture:
-                classification_probabilities.append(_probability_block(point, estimator, distribution))
+                fixed = phase == "FIT_CV" and resolver._dataset.is_classification and not isinstance(y_transform, CategoricalTargetTransform)
+                classification_probabilities.append(_probability_block(
+                    point, estimator, distribution, training_classes=resolver.training_class_ids if fixed else None,
+                ))
         if phase != "PREDICT" and not residual_mode and not proba_output:
             target_block = resolver.resolve_targets(resolver.target_sample_ids(spec_ids))
             true_values = np.asarray(target_block["values"], dtype=float).reshape(len(spec_ids), -1)
@@ -2839,7 +2853,11 @@ def run_meta_model_node(
             producer_port="oof" if dual_probability_output else None,
         )
         if distribution is not None and (phase != "PREDICT" or not probability_output):
-            fold_class_probabilities.append(_probability_block(primary, estimator, distribution.tolist(), hard=not probability_output))
+            fixed = phase == "FIT_CV" and resolver._dataset.is_classification and not probability_output
+            fold_class_probabilities.append(_probability_block(
+                primary, estimator, distribution.tolist(), hard=not probability_output,
+                training_classes=resolver.training_class_ids if fixed else None,
+            ))
         if not dual_probability_output:
             return [primary]
         assert distribution is not None

@@ -26,6 +26,7 @@ its origin's y, so ``resolve_targets`` is keyed by the origin's ``sample_id`` (a
 
 from __future__ import annotations
 
+from functools import cached_property
 from typing import TYPE_CHECKING, Any, cast
 
 import numpy as np
@@ -118,6 +119,18 @@ class MaterializationResolver:
         dataset always keeps the concat path (the one-block list would be identical to early fusion).
         """
         return self._dataset.features_sources() > 1
+
+    @cached_property
+    def training_class_ids(self) -> tuple[float, ...]:
+        """Return the fixed numeric vocabulary of observed, original training rows."""
+        from .target_missing import missing_target_rows
+
+        raw = np.asarray(self._dataset.y({"partition": "train", "y": "raw"}, include_augmented=False))
+        numeric = np.asarray(self._dataset.y({"partition": "train"}, include_augmented=False))
+        observed = numeric[~missing_target_rows(raw)]
+        if observed.size != len(observed) or not np.isfinite(observed).all():
+            raise ValueError("Classifier probabilities require one observed class ID per training row")
+        return tuple(float(value) for value in np.unique(observed))
 
     def target_decoder(self) -> Any | None:
         """Return the fitted numeric-to-raw label decoder for classification."""
