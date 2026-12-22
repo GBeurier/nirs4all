@@ -224,16 +224,18 @@ search provenance. Progressive pruning, parallel trials, persistent studies and
 multi-phase host searches still require
 qualification; deterministic DAG parameter grids keep their separate contract.
 
-Classification repetition voting preserves the native raw/CV selection scores.
-Each fitted CV/REFIT task captures its real class probabilities, when the
-classifier provides them, with explicit class and sample identities. The
-library's existing ensemble and repetition aggregators produce the additional
-train/test/aggregate presentation rows without fitting again. These rows carry
-`classification_evidence` or `aggregate_evidence` metadata; their display scores
-are not new native selection reports. A classifier without `predict_proba`
-uses its real hard predictions, never fabricated one-hot probabilities.
-In subprocess execution the same evidence travels in a host-only capture
-sidecar, separate from the coordinator's native result protocol.
+Classification repetition voting preserves the native CV selection scores.
+Each fitted classifier supplies its decisions and, when available, its
+probabilities on the same features. The DAG result identifies the producer,
+fold, partition, sample IDs and class labels in both execution modes. DAG-ML
+aggregates these values. The SDK preserves the measured decisions even when
+the mean probability favours another class. A classifier without
+`predict_proba` contributes hard votes only.
+
+Use `class_labels` for the order of the probability columns. Repetition
+summaries carry `aggregate_evidence` and link to their source measurement.
+Their display scores do not participate in model selection. Reading a
+workspace or projecting a result requires no additional fit or prediction.
 
 Python-host `.n4a` bundles created by nirs4all use Core V1 storage, schema
 `nirs4all.n4a.container.v1`, with required feature `nirs4all-python-host@1`

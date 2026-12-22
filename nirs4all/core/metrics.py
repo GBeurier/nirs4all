@@ -317,10 +317,9 @@ def eval_list(y_true: np.ndarray, y_pred: np.ndarray, metrics: list[str], *, cla
     return scores
 
 def prediction_classes(row: Mapping[str, Any]) -> Sequence[object] | None:
-    """Read the classifier column order from SDK records or controller evidence."""
+    """Read the classifier's column order from a prediction or its projected metadata."""
     metadata = row.get("result_metadata") or {}
-    evidence = metadata.get("classification_evidence") or {}
-    orders = [order for order in (row.get("class_labels"), metadata.get("class_labels"), evidence.get("classes")) if order is not None]
+    orders = [order for order in (row.get("class_labels"), metadata.get("class_labels")) if order is not None]
     if any(not np.array_equal(orders[0], order) for order in orders[1:]):
         raise ValueError("Conflicting class orders for one prediction")
     return orders[0] if orders else None
