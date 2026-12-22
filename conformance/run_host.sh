@@ -10,8 +10,8 @@ set -euo pipefail
 pack="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 host="$1"; mkdir -p "$2"; out="$(cd -- "$2" && pwd)"; shift 2
 
-cargo build --release --locked --quiet --manifest-path "$pack/verifier/Cargo.toml"
-verify="${CARGO_TARGET_DIR:-$pack/verifier/target}/release/n4t-verify"
+verify="${N4T_VERIFY:-${CARGO_TARGET_DIR:-$pack/verifier/target}/release/n4t-verify}"
+[ -n "${N4T_VERIFY:-}" ] || cargo build --release --locked --quiet --manifest-path "$pack/verifier/Cargo.toml"
 
 ids=()
 for scenario in "$pack"/scenarios/${SCENARIOS:-*}.yaml; do

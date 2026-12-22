@@ -24,6 +24,6 @@ expect:
   outcome:
     pending:
       refused:
-        default: "_mutex_: unsupported execution intent"
+        default: "unsupported execution intent"
         r: "unsupported portable step field"
       gap: "The portable recipe language does not lower this DAG-ML form; no shared route accepts it"

@@ -41,6 +41,8 @@ conformance/run_all.sh <out>
 - `NIRS4ALL_CONFORMANCE` locates this folder. Its default is the `nirs4all-core`
   checkout next to the SDK. If the folder is absent, `run.sh` prints `SKIP` and
   exits with 0. A CI job must therefore check that the folder is there.
+- The scripts build the verifier with Cargo. `N4T_VERIFY` names one that is already
+  built.
 - `SCENARIOS='native.stack.*'` selects scenarios by file name.
 - `HOSTS="python r"` selects hosts in `run_all.sh`. With `HOSTS=""` it only
   compares the observations that are already in `<out>`.

@@ -18,6 +18,6 @@ expect:
   outcome:
     pending:
       refused:
-        default: "force_layout: unsupported portable field"
+        default: "unsupported portable field"
         r: "unsupported portable step field"
       gap: "The portable recipe language does not lower this DAG-ML form; no shared route accepts it"

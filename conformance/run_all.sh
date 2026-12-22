@@ -23,8 +23,8 @@ for host in ${HOSTS-python r octave node}; do
     bash "${launcher[$host]}" "$out" || status=1
 done
 
-cargo build --release --locked --quiet --manifest-path "$pack/verifier/Cargo.toml"
-verify="${CARGO_TARGET_DIR:-$pack/verifier/target}/release/n4t-verify"
+verify="${N4T_VERIFY:-${CARGO_TARGET_DIR:-$pack/verifier/target}/release/n4t-verify}"
+[ -n "${N4T_VERIFY:-}" ] || cargo build --release --locked --quiet --manifest-path "$pack/verifier/Cargo.toml"
 compared=0
 for plan in "$out"/*/plan.json; do
     work="$(dirname "$plan")"; id="$(basename "$work")"
