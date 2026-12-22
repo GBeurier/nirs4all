@@ -462,12 +462,35 @@ def run_via_dagml(
         raise ValueError("Methods multimodal uses public result.export('.n4a') in the current native Python runtime; results_path, session and venv_python are unsupported")
 
     requested_charts = isinstance(pipeline, list) and any(_is_chart_step(step) for step in pipeline)
+    generated_view_store = getattr(dataset, "_generated_view_store", None)
+    provider_evidence = getattr(dataset, "_data_provider_evidence", None)
+    if (isinstance(provider_evidence, dict)
+            and provider_evidence.get("recipe", {}).get("params", {}).get("_io_assembly", {}).get("view_generation")
+            and generated_view_store is None):
+        raise ValueError("generated data provider lost its live view store before training")
+    spectro = _materialize_dataset(dataset)
+    declared_validation = spectro.index_column("sample", {"partition": "val"})
+    if declared_validation:
+        from .target_missing import missing_target_rows
+
+        if any(_is_split_step(step) for step in pipeline):
+            raise ValueError("A declared validation partition cannot be combined with a second outer splitter")
+        val_targets = spectro.y({"partition": "val"})
+        if len(val_targets) != len(declared_validation) or missing_target_rows(val_targets).any():
+            raise ValueError("A declared validation partition requires measured targets for every validation row")
+        if (
+            generated_view_store is not None or methods_model is not None or _is_repetition_dataset(spectro)
+            or any(_is_augmentation_step(step) or isinstance(step, dict) and (
+                {"branch", "merge", "rep_to_sources", "rep_to_pp", "exclude"} & step.keys() or step.get("fit_on_all")
+            ) for step in pipeline)
+        ):
+            raise DagMlUnsupported("Declared validation requires a fixed observation cohort and training-only preprocessing")
     workspace_path = None
     native_inventory = None
     # A CV-only campaign publishes its measurements without a fitted
     # terminal. An unsplit pipeline still trains a final model when the
     # caller disables post-CV refitting.
-    cv_only = quota == 0 and isinstance(pipeline, list) and any(_is_split_step(step) for step in pipeline)
+    cv_only = quota == 0 and (bool(declared_validation) or (isinstance(pipeline, list) and any(_is_split_step(step) for step in pipeline)))
     retain_state = bool(save_artifacts) and not (methods_model is None and cv_only)
     if retain_inputs or save_artifacts or project is not None or "workspace_path" in effective_runner_kwargs or (requested_charts and save_charts):
         from nirs4all.workspace import get_active_workspace
@@ -490,13 +513,6 @@ def run_via_dagml(
     # Materialize the host dataset from ANY input legacy `run()` accepts (path / config /
     # DatasetConfigs / live SpectroDataset / (X, y) tuple / array) — DatasetConfigs alone silently
     # skips the in-memory ones, so `_materialize_dataset` wraps them with the legacy normalization.
-    generated_view_store = getattr(dataset, "_generated_view_store", None)
-    provider_evidence = getattr(dataset, "_data_provider_evidence", None)
-    if (isinstance(provider_evidence, dict)
-            and provider_evidence.get("recipe", {}).get("params", {}).get("_io_assembly", {}).get("view_generation")
-            and generated_view_store is None):
-        raise ValueError("generated data provider lost its live view store before training")
-    spectro = _materialize_dataset(dataset)
     inputs = None
     if retain_inputs:
         from .workspace_inputs import capture_inputs
@@ -535,22 +551,6 @@ def run_via_dagml(
             _, chart_splitter = _split_pipeline(pipeline)
             if isinstance(chart_splitter, FoldFileDagMlSplitStep):
                 chart_pre_holdout_spectro = copy.deepcopy(spectro)
-    declared_validation = spectro.index_column("sample", {"partition": "val"})
-    if declared_validation:
-        from .target_missing import missing_target_rows
-
-        if any(_is_split_step(step) for step in pipeline):
-            raise ValueError("A declared validation partition cannot be combined with a second outer splitter")
-        val_targets = spectro.y({"partition": "val"})
-        if len(val_targets) != len(declared_validation) or missing_target_rows(val_targets).any():
-            raise ValueError("A declared validation partition requires measured targets for every validation row")
-        if (
-            generated_view_store is not None or methods_model is not None or _is_repetition_dataset(spectro)
-            or any(_is_augmentation_step(step) or isinstance(step, dict) and (
-                {"branch", "merge", "rep_to_sources", "rep_to_pp", "exclude"} & step.keys() or step.get("fit_on_all")
-            ) for step in pipeline)
-        ):
-            raise DagMlUnsupported("Declared validation requires a fixed observation cohort and training-only preprocessing")
     execution_pipeline, holdout_train_sample_ids = lower_fold_file_holdout(pipeline, spectro)
     if configurations is not None:
         configurations = _rebase_configurations(configurations, configuration_source, execution_pipeline)

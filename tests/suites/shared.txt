@@ -43,6 +43,7 @@ tests/integration/api/test_data_provider.py::test_generated_views_fit_sklearn_pi
 tests/integration/api/test_data_provider.py::test_native_source_executes_once_before_grouped_fits_and_survives_archive
 tests/integration/api/test_data_provider.py::test_partial_provider_adds_raw_modalities_to_fixed_base
 tests/integration/api/test_data_provider.py::test_provider_lineage_is_retained_by_late_fusion_export
+tests/integration/api/test_declared_validation.py
 tests/integration/api/test_filter_routing.py
 tests/integration/api/test_full_train_dag_run.py
 tests/integration/api/test_full_train_dag_variants.py
