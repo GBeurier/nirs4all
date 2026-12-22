@@ -683,6 +683,9 @@ SDK 1.10.0 refused these recipes before the first fit.
   1.10.0 counted a validation row three times and a test row six times.
 - The Inspector bias and variance view uses the test rows when you ask for a
   test score. SDK 1.10.0 showed the validation result under that name.
+- Recipes with a transform of `n4m` now have the test predictions of each fold
+  and of the averages, like other recipes: 17 rows instead of 12 for one model
+  and three folds. `result.num_predictions` counts them. Scores do not change.
 - `WorkspaceStore.replay_chain` requires `trust_host_state=True`. In SDK 1.10.0
   it stopped with an error on every run of `nirs4all.run`.
 - See the [migration guide](docs/source/migration/python_1_11.md) for the
