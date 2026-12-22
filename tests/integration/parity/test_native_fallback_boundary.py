@@ -1,6 +1,6 @@
 """STATIC native-vs-refusal boundary + coverage-meter gate (B-010 / DML-003).
 
-The companion to ``test_conformance_dual_engine.py::test_native_refusal_boundary``
+The companion to ``test_conformance_dual_engine.py::test_dual_engine_conformance``
 (the DYNAMIC per-case guard that runs the real dag-ml leg). This file gates the
 STATIC meter in :mod:`coverage_meter`:
 

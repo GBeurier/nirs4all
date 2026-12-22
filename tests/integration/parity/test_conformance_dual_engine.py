@@ -1,8 +1,9 @@
 """Conformance of the current DAG-ML SDK against detached historical measurements.
 
-The native refusal boundary remains independent from comparisons. Compatible
-held-out measurements keep their original tolerances; documented scientific
-differences keep their independent current oracles.
+Each case runs once. It must run natively, or be refused if it is registered as a
+refusal, before any comparison. Compatible held-out measurements keep their
+original tolerances; documented scientific differences keep their independent
+current oracles.
 """
 
 from __future__ import annotations
@@ -522,6 +523,7 @@ def _params() -> list:
             marks.append(
                 pytest.mark.xfail(
                     reason=f"documented cross-engine divergence — {KNOWN_DIVERGENCES[case.name]}",
+                    raises=AssertionError,
                     strict=True,
                 )
             )
@@ -529,58 +531,21 @@ def _params() -> list:
     return params
 
 
-def _runnable_cases() -> list:
-    """All cases that can actually be exercised (no registry ``skip_reason``).
+def _check_native_status(case: PipelineCase, result: Any, native: bool) -> None:
+    """Require the engine to run exactly the cases that are not registered refusals.
 
-    The ``fixture`` / ``unknown_semantics`` / ``legacy_bug`` registry skips can't
-    construct or can't run (missing fixture, unconfirmed semantics, a legacy
-    crash), so they are excluded from the boundary test entirely — there is no
-    dag-ml leg to observe for them.
+    ``pytest.fail`` is not an ``AssertionError``, so the strict xfail of a
+    KNOWN_DIVERGENCES case cannot hide a wrong status.
     """
-    return [pytest.param(c, id=c.name) for c in all_cases() if not c.skip_reason]
-
-
-@pytest.mark.parametrize("case", _runnable_cases())
-def test_native_refusal_boundary(case: PipelineCase) -> None:
-    """The dag-ml native/refusal status EXACTLY matches the allowlist.
-
-    NEVER xfailed (and NOT wrapped by any KNOWN_DIVERGENCES marker): this test
-    runs for EVERY runnable case — INCLUDING the KNOWN_DIVERGENCES ones — so the
-    boundary can never be masked by the parity test's strict-xfail marker. It is
-    the single source of truth for native-vs-fallback:
-
-    * a case that fell back but is NOT on the allowlist → native-coverage
-      REGRESSION → FAIL;
-    * a case that ran NATIVE but IS on the allowlist → STALE allowlist entry
-      (the shape gained native coverage) → FAIL (drop it from EXPECTED_REFUSAL).
-
-    Runs only the dag-ml leg (no legacy run) via :func:`dagml_native_status`.
-    """
-    dataset = H.make_dataset(case)
-    if case.name in EXPECTED_MIGRATION_REFUSAL:
-        with pytest.raises(EXPECTED_MIGRATION_REFUSAL[case.name]):
-            H.dagml_native_status(case, dataset)
-        return
-    native = H.dagml_native_status(case, dataset)
-    on_allowlist = case.name in EXPECTED_REFUSAL
-
-    if native:
-        assert not on_allowlist, (
-            f"{case.name}: ran NATIVE on dag-ml but is on the EXPECTED_REFUSAL allowlist — "
-            "STALE entry; the shape gained native coverage, remove it from EXPECTED_REFUSAL "
-            "(the parity test will then demand native parity)"
-        )
-    else:
-        assert on_allowlist, (
-            f"{case.name}: dag-ml refused but is NOT on the EXPECTED_REFUSAL allowlist "
-            "— native-coverage regression (a shape that used to run native now rejects), or a new "
-            "fallback that must be triaged + allowlisted with a reason"
-        )
+    if native and case.name in EXPECTED_REFUSAL:
+        pytest.fail(f"{case.name}: ran natively but is registered in EXPECTED_REFUSAL; remove the stale entry")
+    if not native and case.name not in EXPECTED_REFUSAL:
+        pytest.fail(f"{case.name}: refused but is not registered in EXPECTED_REFUSAL: {result!r}")
 
 
 @pytest.mark.parametrize("case", _params())
 def test_dual_engine_conformance(case: PipelineCase, tmp_path: Path) -> None:
-    """Run the current SDK and compare at the registered scientific scope."""
+    """Run the current SDK, check that it runs or refuses as registered, and compare at the registered scope."""
     historical = A.archived_case(case)
     dataset = H.make_dataset(case)
     if case.name in EXPECTED_MIGRATION_REFUSAL:
@@ -589,12 +554,13 @@ def test_dual_engine_conformance(case: PipelineCase, tmp_path: Path) -> None:
         return
     if case.name in FLOAT32_TARGET_REFERENCE_CASES:
         source = dataset_path(case.dataset_key)
-        current, _ = H._run_dagml_leg(case, dataset)  # noqa: SLF001
+        current, native = H._run_dagml_leg(case, dataset)  # noqa: SLF001
+        _check_native_status(case, current, native)
         assert_float64_targets(current, source, **case.dataset_kwargs)
         dataset = DatasetConfigs(float32_target_copy(source, tmp_path), **case.dataset_kwargs)
-    dagml, native = H._run_dagml_leg(case, dataset)  # noqa: SLF001 - also used by the independent boundary.
+    dagml, native = H._run_dagml_leg(case, dataset)  # noqa: SLF001
+    _check_native_status(case, dagml, native)
     if not native:
-        assert case.name in EXPECTED_REFUSAL, repr(dagml)
         return
 
     if case.name in UNSEEDED_NONDETERMINISTIC_CASES:

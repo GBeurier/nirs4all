@@ -31,7 +31,7 @@ This meter is **static**: it classifies from the declared parity structures (the
 case registry + the :data:`EXPECTED_REFUSAL` allowlist + ``KNOWN_DIVERGENCES``
 + the registry skip kinds) WITHOUT running either engine. The DYNAMIC truth —
 that no runnable case refuses OFF the allowlist — is enforced
-per-case by ``test_conformance_dual_engine.py::test_native_refusal_boundary``,
+per-case by ``test_conformance_dual_engine.py::test_dual_engine_conformance``,
 which runs the real dag-ml leg. The static meter trusts that guard, so
 ``unexpected_refusal`` is 0 here. A caller that already has dynamic observations
 (e.g. the boundary test) may pass ``observed_refusal=`` to compute it

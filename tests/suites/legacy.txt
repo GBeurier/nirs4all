@@ -35,7 +35,6 @@ tests/integration/augmentation/test_sample_augmentation_integration.py::TestSamp
 tests/integration/explainability/test_shap_integration.py
 tests/integration/parity/test_compatibility_ledger.py
 tests/integration/parity/test_conformance_dual_engine.py::test_historical_repetition_preprocessing
-tests/integration/parity/test_conformance_dual_engine.py::test_native_refusal_boundary
 tests/integration/parity/test_conformance_helpers.py
 tests/integration/parity/test_conformance_n4a_bundle_parity.py
 tests/integration/parity/test_conformance_n4a_cross_engine.py
