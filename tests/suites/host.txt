@@ -1,3 +1,7 @@
+tests/batteries/test_methods_nodes.py
+tests/batteries/test_negative_controls.py
+tests/batteries/test_pack_copy.py
+tests/batteries/test_third_party_nodes.py
 tests/integration/api/test_composite_workspace_replay.py
 tests/integration/api/test_concurrent_imports.py
 tests/integration/api/test_cv_weight_warm_start.py
@@ -8,8 +12,8 @@ tests/integration/api/test_dagml_session_defaults.py
 tests/integration/api/test_dagml_workspace_chains.py::test_corrupted_workspace_artifact_is_rejected_before_deserialization
 tests/integration/api/test_dagml_workspace_chains.py::test_portable_native_selection_never_deserializes_general_workspace
 tests/integration/api/test_dagml_workspace_chains.py::test_repeated_array_and_file_replay_never_mutates_persisted_workspace_data
+tests/integration/api/test_dagml_workspace_chains.py::test_workspace_replay_keeps_one_snapshot_during_concurrent_commit
 tests/integration/api/test_dagml_workspace_chains.py::test_workspace_replay_reads_committed_snapshot_with_active_writer
-tests/integration/api/test_dagml_workspace_chains.py::test_workspace_replay_refuses_stale_snapshot_during_concurrent_commit
 tests/integration/api/test_data_provider.py::test_cancellation_during_generation_retains_public_exception
 tests/integration/api/test_data_provider.py::test_cancelled_run_refuses_before_provider_execution
 tests/integration/api/test_data_provider.py::test_generated_by_source_subprocess_keeps_prediction_archive
@@ -41,9 +45,24 @@ tests/integration/api/test_host_finetune.py::test_forced_first_trial_is_not_a_re
 tests/integration/api/test_host_finetune.py::test_grid_exhaustion_stops_before_budget_without_duplicate_trials
 tests/integration/api/test_host_finetune.py::test_host_search_real_scores_selection_and_export
 tests/integration/api/test_host_finetune.py::test_individual_keeps_separate_fold_studies_and_fresh_refit_search
+tests/integration/api/test_host_finetune.py::test_legacy_n4m_engine_aliases_route_to_native_host_search
+tests/integration/api/test_host_finetune.py::test_n4m_finetune_params_use_native_scoped_search_and_export
+tests/integration/api/test_host_finetune.py::test_n4m_n_jobs_matches_legacy_sequential_contract
+tests/integration/api/test_host_finetune.py::test_n4m_pruner_uses_native_fold_feedback_and_replay
 tests/integration/api/test_host_finetune.py::test_operator_choices_keep_their_own_conditional_parameters
-tests/integration/api/test_host_native_workspace.py::test_host_preflight_rejects_unsupported_profiles
+tests/integration/api/test_host_finetune.py::test_optuna_parallel_pruner_uses_native_fold_feedback
+tests/integration/api/test_host_finetune.py::test_optuna_parallel_storage_and_clean_resume
+tests/integration/api/test_host_finetune.py::test_optuna_parallel_storage_recovers_crash_between_tell_and_checkpoint
+tests/integration/api/test_host_finetune.py::test_optuna_parallel_trials_legacy_oracle_and_native_window
+tests/integration/api/test_host_finetune.py::test_optuna_phases_follow_native_budgets_and_replay
+tests/integration/api/test_host_finetune.py::test_optuna_pruned_trial_is_terminal_without_final_score
+tests/integration/api/test_host_finetune.py::test_optuna_pruner_receives_native_fold_scores
+tests/integration/api/test_host_finetune.py::test_optuna_storage_keeps_outer_training_scopes_separate
+tests/integration/api/test_host_native_workspace.py::test_a_writer_that_never_stops_leaves_the_completed_host_fit_exportable
+tests/integration/api/test_host_native_workspace.py::test_caller_model_is_retained_and_replayed_with_trust
+tests/integration/api/test_host_native_workspace.py::test_changed_caller_source_is_refused_before_loading
 tests/integration/api/test_host_native_workspace.py::test_host_refuses_wrong_prediction_identity_or_ambiguous_block
+tests/integration/api/test_host_native_workspace.py::test_invalid_pipeline_leaves_the_project_unchanged
 tests/integration/api/test_host_native_workspace.py::test_session_publication_conflict_leaves_result_exportable
 tests/integration/api/test_host_native_workspace.py::test_session_reopens_host_refit_from_moved_core_backup
 tests/integration/api/test_installed_native_quickstart.py
@@ -108,6 +127,7 @@ tests/integration/api/test_portable_predictor_archive.py::test_reader_gets_exact
 tests/integration/api/test_portable_predictor_archive.py::test_reader_rejects_invalid_native_transport
 tests/integration/api/test_portable_predictor_archive.py::test_reader_reuses_the_callers_retained_core_proof_instead_of_reopening
 tests/integration/api/test_public_runner_science.py
+tests/integration/api/test_source_list_inputs.py
 tests/integration/api/test_structural_hpo_ridge_pls.py::test_failed_real_candidate_cleans_handles_and_does_not_change_next_candidate
 tests/integration/api/test_structural_hpo_ridge_pls.py::test_native_parallel_workers_match_sequential_recipe_scores_and_are_reaped
 tests/integration/api/test_structural_hpo_source_subsets.py::test_source_subset_parallel_workers_match_sequential_and_close_resources
@@ -138,6 +158,7 @@ tests/integration/api/test_workspace_schema_refusal.py
 tests/integration/api/test_workspace_studio_lineage.py
 tests/integration/api/test_workspace_tensorflow_compositions.py
 tests/integration/artifacts/test_artifact_flow.py::TestArtifactLoaderIntegration
+tests/integration/artifacts/test_artifact_flow.py::TestMultiplePipelinesArtifactFlow
 tests/integration/artifacts/test_cleanup.py::TestDatasetPurge
 tests/integration/artifacts/test_cleanup.py::TestFailedRunCleanup
 tests/integration/artifacts/test_cleanup.py::TestOrphanCleanup
@@ -150,6 +171,7 @@ tests/integration/artifacts/test_deduplication.py::TestRegistryDeduplication
 tests/integration/artifacts/test_fold_models.py::TestFoldModelEnsembleLoading
 tests/integration/artifacts/test_fold_models.py::TestFoldModelLoading
 tests/integration/artifacts/test_fold_models.py::TestFoldModelRegistration
+tests/integration/artifacts/test_ported_workspace_models.py
 tests/integration/augmentation/test_augmentation_end_to_end.py::TestDatasetAugmentationAPI
 tests/integration/augmentation/test_augmentation_end_to_end.py::TestEdgeCases::test_augmentation_with_count_zero_per_sample
 tests/integration/augmentation/test_augmentation_end_to_end.py::TestEdgeCases::test_empty_selector_augments_all_base_samples
@@ -162,6 +184,7 @@ tests/integration/data/test_dataset_with_context.py
 tests/integration/data/test_exclude_integration.py
 tests/integration/examples/test_plot_flags_smoke.py
 tests/integration/explainability/test_ported_hidden_figures.py
+tests/integration/explainability/test_ported_shap_binning.py
 tests/integration/io/test_declared_dense_identity.py
 tests/integration/io/test_declared_observation_roles.py
 tests/integration/parity/test_auto_transfer_fail_closed.py
@@ -174,6 +197,8 @@ tests/integration/parity/test_conformance_examples_smoke.py
 tests/integration/parity/test_conformance_export_roundtrip.py::test_dagml_exports_refuse_legacy_refit
 tests/integration/parity/test_conformance_export_roundtrip.py::test_dagml_n4a_export_rejects_workspace_selectors_before_legacy_refit
 tests/integration/parity/test_conformance_export_roundtrip.py::test_dagml_n4a_export_without_workspace_or_spec_is_structured_refusal
+tests/integration/parity/test_conformance_n4a_bundle_parity.py::test_n4a_bundle_roundtrip_cross_engine_parity
+tests/integration/parity/test_conformance_n4a_cross_engine.py
 tests/integration/parity/test_controlled_dag_worker.py
 tests/integration/parity/test_dagml_autogluon_model.py
 tests/integration/parity/test_dagml_autogluon_native.py
@@ -278,7 +303,9 @@ tests/integration/parity/test_parity_compiles.py
 tests/integration/parity/test_parity_smoke.py::test_session_api
 tests/integration/parity/test_public_surface_inventory.py
 tests/integration/parity/test_python_host_archive_boundary.py
+tests/integration/parity/test_r_trained_envelopes.py
 tests/integration/parity/test_rt_goldens.py::test_parity_environment_dependencies_are_declared
+tests/integration/parity/test_rt_goldens.py::test_rt_result_legacy_fallback_matches_fixture
 tests/integration/parity/test_studio_lineage.py
 tests/integration/parity/test_studio_qa_sweeps.py
 tests/integration/pipeline/test_aggregation_integration.py::TestAggregationIntegration
@@ -315,11 +342,13 @@ tests/integration/pipeline/test_transfer_analysis_integration.py::TestReproducib
 tests/integration/pipeline/test_transfer_analysis_integration.py::TestTransferAnalysisIntegration
 tests/integration/pipeline/test_transfer_analysis_integration.py::TestVisualizationIntegration
 tests/integration/sklearn/test_sklearn_integration.py
+tests/integration/storage/test_concurrent_runs.py
 tests/integration/storage/test_fold_key_contract.py
 tests/integration/storage/test_sqlite_pipeline.py::TestChainBuilder
 tests/integration/storage/test_sqlite_pipeline.py::TestChainFromTrace
 tests/integration/storage/test_sqlite_pipeline.py::TestStoreContents::test_pipeline_record_exists
 tests/integration/storage/test_sqlite_pipeline.py::TestStoreContents::test_run_record_exists
+tests/integration/test_published_archives.py
 tests/integration/test_resolver_determinism.py
 tests/regression/test_bundle_contract.py
 tests/regression/test_lazy_imports.py
@@ -561,6 +590,7 @@ tests/unit/api/test_result.py::TestResultIntegration::test_save_workspace_predic
 tests/unit/api/test_result.py::TestResultIntegration::test_save_workspace_predict_result_publishes_executable_evidence
 tests/unit/api/test_result.py::TestResultIntegration::test_workspace_prediction_refuses_conformal_evidence_before_creation
 tests/unit/api/test_result.py::TestRunResult
+tests/unit/api/test_result_audit.py::test_legacy_multimodel_export_replays_selected_refit
 tests/unit/api/test_result_audit.py::test_models_pairs_refit_with_its_selected_cv_configuration
 tests/unit/api/test_result_audit.py::test_per_dataset_and_global_final_candidates_are_ranked_together
 tests/unit/api/test_result_audit.py::test_refit_accessors_and_export_share_cv_selected_model
@@ -721,6 +751,7 @@ tests/unit/cli/commands/test_audit_workspace_dataset.py
 tests/unit/cli/commands/test_workflow_publication.py
 tests/unit/cli/test_audit_installation_test.py
 tests/unit/cli/test_main.py
+tests/unit/cli/test_ported_workspace_queries.py
 tests/unit/cli/test_workspace_spectral_evidence.py
 tests/unit/config/test_validator.py
 tests/unit/controllers/data/test_branch_separation.py::TestBranchControllerHelpers
@@ -957,6 +988,7 @@ tests/unit/optimization/test_nested_params.py
 tests/unit/optimization/test_optuna_aggregation.py
 tests/unit/optimization/test_optuna_grid.py
 tests/unit/optimization/test_optuna_validation.py
+tests/unit/optimization/test_ported_fold_tuning.py
 tests/unit/optimization/test_semantic_finetune.py
 tests/unit/optimization/test_single_path_holdout.py
 tests/unit/optimization/test_sklearn_evaluate.py
@@ -1096,6 +1128,8 @@ tests/unit/pipeline/execution/refit/test_warm_start.py::TestApplyWarmStartBase
 tests/unit/pipeline/execution/refit/test_warm_start.py::TestResolveWarmStartFold
 tests/unit/pipeline/execution/refit/test_warm_start.py::TestSklearnApplyWarmStart
 tests/unit/pipeline/steps/test_custom_extensibility.py
+tests/unit/pipeline/storage/test_aggregated_predictions.py::TestChainSummaryCountAndPagination
+tests/unit/pipeline/storage/test_aggregated_predictions.py::TestFiltering
 tests/unit/pipeline/storage/test_audit_storage_extra.py::test_full_trained_jax_artifact_roundtrip
 tests/unit/pipeline/storage/test_audit_storage_extra.py::test_library_rejects_symlinks_outside_library
 tests/unit/pipeline/storage/test_audit_storage_extra.py::test_library_rejects_unsafe_names_and_categories
@@ -1107,6 +1141,7 @@ tests/unit/pipeline/storage/test_audit_storage_regressions.py::test_single_model
 tests/unit/pipeline/storage/test_audit_storage_regressions.py::test_zip_write_failure_preserves_previous_export
 tests/unit/pipeline/storage/test_export_roundtrip.py::TestExtractX
 tests/unit/pipeline/storage/test_export_roundtrip.py::TestPredictValidation
+tests/unit/pipeline/storage/test_workspace_conversion_boundary.py
 tests/unit/pipeline/storage/test_workspace_store.py::TestChainSaveLoad::test_get_chains_for_pipeline
 tests/unit/pipeline/storage/test_workspace_store.py::TestListRuns::test_run_timestamps_are_datetimes
 tests/unit/pipeline/storage/test_workspace_store.py::TestPipelineCrud::test_list_pipelines
@@ -1210,5 +1245,6 @@ tests/unit/visualization/test_prediction_analyzer_default_aggregate.py::TestVisu
 tests/unit/visualization/test_prediction_cache.py
 tests/unit/visualization/test_tab_report_aggregation.py
 tests/unit/workflows/test_publish_workflow.py
+tests/unit/workspace/test_ported_prediction_roundtrip.py
 tests/unit/workspace/test_workspace_compat.py
 tests/unit/workspace/test_workspace_init.py
