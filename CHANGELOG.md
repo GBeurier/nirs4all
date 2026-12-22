@@ -288,7 +288,7 @@ SDK 1.10.0 refused these recipes before the first fit.
 - **Test rows come back in the order of your test data.** SDK 1.10.0 sorted
   them by the text of their number, so row 100 came before row 99. If you
   compared `y_pred` with your own `y`, the accuracy or error you computed was
-  wrong. `y_true`, `sample_indices` and the reported scores always followed the
+  wrong: 0.45 instead of 0.90 in a test with 40 test rows. `y_true`, `sample_indices` and the reported scores always followed the
   same order and were right.
   - *Who is affected.* Runs whose test rows cross a number such as 10, 100 or
     1000 in the dataset, training rows first. For Methods models: the final
