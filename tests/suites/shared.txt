@@ -579,6 +579,7 @@ tests/integration/pipeline/test_methods_grouped_splitters.py::test_methods_split
 tests/integration/pipeline/test_methods_grouped_splitters.py::test_methods_splitter_preserves_compound_groups[spxy_g_fold-dag-ml]
 tests/integration/pipeline/test_mixed_augmentation_scope.py
 tests/integration/pipeline/test_native_merge_branches.py
+tests/integration/pipeline/test_ported_many_variants.py
 tests/integration/storage/test_fitted_class_votes.py
 tests/integration/storage/test_fitted_transform_replay.py
 tests/integration/storage/test_native_class_votes.py
