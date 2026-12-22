@@ -279,7 +279,9 @@ pipeline = [
 
 With two classes, each base model gives one column, the probability of the second class. With three classes or more, it gives one column for each class. These are the columns of scikit-learn's `StackingClassifier`.
 
-`TestAggregation.WEIGHTED_MEAN` averages the outputs of the fold models. Use it with `use_proba=True` for classification: without it, it averages class numbers.
+`TestAggregation.WEIGHTED_MEAN` averages the outputs of the fold models. With three classes or more, it needs `use_proba=True` and base models with `predict_proba`. The run is refused otherwise, because the average of class numbers is not a class.
+
+With `use_proba=False`, each base model gives one column, the number of the predicted class in the sorted class names. With three classes or more, a linear last model reads these numbers as an order, so its result depends on the names. Prefer `use_proba=True`.
 
 ## Best Practices
 

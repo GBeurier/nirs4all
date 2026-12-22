@@ -3537,6 +3537,17 @@ def _probability_columns(model: Any, task_type: str, spectro: Any, pool: list[in
     return {"stacking_column_projection": "binary_second_multiclass_first"}
 
 
+def _refuse_averaged_class_numbers(model: Any, sources: list[str], source_ports: dict[str, str], task_type: str, spectro: Any, pool: list[int]) -> None:
+    """The mean of the numbers of three or more classes is no class, and it depends on the order of the class names."""
+    from nirs4all.operators.models.meta import TestAggregation
+
+    if (task_type == "classification" and model.stacking_config.test_aggregation == TestAggregation.WEIGHTED_MEAN
+            and any(source_ports.get(source) != "proba" for source in sources) and len(np.unique(_dataset_y_rows(spectro, pool))) > 2):
+        raise DagMlUnsupported(
+            "TestAggregation.WEIGHTED_MEAN cannot average the class predictions of the fold models with three or more classes. "
+            "Use use_proba=True with base models that have predict_proba, or TestAggregation.MEAN or BEST_FOLD")
+
+
 def _assemble_stacking_dsl(
     pipeline: list[Any], branches: list[list[Any]], meta_learner: Any, spectro: Any,
     identity: Any, pool: list[int], folds: list[tuple[list[int], list[int]]], envelope: dict[str, Any], *,
@@ -3724,6 +3735,11 @@ def _assemble_stacking_dsl(
                 first_source_ports[source_step["id"]] = "proba"
         if first_source_ports:
             canonical_dsl["steps"][1]["source_ports"] = first_source_ports
+    if meta_wrapper is not None:
+        selected_branches = {selector.get("branch") for selector in prediction_aggregations or []} - {None}
+        first_sources = [step["id"] for branch in canonical_dsl["steps"][0]["branches"] for step in branch["steps"]
+                         if step["kind"] == "model" and (not selected_branches or branch["id"] in selected_branches)]
+        _refuse_averaged_class_numbers(meta_wrapper, first_sources, canonical_dsl["steps"][1].get("source_ports", {}), task_type, spectro, pool)
 
     if source_layout is not None:
         # Put source bindings in the DSL BEFORE compilation/fingerprinting,
@@ -3937,6 +3953,7 @@ def _run_stacking_branch(pipeline: list[Any], branches: list[list[Any]], meta_le
                     source_step = source_steps[source_id]
                     source_step["prediction_output_ports"] = ["proba"]
                     source_ports[source_id] = "proba"
+            _refuse_averaged_class_numbers(step["model"], requested_sources, source_ports, task_type, spectro, pool)
             canonical_dsl["steps"].append({
                 "kind": "merge_model",
                 "id": final_meta_node_id,

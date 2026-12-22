@@ -259,6 +259,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The splitter option `ignore_repetition` is deprecated and will be removed in
   a later version. It never changed a fold: replicates of one sample stay
   together. A run that sets it now says so.
+- **`TestAggregation.WEIGHTED_MEAN` is refused when it averages the class
+  predictions of three classes or more.** SDK 1.10.0 averaged class numbers: a
+  mean of classes 0 and 2 became class 1. In one example, 169 of 300 test rows
+  had a value that is no class, and exchanging the names of two classes changed
+  31 of 300 predictions. Use `use_proba=True`, `MEAN` or `BEST_FOLD`. With
+  `use_proba=True`, every base model that is read needs `predict_proba`. Two
+  classes, regression and archives of earlier versions do not change.
 - The documentation of `TestAggregation.MEAN` was wrong. The final
   meta-model reads base models refitted on all training rows, not the simple
   average of the fold models. Results do not change.

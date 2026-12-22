@@ -59,8 +59,8 @@ class TestAggregation(Enum):
         MEAN: Base models refitted on all training rows (default). The value
             is kept for existing recipes; nothing is averaged.
         WEIGHTED_MEAN: Fold models, averaged with weights from their validation scores.
-            For classification, use it with ``use_proba=True``: it averages
-            class numbers otherwise.
+            With three classes or more, it needs ``use_proba=True`` and base
+            models with ``predict_proba``. The run is refused otherwise.
         BEST_FOLD: The fold model with the best validation score.
     """
 
