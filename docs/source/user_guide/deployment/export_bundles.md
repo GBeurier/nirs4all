@@ -82,7 +82,8 @@ artifacts or execute an arbitrary prefix of the training pipeline.
 
 Use `nirs4all.predict` with the selected archive and, for archives with named
 outputs, the intended `output=`. For a trusted Python workspace, call
-`WorkspaceStore.replay_chain(chain_id, X)` with the saved chain ID. These
+`nirs4all.predict(chain_id=..., data=X, workspace_path=..., trust_host_state=True)`
+with the saved chain ID. These
 operations reuse fitted state. Selecting another checkpoint requires that
 checkpoint to have been saved.
 
@@ -144,21 +145,25 @@ result.export(
 For advanced export operations, use `WorkspaceStore` directly:
 
 ```python
+import json
+from pathlib import Path
+
 from nirs4all.pipeline.storage import WorkspaceStore
 
-store = WorkspaceStore(workspace_path)
+with WorkspaceStore.open_readonly(workspace_path) as store:
+    # Copy the fitted model of a chain
+    store.export_chain(chain_id, Path("model.n4a"))
 
-# Export a chain by ID
-store.export_chain(chain_id, Path("model.n4a"))
+    # Write the pipeline configuration as JSON
+    config = store.get_pipeline(pipeline_id)["expanded_config"]
+    Path("config.json").write_text(json.dumps(config))
 
-# Export pipeline config as JSON
-store.export_pipeline_config(pipeline_id, Path("config.json"))
+    # Write the run metadata as JSON
+    detail = store.run_detail(run_id)
+    Path("run_summary.json").write_text(json.dumps(detail, default=str))
 
-# Export run metadata as YAML
-store.export_run(run_id, Path("run_summary.yaml"))
-
-# Export filtered predictions as Parquet
-store.export_predictions_parquet(Path("results.parquet"), dataset_name="wheat")
+    # Write the scores of one dataset as Parquet
+    store.query_predictions(dataset_name="wheat").write_parquet("results.parquet")
 ```
 
 ## Lightweight Artifact Access

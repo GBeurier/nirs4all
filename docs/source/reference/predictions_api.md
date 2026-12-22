@@ -360,8 +360,9 @@ For store-level queries across runs. See full API in the storage reference.
 |--------|---------|-------------|
 | `get_prediction(id, load_arrays=False)` | dict or None | Single prediction record |
 | `query_predictions(**filters)` | polars.DataFrame | Filtered prediction records |
-| `top_predictions(n, metric, ascending, partition, dataset_name, group_by)` | polars.DataFrame | Top-N ranked predictions |
-| `export_predictions_parquet(output_path, **filters)` | Path | Export to Parquet file |
+| `query_top_chains(metric=None, n=10, offset=0, **filters)` | polars.DataFrame | Best chains, ranked by validation score |
+
+Use `query_predictions(...).write_parquet(path)` to write the rows to a Parquet file.
 
 **Filter arguments for query_predictions:**
 

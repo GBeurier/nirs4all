@@ -140,18 +140,21 @@ Chain Replay:
 For in-workspace prediction via chain ID:
 
 ```python
-from pathlib import Path
-from nirs4all.pipeline.storage.workspace_store import WorkspaceStore
+import nirs4all
 
-store = WorkspaceStore(Path("workspace"))
-
-# Replay a chain on new data
-y_pred = store.replay_chain(chain_id="abc123", X=X_new)
-
-store.close()
+result = nirs4all.predict(
+    chain_id="abc123",
+    data=X_new,
+    workspace_path="workspace",
+    trust_host_state=True,
+)
+y_pred = result.y_pred
 ```
 
-The `replay_chain()` method handles artifact loading, step execution, and fold averaging in a single call.
+This call loads the final model of the chain and applies its fitted steps. The chain
+must come from a run with a final refit: a run with `refit=False` keeps the scores of
+its folds, but no model. `trust_host_state=True` allows Python to load the saved
+objects, so use it only with a workspace that you trust.
 
 ### Bundle-Based Replay
 

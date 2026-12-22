@@ -140,18 +140,18 @@ if not report["valid"]:
 For cross-run analysis or workspace-wide model comparison, you can query the `WorkspaceStore` directly:
 
 ```python
-from pathlib import Path
-from nirs4all.pipeline.storage.workspace_store import WorkspaceStore
+import polars as pl
 
-store = WorkspaceStore(Path("workspace"))
+from nirs4all.pipeline.storage import WorkspaceStore
 
-# Top 20 predictions across all runs
-top20 = store.top_predictions(20, metric="val_score", ascending=True)
+store = WorkspaceStore.open_readonly("workspace")
 
-# Top 5 per model class
-top_per_model = store.top_predictions(
-    5, metric="val_score", group_by="model_class"
-)
+# The 20 best chains of one dataset, ranked by validation score.
+# All chains must share the same samples and folds.
+top20 = store.query_top_chains(n=20, dataset_name="wheat")
+
+# The best chain of each model class
+best_per_model = top20.unique("model_class", keep="first", maintain_order=True)
 
 # Query with filters
 wheat_preds = store.query_predictions(
@@ -160,8 +160,8 @@ wheat_preds = store.query_predictions(
     limit=100,
 )
 
-# Query by model pattern (SQL LIKE)
-pls_preds = store.query_predictions(model_class="PLS%")
+# Query by model class. The stored name is the full class path.
+pls_preds = store.query_predictions().filter(pl.col("model_class").str.contains("PLS"))
 
 # List all completed runs
 runs = store.list_runs(status="completed")
@@ -375,29 +375,25 @@ fig = analyzer.plot_top_k(k=10, rank_metric="rmse")
 
 ## Exporting Prediction Data
 
-Export prediction records as a Parquet file for external analysis:
+`query_predictions` returns a Polars table with one row per model, fold and partition.
+Write it as a Parquet file for external analysis:
 
 ```python
-from pathlib import Path
-from nirs4all.pipeline.storage.workspace_store import WorkspaceStore
+from nirs4all.pipeline.storage import WorkspaceStore
 
-store = WorkspaceStore(Path("workspace"))
+with WorkspaceStore.open_readonly("workspace") as store:
+    # All rows
+    store.query_predictions().write_parquet("all_predictions.parquet")
 
-# Export all predictions
-store.export_predictions_parquet(Path("all_predictions.parquet"))
+    # One dataset
+    store.query_predictions(dataset_name="wheat").write_parquet("wheat_predictions.parquet")
 
-# Export filtered predictions
-store.export_predictions_parquet(
-    Path("wheat_predictions.parquet"),
-    dataset_name="wheat",
-)
-
-# Export only test partition
-store.export_predictions_parquet(
-    Path("test_results.parquet"),
-    partition="test",
-)
+    # Test rows only
+    store.query_predictions(partition="test").write_parquet("test_results.parquet")
 ```
+
+The table holds scores and descriptions. Read the predicted values of one row with
+`store.get_prediction(prediction_id, load_arrays=True)`.
 
 The exported Parquet file is readable by Polars, pandas, or any Parquet-compatible tool:
 

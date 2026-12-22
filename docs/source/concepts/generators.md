@@ -37,7 +37,7 @@ Pipeline with generators       Expansion           Execution
                               [MSC, PLS(10)]   -->  train + score
 ```
 
-All variants are executed (optionally in parallel with `n_jobs`), and the
+All variants are executed one after the other, and the
 results are ranked by cross-validation score. `result.top(n)` shows the best
 performers.
 
@@ -177,18 +177,19 @@ the full modifier reference.
 
 ## Parallel Execution
 
-When you have many variants, running them in parallel can significantly reduce
-total time. Use the `n_jobs` parameter:
+`nirs4all.run` has no `n_jobs` option and refuses it. Set `n_jobs` on the
+estimators that support it, so that each fit uses several CPU cores:
 
 ```python
-result = nirs4all.run(
-    pipeline=pipeline,
-    dataset=dataset,
-    n_jobs=-1,   # use all CPU cores
-)
+pipeline = [
+    KFold(n_splits=5),
+    {"_or_": [SNV(), MSC()]},
+    RandomForestRegressor(n_estimators=300, n_jobs=-1, random_state=0),
+]
 ```
 
-Each variant runs independently, using `joblib` for process-based parallelism.
+The searches that accept `n_jobs` in their tuning options are described in
+{doc}`/reference/pipeline_keywords`.
 
 ---
 

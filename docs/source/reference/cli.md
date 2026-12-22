@@ -270,11 +270,9 @@ All CLI commands can also be used programmatically:
 ```python
 from nirs4all.pipeline.storage import WorkspaceStore
 
-# Initialize workspace
-store = WorkspaceStore("my_workspace")
-
-# Query best predictions
-top = store.top_predictions(n=10, metric="test_score")
+# Rank the chains of one dataset by validation score
+with WorkspaceStore.open_readonly("my_workspace") as store:
+    top = store.query_top_chains(n=10, dataset_name="wheat")
 ```
 
 See `examples/user/06_deployment/U03_workspace_management.py` for a complete example.

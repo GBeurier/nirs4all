@@ -452,21 +452,23 @@ and [packaged SGD](https://github.com/GBeurier/nirs4all/tree/main/examples/devel
 
 ### D04: Parallel Branches
 
-**Parallel execution of pipeline variant branches.**
+**Independent branches, and parallel fits inside an estimator.**
 
 [📄 View source code](https://github.com/GBeurier/nirs4all/blob/main/examples/developer/06_internals/D04_parallel_branches.py)
 
 ```python
-# Parallel variant execution via n_jobs
-result = nirs4all.run(
-    pipeline=pipeline,
-    dataset=dataset,
-    n_jobs=-1,   # Use all cores
-    verbose=1,
-)
+# Only the forest uses several cores
+pipeline = [
+    KFold(n_splits=3),
+    {"branch": {
+        "snv_pls": [StandardNormalVariate(), PLSRegression(n_components=10)],
+        "forest": [StandardScaler(), RandomForestRegressor(n_estimators=100, n_jobs=2, random_state=42)],
+    }},
+]
+result = nirs4all.run(pipeline=pipeline, dataset=dataset, verbose=1)
 ```
 
-Uses `joblib.Parallel` with loky backend. Workers execute pipeline variants independently with store isolation to avoid DB lock conflicts.
+`nirs4all.run` has no `n_jobs` option. The branch syntax does not run branches in parallel.
 
 ### D05: Binary Search Sampler
 

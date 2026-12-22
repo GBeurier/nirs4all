@@ -46,7 +46,7 @@ result.export("third_best.n4a", source=top5[2])
 | Bundle | `.n4a` | Standard deployment and sharing | Chain definition + all fitted artifacts in a ZIP |
 | Python script | `.n4a.py` | Standalone prediction without nirs4all | Embedded base64 artifacts, runs independently |
 | Pipeline config | `.json` | Re-run the same pipeline configuration | Expanded pipeline definition (no fitted artifacts) |
-| Run metadata | `.yaml` | Archival and provenance tracking | Full run description with all pipelines and metrics |
+| Run metadata | `.json` | Archival and provenance tracking | Full run description with all pipelines and metrics |
 
 ### Bundle (.n4a)
 
@@ -76,19 +76,26 @@ python model.n4a.py input_spectra.csv
 Export the pipeline configuration for re-running with different data:
 
 ```python
+import json
 from pathlib import Path
-from nirs4all.pipeline.storage.workspace_store import WorkspaceStore
 
-store = WorkspaceStore(Path("workspace"))
-store.export_pipeline_config("pipeline_id", Path("config.json"))
+from nirs4all.pipeline.storage import WorkspaceStore
+
+with WorkspaceStore.open_readonly("workspace") as store:
+    config = store.get_pipeline("pipeline_id")["expanded_config"]
+Path("config.json").write_text(json.dumps(config))
 ```
 
-### Run Metadata (.yaml)
+`nirs4all.run("config.json", new_dataset)` trains the same recipe again.
 
-Export full run metadata for archival:
+### Run Metadata (.json)
+
+Write the full run metadata for archival:
 
 ```python
-store.export_run("run_id", Path("run_archive.yaml"))
+with WorkspaceStore.open_readonly("workspace") as store:
+    detail = store.run_detail("run_id")
+Path("run_archive.json").write_text(json.dumps(detail, default=str))
 ```
 
 ## Bundle Anatomy
@@ -200,26 +207,17 @@ For programmatic exports (e.g., in scripts or the webapp), use the `WorkspaceSto
 
 ```python
 from pathlib import Path
-from nirs4all.pipeline.storage.workspace_store import WorkspaceStore
 
-store = WorkspaceStore(Path("workspace"))
+from nirs4all.pipeline.storage import WorkspaceStore
 
-# Export a specific chain as bundle
-store.export_chain("chain_id", Path("exports/model.n4a"))
+Path("exports").mkdir(exist_ok=True)
+with WorkspaceStore.open_readonly("workspace") as store:
+    # Copy the fitted model of a chain
+    store.export_chain("chain_id", Path("exports/model.n4a"))
 
-# Export pipeline config
-store.export_pipeline_config("pipeline_id", Path("exports/config.json"))
-
-# Export full run metadata
-store.export_run("run_id", Path("exports/run.yaml"))
-
-# Export filtered predictions as Parquet
-store.export_predictions_parquet(
-    Path("exports/wheat_results.parquet"),
-    dataset_name="wheat",
-)
-
-store.close()
+    # Write the scores of one dataset as Parquet
+    scores = store.query_predictions(dataset_name="wheat")
+    scores.write_parquet("exports/wheat_results.parquet")
 ```
 
 ## See Also
