@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [1.11.0] — Unreleased
 
+### Data partitions
+
+- Explicit `val_x`/`val_y` and named `validation_x`/`validation_y` inputs now
+  provide a real model-selection holdout. Use `test_x`/`test_y` for data that
+  should only measure the final model. Refit still uses the declared training
+  rows only. A tuple that declares `val` needs an explicit `test` selector to
+  retain any additional rows for testing.
+
 ### Calibration and prediction
 
 - **Recheck grouped intervals** if a stored calibration artifact was

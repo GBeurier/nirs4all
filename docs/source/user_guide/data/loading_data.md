@@ -8,7 +8,7 @@ NIRS4ALL loads data through `DatasetConfigs`, which handles:
 - Multiple file formats (CSV, Excel, MATLAB, NumPy, Parquet)
 - Automatic file detection in folders
 - Multi-source datasets (e.g., NIR + markers)
-- Train/test splits
+- Training, validation, and test partitions
 - Metadata handling
 
 ## Quick Start
@@ -63,6 +63,71 @@ dataset = DatasetConfigs({
 })
 ```
 
+## Declare a Validation Holdout
+
+Use `val_x` and `val_y` to set aside a labeled validation partition. Named
+configurations also accept `validation_x` and `validation_y` as aliases.
+For a combined validation file, specify `val_x` and the target columns in
+`val_y_filter`. Supply nonempty training and validation rows with aligned
+targets, and keep the partitions disjoint. Use a separate `test_x` and
+`test_y` pair when you want independent test scores. If an earlier
+configuration used a validation alias to mean test, change those keys to
+`test_x` and `test_y` to keep that role.
+
+DAG-ML uses the declared validation partition as one fixed holdout. Candidate
+models and fitted preprocessing see only training rows. Selection compares
+the validation scores, then the final refit, when requested, uses the training
+rows again. It leaves validation out of training. The retained test partition
+evaluates the fitted predictor. Its targets never decide the winner and never
+substitute for missing validation targets. Use `refit=False` for holdout
+measurements without a final refit.
+
+```python
+from tempfile import TemporaryDirectory
+
+import numpy as np
+from sklearn.linear_model import Ridge
+
+import nirs4all
+
+rng = np.random.default_rng(42)
+X = rng.normal(size=(36, 4)).astype(np.float32)
+y = 1.25 + 2.0 * X[:, 0] - 0.6 * X[:, 1] + rng.normal(0, 0.05, size=36)
+data = {
+    "train_x": X[:24], "train_y": y[:24],
+    "validation_x": X[24:30], "validation_y": y[24:30],
+    "test_x": X[30:], "test_y": y[30:],
+}
+pipeline = [{"model": Ridge, "_grid_": {"alpha": [1.0, 100.0]}}]
+
+with (
+    TemporaryDirectory() as workspace,
+    nirs4all.run(pipeline, data, workspace_path=workspace, verbose=0) as result,
+):
+    validation_rmse = result.cv_best_score
+    (test,) = result.predictions.filter_predictions(partition="test", fold_id="final")
+
+model = Ridge(alpha=1.0).fit(X[:24], y[:24])
+expected_rmse = np.sqrt(np.mean((model.predict(X[24:30]) - y[24:30]) ** 2))
+np.testing.assert_allclose(validation_rmse, expected_rmse, atol=2e-6, rtol=0)
+np.testing.assert_allclose(np.ravel(test["y_pred"]), model.predict(X[30:]), atol=2e-6, rtol=0)
+print(f"Validation RMSE: {validation_rmse:.4f}")
+```
+
+With a NumPy tuple, use the canonical partition key `val`, for example
+`(X, y, {"train": 24, "val": list(range(24, 30))})`. Once you specify
+`val`, unassigned rows do not become test rows. Add
+`"test": list(range(30, 36))` to retain that suffix explicitly. The
+train-only selector `{"train": 24}` still infers a test suffix when there is
+no validation declaration.
+
+Omit outer splitters such as `KFold` when you supply declared validation.
+Use this profile with a fixed set of observations and train-scoped
+preprocessing. Repetition-aware grouped execution, branch/merge,
+augmentation and exclusion are outside this profile. Stacking and residual
+models require independent inner folds and are refused on this route.
+`val_group` supplies row metadata and does not create a grouped splitter.
+
 ## Supported Formats
 
 | Format | Extensions | Notes |
@@ -106,6 +171,9 @@ dataset = DatasetConfigs({
 | `train_x` | Training features (spectra) |
 | `train_y` | Training targets |
 | `train_m` | Training metadata |
+| `val_x` | Features for the declared validation holdout |
+| `val_y` | Measured validation targets |
+| `val_group` | Validation metadata |
 | `test_x` | Test features |
 | `test_y` | Test targets |
 | `test_m` | Test metadata |
@@ -205,6 +273,94 @@ pipeline = [
     {"merge_sources": "concat"},  # Combine sources
     {"model": PLSRegression(n_components=10)}
 ]
+```
+
+## Declare Observation and Specimen IDs with IO
+
+Use `DatasetConfigs.from_io(spec)` with `nirs4all-io>=0.8.0,<0.9`.
+In a dense table, declare the metadata columns in `sample_index`.
+
+- `key` names the specimen ID when `by` is `"id"`. A specimen can occur on
+  several rows when each row has a distinct `observation_id`.
+- `observation_id` names the ID used for each row in DAG-ML and in saved
+  predictions. If omitted, the specimen ID must itself be unique per row.
+- `group_id` names optional grouping metadata, such as a batch ID.
+  `repetition_id` names optional scan metadata. Scan numbers can repeat
+  across specimens.
+
+Set `repetition="specimen"` to keep scans of the same specimen together and
+reject specimens shared by the declared training and test partitions. To
+split the training rows by batch, explicitly use `GroupKFold` with
+`group_by="batch"`. Declaring the two metadata roles alone does not configure
+the splitter. For a one-to-one metadata join, use the unique observation
+column as the join key.
+
+The CSV reader can infer digit-only values such as `1` or `10` as integers
+even in declared ID columns. In the example below, Parquet string columns
+keep `"001"` distinct from `"1"` and preserve the original spelling. This
+example uses one dense feature source and a separate test partition.
+
+```python
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+import pandas as pd
+from nirs4all_core import open_workspace
+from sklearn.linear_model import Ridge
+from sklearn.model_selection import GroupKFold
+
+import nirs4all
+from nirs4all.data import DatasetConfigs
+
+columns = ["partition", "specimen", "observation", "scan", "batch", "x", "y"]
+frame = pd.DataFrame([
+    ("train", "001", "0010", "01", "a", 1.0, 12.25),
+    ("test", "1", "0101", "01", "c", 12.0, 44.25),
+    ("train", "001", "10", "02", "a", 3.0, 12.25),
+    ("train", "002", "0020", "01", "b", 6.0, 23.75),
+    ("test", "1", "0102", "02", "c", 15.0, 44.25),
+    ("train", "002", "0021", "02", "b", 8.0, 23.75),
+], columns=columns).astype(dict.fromkeys(columns[:5], "string"))
+
+with TemporaryDirectory() as directory:
+    source = Path(directory) / "scans.parquet"
+    project = Path(directory) / "workspace"
+    frame.to_parquet(source, index=False)
+    spec = {
+        "name": "repeated-scans",
+        "task_type": "regression",
+        "sources": [{
+            "id": "table", "role": "mixed", "input": str(source),
+            "columns": [
+                {"role": "metadata", "select": columns[:5]},
+                {"role": "features", "select": ["x"]},
+                {"role": "targets", "select": ["y"]},
+            ],
+        }],
+        "sample_index": {
+            "by": "id", "key": "specimen", "observation_id": "observation",
+            "group_id": "batch", "repetition_id": "scan",
+        },
+        "partitions": {
+            "by": "column", "column": "partition",
+            "train_values": ["train"], "test_values": ["test"],
+        },
+    }
+    dataset = DatasetConfigs.from_io(spec, repetition="specimen")
+    pipeline = [{"split": GroupKFold(n_splits=2), "group_by": "batch"}, Ridge()]
+    with nirs4all.run(
+        pipeline, dataset, workspace_path=project, engine="dag-ml",
+        save_artifacts=False, save_charts=False, verbose=0,
+    ):
+        pass
+
+    with open_workspace(project) as workspace:
+        (run,) = workspace.runs()
+        (test,) = (
+            row for row in workspace.query_predictions(run["run_id"])
+            if row["partition"] == "test" and row["fold_id"] == "final"
+        )
+    assert test["sample_ids"] == ["0101", "0102"]
 ```
 
 ## Sample Aggregation
