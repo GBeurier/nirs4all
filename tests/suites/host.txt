@@ -296,9 +296,14 @@ tests/integration/pipeline/test_transfer_analysis_integration.py::TestVisualizat
 tests/integration/sklearn/test_sklearn_integration.py
 tests/integration/storage/test_fold_key_contract.py
 tests/integration/storage/test_sqlite_pipeline.py::TestChainBuilder
+tests/integration/storage/test_sqlite_pipeline.py::TestChainFromTrace
+tests/integration/storage/test_sqlite_pipeline.py::TestStoreContents::test_pipeline_record_exists
+tests/integration/storage/test_sqlite_pipeline.py::TestStoreContents::test_run_record_exists
 tests/integration/test_resolver_determinism.py
 tests/regression/test_bundle_contract.py
 tests/regression/test_lazy_imports.py
+tests/regression/test_native_run_detail.py
+tests/regression/test_native_workspace_summary.py
 tests/regression/test_public_api_contract.py
 tests/test_verify_local_qualification.py
 tests/unit/analysis/test_audit_transfer_metrics.py

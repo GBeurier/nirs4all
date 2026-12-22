@@ -1,19 +1,4 @@
-"""Integration tests for Phase 2: SQLite-backed pipeline execution.
-
-Validates that the full pipeline execution flow works with WorkspaceStore
-replacing ManifestManager, SimulationSaver, and PipelineWriter.
-
-Tests verify:
-- nirs4all.run() produces valid RunResult with SQLite storage
-- No legacy filesystem hierarchy (no runs/ folder, manifest.yaml, pipeline.json)
-- Artifacts are saved in flat content-addressed workspace/artifacts/ structure
-- Chains are built from ExecutionTrace with correct steps and artifacts
-- Generator-expanded pipelines produce distinct pipeline rows
-- WorkspaceStore contains expected run/pipeline/chain records
-"""
-
-import tempfile
-from pathlib import Path
+"""Workspace pipeline integration, including the archived v5 contracts."""
 
 import numpy as np
 import pytest
@@ -21,9 +6,10 @@ from sklearn.cross_decomposition import PLSRegression
 from sklearn.model_selection import KFold
 from sklearn.preprocessing import MinMaxScaler, StandardScaler
 
-from nirs4all.pipeline.config.pipeline_config import PipelineConfigs
+import nirs4all
 from nirs4all.pipeline.storage.chain_builder import ChainBuilder
 from nirs4all.pipeline.storage.workspace_store import WorkspaceStore
+from nirs4all.workspace.store import WorkspaceStore as NativeWorkspaceStore
 from tests._legacy_runner import PipelineRunner
 
 
@@ -177,107 +163,101 @@ class TestArtifactsFlat:
                     shard = f.parent.name
                     assert len(shard) == 2, f"Artifact shard directory should be 2 chars, got: {shard}"
 
+def _publish_native(workspace, data, pipeline):
+    with nirs4all.run(
+        pipeline, data, workspace_path=workspace, name="PLS history",
+        random_state=42, verbose=0, save_artifacts=True, save_charts=False,
+    ) as result:
+        assert result.num_predictions > 0
+
+
 class TestChainFromTrace:
-    """Test that chains are built correctly from ExecutionTrace."""
+    """Read the real chain and its scientific links after native publication."""
 
-    def test_chain_stored_in_database(self, temp_workspace, regression_data):
-        """Chain built from ExecutionTrace is stored in SQLite."""
+    def test_chain_lookup_reads_linked_model_and_preprocessing(self, temp_workspace, regression_data):
         X, y = regression_data
-        pipeline = [
-            MinMaxScaler(),
-            KFold(n_splits=2, shuffle=True, random_state=42),
-            {"model": PLSRegression(n_components=3)},
-        ]
+        splitter = KFold(n_splits=2, shuffle=True, random_state=42)
+        _publish_native(temp_workspace, (X, y), [MinMaxScaler(), splitter, {"model": PLSRegression(n_components=3)}])
 
-        runner = PipelineRunner(
-            workspace_path=temp_workspace,
-            verbose=0,
-            save_artifacts=True,
-        )
-        runner.run(pipeline, (X, y))
+        with NativeWorkspaceStore.open_readonly(temp_workspace) as store:
+            pipeline, = store.list_pipelines().to_dicts()
+            row, = store.get_chains_for_pipeline(pipeline["pipeline_id"]).to_dicts()
+            assert row["model_class"] == f"{PLSRegression.__module__}.{PLSRegression.__qualname__}"
+            assert "MinMaxScaler" in row["preprocessings"]
+            chain_id = row["chain_id"]
+            assert store.get_chain(chain_id)["pipeline_id"] == pipeline["pipeline_id"]
+            assert store.get_chain("missing") is None
+            assert store.get_chains_for_pipeline("missing").is_empty()
 
-        # Open store and verify chain exists
-        store = WorkspaceStore(temp_workspace)
-        try:
-            # Query all chains
-            chains_df = store._fetch_pl("SELECT * FROM chains")
-            assert len(chains_df) > 0, "Expected at least one chain in store"
-
-            # Verify chain has expected fields
-            chain_row = chains_df.row(0, named=True)
-            assert chain_row["model_class"] != "", "Chain should have model_class"
-            assert chain_row["preprocessings"] is not None, "Chain should have preprocessings"
-        finally:
-            store.close()
+            # Verify real measured validation instead of trusting a displayed score.
+            values = np.empty(len(y))
+            for fold, (_, expected_ids) in enumerate(splitter.split(X, y)):
+                partition, = store.get_chain_predictions(chain_id, partition="val", fold_id=str(fold)).to_dicts()
+                measured = store.get_prediction(partition["prediction_id"], load_arrays=True)
+                ids = np.asarray(measured["sample_indices"])
+                np.testing.assert_array_equal(ids, expected_ids)
+                np.testing.assert_allclose(np.ravel(measured["y_true"]), y[ids], rtol=0, atol=1e-6)
+                values[ids] = np.ravel(measured["y_pred"])
+            assert row["metric"] == "rmse"
+            assert row["selection_basis"] == "oof"
+            expected_rmse = np.sqrt(np.mean((values - y) ** 2))
+            assert row["selection_val_score"] == pytest.approx(expected_rmse, abs=1e-6)
 
     def test_chain_has_correct_model_step(self, temp_workspace, regression_data):
-        """Chain model_step_idx points to the model step."""
-        X, y = regression_data
-        pipeline = [
-            StandardScaler(),
-            KFold(n_splits=2, shuffle=True, random_state=42),
+        _publish_native(temp_workspace, regression_data, [
+            StandardScaler(), KFold(n_splits=2, shuffle=True, random_state=42),
             {"model": PLSRegression(n_components=5)},
-        ]
+        ])
 
-        runner = PipelineRunner(
-            workspace_path=temp_workspace,
-            verbose=0,
-            save_artifacts=True,
-        )
-        runner.run(pipeline, (X, y))
-
-        store = WorkspaceStore(temp_workspace)
-        try:
-            chains_df = store._fetch_pl("SELECT * FROM chains")
-            assert len(chains_df) > 0
-            chain_row = chains_df.row(0, named=True)
-            # model_step_idx should be a valid integer
-            assert isinstance(chain_row["model_step_idx"], int)
-        finally:
-            store.close()
+        with NativeWorkspaceStore.open_readonly(temp_workspace) as store:
+            pipeline, = store.list_pipelines().to_dicts()
+            chain, = store.get_chains_for_pipeline(pipeline["pipeline_id"]).to_dicts()
+            chain = store.get_chain(chain["chain_id"])
+            assert chain["model_class"] == f"{PLSRegression.__module__}.{PLSRegression.__qualname__}"
+            assert type(chain["model_step_idx"]) is int
+            # This locator counts the declared splitter even after DAG lowering removes it.
+            assert chain["model_step_idx"] == 3
+            measured = store.get_chain_predictions(chain["chain_id"], partition="val")
+            assert set(measured["step_idx"]) == {3}
 
 class TestStoreContents:
-    """Test that WorkspaceStore contains expected records."""
+    """Read completed SDK records without mutating the workspace."""
 
     def test_run_record_exists(self, temp_workspace, regression_data):
-        """Store contains a completed run record."""
-        X, y = regression_data
-        pipeline = [MinMaxScaler(), PLSRegression(n_components=3)]
+        from nirs4all_core import native_workspace
 
-        runner = PipelineRunner(
-            workspace_path=temp_workspace,
-            verbose=0,
-        )
-        runner.run(pipeline, (X, y))
+        _publish_native(temp_workspace, regression_data, [MinMaxScaler(), PLSRegression(n_components=3)])
+        before = native_workspace(temp_workspace, "list", read_only=True)
 
-        store = WorkspaceStore(temp_workspace)
-        try:
-            runs_df = store._fetch_pl("SELECT * FROM runs")
-            assert len(runs_df) == 1, f"Expected 1 run, got {len(runs_df)}"
-            run_row = runs_df.row(0, named=True)
-            assert run_row["status"] == "completed", f"Run should be completed, got: {run_row['status']}"
-        finally:
-            store.close()
+        with NativeWorkspaceStore.open_readonly(temp_workspace) as store:
+            row, = store.list_runs(status="completed").to_dicts()
+            assert row["status"] == "completed"
+            assert row["name"] == "PLS history"
+            assert row["run_id"] == before["result"]["runs"][0]["run_id"]
+            found = store.get_run(row["run_id"])
+            assert found["status"] == "completed"
+            assert found["run_id"] == row["run_id"]
+            assert store.get_run("missing") is None
+            assert store.list_runs(status="failed").is_empty()
+
+        assert native_workspace(temp_workspace, "list", read_only=True) == before
 
     def test_pipeline_record_exists(self, temp_workspace, regression_data):
-        """Store contains a completed pipeline record."""
-        X, y = regression_data
-        pipeline = [MinMaxScaler(), PLSRegression(n_components=3)]
+        _publish_native(temp_workspace, regression_data, [MinMaxScaler(), PLSRegression(n_components=3)])
 
-        runner = PipelineRunner(
-            workspace_path=temp_workspace,
-            verbose=0,
-        )
-        runner.run(pipeline, (X, y))
-
-        store = WorkspaceStore(temp_workspace)
-        try:
-            pipelines_df = store._fetch_pl("SELECT * FROM pipelines")
-            assert len(pipelines_df) == 1, f"Expected 1 pipeline, got {len(pipelines_df)}"
-            pipeline_row = pipelines_df.row(0, named=True)
-            assert pipeline_row["status"] == "completed"
-        finally:
-            store.close()
+        with NativeWorkspaceStore.open_readonly(temp_workspace) as store:
+            run, = store.list_runs().to_dicts()
+            row, = store.list_pipelines(run_id=run["run_id"]).to_dicts()
+            assert row["status"] == "completed"
+            found = store.get_pipeline(row["pipeline_id"])
+            assert found["status"] == "completed"
+            assert found["run_id"] == run["run_id"]
+            assert found["dataset_name"] == row["dataset_name"]
+            assert found["metric"] == "rmse"
+            assert found["best_val"] is None
+            assert found["best_test"] is None
+            assert store.get_pipeline("missing") is None
+            assert store.list_pipelines(run_id="missing").is_empty()
 
     def test_failed_pipeline_rolls_back(self, temp_workspace):
         """Failed pipeline is marked as failed in store."""

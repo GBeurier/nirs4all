@@ -75,7 +75,10 @@ runs:
         tests/integration/api/test_general_dag_archive.py
         tests/unit/data/test_origin_batching.py
         tests/unit/pipeline/storage/test_workspace_readonly.py
-        tests/regression/test_workspace_store_read_contract.py
+        tests/regression/test_native_run_detail.py
+        tests/regression/test_native_workspace_summary.py
+        tests/regression/test_workspace_store_read_contract.py::test_run_detail_http_contract_assigns_every_composition_owner_and_forbids_cutover
+        tests/regression/test_workspace_store_read_contract.py::test_results_summary_contract_freezes_one_metric_and_selection_policy
     - name: Preserve paired timing and prediction evidence
       if: always()
       uses: actions/upload-artifact@v7
