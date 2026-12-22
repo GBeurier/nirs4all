@@ -218,6 +218,14 @@ def test_each_target_is_aggregated_per_sample(method: str) -> None:
         assert scored["test_score"] == pytest.approx(np.sqrt(np.mean((prediction - truth) ** 2, axis=0)).mean(), rel=1e-4)
 
 
+def test_a_native_model_in_a_branch_is_refused_before_the_run() -> None:
+    from n4m import roles
+
+    pipeline = [KFold(3), {"branch": [[{"model": roles.PLSRegression(n_components=2)}], [Ridge()]]}, {"merge": "predictions"}, Ridge()]
+    with pytest.raises(RtError, match="PLSRegression cannot be fitted in a pipeline with a branch"):
+        _run(pipeline, _dataset(24, {"sample": list(range(30))}))
+
+
 def test_tuned_parameters_are_reported_for_each_fold_and_for_the_final_model() -> None:
     """The reported alpha reproduces the predictions of the row that reports it."""
     X = RNG.normal(size=(78, 20))

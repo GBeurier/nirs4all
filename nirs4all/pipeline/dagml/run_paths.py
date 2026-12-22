@@ -2270,7 +2270,10 @@ def _branch_compat_step(step: Any) -> dict[str, Any]:
     """Lower one branch-body step (transform / {"model": M} / {"y_processing": op}) to compat DSL."""
     from nirs4all.pipeline.dagml_bridge import _step_to_dsl
 
-    return _step_to_dsl(step)
+    lowered = _step_to_dsl(step)
+    if "model" in lowered:
+        _refuse_native_branch_model(lowered)
+    return lowered
 
 
 def _branch_metadata(spectro: Any, identity: Any, mode: str, key: str) -> tuple[dict[str, dict[int, Any]], dict[str, dict[str, Any]]]:
@@ -2310,6 +2313,20 @@ def _mean_fusion_step(spectro: Any) -> dict[str, Any]:
     return merge
 
 
+def _refuse_native_branch_model(lowered: dict[str, Any]) -> None:
+    """Refuse a Methods model that no branch route can fit, before any data is read."""
+    name = str(lowered["model"])
+    if not name.startswith("n4m.roles."):
+        return
+    from .methods_operands import requires_blocks
+    from .operator_routing import _import_class
+
+    if not requires_blocks(_import_class(name)(**lowered.get("params", {}))):
+        raise DagMlUnsupported(
+            f"{name} cannot be fitted in a pipeline with a branch yet. Run it in a pipeline without a branch, or use a scikit-learn model here"
+        )
+
+
 def _canonical_branch_step(step: Any, node_id: str) -> dict[str, Any]:
     """Lower one branch-body step to a CANONICAL pipeline-DSL step (``kind`` + ``operator.class``).
 
@@ -2327,6 +2344,7 @@ def _canonical_branch_step(step: Any, node_id: str) -> dict[str, Any]:
 
     compat = _step_to_dsl(step)
     if "model" in compat:
+        _refuse_native_branch_model(compat)
         out: dict[str, Any] = {"kind": "model", "id": node_id, "operator": {"class": compat["model"]}, "params": compat.get("params", {})}
         if "generators" in compat:
             out["generators"] = compat["generators"]
