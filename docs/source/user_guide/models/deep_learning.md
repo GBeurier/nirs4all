@@ -376,7 +376,7 @@ Use Optuna integration for automated architecture search:
     'model': nicon,
     'finetune_params': {
         'n_trials': 50,
-        'sample': 'hyperband',  # Early stopping for efficiency
+        'sampler': 'tpe',
         'model_params': {
             'filters1': [8, 16, 32],
             'filters2': [32, 64, 128],

@@ -104,19 +104,12 @@ result = nirs4all.run(
             "params": {"fit_intercept": False},
         },
     ],
-    dataset=(
-        X_dev,
-        y_dev,
-        ["train-001", "train-002", "train-003", "train-004"],
-        None,
-        None,
-    ),
+    dataset=(X_dev, y_dev),
     engine="dag-ml",
     workspace_path="workspace/",
     tuning={
         "engine": "optuna",
         "space": {"model.alpha": [0.1, 1.0]},
-        "force_params": {"model.alpha": 0.1},
         "metric": "rmse",
         "direction": "minimize",
         "sampler": "grid",
@@ -154,6 +147,17 @@ value is a
 The top-level form is an alias for `tuning.calibration` in the current DAG-ML
 tuning subset, so do not provide both in the same call.
 Without either calibration form, the same call returns a `RunResult`.
+
+```{note}
+Identifiers in the training dataset, as in `(X, y, sample_ids)`, are given to the
+`fit` method of the model. A scikit-learn model does not accept them, and every trial
+fails. Leave them out for such a model. A run in which every trial failed can end
+without an error: read `state` and `diagnostics["error"]` of
+`result.tuning_result.trials`.
+
+With `sampler="grid"`, the trial of `force_params` counts in `n_trials` and its point is
+computed again by the grid. Do not use both with a budget equal to the size of the grid.
+```
 
 ### DAG-ML cache namespace proofs
 
@@ -382,7 +386,6 @@ subset also has typed helpers:
 tuning = nirs4all.NativeTuning(
     engine="optuna",
     space={"scale": [nirs4all.TuningPassthrough()], "model.alpha": [0.1, 1.0]},
-    force_params={"scale": nirs4all.TuningPassthrough(), "model.alpha": 0.1},
     metric="rmse",
     direction="minimize",
     sampler="grid",
@@ -399,7 +402,7 @@ tuning = nirs4all.NativeTuning(
         metric="rmse",
         sample_ids=["cal-001", "cal-002", "cal-003", "cal-004"],
     ),
-    workspace_tuning_id="ridge-native-tuning",
+    workspace_tuning_id="ridge-typed-tuning",
 )
 
 result = nirs4all.run(
@@ -407,7 +410,7 @@ result = nirs4all.run(
         {"name": "scale", "transform": StandardScaler()},
         {"model": Ridge()},
     ],
-    dataset=(X_dev, y_dev, ["train-001", "train-002", "train-003", "train-004"]),
+    dataset=(X_dev, y_dev),
     engine="dag-ml",
     workspace_path="workspace/",
     tuning=tuning,
@@ -415,10 +418,12 @@ result = nirs4all.run(
         y_pred=[11.0, 12.0],
         prediction_sample_ids=["pred-001", "pred-002"],
         coverage=0.8,
-        workspace_conformal_id="ridge-conformal",
+        workspace_conformal_id="ridge-typed-conformal",
     ),
 )
 ```
+
+Each tuning and each calibration needs its own identifier in a workspace.
 
 Typed helpers normalize to the same dictionaries consumed by the runtime. They
 do not expand the supported subset. `NativeTuning.to_tuning_spec()` returns the

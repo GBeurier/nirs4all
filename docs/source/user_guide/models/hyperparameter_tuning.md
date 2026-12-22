@@ -50,6 +50,7 @@ print(f"Best score: {result.best_score:.4f}")
 
 ### finetune_params Structure
 
+<!-- docs-test: skip, outline of the options -->
 ```python
 {
     "model": SomeModel(),
@@ -79,6 +80,7 @@ print(f"Best score: {result.best_score:.4f}")
 
 #### Tuple Format (Most Common)
 
+<!-- docs-test: skip, part of a step -->
 ```python
 # Integer ranges
 "n_components": ('int', 1, 20)          # Uniform integer 1-20
@@ -95,6 +97,7 @@ print(f"Best score: {result.best_score:.4f}")
 
 #### Dict Format (Most Flexible)
 
+<!-- docs-test: skip, part of a step -->
 ```python
 # Integer with step
 "n_estimators": {'type': 'int', 'min': 10, 'max': 200, 'step': 10}
@@ -116,7 +119,7 @@ print(f"Best score: {result.best_score:.4f}")
 | `grid` | Exhaustive search over all combinations | Small categorical spaces |
 | `random` | Random sampling | Quick baseline, large spaces |
 | `tpe` | Tree-Parzen Estimator (Bayesian) | Medium to large spaces (default) |
-| `cmaes` | CMA Evolution Strategy | Continuous parameters |
+| `cmaes` | CMA Evolution Strategy (needs `pip install cmaes`) | Continuous parameters |
 | `auto` | Automatic selection based on parameter types | When unsure |
 
 Optuna's explicit `grid` accepts categorical choices and finite linear
@@ -136,6 +139,7 @@ Pruners terminate unpromising trials early, saving computation time:
 | `successive_halving` | Prune poorest fraction at each step |
 | `hyperband` | Adaptive resource allocation with early stopping |
 
+<!-- docs-test: skip, part of a step -->
 ```python
 "finetune_params": {
     "n_trials": 50,
@@ -152,6 +156,7 @@ Pruners terminate unpromising trials early, saving computation time:
 
 By default, finetuning minimizes MSE for regression or maximizes balanced accuracy for classification. Use `metric` to optimize for a different objective:
 
+<!-- docs-test: skip, part of a step -->
 ```python
 # Optimize for R2 (auto-infers direction=maximize)
 "finetune_params": {
@@ -178,6 +183,7 @@ Supported metrics and auto-inferred directions:
 
 #### Single (Global Search)
 Runs one optimization across all data:
+<!-- docs-test: skip, part of a step -->
 ```python
 "approach": "single"
 ```
@@ -186,6 +192,7 @@ Runs one optimization across all data:
 
 #### Grouped (Per-Preprocessing)
 Optimizes separately for each preprocessing variant:
+<!-- docs-test: skip, part of a step -->
 ```python
 "approach": "grouped",
 "eval_mode": "best"  # or "mean" or "robust_best"
@@ -195,6 +202,7 @@ Optimizes separately for each preprocessing variant:
 
 #### Individual (Per-Fold)
 Optimizes separately for each cross-validation fold:
+<!-- docs-test: skip, part of a step -->
 ```python
 "approach": "individual"
 ```
@@ -207,6 +215,7 @@ Optimizes separately for each cross-validation fold:
 
 Run different samplers sequentially on a shared study. Phase 1 explores broadly, Phase 2 exploits promising regions:
 
+<!-- docs-test: skip, part of a step -->
 ```python
 "finetune_params": {
     "seed": 42,
@@ -226,6 +235,7 @@ Run different samplers sequentially on a shared study. Phase 1 explores broadly,
 
 Enqueue a known good configuration as trial 0 so the optimizer always evaluates your baseline first:
 
+<!-- docs-test: skip, part of a step -->
 ```python
 "finetune_params": {
     "n_trials": 50,
@@ -241,6 +251,7 @@ Enqueue a known good configuration as trial 0 so the optimizer always evaluates 
 
 For neural networks and other models with training parameters, use `train_params` to tune training configuration alongside model hyperparameters:
 
+<!-- docs-test: skip, part of a step -->
 ```python
 "finetune_params": {
     "n_trials": 30,
@@ -261,6 +272,7 @@ For neural networks and other models with training parameters, use `train_params
 
 Use `seed` for deterministic optimization results:
 
+<!-- docs-test: skip, part of a step -->
 ```python
 "finetune_params": {
     "n_trials": 50,
@@ -450,6 +462,7 @@ halving assumes rank-preservation across rungs, which CV folds do not guarantee)
 sibling categorical takes a given value — the `object__attribute` conditional
 case. Add a `when` (or `when_not`) clause to a dict spec:
 
+<!-- docs-test: skip, part of a step -->
 ```python
 "model_params": {
     "kernel": ["linear", "rbf", "poly"],
@@ -471,6 +484,7 @@ operator}}` spec selects which operator fills a pipeline step, and
 `object__attribute` (`set_params`) addressing with a `when` clause tunes each
 operator's own hyperparameters conditionally:
 
+<!-- docs-test: skip, part of a step -->
 ```python
 "model": Pipeline([("scale", StandardScaler()), ("est", PLSRegression())]),
 "finetune_params": {"engine": "n4m", "sampler": "tpe", "n_trials": 40,
