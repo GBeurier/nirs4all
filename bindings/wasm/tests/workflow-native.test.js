@@ -7,7 +7,7 @@ import { gunzipSync } from 'node:zlib';
 import { pathToFileURL } from 'node:url';
 import test from 'node:test';
 import * as dag from 'dag-ml-wasm';
-import { run, predict, retrain, exportWorkflow, load, workflowRecipe } from '../src/workflow.js';
+import { Workflow, run, predict, retrain, exportWorkflow, load, workflowRecipe } from '../src/workflow.js';
 
 const methodsPath = process.env.NIRS4ALL_METHODS_JS;
 const ioPath = process.env.NIRS4ALL_IO_JS;
@@ -70,6 +70,9 @@ test('native candidates select OOF, refit, export, fresh replay and retrain', { 
     assert.deepEqual(row.sample_indices, row.sample_ids.map((id) => ids.indexOf(id)));
     if (row.y_true.length > 0) assert.deepEqual(row.y_true, row.sample_ids.map((id) => y[ids.indexOf(id)]));
   }
+  // A workflow built by hand reads its results from the outcome.
+  const byHand = new Workflow(workflow.archive, workflow.outcome, workflow.config);
+  for (const read of ['compare', 'predictions', 'summary']) assert.deepEqual(byHand[read](), workflow[read]());
   assert.equal(workflow.outcome.variant_oof_averages.length, 1);
   assert.equal(workflow.outcome.effective_plan.variants.length, 2);
   assert.equal(workflow.outcome.oof_averages[0].predictions.unit_ids.length, 12);

@@ -1,4 +1,5 @@
 import { archivedResultView, loadArchiveV2Native } from './archive-v2.js';
+import { trainingResultView } from './result-view.js';
 import { exactJson } from './methods/browser-operations.mjs';
 
 /** Native WASM constrained variants, including JSON array-valued shapes. */
@@ -71,8 +72,14 @@ export class NativeTuningResult {
       metric: c.metric, sourceId: c.source_id, ...options, checkpoint: this.archivePath });
   }
   trials() { return structuredClone(this.outcome.training_outcome.native_hpo_resume_state.terminal_trials); }
-  compare(query = {}) { return this.#view.compare(query); }
-  predictions(query = {}) { return this.#view.predictions(query); }
+  // A result built by hand has no Core projection: read its outcome.
+  #results() {
+    if (this.#view) return this.#view;
+    const outcome = this.outcome.training_outcome;
+    return trainingResultView(outcome, outcome.effective_plan.campaign.metadata.input_sample_ids);
+  }
+  compare(query = {}) { return this.#results().compare(query); }
+  predictions(query = {}) { return this.#results().predictions(query); }
   async predict(x, { sampleIds = x.map((_, index) => `predict:${index}`), methodsLibrary = this.runtime.methodsLibrary,
     cli = this.runtime.cli ?? globalThis.process?.env?.NIRS4ALL_CORE_CLI ?? 'nirs4all-core-archive' } = {}) {
     if (!methodsLibrary) throw new TypeError('methodsLibrary is required');

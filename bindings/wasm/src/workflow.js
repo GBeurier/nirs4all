@@ -1,7 +1,7 @@
 // User choices are compiled and signed by DAG-ML; Methods owns each fit.
 import { loadDagMl, loadMethodsWasm } from './index.js';
 import { loadArchiveV2Native, readPortableArchiveV2, writeNativePredictorPackage, replayMethodsArchiveV2 } from './archive-v2.js';
-import { nativeResultView } from './result-view.js';
+import { nativeResultView, trainingResultView } from './result-view.js';
 import { ownerAsync } from './host-options.js';
 
 const json = JSON.stringify;
@@ -11,8 +11,8 @@ let runtimePromise;
 const nativeProfiles = new WeakMap();
 const resultViews = new WeakMap();
 function resultView(workflow) {
-  if (!resultViews.has(workflow)) throw new TypeError('Load this workflow before reading its results');
-  return resultViews.get(workflow);
+  // A workflow built by hand has no Core projection: read its outcome.
+  return resultViews.get(workflow) ?? trainingResultView(workflow.outcome, workflow.config.inputSampleIds);
 }
 async function runtime(options) {
   if (options.dagMl) return options.dagMl;

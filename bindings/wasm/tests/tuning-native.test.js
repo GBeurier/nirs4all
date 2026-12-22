@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { execFileSync } from 'node:child_process';
-import { tune, loadTuning } from '../src/tuning.js';
+import { NativeTuningResult, tune, loadTuning } from '../src/tuning.js';
 
 const fixture = process.env.NIRS4ALL_TUNING_DATASET, methodsLibrary = process.env.N4M_LIBRARY_PATH;
 const qualified = Boolean(fixture && methodsLibrary && process.env.NIRS4ALL_CORE_CLI);
@@ -17,6 +17,10 @@ test('Node HPO retains completed trials, exports, reopens and predicts cold', { 
     assert.deepEqual(resumed.trials().slice(0, 2), first.trials());
     assert.equal(resumed.trials().length, 4);
     assert.equal(resumed.compare().length, 4);
+    // A result built by hand reads the same outcome.
+    const byHand = new NativeTuningResult(resumed.archivePath, resumed.outcome, resumed.config, resumed.runtime);
+    assert.deepEqual(byHand.compare(), resumed.compare());
+    assert.deepEqual(byHand.predictions(), resumed.predictions());
     const inputIds = data.dataset.sample_ids;
     assert.equal(inputIds.indexOf('s10'), 10);
     assert.notDeepEqual(inputIds, [...inputIds].sort());
