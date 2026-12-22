@@ -73,7 +73,7 @@ imported.close();
 
 movefile(project, fullfile(root, 'original'));
 createProject(project, fixture);
-appendRecords(project, recordId, payload);
+[~, newest] = appendRecords(project, recordId, payload);
 foreign = nirs4all.openWorkspace(project);
 assert(foreign.revision == workspace.revision);
 assert(~strcmp(foreign.workspaceId, workspace.workspaceId));
@@ -89,24 +89,29 @@ assertRefusal(@() workspace.predictions(run), 'Workspace is closed');
 assertRefusal(@() workspace.record('test.records.v1', recordId), 'Workspace is closed');
 assertRefusal(@() workspace.records('test.records.v1'), 'Workspace is closed');
 assertRefusal(@() session.predict(data.x, data.sample_ids), 'Workspace session is closed');
+object = fopen(fullfile(project, 'objects', newest.result.sha256), 'wb');
+assert(object ~= -1);
+fwrite(object, uint8('damaged'), 'uint8');
+assert(fclose(object) == 0);
+assertRefusal(@() nirs4all.openWorkspace(project), 'object_integrity');
 disp('PASS Core workspace Octave records, query, replay, pack, unpack, pinning and lifecycle');
 end
 
-function runRef = appendRecords(project, recordId, payload)
+function [runRef, newest] = appendRecords(project, recordId, payload)
 catalog = nirs4all.nativeWorkspace(project, 'list', struct(), 'readOnly', true);
 runRef = catalog.result.runs(1);
 reference = struct('kind', 'run', 'run_id', runRef.run_id, 'sha256', runRef.sha256);
 appendRecord(project, 'test.records.v1', recordId, payload, reference);
 appendRecord(project, 'test.records.v1', 'second', '{}');
 appendRecord(project, 'test.other.v1', recordId, '{}');
-appendRecord(project, 'test.records.v1', 'third', '{}');
+newest = appendRecord(project, 'test.records.v1', 'third', '{}');
 end
 
-function appendRecord(project, profile, recordId, payload, reference)
+function receipt = appendRecord(project, profile, recordId, payload, reference)
 fields = struct('profile', profile, 'record_id', recordId, ...
     'fingerprint', 'fixture-fingerprint', 'payload_json', payload);
 if nargin >= 5, fields.references = {reference}; end
-nirs4all.nativeWorkspace(project, 'append_record', fields);
+receipt = nirs4all.nativeWorkspace(project, 'append_record', fields);
 end
 
 function createProject(project, fixture)

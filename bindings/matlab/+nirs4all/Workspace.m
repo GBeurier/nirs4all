@@ -15,10 +15,10 @@ classdef Workspace < handle
             if nargin < 2, cli = ''; end
             obj.path = nirs4all.n4aAbsolutePath(path);
             obj.cli = nirs4all.nativeCli(cli);
-            receipt = nirs4all.nativeWorkspace(obj.path, 'list', struct(), 'cli', obj.cli, 'readOnly', true);
+            receipt = nirs4all.nativeWorkspace(obj.path, 'list', struct('verify_objects', true), ...
+                'cli', obj.cli, 'readOnly', true);
             obj.workspaceId = receipt.workspace_id;
             obj.revision = receipt.revision;
-            obj.read('verify_objects', struct());
         end
         function value = runs(obj)
             catalog = obj.read('list', struct());
