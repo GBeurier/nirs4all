@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -12,15 +13,24 @@ from sklearn.model_selection import KFold
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
-from tests import _legacy_oracle
-
 from ._datasets import dataset_path
+
+
+@pytest.fixture(scope="module")
+def cv_holdout_reference():
+    """Measurements from the isolated SDK 1.10.0 held-out prediction runs."""
+    path = Path(__file__).parent / "fixtures" / "cv_holdout_reference.json"
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def _reference_rows(reference):
+    return {(row["fold_id"], row["partition"]): row for row in reference["rows"]}
 
 
 @pytest.mark.parity
 @pytest.mark.parametrize("mechanism", ["in_process", "subprocess"])
 def test_single_fold_file_with_existing_test_keeps_validation_and_test(
-    tmp_path, monkeypatch: pytest.MonkeyPatch, mechanism: str,
+    tmp_path, monkeypatch: pytest.MonkeyPatch, mechanism: str, cv_holdout_reference,
 ) -> None:
     """A pre-existing test partition prevents one file fold becoming a holdout."""
     import nirs4all
@@ -39,29 +49,28 @@ def test_single_fold_file_with_existing_test_keeps_validation_and_test(
     fold_file = tmp_path / "one_fold.json"
     fold_file.write_text(json.dumps([{"train": list(range(12, 24)), "val": list(range(12))}]), encoding="utf-8")
     pipeline = [{"split": str(fold_file)}, Ridge()]
-    legacy = _legacy_oracle.run(pipeline, (x, y, {"train": 24}), engine="legacy", refit=False,
-                          workspace_path=tmp_path / "legacy", save_artifacts=False, save_charts=False, verbose=0)
+    reference = cv_holdout_reference["single_fold"]
     native = nirs4all.run(pipeline, (x, y, {"train": 24}), engine="dag-ml", allow_fallback=False, refit=False,
                           workspace_path=tmp_path / mechanism, save_artifacts=False, save_charts=False, verbose=0)
     try:
-        assert native.cv_best_score == pytest.approx(legacy.cv_best_score, abs=1e-5)
-        assert native.best_rmse == pytest.approx(legacy.best_rmse, abs=1e-5)
+        assert native.cv_best_score == pytest.approx(reference["cv_best_score"], abs=1e-5)
+        assert native.best_rmse == pytest.approx(reference["best_rmse"], abs=1e-5)
         expected_partitions = {("0", "train"), ("0", "val"), ("0", "test")}
-        legacy_rows = {(row["fold_id"], row["partition"]): row for row in legacy.predictions.filter_predictions(load_arrays=True)}
+        reference_rows = _reference_rows(reference)
         native_rows = {(row["fold_id"], row["partition"]): row for row in native.predictions.filter_predictions(load_arrays=True)}
-        assert legacy_rows.keys() == native_rows.keys() == expected_partitions
+        assert reference_rows.keys() == native_rows.keys() == expected_partitions
         for key in expected_partitions:
+            assert list(native_rows[key]["sample_indices"]) == reference_rows[key]["sample_indices"]
             np.testing.assert_allclose(np.asarray(native_rows[key]["y_pred"]).ravel(),
-                                       np.asarray(legacy_rows[key]["y_pred"]).ravel(), atol=1e-5)
+                                       np.asarray(reference_rows[key]["y_pred"]).ravel(), atol=1e-5)
     finally:
-        legacy.close()
         native.close()
 
 
 @pytest.mark.parity
 @pytest.mark.parametrize("mechanism", ["in_process", "subprocess"])
 @pytest.mark.parametrize("fold_format", ["json", "yaml", "csv", "txt"])
-def test_fold_file_formats_keep_native_cv_and_test_rows(tmp_path, monkeypatch, mechanism: str, fold_format: str) -> None:
+def test_fold_file_formats_keep_native_cv_and_test_rows(tmp_path, monkeypatch, mechanism: str, fold_format: str, cv_holdout_reference) -> None:
     """Every legacy fold-file format must produce the same native fold/test contract."""
     import nirs4all
 
@@ -88,28 +97,27 @@ def test_fold_file_formats_keep_native_cv_and_test_rows(tmp_path, monkeypatch, m
         contents = "\n".join(",".join(map(str, rows)) for rows in (second, first, first, second)) + "\n"
     fold_file.write_text(contents, encoding="utf-8")
     pipeline = [{"split": str(fold_file)}, Ridge(alpha=0.5)]
-    legacy = _legacy_oracle.run(pipeline, (X, y, {"train": 24}), engine="legacy", refit=False,
-                          save_artifacts=False, save_charts=False, verbose=0, workspace_path=tmp_path / "legacy")
+    reference = cv_holdout_reference["formats"]
     native = nirs4all.run(pipeline, (X, y, {"train": 24}), engine="dag-ml", allow_fallback=False,
                           refit=False, save_artifacts=False, save_charts=False, verbose=0,
                           workspace_path=tmp_path / "native")
     try:
         assert native.execution_engine == "dag-ml"
-        assert native.cv_best_score == pytest.approx(legacy.cv_best_score, abs=1e-5)
-        legacy_rows = {(row["fold_id"], row["partition"]): row for row in legacy.predictions.filter_predictions(load_arrays=True)}
+        assert native.cv_best_score == pytest.approx(reference["cv_best_score"], abs=1e-5)
+        reference_rows = _reference_rows(reference)
         native_rows = {(row["fold_id"], row["partition"]): row for row in native.predictions.filter_predictions(load_arrays=True)}
         for key in (("0", "val"), ("1", "val"), ("0", "test"), ("1", "test")):
-            assert key in legacy_rows and key in native_rows
+            assert key in reference_rows and key in native_rows
+            assert list(native_rows[key]["sample_indices"]) == reference_rows[key]["sample_indices"]
             np.testing.assert_allclose(np.asarray(native_rows[key]["y_pred"]).ravel(),
-                                       np.asarray(legacy_rows[key]["y_pred"]).ravel(), atol=1e-5)
+                                       np.asarray(reference_rows[key]["y_pred"]).ravel(), atol=1e-5)
     finally:
-        legacy.close()
         native.close()
 
 
 @pytest.mark.parity
 @pytest.mark.parametrize("mechanism", ["in_process", "subprocess"])
-def test_fold_file_filters_a_small_number_of_unknown_sample_ids(tmp_path, monkeypatch, mechanism: str) -> None:
+def test_fold_file_filters_a_small_number_of_unknown_sample_ids(tmp_path, monkeypatch, mechanism: str, cv_holdout_reference) -> None:
     """A stale sample ID in a fold file does not change the valid folds."""
     import nirs4all
 
@@ -131,47 +139,40 @@ def test_fold_file_filters_a_small_number_of_unknown_sample_ids(tmp_path, monkey
     fold_file = tmp_path / "folds.json"
     fold_file.write_text(json.dumps(folds), encoding="utf-8")
     pipeline = [{"split": str(fold_file)}, Ridge()]
-    legacy = _legacy_oracle.run(
-        pipeline, (x, y), engine="legacy", refit=False,
-        workspace_path=tmp_path / "legacy", save_artifacts=False, save_charts=False, verbose=0,
-    )
+    reference = cv_holdout_reference["unknown_id"]
     native = nirs4all.run(
         pipeline, (x, y), engine="dag-ml", allow_fallback=False, refit=False,
         workspace_path=tmp_path / mechanism, save_artifacts=False, save_charts=False, verbose=0,
     )
     try:
         assert native.execution_engine == "dag-ml"
-        assert native.cv_best_score == pytest.approx(legacy.cv_best_score, abs=1e-5)
-        legacy_rows = {
-            (row["fold_id"], row["partition"]): row
-            for row in legacy.predictions.filter_predictions(load_arrays=True)
-        }
+        assert native.cv_best_score == pytest.approx(reference["cv_best_score"], abs=1e-5)
+        reference_rows = _reference_rows(reference)
         native_rows = {
             (row["fold_id"], row["partition"]): row
             for row in native.predictions.filter_predictions(load_arrays=True)
         }
-        assert legacy_rows.keys() == native_rows.keys()
-        for key, row in legacy_rows.items():
+        assert reference_rows.keys() == native_rows.keys()
+        for key, row in reference_rows.items():
             native_row = native_rows[key]
             native_order = np.argsort(np.asarray(native_row["sample_indices"]).ravel())
-            legacy_order = np.argsort(np.asarray(row["sample_indices"]).ravel())
+            reference_order = np.argsort(np.asarray(row["sample_indices"]).ravel())
             np.testing.assert_array_equal(
                 np.asarray(native_row["sample_indices"]).ravel()[native_order],
-                np.asarray(row["sample_indices"]).ravel()[legacy_order],
+                np.asarray(row["sample_indices"]).ravel()[reference_order],
             )
             np.testing.assert_allclose(
                 np.asarray(native_row["y_pred"]).ravel()[native_order],
-                np.asarray(row["y_pred"]).ravel()[legacy_order], atol=1e-5,
+                np.asarray(row["y_pred"]).ravel()[reference_order], atol=1e-5,
             )
     finally:
-        legacy.close()
         native.close()
 
 
 @pytest.mark.parity
 @pytest.mark.parametrize("mechanism", ["in_process", "subprocess"])
 @pytest.mark.parametrize("preprocessing", [False, True])
-def test_single_fold_file_augments_only_its_training_partition(tmp_path, monkeypatch, mechanism: str, preprocessing: bool) -> None:
+def test_single_fold_file_augments_only_its_training_partition(tmp_path, monkeypatch, mechanism: str, preprocessing: bool, cv_holdout_reference) -> None:
     """A file-defined holdout remains outside augmentation and model fitting."""
     import nirs4all
 
@@ -195,13 +196,12 @@ def test_single_fold_file_augments_only_its_training_partition(tmp_path, monkeyp
                                   "count": 1, "selection": "all", "random_state": 42}},
         {"split": str(fold_file)}, Ridge(alpha=0.5),
     ]
-    legacy = _legacy_oracle.run(pipeline, (X, y), engine="legacy", refit=False,
-                          save_artifacts=False, save_charts=False, verbose=0, workspace_path=tmp_path / "legacy")
+    reference = cv_holdout_reference["augmentation"]
     native = nirs4all.run(pipeline, (X, y), engine="dag-ml", allow_fallback=False, refit=False,
                           save_artifacts=False, save_charts=False, verbose=0, workspace_path=tmp_path / "native")
     try:
         assert native.execution_engine == "dag-ml"
-        assert any(row["partition"] == "test" for row in legacy.predictions.filter_predictions(load_arrays=False))
+        assert reference["test_folds"]
         test = native.predictions.filter_predictions(partition="test", load_arrays=True)
         assert len(test) == 1
         if preprocessing:
@@ -213,14 +213,13 @@ def test_single_fold_file_augments_only_its_training_partition(tmp_path, monkeyp
         np.testing.assert_allclose(np.asarray(test[0]["y_pred"]).ravel(), expected, atol=1e-5)
         assert list(test[0]["sample_indices"]) == list(range(18))
     finally:
-        legacy.close()
         native.close()
 
 
 @pytest.mark.parity
 @pytest.mark.parametrize("mechanism", ["in_process", "subprocess"])
 @pytest.mark.parametrize("refit", [False, True])
-def test_cv_test_fold_and_ensemble_parity(tmp_path, monkeypatch, mechanism: str, refit: bool) -> None:
+def test_cv_test_fold_and_ensemble_parity(tmp_path, monkeypatch, mechanism: str, refit: bool, cv_holdout_reference) -> None:
     import nirs4all
 
     if mechanism == "subprocess":
@@ -233,32 +232,31 @@ def test_cv_test_fold_and_ensemble_parity(tmp_path, monkeypatch, mechanism: str,
     monkeypatch.setenv("N4A_DAGML_INPROCESS", "0" if mechanism == "subprocess" else "1")
     pipeline = [KFold(2, shuffle=True, random_state=0), Ridge(alpha=0.5)]
     source = dataset_path("regression")
-    legacy = _legacy_oracle.run(pipeline, source, engine="legacy", refit=refit, save_artifacts=False,
-                          save_charts=False, verbose=0, workspace_path=tmp_path / "legacy")
+    reference = cv_holdout_reference["ensemble"]
     native = nirs4all.run(pipeline, source, engine="dag-ml", refit=refit, save_artifacts=False,
                           save_charts=False, verbose=0, workspace_path=tmp_path / "native")
     assert native.execution_engine == "dag-ml"
     if not refit:
         assert native._dagml_refit_artifacts == []  # noqa: SLF001
-    assert native.cv_best_score == pytest.approx(legacy.cv_best_score, abs=1e-5)
-    legacy_rows = {(row["fold_id"], row["partition"]): row for row in legacy.predictions.filter_predictions(load_arrays=True)}
+    assert native.cv_best_score == pytest.approx(reference["cv_best_score"], abs=1e-5)
+    reference_rows = _reference_rows(reference)
     native_rows = {(row["fold_id"], row["partition"]): row for row in native.predictions.filter_predictions(load_arrays=True)}
     for key in (("0", "test"), ("1", "test"), ("avg", "test"), ("w_avg", "test")):
-        assert key in native_rows and key in legacy_rows
-        assert native_rows[key]["test_score"] == pytest.approx(legacy_rows[key]["test_score"], abs=1e-5)
+        assert key in native_rows and key in reference_rows
+        assert list(native_rows[key]["sample_indices"]) == list(range(*reference["held_out_range"]))
+        assert native_rows[key]["test_score"] == pytest.approx(reference_rows[key]["test_score"], abs=1e-5)
         np.testing.assert_allclose(np.asarray(native_rows[key]["y_pred"]).ravel(),
-                                   np.asarray(legacy_rows[key]["y_pred"]).ravel(), atol=1e-5)
-    assert native.best_rmse == pytest.approx(legacy.best_rmse, abs=1e-5)
+                                   np.asarray(reference_rows[key]["y_pred"]).ravel(), atol=1e-5)
+    assert native.best_rmse == pytest.approx(reference["best_rmse"]["refit" if refit else "cv"], abs=1e-5)
     if refit:
         assert ("final", "test") in native_rows
-    legacy.close()
     native.close()
 
 
 @pytest.mark.parity
 @pytest.mark.parametrize("mechanism", ["in_process", "subprocess"])
 @pytest.mark.parametrize("preprocessing", [False, True])
-def test_fold_file_with_existing_test_keeps_fold_estimator_test_scores(tmp_path, monkeypatch, mechanism: str, preprocessing: bool) -> None:
+def test_fold_file_with_existing_test_keeps_fold_estimator_test_scores(tmp_path, monkeypatch, mechanism: str, preprocessing: bool, cv_holdout_reference) -> None:
     import nirs4all
     from nirs4all.data import DatasetConfigs
 
@@ -279,19 +277,20 @@ def test_fold_file_with_existing_test_keeps_fold_estimator_test_scores(tmp_path,
         {"train": ids[:midpoint], "val": ids[midpoint:]},
     ]), encoding="utf-8")
     pipeline = [{"split": str(fold_file)}, *([StandardScaler()] if preprocessing else []), Ridge(alpha=0.5)]
-    legacy = _legacy_oracle.run(pipeline, dataset, engine="legacy", refit=False, save_artifacts=False,
-                          save_charts=False, verbose=0, workspace_path=tmp_path / "legacy")
+    reference = cv_holdout_reference["file_scores_scaled" if preprocessing else "file_scores_raw"]
     native = nirs4all.run(pipeline, dataset, engine="dag-ml", refit=False, save_artifacts=False,
                           save_charts=False, verbose=0, workspace_path=tmp_path / "native")
     assert native.execution_engine == "dag-ml"
     if not preprocessing:
-        assert native.cv_best_score == pytest.approx(legacy.cv_best_score, abs=1e-5)
-    legacy_tests = {(row["fold_id"], row["partition"]): row for row in legacy.predictions.filter_predictions(load_arrays=True)}
+        assert native.cv_best_score == pytest.approx(reference["cv_best_score"], abs=1e-5)
+    reference_tests = _reference_rows(reference) if not preprocessing else {
+        (fold, "test"): None for fold in reference["test_folds"]
+    }
     native_tests = {(row["fold_id"], row["partition"]): row for row in native.predictions.filter_predictions(load_arrays=True)}
     for key in (("0", "test"), ("1", "test"), ("avg", "test"), ("w_avg", "test")):
-        assert key in native_tests and key in legacy_tests
+        assert key in native_tests and key in reference_tests
         if not preprocessing:
-            assert native_tests[key]["test_score"] == pytest.approx(legacy_tests[key]["test_score"], abs=1e-5)
+            assert native_tests[key]["test_score"] == pytest.approx(reference_tests[key]["test_score"], abs=1e-5)
         else:
             assert np.isfinite(native_tests[key]["test_score"])
     if preprocessing:
@@ -308,7 +307,6 @@ def test_fold_file_with_existing_test_keeps_fold_estimator_test_scores(tmp_path,
             test_rmse = np.sqrt(np.mean((estimator.predict(x_test) - y_test) ** 2))
             assert native_tests[(str(fold), "val")]["val_score"] == pytest.approx(val_rmse, abs=1e-5)
             assert native_tests[(str(fold), "test")]["test_score"] == pytest.approx(test_rmse, abs=1e-5)
-    legacy.close()
     native.close()
 
 
