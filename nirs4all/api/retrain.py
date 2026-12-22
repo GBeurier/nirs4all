@@ -218,6 +218,7 @@ def _native_full_retrain(
             "schema_version": 1, "operation": "retrain", "mode": "full", "engine": "dag-ml",
             "source_kind": "n4a_bundle", "source_bundle": source_path.name,
             "source_bundle_sha256": source_sha256, "source_training_spec_sha256": spec_sha256,
+            "learned_state_reused": False,
         }
 
     from .run import run

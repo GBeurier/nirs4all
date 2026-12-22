@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import subprocess
+import sys
 from pathlib import Path
 
 import numpy as np
@@ -91,6 +93,65 @@ def test_full_retrain_after_transfer_relearns_preprocessing(tmp_path, monkeypatc
             for mean in means:
                 np.testing.assert_allclose(mean, (x - 80).mean(axis=0), atol=1e-5)
             assert full._retrain_lineage["learned_state_reused"] is False
+
+
+def test_cold_full_retrain_after_transfer_uses_only_declarative_recipe(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    x = np.random.default_rng(42).normal(size=(30, 4)).astype(np.float32)
+    y = (3 * x[:, 1] + x[:, 2]).astype(np.float64)
+    with (
+        nirs4all.run(
+            [StandardScaler(), {"y_processing": StandardScaler()}, KFold(3), {"model": Ridge()}],
+            (x, y), verbose=0, save_charts=False,
+        ) as initial,
+        nirs4all.retrain(
+            initial.best, (x + 40, y + 500), mode="transfer", verbose=0, save_charts=False, trust_host_state=True,
+        ) as transferred,
+    ):
+        source = transferred.export(tmp_path / "source.n4a")
+
+    x_new, y_new = x - 80, y - 1000
+    data = tmp_path / "fresh.npz"
+    probes = x_new[[17, 0, 9]] + np.float32(0.25)
+    np.savez(data, X=x_new, y=y_new, probes=probes, probes_y=y_new[[17, 0, 9]] + 100)
+    output = tmp_path / "predictions.npy"
+    subprocess.run(
+        [
+            sys.executable, "-c", """
+import sys
+import joblib
+import numpy as np
+import nirs4all
+from nirs4all.data import SpectroDataset
+from nirs4all.pipeline.dagml import general_archive
+
+def deny_hydration(*args, **kwargs):
+    raise AssertionError("cold full retrain hydrated archived estimator state")
+
+joblib.load = deny_hydration
+general_archive.load_general_archive = deny_hydration
+general_archive.load_host_joblib = deny_hydration
+source, data, output = sys.argv[1:]
+dataset = SpectroDataset("fresh")
+with np.load(data, allow_pickle=False) as fresh:
+    dataset.add_samples(fresh["X"], {"partition": "train"})
+    dataset.add_targets(fresh["y"])
+    dataset.add_samples(fresh["probes"], {"partition": "test"})
+    dataset.add_targets(fresh["probes_y"])
+with nirs4all.retrain(source, dataset, verbose=0, save_artifacts=False, save_charts=False) as result:
+    assert result._retrain_lineage["learned_state_reused"] is False
+    row, = result.predictions.filter_predictions(partition="test", fold_id="final", load_arrays=True)
+    np.save(output, np.asarray(row["y_pred"]), allow_pickle=False)
+""", str(source), str(data), str(output),
+        ],
+        check=True,
+        cwd=tmp_path,
+    )
+    x_scaler, y_scaler = StandardScaler().fit(x_new), StandardScaler().fit(y_new.reshape(-1, 1))
+    oracle = Ridge().fit(x_scaler.transform(x_new), y_scaler.transform(y_new.reshape(-1, 1)).ravel())
+    transformed_prediction = oracle.predict(x_scaler.transform(probes)).astype(np.float64).reshape(-1, 1)
+    expected = y_scaler.inverse_transform(transformed_prediction).ravel()
+    np.testing.assert_allclose(np.load(output, allow_pickle=False).ravel(), expected, rtol=0, atol=1e-5)
 
 
 @pytest.mark.parametrize("labels", [(3, 7), ("apple", "pear")])

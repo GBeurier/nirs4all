@@ -2720,9 +2720,22 @@ class RunResult:
             pipeline = spec.get("pipeline")
             if pipeline is None or isinstance(pipeline, PipelineConfigs):
                 return None  # No frozen steps, or a pre-built (possibly multi-variant) PipelineConfigs: not derivable here.
-            steps = PipelineConfigs._load_steps(pipeline)  # noqa: SLF001 - reuse the exact legacy step-loading.
+            steps = list(PipelineConfigs._load_steps(pipeline))  # noqa: SLF001 - reuse the exact legacy step-loading.
             if _generation_kind(steps) != "none" or has_nested_generator_keywords(steps):
                 return None
+            from sklearn.pipeline import Pipeline
+
+            from .general_transfer import FrozenTransferTransform, _frozen_transforms, fresh_training_estimator
+
+            # Full retraining needs constructors for the fitted X and y
+            # transforms that a transfer run deliberately kept frozen.
+            for index, step in enumerate(steps):
+                if not isinstance(step, dict):
+                    continue
+                for key in ("model", "y_processing"):
+                    value = step.get(key)
+                    if isinstance(value, (FrozenTransferTransform, Pipeline)) and _frozen_transforms(value):
+                        steps[index] = {**steps[index], key: fresh_training_estimator(value)}
             serialized = [serialize_component(step) for step in steps]
             return cast(list[Any], json.loads(json.dumps(serialized)))
         except Exception as exc:  # noqa: BLE001 -- fail-closed: drop the training spec rather than write a wrong one

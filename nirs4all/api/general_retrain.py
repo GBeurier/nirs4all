@@ -59,8 +59,11 @@ def captured_training_spec(
                 raise _unsupported("generated-view archives are prediction-only; retraining needs a new explicit provider run", mode)
             lineage = manifest.get("retrain_lineage")
             transfer_source = isinstance(lineage, dict) and lineage.get("training_contract") == "captured_preprocessing.transfer.v1"
-            if mode == "full" and not transfer_source and "train_pipeline.json" in opened.require_host().namelist():
-                return None
+            if mode == "full":
+                if "train_pipeline.json" in opened.require_host().namelist():
+                    return None
+                if transfer_source:
+                    raise _unsupported("full retrain of a transfer archive requires a declarative training specification")
             loaded = load_general_archive(path, source=opened)
         estimator, target_transform = _training_components(loaded, mode)
         identity = {
