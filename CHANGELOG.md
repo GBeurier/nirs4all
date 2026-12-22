@@ -72,8 +72,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   sample and are never validated. The run refuses synthetic rows outside
   the training partition, and a processing that only they have.
 - **Recheck runs that used an `n4m` augmenter without a seed**, if it has no
-  `variation_scope` parameter (for example linear drift). Every row of the
-  step got the same draw. Each row now gets its own, and
+  `variation_scope` parameter (27 augmenters, for example linear drift). Every
+  row of the step got the same draw: 24 equal spectra gave 24 equal copies.
+  Each row now gets its own, with seed 0 plus its position, and
   `result.per_dataset[<dataset>]["augmentation_seeds"]` lists the seeds. The
   other augmenters, and runs with a seed, keep their values.
 - **Recheck `sample_augmentation` steps where an `n4m` augmenter without an
