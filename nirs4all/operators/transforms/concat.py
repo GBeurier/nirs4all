@@ -53,6 +53,11 @@ def _import_class(fqn: str) -> type:
     return obj
 
 
+def _operation_class(operation: Any) -> type:
+    """Return the class of a spec, or of the operator that a saved pipeline restored from it."""
+    return _import_class(operation["class"]) if isinstance(operation, dict) else type(operation)
+
+
 class _Chain(BaseEstimator, TransformerMixin):
     """A sequential transformer chain (``[A, B, C] → C(B(A(X)))``) for use inside a ``FeatureUnion``.
 
@@ -112,8 +117,10 @@ def _build_operation(operation: Any, coordinates: tuple[str, ...] | None = None)
     return bind_branch_transform(transformer, feature_union=True)
 
 
-def _instantiate_operation(operation: dict[str, Any]) -> Any:
+def _instantiate_operation(operation: Any) -> Any:
     """Decode a single operation before choosing its execution owner."""
+    if not isinstance(operation, dict):
+        return clone(operation)
     cls = _import_class(operation["class"])
     from nirs4all.pipeline.dagml.operator_parameters import decode_constructor_value
     from nirs4all.pipeline.dagml.operator_routing import _coerce_json_params
@@ -139,7 +146,7 @@ def _has_learned_operation(operation: Any) -> bool:
         return False
     if isinstance(operation, list):
         return any(_has_learned_operation(item) for item in operation)
-    return not getattr(_import_class(operation["class"]), "_stateless", False)
+    return not getattr(_operation_class(operation), "_stateless", False)
 
 
 class FeatureConcat(BaseEstimator, TransformerMixin):
@@ -173,7 +180,7 @@ class FeatureConcat(BaseEstimator, TransformerMixin):
     def _requires_source_blocks(self) -> bool:
         """Avoid applying a spectral kernel across source boundaries."""
         return any(
-            spec is not None and spec["class"].startswith("n4m.roles.")
+            spec is not None and (spec["class"] if isinstance(spec, dict) else f"{type(spec).__module__}.").startswith("n4m.roles.")
             for operation in self.operations or []
             for spec in (operation if isinstance(operation, list) else [operation])
         )

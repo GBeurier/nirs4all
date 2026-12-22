@@ -97,10 +97,8 @@ def test_row_chain_and_bundle_predict_unseen_data_without_fitting(trained: dict[
 
 @pytest.mark.parametrize("source", ["archive", "row"])
 def test_full_retraining_refits_every_step_on_the_new_data(
-    source: str, trained: dict[str, Any], cohort: dict[str, np.ndarray], tmp_path: Path, request: pytest.FixtureRequest,
+    source: str, trained: dict[str, Any], cohort: dict[str, np.ndarray], tmp_path: Path,
 ) -> None:
-    if source == "row" and "augmented-features" in trained["name"]:
-        request.applymarker(pytest.mark.xfail(raises=dag_ml.DagMlRuntimeError, strict=True, reason="full retraining from a workspace row loses the feature_augmentation operators"))
     options = {"trust_host_state": True} if source == "row" else {}
     later = cohort["later_x"], cohort["later_y"]
     with nirs4all.retrain(trained[source], later, mode="full", engine="dag-ml", verbose=0, save_charts=False, **options) as result:
