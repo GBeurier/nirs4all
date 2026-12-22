@@ -750,6 +750,11 @@ def run_via_dagml(
                 header = describe_run(result, pipeline, spectro, name=name, project=project, report_naming=report_naming,
                                       parent_run_id=parent_run_id, random_state=random_state, started_at=started_at, resolved_recipes=resolved_recipes,
                                       tuning=_multimodal_tuning.tuning if _multimodal_tuning is not None else None)
+                if inputs is not None:
+                    from nirs4all.data.multimodal import MultimodalSpectroDataset
+
+                    if isinstance(spectro, MultimodalSpectroDataset):
+                        header["dataset"]["input_format"] = "io_multimodal"
                 publisher(workspace_path, native_inventory, result, header, inputs=inputs)
                 if parent_run_id is not None:
                     for metadata in result.per_dataset.values():

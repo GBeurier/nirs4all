@@ -1,4 +1,4 @@
-"""Opt-in retention of the physical matrix presented to a Python host run."""
+"""Opt-in retention of physical inputs presented to a Python host run."""
 
 from __future__ import annotations
 
@@ -21,14 +21,24 @@ INPUT_SOURCES = ("X", "spectra")
 
 def capture_inputs(dataset: Any) -> bytes:
     """Freeze the materialized rows before a controller can transform them."""
-    from nirs4all_io import Dataset
+    from nirs4all_io import Dataset, MultimodalDataset
 
     from nirs4all.data._features.axis import recorded_axis
     from nirs4all.data.multimodal import MultimodalSpectroDataset
 
     from .identity import mint_identity
 
-    if isinstance(dataset, MultimodalSpectroDataset) or dataset.n_sources != 1 or len(dataset.features_processings(0)) != 1:
+    if isinstance(dataset, MultimodalSpectroDataset):
+        # Keep IO's original source representations and masks. Target values
+        # belong to the run's measured predictions, never to its inputs.
+        cohort = dataset.cohort
+        features_only = MultimodalDataset(
+            cohort.sources, sample_ids=cohort.sample_ids, source_alignment=cohort.source_alignment,
+            groups=cohort.groups, independent_unit_ids=cohort.independent_unit_ids,
+            repetition_ids=cohort.repetition_ids, partitions=cohort.partitions, name=cohort.name,
+        )
+        return json.dumps(Dataset(features_only).to_dict(), separators=(",", ":"), allow_nan=False).encode()
+    if dataset.n_sources != 1 or len(dataset.features_processings(0)) != 1:
         raise ValueError("retain_inputs requires one dense SpectroDataset source with one processing")
     identity = mint_identity(dataset)
     if any(row.augmented for row in identity.identities):
@@ -87,7 +97,7 @@ class RetainedInputs:
     """One IO input read per run, indexed by physical observation ID."""
 
     reference: dict[str, str]
-    values: np.ndarray
+    values: np.ndarray | Dataset
     positions: dict[str, int]
 
     @classmethod
@@ -114,15 +124,20 @@ class RetainedInputs:
                 raise ValueError("Retained dataset differs from the experiment reference")
             data = Dataset.from_dict(json.loads(path.read_bytes()))
         ids = data.sample_ids
+        if json.loads(record["payload_json"])["dataset"].get("input_format") == "io_multimodal":
+            return cls(reference, data, {})
+        positions = {key: i for i, key in enumerate(ids)}
         arrays = input_arrays(data, None, len(ids))
-        if set(arrays) != {"X"} or len(set(ids)) != len(ids):
+        if set(arrays) != {"X"} or len(positions) != len(ids):
             raise ValueError("Retained input requires one dense X matrix with unique observation IDs")
-        return cls(reference, arrays["X"], {key: i for i, key in enumerate(ids)})
+        return cls(reference, arrays["X"], positions)
 
-    def select(self, sample_ids: Sequence[str]) -> np.ndarray:
+    def select(self, sample_ids: Sequence[str]) -> dict[str, Any]:
         """Gather in prediction order. Positions in a prediction are never join keys."""
+        if not isinstance(self.values, np.ndarray):
+            return {"input_dataset": self.values.take(sample_ids)}
         try:
             indices = [self.positions[key] for key in sample_ids]
         except KeyError as exc:
             raise ValueError("Retained input is missing a prediction observation ID") from exc
-        return self.values[indices]
+        return {"X": self.values[indices]}

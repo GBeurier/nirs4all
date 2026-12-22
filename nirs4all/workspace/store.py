@@ -854,8 +854,10 @@ class WorkspaceStore:
                 current = row["native_run_id"]
                 inputs = RetainedInputs.open(self._project, current)
             if inputs is not None:
-                row["X"] = inputs.select(row["sample_ids"])
-                evidence: dict[str, Any] = {"X": "prediction_arrays.X", "input_dataset": dict(inputs.reference)}
+                row.update(inputs.select(row["sample_ids"]))
+                evidence: dict[str, Any] = {"input_dataset": dict(inputs.reference)}
+                if row.get("X") is not None:
+                    evidence["X"] = "prediction_arrays.X"
                 if row["fold_id"] == "final" and "branch_view_of" not in row["result_metadata"]:
                     chain = self.get_chain(row["chain_id"])
                     digest = chain["fold_artifacts"].get("final") if chain is not None else None
@@ -876,7 +878,10 @@ class WorkspaceStore:
         Each row carries the original projection and workspace run reference.
         Sample identifiers and native array shapes are available with ``load_arrays``.
         With ``include_inputs=True``, also gather explicitly retained inputs by
-        observation ID. No model is loaded and folds never inherit the final refit.
+        observation ID. Dense inputs are returned in ``X``. Named multimodal
+        sources are returned as an IO ``Dataset`` in ``input_dataset``, with
+        the source axes and presence masks intact. No model is loaded and
+        folds never inherit the final refit.
         Set ``measurements_only=False`` to include linked unscored inference
         (partition ``"prediction"``, refit context ``"unscored_prediction"``).
         Both modes exclude display aliases such as full-training test scores
@@ -921,7 +926,7 @@ class WorkspaceStore:
                 if metadata["workspace_run"] != locator:
                     raise ValueError("The prediction does not match the published workspace run")
                 evidence = metadata.get("robustness_evidence") or {}
-                if row.get("X") is None or evidence.get("X") != "prediction_arrays.X":
+                if row.get("input_dataset") is None and (row.get("X") is None or evidence.get("X") != "prediction_arrays.X"):
                     raise ValueError("The run has no retained inputs for this prediction")
                 status = _evaluation_result(row).spectral_replay_evidence_status
                 receipts.append({
