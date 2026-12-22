@@ -1,7 +1,7 @@
 //! Page entire native rows. Physical row numbers locate blocks within one
 //! immutable result file, never samples or targets across runs.
 use super::{digest, experiment, identifier, is_experiment, lookup, Result};
-use dag_ml_results::NativePredictionRow;
+use dag_ml_results::{NativePredictionRow, NativeResultsView};
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -50,9 +50,11 @@ struct Block<'a> {
     run_id: &'a str,
     row_index: usize,
     prediction: NativePredictionRow,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    classification_axis: Option<Value>,
 }
 
-fn check_block(row: &NativePredictionRow) -> Result<()> {
+fn check_block(view: &NativeResultsView, row: &NativePredictionRow) -> Result<()> {
     // DAG already validates ID uniqueness, shape products and target width.
     // A one-dimensional block has a single target; preserve its original rank.
     let ids = row
@@ -77,7 +79,7 @@ fn check_block(row: &NativePredictionRow) -> Result<()> {
     if !prediction_shape_supported
         || (!row.y_true.is_empty() && row.y_true_shape != row.y_pred_shape)
         || (!row.weights.is_empty() && row.weights.len() != ids.len())
-        || !row.y_proba.is_empty()
+        || (!row.y_proba.is_empty() && view.classification_axis(row).is_none())
     {
         return Err("unsupported_prediction_shape".into());
     }
@@ -172,14 +174,15 @@ impl Query {
         };
         for (run_index, entry) in entries.iter().enumerate().skip(start_run) {
             let run_id = &self.run_ids[run_index];
-            let rows = experiment::native_results(root, entry)
-                .map_err(|e| format!("run {run_id}: {e}"))?
-                .predictions;
+            let mut view = experiment::native_results(root, entry)
+                .map_err(|e| format!("run {run_id}: {e}"))?;
             // A short page must not hide an unsupported block later in this run.
-            for (row_index, row) in rows.iter().enumerate() {
-                check_block(row).map_err(|e| format!("run {run_id}, row {row_index}: {e}"))?;
+            for (row_index, row) in view.predictions.iter().enumerate() {
+                check_block(&view, row)
+                    .map_err(|e| format!("run {run_id}, row {row_index}: {e}"))?;
             }
             let first = if run_index == start_run { start_row } else { 0 };
+            let rows = std::mem::take(&mut view.predictions);
             for (row_index, prediction) in rows.into_iter().enumerate().skip(first) {
                 if !self.filters.matches(&prediction) {
                     continue;
@@ -197,10 +200,115 @@ impl Query {
                 page.rows.push(Block {
                     run_id,
                     row_index,
+                    classification_axis: view.classification_axis(&prediction).cloned(),
                     prediction,
                 });
             }
         }
         Ok(serde_json::to_value(page)?)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::{execute, SCHEMA};
+    use super::*;
+    use dag_ml_results::{score_set_hash, write_native_results, SCORE_LINKS_SCHEMA};
+    use serde_json::json;
+
+    #[test]
+    fn prediction_pages_require_owner_verified_probability_axes() -> Result<()> {
+        let scratch = tempfile::tempdir()?;
+        let root = scratch.path().join("workspace");
+        let request = |operation: Value, read_only: bool| {
+            execute(
+                &root,
+                &json!({"schema":SCHEMA,"read_only":read_only,"operation":operation}).to_string(),
+                None,
+            )
+        };
+        request(
+            json!({"name":"create","project_id":"classification"}),
+            false,
+        )?;
+        let key = json!({
+            "producer_node":"m","producer_port":"oof","variant_id":"v",
+            "partition":"validation","fold_id":"fold0","level":"sample"
+        });
+        let mut report = key.clone();
+        report["row_count"] = json!(2);
+        report["target_width"] = json!(1);
+        report["target_names"] = json!(["y"]);
+        report["metrics"] = json!({"accuracy":1.0});
+        let scores = json!({"plan_id":"p","schema_version":2,"reports":[report]});
+        for (run_id, ensemble, has_probabilities) in [
+            ("soft", Some("mean_probability"), true),
+            ("hard", Some("hard_vote"), false),
+            ("unbound", None, true),
+            ("old-points", None, false),
+        ] {
+            let axis = ensemble.map(|decision| {
+                json!({
+                    "schema_version":1,"variant_id":"v","producer_node":"m","producer_port":"oof",
+                    "label_type":"int64","class_labels":[0,1],
+                    "label_names":["9007199254740993","9007199254740997"],"ensemble":decision
+                })
+            });
+            let mut manifest = json!({
+                "schema_version":2,"engine":"dag-ml","score_links":SCORE_LINKS_SCHEMA,
+                "run_id":run_id,"selected_variant_id":"v","score_set_hash":score_set_hash(&scores),
+                "files":{"score_set":"score_set.json","predictions":"predictions.parquet"}
+            });
+            if let Some(axis) = &axis {
+                manifest["classification_axes"] = json!([axis]);
+            }
+            let mut row = json!({
+                "dataset":"d","config_name":"config","variant_id":"v","model_name":"classifier",
+                "partition":"val","fold_id":"fold0","refit_context":"",
+                "sample_indices":[11,7],"sample_ids":["s11","s7"],
+                "y_true":[0,1],"y_true_shape":[2,1],"y_pred":[0,1],"y_pred_shape":[2,1],
+                "y_proba":[],"y_proba_shape":[],"weights":[],"arrays_present":true,
+                "val_score":1.0,"train_score":null,"test_score":null,"scores":{"val":{"accuracy":1.0}},
+                "score_links":{"val":{"report":key,"purpose":"measurement"}},
+                "metric":"accuracy","task_type":"classification","target_width":1,"target_names":["y"]
+            });
+            if has_probabilities {
+                row["y_proba"] = json!([0.75, 0.25, 0.1, 0.9]);
+                row["y_proba_shape"] = json!([2, 2]);
+            }
+            let native = scratch.path().join(format!("{run_id}-results"));
+            std::fs::create_dir(&native)?;
+            write_native_results(
+                &native,
+                manifest,
+                scores.clone(),
+                vec![serde_json::from_value(row.clone())?],
+            )?;
+            let artifact = scratch.path().join(run_id);
+            crate::results::save_experiment_results(native, &artifact, None)?;
+            request(
+                json!({"name":"import_experiment","artifact":artifact}),
+                false,
+            )?;
+            let page = request(
+                json!({
+                    "name":"query_predictions","run_ids":[run_id],"filters":{"sample_id":"s7"},"limit":1
+                }),
+                true,
+            );
+            if run_id == "unbound" {
+                assert!(page
+                    .unwrap_err()
+                    .to_string()
+                    .contains("unsupported_prediction_shape"));
+                continue;
+            }
+            let page = page?;
+            let block = &page["result"]["rows"][0];
+            assert_eq!(block["prediction"]["sample_ids"], row["sample_ids"]);
+            assert_eq!(block["prediction"]["y_proba"], row["y_proba"]);
+            assert_eq!(block.get("classification_axis"), axis.as_ref());
+        }
+        Ok(())
     }
 }

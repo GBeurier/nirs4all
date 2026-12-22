@@ -2044,13 +2044,7 @@ impl MethodsEstimatorController {
             .flatten();
         let producer_port = Some(prediction_port.to_string());
         if self.role == N4mRole::Classifier
-            && task.phase == Phase::FitCv
-            && matches!(
-                partition,
-                PredictionPartition::Train
-                    | PredictionPartition::TrainPool
-                    | PredictionPartition::Validation
-            )
+            && matches!(task.phase, Phase::FitCv | Phase::Refit)
             && method.info.capabilities.contains("predict_proba")
         {
             let probabilities = operator_clock(|| estimator.predict_proba(context, x))
@@ -2061,6 +2055,7 @@ impl MethodsEstimatorController {
             scores
                 .classification_probabilities
                 .push(ClassificationProbabilityBlock {
+                    point_is_class_label: true,
                     producer_node: node_id.clone(),
                     producer_port: producer_port.clone(),
                     partition: partition.clone(),
