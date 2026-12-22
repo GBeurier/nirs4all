@@ -277,6 +277,7 @@ def calibrate(
     )
     calibration_replay_source: dict[str, Any] | None = None
     invalidation_reasons: tuple[str, ...] = ()
+    training_overlap: str | None = None
     if calibration_data is not None:
         extracted = _extract_calibration_data(calibration_data, spec)
         if extracted.get("y_true") is not None:
@@ -301,6 +302,12 @@ def calibrate(
                 f"{len(known)} of {len(known if extracted['sample_ids'] is None else extracted['sample_ids'])} calibration samples were used to train or select this model: {names}. "
                 "Its errors on them are too small, so the intervals can cover far fewer new samples than requested. The coverage "
                 "guarantee is marked as invalidated. Calibrate on samples that the model never saw.", UserWarning, stacklevel=2)
+        if (calibration_replay_source or {}).get("kind") in {"dataset_predictor", "dataset_predictor_bundle"}:
+            training_overlap = "not checked: the predictor does not record its training samples"
+            warnings.warn(
+                "nirs4all cannot check whether the calibration samples were used to train this model, because an estimator or an archive "
+                "does not record its training samples. If they were, the intervals can cover far fewer new samples than requested.",
+                UserWarning, stacklevel=2)
         if y_pred_calibration is None and _is_explicit_dataset_calibration_data(calibration_data):
             raise ValueError("Dataset-backed calibration_data requires replayed calibration predictions in y_pred/y_pred_calibration or an explicit predictor replay source")
     if calibration_replay_source is None:
@@ -348,6 +355,7 @@ def calibrate(
         predictor_fingerprint=predictor_fingerprint,
         calibration_replay_source=calibration_replay_source,
         invalidation_reasons=invalidation_reasons,
+        training_overlap=training_overlap,
     )
     if store_path is not None:
         save_conformal_result_store(result, store_path, overwrite=overwrite_store)
@@ -467,6 +475,7 @@ def predict_calibrated(
         calibration_replay_source=calibration_replay_source,
         source_calibrated_result_fingerprint=source.fingerprint,
         invalidation_reasons=tuple((source.conformal_guarantee_status or {}).get("invalidation_reasons") or ()),
+        training_overlap=(source.conformal_guarantee_status or {}).get("training_overlap"),
     )
     metadata["source_calibrated_result_fingerprint"] = source.fingerprint
     result = CalibratedRunResult(

@@ -78,6 +78,24 @@ def test_training_samples_invalidate_the_guarantee(kind, partition, trained, coh
     assert applied.conformal_guarantee_status["status"] == "invalidated"
 
 
+@pytest.mark.parametrize("kind", ["estimator", "archive"])
+def test_a_predictor_without_training_samples_says_that_the_overlap_is_unknown(kind, trained, cohorts, tmp_path) -> None:
+    x, y = cohorts
+    model = Ridge(1e-3).fit(x[:TRAIN], y[:TRAIN])
+    source = {"predictor": model} if kind == "estimator" else {"predictor_bundle": trained[0].export(tmp_path / "model.n4a")}
+    with pytest.warns(UserWarning, match="cannot check whether the calibration samples were used to train") as caught:
+        calibrated = _calibrate(trained[1], "test", source, cohorts)
+    assert sum("cannot check whether" in str(entry.message) for entry in caught) == 1
+    errors = np.sort(np.abs(y[TRAIN:TRAIN + HELD_OUT] - model.predict(x[TRAIN:TRAIN + HELD_OUT])))
+    np.testing.assert_allclose(calibrated.prediction.interval(0.9).qhat, errors[72], rtol=1e-4)  # rank ceil(81 * 0.9) = 73
+
+    nirs4all.export_calibrated_result(calibrated, tmp_path / "calibrated.n4a")
+    applied = nirs4all.predict_calibrated(tmp_path / "calibrated.n4a", y_pred=[0.0], prediction_sample_ids=["later"])
+    for status in (calibrated.conformal_guarantee_status, applied.conformal_guarantee_status):
+        assert status["status"] == "active"
+        assert status["training_overlap"].startswith("not checked")
+
+
 def test_a_training_row_as_calibration_data_invalidates_the_guarantee(trained, cohorts) -> None:
     result = trained[0]
     row, = [row for row in result.predictions.filter_predictions(fold_id="final", load_arrays=True) if row["partition"] == "train"]
@@ -96,4 +114,5 @@ def test_unseen_samples_keep_the_guarantee(kind, own_dataset, trained, cohorts) 
         warnings.filterwarnings("error", message=".*calibration samples were used")
         calibrated = _calibrate(dataset, partition, _source(kind, trained), cohorts)
     assert calibrated.conformal_guarantee_status["status"] == "active"
+    assert "training_overlap" not in calibrated.conformal_guarantee_status
     assert nirs4all.conformal_metrics(calibrated, y_true=y[-NEW:])[0.9].observed_coverage > 0.85

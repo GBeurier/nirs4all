@@ -594,6 +594,7 @@ def conformal_guarantee_status(
     selected_coverages: Any | None = None,
     source_calibrated_result_fingerprint: str | None = None,
     invalidation_reasons: tuple[str, ...] = (),
+    training_overlap: str | None = None,
 ) -> dict[str, Any]:
     """Return fail-loud metadata for the statistical guarantee actually carried.
 
@@ -601,6 +602,8 @@ def conformal_guarantee_status(
     new proof by itself; it records the method, engine, unit, selected
     coverages, and invalidation state that downstream APIs and Studio can show
     without inferring guarantees from interval arrays or empirical metrics.
+    ``training_overlap`` is present only when nobody could check whether the
+    calibration samples also trained the model.
     """
 
     coverages = _normalize_guarantee_coverages(selected_coverages, artifact.spec.coverage)
@@ -635,6 +638,8 @@ def conformal_guarantee_status(
     if calibration_replay_source is not None:
         _validate_json_native(calibration_replay_source, "conformal_guarantee_status.calibration_replay_source")
         status["calibration_replay_source"] = dict(calibration_replay_source)
+    if training_overlap is not None:
+        status["training_overlap"] = _validate_required_payload_string_value(training_overlap, "conformal_guarantee_status.training_overlap")
     return status
 
 
@@ -877,6 +882,7 @@ def calibrate_replayed_predictions(
     predictor_fingerprint: str | None = None,
     calibration_replay_source: Mapping[str, Any] | None = None,
     invalidation_reasons: tuple[str, ...] = (),
+    training_overlap: str | None = None,
 ) -> CalibratedRunResult:
     """Calibrate already replayed predictions against an explicit calibration cohort."""
 
@@ -908,6 +914,7 @@ def calibrate_replayed_predictions(
             effective_engine="nirs4all.python.replayed_array_calibration",
             calibration_replay_source=calibration_replay_source,
             invalidation_reasons=invalidation_reasons,
+            training_overlap=training_overlap,
         ),
     }
     if calibration_replay_source is not None:

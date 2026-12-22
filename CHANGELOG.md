@@ -495,7 +495,9 @@ SDK 1.10.0 refused these recipes before the first fit.
   `nirs4all.calibrate` still accepts these samples. For a run result, a
   prediction row or a workspace chain, it now names them in a warning and
   marks the guarantee as `invalidated`. It cannot check an archive, an
-  estimator or an array.
+  estimator or an array. With `predictor=` or `predictor_bundle=`, a warning
+  says so, and `conformal_guarantee_status` has a `training_overlap` entry.
+  The intervals do not change.
 - General archive, session and workspace predictions expose the ordered
   sample IDs on `PredictResult.sample_ids`.
 - `nirs4all.predict` returns the class probabilities of a classifier on new
