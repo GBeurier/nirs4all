@@ -1,44 +1,12 @@
-"""CONFORMANCE: workspace / native-results CROSS-ENGINE parity (B-011 / SW5 §6b, PYREF-009b).
+"""Check native-results fidelity against the live run and measured SDK 1.10.0 points.
 
-The two engines write NON-overlapping on-disk formats — legacy: ``store.sqlite``
-+ ``arrays/*.parquet`` + ``runs/manifest.yaml``; dag-ml: an additive,
-off-by-default native-results triple (``manifest.json`` + ``score_set.json`` +
-``predictions.parquet``) the legacy engine ignores
-(``test_dagml_native_results.py:210-219``). So the cross-engine question is NOT
-byte-identity of the stores — it is that each engine's persisted results read
-back to the SAME projection.
-
-This module asserts, for representative native single-model shapes:
-
-* **Read-back fidelity (same-engine).** A dag-ml run's native triple, read back
-  from disk via :func:`~nirs4all.pipeline.dagml.native_results.read_native_results`
-  (the verify-then-load reader), reproduces the LIVE run's final-(test) ``y_pred``
-  exactly — the on-disk triple is a faithful projection of the run, and its
-  ``manifest.engine`` records ``dag-ml``.
-
-* **Cross-engine agreement through the read path.** The dag-ml triple read back
-  FROM DISK agrees with the LEGACY run within the cross-impl bands —
-  ``cross_impl_ypred`` (``1e-3``) on the per-sample final-(test) ``y_pred`` and
-  ``cross_impl_score`` (``1e-3``) on the selected ``best_score``. This is the
-  workspace analogue of the dual-engine numeric parity: the persisted native
-  results are interchangeable with the legacy oracle, not just the in-memory
-  ``RunResult``.
-
-* **Legacy workspace inspectable.** The legacy run exposes the runtime V1 read
-  surface (a finite selected ``best_score`` + per-sample final-(test)
-  predictions), so a legacy-written workspace is inspectable/predictable through
-  the same projection the runtime reads.
-
-* **Runtime projection parity.** The native-results directory also projects
-  through the public ``RtResult.from_native_dir`` seam to the same ScoreSet hash,
-  reports, and final-test predictions as the live dag-ml ``RunResult``.
-
-Slow: each case runs twice. Gated by ``slow``.
+The native directory preserves ScoreSet identity, reports and measured predictions
+from the live DAG run. Compare its final test points by sample identity, and its
+selected held-out score, with the equivalent detached historical run.
 """
 
 from __future__ import annotations
 
-import math
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -48,9 +16,9 @@ import pytest
 import nirs4all
 from nirs4all.pipeline.dagml.native_results import read_native_results
 from nirs4all.pipeline.dagml.rt import RtResult
-from tests import _legacy_oracle
 
 from . import _conformance_helpers as H
+from ._archive_reference import historical_points, holdout_test_x
 from ._registry import PipelineCase, get
 
 pytestmark = [pytest.mark.parity, pytest.mark.slow]
@@ -62,10 +30,12 @@ _FIDELITY_TOL = 1e-6
 _CROSS_IMPL_SCORE_TOL = H._DEFAULT_SCORE_TOL  # noqa: SLF001
 _CROSS_IMPL_YPRED_TOL = H._DEFAULT_YPRED_TOL  # noqa: SLF001
 
-_WORKSPACE_CASES = (
-    "baseline_vertical_slice",
-    "generator_range_n_components",
-)
+# Selected held-out RMSE measured on the frozen SDK 1.10.0 runs. Their final
+# test vectors exactly match the historical archive points in the shared fixture.
+_HISTORICAL_BEST_SCORE = {
+    "baseline_vertical_slice": 13.286440333313667,
+    "generator_range_n_components": 13.691612151810835,
+}
 
 
 def _final_test_map(predictions: object) -> dict[int, np.ndarray]:
@@ -101,22 +71,25 @@ def _rt_final_test_map(rt_result: RtResult) -> dict[int, np.ndarray]:
     return mapped
 
 
-@pytest.mark.parametrize("case_name", _WORKSPACE_CASES)
+@pytest.mark.parametrize("case_name", _HISTORICAL_BEST_SCORE)
 def test_native_results_triple_round_trips_and_agrees_cross_engine(case_name: str, tmp_path: Path) -> None:
-    """The dag-ml native triple reads back faithfully AND agrees with legacy cross-engine.
-
-    Skips (not fails) when dag-ml runs the legacy fallback — there is no native
-    triple to read on that build.
-    """
+    """Read the actual native output and compare its final scoring population by ID."""
     case: PipelineCase = get(case_name)
-
-    legacy = _legacy_oracle.run(pipeline=case.pipeline, dataset=H.make_dataset(case), verbose=0, engine="legacy")
-    dagml = nirs4all.run(
+    ids, x_test = holdout_test_x(case.dataset_key)
+    points = historical_points(case_name, ids, x_test)
+    assert points.shape == (len(ids),) and np.isfinite(points).all()
+    historical_map = dict(zip(ids, points[:, None], strict=True))
+    with nirs4all.run(
         pipeline=case.pipeline, dataset=H.make_dataset(case), verbose=0, engine="dag-ml",
-        results_path=str(tmp_path / "res"),
-    )
-    if not dagml._is_dagml_engine():  # noqa: SLF001
-        pytest.skip(f"{case_name}: dag-ml ran the legacy fallback on this build; no native triple to read")
+        results_path=str(tmp_path / "res"), workspace_path=tmp_path / "workspace",
+    ) as dagml:
+        assert dagml.execution_engine == "dag-ml"
+        _assert_persisted_fidelity(dagml, case_name, historical_map)
+
+
+def _assert_persisted_fidelity(
+    dagml: nirs4all.RunResult, case_name: str, historical_map: dict[int, np.ndarray],
+) -> None:
     run_dir = dagml._dagml_results_dir  # noqa: SLF001
     assert run_dir is not None and Path(run_dir).is_dir(), f"{case_name}: dag-ml run wrote no native results dir"
 
@@ -128,7 +101,6 @@ def test_native_results_triple_round_trips_and_agrees_cross_engine(case_name: st
 
     live_map = H._final_test_pred_by_sample(dagml)  # noqa: SLF001
     read_map = _final_test_map(read["predictions"])
-    legacy_map = H._final_test_pred_by_sample(legacy)  # noqa: SLF001
     assert read_map, f"{case_name}: native triple read back no final-(test) predictions"
 
     # 0. Runtime projection parity: the native dir and live RunResult expose the
@@ -164,21 +136,17 @@ def test_native_results_triple_round_trips_and_agrees_cross_engine(case_name: st
     )
 
     # 2. Cross-engine agreement through the read path: disk triple vs legacy oracle.
-    assert set(read_map) == set(legacy_map), (
+    assert set(read_map) == set(historical_map), (
         f"{case_name}: read-back vs legacy final-(test) sample ids diverge "
-        f"(|read|={len(read_map)} |legacy|={len(legacy_map)})"
+        f"(|read|={len(read_map)} |legacy|={len(historical_map)})"
     )
-    cross_delta = _max_delta(read_map, legacy_map)
+    cross_delta = _max_delta(read_map, historical_map)
     assert cross_delta <= _CROSS_IMPL_YPRED_TOL, (
         f"{case_name}: persisted dag-ml triple vs legacy final-(test) y_pred; "
         f"max |Δ| = {cross_delta:.3e} > band cross_impl_ypred {_CROSS_IMPL_YPRED_TOL:.3e}"
     )
-    score_delta = abs(dagml.best_score - legacy.best_score)
+    score_delta = abs(dagml.best_score - _HISTORICAL_BEST_SCORE[case_name])
     assert score_delta <= _CROSS_IMPL_SCORE_TOL, (
         f"{case_name}: selected best_score cross-engine Δ = {score_delta:.3e} > "
         f"band cross_impl_score {_CROSS_IMPL_SCORE_TOL:.3e}"
     )
-
-    # 3. Legacy workspace inspectable via the runtime V1 read surface.
-    assert legacy_map, f"{case_name}: legacy workspace exposed no final-(test) predictions to inspect"
-    assert not math.isnan(legacy.best_score), f"{case_name}: legacy workspace exposed no finite best_score"
