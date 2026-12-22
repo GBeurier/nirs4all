@@ -1,4 +1,4 @@
-"""Check that the test suite selectors partition the active pytest collection."""
+"""Check that responsibility and historical selectors partition the pytest collection."""
 
 import json
 import os
@@ -47,7 +47,15 @@ def main() -> int:
         full = collect("tests/", manifest)
         selected: Counter[str] = Counter()
         for suite in sorted(Path("tests/suites").glob("*.txt")):
-            selected.update(collect(f"@{suite}", manifest))
+            nodes = collect(f"@{suite}", manifest)
+            if suite.name == "historical-reference.txt":
+                # Keep the frozen allocation explicit: a new candidate test must not
+                # enter the historical lane through a broad file or class selector.
+                declared = Counter(suite.read_text(encoding="utf-8").splitlines())
+                if not declared or nodes != declared or any(count != 1 for count in declared.values()):
+                    print(f"{suite}: expected each historical node to be explicitly listed exactly once", file=sys.stderr)
+                    return 1
+            selected.update(nodes)
 
     missing = full.keys() - selected.keys()
     unexpected = selected.keys() - full.keys()

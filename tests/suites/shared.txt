@@ -872,9 +872,6 @@ tests/unit/pipeline/storage/test_fold_local_workspace.py
 tests/unit/pipeline/storage/test_multioutput_array_shapes.py
 tests/unit/pipeline/storage/test_typed_classification_arrays.py
 tests/unit/pipeline/storage/test_workspace_readonly.py
-tests/unit/pipeline/storage/test_workspace_store.py::TestDeleteCascade
-tests/unit/pipeline/storage/test_workspace_store.py::TestExportChainN4a
-tests/unit/pipeline/storage/test_workspace_store.py::TestTopPredictions
 tests/unit/pipeline/test_dagml_feature_channels.py
 tests/unit/pipeline/test_dagml_full_train.py
 tests/unit/pipeline/test_dagml_group_split.py

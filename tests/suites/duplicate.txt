@@ -1,7 +1,6 @@
 tests/integration/api/test_module_api.py::TestResultClasses
 tests/integration/api/test_predict_explain_retrain_happy_path.py
 tests/integration/parity/test_native_single_model_bundle_export.py
-tests/integration/parity/test_parity_smoke.py::test_pipeline_runs_end_to_end
 tests/integration/pipeline/test_exclude_migration.py::TestExcludeSyntaxComparison::test_new_exclude_syntax_multiple
 tests/integration/pipeline/test_exclude_migration.py::TestExcludeSyntaxComparison::test_new_exclude_syntax_single
 tests/unit/controllers/data/test_branch_separation.py::TestMultiplyBranchContexts
