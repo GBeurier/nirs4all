@@ -115,6 +115,14 @@ model_spec_from_task <- function(params) {
     stop("R model specification fingerprint mismatch")
   unserialize(spec_bytes)
 }
+# A JSON array of scalars was an R vector (per-class or per-feature weights).
+restore_vectors <- function(value) {
+  if (!is.list(value)) return(value)
+  if (is.null(names(value)) && length(value) &&
+      all(vapply(value, function(item) is.atomic(item) && length(item) == 1L, logical(1))))
+    return(unlist(value))
+  lapply(value, restore_vectors)
+}
 learner_from_task <- function(task) {
   params <- task$node_plan$params
   kind <- params$learner
@@ -145,11 +153,11 @@ learner_from_task <- function(task) {
     ranger = do.call(nirs4all_ranger, c(
       list(num.trees = as.integer(params$num_trees),
            seed = if (is.null(params$seed)) 1L else as.integer(params$seed)),
-      if (is.null(params$extra)) list() else params$extra)),
+      if (is.null(params$extra)) list() else restore_vectors(params$extra))),
     ranger_classifier = do.call(nirs4all_ranger_classifier, c(
       list(num.trees = as.integer(params$num_trees),
            seed = if (is.null(params$seed)) 1L else as.integer(params$seed)),
-      if (is.null(params$extra)) list() else params$extra)),
+      if (is.null(params$extra)) list() else restore_vectors(params$extra))),
     glmnet = nirs4all_glmnet(lambda = as.numeric(params$lambda),
                             alpha = if (is.null(params$alpha)) 1 else as.numeric(params$alpha),
                             standardize = if (is.null(params$standardize)) TRUE else params$standardize),

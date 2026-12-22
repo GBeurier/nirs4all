@@ -107,8 +107,9 @@
   request
 }
 
-# Dataset forms. Plain list/matrix: row-scoped positional execution IDs (the
-# owner marks them positional; row names are not identity). Formats-backed:
+# Dataset forms. Plain list/matrix: the declared `sample_ids`, `axis`, `metadata`
+# and `provenance` members are forwarded; without `sample_ids` the owner assigns
+# row-scoped positional execution IDs (row names are not identity). Formats-backed:
 # declared sample IDs and axis facts at full precision, plus metadata/provenance.
 # Record-backed: the complete IO record, projected by the owner or refused by
 # name (classification refuses it until Core carries IO class labels). Nothing
@@ -130,18 +131,20 @@
     X = lapply(seq_len(nrow(data$X)), function(i) as.list(as.numeric(data$X[i, ]))),
     y = if (classification) as.list(as.integer(data$y) - 1L) else
       as.list(as.numeric(data$y)))
-  if (inherits(dataset, "nirs4all_dataset") && !is.null(dataset$sample_ids)) {
-    payload$sample_ids <- as.list(dataset$sample_ids)
+  if (!is.null(data$sample_ids)) payload$sample_ids <- as.list(data$sample_ids)
+  formats <- inherits(dataset, "nirs4all_dataset")
+  if (formats && !is.null(data$sample_ids))
     payload$axis <- list(kind = dataset$axis_kind, unit = dataset$axis_unit,
                          signal_type = dataset$signal_type,
                          wavelengths = as.list(as.numeric(dataset$wavelengths)))
-    # Optional dense `metadata`/`provenance` (PUBLIC_API "Dense row metadata and
-    # provenance"): one opaque JSON object or list per row, in X/sample_ids
-    # order, passed unchanged. They are not groups and not identity facts; the
-    # owner refuses a length that differs from X.
+  if (!formats && !is.null(dataset[["axis"]])) payload$axis <- dataset[["axis"]]
+  # Optional dense `metadata`/`provenance` (PUBLIC_API "Dense row metadata and
+  # provenance"): one opaque JSON object or list per row, in X/sample_ids
+  # order, passed unchanged. They are not groups and not identity facts; the
+  # owner refuses a length that differs from X.
+  if (!formats || !is.null(data$sample_ids))
     for (field in c("metadata", "provenance"))
       if (!is.null(dataset[[field]])) payload[[field]] <- dataset[[field]]
-  }
   list(payload = payload, core_cli = NULL, class_values = data$class_values)
 }
 
@@ -192,7 +195,7 @@
     stop(.nirs4all_portable_owner_condition(paste0(operation, " refused (", status,
       "): ", detail), operation, detail, "nirs4all_portable_owner_refusal"))
   }
-  jsonlite::fromJSON(output, simplifyVector = FALSE, bigint_as_char = TRUE)
+  .nirs4all_read_owner_json(output)
 }
 
 # Projection only: field renaming, vector typing and, for classification, the
@@ -283,7 +286,9 @@
     .nirs4all_check_split_position(splitter, owner)
   }
   request$dataset <- marshalled$payload
-  .nirs4all_portable_project(.nirs4all_portable_owner_call(
-    "portable-pipeline-run", request, core_cli, methods_library),
-    profile, marshalled$class_values)
+  response <- .nirs4all_portable_owner_call("portable-pipeline-run", request, core_cli,
+                                            methods_library)
+  result <- .nirs4all_portable_project(response, profile, marshalled$class_values)
+  attr(result, "native_json") <- attr(response, "native_json", exact = TRUE)
+  result
 }

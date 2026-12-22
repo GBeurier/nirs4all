@@ -1,5 +1,24 @@
 # nirs4all 0.12.0
 
+- `nirs4all_run_portable_pipeline()` uses the `sample_ids` of a plain-list
+  dataset (it ignored them and reported positional identities) and forwards
+  `axis`, `metadata` and `provenance`. It refuses what it used to misread:
+  unknown fields, a factor target of a regression recipe (its level codes were
+  fitted), ragged or null cells (recycled), two target columns, and names of
+  `X` or `y` that contradict the declared rows.
+- `nirs4all_export_pipeline()` writes every number exactly. JSON recipes were
+  rounded to 4 decimals and YAML recipes to 7 digits, so a small penalty could
+  be exported as 0. Export affected recipes again.
+- Sample IDs may be strings, factors or integers on every native prediction,
+  calibration and workspace route. An integer of 2^53 or more, which R rounds,
+  is refused and must be given as a string. Names of `X`, or of the targets
+  given to `nirs4all_conformal_metrics()`, `nirs4all_robustness()` and
+  `nirs4all_fit_role_recipe()`, that name other rows are refused.
+- New `nirs4all_native_json()` returns the exact JSON that Core or DAG-ML wrote
+  for a result. Integers above 2^53 in archive inventories, datasets and result
+  views are kept as text instead of being rounded.
+- Vector arguments of `nirs4all_ranger()` and `nirs4all_ranger_classifier()`,
+  such as `split.select.weights`, work in DAG campaigns.
 - The native CLI now targets Core 0.11. Use `append_prediction` and
   `read_prediction` for standalone regression predictions, including
   host-declared split-conformal intervals. Native workflow and archive

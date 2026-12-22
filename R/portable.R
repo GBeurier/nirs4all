@@ -436,15 +436,17 @@ nirs4all_export_pipeline <- function(pipeline, format = c("json", "yaml"),
       params = list(n_components = spec$n_components)))
   }
   definition <- list(name = name, pipeline = steps)
+  # The writers default to 4 decimals (jsonlite) and 7 digits (yaml), which
+  # would change the parameters of the exported recipe.
   serialized <- if (identical(format, "json")) {
-    if (length(pipeline$augmentations))
-      as.character(jsonlite::toJSON(definition, auto_unbox = TRUE,
-                                    pretty = TRUE, digits = 17L))
-    else as.character(jsonlite::toJSON(definition, auto_unbox = TRUE,
-                                       pretty = TRUE))
-  } else if (length(pipeline$augmentations)) {
-    yaml::as.yaml(definition, precision = 17L)
-  } else yaml::as.yaml(definition)
+    as.character(jsonlite::toJSON(definition, auto_unbox = TRUE,
+                                  pretty = TRUE, digits = I(17L)))
+  } else {
+    numbers <- as.numeric(rapply(definition, as.vector, classes = "numeric", how = "unlist"))
+    exact <- vapply(c(7L, 15L, 16L), function(digits)
+      all(signif(numbers, digits) == numbers), logical(1))
+    yaml::as.yaml(definition, precision = c(7L, 15L, 16L, 17L)[match(TRUE, c(exact, TRUE))])
+  }
   if (!is.null(file)) writeLines(serialized, file, useBytes = TRUE)
   if (is.null(file)) serialized else invisible(serialized)
 }
@@ -522,8 +524,10 @@ nirs4all_parse_execution_plan <- function(source, core_cli = NULL) {
     stop("SPXY requires one continuous regression target", call. = FALSE)
   plan$admission <- "source_preflight"
   if (!is.null(core_cli)) {
-    plan$owner <- .nirs4all_portable_owner_call("portable-pipeline-plan",
+    owner <- .nirs4all_portable_owner_call("portable-pipeline-plan",
       .nirs4all_portable_request(source, NULL, plan$profile$name), core_cli)
+    attr(plan, "native_json") <- attr(owner, "native_json", exact = TRUE)
+    plan$owner <- structure(owner, native_json = NULL)
     .nirs4all_check_split_position(plan$splitter, plan$owner)
     plan$admission <- "owner"
   }
@@ -870,27 +874,69 @@ nirs4all_expand_portable_pipelines <- function(source, core_cli = NULL) {
   pipelines
 }
 
+# Matrix of a dense dataset: a numeric matrix, a data frame of numeric columns,
+# one list per row, or flat row-major values with rows and cols.
+nirs4all_portable_dense_matrix <- function(X, rows, cols) {
+  if (is.data.frame(X)) {
+    if (!all(vapply(X, is.numeric, logical(1))))
+      stop("dataset X must contain numeric columns only", call. = FALSE)
+    return(as.matrix(X))
+  }
+  if (is.matrix(X)) return(X)
+  if (is.list(X) && length(X) && all(lengths(X) > 1L | vapply(X, is.list, logical(1)))) {
+    # unlist() drops null cells and rbind() recycles short rows.
+    width <- length(X[[1L]])
+    if (!all(vapply(X, function(row) length(row) == width && (is.numeric(row) ||
+        (is.list(row) && all(vapply(row, function(cell)
+          is.numeric(cell) && length(cell) == 1L, logical(1))))), logical(1))))
+      stop("dataset X rows must hold the same number of numeric values", call. = FALSE)
+    return(do.call(rbind, lapply(X, function(row)
+      as.numeric(unlist(row, use.names = FALSE)))))
+  }
+  if (is.list(X)) {
+    if (!all(vapply(X, function(cell) is.numeric(cell) && length(cell) == 1L, logical(1))))
+      stop("flat X must hold numeric values only", call. = FALSE)
+    X <- unlist(X, use.names = FALSE)
+  }
+  if (!is.numeric(X) || is.null(rows) || is.null(cols) || length(X) != rows * cols)
+    stop("flat X requires matching rows and cols", call. = FALSE)
+  matrix(as.numeric(X), as.integer(rows), as.integer(cols), byrow = TRUE)
+}
+
+# Members of the owner's dense dataset contract.
+.nirs4all_portable_dense_fields <- c("X", "y", "rows", "cols", "n_samples", "n_features",
+                                     "sample_ids", "axis", "metadata", "provenance")
+
 nirs4all_portable_dataset <- function(dataset, classification = FALSE) {
   if (inherits(dataset, "nirs4all_dataset"))
-    dataset <- list(X = dataset$X, y = dataset$y)
-  if (!is.list(dataset) || is.null(dataset$X) || is.null(dataset$y))
+    dataset <- list(X = dataset$X, y = dataset$y, sample_ids = dataset$sample_ids)
+  if (!is.list(dataset) || is.null(dataset[["X"]]) || is.null(dataset[["y"]]))
     stop("dataset must contain X and y", call. = FALSE)
-  X <- dataset$X
-  if (is.list(X) && length(X) && is.list(X[[1L]])) {
-    X <- do.call(rbind, lapply(X, function(row)
-      as.numeric(unlist(row, use.names = FALSE))))
-  } else if (!is.matrix(X)) {
-    rows <- nirs4all_portable_or(dataset$rows, dataset$n_samples)
-    cols <- nirs4all_portable_or(dataset$cols, dataset$n_features)
-    values <- as.numeric(unlist(X, use.names = FALSE))
-    if (is.null(rows) || is.null(cols) || length(values) != rows * cols)
-      stop("flat X requires matching rows and cols", call. = FALSE)
-    X <- matrix(values, as.integer(rows), as.integer(cols), byrow = TRUE)
+  unknown <- setdiff(names(dataset), .nirs4all_portable_dense_fields)
+  if (length(unknown) || anyDuplicated(names(dataset)))
+    stop("unsupported dense dataset field: ",
+         c(unknown, names(dataset)[anyDuplicated(names(dataset))])[1L], call. = FALSE)
+  X <- nirs4all_matrix(nirs4all_portable_dense_matrix(dataset[["X"]],
+    nirs4all_portable_or(dataset[["rows"]], dataset[["n_samples"]]),
+    nirs4all_portable_or(dataset[["cols"]], dataset[["n_features"]])))
+  for (field in c("rows", "n_samples", "cols", "n_features")) {
+    declared <- dataset[[field]]
+    actual <- if (field %in% c("rows", "n_samples")) nrow(X) else ncol(X)
+    if (!is.null(declared) && !isTRUE(declared == actual))
+      stop("dataset ", field, " differs from X", call. = FALSE)
   }
-  X <- nirs4all_matrix(X)
+  sample_ids <- dataset[["sample_ids"]]
+  if (!is.null(sample_ids))
+    sample_ids <- .nirs4all_id_strings(sample_ids, nrow(X), "dataset sample_ids")
+  y <- dataset[["y"]]
+  if (is.data.frame(y) || (is.matrix(y) && !classification)) {
+    if (ncol(y) != 1L) stop("dataset y must hold one target", call. = FALSE)
+    y <- if (is.data.frame(y)) y[[1L]] else stats::setNames(y[, 1L], rownames(y))
+  }
+  .nirs4all_check_row_names(X, sample_ids, "dataset X")
+  .nirs4all_check_row_names(y, if (is.null(sample_ids)) rownames(X) else sample_ids, "dataset y")
   class_values <- NULL
   if (classification) {
-    y <- dataset$y
     if (is.list(y)) y <- unlist(y, use.names = FALSE)
     if (is.numeric(y) && !is.factor(y) && !is.matrix(y) &&
         length(y) == nrow(X) && !anyNA(y) && all(is.finite(y))) {
@@ -905,11 +951,21 @@ nirs4all_portable_dataset <- function(dataset, classification = FALSE) {
            call. = FALSE)
     if (is.null(class_values)) class_values <- levels(y)
   } else {
-    y <- as.numeric(unlist(dataset$y, use.names = FALSE))
+    if (is.list(y)) {
+      # One value or one single-target row per sample; null cells stay visible.
+      y <- lapply(y, function(cell) if (is.list(cell) && length(cell) == 1L) cell[[1L]] else cell)
+      if (!all(vapply(y, function(cell) is.numeric(cell) && length(cell) == 1L, logical(1))))
+        stop("dataset y must hold one numeric target value per row", call. = FALSE)
+      y <- unlist(y, use.names = FALSE)
+    }
+    # as.numeric() on a factor would return its level codes.
+    if (!is.numeric(y))
+      stop("dataset y must be numeric for a regression recipe", call. = FALSE)
+    y <- as.numeric(y)
     if (length(y) != nrow(X) || anyNA(y) || any(!is.finite(y)))
       stop("dataset y must be finite and row-aligned", call. = FALSE)
   }
-  list(X = X, y = y, class_values = class_values)
+  list(X = X, y = y, class_values = class_values, sample_ids = sample_ids)
 }
 
 #' Run a portable Python-style JSON/YAML pipeline on R data
@@ -948,7 +1004,8 @@ nirs4all_portable_dataset <- function(dataset, classification = FALSE) {
 #' independent test estimate; without a splitter the scope is `training`. For
 #' general CV/OOF/refit use [nirs4all_dag_cv_refit_predict()].
 #' @param source Definition accepted by [nirs4all_load_pipeline()].
-#' @param dataset List with `X`, `y` and optional `rows`/`cols`, a
+#' @param dataset List with `X`, `y` and optional `rows`/`cols`, `sample_ids`,
+#'   `axis`, `metadata` and `provenance` (any other field is refused), a
 #'   `nirs4all_dataset` from [nirs4all_from_formats()], or a record-backed
 #'   `nirs4all_dataset()` (single finite source, owner projection; the owner
 #'   refuses it by name for classification until Core carries IO class labels).
@@ -959,6 +1016,9 @@ nirs4all_portable_dataset <- function(dataset, classification = FALSE) {
 #' @return Split indices (zero-based, owner order), per-variant predictions and
 #'   RMSE or accuracy, the selected variant, targets, `evaluation`, and the
 #'   declared `profile`; owner runs add `mode`, `identities` and `owner`.
+#'   `identities$kind` is `"declared"` when the dataset gives `sample_ids`
+#'   (unique strings or integers, one per row) and `"positional"` otherwise.
+#'   [nirs4all_native_json()] returns the exact owner response.
 #'   For a holdout, `splitter` records the design. Its optional
 #'   `distance_prefix_length` counts preceding preprocessing steps.
 #' @export

@@ -70,18 +70,21 @@ nirs4all_native_run <- function(dataset, archive, source_id = "spectra",
 }
 
 #' Predict from a common native archive without fitting
+#'
+#' Rows are predicted in matrix order. Without `sample_ids` they are labelled
+#' `predict:1`, `predict:2` and so on.
 nirs4all_native_predict <- function(object, X, sample_ids = NULL,
     methods_library = Sys.getenv("N4M_LIBRARY_PATH", Sys.getenv("N4M_LIB_PATH")),
     cli = Sys.getenv("NIRS4ALL_CORE_CLI", "nirs4all-core-archive")) {
   archive <- if (inherits(object, "nirs4all_native_workflow")) object$archive else object
   if (missing(cli) && inherits(object, "nirs4all_native_workflow")) cli <- object$cli
   X <- nirs4all_matrix(X)
-  if (is.null(sample_ids)) sample_ids <- paste0("predict:", seq_len(nrow(X)))
+  sample_ids <- .nirs4all_prediction_ids(X, sample_ids)
   .nirs4all_workflow_native_call("workflow-predict", list(
     archive = archive, methods_library = methods_library,
     run_id = paste0("run:r:predict:", basename(tempfile()))),
     list(x = lapply(seq_len(nrow(X)), function(i) as.list(unname(X[i, ]))),
-         sample_ids = as.list(unname(sample_ids))), cli)
+         sample_ids = as.list(sample_ids)), cli)
 }
 
 #' Export a common native workflow

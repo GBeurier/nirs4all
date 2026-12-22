@@ -14,6 +14,7 @@
 #' native-results V2 prediction projection.
 nirs4all_result_view <- function(object) {
   if (inherits(object, "nirs4all_result_view")) return(object)
+  native <- NULL
   if (inherits(object, "nirs4all_native_workflow") || inherits(object, "nirs4all_tuning_result")) {
     cli <- if (is.null(object$cli)) Sys.getenv("NIRS4ALL_CORE_CLI", "nirs4all-core-archive") else object$cli
     native <- .nirs4all_workflow_native_call("training-result-view", list(archive = object$archive), cli = cli)
@@ -50,7 +51,8 @@ nirs4all_result_view <- function(object) {
                  score_set = scores, predictions = rows,
                  validation_level = validation_level,
                  unattested_display_fields = c("dataset", "task_type")),
-            class = "nirs4all_result_view")
+            class = "nirs4all_result_view",
+            native_json = attr(native, "native_json", exact = TRUE))
 }
 
 #' Compare stored native candidate score reports
@@ -99,7 +101,9 @@ nirs4all_open_experiment <- function(directory,
   index_path <- file.path(directory, "experiment.json")
   if (nzchar(Sys.readlink(index_path)) || !file.exists(index_path))
     stop("experiment index must be a regular file", call. = FALSE)
-  index <- jsonlite::fromJSON(index_path, simplifyVector = FALSE)
+  # Integers above 2^53 stay text on both sides of the comparisons below.
+  read <- function(path) jsonlite::fromJSON(path, simplifyVector = FALSE, bigint_as_char = TRUE)
+  index <- read(index_path)
   if (!identical(index$schema, "nirs4all.experiment.v1") ||
       !is.character(index$run_id) || !is.character(index$winner_variant_id) ||
       !setequal(names(index$results),
@@ -115,11 +119,9 @@ nirs4all_open_experiment <- function(directory,
   for (name in names(index$results))
     check_hash(file.path("results", name), index$results[[name]])
   projected <- check_hash("result_view.json", index$result_view_sha256)
-  view <- jsonlite::fromJSON(projected, simplifyVector = FALSE)
-  manifest <- jsonlite::fromJSON(file.path(directory, "results", "manifest.json"),
-                                 simplifyVector = FALSE)
-  scores <- jsonlite::fromJSON(file.path(directory, "results", "score_set.json"),
-                               simplifyVector = FALSE)
+  view <- read(projected)
+  manifest <- read(file.path(directory, "results", "manifest.json"))
+  scores <- read(file.path(directory, "results", "score_set.json"))
   if (!identical(manifest$schema_version, 2L) ||
       !identical(manifest$engine, "dag-ml") ||
       !identical(manifest$score_set_hash,
@@ -158,7 +160,7 @@ nirs4all_open_experiment <- function(directory,
   if (!identical(status, 0L) || !file.exists(native_output))
     stop(paste("native experiment validation failed:",
                paste(readLines(native_log, warn = FALSE), collapse = "\n")), call. = FALSE)
-  native <- jsonlite::fromJSON(native_output, simplifyVector = FALSE)
+  native <- .nirs4all_read_owner_json(native_output)
   if (!identical(view$manifest, native$manifest) ||
       !identical(view$score_set, native$score_set) ||
       !identical(.nirs4all_result_canonical(view$predictions),
@@ -171,7 +173,8 @@ nirs4all_open_experiment <- function(directory,
                  unattested_display_fields = c("dataset", "task_type"),
                  model_archive = if (is.null(archive)) NULL else
                    file.path(directory, "model.n4a")),
-            class = "nirs4all_result_view")
+            class = "nirs4all_result_view",
+            native_json = attr(native, "native_json", exact = TRUE))
 }
 
 #' Read a closed experiment from a live Core workspace

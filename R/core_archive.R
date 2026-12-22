@@ -114,14 +114,15 @@ nirs4all_core_archive <- function(path, core_cli = Sys.which("nirs4all-core-arch
   output <- file.path(directory, "inventory.json")
   .nirs4all_core_run(core_cli, c("inspect", "--archive", path, entry_args,
                                  "--output", output), directory)
-  inventory <- jsonlite::fromJSON(output, simplifyVector = FALSE)
+  inventory <- .nirs4all_read_owner_json(output)
   if (!identical(inventory$schema_version, 1L))
     stop("R native archive replay requires a Core inspection envelope", call. = FALSE)
   .nirs4all_core_native_view(inventory$archive)
   structure(list(path = path, archive = inventory$archive,
                  manifest = inventory$manifest, core_cli = core_cli,
                  entrypoint = entrypoint),
-            class = "nirs4all_core_archive")
+            class = "nirs4all_core_archive",
+            native_json = attr(inventory, "native_json", exact = TRUE))
 }
 
 #' Replay a Core native package from R with native DAG process callbacks
@@ -189,7 +190,7 @@ nirs4all_core_archive_predict <- function(archive, request, data_envelopes,
     "--trusted-controllers", controllers_path, "--adapter", adapter, "--output", output,
     "--outcome-id", outcome_id, "--run-id", run_id,
     "--process-timeout-ms", format(process_timeout_ms, scientific = FALSE)), workdir)
-  outcome <- jsonlite::fromJSON(output, simplifyVector = FALSE)
+  outcome <- .nirs4all_read_owner_json(output)
   outcome$workdir <- workdir
   outcome
 }
@@ -252,7 +253,7 @@ nirs4all_core_archive_predict_methods <- function(archive, request, data_envelop
     "--request", request_path, "--envelopes", envelopes_path, "--methods-inputs", inputs_path,
     "--methods-library", library, "--methods-library-sha256", methods_library_sha256,
     "--output", output, "--outcome-id", outcome_id, "--run-id", run_id), workdir)
-  outcome <- jsonlite::fromJSON(output, simplifyVector = FALSE)
+  outcome <- .nirs4all_read_owner_json(output)
   outcome$workdir <- workdir
   outcome
 }

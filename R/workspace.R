@@ -12,7 +12,9 @@
   if (!identical(receipt$workspace_id, object$workspace_id) ||
       !identical(receipt$revision, object$revision))
     stop("workspace identity or revision changed", call. = FALSE)
-  receipt$result
+  result <- receipt$result
+  if (is.list(result)) attr(result, "native_json") <- attr(receipt, "native_json", exact = TRUE)
+  result
 }
 
 #' Open a validated Core workspace at its current revision
@@ -88,17 +90,18 @@ nirs4all_workspace_session <- function(object, run_id) {
 nirs4all_workspace_predict <- function(session, X, sample_ids) {
   if (!inherits(session, "nirs4all_workspace_session") || isTRUE(session$closed))
     stop("workspace session is closed or invalid", call. = FALSE)
-  if (!is.matrix(X) || !is.numeric(X) || !is.character(sample_ids) ||
-      nrow(X) != length(sample_ids) || anyNA(sample_ids))
-    stop("X must be a numeric matrix with explicit sample IDs", call. = FALSE)
+  X <- nirs4all_matrix(X)
+  if (missing(sample_ids) || is.null(sample_ids))
+    stop("workspace prediction requires explicit sample_ids", call. = FALSE)
+  sample_ids <- .nirs4all_prediction_ids(X, sample_ids)
   methods_library <- Sys.getenv("N4M_LIBRARY_PATH")
   if (!nzchar(methods_library))
     stop("workspace prediction requires N4M_LIBRARY_PATH", call. = FALSE)
   result <- .nirs4all_workspace_read(session$workspace, "predict_matrix",
     list(run_id = session$run_id, x = lapply(seq_len(nrow(X)), function(index)
-      unname(as.list(X[index, ]))), sample_ids = unname(as.list(sample_ids))),
+      unname(as.list(X[index, ]))), sample_ids = as.list(sample_ids)),
     methods_library = methods_library)
-  if (!identical(unlist(result$sample_ids, use.names = FALSE), unname(sample_ids)))
+  if (!identical(unlist(result$sample_ids, use.names = FALSE), sample_ids))
     stop("workspace prediction sample IDs do not match the request", call. = FALSE)
   result
 }

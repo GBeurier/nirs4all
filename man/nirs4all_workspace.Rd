@@ -39,7 +39,7 @@ nirs4all_workspace_close(object)
 \item{limit}{Maximum number of records to return. \code{NULL} returns all remaining records.}
 \item{session}{Open native workspace session.}
 \item{X}{Complete numeric predictor matrix in the retained model's feature order.}
-\item{sample_ids}{Character sample identifiers in matrix row order.}
+\item{sample_ids}{Unique sample identifiers in matrix row order, as strings or integers; an integer of 2^53 or more must be a string.}
 \item{destination}{New output archive or workspace path. Existing paths are refused.}
 \item{archive}{A Core workspace archive with extension \code{.n4w}.}
 }

@@ -59,7 +59,7 @@ nirs4all_pipeline_retrain(object, dataset,
 \item{cli}{Core native CLI executable.}
 \item{object}{A native pipeline returned by run or load.}
 \item{X}{Numeric sample-by-feature matrix.}
-\item{sample_ids}{Sample identities in matrix row order.}
+\item{sample_ids}{Unique sample identities in matrix row order, as strings or integers; an integer of 2^53 or more must be a string. Row names of \code{X} that name other rows are refused.}
 \item{path}{Native JSON envelope file. Export refuses overwrite.}
 }
 \details{The transport is nirs4all.native-pipeline.v1 JSON containing a native Package V2. It is separate from .n4a archive transport. Package fingerprints retain exact native JSON bytes. Numerical fitting and cold prediction execute in native Methods and DAG. Dependent origins and groups require declared leakage-safe folds. This API does not promise arbitrary Python model portability.}

@@ -31,7 +31,7 @@ nirs4all_native_load(directory, cli = Sys.getenv("NIRS4ALL_CORE_CLI", "nirs4all-
   \item{cli}{Core archive executable, or DAG-ML executable for the local workflow. Native objects retain the supplied runtime path.}
   \item{object}{Workflow, tuning result, multimodal predictor or result view returned by the corresponding API.}
   \item{X}{Finite samples-by-features matrix, or a structured dataset on uncertainty routes.}
-  \item{sample_ids}{Ordered unique sample IDs. Structured uncertainty inputs use their own IDs instead.}
+  \item{sample_ids}{Ordered unique sample IDs, as strings or integers; an integer of 2^53 or more must be a string. Row names of \code{X} that name other rows are refused. Without IDs, rows are labelled \code{predict:1}, \code{predict:2} and so on. Structured uncertainty inputs use their own IDs instead.}
   \item{...}{Additional arguments forwarded to the corresponding native operation.}
   \item{directory}{New export directory, or an existing exported directory when loading.}
 }

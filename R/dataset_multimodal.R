@@ -11,7 +11,7 @@
     writeLines(jsonlite::toJSON(value, auto_unbox = TRUE, null = "null", digits = I(17L), force = TRUE), input, useBytes = TRUE)
   } else stop("Dataset must be an IO record or a JSON file", call. = FALSE)
   .nirs4all_core_run(core_cli, c(command, "--input", input, "--output", output), directory)
-  jsonlite::fromJSON(output, simplifyVector = FALSE)
+  .nirs4all_read_owner_json(output)
 }
 
 #' Construct a public raw dataset through native IO
@@ -20,11 +20,16 @@ nirs4all_dataset <- function(value, core_cli = Sys.which("nirs4all-core-archive"
   if (missing(core_cli) && inherits(value, "nirs4all_dataset")) core_cli <- value$core_cli
   core_cli <- .nirs4all_native_cli(core_cli)
   record <- .nirs4all_dataset_native(value, "dataset-normalize", core_cli)
-  structure(list(record = record, core_cli = normalizePath(core_cli, mustWork = TRUE)), class = "nirs4all_dataset")
+  # The record is an editable R list, so its source text stays on the object.
+  native_json <- attr(record, "native_json", exact = TRUE)
+  attr(record, "native_json") <- NULL
+  structure(list(record = record, core_cli = normalizePath(core_cli, mustWork = TRUE)),
+            class = "nirs4all_dataset", native_json = native_json)
 }
 
 .nirs4all_mm_schemas <- function(current, saved, core_cli) {
-  .nirs4all_dataset_native(list(current = current, saved = saved), "dataset-compatible-schemas", core_cli)
+  structure(.nirs4all_dataset_native(list(current = current, saved = saved),
+                                     "dataset-compatible-schemas", core_cli), native_json = NULL)
 }
 .nirs4all_mm_blocks <- function(raw) {
   lapply(raw$sources, function(source) {

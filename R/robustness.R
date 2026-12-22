@@ -7,7 +7,7 @@ nirs4all_robustness <- function(model, X, y, sample_ids = NULL, scenarios = NULL
     list(id = "observed", kind = "observed", severity = 0, seed = 0L),
     list(id = "gaussian", kind = "spectral_noise", severity = 0.01, seed = 1L))
   record <- .nirs4all_uncertainty_input(X, sample_ids, source_id, cli)
-  record$truth <- .nirs4all_uncertainty_rows(y)
+  record$truth <- .nirs4all_uncertainty_rows(y, unlist(record$sample_ids), "y")
   record$scenarios <- scenarios
   .nirs4all_workflow_native_call("robustness", list(
     archive = normalizePath(archive, mustWork = TRUE),

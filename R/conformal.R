@@ -20,8 +20,12 @@ nirs4all_calibrate <- function(model, data, coverages = c(0.9),
             native_json = attr(result, "native_json"))
 }
 
-.nirs4all_uncertainty_rows <- function(X) {
+.nirs4all_uncertainty_rows <- function(X, ids = NULL, what = "X") {
+  .nirs4all_check_row_names(X, ids, what)
+  if (is.list(X) && !is.data.frame(X) && all(lengths(X) == 1L)) X <- unlist(X)
   X <- as.matrix(X)
+  if (!is.numeric(X) || !nrow(X) || any(!is.finite(X)))
+    stop(what, " must hold finite numeric values", call. = FALSE)
   lapply(seq_len(nrow(X)), function(i) as.list(unname(X[i, ])))
 }
 
@@ -37,7 +41,8 @@ nirs4all_calibrate <- function(model, data, coverages = c(0.9),
   } else {
     if (is.null(sample_ids)) stop("positional uncertainty requires sample_ids", call. = FALSE)
     if (!is.null(source_id)) stop("source_id requires a structured Dataset", call. = FALSE)
-    list(x = .nirs4all_uncertainty_rows(X), sample_ids = as.list(unname(as.character(sample_ids))))
+    ids <- .nirs4all_id_strings(sample_ids, NROW(X))
+    list(x = .nirs4all_uncertainty_rows(X, ids), sample_ids = as.list(ids))
   }
 }
 
@@ -60,10 +65,11 @@ nirs4all_conformal_metrics <- function(model, prediction, y, sample_ids,
   prediction_json <- attr(prediction, "native_json")
   if (is.null(calibration_json) || is.null(prediction_json))
     stop("metrics requires untouched native calibration and prediction JSON", call. = FALSE)
+  ids <- .nirs4all_id_strings(sample_ids, NROW(y))
   .nirs4all_workflow_native_call("conformal-metrics", list(),
     record = list(calibration_json = calibration_json, prediction_json = prediction_json,
-                  truth = list(sample_ids = as.list(unname(as.character(sample_ids))),
-                               values = .nirs4all_uncertainty_rows(y))), cli = cli)
+                  truth = list(sample_ids = as.list(ids),
+                               values = .nirs4all_uncertainty_rows(y, ids, "y"))), cli = cli)
 }
 
 nirs4all_export_calibrated <- function(model, path) {

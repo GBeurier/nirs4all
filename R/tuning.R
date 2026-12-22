@@ -21,7 +21,7 @@ nirs4all_generate <- function(choices, strategy = "cartesian", constraints = lis
   if (is.null(reply$seed_decimals) || length(reply$seed_decimals) != length(reply$variants))
     stop("native generator requires exact decimal seed transport", call. = FALSE)
   for (i in seq_along(reply$variants)) reply$variants[[i]]$seed <- reply$seed_decimals[[i]]
-  reply$variants
+  structure(reply$variants, native_json = attr(reply, "native_json", exact = TRUE))
 }
 
 nirs4all_tune <- function(data, trials = 8L, seed = 91L, sampler = "random", metric = "rmse",

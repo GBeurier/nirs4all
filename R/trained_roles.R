@@ -58,6 +58,8 @@ nirs4all_fit_role_recipe <- function(recipe, X, y, sample_ids = NULL, row_inputs
   aligned <- nirs4all_role_row_inputs(row_inputs, ids)
   X <- nirs4all_matrix(X, allow_missing = TRUE)
   n <- nrow(X)
+  .nirs4all_check_row_names(X, ids, "X")
+  .nirs4all_check_row_names(y, ids, "y")
   if (is.null(ids)) ids <- paste0("row:", seq_len(n))
   terminal <- .nirs4all_method_manifest(steps[[length(steps)]]$method_id)
   roles <- unlist(terminal$roles)

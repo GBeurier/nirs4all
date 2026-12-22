@@ -33,7 +33,7 @@ nirs4all_robustness(model, X, y, sample_ids = NULL, scenarios = NULL, methods_li
   \item{methods_library}{Path to the installed native libn4m shared library.}
   \item{cli}{Core archive executable, or DAG-ML executable for the local workflow. Native objects retain the supplied runtime path.}
   \item{X}{Finite samples-by-features matrix, or a structured dataset on uncertainty routes.}
-  \item{sample_ids}{Ordered unique sample IDs. Structured uncertainty inputs use their own IDs instead.}
+  \item{sample_ids}{Ordered unique sample IDs, as strings or integers; an integer of 2^53 or more must be a string. Names of \code{X} or \code{y} that name other rows are refused. Structured uncertainty inputs use their own IDs instead.}
   \item{prediction}{Untouched result from native calibrated prediction.}
   \item{y}{Numeric target values aligned to the feature rows or explicit sample IDs.}
   \item{path}{New output file, or an existing native archive when loading or replaying.}

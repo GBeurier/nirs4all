@@ -63,6 +63,8 @@ nirs4all_run_procedure_charts <- function(X, sample_ids, operation = NULL, axis 
     cli = Sys.getenv("NIRS4ALL_CORE_CLI", "nirs4all-core-archive")) {
   if (!is.matrix(X) || !is.numeric(X) || nrow(X) != length(sample_ids))
     stop("Expected a numeric matrix and one sample ID per row")
+  sample_ids <- .nirs4all_id_strings(sample_ids, nrow(X))
+  .nirs4all_check_row_names(X, sample_ids, "X")
   if (!is.null(operation) && (!is.null(recipe) || !is.null(training_envelope) || length(bindings)))
     stop("An operation and chart recipe are mutually exclusive")
   if (!all(names(.nirs4all_role_map(bindings, "Chart bindings")) %in%
@@ -100,7 +102,7 @@ nirs4all_pipeline_predict <- function(object, X, sample_ids = NULL,
   if (is.null(methods_library)) methods_library <- .nirs4all_pipeline_runtime(object)
   stopifnot(inherits(object, "nirs4all_native_pipeline"))
   X <- nirs4all_matrix(X)
-  if (is.null(sample_ids)) sample_ids <- paste0("predict:", seq_len(nrow(X)))
+  sample_ids <- .nirs4all_prediction_ids(X, sample_ids)
   payload <- paste0('{"model":', object$native_json, ',"x":',
     jsonlite::toJSON(X, digits = I(17L)), ',"sample_ids":',
     jsonlite::toJSON(as.list(sample_ids), auto_unbox = TRUE), '}')
