@@ -350,99 +350,107 @@ class TestArtifactLoaderIntegration:
         assert obj1 is obj2
 
 class TestMultiplePipelinesArtifactFlow:
-    """Tests for artifact handling across multiple pipelines."""
+    """Tests for isolation across two retained public workspace runs."""
 
     @pytest.fixture
     def workspace_path(self, tmp_path):
-        """Create temporary workspace."""
+        from nirs4all_core import native_workspace
+
         workspace = tmp_path / "workspace"
-        workspace.mkdir(parents=True)
+        native_workspace(workspace, "create", project_id="artifact-flow")
         return workspace
 
     @pytest.fixture
-    def runner(self, workspace_path):
-        """Create pipeline runner."""
-        return PipelineRunner(
-            workspace_path=workspace_path,
-            save_artifacts=True,
-            verbose=0,
-            enable_tab_reports=False,
-            show_spinner=False
-        )
-
-    @pytest.fixture
     def dataset(self):
-        """Create test dataset."""
         return create_test_dataset()
 
-    def test_multiple_pipelines_create_separate_records(
-        self, runner, dataset, workspace_path
-    ):
-        """Verify multiple pipeline runs create separate records in store."""
-        pipeline1 = [
+    @staticmethod
+    def _run_pipeline(alpha, dataset, workspace_path):
+        import nirs4all
+
+        pipeline = [
             ShuffleSplit(n_splits=2, test_size=0.2, random_state=42),
-            {"model": Ridge(alpha=1.0)},
+            {"model": Ridge(alpha=alpha)},
         ]
-        pipeline2 = [
-            ShuffleSplit(n_splits=2, test_size=0.2, random_state=42),
-            {"model": Ridge(alpha=2.0)},  # Different alpha
-        ]
-
-        # Run both pipelines
-        predictions1, _ = runner.run(PipelineConfigs(pipeline1), dataset)
-        predictions2, _ = runner.run(PipelineConfigs(pipeline2), dataset)
-
-        # Both should produce predictions
-        assert predictions1 is not None
-        assert predictions2 is not None
-        assert len(predictions1) > 0
-        assert len(predictions2) > 0
-
-    def test_predictions_from_different_pipelines_load_correctly(
-        self, runner, dataset, workspace_path
-    ):
-        """Verify predictions from different pipelines load their correct artifacts."""
-        pipeline1 = [
-            ShuffleSplit(n_splits=2, test_size=0.2, random_state=42),
-            {"model": Ridge(alpha=0.1)},
-        ]
-        pipeline2 = [
-            ShuffleSplit(n_splits=2, test_size=0.2, random_state=42),
-            {"model": Ridge(alpha=10.0)},  # Very different alpha
-        ]
-
-        # Train both
-        predictions1, _ = runner.run(PipelineConfigs(pipeline1), dataset)
-        predictions2, _ = runner.run(PipelineConfigs(pipeline2), dataset)
-
-        # Get test predictions from each
-        test_preds1 = predictions1.filter_predictions(partition="test")
-        test_preds2 = predictions2.filter_predictions(partition="test")
-
-        assert len(test_preds1) > 0, "first training run should produce test predictions"
-        assert len(test_preds2) > 0, "second training run should produce test predictions"
-
-        # Predict from first pipeline
-        y_pred1, _ = runner.predict(
-            prediction_obj=test_preds1[0],
-            dataset=dataset,
-            dataset_name="test_artifact_flow"
+        return nirs4all.run(
+            pipeline, dataset, engine="dag-ml", workspace_path=workspace_path,
+            save_artifacts=True, save_charts=False, verbose=0,
         )
 
-        # Predict from second pipeline
-        y_pred2, _ = runner.predict(
-            prediction_obj=test_preds2[0],
-            dataset=dataset,
-            dataset_name="test_artifact_flow"
-        )
+    def test_multiple_pipelines_create_separate_records(self, dataset, workspace_path):
+        """Both fits create distinct retained experiments in one catalog."""
+        from nirs4all_core import open_workspace
 
-        # Both should produce predictions
-        assert y_pred1 is not None
-        assert y_pred2 is not None
+        run_ids = []
+        for alpha in (1.0, 2.0):
+            with self._run_pipeline(alpha, dataset, workspace_path) as result:
+                assert result.num_predictions > 0
+                run_ids.append(result.best["chain_id"])
+        assert len(set(run_ids)) == 2
 
-        # Predictions should be different due to different alpha values
-        # (This is a weak test but validates isolation)
-        assert len(y_pred1) == len(y_pred2)
+        with open_workspace(workspace_path) as workspace:
+            entries = {entry["run_id"]: entry for entry in workspace.runs()}
+            assert entries.keys() == set(run_ids)
+            assert all(entry["model_retained"] for entry in entries.values())
+            assert len({entry["sha256"] for entry in entries.values()}) == 2
+            assert len({entry["members"]["host_state"]["sha256"] for entry in entries.values()}) == 2
+            for run_id in run_ids:
+                (holdout,) = [
+                    row for row in workspace.query_predictions(run_id)
+                    if row["partition"] == "test" and row["fold_id"] == "final"
+                ]
+                assert len(holdout["sample_ids"]) == len(set(holdout["sample_ids"])) == 20
+                assert holdout["sample_indices"] == list(range(80, 100))
+        assert not (workspace_path / "store.sqlite").exists()
+
+    def test_predictions_from_different_pipelines_load_correctly(self, dataset, workspace_path, monkeypatch):
+        """Each closed run replays its own REFIT on all 100 supplied observations."""
+        from nirs4all_core import native_workspace
+
+        import nirs4all
+
+        x_train = dataset.x({"partition": "train"}, layout="2d")
+        y_train = np.asarray(dataset.y({"partition": "train"})).ravel()
+        x_full = dataset.x({}, layout="2d")
+        order = np.r_[np.arange(80, 100), np.arange(79, -1, -1)]
+        x_replay = x_full[order]
+        ids = [f"replay.{i}" for i in order]
+        expected = []
+        selections = []
+        for alpha in (0.1, 10.0):
+            expected.append(Ridge(alpha=alpha).fit(x_train, y_train).predict(x_replay))
+            with self._run_pipeline(alpha, dataset, workspace_path) as result:
+                assert result.predictions.filter_predictions(partition="test", fold_id="final")
+                selections.append(result.best)
+        assert np.max(np.abs(expected[0] - expected[1])) > .01
+        before = native_workspace(workspace_path, "list", read_only=True)
+
+        def forbid_fit(*args, **kwargs):
+            pytest.fail("Cold artifact replay attempted to fit Ridge")
+
+        monkeypatch.setattr(Ridge, "fit", forbid_fit)
+        for selection, points in zip(selections, expected, strict=True):
+            actual = nirs4all.predict(selection, x_replay, sample_ids=ids, trust_host_state=True)
+            assert actual.sample_ids == ids
+            assert np.asarray(actual.y_pred).size == 100
+            np.testing.assert_allclose(np.ravel(actual.y_pred), points, rtol=2e-6, atol=2e-6)
+
+        with monkeypatch.context() as scoped:
+            scoped.setattr("joblib.load", lambda *args, **kwargs: pytest.fail("Mismatched run selection was hydrated"))
+            first, second = selections
+            swapped_chain = {**first, "chain_id": second["chain_id"]}
+            with pytest.raises(ValueError, match="no retained workspace REFIT"):
+                nirs4all.predict(swapped_chain, x_replay, sample_ids=ids, trust_host_state=True)
+            metadata = first["result_metadata"]
+            swapped_digest = {**first, "result_metadata": {
+                **metadata, "workspace_run": {
+                    **metadata["workspace_run"], "sha256": second["result_metadata"]["workspace_run"]["sha256"],
+                },
+            }}
+            with pytest.raises(ValueError, match="does not identify"):
+                nirs4all.predict(swapped_digest, x_replay, sample_ids=ids, trust_host_state=True)
+        assert native_workspace(workspace_path, "list", read_only=True) == before
+
 
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])
