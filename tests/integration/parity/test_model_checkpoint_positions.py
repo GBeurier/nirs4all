@@ -1,5 +1,8 @@
 """Public oracles for ordered model checkpoints around pipeline stages."""
 
+import json
+from pathlib import Path
+
 import numpy as np
 import pytest
 from n4m import roles
@@ -11,9 +14,12 @@ from sklearn.preprocessing import MinMaxScaler, StandardScaler
 
 import nirs4all
 from nirs4all.data.dataset import SpectroDataset
-from tests import _legacy_oracle
 
 from ._dagml_cli import dagml_cli_path
+
+
+# Measured SDK 1.10.0 final rows retain their historical branch order.
+_CHECKPOINT_REFERENCES = json.loads(Path(__file__).with_name("model_checkpoint_reference.json").read_text(encoding="utf-8"))
 
 
 def _dataset(*, outlier: bool = False) -> tuple[SpectroDataset, np.ndarray, np.ndarray]:
@@ -78,25 +84,23 @@ def _transport(mechanism: str, monkeypatch: pytest.MonkeyPatch) -> None:
 def test_two_model_checkpoints_preserve_final_predictions_and_archive(tmp_path, monkeypatch, mechanism: str, stage: str) -> None:
     """Both model identities survive; each final prediction agrees with legacy."""
     _transport(mechanism, monkeypatch)
-    legacy_data, x_test, _ = _dataset()
-    legacy = _legacy_oracle.run(_pipeline(stage), legacy_data, engine="legacy", allow_fallback=False,
-                          workspace_path=tmp_path / "legacy", save_artifacts=False, save_charts=False, verbose=0)
-    native_data, _, _ = _dataset()
+    historical = _CHECKPOINT_REFERENCES[stage]
+    native_data, x_test, _ = _dataset()
     native = nirs4all.run(_pipeline(stage), native_data, engine="dag-ml", allow_fallback=False,
                          workspace_path=tmp_path / "native", save_artifacts=True, save_charts=False, verbose=0)
     try:
         assert native.execution_engine == "dag-ml"
-        assert native.get_models() == legacy.get_models() == ["PLSRegression", "Ridge"]
+        assert native.get_models() == historical["models"] == ["PLSRegression", "Ridge"]
         assert len(native.runs) == 2
         native_rows = native.predictions.filter_predictions()
-        legacy_rows = legacy.predictions.filter_predictions()
-        assert len(native_rows) == len(legacy_rows) == 28
+        legacy_rows = historical["rows"]
+        assert len(native_rows) == historical["row_count"] == 28
         for model in ("PLSRegression", "Ridge"):
             native_final = next(row for row in native_rows if row["model_name"] == model
                                 and row["partition"] == "test" and row["fold_id"] == "final")
             legacy_final = next(row for row in legacy_rows if row["model_name"] == model
                                 and row["partition"] == "test" and row["fold_id"] == "final")
-            assert native_final["id"] != legacy_final["id"]
+            assert native_final["id"] != historical["ids"][mechanism][list(historical["models"]).index(model)]
             assert native_final["test_score"] == pytest.approx(legacy_final["test_score"], abs=1e-5)
             np.testing.assert_allclose(np.asarray(native_final["y_pred"]).ravel(),
                                        np.asarray(legacy_final["y_pred"]).ravel(), atol=1e-5)
@@ -108,7 +112,6 @@ def test_two_model_checkpoints_preserve_final_predictions_and_archive(tmp_path, 
         np.testing.assert_allclose(replay, np.asarray(selected_final["y_pred"]).ravel(), atol=1e-4)
     finally:
         native.close()
-        legacy.close()
 
 
 @pytest.mark.parity
@@ -116,19 +119,17 @@ def test_two_model_checkpoints_preserve_final_predictions_and_archive(tmp_path, 
 def test_exclusion_between_model_checkpoints_preserves_original_folds_and_refits(tmp_path, monkeypatch, mechanism: str) -> None:
     """The first model uses all rows; the second retains its original fold sides after exclusion."""
     _transport(mechanism, monkeypatch)
-    legacy_data, x_test, _ = _dataset(outlier=True)
-    legacy = _legacy_oracle.run(_pipeline("exclude"), legacy_data, engine="legacy", allow_fallback=False,
-                          workspace_path=tmp_path / "legacy", save_artifacts=False, save_charts=False, verbose=0)
-    native_data, _, _ = _dataset(outlier=True)
+    historical = _CHECKPOINT_REFERENCES["exclude"]
+    native_data, x_test, _ = _dataset(outlier=True)
     native = nirs4all.run(_pipeline("exclude"), native_data, engine="dag-ml", allow_fallback=False,
                          workspace_path=tmp_path / "native", save_artifacts=True, save_charts=False, verbose=0)
     try:
         assert native.execution_engine == "dag-ml"
-        assert native.get_models() == legacy.get_models() == ["PLSRegression", "Ridge"]
+        assert native.get_models() == historical["models"] == ["PLSRegression", "Ridge"]
         assert len(native.runs) == 2
         native_rows = native.predictions.filter_predictions()
-        legacy_rows = legacy.predictions.filter_predictions()
-        assert len(native_rows) == len(legacy_rows) == 28
+        legacy_rows = historical["rows"]
+        assert len(native_rows) == historical["row_count"] == 28
         for model in ("PLSRegression", "Ridge"):
             native_final = next(row for row in native_rows if row["model_name"] == model
                                 and row["partition"] == "test" and row["fold_id"] == "final")
@@ -146,7 +147,6 @@ def test_exclusion_between_model_checkpoints_preserves_original_folds_and_refits
                                    np.asarray(selected_final["y_pred"]).ravel(), atol=1e-4)
     finally:
         native.close()
-        legacy.close()
 
 
 @pytest.mark.parity
@@ -236,23 +236,21 @@ def test_prior_checkpoint_keeps_the_named_single_branch_separate(tmp_path, monke
 def test_model_checkpoint_before_duplication_branch_replays_selected_native_producer(tmp_path, monkeypatch, mechanism: str) -> None:
     """One DAG retains a pre-branch model and both branch models through REFIT and archive."""
     _transport(mechanism, monkeypatch)
-    legacy_data, x_test, _ = _dataset()
-    legacy = _legacy_oracle.run(_pipeline("branch"), legacy_data, engine="legacy", allow_fallback=False,
-                          workspace_path=tmp_path / "legacy", save_artifacts=False, save_charts=False, verbose=0)
-    native_data, _, _ = _dataset()
+    historical = _CHECKPOINT_REFERENCES["branch"]
+    native_data, x_test, _ = _dataset()
     native = nirs4all.run(_pipeline("branch"), native_data, engine="dag-ml", allow_fallback=False,
                          workspace_path=tmp_path / "native", save_artifacts=True, save_charts=False, verbose=0)
     try:
         assert native.execution_engine == "dag-ml"
-        assert native.get_models() == legacy.get_models() == ["PLSRegression", "Ridge"]
+        assert native.get_models() == historical["models"] == ["PLSRegression", "Ridge"]
         assert native.per_dataset["checkpoint_positions"]["checkpoint_producers"] == [
             "model:checkpoint_before_branch", "branch:0.node:1", "branch:1.node:1",
         ]
         native_rows = native.predictions.filter_predictions()
-        legacy_rows = legacy.predictions.filter_predictions()
+        legacy_rows = historical["rows"]
         # Legacy redundantly emits the pre-branch REFIT model once per branch;
         # DAG keeps one attested producer/artifact for the same model.
-        assert len(native_rows) == 42 and len(legacy_rows) == 44
+        assert len(native_rows) == 42 and historical["row_count"] == 44
         for model, branch in (("PLSRegression", None), ("Ridge", 0), ("Ridge", 1)):
             native_final = next(row for row in native_rows if row["model_name"] == model
                                 and row["branch_id"] == branch and row["partition"] == "test"
@@ -274,7 +272,6 @@ def test_model_checkpoint_before_duplication_branch_replays_selected_native_prod
         np.testing.assert_allclose(replay, np.asarray(selected_final["y_pred"]).ravel(), atol=1e-4)
     finally:
         native.close()
-        legacy.close()
 
 
 @pytest.mark.parity
@@ -282,21 +279,19 @@ def test_model_checkpoint_before_duplication_branch_replays_selected_native_prod
 def test_model_checkpoint_inside_duplication_feature_merge_preserves_legacy_refits(tmp_path, monkeypatch, mechanism: str) -> None:
     """Branch-local model refits and selected archive agree across the native transports."""
     _transport(mechanism, monkeypatch)
-    legacy_data, x_test, _ = _dataset()
-    legacy = _legacy_oracle.run(_pipeline("merge"), legacy_data, engine="legacy", allow_fallback=False,
-                          workspace_path=tmp_path / "legacy", save_artifacts=False, save_charts=False, verbose=0)
-    native_data, _, _ = _dataset()
+    historical = _CHECKPOINT_REFERENCES["merge"]
+    native_data, x_test, _ = _dataset()
     native = nirs4all.run(_pipeline("merge"), native_data, engine="dag-ml", allow_fallback=False,
                          workspace_path=tmp_path / "native", save_artifacts=True, save_charts=False, verbose=0)
     try:
         assert native.execution_engine == "dag-ml"
-        assert native.get_models() == legacy.get_models() == ["PLSRegression", "Ridge"]
+        assert native.get_models() == historical["models"] == ["PLSRegression", "Ridge"]
         assert native.per_dataset["checkpoint_positions"]["checkpoint_producers"] == [
             "branch:0.node:1", "branch:0.node:2", "branch:1.node:1", "branch:1.node:2",
         ]
         native_rows = native.predictions.filter_predictions()
-        legacy_rows = legacy.predictions.filter_predictions()
-        assert len(native_rows) == len(legacy_rows) == 44
+        legacy_rows = historical["rows"]
+        assert len(native_rows) == historical["row_count"] == 44
         # Legacy's feature merge keeps the two terminal branch models, but
         # emits CV evidence for only the first Ridge.  Both native REFIT
         # artifacts must still reproduce their exact legacy test predictions.
@@ -318,4 +313,3 @@ def test_model_checkpoint_inside_duplication_feature_merge_preserves_legacy_refi
         np.testing.assert_allclose(replay, np.asarray(selected_final["y_pred"]).ravel(), atol=1e-4)
     finally:
         native.close()
-        legacy.close()

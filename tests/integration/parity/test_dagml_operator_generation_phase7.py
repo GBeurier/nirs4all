@@ -22,6 +22,8 @@ producing a real ``RunResult`` — i.e. the inner fallback redirected to Python-
 
 from __future__ import annotations
 
+# Historical scores below are exact SDK 1.10.0 measurements of the frozen recipes.
+
 import math
 import warnings
 from collections.abc import Callable
@@ -44,7 +46,6 @@ from nirs4all.operators.filters.base import SampleFilter
 from nirs4all.operators.transforms import StandardNormalVariate as SNV
 from nirs4all.pipeline.dagml.rt import RtError
 from nirs4all.pipeline.engine import ExecutionProfileError
-from tests import _legacy_oracle
 
 from ._conformance_helpers import assert_native_score_evidence
 from ._datasets import dataset_path
@@ -470,10 +471,10 @@ def test_constrained_bare_or_edge_a_demotes_and_matches_legacy() -> None:
     model = {"model": PLSRegression(n_components=5)}
     assert _is_constrained_operator_generator([node, model]) is False
     pipe = [node, ShuffleSplit(n_splits=3, random_state=42), model]
-    legacy = _legacy_oracle.run(pipeline=pipe, dataset=_dataset(), verbose=0, engine="legacy")
+    historical_score = 15.293849742340827
     dagml, native = _run_dagml(pipe)
     assert native is True, "the dag-ml engine runs the demoted bare-_or_ via Python-expand (no legacy fallback)"
-    assert dagml.best_score == pytest.approx(legacy.best_score, abs=1e-3, rel=1e-3)
+    assert dagml.best_score == pytest.approx(historical_score, abs=1e-3, rel=1e-3)
 
 
 @pytest.mark.slow
@@ -493,10 +494,10 @@ def test_constrained_mutex_repeated_ref_demotes_and_matches_legacy() -> None:
     model = {"model": PLSRegression(n_components=5)}
     assert _is_constrained_operator_generator([node, model]) is False
     pipe = [node, ShuffleSplit(n_splits=3, random_state=42), model]
-    legacy = _legacy_oracle.run(pipeline=pipe, dataset=_dataset(), verbose=0, engine="legacy")
+    historical_score = 10.658315385515538
     dagml, native = _run_dagml(pipe)
     assert native is True, "the dag-ml engine runs the demoted repeated-ref mutex via Python-expand (no crash, no legacy fallback)"
-    assert dagml.best_score == pytest.approx(legacy.best_score, abs=1e-3, rel=1e-3)
+    assert dagml.best_score == pytest.approx(historical_score, abs=1e-3, rel=1e-3)
 
 
 @pytest.mark.slow
@@ -519,17 +520,14 @@ def test_constrained_prefix_runs_native_and_applies_prefix() -> None:
     def prefixed() -> list[Any]:
         return [FirstDerivative(), _constrained_node(), ShuffleSplit(n_splits=3, random_state=42), {"model": PLSRegression(n_components=5)}]
 
-    def prefix_free() -> list[Any]:
-        return [_constrained_node(), ShuffleSplit(n_splits=3, random_state=42), {"model": PLSRegression(n_components=5)}]
-
-    legacy = _legacy_oracle.run(pipeline=prefixed(), dataset=_dataset(), verbose=0, engine="legacy")
+    historical_score = 10.081581222763486
     dagml, native = _run_dagml(prefixed())
     assert native is True, "prefixed constrained generator must route NATIVE, not fall back"
     # The prefix is applied: native matches legacy on the SAME (prefixed) pipeline within score tolerance.
-    assert dagml.best_score == pytest.approx(legacy.best_score, abs=1e-3, rel=1e-3)
+    assert dagml.best_score == pytest.approx(historical_score, abs=1e-3, rel=1e-3)
     # And the prefix is load-bearing: dropping it changes the score, so a silent drop would NOT have matched.
-    no_prefix = _legacy_oracle.run(pipeline=prefix_free(), dataset=_dataset(), verbose=0, engine="legacy")
-    assert dagml.best_score != pytest.approx(no_prefix.best_score, abs=1e-6)
+    historical_without_prefix = 15.180109146562502
+    assert dagml.best_score != pytest.approx(historical_without_prefix, abs=1e-6)
 
 
 @pytest.mark.slow
@@ -563,16 +561,24 @@ def test_constrained_count_demotes_to_python_expand_and_runs() -> None:
 
 @pytest.mark.slow
 @pytest.mark.parametrize(
-    "node",
+    "node, historical_score",
     [
         # MUST-FIX 6: `_or_` pick=3 + pair `_exclude_` — legacy keeps the 3-combos containing both (exact-2-combo
         # never equals a 3-combo); native subset would wrongly prune them. DEMOTE -> Python-expand must match legacy.
-        {"_or_": [SNV, roles.MSC, roles.Detrend, FirstDerivative], "pick": 3, "_exclude_": [[SNV, roles.Detrend]]},
+        pytest.param(
+            {"_or_": [SNV, roles.MSC, roles.Detrend, FirstDerivative], "pick": 3, "_exclude_": [[SNV, roles.Detrend]]},
+            10.658315385515538,
+            id="node0",
+        ),
         # MUST-FIX 5: cross-stage duplicate operator identity (SNV in both stages) with a `_requires_` ref to it.
-        {"_cartesian_": [{"_or_": [SNV, roles.MSC]}, {"_or_": [SNV, roles.Detrend]}], "_requires_": [[SNV, roles.Detrend]]},
+        pytest.param(
+            {"_cartesian_": [{"_or_": [SNV, roles.MSC]}, {"_or_": [SNV, roles.Detrend]}], "_requires_": [[SNV, roles.Detrend]]},
+            15.180109146562502,
+            id="node1",
+        ),
     ],
 )
-def test_constrained_divergent_edge_demotes_and_matches_legacy(node: dict[str, Any]) -> None:
+def test_constrained_divergent_edge_demotes_and_matches_legacy(node: dict[str, Any], historical_score: float) -> None:
     """The MUST-FIX 5 / 6 divergent edges DEMOTE to Python-expand and match the legacy engine (deterministic, no sampling).
 
     Unlike the count case (a randomized sample), these survivor sets are DETERMINISTIC, so the demoted
@@ -588,11 +594,10 @@ def test_constrained_divergent_edge_demotes_and_matches_legacy(node: dict[str, A
     assert _is_constrained_operator_generator([node, model]) is False
 
     pipe = [node, ShuffleSplit(n_splits=3, random_state=42), model]
-    legacy = _legacy_oracle.run(pipeline=pipe, dataset=_dataset(), verbose=0, engine="legacy")
     dagml, native = _run_dagml(pipe)
     # Python-expand on dag-ml (no legacy fallback) reproduces the legacy best score exactly.
     assert native is True, "the dag-ml engine runs the demoted generator via Python-expand (no legacy fallback)"
-    assert dagml.best_score == pytest.approx(legacy.best_score, abs=1e-3, rel=1e-3)
+    assert dagml.best_score == pytest.approx(historical_score, abs=1e-3, rel=1e-3)
 
 
 # --------------------------------------------------------------------------- #
@@ -833,41 +838,64 @@ def test_unconstrained_predicate_excludes_constrained_and_bare_or() -> None:
 
 @pytest.mark.slow
 @pytest.mark.parametrize(
-    "factory",
+    "factory, historical_score",
     [
-        lambda: [{"_or_": [SNV, roles.MSC, roles.Detrend, FirstDerivative], "pick": 2}, _ss(), {"model": PLSRegression(n_components=10)}],
-        lambda: [{"_or_": [SNV, roles.MSC, roles.Detrend], "arrange": 2}, _ss(), {"model": PLSRegression(n_components=10)}],
-        lambda: [{"_cartesian_": [{"_or_": [SNV, roles.MSC]}, {"_or_": [roles.Detrend, FirstDerivative]}]}, _ss(), {"model": PLSRegression(n_components=10)}],
+        pytest.param(
+            lambda: [{"_or_": [SNV, roles.MSC, roles.Detrend, FirstDerivative], "pick": 2}, _ss(), {"model": PLSRegression(n_components=10)}],
+            11.972476356703975,
+            id="<lambda>0",
+        ),
+        pytest.param(
+            lambda: [{"_or_": [SNV, roles.MSC, roles.Detrend], "arrange": 2}, _ss(), {"model": PLSRegression(n_components=10)}],
+            12.887673893170252,
+            id="<lambda>1",
+        ),
+        pytest.param(
+            lambda: [{"_cartesian_": [{"_or_": [SNV, roles.MSC]}, {"_or_": [roles.Detrend, FirstDerivative]}]}, _ss(), {"model": PLSRegression(n_components=10)}],
+            11.972476356703975,
+            id="<lambda>2",
+        ),
     ],
 )
-def test_unconstrained_runs_native_at_full_parity(factory: Any) -> None:
+def test_unconstrained_runs_native_at_full_parity(factory: Any, historical_score: float) -> None:
     """E2E: an admitted unconstrained pick/arrange/cartesian generator runs NATIVE and matches legacy at FULL parity.
 
     Member-exact survivor set + same winner (via num_predictions + best_score parity). The ARRANGE case proves
     dag-ml's ordered-permutation enumeration agrees with legacy `itertools.permutations` (the survivor labels
     are content-keyed, so ordered survivors align by content) — arrange reaches parity, it does NOT demote.
     """
-    legacy = _legacy_oracle.run(pipeline=factory(), dataset=_dataset(), verbose=0, engine="legacy")
     dagml, native = _run_dagml(factory())
     assert native is True, "an admitted unconstrained generator must route NATIVE, not fall back"
     assert_native_score_evidence(dagml)
-    assert dagml.best_score == pytest.approx(legacy.best_score, abs=1e-3, rel=1e-3)
+    assert dagml.best_score == pytest.approx(historical_score, abs=1e-3, rel=1e-3)
 
 
 @pytest.mark.slow
 @pytest.mark.parametrize(
-    "factory",
+    "factory, historical_score",
     [
         # then_pick / then_arrange (second-order) — deterministic, must match legacy via Python-expand.
-        lambda: [{"_or_": [SNV, roles.MSC, roles.Detrend], "pick": 1, "then_pick": 2}, _ss(), {"model": PLSRegression(n_components=10)}],
-        lambda: [{"_or_": [SNV, roles.MSC, roles.Detrend], "pick": 1, "then_arrange": 2}, _ss(), {"model": PLSRegression(n_components=10)}],
+        pytest.param(
+            lambda: [{"_or_": [SNV, roles.MSC, roles.Detrend], "pick": 1, "then_pick": 2}, _ss(), {"model": PLSRegression(n_components=10)}],
+            12.887673893170252,
+            id="<lambda>0",
+        ),
+        pytest.param(
+            lambda: [{"_or_": [SNV, roles.MSC, roles.Detrend], "pick": 1, "then_arrange": 2}, _ss(), {"model": PLSRegression(n_components=10)}],
+            12.887673893170252,
+            id="<lambda>1",
+        ),
         # `_cartesian_` pick — deterministic, must match legacy via Python-expand.
-        lambda: [{"_cartesian_": [{"_or_": [SNV, roles.MSC]}, {"_or_": [roles.Detrend, FirstDerivative]}], "pick": 2}, _ss(), {"model": PLSRegression(n_components=10)}],
+        pytest.param(
+            lambda: [{"_cartesian_": [{"_or_": [SNV, roles.MSC]}, {"_or_": [roles.Detrend, FirstDerivative]}], "pick": 2}, _ss(), {"model": PLSRegression(n_components=10)}],
+            11.531441543328746,
+            id="<lambda>2",
+        ),
         # NOTE: a bare multi-step `_or_` (`[[SNV, 1stDer], [MSC, Detrend]]`) is NO LONGER a demote — ADR-17 item 5
         # slice D routes it NATIVE via the flat-single path (`test_multistep_or_runs_native_at_full_parity`).
     ],
 )
-def test_unconstrained_demoted_shape_matches_legacy_via_python_expand(factory: Any) -> None:
+def test_unconstrained_demoted_shape_matches_legacy_via_python_expand(factory: Any, historical_score: float) -> None:
     """A DEMOTED unconstrained shape stays on the dag-ml engine (Python-expand, no legacy fallback) and matches legacy.
 
     These deterministic survivor sets (then_*, cartesian-pick) demote off native but still run correctly on
@@ -875,11 +903,10 @@ def test_unconstrained_demoted_shape_matches_legacy_via_python_expand(factory: A
     (count/_seed_/_weights_ shapes are covered by the registry parity cases; this routing test keeps them
     out because native direct lowering would truncate instead of running Python-expand sampling.)
     """
-    legacy = _legacy_oracle.run(pipeline=factory(), dataset=_dataset(), verbose=0, engine="legacy")
     dagml, native = _run_dagml(factory())
     assert native is True, "the dag-ml engine runs the demoted generator via Python-expand (no legacy fallback)"
     assert_native_score_evidence(dagml)
-    assert dagml.best_score == pytest.approx(legacy.best_score, abs=1e-3, rel=1e-3)
+    assert dagml.best_score == pytest.approx(historical_score, abs=1e-3, rel=1e-3)
 
 
 # --------------------------------------------------------------------------- #
@@ -965,50 +992,64 @@ def test_nested_generator_demotes_across_all_native_paths() -> None:
 
 @pytest.mark.slow
 @pytest.mark.parametrize(
-    "factory",
+    "factory, historical_score",
     [
         # bare multi-step `_or_` (mixed multi-step + single-op choices) — NATIVE operator-SELECT, full parity.
-        lambda: [{"_or_": [[SNV, FirstDerivative], [roles.MSC, roles.Detrend], SNV, roles.MSC]}, _ss(), {"model": PLSRegression(n_components=10)}],
+        pytest.param(
+            lambda: [{"_or_": [[SNV, FirstDerivative], [roles.MSC, roles.Detrend], SNV, roles.MSC]}, _ss(), {"model": PLSRegression(n_components=10)}],
+            11.972476356703975,
+            id="<lambda>0",
+        ),
         # all-multi-step choices.
-        lambda: [{"_or_": [[SNV, FirstDerivative], [roles.MSC, roles.Detrend]]}, _ss(), {"model": PLSRegression(n_components=10)}],
+        pytest.param(
+            lambda: [{"_or_": [[SNV, FirstDerivative], [roles.MSC, roles.Detrend]]}, _ss(), {"model": PLSRegression(n_components=10)}],
+            11.972476356703975,
+            id="<lambda>1",
+        ),
     ],
 )
-def test_multistep_or_runs_native_at_full_parity(factory: Any) -> None:
+def test_multistep_or_runs_native_at_full_parity(factory: Any, historical_score: float) -> None:
     """E2E: a bare `_or_` of MULTI-STEP choices runs NATIVE operator-SELECT and matches legacy at FULL parity (slice D SUB-PART 1).
 
     dag-ml lowers each list choice to a MULTI-TRANSFORM branch and carries it as ONE survivor (no pick/arrange
     recombination), so the survivor set is member-exact and the content-keyed `variant_label` aligns the
     winner — `num_predictions` + `best_score` parity confirm same-winner + same-set.
     """
-    legacy = _legacy_oracle.run(pipeline=factory(), dataset=_dataset(), verbose=0, engine="legacy")
     dagml, native = _run_dagml(factory())
     assert native is True, "an admitted multi-step `_or_` must route NATIVE, not fall back"
     assert_native_score_evidence(dagml)
-    assert dagml.best_score == pytest.approx(legacy.best_score, abs=1e-3, rel=1e-3)
+    assert dagml.best_score == pytest.approx(historical_score, abs=1e-3, rel=1e-3)
 
 
 @pytest.mark.slow
 @pytest.mark.parametrize(
-    "factory",
+    "factory, historical_score",
     [
         # multi-step + pick → nested-list survivors → DEMOTE → Python-expand (deterministic, matches legacy).
-        lambda: [{"_or_": [[SNV, FirstDerivative], roles.MSC, roles.Detrend], "pick": 2}, _ss(), {"model": PLSRegression(n_components=10)}],
+        pytest.param(
+            lambda: [{"_or_": [[SNV, FirstDerivative], roles.MSC, roles.Detrend], "pick": 2}, _ss(), {"model": PLSRegression(n_components=10)}],
+            11.179133806356507,
+            id="<lambda>0",
+        ),
         # a NESTED operator-generator → DEMOTE → Python-expand; legacy flattens `{_or_: [SNV,MSC]}` → SNV, MSC, Detrend.
-        lambda: [{"_or_": [{"_or_": [SNV, roles.MSC]}, roles.Detrend]}, _ss(), {"model": PLSRegression(n_components=10)}],
+        pytest.param(
+            lambda: [{"_or_": [{"_or_": [SNV, roles.MSC]}, roles.Detrend]}, _ss(), {"model": PLSRegression(n_components=10)}],
+            10.981197845834158,
+            id="<lambda>1",
+        ),
     ],
 )
-def test_multistep_nested_demoted_shape_matches_legacy_via_python_expand(factory: Any) -> None:
+def test_multistep_nested_demoted_shape_matches_legacy_via_python_expand(factory: Any, historical_score: float) -> None:
     """A DEMOTED slice-D shape (multi-step+pick / nested generator) stays on dag-ml (Python-expand) and matches legacy.
 
     These deterministic survivor sets demote off native operator-SELECT but still run correctly on the dag-ml
     engine (NOT a legacy fallback), reproducing the legacy best score — the demote is a routing guard, not
     feature loss. The nested case proves legacy's FLATTEN (`{_or_: [SNV,MSC]}` → SNV, MSC) is reproduced.
     """
-    legacy = _legacy_oracle.run(pipeline=factory(), dataset=_dataset(), verbose=0, engine="legacy")
     dagml, native = _run_dagml(factory())
     assert native is True, "the dag-ml engine runs the demoted slice-D generator via Python-expand (no legacy fallback)"
     assert_native_score_evidence(dagml)
-    assert dagml.best_score == pytest.approx(legacy.best_score, abs=1e-3, rel=1e-3)
+    assert dagml.best_score == pytest.approx(historical_score, abs=1e-3, rel=1e-3)
 
 
 # --------------------------------------------------------------------------- #
@@ -1050,15 +1091,23 @@ def test_bridge_demotes_operator_chain_off_dedicated_native_path() -> None:
 
 @pytest.mark.slow
 @pytest.mark.parametrize(
-    "factory",
+    "factory, historical_score",
     [
         # param-level `_zip_` (with-model) → variant-expand → 3 paired variants, FULL parity.
-        lambda: [SNV(), _ss(), {"_zip_": {"n_components": [3, 7, 11]}, "model": PLSRegression}],
+        pytest.param(
+            lambda: [SNV(), _ss(), {"_zip_": {"n_components": [3, 7, 11]}, "model": PLSRegression}],
+            12.90780640875799,
+            id="<lambda>0",
+        ),
         # operator-level `_chain_` of multi-step sub-pipelines → variant-expand → 2 variants, FULL parity.
-        lambda: [{"_chain_": [[SNV(), FirstDerivative()], [roles.MSC(), roles.Detrend()]]}, _ss(), {"model": PLSRegression(n_components=10)}],
+        pytest.param(
+            lambda: [{"_chain_": [[SNV(), FirstDerivative()], [roles.MSC(), roles.Detrend()]]}, _ss(), {"model": PLSRegression(n_components=10)}],
+            11.972476356703975,
+            id="<lambda>1",
+        ),
     ],
 )
-def test_zip_chain_run_native_via_expand_at_full_parity(factory: Any) -> None:
+def test_zip_chain_run_native_via_expand_at_full_parity(factory: Any, historical_score: float) -> None:
     """E2E: a param-level `_zip_` and an operator-level `_chain_` run NATIVE-via-expand and match legacy (slice F).
 
     Both demote off the dedicated in-engine paths (asserted above) but still run on the dag-ml engine via
@@ -1067,11 +1116,10 @@ def test_zip_chain_run_native_via_expand_at_full_parity(factory: Any) -> None:
     distinct model classes — the winner-only-refit num_predictions divergence — is covered separately by
     the conformance oracle's `generator_chain_model_configs` parity-note.)
     """
-    legacy = _legacy_oracle.run(pipeline=factory(), dataset=_dataset(), verbose=0, engine="legacy")
     dagml, native = _run_dagml(factory())
     assert native is True, "an admitted `_zip_`/`_chain_` shape runs NATIVE-via-expand on dag-ml (no legacy fallback)"
     assert_native_score_evidence(dagml)
-    assert dagml.best_score == pytest.approx(legacy.best_score, abs=1e-3, rel=1e-3)
+    assert dagml.best_score == pytest.approx(historical_score, abs=1e-3, rel=1e-3)
 
 
 # --------------------------------------------------------------------------- #
