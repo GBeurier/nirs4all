@@ -728,8 +728,9 @@ the prediction metadata; the typed `TuningWinner(...)` helper also accepts those
 aliases plus `winner_sample_ids` and emits canonical `sample_ids`. Raw `winner`
 mappings are fail-closed when multiple aliases of the same field are provided,
 including features, target, score, metric, sample ids, dataset name, model name,
-task type, and metadata. The `winner.score` remains caller-provided external
-evaluation evidence and is not computed by `run()`. When
+task type, and metadata. With `winner.y_true`, `run()` computes the reported
+score from the winner predictions, and a warning names a `winner.score` that
+differs. Without `winner.y_true`, it reports `winner.score`. When
 `workspace_path` is supplied to `run()`, the completed `TuningResult` is stored
 before terminal refit; `workspace_tuning_id` and `workspace_metadata` control
 that record and the id can be reloaded with `load_workspace_tuning_result()`.
@@ -1075,9 +1076,9 @@ run_result = project_objective_tuning_to_run_result(
 )
 ```
 
-In that mode, `winner_score` is trusted as caller-provided evaluation evidence;
-the projection helper only calls `refit_estimator.predict(winner_x)` and never
-computes or invents the ranking metric. The public `run(tuning=...)`
+In that mode, the projection helper calls `refit_estimator.predict(winner_x)` and
+reports the `winner_metric` of these predictions. Without `winner_y_true`, it
+reports `winner_score`. The public `run(tuning=...)`
 single-estimator/linear array subset feeds this projection through its `winner`
 block. The remaining public gate is the broader compiler/wiring for splitters,
 branches, dataset loaders, non-linear preprocessing graphs, and complete
@@ -1126,7 +1127,7 @@ Explicit `tuning.winner` and `tuning.calibration` blocks are consumed the same
 way as the `winner_*` and `calibration=` arguments; mixing both forms is
 rejected. Dataset-backed `score_data` and `winner` remain routed through
 `run(tuning=...)`, where dataset loading and selectors are already handled. The
-external winner score remains caller-provided evidence; the helper does not turn
+winner score is computed from the winner predictions; the helper does not turn
 a development objective value into a test score. When calibration is requested,
 the calibrated result metadata carries `tuning_calibration_source` so Studio,
 bindings and audit tools can distinguish final `tuning.winner` evidence from

@@ -148,6 +148,9 @@ The top-level form is an alias for `tuning.calibration` in the current DAG-ML
 tuning subset, so do not provide both in the same call.
 Without either calibration form, the same call returns a `RunResult`.
 
+`result.best_score` is the `metric` of the winner, computed from its predictions of `X`
+and from `y_true`. If the `score` that you give differs, a warning shows both values.
+
 ```{note}
 Identifiers in the training dataset, as in `(X, y, sample_ids, groups)`, are given to
 the `fit` method of a model that accepts them. Other models, such as those of

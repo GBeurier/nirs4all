@@ -2,19 +2,21 @@
 
 This module projects the internal ``ObjectiveTuningRunResult`` evidence tape
 into a public ``RunResult`` carrier.  The default projection carries tuning
-evidence only.  Callers may additionally project a refit winner prediction, but
-only by supplying the evaluation score and metric explicitly; this seam never
-computes or fabricates selection metrics.
+evidence only.  Callers may additionally project a refit winner prediction. Its
+score is computed from the projected predictions when the true values are given.
 """
 
 from __future__ import annotations
 
+import math
+import warnings
 from collections.abc import Mapping, Sequence
 from typing import Any
 
 import numpy as np
 
 from nirs4all.api.result import RunResult
+from nirs4all.core.metrics import eval as evaluate_metric
 from nirs4all.data.predictions import Predictions
 
 from .tuning_adapters import ObjectiveTuningRunResult
@@ -53,6 +55,25 @@ def _n_features(value: Any) -> int:
 def _estimator_classname(estimator: Any) -> str:
     cls = type(estimator)
     return f"{cls.__module__}.{cls.__qualname__}"
+
+
+def _winner_score(y_true: Any | None, y_pred: Any, metric: str, given: float) -> float:
+    """Return the score of the projected predictions, or the given one if it cannot be computed."""
+
+    if y_true is None:
+        return given
+    try:
+        computed = float(evaluate_metric(y_true, y_pred, metric))
+    except ValueError as exc:
+        warnings.warn(f"The winner score {given:g} is reported as given: {exc}", UserWarning, stacklevel=4)
+        return given
+    if not math.isclose(computed, given, rel_tol=1e-3, abs_tol=1e-9):
+        warnings.warn(
+            f"The given winner score {given:g} is not the {metric} of the winner predictions. The result reports the computed value {computed:g}.",
+            UserWarning,
+            stacklevel=4,
+        )
+    return computed
 
 
 def _winner_predictions(
@@ -94,6 +115,7 @@ def _winner_predictions(
             raise ValueError(f"winner_sample_ids contains {len(sample_ids)} samples but predict() returned {n_samples} predictions")
         metadata["physical_sample_id"] = sample_ids
 
+    score = _winner_score(y_true, y_pred, winner_metric, float(winner_score))
     predictions = Predictions()
     estimator_name = winner_model_name or type(result.refit_estimator).__name__
     predictions.add_prediction(
@@ -106,13 +128,13 @@ def _winner_predictions(
         partition="test",
         y_true=y_true,
         y_pred=y_pred,
-        test_score=float(winner_score),
+        test_score=score,
         metric=winner_metric,
         task_type=winner_task_type,
         n_samples=n_samples,
         n_features=_n_features(winner_x),
         best_params=dict(result.tuning_result.best_params),
-        scores={"test": {winner_metric: float(winner_score)}},
+        scores={"test": {winner_metric: score}},
         refit_context="tuning_winner",
     )
     return predictions
@@ -141,9 +163,9 @@ def project_objective_tuning_to_run_result(
     By default, the carrier contains zero prediction rows.  When ``winner_x`` is
     supplied, the function calls the refit estimator's ``predict`` method and
     inserts a single ``fold_id="final"`` prediction row.  In that mode
-    ``winner_score`` and ``winner_metric`` are required, because ranking evidence
-    must come from an explicit external evaluation rather than this projection
-    helper.
+    ``winner_score`` and ``winner_metric`` are required. With ``winner_y_true``, the
+    row reports the metric computed from its own predictions, and a warning names a
+    ``winner_score`` that differs. Without ``winner_y_true``, it reports ``winner_score``.
     """
 
     if not isinstance(result, ObjectiveTuningRunResult):

@@ -83,3 +83,23 @@ def test_training_identities_reach_a_model_that_names_them(tmp_path: Path) -> No
     result = _tune([StandardScaler(), {"model": _IdentityRidge()}], "model.alpha", [0.5], tmp_path, (X[TRAIN], Y[TRAIN], SAMPLES, GROUPS, None))
     assert [trial.state for trial in result.tuning_result.trials] == ["COMPLETE"]
     assert [list(received) for received in _IdentityRidge.received] == [SAMPLES, SAMPLES]
+
+
+def _held_out_predictions(alpha: float) -> np.ndarray:
+    return Ridge(alpha=alpha).fit(X[TRAIN], Y[TRAIN]).predict(X[HELD_OUT])
+
+
+def test_winner_score_is_the_metric_of_the_winner_predictions(tmp_path: Path) -> None:
+    computed = _rmse(Y[HELD_OUT], _held_out_predictions(0.5))
+    assert abs(computed - 0.3) > 0.05
+    with pytest.warns(UserWarning, match="winner score 0.3 is not the rmse"):
+        result = _tune([{"model": Ridge()}], "alpha", [0.5], tmp_path, (X[TRAIN], Y[TRAIN]), y_true=Y[HELD_OUT], score=0.3)
+    [row] = result.filter(fold_id="final")
+    np.testing.assert_allclose(np.ravel(row["y_pred"]), _held_out_predictions(0.5), rtol=1e-9)
+    assert result.best_score == pytest.approx(computed, rel=1e-9)
+    assert row["scores"]["test"]["rmse"] == pytest.approx(computed, rel=1e-9)
+
+
+def test_winner_score_without_true_values_is_the_given_one(tmp_path: Path) -> None:
+    result = _tune([{"model": Ridge()}], "alpha", [0.5], tmp_path, (X[TRAIN], Y[TRAIN]), score=0.3)
+    assert result.best_score == 0.3

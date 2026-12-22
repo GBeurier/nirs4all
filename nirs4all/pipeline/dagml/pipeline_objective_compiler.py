@@ -164,7 +164,7 @@ def run_single_estimator_tuning_to_run_result(
     ``compile_pipeline_objective()`` → optimizer/refit orchestration →
     ``project_objective_tuning_to_run_result()``.  It remains deliberately
     narrower than public ``run(tuning=...)`` and inherits the projection rule
-    that winner predictions require explicit caller-provided score evidence.
+    that the winner score is computed from the winner predictions.
     """
 
     compiled = compile_pipeline_objective(
