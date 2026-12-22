@@ -195,6 +195,7 @@ tests/integration/api/test_portable_predictor_archive.py::test_native_outcome_re
 tests/integration/api/test_portable_predictor_archive.py::test_real_five_model_archive_replays_exact_captured_refit_without_fit
 tests/integration/api/test_portable_predictor_archive.py::test_role_archive_does_not_widen_existing_n4mm_prediction_lane
 tests/integration/api/test_portable_predictor_archive.py::test_untrusted_controller_or_tampered_request_is_refused_before_callbacks
+tests/integration/api/test_ported_feature_counts.py
 tests/integration/api/test_repeated_classification_selection.py
 tests/integration/api/test_repeated_feature_augmentation.py
 tests/integration/api/test_repetition_selection_scope.py
@@ -912,6 +913,9 @@ tests/unit/pipeline/test_portable_n4m_trained_affine.py
 tests/unit/pipeline/test_portable_n4m_trained_aug_v7.py
 tests/unit/pipeline/test_portable_n4m_trained_n4mp.py
 tests/unit/pipeline/test_portable_n4m_wire_versions.py
+tests/unit/pipeline/test_ported_empty_pipeline.py
+tests/unit/pipeline/test_ported_replayed_recipes.py
+tests/unit/pipeline/test_ported_runner_contracts.py
 tests/unit/pipeline/test_repetition_sweeps.py
 tests/unit/pipeline/test_source_stacking_lowering.py
 tests/unit/pipeline/test_source_stacking_upstream.py

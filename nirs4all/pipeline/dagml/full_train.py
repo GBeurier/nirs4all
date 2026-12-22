@@ -571,6 +571,11 @@ def _project_full_train(
             if len(artifacts) != 1:
                 raise ValueError("Missing or ambiguous fitted state for the declared terminal checkpoint")
     indexed = _index_sample_blocks(outcome["node_results"])
+    widths = {
+        lineage["node_id"]: int(lineage["metrics"]["n_features"])
+        for frame in outcome["node_results"]
+        if "n_features" in ((lineage := frame.get("result", frame).get("lineage") or {}).get("metrics") or {})
+    }
     predictions = Predictions()
     for current_id, current_name in model_pairs:
         reports = [report for report in scores["reports"]
@@ -622,7 +627,7 @@ def _project_full_train(
                 y_pred=y_pred.ravel() if y_pred.shape[1] == 1 else y_pred,
                 y_true=y_true,
                 y_proba=block.get("y_proba"),
-                n_samples=len(ids),
+                n_samples=len(ids), n_features=widths.get(current_id, 0),
             )
     result = RunResult(predictions=predictions, per_dataset={dataset_name: {
         "engine": "dag-ml", "execution_profile": "full_train", "evaluation": evaluation,
