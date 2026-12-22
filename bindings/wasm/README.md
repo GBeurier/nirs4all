@@ -294,11 +294,12 @@ for a structured analysis. Each source supplies `sample_ids`, flattened
 row-major `x` and `cols`. The [catalog fixtures](../../tests/parity/catalog/README.md)
 show keyed responses, domain references, feature groups and draw records.
 
-### Evaluate a portable regression recipe
+### Evaluate a portable recipe
 
-`runBrowserPortablePipeline` evaluates the Core
-`portable_linear_regression.v1` profile. Pass a JSON or YAML document or a
-decoded definition, a single dense regression dataset and optionally
+`runBrowserPortablePipeline` evaluates the Core portable profiles: regression
+or classification, as a linear chain or with a feature branch and merge. Core
+derives the profile from the recipe and returns it as `profile`. Pass a JSON or
+YAML document or a decoded definition, a single dense dataset and optionally
 `{sourceId, methods}`. The default source ID is `spectra`. Core admits the
 complete definition, IO materializes the data, DAG-ML owns the evaluation
 and selection, and Methods WASM executes the pipeline steps. Use Methods
@@ -318,8 +319,9 @@ to compare predictions and scores in evaluation order. With Kennard–Stone,
 `split.testIndices` identifies the validation rows used for selection.
 With `split.kind === 'all'` the scores are in-sample. Neither score estimates
 performance on an independent test set. This API returns an evaluation.
-Use `runBrowserPipeline` for its supported persistable workflows. The
-portable evaluator refuses classification and feature graph profiles.
+Use `runBrowserPipeline` for its supported persistable workflows. For
+classification, pass integer class IDs as `y`. Each variant then has an
+`accuracy` instead of an `rmse`.
 
 ### Other package routes
 

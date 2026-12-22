@@ -16,6 +16,24 @@
   `mirror`, so its predictions could differ from the other hosts. Existing
   archives still predict as they were fitted. `retrain` refuses them. Train a
   new workflow instead.
+- `predictCalibrated` returns its rows in the order of the query in
+  JavaScript, as the native hosts do, with the same fields:
+  `point_prediction`, `dimensions`, `target_names` and `guarantee`. The
+  former `point_predictions` field is removed.
+- `runBrowserPortablePipeline` also evaluates classification recipes and
+  recipes with a feature branch and merge.
+- Portable training and retraining plans in the browser read parameters by
+  their declared Methods type, as the native routes do. `4` and `4.0` give
+  the same recipe for a float parameter.
+- JavaScript results from a dataset with a target mask can be compared.
+  `predictions()` still refuses them, because its dense rows have no mask.
+  Results of a classifier are labelled as classification.
+- JavaScript calls refuse options that they do not use. `runPipeline` used to
+  ignore `seed` and `folds`. They also refuse a missing, boolean or text cell
+  in a matrix, which was read as 0 or 1, and a non-finite parameter, which was
+  replaced by its default. Refusals of the WASM module are `Error` objects.
+- Typed-array rows and integers beyond 2^53 keep their exact values in the
+  JavaScript calls that use the native command.
 
 ## 0.10.0 (2026-12-19)
 
