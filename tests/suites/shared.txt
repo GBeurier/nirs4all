@@ -219,6 +219,7 @@ tests/integration/api/test_repeated_feature_augmentation.py
 tests/integration/api/test_repetition_selection_scope.py
 tests/integration/api/test_resampled_dag_stacking.py
 tests/integration/api/test_retrain_from_open_result.py
+tests/integration/api/test_seeded_folds_of_branches.py
 tests/integration/api/test_separation_feature_join.py
 tests/integration/api/test_sequential_dag_models.py
 tests/integration/api/test_single_model_without_splitter.py

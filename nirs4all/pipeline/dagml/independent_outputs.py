@@ -177,6 +177,12 @@ def run_outputs(outputs: list[Output], dataset: Any, options: dict[str, Any]) ->
     from .run_backend import run_via_dagml
 
     spectro = _materialize_dataset(dataset)
+    named = outputs[0].branch_id is not None
+    if named and options.get("random_state") is not None:
+        # The seed of the run also fixes the folds of an unseeded splitter.
+        from nirs4all.pipeline.random_state import init_global_random_state
+
+        init_global_random_state(options["random_state"])
     recipes = share_model_folds([output.steps for output in outputs], spectro)
     children: list[RunResult] = []
     try:
@@ -197,7 +203,7 @@ def run_outputs(outputs: list[Output], dataset: Any, options: dict[str, Any]) ->
             isolated = any(_is_augmentation_step(step) or _is_exclude_step(step) for step in recipe)
             # As in 1.10.0, an unseeded model of a named branch draws after the branch before it. Each model of a list starts again.
             children.append(run_via_dagml(recipe, copy.deepcopy(spectro) if isolated else spectro, output=output,
-                                          _random_numbers_continue=i > 0 and output.branch_id is not None, **child))
+                                          _random_numbers_continue=named, **child))
         batch = DagMLBatchResult(children)
         for info in batch.per_dataset.values():
             info.pop("output_role", None)
