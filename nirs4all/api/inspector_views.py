@@ -559,9 +559,10 @@ def get_histogram_data(run_id: list[str] | None = None, dataset_name: list[str] 
 def get_rankings_data(run_id: list[str] | None = None, dataset_name: list[str] | None = None, score_column: str = "cv_val_score", sort_ascending: bool | None = None, limit: int = 50, offset: int = 0):
     """Ranked chain summaries.
 
-    DAG-ML ranks the comparable chains on their stored validation score. It
-    also owns the metric objective used when no direction is requested. Chains
-    without validation evidence are not ranked and do not count in ``total``.
+    The store orders the comparable chains by the chosen score column. DAG-ML
+    owns the metric objective used when no direction is requested. Chains
+    without validation evidence have no place in a validation ranking and do
+    not count in its ``total``.
     """
     from nirs4all.core.metrics import ranking_ascending
 

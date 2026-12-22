@@ -232,23 +232,24 @@ def test_score_scopes_change_membership_aggregates_and_ranked_pagination(tmp_pat
         ) as result:
             (run,) = result.per_dataset.values()
             ids = {(row["partition"], str(row["fold_id"])): row["id"] for row in result.predictions.to_dicts()}
-            expected[run["run_id"]] = (pooled, np.mean(test_rmse), final_rmse, ids)
+            expected[run["run_id"]] = (pooled, np.mean(test_rmse), final_rmse, ids, np.mean([np.sqrt(np.mean(fold)) for fold in errors]))
 
     strong, light, cv_only = expected
     assert expected[strong][0] < expected[light][0]
     assert expected[strong][2] > expected[light][2]
-    ranked_ids = sorted(expected, key=lambda run_id: expected[run_id][0])
-    assert ranked_ids[0] == strong
+    ranked_ids = sorted(expected, key=lambda run_id: expected[run_id][4])
+    assert ranked_ids[0] == light
 
     with WorkspaceStore.open_readonly(project) as store:
         cv = {row["native_run_id"]: row for row in store.query_aggregated_predictions(score_scope="cv").to_dicts()}
         assert len(cv) == 3 and set(cv) == set(expected)
         by_final = set()
-        for run_id, (pooled, test_mean, final_score, ids) in expected.items():
+        for run_id, (pooled, test_mean, final_score, ids, fold_mean) in expected.items():
             aggregate = cv[run_id]
             chain = aggregate["chain_id"]
             assert aggregate["cv_fold_count"] == 3
             assert aggregate["selection_val_score"] == pytest.approx(pooled, abs=2e-6)
+            assert aggregate["cv_val_score"] == pytest.approx(fold_mean, abs=2e-6)
             assert aggregate["cv_test_score"] == pytest.approx(test_mean, abs=2e-6)
             assert aggregate["prediction_id"] == ids["val", "avg"]
             assert (aggregate["point_prediction"]["partition"], aggregate["point_prediction"]["fold_id"]) == ("val", "avg")

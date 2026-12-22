@@ -180,8 +180,11 @@ def test_native_report_only_variants_keep_separate_chains(project):
             aggregates = store.query_aggregated_predictions(metric="rmse").to_dicts()
             assert {row["chain_id"] for row in aggregates} == {row["chain_id"] for row in ranked}
             assert all(row["prediction_basis"] == "oof" and row["point_prediction"]["sample_ids"] for row in aggregates)
-            with pytest.raises(ValueError, match="requires a validation score"):
-                store.query_top_chains(metric="rmse", score_column="final_train_score")
+            by_train = store.query_top_chains(metric="rmse", score_column="final_train_score")["final_train_score"].to_list()
+            measured = [score for score in by_train if score is not None]
+            assert len(by_train) == 3 and measured == sorted(measured) and by_train[:len(measured)] == measured
+            with pytest.raises(ValueError, match="Invalid score column"):
+                store.query_top_chains(metric="rmse", score_column="final_val_score")
             seen = set()
             for summary in ranked:
                 chain_id = summary["chain_id"]

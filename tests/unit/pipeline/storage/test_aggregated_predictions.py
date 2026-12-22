@@ -589,14 +589,18 @@ class TestMetricAwareRanking:
     def test_top_aggregated_rmse_ascending(self, native_ranked_chains):
         path, entries = native_ranked_chains
         linear, ridge = entries[:2]
-        expected_order = sorted((entry for entry in entries if entry["dataset"] == "corn"), key=lambda entry: entry["pooled"])
+        expected_order = sorted((entry for entry in entries if entry["dataset"] == "corn"), key=lambda entry: entry["fold_mean"])
         assert linear["pooled"] < ridge["pooled"] and linear["fold_mean"] > ridge["fold_mean"]
         with WorkspaceStore.open_readonly(path) as store:
             ordered = store.query_top_aggregated_predictions(metric="rmse", dataset_name="corn").to_dicts()
+            chains = store.query_top_chains(metric="rmse", dataset_name="corn")["chain_id"].to_list()
+            pooled = store.query_top_chains(metric="rmse", dataset_name="corn", score_column="selection_val_score")["chain_id"].to_list()
             for column in ("avg_test_score", "final_test_score"):
                 with pytest.raises(ValueError, match="requires a CV validation score"):
                     store.query_top_aggregated_predictions(metric="rmse", score_column=column, dataset_name="corn")
-        assert [row["chain_id"] for row in ordered] == [item["chain_id"] for item in expected_order]
+        assert [row["chain_id"] for row in ordered] == chains == [item["chain_id"] for item in expected_order]
+        assert chains.index(ridge["chain_id"]) < chains.index(linear["chain_id"])
+        assert pooled.index(linear["chain_id"]) < pooled.index(ridge["chain_id"])
         for row, expected in zip(ordered, expected_order, strict=True):
             assert row["selection_val_score"] == pytest.approx(expected["pooled"], abs=1e-6)
             assert row["cv_val_score"] == row["avg_val_score"] == pytest.approx(expected["fold_mean"], abs=1e-6)
@@ -606,7 +610,7 @@ class TestMetricAwareRanking:
 
     def test_top_aggregated_n_limit(self, native_ranked_chains):
         path, entries = native_ranked_chains
-        expected_order = sorted((entry for entry in entries if entry["dataset"] == "corn"), key=lambda entry: entry["pooled"])
+        expected_order = sorted((entry for entry in entries if entry["dataset"] == "corn"), key=lambda entry: entry["fold_mean"])
         with WorkspaceStore.open_readonly(path) as store:
             for offset, expected in enumerate(expected_order):
                 (row,) = store.query_top_aggregated_predictions(metric="rmse", dataset_name="corn", n=1, offset=offset).to_dicts()

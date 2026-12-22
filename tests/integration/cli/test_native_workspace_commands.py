@@ -65,7 +65,7 @@ def test_native_cli_queries_and_spectral_evidence_are_read_only(native_project, 
     before = catalog.read_bytes()
     assert "CLI Ridge" in cli(workspace, "list-runs")[1]
     result = cli(workspace, "query-best", "--evaluation-metric", "rmse", "-n", "1")[1]
-    assert "Top 1 chains by selection_val_score" in result and "cv_val_score" in result and "Ridge" in result
+    assert "Top 1 chains by cv_val_score" in result and "Ridge" in result
     assert "No chains with validation evidence" in cli(workspace, "query-best", "--dataset", "absent", "--evaluation-metric", "rmse")[1]
     assert "Found 0 predictions" in cli(workspace, "filter", "--dataset", "absent", "--val-score", "0")[1]
     assert "Score statistics for val_score" in cli(workspace, "stats", "--metric", "val_score")[1]
@@ -105,11 +105,11 @@ def test_query_best_selects_by_validation_and_keeps_each_chains_final_score(tmp_
     assert winner["final_test_score"] > other["final_test_score"]
 
     default = cli(workspace, "query-best", "-n", "1")[1]
-    assert "Top 1 chains by selection_val_score" in default and "cv_val_score" in default and "final_test_score" in default
+    assert "Top 1 chains by cv_val_score" in default and "final_test_score" in default
     (line,) = [line for line in default.splitlines() if winner["chain_id"] in line]
     assert other["chain_id"] not in default
-    assert [float(value) for value in line.split()[-3:]] == pytest.approx(
-        [winner["selection_val_score"], winner["cv_val_score"], winner["final_test_score"]], rel=1e-5,
+    assert [float(value) for value in line.split()[-2:]] == pytest.approx(
+        [winner["cv_val_score"], winner["final_test_score"]], rel=1e-5,
     )
     explicit = cli(workspace, "query-best", "--metric", "val_score", "--partition", "val", "-n", "2")[1]
     assert explicit.index(winner["chain_id"]) < explicit.index(other["chain_id"])

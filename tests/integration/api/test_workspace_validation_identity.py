@@ -1,4 +1,4 @@
-"""Workspace ranking preserves the selected validation score and its cohort."""
+"""Workspace ranking uses the mean of the folds and keeps the selection score."""
 
 import numpy as np
 import pytest
@@ -30,7 +30,7 @@ def _run(path, truth, splitter, heldout_truth):
     )
 
 
-def test_workspace_ranks_oof_rmse_and_retains_descriptive_fold_means(tmp_path):
+def test_workspace_ranks_fold_means_and_keeps_the_pooled_selection(tmp_path):
     splitter = KFold(3)
     expected = {}
     for branch, alpha in _ALPHAS.items():
@@ -53,8 +53,10 @@ def test_workspace_ranks_oof_rmse_and_retains_descriptive_fold_means(tmp_path):
 
     with WorkspaceStore.open_readonly(path) as store:
         ranked = store.query_top_chains(metric="rmse").to_dicts()
-        assert [row["branch_name"] for row in ranked] == ["strong", "light"]
-        assert ranked[0]["chain_id"] == winning_chain
+        assert [row["branch_name"] for row in ranked] == ["light", "strong"]
+        selected = store.query_top_chains(metric="rmse", score_column="selection_val_score").to_dicts()
+        assert [row["branch_name"] for row in selected] == ["strong", "light"]
+        assert selected[0]["chain_id"] == winning_chain
         for row in ranked:
             selection, descriptive = expected[row["branch_name"]]
             assert row["cv_fold_count"] == 3
@@ -86,7 +88,7 @@ def test_workspace_compares_only_the_same_validation_cohort(tmp_path, change):
         assert len({row["dataset_name"] for row in summaries}) == 1
         if change == "heldout_targets":
             ranked = store.query_top_chains(metric="rmse").to_dicts()
-            assert [row["branch_name"] for row in ranked] == ["strong", "strong", "light", "light"]
+            assert [row["branch_name"] for row in ranked] == ["light", "light", "strong", "strong"]
             for first, second in (ranked[:2], ranked[2:]):
                 assert first["selection_val_score"] == second["selection_val_score"]
                 assert first["final_test_score"] != second["final_test_score"]

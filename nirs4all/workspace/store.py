@@ -27,6 +27,8 @@ _Key = tuple[str, str, str | None]
 _GROUP = "nirs4all.python.run-group.v1"
 _RETIRED = "nirs4all.python.run-retired.v1"
 _INCOMPLETE = "nirs4all.python.run-incomplete.v1"
+_SCORE_COLUMNS = ("cv_val_score", "cv_test_score", "cv_train_score", "final_test_score", "final_train_score", "selection_val_score")
+_SCORE_ALIASES = {f"{part}_{role}_score": f"cv_{role}_score" for part in ("avg", "min", "max") for role in ("val", "test", "train")}
 
 
 def _record(profile: str, key: str, payload: dict[str, Any], references: list[dict[str, Any]]) -> dict[str, Any]:
@@ -417,29 +419,40 @@ class WorkspaceStore:
         return self.query_chain_summaries(run_id, pipeline_id, chain_id, dataset_name, model_class, metric, task_type).height
 
     def query_top_chains(
-        self, metric: str | None = None, n: int = 10, offset: int = 0, score_column: str = "selection_val_score",
+        self, metric: str | None = None, n: int = 10, offset: int = 0, score_column: str = "cv_val_score",
         ascending: bool | None = None, **filters: Any,
     ) -> pl.DataFrame:
-        """Rank comparable outputs using the same linked validation evidence as training.
+        """Rank comparable outputs by one score of their summary.
 
-        The CV validation scope uses the OOF report, an explicit macro report
-        or a single validation fold. The mean per-fold loss remains available
-        as ``cv_val_score`` for descriptive reporting.
+        The default is the mean of the validation fold scores. Use
+        ``score_column="selection_val_score"`` for the evidence that training
+        uses to select: the pooled out-of-fold score, an explicit macro score
+        or the score of a single validation fold.
         """
-        import dag_ml
+        column = _SCORE_ALIASES.get(score_column, score_column)
+        if column not in _SCORE_COLUMNS:
+            raise ValueError(f"Invalid score column: {score_column!r}")
+        summaries = self.query_chain_summaries(metric=metric, **filters)
+        page = self._ranked(list(summaries.iter_rows(named=True)), column, n, offset, ascending)
+        return _frame(page) if page else summaries.head(0)
 
+    @staticmethod
+    def _ranked(
+        rows: list[dict[str, Any]], column: str, n: int, offset: int, ascending: bool | None,
+    ) -> list[dict[str, Any]]:
+        """Order comparable rows by one column, with missing scores last."""
         from nirs4all.core.metrics import ranking_ascending
         from nirs4all.pipeline.storage.target_domain_summary import TargetDomainComparisonError, validate_comparison
 
-        if score_column not in ("selection_val_score", "cv_val_score"):
-            raise ValueError("Chain ranking requires a validation score (selection_val_score)")
         if offset < 0 or n < 0:
             raise ValueError("Page offset and limit must be non-negative")
-        summaries = self.query_chain_summaries(metric=metric, **filters)
-        candidates = [row for row in summaries.iter_rows(named=True)
-                      if row["output_role"] != "checkpoint" and row["selection_val_score"] is not None and np.isfinite(row["selection_val_score"])]
+        if ascending is not None and type(ascending) is not bool:
+            raise ValueError("Chain ranking requires a boolean sort direction")
+        validation = "_val_" in column
+        candidates = [row for row in rows if row["output_role"] != "checkpoint" and (
+            not validation or (row["selection_val_score"] is not None and np.isfinite(row["selection_val_score"])))]
         if not candidates:
-            return summaries.head(0)
+            return []
         contexts = {}
         for row in candidates:
             context = row["target_domain_context"]
@@ -454,23 +467,20 @@ class WorkspaceStore:
             raise ValueError("Chain ranking requires a comparable task type")
         if len({(row["dataset_name"], row["dataset_hash"]) for row in candidates}) != 1:
             raise IncomparableValidationError("Chain ranking requires one dataset. Filter by run or dataset.")
-        if len(candidates) > 1:
+        if validation and len(candidates) > 1:
             cohorts = {row["validation_fingerprint"] for row in candidates}
             if None in cohorts or len(cohorts) != 1 or len({row["selection_basis"] for row in candidates}) != 1:
                 raise IncomparableValidationError("Chain ranking requires matching validation cohorts, folds and score definitions. Filter by run or dataset.")
-        if ascending is not None and type(ascending) is not bool:
-            raise ValueError("Chain ranking requires a boolean sort direction")
-        ranking_metric, = metrics
         if ascending is None:
-            ascending = ranking_ascending(ranking_metric)
-        ranking = dag_ml.select_candidate(
-            {"id": "select:workspace-chains", "evaluation_scope": "oof", "require_finite": True,
-             "metric": {"name": ranking_metric, "objective": "minimize" if ascending else "maximize"}},
-            [{"candidate_id": row["chain_id"], "metrics": {ranking_metric: row["selection_val_score"]}} for row in candidates],
-        )["ranked_candidates"]
-        rows_by_id = {row["chain_id"]: row for row in candidates}
-        page = [rows_by_id[entry["candidate_id"]] for entry in ranking[offset:offset + n]]
-        return _frame(page) if page else summaries.head(0)
+            ascending = ranking_ascending(metrics.pop())
+        sign = 1 if ascending else -1
+
+        def order(row: dict[str, Any]) -> tuple[bool, float, str]:
+            score = row[column]
+            missing = score is None or not np.isfinite(score)
+            return missing, 0.0 if missing else sign * score, row["chain_id"]
+
+        return sorted(candidates, key=order)[offset:offset + n]
 
     def _attach_oof_predictions(self, summaries: pl.DataFrame) -> pl.DataFrame:
         """Attach only the native unweighted validation block for each output."""
@@ -529,7 +539,7 @@ class WorkspaceStore:
         """Rank linked validation summaries and attach the separate native OOF evidence."""
         if score_scope != "cv" or score_column not in ("avg_val_score", "cv_val_score"):
             raise ValueError("Aggregated prediction ranking requires a CV validation score")
-        ranked = self.query_top_chains(metric, n, offset, ascending=ascending, **filters)
+        ranked = self.query_top_chains(metric, n, offset, score_column, ascending, **filters)
         return self._attach_oof_predictions(ranked)
 
     def update_chain_summary(self, chain_id: str) -> None:

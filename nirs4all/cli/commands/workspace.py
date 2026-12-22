@@ -106,8 +106,8 @@ def workspace_query_best(args):
         if ranked.is_empty():
             logger.info("No chains with validation evidence found matching criteria.")
             return
-        table = ranked.select("chain_id", "dataset_name", "model_name", "metric", "selection_basis", "selection_val_score", "cv_val_score", "final_test_score")
-        logger.info(f"Top {args.n} chains by selection_val_score:")
+        table = ranked.select("chain_id", "dataset_name", "model_name", "metric", "cv_val_score", "final_test_score")
+        logger.info(f"Top {args.n} chains by cv_val_score:")
         logger.info(table.to_pandas().to_string(index=False))
     except Exception as e:
         logger.error(f"Error ranking chains: {e}")

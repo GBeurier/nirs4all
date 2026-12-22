@@ -174,6 +174,8 @@ def test_rankings_and_summaries_follow_stored_validation_scores(project):
     for row in ranked["rankings"]:
         for field in ("metric", "cv_basis", "cv_val_score", "cv_test_score", "final_test_score", "cv_fold_count"):
             assert row[field] == stored[row["chain_id"]][field]
+    by_test = _view(project, "rankings", {"score_column": "final_test_score"}, **pin)["rankings"]
+    assert [row["chain_id"] for row in by_test] == sorted(order, key=lambda chain_id: stored[chain_id]["final_test_score"])
     page = _view(project, "rankings", {"limit": 1, "offset": 1}, **pin)
     assert page["rankings"] == ranked["rankings"][1:] and page["total"] == 2
 
@@ -181,7 +183,6 @@ def test_rankings_and_summaries_follow_stored_validation_scores(project):
         (cell,) = _view(project, "heatmap", {"aggregate": aggregate}, **pin)["cells"]
         assert cell["value"] == pytest.approx(value, abs=1e-6) and set(cell["chain_ids"]) == set(order)
     for operation, request in (
-        ("rankings", {"score_column": "final_test_score"}),
         ("heatmap", {"score_column": "final_test_score"}),
         ("branch-comparison", {"score_column": "final_test_score"}),
         ("branch-comparison", {"score_column": "cv_test_score"}),

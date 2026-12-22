@@ -83,8 +83,7 @@ def test_training_only_stack_keeps_real_oof_and_replays_its_retained_refit(train
         assert chain["selection_basis"] == "oof" and chain["cv_fold_count"] == 3
         assert chain["selection_val_score"] == pytest.approx(oof_rmse, rel=1e-12, abs=1e-10)
         assert chain["final_test_score"] is None and chain["final_train_score"] is None
-        with pytest.raises(ValueError, match="validation score"):
-            store.query_top_chains(run_id=run_id, score_column="final_test_score")
+        assert store.query_top_chains(run_id=run_id, score_column="final_test_score")["final_test_score"].to_list() == [None]
         with patch("joblib.load", side_effect=AssertionError("untrusted or stale replay must not hydrate state")):
             with pytest.raises(ValueError, match="trust_host_state"):
                 replay_chain(store, run_id, request, **pin)

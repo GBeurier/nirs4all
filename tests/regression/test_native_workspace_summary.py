@@ -133,9 +133,10 @@ def test_native_ranking_ties_filters_and_pages_without_test_selection(readonly):
     assert store.query_top_chains(dataset_name="corn", metric="rmse", n=1, offset=3).is_empty()
     assert store.query_top_chains(dataset_name="another-dataset", metric="rmse").is_empty()
     assert store.query_top_chains(dataset_name="corn", metric="r2").is_empty()
-    with pytest.raises(ValueError, match="validation score"):
-        store.query_top_chains(dataset_name="corn", metric="rmse", score_column="final_test_score")
-    # There is a genuine held-out score for this output, but it does not rank.
+    by_test = store.query_top_chains(dataset_name="corn", metric="rmse", score_column="final_test_score")
+    assert by_test["chain_id"].to_list() == [chain_id for _, chain_id in sorted(
+        (expected[components][2], chain_id) for _, chain_id, components, _, _ in records.values())]
+    # There is a genuine held-out score for this output, but no validation score to rank it.
     unranked = store.get_chain(records["refit only"][1])
     assert unranked["selection_val_score"] is None
     assert unranked["final_test_score"] == pytest.approx(expected[3][2], abs=2e-6)
