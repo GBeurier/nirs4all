@@ -86,7 +86,12 @@ pub(crate) fn bind_reference_source(
     };
     let names = record["dataset"]["sources"]
         .as_array()
-        .map(|sources| sources.iter().map(|s| s["name"].as_str()).collect::<Vec<_>>())
+        .map(|sources| {
+            sources
+                .iter()
+                .map(|s| s["name"].as_str())
+                .collect::<Vec<_>>()
+        })
         .unwrap_or_default();
     let [Some(first), Some(second)] = names.as_slice() else {
         return Err("target_source requires a dataset with exactly two sources".into());

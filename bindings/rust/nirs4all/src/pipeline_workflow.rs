@@ -320,13 +320,8 @@ fn execute_native(
     if let Some(supplied) = &supplied {
         recipe.refuse_unused_operands(supplied)?;
     }
-    let supplied = bind_reference_source(
-        &dataset,
-        &record["dataset"],
-        source_id,
-        &recipe,
-        supplied,
-    )?;
+    let supplied =
+        bind_reference_source(&dataset, &record["dataset"], source_id, &recipe, supplied)?;
     let provider = DatasetPackageMethodsProvider::for_operation(
         &dataset,
         source_id,
