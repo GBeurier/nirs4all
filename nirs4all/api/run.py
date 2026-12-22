@@ -874,9 +874,9 @@ def _run_single_estimator_tuning_subset(
         score_groups,
         score_metadata,
         score_extractor,
-    ) = _score_data_for_run(tuning)
+    ) = _score_data_for_run(tuning, pipeline)
 
-    X, y, sample_ids, groups, metadata = _raw_array_tuning_dataset(dataset)
+    X, y, sample_ids, groups, metadata = _raw_array_tuning_dataset(dataset, pipeline)
     from nirs4all.pipeline.dagml.target_missing import missing_target_rows
 
     if missing_target_rows(y).any():
@@ -895,7 +895,7 @@ def _run_single_estimator_tuning_subset(
         winner_model_name,
         winner_task_type,
         winner_metadata,
-    ) = _winner_payload_for_run(winner_payload)
+    ) = _winner_payload_for_run(winner_payload, pipeline)
     workspace_path = runner_kwargs.get("workspace_path")
     workspace_tuning_id = _optional_mapping_single_alias(
         tuning,
@@ -995,7 +995,7 @@ def _mapping_value(payload: Any, key: str, label: str) -> Mapping[str, Any]:
     return value
 
 
-def _score_data_for_run(tuning: Any) -> tuple[Any, Any, Any, Any, Any, Any, Any]:
+def _score_data_for_run(tuning: Any, pipeline: Any) -> tuple[Any, Any, Any, Any, Any, Any, Any]:
     if not isinstance(tuning, Mapping):
         raise TypeError("run(tuning=...) must be a mapping")
     if "score_data" not in tuning:
@@ -1021,6 +1021,7 @@ def _score_data_for_run(tuning: Any) -> tuple[Any, Any, Any, Any, Any, Any, Any]
     if "dataset" in value or "spectro_dataset" in value:
         X_score, y_score, sample_ids, groups, metadata = _spectro_dataset_arrays(
             value,
+            pipeline=pipeline,
             label="run(tuning=...).score_data",
             forbid_xy=True,
             identity_label="score",
@@ -1193,6 +1194,7 @@ def _validate_conformal_score_calibration_aliases(calibration_data: Any) -> None
 
 def _winner_payload_for_run(
     winner_payload: Mapping[str, Any] | None,
+    pipeline: Any,
 ) -> tuple[Any, Any, Any, Any, Any, str, Any, str, Mapping[str, Any] | None]:
     if winner_payload is None:
         return None, None, None, None, None, "tuning_winner", None, "regression", None
@@ -1200,6 +1202,7 @@ def _winner_payload_for_run(
     if "dataset" in winner_payload or "spectro_dataset" in winner_payload:
         winner_x, winner_y_true, winner_sample_ids, winner_groups, winner_metadata = _spectro_dataset_arrays(
             winner_payload,
+            pipeline=pipeline,
             label="run(tuning=...).winner",
             forbid_xy=True,
             identity_label="winner",
@@ -1331,7 +1334,7 @@ def _calibration_payload_for_run(
     return result
 
 
-def _raw_array_tuning_dataset(dataset: Any) -> tuple[Any, Any, Any, Any, Any]:
+def _raw_array_tuning_dataset(dataset: Any, pipeline: Any) -> tuple[Any, Any, Any, Any, Any]:
     if isinstance(dataset, SpectroDataset):
         raise ValueError("run(tuning=...) SpectroDataset input must use an explicit mapping {'dataset': spectro_dataset, 'selector': {...}}")
     if isinstance(dataset, tuple | list):
@@ -1349,7 +1352,7 @@ def _raw_array_tuning_dataset(dataset: Any) -> tuple[Any, Any, Any, Any, Any]:
         return X, y, sample_ids, groups, metadata
     if isinstance(dataset, Mapping):
         if "dataset" in dataset or "spectro_dataset" in dataset:
-            return _spectro_dataset_tuning_dataset(dataset)
+            return _spectro_dataset_tuning_dataset(dataset, pipeline)
         X = _first_present(dataset, "X", "features")
         y = _first_present(dataset, "y", "target", "targets")
         if X is None or y is None:
@@ -1370,9 +1373,10 @@ def _raw_array_tuning_dataset(dataset: Any) -> tuple[Any, Any, Any, Any, Any]:
     raise ValueError("run(tuning=...) currently supports only explicit array datasets: (X, y), [X, y], or {'X': ..., 'y': ...}")
 
 
-def _spectro_dataset_tuning_dataset(dataset: Mapping[str, Any]) -> tuple[Any, Any, Any, Any, Any]:
+def _spectro_dataset_tuning_dataset(dataset: Mapping[str, Any], pipeline: Any) -> tuple[Any, Any, Any, Any, Any]:
     return _spectro_dataset_arrays(
         dataset,
+        pipeline=pipeline,
         label="run(tuning=...) SpectroDataset",
         forbid_xy=True,
         identity_label="dataset",
@@ -1382,6 +1386,7 @@ def _spectro_dataset_tuning_dataset(dataset: Mapping[str, Any]) -> tuple[Any, An
 def _spectro_dataset_arrays(
     dataset: Mapping[str, Any],
     *,
+    pipeline: Any,
     label: str,
     forbid_xy: bool,
     identity_label: str,
@@ -1409,7 +1414,10 @@ def _spectro_dataset_arrays(
     )
     if isinstance(X, list):
         raise ValueError(f"{label} extraction requires a single 2D feature matrix")
-    y = spectro.y(selector_dict, include_augmented=include_augmented)
+    from nirs4all.pipeline.dagml.pipeline_objective_compiler import final_model_steps
+    from nirs4all.pipeline.dagml.target_capture import with_measured_targets
+
+    y = with_measured_targets(spectro, final_model_steps(pipeline)).y(selector_dict, include_augmented=include_augmented)
     y_array = np.asarray(y)
     if y_array.ndim == 2 and y_array.shape[1] == 1:
         y = y_array[:, 0]

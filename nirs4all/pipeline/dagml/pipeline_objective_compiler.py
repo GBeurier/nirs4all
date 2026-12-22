@@ -371,6 +371,16 @@ def _accepted_kwargs(callable_obj: Any) -> set[str]:
     return accepted
 
 
+def final_model_steps(pipeline: Any) -> list[dict[str, Any]]:
+    """Return the model of a tuning pipeline as one step. A pipeline that does not compile gives no step."""
+
+    try:
+        estimator = _compile_linear_estimator(pipeline)
+    except (NotImplementedError, TypeError, ValueError):
+        return []  # The compilation of the objective reports the error.
+    return [{"model": estimator.steps[-1][1] if isinstance(estimator, _LinearPipelineEstimator) else estimator}]
+
+
 def _compile_linear_estimator(pipeline: Any) -> Any:
     pipeline = _unwrap_steps_mapping(pipeline)
     if _is_step_sequence(pipeline) and not _is_named_step_tuple(pipeline):
