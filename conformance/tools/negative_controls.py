@@ -295,6 +295,19 @@ def c_probability_swap(o):
         row.reverse()
 
 
+def c_replay_columns(o):
+    o["replay"]["classification_probabilities"][0]["class_labels"].reverse()
+
+
+def c_replay_rows(o):
+    values = o["replay"]["classification_probabilities"][0]["values"]
+    values[0], values[1] = values[1], values[0]
+
+
+def c_replay_probabilities_missing(o):
+    del o["replay"]["classification_probabilities"]
+
+
 def c_probability_value(o):
     row = average(outcome(o["fit"]))["classification_probabilities"]["values"][0]
     row[0] += 1e-6
@@ -304,6 +317,15 @@ def c_fold_membership(o):
     folds = outcome(o["fit"])["effective_plan"]["fold_set"]["folds"]
     a, b = folds[0]["validation_sample_ids"], folds[1]["validation_sample_ids"]
     a[0], b[0] = b[0], a[0]
+
+
+def c_unit_separated(o):
+    # A consistent exchange of two rows: only the unit labels show the leak.
+    folds = outcome(o["fit"])["effective_plan"]["fold_set"]["folds"][:2]
+    pair = [fold["validation_sample_ids"][0] for fold in folds]
+    for fold, own, other in zip(folds, pair, reversed(pair), strict=True):
+        fold["validation_sample_ids"] = [other if s == own else s for s in fold["validation_sample_ids"]]
+        fold["train_sample_ids"] = [own if s == other else s for s in fold["train_sample_ids"]]
 
 
 def c_holdout_refit(o):
@@ -524,7 +546,11 @@ CONTROLS = [
     ("native.classification.pls_logistic", "Reported weighted F1 + 1e-6", c_report_metric("f1"), ["scores.f1"]),
     ("native.classification.pls_logistic", "Class labels of the probability columns reversed", c_probability_columns, ["probabilities.class_labels", "probabilities.argmax_is_label"]),
     ("native.classification.pls_logistic", "Probability columns reversed under the same labels", c_probability_swap, ["probabilities.argmax_is_label", "probabilities.values_by_id"]),
+    ("native.classification.pls_logistic", "Class labels of the replayed columns reversed", c_replay_columns, ["replay.probabilities.class_labels", "replay.probabilities.argmax_is_label"]),
+    ("native.classification.pls_logistic", "Two replayed probability rows exchanged", c_replay_rows, ["replay.probabilities.argmax_is_label", "replay.probabilities.values_by_id"]),
+    ("native.classification.pls_logistic", "Replay without probabilities", c_replay_probabilities_missing, ["replay.probabilities.simplex", "replay.probabilities.values_by_id"]),
     ("native.classification.pls_logistic", "Probability + 1e-6", c_probability_value, ["probabilities.simplex", "probabilities.values_by_id"]),
+    ("native.groups.hidden_units_declared_folds", "Two rows of different units exchanged between folds", c_unit_separated, ["fit_scope.recorded_folds", "fit_scope.groups_not_split"]),
     ("native.splitter.spxy_group_fold", "Recorded fold membership swapped between two folds", c_fold_membership, ["fit_scope.recorded_folds", "fit_scope.groups_not_split"]),
     ("native.splitter.kennard_stone", "Holdout refitted on every row", c_holdout_refit, ["fit_scope.refit_population"]),
     ("native.registry.exclude_y", "Filter removal missing one row", c_filter_row, ["fit_rows.removed"]),

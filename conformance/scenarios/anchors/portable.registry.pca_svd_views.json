@@ -8,7 +8,7 @@
   "origin": "nirs4all/tests/integration/parity/cases_augmentation.py::concat_transform_pca_svd_plsr",
   "cross_checks": {
    "reference": "NumPy, SciPy and sklearn",
-   "max_abs_predictions": 4.218847493575595e-15
+   "max_abs_predictions": 4.440892098500626e-15
   }
  },
  "split": {

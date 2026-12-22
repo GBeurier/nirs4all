@@ -1,0 +1,23 @@
+schema: nirs4all.test-scenario.v0
+id: native.splitter.unit_separated_refused
+title: "Group folds that separate a unit are refused"
+families: [T05]
+origin:
+  kind: new
+  ref: "dag-ml SampleRelationSet::split_blocks"
+route: native
+data: data/native_spectra_hidden_units.json
+operations: [fit]
+recipe:
+  steps:
+    - method_id: splitters.spxy_g_fold
+      role: splitter
+      params: {n_splits: 3}
+      fit_inputs: {groups: {relations: true}}
+    - {method_id: preprocessing.scatter.snv, role: transformer}
+    - {method_id: models.pls.pls_regression, role: regressor, params: {n_components: 4}}
+  candidates:
+    - {}
+# The splitter reads the declared groups only, and separates two rows of one unit.
+expect:
+  outcome: {refused: "leaks independent unit `u"}

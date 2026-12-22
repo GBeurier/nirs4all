@@ -346,10 +346,31 @@ def structural(data, anchors, anchor, base, query, x, y, ids, folds, parts, pls,
     unfolded = copy.deepcopy(grouped)
     unfolded["fold_ids"] = [None] * 40
     write(data / "native_spectra_grouped_no_folds.json", unfolded)
-    order = sorted(train, key=lambda i: ids[i])
+    order = train  # splitters read the training rows in dataset order
     held = [[order[k] for k in valid] for _, valid in roles.SPXYGroupFold(n_splits=3).split(x[order], y[order], groups=np.unique([groups[i] for i in order], return_inverse=True)[1])]
     assert all({groups[i] for i in valid}.isdisjoint(groups[i] for i in train if i not in valid) for valid in held)
     anchor("native.splitter.spxy_group_fold", [("snv", {})], pls, [{}], "task item 3 (grouped folds)", rec=unfolded, held=held, shares="SPXYGroupFold chooses the folds; the tool asserts that no specimen is split", groups_not_split=True)
+
+    # Every row declares its own group, but consecutive rows are two measurements of
+    # one unit (or of one origin): the declared groups hide the repetition.
+    pair = {i: f"u{k // 2:02}" for rows in (train, [i for i in range(40) if i not in train]) for k, i in enumerate(rows)}
+    pair = [pair[i] if i in train else pair[i].replace("u", "t") for i in range(40)]
+    alone = [f"g{i:02}" for i in range(40)]
+    by_origin = record(x, y, ids, [None] * 40, parts, groups=alone)
+    by_unit = copy.deepcopy(by_origin)
+    by_unit["dataset"].update(independent_unit_ids=pair, repetition_ids=[f"r{pair[:i].count(pair[i]) + 1}" for i in range(40)])
+    by_origin["origin_ids"] = pair
+    write(data / "native_spectra_hidden_units.json", by_unit)
+    write(data / "native_spectra_hidden_origins.json", by_origin)
+    held = [valid for _, valid in roles.SPXYGroupFold(n_splits=3).split(x[train], y[train], groups=np.arange(len(train)))]
+    assert any(len({pair[train[k]] for k in valid}) * 2 > len(valid) for valid in held), "the splitter keeps every pair"
+    safe = copy.deepcopy(by_unit)
+    safe["fold_ids"] = [None if i not in train else "abc"[int(pair[i][1:]) * 5 % 3] for i in range(40)]
+    write(data / "native_spectra_hidden_units_folds.json", safe)
+    anchor("native.groups.hidden_units_declared_folds", [("msc", {})], ridge, [{}], "dag-ml SampleRelationSet::split_blocks", rec=safe)
+    crossed = copy.deepcopy(by_unit)
+    crossed["fold_ids"] = folds
+    write(data / "native_spectra_unit_across_folds.json", crossed)
 
     bare = record(x, y, ids, [None] * 40, parts)
     write(data / "native_spectra_no_folds.json", bare)
@@ -449,7 +470,7 @@ def classification(data, anchors, x, y, ids, folds, parts, query):
     qx = transform("snv", {}, x, np.asarray(query["x"]), False)
 
     def fit(rows):
-        rows = sorted(rows, key=lambda i: ids[i])
+        rows = sorted(rows)
         return roles.PLSLogistic(n_components=3).fit(snv[rows], codes[rows])
 
     oof, proba = {}, {}
@@ -464,7 +485,11 @@ def classification(data, anchors, x, y, ids, folds, parts, query):
         "selection": {"ranked_scores": [scores["balanced_accuracy"]]},
         "oof": oof,
         "probabilities": proba,
-        "replay": {"sample_ids": query["sample_ids"], "values": [float(v) for v in fit(train).predict(qx)]},
+        "replay": {
+            "sample_ids": query["sample_ids"],
+            "values": [float(v) for v in fit(train).predict(qx)],
+            "probabilities": {s: [float(v) for v in p] for s, p in zip(query["sample_ids"], fit(train).predict_proba(qx), strict=True)},
+        },
     }
     write(anchors / "native.classification.pls_logistic.json", anchor, 1)
     text = copy.deepcopy(rec)
@@ -605,8 +630,7 @@ def multimodal_anchor(rec, query, candidates, origin, *, estimator=None, held=No
         if any(rec["fold_ids"][i] for i in train):
             held = declared(rec, ids, train)
         else:
-            order = sorted(train, key=lambda i: ids[i])
-            held = [order[0::2], order[1::2]]
+            held = [train[0::2], train[1::2]]
     targets = {}
     for t, name in enumerate(ds["target_names"]):
         values = ds["y"]["values"]
@@ -615,7 +639,7 @@ def multimodal_anchor(rec, query, candidates, origin, *, estimator=None, held=No
 
         def run(rows, new, patch):
             scaler = StandardScaler().fit(x[rows])
-            fit = [i for i in sorted(rows, key=lambda i: ids[i]) if seen[i]]
+            fit = [i for i in sorted(rows) if seen[i]]
             z, q = scaler.transform(x[fit]), scaler.transform(new)
             return estimator(z, y[fit], q) if estimator else (Ridge(patch["alpha"]).fit(z, y[fit]).predict(q), None)
 
@@ -632,13 +656,15 @@ def multimodal_anchor(rec, query, candidates, origin, *, estimator=None, held=No
             score = class_scores(want, got)["balanced_accuracy"] if estimator else float(np.sqrt(np.mean((got - want) ** 2)))
             runs.append((score, patch, oof, proba))
         best = (max if estimator else min)(runs, key=lambda r: r[0])
+        labels, new_proba = run(train, qx, best[1])
         targets[name] = {
             "selection": {"ranked_scores": sorted((r[0] for r in runs), reverse=bool(estimator)), "selected_patch": best[1]},
             "oof": best[2],
-            "replay": {"sample_ids": query["dataset"]["sample_ids"], "values": [float(v) for v in run(train, qx, best[1])[0]]},
+            "replay": {"sample_ids": query["dataset"]["sample_ids"], "values": [float(v) for v in labels]},
         }
         if best[3]:
             targets[name]["probabilities"] = best[3]
+            targets[name]["replay"]["probabilities"] = {s: [float(v) for v in p] for s, p in zip(query["dataset"]["sample_ids"], new_proba, strict=True)}
     method = "owner-composition" if shares else "independent-reference"
     return {"provenance": provenance(method, origin, shares, encoder="NumPy", scaler="sklearn StandardScaler"), "targets": targets}
 

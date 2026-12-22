@@ -1,0 +1,19 @@
+schema: nirs4all.test-scenario.v0
+id: native.groups.unit_across_folds_refused
+title: "Declared folds that separate a unit are refused"
+families: [T05]
+origin:
+  kind: new
+  ref: "nirs4all-io public_dataset.rs"
+route: native
+data: data/native_spectra_unit_across_folds.json
+operations: [fit]
+recipe:
+  steps:
+    - {method_id: preprocessing.scatter.msc, role: transformer}
+    - {method_id: models.regularized.ridge, role: regressor, params: {alpha: 1.0, scale_x: false}}
+  candidates:
+    - {}
+# Every row has its own group. Only the unit shows that two rows are repetitions.
+expect:
+  outcome: {refused: {default: "unit cannot cross partitions or folds", python: "cannot cross folds"}}

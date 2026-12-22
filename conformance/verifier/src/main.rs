@@ -170,10 +170,11 @@ fn generated_folds(part: &mut Partition, rows: &[String], count: usize) {
 }
 
 /// Dependence unit of every physical row: `origin` reads the record's
-/// `origin_ids`, `declared` the dataset's `groups`.
+/// `origin_ids`, `unit` its `independent_unit_ids`, `declared` the dataset's `groups`.
 fn unit_ids(data: &Value, source: &Value) -> Option<BTreeMap<String, String>> {
     let units = match source.as_str()? {
         "origin" => strings(&data["origin_ids"]),
+        "unit" => strings(&data["dataset"]["independent_unit_ids"]),
         _ => strings(&data["dataset"]["groups"]["values"]),
     };
     Some(strings(&data["dataset"]["sample_ids"]).into_iter().zip(units).collect())
@@ -183,8 +184,11 @@ fn check_fit_scope(outcome: &Value, data: &Value, part: &Partition, spec: &Value
     let groups = unit_ids(data, &spec["groups"]);
     // A single holdout (`refit: fold_train`) refits on the rows it trained on.
     let refit_rows = if spec["refit"] == "fold_train" { part.train.difference(&part.scored()).cloned().collect() } else { part.train.clone() };
-    if let Some(units) = &groups {
-        // No specimen on both sides of a recorded fold.
+    // No specimen, origin or independent unit on both sides of a recorded fold.
+    for units in [groups.clone(), unit_ids(data, &json!("origin")), unit_ids(data, &json!("unit"))].iter().flatten() {
+        if groups.is_none() || units.is_empty() {
+            break;
+        }
         for fold in outcome["effective_plan"]["fold_set"]["folds"].as_array().into_iter().flatten() {
             let side = |key: &str| -> BTreeSet<Option<String>> { strings(&fold[key]).iter().map(|id| units.get(id).cloned()).collect() };
             let (fitted, held) = (side("train_sample_ids"), side("validation_sample_ids"));
@@ -463,33 +467,32 @@ fn check_scores(outcome: &Value, labels: &Labels, spec: &Value, checks: &mut Che
     }
 }
 
-/// Class probabilities of the averaged OOF: vocabulary, simplex, agreement with
-/// the emitted label, and values by sample ID.
-fn check_probabilities(outcome: &Value, anchor: &Value, labels: &Labels, part: &Partition, spec: &Value, checks: &mut Checks) {
-    let atol = spec["atol"].as_f64().unwrap_or(0.0);
-    let block = average_block(outcome).unwrap_or(&Value::Null);
-    let probabilities = &block["classification_probabilities"];
-    let mut vocabulary: Vec<f64> = part.train.iter().filter_map(|id| *labels.get(id)?.first()?).collect();
-    vocabulary.sort_by(f64::total_cmp);
-    vocabulary.dedup();
-    let classes: Vec<f64> = flat(&probabilities["class_labels"]).into_iter().flatten().collect();
-    push(checks, "probabilities.class_labels", !classes.is_empty() && classes == vocabulary, format!("{classes:?}"));
-    let ids = strings(&probabilities["sample_ids"]);
-    let emitted: BTreeMap<String, Option<f64>> =
-        unit_list(&block["predictions"]["unit_ids"]).into_iter().zip(numbers(&block["predictions"]["values"])).collect();
-    let rows = probabilities["values"].as_array().cloned().unwrap_or_default();
-    let (mut simplex, mut argmax) = (!rows.is_empty() && rows.len() == ids.len(), !rows.is_empty());
+/// Class values of the observed training labels, in increasing order.
+fn vocabulary(labels: &Labels, part: &Partition) -> Vec<f64> {
+    let mut classes: Vec<f64> = part.train.iter().filter_map(|id| *labels.get(id)?.first()?).collect();
+    classes.sort_by(f64::total_cmp);
+    classes.dedup();
+    classes
+}
+
+/// Class probabilities of a prediction block: the training classes in order, one
+/// simplex row per predicted sample, the largest class as its label, and the values.
+fn check_probabilities(block: &Value, emitted: &BTreeMap<String, Option<f64>>, expected: &Value, classes: &[f64], atol: f64, prefix: &str, checks: &mut Checks) {
+    let named: Vec<f64> = flat(&block["class_labels"]).into_iter().flatten().collect();
+    push(checks, &format!("{prefix}.class_labels"), !named.is_empty() && named == classes, format!("{named:?}"));
+    let ids = strings(&block["sample_ids"]);
+    let rows = block["values"].as_array().cloned().unwrap_or_default();
+    let (mut simplex, mut argmax) = (!rows.is_empty() && rows.len() == ids.len(), rows.len() == emitted.len());
     for (id, row) in ids.iter().zip(&rows) {
         let row: Vec<f64> = flat(row).into_iter().flatten().collect();
-        simplex &= row.len() == classes.len() && row.iter().all(|p| (0.0..=1.0).contains(p)) && (row.iter().sum::<f64>() - 1.0).abs() <= 1e-12;
+        simplex &= row.len() == named.len() && row.iter().all(|p| (0.0..=1.0).contains(p)) && (row.iter().sum::<f64>() - 1.0).abs() <= 1e-12;
         let best = row.iter().enumerate().fold(0, |b, (i, p)| if *p > row[b] { i } else { b });
-        argmax &= emitted.get(id).copied().flatten() == classes.get(best).copied();
+        argmax &= emitted.get(id).copied().flatten() == named.get(best).copied();
     }
-    push(checks, "probabilities.simplex", simplex, format!("{} rows", rows.len()));
-    push(checks, "probabilities.argmax_is_label", argmax, format!("{} rows", rows.len()));
-    let expected = anchor["probabilities"].as_object().cloned().unwrap_or_default();
-    let worst = worst_by_id(&ids, &probabilities["values"], &expected);
-    push(checks, "probabilities.values_by_id", worst.is_some_and(|w| w <= atol), format!("max abs {worst:?}, atol {atol}"));
+    push(checks, &format!("{prefix}.simplex"), simplex, format!("{} rows", rows.len()));
+    push(checks, &format!("{prefix}.argmax_is_label"), argmax, format!("{} rows", rows.len()));
+    let worst = worst_by_id(&ids, &block["values"], &expected.as_object().cloned().unwrap_or_default());
+    push(checks, &format!("{prefix}.values_by_id"), worst.is_some_and(|w| w <= atol), format!("max abs {worst:?}, atol {atol}"));
 }
 
 /// Rows each model fit really used: the fold's training rows, minus the rows
@@ -544,7 +547,7 @@ fn check_fit_rows(outcome: &Value, anchor: &Value, labels: &Labels, part: &Parti
     push(checks, "fit_rows.every_fit_recorded", models >= part.folds.len() + 1, format!("{models} model fits, {candidates} candidates"));
 }
 
-fn check_replay(replay: &Value, anchor: &Value, spec: &Value, checks: &mut Checks) {
+fn check_replay(replay: &Value, anchor: &Value, classes: &[f64], spec: &Value, checks: &mut Checks) {
     let atol = spec["atol"].as_f64().unwrap_or(0.0);
     push(
         checks,
@@ -558,6 +561,10 @@ fn check_replay(replay: &Value, anchor: &Value, spec: &Value, checks: &mut Check
     push(checks, "replay.ordered_ids", ids == want_ids, format!("{ids:?}"));
     let diff = max_abs(&flat(&block["values"]), &flat(&anchor["replay"]["values"]));
     push(checks, "replay.values", diff.is_some_and(|d| d <= atol), format!("max abs {diff:?}, atol {atol}"));
+    if let Some(atol) = spec["probabilities"].as_f64() {
+        let emitted = ids.into_iter().zip(numbers(&block["values"])).collect();
+        check_probabilities(&replay["classification_probabilities"][0], &emitted, &anchor["replay"]["probabilities"], classes, atol, "replay.probabilities", checks);
+    }
 }
 
 /// Worst absolute difference of values keyed by sample ID; None if an ID or value is
@@ -953,7 +960,10 @@ fn check_outcome(outcome: &Value, anchor: &Value, data: &Value, labels: &Labels,
         check_scores(outcome, labels, spec, checks);
     }
     if let Some(spec) = wanted("probabilities") {
-        check_probabilities(outcome, anchor, labels, &part, spec, checks);
+        let block = average_block(outcome).unwrap_or(&Value::Null);
+        let emitted = unit_list(&block["predictions"]["unit_ids"]).into_iter().zip(numbers(&block["predictions"]["values"])).collect();
+        let atol = spec["atol"].as_f64().unwrap_or(0.0);
+        check_probabilities(&block["classification_probabilities"], &emitted, &anchor["probabilities"], &vocabulary(labels, &part), atol, "probabilities", checks);
     }
     if let Some(spec) = wanted("oof_by_node") {
         check_oof_by_node(outcome, anchor, data, spec, checks);
@@ -988,7 +998,7 @@ fn check_multimodal(observation: &Value, scenario: &Value, scenario_path: &Path,
         if let Some(spec) = expect.get("replay") {
             let entry = replays.get(index).unwrap_or(&empty);
             push(&mut own, "replay.target", entry["target_name"] == name.as_str(), format!("{}", entry["target_name"]));
-            check_replay(&entry["replay"], anchor, spec, &mut own);
+            check_replay(&entry["replay"], anchor, &vocabulary(&labels(data, Some(index)), &partition(data)), spec, &mut own);
         }
         if let Some(spec) = expect.get("retrain") {
             let retrain_data = relative(scenario_path, &scenario["retrain_data"]).map(|p| read_json(&p)).unwrap_or(Value::Null);
@@ -1072,7 +1082,7 @@ fn check_run(scenario: &Value, scenario_path: &Path, observation: &Value, checks
             let outcome = training_outcome(&observation["fit"]);
             check_outcome(outcome, &anchor, &data, &labels(&data, None), expect, checks);
             if expect.get("replay").is_some() {
-                check_replay(&observation["replay"], &anchor, &expect["replay"], checks);
+                check_replay(&observation["replay"], &anchor, &vocabulary(&labels(&data, None), &partition(&data)), &expect["replay"], checks);
             }
             if expect.get("retrain").is_some() {
                 check_retrain(&observation["fit"], &observation["retrain"], &data, &input(&scenario["retrain_data"]), &expect["retrain"], checks);

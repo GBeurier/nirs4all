@@ -10,7 +10,8 @@ license = "CECILL-2.1 OR AGPL-3.0-or-later"
 description = "Verifier of the shared nirs4all test scenarios (test tool, never published)"
 
 [dependencies]
-serde_json = { version = "1", features = ["float_roundtrip"] }
+# The plan keeps the number tokens and the key order of a recipe.
+serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
 serde_yaml = "0.9"
 
 [profile.release]

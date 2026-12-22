@@ -1,0 +1,19 @@
+schema: nirs4all.test-scenario.v0
+id: native.groups.hidden_units_no_folds_refused
+title: "Repeated units without folds are refused, whatever the groups say"
+families: [T05]
+origin:
+  kind: new
+  ref: "dag-ml SampleRelationSet::split_blocks"
+route: native
+data: data/native_spectra_hidden_units.json
+operations: [fit]
+recipe:
+  steps:
+    - {method_id: preprocessing.scatter.msc, role: transformer}
+    - {method_id: models.regularized.ridge, role: regressor, params: {alpha: 1.0, scale_x: false}}
+  candidates:
+    - {}
+# Every row has its own group. Only the unit shows that two rows are repetitions.
+expect:
+  outcome: {refused: "dependent/grouped samples require explicit leakage-safe fold_ids"}

@@ -3,7 +3,7 @@
 The same analysis must give the same result in Python, R, Octave and JavaScript.
 This folder holds the tests that prove it, once for all four SDKs.
 
-- **`scenarios/`**: 132 scenarios. Each one names a dataset, a recipe, the
+- **`scenarios/`**: 138 scenarios. Each one names a dataset, a recipe, the
   operations to run and the expected result, or the expected refusal.
 - **`verifier/`**: `n4t-verify`, the only program that judges a result.
 - **`batteries/`**: the declaration of every Methods node, which each SDK runs
@@ -165,7 +165,7 @@ For each `<out>/<id>/plan.json` the launcher writes `<out>/<id>/<host>.observati
 - `fit`, `replay` and `retrain` are the JSON documents of the owner, byte for byte.
   Do not decode and encode them: that loses digits and the difference between `4`
   and `4.0`.
-- Pass the recipe with the number tokens of the plan.
+- Pass the recipe with the number tokens and the key order of the plan.
 - The plan holds absolute paths. An input that the scenario does not use is `null`.
 - `native-conformal` puts `calibration`, `prediction`, `metrics` and
   `reversed_truth_refusal` in `fit`.
