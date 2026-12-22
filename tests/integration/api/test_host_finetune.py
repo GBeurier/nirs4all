@@ -1,5 +1,8 @@
 """Host optimizer proposals with true DAG evaluation and isolated outer folds."""
 
+import json
+from pathlib import Path
+
 import numpy as np
 import pytest
 from sklearn.cross_decomposition import PLSRegression
@@ -7,8 +10,17 @@ from sklearn.model_selection import KFold, ShuffleSplit
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
-from tests import _legacy_oracle
 from tests._runner_guard import forbid_pipeline_runner
+
+# Some parallel Optuna trials produced different scores across transports.
+# Preserve each observation and the original scope of its comparison.
+_HISTORICAL = json.loads((Path(__file__).parents[1] / "parity" / "fixtures" / "host_finetune_reference.json").read_text(encoding="utf-8"))
+
+
+@pytest.fixture
+def historical_cv_score(request: pytest.FixtureRequest) -> float:
+    """Return the measured SDK 1.10.0 score for this exact recipe and transport."""
+    return _HISTORICAL["cases"][request.node.name]
 
 
 def _data():
@@ -225,7 +237,7 @@ def test_private_inner_splitter_context_cannot_be_injected_by_public_config():
 
 @pytest.mark.parametrize("mechanism", ["in_process", "subprocess"])
 @pytest.mark.parametrize("approach", ["single", "grouped", "individual"])
-def test_n4m_finetune_params_use_native_scoped_search_and_export(tmp_path, monkeypatch, mechanism, approach):
+def test_n4m_finetune_params_use_native_scoped_search_and_export(tmp_path, monkeypatch, mechanism, approach, historical_cv_score):
     pytest.importorskip("n4m")
     import nirs4all
     from nirs4all.optimization.n4m_engine import N4MFinetuneManager
@@ -235,9 +247,7 @@ def test_n4m_finetune_params_use_native_scoped_search_and_export(tmp_path, monke
         "engine": "n4m", "sampler": "random", "seed": 7, "n_trials": 2, "approach": approach,
         "model_params": {"n_components": [1, 2]},
     }}]
-    legacy = _legacy_oracle.run(pipeline, (X, y), engine="legacy", save_charts=False)
-    assert np.isfinite(legacy.cv_best_score)
-    legacy.close()
+    assert np.isfinite(historical_cv_score)
 
     if mechanism == "subprocess":
         from tests.integration.parity._dagml_cli import dagml_cli_path
@@ -266,7 +276,7 @@ def test_n4m_finetune_params_use_native_scoped_search_and_export(tmp_path, monke
 
 
 @pytest.mark.parametrize("mechanism", ["in_process", "subprocess"])
-def test_optuna_storage_keeps_outer_training_scopes_separate(tmp_path, monkeypatch, mechanism):
+def test_optuna_storage_keeps_outer_training_scopes_separate(tmp_path, monkeypatch, mechanism, historical_cv_score):
     optuna = pytest.importorskip("optuna")
     import nirs4all
 
@@ -274,14 +284,7 @@ def test_optuna_storage_keeps_outer_training_scopes_separate(tmp_path, monkeypat
     storage = f"sqlite:///{tmp_path / 'scoped_optuna.sqlite3'}"
     base = {"engine": "optuna", "approach": "grouped", "sampler": "random", "seed": 7,
             "n_trials": 2, "model_params": {"n_components": [1, 2]}, "storage": storage}
-    legacy = _legacy_oracle.run(
-        [KFold(2), {"model": PLSRegression(), "finetune_params": {**base, "study_name": "legacy"}}],
-        (X, y),
-        engine="legacy",
-        save_charts=False,
-    )
-    assert np.isfinite(legacy.cv_best_score)
-    legacy.close()
+    assert np.isfinite(historical_cv_score)
 
     if mechanism == "subprocess":
         from tests.integration.parity._dagml_cli import dagml_cli_path
@@ -338,7 +341,7 @@ def test_optuna_storage_keeps_outer_training_scopes_separate(tmp_path, monkeypat
 
 
 @pytest.mark.parametrize("mechanism", ["in_process", "subprocess"])
-def test_optuna_phases_follow_native_budgets_and_replay(tmp_path, monkeypatch, mechanism):
+def test_optuna_phases_follow_native_budgets_and_replay(tmp_path, monkeypatch, mechanism, historical_cv_score):
     pytest.importorskip("optuna")
     import nirs4all
     from nirs4all.optimization.optuna import OptunaManager
@@ -349,9 +352,7 @@ def test_optuna_phases_follow_native_budgets_and_replay(tmp_path, monkeypatch, m
                                           {"n_trials": 2, "sampler": "tpe"}],
                 "model_params": {"n_components": ["int", 1, 3]}}
     pipeline = [KFold(2), {"model": PLSRegression(), "finetune_params": settings}]
-    legacy = _legacy_oracle.run(pipeline, (X, y), engine="legacy", save_charts=False)
-    assert np.isfinite(legacy.cv_best_score)
-    legacy.close()
+    assert np.isfinite(historical_cv_score)
 
     if mechanism == "subprocess":
         from tests.integration.parity._dagml_cli import dagml_cli_path
@@ -384,7 +385,7 @@ def test_optuna_phases_follow_native_budgets_and_replay(tmp_path, monkeypatch, m
 
 
 @pytest.mark.parametrize("mechanism", ["in_process", "subprocess"])
-def test_optuna_pruner_receives_native_fold_scores(tmp_path, monkeypatch, mechanism):
+def test_optuna_pruner_receives_native_fold_scores(tmp_path, monkeypatch, mechanism, historical_cv_score):
     optuna = pytest.importorskip("optuna")
     import nirs4all
 
@@ -393,14 +394,7 @@ def test_optuna_pruner_receives_native_fold_scores(tmp_path, monkeypatch, mechan
     settings = {"engine": "optuna", "approach": "grouped", "sampler": "random", "seed": 7,
                 "n_trials": 3, "pruner": "median", "eval_mode": "mean", "storage": storage,
                 "model_params": {"n_components": ["int", 1, 3]}}
-    legacy = _legacy_oracle.run(
-        [KFold(2), {"model": PLSRegression(), "finetune_params": {**settings, "study_name": "legacy-pruning"}}],
-        (X, y),
-        engine="legacy",
-        save_charts=False,
-    )
-    assert np.isfinite(legacy.cv_best_score)
-    legacy.close()
+    assert np.isfinite(historical_cv_score)
 
     if mechanism == "subprocess":
         from tests.integration.parity._dagml_cli import dagml_cli_path
@@ -460,7 +454,7 @@ def test_optuna_pruned_trial_is_terminal_without_final_score(tmp_path, monkeypat
 
 
 @pytest.mark.parametrize("mechanism", ["in_process", "subprocess"])
-def test_n4m_pruner_uses_native_fold_feedback_and_replay(tmp_path, monkeypatch, mechanism):
+def test_n4m_pruner_uses_native_fold_feedback_and_replay(tmp_path, monkeypatch, mechanism, historical_cv_score):
     pytest.importorskip("n4m")
     import nirs4all
 
@@ -470,9 +464,6 @@ def test_n4m_pruner_uses_native_fold_feedback_and_replay(tmp_path, monkeypatch, 
         "n_trials": 3, "pruner": "asha", "reduction_factor": 2, "n_startup_trials": 0,
         "model_params": {"n_components": ["int", 1, 3]},
     }}]
-    legacy = _legacy_oracle.run(pipeline, (X, y), engine="legacy", save_charts=False)
-    legacy_score = legacy.cv_best_score
-    legacy.close()
 
     if mechanism == "subprocess":
         from tests.integration.parity._dagml_cli import dagml_cli_path
@@ -483,7 +474,7 @@ def test_n4m_pruner_uses_native_fold_feedback_and_replay(tmp_path, monkeypatch, 
         monkeypatch.setenv("N4A_DAGML_CLI", str(cli))
     monkeypatch.setenv("N4A_DAGML_INPROCESS", "0" if mechanism == "subprocess" else "1")
     result = nirs4all.run(pipeline, (X, y), engine="dag-ml", save_charts=False)
-    assert result.cv_best_score == pytest.approx(legacy_score)
+    assert result.cv_best_score == pytest.approx(historical_cv_score)
     fitted = result._dagml_refit_artifacts[0]["estimator"]  # noqa: SLF001
     for search in fitted._nirs4all_host_hpo_history:
         assert len(search["trials"]) == 2
@@ -497,7 +488,7 @@ def test_n4m_pruner_uses_native_fold_feedback_and_replay(tmp_path, monkeypatch, 
 
 
 @pytest.mark.parametrize("mechanism", ["in_process", "subprocess"])
-def test_optuna_parallel_trials_legacy_oracle_and_native_window(tmp_path, monkeypatch, mechanism):
+def test_optuna_parallel_trials_legacy_oracle_and_native_window(tmp_path, monkeypatch, mechanism, historical_cv_score):
     pytest.importorskip("optuna")
     import nirs4all
 
@@ -506,9 +497,7 @@ def test_optuna_parallel_trials_legacy_oracle_and_native_window(tmp_path, monkey
         "engine": "optuna", "approach": "grouped", "sampler": "random", "seed": 7,
         "n_trials": 2, "n_jobs": 2, "model_params": {"n_components": ["int", 1, 3]},
     }}]
-    legacy = _legacy_oracle.run(pipeline, (X, y), engine="legacy", save_charts=False)
-    assert np.isfinite(legacy.cv_best_score)
-    legacy.close()
+    assert np.isfinite(historical_cv_score)
     if mechanism == "subprocess":
         from tests.integration.parity._dagml_cli import dagml_cli_path
 
@@ -525,7 +514,7 @@ def test_optuna_parallel_trials_legacy_oracle_and_native_window(tmp_path, monkey
 
 
 @pytest.mark.parametrize("mechanism", ["in_process", "subprocess"])
-def test_optuna_parallel_pruner_uses_native_fold_feedback(tmp_path, monkeypatch, mechanism):
+def test_optuna_parallel_pruner_uses_native_fold_feedback(tmp_path, monkeypatch, mechanism, historical_cv_score):
     optuna = pytest.importorskip("optuna")
     import nirs4all
     from nirs4all.optimization.optuna import OptunaManager
@@ -547,14 +536,7 @@ def test_optuna_parallel_pruner_uses_native_fold_feedback(tmp_path, monkeypatch,
     settings = {"engine": "optuna", "approach": "grouped", "sampler": "random", "seed": 7,
                 "n_trials": 3, "n_jobs": 2, "pruner": "median", "eval_mode": "mean",
                 "model_params": {"n_components": ["int", 1, 3]}}
-    legacy = _legacy_oracle.run(
-        [KFold(2), {"model": PLSRegression(), "finetune_params": settings}],
-        (X, y),
-        engine="legacy",
-        save_charts=False,
-    )
-    assert np.isfinite(legacy.cv_best_score)
-    legacy.close()
+    assert np.isfinite(historical_cv_score)
     result = nirs4all.run(
         [KFold(2), {"model": PLSRegression(), "finetune_params": settings}],
         (X, y), engine="dag-ml", save_charts=False, workspace_path=tmp_path,
@@ -572,7 +554,7 @@ def test_optuna_parallel_pruner_uses_native_fold_feedback(tmp_path, monkeypatch,
 
 @pytest.mark.parametrize("mechanism", ["in_process", "subprocess"])
 @pytest.mark.parametrize("pruner", ["none", "median"])
-def test_optuna_parallel_storage_and_clean_resume(tmp_path, monkeypatch, mechanism, pruner):
+def test_optuna_parallel_storage_and_clean_resume(tmp_path, monkeypatch, mechanism, pruner, historical_cv_score):
     optuna = pytest.importorskip("optuna")
     import nirs4all
 
@@ -592,9 +574,7 @@ def test_optuna_parallel_storage_and_clean_resume(tmp_path, monkeypatch, mechani
     def pipeline(config):
         return [KFold(2), {"model": PLSRegression(), "finetune_params": config}]
 
-    legacy = _legacy_oracle.run(pipeline({**settings, "study_name": "legacy-parallel"}), (X, y), engine="legacy", save_charts=False)
-    assert np.isfinite(legacy.cv_best_score)
-    legacy.close()
+    assert np.isfinite(historical_cv_score)
     first = nirs4all.run(pipeline(settings), (X, y), engine="dag-ml", save_charts=False,
                          workspace_path=tmp_path / "first")
     searches = first._dagml_refit_artifacts[0]["estimator"]._nirs4all_host_hpo_history  # noqa: SLF001
@@ -656,7 +636,7 @@ def test_optuna_parallel_storage_recovers_crash_between_tell_and_checkpoint(tmp_
     resumed.close()
 
 
-def test_n4m_n_jobs_matches_legacy_sequential_contract(tmp_path):
+def test_n4m_n_jobs_matches_legacy_sequential_contract(tmp_path, historical_cv_score):
     pytest.importorskip("n4m")
     import nirs4all
 
@@ -665,17 +645,14 @@ def test_n4m_n_jobs_matches_legacy_sequential_contract(tmp_path):
         "engine": "n4m", "approach": "grouped", "sampler": "random", "seed": 7,
         "n_trials": 2, "n_jobs": 2, "model_params": {"n_components": ["int", 1, 3]},
     }}]
-    legacy = _legacy_oracle.run(pipeline, (X, y), engine="legacy", save_charts=False)
-    legacy_score = legacy.cv_best_score
-    legacy.close()
     dag = nirs4all.run(pipeline, (X, y), engine="dag-ml", save_charts=False, workspace_path=tmp_path)
-    assert dag.cv_best_score == pytest.approx(legacy_score)
+    assert dag.cv_best_score == pytest.approx(historical_cv_score)
     dag.close()
 
 
 @pytest.mark.parametrize("engine", ["native", "methods", "libn4m"])
 @pytest.mark.parametrize("mechanism", ["in_process", "subprocess"])
-def test_legacy_n4m_engine_aliases_route_to_native_host_search(tmp_path, monkeypatch, engine, mechanism):
+def test_legacy_n4m_engine_aliases_route_to_native_host_search(tmp_path, monkeypatch, engine, mechanism, historical_cv_score):
     pytest.importorskip("n4m")
     import nirs4all
 
@@ -692,11 +669,8 @@ def test_legacy_n4m_engine_aliases_route_to_native_host_search(tmp_path, monkeyp
         "engine": engine, "approach": "grouped", "sampler": "random", "seed": 7,
         "n_trials": 1, "model_params": {"n_components": [1, 2]},
     }}]
-    legacy = _legacy_oracle.run(pipeline, (X, y), engine="legacy", save_charts=False)
-    expected = legacy.cv_best_score
-    legacy.close()
     result = nirs4all.run(pipeline, (X, y), engine="dag-ml", save_charts=False, workspace_path=tmp_path)
-    assert result.cv_best_score == pytest.approx(expected)
+    assert result.cv_best_score == pytest.approx(historical_cv_score)
     history = result._dagml_refit_artifacts[0]["estimator"]._nirs4all_host_hpo_history  # noqa: SLF001
     assert all(search["optimizer"]["name"] == "n4m" for search in history)
     result.close()

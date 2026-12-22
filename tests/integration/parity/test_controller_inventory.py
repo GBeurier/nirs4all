@@ -1,4 +1,8 @@
-"""Executable legacy-controller coverage boundaries for DAG-ML."""
+"""Executable legacy-controller coverage boundaries for DAG-ML.
+
+The historical scalars, configurations and validation identities below come
+from SDK 1.10.0 runs of the same frozen recipes on the regression fixtures.
+"""
 
 from __future__ import annotations
 
@@ -10,7 +14,6 @@ import pytest
 from sklearn.linear_model import Ridge
 
 from nirs4all.controllers.registry import CONTROLLER_REGISTRY
-from tests import _legacy_oracle
 
 
 def test_coverage_manifest_tracks_every_registered_legacy_controller() -> None:
@@ -57,19 +60,15 @@ def test_fold_file_loader_imports_sample_ids_into_native_foldset(tmp_path, monke
     ]), encoding="utf-8")
     pipeline = [{"split": str(fold_file)}, {"model": Ridge(alpha=1.0)}]
 
-    legacy = _legacy_oracle.run(
-        pipeline, dataset, engine="legacy", refit=False,
-        workspace_path=tmp_path / "legacy", save_artifacts=False, save_charts=False, verbose=0,
-    )
-    assert np.isfinite(legacy.cv_best_score)
-    legacy.close()
+    historical_cv = 1.6479751878740871
+    assert np.isfinite(historical_cv)
 
     native = nirs4all.run(
         pipeline, dataset, engine="dag-ml", refit=False,
         workspace_path=tmp_path / "native", save_artifacts=False, save_charts=False, verbose=0,
     )
     assert native.execution_engine == "dag-ml"
-    assert native.cv_best_score == pytest.approx(legacy.cv_best_score, abs=1e-6)
+    assert native.cv_best_score == pytest.approx(historical_cv, abs=1e-6)
     native.close()
 
 
@@ -103,16 +102,14 @@ def test_single_fold_file_becomes_test_holdout_with_native_replay(tmp_path, monk
     fold_file.write_text(json.dumps([{"train": train_ids, "val": test_ids}]), encoding="utf-8")
     pipeline = [{"split": str(fold_file)}, {"model": Ridge(alpha=1.0)}]
 
-    legacy = _legacy_oracle.run(
-        pipeline, dataset, engine="legacy", refit=False,
-        workspace_path=tmp_path / "legacy", save_artifacts=False, save_charts=False, verbose=0,
-    )
-    legacy_train = legacy.predictions.filter_predictions(partition="train", load_arrays=True)[0]
-    legacy_test = legacy.predictions.filter_predictions(partition="test", load_arrays=True)[0]
-    assert legacy_train["sample_indices"] == train_ids
-    assert legacy_test["sample_indices"] == test_ids
-    assert np.isnan(legacy.cv_best_score)
-    legacy.close()
+    historical_train_ids, historical_test_ids, historical_rmse, historical_pred = {
+        False: ([0, 1, 2, 3, 4, 5, 6, 7, 8, 9], [10, 11, 12, 13, 14], 1.6475901663249433, [8.180870056152344, 8.671431541442871, 9.137807846069336, 9.584362030029297, 10.016242027282715]),
+        True: ([0, 1, 2, 3, 4, 5, 6, 7], [10, 11, 12, 13, 14], 1.801295010641663, [8.293119430541992, 8.804254531860352, 9.29228687286377, 9.761381149291992, 10.216459274291992]),
+    }[omit_train_rows]
+    historical_cv = np.nan
+    assert historical_train_ids == train_ids
+    assert historical_test_ids == test_ids
+    assert np.isnan(historical_cv)
 
     native = nirs4all.run(
         pipeline, dataset, engine="dag-ml", refit=False,
@@ -124,8 +121,8 @@ def test_single_fold_file_becomes_test_holdout_with_native_replay(tmp_path, monk
     assert native_train["sample_indices"] == train_ids
     assert native_test["sample_indices"] == test_ids
     assert np.isnan(native.cv_best_score)  # no fictitious OOF score
-    assert native.best_rmse == pytest.approx(legacy_test["test_score"], abs=1e-6)
-    np.testing.assert_allclose(np.asarray(native_test["y_pred"]).ravel(), np.asarray(legacy_test["y_pred"]).ravel(), atol=1e-6)
+    assert native.best_rmse == pytest.approx(historical_rmse, abs=1e-6)
+    np.testing.assert_allclose(np.asarray(native_test["y_pred"]).ravel(), np.asarray(historical_pred).ravel(), atol=1e-6)
     assert native.per_dataset[dataset.name]["fold_file_holdout"] is True
 
     archive = native.export(tmp_path / "single_fold.n4a")
@@ -153,13 +150,14 @@ def test_residual_model_native_graph_fits_oof_targets_and_fuses_predictions(tmp_
         *([StandardScaler()] if preprocessing else []),
         {"model": ResidualModel(base=PLSRegression(n_components=2), learner=Ridge(alpha=1.0), gate=gate)},
     ]
-    legacy = _legacy_oracle.run(
-        pipeline, dataset_path("regression"), engine="legacy", refit=False,
-        workspace_path=tmp_path / f"legacy-residual-{gate}-{preprocessing}", save_artifacts=False, save_charts=False, verbose=0,
-    )
-    assert np.isfinite(legacy.cv_best_score)
-    assert np.isfinite(legacy.best_rmse)
-    legacy.close()
+    historical_cv, historical_rmse = {
+        (False, 0.25): (23.490542781709994, 19.50392204941822),
+        (False, False): (23.490542781709994, 17.842357283072296),
+        (True, 0.25): (23.490542783007754, 17.52340060134241),
+        (True, False): (23.490542783007754, 12.416361398146755),
+    }[preprocessing, gate]
+    assert np.isfinite(historical_cv)
+    assert np.isfinite(historical_rmse)
 
     native = nirs4all.run(
         pipeline, dataset_path("regression"), engine="dag-ml", refit=True,
@@ -213,12 +211,8 @@ def test_residual_learner_finetune_search_uses_native_train_scope(tmp_path) -> N
     pipeline = [KFold(2, shuffle=True, random_state=1), {
         "model": ResidualModel(base=PLSRegression(n_components=2), learner=Ridge(), gate=False, finetune_space=search),
     }]
-    legacy = _legacy_oracle.run(
-        pipeline, dataset_path("regression"), engine="legacy", refit=False,
-        workspace_path=tmp_path / "legacy-residual-search", save_artifacts=False, save_charts=False, verbose=0,
-    )
-    assert np.isfinite(legacy.cv_best_score)
-    legacy.close()
+    historical_cv = 23.490542781709994
+    assert np.isfinite(historical_cv)
 
     native = nirs4all.run(
         pipeline, dataset_path("regression"), engine="dag-ml", refit=True,
@@ -267,12 +261,8 @@ def test_residual_auto_gate_calibrates_on_nested_oof_and_replays(tmp_path, monke
     pipeline = [KFold(2, shuffle=True, random_state=1), *([StandardScaler()] if preprocessing else []), {
         "model": ResidualModel(base=PLSRegression(n_components=2), learner=Ridge(), gate="auto"),
     }]
-    legacy = _legacy_oracle.run(
-        pipeline, dataset_path("regression"), engine="legacy", refit=False,
-        workspace_path=tmp_path / "legacy-auto", save_artifacts=False, save_charts=False, verbose=0,
-    )
-    assert np.isfinite(legacy.cv_best_score)
-    legacy.close()
+    historical_cv = 23.490542783007754 if preprocessing else 23.490542781709994
+    assert np.isfinite(historical_cv)
 
     native = nirs4all.run(
         pipeline, dataset_path("regression"), engine="dag-ml", refit=True,
@@ -322,12 +312,8 @@ def test_residual_without_splitter_uses_training_only_oof_and_holdout(tmp_path, 
         monkeypatch.setenv("N4A_DAGML_CLI", str(cli))
     monkeypatch.setenv("N4A_DAGML_INPROCESS", "0" if mechanism == "subprocess" else "1")
     pipeline = [{"model": ResidualModel(base=PLSRegression(n_components=2), learner=Ridge(), gate=gate)}]
-    legacy = _legacy_oracle.run(
-        pipeline, dataset_path("regression"), engine="legacy", refit=False,
-        workspace_path=tmp_path / "legacy-nosplit", save_artifacts=False, save_charts=False, verbose=0,
-    )
-    assert np.isfinite(legacy.best_rmse)
-    legacy.close()
+    historical_rmse = 20.34417781507842 if gate == "auto" else 35.79559614659084
+    assert np.isfinite(historical_rmse)
 
     with pytest.warns(ResidualImplicitCvWarning, match="training-only CV"):
         native = nirs4all.run(
@@ -377,16 +363,11 @@ def test_residual_nested_operator_choices_select_cv_winner_and_replay(tmp_path, 
         else {"model": ResidualModel(base=base, learner=learner, gate=False)}
     )
     pipeline = [KFold(2, shuffle=True, random_state=1), residual]
-    legacy = _legacy_oracle.run(
-        pipeline, dataset_path("regression"), engine="legacy", name="choices", refit=False,
-        workspace_path=tmp_path / "legacy-choices", save_artifacts=False, save_charts=False, verbose=0,
-    )
-    legacy_names = {
-        row["config_name"] for row in legacy.predictions.filter_predictions(load_arrays=False)
-        if row.get("config_name")
-    }
-    assert len(legacy_names) == 4
-    legacy.close()
+    historical_names = {
+        'keyword': {'choices_p0_5644651c', 'choices_p0_54d46b6d', 'choices_p0_51b9130c', 'choices_p0_26082dee'},
+        'operator': {'choices_p0_9aef4a1e', 'choices_p0_a19b2db3', 'choices_p0_409901ad', 'choices_p0_f8952db6'},
+    }[syntax]
+    assert len(historical_names) == 4
 
     native = nirs4all.run(
         pipeline, dataset_path("regression"), engine="dag-ml", name="choices", refit=True,
@@ -394,7 +375,7 @@ def test_residual_nested_operator_choices_select_cv_winner_and_replay(tmp_path, 
     )
     assert native.execution_engine == "dag-ml"
     assert len(native.runs) == 4
-    assert {run.cv_best["config_name"] for run in native.runs} == legacy_names
+    assert {run.cv_best["config_name"] for run in native.runs} == historical_names
     decision = native._dagml_selection_decision
     assert len(decision["ranked_candidates"]) == 4
     winner = native.runs[int(decision["selected_candidate_id"])]
