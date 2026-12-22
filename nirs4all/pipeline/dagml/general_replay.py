@@ -23,6 +23,8 @@ from .identity import mint_identity
 from .node_runner import (
     _build_result,
     _MultiBlockEstimator,
+    _probability_block,
+    _probability_matrix,
     _source_index,
     _SourceConcatEstimator,
     _train_predict_ids,
@@ -267,14 +269,8 @@ def predict_captured_artifact(
         }
         probabilities: list[dict[str, Any]] = []
         if probability_classes is not None:
-            distribution = np.asarray(estimator.predict_proba(x, **options), dtype=float)
-            if distribution.shape != (len(ids), len(probability_classes)):
-                raise ValueError("captured predict_proba width disagrees with the fitted estimator classes")
-            # Same task fields as node_runner; points stay the real predict().
-            probabilities.append({
-                "producer_node": model_id, "partition": "final", "fold_id": None, "sample_ids": ids,
-                "class_labels": probability_classes, "values": distribution.tolist(), "point_is_class_label": True,
-            })
+            distribution = _probability_matrix(estimator, x, len(ids), **options)
+            probabilities.append(_probability_block(block, estimator, distribution.tolist()))
         result = _build_result(task, [block], [], {}, classification_probabilities=probabilities)
         if captured_domain is not None:
             validated = validate_captured_bin_domain(y_transform)

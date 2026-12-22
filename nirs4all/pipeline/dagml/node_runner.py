@@ -1759,6 +1759,30 @@ def _bind_partial_model_contract(estimator: Any, resolver: Any, availability: di
         }
 
 
+def _probability_matrix(estimator: Any, features: Any, count: int, **options: Any) -> np.ndarray:
+    """Read one distribution from the fitted classifier, retaining its column order."""
+    predict = getattr(estimator, "predict_proba", None)
+    if not callable(predict):
+        raise ValueError("A probability output requires a fitted classifier with predict_proba")
+    classes = np.asarray(getattr(estimator, "classes_", None))
+    values = np.asarray(predict(features, **options), dtype=float)
+    if classes.ndim != 1 or len(classes) < 2 or values.shape != (count, len(classes)):
+        raise ValueError("Classifier probabilities must match the fitted class axis and sample count")
+    return values
+
+
+def _probability_block(
+    point: dict[str, Any], estimator: Any, values: list[list[float]], *, hard: bool = True,
+) -> dict[str, Any]:
+    """Bind the unmodified distribution to this exact output and prediction scope."""
+    return {
+        **{key: point[key] for key in ("producer_node", "producer_port", "partition", "fold_id", "sample_ids") if key in point},
+        "class_labels": np.asarray(estimator.classes_, dtype=float).tolist(),
+        "values": values,
+        "point_is_class_label": hard,
+    }
+
+
 def run_model_node(
     task: dict[str, Any],
     resolver: MaterializationResolver,
@@ -1901,6 +1925,7 @@ def run_model_node(
     if phase == "PREDICT":
         bundle = model_store[artifact_handle]
         estimator, y_transform = bundle["estimator"], bundle["y_transform"]
+        fitted_names = bundle["target_names"]
         if target_domain_policy is not None:
             from .target_domains import validate_captured_bin_domain
 
@@ -2174,6 +2199,7 @@ def run_model_node(
             x_train = joined_chain.transform_ids(x_train, fit_ids, cast(dict[str, dict[str, Any]], sample_metadata))
         target_block = resolver.resolve_targets(resolver.target_sample_ids(fit_ids))
         y_train = np.asarray(target_block["values"], dtype=float)
+        fitted_names = target_block.get("target_names", ["y"] if y_train.ndim == 1 else [f"y{i}" for i in range(y_train.shape[1])])
         if residual_mode:
             residual_targets = task.get("residual_targets")
             if not isinstance(residual_targets, dict):
@@ -2355,9 +2381,8 @@ def run_model_node(
             x = joined_chain.transform_ids(x, ids, cast(dict[str, dict[str, Any]], sample_metadata))
         return x, options
 
-    def _predict(ids: list[str], include_augmented: bool, view_partition: str, *, full_probabilities: bool = False,
-                 trace_test: bool = False) -> list[list[float]]:
-        features, options = _features(ids, include_augmented, view_partition)
+    def _predict(ids: list[str], include_augmented: bool, view_partition: str, features: Any, options: dict[str, Any],
+                 *, full_probabilities: bool = False, trace_test: bool = False) -> list[list[float]]:
         if missing_source and not partial_profile:
             from .source_missing import predict_present_rows
 
@@ -2390,7 +2415,7 @@ def run_model_node(
                     generated_views.record_model_call(
                         "predict_proba", "x", view_partition, ids, features, options=options,
                     )
-                pred = np.asarray(estimator.predict_proba(features, **options), dtype=float).reshape(len(ids), -1)
+                pred = _probability_matrix(estimator, features, len(ids), **options)
             else:
                 if isinstance(estimator, _PartitionJoinedEstimator):
                     if sample_metadata is None:
@@ -2410,7 +2435,8 @@ def run_model_node(
                     else:
                         values = estimator.predict(features, **options)
                     pred = np.asarray(values, dtype=float).reshape(len(ids), -1)
-        scaled = np.asarray(y_transform.inverse_transform(pred), dtype=float).reshape(len(ids), -1) if y_transform is not None else pred
+        scaled = (np.asarray(y_transform.inverse_transform(pred), dtype=float).reshape(len(ids), -1)
+                  if y_transform is not None and not (proba_output or full_probabilities) else pred)
         if partial_profile:
             assert isinstance(availability, dict)
             if not np.isfinite(scaled).all():
@@ -2503,78 +2529,48 @@ def run_model_node(
             if partition not in view_partitions:
                 raise ValueError(f"no native data view for report partition {partition!r} in phase {phase!r}")
             view_partition = view_partitions[partition]
-        # MULTI-TARGET (S0): resolve_targets returns list-of-rows (n, n_targets); _predict already builds
-        # 2D rows, so both blocks widen to k columns and carry per-target names (rmse:y0/rmse:y1 keys +
-        # macro-mean). SINGLE-TARGET stays a flat list → [[v]] rows + ["y"] (BYTE-IDENTICAL legacy emit).
-        target_block = resolver.resolve_targets(resolver.target_sample_ids(spec_ids))
-        true_y = target_block["values"]
-        multi_target = bool(true_y) and isinstance(true_y[0], list)
-        names = [f"y{i}" for i in range(len(true_y[0]))] if multi_target else ["y"]
-        names = target_block.get("target_names", names)
+        # Both decisions and probabilities see one materialization. A second
+        # transform could draw another augmentation or lose a source mask.
+        features, options = _features(spec_ids, spec_include_augmented, view_partition)
+        names = fitted_names
         if proba_output:
             names = [json.dumps(float(label)) if partial_profile else str(label) for label in estimator.classes_]
-        true_values = [[float(value) for value in row] for row in true_y] if multi_target else [[float(value)] for value in true_y]
-        if isinstance(y_transform, CategoricalTargetTransform):
-            true_values = np.asarray(y_transform.transform(np.asarray(true_values, dtype=float)), dtype=float).reshape(len(spec_ids), -1).tolist()
-        predictions.append(
-            {
-                "prediction_id": f"pred:{node_id}:{phase}:{variant_label}:{fold_label}:{partition}",
-                "producer_node": node_id,
-                **({"producer_port": "oof"} if dual_probability_output or declares_oof else {}),
-                "partition": partition,
-                "fold_id": spec_fold,
-                "sample_ids": spec_ids,
-                "values": _predict(spec_ids, spec_include_augmented, view_partition, trace_test=partition == "test"),
-                "target_names": names,
-            }
-        )
-        if dual_probability_output:
-            predictions.append({
-                "prediction_id": f"pred:{node_id}:{phase}:{variant_label}:{fold_label}:{partition}:proba",
-                "producer_node": node_id,
-                "producer_port": "proba",
-                "partition": partition,
-                "fold_id": spec_fold,
-                "sample_ids": spec_ids,
-                "values": _predict(spec_ids, spec_include_augmented, view_partition, full_probabilities=True),
-                "target_names": [json.dumps(float(label)) if partial_profile else str(label) for label in estimator.classes_],
-            })
-        if (phase in {"FIT_CV", "REFIT"} and not proba_output
-                and target_domain_policy is None
-                and (resolver._dataset.is_classification or isinstance(y_transform, CategoricalTargetTransform))
-                and callable(getattr(estimator, "predict_proba", None))):
-            classes = np.asarray(estimator.classes_, dtype=float)
+        point = {
+            "prediction_id": f"pred:{node_id}:{phase}:{variant_label}:{fold_label}:{partition}",
+            "producer_node": node_id,
+            **({"producer_port": "oof"} if dual_probability_output or declares_oof else {}),
+            "partition": partition,
+            "fold_id": spec_fold,
+            "sample_ids": spec_ids,
+            "values": _predict(spec_ids, spec_include_augmented, view_partition, features, options, trace_test=partition == "test"),
+            "target_names": names,
+        }
+        predictions.append(point)
+        capture = (not proba_output and target_domain_policy is None
+                   and (resolver._dataset.is_classification or isinstance(y_transform, CategoricalTargetTransform))
+                   and callable(getattr(estimator, "predict_proba", None)))
+        if dual_probability_output or capture:
+            distribution = _predict(spec_ids, spec_include_augmented, view_partition, features, options, full_probabilities=True)
             if dual_probability_output:
-                # The auxiliary port already contains this estimator call.
-                distribution = predictions[-1]["values"]
-            else:
-                features, options = _features(spec_ids, spec_include_augmented, view_partition)
-                with _gpu_device_scope(task, estimator):
-                    if generated_views is not None:
-                        generated_views.record_model_call(
-                            "predict_proba", "x", view_partition, spec_ids, features, options=options,
-                        )
-                    distribution = np.asarray(estimator.predict_proba(features, **options), dtype=float).tolist()
-            classification_probabilities.append({
-                "producer_node": node_id,
-                **({"producer_port": "oof"} if dual_probability_output or declares_oof else {}),
-                "partition": partition,
-                "fold_id": spec_fold,
-                "sample_ids": spec_ids,
-                "class_labels": classes.tolist(),
-                "values": distribution,
-                "point_is_class_label": True,
+                predictions.append({
+                    **point, "prediction_id": f"{point['prediction_id']}:proba", "producer_port": "proba",
+                    "values": distribution,
+                    "target_names": [json.dumps(float(label)) if partial_profile else str(label) for label in estimator.classes_],
+                })
+            if capture:
+                classification_probabilities.append(_probability_block(point, estimator, distribution))
+        if phase != "PREDICT" and not residual_mode and not proba_output:
+            target_block = resolver.resolve_targets(resolver.target_sample_ids(spec_ids))
+            true_values = np.asarray(target_block["values"], dtype=float).reshape(len(spec_ids), -1)
+            if isinstance(y_transform, CategoricalTargetTransform):
+                true_values = np.asarray(y_transform.transform(true_values), dtype=float).reshape(len(spec_ids), -1)
+            regression_targets.append({
+                "level": "sample",
+                "unit_ids": [{"level": "sample", "id": sample_id} for sample_id in spec_ids],
+                "values": true_values.tolist(),
+                "target_names": names,
+                **({"validity_masks": target_block["validity_masks"]} if "validity_masks" in target_block else {}),
             })
-        if not residual_mode and not proba_output:
-            regression_targets.append(
-                {
-                    "level": "sample",
-                    "unit_ids": [{"level": "sample", "id": sample_id} for sample_id in spec_ids],
-                    "values": true_values,
-                    "target_names": names,
-                    **({"validity_masks": target_block["validity_masks"]} if "validity_masks" in target_block else {}),
-                }
-            )
 
     artifacts: list[dict[str, Any]] = []
     artifact_handles: dict[str, Any] = {}
@@ -2589,6 +2585,7 @@ def run_model_node(
                           if isinstance(joined_chain, _DuplicatedXChain) else estimator),
             "y_transform": y_transform,
             "target_decoder": resolver.target_decoder(),
+            "target_names": fitted_names,
         }
         if (graph_node.get("metadata") or {}).get("nirs4all_stack_fold_capture"):
             model_store[artifact_handle]["fold_estimators"] = {
@@ -2809,19 +2806,7 @@ def run_meta_model_node(
     probability_output = metadata.get("nirs4all_prediction_output") == "proba"
     dual_probability_output = "proba" in metadata.get("auxiliary_prediction_ports", [])
 
-    def predict_values(estimator: Any, features: np.ndarray) -> np.ndarray:
-        if not probability_output:
-            return np.asarray(estimator.predict(features), dtype=float).reshape(len(features), -1)
-        predict_proba = getattr(estimator, "predict_proba", None)
-        if not callable(predict_proba):
-            raise ValueError(f"meta-model node {node_id!r} cannot provide class probabilities")
-        probabilities = np.asarray(predict_proba(features), dtype=float).reshape(len(features), -1)
-        if probabilities.shape[1] < 2:
-            raise ValueError(f"meta-model node {node_id!r} produced fewer than two class probabilities")
-        # Legacy's MetaModel(use_proba=True) uses the positive-class column for
-        # binary classification and the first column for multiclass sources.
-        column = 1 if probabilities.shape[1] == 2 else 0
-        return probabilities[:, column:column + 1]
+    fold_class_probabilities: list[dict[str, Any]] = []
 
     def feature_matrix(specs: list[dict[str, Any]]) -> tuple[list[str], np.ndarray]:
         return _meta_feature_matrix(
@@ -2834,7 +2819,18 @@ def run_meta_model_node(
     def prediction_blocks(estimator: Any, features: np.ndarray, sample_ids: list[str],
                           partition: str, fold_id: str | None, target_names: list[str],
                           *, trace_specs: list[dict[str, Any]] | None = None) -> list[dict[str, Any]]:
-        values = predict_values(estimator, features)
+        distribution = None
+        if probability_output or dual_probability_output or (
+            resolver._dataset.is_classification and callable(getattr(estimator, "predict_proba", None))
+        ):
+            distribution = _probability_matrix(estimator, features, len(sample_ids))
+        if probability_output:
+            # Scalar projection for the next stack, never a nominal decision.
+            assert distribution is not None
+            column = 1 if distribution.shape[1] == 2 else 0
+            values = distribution[:, column:column + 1]
+        else:
+            values = np.asarray(estimator.predict(features), dtype=float).reshape(len(sample_ids), -1)
         if diagram is not None and trace_specs is not None:
             diagram.fusion(task, "test", features, trace_specs, values)
         primary = _meta_prediction_block(
@@ -2842,12 +2838,14 @@ def run_meta_model_node(
             values, target_names,
             producer_port="oof" if dual_probability_output else None,
         )
+        if distribution is not None and (phase != "PREDICT" or not probability_output):
+            fold_class_probabilities.append(_probability_block(primary, estimator, distribution.tolist(), hard=not probability_output))
         if not dual_probability_output:
             return [primary]
-        probabilities = np.asarray(estimator.predict_proba(features), dtype=float).reshape(len(sample_ids), -1)
+        assert distribution is not None
         auxiliary = _meta_prediction_block(
             node_id, phase, variant_label, fold_label, partition, fold_id, sample_ids,
-            probabilities, [json.dumps(float(label)) if partial_profile else str(label) for label in estimator.classes_], producer_port="proba",
+            distribution, [json.dumps(float(label)) if partial_profile else str(label) for label in estimator.classes_], producer_port="proba",
         )
         return [primary, auxiliary]
 
@@ -2870,10 +2868,8 @@ def run_meta_model_node(
         if model_store[artifact_handle]["stacking_schema"] != _stacking_schema(task, "predict"):
             raise ValueError("prediction columns differ from the fitted stacking schema")
         sample_ids, x_meta = feature_matrix(predict_specs)
-        target = _meta_target_block(sample_ids, resolver.resolve_targets(sample_ids), allow_partial=partial_profile and target_policy == "per_target")
-        predictions = prediction_blocks(estimator, x_meta, sample_ids, "final", None, target["target_names"])
-        regression_targets = [target]
-        return _build_result(task, predictions, [], {}, regression_targets)
+        predictions = prediction_blocks(estimator, x_meta, sample_ids, "final", None, model_store[artifact_handle]["target_names"])
+        return _build_result(task, predictions, [], {}, classification_probabilities=fold_class_probabilities)
 
     # FIT_CV + REFIT both fit on Validation OOF. The unsuffixed OOF specs are the
     # meta-learner's training features; in FIT_CV they are inner OOF, in REFIT the full OOF.
@@ -2964,7 +2960,6 @@ def run_meta_model_node(
 
     fold_predictions: list[dict[str, Any]] = []
     fold_targets: list[dict[str, Any]] = []
-    fold_class_probabilities: list[dict[str, Any]] = []
     if phase == "FIT_CV":
         # The outer rows must be distinct from the inner rows just used to fit.
         # Refuse a direct/old lowering rather than silently emitting optimistic
@@ -2979,16 +2974,12 @@ def run_meta_model_node(
         target = _meta_target_block(outer_ids, resolver.resolve_targets(outer_ids), allow_partial=partial_profile and target_policy == "per_target")
         fold_predictions.extend(prediction_blocks(fit_estimator, x_outer, outer_ids, "validation", task.get("fold_id"), target["target_names"]))
         fold_targets.append(target)
-        if probability_output or dual_probability_output:
-            fold_class_probabilities.append(_meta_probability_block(node_id, "validation", task.get("fold_id"), outer_ids, fit_estimator, x_outer))
         test_specs = _stacking_specs(task, "test")
         if test_specs:
             test_ids, x_test = feature_matrix(test_specs)
             test_target = _meta_target_block(test_ids, resolver.resolve_targets(test_ids), allow_partial=partial_profile and target_policy == "per_target")
             fold_predictions.extend(prediction_blocks(fit_estimator, x_test, test_ids, "test", task.get("fold_id"), test_target["target_names"]))
             fold_targets.append(test_target)
-            if probability_output or dual_probability_output:
-                fold_class_probabilities.append(_meta_probability_block(node_id, "test", task.get("fold_id"), test_ids, fit_estimator, x_test))
         if metadata.get("nirs4all_stack_fold_capture") and fold_label in metadata.get("nirs4all_stack_outer_fold_ids", []):
             model_store[("stacking_fold_estimator", node_id, variant_label, fold_label)] = (fit_estimator, _stacking_schema(task, "oof"))
 
@@ -2996,7 +2987,10 @@ def run_meta_model_node(
     artifact_handles: dict[str, Any] = {}
     if phase == "REFIT":
         _attach_search_evidence(fit_estimator, model_store, node_id, variant_label, task)
-        model_store[artifact_handle] = {"estimator": fit_estimator, "y_transform": None, "target_decoder": resolver.target_decoder()}
+        model_store[artifact_handle] = {
+            "estimator": fit_estimator, "y_transform": None, "target_decoder": resolver.target_decoder(),
+            "target_names": train_target.get("target_names", ["y"] if y_meta.ndim == 1 or y_meta.shape[1] == 1 else [f"y{i}" for i in range(y_meta.shape[1])]),
+        }
         model_store[artifact_handle]["stacking_schema"] = _stacking_schema(task, "oof")
         if metadata.get("nirs4all_stack_fold_capture"):
             paired_folds = {
@@ -3043,8 +3037,6 @@ def run_meta_model_node(
                 fit_estimator, x_test, test_ids, "test", None, target["target_names"], trace_specs=test_specs,
             ))
             fold_targets.append(target)
-            if probability_output or dual_probability_output:
-                fold_class_probabilities.append(_meta_probability_block(node_id, "test", None, test_ids, fit_estimator, x_test))
 
     return _build_result(task, fold_predictions, artifacts, artifact_handles, fold_targets, fold_class_probabilities)
 
@@ -3064,25 +3056,6 @@ def _meta_prediction_block(
         "sample_ids": sample_ids,
         "values": [[float(value) for value in row] for row in values],
         "target_names": target_names,
-    }
-
-
-def _meta_probability_block(
-    node_id: str, partition: str, fold_id: str | None, sample_ids: list[str], estimator: Any,
-    features: np.ndarray,
-) -> dict[str, Any]:
-    """Keep the complete class distribution for native scoring of projected meta features."""
-    probabilities = np.asarray(estimator.predict_proba(features), dtype=float)
-    classes = np.asarray(estimator.classes_, dtype=float)
-    if probabilities.shape != (len(sample_ids), len(classes)) or len(classes) < 2:
-        raise ValueError(f"meta-model node {node_id!r} emitted invalid class probabilities")
-    return {
-        "producer_node": node_id,
-        "partition": partition,
-        "fold_id": fold_id,
-        "sample_ids": sample_ids,
-        "class_labels": classes.tolist(),
-        "values": probabilities.tolist(),
     }
 
 

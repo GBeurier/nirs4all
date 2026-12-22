@@ -294,7 +294,7 @@ def test_generated_by_source_refuses_missing_rows_without_policy(slice_fixture) 
         run_node(task, f["resolver"], lookup, {}, generated_views=MissingSourceViews())
 
 
-def test_refit_then_predict_round_trips_the_model(slice_fixture) -> None:
+def test_refit_then_predict_round_trips_the_model(slice_fixture, monkeypatch) -> None:
     f = slice_fixture
     to_wire = f["identity"].to_wire
     store: dict = {}
@@ -308,6 +308,8 @@ def test_refit_then_predict_round_trips_the_model(slice_fixture) -> None:
     handle = refit["artifact_handles"][next(iter(refit["artifact_handles"]))]["handle"]
     assert isinstance(handle, int) and handle in store  # the fitted model was persisted under its u64 handle
 
+    # Prediction has only the fitted output schema. No measured targets are available.
+    monkeypatch.setattr(f["resolver"], "resolve_targets", lambda *_: pytest.fail("PREDICT requested targets"))
     # PREDICT recomputes the same deterministic handle from node+variant (persistent worker).
     predict = run_node(
         {"phase": "PREDICT", "run_id": "r", "variant_id": None, "node_plan": f["node_plan"],
@@ -317,6 +319,8 @@ def test_refit_then_predict_round_trips_the_model(slice_fixture) -> None:
     block = predict["predictions"][0]
     assert block["partition"] == "final"
     assert block["sample_ids"] == [to_wire(i) for i in f["test_ints"]]
+    assert block["target_names"] == refit["predictions"][0]["target_names"] == ["y"]
+    assert not predict.get("regression_targets")
 
     ds = f["dataset"]
     x_test = np.stack([np.asarray(ds.x({"sample": [i]}, layout="2d"))[0] for i in f["test_ints"]])
