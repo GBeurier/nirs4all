@@ -86,10 +86,11 @@ def _dataset(blocks: list[np.ndarray], y: np.ndarray, sites: np.ndarray | None =
     return dataset
 
 
-def _run(pipeline: list[Any], dataset: SpectroDataset, tmp_path: Path, **options: Any) -> list[dict[str, Any]]:
+def _run(pipeline: list[Any], dataset: SpectroDataset, tmp_path: Path, best: float | None = None, **options: Any) -> list[dict[str, Any]]:
     with nirs4all.run(pipeline, dataset, engine="dag-ml", workspace_path=tmp_path, save_charts=False, verbose=0, **options) as result:
         rows = result.predictions.filter_predictions(load_arrays=True)
-        best = min(row["val_score"] for row in rows if row["fold_id"] == "avg" and row["partition"] == "val")
+        lowest = min(row["val_score"] for row in rows if row["fold_id"] == "avg" and row["partition"] == "val")
+        best = lowest if best is None else best
         assert result.cv_best_score == pytest.approx(best, abs=TOLERANCE)
         assert result.best_final["fold_id"] == "final" and result.best_final["val_score"] == pytest.approx(best, abs=TOLERANCE)
     return rows
@@ -170,8 +171,15 @@ def _check_groups(scalers: list[Any], pipeline: list[Any], sources: Any, sites: 
     """Each site has its own choice of scaler, and the final fit keeps the choice with the lowest validation error of each site."""
     blocks, y = sources
     names = np.unique(sites)
-    rows = _run(pipeline, _dataset([blocks[0]], y, sites), tmp_path)
     scopes, points, best = _group_points(scalers, sources, sites)
+    # The score of the run covers the rows of all sites. A row that two folds validate has the mean of its predictions.
+    repeated: dict[int, list[float]] = {}
+    for (site, index, scope), values in points.items():
+        if scope[0] == "val" and index == best[list(names).index(site)]:
+            for row, value in values.items():
+                repeated.setdefault(row, []).append(value)
+    score = root_mean_squared_error(y[list(repeated)], [np.mean(values) for values in repeated.values()])
+    rows = _run(pipeline, _dataset([blocks[0]], y, sites), tmp_path, score)
     for scope, (_, ids) in scopes.items():
         observed: dict[Any, dict[int, float]] = {}
         for row in rows:

@@ -177,9 +177,11 @@ def test_native_report_only_variants_keep_separate_chains(project):
             summaries = store.query_chain_summaries(metric="rmse").to_dicts()
             assert store.count_chain_summaries(metric="rmse") == len(summaries) == 3
             ranked = store.query_top_chains(metric="rmse").to_dicts()
-            assert len(ranked) == len({row["chain_id"] for row in ranked}) == 2
-            assert ranked[0]["cv_val_score"] < ranked[1]["cv_val_score"]
-            assert store.query_top_chains(metric="rmse", offset=1, n=1).to_dicts() == ranked[1:]
+            # As in 1.10.0, the run without folds has no validation score and comes last.
+            assert len(ranked) == len({row["chain_id"] for row in ranked}) == 3
+            assert ranked[0]["cv_val_score"] < ranked[1]["cv_val_score"] and ranked[2]["cv_val_score"] is None
+            assert store.query_top_chains(metric="rmse", offset=1, n=1).to_dicts() == ranked[1:2]
+            ranked = ranked[:2]
             aggregates = store.query_aggregated_predictions(metric="rmse").to_dicts()
             assert {row["chain_id"] for row in aggregates} == {row["chain_id"] for row in ranked}
             assert all(row["prediction_basis"] == "oof" and row["point_prediction"]["sample_ids"] for row in aggregates)

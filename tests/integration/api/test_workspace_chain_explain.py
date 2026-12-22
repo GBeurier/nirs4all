@@ -55,6 +55,7 @@ def test_workspace_chain_explain_reuses_exact_refit(tmp_path, monkeypatch, model
         recipe, (X, y), engine="dag-ml", workspace_path=workspace, save_artifacts=True, save_charts=False, verbose=0,
     ) as result:
         selected = result.best_final
+        fold_row = result.predictions.filter_predictions(partition="val", fold_id="0")[0]
         chain_id = selected["chain_id"]
         catalog = native_workspace(workspace, "list", read_only=True)
         entry, = (run for run in catalog["result"]["runs"] if run["run_id"] == chain_id)
@@ -74,8 +75,6 @@ def test_workspace_chain_explain_reuses_exact_refit(tmp_path, monkeypatch, model
         wrong_locator["result_metadata"]["workspace_run"]["sha256"] = "0" * 64
         with pytest.raises(ValueError, match=r"(?i)(locator|identify|fingerprint|digest)"):
             nirs4all.explain(model=wrong_locator, data=X, trust_host_state=True, output_dir=tmp_path / "wrong-locator", **options)
-        with pytest.raises(ValueError, match="retained workspace REFIT"):
-            nirs4all.explain(model={**selected, "fold_id": "fold0"}, data=X, trust_host_state=True, output_dir=tmp_path / "wrong-fold", **options)
 
     folder = tmp_path / "reopened"
     reopened = nirs4all.explain(model=selected, data=X, trust_host_state=True, output_dir=folder, **options)
@@ -84,6 +83,10 @@ def test_workspace_chain_explain_reuses_exact_refit(tmp_path, monkeypatch, model
     np.testing.assert_allclose(reopened.values, attributions, rtol=0, atol=2e-6)
     np.testing.assert_allclose(reopened.base_value, exact[-1], rtol=0, atol=2e-6)
     np.testing.assert_allclose(reopened.values.sum(axis=1) + reopened.base_value, expected, rtol=0, atol=2e-6)
+    # As in 1.10.0, the final model answers a row of a fold model.
+    with pytest.warns(UserWarning, match="Fold models are not stored"):
+        answered = nirs4all.explain(model=fold_row, data=X, trust_host_state=True, output_dir=tmp_path / "fold-row", **options)
+    np.testing.assert_allclose(answered.values, attributions, rtol=0, atol=2e-6)
     provenance = json.loads((folder / "provenance.json").read_text(encoding="utf-8"))
     assert provenance["source_type"] == "workspace"
     assert provenance["artifact_scope"] == "full_training_refit"
@@ -99,5 +102,5 @@ def test_workspace_chain_explain_reuses_exact_refit(tmp_path, monkeypatch, model
     monkeypatch.setattr(joblib, "load", forbid_load)
     with pytest.raises(RuntimeError, match="object_integrity"):
         nirs4all.explain(model=selected, data=X, trust_host_state=True, output_dir=tmp_path / "corrupt", **options)
-    for refused in ("untrusted", "wrong-locator", "wrong-fold", "corrupt"):
+    for refused in ("untrusted", "wrong-locator", "corrupt"):
         assert not (tmp_path / refused).exists()

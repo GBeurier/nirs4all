@@ -10,19 +10,24 @@ import numpy as np
 import pytest
 from nirs4all_core import native_workspace, open_workspace
 from sklearn.linear_model import Ridge
-from sklearn.model_selection import KFold
+from sklearn.metrics import root_mean_squared_error
+from sklearn.model_selection import KFold, cross_val_predict
 
 import nirs4all
 from nirs4all.pipeline.storage import WorkspaceStore, studio_run_detail_http_inputs_v1
 from tests._core_reads import needs_read_at_revision
 
 
+def _data():
+    x = np.random.default_rng(42).normal(size=(30, 5)).astype(np.float32)
+    return x, 2 * x[:, 0] + x[:, 1] ** 2
+
+
 @pytest.fixture(scope="module")
 def published_group(tmp_path_factory):
     workspace = tmp_path_factory.mktemp("native-run-detail") / "project"
     native_workspace(workspace, "create", project_id="run-detail")
-    x = np.random.default_rng(42).normal(size=(30, 5)).astype(np.float32)
-    y = 2 * x[:, 0] + x[:, 1] ** 2
+    x, y = _data()
     with WorkspaceStore(workspace) as writer:
         group_id = writer.begin_run("Ridge comparison café", {}, [])
     children = {}
@@ -120,7 +125,11 @@ def test_native_run_detail_http_inputs_join_by_pipeline_identity(published_group
             assert scores["cv_fold_count"] == children[child_id][0]
             assert result["run_id"] == group_id
             assert result["metric"] == scores["metric"] == "rmse"
-            assert result["best_score"] == scores["cv_scores"]["val"]["rmse"]
+            # The pooled score of all validation rows, not the mean of the folds.
+            folds, seed = children[child_id]
+            x, y = _data()
+            pooled = cross_val_predict(Ridge(alpha=folds), x[:24], y[:24], cv=KFold(folds, shuffle=True, random_state=seed))
+            assert result["best_score"] == pytest.approx(root_mean_squared_error(y[:24], pooled), abs=2e-6)
             assert result["best_test_score"] == scores["final_scores"]["test"]["rmse"]
         assert observed == set(children)
     assert _snapshot(workspace) == before
