@@ -491,7 +491,7 @@
    }
   }
  },
- "boosters": {
+ "libraries": {
   "lightgbm-regressor": {
    "module": "lightgbm",
    "class": "LGBMRegressor",
@@ -542,7 +542,8 @@
     "random_state": 0,
     "n_jobs": 1,
     "device": "cpu"
-   }
+   },
+   "class_codes": "XGBoost accepts only the classes 0, 1, 2. The SDK codes the labels before the fit and decodes the predictions."
   },
   "catboost-regressor": {
    "module": "catboost",
@@ -570,6 +571,30 @@
     "thread_count": 1,
     "verbose": false,
     "allow_writing_files": false
+   }
+  },
+  "tabpfn-regressor": {
+   "module": "tabpfn",
+   "class": "TabPFNRegressor",
+   "role": "regressor",
+   "fixture": "regression",
+   "parameters": {
+    "n_estimators": 1,
+    "random_state": 0,
+    "device": "cpu",
+    "n_preprocessing_jobs": 1
+   }
+  },
+  "tabpfn-classifier": {
+   "module": "tabpfn",
+   "class": "TabPFNClassifier",
+   "role": "classifier",
+   "fixture": "classification_multiclass",
+   "parameters": {
+    "n_estimators": 1,
+    "random_state": 0,
+    "device": "cpu",
+    "n_preprocessing_jobs": 1
    }
   }
  }

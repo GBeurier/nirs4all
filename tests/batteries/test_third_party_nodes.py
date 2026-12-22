@@ -11,11 +11,13 @@ from __future__ import annotations
 import importlib
 import inspect
 import json
+import tempfile
 import warnings
 from pathlib import Path
 from typing import Any
 
 import numpy as np
+import pandas as pd
 import pytest
 import sklearn.model_selection
 from scipy.sparse import issparse
@@ -102,7 +104,7 @@ def _reference(node: Any, role: str, data: battery.Fixture, folds: list[tuple[np
     )
 
 
-def _check(node: Any, role: str, data: battery.Fixture, declared: dict[str, Any], tmp_path: Path, replay: battery.ReplayProcess) -> None:
+def _check(node: Any, role: str, data: battery.Fixture, declared: dict[str, Any], tmp_path: Path, replay: battery.ReplayProcess, *, step: dict[str, Any] | None = None) -> None:
     stored = battery.dataset({"inputs": []}, data)
     declared_folds = PredefinedSplit(data.fold)
     folds = data.folds()
@@ -114,7 +116,7 @@ def _check(node: Any, role: str, data: battery.Fixture, declared: dict[str, Any]
     elif role == "transform":
         steps = [{"preprocessing": node}, declared_folds, {"model": _downstream(data)}]
     else:
-        steps = [declared_folds, {"model": node}]
+        steps = [declared_folds, step or {"model": node}]
 
     refusal = declared.get("refusal")
     if refusal:
@@ -125,15 +127,18 @@ def _check(node: Any, role: str, data: battery.Fixture, declared: dict[str, Any]
             pytest.xfail(refusal["reason"])
         return
 
-    outputs = ["predict", *(["predict_proba"] if role == "classifier" and hasattr(node, "predict_proba") else [])]
+    outputs = ["predict"]
+    if role == "classifier":
+        # Some meta-estimators know this only once fitted.
+        fitted = _quietly(lambda: clone(node).fit(data.x[data.train].astype(np.float32), data.y[data.train]))
+        outputs += ["predict_proba"] if hasattr(fitted, "predict_proba") else []
     reference = {output: _quietly(lambda output=output: _reference(node, role, data, folds, output)) for output in outputs}
     with _quietly(lambda: battery.run(steps, stored)) as result:
         observed = {output: battery.pipeline_outcome(result, data, output) for output in outputs}
         archive = Path(result.export(tmp_path / "node.n4a"))
     for output in outputs:
         assert battery.outcome_differences(observed[output], reference[output], declared.get("tolerance")) == []
-    replayed = battery.by_id(data, data.test, replay.predict(archive, data.x[data.test]))
-    assert battery.differences(replayed, observed["predict"].held_out) == []
+    assert battery.replay_differences(replay.predict(archive, data.x[data.test]), observed, data) == []
 
 
 def _sklearn_check(kind: str, name: str, cls: type, tmp_path: Path, replay: battery.ReplayProcess, fixture: str) -> None:
@@ -177,13 +182,61 @@ def test_sklearn_declarations_are_current() -> None:
         assert all(section["not_applicable"].values())
 
 
-@pytest.mark.parametrize("name", list(DECLARED["boosters"]))
-def test_booster(name: str, tmp_path: Path, replay: battery.ReplayProcess) -> None:
-    """XGBoost, LightGBM and CatBoost, when installed."""
-    declared = DECLARED["boosters"][name]
+class _ClassCodes(BaseEstimator):
+    """A classifier that accepts only the classes 0 to n - 1, given and read through codes."""
+
+    def __init__(self, model: Any) -> None:
+        self.model = model
+
+    def fit(self, x: np.ndarray, y: np.ndarray) -> _ClassCodes:
+        self.classes_, codes = np.unique(y, return_inverse=True)
+        self.model.fit(x, codes)
+        return self
+
+    def predict(self, x: np.ndarray) -> np.ndarray:
+        return self.classes_[self.model.predict(x)]
+
+    def predict_proba(self, x: np.ndarray) -> np.ndarray:
+        return self.model.predict_proba(x)
+
+
+@pytest.mark.parametrize("name", list(DECLARED["libraries"]))
+def test_library(name: str, tmp_path: Path, replay: battery.ReplayProcess) -> None:
+    """XGBoost, LightGBM, CatBoost and TabPFN, when installed."""
+    declared = DECLARED["libraries"][name]
     module = pytest.importorskip(declared["module"])
     node: BaseEstimator = getattr(module, declared["class"])(**declared["parameters"])
-    _check(node, declared["role"], battery.fixture(declared["fixture"]), declared, tmp_path, replay)
+    reference = _ClassCodes(node) if "class_codes" in declared else node
+    _check(reference, declared["role"], battery.fixture(declared["fixture"]), declared, tmp_path, replay, step={"model": node})
+
+
+class _AutoGluon(BaseEstimator):
+    """AutoGluon alone, with the call of its documentation."""
+
+    def __init__(self, options: dict[str, Any]) -> None:
+        self.options = options
+
+    def fit(self, x: np.ndarray, y: np.ndarray) -> _AutoGluon:
+        from autogluon.tabular import TabularPredictor
+
+        self.predictor_ = TabularPredictor(label="target", path=tempfile.mkdtemp(), verbosity=0)
+        self.predictor_.fit(pd.DataFrame(x).assign(target=y), **self.options)
+        return self
+
+    def predict(self, x: np.ndarray) -> np.ndarray:
+        return np.asarray(self.predictor_.predict(pd.DataFrame(x)).tolist())
+
+    def predict_proba(self, x: np.ndarray) -> np.ndarray:
+        return self.predictor_.predict_proba(pd.DataFrame(x)).to_numpy()
+
+
+@pytest.mark.parametrize(("role", "fixture"), [("regressor", "regression"), ("classifier", "classification_binary"), ("classifier", "classification_multiclass")])
+def test_autogluon(role: str, fixture: str, tmp_path: Path, replay: battery.ReplayProcess, monkeypatch: pytest.MonkeyPatch) -> None:
+    pytest.importorskip("autogluon.tabular")
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    options = {"hyperparameters": {"GBM": {"num_boost_round": 10}}, "presets": "medium_quality", "num_cpus": 1, "num_gpus": 0}
+    step = {"model": {"framework": "autogluon"}, "train_params": options}
+    _check(_AutoGluon(options), role, battery.fixture(fixture), {}, tmp_path, replay, step=step)
 
 
 @pytest.mark.torch
@@ -223,5 +276,4 @@ def test_torch_module(tmp_path: Path, replay: battery.ReplayProcess) -> None:
     # float32 sums over a shuffled batch.
     assert battery.outcome_differences(observed, reference, {"rtol": 1e-5, "atol": 0}) == []
     assert np.ptp(list(observed.held_out.values())) > 0.1
-    replayed = battery.by_id(data, data.test, replay.predict(archive, data.x[data.test]))
-    assert battery.differences(replayed, observed.held_out) == []
+    assert battery.replay_differences(replay.predict(archive, data.x[data.test]), {"predict": observed}, data) == []

@@ -20,8 +20,11 @@ def main() -> None:
             with np.load(request["inputs"]) as inputs:
                 x = inputs["x"]
             result = nirs4all.predict(request["archive"], x)
-            predictions = np.asarray(result.y_pred)
-            np.save(request["output"], predictions.astype(str) if predictions.dtype == object else predictions, allow_pickle=False)
+            arrays = {"predict": np.asarray(result.y_pred)}
+            if result.y_proba is not None:
+                arrays |= {"predict_proba": result.y_proba, "classes": np.asarray(result.class_names)}
+            with open(request["output"], "wb") as output:
+                np.savez(output, **{name: value.astype(str) if value.dtype == object else value for name, value in arrays.items()})
             answer = {"status": "ok"}
         except Exception as error:  # noqa: BLE001 - refusals are part of the observation
             answer = {"status": "refused", "message": f"{type(error).__name__}: {error}"}

@@ -311,9 +311,10 @@ class ReplayProcess:
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, cwd=directory,
         )
 
-    def predict(self, archive: Path, x: np.ndarray) -> np.ndarray:
+    def predict(self, archive: Path, x: np.ndarray) -> dict[str, np.ndarray]:
+        """``predict``, and for a classifier with probabilities ``predict_proba`` and ``classes``."""
         assert self.process.stdin is not None and self.process.stdout is not None
-        inputs, output = self.directory / "inputs.npz", self.directory / "output.npy"
+        inputs, output = self.directory / "inputs.npz", self.directory / "output.npz"
         output.unlink(missing_ok=True)
         np.savez(inputs, x=x)
         self.process.stdin.write(json.dumps({"archive": str(archive), "inputs": str(inputs), "output": str(output)}) + "\n")
@@ -321,12 +322,23 @@ class ReplayProcess:
         answer = json.loads(self.process.stdout.readline())
         if answer["status"] != "ok":
             raise RuntimeError(answer["message"])
-        return np.load(output, allow_pickle=False)
+        with np.load(output, allow_pickle=False) as arrays:
+            return dict(arrays)
 
     def close(self) -> None:
         assert self.process.stdin is not None
         self.process.stdin.close()
         self.process.wait(timeout=60)
+
+
+def replay_differences(replayed: dict[str, np.ndarray], observed: dict[str, Outcome], data: Fixture) -> list[str]:
+    """Differences between a replayed archive and the held-out predictions of its run."""
+    messages = [] if replayed.keys() - {"classes"} == observed.keys() else [f"replay returned {sorted(replayed)}"]
+    if "classes" in replayed and replayed["classes"].tolist() != np.unique(data.y).tolist():
+        messages.append(f"class names {replayed['classes'].tolist()}")
+    for output in replayed.keys() & observed.keys():
+        messages += [f"{output}: {text}" for text in differences(by_id(data, data.test, replayed[output]), observed[output].held_out)]
+    return messages
 
 
 # Comparison -----------------------------------------------------------------

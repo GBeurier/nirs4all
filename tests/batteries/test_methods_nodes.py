@@ -57,8 +57,7 @@ def _check(case: dict[str, Any], tmp_path: Path, replay: battery.ReplayProcess, 
         archive = Path(result.export(tmp_path / "node.n4a"))
     for output in outputs:
         assert battery.outcome_differences(observed[output], direct[output], tolerance) == []
-    replayed = battery.by_id(data, data.test, replay.predict(archive, data.x[data.test]))
-    assert battery.differences(replayed, observed["predict"].held_out) == []
+    assert battery.replay_differences(replay.predict(archive, data.x[data.test]), observed, data) == []
 
 
 @pytest.mark.parametrize("case", _cases("transform"))
