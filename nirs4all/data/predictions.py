@@ -1346,7 +1346,7 @@ class Predictions:
             raise ValueError("Classification labels require a loaded y_true or y_pred array")
         projection = (row.get("result_metadata") or {}).get("dagml_projection") or {}
         axis = projection.get("classification_axis")
-        if not axis or axis.get("label_type") not in {"str", "int64"} or axis.get("schema_version") not in (1, 2):
+        if not axis or axis.get("label_type") not in {"str", "int64"} or axis.get("schema_version") not in (1, 2, 3):
             raise ValueError("Classification labels require a recorded native class axis")
         labels = axis["label_names"]
         if axis["class_labels"] != list(range(len(labels))):
@@ -1354,6 +1354,12 @@ class Predictions:
         if field == "y_true" and axis["schema_version"] == 2 and row.get("native_partition", row.get("partition")) == "test":
             labels = [*labels, *axis["held_out_label_names"]]
         ids = np.asarray(row[field])
+        if axis["schema_version"] == 3:
+            targets = axis.get("target_names")
+            if (axis["label_type"] != "int64" or labels != ["0", "1"] or axis.get("ensemble") != "hard_vote"
+                    or not isinstance(targets, list) or len(targets) < 2 or ids.ndim != 2 or len(targets) != ids.shape[1]
+                    or targets != projection.get("target_names")):
+                raise ValueError("Binary decisions must match their ordered target axis")
         if ids.dtype.kind not in "iuf" or not np.all((ids >= 0) & (ids < len(labels)) & (ids == np.floor(ids))):
             raise ValueError("A class ID is outside the recorded classification axis")
         names = np.asarray(labels, dtype=str if axis["label_type"] == "str" else np.int64)
