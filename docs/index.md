@@ -93,6 +93,8 @@ against the full Python `nirs4all` oracle in every binding. See
 
 installation
 getting_started
+SDK_API_PARITY
+SCIENTIFIC_GUARANTEES
 README
 ```
 
@@ -143,6 +145,7 @@ contracts/archive-v3/README
 :maxdepth: 2
 :caption: Parity & releases
 
+SDK_TESTING
 PARITY
 PUBLISHING
 RELEASE

@@ -1,0 +1,147 @@
+# What each language can do
+
+The SDKs of the ecosystem share the same native libraries. They do not offer the
+same functions yet. This page lists, for each task, the public function in Python,
+R, MATLAB/Octave and JavaScript, and its limit.
+
+It describes the source code of Core 0.11, the Python SDK 1.11 and the R SDK 0.12,
+which are not released yet. MATLAB and Octave share the same functions. They are
+tested with Octave, not with a licensed MATLAB.
+
+<!-- Checked against: nirs4all/nirs4all/__init__.py (__all__), bindings/python/src/nirs4all_core/__init__.py,
+nirs4all-r/NAMESPACE, bindings/matlab/+nirs4all/*.m, bindings/wasm/src/*.d.ts. -->
+
+How to read a cell:
+
+- a function name alone: **available**, within the limits given under the table;
+- a name followed by a limit: **partial**;
+- a dash: **missing**.
+
+`core.` means the Python package `nirs4all_core`. R names are functions of the
+package `nirs4all`. MATLAB/Octave names are in the namespace `nirs4all.`.
+
+**Write the parameters that matter.** Some default values depend on the route. For
+example, the model `n4m.Ridge` scales the features by default in a Core recipe, but not
+in `nirs4all.run`. To compare two languages, give every parameter explicitly.
+
+<!-- Checked by execution on 24 rows, alpha 5: core.run_pipeline without scale_x equals scale_x true; nirs4all.run with {"model": {"class": "n4m.Ridge", "params": {"alpha": 5}}} equals scale_x false. -->
+
+## Train, select, refit
+
+| Task | Python | R | MATLAB/Octave | JavaScript |
+| --- | --- | --- | --- | --- |
+| Any pipeline with the models of the language | `nirs4all.run` | `nirs4all_fit` with R learners. Folds with `nirs4all_dag_cv_refit_predict`. No general recipe format. | — | Partial: `createJsEstimatorController`, `createMlJsController` and `createScikitJsController` (the last two in `nirs4all/classic-ml`) make DAG-ML controllers. No single `run` for them. |
+| Pipeline of Methods operators, with folds, selection and refit | `core.run_pipeline` | `nirs4all_run_pipeline` | `runPipeline` | `runPipeline` in Node.js. `runBrowserPipeline` in a browser, with StandardScaler and Ridge or binary PLS-LDA only. |
+| SNV, Savitzky-Golay and PLS, with a search on components | `core.run` | `nirs4all_native_run` | `run` | `run` |
+| Portable JSON or YAML recipe, with one split or none | `core.run_portable_pipeline` | `nirs4all_run_portable_pipeline` | `runPortablePipeline` | `runBrowserPortablePipeline` |
+| Several sources (spectra, series, metadata) | `nirs4all.run` with an IO dataset, `nirs4all.run_multimodal` | `nirs4all_run_multimodal` | `runMultimodal` | `runMultimodal` in Node.js |
+
+Limits of the shared functions:
+
+- `run_pipeline` takes an ordered list of Methods steps and a list of candidate
+  parameters for the final model. It has no branches and no `_or_` alternatives.
+- `run` takes one complete numeric source and one regression target. It compares 2 to
+  32 numbers of components on two folds (more in JavaScript), on the raw spectra or after SNV and
+  Savitzky-Golay.
+- `run_multimodal` takes explicit rules for missing sources and one model per
+  target.
+- In R, MATLAB/Octave and Node.js these functions call the Core command line
+  program and the Methods library. Both must be installed.
+
+## Predict and retrain
+
+| Task | Python | R | MATLAB/Octave | JavaScript |
+| --- | --- | --- | --- | --- |
+| Predict with the result of `run` | `nirs4all.predict`, `core.predict` | `nirs4all_native_predict` | `predict` | `predict` |
+| Predict with the result of `run_pipeline` | `core.NativePipeline.predict` | `nirs4all_pipeline_predict` | `NativePipeline.predict` | `NativePipeline.predict` in Node.js, `predictBrowserPipeline` in a browser |
+| Retrain a complete recipe on new data | `nirs4all.retrain`, `core.retrain` | `nirs4all_native_retrain`, `nirs4all_pipeline_retrain`, `nirs4all_retrain` | `retrain`, `NativePipeline.retrain` | `retrain`, `NativePipeline.retrain` in Node.js |
+| Transfer or fine-tune a fitted model | `nirs4all.retrain` with `mode="transfer"` or `mode="finetune"` | — | — | — |
+
+## Tune
+
+| Task | Python | R | MATLAB/Octave | JavaScript |
+| --- | --- | --- | --- | --- |
+| Search the parameters of any model | `nirs4all.run` with `finetune_params` or `tuning` | — | — | — |
+| Native search | `core.tune` | `nirs4all_tune` | `tune` | `tune` in Node.js, `tuneBrowser` in a browser |
+| Resume a study | `core.resume_tuning` | `nirs4all_resume_tuning` | `resumeTuning` | `resume()` of the result |
+| Make a list of parameter combinations | `core.generate` | `nirs4all_generate` | `generate` | `generate` in Node.js |
+
+The native search has a fixed content: a PLS model with one to three components and
+its scaling, at most 256 trials. It is the same in all languages.
+
+## Stack
+
+| Task | Python | R | MATLAB/Octave | JavaScript |
+| --- | --- | --- | --- | --- |
+| Stack any models | `nirs4all.run` with `branch` and `merge` | — | — | — |
+| Stack Methods regressors | `core.run_pipeline(stack=...)` | `nirs4all_run_pipeline` with a `stack` recipe | `runPipeline` with a `stack` recipe | `runPipeline(data, {stack})` in Node.js, `runBrowserPipeline` in a browser |
+
+The Methods stack has one target and a linear second-level model.
+
+## Calibrate and test robustness
+
+| Task | Python | R | MATLAB/Octave | JavaScript |
+| --- | --- | --- | --- | --- |
+| Intervals for any predictions | `nirs4all.calibrate`, `nirs4all.predict_calibrated` | — | — | — |
+| Intervals for a model from `run` | `core.calibrate`, `core.predict_calibrated` | `nirs4all_calibrate`, `nirs4all_predict_calibrated` | `calibrate`, `predictCalibrated` | `calibrate`, `predictCalibrated` |
+| Coverage and width of the intervals | `nirs4all.conformal_metrics` | `nirs4all_conformal_metrics` | `conformalMetrics` | `conformalMetrics` |
+| Groups with their own intervals | `nirs4all.calibrate` with groups | — | — | — |
+| Robustness to noise and offsets | `nirs4all.robustness` | `nirs4all_robustness` | `robustness` | `robustness` |
+
+A model from `run_pipeline` cannot be calibrated directly with these functions.
+Calibration of the standard `.n4a` archive (`calibrate_n4a_native`) exists in Rust
+only.
+
+Robustness is measured on a fitted model that stays fixed. No SDK trains it again on
+the modified data.
+
+## Explain
+
+| Task | Python | R | MATLAB/Octave | JavaScript |
+| --- | --- | --- | --- | --- |
+| SHAP values of a pipeline | `nirs4all.explain` | — | — | — |
+
+The JavaScript package `@nirs4all/methods` has explanation functions for its own
+models. They are not connected to the `nirs4all` package.
+
+## Archives
+
+| Task | Python | R | MATLAB/Octave | JavaScript |
+| --- | --- | --- | --- | --- |
+| List the content of a `.n4a` file | `nirs4all.inspect_n4a` | `nirs4all_n4a_inspect` | `n4aInspect` | `inspectN4aBytes`, `openN4aContainer` |
+| Train and write a standard `.n4a` file | `core.produce_n4a_native` | `nirs4all_n4a_produce` | `n4aProduce` | `produceN4aNative` |
+| Predict from it | `core.predict_n4a_native` | `nirs4all_n4a_predict` | `n4aPredict` | `predictN4aNative` |
+| Retrain from it | `core.retrain_n4a_native` | `nirs4all_n4a_retrain` | `n4aRetrain` | `retrainN4aNative` |
+| Export a trained pipeline with models of the language | `RunResult.export` | `nirs4all_save` (R file, not `.n4a`) | — | — |
+| Write a linear model in ONNX | `nirs4all.export_onnx_linear` | — | — | `writeOnnxLinear`, from an ONNX graph that you supply |
+| Predict from that ONNX model | `core.predict_onnx_linear` | — | — | `predictOnnxLinear` |
+
+An archive with scikit-learn or PyTorch objects can be listed in every language and
+executed in Python only. A model of Methods operators can be executed in every
+language that supports its archive profile. The
+[archive compatibility page](N4A_COMPATIBILITY.md) and the
+[execution profiles](EXECUTION_PROFILES.md) give the details.
+
+## Projects (workspaces)
+
+| Task | Python | R | MATLAB/Octave | JavaScript |
+| --- | --- | --- | --- | --- |
+| Save the results of a run | `nirs4all.run(workspace_path=...)`, `core.save_workspace` | `nirs4all_native_workspace` | `nativeWorkspace` | `nativeWorkspace` in Node.js |
+| Open a project and list its runs | `core.open_workspace` | `nirs4all_open_workspace`, `nirs4all_workspace_runs` | `openWorkspace` | `nativeWorkspace` in Node.js. `openWorkspace` reads the files of a snapshot. |
+| Read predictions and scores | `core.open_workspace(...).query_predictions` | `nirs4all_workspace_predictions`, `nirs4all_workspace_score_summaries` | `Workspace.predictions`, `Workspace.scoreSummaries` | `nativeWorkspace` in Node.js, `predictions()` of a snapshot |
+| Predict with a stored model | `nirs4all.predict(chain_id=...)`; `session` of an open project for Methods models | `nirs4all_workspace_session`, `nirs4all_workspace_predict` | `Workspace.session` | `predictMethods()` of a snapshot |
+| Export and import a snapshot (`.n4w`) | `export` of an open project, `core.import_workspace` | `nirs4all_workspace_export`, `nirs4all_import_workspace` | `Workspace.export`, `importWorkspace` | Partial: `export()` returns the files of a snapshot, without writing a `.n4w` file |
+
+- In R, MATLAB/Octave and Node.js, saving is an explicit call with a Core operation
+  such as `create`, `append` or `import_experiment`. A run does not save itself.
+- Outside Python, only models made of Methods operators can predict from a project.
+- A browser reads a snapshot. It cannot change a project.
+
+See [workspace clients](workspace-session-bridge.md) and the
+[native workspace reference](native_workspace.md) for examples.
+
+## Other languages
+
+Rust has the native functions behind these SDKs. Go can read projects and use the
+Core command line program. The [capability matrix](CAPABILITIES.md) lists the
+execution profiles by language and the tests behind them.
