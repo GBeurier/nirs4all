@@ -96,6 +96,12 @@ def _is_pipeline_wrapper_dict(obj: Any) -> bool:
     return isinstance(obj, dict) and any(key in obj for key in ("pipeline", "steps"))
 
 
+def _is_component_path(text: str) -> bool:
+    """Return True for the dotted import path of a component, False for a file or a YAML text."""
+    parts = text.split(".")
+    return len(parts) > 1 and all(part.isidentifier() for part in parts) and parts[-1].lower() not in {"json", "yaml", "yml"}
+
+
 def _is_batch_pipeline_list(pipeline: list[Any]) -> bool:
     """Return True only when every outer item is clearly a full pipeline spec.
 
@@ -108,6 +114,8 @@ def _is_batch_pipeline_list(pipeline: list[Any]) -> bool:
 
     saw_pipeline_spec = False
     for item in pipeline:
+        if isinstance(item, str) and _is_component_path(item):
+            return False  # "sklearn.linear_model.Ridge" is a step, not a pipeline file
         if isinstance(item, (PipelineConfigs, str, Path)):
             saw_pipeline_spec = True
             continue
