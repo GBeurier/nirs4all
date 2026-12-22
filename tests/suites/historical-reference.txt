@@ -422,3 +422,4 @@ tests/unit/pipeline/storage/test_workspace_store_api.py::TestRunLifecycleMethods
 tests/unit/pipeline/storage/test_workspace_store_api.py::TestRunLifecycleMethods::test_fail_run_exists
 tests/unit/pipeline/storage/test_workspace_store_api.py::TestRunLifecycleMethods::test_fail_run_return_annotation
 tests/unit/pipeline/storage/test_workspace_store_api.py::TestRunLifecycleMethods::test_fail_run_signature
+tests/unit/test_bench_engine_perf.py::test_reference_child_runs_the_private_oracle_without_public_engine_selection

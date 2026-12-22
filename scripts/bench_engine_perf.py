@@ -1,30 +1,32 @@
 #!/usr/bin/env python3
 """Compare public DAG-ML execution with the historical Python test oracle.
 
-The legacy label identifies the checkout's private reference. Only the DAG
-child calls the public SDK. Each child measures the same seeded case in a fresh
-process and isolated temporary workspace. Wall time includes loading the
-selected training entry point, training and prediction. Total time also
-includes interpreter startup and imports. Peak RSS is measured per process.
+The legacy child requires the detached SDK 1.10.0 reference checkout and its
+installed interpreter. The DAG child uses the active SDK. Each child measures
+the same seeded case in a fresh process and isolated temporary workspace.
+Wall time includes loading the training entry point, training and prediction.
+Total time also includes interpreter startup and imports. Peak RSS is measured
+per process.
 
 Twenty percent of samples are held out. Compare their final predictions and
 the sample-level OOF RMSE after averaging repeated validation predictions.
 The two implementations report different numbers of prediction rows.
 
-Usage (from the nirs4all repo root, with the venv + the dag-ml/dag-ml-data bindings you want to
-measure on ``PYTHONPATH``)::
+For a native-only check::
 
-    python scripts/bench_engine_perf.py                       # all cases, 3 repeats
-    python scripts/bench_engine_perf.py --cases pls_small     # one case
-    python scripts/bench_engine_perf.py --repeats 5 --json out.json
-    python scripts/bench_engine_perf.py --max-wall-ratio 1.25 --max-rss-ratio 1.50
-    python scripts/bench_engine_perf.py --cases pls_small --repeats 1 --max-wall-ratio 3 --max-rss-ratio 2  # smoke gate
+    python scripts/bench_engine_perf.py --engines dag-ml --cases pls_small --repeats 1
 
-The harness inherits the parent environment, so RC worktree bindings are selected exactly like a
-test run, e.g.::
+To measure both environments::
 
-    PYTHONPATH=…/RC-v1-dagml/crates/dag-ml-py/python:…/RC-v1-dmd/crates/dag-ml-data-py/python \
-        python scripts/bench_engine_perf.py
+    python scripts/bench_engine_perf.py --cases pls_small \
+        --reference-checkout /path/to/sdk-1.10.0-checkout \
+        --reference-python /path/to/sdk-1.10.0-venv/bin/python \
+        --max-wall-ratio 1.25 --max-rss-ratio 1.50
+
+The reference options also accept N4A_BENCH_REFERENCE_CHECKOUT and
+N4A_BENCH_REFERENCE_PYTHON. The isolated reference must expose the installed
+SDK from that interpreter and the historical tests from that checkout.
+The native child retains the active environment's owner binding overlays.
 """
 
 from __future__ import annotations
@@ -159,12 +161,23 @@ def _canonical_oof_rmse(rows: list[dict]) -> float:
 
 _CHILD_TEMPLATE = """
 import json, math, os, sys, tempfile, time
-from scripts.bench_engine_perf import _canonical_oof_rmse, _peak_rss_mb
+from pathlib import Path
+reference_checkout = {reference_checkout!r}
 t0 = time.perf_counter()
 {case_source}
 dataset = (*dataset, {{"train": int(len(dataset[0]) * 0.8)}})
 import nirs4all
 requested_engine = {engine!r}
+if reference_checkout is not None:
+    from importlib.metadata import distribution
+    installed = distribution("nirs4all")
+    if (installed.version != "1.10.0" or nirs4all.__version__ != installed.version
+            or Path(nirs4all.__file__).resolve() != Path(installed.locate_file("nirs4all/__init__.py")).resolve()):
+        raise RuntimeError("Historical benchmark requires the installed SDK 1.10.0 from its reference interpreter")
+    # Load the installed package before exposing tests and helpers from
+    # the reference checkout. A full checkout also contains SDK sources.
+    sys.path.insert(0, reference_checkout)
+from scripts.bench_engine_perf import _canonical_oof_rmse, _peak_rss_mb
 t_import = time.perf_counter() - t0
 t1 = time.perf_counter()
 result = None
@@ -172,6 +185,9 @@ workspace = tempfile.TemporaryDirectory(prefix="nirs4all-perf-")
 try:
     if requested_engine == "legacy":
         from tests._legacy_oracle import run
+        oracle = Path(sys.modules[run.__module__].__file__).resolve()
+        if oracle != Path(reference_checkout, "tests", "_legacy_oracle.py").resolve():
+            raise RuntimeError("Historical benchmark loaded an oracle outside its reference checkout")
     else:
         run = nirs4all.run
     result = run(
@@ -228,6 +244,8 @@ try:
             "is_dagml_result": is_dagml_result,
             "fallback_diagnostics": fallback_diagnostics,
         }},
+        "runtime": {{"sdk_version": nirs4all.__version__, "sdk_path": str(Path(nirs4all.__file__).resolve()),
+                    "checkout": str(Path.cwd()), "python": sys.executable}},
         "wall_s": wall,
         "import_s": t_import,
         "peak_rss_mb": _peak_rss_mb(),
@@ -246,18 +264,41 @@ print("@@RESULT@@" + json.dumps(payload))
 """
 
 
-def _run_child(case: str, engine: str, python: str, *, timeout: float = 90.0) -> dict[str, object]:
-    source = _CHILD_TEMPLATE.format(case_source=CASES[case], engine=engine)
+def _run_child(
+    case: str, engine: str, python: str, *, timeout: float = 90.0,
+    reference_checkout: str | Path | None = None, reference_python: str | Path | None = None,
+) -> dict[str, object]:
+    """Start one native or explicitly configured historical measurement child."""
+    checkout = Path(__file__).resolve().parent.parent
     env = dict(os.environ)
     env.pop("N4A_ENGINE", None)
+    reference = None
+    interpreter_args = [python]
+    if engine == "legacy":
+        if reference_checkout is None or reference_python is None:
+            return {"error": "Historical benchmark requires both --reference-checkout and --reference-python"}
+        reference = Path(reference_checkout).resolve()
+        interpreter = Path(reference_python).absolute()
+        if reference == checkout or not (reference / "tests" / "_legacy_oracle.py").is_file() or not (reference / "scripts" / "bench_engine_perf.py").is_file():
+            return {"error": "Historical benchmark requires a separate checkout with its original oracle and benchmark helper"}
+        if not interpreter.is_file():
+            return {"error": "Historical benchmark reference interpreter does not exist"}
+        checkout = reference
+        env = {key: value for key, value in env.items()
+               if not key.startswith(("N4A_", "NIRS4ALL_", "N4M_", "DAGML_", "DAG_ML_", "PYTHONPATH", "PYTHONHOME"))}
+        # Preserve the venv launcher path and ignore active Python import overlays.
+        interpreter_args = [str(interpreter), "-I", "-B"]
+    source = _CHILD_TEMPLATE.format(case_source=CASES[case], engine=engine, reference_checkout=str(reference) if reference is not None else None)
     t0 = time.perf_counter()
     try:
         proc = subprocess.run(
-            [python, "-c", source], capture_output=True, text=True, env=env,
-            cwd=Path(__file__).resolve().parent.parent, timeout=timeout,
+            [*interpreter_args, "-c", source], capture_output=True, text=True, env=env,
+            cwd=checkout, timeout=timeout,
         )
     except subprocess.TimeoutExpired:
         return {"error": f"child exceeded {timeout:g} seconds", "total_s": time.perf_counter() - t0}
+    except OSError as exc:
+        return {"error": f"could not start benchmark child: {exc}", "total_s": time.perf_counter() - t0}
     total = time.perf_counter() - t0
     if proc.returncode != 0:
         return {"error": (proc.stderr.strip().splitlines() or ["child failed with no stderr"])[-1], "total_s": total}
@@ -406,6 +447,8 @@ def _json_payload(
             "engines": args.engines,
             "repeats": args.repeats,
             "python": args.python,
+            "reference_checkout": getattr(args, "reference_checkout", None),
+            "reference_python": getattr(args, "reference_python", None),
             "max_wall_ratio": args.max_wall_ratio,
             "max_rss_ratio": args.max_rss_ratio,
             "max_score_delta": args.max_score_delta,
@@ -421,13 +464,17 @@ def main() -> int:
     parser.add_argument("--engines", nargs="+", choices=["legacy", "dag-ml"], default=["legacy", "dag-ml"], help="test oracle and public SDK profiles")
     parser.add_argument("--repeats", type=int, default=3, help="repeats per (case, engine); median is reported")
     parser.add_argument("--json", type=Path, default=None, help="write full results as JSON to this path")
-    parser.add_argument("--python", default=sys.executable, help="interpreter for measurement children")
+    parser.add_argument("--python", default=sys.executable, help="interpreter for native measurement children")
+    parser.add_argument("--reference-checkout", default=os.environ.get("N4A_BENCH_REFERENCE_CHECKOUT"), help="detached checkout of the SDK 1.10.0 reference")
+    parser.add_argument("--reference-python", default=os.environ.get("N4A_BENCH_REFERENCE_PYTHON"), help="interpreter from the installed SDK 1.10.0 reference environment")
     parser.add_argument("--max-wall-ratio", type=float, default=None, help="fail if any dag-ml/legacy wall-time ratio exceeds this limit")
     parser.add_argument("--max-rss-ratio", type=float, default=None, help="fail if any dag-ml/legacy peak-RSS ratio exceeds this limit")
-    parser.add_argument("--max-score-delta", type=float, default=1e-5, help="maximum absolute CV score difference")
+    parser.add_argument("--max-score-delta", type=float, default=None, help="maximum absolute CV score difference (paired default: 1e-5)")
     parser.add_argument("--max-prediction-delta", type=float, default=1e-5, help="maximum absolute held-out prediction difference")
     parser.add_argument("--timeout", type=float, default=90.0, help="maximum seconds per fresh child")
     args = parser.parse_args()
+    if args.max_score_delta is None and {"legacy", "dag-ml"} <= set(args.engines):
+        args.max_score_delta = 1e-5
     if args.repeats < 1 or args.timeout <= 0 or not math.isfinite(args.timeout):
         parser.error("repeats and timeout must be positive")
 
@@ -435,7 +482,11 @@ def main() -> int:
     for case in args.cases:
         results[case] = {}
         for engine in args.engines:
-            runs = [_run_child(case, engine, args.python, timeout=args.timeout) for _ in range(args.repeats)]
+            runs = [
+                _run_child(case, engine, args.python, timeout=args.timeout,
+                           reference_checkout=args.reference_checkout, reference_python=args.reference_python)
+                for _ in range(args.repeats)
+            ]
             errors = [r["error"] for r in runs if "error" in r]
             if errors:
                 results[case][engine] = {"error": errors[0], "runs": runs}

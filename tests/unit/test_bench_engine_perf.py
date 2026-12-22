@@ -5,8 +5,11 @@ from __future__ import annotations
 import argparse
 import importlib.util
 import json
+import os
 from pathlib import Path
 from types import ModuleType
+
+import pytest
 
 
 def _load_bench_module() -> ModuleType:
@@ -158,8 +161,6 @@ def test_dagml_engine_verification_rejects_missing_child_signal() -> None:
 
 
 def test_canonical_oof_scores_samples_once_and_accepts_column_targets() -> None:
-    import pytest
-
     module = _load_bench_module()
     rows = [
         {"partition": "val", "fold_id": "0", "sample_indices": [0, 1], "y_true": [[0.0], [1.0]], "y_pred": [1.0, 1.0]},
@@ -206,26 +207,80 @@ def test_prediction_row_counts_do_not_replace_scientific_evidence() -> None:
     ) == []
 
 
-def test_reference_child_runs_the_private_oracle_without_public_engine_selection(monkeypatch):
+@pytest.fixture(scope="module")
+def native_pls_child() -> dict[str, object]:
     import sys
 
     module = _load_bench_module()
-    monkeypatch.setenv("N4A_ENGINE", "dag-ml")
+    with pytest.MonkeyPatch.context() as environment:
+        environment.setenv("N4A_ENGINE", "legacy")
+        child = module._run_child("pls_small", "dag-ml", sys.executable)
+    assert "error" not in child, child
+    return child
+
+
+def test_unavailable_historical_child_cannot_pass_active_performance_gates(native_pls_child):
+    import sys
+
+    module = _load_bench_module()
     reference = module._run_child("pls_small", "legacy", sys.executable)
+    assert "requires both --reference-checkout and --reference-python" in reference["error"]
+    assert "engine_observed" not in reference and "test_predictions" not in reference
+    candidate = {
+        "wall_s_median": native_pls_child["wall_s"], "peak_rss_mb_median": native_pls_child["peak_rss_mb"],
+        "best_score": native_pls_child["best_score"], "num_predictions": native_pls_child["num_predictions"],
+    }
+    ratios = module._ratio_summary({"pls_small": {"legacy": reference, "dag-ml": candidate}})
+    assert module._check_ratio_gates(ratios, max_wall_ratio=1.25, max_rss_ratio=1.5, max_score_delta=1e-5) == [
+        "pls_small: dag-ml/legacy wall ratio unavailable",
+        "pls_small: dag-ml/legacy RSS ratio unavailable",
+        "pls_small: absolute canonical OOF RMSE delta unavailable",
+    ]
+
+
+def test_reference_requires_separate_checkout_and_interpreter(tmp_path):
+    import sys
+
+    module = _load_bench_module()
+    checkout = Path(module.__file__).resolve().parents[1]
+    result = module._run_child("pls_small", "legacy", sys.executable, reference_checkout=checkout, reference_python=sys.executable)
+    assert "requires a separate checkout" in result["error"]
+    for inputs in ({"reference_checkout": tmp_path}, {"reference_python": sys.executable}):
+        result = module._run_child("pls_small", "legacy", sys.executable, **inputs)
+        assert "requires both" in result["error"]
+
+
+@pytest.mark.bench
+def test_reference_child_runs_the_private_oracle_without_public_engine_selection(monkeypatch):
+    """Run this node only with the dedicated 1.10.0 checkout and interpreter."""
+    import sys
+
+    checkout = os.environ.get("N4A_BENCH_REFERENCE_CHECKOUT")
+    interpreter = os.environ.get("N4A_BENCH_REFERENCE_PYTHON")
+    if not checkout and not interpreter:
+        pytest.skip("Dedicated benchmark lane requires the SDK 1.10.0 checkout and interpreter")
+    assert checkout and interpreter, "Both historical benchmark inputs are required"
+
+    module = _load_bench_module()
+    monkeypatch.setenv("N4A_ENGINE", "dag-ml")
+    reference = module._run_child("pls_small", "legacy", sys.executable, reference_checkout=checkout, reference_python=interpreter)
     assert "error" not in reference, reference
     assert reference["engine_observed"] == "legacy"
     assert reference["engine_evidence"]["is_dagml_result"] is False
     assert reference["engine_evidence"]["entry_point"] == "tests._legacy_oracle"
     assert len(reference["test_predictions"]) == 16
+    assert reference["runtime"]["sdk_version"] == "1.10.0"
+    assert Path(reference["runtime"]["checkout"]) == Path(checkout).resolve()
+    assert Path(reference["runtime"]["python"]) == Path(interpreter).absolute()
 
 
-def test_small_public_native_child_checks_execution_and_scoped_predictions(monkeypatch):
-    import sys
+def test_small_public_native_child_checks_execution_and_scoped_predictions(native_pls_child):
+    import numpy as np
+    from sklearn.cross_decomposition import PLSRegression
+    from sklearn.pipeline import make_pipeline
+    from sklearn.preprocessing import MinMaxScaler
 
-    module = _load_bench_module()
-    monkeypatch.setenv("N4A_ENGINE", "legacy")
-    child = module._run_child("pls_small", "dag-ml", sys.executable)
-    assert "error" not in child, child
+    child = native_pls_child
     assert child["engine_requested"] == child["engine_observed"] == "dag-ml"
     assert child["engine_verified"] is True
     assert child["engine_evidence"] == {
@@ -237,3 +292,10 @@ def test_small_public_native_child_checks_execution_and_scoped_predictions(monke
     assert len(child["test_predictions"]) == 16
     assert child["cv_score_semantics"] == "rmse_after_mean_prediction_per_unique_sample"
     assert abs(child["best_score"] - child["reported_cv_score"]) <= 1e-5
+
+    rng = np.random.default_rng(2026)
+    x = rng.normal(0.5, 0.1, size=(80, 50))
+    y = x[:, :5].sum(axis=1) + rng.normal(0, 0.05, size=len(x))
+    x, y = x.astype(np.float32), y.astype(np.float32)
+    expected = make_pipeline(MinMaxScaler(), PLSRegression(n_components=3)).fit(x[:64], y[:64]).predict(x[64:])
+    np.testing.assert_allclose(child["test_predictions"], np.ravel(expected), atol=1e-5, rtol=0)
