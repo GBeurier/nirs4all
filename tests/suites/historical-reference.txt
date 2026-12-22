@@ -258,7 +258,6 @@ tests/unit/pipeline/storage/test_workspace_store.py::TestChainSaveLoad::test_cha
 tests/unit/pipeline/storage/test_workspace_store.py::TestChainSaveLoad::test_chain_save_load
 tests/unit/pipeline/storage/test_workspace_store.py::TestChainSaveLoad::test_chain_with_branch_path
 tests/unit/pipeline/storage/test_workspace_store.py::TestChainSaveLoad::test_get_chain_not_found
-tests/unit/pipeline/storage/test_workspace_store.py::TestChainSaveLoad::test_get_chains_for_pipeline
 tests/unit/pipeline/storage/test_workspace_store.py::TestClose::test_close_idempotent
 tests/unit/pipeline/storage/test_workspace_store.py::TestClose::test_closed_store_is_not_retained_by_atexit
 tests/unit/pipeline/storage/test_workspace_store.py::TestClose::test_operations_after_close_raise
@@ -282,10 +281,8 @@ tests/unit/pipeline/storage/test_workspace_store.py::TestExportRun::test_export_
 tests/unit/pipeline/storage/test_workspace_store.py::TestListRuns::test_list_runs_by_dataset
 tests/unit/pipeline/storage/test_workspace_store.py::TestListRuns::test_list_runs_by_status
 tests/unit/pipeline/storage/test_workspace_store.py::TestListRuns::test_list_runs_pagination
-tests/unit/pipeline/storage/test_workspace_store.py::TestListRuns::test_run_timestamps_are_datetimes
 tests/unit/pipeline/storage/test_workspace_store.py::TestLogStep::test_log_step
 tests/unit/pipeline/storage/test_workspace_store.py::TestLogStep::test_log_with_details
-tests/unit/pipeline/storage/test_workspace_store.py::TestPipelineCrud::test_list_pipelines
 tests/unit/pipeline/storage/test_workspace_store.py::TestPipelineCrud::test_pipeline_crud
 tests/unit/pipeline/storage/test_workspace_store.py::TestPipelineCrud::test_pipeline_failure
 tests/unit/pipeline/storage/test_workspace_store.py::TestPredictionArrays::test_prediction_arrays
@@ -310,9 +307,6 @@ tests/unit/pipeline/storage/test_workspace_store.py::TestTopPredictions::test_to
 tests/unit/pipeline/storage/test_workspace_store.py::TestTopPredictions::test_top_predictions_with_group_by
 tests/unit/pipeline/storage/test_workspace_store.py::TestTuningResults::test_list_tuning_results
 tests/unit/pipeline/storage/test_workspace_store.py::TestTuningResults::test_save_and_load_tuning_result_by_id_and_fingerprint
-tests/unit/pipeline/storage/test_workspace_store.py::TestTuningResults::test_save_tuning_result_metadata_is_strict_json_native
-tests/unit/pipeline/storage/test_workspace_store.py::TestTuningResults::test_save_tuning_result_rejects_coercive_tuning_ids
-tests/unit/pipeline/storage/test_workspace_store.py::TestTuningResults::test_save_tuning_result_rejects_wrong_type
 tests/unit/pipeline/storage/test_workspace_store.py::TestVacuum::test_vacuum
 tests/unit/pipeline/storage/test_workspace_store_api.py::TestArtifactStorageMethods::test_get_artifact_path_exists
 tests/unit/pipeline/storage/test_workspace_store_api.py::TestArtifactStorageMethods::test_get_artifact_path_return_annotation

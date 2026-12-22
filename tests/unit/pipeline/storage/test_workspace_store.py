@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import gc
 import json
-import sqlite3
 import threading
 import weakref
 from datetime import datetime
@@ -205,6 +204,47 @@ class TestRunFailure:
 # =========================================================================
 
 
+@pytest.fixture
+def published_pipelines(tmp_path, monkeypatch):
+    """Publish a sweep and a second dataset with identical output timestamps."""
+    from itertools import count
+
+    class FixedClock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls(2026, 9, 1, 8, tzinfo=tz)
+
+    identifiers = count(30, -1)
+    monkeypatch.setattr("nirs4all.data.predictions.datetime", FixedClock)
+    monkeypatch.setattr("nirs4all.pipeline.dagml.workspace_record.uuid4", lambda: UUID(int=next(identifiers)))
+    from sklearn.linear_model import Ridge
+    from sklearn.model_selection import KFold
+
+    import nirs4all
+    from nirs4all.data import SpectroDataset
+
+    path = tmp_path / "workspace"
+    x = np.random.default_rng(42).standard_normal((24, 4))
+    y = x[:, 0] + x[:, 1] ** 2
+
+    def publish(name, models):
+        dataset = SpectroDataset(name)
+        dataset.add_samples(x, {"partition": "train"})
+        dataset.add_targets(y)
+        pipeline = [KFold(2), {"model": {"_or_": [Ridge(alpha=alpha) for alpha in models]}}]
+        with nirs4all.run(
+            pipeline, dataset, engine="dag-ml", workspace_path=path,
+            save_artifacts=False, save_charts=False, verbose=0,
+        ) as result:
+            rows = result.predictions.to_dicts()
+            return {row["pipeline_uid"]: row["chain_id"] for row in rows}
+
+    wheat = publish("wheat", [0.1, 1, 3])
+    corn = publish("corn", [1])
+    assert len(wheat) == 3 and len(corn) == 1 and not wheat.keys() & corn.keys()
+    return path, wheat, corn
+
+
 class TestPipelineCrud:
     """Create, query, complete, fail pipelines."""
 
@@ -257,47 +297,18 @@ class TestPipelineCrud:
 
         store.close()
 
-    def test_list_pipelines(self, tmp_path, monkeypatch):
-        """list_pipelines with filters."""
-        identifiers = iter(
-            [
-                UUID("ffffffff-ffff-ffff-ffff-ffffffffffff"),
-                UUID("cccccccc-cccc-cccc-cccc-cccccccccccc"),
-                UUID("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"),
-                UUID("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"),
-            ]
-        )
-        monkeypatch.setattr("nirs4all.pipeline.storage.workspace_store.uuid4", lambda: next(identifiers))
-        store = _make_store(tmp_path)
-
-        run_id = store.begin_run("run1", config={}, datasets=[])
-        store.begin_pipeline(run_id, "p1", {}, [], "wheat", "h1")
-        store.begin_pipeline(run_id, "p2", {}, [], "corn", "h2")
-        store.begin_pipeline(run_id, "p3", {}, [], "wheat", "h3")
-
-        store.close()
-        with sqlite3.connect(tmp_path / "workspace" / "store.sqlite") as connection:
-            connection.execute("UPDATE pipelines SET created_at = ?", ("2026-09-01 08:00:00",))
-        store = _make_store(tmp_path)
-
-        # All pipelines use an explicit ID tie-break when timestamps match.
-        df = store.list_pipelines()
-        assert len(df) == 3
-        assert df["pipeline_id"].to_list() == sorted(df["pipeline_id"].to_list())
-
-        # Filter by dataset
-        df = store.list_pipelines(dataset_name="wheat")
-        assert len(df) == 2
-        assert df["pipeline_id"].to_list() == [
-            "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb",
-            "cccccccc-cccc-cccc-cccc-cccccccccccc",
-        ]
-
-        # Filter by run_id
-        df = store.list_pipelines(run_id=run_id)
-        assert len(df) == 3
-
-        store.close()
+    def test_list_pipelines(self, published_pipelines):
+        """Order tied publications by pipeline ID, including filtered pages."""
+        path, wheat, corn = published_pipelines
+        with WorkspaceStore.open_readonly(path) as store:
+            rows = store.list_pipelines()
+            assert rows["created_at"].n_unique() == 1
+            assert rows["pipeline_id"].to_list() == sorted(wheat.keys() | corn.keys())
+            selected = store.list_pipelines(dataset_name="wheat")
+            assert selected["pipeline_id"].to_list() == sorted(wheat)
+            (run_id,) = set(selected["run_id"])
+            assert store.list_pipelines(run_id=run_id)["pipeline_id"].to_list() == sorted(wheat)
+            assert store.list_pipelines(dataset_name="corn")["pipeline_id"].to_list() == sorted(corn)
 
 
 # =========================================================================
@@ -332,17 +343,23 @@ class TestChainSaveLoad:
         assert store.get_chain("nonexistent") is None
         store.close()
 
-    def test_get_chains_for_pipeline(self, tmp_path):
-        """get_chains_for_pipeline returns DataFrame."""
-        store = _make_store(tmp_path)
-        ids = _create_full_run(store)
-
-        df = store.get_chains_for_pipeline(ids["pipeline_id"])
-        assert isinstance(df, pl.DataFrame)
-        assert len(df) == 1
-        assert df["chain_id"][0] == ids["chain_id"]
-
-        store.close()
+    def test_get_chains_for_pipeline(self, published_pipelines):
+        """Locate only the native output chain for each actual pipeline."""
+        path, wheat, corn = published_pipelines
+        with WorkspaceStore.open_readonly(path) as store:
+            all_pipelines = store.list_pipelines()
+            assert set(all_pipelines["pipeline_id"]) == wheat.keys() | corn.keys()
+            wheat_pipelines = store.list_pipelines(dataset_name="wheat")
+            assert set(wheat_pipelines["pipeline_id"]) == wheat.keys()
+            (run_id,) = set(wheat_pipelines["run_id"])
+            assert set(store.list_pipelines(run_id=run_id)["pipeline_id"]) == wheat.keys()
+            assert store.list_pipelines(run_id=run_id, dataset_name="corn").is_empty()
+            for pipeline_id, chain_id in (wheat | corn).items():
+                frame = store.get_chains_for_pipeline(pipeline_id)
+                assert isinstance(frame, pl.DataFrame)
+                (chain,) = frame.to_dicts()
+                assert chain["pipeline_id"] == pipeline_id and chain["chain_id"] == chain_id
+            assert store.get_chains_for_pipeline("missing").is_empty()
 
     def test_chain_with_branch_path(self, tmp_path):
         """Chain with branch_path and source_index."""
@@ -1857,50 +1874,57 @@ class TestTuningResults:
         store.close()
 
     def test_save_tuning_result_metadata_is_strict_json_native(self, tmp_path):
-        """Workspace tuning metadata is not silently stringified."""
-        store = _make_store(tmp_path)
+        """Public tuning persistence preserves JSON values without stringification."""
+        from nirs4all_core import native_workspace
+
+        import nirs4all
+
+        path = tmp_path / "workspace"
         result = _make_tuning_result()
-
-        tuning_id = store.save_tuning_result(
-            result,
-            tuning_id="tune-json",
-            metadata={"site": "north", "nested": {"ok": [1, True, None]}},
-        )
-        rows = store.list_tuning_results(limit=10).to_dicts()
-
+        metadata = {"site": "north", "nested": {"ok": [1, True, None]}}
+        tuning_id = nirs4all.save_workspace_tuning_result(path, result, tuning_id="tune-json", metadata=metadata)
         assert tuning_id == "tune-json"
-        assert json.loads(rows[0]["metadata"]) == {"site": "north", "nested": {"ok": [1, True, None]}}
+        record = native_workspace(path, "read_record", read_only=True, profile="nirs4all.python.tuning-result.v1", record_id=tuning_id)
+        assert json.loads(record["result"]["payload_json"])["metadata"] == metadata
+        assert record["result"]["fingerprint"] == result.fingerprint
 
-        for metadata, message in (
+        for rejected, message in (
             ({" bad": 1}, "save_tuning_result.metadata keys must be canonical non-empty strings"),
             ({"bad": object()}, r"save_tuning_result.metadata\[bad\] must be JSON-native"),
             ({"bad": float("nan")}, r"save_tuning_result.metadata\[bad\] must be JSON-native and finite"),
             ({"bad": (1, 2)}, r"save_tuning_result.metadata\[bad\] must be JSON-native"),
         ):
             with pytest.raises(ValueError, match=message):
-                store.save_tuning_result(result, metadata=metadata)
-        store.close()
+                nirs4all.save_workspace_tuning_result(path, result, metadata=rejected)
+        assert native_workspace(path, "identity", read_only=True)["revision"] == record["revision"]
 
     def test_save_tuning_result_rejects_coercive_tuning_ids(self, tmp_path):
-        """Caller-provided workspace tuning ids are strict identifiers, not display labels."""
-        store = _make_store(tmp_path)
-        result = _make_tuning_result()
+        """Tuning IDs retain their identity and invalid IDs cannot publish."""
+        from nirs4all_core import native_workspace
 
-        generated = store.save_tuning_result(result)
+        import nirs4all
+
+        path = tmp_path / "workspace"
+        result = _make_tuning_result()
+        generated = nirs4all.save_workspace_tuning_result(path, result)
         assert isinstance(generated, str)
         assert generated
+        assert nirs4all.load_workspace_tuning_result(path, generated).to_dict() == result.to_dict()
 
+        before = native_workspace(path, "list", read_only=True)
         for tuning_id in ("", " tune-main ", "bad\x00id", 123):
             with pytest.raises(ValueError, match="save_tuning_result.tuning_id must be a canonical non-empty string"):
-                store.save_tuning_result(result, tuning_id=tuning_id)  # type: ignore[arg-type]
-        store.close()
+                nirs4all.save_workspace_tuning_result(path, result, tuning_id=tuning_id)  # type: ignore[arg-type]
+        assert native_workspace(path, "list", read_only=True) == before
 
     def test_save_tuning_result_rejects_wrong_type(self, tmp_path):
-        """Only typed TuningResult objects can be persisted."""
-        store = _make_store(tmp_path)
+        """The public save operation refuses an untyped payload before storage."""
+        import nirs4all
+
+        path = tmp_path / "workspace"
         with pytest.raises(TypeError, match="TuningResult"):
-            store.save_tuning_result({"not": "typed"})
-        store.close()
+            nirs4all.save_workspace_tuning_result(path, {"not": "typed"})  # type: ignore[arg-type]
+        assert not path.exists()
 
 
 # =========================================================================

@@ -1058,6 +1058,12 @@ tests/unit/pipeline/storage/test_audit_storage_extra.py::test_library_rejects_sy
 tests/unit/pipeline/storage/test_audit_storage_extra.py::test_library_rejects_unsafe_names_and_categories
 tests/unit/pipeline/storage/test_export_roundtrip.py::TestExtractX
 tests/unit/pipeline/storage/test_export_roundtrip.py::TestPredictValidation
+tests/unit/pipeline/storage/test_workspace_store.py::TestChainSaveLoad::test_get_chains_for_pipeline
+tests/unit/pipeline/storage/test_workspace_store.py::TestListRuns::test_run_timestamps_are_datetimes
+tests/unit/pipeline/storage/test_workspace_store.py::TestPipelineCrud::test_list_pipelines
+tests/unit/pipeline/storage/test_workspace_store.py::TestTuningResults::test_save_tuning_result_metadata_is_strict_json_native
+tests/unit/pipeline/storage/test_workspace_store.py::TestTuningResults::test_save_tuning_result_rejects_coercive_tuning_ids
+tests/unit/pipeline/storage/test_workspace_store.py::TestTuningResults::test_save_tuning_result_rejects_wrong_type
 tests/unit/pipeline/test_array_parameter_serialization.py
 tests/unit/pipeline/test_callable_serialization.py
 tests/unit/pipeline/test_component_import_errors.py

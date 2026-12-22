@@ -153,6 +153,8 @@ class WorkspaceStore:
         groups = {r["record_id"]: json.loads(r["payload_json"]) for r in self._project.records(_GROUP)}
         for end in self._project.records(_END):
             groups[end["record_id"]].update(json.loads(end["payload_json"]))
+        for group in groups.values():
+            group["created_at"] = datetime.fromisoformat(group["created_at"])
         return groups
 
     def _runs(self) -> dict[str, tuple[dict[str, Any], dict[str, Any]]]:
@@ -195,7 +197,8 @@ class WorkspaceStore:
             "parent_run_id": run.get("parent_run_id"), "status": "completed", "error": None,
             "config": {**run["config"], "has_refit": any(row["fold_id"] == "final" for row in rows)},
             "datasets": [run["dataset"]], "summary": summary,
-            "created_at": run.get("created_at") or min(stamps), "completed_at": run.get("completed_at") or max(stamps),
+            "created_at": datetime.fromisoformat(run.get("created_at") or min(stamps)),
+            "completed_at": run.get("completed_at") or max(stamps),
         }
 
     def get_run(self, run_id: str) -> dict[str, Any] | None:
@@ -465,12 +468,12 @@ class WorkspaceStore:
         raise ValueError("Pipeline not found")
 
     def list_pipelines(self, run_id: str | None = None, dataset_name: str | None = None) -> pl.DataFrame:
-        """List SDK configurations by run or dataset."""
+        """List newest SDK configurations first, breaking ties by ascending pipeline ID."""
         rows = []
         for entry, run, chain in self._chains(run_id=run_id, dataset_name=dataset_name):
             row = self._pipeline(entry, run, chain)
             rows.append({**row, **{key: _json(row[key]) for key in ("original_template", "expanded_config", "generator_choices")}})
-        return _page(rows, None, 0)
+        return _frame(rows).sort(["created_at", "pipeline_id"], descending=[True, False]) if rows else pl.DataFrame()
 
     def get_chains_for_pipeline(self, pipeline_id: str) -> pl.DataFrame:
         """Return measured output chains for a pipeline."""
