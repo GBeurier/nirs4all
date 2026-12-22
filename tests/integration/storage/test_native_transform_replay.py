@@ -14,6 +14,7 @@ from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import MinMaxScaler, Normalizer, PowerTransformer, StandardScaler
 
 import nirs4all
+from nirs4all.pipeline.dagml.rt import RtError
 from nirs4all.workspace.store import WorkspaceStore
 
 pytestmark = pytest.mark.sklearn
@@ -70,7 +71,7 @@ def test_workspace_refuses_non_replayable_transform_before_publication(tmp_path:
         patch.object(Normalizer, "fit", side_effect=AssertionError("Noninvertible target transform was fitted")),
         patch.object(Ridge, "fit", side_effect=AssertionError("Unsupported transform was skipped")),
         patch.object(Ridge, "predict", side_effect=AssertionError("Unsupported transform was skipped")),
-        pytest.raises(ValueError, match="requires transforms and invertible target processing"),
+        pytest.raises(RtError, match="Normalizer has none" if target else "MDS.*needs fit/transform"),
     ):
         nirs4all.run(
             [transformer, KFold(2), Ridge()], (X, X[:, 0]), engine="dag-ml",

@@ -257,7 +257,7 @@ class _LocalRidge(Ridge):
 
 
 @pytest.mark.parametrize(("pipeline", "message"), [
-    ([KFold(3), {"y_processing": Ridge()}, Ridge()], "fit_transform"),
+    ([KFold(3), {"y_processing": Ridge()}, Ridge()], "inverse_transform"),
     ([KFold(3), {"y_processing": Binarizer()}, Ridge()], "inverse_transform"),
     ([KFold(3), KFold(2), Ridge()], "cannot route KFold"),
 ])

@@ -1158,7 +1158,12 @@ def _step_to_dsl(step: Any) -> dict[str, Any]:
                 "shape": {"fit_rows": "all_observations"},
             }
         if "y_processing" in step:
+            from nirs4all.pipeline.dagml.target_capture import has_categorical_target_output
+
             op = step["y_processing"]
+            if not isinstance(op, str) and not hasattr(op, "inverse_transform") and not has_categorical_target_output(op):
+                name = op.__name__ if isinstance(op, type) else type(op).__name__
+                raise NotImplementedError(f"y_processing requires a transformer with inverse_transform to predict in the original target units; {name} has none")
             return {"y_processing": {"class": _qualname(op), "params": _json_safe_params(op)}}
         if "concat_transform" in step:
             # Single-source replace-mode `concat_transform` lowers to one `FeatureConcat` X-transform
