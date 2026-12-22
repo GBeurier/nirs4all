@@ -507,7 +507,7 @@ pipeline = [
     {
         "feature_augmentation": {
             "_or_": [SNV, MSC, Detrend, FirstDerivative, SavitzkyGolay],
-            "pick": [1, 2, 3],  # Try 1, 2, or 3 methods
+            "pick": (1, 3),  # Try 1, 2, or 3 methods
             "count": 10         # Generate 10 random combinations
         }
     },

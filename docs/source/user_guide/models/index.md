@@ -127,15 +127,17 @@ NIRS4ALL includes specialized models optimized for spectroscopy:
 | **FastAOMPLSRidge** | Fast screened operator-chain AOM PLS/Ridge |
 | **POPPLSRegressor** | Per-Operator-Per-component PLS — different operator per component via PRESS |
 | **POPPLSClassifier** | POP-PLS for classification with probability calibration |
-| **PLSDA** | PLS Discriminant Analysis |
-| **OPLS** / **OPLSDA** | Orthogonal PLS / OPLS-DA |
-| **MBPLS** | Multi-Block PLS |
-| **DiPLS** | Dynamic PLS with time-lagged variables |
-| **IKPLS** | Improved Kernel PLS |
 | **FCKPLS** | Fractional Convolution Kernel PLS |
-| **LWPLS** | Locally Weighted PLS |
-| **SparsePLS** | Sparse PLS |
-| **SIMPLS** | SIMPLS algorithm |
+| **roles.PLSDA** / **roles.OPLSDA** | PLS / orthogonal PLS discriminant analysis |
+| **roles.OPLS** | Orthogonal PLS |
+| **roles.MBPLS** | Multi-Block PLS |
+| **roles.RobustPLS** | PLS that gives less weight to outliers |
+| **roles.LWPLS** | Locally Weighted PLS |
+| **roles.SparseSIMPLS** | Sparse PLS |
+
+Import the names that start with `roles.` with `from n4m import roles`, the others
+from `nirs4all.operators.models`. The {doc}`/reference/models` page lists their
+parameters.
 
 ```python
 from nirs4all.operators.models import AOMPLSRegressor, AOMRidgeBlender, POPPLSRegressor
@@ -164,16 +166,19 @@ pipeline = [
 
 ### Deep Learning
 
-- **nicon** - 1D CNN for NIR classification/regression
-- **decon** - 1D CNN for NIR regression
+- **nicon** - 1D CNN for NIR spectra
+- **decon** - 1D CNN with separable convolutions
+
+Choose the framework by the import. The PyTorch versions are in
+`nirs4all.operators.models.pytorch.nicon`. See {doc}`deep_learning`.
 
 ```python
-from nirs4all.operators.models import nicon, decon
+from nirs4all.operators.models.pytorch.nicon import decon
 
 pipeline = [
     MinMaxScaler(),
     KFold(n_splits=5),
-    {"model": decon(n_outputs=1)}
+    {"model": decon}
 ]
 ```
 

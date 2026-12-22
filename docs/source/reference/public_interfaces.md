@@ -379,7 +379,7 @@ Cross-validation supports explicitly fixed `roles.RangeDiscretizer(edges=[...])`
 points as the sole target-processing step. Each fold fits its target transform
 only on its training rows, and native classification scores share one declared
 class domain. Uniform and quantile ordinal
-`roles.KBinsDiscretizer` transforms also support learned
+`roles.IntegerKBinsDiscretizer` transforms also support learned
 boundaries with DAG-ML target-domain schema v1. This bounded
 profile requires KFold, one complete target, one terminal classifier, and one
 full-training refit. Native validation scores are averaged across folds for model

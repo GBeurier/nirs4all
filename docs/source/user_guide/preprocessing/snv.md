@@ -97,7 +97,6 @@ from n4m import roles
 from nirs4all.operators.transforms import (
     StandardNormalVariate,
     SavitzkyGolay,
-    MultiplicativeScatterCorrection
 )
 from sklearn.pipeline import Pipeline
 
@@ -174,6 +173,6 @@ snv = StandardNormalVariate(axis=0)
 
 ## See Also
 
-- `MultiplicativeScatterCorrection`: Another scatter correction method
+- `n4m.roles.MSC`: Another scatter correction method
 - `SavitzkyGolay`: Smoothing and derivative calculation
 - `sklearn.preprocessing.StandardScaler`: Column-wise standardization

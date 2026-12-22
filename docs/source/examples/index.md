@@ -215,9 +215,9 @@ Use sessions for stateful multi-step workflows with training, prediction, and re
 
 [examples/developer/06_internals/D03_cache_performance.py](https://github.com/GBeurier/nirs4all/blob/main/examples/developer/06_internals/D03_cache_performance.py)
 
-Optimize large pipeline runs with step caching and CoW snapshots.
+Measure the time, the memory and the scores of two identical runs.
 
-**Topics**: CacheConfig, memory optimization, performance tuning
+**Topics**: time and memory of a run, repeatable scores
 :::
 
 ::::
@@ -270,7 +270,7 @@ NIRS-specific preprocessing operators and signal conversions.
 | [U03: Sample Augmentation](https://github.com/GBeurier/nirs4all/blob/main/examples/user/03_preprocessing/U03_sample_augmentation.py) | ★★★☆☆ | Data augmentation for training set expansion |
 | [U04: Signal Conversion](https://github.com/GBeurier/nirs4all/blob/main/examples/user/03_preprocessing/U04_signal_conversion.py) | ★★★☆☆ | Convert between absorbance, reflectance, transmittance |
 
-**Key APIs**: `SNV`, `MSC`, `Detrend`, `SavitzkyGolay`, `Derivative`, `ToAbsorbance`, `roles.FromAbsorbance`
+**Key APIs**: `SNV`, `roles.MSC`, `roles.Detrend`, `SavitzkyGolay`, `roles.FirstDerivative`, `roles.ToAbsorbance`, `roles.FromAbsorbance`
 
 ---
 
@@ -283,7 +283,7 @@ Model training, hyperparameter tuning, ensembles, PLS variants, and AOM models.
 | [U01: Multi-Model](https://github.com/GBeurier/nirs4all/blob/main/examples/user/04_models/U01_multi_model.py) | ★★☆☆☆ | Compare multiple models with `_or_` generator |
 | [U02: Hyperparameter Tuning](https://github.com/GBeurier/nirs4all/blob/main/examples/user/04_models/U02_hyperparameter_tuning.py) | ★★★☆☆ | Automated tuning with grid, random, Bayesian search |
 | [U03: Stacking Ensembles](https://github.com/GBeurier/nirs4all/blob/main/examples/user/04_models/U03_stacking_ensembles.py) | ★★★☆☆ | StackingRegressor, VotingRegressor, meta-learners |
-| [U04: PLS Variants](https://github.com/GBeurier/nirs4all/blob/main/examples/user/04_models/U04_pls_variants.py) | ★★★★☆ | PLSRegression, IKPLS, OPLS, SparsePLS, IntervalPLS |
+| [U04: PLS Variants](https://github.com/GBeurier/nirs4all/blob/main/examples/user/04_models/U04_pls_variants.py) | ★★★★☆ | SIMPLS, IKPLS, OPLS, wavelength selection |
 | [U05: Advanced Fine-Tuning](https://github.com/GBeurier/nirs4all/blob/main/examples/user/04_models/U05_advanced_finetuning.py) | ★★★★☆ | Advanced model fine-tuning workflows |
 | [U06: TabPFN NIRS](https://github.com/GBeurier/nirs4all/blob/main/examples/user/04_models/U06_tabpfn_nirs.py) | ★★☆☆☆ | Fixed-recipe TabPFN regressor for NIRS |
 | [U07: AOM Panoply](https://github.com/GBeurier/nirs4all/blob/main/examples/user/04_models/U07_aom_panoply.py) | ★★★★★ | AOM-PLS, AOM-Ridge, AutoSelector, Blender, FastAOM with pipeline folds |
@@ -433,7 +433,7 @@ Session API, custom controllers, cache optimization.
 | [D02: Custom Controllers](https://github.com/GBeurier/nirs4all/blob/main/examples/developer/06_internals/D02_custom_controllers.py) | ★★★★★ | Extend nirs4all with custom operator controllers |
 | [D03: Cache Performance](https://github.com/GBeurier/nirs4all/blob/main/examples/developer/06_internals/D03_cache_performance.py) | ★★★★☆ | Step caching, CoW snapshots, memory optimization |
 
-**Key APIs**: `nirs4all.session()`, `@register_controller`, `CacheConfig`, controller architecture
+**Key APIs**: `nirs4all.session()`, `@register_controller`, controller architecture
 
 ---
 

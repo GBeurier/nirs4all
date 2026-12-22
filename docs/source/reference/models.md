@@ -91,10 +91,10 @@ These models automatically select the best preprocessing operator for each PLS c
 
 | Class | Key Parameters | Description |
 |-------|---------------|-------------|
-| `AOMPLSRegressor` | `max_components=10`, `operators=None`, `cv=5`, `fold_ids=None`, `center_x=None`, `scale_x=None` | Native n4m Adaptive Operator-Mixture PLS -- selects preprocessing and component count by CV |
-| `AOMPLSClassifier` | `n_components="auto"`, `operator_bank="compact"`, `cv=5` | AOM-PLS for classification with probability calibration |
-| `POPPLSRegressor` | `max_components=15`, `operators=None`, `cv=5`, `fold_ids=None`, `center_x=None`, `scale_x=None` | Native n4m Per-Operator-Per-component PLS -- selects a different operator per component |
-| `POPPLSClassifier` | `n_components=15`, `auto_select=True`, `bank=None` | POP-PLS for classification with probability calibration |
+| `AOMPLSRegressor` | `max_components=3`, `operators=None`, `cv=3`, `fold_ids=None`, `center_x=None`, `scale_x=None` | Native n4m Adaptive Operator-Mixture PLS -- selects preprocessing and component count by CV |
+| `AOMPLSClassifier` | `n_components="auto"`, `max_components=25`, `operator_bank="compact"`, `cv=5` | AOM-PLS for classification with probability calibration |
+| `POPPLSRegressor` | `max_components=3`, `operators=None`, `cv=3`, `fold_ids=None`, `center_x=None`, `scale_x=None` | Native n4m Per-Operator-Per-component PLS -- selects a different operator per component |
+| `POPPLSClassifier` | `n_components="auto"`, `max_components=25`, `operator_bank="compact"`, `cv=5` | POP-PLS for classification with probability calibration |
 
 `operators=None` uses the native n4m default bank. For an explicit Python-side bank, use `default_operator_bank(p)`, `compact_bank(p)`, `extended_bank(p)`, or `bank_by_name(name, p)` and pass the resulting operators to `operators=`.
 
@@ -107,7 +107,7 @@ variant aggregation.
 
 | Class | Key Parameters | Description |
 |-------|---------------|-------------|
-| `AOMRidgeRegressor` | `selection="global"`, `operator_bank="compact"`, `cv=5` | Single AOM-Ridge estimator with operator selection and alpha CV |
+| `AOMRidgeRegressor` | `selection="superblock"`, `operator_bank="compact"`, `cv=5` | Single AOM-Ridge estimator with operator selection and alpha CV |
 | `AOMRidgeAutoSelector` | `candidates=None`, `outer_cv=3`, `inner_cv=3`, `scoring="rmse_mean"` | Runs outer CV over AOM-Ridge variants and refits the best one |
 | `AOMRidgeBlender` | `candidates=None`, `outer_cv=3`, `inner_cv=3`, `regularizer=0.01` | Convex non-negative blend of AOM-Ridge variants; strongest general AOM-Ridge recipe |
 | `FastAOMPLSRidge` | `config=FastAOMConfig(...)` | Fast screened chain-search family for PLS/Ridge calibration |
@@ -189,52 +189,60 @@ See {doc}`../user_guide/models/aom_models` for the full user guide.
 
 ---
 
-## Standard PLS
+## Native PLS Models
+
+These classes come from the Methods package. Import them from `n4m.roles`:
+
+```python
+from n4m import roles
+from sklearn.model_selection import KFold
+
+pipeline = [
+    KFold(n_splits=3, shuffle=True, random_state=42),
+    {"model": roles.OPLS(n_components=2)},
+]
+```
+
+All of them use `n_components=2` unless you change it (`KOPLS`: 1). Choose the
+number of components for your data.
 
 | Class | Key Parameters | Description |
 |-------|---------------|-------------|
-| `PLSDA` | `n_components=5` | PLS Discriminant Analysis classifier (binary and multi-class) |
-| `IKPLS` | `n_components=10`, `algorithm=1`, `center=True`, `scale=True`, `backend="numpy"` | Improved Kernel PLS -- fast PLS via ikpls package; supports JAX GPU backend |
-| `SIMPLS` | `n_components=10`, `scale=True` | SIMPLS algorithm for PLS regression |
-| `RobustPLS` | `n_components=10` | Robust PLS resistant to outliers |
-| `RecursivePLS` | `n_components=10`, `forgetting_factor=0.99`, `scale=True`, `center=True`, `backend="numpy"` | Online PLS with exponential forgetting for drifting processes |
+| `roles.PLSRegression` | `solver="nipals"`, `scale_x=True`, `scale_y=True` | PLS regression. `solver="simpls"` selects the SIMPLS algorithm |
+| `roles.RobustPLS` | `huber_k=1.345`, `max_irls_iter=5`, `weighting="prm"` | PLS that gives less weight to outliers |
+| `roles.RecursivePLS` | `window_size` (required) | PLS on a moving window of recent samples |
+| `roles.OPLS` | `pls_components=1`, `scale_x=True` | Orthogonal PLS: separates the variation of X that is not related to y |
+| `roles.KOPLS` | `n_components=1`, `n_orthogonal=1`, `kernel="rbf"`, `gamma=0` | OPLS with a kernel, for nonlinear relations |
+| `roles.KernelPLS` | `kernel="rbf"`, `gamma=0`, `degree=3`, `coef0=1` | PLS on a kernel matrix |
+| `roles.LWPLS` | `n_neighbors` (required), `mode="weighted"`, `lambda_in_similarity=0` | Locally weighted PLS: a local model for each predicted sample |
+| `roles.MBPLS` | `block_weighting="sqrt_width"`, `solver="nipals"`, `standardize=False` | Multi-block PLS. Needs a dataset with several sources |
+| `roles.SparseSIMPLS` | `sparsity_lambda=0.05` | PLS with some loadings set to zero |
+
+Classifiers:
+
+| Class | Key Parameters | Description |
+|-------|---------------|-------------|
+| `roles.PLSDA` | `scale_x=True` | PLS discriminant analysis, two or more classes |
+| `roles.OPLSDA` | `pls_components=1`, `scale_x=True` | OPLS followed by discriminant analysis |
+| `roles.SparsePLSDA` | `sparsity_lambda=0.05` | PLS discriminant analysis with sparse loadings |
+
+`KOPLS`, `KernelPLS` and `LWPLS` need their training rows to predict, so the rows
+are written in every exported model. A run refuses them until you accept this
+with `{"model": roles.LWPLS(n_neighbors=30), "allow_training_rows_in_artifact": True}`.
+
+To select wavelength intervals, put a selector such as `roles.IntervalSelect()`,
+`roles.BiPLS()` or `roles.SiPLS()` before the model. See
+{doc}`../reference/transforms`.
 
 ---
 
-## Orthogonal PLS
+## Kernel PLS with Featurizers
+
+Import these from `nirs4all.operators.models`.
 
 | Class | Key Parameters | Description |
 |-------|---------------|-------------|
-| `OPLS` | `n_components=1`, `scale=True` | Orthogonal PLS -- removes Y-orthogonal variation before PLS regression (via pyopls) |
-| `OPLSDA` | `n_components=1`, `pls_components=5`, `scale=True` | OPLS-DA classifier -- OPLS filtering + PLS-DA classification |
-| `KOPLS` | `n_components=5`, `n_ortho_components=1`, `kernel="rbf"`, `gamma=None`, `degree=3` | Kernel Orthogonal PLS -- nonlinear OPLS using kernel methods |
-
----
-
-## Multi-Block and Dynamic PLS
-
-| Class | Key Parameters | Description |
-|-------|---------------|-------------|
-| `MBPLS` | `n_components=5`, `method="NIPALS"`, `standardize=True`, `max_tol=1e-14`, `backend="numpy"` | Multi-Block PLS -- fuses multiple X blocks (sensors, preprocessing variants) into one model |
-| `DiPLS` | `n_components=5`, `lags=1` | Dynamic PLS with time-lagged variables (trendfitter). For domain-invariant PLS see `models.transfer.di_pls` in Methods. |
-
----
-
-## Sparse and Interval
-
-| Class | Key Parameters | Description |
-|-------|---------------|-------------|
-| `SparsePLS` | `n_components=10` | Sparse PLS -- produces sparse loadings for feature selection |
-| `IntervalPLS` | `n_components=10` | Interval PLS -- selects optimal wavelength intervals for PLS |
-
----
-
-## Kernel PLS
-
-| Class | Key Parameters | Description |
-|-------|---------------|-------------|
-| `KernelPLS` (alias: `KPLS`) | `n_components=10`, `kernel="rbf"`, `gamma=None`, `degree=3`, `coef0=1.0`, `backend="numpy"` | Kernel PLS -- maps X to kernel space then applies PLS on the kernel matrix |
-| `OKLMPLS` | `n_components=10`, `featurizer=None` | Online Kernel Learning Machine PLS -- adaptive kernel PLS with pluggable featurizers |
+| `OKLMPLS` | `n_components=5`, `featurizer=None` | Online Kernel Learning Machine PLS -- adaptive kernel PLS with pluggable featurizers |
 | `FCKPLS` | `n_components=10` | Fractional Convolution Kernel PLS |
 
 Available featurizers for `OKLMPLS`: `IdentityFeaturizer`, `PolynomialFeaturizer`, `RBFFeaturizer`.
@@ -243,27 +251,11 @@ Available featurizers for `FCKPLS`: `FractionalConvFeaturizer`.
 
 ---
 
-## Locally Weighted
-
-| Class | Key Parameters | Description |
-|-------|---------------|-------------|
-| `LWPLS` | `n_components=10`, `lambda_in_similarity=1.0`, `scale=True`, `backend="numpy"` | Locally Weighted PLS -- builds a local PLS model per query sample weighted by proximity |
-
----
-
-## Nonlinear PLS
-
-| Class | Key Parameters | Description |
-|-------|---------------|-------------|
-| `NLPLS` | `n_components=10`, `kernel="rbf"` | Nonlinear PLS using kernel methods (alias for KernelPLS) |
-
----
-
 ## Meta-Model Stacking
 
 | Class | Key Parameters | Description |
 |-------|---------------|-------------|
-| `MetaModel` | `config=StackingConfig(...)` | Meta-model for stacking branch predictions; configurable via `StackingConfig` |
+| `MetaModel` | `model`, `source_models="all"`, `use_proba=False`, `stacking_config=None` | Meta-model for stacking branch predictions; configurable via `StackingConfig` |
 
 Configuration classes: `StackingConfig`, `CoverageStrategy`, `TestAggregation`, `BranchScope`, `StackingLevel`.
 
@@ -282,9 +274,6 @@ The AOM-PLS operator bank contains preprocessing operators that can be applied p
 | `DetrendProjectionOperator` | Detrending projection |
 | `NorrisWilliamsOperator` | Norris-Williams gap derivative |
 | `FiniteDifferenceOperator` | Finite difference derivative |
-| `WaveletProjectionOperator` | Wavelet-based projection |
-| `FFTBandpassOperator` | FFT bandpass filtering |
-| `LinearOperator` | General linear operator |
 | `ComposedOperator` | Composition of multiple operators |
 
 ---
@@ -309,16 +298,15 @@ units. The exported predictor also needs its preceding preprocessing. Model
 coefficients alone do not encode MSC references, selected channels or units.
 
 **PLS variants.** Standard PLS creates supervised latent components. SIMPLS
-and IKPLS provide alternative algorithms, not new targets or independent
-evaluation protocols. RobustPLS reduces outlier influence; RecursivePLS
-introduces forgetting for sequential updates. SparsePLS constrains loading
-support and IntervalPLS searches contiguous bands. OPLS separates predictive
+is another algorithm for the same purpose, not a new target or evaluation
+protocol. RobustPLS reduces outlier influence; RecursivePLS follows recent
+samples through a moving window. SparseSIMPLS constrains loading
+support. OPLS separates predictive
 and orthogonal variation, while KOPLS extends that separation in kernel space.
 Use the smallest adequate component count and inspect fold-to-fold stability.
 The number must be valid in every training fold, including internal CV.
 
-**Nonlinearity and locality.** KernelPLS/KPLS/NLPLS are related public names
-for kernel PLS, not three independent algorithm families. Kernel `gamma`,
+**Nonlinearity and locality.** In KernelPLS and KOPLS, the kernel `gamma`,
 degree and regularization assumptions influence the geometry. OKLMPLS uses a
 featurizer, FCKPLS uses fractional convolution features, and LWPLS fits a
 query-dependent local calibration. Local prediction can be substantially more

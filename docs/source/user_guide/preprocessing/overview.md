@@ -54,8 +54,8 @@ All NIRS4ALL transformers follow the sklearn TransformerMixin pattern and can be
 | Operator | Description | Typical Use |
 |----------|-------------|-------------|
 | `SNV` (StandardNormalVariate) | Row-wise normalization: subtract mean, divide by std | General scatter correction |
-| `MSC` (MultiplicativeScatterCorrection) | Reference-based correction for multiplicative effects | When reference spectrum available |
-| `RSNV` (RobustStandardNormalVariate) | Outlier-resistant SNV variant | Noisy/heterogeneous samples |
+| `roles.MSC` (multiplicative scatter correction) | Reference-based correction for multiplicative effects | When reference spectrum available |
+| `roles.RNV` (robust normal variate) | Outlier-resistant SNV variant | Noisy/heterogeneous samples |
 | `roles.LSNV` | Window-based local SNV | Heterogeneous materials |
 
 #### Derivatives

@@ -90,11 +90,11 @@ The JSON and YAML recipes refer to Python classes. The Python tab creates the sa
 | Physical samples with repeat scans | `GroupKFold`, `GroupedSplitterWrapper` | All scans of a sample stay together |
 | Subject, batch or instrument | `GroupKFold`, `GroupShuffleSplit` | Hold out complete deployment units |
 | Rare classes | `StratifiedKFold`, `StratifiedGroupKFold` | Preserve class coverage with grouping if needed |
-| Continuous target coverage | `KBinsStratifiedSplitter`, `BinnedStratifiedGroupKFold` | Balance target bins |
+| Continuous target coverage | `roles.KBinsStratified`, `roles.BinnedStratifiedGroupKFold` | Balance target bins |
 | Future observations | `TimeSeriesSplit` | Train earlier, validate later |
-| Diverse calibration spectra | `KennardStoneSplitter`, `KMeansSplitter` | Select by feature-space coverage |
-| Diverse spectra and targets | `SPXYSplitter`, `SPXYFold`, `SPXYGFold` | Use both features and known targets |
-| Representative subsets | `splitters.split_splitter`, `splitters.systematic_circular` | Twinning or systematic sampling by target |
+| Diverse calibration spectra | `roles.KennardStone`, `roles.KMeans` | Select by feature-space coverage |
+| Diverse spectra and targets | `roles.SPXY`, `roles.SPXYFold`, `roles.SPXYGroupFold` | Use both features and known targets |
+| Representative subsets | `roles.SPlitSplitter`, `roles.SystematicCircular` | Twinning or systematic sampling by target |
 
 | Control/form | Meaning |
 |---|---|

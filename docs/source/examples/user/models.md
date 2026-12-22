@@ -42,7 +42,7 @@ Different models have different strengths:
 |--------|--------|-----------|
 | **Linear** | PLS, Ridge, Lasso, ElasticNet | Handles collinearity, interpretable |
 | **AOM models** | AOM-PLS, POP-PLS, AOM-Ridge, AOMRidgeBlender, FastAOM | Auto-selects preprocessing/operators, split-aware internal CV |
-| **Specialized PLS** | OPLS, DiPLS, MBPLS, IKPLS, FCKPLS | Domain-specific PLS extensions |
+| **Specialized PLS** | OPLS, MBPLS, LWPLS, FCKPLS | Domain-specific PLS extensions |
 | **Tree-based** | RandomForest, GradientBoosting, ExtraTrees | Handles non-linearity, feature importance |
 | **Other** | SVR, KNeighbors | Local patterns, non-parametric |
 
@@ -74,7 +74,7 @@ result = nirs4all.run(
     name="MultiModel"
 )
 
-print(f"Models tested: {result.num_predictions}")
+print(f"Models tested: {len(result.top(100, fold_id='avg'))}")
 print(f"Best RMSE: {result.best_score:.4f}")
 ```
 

@@ -43,8 +43,8 @@ This section covers cross-validation strategies to properly evaluate model perfo
 | **TimeSeriesSplit** | Temporal/sequential data |
 | **LeaveOneOut** | Very small datasets (<50 samples) |
 | **SPXYFold** | Spatially representative folds via SPXY |
-| **KennardStoneSplitter** | Kennard-Stone based train/test split |
-| **KBinsStratifiedSplitter** | Stratification for continuous targets |
+| **roles.KennardStone** | Kennard-Stone based train/test split |
+| **roles.KBinsStratified** | Stratification for continuous targets |
 
 ### KFold - Standard K-Fold
 

@@ -80,41 +80,50 @@ Use these operators with the nirs4all Python library. For recipes based on metho
 
 ## NIRS-Specific Splitters
 
-Import named SDK classes from `nirs4all.operators.splitters`. For entries
-beginning with `splitters.`, use a Methods role in the pipeline.
+These splitters come from the Methods package. Import them from `n4m.roles` and
+use them as a step of the pipeline:
 
 ```python
 from n4m import roles
+from sklearn.cross_decomposition import PLSRegression
 
-splitter = roles.method_class("splitters.systematic_circular")(test_size=0.25, seed=12)
+pipeline = [
+    roles.KennardStone(test_size=0.25),
+    {"model": PLSRegression(n_components=2)},
+]
 ```
 
-Core plans these splits on the training pool of a dataset with a numeric
-target. Systematic sampling uses that target to order samples. Twinning
-uses the features and accepts non-reciprocal fractions such as 0.3.
+They split the training samples of the dataset. The test samples stay apart. All
+of them need a numeric target when they use `y`.
 
 ### Single-Split Methods
 
-These produce a single train/test split.
-
-| Class or method ID | Key Parameters | Description |
-|-------|---------------|-------------|
-| `KennardStoneSplitter` | `test_size`, `pca_components=None`, `metric="euclidean"` | Kennard-Stone algorithm: selects maximally diverse training samples using max-min distance criterion |
-| `SPXYSplitter` | `test_size`, `pca_components=None`, `metric="euclidean"` | SPXY (Sample set Partitioning based on joint X and Y distances): Kennard-Stone extended to include target information |
-| `KMeansSplitter` | `test_size`, `pca_components=None`, `metric="euclidean"` | K-Means clustering-based split: clusters samples and assigns cluster centers to training |
-| `KBinsStratifiedSplitter` | `test_size`, `n_bins=10`, `strategy="uniform"`, `encode="ordinal"` | Stratified sampling using KBins discretization of continuous targets |
-| `splitters.systematic_circular` | `test_size=0.25`, `seed` | Systematic circular sampling: orders by y-value, then selects at regular intervals |
-| `splitters.split_splitter` | `test_size=0.25`, `seed` | Data twinning algorithm (Vakayil & Joseph 2022): selects a statistically representative subset |
-
-### K-Fold Methods
-
-These produce multiple folds for cross-validation.
+These produce one training part and one validation part.
 
 | Class | Key Parameters | Description |
 |-------|---------------|-------------|
-| `SPXYFold` | `n_splits=5`, `metric="euclidean"`, `y_metric="euclidean"`, `pca_components=None` | SPXY-based K-Fold: assigns samples to folds using joint X-Y distances for spatially representative folds |
-| `SPXYGFold` | `n_splits=5`, `metric="euclidean"`, `y_metric="euclidean"`, `pca_components=None` | Group-aware SPXY K-Fold: respects group boundaries while using SPXY distance criterion |
-| `BinnedStratifiedGroupKFold` | `n_splits=5`, `n_bins=10`, `strategy="quantile"`, `shuffle=False` | Stratified Group K-Fold with binned continuous targets: ensures balanced target distribution across folds while respecting groups |
+| `roles.KennardStone` | `test_size` or `n_train`, `metric="euclidean"`, `pca_components=0` | Kennard-Stone algorithm: the training samples are as different from each other as possible |
+| `roles.SPXY` | `test_size=0.25`, `metric="euclidean"`, `pca_components=0` | Kennard-Stone on X and y together |
+| `roles.KMeans` | `test_size=0.25`, `max_iter=100`, `pca_components=0`, `seed=None` | Clusters the samples and puts the cluster centres in the training part |
+| `roles.KBinsStratified` | `test_size=0.25`, `n_bins=5`, `strategy="uniform"`, `seed=None` | Keeps the distribution of a continuous target, by bins |
+| `roles.SystematicCircular` | `test_size=0.25`, `seed=None` | Orders the samples by target and takes them at regular intervals |
+| `roles.SPlitSplitter` | `test_size=0.25`, `seed=None` | Data twinning (Vakayil and Joseph 2022): a statistically representative subset |
+
+### K-Fold Methods
+
+These produce several folds for cross-validation.
+
+| Class | Key Parameters | Description |
+|-------|---------------|-------------|
+| `roles.SPXYFold` | `n_splits=5`, `metric="euclidean"`, `y_metric="euclidean"`, `pca_components=0` | SPXY-based K-Fold: assigns samples to folds using joint X-Y distances for spatially representative folds |
+| `roles.SPXYGroupFold` | `n_splits=5`, `aggregation="mean"`, `metric="euclidean"`, `y_metric="euclidean"`, `pca_components=0` | SPXY-based K-Fold that keeps each group whole |
+| `roles.BinnedStratifiedGroupKFold` | `n_splits=5`, `n_bins=5`, `strategy="uniform"`, `shuffle=True`, `seed=None` | Balances a continuous target across folds, by bins, and keeps each group whole |
+
+The last two need groups. Name the metadata column beside the splitter:
+
+```python
+{"split": roles.SPXYGroupFold(n_splits=5), "group_by": "batch"}
+```
 
 ### Group Wrapper
 
@@ -173,7 +182,7 @@ These are imported from `sklearn.model_selection` and work directly in nirs4all 
 |-------|---------------|-------------|
 | `KFold` | `n_splits=5`, `shuffle=False` | Standard K-Fold cross-validation |
 | `StratifiedKFold` | `n_splits=5`, `shuffle=False` | K-Fold with stratification on target classes |
-| `ShuffleSplit` | `n_splits=10`, `test_size=0.1` | Random train/test splits with configurable sizes |
+| `ShuffleSplit` | `n_splits=10`, `test_size=None` (0.1) | Random train/test splits with configurable sizes |
 | `RepeatedKFold` | `n_splits=5`, `n_repeats=10` | Repeated K-Fold cross-validation |
 | `LeaveOneOut` | *(none)* | Leave-one-out cross-validation |
 | `GroupKFold` | `n_splits=5` | K-Fold respecting group boundaries |
@@ -183,14 +192,15 @@ These are imported from `sklearn.model_selection` and work directly in nirs4all 
 
 ## SPXYFold Parameters Detail
 
-`SPXYFold` supports several configurations for different use cases:
+`roles.SPXYFold` supports several configurations for different use cases:
 
 | Parameter | Values | Description |
 |-----------|--------|-------------|
 | `y_metric` | `"euclidean"` | For regression (continuous y) -- default SPXY behavior |
 | `y_metric` | `"hamming"` | For classification (categorical y) |
-| `y_metric` | `None` | Ignore Y (pure Kennard-Stone, X-only selection) |
-| `pca_components` | `int` or `None` | Apply PCA dimensionality reduction before distance computation |
+| `pca_components` | `int`, 0 for none | Apply PCA dimensionality reduction before distance computation |
+
+To choose the samples from X only, use `roles.KennardStone`.
 
 ---
 
@@ -221,10 +231,10 @@ rows. Group them by the appropriate origin before assigning folds.
 | GroupKFold/GroupedSplitterWrapper | Hold out complete origins, subjects or batches | Class or target balance without a separate balancing policy |
 | BinnedStratifiedGroupKFold | Balance continuous-target bins while preserving groups | Exact balance when groups are large or scarce |
 | Kennard–Stone | Cover feature-space diversity in calibration rows | Random-population test performance or unseen-target extrapolation |
-| SPXY/SPXYFold/SPXYGFold | Represent joint X/y space, optionally respecting groups | Prospective selection without labels for future samples |
-| KMeansSplitter | Representative calibration based on cluster structure | A guarantee of coverage for small rare subgroups |
+| SPXY/SPXYFold/SPXYGroupFold | Represent joint X/y space, optionally respecting groups | Prospective selection without labels for future samples |
+| KMeans | Representative calibration based on cluster structure | A guarantee of coverage for small rare subgroups |
 | KBinsStratified/SystematicCircular | Spread target ranges across partitions | A deployment drift test |
-| splitters.split_splitter | Representative subset through data twinning | Independence if repeated origins were not grouped |
+| SPlitSplitter | Representative subset through data twinning | Independence if repeated origins were not grouped |
 | TimeSeriesSplit | Respect temporal ordering in ordered observations | Protection against overlap when one origin spans dates |
 | LeaveOneOut | Train on nearly all available independent samples | Low variance of the estimated score or freedom from selection bias |
 
