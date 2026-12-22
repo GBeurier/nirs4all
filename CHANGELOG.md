@@ -90,7 +90,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   a cross-validation of several models, SDK 1.10.0 placed the final models by
   their test score. The first row could be the model with the worst
   cross-validation error: RMSECV 6.677 in a test, where the best was 1.806.
-  All rows are now ordered by their validation score.
+  All rows are now ordered by their validation score, also with another
+  metric, such as `result.top(rank_metric="r2")`.
   `result.best` and `result.top(score_scope="refit")` do not change.
 - `run(..., random_state=...)` now fixes the draws of `_sample_` and `_or_`
   with `count`. In SDK 1.10.0 they changed at every run.

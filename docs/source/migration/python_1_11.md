@@ -196,7 +196,7 @@ the rows in another order.
 **Why.** Version 1.10.0 placed the final models by their test score and the other rows
 by their validation score. The first row could then be the model with the worst
 cross-validation error and the best test score. Version 1.11 orders all rows by their
-validation score.
+validation score, also with `rank_metric="r2"` or another metric.
 
 **What to do.** If you took your model from the first row, run
 `result.top()` again and compare. `result.best` and `result.top(score_scope="refit")`

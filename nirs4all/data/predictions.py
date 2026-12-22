@@ -1078,7 +1078,9 @@ class Predictions:
                     selection_metric = r.get("selection_metric") or r.get("metric") or effective_metric
                     if score is not None and selection_metric != effective_metric:
                         if effective_scope != "refit":
-                            r["rank_score"] = None
+                            r["rank_score"] = self._cross_validated_score(
+                                r, effective_metric, by_rep_str, effective_repetition_method, effective_repetition_exclude_outliers,
+                            )
                             continue
                         raise ValueError(
                             f"Refit selection evidence uses '{selection_metric}', not requested rank metric '{effective_metric}'. "
@@ -1135,6 +1137,20 @@ class Predictions:
                     group_counts[gk] = cnt + 1
             return filtered_candidates
         return candidates[:n]
+
+    def _cross_validated_score(self, final: dict[str, Any], metric: str, *repetition: Any) -> float | None:
+        """Read ``metric`` for a final row from the averaged validation row of its own variant and run."""
+        def variant(row: dict[str, Any]) -> tuple:
+            metadata = row.get("result_metadata") or {}
+            return (
+                row.get("dataset_name"), str(row.get("config_name") or "").removesuffix("_refit"), row.get("model_name"), row.get("step_idx"),
+                row.get("branch_id"), (metadata.get("dagml_projection") or {}).get("variant_id"), metadata.get("workspace_run"),
+            )
+
+        wanted = variant(final)
+        rows = [row for row in self._buffer if row.get("partition") == "val" and row.get("fold_id") in ("macro", "avg") and variant(row) == wanted]
+        rows.sort(key=lambda row: row["fold_id"] != "macro")
+        return self._get_rank_score(rows[0], metric, "val", "val_score", *repetition) if rows else None
 
     def _get_rank_score(
         self,
