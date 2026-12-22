@@ -11,9 +11,37 @@ from sklearn.linear_model import Ridge
 from sklearn.model_selection import KFold
 from sklearn.preprocessing import StandardScaler
 
+import nirs4all
 from nirs4all.data import DatasetConfigs
 from nirs4all.pipeline import PipelineConfigs
-from tests._legacy_runner import PipelineRunner
+
+
+def _run(pipeline, dataset, *, name="", save_artifacts=False):
+    return nirs4all.run(
+        pipeline, dataset, name=name, engine="dag-ml", save_artifacts=save_artifacts, verbose=0, save_charts=False,
+    )
+
+
+def _ridge_oracle(X, y, training, request, *, alpha=1.0, scaled=True):
+    fit, predict = X[training].astype(np.float32), X[request].astype(np.float32)
+    if scaled:
+        scaler = StandardScaler().fit(fit)
+        fit, predict = scaler.transform(fit), scaler.transform(predict)
+    return Ridge(alpha=alpha).fit(fit, y[training]).predict(predict)
+
+
+def _assert_held_out(result, X, y, train_count, *, test_start=None, alpha=1.0, scaled=True):
+    with result:
+        assert result.execution_engine == "dag-ml"
+        assert result.predictions.num_predictions > 0
+        row = result.final
+        indices = np.asarray(row["sample_indices"])
+        expected_indices = np.arange(train_count if test_start is None else test_start, len(X))
+        np.testing.assert_array_equal(indices, expected_indices)
+        assert len(set(row["metadata"]["physical_sample_id"])) == len(indices)
+        np.testing.assert_array_equal(np.asarray(row["y_true"]).ravel(), y[expected_indices])
+        expected = _ridge_oracle(X, y, slice(train_count), expected_indices, alpha=alpha, scaled=scaled)
+        np.testing.assert_allclose(np.asarray(row["y_pred"]).ravel(), expected, rtol=0, atol=1e-6)
 
 
 class TestFlexibleInputsIntegration:
@@ -40,8 +68,6 @@ class TestFlexibleInputsIntegration:
             {"model": Ridge(alpha=1.0)}
         ]
 
-        runner = PipelineRunner(save_artifacts=False, save_charts=False, verbose=0, enable_tab_reports=False)
-
         pipeline_configs = PipelineConfigs(pipeline_steps, name="traditional")
         dataset_configs = DatasetConfigs({
             "name": "traditional_dataset",
@@ -51,12 +77,11 @@ class TestFlexibleInputsIntegration:
             "test_y": y[80:]
         })
 
-        result = runner.run(pipeline_configs, dataset_configs)
+        result = _run(pipeline_configs, dataset_configs)
 
         # Verify results
         assert result is not None
-        predictions, _ = result
-        assert predictions.num_predictions > 0
+        _assert_held_out(result, X, y, 80)
 
     def test_direct_list_and_tuple_approach(self, sample_numpy_data):
         """Test direct approach with list of steps + tuple (X, y, partition_info)."""
@@ -67,19 +92,15 @@ class TestFlexibleInputsIntegration:
             {"model": Ridge(alpha=1.0)}
         ]
 
-        runner = PipelineRunner(save_artifacts=False, save_charts=False, verbose=0, enable_tab_reports=False)
-
         # Direct tuple with partition info
         partition_info = {"train": 80}  # First 80 samples for training
-        result = runner.run(
+        result = _run(
             pipeline=pipeline_steps,
             dataset=(X, y, partition_info),
-            pipeline_name="direct",
-            dataset_name="array_data"
+            name="direct",
         )
 
-        predictions, _ = result
-        assert predictions.num_predictions > 0
+        _assert_held_out(result, X, y, 80)
 
     def test_dict_pipeline_with_tuple_dataset(self, sample_numpy_data):
         """Test dict pipeline format with tuple dataset."""
@@ -92,17 +113,14 @@ class TestFlexibleInputsIntegration:
             ]
         }
 
-        runner = PipelineRunner(save_artifacts=False, save_charts=False, verbose=0, enable_tab_reports=False)
-
         partition_info = {"train": 70}
-        result = runner.run(
+        result = _run(
             pipeline=pipeline_dict,
             dataset=(X, y, partition_info),
-            pipeline_name="dict_pipeline"
+            name="dict_pipeline"
         )
 
-        predictions, _ = result
-        assert predictions.num_predictions > 0
+        _assert_held_out(result, X, y, 70, alpha=0.5)
 
     def test_numpy_arrays_without_partition_info(self, sample_numpy_data):
         """Test using numpy arrays without explicit partition info."""
@@ -113,17 +131,14 @@ class TestFlexibleInputsIntegration:
             Ridge(alpha=1.0)
         ]
 
-        runner = PipelineRunner(save_artifacts=False, save_charts=False, verbose=0, enable_tab_reports=False)
-
         # Need to provide at least train partition to avoid empty validation set
-        result = runner.run(
+        result = _run(
             pipeline=pipeline_steps,
             dataset=(X, y, {"train": 80}),
-            pipeline_name="no_partition"
+            name="no_partition"
         )
 
-        predictions, _ = result
-        assert predictions.num_predictions > 0
+        _assert_held_out(result, X, y, 80)
 
     def test_dict_with_named_partitions(self, sample_numpy_data):
         """Test dict format with explicitly named partitions."""
@@ -133,8 +148,6 @@ class TestFlexibleInputsIntegration:
             StandardScaler(),
             Ridge(alpha=1.0)
         ]
-
-        runner = PipelineRunner(save_artifacts=False, save_charts=False, verbose=0, enable_tab_reports=False)
 
         # Dict format with named partitions
         dataset_dict = {
@@ -146,14 +159,24 @@ class TestFlexibleInputsIntegration:
             "test_y": y[85:]
         }
 
-        result = runner.run(
+        result = _run(
             pipeline=pipeline_steps,
             dataset=dataset_dict,
-            pipeline_name="named_partitions"
+            name="named_partitions"
         )
 
-        predictions, _ = result
-        assert predictions.num_predictions > 0
+        validation = np.arange(70, 85)
+        val_rows = result.predictions.filter_predictions(partition="val", load_arrays=True)
+        measured = [row for row in val_rows if str(row["fold_id"]) == "0"]
+        assert len(measured) == 1, "The explicit validation observations must be evaluated separately"
+        row, = measured
+        np.testing.assert_array_equal(row["sample_indices"], validation)
+        np.testing.assert_array_equal(np.asarray(row["y_true"]).ravel(), y[validation])
+        assert all(set(item["sample_indices"]) == set(validation) for item in val_rows)
+        assert len(set(row["metadata"]["physical_sample_id"])) == len(validation)
+        expected = _ridge_oracle(X, y, slice(70), validation)
+        np.testing.assert_allclose(np.asarray(row["y_pred"]).ravel(), expected, rtol=0, atol=1e-6)
+        _assert_held_out(result, X, y, 70, test_start=85)
 
     def test_cross_validation_with_numpy(self, sample_numpy_data):
         """Test cross-validation with numpy arrays."""
@@ -165,17 +188,20 @@ class TestFlexibleInputsIntegration:
             Ridge(alpha=1.0)
         ]
 
-        runner = PipelineRunner(save_artifacts=False, save_charts=False, verbose=0, enable_tab_reports=False)
-
-        result = runner.run(
+        result = _run(
             pipeline=pipeline_steps,
             dataset=(X, y, {"train": 80}),
-            pipeline_name="cv_numpy"
+            name="cv_numpy"
         )
 
-        predictions, _ = result
-        # Should have predictions from multiple folds
-        assert predictions.num_predictions >= 3
+        with result:
+            assert result.predictions.num_predictions >= 3
+            for fold, (train, validation) in enumerate(KFold(n_splits=3).split(X[:80])):
+                record, = result.predictions.filter_predictions(partition="val", fold_id=str(fold), load_arrays=True)
+                np.testing.assert_array_equal(record["sample_indices"], validation)
+                np.testing.assert_array_equal(np.asarray(record["y_true"]).ravel(), y[validation])
+                expected = _ridge_oracle(X, y, train, validation)
+                np.testing.assert_allclose(np.asarray(record["y_pred"]).ravel(), expected, rtol=0, atol=1e-6)
 
     def test_minimal_numpy_input(self, sample_numpy_data):
         """Test minimal input with just X and y."""
@@ -183,16 +209,13 @@ class TestFlexibleInputsIntegration:
 
         pipeline = [Ridge(alpha=1.0)]
 
-        runner = PipelineRunner(save_artifacts=False, save_charts=False, verbose=0, enable_tab_reports=False)
-
-        result = runner.run(
+        result = _run(
             pipeline=pipeline,
             dataset=(X, y, {"train": 80}),
-            pipeline_name="minimal"
+            name="minimal"
         )
 
-        predictions, _ = result
-        assert predictions.num_predictions > 0
+        _assert_held_out(result, X, y, 80, scaled=False)
 
     def test_prediction_with_numpy_arrays(self, sample_numpy_data):
         """Test prediction using numpy arrays."""
@@ -204,40 +227,28 @@ class TestFlexibleInputsIntegration:
             Ridge(alpha=1.0)
         ]
 
-        runner = PipelineRunner(save_artifacts=True, verbose=0, enable_tab_reports=False)
-
         # Provide partition info - without it, the system doesn't know how to split the data
-        result = runner.run(
+        result = _run(
             pipeline=pipeline,
             dataset=(X[:80], y[:80], {"train": 70}),  # Use first 70 for train, rest for val/test
-            pipeline_name="train_for_predict"
+            name="train_for_predict", save_artifacts=True
         )
 
-        predictions, _ = result
-        best_pred = predictions.get_best(ascending=True)
+        with result:
+            best_pred = result.predictions.get_best(ascending=True).copy()
 
-        # Predict on new data
         X_new = X[80:]
+        expected = _ridge_oracle(X, y, slice(70), slice(80, None))
+        raw = nirs4all.predict(best_pred, X_new, trust_host_state=True)
+        assert len(raw) == len(X_new)
+        np.testing.assert_allclose(np.asarray(raw.y_pred).ravel(), expected, rtol=0, atol=1e-6)
 
-        predictor = PipelineRunner(save_artifacts=False, save_charts=False, verbose=0)
-
-        # Test prediction with numpy array
-        try:
-            pred_result, _ = predictor.predict(
-                best_pred,
-                X_new,
-                verbose=0
-            )
-            assert pred_result is not None
-            assert len(pred_result) == len(X_new)
-        except (TypeError, ValueError, RuntimeError):
-            # If direct numpy not fully supported, use dict format
-            pred_result, _ = predictor.predict(
-                best_pred,
-                {"test_x": X_new},
-                verbose=0
-            )
-            assert pred_result is not None
+        ids = [f"fresh.{i}" for i in reversed(range(len(X_new)))]
+        labelled = nirs4all.predict(
+            best_pred, {"X": X_new[::-1], "sample_ids": ids}, trust_host_state=True,
+        )
+        assert labelled.sample_ids == ids
+        np.testing.assert_allclose(np.asarray(labelled.y_pred).ravel(), expected[::-1], rtol=0, atol=1e-6)
 
     def test_mixed_input_formats(self, sample_numpy_data):
         """Test mixing different input formats."""
@@ -254,16 +265,13 @@ class TestFlexibleInputsIntegration:
             "test_y": y[70:]
         }
 
-        runner = PipelineRunner(save_artifacts=False, save_charts=False, verbose=0, enable_tab_reports=False)
-
-        result = runner.run(
+        result = _run(
             pipeline=pipeline,
             dataset=dataset,
-            pipeline_name="mixed_formats"
+            name="mixed_formats"
         )
 
-        predictions, _ = result
-        assert predictions.num_predictions > 0
+        _assert_held_out(result, X, y, 70)
 
     def test_backward_compatibility(self, sample_numpy_data):
         """Test that traditional configs still work (backward compatibility)."""
@@ -282,26 +290,27 @@ class TestFlexibleInputsIntegration:
             "test_y": y[80:]
         })
 
-        runner = PipelineRunner(save_artifacts=False, save_charts=False, verbose=0, enable_tab_reports=False)
-        result = runner.run(pipeline_config, dataset_config)
+        result = _run(pipeline_config, dataset_config)
 
-        predictions, _ = result
-        assert predictions.num_predictions > 0
+        _assert_held_out(result, X, y, 80)
 
-    def test_validation_of_inconsistent_shapes(self, sample_numpy_data):
-        """Test error handling with inconsistent X and y shapes."""
+    def test_validation_of_inconsistent_shapes(self, sample_numpy_data, tmp_path, monkeypatch):
+        """Refuse inconsistent feature/target rows at the input boundary."""
+        from nirs4all_core import native_workspace
+
         X, y = sample_numpy_data
+        project = tmp_path / "workspace"
+        native_workspace(project, "create", project_id="bad-array-shapes")
+        before = native_workspace(project, "list", read_only=True, verify_objects=True)
 
-        pipeline = [Ridge(alpha=1.0)]
-        runner = PipelineRunner(save_artifacts=False, save_charts=False, verbose=0, enable_tab_reports=False)
+        def unexpected_fit(*args, **kwargs):
+            pytest.fail("A malformed dataset must be refused before fitting")
 
-        # Mismatched shapes
-        X_bad = X[:80]
-        y_bad = y[:60]  # Different length
-
-        with pytest.raises((ValueError, AssertionError, RuntimeError)):
-            runner.run(
-                pipeline=pipeline,
-                dataset=(X_bad, y_bad, {"train": 50}),
-                pipeline_name="bad_shapes"
+        monkeypatch.setattr(Ridge, "fit", unexpected_fit)
+        with pytest.raises(ValueError):
+            nirs4all.run(
+                [Ridge(alpha=1.0)], (X[:80], y[:60], {"train": 50}), name="bad_shapes",
+                engine="dag-ml", workspace_path=project, save_artifacts=False,
+                save_charts=False, verbose=0,
             )
+        assert native_workspace(project, "list", read_only=True, verify_objects=True) == before

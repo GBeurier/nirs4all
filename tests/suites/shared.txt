@@ -44,9 +44,9 @@ tests/integration/api/test_data_provider.py::test_native_source_executes_once_be
 tests/integration/api/test_data_provider.py::test_partial_provider_adds_raw_modalities_to_fixed_base
 tests/integration/api/test_data_provider.py::test_provider_lineage_is_retained_by_late_fusion_export
 tests/integration/api/test_declared_validation.py
+tests/integration/api/test_feature_augmentation_generator.py
 tests/integration/api/test_filter_routing.py
 tests/integration/api/test_full_train_dag_run.py
-tests/integration/api/test_feature_augmentation_generator.py
 tests/integration/api/test_full_train_dag_variants.py
 tests/integration/api/test_general_dag_archive.py
 tests/integration/api/test_general_dag_replay.py
@@ -554,9 +554,11 @@ tests/integration/parity/test_step_na_policy.py
 tests/integration/parity/test_workspace_chain_snapshot.py
 tests/integration/pipeline/test_aggregation_integration.py::TestAggregationEndToEnd
 tests/integration/pipeline/test_aggregation_integration.py::TestRepetitionAutoAggregation
+tests/integration/pipeline/test_basic_pipeline.py
 tests/integration/pipeline/test_exclude_migration.py::TestExcludeBasicFunctionality
 tests/integration/pipeline/test_exclude_migration.py::TestExcludeCascadeToAugmented
 tests/integration/pipeline/test_exclude_migration.py::TestExcludeWithCrossValidation
+tests/integration/pipeline/test_flexible_inputs_integration.py
 tests/integration/pipeline/test_groupsplit_integration.py
 tests/integration/pipeline/test_merge_auto_detect.py
 tests/integration/pipeline/test_merge_strategies.py::TestMergeAutoDetectsBranchType

@@ -18,13 +18,33 @@ from sklearn.neural_network import MLPRegressor
 from sklearn.preprocessing import MinMaxScaler, StandardScaler
 from sklearn.svm import SVR
 
+import nirs4all
 from nirs4all.data import DatasetConfigs
 from nirs4all.data.predictions import Predictions
 from nirs4all.operators.transforms import StandardNormalVariate
 from nirs4all.pipeline import PipelineConfigs
 from nirs4all.visualization.predictions import PredictionAnalyzer
-from tests._legacy_runner import PipelineRunner
 from tests.fixtures.data_generators import TestDataManager
+
+
+def _assert_pls_refit(result, dataset_config, n_components, *, scale_x=False, scale_y=False):
+    data = dataset_config.get_dataset_at(0)
+    train_x, test_x = (data.x({"partition": part}) for part in ("train", "test"))
+    train_y, test_y = (data.y({"partition": part}).ravel() for part in ("train", "test"))
+    if scale_x:
+        scaler = MinMaxScaler().fit(train_x)
+        train_x, test_x = scaler.transform(train_x), scaler.transform(test_x)
+    target = StandardScaler().fit(train_y[:, None]) if scale_y else None
+    fit_y = train_y if target is None else target.transform(train_y[:, None]).ravel()
+    expected = PLSRegression(n_components=n_components).fit(train_x, fit_y).predict(test_x).reshape(-1, 1)
+    if target is not None:
+        expected = target.inverse_transform(expected)
+    final = result.final
+    assert (final["partition"], final["fold_id"]) == ("test", "final")
+    np.testing.assert_array_equal(final["sample_indices"], data.index_column("sample", {"partition": "test"}))
+    assert len(set(final["metadata"]["physical_sample_id"])) == len(test_y)
+    np.testing.assert_array_equal(np.asarray(final["y_true"]).ravel(), test_y)
+    np.testing.assert_allclose(np.asarray(final["y_pred"]).ravel(), expected.ravel(), rtol=0, atol=1e-8)
 
 
 class TestBasicPipelineIntegration:
@@ -51,8 +71,9 @@ class TestBasicPipelineIntegration:
         pipeline_config = PipelineConfigs(pipeline, "test_simple_pls")
         dataset_config = DatasetConfigs(dataset_folder)
 
-        runner = PipelineRunner(save_artifacts=False, save_charts=False, verbose=0)
-        predictions, predictions_per_datasets = runner.run(pipeline_config, dataset_config)
+        with nirs4all.run(pipeline_config, dataset_config, engine="dag-ml", save_artifacts=False, save_charts=False, verbose=0) as result:
+            _assert_pls_refit(result, dataset_config, 5, scale_x=True)
+            predictions, predictions_per_datasets = result.predictions, result.per_dataset
 
         # Verify we got predictions
         assert predictions.num_predictions > 0
@@ -85,18 +106,19 @@ class TestBasicPipelineIntegration:
         pipeline_config = PipelineConfigs(pipeline, "test_multiple_models")
         dataset_config = DatasetConfigs(dataset_folder)
 
-        runner = PipelineRunner(save_artifacts=False, save_charts=False, verbose=0)
-        predictions, _ = runner.run(pipeline_config, dataset_config)
+        with nirs4all.run(pipeline_config, dataset_config, engine="dag-ml", save_artifacts=False, save_charts=False, verbose=0) as result:
+            predictions = result.predictions
 
         # Should have predictions from multiple models
         assert predictions.num_predictions >= 4
 
         # Test top functionality
-        top_3 = predictions.top(n=3, rank_metric='rmse', display_metrics=['rmse'])
+        top_3 = predictions.top(n=3, rank_metric='rmse', display_partition='val', display_metrics=['rmse'], score_scope='cv')
         assert len(top_3) == 3
 
         # Verify each model has different performance
         rmse_values = [pred['rmse'] for pred in top_3]
+        assert all(value is not None and np.isfinite(value) for value in rmse_values)
         assert len(set(rmse_values)) > 1  # Should have different RMSE values
 
     def test_preprocessing_pipeline(self, test_data_manager):
@@ -115,8 +137,8 @@ class TestBasicPipelineIntegration:
         pipeline_config = PipelineConfigs(pipeline, "test_preprocessing")
         dataset_config = DatasetConfigs(dataset_folder)
 
-        runner = PipelineRunner(save_artifacts=False, save_charts=False, verbose=0)
-        predictions, _ = runner.run(pipeline_config, dataset_config)
+        with nirs4all.run(pipeline_config, dataset_config, engine="dag-ml", save_artifacts=False, save_charts=False, verbose=0) as result:
+            predictions = result.predictions
 
         assert predictions.num_predictions > 0
 
@@ -148,8 +170,8 @@ class TestBasicPipelineIntegration:
         pipeline_config = PipelineConfigs(pipeline, "test_feature_augmentation")
         dataset_config = DatasetConfigs(dataset_folder)
 
-        runner = PipelineRunner(save_artifacts=False, save_charts=False, verbose=0)
-        predictions, _ = runner.run(pipeline_config, dataset_config)
+        with nirs4all.run(pipeline_config, dataset_config, engine="dag-ml", random_state=42, save_artifacts=False, save_charts=False, verbose=0) as result:
+            predictions = result.predictions
 
         # Should have multiple predictions from different augmentations
         assert predictions.num_predictions >= 3
@@ -173,8 +195,9 @@ class TestBasicPipelineIntegration:
         pipeline_config = PipelineConfigs(pipeline, "test_y_processing")
         dataset_config = DatasetConfigs(dataset_folder)
 
-        runner = PipelineRunner(save_artifacts=False, save_charts=False, verbose=0)
-        predictions, _ = runner.run(pipeline_config, dataset_config)
+        with nirs4all.run(pipeline_config, dataset_config, engine="dag-ml", save_artifacts=False, save_charts=False, verbose=0) as result:
+            _assert_pls_refit(result, dataset_config, 5, scale_x=True, scale_y=True)
+            predictions = result.predictions
 
         assert predictions.num_predictions > 0
 
@@ -209,8 +232,8 @@ class TestBasicPipelineIntegration:
             pipeline_config = PipelineConfigs(pipeline, f"test_{model.__class__.__name__}")
             dataset_config = DatasetConfigs(dataset_folder)
 
-            runner = PipelineRunner(save_artifacts=False, save_charts=False, verbose=0)
-            predictions, _ = runner.run(pipeline_config, dataset_config)
+            with nirs4all.run(pipeline_config, dataset_config, engine="dag-ml", save_artifacts=False, save_charts=False, verbose=0) as result:
+                predictions = result.predictions
 
             assert predictions.num_predictions > 0, f"No predictions for {model.__class__.__name__}"
 
@@ -233,8 +256,8 @@ class TestBasicPipelineIntegration:
         pipeline_config = PipelineConfigs(pipeline, "test_analyzer")
         dataset_config = DatasetConfigs(dataset_folder)
 
-        runner = PipelineRunner(save_artifacts=False, save_charts=False, verbose=0)
-        predictions, _ = runner.run(pipeline_config, dataset_config)
+        with nirs4all.run(pipeline_config, dataset_config, engine="dag-ml", save_artifacts=False, save_charts=False, verbose=0) as result:
+            predictions = result.predictions
 
         # Test PredictionAnalyzer creation
         analyzer = PredictionAnalyzer(predictions)
@@ -264,17 +287,8 @@ class TestBasicPipelineIntegration:
         pipeline_config = PipelineConfigs(pipeline, "test_invalid_model")
         dataset_config = DatasetConfigs(dataset_folder)
 
-        runner = PipelineRunner(save_artifacts=False, save_charts=False, verbose=0, continue_on_error=True)
-
-        # This might raise an error or return empty predictions
-        # The exact behavior depends on the implementation
-        try:
-            predictions, _ = runner.run(pipeline_config, dataset_config)
-            # If no error is raised, check that we handle it gracefully
-            assert isinstance(predictions, Predictions)
-        except Exception as e:
-            # If an error is raised, it should be informative
-            assert isinstance(e, (ValueError, TypeError, AttributeError))
+        with pytest.raises(ValueError, match="invalid_model_string"):
+            nirs4all.run(pipeline_config, dataset_config, save_artifacts=False, save_charts=False, verbose=0)
 
     def test_minimal_pipeline(self, test_data_manager):
         """Test minimal working pipeline."""
@@ -288,8 +302,9 @@ class TestBasicPipelineIntegration:
         pipeline_config = PipelineConfigs(pipeline, "test_minimal")
         dataset_config = DatasetConfigs(dataset_folder)
 
-        runner = PipelineRunner(save_artifacts=False, save_charts=False, verbose=0)
-        predictions, _ = runner.run(pipeline_config, dataset_config)
+        with nirs4all.run(pipeline_config, dataset_config, engine="dag-ml", save_artifacts=False, save_charts=False, verbose=0) as result:
+            _assert_pls_refit(result, dataset_config, 3)
+            predictions = result.predictions
 
         assert predictions.num_predictions > 0
 
@@ -308,8 +323,8 @@ class TestBasicPipelineIntegration:
         pipeline_config = PipelineConfigs(pipeline, "test_charts")
         dataset_config = DatasetConfigs(dataset_folder)
 
-        runner = PipelineRunner(save_artifacts=False, save_charts=False, verbose=0)
-        predictions, _ = runner.run(pipeline_config, dataset_config)
+        with nirs4all.run(pipeline_config, dataset_config, engine="dag-ml", save_artifacts=False, save_charts=False, verbose=0) as result:
+            predictions = result.predictions
 
         # Should still work despite chart operations
         assert predictions.num_predictions > 0
@@ -327,13 +342,11 @@ class TestBasicPipelineIntegration:
         pipeline_config = PipelineConfigs(pipeline, "test_charts_no_output_files")
         dataset_config = DatasetConfigs(dataset_folder)
 
-        runner = PipelineRunner(
-            workspace_path=tmp_path,
-            save_artifacts=False,
-            save_charts=False,
-            verbose=0,
-        )
-        predictions, _ = runner.run(pipeline_config, dataset_config)
+        with nirs4all.run(
+            pipeline_config, dataset_config, engine="dag-ml", workspace_path=tmp_path,
+            save_artifacts=False, save_charts=False, verbose=0,
+        ) as result:
+            predictions = result.predictions
 
         assert predictions.num_predictions > 0
         outputs_dir = tmp_path / "outputs"
@@ -353,23 +366,24 @@ class TestBasicPipelineIntegration:
         pipeline_config = PipelineConfigs(pipeline, "test_charts_deferred_display")
         dataset_config = DatasetConfigs(dataset_folder)
 
-        def _fail_show(*args, **kwargs):
-            raise AssertionError("Chart controllers must not call plt.show() directly")
+        existing = set(plt.get_fignums())
+        shows = []
 
-        monkeypatch.setattr(plt, "show", _fail_show)
+        def observe_show(*, block):
+            figures = set(plt.get_fignums()) - existing
+            assert figures
+            assert any(line.get_xydata().size for number in figures for axis in plt.figure(number).axes for line in axis.lines)
+            shows.append(block)
 
-        runner = PipelineRunner(
-            workspace_path=tmp_path,
-            save_artifacts=False,
-            save_charts=False,
-            verbose=0,
-            plots_visible=True,
-        )
-
+        monkeypatch.setattr(plt, "show", observe_show)
         try:
-            predictions, _ = runner.run(pipeline_config, dataset_config)
-            assert predictions.num_predictions > 0
-            assert len(runner._figure_refs) > 0
+            with nirs4all.run(
+                pipeline_config, dataset_config, engine="dag-ml", workspace_path=tmp_path,
+                save_artifacts=False, save_charts=False, verbose=0, plots_visible=True,
+            ) as result:
+                assert result.predictions.num_predictions > 0
+            assert shows == [False]
+            assert not list(tmp_path.rglob("*.png"))
         finally:
-            for fig in runner._figure_refs:
-                plt.close(fig)
+            for number in set(plt.get_fignums()) - existing:
+                plt.close(number)

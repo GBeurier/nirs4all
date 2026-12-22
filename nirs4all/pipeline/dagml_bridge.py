@@ -1022,6 +1022,8 @@ def _step_to_dsl(step: Any) -> dict[str, Any]:
     if isinstance(step, dict):
         if "model" in step:
             op = step["model"]
+            if isinstance(op, str):
+                raise ValueError(f"Unresolved model {op!r}. Supply an estimator or a registered component.")
             # The model id is the fully-qualified class (like transforms), so any sklearn-style
             # estimator — regressor or classifier — resolves by import, not a hardcoded table.
             from nirs4all.pipeline.dagml.framework_estimator import DagMLFrameworkEstimator, framework_model_params
