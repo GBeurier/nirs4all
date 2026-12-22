@@ -9,20 +9,24 @@ import pytest
 
 import nirs4all
 from nirs4all.api.result import PredictResult
+from nirs4all.pipeline.dagml.rt import RtError
 from tests import _legacy_oracle
 from tests._legacy_store.workspace_store import WorkspaceStore
 
 
-@pytest.mark.parametrize("options", [{}, {"coverage": 0.9}])
-def test_predict_names_a_model_file_that_does_not_exist(tmp_path, options):
+@pytest.mark.parametrize("error", [FileNotFoundError, RtError])
+def test_predict_names_a_model_file_that_does_not_exist(tmp_path, error):
     missing = tmp_path / "missing.n4a"
     for model in (missing, str(missing)):
-        with pytest.raises(FileNotFoundError, match=r"model file does not exist: .*missing\.n4a"):
-            nirs4all.predict(model, np.zeros((2, 3)), **options)
+        with pytest.raises(error, match=r"model file does not exist: .*missing\.n4a"):
+            nirs4all.predict(model, np.zeros((2, 3)))
+        with pytest.raises(NotImplementedError):
+            nirs4all.predict(model, np.zeros((2, 3)), coverage=0.9)
 
 
-def test_explain_names_a_model_file_that_does_not_exist(tmp_path):
-    with pytest.raises(FileNotFoundError, match=r"model file does not exist: .*missing\.n4a"):
+@pytest.mark.parametrize("error", [FileNotFoundError, ValueError])
+def test_explain_names_a_model_file_that_does_not_exist(tmp_path, error):
+    with pytest.raises(error, match=r"model file does not exist: .*missing\.n4a"):
         nirs4all.explain(tmp_path / "missing.n4a", np.zeros((2, 3)), plots_visible=False)
 
 

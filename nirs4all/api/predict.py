@@ -43,7 +43,7 @@ import numpy as np
 from nirs4all.data import DatasetConfigs
 from nirs4all.data.dataset import SpectroDataset
 from nirs4all.pipeline.dagml.host_container import N4aSource, former_engine_message, open_n4a_source
-from nirs4all.pipeline.dagml.rt import RtError
+from nirs4all.pipeline.dagml.rt import ModelFileNotFoundError, RtError
 from nirs4all.pipeline.engine import resolve_engine
 
 from .native_refit_result import NativeMethodsRefitResult
@@ -511,8 +511,6 @@ def predict(
                 workspace_result_metadata=workspace_result_metadata,
             )
 
-        if isinstance(model, (str, Path)) and Path(model).suffix.lower() == ".n4a" and not Path(model).exists():
-            raise FileNotFoundError(f"The model file does not exist: {model}")
         if coverage is not None and _is_conformal_attached_bundle_request(model, source=source):
             raise RtError(
                 "predict",
@@ -530,6 +528,8 @@ def predict(
             )
 
         legacy_archive = isinstance(model, (str, Path)) and Path(model).suffix.lower() == ".n4a"
+        if legacy_archive and not Path(model).exists():
+            raise ModelFileNotFoundError("predict", model)
         raise RtError(
             "predict",
             "unsupported_capability",

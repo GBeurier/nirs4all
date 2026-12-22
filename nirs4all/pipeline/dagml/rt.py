@@ -173,6 +173,21 @@ class RtError(Exception):
         )
 
 
+class ModelFileNotFoundError(RtError, FileNotFoundError, ValueError):
+    """The path of a model file is wrong.
+
+    SDK 1.10.0 raised :class:`RtError` in ``predict`` and ``ValueError`` in
+    ``explain``. Code that catches one of them still works.
+    """
+
+    def __init__(self, verb: str, path: object) -> None:
+        super().__init__(
+            verb, "unsupported_capability", f"The model file does not exist: {path}",
+            mitigation="check the path of the model file",
+            unsupported_capability="legacy_archive_conversion_required", portable_level="legacy",
+        )
+
+
 class RtValidationError(RtError, dag_ml.DagMlValidationError):
     """DAG-ML refused the pipeline or its data. Code that catches the DAG-ML type still catches it."""
 

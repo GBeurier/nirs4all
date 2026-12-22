@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from .host_container import HostContainer, N4aSource, load_host_joblib, open_n4a_source
+from .rt import ModelFileNotFoundError
 
 if TYPE_CHECKING:
     import numpy as np
@@ -110,7 +111,7 @@ def _read_general_archive(
             raise ValueError("general archive source does not match its path")
         if opened.kind != "host":
             if not archive_path.exists():
-                raise FileNotFoundError(f"The model file does not exist: {path}")
+                raise ModelFileNotFoundError("replay", path)
             raise ValueError("general archive requires a current host container; re-export it with the current nirs4all")
         container = opened.require_host()
         archive_fingerprint = container.sha256
