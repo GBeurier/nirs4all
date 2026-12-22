@@ -86,6 +86,43 @@ def _native_selection(outcome: dict[str, Any]) -> dict[str, Any]:
     return next(iter(selections.values()))
 
 
+def _source_choices(variant: dict[str, Any], n_sources: int) -> tuple[str, ...]:
+    """The choice of every source in one variant of the native product."""
+    return tuple(variant["choices"][f"generator:source_{index}.operators"]["label"] for index in range(n_sources))
+
+
+def _ranks_by_own_error(outcome: dict[str, Any], variants: list[dict[str, Any]], producers: list[set[str]], top_k: int) -> list[int]:
+    """Native ranks of the variants to refit: every source keeps the choices with the best score of its own model.
+
+    The native decision ranks the product of the choices on the score of the first source, so the choices of
+    the other sources only break ties. The product holds every combination. The first rank returned combines
+    the best choice of each source, the next one the second best choices. A source with fewer choices keeps
+    its last one. Remaining ranks follow the native order.
+    """
+    decision = _native_selection(outcome)
+    metric, combined = decision["metric_name"], {_source_choices(variant, len(producers)): variant["variant_id"] for variant in variants}
+    choice_of = {variant_id: choices for choices, variant_id in combined.items()}
+    reports = [report for report in outcome["score_set"]["reports"]
+               if report["partition"] == "validation" and report["fold_id"] == "avg" and report.get("variant_id") in choice_of
+               and report.get("producer_port", "oof") == "oof" and report["level"] == decision["metric_level"]]
+    ordered = []
+    for index, nodes in enumerate(producers):
+        scores: dict[str, list[float]] = {}
+        for report in reports:
+            if report["producer_node"] in nodes:
+                scores.setdefault(choice_of[report["variant_id"]][index], []).append(report["metrics"][metric])
+        ranking = dag_ml.select_candidate(
+            {"id": f"select:source_{index}", "metric": {"name": metric, "objective": decision["objective"]},
+             "evaluation_scope": "oof", "require_finite": True},
+            [{"candidate_id": choice, "metrics": {metric: float(np.mean(values))}} for choice, values in scores.items()],
+        )["ranked_candidates"]
+        ordered.append([candidate["candidate_id"] for candidate in ranking])
+    native = [candidate["candidate_id"] for candidate in decision["ranked_candidates"]]
+    wanted = [combined[tuple(choices[min(rank, len(choices) - 1)] for choices in ordered)] for rank in range(max(map(len, ordered)))]
+    wanted += [variant_id for variant_id in native if variant_id not in wanted]
+    return [native.index(variant_id) + 1 for variant_id in wanted[:top_k]]
+
+
 def validate_source_package_bindings(packages: list[dict[str, Any]], artifacts: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
     """Verify exact original native artifact identities before touching sidecar bytes."""
     records: dict[str, dict[str, Any]] = {}
@@ -131,7 +168,8 @@ def validate_source_archive_before_model(archive: HostContainer, manifest: dict[
     if not isinstance(capture["captures"], list) or not capture["captures"]:
         raise ValueError("archive requires original nonempty native training captures")
     packages = []
-    for index, item in enumerate(capture["captures"], 1):
+    ranks: set[int] = set()
+    for item in capture["captures"]:
         if not isinstance(item, dict) or set(item) != {"outcome", "package"}:
             raise ValueError("archive source capture must retain original outcome and package")
         outcome, package = item["outcome"], item["package"]
@@ -139,8 +177,9 @@ def validate_source_archive_before_model(archive: HostContainer, manifest: dict[
         dag_ml.PortablePredictorPackage(package)
         if (package["training_outcome"]["outcome_fingerprint"] != outcome["outcome_fingerprint"]
                 or package["execution_bundle"] != outcome["execution_bundle"]
-                or _native_selection(outcome).get("requested_rank", 1) != index):
+                or (rank := _native_selection(outcome).get("requested_rank", 1)) in ranks):
             raise ValueError("archive package does not match the original ranked training outcome")
+        ranks.add(rank)
         packages.append(package)
     sidecars = capture["sidecars"]
     records = validate_source_package_bindings(packages, sidecars)
@@ -267,8 +306,8 @@ def execute_attested_by_source_cv(*, dsl: dict[str, Any], envelope: dict[str, An
                                   dataset_path: str = "", dataset_pickle: str | None = None, workdir: Path | None = None) -> dict[str, Any]:
     """Execute one signed native training request per selected rank, retaining every original capture.
 
-    Each extra rank repeats native candidate CV. Python never ranks scores or
-    synthesizes a TrainingOutcome from another scheduler's execution bundle.
+    Each extra rank repeats native candidate CV. Every source keeps the choices with the best score of its own
+    model: DAG-ML ranks the choices of each source, and the request names the rank of their combination.
     """
     from nirs4all.data.multimodal import MultimodalSpectroDataset
 
@@ -287,6 +326,7 @@ def execute_attested_by_source_cv(*, dsl: dict[str, Any], envelope: dict[str, An
     graph = copy.deepcopy(graph)
     if any(node["kind"] == "generator" for node in _source_dsl_nodes(dsl.get("steps", []))):
         graph.setdefault("metadata", {})["training_operator_source_dsl"] = copy.deepcopy(dsl)
+    producers = [{node["id"] for node in models if node["metadata"]["source_index"] == index} for index in range(len(source_names))]
     models = [next(node for node in models if node["metadata"]["source_index"] == index) for index in range(len(source_names))]
     campaign = artifact.campaign_template.to_dict()
     seed = random_state if random_state is not None else 12345
@@ -335,14 +375,16 @@ def execute_attested_by_source_cv(*, dsl: dict[str, Any], envelope: dict[str, An
     artifacts: list[dict[str, Any]] = []
     scores = None
     first_training, first_package = None, None
-    for rank in range(1, refit_top_k + 1):
+
+    def train(rank: int, native_rank: int) -> tuple[Any, ...]:
         request = assemble_training_request(DagMLTrainingRequestSpec(
             request_id=f"training:{dsl['id']}:rank:{rank}", plan_id=f"plan:{dsl['id']}", graph=graph, campaign=campaign,
             controller_manifests=manifests, data_identities=identities, output_requests=outputs, selection_metric=selection_metric,
             selection_objective="maximize" if is_higher_better(selection_metric) else "minimize", selection_output_id=outputs[0]["output_id"],
             selection_required_metric_level=campaign.get("aggregation_policy", {}).get("selection_metric_level", "sample"), selection_evaluation_scope="oof",
-            selection_requested_rank=rank if refit_top_k > 1 else None, seed=seed, refit=refit, cv_artifacts="discard", fitted_artifacts="allow_host_sidecar"))
-        if len(dag_ml.TrainingRequest(request).project().to_dict()["plan"]["variants"]) < refit_top_k:
+            selection_requested_rank=native_rank if refit_top_k > 1 or native_rank > 1 else None, seed=seed, refit=refit, cv_artifacts="discard", fitted_artifacts="allow_host_sidecar"))
+        variants = dag_ml.TrainingRequest(request).project().to_dict()["plan"]["variants"]
+        if len(variants) < refit_top_k:
             raise ValueError("refit_top_k exceeds the concrete native variant inventory")
         influence = _training_influence_manifest(graph, campaign, folds, identity, group_by_sample=group_by_sample or {}, selection_metric=selection_metric, refit=refit)
         local_frames: list[dict[str, Any]] = []
@@ -355,14 +397,13 @@ def execute_attested_by_source_cv(*, dsl: dict[str, Any], envelope: dict[str, An
             return result
 
         suffix = f"{dsl['id']}:rank:{rank}"
+        training = package_object = None
         if cli is None:
             training = dag_ml.execute_training(request, envelopes, signed["coordinator_relations"], influence, callback,
                                               outcome_id=f"outcome:{suffix}", run_id=f"run:{dsl['id']}", bundle_id=f"bundle:{suffix}")
             outcome = training.outcome.to_dict()
             package_object = training.export_portable_predictor_package(f"predictor:{suffix}") if refit else None
             package = package_object.to_dict() if package_object is not None else None
-            if rank == 1:
-                first_training, first_package = training, package_object
             local_artifacts = _capture_refit_artifacts(local_frames, store)
         else:
             if python is None or workdir is None:
@@ -370,6 +411,14 @@ def execute_attested_by_source_cv(*, dsl: dict[str, Any], envelope: dict[str, An
             outcome, package, local_frames, local_artifacts = _cli_training(request=request, envelopes=envelopes, relations=signed["coordinator_relations"],
                 influence=influence, graph=graph, dataset_path=dataset_path, dataset_pickle=dataset_pickle,
                 workdir=workdir / f"native-training-rank-{rank}", cli=cli, python=python, suffix=suffix)
+        return variants, outcome, package, local_frames, local_artifacts, training, package_object
+
+    first = train(1, 1)
+    ranks = _ranks_by_own_error(first[1], first[0], producers, refit_top_k) if any(len(nodes) > 1 for nodes in producers[1:]) else range(1, refit_top_k + 1)
+    for rank, native_rank in enumerate(ranks, 1):
+        _, outcome, package, local_frames, local_artifacts, training, package_object = first if rank == native_rank == 1 else train(rank, native_rank)
+        if rank == 1:
+            first_training, first_package = training, package_object
         if package is not None:
             validate_source_package_bindings([package], local_artifacts)
             if captures and _native_selection(outcome)["ranked_candidates"] != _native_selection(captures[0]["outcome"])["ranked_candidates"]:

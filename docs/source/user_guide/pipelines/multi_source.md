@@ -101,6 +101,11 @@ pipeline = [
 ]
 ```
 
+Without the last model, the run gives one model per source. Remove the merge, or
+write `{"merge": {"sources": "concat"}}`. A source can then hold choices, such as
+`{"_or_": [SNV(), StandardScaler()]}`. Each source keeps the choice with the
+best validation score of its own model.
+
 ## Complete Example
 
 ```python

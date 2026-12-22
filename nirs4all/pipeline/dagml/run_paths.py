@@ -3210,7 +3210,6 @@ def _run_by_source_auto_models(
     from nirs4all.pipeline.dagml.cli_runner import data_bindings_for_nodes, split_invocation_for
 
     names = _source_names(spectro, n_sources)
-    published = isinstance(source_bodies, dict) and isinstance(pipeline[-1], dict) and "merge" in pipeline[-1]
     if isinstance(source_bodies, list):
         source_bodies = dict.fromkeys(names, source_bodies)
     if set(source_bodies) != set(names):
@@ -3232,12 +3231,6 @@ def _run_by_source_auto_models(
         return _expand_operator_generators(body, random_state=random_state)
 
     has_operator_generator = any(PipelineConfigs._has_gen_keys(body) for body in source_bodies.values())
-    unscored = [name for name in names[1:] if PipelineConfigs._has_gen_keys(source_bodies[name])]
-    if unscored and not (published and all(alternatives(body) is None for body in source_bodies.values())):
-        # Published 1.10.0 runs the bare _or_ forms with a merge; no other form may start to publish an unscored choice.
-        raise DagMlUnsupported(
-            f"the choices of source(s) {unscored!r} would not be compared by their own error: a by_source run selects on the "
-            f"score of the first source, {names[0]!r}. Run one pipeline per source to tune the others")
     branches = [
         _canonical_source_branch([*y_steps, *source_bodies[name]], index, force_generator=has_operator_generator,
                                  alternatives=[[*y_steps, *steps] for steps in alternatives(source_bodies[name]) or []])

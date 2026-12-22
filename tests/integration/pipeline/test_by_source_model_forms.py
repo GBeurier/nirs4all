@@ -1,4 +1,4 @@
-"""One model per source: shared steps, no merge, and which choices a run may compare."""
+"""One model per source: shared steps, no merge, and the choices that each source keeps."""
 
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ from sklearn.preprocessing import Normalizer, StandardScaler
 
 import nirs4all
 from nirs4all.data.dataset import SpectroDataset
-from nirs4all.pipeline.dagml.rt import RtError
+from nirs4all.pipeline.bundle import BundleLoader
 
 pytestmark = pytest.mark.sklearn
 
@@ -81,10 +81,48 @@ def test_the_first_source_keeps_the_parameter_with_the_lowest_validation_error(b
     np.testing.assert_allclose(np.ravel(final["y_pred"]), np.ravel(expected), rtol=2e-6, atol=2e-6)
 
 
-@pytest.mark.parametrize("steps", [
-    [{"_or_": [StandardScaler(), Normalizer()]}, PLSRegression(5)],
-    {"source_0": FIXED, "source_1": [StandardScaler(), _components(2, 5)]},
-], ids=["shared", "second-source"])
-def test_a_choice_that_no_score_compares_is_refused(steps, blocks, tmp_path) -> None:
-    with pytest.raises(RtError, match="would not be compared by their own error"):
-        nirs4all.run([SPLITTER, _by_source(steps)], _dataset(*blocks), engine="dag-ml", workspace_path=tmp_path, save_charts=False, verbose=0)
+SCALED = [make_pipeline(StandardScaler(), PLSRegression(5)), make_pipeline(Normalizer(), PLSRegression(5))]
+COUNTS = [make_pipeline(StandardScaler(), PLSRegression(count)) for count in (2, 5)]
+STANDARD_FIRST, NORMALIZER_FIRST = ([{"_or_": scalers}, PLSRegression(5)] for scalers in ([StandardScaler(), Normalizer()], [Normalizer(), StandardScaler()]))
+
+
+@pytest.mark.parametrize("steps, candidates", [
+    (STANDARD_FIRST, (SCALED, SCALED)),
+    (NORMALIZER_FIRST, (SCALED, SCALED)),
+    ({"source_0": STANDARD_FIRST, "source_1": NORMALIZER_FIRST}, (SCALED, SCALED)),
+    ({"source_0": FIXED, "source_1": [StandardScaler(), _components(2, 5)]}, (SCALED[:1], COUNTS)),
+    ({"source_0": NORMALIZER_FIRST, "source_1": [StandardScaler(), _components(5, 2)]}, (SCALED, COUNTS)),
+], ids=["shared", "shared-reversed", "opposite-orders", "second-source", "scaler-and-components"])
+def test_every_source_keeps_the_choice_with_its_own_lowest_validation_error(steps, candidates, blocks, tmp_path) -> None:
+    """The order of the options and the choices of the other source do not change the model of a source."""
+    sources, y = blocks
+    with nirs4all.run([SPLITTER, _by_source(steps), CONCAT], _dataset(sources, y), engine="dag-ml",
+                      workspace_path=tmp_path / "workspace", save_charts=False, verbose=0) as result:
+        finals = result.predictions.filter_predictions(partition="test", fold_id="final", load_arrays=True)
+        archive = result.export(tmp_path / "sources.n4a")
+    outputs = BundleLoader(archive).predict_outputs(np.concatenate([block[TRAIN:] for block in sources], axis=1))
+    assert sorted(row["branch_name"] for row in finals) == ["source_0", "source_1"]
+    for row in finals:
+        index = int(row["branch_name"][-1])
+        errors = [_validation_error(model, sources[index], y) for model in candidates[index]]
+        best = candidates[index][int(np.argmin(errors))]
+        expected = np.ravel(best.fit(sources[index][:TRAIN], y[:TRAIN]).predict(sources[index][TRAIN:]))
+        assert row["val_score"] == pytest.approx(min(errors), abs=2e-6)
+        np.testing.assert_allclose(np.ravel(row["y_pred"]), expected, rtol=2e-6, atol=2e-6)
+        np.testing.assert_allclose(np.ravel(outputs[f"output:source_{index}"]), expected, rtol=2e-6, atol=2e-6)
+
+
+def test_ranked_refits_follow_the_own_order_of_every_source(blocks, tmp_path) -> None:
+    """With top_k, the second model of a source is its own second choice."""
+    sources, y = blocks
+    steps = {"source_0": NORMALIZER_FIRST, "source_1": [StandardScaler(), _components(1, 2, 5)]}
+    counts = [make_pipeline(StandardScaler(), PLSRegression(count)) for count in (1, 2, 5)]
+    with nirs4all.run([SPLITTER, _by_source(steps), CONCAT], _dataset(sources, y), engine="dag-ml", refit={"top_k": 2},
+                      workspace_path=tmp_path / "workspace", save_charts=False, verbose=0) as result:
+        archive = result.export(tmp_path / "ranked.n4a")
+    outputs = BundleLoader(archive).predict_outputs(np.concatenate([block[TRAIN:] for block in sources], axis=1))
+    for index, candidates in enumerate((SCALED, counts)):
+        ordered = sorted(candidates, key=lambda model: _validation_error(model, sources[index], y))
+        for name, model in zip((f"output:source_{index}", f"output:source_{index}:rank:2"), ordered, strict=False):
+            expected = model.fit(sources[index][:TRAIN], y[:TRAIN]).predict(sources[index][TRAIN:])
+            np.testing.assert_allclose(np.ravel(outputs[name]), np.ravel(expected), rtol=2e-6, atol=2e-6)

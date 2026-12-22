@@ -239,6 +239,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   one result per branch. Its scores do not change.
 - `{"branch": {"by_source": True, ...}}` followed by `{"merge": "concat"}`
   now reports the class probabilities.
+- **Recheck `by_source` runs with one model per source and choices such as
+  `_or_` in a source after the first.** Each source now keeps the choice with
+  the best validation score of its own model. SDK 1.10.0 compared the scores of
+  the first source only, so the order of the options decided for the others. In
+  one example, `[StandardScaler(), Normalizer()]` kept `Normalizer` for the second
+  source, with a validation RMSE of 3.34 instead of 3.08. The reverse order
+  kept `StandardScaler`. With `refit={"top_k": 2}`, each source is also refitted
+  with its own second choice. Such a run can take one more pass of
+  cross-validation. Choices in the first source only do not change.
 - A key that a step does not read now gives a warning, with the accepted
   keys. The recipe still runs as if the key were absent, as in SDK 1.10.0,
   which gave no message. **Recheck the recipes that warn.** Frequent cases:
@@ -326,9 +335,7 @@ SDK 1.10.0 refused these recipes before the first fit.
   preprocessing between the merge and the model.
 - `y_processing` before branches that share a later model.
 - `by_source` with one model per source: no merge, one list of steps for every
-  source, and `_cartesian_`, `_chain_` or model parameters in the first source.
-  A new form with a choice in another source is refused, because the run
-  selects on the score of the first source.
+  source, and `_cartesian_`, `_chain_` or model parameters in a source.
 - A model after branches, without a merge, is trained once per branch. Each of
   these models can be exported: `result.export(path, source=row)`.
 - Several models after a merge. Each one is trained and scored on the same
