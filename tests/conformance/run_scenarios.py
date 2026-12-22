@@ -1,0 +1,167 @@
+"""Run the shared nirs4all scenarios through the public Python API.
+
+    python run_scenarios.py <output-dir>
+
+Reads each ``<output-dir>/<id>/plan.json`` and writes the observation next to
+it. The owner documents go into the observation unchanged. Nothing is judged
+here: the verifier of the pack does that. Start it with ``run.sh``.
+"""
+
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+
+import nirs4all_core
+import numpy as np
+
+import nirs4all
+
+HOST = "python"
+
+
+def fold_cv(plan: dict, work: Path) -> dict:
+    """Cross-validate on the rows of a given fold set, refit, export and predict."""
+    data = json.loads(Path(plan["data"]).read_text())
+    folds = json.loads(Path(plan["folds"]).read_text())["folds"]
+    ids = data["sample_ids"]
+    # The public split step reads a file of row numbers.
+    rows = [
+        {side: [ids.index(name) for name in fold[f"{key}_sample_ids"]] for side, key in (("train", "train"), ("val", "validation"))}
+        for fold in folds
+    ]
+    split = work / f"{HOST}.folds.json"
+    split.write_text(json.dumps(rows))
+    recipe = plan["recipe"]
+    result = nirs4all.run(
+        [{"split": str(split)}, {"model": {"class": f"n4m:{recipe['method_id']}", "params": recipe["params"]}}],
+        (np.asarray(data["x"], dtype=float), np.asarray(data["y"], dtype=float)),
+        verbose=0, save_artifacts=False, save_charts=False, plots_visible=False,
+    )
+    scored = {row["fold_id"]: row for row in result.predictions.filter_predictions() if row["partition"] == "val"}
+
+    def block(row: dict) -> dict:
+        return {
+            "sample_ids": [ids[int(index)] for index in row["sample_indices"]],
+            "values": np.ravel(row["y_pred"]).tolist(),
+        }
+
+    fit = {
+        "folds": [{"fold_id": fold["fold_id"], **block(scored[str(index)])} for index, fold in enumerate(folds)],
+        "average": block(scored["avg"]),
+        "rmse": float(scored["avg"]["val_score"]),
+    }
+    replay = None
+    if "predict" in plan["operations"]:
+        query = json.loads(Path(plan["query"]).read_text())
+        archive = work / f"{HOST}.n4a"
+        result.export(str(archive))
+        predicted = nirs4all.predict(str(archive), np.asarray(query["x"], dtype=float), verbose=0)
+        replay = {"sample_ids": query["sample_ids"], "values": np.ravel(predicted.y_pred).tolist()}
+    return {"status": "ok", "message": "", "fit": fit, "replay": replay}
+
+
+def observe(plan: dict, work: Path) -> dict:
+    route = plan["route"]
+    if route == "fold-cv":
+        return fold_cv(plan, work)
+    data_text = Path(plan["data"]).read_text()
+    operands = json.loads(Path(plan["operands"]).read_text()) if plan.get("operands") else None
+    observation = {"status": "ok", "message": "", "fit": None, "replay": None}
+    query = json.loads(Path(plan["query"]).read_text()) if plan.get("query") else None
+    if route == "portable":
+        recipe = plan.get("recipe_file")
+        if recipe is None:
+            recipe = work / "recipe.json"
+            recipe.write_text(json.dumps(plan["recipe"]))
+        observation["fit"] = nirs4all_core.run_portable_pipeline(Path(recipe), json.loads(data_text))
+        return observation
+    if route == "native-conformal":
+        options = plan["recipe"]
+        workflow = nirs4all_core.run(
+            json.loads(data_text),
+            components=tuple(options["components"]),
+            preprocessing=options["preprocessing"],
+            archive=work / f"{HOST}.n4a",
+        )
+        model = nirs4all_core.calibrate(
+            workflow,
+            json.loads(Path(plan["calibration"]).read_text()),
+            coverages=tuple(options["coverages"]),
+            small_sample_policy=options["small_sample_policy"],
+            archive=work / f"{HOST}.calibrated.n4a",
+        )
+        fit = {"calibration": model.calibration}
+        if "predict" in plan["operations"]:
+            model = nirs4all_core.load_calibrated(work / f"{HOST}.calibrated.n4a")
+            fit["prediction"] = model.predict(query["x"], sample_ids=query["sample_ids"])
+        if "metrics" in plan["operations"]:
+            ids = query["sample_ids"]
+            fit["metrics"] = nirs4all_core.conformal_metrics(model, fit["prediction"], query["y"], sample_ids=ids)
+            try:
+                nirs4all_core.conformal_metrics(model, fit["prediction"], query["y"], sample_ids=ids[::-1])
+                fit["reversed_truth_refusal"] = "accepted"
+            except Exception as error:  # The expected refusal is part of the observation.
+                fit["reversed_truth_refusal"] = str(error)
+        observation["fit"] = fit
+        return observation
+    if route == "native-tune":
+        options = plan["recipe"]
+        result = nirs4all_core.tune(json.loads(data_text), **options, archive=work / f"{HOST}.n4a")
+        observation["fit"] = result.outcome
+        if "predict" in plan["operations"]:
+            observation["replay"] = result.predict(query["x"], sample_ids=query["sample_ids"])
+        return observation
+    if route == "native-multimodal":
+        options = plan["recipe"]
+        model = nirs4all_core.run_multimodal(json.loads(data_text), options["pipeline"], options["source_policies"])
+        observation["fit"] = model.to_dict()
+        if "export" in plan["operations"]:
+            model = nirs4all_core.NativeMultimodal.load(model.export(work / f"{HOST}.model.json"))
+        if "retrain" in plan["operations"]:
+            observation["retrain"] = model.retrain(json.loads(Path(plan["retrain_data"]).read_text())).to_dict()
+        if "predict" in plan["operations"]:
+            observation["replay"] = model.predict(json.loads(Path(plan["query_record"]).read_text()))
+        return observation
+    if route == "native":
+        model = nirs4all_core.run_pipeline(data_text, plan["recipe"], operands=operands)
+    elif route == "native-stack":
+        model = nirs4all_core.run_pipeline(data_text, stack=plan["recipe"])
+    else:
+        raise ValueError(f"unknown route {route}")
+    observation["fit"] = model.outcome
+    if "export" in plan["operations"]:
+        archive = work / f"{HOST}.model.json"
+        model.export(archive)
+        model = nirs4all_core.NativePipeline.load(archive)
+    if "retrain" in plan["operations"]:
+        retrain_data = json.loads(Path(plan["retrain_data"]).read_text())
+        options = {"operands": operands} if operands is not None else {}
+        observation["retrain"] = model.retrain(retrain_data, **options).outcome
+    if "predict" in plan["operations"]:
+        observation["replay"] = model.predict(query["x"], sample_ids=query["sample_ids"])
+    return observation
+
+
+def main() -> int:
+    output = Path(sys.argv[1]).resolve()
+    for path in sorted(output.glob("*/plan.json")):
+        plan, work = json.loads(path.read_text()), path.parent
+        try:
+            observation = observe(plan, work)
+        except Exception as error:  # A public API refusal is an observation.
+            observation = {"status": "refused", "message": str(error), "fit": None, "replay": None}
+        observation = {
+            "schema": "nirs4all.test-observation.v0",
+            "scenario": plan["id"],
+            "host": HOST,
+            "versions": {"nirs4all": nirs4all.__version__, "nirs4all_core": nirs4all_core.__version__},
+            **observation,
+        }
+        (work / f"{HOST}.observation.json").write_text(json.dumps(observation))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

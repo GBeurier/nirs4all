@@ -1,0 +1,71 @@
+# The shared scenarios of nirs4all-core/conformance on this SDK, and the check
+# that tests/batteries/pack is still a byte copy of the Core node pack.
+name: Shared conformance
+'on':
+  pull_request:
+    paths:
+    - nirs4all/pipeline/dagml/**
+    - nirs4all/api/run.py
+    - nirs4all/api/predict.py
+    - tests/conformance/**
+    - tests/batteries/**
+    - .github/workflows/conformance.yml
+  workflow_dispatch:
+    inputs:
+      core_ref:
+        description: nirs4all-core commit, branch or tag that holds the scenarios
+        required: false
+        default: main
+permissions:
+  contents: read
+jobs:
+  scenarios:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      CUDA_VISIBLE_DEVICES: ''
+      OMP_NUM_THREADS: '1'
+      OPENBLAS_NUM_THREADS: '1'
+      NIRS4ALL_CONFORMANCE: ${{ github.workspace }}/nirs4all-core/conformance
+    steps:
+    - uses: actions/checkout@v6
+    - uses: actions/checkout@v6
+      with:
+        repository: GBeurier/nirs4all-core
+        ref: ${{ inputs.core_ref || 'main' }}
+        path: nirs4all-core
+        persist-credentials: false
+    - name: Require the scenario pack
+      run: test -f "$NIRS4ALL_CONFORMANCE/run_host.sh"
+    - uses: actions/setup-python@v7
+      with:
+        python-version: '3.11'
+        cache: pip
+    - uses: dtolnay/rust-toolchain@stable
+    - name: Install the SDK from this checkout
+      run: |
+        python -m pip install --upgrade pip setuptools wheel
+        python -m pip install . pytest pytest-timeout
+    - name: Install the native commands of the installed Core and DAG-ML
+      run: |
+        core="$(python -c 'from importlib.metadata import version; print(version("nirs4all-core"))')"
+        dag="$(python -c 'from importlib.metadata import version; print(version("dag-ml"))')"
+        cargo install nirs4all --version "=$core" --locked --debug --bin nirs4all-core-archive --root "$RUNNER_TEMP/native"
+        cargo install dag-ml-cli --version "=$dag" --locked --debug --root "$RUNNER_TEMP/native"
+        library="$(python -I -c 'from pathlib import Path; import n4m; print(Path(n4m.__file__).parent / "lib/libn4m.so")')"
+        {
+          echo "NIRS4ALL_CORE_CLI=$RUNNER_TEMP/native/bin/nirs4all-core-archive"
+          echo "NIRS4ALL_DAGML_CLI=$RUNNER_TEMP/native/bin/dag-ml-cli"
+          echo "N4A_DAGML_CLI=$RUNNER_TEMP/native/bin/dag-ml-cli"
+          echo "N4M_LIBRARY_PATH=$library"
+        } >> "$GITHUB_ENV"
+    - name: Run the shared scenarios
+      run: PYTHON=python tests/conformance/run.sh "$RUNNER_TEMP/conformance"
+    - name: Compare the node pack with the Core pack
+      run: python -m pytest -q -rs tests/batteries/test_pack_copy.py
+    - uses: actions/upload-artifact@v7
+      if: always()
+      with:
+        name: conformance-python
+        path: ${{ runner.temp }}/conformance/**/*.json
+        if-no-files-found: warn
