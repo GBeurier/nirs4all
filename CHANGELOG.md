@@ -50,6 +50,11 @@
   `predict_multimodal_archive` in Python or `predictMultimodalArchive` in
   JavaScript for these archives. To share a model with MATLAB/Octave, export
   a `MultimodalPredictor` file, which Python, JavaScript and Octave load.
+- A native recipe can name a paired reference source with
+  `fit_inputs: {"target_source": 1}`, the position of the second source of the
+  dataset. Instrument-transfer steps then read their reference spectra from the
+  dataset, so `n4a-produce` and `n4a-retrain` accept them. The source is read by
+  the fit only: predict with the feature source alone.
 - `predictCalibrated` returns its rows in the order of the query in
   JavaScript, as the native hosts do, with the same fields:
   `point_prediction`, `dimensions`, `target_names` and `guarantee`. The

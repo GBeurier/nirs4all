@@ -756,9 +756,16 @@ pub(crate) fn prepare_action(
     };
     let value = decode_record(bytes, request.memory_budget)?;
     let normalized = normalized_record(&value)?;
+    // The stored training record keeps the source that the fit read as its
+    // reference. New rows come without it.
+    let reference = input_id.is_some()
+        && recipe
+            .target_source()
+            .map_err(NativeActionError::Record)?
+            .is_some();
     if normalized["dataset"]["sources"]
         .as_array()
-        .is_none_or(|sources| sources.len() != 1)
+        .is_none_or(|sources| sources.len() != 1 + usize::from(reference))
     {
         return Err(unsupported("single source IO record required"));
     }
@@ -806,13 +813,11 @@ pub(crate) fn prepare_action(
             None
         };
         let anchor_package = other_package.as_ref().unwrap_or(&dataset);
-        let anchor_provider = DatasetPackageMethodsProvider::for_product_pipeline(
+        let anchor_provider = DatasetPackageMethodsProvider::for_recipe(
             anchor_package,
+            anchor,
             request.source_id,
-            recipe
-                .steps
-                .last()
-                .is_some_and(|step| step.role == "classifier"),
+            &recipe,
         )
         .map_err(NativeActionError::Record)?;
         let anchor_identity = dag_ml_core::TrainingDataIdentity::from_binding_envelope(
@@ -1614,6 +1619,7 @@ fn training_input_sample_ids(
 
 /// IO identities and declared folds of the selected training source, read
 /// through the exact provider that serves training. No buffer is carried.
+#[cfg(test)]
 pub(crate) fn native_linear_facts(
     dataset: &DatasetPackage,
     source_id: &str,
@@ -1702,20 +1708,34 @@ pub(crate) fn provider_linear_facts(
 /// projection. This separate path never changes the legacy transport request.
 /// The returned package is the same package whose provider attests training.
 ///
-/// `assemble` builds the request from the package; hosts differ only in where
-/// their controller manifests come from.
+/// `assemble` builds the request from the package and its provider; hosts differ
+/// only in where their controller manifests come from. The same provider then
+/// serves the training.
 pub(crate) fn canonical_export_training_request(
     dataset_record: &Value,
     source_id: &str,
     recipe: &NativePipelineRecipe,
-    assemble: impl FnOnce(&DatasetPackage) -> Result<TrainingRequest, String>,
-) -> Result<(DatasetPackage, TrainingRequest), String> {
+    assemble: impl FnOnce(
+        &DatasetPackage,
+        &DatasetPackageMethodsProvider,
+    ) -> Result<TrainingRequest, String>,
+) -> Result<
+    (
+        DatasetPackage,
+        DatasetPackageMethodsProvider,
+        TrainingRequest,
+    ),
+    String,
+> {
     let normalized = io::normalize_dataset(dataset_record)?;
-    if normalized["dataset"]["sources"]
+    let sources = normalized["dataset"]["sources"]
         .as_array()
-        .is_none_or(|sources| sources.len() != 1)
-    {
-        return Err("canonical pipeline producer requires exactly one IO source".into());
+        .map_or(0, Vec::len);
+    if sources != 1 && recipe.target_source()?.is_none() {
+        return Err(
+            "canonical pipeline producer requires exactly one IO source, or two with fit_inputs.target_source"
+                .into(),
+        );
     }
     let (dataset, _) = io::masked_matrix_dataset_package(dataset_record, source_id)?;
     // Only IO's canonical producer supplies this audit. Do not accept a
@@ -1733,15 +1753,9 @@ pub(crate) fn canonical_export_training_request(
     if audits.next().is_some() {
         return Err("canonical IO producer returned ambiguous source audits".into());
     }
-    let mut request = assemble(&dataset)?;
-    let provider = DatasetPackageMethodsProvider::for_product_pipeline(
-        &dataset,
-        source_id,
-        recipe
-            .steps
-            .last()
-            .is_some_and(|step| step.role == "classifier"),
-    )?;
+    let provider =
+        DatasetPackageMethodsProvider::for_recipe(&dataset, dataset_record, source_id, recipe)?;
+    let mut request = assemble(&dataset, &provider)?;
     let [identity] = request.data_identities.as_slice() else {
         return Err("canonical pipeline producer requires one training data identity".into());
     };
@@ -1791,7 +1805,7 @@ pub(crate) fn canonical_export_training_request(
     // Both audits must precede training and every owner-derived fingerprint.
     request.request_fingerprint = request.compute_fingerprint().map_err(|e| e.to_string())?;
     request.validate().map_err(|e| e.to_string())?;
-    Ok((dataset, request))
+    Ok((dataset, provider, request))
 }
 
 /// Serialize the closed native-produced model view. Every field comes from the
@@ -2267,16 +2281,14 @@ fn plan_portable_training(
     let manifests: Vec<ControllerManifest> =
         serde_json::from_value(decode_record(host.controllers_json.as_bytes(), budget)?)
             .map_err(FacetRefusal::from)?;
-    let (dataset, request) =
-        canonical_export_training_request(&value, source_id, recipe, |dataset| {
+    let (dataset, provider, request) =
+        canonical_export_training_request(&value, source_id, recipe, |dataset, provider| {
             crate::methods_contracts::native_pipeline_training_request(
-                &native_linear_facts(dataset, source_id, recipe)?,
+                &provider_linear_facts(dataset, provider)?,
                 recipe,
                 &manifests,
             )
         })
-        .map_err(producer)?;
-    let provider = DatasetPackageMethodsProvider::for_product_pipeline(&dataset, source_id, false)
         .map_err(producer)?;
     provider.require_complete_targets().map_err(producer)?;
     let sample_ids = training_input_sample_ids(&dataset, provider.relations())

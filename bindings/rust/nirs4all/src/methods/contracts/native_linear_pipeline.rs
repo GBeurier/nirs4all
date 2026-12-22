@@ -115,22 +115,9 @@ impl NativePipelineRecipe {
         Ok(())
     }
 
-    /// Refuse host operands that no step or candidate reads: a fit that drops
-    /// the caller's weights or groups looks like one that used them.
-    pub(crate) fn refuse_unused_operands(
-        &self,
-        supplied: &super::MethodsDatasetOperands,
-    ) -> Result<(), String> {
-        use super::{AxisRef, Columns, FitDeclarations, RowOperand};
-        fn column<T>(operand: &Option<RowOperand<T>>) -> Option<&str> {
-            match operand {
-                Some(RowOperand::Metadata(name)) => Some(name),
-                _ => None,
-            }
-        }
-        let mut used = BTreeSet::new();
-        for fit_inputs in self
-            .steps
+    /// The `fit_inputs` of every step and candidate.
+    fn fit_input_maps(&self) -> impl Iterator<Item = Value> + '_ {
+        self.steps
             .iter()
             .filter(|step| !step.fit_inputs.is_empty())
             .map(|step| json!(step.fit_inputs))
@@ -145,7 +132,43 @@ impl NativePipelineRecipe {
                             .cloned()
                     }),
             )
-        {
+    }
+
+    /// The source that the steps fit against, by its position in the record.
+    /// One pipeline reads one reference.
+    pub(crate) fn target_source(&self) -> Result<Option<usize>, String> {
+        let mut declared = BTreeSet::new();
+        for fit_inputs in self.fit_input_maps() {
+            if let Some(source) = fit_inputs.get("target_source") {
+                declared.insert(
+                    source
+                        .as_u64()
+                        .filter(|source| *source < 2)
+                        .ok_or("target_source must be 0 or 1")? as usize,
+                );
+            }
+        }
+        if declared.len() > 1 {
+            return Err("every step of a pipeline must name the same target_source".into());
+        }
+        Ok(declared.pop_first())
+    }
+
+    /// Refuse host operands that no step or candidate reads: a fit that drops
+    /// the caller's weights or groups looks like one that used them.
+    pub(crate) fn refuse_unused_operands(
+        &self,
+        supplied: &super::MethodsDatasetOperands,
+    ) -> Result<(), String> {
+        use super::{AxisRef, Columns, FitDeclarations, RowOperand};
+        fn column<T>(operand: &Option<RowOperand<T>>) -> Option<&str> {
+            match operand {
+                Some(RowOperand::Metadata(name)) => Some(name),
+                _ => None,
+            }
+        }
+        let mut used = BTreeSet::new();
+        for fit_inputs in self.fit_input_maps() {
             let read: FitDeclarations =
                 serde_json::from_value(fit_inputs).map_err(|e| e.to_string())?;
             for name in [
@@ -273,6 +296,7 @@ impl NativePipelineRecipe {
                         "target_domain" => carrier
                             .get(key)
                             .or_else(|| carrier.get("X_target"))
+                            .or_else(|| carrier.get("target_source"))
                             .is_some(),
                         _ => carrier.get(key).is_some(),
                     };

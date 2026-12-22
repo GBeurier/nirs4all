@@ -25,9 +25,10 @@ pub use crate::native_pipeline_contract::{
 };
 
 use crate::io_training::{DatasetPackage, DatasetPackageMethodsProvider};
+use crate::n4a_owner_portable::io_package_provider::bind_reference_source;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::n4a_owner_portable::{
-    canonical_export_training_request, check_training_retention, native_linear_facts,
+    canonical_export_training_request, check_training_retention, provider_linear_facts,
 };
 
 /// Execute a ranked selection pipeline from its JSON recipe, using the
@@ -148,18 +149,28 @@ pub fn native_pipeline_training_request(
     recipe: &NativePipelineRecipe,
     library: &Path,
 ) -> Result<TrainingRequest, String> {
-    let facts = native_linear_facts(dataset, source_id, recipe)?;
+    let provider = DatasetPackageMethodsProvider::for_product_pipeline(
+        dataset,
+        source_id,
+        recipe.steps.last().is_some_and(|s| s.role == "classifier"),
+    )?;
+    provider_training_request(dataset, &provider, recipe, library)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn provider_training_request(
+    dataset: &DatasetPackage,
+    provider: &DatasetPackageMethodsProvider,
+    recipe: &NativePipelineRecipe,
+    library: &Path,
+) -> Result<TrainingRequest, String> {
+    let facts = provider_linear_facts(dataset, provider)?;
     let mut recipe = recipe.clone();
     let manifests = native_controller_manifests(library, &mut recipe, &facts.target_names)?;
     let recipe = &recipe;
     let mut request = crate::methods_contracts::lower_native_pipeline(&facts, recipe, &manifests)?;
     if recipe.splitter().is_some() {
-        let provider = DatasetPackageMethodsProvider::for_product_pipeline(
-            dataset,
-            source_id,
-            recipe.steps.last().is_some_and(|s| s.role == "classifier"),
-        )?;
-        prepare_operation(&mut request, &provider, recipe, library, None)?;
+        prepare_operation(&mut request, provider, recipe, library, None)?;
     }
     crate::methods_contracts::validate_model_request(request, recipe)
 }
@@ -174,9 +185,13 @@ pub fn native_pipeline_export_training_request(
     recipe: &NativePipelineRecipe,
     library: &Path,
 ) -> Result<(DatasetPackage, TrainingRequest), String> {
-    canonical_export_training_request(dataset_record, source_id, recipe, |dataset| {
-        native_pipeline_training_request(dataset, source_id, recipe, library)
-    })
+    let (dataset, _, request) = canonical_export_training_request(
+        dataset_record,
+        source_id,
+        recipe,
+        |dataset, provider| provider_training_request(dataset, provider, recipe, library),
+    )?;
+    Ok((dataset, request))
 }
 
 /// Train through the existing DAG/Methods execution and build its complete
@@ -190,12 +205,15 @@ pub fn train_native_pipeline_for_export(
     library: &Path,
     run_id: &str,
 ) -> Result<NativePipelineTrainingExport, NativePipelineProducerError> {
-    let (dataset, request) =
-        native_pipeline_export_training_request(dataset_record, source_id, recipe, library)
-            .map_err(NativePipelineProducerError::Training)?;
-    let (training, package) =
-        execute_pipeline_training(&dataset, source_id, recipe, library, run_id, &request)
-            .map_err(NativePipelineProducerError::Training)?;
+    let (dataset, provider, request) = canonical_export_training_request(
+        dataset_record,
+        source_id,
+        recipe,
+        |dataset, provider| provider_training_request(dataset, provider, recipe, library),
+    )
+    .map_err(NativePipelineProducerError::Training)?;
+    let (training, package) = execute_provider_training(&provider, library, run_id, &request)
+        .map_err(NativePipelineProducerError::Training)?;
     check_training_retention(&request, &training, &package)?;
     let facets = build_training_artifact_facets(&training, &package)
         .map_err(NativePipelineProducerError::Owner)?;
@@ -206,26 +224,6 @@ pub fn train_native_pipeline_for_export(
         package,
         facets,
     })
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-fn execute_pipeline_training(
-    dataset: &DatasetPackage,
-    source_id: &str,
-    recipe: &NativePipelineRecipe,
-    library: &Path,
-    run_id: &str,
-    request: &TrainingRequest,
-) -> Result<(TrainingOutcome, PortablePredictorPackage), String> {
-    let provider = DatasetPackageMethodsProvider::for_product_pipeline(
-        dataset,
-        source_id,
-        recipe
-            .steps
-            .last()
-            .is_some_and(|step| step.role == "classifier"),
-    )?;
-    execute_provider_training(&provider, library, run_id, request)
 }
 
 fn execute_provider_training(
@@ -322,6 +320,13 @@ fn execute_native(
     if let Some(supplied) = &supplied {
         recipe.refuse_unused_operands(supplied)?;
     }
+    let supplied = bind_reference_source(
+        &dataset,
+        &record["dataset"],
+        source_id,
+        &recipe,
+        supplied,
+    )?;
     let provider = DatasetPackageMethodsProvider::for_operation(
         &dataset,
         source_id,

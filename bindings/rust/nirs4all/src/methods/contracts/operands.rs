@@ -222,6 +222,9 @@ pub struct FitDeclarations {
     pub axis: Option<AxisRef>,
     #[serde(alias = "X_target")]
     pub target_domain: Option<String>,
+    /// Position of the record's other source, measured on the same samples.
+    /// It is a fit input: neither the model nor a new prediction receives it.
+    pub target_source: Option<usize>,
     pub fold_ids: Option<RowOperand<i64>>,
     pub external_parameter: Option<RowOperand<f64>>,
     pub draws: Option<Vec<RecordedDraws>>,
@@ -243,7 +246,7 @@ impl FitDeclarations {
             .filter(|o| !o.is_empty())
             .ok_or_else(|| invalid("nonempty object required".into()))?;
         for (key, value) in map {
-            let name = if key == "X_target" {
+            let name = if key == "X_target" || key == "target_source" {
                 "target_domain"
             } else {
                 key
@@ -254,6 +257,20 @@ impl FitDeclarations {
                 )));
             }
         }
-        Self::deserialize(value).map_err(|e| invalid(e.to_string()))
+        let mut declared = Self::deserialize(value).map_err(|e| invalid(e.to_string()))?;
+        if let Some(source) = declared.target_source {
+            if declared.target_domain.is_some() {
+                return Err(invalid(
+                    "declare either target_domain or target_source".into(),
+                ));
+            }
+            declared.target_domain = Some(Self::source_domain(source));
+        }
+        Ok(declared)
+    }
+
+    /// Name of the paired domain that holds one source of the record.
+    pub(crate) fn source_domain(source: usize) -> String {
+        format!("source:{source}")
     }
 }

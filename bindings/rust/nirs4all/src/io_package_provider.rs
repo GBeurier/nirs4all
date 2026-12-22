@@ -6,7 +6,9 @@
 //! `n4a_owner_portable`, into `wasm-native`; each crate uses a subset of it.
 #![allow(dead_code)]
 
-use crate::methods_contracts::{FeatureAxis, MethodsDatasetOperands};
+use crate::methods_contracts::{
+    Domain, DomainMode, FeatureAxis, FitDeclarations, MethodsDatasetOperands, NativePipelineRecipe,
+};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};
 
@@ -23,7 +25,7 @@ use dag_ml_data_crate::{
     SourceId as IoSourceId,
 };
 use dag_ml_data_provider_crate::DagMlDataProvider;
-use nirs4all_io_dagml::{DatasetPackage, PackageProvider};
+use nirs4all_io_dagml::{methods_pls_predict_cohort, DatasetPackage, PackageProvider};
 
 #[derive(Clone, Debug, PartialEq)]
 struct ViewSlot {
@@ -47,6 +49,89 @@ struct ProviderHandles {
 pub(crate) struct ProviderTrainingMatrices {
     pub(crate) x: NumericMatrix,
     pub(crate) y: NumericMatrix,
+}
+
+fn feature_matrix<'a>(
+    package: &'a DatasetPackage,
+    source_id: &str,
+) -> Option<&'a nirs4all_io_core::materialize::FeatureMatrix> {
+    package
+        .partitions
+        .get("train")
+        .or_else(|| package.partitions.values().next())?
+        .payloads
+        .iter()
+        .find_map(|(_, payload)| match payload {
+            nirs4all_io_core::materialize::PayloadBlock::FeatureMatrix(matrix)
+                if matrix.source_id == source_id =>
+            {
+                Some(matrix)
+            }
+            _ => None,
+        })
+}
+
+/// Add the source named by `fit_inputs.target_source` to the operands, as the
+/// training rows of a paired domain. The rows are joined by sample ID. Other
+/// recipes keep `operands` unchanged.
+pub(crate) fn bind_reference_source(
+    package: &DatasetPackage,
+    record: &serde_json::Value,
+    source_id: &str,
+    recipe: &NativePipelineRecipe,
+    operands: Option<MethodsDatasetOperands>,
+) -> Result<Option<MethodsDatasetOperands>, String> {
+    let Some(position) = recipe.target_source()? else {
+        return Ok(operands);
+    };
+    let names = record["dataset"]["sources"]
+        .as_array()
+        .map(|sources| sources.iter().map(|s| s["name"].as_str()).collect::<Vec<_>>())
+        .unwrap_or_default();
+    let [Some(first), Some(second)] = names.as_slice() else {
+        return Err("target_source requires a dataset with exactly two sources".into());
+    };
+    let reference = [*first, *second][position];
+    if reference == source_id {
+        return Err(format!(
+            "target_source {position} is `{source_id}`, the source of the features"
+        ));
+    }
+    let (other, _) =
+        nirs4all_io_core::public_dataset::masked_matrix_dataset_package(record, reference)?;
+    let rows = methods_pls_predict_cohort(&other.to_assembled(), "train", reference)
+        .map_err(|error| error.to_string())?;
+    let headers = |package, source| {
+        feature_matrix(package, source)
+            .map(|matrix| matrix.headers.clone())
+            .ok_or("the paired source has no feature names")
+    };
+    let (features, own) = (headers(package, source_id)?, headers(&other, reference)?);
+    // Instruments with as many channels are compared channel by channel, whatever
+    // the two name them. Equal names in another order are matched by name.
+    let same_names = features.iter().collect::<BTreeSet<_>>() == own.iter().collect();
+    let feature_ids = if own.len() == features.len() && !same_names {
+        features
+    } else {
+        own
+    };
+    let domain = Domain {
+        mode: DomainMode::Paired,
+        feature_ids,
+        rows: rows
+            .sample_ids
+            .iter()
+            .cloned()
+            .zip(rows.values.chunks(rows.cols).map(<[f64]>::to_vec))
+            .collect(),
+        origins: BTreeMap::new(),
+    };
+    let mut operands = operands.unwrap_or_default();
+    let name = FitDeclarations::source_domain(position);
+    if operands.domains.insert(name.clone(), domain).is_some() {
+        return Err(format!("domain `{name}` is reserved for target_source"));
+    }
+    Ok(Some(operands))
 }
 
 /// Runtime adapter over one exact numeric source selected from an IO package.
@@ -108,6 +193,22 @@ impl DatasetPackageMethodsProvider {
         Self::from_package(package, source_id, classification, true, None)
     }
 
+    /// Training rows of `recipe`, with the reference source that its steps
+    /// fit against. `record` is the IO record that `package` was made from.
+    pub(crate) fn for_recipe(
+        package: &DatasetPackage,
+        record: &serde_json::Value,
+        source_id: &str,
+        recipe: &NativePipelineRecipe,
+    ) -> Result<Self, String> {
+        let classification = recipe
+            .steps
+            .last()
+            .is_some_and(|step| step.role == "classifier");
+        let operands = bind_reference_source(package, record, source_id, recipe, None)?;
+        Self::from_package(package, source_id, classification, true, operands)
+    }
+
     pub(crate) fn from_package(
         package: &DatasetPackage,
         source_id: &str,
@@ -166,20 +267,7 @@ impl DatasetPackageMethodsProvider {
             content = Some(format!("{:x}", Sha256::digest(identity)));
         }
         let mut operands = supplied.unwrap_or_default();
-        let partition = package
-            .partitions
-            .get("train")
-            .or_else(|| package.partitions.values().next());
-        if let Some(source) = partition.and_then(|part| {
-            part.payloads.iter().find_map(|(_, payload)| match payload {
-                nirs4all_io_core::materialize::PayloadBlock::FeatureMatrix(m)
-                    if m.source_id == source_id =>
-                {
-                    Some(m)
-                }
-                _ => None,
-            })
-        }) {
+        if let Some(source) = feature_matrix(package, source_id) {
             if !operands.feature_ids.is_empty() && operands.feature_ids != source.headers {
                 return Err("provider feature IDs disagree with IO".into());
             }
