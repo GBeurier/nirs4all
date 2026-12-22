@@ -160,3 +160,98 @@ def test_native_multioutput_regression_preserves_axes_and_macro_rmse(tmp_path, m
         assert list(replay.sample_ids) == sample_ids
         np.testing.assert_allclose(replay.y_pred, expected, rtol=0, atol=1e-6)
     np.testing.assert_allclose(exported.y_pred, direct.y_pred, atol=1e-6)
+
+
+@pytest.mark.parametrize("estimator_class", [ClassifierChain, MultiOutputClassifier])
+@pytest.mark.parametrize("with_test", [False, True])
+def test_native_multioutput_classification_retains_target_axes_and_pooled_score(
+    tmp_path, monkeypatch, estimator_class, with_test,
+):
+    """Require ordered hard labels and pooled scores for the original classifier recipes."""
+    import nirs4all
+    from nirs4all.pipeline.storage import WorkspaceStore
+
+    x = np.random.default_rng(719).normal(size=(64, 6)).astype("float32")
+    y = np.column_stack([x[:, 0] > 0, x[:, 1] > 0]).astype(int)
+    train = 48 if with_test else len(x)
+    data = {"train_x": x[:train], "train_y": y[:train], "test_x": x[train:], "test_y": y[train:]} if with_test else (x, y)
+    workspace = tmp_path / "workspace"
+    archive = tmp_path / "classifier.n4a"
+    with nirs4all.run(
+        [KFold(2), estimator_class(LogisticRegression())], data, engine="dag-ml",
+        workspace_path=workspace, save_artifacts=True, save_charts=False, verbose=0,
+    ) as result:
+        result.export(archive)
+        chain_id = result.best["chain_id"]
+
+    folds = tuple(KFold(2).split(x[:train]))
+    estimators = [estimator_class(LogisticRegression()).fit(x[fit], y[fit]) for fit, _ in folds]
+    fitted = estimator_class(LogisticRegression()).fit(x[:train], y[:train])
+    with WorkspaceStore.open_readonly(workspace) as store:
+        records = list(store.iter_prediction_records())
+        assert {record["chain_id"] for record in records} == {chain_id}
+        parts = ("train", "val", "test") if with_test else ("train", "val")
+        assert {(row["partition"], row["fold_id"]) for row in records} == (
+            {(part, fold) for part in parts for fold in ("0", "1", "avg", "w_avg")}
+            | {("train", "final")} | ({("test", "final")} if with_test else set())
+        )
+        for row in records:
+            ids = row["sample_indices"]
+            truth, actual = np.asarray(row["y_true"]), np.asarray(row["y_pred"])
+            assert actual.shape == truth.shape == (len(ids), 2)
+            np.testing.assert_array_equal(truth, y[ids])
+            assert set(np.unique(actual)) <= {0, 1}
+            assert row["metric"] == "balanced_accuracy"
+            score = balanced_accuracy_score(truth.ravel(), actual.ravel())
+            assert row[f'{row["partition"]}_score'] == pytest.approx(score)
+            if row["partition"] == "test" and row["fold_id"] in {"avg", "w_avg"}:
+                votes = np.stack([estimator.predict(x[ids]) for estimator in estimators])
+                assert np.any(votes[0] != votes[1])
+                if row["fold_id"] == "avg":
+                    # A tied hard vote selects class zero.
+                    np.testing.assert_array_equal(actual, votes.sum(axis=0) > 1)
+                else:
+                    # Weights come from validation, independently of support or test labels.
+                    scores = [
+                        balanced_accuracy_score(y[val].ravel(), estimator.predict(x[val]).ravel())
+                        for estimator, (_, val) in zip(estimators, folds, strict=True)
+                    ]
+                    assert scores == pytest.approx([0.9, 79 / 90])
+                    np.testing.assert_array_equal(actual, np.average(votes, axis=0, weights=scores) > 0.5)
+            if row["fold_id"].isdigit():
+                fold = int(row["fold_id"])
+                indices = {"train": folds[fold][0], "val": folds[fold][1], "test": np.arange(train, len(x))}
+                np.testing.assert_array_equal(np.sort(ids), indices[row["partition"]])
+                np.testing.assert_array_equal(actual, estimators[fold].predict(x[ids]))
+            elif row["fold_id"] == "final":
+                indices = np.arange(train) if row["partition"] == "train" else np.arange(train, len(x))
+                np.testing.assert_array_equal(np.sort(ids), indices)
+                np.testing.assert_array_equal(actual, fitted.predict(x[ids]))
+
+    def unexpected_fit(*args, **kwargs):
+        pytest.fail("cold multi-output replay fitted the classifier")
+
+    monkeypatch.setattr(estimator_class, "fit", unexpected_fit)
+    expected = fitted.predict(x[:8])
+    direct = nirs4all.predict(chain_id=chain_id, workspace_path=workspace, data=x[:8], trust_host_state=True)
+    workspace.rename(tmp_path / "retired-project")
+    exported = nirs4all.predict(archive, data=x[:8])
+    for replay in (direct, exported):
+        assert np.asarray(replay.y_pred).shape == (8, 2)
+        np.testing.assert_array_equal(replay.y_pred, expected)
+
+
+@pytest.mark.parametrize("invalid", ["train", "test"])
+def test_native_multioutput_refuses_recoded_or_nonbinary_columns(tmp_path, invalid):
+    """Keep the original label domain even when the unexpected value is held out."""
+    import nirs4all
+
+    x = np.random.default_rng(719).normal(size=(64, 6)).astype("float32")
+    y = np.column_stack([x[:, 0] > 0, x[:, 1] > 0]).astype(int)
+    y[0 if invalid == "train" else 60, 1] = 2
+    data = {"train_x": x[:48], "train_y": y[:48], "test_x": x[48:], "test_y": y[48:]}
+    with pytest.raises(ValueError, match="complete unencoded 0/1 indicator columns"):
+        nirs4all.run(
+            [KFold(2), MultiOutputClassifier(LogisticRegression())], data, engine="dag-ml",
+            workspace_path=tmp_path / "workspace", save_artifacts=False, save_charts=False, verbose=0,
+        )

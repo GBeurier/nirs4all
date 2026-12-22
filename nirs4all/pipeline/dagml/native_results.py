@@ -442,7 +442,10 @@ def _check_workspace_block(
     if row["task_type"] != task:
         raise ValueError("Workspace results must match the fitted task")
     if task == "classification" and row["target_width"] != 1:
-        raise ValueError("Workspace classification requires a single target")
+        from .methods_classification import POOLED_BINARY_PROFILE
+
+        if report.get("metric_profile") != POOLED_BINARY_PROFILE or "y_proba" in block:
+            raise ValueError("Workspace multi-target classification requires pooled binary decisions")
     if "y_proba" in block:
         if (task != "classification" or source.get("class_labels") != block["class_labels"]
                 or block["class_labels"] != list(range(len(block["class_labels"])))
@@ -757,6 +760,8 @@ def _classification_axes(
                 "label_type": "str" if isinstance(data[0], str) else "int64", "label_names": [str(label) for label in data],
                 "class_labels": vocabulary["class_labels"], "ensemble": rule,
             }
+        if row["target_width"] > 1:
+            axes[key].update(schema_version=3, target_names=row["target_names"])
         if held_out_label_names and report["partition"] == "test":
             axes[key].update(schema_version=2, held_out_label_names=held_out_label_names)
     return axes

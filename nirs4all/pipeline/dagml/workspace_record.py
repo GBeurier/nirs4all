@@ -144,13 +144,17 @@ def describe_run(
         raw, numeric = _observed_labels(dataset, "train")
         if raw.dtype.kind == "f":
             provenance["class_label_source_dtype"] = raw.dtype.name
-        raw = _class_names(raw)
-        vocabulary = classification_vocabulary(raw, list(range(len(raw))))
-        if not np.array_equal(encode_labels(raw, vocabulary).ravel(), numeric.ravel()):
-            raise ValueError("Training labels do not match the fixed classification vocabulary")
-        extra["class_vocabulary"] = vocabulary
-        if any(row["partition"] == "test" and row["task_type"] == "classification" for row in data._buffer):
-            extra["held_out_label_names"] = _held_out_labels(dataset, vocabulary)
+        if raw.ndim == 2 and raw.shape[1] > 1:
+            # The indicator alphabet is fixed by the recipe, independently of observed classes.
+            extra["class_vocabulary"] = {"schema_version": 1, "class_labels": [0, 1], "label_names": [0, 1]}
+        else:
+            raw = _class_names(raw)
+            vocabulary = classification_vocabulary(raw, list(range(len(raw))))
+            if not np.array_equal(encode_labels(raw, vocabulary).ravel(), numeric.ravel()):
+                raise ValueError("Training labels do not match the fixed classification vocabulary")
+            extra["class_vocabulary"] = vocabulary
+            if any(row["partition"] == "test" and row["task_type"] == "classification" for row in data._buffer):
+                extra["held_out_label_names"] = _held_out_labels(dataset, vocabulary)
     if any(report.get("grouping_key") is not None for report in (result._dagml_score_set or {}).get("reports", ())):
         from .experimental_units import unit_policy
 
