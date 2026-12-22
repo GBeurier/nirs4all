@@ -12,6 +12,7 @@ import numpy as np
 import pytest
 from n4m import roles
 from sklearn.cross_decomposition import PLSRegression
+from sklearn.ensemble import RandomForestRegressor
 from sklearn.linear_model import Ridge
 from sklearn.metrics import mean_squared_error
 from sklearn.model_selection import KFold, ShuffleSplit
@@ -272,15 +273,17 @@ def test_branch_only_archive_replays_native_selected_refit(tmp_path) -> None:
         replayed = nirs4all.predict(archive, {"X": features, "sample_ids": sample_ids}, engine="dag-ml")
     assert replayed.sample_ids == sample_ids
     np.testing.assert_allclose(np.asarray(replayed.y_pred).ravel(), np.asarray(scored[0]["y_pred"]).ravel(), atol=1e-6)
+    # Without IDs the rows are evaluated in another order, which moves the last float32 digits, as in 1.10.0.
     replayed_without_ids = nirs4all.predict(archive, features, engine="dag-ml")
-    np.testing.assert_allclose(np.asarray(replayed_without_ids.y_pred).ravel(), np.asarray(scored[0]["y_pred"]).ravel(), atol=1e-6)
+    np.testing.assert_allclose(np.asarray(replayed_without_ids.y_pred).ravel(), np.asarray(scored[0]["y_pred"]).ravel(), rtol=1e-5)
     # Rows are evaluated in the order of their IDs, as in 1.10.0. Renaming can
-    # therefore change the float32 rounding of a row, and nothing else.
+    # therefore change the float32 rounding of a row, and nothing else. The
+    # replay of 1.10.0 differs from its stored prediction by 1.52e-6 relative here.
     renamed_ids = [f"held-{i:03d}" for i in reversed(range(len(features)))]
     renamed = nirs4all.predict(archive, {"X": features, "sample_ids": renamed_ids}, engine="dag-ml")
     assert renamed.sample_ids == renamed_ids
-    np.testing.assert_allclose(renamed.y_pred, replayed.y_pred, rtol=1e-6)
-    np.testing.assert_allclose(replayed_without_ids.y_pred, replayed.y_pred, rtol=1e-6)
+    np.testing.assert_allclose(renamed.y_pred, replayed.y_pred, rtol=1e-5)
+    np.testing.assert_allclose(replayed_without_ids.y_pred, replayed.y_pred, rtol=1e-5)
 
 
 def test_stacking_meta_sibling_param_matches_explicit_estimator() -> None:
@@ -497,3 +500,31 @@ def test_named_branches_share_one_split_and_export_the_selected_checkpoint(tmp_p
     # few rows differently, and the inverse target transform scales that error.
     np.testing.assert_allclose(actual, np.ravel(final["y_pred"]), rtol=0, atol=4 * np.finfo(np.float32).eps * target.scale_[0])
     np.testing.assert_allclose(actual, expected, atol=1e-5)
+
+
+def test_named_branches_continue_the_random_numbers_of_the_branch_before(tmp_path) -> None:
+    """With ``random_state``, an unseeded model draws after the branch before it, as in SDK 1.10.0.
+
+    The reference seeds NumPy once, then fits the folds and the final model of each branch in turn.
+    A new start in each branch would give the first forest of every branch the same draws.
+    """
+    rng = np.random.default_rng(1)
+    x = rng.normal(size=(60, 5)).astype(np.float32)
+    y = (x @ [1, -1, 0.5, 0, 0] + rng.normal(size=60) * 0.3).astype(np.float32)
+    scalers = {"a": [StandardScaler()], "b": [MinMaxScaler()], "c": []}
+
+    expected = {}
+    np.random.seed(3)
+    for name, steps in scalers.items():
+        model = make_pipeline(*steps, RandomForestRegressor(5))
+        for fold, (train, validation) in enumerate(KFold(3).split(x[:45])):
+            predicted = model.fit(x[train], y[train]).predict(x[validation])
+            expected[name, str(fold), "val"] = np.sqrt(mean_squared_error(y[validation], predicted))
+        expected[name, "final", "test"] = np.sqrt(mean_squared_error(y[45:], model.fit(x[:45], y[:45]).predict(x[45:])))
+
+    branches = {name: [*steps, RandomForestRegressor(5)] for name, steps in scalers.items()}
+    data = {"train_x": x[:45], "train_y": y[:45], "test_x": x[45:], "test_y": y[45:]}
+    with nirs4all.run([KFold(3), {"branch": branches}], data, random_state=3, workspace_path=tmp_path, save_charts=False, verbose=0) as result:
+        rows = {(row["branch_name"], str(row["fold_id"]), row["partition"]): row for row in result.predictions.filter_predictions()}
+        measured = {key: rows[key][f"{key[2]}_score"] for key in expected}
+    assert measured == pytest.approx(expected, rel=1e-6)
