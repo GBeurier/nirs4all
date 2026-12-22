@@ -135,8 +135,10 @@ def run_pipeline(
     Splitters and fits see the training rows in dataset order. Rows of the
     ``test`` partition are predicted and scored by each fold model and by the
     refitted model, and never enter a fit or the selection. In a stack, only the
-    base models score them in each fold. Rows of the ``predict`` partition are
-    not used; the outcome's ``warnings`` count them.
+    base models score them in each fold. Test rows stay unused when a target has
+    no test label, or in a stack when any test label is missing. Rows of the
+    ``predict`` partition are not used either. The outcome's ``warnings`` count
+    the unused rows.
     """
     if (pipeline is None) == (stack is None):
         raise ValueError("Provide exactly one pipeline or stack recipe")

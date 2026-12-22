@@ -343,8 +343,25 @@ impl DatasetPackageMethodsProvider {
     /// Attest the declared test rows to DAG-ML, which predicts and scores them
     /// with every fold model and the refit. They never reach a fit, a fold or
     /// the selection. Without test rows the envelope is unchanged.
-    pub(crate) fn with_test_cohort(mut self) -> Result<Self, String> {
-        if self.held_out.records.is_empty() {
+    ///
+    /// DAG-ML scores what it predicts, so each target needs an observed test
+    /// label. A stack needs all of them (`complete`). Otherwise the rows stay
+    /// out of the run, as [`Self::unused_row_warnings`] reports.
+    pub(crate) fn with_test_cohort(mut self, complete: bool) -> Result<Self, String> {
+        let labels = self
+            .held_out
+            .records
+            .iter()
+            .filter_map(|record| self.target_masks.as_ref()?.get(record.sample_id.as_str()))
+            .collect::<Vec<_>>();
+        let scored = if complete {
+            labels.iter().all(|row| !row.contains(&false))
+        } else {
+            labels.is_empty()
+                || (0..self.provider.target_names().len())
+                    .all(|target| labels.iter().any(|row| row[target]))
+        };
+        if self.held_out.records.is_empty() || !scored {
             return Ok(self);
         }
         let envelope = &mut self.external_envelope;
@@ -373,13 +390,16 @@ impl DatasetPackageMethodsProvider {
         } else {
             self.held_out.records.len()
         };
-        [("test", test), ("predict", self.to_predict)]
+        // DAG-ML requires sorted warnings.
+        let mut warnings = [("test", test), ("predict", self.to_predict)]
             .into_iter()
             .filter(|(_, rows)| *rows > 0)
             .map(|(partition, rows)| {
                 format!("not predicted during training: {rows} rows of the `{partition}` partition")
             })
-            .collect()
+            .collect::<Vec<_>>();
+        warnings.sort();
+        warnings
     }
 
     pub fn external_envelope(&self) -> &ExternalDataPlanEnvelope {

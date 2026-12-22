@@ -188,7 +188,7 @@ pub fn run_stack(
         true,
         input.operands,
     )?
-    .with_test_cohort()?;
+    .with_test_cohort(true)?;
     let facts = crate::n4a_owner_portable::provider_linear_facts(&dataset, &provider)?;
     let request = input.stack.request(&facts, library)?;
     let (training, package) = execute_provider_training(&provider, library, run_id, &request)?;

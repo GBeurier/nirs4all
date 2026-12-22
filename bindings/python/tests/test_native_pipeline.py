@@ -446,6 +446,43 @@ class NativePipelineTest(unittest.TestCase):
             atol=1e-10,
         )
 
+    def test_unlabelled_test_rows_leave_the_training_unchanged(self):
+        data = fixture()
+        data["dataset"]["partitions"]["dtype"] = "<U7"
+        for row, partition in ((1, "test"), (7, "test"), (4, "predict")):
+            data["dataset"]["partitions"]["values"][row] = partition
+        base = recipe()["steps"][-1]
+        stack = {
+            "method_id": "aom_pop.linear_ridge_stack",
+            "bases": [
+                {**base, "params": {"alpha": alpha, "center_x": True, "center_y": True, "scale_x": False}}
+                for alpha in (0.1, 10.0)
+            ],
+            "inner_folds": 2,
+            "ridge_lambda": 0.25,
+        }
+        for name, options, missing in (
+            ("pipeline", {"pipeline": recipe()}, (1, 7)),
+            ("stack", {"stack": stack}, (7,)),
+        ):
+            with self.subTest(name):
+                labelled = run_pipeline(data, **options).outcome
+                partial = copy.deepcopy(data)
+                partial["dataset"]["target_mask"] = {
+                    "dtype": "bool", "shape": [12], "values": [row not in missing for row in range(12)]
+                }
+                outcome = run_pipeline(partial, **options).outcome
+                self.assertEqual(
+                    outcome["warnings"],
+                    [
+                        "not predicted during training: 1 rows of the `predict` partition",
+                        "not predicted during training: 2 rows of the `test` partition",
+                    ],
+                )
+                self.assertNotIn("test", {report["partition"] for report in outcome["score_set"]["reports"]})
+                self.assertEqual(outcome["oof_averages"], labelled["oof_averages"])
+                self.assertEqual(outcome["selected_variant_id"], labelled["selected_variant_id"])
+
     def test_an_operand_that_no_step_reads_is_refused(self):
         data = fixture()
         weights = {name: 1.0 for name in data["dataset"]["sample_ids"]}

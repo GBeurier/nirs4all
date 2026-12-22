@@ -332,7 +332,7 @@ fn execute_native(
         supplied,
     )?;
     let provider = if recipe.has_model() && record.get("prediction_names").is_none() {
-        provider.with_test_cohort()?
+        provider.with_test_cohort(false)?
     } else {
         provider
     };
