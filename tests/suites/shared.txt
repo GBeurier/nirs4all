@@ -541,6 +541,11 @@ tests/integration/parity/test_kennard_stone_order.py
 tests/integration/parity/test_legacy_branch_dsl.py::test_dagml_engine_runs_separation_branch_dsl_natively
 tests/integration/parity/test_legacy_branch_dsl.py::test_distinct_y_filter_branches_refuse_target_dependent_inference
 tests/integration/parity/test_model_checkpoint_positions.py
+tests/integration/parity/test_ported_a_nested_stacking_oracle.py
+tests/integration/parity/test_ported_a_residual_oof_oracle.py
+tests/integration/parity/test_ported_a_selected_axis_folds.py
+tests/integration/parity/test_ported_a_unranked_generator.py
+tests/integration/parity/test_ported_a_validation_target_isolation.py
 tests/integration/parity/test_residual_capacity_policy.py
 tests/integration/parity/test_residual_composition_matrix.py
 tests/integration/parity/test_residual_fit_on_all.py
