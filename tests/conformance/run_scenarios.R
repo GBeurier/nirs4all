@@ -33,6 +33,7 @@ observe <- function(plan, work) {
                                   cli = Sys.getenv("NIRS4ALL_DAGML_CLI"))
     stop("the R launcher does not read the result of a fold list yet")
   }
+  if (identical(plan$route, "host")) stop("the R SDK has no public function for this recipe")
   if (identical(plan$route, "portable")) {
     recipe <- plan$recipe_file
     if (is.null(recipe)) {
