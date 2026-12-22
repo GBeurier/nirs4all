@@ -2,6 +2,9 @@
 
 Reference scalars were measured with SDK 1.10.0 on the same fixtures, recipes
 and partitions. The exclusion interaction still compares historical row arrays.
+SDK 1.10.0 stored regression targets as float32: exact references are compared
+with a run on float32-rounded target copies, and the run on the source files
+must keep its float64 targets.
 """
 
 from __future__ import annotations
@@ -28,6 +31,7 @@ from nirs4all.pipeline.dagml.full_train import NoSplitEvaluationWarning
 from nirs4all.pipeline.dagml.run_paths import _apply_sample_augmentation
 
 from ._datasets import PARSER_FIXTURES, dataset_path
+from ._float32_targets import assert_float64_targets, float32_target_copy
 
 pytestmark = pytest.mark.parity
 
@@ -169,7 +173,8 @@ def test_public_multisource_fit_on_all_fits_each_source_and_replays(tmp_path, wi
 
 def test_public_multiblock_fit_on_all_keeps_fitted_source_chains(tmp_path) -> None:
     """An intermediate-fusion model receives each source's global-fit scaler."""
-    path = dataset_path("multi")
+    source = dataset_path("multi")
+    path = float32_target_copy(source, tmp_path)
     pipeline = [
         {"preprocessing": StandardScaler(), "fit_on_all": True},
         KFold(n_splits=2, shuffle=True, random_state=42),
@@ -186,6 +191,7 @@ def test_public_multiblock_fit_on_all_keeps_fitted_source_chains(tmp_path) -> No
     replay = nirs4all.predict(archive, dataset.x({"partition": "test"}, layout="2d"))
     replay_rmse = root_mean_squared_error(np.asarray(dataset.y({"partition": "test"})), np.asarray(replay.y_pred))
     assert replay_rmse == pytest.approx(native.best_rmse, abs=1e-8)
+    assert_float64_targets(nirs4all.run(pipeline, source, engine="dag-ml", save_artifacts=False, verbose=0), source)
 
 
 def test_public_fit_on_all_after_sample_augmentation_includes_children(tmp_path) -> None:
@@ -225,7 +231,8 @@ def test_public_fit_on_all_after_sample_augmentation_includes_children(tmp_path)
 
 def test_public_fit_on_all_after_fold_local_augmentation_refits_original_pool(tmp_path) -> None:
     """CV augmentation passes use a stable base, so refit does not inherit their children."""
-    path = str(PARSER_FIXTURES["with_metadata"])
+    source = PARSER_FIXTURES["with_metadata"]
+    path = float32_target_copy(source, tmp_path)
     balanced = {"sample_augmentation": {
         "transformers": [roles.GaussianNoise(sigma=0.01)],
         "balance": "y", "max_factor": 2.0, "random_state": 42,
@@ -247,6 +254,7 @@ def test_public_fit_on_all_after_fold_local_augmentation_refits_original_pool(tm
     replay = nirs4all.predict(archive, dataset.x({"partition": "test"}, layout="2d"))
     replay_rmse = root_mean_squared_error(np.asarray(dataset.y({"partition": "test"})), np.asarray(replay.y_pred))
     assert replay_rmse == pytest.approx(native.best_rmse, abs=1e-8)
+    assert_float64_targets(nirs4all.run(pipeline, str(source), engine="dag-ml", save_artifacts=False, verbose=0), source)
 
 
 @pytest.mark.parametrize("augmentation_count", [1, 2])
@@ -342,7 +350,8 @@ def test_public_augmentation_operator_generator_matches_legacy_and_replays(
         monkeypatch.setenv("N4A_DAGML_CLI", str(cli))
     monkeypatch.setenv("N4A_DAGML_INPROCESS", "1" if mechanism == "in_process" else "0")
 
-    path = dataset_path("regression")
+    source = dataset_path("regression")
+    path = float32_target_copy(source, tmp_path)
     pipeline = [
         {"sample_augmentation": {
             "transformers": [roles.GaussianNoise(sigma=0.01)],
@@ -384,6 +393,13 @@ def test_public_augmentation_operator_generator_matches_legacy_and_replays(
         prediction = nirs4all.predict(archive, held_out)
         replay_rmse = root_mean_squared_error(y_test, np.asarray(prediction.y_pred))
         assert replay_rmse == pytest.approx(result.best_rmse, abs=1e-9)
+    current = nirs4all.run(pipeline, source, engine="dag-ml", save_artifacts=False, verbose=0)
+    if with_splitter:
+        # Variants generated after augmentation record no per-sample target rows.
+        # Rounded targets would reproduce the float32-copy score bit for bit.
+        assert current.cv_best_score != native.cv_best_score
+    else:
+        assert_float64_targets(current, source)
 
 
 @pytest.mark.parametrize("placement", ["before", "between"])
@@ -408,7 +424,8 @@ def test_public_generator_before_augmentation_matches_legacy_and_replays(
     choice = {"_or_": [StandardNormalVariate(), StandardScaler()]}
     prefix = [choice, augmentation] if placement == "before" else [augmentation, choice, augmentation]
     pipeline = [*prefix, KFold(n_splits=3, shuffle=True, random_state=42), {"model": PLSRegression(n_components=3)}]
-    path = dataset_path("regression")
+    source = dataset_path("regression")
+    path = float32_target_copy(source, tmp_path)
     historical_best_rmse, historical_cv_best_score = {
         'before': (17.073659254477846, 21.593614812701713),
         'between': (17.08118759892793, 21.61989487676581),
@@ -430,12 +447,13 @@ def test_public_generator_before_augmentation_matches_legacy_and_replays(
         np.asarray(dataset.y({"partition": "test"})), np.asarray(prediction.y_pred),
     )
     assert replay_rmse == pytest.approx(native.best_rmse, abs=1e-9)
+    assert_float64_targets(nirs4all.run(pipeline, source, engine="dag-ml", save_artifacts=False, verbose=0), source)
 
 
 @pytest.mark.parametrize("generator_position", ["none", "before", "after"])
 @pytest.mark.parametrize("mechanism", ["in_process", "subprocess"])
 def test_public_augmented_cv_without_refit_matches_legacy(
-    monkeypatch: pytest.MonkeyPatch, generator_position: str, mechanism: str,
+    tmp_path, monkeypatch: pytest.MonkeyPatch, generator_position: str, mechanism: str,
 ) -> None:
     """Augmented CV retains every OOF choice and never fits a terminal model."""
     if mechanism == "subprocess":
@@ -456,7 +474,8 @@ def test_public_augmented_cv_without_refit_matches_legacy(
     if generator_position == "after":
         prefix.append(choice)
     pipeline = [*prefix, KFold(n_splits=3, shuffle=True, random_state=42), {"model": PLSRegression(n_components=3)}]
-    path = dataset_path("regression")
+    source = dataset_path("regression")
+    path = float32_target_copy(source, tmp_path)
     historical_cv_best_score = {
         'after': 21.598570312679257,
         'before': 21.593614812701713,
@@ -474,6 +493,13 @@ def test_public_augmented_cv_without_refit_matches_legacy(
         variants = {report["variant_id"] for report in native._dagml_score_set["reports"]
                     if report["partition"] == "validation" and report.get("variant_id")}
         assert len(variants) == 2
+    current = nirs4all.run(pipeline, source, engine="dag-ml", refit=False, save_artifacts=False, verbose=0)
+    if generator_position == "after":
+        # Variants generated after augmentation record no per-sample target rows.
+        # Rounded targets would reproduce the float32-copy score bit for bit.
+        assert current.cv_best_score != native.cv_best_score
+    else:
+        assert_float64_targets(current, source)
 
 
 @pytest.mark.parametrize("with_augmentation", [False, True])
@@ -559,7 +585,8 @@ def test_legacy_prefix_before_sample_augmentation_runs_and_replays(tmp_path, pre
 
 def test_splitter_before_sample_augmentation_matches_legacy_and_replays(tmp_path) -> None:
     """The splitter may be declared before the train-only sample augmentation."""
-    path = str(PARSER_FIXTURES["with_metadata"])
+    source = PARSER_FIXTURES["with_metadata"]
+    path = float32_target_copy(source, tmp_path)
     splitter = KFold(n_splits=2, shuffle=True, random_state=42)
     augmentation = {"sample_augmentation": {
         "transformers": [roles.GaussianNoise(sigma=0.01)],
@@ -580,6 +607,7 @@ def test_splitter_before_sample_augmentation_matches_legacy_and_replays(tmp_path
     replay = nirs4all.predict(archive, dataset.x({"partition": "test"}, layout="2d"))
     replay_rmse = root_mean_squared_error(np.asarray(dataset.y({"partition": "test"})), np.asarray(replay.y_pred))
     assert replay_rmse == pytest.approx(native.best_rmse, abs=1e-9)
+    assert_float64_targets(nirs4all.run(pipeline, str(source), engine="dag-ml", save_artifacts=False, verbose=0), source)
 
 
 @pytest.mark.parametrize("with_splitter", [False, True])
@@ -650,9 +678,10 @@ def test_multisource_balanced_augmentation_is_fold_local_and_exportable(tmp_path
 
 @pytest.mark.parametrize("exclude_first", [False, True])
 @pytest.mark.parametrize("with_splitter", [False, True])
-def test_public_exclusion_and_augmentation_compose(exclude_first: bool, with_splitter: bool) -> None:
+def test_public_exclusion_and_augmentation_compose(tmp_path, exclude_first: bool, with_splitter: bool) -> None:
     """Excluded physical rows leave the augmented fit pool without changing legacy predictions."""
-    path = dataset_path("regression")
+    source = dataset_path("regression")
+    path = float32_target_copy(source, tmp_path)
     augmentation = {"sample_augmentation": {
         "transformers": [roles.GaussianNoise(sigma=0.01)],
         "count": 1, "selection": "all", "random_state": 42,
@@ -706,6 +735,7 @@ def test_public_exclusion_and_augmentation_compose(exclude_first: bool, with_spl
                                        np.asarray(legacy_val["y_true"]).ravel())
             np.testing.assert_allclose(np.asarray(native_val["y_pred"]).ravel(),
                                        np.asarray(legacy_val["y_pred"]).ravel(), atol=1e-8)
+    assert_float64_targets(nirs4all.run(pipeline, source, engine="dag-ml", save_artifacts=False), source)
 
 
 @pytest.mark.parametrize("with_exclusion", [False, True])
@@ -725,9 +755,10 @@ def test_repetition_augmentation_keeps_groups_in_native_folds(with_exclusion: bo
     assert np.isfinite(result.cv_best_score)
 
 
-def test_repetition_exclusion_without_augmentation_matches_legacy() -> None:
+def test_repetition_exclusion_without_augmentation_matches_legacy(tmp_path) -> None:
     """Excluded repetition rows leave the grouped CV universe in both engines."""
-    configs = DatasetConfigs(str(PARSER_FIXTURES["aggregate_mean"]), repetition="sample_id")
+    source = PARSER_FIXTURES["aggregate_mean"]
+    configs = DatasetConfigs(float32_target_copy(source, tmp_path), repetition="sample_id")
     pipeline = [
         {"exclude": [roles.YOutlierFilter(method="iqr", threshold=1.0)]},
         KFold(n_splits=3, shuffle=True, random_state=42),
@@ -738,6 +769,8 @@ def test_repetition_exclusion_without_augmentation_matches_legacy() -> None:
     assert native.execution_engine == "dag-ml"
     assert native.best_rmse == pytest.approx(historical_best_rmse, abs=1e-9)
     assert native.cv_best_score == pytest.approx(historical_cv_best_score, abs=1e-9)
+    current = nirs4all.run(pipeline, DatasetConfigs(str(source), repetition="sample_id"), engine="dag-ml", save_artifacts=False, verbose=0)
+    assert_float64_targets(current, source, repetition="sample_id")
 
 
 @pytest.mark.parametrize("with_splitter", [False, True])
@@ -951,7 +984,8 @@ def test_augmentation_with_by_metadata_separation_matches_group_oracle(tmp_path,
 @pytest.mark.parametrize("transform", [StandardNormalVariate(), StandardScaler(), PCA(n_components=8)])
 def test_fold_local_augmentation_interleaved_with_transform_replays(tmp_path, transform) -> None:
     """Each fold fits its own ordered prefix and refit replay predicts from raw spectra."""
-    configs = DatasetConfigs(str(PARSER_FIXTURES["with_metadata"]))
+    source = PARSER_FIXTURES["with_metadata"]
+    configs = DatasetConfigs(float32_target_copy(source, tmp_path))
     balanced = {"sample_augmentation": {
         "transformers": [roles.GaussianNoise(sigma=0.01)],
         "balance": "y", "max_factor": 2.0, "random_state": 42,
@@ -980,6 +1014,7 @@ def test_fold_local_augmentation_interleaved_with_transform_replays(tmp_path, tr
     # balances before splitting, while DAG-ML fits balancing within each training fold.
     assert result.best_rmse == pytest.approx(historical_best_rmse, abs=1e-9)
     assert replay_rmse == pytest.approx(result.best_rmse, abs=1e-9)
+    assert_float64_targets(nirs4all.run(pipeline, str(source), engine="dag-ml", save_artifacts=False), source)
 
 
 def test_multisource_fold_local_interleaved_prefix_replays(tmp_path) -> None:
@@ -1019,7 +1054,8 @@ def test_fold_local_exclusion_uses_each_fold_and_replays(tmp_path, monkeypatch, 
         monkeypatch.setenv("N4A_DAGML_CLI", str(cli))
     monkeypatch.setenv("N4A_DAGML_INPROCESS", "0" if mechanism == "subprocess" else "1")
 
-    path = dataset_path("regression")
+    source = dataset_path("regression")
+    path = float32_target_copy(source, tmp_path)
     balanced = {"sample_augmentation": {
         "transformers": [roles.GaussianNoise(sigma=0.01)],
         "balance": "y", "max_factor": 1.2, "random_state": 42,
@@ -1048,3 +1084,4 @@ def test_fold_local_exclusion_uses_each_fold_and_replays(tmp_path, monkeypatch, 
     assert oof[0]["row_count"] == len(dataset.index_column("sample", {"partition": "train"}))
     assert result.best_rmse == pytest.approx(historical_best_rmse, abs=1e-9)
     assert replay_rmse == pytest.approx(result.best_rmse, abs=1e-9)
+    assert_float64_targets(nirs4all.run(pipeline, source, engine="dag-ml", save_artifacts=False), source)

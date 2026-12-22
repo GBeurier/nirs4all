@@ -15,8 +15,12 @@ import numpy as np
 import pytest
 from n4m import roles
 
+from nirs4all.data import DatasetConfigs
+
 from . import _conformance_helpers as H
 from . import _historical_dual as A
+from ._datasets import dataset_path
+from ._float32_targets import assert_float64_targets, float32_target_copy
 from ._oracle import observe
 from ._registry import PipelineCase, all_cases
 
@@ -197,6 +201,26 @@ LEGACY_CV_SCORE_DIVERGENCE: dict[str, _LegacyCvScoreDivergence] = {
         "reason": "both candidates used the raw scan matrix in the historical executor",
     },
 }
+
+
+# SDK 1.10.0 stored regression targets as float32. These measurements are
+# compared, at their original tolerances, with a run on float32-rounded target
+# copies; the run on the source files must keep its float64 targets exactly.
+FLOAT32_TARGET_REFERENCE_CASES: frozenset[str] = frozenset({
+    "baseline_savgol_rf_kfold",
+    "generator_cartesian_exclude",
+    "generator_cartesian_stages",
+    "generator_chain_multistep_configs",
+    "generator_combined_constraints",
+    "generator_finetune_params_optuna",
+    "generator_or_count_seed",
+    "generator_or_multistep_branch",
+    "generator_or_multistep_choices",
+    "generator_or_pick_exclude",
+    "generator_or_pick_mutex",
+    "generator_or_with_pick",
+    "multi_source_sources_concat_then_rf",
+})
 
 
 # Cases whose contract is intentionally RUN-ONLY, not legacy↔dag-ml equality.
@@ -563,6 +587,11 @@ def test_dual_engine_conformance(case: PipelineCase, tmp_path: Path) -> None:
         with pytest.raises(EXPECTED_MIGRATION_REFUSAL[case.name]):
             H.dagml_native_status(case, dataset)
         return
+    if case.name in FLOAT32_TARGET_REFERENCE_CASES:
+        source = dataset_path(case.dataset_key)
+        current, _ = H._run_dagml_leg(case, dataset)  # noqa: SLF001
+        assert_float64_targets(current, source, **case.dataset_kwargs)
+        dataset = DatasetConfigs(float32_target_copy(source, tmp_path), **case.dataset_kwargs)
     dagml, native = H._run_dagml_leg(case, dataset)  # noqa: SLF001 - also used by the independent boundary.
     if not native:
         assert case.name in EXPECTED_REFUSAL, repr(dagml)

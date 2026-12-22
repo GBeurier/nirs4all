@@ -75,9 +75,11 @@ def test_retrained_bundle_preserves_historical_test_points(tmp_path, monkeypatch
 
     from sklearn.cross_decomposition import PLSRegression
 
+    from nirs4all.data.config import DatasetConfigs
     from tests._runner_guard import forbid_pipeline_runner
 
     from ._datasets import dataset_path
+    from ._float32_targets import assert_float64_targets, float32_target_copy
 
     case = get("retrain_path_baseline")
     reference = json.loads((Path(__file__).parent / "fixtures/historical_retrain_points.json").read_text(encoding="utf-8"))
@@ -95,7 +97,9 @@ def test_retrained_bundle_preserves_historical_test_points(tmp_path, monkeypatch
     assert len(reference["points"]) == len(historical) == len(ids) == 59
     assert set(historical) == set(ids)
     old = np.asarray([historical[i] for i in ids])
-    np.testing.assert_allclose(np.sqrt(np.mean((old - y_test) ** 2)), reference["metrics"]["rmse"], rtol=0, atol=1e-12)
+    # SDK 1.10.0 scored float32-rounded targets; the retrained run below keeps float64 y_test exactly.
+    historical_y_test = DatasetConfigs(float32_target_copy(root, tmp_path), **case.dataset_kwargs).get_dataset_at(0).y(test).ravel()
+    np.testing.assert_allclose(np.sqrt(np.mean((old - historical_y_test) ** 2)), reference["metrics"]["rmse"], rtol=0, atol=1e-12)
 
     def snv(x):
         return (x - x.mean(axis=1, keepdims=True)) / x.std(axis=1, keepdims=True)
@@ -145,6 +149,7 @@ def test_retrained_bundle_preserves_historical_test_points(tmp_path, monkeypatch
         assert lineage["new_artifact_count"] == 1
         assert list(heldout["sample_indices"]) == ids
         np.testing.assert_array_equal(np.asarray(heldout["y_true"]).ravel(), y_test)
+        assert_float64_targets(retrained, root, **case.dataset_kwargs)
         actual = np.asarray(heldout["y_pred"]).ravel()
         assert actual.shape == old.shape == expected.shape
         np.testing.assert_allclose(actual, expected, rtol=0, atol=_CROSS_ENGINE_YPRED_TOL)

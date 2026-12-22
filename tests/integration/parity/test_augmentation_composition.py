@@ -22,6 +22,7 @@ from nirs4all.pipeline.dagml.full_train import NoSplitEvaluationWarning
 
 from ._dagml_cli import dagml_cli_path
 from ._datasets import dataset_path
+from ._float32_targets import assert_float64_targets, float32_target_copy
 
 pytestmark = pytest.mark.parity
 
@@ -43,7 +44,9 @@ def test_feature_branch_before_sample_augmentation_matches_legacy_and_replays(
         monkeypatch.setenv("N4A_DAGML_CLI", str(cli))
     monkeypatch.setenv("N4A_DAGML_INPROCESS", "1" if mechanism == "in_process" else "0")
 
-    path = dataset_path("regression")
+    # SDK 1.10.0 measured float32-rounded targets; the source run keeps float64.
+    source = dataset_path("regression")
+    path = float32_target_copy(source, tmp_path)
     pipeline = [
         {"branch": [[StandardNormalVariate()], [StandardScaler()]]},
         {"merge": "features"},
@@ -79,6 +82,12 @@ def test_feature_branch_before_sample_augmentation_matches_legacy_and_replays(
         assert root_mean_squared_error(y_test, np.asarray(replay.y_pred)) == pytest.approx(native.best_rmse, abs=1e-8)
     finally:
         native.close()
+    current = nirs4all.run(pipeline, source, engine="dag-ml", allow_fallback=False,
+                           workspace_path=tmp_path / "current", save_artifacts=False, save_charts=False, verbose=0)
+    try:
+        assert_float64_targets(current, source)
+    finally:
+        current.close()
 
 
 @pytest.mark.parametrize("mechanism", ["in_process", "subprocess"])

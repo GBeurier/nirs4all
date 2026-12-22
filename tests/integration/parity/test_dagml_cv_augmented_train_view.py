@@ -12,11 +12,12 @@ import nirs4all
 
 from ._dagml_cli import dagml_cli_path
 from ._datasets import dataset_path
+from ._float32_targets import assert_float64_targets, float32_target_copy
 
 
 @pytest.mark.parity
 @pytest.mark.parametrize("mechanism", ["pyo3", "cli"])
-def test_cv_train_predictions_include_only_fitted_augmentation_children(mechanism, monkeypatch, cv_training_reference):
+def test_cv_train_predictions_include_only_fitted_augmentation_children(mechanism, monkeypatch, cv_training_reference, tmp_path):
     """Train is the fitted augmented cohort; validation and train_pool remain base-grain."""
     if mechanism == "cli":
         cli = dagml_cli_path()
@@ -34,7 +35,9 @@ def test_cv_train_predictions_include_only_fitted_augmentation_children(mechanis
         KFold(n_splits=3, shuffle=True, random_state=42),
         {"model": PLSRegression(n_components=3)},
     ]
-    path = dataset_path("regression")
+    # SDK 1.10.0 measured float32-rounded targets; the source run keeps float64.
+    source = dataset_path("regression")
+    path = float32_target_copy(source, tmp_path)
     reference = cv_training_reference["augmentation"]
     native = nirs4all.run(pipeline, path, engine="dag-ml", save_artifacts=False, verbose=0)
     assert native.execution_engine == "dag-ml"
@@ -69,3 +72,4 @@ def test_cv_train_predictions_include_only_fitted_augmentation_children(mechanis
                      and str(row["fold_id"]) == str(fold_id)), None)
         if pool is not None:
             assert len(pool["y_pred"]) == base_pool_count
+    assert_float64_targets(nirs4all.run(pipeline, source, engine="dag-ml", save_artifacts=False, verbose=0), source)
