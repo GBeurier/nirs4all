@@ -20,6 +20,7 @@ from .base import (
     LoaderResult,
     apply_na_policy,
     register_loader,
+    warn_about_choice,
 )
 
 
@@ -104,9 +105,7 @@ class NumpyLoader(FileLoader):
             if array.ndim == 1:
                 array = array.reshape(-1, 1)
             elif array.ndim > 2:
-                report["warnings"].append(
-                    f"Array has {array.ndim} dimensions. Reshaping to 2D."
-                )
+                warn_about_choice(report, path, f"Array has {array.ndim} dimensions. Reshaping to 2D.")
                 array = array.reshape(array.shape[0], -1)
 
             report["initial_shape"] = array.shape
@@ -227,7 +226,8 @@ class NumpyLoader(FileLoader):
                     # Use first key
                     selected_key = available_keys[0]
                     if len(available_keys) > 1:
-                        report["warnings"].append(
+                        warn_about_choice(
+                            report, path,
                             f"Multiple arrays in .npz file. Using '{selected_key}'. "
                             f"Specify 'key' parameter to choose a specific array."
                         )

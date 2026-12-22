@@ -99,6 +99,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   rows only. A tuple that declares `val` needs an explicit `test` selector to
   retain any additional rows for testing.
 
+### Loading files
+
+- **The loader now says what it guesses.** Values and results stay the same.
+  Each case below was silent in SDK 1.10.0 and gives a warning:
+  - The first row holds only numbers and is read as column names, so the first
+    sample is lost. The shipped folders `regression`, `binary` and `multi` have
+    this form. Declare `has_header`.
+  - The files of X and Y hold the same column, for example a sample number.
+    Rows are paired by position, and the column is read as a feature and as a
+    target.
+  - Two sources hold the same sample column with different values on some rows,
+    or `repetition` or `aggregate` is declared with several sources. Sources
+    are paired by position.
+  - The file holds several arrays, variables, sheets or archive members, and
+    none is declared. The warning names the one that was read. An array with
+    more than two dimensions is also named.
+
 ### Folds, groups and tuning
 
 - **Recheck comparisons made with an unseeded shuffling splitter.** Each

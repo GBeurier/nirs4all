@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import warnings
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Optional, Union, cast
 
@@ -159,6 +160,67 @@ def _load_file_with_registry(
             # If CSV also fails, re-raise the original error
             raise e from None
 
+def _own_name(name: str, position: int) -> bool:
+    """Whether a column has a name from the file, not a number or a name that a loader made up."""
+    if name in {f"feature_{position}", f"target_{position}"}:
+        return False
+    try:
+        float(name)
+    except ValueError:
+        return True
+    return False
+
+
+def _warn_about_shared_columns(x_df: pd.DataFrame, x_path: Any, y_df: pd.DataFrame, y_path: Any) -> None:
+    """Say that rows are paired by position when both files hold the same column, such as a sample name."""
+    named = [name for position, name in enumerate(x_df.columns) if _own_name(name, position)]
+    shared = [(name, name) for name in named if name in y_df.columns]
+    # The name column can have another title in the target file: same distinct values, possibly in another order.
+    numeric = [name for name in named if pd.api.types.is_numeric_dtype(x_df[name])]
+    limits = x_df[numeric].agg(["min", "max"])
+    for column in y_df.columns:
+        values = y_df[column]
+        if column in named or not pd.api.types.is_numeric_dtype(values) or len(values) != len(x_df) or not values.is_unique:
+            continue
+        for name in numeric:
+            if tuple(limits[name]) == (values.min(), values.max()) and np.array_equal(np.sort(x_df[name]), np.sort(values)):
+                shared.append((name, column))
+    if not shared:
+        return
+    rows = x_df.index.intersection(y_df.index)
+    different = max(int((x_df.loc[rows, name].astype(str).to_numpy() != y_df.loc[rows, column].astype(str).to_numpy()).sum()) for name, column in shared)
+    columns = ", ".join(repr(name) if name == column else f"{name!r} ({column!r} in the targets)" for name, column in shared[:5])
+    warnings.warn(
+        f"{x_path if isinstance(x_path, (str, Path)) else 'X'} and {y_path if isinstance(y_path, (str, Path)) else 'Y'} both hold {columns}. "
+        f"Rows are paired by position, not by this column, and it is read as a feature and as a target. Its values differ on {different} of {len(rows)} rows. "
+        "If it names the samples, remove it from both files and put the rows in the same order, or load the folder with DatasetConfigs.from_io, which joins by name.",
+        UserWarning, stacklevel=2,
+    )
+
+
+def _warn_about_source_identities(frames: list[pd.DataFrame], paths: list[Any]) -> None:
+    """Say that sources are paired by position when a sample column that they share differs."""
+    first = frames[0]
+    for source, other in enumerate(frames[1:], start=1):
+        for position, name in enumerate(first.columns):
+            if not _own_name(name, position) or name not in other.columns:
+                continue
+            left, right = first[name].to_numpy(), other[name].to_numpy()
+            # Sample numbers are whole and mostly the same in both sources. Spectral columns are not.
+            if not (np.array_equal(left, np.round(left)) and np.array_equal(right, np.round(right))):
+                continue
+            known = set(left)
+            if len(known) < 2 or len(known & set(right)) * 2 <= len(known | set(right)):
+                continue
+            if different := int((left != right).sum()):
+                names = [str(path) if isinstance(path, (str, Path)) else f"source {index}" for index, path in ((0, paths[0]), (source, paths[source]))]
+                warnings.warn(
+                    f"{names[0]} and {names[1]} both hold {name!r}, and its values differ on {different} of {len(left)} rows. "
+                    "The sources are paired by position, not by this column. If it names the samples, put the rows of both files in the same order.",
+                    UserWarning, stacklevel=2,
+                )
+
+
 def load_XY(x_path: str, x_filter: Any, x_params: dict[str, Any], y_path: str | None, y_filter: Any, y_params: dict[str, Any], m_path: str | None = None, m_filter: Any = None, m_params: dict[str, Any] | None = None, *, row_info: dict[str, Any] | None = None) -> tuple[np.ndarray, np.ndarray, Any, list[str], list[str], str, SignalType | None]:
     """
     Load X, Y, and metadata from single paths. For multi-source, this will be called multiple times.
@@ -264,6 +326,7 @@ def load_XY(x_path: str, x_filter: Any, x_params: dict[str, Any], y_path: str | 
         except Exception as e:
             raise ValueError(f"Error loading Y data from {y_path}: {str(e)}") from e
 
+        _warn_about_shared_columns(x_df, x_path, y_df, y_path)
         if y_filter is not None:
             if not all(isinstance(i, int) for i in y_filter):
                 raise ValueError("Invalid y_filter: must be list of integers")
@@ -310,7 +373,7 @@ def load_XY(x_path: str, x_filter: Any, x_params: dict[str, Any], y_path: str | 
     x_df = x_df.loc[common_rows]
     y_df = y_df.loc[common_rows]
     if row_info is not None:
-        row_info.update(initial_rows=initial_rows, indices=common_rows)
+        row_info.update(initial_rows=initial_rows, indices=common_rows, frame=x_df)
 
     # Update x_headers after potential column removal (if Y was extracted from X)
     x_headers = x_df.columns.tolist()
@@ -645,6 +708,7 @@ def handle_data(config, t_set):
                     y_array = y_array[positions]
                 if m_data is not None:
                     m_data = m_data.iloc[positions]
+        _warn_about_source_identities([rows["frame"].loc[common_rows] for rows in source_rows], x_path)
 
         return x_arrays, y_array, m_data, headers_arrays, m_headers, header_units, signal_types
     else:

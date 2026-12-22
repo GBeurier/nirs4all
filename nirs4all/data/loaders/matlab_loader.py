@@ -20,6 +20,7 @@ from .base import (
     LoaderResult,
     apply_na_policy,
     register_loader,
+    warn_about_choice,
 )
 
 
@@ -193,7 +194,8 @@ class MatlabLoader(FileLoader):
                     selected_var = list(data_variables.keys())[0]
 
                 if len(data_variables) > 1:
-                    report["warnings"].append(
+                    warn_about_choice(
+                        report, path,
                         f"Multiple variables available. Using '{selected_var}'. "
                         f"Specify 'variable' to choose a different one."
                     )
@@ -205,9 +207,7 @@ class MatlabLoader(FileLoader):
             if array.ndim == 1:
                 array = array.reshape(-1, 1)
             elif array.ndim > 2:
-                report["warnings"].append(
-                    f"Array has {array.ndim} dimensions. Reshaping to 2D."
-                )
+                warn_about_choice(report, path, f"Array has {array.ndim} dimensions. Reshaping to 2D.")
                 array = array.reshape(array.shape[0], -1)
 
             # Handle MATLAB column-major order if needed

@@ -8,6 +8,7 @@ name resolution, loader calls, and caching to avoid reloading the same dataset.
 import copy
 import hashlib
 import json
+import warnings
 from pathlib import Path
 from typing import Any, Optional, Union
 
@@ -609,6 +610,14 @@ class DatasetConfigs:
             dataset.set_aggregate_method(aggregate_method)
         if aggregate_exclude_outliers:
             dataset.set_aggregate_exclude_outliers(True)
+
+        column = next((value for value in (repetition, aggregate) if isinstance(value, str)), None)
+        if column is not None and dataset.n_sources > 1 and "_preloaded_dataset" not in config:
+            warnings.warn(
+                f"{column!r} describes the rows of all {dataset.n_sources} sources of dataset {name!r}. The sources are paired by position: "
+                "row i must be the same scan of the same sample in each source. The loader cannot check this.",
+                UserWarning, stacklevel=2,
+            )
 
         return dataset
 

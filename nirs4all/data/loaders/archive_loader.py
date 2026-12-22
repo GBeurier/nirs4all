@@ -22,6 +22,7 @@ from .base import (
     LoaderRegistry,
     LoaderResult,
     register_loader,
+    warn_about_choice,
 )
 
 
@@ -282,7 +283,8 @@ class TarLoader(FileLoader):
             matches = [m for m in available if m.lower().endswith(ext)]
             if matches:
                 if len(matches) > 1:
-                    report["warnings"].append(
+                    warn_about_choice(
+                        report, report["file_path"],
                         f"Multiple {ext} files found. Using '{matches[0]}'. "
                         f"Specify 'member' to choose a specific file."
                     )
@@ -469,7 +471,8 @@ class EnhancedZipLoader(FileLoader):
             matches = [m for m in available if m.lower().endswith(ext)]
             if matches:
                 if len(matches) > 1:
-                    report["warnings"].append(
+                    warn_about_choice(
+                        report, report["file_path"],
                         f"Multiple {ext} files found. Using '{matches[0]}'. "
                         f"Specify 'member' to choose a specific file."
                     )

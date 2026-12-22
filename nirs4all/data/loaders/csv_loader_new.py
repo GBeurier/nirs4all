@@ -17,12 +17,15 @@ from nirs4all.core.exceptions import NAError
 from nirs4all.data.schema.config import NAFillConfig
 
 from .base import (
+    HEADER_IS_DATA,
     ArchiveHandler,
     FileLoader,
     FileLoadError,
     LoaderResult,
     apply_na_policy,
+    first_row_looks_like_data,
     register_loader,
+    warn_about_choice,
 )
 
 
@@ -393,6 +396,8 @@ class CSVLoader(FileLoader):
                     raise ValueError("Spectral headers collide after decimal-separator normalization")
                 data.columns = headers
             report["shape_after_all_na_col_removal"] = data.shape
+            if "has_header" not in user_params and "header" not in user_params and first_row_looks_like_data(data, data_type, decimal_sep):
+                warn_about_choice(report, path, HEADER_IS_DATA)
 
             if data.empty:
                 report["warnings"].append("Data is empty after removing all-NA columns.")

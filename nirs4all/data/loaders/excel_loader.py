@@ -14,14 +14,18 @@ from nirs4all.core.exceptions import NAError
 from nirs4all.data.schema.config import NAFillConfig
 
 from .base import (
+    HEADER_IS_DATA,
     FileLoader,
     FileLoadError,
     LoaderResult,
     apply_na_policy,
+    first_row_looks_like_data,
     register_loader,
+    warn_about_choice,
 )
 
 _DEFAULT_HEADER = object()
+_DEFAULT_SHEET = object()
 
 
 def _check_excel_engine(suffix: str) -> str:
@@ -99,7 +103,7 @@ class ExcelLoader(FileLoader):
     def load(
         self,
         path: Path,
-        sheet_name: str | int | None = 0,
+        sheet_name: str | int | None | object = _DEFAULT_SHEET,
         header: int | None | object = _DEFAULT_HEADER,
         skip_rows: int | None = None,
         skip_footer: int = 0,
@@ -130,6 +134,10 @@ class ExcelLoader(FileLoader):
         Returns:
             LoaderResult with the loaded data.
         """
+        sheet_declared = sheet_name is not _DEFAULT_SHEET
+        if not sheet_declared:
+            sheet_name = 0
+        header_declared = header is not _DEFAULT_HEADER or "has_header" in params
         report: dict[str, Any] = {
             "file_path": str(path),
             "format": "excel",
@@ -202,7 +210,15 @@ class ExcelLoader(FileLoader):
 
             # Load the data
             try:
-                result = pd.read_excel(path, **read_kwargs)
+                with pd.ExcelFile(path, engine=engine) as book:
+                    if not sheet_declared and len(book.sheet_names) > 1:
+                        report["sheets_available"] = book.sheet_names
+                        warn_about_choice(
+                            report, path,
+                            f"Multiple sheets available. Using '{book.sheet_names[0]}'. "
+                            f"Specify 'sheet_name' to choose a different sheet."
+                        )
+                    result = pd.read_excel(book, **read_kwargs)
             except ImportError as e:
                 report["error"] = f"Excel engine not available: {e}"
                 return LoaderResult(report=report, header_unit=header_unit)
@@ -220,7 +236,8 @@ class ExcelLoader(FileLoader):
 
                 # Use first sheet
                 first_sheet = list(result.keys())[0]
-                report["warnings"].append(
+                warn_about_choice(
+                    report, path,
                     f"Multiple sheets available. Using '{first_sheet}'. "
                     f"Specify 'sheet_name' to choose a different sheet."
                 )
@@ -243,6 +260,9 @@ class ExcelLoader(FileLoader):
                     headers=[],
                     header_unit=header_unit,
                 )
+
+            if not header_declared and first_row_looks_like_data(data, data_type):
+                warn_about_choice(report, path, HEADER_IS_DATA)
 
             # Type conversion for X data
             if data_type == "x" and categorical_mode == "auto":
@@ -291,7 +311,7 @@ class ExcelLoader(FileLoader):
 
 def load_excel(
     path,
-    sheet_name: str | int | None = 0,
+    sheet_name: str | int | None | object = _DEFAULT_SHEET,
     header: int | None | object = _DEFAULT_HEADER,
     skip_rows: int | None = None,
     skip_footer: int = 0,

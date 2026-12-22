@@ -1,0 +1,132 @@
+"""The loader says what it chose when the configuration does not say it. The values that it reads stay the same."""
+
+from __future__ import annotations
+
+import warnings
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from nirs4all.data import DatasetConfigs
+
+SAMPLE_DATA = Path(__file__).resolve().parents[4] / "examples" / "sample_data"
+AXIS = [str(1000 + 10 * index) for index in range(6)]
+SPECTRA = np.random.default_rng(0).normal(size=(30, 6)) + 5
+TARGETS = SPECTRA[:, 0] * 2 + 1
+
+
+def load(config, **options):
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        dataset = DatasetConfigs(config, **options).get_dataset_at(0)
+    return dataset, [str(item.message) for item in caught]
+
+
+def write(path: Path, values, names, **extra) -> str:
+    frame = pd.DataFrame(values, columns=names)
+    for name, column in reversed(extra.items()):
+        frame.insert(0, name, column)
+    frame.to_csv(path, sep=";", index=False)
+    return str(path)
+
+
+@pytest.mark.parametrize("target_name", ["sample_id", "code"])
+def test_a_sample_column_in_both_files_is_named(tmp_path, target_name):
+    ids = np.arange(1001, 1031)
+    order = np.random.default_rng(1).permutation(30)
+    config = {
+        "train_x": write(tmp_path / "x.csv", SPECTRA, AXIS, sample_id=ids),
+        "train_y": write(tmp_path / "y.csv", TARGETS[order], ["protein"], **{target_name: ids[order]}),
+    }
+    dataset, messages = load(config)
+    assert dataset.x({}).shape == (30, 7)
+    np.testing.assert_allclose(dataset.y({})[:, 1], TARGETS[order], rtol=1e-6)
+    message, = messages
+    assert "'sample_id'" in message and "paired by position" in message
+    assert f"differ on {(ids != ids[order]).sum()} of 30 rows" in message
+
+
+def test_the_same_file_for_x_and_y_is_named(tmp_path):
+    path = write(tmp_path / "all.csv", np.c_[SPECTRA, TARGETS], [*AXIS, "protein"])
+    dataset, messages = load({"train_x": path, "train_y": path})
+    assert dataset.x({}).shape == (30, 7) and dataset.y({}).shape == (30, 7)
+    assert len(messages) == 1 and "'protein'" in messages[0]
+
+
+def test_separate_files_without_a_shared_column_give_no_warning(tmp_path):
+    config = {"train_x": write(tmp_path / "x.csv", SPECTRA, AXIS), "train_y": write(tmp_path / "y.csv", TARGETS, ["protein"])}
+    assert load(config)[1] == []
+    assert load({"train_x": SPECTRA, "train_y": TARGETS})[1] == []
+
+
+@pytest.mark.parametrize("folder", ["regression", "binary", "multi"])
+def test_a_file_without_header_is_named(folder):
+    _, messages = load(str(SAMPLE_DATA / folder))
+    assert messages and all("has_header" in message for message in messages)
+    assert load({"folder": str(SAMPLE_DATA / folder), "global_params": {"has_header": False}})[1] == []
+
+
+@pytest.mark.parametrize("folder", ["classification", "regression_2", "regression_3"])
+def test_an_axis_in_the_header_gives_no_warning(folder):
+    assert not [message for message in load(str(SAMPLE_DATA / folder))[1] if "has_header" in message]
+
+
+def test_two_joined_axes_in_the_header_give_no_warning(tmp_path):
+    config = {"train_x": write(tmp_path / "x.csv", SPECTRA, ["400", "700", "1000", "900", "1700", "2500"]), "train_y": write(tmp_path / "y.csv", TARGETS, ["protein"])}
+    assert load(config)[1] == []
+
+
+def specimens(tmp_path, second, **ids):
+    first = [1, 1, 2, 2, 3, 3, 4, 4]
+    names = {"id": first} if ids else {}
+    others = {"id": second} if ids else {}
+    pd.DataFrame({"id": first}).to_csv(tmp_path / "m.csv", sep=";", index=False)
+    return {
+        "train_x": [write(tmp_path / "a.csv", SPECTRA[:8], AXIS, **names), write(tmp_path / "b.csv", SPECTRA[8:16], AXIS, **others)],
+        "train_y": write(tmp_path / "y.csv", TARGETS[:8], ["protein"]),
+        "train_m": str(tmp_path / "m.csv"),
+    }
+
+
+def test_sources_whose_sample_column_differs_are_named(tmp_path):
+    _, messages = load(specimens(tmp_path, [1, 1, 1, 2, 3, 3, 4, 4], ids=True))
+    message, = messages
+    assert "'id'" in message and "differ on 1 of 8 rows" in message
+    assert load(specimens(tmp_path, [1, 1, 2, 2, 3, 3, 4, 4], ids=True))[1] == []
+
+
+def test_a_declared_repetition_with_several_sources_says_how_they_are_paired(tmp_path):
+    config = specimens(tmp_path, None)
+    assert load(config)[1] == []
+    for option in ("repetition", "aggregate"):
+        message, = load(config, **{option: "id"})[1]
+        assert "all 2 sources" in message and "paired by position" in message
+
+
+def test_the_table_that_was_chosen_is_named(tmp_path):
+    pytest.importorskip("openpyxl")
+    from scipy.io import savemat
+
+    blank = np.zeros_like(SPECTRA)
+    np.savez(tmp_path / "a.npz", blank=blank, X=SPECTRA)
+    savemat(tmp_path / "a.mat", {"blank": blank, "reflectance": SPECTRA})
+    with pd.ExcelWriter(tmp_path / "a.xlsx") as book:
+        pd.DataFrame(blank, columns=AXIS).to_excel(book, sheet_name="notes", index=False)
+        pd.DataFrame(SPECTRA, columns=AXIS).to_excel(book, sheet_name="Spectra", index=False)
+    for name, option, right in (("a.npz", "key", "X"), ("a.mat", "variable", "reflectance"), ("a.xlsx", "sheet_name", "Spectra")):
+        config = {"train_x": str(tmp_path / name), "train_y": TARGETS}
+        dataset, messages = load(config)
+        assert not dataset.x({}).any()
+        assert len(messages) == 1 and "Multiple" in messages[0] and option in messages[0]
+        dataset, messages = load({**config, "train_x_params": {option: right}})
+        np.testing.assert_allclose(dataset.x({}), SPECTRA, rtol=1e-6)
+        assert messages == []
+
+
+def test_an_array_with_three_dimensions_is_named(tmp_path):
+    np.save(tmp_path / "a.npy", SPECTRA.reshape(30, 2, 3))
+    dataset, messages = load({"train_x": str(tmp_path / "a.npy"), "train_y": TARGETS})
+    assert dataset.x({}).shape == (30, 6)
+    assert len(messages) == 1 and "3 dimensions" in messages[0]

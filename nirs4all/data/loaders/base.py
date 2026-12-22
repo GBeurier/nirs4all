@@ -16,12 +16,55 @@ from abc import ABC, abstractmethod
 from pathlib import Path
 from typing import IO, Any, ClassVar, Optional
 
+import numpy as np
 import pandas as pd
 
 from nirs4all.core.exceptions import NAError
 from nirs4all.data.schema.config import NAFillConfig, NAFillMethod
 
 _VALID_NA_POLICIES = {"auto", "abort", "remove_sample", "remove_feature", "replace", "ignore"}
+
+def warn_about_choice(report: dict[str, Any], path: Any, message: str) -> None:
+    """Record in the report, and say to the user, what the loader chose without being asked."""
+    report["warnings"].append(message)
+    warnings.warn(f"{path}: {message}", UserWarning, stacklevel=2)
+
+
+def first_row_looks_like_data(data: pd.DataFrame, data_type: str, decimal_separator: str = ".") -> bool:
+    """Whether the column names read from the first row look like one more row of ``data``.
+
+    All names are numbers, their median lies near the values below them, and
+    for features they do not rise or fall steadily, as the axis of a spectrum does.
+    """
+
+    def number(name: str) -> float | None:
+        try:
+            return float(name.replace(decimal_separator, "."))
+        except ValueError:
+            return None
+
+    names = [str(name) for name in data.columns]
+    # pandas renames a repeated name "0.5" to "0.5.1".
+    values = [value if (value := number(name)) is not None or name.rpartition(".")[0] not in names else number(name.rpartition(".")[0]) for name in names]
+    if not values or any(value is None or not np.isfinite(value) for value in values):
+        return False
+    row = np.array(values, dtype=float)
+    steps = np.diff(row)
+    if data_type == "x" and ((steps > 0).all() or (steps < 0).all()):
+        return False
+    cells = data.apply(pd.to_numeric, errors="coerce").to_numpy(dtype=float)
+    cells = cells[np.isfinite(cells)]
+    if not cells.size:
+        return False
+    low, high = float(cells.min()), float(cells.max())
+    return bool(low - (high - low) <= np.median(row) <= high + (high - low))
+
+
+HEADER_IS_DATA = (
+    "The first row holds only numbers and looks like a sample, but it is read as column names, so this sample is lost. "
+    "Declare has_header: false if the file has no header, or has_header: true if it has one."
+)
+
 
 def apply_na_policy(
     data: pd.DataFrame,
