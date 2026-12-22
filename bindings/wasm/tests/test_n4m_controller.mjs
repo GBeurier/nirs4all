@@ -3,7 +3,10 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import test from 'node:test';
 import { requireMethodsArtifact } from './methods-artifact.js';
-import { N4mWasmRegressionController } from 'nirs4all/methods/n4m-controller';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import * as dagMl from 'dag-ml-wasm';
+import { N4mWasmRegressionController, prepareLinearRidgeStackRequest } from 'nirs4all/methods/n4m-controller';
 
 test('Real Methods fits: adversarial views, durable states and no-fit replay.', async t => {
   const artifact = requireMethodsArtifact(t);
@@ -281,4 +284,23 @@ test('Real Methods fits: adversarial views, durable states and no-fit replay.', 
   }
 
   console.log("METHODS_CONTROLLER_TESTS_OK", tests, "fits", fitCalls);
+});
+
+test('the Ridge grid of an AOM chain follows the head that Methods declares', async t => {
+  const artifact = requireMethodsArtifact(t);
+  if (!artifact) return;
+  const methods = await import(artifact.indexUrl);
+  await methods.loadModule();
+  dagMl.initSync({ module: readFileSync(fileURLToPath(new URL('../node_modules/dag-ml-wasm/dag_ml_wasm_bg.wasm', import.meta.url))) });
+  const ids = Array.from({ length: 12 }, (_, i) => `s${i}`);
+  const rows = ids.map((_, i) => [i, (i * i) % 7, Math.sin(i)]);
+  const outer = JSON.parse(dagMl.kfold_split_json(JSON.stringify({ n_splits: 2, shuffle: false }), JSON.stringify(ids), 'outer'));
+  const grid = params => prepareLinearRidgeStackRequest({ methods, dagMl, innerSplits: 2,
+    request: { outer_folds: outer, branches: [{ target_node: 'model:base', graph: { nodes: [{ operator: { type: 'n4m:aom_pop.aom_chain_fixed_fit' }, params }] } }] },
+    resolveRawFeatures: ({ sampleIds }) => ({ sampleIds, matrix: { data: Float64Array.from(sampleIds.flatMap(id => rows[ids.indexOf(id)])), rows: sampleIds.length, cols: 3 } }),
+  });
+  const omitted = grid({});
+  assert.ok(omitted.branches[0].candidates.every(({ params }) => params.param > 0));
+  assert.deepEqual(omitted, { ...grid({ head: 'ridge' }), branches: [{ ...omitted.branches[0] }] });
+  assert.throws(() => grid({ head: 'pls' }), /requires a Ridge estimator/);
 });

@@ -99,6 +99,8 @@ export declare function refitMethodsNestedStack(options: MethodsNestedStackRefit
 
 /** An explicit Methods host with a Ridge grid procedure returning an `alphas` matrix. */
 interface MethodsRidgeGridHost {
+  /** Methods descriptors, read for the default head of an AOM chain. */
+  manifest(): { methods: Array<{ method_id: string; params: Array<{ name: string; default: unknown }> }> };
   LinearRidgeGrid: new () => {
     run(matrix: HostMatrix): Record<string, { data: ArrayLike<number> } | number[] | string[] | number>;
   };

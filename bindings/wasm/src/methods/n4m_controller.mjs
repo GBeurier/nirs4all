@@ -540,14 +540,17 @@ export function prepareLinearRidgeCandidates(methods, matrix) {
   }));
 }
 
-function linearRidgeParameter(branch) {
+function linearRidgeParameter(methods, branch) {
   requireCondition(branch.graph.nodes.length === 1 && (branch.graph.edges?.length ?? 0) === 0,
     "Linear Ridge grid needs one Methods role pipeline node per branch");
   const node = branch.graph.nodes[0];
   const operator = typeof node.operator === "string" ? { type: node.operator } : node.operator;
   const final = recipe(node, operator).at(-1);
   const method = (final.class ?? final.methodId).replace(/^n4m:/, "");
-  if (method === "aom_pop.aom_chain_fixed_fit" && (final.params.head ?? "ridge") === "ridge") return "param";
+  if (method === "aom_pop.aom_chain_fixed_fit") {
+    const declared = methods.manifest().methods.find(item => item.method_id === method).params.find(item => item.name === "head");
+    if ((final.params.head ?? declared.default) === "ridge") return "param";
+  }
   requireCondition(method === "models.regularized.ridge", "Linear Ridge grid requires a Ridge estimator");
   return "alpha";
 }
@@ -564,7 +567,7 @@ export function prepareLinearRidgeStackRequest({ methods, dagMl, request, resolv
     sameIds(rows.sampleIds, sampleIds, "Raw Ridge grid features");
     return prepareLinearRidgeCandidates(methods, matrix(rows.matrix, sampleIds, "Raw Ridge grid features"));
   };
-  const parameters = new Map(lowered.branches.map(branch => [branch.target_node, linearRidgeParameter(branch)]));
+  const parameters = new Map(lowered.branches.map(branch => [branch.target_node, linearRidgeParameter(methods, branch)]));
   const forBranch = (grid, node) => grid.map(candidate => ({
     candidate_id: candidate.candidate_id, params: { [parameters.get(node)]: candidate.params.alpha },
   }));

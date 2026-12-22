@@ -131,8 +131,9 @@ contract or controller manifest is published. The JS portable runner is retired;
 the retained Core MATLAB/Octave portable runner is separate from these profiles.
 Historical JS source/tests are non-executable references. The dedicated
 `runBrowserPortablePipeline` API evaluates the portable regression and
-classification profiles, linear or branched, outside this registry. It returns candidate scores and selection evidence
-without extending any native workflow or package replay claim.
+classification profiles, linear or branched, outside this registry. It returns
+candidate scores and selection evidence without extending any native workflow or
+package replay claim.
 
 ## Generic n4m role recipes (trained envelope v8)
 

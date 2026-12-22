@@ -638,8 +638,8 @@ No browser Python or deep-learning training runtime is required.
 `createN4mModelController()` uses the same fold/phase contract for any
 coefficient-based `@nirs4all/methods` model supported by `fitModel()` and
 `predictModel()`. Supply `modelType` (for example, `"PLSRegression"` or
-`"Ridge"`) and an initialized Methods binding. DAG-ML params may contain
-`n_components` and the Methods positional `params` vector. The adapter has
+`"Ridge"`) and an initialized Methods binding. DAG-ML params must
+contain `n_components` and may contain the Methods positional `params` vector. The adapter has
 no numerical implementation; its fold predictions are tested against direct
 Methods WASM calls at a `1e-12` absolute threshold.
 

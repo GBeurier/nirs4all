@@ -34,6 +34,8 @@
   replaced by its default. Refusals of the WASM module are `Error` objects.
 - Typed-array rows and integers beyond 2^53 keep their exact values in the
   JavaScript calls that use the native command.
+- `createN4mModelController` requires `n_components`. It used to fit one
+  component when the recipe gave none.
 
 ## 0.10.0 (2026-12-19)
 

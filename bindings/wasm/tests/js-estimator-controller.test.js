@@ -175,6 +175,9 @@ test('n4m controller preserves direct Methods WASM model predictions per DAG-ML 
     dagMl, methods, modelType: 'PLSRegression', foldSet,
     dataset: { sampleIds: ids, X, y },
   });
+  assert.throws(() => { const { plan, manifest } = planFor(controller, artifact); execute(controller, plan, manifest, 'FIT_CV'); },
+    (error) => /n_components is required/.test(String(error?.message ?? error)));
+  for (const node of artifact.graph.nodes) node.params = { ...node.params, n_components: 2 };
   const { plan, manifest } = planFor(controller, artifact);
   const results = execute(controller, plan, manifest, 'FIT_CV');
   for (const result of results) {
@@ -187,7 +190,7 @@ test('n4m controller preserves direct Methods WASM model predictions per DAG-ML 
     });
     const direct = methods.fitModel('PLSRegression', matrix(train), {
       data: Float64Array.from(train.map((index) => y[index])), rows: train.length, cols: 1,
-    }, 1, []);
+    }, 2, []);
     const expected = methods.predictModel(direct, matrix(validation));
     const actual = result.predictions[0].values.map((row) => row[0]);
     assert.ok(actual.every((value, index) => Math.abs(value - expected.data[index]) < 1e-12));
