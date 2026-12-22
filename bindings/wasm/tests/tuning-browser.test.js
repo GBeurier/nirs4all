@@ -133,6 +133,17 @@ test('browser publishes exact Methods state package for cold CPU interoperabilit
   assert.equal(record.packageKind, 'dagml.initial-full-refit.v1');
 });
 
+test('a study deals its rows to two folds in dataset order', { skip: !(methodsPath && ioPath) }, async () => {
+  const methods = await import(pathToFileURL(methodsPath)), io = await import(pathToFileURL(ioPath));
+  dag.initSync({ module: fs.readFileSync(new URL(import.meta.resolve('dag-ml-wasm/dag_ml_wasm_bg.wasm'))) });
+  const X = Array.from({ length: 12 }, (_, i) => Array.from({ length: 7 }, (_, j) => Math.sin(i + j * .4) + i * .3));
+  const ids = X.map((_, i) => `s${(i * 5) % 12}`);
+  const data = io.Dataset.fromSources({ spectra: X }, { sampleIds: ids, y: X.map((row) => row[0] - row[3]), targetNames: ['y'] }).toJSON();
+  const study = await tuneBrowser(data, { dagMl: dag, methods, io, trials: 1, persist: () => {} });
+  const { folds } = JSON.parse(study.contracts.plan).fold_set;
+  assert.deepEqual(folds.map((fold) => [...fold.validation_sample_ids].sort()), [0, 1].map((k) => ids.filter((_, i) => i % 2 === k).sort()));
+});
+
 test('a study saved before the smoothing mode was declared replays the model it fitted', {
   skip: !(methodsPath && ioPath),
 }, async () => {

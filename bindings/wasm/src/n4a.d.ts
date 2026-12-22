@@ -59,6 +59,8 @@ export interface N4aProduction {
   archiveBytes: Uint8Array;
   /** View of the same fit; the archive is not reopened to build it. */
   view: N4aView;
+  /** Declared `test` or `predict` rows that the training results leave out. */
+  warnings: string[];
 }
 
 export interface PredictN4aOptions extends N4aRuntimeOptions, N4aMemoryOptions {

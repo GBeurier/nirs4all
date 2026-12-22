@@ -34,7 +34,9 @@ export async function workflowDependencies(options) {
   ]);
   if (typeof methods.loadModule === 'function') await methods.loadModule();
   if (typeof native.sha256_bytes !== 'function') throw new Error('Native Core SHA-256 bridge is required');
-  return { dag, methods, io, digest: bytes => native.sha256_bytes(bytes), Controller: adapter.N4mWasmRegressionController };
+  // Rows are dealt in turn to the folds, in dataset order, as on the native hosts.
+  const planFolds = (id, count, sampleIds) => JSON.parse(native.fold_plan_json(json({ kind: 'interleaved', id, n_splits: count, sample_ids: sampleIds })));
+  return { dag, methods, io, planFolds, digest: bytes => native.sha256_bytes(bytes), Controller: adapter.N4mWasmRegressionController };
 }
 function hashes(digest) {
   const encoder = new TextEncoder();
@@ -156,7 +158,7 @@ async function runWorkflow(value, options) {
   const seed = options.seed ?? 91, folds = options.folds ?? 2;
   if (!Number.isSafeInteger(seed) || seed < 0) throw new TypeError('seed must be a nonnegative safe integer');
   if (!Number.isSafeInteger(folds) || folds < 2) throw new TypeError('folds must be a safe integer of at least two');
-  const foldSet = JSON.parse(dag.kfold_split_json(json({ n_splits: folds, shuffle: false, seed }), json(dense.sample_ids), 'folds:workflow'));
+  const foldSet = deps.planFolds('folds:workflow', folds, dense.sample_ids);
   const env = envelope(dag, hash, sourceId, dense, raw);
   const binding = { node_id: 'model:pls', input_name: 'x', request_id: env.plan.id, schema_fingerprint: env.schema_fingerprint,
     plan_fingerprint: env.plan_fingerprint, relation_fingerprint: env.relation_fingerprint, output_representation: 'tabular_numeric',

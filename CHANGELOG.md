@@ -22,8 +22,9 @@
   partition with each fold model and with the refitted model. For a stack,
   the fold scores cover the base models only. These rows never enter a fit,
   a fold or the selection. Results list them as `test` scores and test
-  averages. Rows of the `predict` partition are not used during training.
-  A warning in the result counts them.
+  averages. Test rows stay unused when a target has no test label, or in a
+  stack when any test label is missing. Rows of the `predict` partition are
+  not used during training. A warning in the result counts the unused rows.
 - Native pipelines and stacks refuse an operand that no step reads, such as
   a weight column without `fit_inputs`. The model was fitted without it and
   the result did not say so.
@@ -34,6 +35,13 @@
   `mirror`, so its predictions could differ from the other hosts. Existing
   archives still predict as they were fitted. `retrain` refuses them. Train a
   new workflow instead.
+- The JavaScript `run`, `retrain`, `tuneBrowser` and the `folds` option of
+  `runBrowserPipeline` deal the rows to the folds in the order of your
+  dataset. They sorted the sample IDs first, so renaming samples changed the
+  scores. Existing archives keep their folds. A tuning checkpoint with IDs
+  that are not in sorted order cannot be resumed.
+- `produceN4aNative` and `retrainN4aNative` return `warnings` that count the
+  `test` and `predict` rows left out of the training results.
 - `predictCalibrated` returns its rows in the order of the query in
   JavaScript, as the native hosts do, with the same fields:
   `point_prediction`, `dimensions`, `target_names` and `guarantee`. The

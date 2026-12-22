@@ -226,6 +226,14 @@ pub fn sha256_bytes(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
 }
 
+/// Plan folds with DAG-ML from its `FoldPlanRequest` JSON. The samples keep their order.
+#[wasm_bindgen]
+pub fn fold_plan_json(request: &str) -> Result<String, JsValue> {
+    let request: dag_ml_core::fold::FoldPlanRequest =
+        serde_json::from_str(request).map_err(refusal)?;
+    serde_json::to_string(&request.plan().map_err(refusal)?).map_err(refusal)
+}
+
 #[path = "../../rust/nirs4all/src/archive_storage.rs"]
 mod archive_storage;
 pub use archive_storage::ArchiveStoreError;
@@ -1154,6 +1162,9 @@ impl N4aTrainPlan {
     }
     pub fn sample_ids_json(&self) -> Result<String, JsValue> {
         serde_json::to_string(self.plan.sample_ids()).map_err(refusal)
+    }
+    pub fn warnings_json(&self) -> Result<String, JsValue> {
+        serde_json::to_string(self.plan.warnings()).map_err(refusal)
     }
     pub fn target_names_json(&self) -> Result<String, JsValue> {
         serde_json::to_string(self.plan.target_names()).map_err(refusal)

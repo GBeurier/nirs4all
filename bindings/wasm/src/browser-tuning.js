@@ -49,8 +49,7 @@ function compile(deps, dense, raw, sourceId, seed, manifest, env, params, withFo
     campaign_id: 'campaign:public-tuning', root_seed: seed, leakage_policy: policy, data_bindings: [binding],
     steps: [{ kind: 'model', id: 'model:pls', operator: workflowRecipe, params }] };
   if (withFolds) dsl.split_invocation = { id: 'split:public-tuning', controller_id: null,
-    leakage_policy: policy, params: {}, fold_set: JSON.parse(deps.dag.kfold_split_json(
-      json({ n_splits: 2, shuffle: false, seed }), json(dense.sample_ids), 'folds:public-tuning')) };
+    leakage_policy: policy, params: {}, fold_set: deps.planFolds('folds:public-tuning', 2, dense.sample_ids) };
   const compiled = JSON.parse(deps.dag.compile_pipeline_dsl_artifact_with_controllers_json(json(dsl), json([manifest])));
   compiled.graph.metadata = { ...compiled.graph.metadata, target_names: raw.target_names };
   compiled.campaign_template.metadata = { ...compiled.campaign_template.metadata,

@@ -122,7 +122,7 @@ async function train(options, makePlan, early) {
           options.containerId ?? `container:${globalThis.crypto.randomUUID()}`, options.embedTrainingRecord ?? true,
           budgetOf(options)));
         try {
-          return { archiveBytes: sealed.bytes(), view: JSON.parse(sealed.view_json()) };
+          return { archiveBytes: sealed.bytes(), view: JSON.parse(sealed.view_json()), warnings: JSON.parse(plan.warnings_json()) };
         } finally { sealed.free(); }
       } finally { controller.close(); }
     } finally { plan.free(); }
