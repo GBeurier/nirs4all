@@ -2539,25 +2539,31 @@ def run_model_node(
                 "values": _predict(spec_ids, spec_include_augmented, view_partition, full_probabilities=True),
                 "target_names": [json.dumps(float(label)) if partial_profile else str(label) for label in estimator.classes_],
             })
-        if (phase == "FIT_CV" and partition in {"train", "train_pool", "test"} and not proba_output
+        if (phase in {"FIT_CV", "REFIT"} and not proba_output
                 and target_domain_policy is None
                 and (resolver._dataset.is_classification or isinstance(y_transform, CategoricalTargetTransform))
                 and callable(getattr(estimator, "predict_proba", None))):
             classes = np.asarray(estimator.classes_, dtype=float)
-            features, options = _features(spec_ids, spec_include_augmented, view_partition)
-            with _gpu_device_scope(task, estimator):
-                if generated_views is not None:
-                    generated_views.record_model_call(
-                        "predict_proba", "x", view_partition, spec_ids, features, options=options,
-                    )
-                probabilities = np.asarray(estimator.predict_proba(features, **options), dtype=float)
+            if dual_probability_output:
+                # The auxiliary port already contains this estimator call.
+                distribution = predictions[-1]["values"]
+            else:
+                features, options = _features(spec_ids, spec_include_augmented, view_partition)
+                with _gpu_device_scope(task, estimator):
+                    if generated_views is not None:
+                        generated_views.record_model_call(
+                            "predict_proba", "x", view_partition, spec_ids, features, options=options,
+                        )
+                    distribution = np.asarray(estimator.predict_proba(features, **options), dtype=float).tolist()
             classification_probabilities.append({
                 "producer_node": node_id,
+                **({"producer_port": "oof"} if dual_probability_output or declares_oof else {}),
                 "partition": partition,
                 "fold_id": spec_fold,
                 "sample_ids": spec_ids,
                 "class_labels": classes.tolist(),
-                "values": probabilities.tolist(),
+                "values": distribution,
+                "point_is_class_label": True,
             })
         if not residual_mode and not proba_output:
             regression_targets.append(
@@ -2624,11 +2630,6 @@ def run_model_node(
         artifacts.append(artifact_ref)
         artifact_handles[artifact_id] = {"handle": artifact_handle, "kind": "model", "owner_controller": controller_id}
 
-    from .native_vote import capture_vote_evidence
-
-    if target_domain_policy is None:
-        capture_vote_evidence(task, resolver, estimator, predictions, train_ids, _features, _predict, model_store,
-                              target_transform=y_transform if isinstance(y_transform, CategoricalTargetTransform) else None)
     result = _build_result(task, predictions, artifacts, artifact_handles, regression_targets, classification_probabilities)
     if isinstance(joined_chain, _PredictionFeatureChain) and joined_chain.branches and phase in ("FIT_CV", "REFIT"):
         result["lineage"]["metrics"]["n_features"] = float(x_train.shape[1])

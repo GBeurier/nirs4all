@@ -2,19 +2,17 @@
 
 import csv
 from io import StringIO
-from types import SimpleNamespace
 
 import numpy as np
 import pytest
+from sklearn.metrics import accuracy_score
 from sklearn.neighbors import KNeighborsClassifier
 
+from nirs4all.data import SpectroDataset
 from nirs4all.data.predictions import Predictions
-from nirs4all.pipeline.dagml.identity import IdentityMap
-from nirs4all.pipeline.dagml.native_vote import (
-    capture_vote_evidence,
-    collect_vote_evidence,
-    project_vote_evidence,
-)
+from nirs4all.pipeline.dagml.identity import mint_identity
+from nirs4all.pipeline.dagml.result import _scores_to_run_result
+from nirs4all.pipeline.dagml.run_paths import _attach_repetition_prediction_context
 from nirs4all.visualization.reports import TabReportManager
 
 
@@ -26,60 +24,76 @@ def project_predictions():
     classifier = KNeighborsClassifier(n_neighbors=10).fit(np.repeat(features, 10, axis=0), target)
     truth = np.array([3, 3, 7, 7])
     prediction = classifier.predict(features)
-    wire_ids = ["heldout-a", "heldout-b", "heldout-c", "heldout-d"]
-    positions = dict(zip(wire_ids, range(4), strict=True))
-    resolver = SimpleNamespace(
-        _dataset=SimpleNamespace(repetition="specimen", aggregate_method="vote"),
-        resolve_targets=lambda ids: {"values": [truth[positions[sample]] for sample in ids]},
-    )
-    task = {
-        "phase": "REFIT",
-        "run_id": "classification-regression-test",
-        "node_plan": {"node_id": "knn", "params_fingerprint": "knn-config"},
-    }
-    store = {}
-    capture_vote_evidence(
-        task,
-        resolver,
-        classifier,
-        [{"sample_ids": wire_ids, "partition": "test", "values": prediction[:, None]}],
-        [],
-        lambda ids, *_: (features[[positions[sample] for sample in ids]], {}),
-        classifier.predict,
-        store,
-    )
-    (evidence,) = collect_vote_evidence(store)
-    assert evidence["classes"] == [3, 7]
-    assert evidence["training_performed_for_evidence"] is False
-    np.testing.assert_array_equal(evidence["y_proba"], classifier.predict_proba(features))
+    probabilities = classifier.predict_proba(features)
+    np.testing.assert_array_equal(classifier.classes_, [3, 7])
+    validation_features, validation_truth = np.array([[-1], [4]]), np.array([3, 7])
+    validation_accuracy = accuracy_score(validation_truth, classifier.predict(validation_features))
+    data = SpectroDataset("classification-evidence")
+    data.add_samples(np.vstack([features, validation_features]), {"partition": ["test"] * 4 + ["train"] * 2})
+    data.add_targets(np.concatenate([truth, validation_truth]))
+    data.add_metadata(np.array(["a", "a", "b", "c", "e", "f"])[:, None], headers=["specimen"])
+    data.set_repetition("specimen")
+    data.set_aggregate_method("vote")
+    wire_ids = ["heldout-a", "heldout-b", "heldout-c", "heldout-d", "validation-e", "validation-f"]
+    identity = mint_identity(data, sample_ids=wire_ids)
 
-    identity = IdentityMap("heldout", (), positions, dict(enumerate(wire_ids)))
+    def report(partition, fold_id, accuracy):
+        return {
+            "producer_node": "knn", "variant_id": "variant:base", "partition": partition, "fold_id": fold_id,
+            "level": "sample", "metrics": {"accuracy": accuracy},
+        }
 
-    def project(order=(0, 1, 2, 3), *, sample_indices=None, fold_id="final"):
-        order = np.asarray(order)
-        specimen = np.array(["a", "a", "b", "c"])[order].tolist()
-        predictions = Predictions()
-        record = evidence
-        if fold_id in {"avg", "w_avg"}:
-            predictions.add_prediction(dataset_name="classification-evidence", fold_id=0, partition="val", val_score=0.75)
-            record = {**evidence, "phase": "FIT_CV", "fold_id": "fold0"}
-        predictions.add_prediction(
-            dataset_name="classification-evidence",
-            model_name="KNeighborsClassifier",
-            fold_id=fold_id,
-            partition="test",
-            sample_indices=order.tolist() if sample_indices is None else sample_indices,
-            y_true=truth[order],
-            y_pred=prediction[order],
+    def project(order=(0, 1, 2, 3), *, bad_axis=None, fold_id="final"):
+        points = np.asarray(order)
+        score_fold = None if fold_id == "final" else fold_id
+        scope = {"producer_node": "knn", "partition": "test", "fold_id": score_fold}
+        point_ids = [identity.to_wire(int(index)) for index in points]
+        units = [{"level": "sample", "id": sample_id} for sample_id in point_ids]
+        block = {**scope, "values": prediction[points, None].tolist(), "target_names": ["y"]}
+
+        # Direct probability rows are in storage order with reversed columns.
+        # DAG emits reduced rows and distributions on the same ordered axes.
+        evidence_order = np.sort(points) if fold_id == "final" else points
+        class_order = slice(None, None, -1) if fold_id == "final" else slice(None)
+        evidence_ids = [identity.to_wire(int(index)) for index in evidence_order]
+        classes = classifier.classes_[class_order].tolist()
+        if bad_axis == "duplicate_sample":
+            evidence_ids[-1] = evidence_ids[0]
+        elif bad_axis == "substituted_sample":
+            evidence_ids[-1] = identity.to_wire(4)
+        elif bad_axis == "duplicate_class":
+            classes[-1] = classes[0]
+
+        frame = {
+            "regression_targets": [{"unit_ids": units, "level": "sample", "values": truth[points, None].tolist(), "target_names": ["y"]}],
+            "classification_probabilities": [{
+                **scope, "sample_ids": evidence_ids, "class_labels": classes, "point_is_class_label": True,
+                "values": probabilities[evidence_order, class_order].tolist(),
+            }],
+        }
+        reports = [
+            report("validation", "fold0", validation_accuracy),
+            report("test", score_fold, accuracy_score(truth[points], prediction[points])),
+        ]
+        if fold_id == "final":
+            frame["predictions"] = [{**block, "sample_ids": point_ids}]
+        else:
+            # Feed the exact reduced scope. The consumer must join the subset
+            # as supplied without trying to reconstruct an ensemble.
+            frame["aggregated_predictions"] = [{**block, "unit_ids": units, "level": "sample"}]
+            reports.append(report("validation", "avg", validation_accuracy))
+        result = _scores_to_run_result(
+            {"reports": reports},
+            data.name,
+            type(classifier).__name__,
             metric="accuracy",
             task_type="binary_classification",
-            test_score=0.75,
-            scores={"test": {"accuracy": 0.75}},
-            metadata={"specimen": specimen},
-            result_metadata={"dagml_projection": {"group_labels": {"specimen": specimen}}},
+            producer="knn",
+            results=[frame],
+            identity=identity,
         )
-        project_vote_evidence(SimpleNamespace(predictions=predictions), [record], identity)
-        return predictions
+        _attach_repetition_prediction_context(result, data)
+        return result.predictions
 
     return project
 
@@ -97,12 +111,17 @@ def test_oof_auc_reads_the_projected_vocabulary_with_an_unobserved_class():
         "y_pred": np.array([3, 3, 7, 3]),
         "y_proba": np.array([[0.8, 0.1, 0.1], [0.7, 0.2, 0.1], [0.1, 0.8, 0.1], [0.48, 0.42, 0.1]]),
         "sample_indices": [0, 1, 2, 3],
-        "result_metadata": {"classification_evidence": {"classes": [3, 7, 10]}},
+        "result_metadata": {"class_labels": [3, 7, 10]},
         "val_score": 0.8,
     }
     pooled, fold_mean = TabReportManager._validation_report({("0", "val"): row}, "roc_auc", "multiclass_classification")
     assert pooled == pytest.approx(1.0)
     assert fold_mean == pytest.approx(0.8)
+
+
+def _test_row(predictions, fold_id="final"):
+    (row,) = [row for row in predictions.iter_entries(fold_id=fold_id) if row["partition"] == "test"]
+    return row
 
 
 def _display_scores(predictions):
@@ -114,10 +133,10 @@ def _csv_scores(row):
     return next(csv.DictReader(StringIO(contents)))
 
 
-def test_native_vote_projection_supplies_probabilities_to_public_display(projected_predictions):
-    (row,) = projected_predictions.iter_entries()
-    assert row["result_metadata"]["classification_evidence"]["classes"] == [3, 7]
-    np.testing.assert_allclose(row["y_proba"][:, 1], [0.1, 0.2, 0.9, 0.4])
+def test_native_classification_projection_supplies_probabilities_to_public_display(projected_predictions):
+    row = _test_row(projected_predictions)
+    assert row["result_metadata"]["class_labels"] == [3, 7]
+    np.testing.assert_array_equal(row["y_proba"], [[0.9, 0.1], [0.8, 0.2], [0.1, 0.9], [0.6, 0.4]])
 
     displayed = _display_scores(projected_predictions)
     assert displayed["accuracy"] == pytest.approx(0.75)
@@ -125,7 +144,7 @@ def test_native_vote_projection_supplies_probabilities_to_public_display(project
 
 
 def test_partition_csv_scores_auc_from_probabilities_and_accuracy_from_labels(projected_predictions):
-    (row,) = projected_predictions.iter_entries()
+    row = _test_row(projected_predictions)
     scores = _csv_scores(row)
 
     assert float(scores["Accuracy"]) == pytest.approx(0.75)
@@ -147,9 +166,9 @@ def test_repetition_display_aggregation_restores_noncontiguous_class_ids(project
     assert aggregated["accuracy"] == pytest.approx(2 / 3)
 
 
-def test_vote_projection_keeps_original_order_for_repetition_groups(project_predictions):
+def test_classification_projection_keeps_original_order_for_repetition_groups(project_predictions):
     predictions = project_predictions((3, 2, 1, 0))
-    (row,) = predictions.iter_entries()
+    row = _test_row(predictions)
     aggregated = predictions.top(
         1,
         rank_partition="test",
@@ -166,29 +185,32 @@ def test_vote_projection_keeps_original_order_for_repetition_groups(project_pred
     wire_ids = ["heldout-d", "heldout-c", "heldout-b", "heldout-a"]
     assert row["metadata"]["physical_sample_id"] == wire_ids
     assert row["metadata"]["specimen"] == ["c", "b", "a", "a"]
-    assert row["result_metadata"]["classification_evidence"]["sample_ids"] == wire_ids
 
 
-def test_vote_projection_refuses_mismatched_entry_identities(project_predictions):
-    with pytest.raises(ValueError, match="identit"):
-        project_predictions(sample_indices=[0, 1, 2, 99])
+@pytest.mark.parametrize("bad_axis", ["duplicate_sample", "substituted_sample", "duplicate_class"])
+def test_classification_projection_refuses_invalid_axes(project_predictions, bad_axis):
+    with pytest.raises(ValueError, match="exact sample and class axes"):
+        project_predictions(bad_axis=bad_axis)
 
 
 @pytest.mark.parametrize("fold_id", ["avg", "w_avg"])
 def test_ensemble_projection_keeps_the_native_subset_in_order(project_predictions, fold_id):
     predictions = project_predictions((3, 1), fold_id=fold_id)
-    (row,) = predictions.iter_entries(fold_id=fold_id)
+    row = _test_row(predictions, fold_id)
 
     assert row["sample_indices"] == [3, 1]
     np.testing.assert_array_equal(row["y_true"], [7, 3])
+    np.testing.assert_array_equal(row["y_pred"], [3, 3])
+    assert row["result_metadata"]["class_labels"] == [3, 7]
+    assert row["scores"]["test"]["accuracy"] == 0.5
     np.testing.assert_allclose(row["y_proba"][:, 1], [0.4, 0.2])
     assert row["metadata"]["specimen"] == ["c", "a"]
-    assert row["result_metadata"]["classification_evidence"]["sample_ids"] == ["heldout-d", "heldout-b"]
+    assert row["metadata"]["physical_sample_id"] == ["heldout-d", "heldout-b"]
 
 
 @pytest.mark.parametrize("consumer", ["display", "csv"])
 def test_unscored_auc_is_unavailable_without_probabilities(projected_predictions, consumer):
-    (row,) = projected_predictions.iter_entries()
+    row = _test_row(projected_predictions)
     row["y_proba"] = None
 
     if consumer == "display":
@@ -198,7 +220,7 @@ def test_unscored_auc_is_unavailable_without_probabilities(projected_predictions
 
 
 def test_persisted_auc_still_displays_without_probability_arrays(projected_predictions):
-    (row,) = projected_predictions.iter_entries()
+    row = _test_row(projected_predictions)
     row["y_proba"] = None
     row["scores"]["test"]["roc_auc"] = 0.875
 
@@ -209,7 +231,7 @@ def test_persisted_auc_still_displays_without_probability_arrays(projected_predi
 def test_public_prediction_result_uses_real_probabilities_in_all_views(projected_predictions):
     from nirs4all.data.predictions import PredictionResult
 
-    (row,) = projected_predictions.iter_entries()
+    row = _test_row(projected_predictions)
     single = PredictionResult(row)
     partitioned = PredictionResult(train=None, val=None, test=row, task_type=row["task_type"])
     for names in (["accuracy", "roc_auc"], None):
@@ -222,7 +244,7 @@ def test_hard_labels_alone_do_not_report_an_auc(projected_predictions):
     from nirs4all.core.metrics import eval_multi
     from nirs4all.data.predictions import PredictionResult
 
-    (row,) = projected_predictions.iter_entries()
+    row = _test_row(projected_predictions)
     result = PredictionResult({**row, "y_proba": None})
     assert result.eval_score(["accuracy", "roc_auc"]) == {"accuracy": 0.75, "roc_auc": None}
     assert "roc_auc" not in result.eval_score()

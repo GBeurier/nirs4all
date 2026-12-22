@@ -49,6 +49,32 @@ def _audit_node_results(
     return frames
 
 
+def _with_class_probabilities(block: dict[str, Any], result: dict[str, Any]) -> dict[str, Any]:
+    """Align the owner's independent probability surface to the sample and class IDs."""
+    matches = [
+        item for item in result.get("classification_probabilities") or ()
+        if item.get("point_is_class_label") is True
+        and all(item.get(field) == block.get(field) for field in ("producer_node", "producer_port", "partition", "fold_id"))
+    ]
+    if not matches:
+        return block
+    if len(matches) != 1:
+        raise ValueError("Ambiguous class distributions for a prediction block")
+    evidence = matches[0]
+    ids, labels = evidence["sample_ids"], evidence["class_labels"]
+    values = np.asarray(evidence["values"], dtype=np.float64)
+    if (len(ids) != len(set(ids)) or len(ids) != len(block["sample_ids"]) or set(ids) != set(block["sample_ids"])
+            or not labels or len(set(labels)) != len(labels) or values.shape != (len(ids), len(labels))):
+        raise ValueError("Class distributions require exact sample and class axes")
+    if ids != block["sample_ids"]:
+        positions = {sample: index for index, sample in enumerate(ids)}
+        values = values[[positions[sample] for sample in block["sample_ids"]]]
+    ordered = sorted(labels)
+    if ordered != labels:
+        values = values[:, np.argsort(labels)]
+    return {**block, "class_labels": ordered, "y_proba": values}
+
+
 def _index_sample_blocks(
     results: list[dict[str, Any]] | None, *, unique_scopes: bool = False,
 ) -> dict[tuple[str, str, str | None], tuple[dict[str, Any], dict[str, Any] | None]]:
@@ -97,7 +123,7 @@ def _index_sample_blocks(
         # stacking. Only the label consumes a truth block and owns this row.
         direct_targets = iter(targets)
         for block in result.get("predictions", []) or []:
-            if block.get("producer_port") == "proba":
+            if block.get("producer_port") in ("proba", "probabilities"):
                 continue
             target = next(direct_targets, None)
             # Direct blocks are paired by the producer. Only aggregated
@@ -107,13 +133,13 @@ def _index_sample_blocks(
             key = (block["producer_node"], block["partition"], block.get("fold_id"))
             if unique_scopes and key in index:
                 raise ValueError("Ambiguous native prediction scope")
-            index[key] = (block, target)
+            index[key] = (_with_class_probabilities(block, result), target)
         # Sample-level aggregated blocks fill the AGGREGATED rows under the same key — but never clobber a
         # `predictions` block (the direct per-fold-val / refit final-test blocks WIN their key). Normalize
         # the unit-tagged aggregated shape to the flat `sample_ids` shape `_row_arrays` reads.
         sample_targets = [target for target in targets if target.get("level") == "sample"]
         for block in result.get("aggregated_predictions", []) or []:
-            if block.get("level") != "sample" or block.get("producer_port") == "proba":
+            if block.get("level") != "sample" or block.get("producer_port") in ("proba", "probabilities"):
                 continue
             key = (block["producer_node"], block["partition"], block.get("fold_id"))
             if key in index:
@@ -122,7 +148,7 @@ def _index_sample_blocks(
                 continue
             unit_ids = [unit["id"] for unit in block.get("unit_ids", [])]
             target = _id_matched_sample_target(unit_ids, sample_targets)
-            index[key] = ({**block, "sample_ids": unit_ids}, target)
+            index[key] = (_with_class_probabilities({**block, "sample_ids": unit_ids}, result), target)
     return index
 
 
@@ -493,7 +519,7 @@ def _scores_to_run_result(
         row_config_name: str,
         row_model_name: str,
         refit_context: str | None = None,
-        arrays: tuple[list[int], list[str], np.ndarray, np.ndarray, dict[str, Any]] | None = None,
+        arrays: tuple[list[int], list[str], np.ndarray, np.ndarray, dict[str, Any], np.ndarray | None] | None = None,
         val_purpose: str = "measurement",
         aggregations: Mapping[str, str] | None = None,
     ) -> None:
@@ -517,7 +543,7 @@ def _scores_to_run_result(
                 domain_metadata[part] = deepcopy(domains_by_key[source])
         target_metadata: dict[str, Any] = {}
         if arrays is not None:
-            sample_indices, sample_ids, y_true, y_pred, target_metadata = arrays
+            sample_indices, sample_ids, y_true, y_pred, target_metadata, y_proba = arrays
             kwargs["sample_indices"] = sample_indices
             kwargs["n_samples"] = len(sample_ids)
             # Native wire IDs are authoritative; positional indices are not.
@@ -526,6 +552,8 @@ def _scores_to_run_result(
             kwargs["metadata"] = {"physical_sample_id": sample_ids}
             kwargs["y_true"] = y_true
             kwargs["y_pred"] = y_pred
+            if y_proba is not None:
+                kwargs["y_proba"] = y_proba
         predictions.add_prediction(
             dataset_name=dataset_name,
             config_name=row_config_name,
@@ -536,7 +564,7 @@ def _scores_to_run_result(
             task_type=task_type,
             scores=score_dict,
             refit_context=refit_context,
-            result_metadata={"dagml_projection": {
+            result_metadata={**({"class_labels": target_metadata["class_labels"]} if "class_labels" in target_metadata else {}), "dagml_projection": {
                 "schema": "nirs4all.dagml-result-projection.v1",
                 "config_name": variant_config_name,
                 "variant_id": variant_id,
@@ -556,7 +584,7 @@ def _scores_to_run_result(
         variant_id: Any,
         partition: str,
         fold_id: str | None,
-    ) -> tuple[list[int], list[str], np.ndarray, np.ndarray, dict[str, Any]] | None:
+    ) -> tuple[list[int], list[str], np.ndarray, np.ndarray, dict[str, Any], np.ndarray | None] | None:
         """Return aligned sample indices, IDs, truth, predictions and target metadata.
 
         Looks up the ``(partition, fold_id)`` prediction block + its paired y_true block from
@@ -584,7 +612,10 @@ def _scores_to_run_result(
 
             y_true = decode_labels(y_true, classification_vocabulary)
             y_pred = decode_labels(y_pred, classification_vocabulary)
-        return sample_indices, list(block["sample_ids"]), y_true, y_pred, target_metadata
+        if "y_proba" in block:
+            target_metadata["class_labels"] = (classification_vocabulary["label_names"]
+                                                 if classification_vocabulary is not None else block["class_labels"])
+        return sample_indices, list(block["sample_ids"]), y_true, y_pred, target_metadata, block.get("y_proba")
 
     # The refit-train / held-out test blocks are looked up PER-VARIANT below (`(variant_id, final/test,
     # None)`), NOT once globally — a LOSER must NOT borrow the winner's test/train under its own

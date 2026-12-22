@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import copy
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
@@ -540,7 +540,6 @@ class _SweepCandidate:
 
     grouped: bool
     defer_refit: bool = True
-    votes: list[dict[str, Any]] = field(default_factory=list)
     fit_selected: Callable[[], dict[str, Any]] | None = None
 
 
@@ -621,8 +620,6 @@ def _run_concrete_scores(
         )
         if outcome["returncode"] != 0:
             _raise_run_failure(outcome, "dag-ml engine run failed")
-        if candidate is not None and candidate.grouped:
-            candidate.votes.extend(outcome.get("classification_evidence", []))
         return outcome
 
     outcome = execute()
@@ -688,12 +685,6 @@ def _run_operator_variants(
         results_by_index=[run[2] for run in runs], identity=runs[0][3],
         refit_artifacts_by_index=[run[4] for run in runs], selected_index=winner,
     )
-    if grouped:
-        from .native_vote import project_vote_evidence
-
-        for index, candidate in enumerate(candidates):
-            tag = "variant:base" if index == winner else f"variant:v{index}"
-            project_vote_evidence(result, candidate.votes, runs[index][3], variant_id=tag)
     result._dagml_selection_decision = decision
     record_execution_lane(result, merge_lane_records([run[5] for run in runs]))
     return result
@@ -727,10 +718,6 @@ def _run_concrete(
         pipeline, spectro, dataset_arg, cli, venv_python, run_dir, cv_pool, excluded, tags_by_sample, dataset_pickle=dataset_pickle, random_state=random_state, refit=refit, metric=metric, candidate=candidate,
     )
     result = _scores_to_run_result(scores, spectro.name, model_name, metric, task_type, config_name=config_name, results=results, identity=identity, refit_artifacts=refit_artifacts)
-    if candidate is not None:
-        from .native_vote import project_vote_evidence
-
-        project_vote_evidence(result, candidate.votes, identity)
     record_execution_lane(result, lane)
     return result
 

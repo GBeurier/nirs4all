@@ -198,6 +198,13 @@ def validate_source_archive_before_model(archive: HostContainer, manifest: dict[
     return capture
 
 
+def _average_frame(average: dict[str, Any], variant_id: str) -> dict[str, Any]:
+    frame = {"variant_id": variant_id, "aggregated_predictions": [average["predictions"]], "regression_targets": [average["y_true"]]}
+    if average.get("classification_probabilities") is not None:
+        frame["classification_probabilities"] = [average["classification_probabilities"]]
+    return frame
+
+
 def _cli_training(*, request: dict[str, Any], envelopes: dict[str, Any], relations: dict[str, Any], influence: dict[str, Any],
                   graph: dict[str, Any], dataset_path: str, dataset_pickle: str | None, workdir: Path,
                   cli: str, python: str, suffix: str) -> tuple[dict[str, Any], dict[str, Any] | None, list[dict[str, Any]], list[dict[str, Any]]]:
@@ -310,7 +317,12 @@ def execute_attested_by_source_cv(*, dsl: dict[str, Any], envelope: dict[str, An
         matrix = np.asarray(targets["values"], dtype=float).reshape(len(pool), -1)
         if not np.all(np.isfinite(matrix)):
             raise ValueError("by_source classification requires complete finite encoded training labels")
-        classes = [[str(float(value)) for value in np.unique(matrix[:, column])] for column in range(matrix.shape[1])]
+        declared = graph["metadata"]["by_source_class_labels"]
+        if matrix.shape[1] != 1 or np.unique(matrix[:, 0]).tolist() != declared["native_ids"]:
+            raise ValueError("Classification training IDs differ from the signed source vocabulary")
+        # A JSON scalar distinguishes a string such as "2" from integer 2
+        # in the string-valued native output binding and its fingerprint.
+        classes = [[json.dumps(value, ensure_ascii=False, allow_nan=False) for value in declared["labels"]]]
     outputs = []
     for index, node in enumerate(models):
         output = _output_request_for_node(graph, node["id"], target_names=names, class_labels=classes)
@@ -364,10 +376,10 @@ def execute_attested_by_source_cv(*, dsl: dict[str, Any], envelope: dict[str, An
                 raise ValueError("native candidate ranking changed between selected refit ranks")
             captures.append({"outcome": outcome, "package": package})
         for average in [*outcome.get("oof_averages", []), *outcome.get("ensemble_averages", [])]:
-            local_frames.append({"variant_id": outcome["selected_variant_id"], "aggregated_predictions": [average["predictions"]], "regression_targets": [average["y_true"]]})
+            local_frames.append(_average_frame(average, outcome["selected_variant_id"]))
         for variant in outcome.get("variant_oof_averages", []):
             for average in variant["oof_averages"]:
-                local_frames.append({"variant_id": variant["variant_id"], "aggregated_predictions": [average["predictions"]], "regression_targets": [average["y_true"]]})
+                local_frames.append(_average_frame(average, variant["variant_id"]))
         # A rank request also returns CV frames for the other candidates.
         # Keep each retained variant's CV and REFIT together from the request
         # that selected it. Unselected candidates come from the first request.
