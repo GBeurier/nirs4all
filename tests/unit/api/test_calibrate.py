@@ -42,6 +42,7 @@ class _CalibrationIdentityAwarePredictor:
 
 
 def _make_calibration_spectro_dataset() -> SpectroDataset:
+    """Targets 1 to 4. With the predictions 0.1, 0.8, 2.4 and 2.7 the errors are 0.9, 1.2, 0.6 and 1.3, so the 80 % half width is 1.3."""
     dataset = SpectroDataset("native-calibration")
     dataset.add_samples(
         np.asarray([[1.0], [2.0], [3.0], [4.0]], dtype=float),
@@ -523,8 +524,8 @@ def test_public_calibrate_accepts_explicit_spectro_dataset_calibration_cohort() 
         {"site": "south"},
         {"site": "south"},
     )
-    np.testing.assert_allclose(result.prediction.interval(0.8).lower, [9.6, 19.6])
-    np.testing.assert_allclose(result.prediction.interval(0.8).upper, [10.4, 20.4])
+    np.testing.assert_allclose(result.prediction.interval(0.8).lower, [8.7, 18.7])
+    np.testing.assert_allclose(result.prediction.interval(0.8).upper, [11.3, 21.3])
 
 
 def test_public_calibrate_dataset_backed_mapping_accepts_calibration_aliases() -> None:
@@ -551,7 +552,7 @@ def test_public_calibrate_dataset_backed_mapping_accepts_calibration_aliases() -
         {"site": "south"},
         {"site": "south"},
     )
-    np.testing.assert_allclose(result.prediction.interval(0.8).upper, [10.4])
+    np.testing.assert_allclose(result.prediction.interval(0.8).upper, [11.3])
 
 
 def test_public_calibrate_dataset_backed_mapping_rejects_ambiguous_sample_id_aliases() -> None:
@@ -626,7 +627,7 @@ def test_public_calibrate_accepts_typed_spectro_dataset_calibration_cohort() -> 
         {"site": "south"},
         {"site": "south"},
     )
-    np.testing.assert_allclose(result.prediction.interval(0.8).lower, [9.6, 19.6])
+    np.testing.assert_allclose(result.prediction.interval(0.8).lower, [8.7, 18.7])
 
 
 def test_public_calibrate_accepts_typed_dataset_backed_predictor() -> None:
@@ -651,7 +652,7 @@ def test_public_calibrate_accepts_typed_dataset_backed_predictor() -> None:
     assert predictor.seen_groups == ["batch-a", "batch-a", "batch-b", "batch-b"]
     assert predictor.seen_metadata == [{"site": "north"}, {"site": "north"}, {"site": "south"}, {"site": "south"}]
     assert result.artifact.predictor_fingerprint == "typed-predictor"
-    np.testing.assert_allclose(result.prediction.interval(0.8).lower, [9.6])
+    np.testing.assert_allclose(result.prediction.interval(0.8).lower, [8.7])
 
 
 def test_conformal_calibration_data_rejects_incomplete_array_payload() -> None:
@@ -884,7 +885,7 @@ def test_public_calibrate_accepts_dataset_config_path_calibration_cohort(tmp_pat
         {"site": "south"},
         {"site": "south"},
     )
-    np.testing.assert_allclose(result.prediction.interval(0.8).lower, [9.6])
+    np.testing.assert_allclose(result.prediction.interval(0.8).lower, [8.7])
 
 
 def test_public_calibrate_replays_dataset_backed_predictor_with_identities() -> None:
@@ -909,7 +910,7 @@ def test_public_calibrate_replays_dataset_backed_predictor_with_identities() -> 
     assert predictor.seen_groups == ["batch-a", "batch-a", "batch-b", "batch-b"]
     assert predictor.seen_metadata == [{"site": "north"}, {"site": "north"}, {"site": "south"}, {"site": "south"}]
     assert result.artifact.predictor_fingerprint == "predictor-from-memory"
-    np.testing.assert_allclose(result.prediction.interval(0.8).lower, [9.6])
+    np.testing.assert_allclose(result.prediction.interval(0.8).lower, [8.7])
 
 
 def test_public_calibrate_replays_dataset_backed_predictor_bundle_with_identities(tmp_path, monkeypatch) -> None:
@@ -955,7 +956,7 @@ def test_public_calibrate_replays_dataset_backed_predictor_bundle_with_identitie
     }
     assert result.calibration_replay_source == result.metadata["calibration_replay_source"]
     assert result.conformal_guarantee_status["calibration_replay_source"] == result.metadata["calibration_replay_source"]
-    np.testing.assert_allclose(result.prediction.interval(0.8).lower, [9.6])
+    np.testing.assert_allclose(result.prediction.interval(0.8).lower, [8.7])
 
 
 def test_public_calibrate_replays_typed_dataset_backed_predictor_bundle(tmp_path, monkeypatch) -> None:
@@ -991,7 +992,7 @@ def test_public_calibrate_replays_typed_dataset_backed_predictor_bundle(tmp_path
 
     assert len(calls) == 1
     assert result.artifact.predictor_fingerprint == str(tmp_path / "model.n4a")
-    np.testing.assert_allclose(result.prediction.interval(0.8).lower, [9.6])
+    np.testing.assert_allclose(result.prediction.interval(0.8).lower, [8.7])
 
 
 def test_public_calibrate_replays_dataset_backed_predictor_result_with_identities(monkeypatch) -> None:
@@ -1030,7 +1031,7 @@ def test_public_calibrate_replays_dataset_backed_predictor_result_with_identitie
 
     assert len(calls) == 1
     assert result.artifact.predictor_fingerprint == "chain_id:chain-77"
-    np.testing.assert_allclose(result.prediction.interval(0.8).lower, [9.6])
+    np.testing.assert_allclose(result.prediction.interval(0.8).lower, [8.7])
 
 
 def test_public_calibrate_replays_typed_dataset_backed_predictor_result(monkeypatch) -> None:
@@ -1069,7 +1070,7 @@ def test_public_calibrate_replays_typed_dataset_backed_predictor_result(monkeypa
 
     assert len(calls) == 1
     assert result.artifact.predictor_fingerprint == "chain_id:chain-77"
-    np.testing.assert_allclose(result.prediction.interval(0.8).lower, [9.6])
+    np.testing.assert_allclose(result.prediction.interval(0.8).lower, [8.7])
 
 
 def test_public_calibrate_replays_dataset_backed_run_result_like_object(monkeypatch) -> None:
@@ -1099,7 +1100,7 @@ def test_public_calibrate_replays_dataset_backed_run_result_like_object(monkeypa
     )
 
     assert result.artifact.predictor_fingerprint == "prediction_id:pred-abc"
-    np.testing.assert_allclose(result.prediction.interval(0.8).lower, [9.6])
+    np.testing.assert_allclose(result.prediction.interval(0.8).lower, [8.7])
 
 
 def test_public_calibrate_replays_dataset_backed_workspace_chain_with_identities(monkeypatch) -> None:
@@ -1138,7 +1139,7 @@ def test_public_calibrate_replays_dataset_backed_workspace_chain_with_identities
 
     assert len(calls) == 1
     assert result.artifact.predictor_fingerprint == "workspace:workspace-a#chain:chain-42"
-    np.testing.assert_allclose(result.prediction.interval(0.8).lower, [9.6])
+    np.testing.assert_allclose(result.prediction.interval(0.8).lower, [8.7])
 
 
 def test_public_calibrate_replays_typed_dataset_backed_workspace_chain(monkeypatch) -> None:
@@ -1177,7 +1178,7 @@ def test_public_calibrate_replays_typed_dataset_backed_workspace_chain(monkeypat
 
     assert len(calls) == 1
     assert result.artifact.predictor_fingerprint == "workspace:workspace-a#chain:chain-42"
-    np.testing.assert_allclose(result.prediction.interval(0.8).lower, [9.6])
+    np.testing.assert_allclose(result.prediction.interval(0.8).lower, [8.7])
 
 
 def test_public_calibrate_dataset_backed_predictor_rejects_ambiguous_replayed_predictions() -> None:
@@ -1275,7 +1276,7 @@ def test_public_calibrate_accepts_spectro_dataset_with_top_level_calibration_pre
 
     assert result.artifact.calibration_cohort is not None
     assert result.artifact.calibration_cohort.sample_ids == ("c1", "c2", "c3", "c4")
-    np.testing.assert_allclose(result.prediction.interval(0.8).lower, [9.6])
+    np.testing.assert_allclose(result.prediction.interval(0.8).lower, [8.7])
 
 
 def test_public_calibrate_spectro_dataset_requires_selector() -> None:
@@ -1393,7 +1394,7 @@ def test_calibration_checks_predictor_rows_before_computing_residuals(source, mo
     def calibrate():
         return nirs4all.calibrate(data, y_pred=[10.0], prediction_sample_ids=["p1"], coverage=0.8)
 
-    np.testing.assert_allclose(calibrate().prediction.interval(0.8).upper, [10.4])
+    np.testing.assert_allclose(calibrate().prediction.interval(0.8).upper, [11.3])
     prediction.y_pred = prediction.y_pred[::-1]
     for wrong in (ids[::-1], ["p1", *ids[1:]], ["c2", *ids[1:]]):
         prediction.sample_ids = wrong
