@@ -2,9 +2,11 @@ import contextlib
 import importlib
 import inspect
 import json
+import math
 import sys
 from enum import Enum
 from functools import cache, partial
+from numbers import Real
 from typing import Annotated, Any, Union, get_args, get_origin, get_type_hints
 
 from .portable_method_specs import PORTABLE_METHOD_SPECS, PORTABLE_ROLE_ALIASES
@@ -774,6 +776,12 @@ def _changed_kwargs(obj):
             else:
                 # fall back to what's in cvargs if it exists
                 current = obj.__dict__.get("cvargs", {}).get(name, default)
+
+        # A NaN sentinel (e.g. MissingIndicator.missing_values) compares
+        # unequal to itself. Omitting the unchanged default also keeps its
+        # recipe valid in strict JSON.
+        if isinstance(default, float) and math.isnan(default) and isinstance(current, Real) and current != current:
+            continue
 
         # Handle comparison with numpy arrays and other array-like objects
         try:

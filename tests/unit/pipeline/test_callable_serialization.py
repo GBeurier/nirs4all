@@ -6,6 +6,7 @@ import numpy as np
 import pytest
 from sklearn.ensemble import StackingRegressor
 from sklearn.feature_selection import SelectFdr, SequentialFeatureSelector, f_regression
+from sklearn.impute import MissingIndicator
 from sklearn.linear_model import LinearRegression, Ridge
 from sklearn.metrics import make_scorer, mean_absolute_error
 from sklearn.model_selection import KFold
@@ -13,6 +14,18 @@ from sklearn.pipeline import Pipeline
 
 from nirs4all.pipeline.config.component_serialization import deserialize_component, serialize_component
 from tests import _legacy_oracle
+
+
+@pytest.mark.parametrize("sentinel", [np.nan, float("nan"), np.float32("nan"), -1.0, None])
+def test_missing_indicator_sentinel_survives_strict_recipe_json(sentinel):
+    indicator = MissingIndicator(missing_values=sentinel)
+    encoded = json.loads(json.dumps(serialize_component(indicator), allow_nan=False))
+    restored = deserialize_component(encoded, strict_imports=True)
+    if sentinel is not None and np.isnan(sentinel):
+        assert np.isnan(restored.missing_values)
+        assert encoded == serialize_component(MissingIndicator())
+    else:
+        assert restored.missing_values == sentinel
 
 
 def roundtrip(component):
