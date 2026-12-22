@@ -513,6 +513,9 @@ SDK 1.10.0 refused these recipes before the first fit.
 - Continuous targets cut into bins (`KBinsDiscretizer` in `y_processing`)
   followed by a classifier, without a splitter, now also store the class
   probabilities. A bin without any training sample has the probability zero.
+  `nirs4all.predict` returns them from an archive too. Bins that each fold
+  learns (`KBinsDiscretizer` with `KFold`) give no probabilities, and a
+  warning says so.
 
 ### Classifiers and networks
 

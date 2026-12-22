@@ -99,7 +99,7 @@ def predict_captured_artifact(
             raise ValueError("Torch topology replay requires its signed mono-y target contract")
         return replay_torch_topology(estimator, spectro)
 
-    from .target_capture import CapturedTargetTransform
+    from .target_capture import CapturedTargetTransform, CategoricalTargetTransform
 
     public_target_transform = y_transform if isinstance(y_transform, CapturedTargetTransform) else None
     runtime_target_transform = public_target_transform.transformer if public_target_transform is not None else y_transform
@@ -196,7 +196,9 @@ def predict_captured_artifact(
     # A classifier that answers in its fitted label space has one class axis.
     # A mean fusion has no class probabilities of its own.
     probability_classes = None
-    if (named_input is None and runtime_target_transform is None and metadata_by_id is None
+    if (named_input is None and metadata_by_id is None
+            and (runtime_target_transform is None
+                 or isinstance(runtime_target_transform, CategoricalTargetTransform) and captured_domain is None)
             and len(names) == 1 and not isinstance(estimator, _DagmlNativeFusionModel)):
         probability_classes = _probability_classes(estimator)
 

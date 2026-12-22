@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import warnings
 from copy import deepcopy
 from typing import TYPE_CHECKING, Any
 
@@ -11,7 +12,7 @@ from sklearn.preprocessing import FunctionTransformer
 from nirs4all.data._targets.converters import NumericConverter
 
 from .target_capture import CapturedTargetTransform, CategoricalTargetTransform, _predicts_encoded_classes
-from .target_domains import validate_captured_bin_domain
+from .target_domains import NO_LEARNED_BIN_PROBABILITIES, validate_captured_bin_domain
 
 if TYPE_CHECKING:
     from nirs4all.api.result import PredictResult
@@ -70,10 +71,16 @@ def attach_categorical_scoring_context(result: PredictResult, artifact: dict[str
             assert axis is not None
             result.class_names = _class_names(axis)
         return result
+    learned_in_folds = validate_captured_bin_domain(transformer) is not None
+    if learned_in_folds and callable(getattr(estimator, "predict_proba", None)):
+        warnings.warn(NO_LEARNED_BIN_PROBABILITIES, stacklevel=2)
+    bins = list(range(_bin_count(transformer)))
+    result.__dict__["_prediction_class_axis"] = bins
     if probabilities is not None:
-        raise ValueError("learned or fixed target bins have no captured classifier probability axis")
-    validate_captured_bin_domain(transformer)
-    result.__dict__["_prediction_class_axis"] = list(range(_bin_count(transformer)))
+        # A bin without any training sample keeps its column, with zero mass.
+        result.class_names = bins
+        result.y_proba = np.zeros((len(probabilities["values"]), len(bins)))
+        result.y_proba[:, np.asarray(probabilities["class_labels"], dtype=int)] = probabilities["values"]
     result.__dict__["_categorical_scoring_transform"] = deepcopy(transformer)
     result.metadata["scoring_target_projection"] = {
         "schema_version": 1, "task_type": _metric_task_type(transformer), "target_space": "categorical_class_ids",

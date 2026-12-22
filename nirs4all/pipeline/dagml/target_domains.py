@@ -30,6 +30,12 @@ def _unwrapped(transformer: Any) -> Any:
     return transformer.transformer if isinstance(transformer, CategoricalTargetTransform) else transformer
 
 
+NO_LEARNED_BIN_PROBABILITIES = (
+    "No class probabilities: the run learned its bins in each fold, so a class number has another meaning in each fold. "
+    "For probabilities, give fixed cut points with RangeDiscretizer, or train without folds."
+)
+
+
 def fold_local_domains_available() -> bool:
     """Require an explicit native capability; package versions are insufficient."""
     try:

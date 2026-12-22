@@ -28,6 +28,7 @@ import hashlib
 import json
 import os
 import tempfile
+import warnings
 from collections.abc import Callable, Mapping, MutableMapping, Sequence
 from contextlib import contextmanager
 from pathlib import Path
@@ -2719,6 +2720,10 @@ def run_model_node(
                    and not (votes_over_folds and partition == "validation")
                    and (resolver._dataset.is_classification or isinstance(y_transform, CategoricalTargetTransform))
                    and callable(getattr(estimator, "predict_proba", None)))
+        if target_domain_policy is not None and phase == "REFIT" and partition == "final" and callable(getattr(estimator, "predict_proba", None)):
+            from .target_domains import NO_LEARNED_BIN_PROBABILITIES
+
+            warnings.warn(NO_LEARNED_BIN_PROBABILITIES, stacklevel=2)
         if dual_probability_output or capture:
             distribution = _predict(spec_ids, spec_include_augmented, view_partition, features, options, full_probabilities=True)
             if dual_probability_output:
