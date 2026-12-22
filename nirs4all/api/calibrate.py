@@ -297,7 +297,7 @@ def calibrate(
             invalidation_reasons = ("calibration samples were used to train or select the model",)
             names = ", ".join(map(str, known[:5])) + (f", ... (+{len(known) - 5} more)" if len(known) > 5 else "")
             warnings.warn(
-                f"{len(known)} of {len(extracted['sample_ids'])} calibration samples were used to train or select this model: {names}. "
+                f"{len(known)} of {len(known if extracted['sample_ids'] is None else extracted['sample_ids'])} calibration samples were used to train or select this model: {names}. "
                 "Its errors on them are too small, so the intervals can cover far fewer new samples than requested. The coverage "
                 "guarantee is marked as invalidated. Calibrate on samples that the model never saw.", UserWarning, stacklevel=2)
         if y_pred_calibration is None and _is_explicit_dataset_calibration_data(calibration_data):
@@ -602,9 +602,13 @@ def _extract_replayed_array_calibration_data(calibration_data: Mapping[str, Any]
         unsupported = sorted(set(calibration_data) - accepted)
         if unsupported:
             raise Nirs4AllCalibrationNotImplementedError(spec)
+    # A prediction row of the "train" partition holds the predictions of a model on its own training samples.
+    fitted = "fold_id" in calibration_data and calibration_data.get("partition") == "train"
+    rows = np.arange(len(np.asarray(calibration_data["y_true"]))) if sample_ids is None and "y_true" in calibration_data else sample_ids
     return {
         "calibration_replay_source": _calibration_replay_source("replayed_arrays"),
         "groups": groups,
+        "known_samples": list(rows) if fitted and rows is not None else [],
         "metadata": metadata,
         "predictor_fingerprint": calibration_data.get("predictor_fingerprint"),
         "sample_ids": sample_ids,

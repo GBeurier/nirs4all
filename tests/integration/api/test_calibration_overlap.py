@@ -78,6 +78,14 @@ def test_training_samples_invalidate_the_guarantee(kind, partition, trained, coh
     assert applied.conformal_guarantee_status["status"] == "invalidated"
 
 
+def test_a_training_row_as_calibration_data_invalidates_the_guarantee(trained, cohorts) -> None:
+    result = trained[0]
+    row, = [row for row in result.predictions.filter_predictions(fold_id="final", load_arrays=True) if row["partition"] == "train"]
+    with pytest.warns(UserWarning, match="80 of 80 calibration samples were used to train or select this model"):
+        calibrated = nirs4all.calibrate(row, y_pred=[0.0], prediction_sample_ids=["new"], coverage=0.9)
+    assert calibrated.conformal_guarantee_status["status"] == "invalidated"
+
+
 @pytest.mark.parametrize("kind", ["run result", "prediction row", "workspace chain"])
 @pytest.mark.parametrize("own_dataset", [False, True], ids=["same-dataset", "own-dataset"])
 def test_unseen_samples_keep_the_guarantee(kind, own_dataset, trained, cohorts) -> None:
