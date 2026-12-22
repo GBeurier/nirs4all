@@ -330,18 +330,23 @@ def _native_operator_config_by_label(steps: list[Any], ordered_config_names: lis
         return {}
     generator_node = steps[generator_index]
     downstream = steps[generator_index + 1 :]
-    if set(generator_node) & GENERATION_KEYWORDS == {"_or_"} and not (set(generator_node) - {"_or_"} - _INERT_GENERATOR_ANNOTATION_KEYS):
-        # FLAT-SINGLE bare `_or_`: each raw choice is one operator variant, in `_or_` list order. One label
-        # per choice paired with its config_name positionally (both follow `_or_` order).
-        choices = generator_node["_or_"]
-        labels = [operator_choice_variant_label(choice, downstream) for choice in choices]
-    else:
-        # CONSTRAINED `_or_`-pick / `_cartesian_`: each pruned SURVIVOR is a multi-op SEQUENCE (expand_spec,
-        # the constraint source of truth). One label per survivor over `[<survivor transforms>, downstream]`,
-        # paired with its config_name in expand-spec (survivor) order. Fingerprints EVERY survivor
-        # unconditionally (the lowering check that raises DagMlUnsupported on a non-finite / non-JSON param).
-        labels = [operator_sequence_variant_label(sequence, downstream) for sequence in constrained_operator_survivor_sequences(generator_node)]
-    return dict(zip(labels, ordered_config_names, strict=False))
+
+    def names_by_label(tail: list[Any]) -> dict[str, str]:
+        if set(generator_node) & GENERATION_KEYWORDS == {"_or_"} and not (set(generator_node) - {"_or_"} - _INERT_GENERATOR_ANNOTATION_KEYS):
+            # FLAT-SINGLE bare `_or_`: each raw choice is one operator variant, in `_or_` list order. One label
+            # per choice paired with its config_name positionally (both follow `_or_` order).
+            labels = [operator_choice_variant_label(choice, tail) for choice in generator_node["_or_"]]
+        else:
+            # CONSTRAINED `_or_`-pick / `_cartesian_`: each pruned SURVIVOR is a multi-op SEQUENCE (expand_spec,
+            # the constraint source of truth). One label per survivor over `[<survivor transforms>, tail]`,
+            # paired with its config_name in expand-spec (survivor) order. Fingerprints EVERY survivor
+            # unconditionally (the lowering check that raises DagMlUnsupported on a non-finite / non-JSON param).
+            labels = [operator_sequence_variant_label(sequence, tail) for sequence in constrained_operator_survivor_sequences(generator_node)]
+        return dict(zip(labels, ordered_config_names, strict=False))
+
+    # With a Methods operator, the target step moves into the model metadata and DAG-ML labels the recipe without it.
+    without_target = [step for step in downstream if not (isinstance(step, dict) and "y_processing" in step)]
+    return {**names_by_label(without_target), **names_by_label(downstream)}
 
 
 def _native_operator_variant_config_map(scores: dict[str, Any] | None, config_by_label: dict[str, str]) -> dict[Any, str]:

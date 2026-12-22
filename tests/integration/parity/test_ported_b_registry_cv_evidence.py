@@ -331,12 +331,10 @@ def test_every_registry_recipe_has_cross_validation_evidence() -> None:
     assert {case.name for case in all_cases() if not case.skip_reason} <= covered
 
 
-@pytest.mark.xfail(strict=True, reason=(
-    "Defect, also in the published 1.10.0 package: a generator before y_processing gives every variant an empty config_name."
-))
 def test_variants_before_a_target_transform_keep_their_configuration_name() -> None:
     """Three variants with three scores need three names, or a reader cannot tell which one won."""
     case = _case("generator_or_preprocessing_yprocessing")
     result, _ = H._run_dagml_leg(case, H.make_dataset(case))  # noqa: SLF001
-    names = {row["config_name"] for row in result.predictions.filter_predictions(partition="val", fold_id="avg")}
-    assert len(names) == 3 and all(names)
+    rows = result.predictions.filter_predictions(partition="val", fold_id="avg")
+    assert len({row["config_name"] for row in rows}) == 3 and all(row["config_name"] for row in rows)
+    assert {row["preprocessings"] for row in rows} == {"StandardNormalVariate", "MSC", "Detrend"}
