@@ -813,13 +813,36 @@ def write_workspace_experiment(
         # A stack trained without a held-out partition can fit its terminal on
         # OOF inputs without producing any terminal in-sample predictions.
         artifact_only = not variants and replay is not None and not (residual or fusion or separation)
+        artifact_only_port = None
+        outcome_variant = None
+        outcome = getattr(result, "structural_tuning_training_outcome", None)
+        if not variants and replay is None and outcome is not None:
+            if outcome.get("score_set") != scores:
+                raise ValueError("Structural REFIT outcome belongs to a different ScoreSet")
+            selection_id = outcome["selection_output_id"]
+            selected_outputs = [output for output in outcome["outputs"] if output["binding"]["binding_id"] == selection_id]
+            if len(selected_outputs) != 1:
+                raise ValueError("Structural REFIT outcome requires one selected output")
+            selected = selected_outputs[0]
+            binding = selected["binding"]
+            outcome_variant = outcome["selected_variant_id"]
+            if (selected.get("artifact_only") is not True or selected["predictions"]
+                    or selected["aggregated_predictions"] or selected.get("observation_predictions")
+                    or binding["node_id"] != producer or binding["prediction_source"] != "final_refit"
+                    or not isinstance(binding["port_name"], str) or not binding["port_name"]
+                    or not isinstance(outcome_variant, str) or not outcome_variant
+                    or result._dagml_selected_variant_id not in (None, outcome_variant)):
+                raise ValueError("Structural REFIT outcome does not identify the retained unmeasured output")
+            artifact_only_port = binding["port_name"]
+            artifact_only = True
         if artifact_only:
             variants = {r["variant_id"] for r in scores["reports"] if r.get("producer_node") == producer
                         and r.get("partition") == "validation" and r.get("variant_id")
+                        and (artifact_only_port is None or r.get("producer_port") == artifact_only_port)
                         and r.get("fold_id") not in (None, "avg", "w_avg", "macro")}
         # Independent campaigns can use the same local producer node. Bind
         # its selected variant before looking up the captured artifact.
-        variant = result._dagml_selected_variant_id or (next(iter(variants)) if len(variants) == 1 else None)
+        variant = result._dagml_selected_variant_id or outcome_variant or (next(iter(variants)) if len(variants) == 1 else None)
         if not isinstance(variant, str) or not variant or variant not in variants:
             raise ValueError("Workspace experiments require one matching DAG REFIT variant")
         if artifact_only:

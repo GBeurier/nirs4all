@@ -17,6 +17,7 @@ from typing import Any
 import dag_ml
 import numpy as np
 import pytest
+from nirs4all_core import open_workspace
 from sklearn.linear_model import Ridge
 from sklearn.model_selection import GroupKFold
 
@@ -24,6 +25,7 @@ import nirs4all
 from nirs4all.pipeline.dagml import multimodal_tuning
 from nirs4all.pipeline.dagml.cancellation import DagRunCancelled
 from nirs4all.pipeline.dagml.general_archive import load_general_archive
+from nirs4all.pipeline.dagml.native_results import write_workspace_experiment
 from nirs4all.pipeline.dagml.structural_tuning import _prepare_structure
 from nirs4all.pipeline.dagml.torch_estimator import DagMLTorchEstimator
 from nirs4all.pipeline.dagml.tuning_contracts import tcv1_sha256
@@ -317,6 +319,25 @@ def test_forced_complete_closure_and_strict_sidecar_identity(
                 assert blocks == []
                 bound = next(output for output in outcome["outputs"] if output["binding"]["node_id"] == terminal)
                 assert bound["artifact_only"] is True and bound["predictions"] == [] and bound["aggregated_predictions"] == []
+                if target_name == "concentration":
+                    invalid_destination = tmp_path / "invalid.n4a"
+                    with open_workspace(tmp_path / "workspace") as workspace:
+                        (entry,) = workspace.runs()
+                    for field in ("node_id", "port_name", "selected_variant_id", "lineage", "score_set"):
+                        mutation = deepcopy(outcome)
+                        with monkeypatch.context() as scoped:
+                            if field == "lineage":
+                                scoped.setattr(result, "_dagml_variant_frames", {outcome["selected_variant_id"]: []})
+                            elif field == "selected_variant_id":
+                                mutation[field] = "variant:foreign"
+                            elif field == "score_set":
+                                mutation[field]["reports"].pop()
+                            else:
+                                mutation["outputs"][0]["binding"][field] = "foreign"
+                            scoped.setattr(result, "structural_tuning_training_outcome", mutation)
+                            with pytest.raises(ValueError, match="retained unmeasured output|matching DAG REFIT variant|unique captured lineage|different ScoreSet"):
+                                write_workspace_experiment(result, invalid_destination, entry["host_refit"])
+                        assert not invalid_destination.exists()
             else:
                 test_ids = {sample for sample, partition in zip(cohort.sample_ids, cohort.partitions, strict=True) if partition == "test"}
                 assert blocks and all(block["partition"] == "test" and block.get("fold_id") is None for block in blocks)
@@ -326,6 +347,28 @@ def test_forced_complete_closure_and_strict_sidecar_identity(
         new = example.make_dataset(29, prediction=True, target_name=target_name)
         expected = observer.full_refit_prediction(captured, new)
         archive = result.export(tmp_path / "forced.n4a")
+    if fusion == "late" and train_only:
+        from nirs4all.pipeline.dagml.host_workspace import verified_host_refit
+
+        project = tmp_path / "workspace"
+        with open_workspace(project) as workspace:
+            (entry,) = workspace.runs()
+            run_id = entry["run_id"]
+            assert entry["model_retained"]
+            assert entry["validation_level"] == "native_results_and_unmeasured_host_refit"
+            view = workspace.experiment(run_id).view
+            lineage = view["manifest"]["refit_lineage"]
+            assert lineage["node_id"] == terminal
+            assert lineage["variant_id"] == entry["winner_variant_id"] == outcome["selected_variant_id"]
+            assert lineage["artifact"] == terminal_refit["response"]["artifacts"][0]
+            assert view["score_set"] == outcome["score_set"]
+            rows = workspace.query_predictions(run_id)
+            assert rows and all(row["partition"] == "val" and row["test_score"] is None for row in rows)
+        with pytest.raises(ValueError, match="supports prediction only"), verified_host_refit(project, run_id, retrain=True):
+            pytest.fail("A retained terminal cannot reconstruct its OOF inputs for retraining")
+        replayed = nirs4all.predict(chain_id=run_id, workspace_path=project, data=new, trust_host_state=True)
+        assert not replayed.metadata["training_performed"]
+        np.testing.assert_allclose(replayed.y_pred, expected, rtol=5e-6, atol=5e-6)
     shutil.rmtree(tmp_path / "workspace")
     shutil.rmtree(tmp_path / "study")
     loaded = load_general_archive(archive)["artifact"]["estimator"]

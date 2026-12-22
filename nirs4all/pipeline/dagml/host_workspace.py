@@ -1174,9 +1174,9 @@ def verified_host_refit(
             from .node_runner import _artifact_id
 
             expected = _artifact_id(refit["requirement"]["node"], entry["winner_variant_id"])
-            if replay is None or manifest["refit_lineage"]["artifact"]["id"] != expected:
-                raise ValueError("Workspace REFIT lineage does not name the captured stack")
-        if retrain and replay is not None:
+            if manifest["refit_lineage"]["artifact"]["id"] != expected:
+                raise ValueError("Workspace REFIT lineage does not name the captured artifact")
+        if retrain and (replay is not None or "refit_lineage" in manifest):
             raise ValueError("A captured composite REFIT supports prediction only. Train its original recipe for a new model.")
         if named:
             lock = named[0]["requirement"]["lock_sha256"]
