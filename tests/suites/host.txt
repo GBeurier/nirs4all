@@ -128,6 +128,7 @@ tests/integration/api/test_workspace_prediction_read.py::test_native_prediction_
 tests/integration/api/test_workspace_schema_concurrency.py
 tests/integration/api/test_workspace_schema_refusal.py
 tests/integration/api/test_workspace_studio_lineage.py
+tests/integration/api/test_workspace_tensorflow_compositions.py
 tests/integration/artifacts/test_artifact_flow.py::TestArtifactLoaderIntegration
 tests/integration/artifacts/test_cleanup.py::TestDatasetPurge
 tests/integration/artifacts/test_cleanup.py::TestFailedRunCleanup

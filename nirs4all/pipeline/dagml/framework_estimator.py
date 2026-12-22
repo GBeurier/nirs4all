@@ -1,4 +1,4 @@
-"""DAG host adapter for legacy TensorFlow and JAX model factories."""
+"""DAG host adapter for TensorFlow and JAX model factories."""
 
 from __future__ import annotations
 
@@ -9,6 +9,7 @@ from typing import Any
 
 import numpy as np
 from sklearn.base import BaseEstimator
+from sklearn.utils.metaestimators import available_if
 
 
 def framework_model_params(model: Any) -> dict[str, Any] | None:
@@ -174,6 +175,8 @@ class DagMLFrameworkEstimator(BaseEstimator):
 
         features = self._features(X)
         task_type = TaskType(self.task_type or "regression")
+        if task_type.is_classification and (self.num_classes is None or self.num_classes < 2):
+            raise ValueError("A framework classifier requires the declared training class axis")
         controls: dict[str, Any] = {
             "epochs": self.epochs,
             "batch_size": self.batch_size,
@@ -220,6 +223,9 @@ class DagMLFrameworkEstimator(BaseEstimator):
         assert y_train is not None
         model = self._new_model(tuple(x_train.shape[1:]))
         self.model_ = controller._train_model(model, x_train, y_train, **controls)
+        if task_type.is_classification:
+            assert self.num_classes is not None
+            self.classes_ = np.arange(self.num_classes)
         self.n_features_in_ = int(np.prod(np.asarray(X).shape[1:]))
         return self
 
@@ -239,21 +245,38 @@ class DagMLFrameworkEstimator(BaseEstimator):
 
             self.model_ = cloudpickle.loads(model_bytes)
 
-    def predict(self, X: Any) -> np.ndarray:
+    @available_if(lambda self: self.task_type in {"binary_classification", "multiclass_classification"})
+    def predict_proba(self, X: Any) -> np.ndarray:
+        """Return the controller's distributions in encoded training-class order."""
         if not hasattr(self, "model_"):
             raise ValueError("DAG framework estimator is not fitted")
         features = self._features(X)
         if self.framework == "tensorflow":
-            from nirs4all.controllers.models.tensorflow.data_prep import TensorFlowDataPreparation
+            from nirs4all.controllers.models.tensorflow_model import TensorFlowModelController
 
-            features = TensorFlowDataPreparation.prepare_features(features)
-            predictions = np.asarray(self.model_.predict(features, verbose=0))
+            values = TensorFlowModelController()._predict_proba_model(self.model_, features)
         else:
             from nirs4all.controllers.models.jax.data_prep import JaxDataPreparation
+            from nirs4all.controllers.models.jax_model import JaxModelController
 
-            predictions = np.asarray(self.model_.predict(JaxDataPreparation.prepare_features(features)))
-        if predictions.ndim == 1:
-            predictions = predictions.reshape(-1, 1)
-        if self.task_type and "classification" in self.task_type and predictions.shape[1] > 1:
-            predictions = np.argmax(predictions, axis=1).reshape(-1, 1)
-        return predictions
+            values = JaxModelController()._predict_proba_model(self.model_, JaxDataPreparation.prepare_features(features))
+        if values is None or values.shape != (len(features), len(self.classes_)):
+            raise ValueError("Framework classifier probabilities do not match the declared training class axis")
+        return values
+
+    def predict(self, X: Any) -> np.ndarray:
+        if not hasattr(self, "model_"):
+            raise ValueError("DAG framework estimator is not fitted")
+        if self.framework == "tensorflow":
+            from nirs4all.controllers.models.tensorflow.data_prep import TensorFlowDataPreparation
+
+            if hasattr(self, "predict_proba"):
+                return np.asarray(np.argmax(self.predict_proba(X), axis=1)).reshape(-1, 1)
+            features = TensorFlowDataPreparation.prepare_features(self._features(X))
+            predictions = np.asarray(self.model_.predict(features, verbose=0))
+            return predictions.reshape(-1, 1) if predictions.ndim == 1 else predictions
+
+        from nirs4all.controllers.models.jax.data_prep import JaxDataPreparation
+        from nirs4all.controllers.models.jax_model import JaxModelController
+
+        return JaxModelController()._predict_model(self.model_, JaxDataPreparation.prepare_features(self._features(X)))
