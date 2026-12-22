@@ -13,6 +13,7 @@ from sklearn.preprocessing import Normalizer, StandardScaler
 
 import nirs4all
 from nirs4all.data.dataset import SpectroDataset
+from nirs4all.data.predictions import Predictions
 from nirs4all.pipeline.bundle import BundleLoader
 
 pytestmark = pytest.mark.sklearn
@@ -134,3 +135,12 @@ def test_ranked_refits_follow_the_own_order_of_every_source(in_process, blocks, 
         for name, model in zip((f"output:source_{index}", f"output:source_{index}:rank:2"), ordered, strict=False):
             expected = model.fit(sources[index][:TRAIN], y[:TRAIN]).predict(sources[index][TRAIN:])
             np.testing.assert_allclose(np.ravel(outputs[name]), np.ravel(expected), rtol=2e-6, atol=2e-6)
+    # The reopened workspace gives the same four models.
+    finals = Predictions.from_workspace(tmp_path / "workspace", load_arrays=True).filter_predictions(partition="test", fold_id="final", load_arrays=True)
+    assert len({row["chain_id"] for row in finals}) == 4
+    replayed = [np.ravel(nirs4all.predict(chain_id=row["chain_id"], data=np.concatenate([block[TRAIN:] for block in sources], axis=1),
+                                          workspace_path=tmp_path / "workspace", trust_host_state=True).y_pred) for row in finals]
+    for row, values in zip(finals, replayed, strict=True):
+        np.testing.assert_allclose(values, np.ravel(row["y_pred"]), rtol=2e-6, atol=2e-6)
+    for own in outputs.values():
+        assert sum(np.allclose(values, np.ravel(own), rtol=2e-6, atol=2e-6) for values in replayed) == 1
