@@ -1219,7 +1219,8 @@ class Predictions:
         if by_repetition == "y":
             if y_true is None:
                 return y_true, y_pred, y_proba, False
-            group_ids = y_true
+            # Several targets identify a sample by their complete row of values.
+            group_ids = y_true if y_true.ndim < 2 or y_true.shape[1] == 1 else np.unique(y_true, axis=0, return_inverse=True)[1].ravel()
         else:
             if by_repetition not in metadata:
                 if model_name:
@@ -1927,13 +1928,14 @@ class Predictions:
         """Aggregate predictions by group.
 
         For datasets with multiple samples per target (e.g., 4 measurements
-        per sample ID), averages predictions within each group.
+        per sample ID), averages predictions within each group. Each column
+        of a multi-target prediction is aggregated by itself.
 
         Args:
-            y_pred: Predicted values (n_samples,).
+            y_pred: Predicted values (n_samples,) or (n_samples, n_targets).
             group_ids: Group identifiers (n_samples,).
             y_proba: Optional class probabilities (n_samples, n_classes).
-            y_true: Optional true values (n_samples,).
+            y_true: Optional true values, shaped like ``y_pred``.
             method: ``"mean"``, ``"median"``, or ``"vote"``.
             exclude_outliers: If ``True``, exclude outliers per group.
             outlier_threshold: Confidence level for regression outlier detection.
@@ -1949,6 +1951,25 @@ class Predictions:
 
         from .reduction import _normalize_task
 
+        if np.ndim(y_pred) == 2 and np.shape(y_pred)[1] > 1:
+            predicted = np.asarray(y_pred)
+            observed_targets = None if y_true is None else np.asarray(y_true)
+            if y_proba is not None and np.size(y_proba):
+                raise ValueError("Class probabilities cannot be aggregated for several targets")
+            if observed_targets is not None and observed_targets.shape != predicted.shape:
+                raise ValueError(f"y_true {observed_targets.shape} and y_pred {predicted.shape} must have the same shape")
+            columns = [
+                Predictions.aggregate(
+                    predicted[:, target], group_ids, y_true=None if observed_targets is None else observed_targets[:, target],
+                    method=method, exclude_outliers=exclude_outliers, outlier_threshold=outlier_threshold,
+                    task_type=task_type, weights=weights,
+                )
+                for target in range(predicted.shape[1])
+            ]
+            return {
+                name: value if name in {"group_ids", "group_sizes"} else np.column_stack([column[name] for column in columns])
+                for name, value in columns[0].items()
+            }
         values = np.asarray(y_pred).ravel()
         group_array = np.asarray(group_ids).ravel()
         if len(values) != len(group_array):

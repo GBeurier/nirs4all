@@ -194,3 +194,25 @@ def test_tuning_selects_the_parameter_that_grouped_validation_selects() -> None:
     expected = KNeighborsRegressor(best).fit(X[:120], y[:120]).predict(X[120:])
     final = result.predictions.filter_predictions(partition="test", fold_id="final", load_arrays=True)[0]
     np.testing.assert_allclose(np.ravel(final["y_pred"]), expected, rtol=1e-6)
+
+
+@pytest.mark.parametrize("method", ["mean", "median"])
+def test_each_target_is_aggregated_per_sample(method: str) -> None:
+    """The aggregated rows are the per-sample mean or median of every target column."""
+    X = RNG.normal(size=(48, 6))
+    y = X @ RNG.normal(size=(6, 2)) + 0.2 * RNG.normal(size=(48, 2))
+    samples = np.repeat([f"s{i}" for i in range(16)], 3)
+    dataset = _dataset(36, {"sample": samples.tolist()}, X=X, y=y)
+    dataset.set_aggregate("sample")
+    dataset.set_aggregate_method(method)
+    result = _run([KFold(3), LinearRegression()], dataset)
+    row, = result.predictions.filter_predictions(partition="test", fold_id="final_agg", load_arrays=True)
+    reduce = getattr(np, method)
+    predicted = LinearRegression().fit(X[:36], y[:36]).predict(X[36:]).reshape(4, 3, 2)
+    expected, observed = reduce(predicted, axis=1), reduce(y[36:].reshape(4, 3, 2), axis=1)
+    np.testing.assert_allclose(row["y_pred"], expected, atol=1e-5)
+    np.testing.assert_allclose(row["y_true"], observed, atol=1e-6)
+    # The multi-target RMSE is the mean of the target RMSEs, as for the rows that are not aggregated.
+    raw, = result.predictions.filter_predictions(partition="test", fold_id="final", load_arrays=True)
+    for scored, prediction, truth in ((row, expected, observed), (raw, predicted.reshape(12, 2), y[36:])):
+        assert scored["test_score"] == pytest.approx(np.sqrt(np.mean((prediction - truth) ** 2, axis=0)).mean(), rel=1e-4)

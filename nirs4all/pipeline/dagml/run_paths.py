@@ -963,16 +963,15 @@ def _aggregate_entry_payload(
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray | None, dict[str, float], float | None, int] | None:
     if entry.get("y_true") is None or entry.get("y_pred") is None:
         return None
-    y_true = np.asarray(entry.get("y_true")).flatten()
-    y_pred = np.asarray(entry.get("y_pred")).flatten()
+    y_true, y_pred = np.asarray(entry["y_true"]), np.asarray(entry["y_pred"])
     if y_true.size == 0 or y_pred.size == 0:
         return None
 
     labels = Predictions._grouping_metadata(entry, aggregate).get(aggregate)
-    if labels is None or len(labels) != y_pred.size:
+    if labels is None or len(labels) != len(y_pred):
         raise ValueError(f"Missing observation labels for aggregate column {aggregate!r}")
     group_ids = np.asarray(labels)
-    if len(np.unique(group_ids)) == y_pred.size:
+    if len(np.unique(group_ids)) == len(y_pred):
         return None
 
     y_proba_raw = entry.get("y_proba")
