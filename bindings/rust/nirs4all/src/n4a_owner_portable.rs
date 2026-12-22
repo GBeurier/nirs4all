@@ -2130,6 +2130,7 @@ pub struct PortableTrainPlan {
     target_names: Vec<String>,
     x: NumericMatrix,
     y: NumericMatrix,
+    warnings: Vec<String>,
 }
 
 /// Sealed bytes with the view of the same fit, in `inspect_n4a_view_json` shape.
@@ -2168,6 +2169,10 @@ impl PortableTrainPlan {
     }
     pub fn target_names(&self) -> &[String] {
         &self.target_names
+    }
+    /// Declared rows that the fit leaves out of its results.
+    pub fn warnings(&self) -> &[String] {
+        &self.warnings
     }
     pub fn rows(&self) -> usize {
         self.x.rows
@@ -2306,6 +2311,7 @@ fn plan_portable_training(
         bundle_id: format!("bundle:{run_id}"),
         sample_ids,
         target_names: provider.provider.target_names().to_vec(),
+        warnings: provider.unused_row_warnings(),
         x: matrices.x,
         y: matrices.y,
         request,
