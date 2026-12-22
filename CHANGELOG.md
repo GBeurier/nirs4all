@@ -250,6 +250,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   model**, if the step accepts a fit without targets. It received no target. It
   now receives the training targets, as before other models.
 
+- **Recheck `best_score` of `run(tuning=...)` with a `winner`.** SDK 1.10.0
+  reported the number typed in `winner.score`, whatever the predictions were.
+  With `y_true`, `best_score` is now the metric of the winner predictions. In
+  one example, the typed 0.3 was reported and the RMSE is 0.688. A warning
+  names a typed score that differs. The selected parameters and the
+  predictions do not change.
+- `run(tuning=...)` accepts sample identifiers and groups of the training data
+  with every model. In SDK 1.10.0 each trial of a scikit-learn model failed,
+  because its `fit` method does not take them. They now go only to models that
+  accept them.
+- `run(tuning=...)` warns when no trial completed, and shows the first error.
+  SDK 1.10.0 returned the best value 1e308 without a message. With a `winner`,
+  the run is refused with this error.
+- **Recheck scores read with `result.top(aggregate=...)`.** SDK 1.10.0 ignored
+  `aggregate`, `aggregate_method` and `aggregate_exclude_outliers` in `top`
+  and returned the score per scan. They now act as `by_repetition`,
+  `repetition_method` and `repetition_exclude_outliers`, as in the charts. In
+  one example with three scans per sample, the RMSE changes from 1.796 to
+  1.770. The ranking uses the same score, so the order of the models can
+  change.
+
 ### Recipes that now run
 
 SDK 1.10.0 refused these recipes before the first fit.
