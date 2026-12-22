@@ -1568,6 +1568,7 @@ def _resolve_finetune_best_params(
         y_transform=route_graph_node(y_transform_node, variant_overrides=_variant_overrides(task, y_transform_node["id"])) if y_transform_node is not None else None,
         inner_cv=scoped_inner_cv(finetune_params, resolver, train_ids),
         stack_steps=metadata.get("nirs4all_stack_search_steps"),
+        source_concat_preprocessing=metadata.get("source_concat_preprocessing"),
         training_controls={
             key: value
             for key, value in effective_training_controls(metadata, task["phase"]).items()

@@ -292,6 +292,7 @@ def run_scoped_finetune(
     training_controls: dict[str, Any] | None = None,
     scoped_dataset: Any = None, source_index: int | None = None,
     stack_steps: list[dict[str, Any]] | None = None,
+    source_concat_preprocessing: dict[str, Any] | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """Tune raw rows from one outer-training scope; no external targets enter.
 
@@ -373,6 +374,10 @@ def run_scoped_finetune(
         dsl["data_bindings"] = data_bindings_for_nodes(bases, envelope)
     else:
         dsl = pipeline_to_dsl(pipeline, "nirs4all-host-hpo")
+        # Source-local transforms and post-join steps belong to the controller.
+        # Each candidate must fit them on its own inner training rows.
+        if source_concat_preprocessing is not None:
+            dsl["pipeline"][-1].setdefault("metadata", {})["source_concat_preprocessing"] = source_concat_preprocessing
         # The declared upstream role is authoritative: an encoder may live in a
         # models namespace, where a bare compat alias would infer the wrong kind.
         # Keep the public model/y-processing lowering and its training metadata.

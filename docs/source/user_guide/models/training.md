@@ -79,6 +79,163 @@ pipeline = [
 ]
 ```
 
+## Fit supervised transforms across spectral sources
+
+Use the source boundary to choose where a selector sees its inputs.
+In this example each source gets a separate scaler fitted on the current
+training rows. The selector chooses three features across the joined matrix.
+
+```python
+from sklearn.feature_selection import SelectKBest, f_regression
+from sklearn.linear_model import Ridge
+from sklearn.model_selection import KFold
+from sklearn.preprocessing import StandardScaler
+
+pipeline = [
+    StandardScaler(),
+    {"merge": {"sources": "concat"}},
+    SelectKBest(f_regression, k=3),
+    KFold(3),
+    Ridge(),
+]
+```
+
+Move the selector before the merge to keep three features per source.
+The spelling `{"merge_sources": "concat"}` uses the same boundary. Each
+fold fits the transforms using only that fold's training observations and
+targets. A retained REFIT uses all calibration rows and preserves the
+order and original widths of the sources for prediction. With
+`refit=False`, the reported test average describes fold predictions.
+This route does not export a fitted fold ensemble.
+
+For a model with `finetune_params`, DAG-ML scores each candidate on an
+inner validation split of the training rows. Each trial fits fresh
+source transforms and a fresh joined selector on the inner training rows.
+The winning parameters then apply to a new fit on the outer training rows.
+Use a complete, ordered source layout. A selector after concatenation
+receives a matrix and cannot request source blocks or a wavelength axis.
+
+For scikit-learn `SequentialFeatureSelector` with integer `cv`, the
+library controls its inner folds on each outer training set. It does
+not receive the outer grouping identities. Choose a group-aware
+procedure if the inner split must also keep repetitions together.
+
+## Retain CPU AutoGluon and neural models in a workspace
+
+These Python host profiles are qualified on Linux CPU. Use a matching SDK
+and {ref}`native Core runtime <native-runtime-setup>` for training and replay. The project records the
+measured provider installation alongside the retained fit. Inspection is
+read-only and leaves fitted state unloaded. Cold prediction requires
+`trust_host_state=True` and verifies the recorded installation before
+loading state. Use it only with a trusted producer because loading
+Python model state can execute code. See {doc}`/reference/workspace`.
+
+### AutoGluon LightGBM
+
+Use the installed AutoGluon Tabular and LightGBM providers with a fixed
+`GBM` configuration. The profile admits `num_boost_round`,
+`medium_quality`, a positive `time_limit`, a positive integer `num_cpus`, `verbosity` from 0 to 4 and
+`num_gpus=0`. Other model families, additional GBM options and GPU
+training are refused.
+
+The dataset task determines the AutoGluon problem type. Declare regression
+explicitly when integer-valued responses are measurements. For classification,
+the retained training vocabulary defines the class identities. Public replay
+returns the original labels. AutoGluon's probability columns follow its fitted
+class order, even when a prediction request represents only one class.
+
+```python
+import numpy as np
+from sklearn.model_selection import KFold
+
+import nirs4all
+from nirs4all.data.dataset import SpectroDataset
+
+rng = np.random.default_rng(42)
+X = rng.normal(size=(120, 4)).astype(np.float32)
+dataset = SpectroDataset("integer-response")
+dataset.add_samples(X, {"partition": "train"})
+dataset.set_task_type("regression")
+dataset.add_targets(np.where(X[:, 0] > 0, 27, 7))
+step = {
+    "framework": "autogluon",
+    "train_params": {
+        "hyperparameters": {"GBM": {"num_boost_round": 10}},
+        "presets": "medium_quality",
+        "time_limit": 30,
+        "num_cpus": 1,
+        "num_gpus": 0,
+    },
+}
+project = "ag-gbm-project"
+with nirs4all.run(
+    [KFold(2, shuffle=True, random_state=4), step], dataset,
+    engine="dag-ml", workspace_path=project, save_artifacts=True, save_charts=False,
+) as result:
+    (receipt,) = result.per_dataset.values()
+    run_id = receipt["run_id"]
+
+prediction = nirs4all.predict(
+    chain_id=run_id, workspace_path=project, data=X[:5], trust_host_state=True,
+)
+```
+
+### TensorFlow/Keras and JAX/Flax
+
+For TensorFlow, use the `tensorflow-cpu` wheel and Keras with its TensorFlow
+backend. For JAX, install CPU `jax` and `jaxlib` with Flax and Optax and set
+`JAX_PLATFORMS=cpu` before starting Python, including when reopening.
+Both backends support the SDK's `customizable_decon` and
+`customizable_decon_classification` factories. Use concrete factory
+`model_params` and fixed `train_params` or `refit_params`, such as
+`epochs` and `batch_size`. The workspace profile refuses model parameter
+generators, custom callbacks, nested compile or fit overrides, and
+replacing the factory or template through training controls.
+
+The following step uses TensorFlow. For JAX, import the same factory name
+from `nirs4all.operators.models.jax.nicon`. Use the run-and-reopen pattern
+above with `(X, y)` as the dataset and a fresh project path.
+
+```python
+from nirs4all.operators.models.tensorflow.nicon import customizable_decon
+
+X = rng.uniform(0, 1, (12, 128)).astype(np.float32)
+y = (X[:, 0] + X[:, 1]) / 2
+step = {
+    "model": customizable_decon,
+    "model_params": {"dense_units2": 16},
+    "train_params": {"epochs": 1, "batch_size": 4},
+}
+```
+
+For a template, replace the factory step with
+`{"model": template, "train_params": {"epochs": 1, "batch_size": 4}}`.
+The Keras template must be an uncompiled, built `Sequential` with an
+explicit input shape, built-in `Flatten` and `Dense` layers, and supported
+built-in settings. The SDK preserves its input shape and initial weight
+values and dtype. The Flax template must be an unbound SDK `DynamicModel`
+with SDK `Flatten` and Flax `Dense`. Its Dense layers preserve `features`
+and `use_bias` and use the standard Flax initializers and other defaults.
+Custom layers, subclasses, Lambda layers and custom initializers are
+outside both template profiles. Template steps do not take `model_params`.
+
+```python
+# Keras
+from tensorflow import keras
+
+template = keras.Sequential([
+    keras.layers.Input((X.shape[1], 1)), keras.layers.Flatten(), keras.layers.Dense(1),
+])
+```
+
+```python
+# Flax
+from flax import linen as nn
+from nirs4all.operators.models.jax.nicon import DynamicModel, Flatten
+
+template = DynamicModel(layers=[Flatten(), nn.Dense(features=1, use_bias=False)])
+```
+
 ## Cross-Validation
 
 ### Available Splitters

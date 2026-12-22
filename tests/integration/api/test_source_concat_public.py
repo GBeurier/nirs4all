@@ -188,6 +188,64 @@ def test_source_merge_preserves_explicit_transform_parameters():
     assert lowered["params"] == transform.get_params(deep=False)
 
 
+def test_source_concat_trials_fit_the_declared_recipe_on_inner_training_rows(tmp_path, monkeypatch):
+    """The search must score the same feature recipe that the selected model will fit."""
+    from sklearn.feature_selection import SelectKBest, f_regression
+    from sklearn.model_selection import ShuffleSplit
+
+    import nirs4all
+
+    x = np.random.default_rng(42).standard_normal((36, 8)).astype(np.float32)
+    y = (x[:, 0] + x[:, 5] - x[:, 7]).astype(np.float32)
+    data = SpectroDataset("two sources")
+    data.add_samples([x[:, :3], x[:, 3:]], {"partition": "train"})
+    data.add_targets(y)
+    steps = [
+        {"branch": {"by_source": True, "steps": {
+            "source_0": [StandardScaler()], "source_1": [MinMaxScaler(feature_range=(2, 4))],
+        }}},
+        {"merge": "concat"}, SelectKBest(f_regression, k=3), KFold(3),
+        {"model": Ridge(), "finetune_params": {
+            "n_trials": 2, "sampler": "grid", "approach": "single", "model_params": {"alpha": [0.1, 1.0]},
+        }},
+    ]
+    seen = []
+    fit = Ridge.fit
+
+    def observe(self, X, y, **kwargs):
+        seen.append((self.alpha, X.copy(), np.ravel(y).copy()))
+        return fit(self, X, y, **kwargs)
+
+    with monkeypatch.context() as scoped:
+        scoped.setattr(Ridge, "fit", observe)
+        with nirs4all.run(steps, data, workspace_path=tmp_path / "workspace", verbose=0, random_state=5):
+            pass
+
+    def project(train):
+        left = StandardScaler().fit(x[train, :3])
+        right = MinMaxScaler(feature_range=(2, 4)).fit(x[train, 3:])
+        joined = np.hstack([left.transform(x[:, :3]), right.transform(x[:, 3:])])
+        return SelectKBest(f_regression, k=3).fit(joined[train], y[train]).transform(joined)
+
+    outer_scopes = [train for train, _ in KFold(3).split(x)] + [np.arange(len(x))]
+    assert len(seen) == 3 * len(outer_scopes)
+    for index, outer in enumerate(outer_scopes):
+        a, b, selected = seen[index * 3:index * 3 + 3]
+        inner, held = next(ShuffleSplit(1, test_size=0.2, random_state=42).split(outer))
+        train, val = outer[inner], outer[held]
+        features = project(train)
+        assert sorted([a[0], b[0]]) == [0.1, 1.0]
+        errors = {}
+        for alpha, actual_x, actual_y in (a, b):
+            np.testing.assert_array_equal(actual_y, y[train])
+            np.testing.assert_allclose(actual_x, features[train], atol=1e-6, rtol=1e-6)
+            prediction = Ridge(alpha).fit(features[train], y[train]).predict(features[val])
+            errors[alpha] = np.mean(np.square(prediction - y[val]))
+        assert selected[0] == min(errors, key=errors.get)
+        np.testing.assert_array_equal(selected[2], y[outer])
+        np.testing.assert_allclose(selected[1], project(outer)[outer], atol=1e-6, rtol=1e-6)
+
+
 def test_source_concat_flat_replay_requires_recorded_layout():
     from nirs4all.pipeline.dagml.node_runner import _SourceConcatEstimator
 
