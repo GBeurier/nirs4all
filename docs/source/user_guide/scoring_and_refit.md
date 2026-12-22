@@ -196,6 +196,7 @@ result = nirs4all.run(
 
 After cross-validation identifies the best pipeline variant(s), **refit**
 retrains the winning model on the **entire training set** (all folds combined).
+Rows that no fold names stay out of this fit, and a warning gives their number.
 This produces a single model that leverages all available training data -- the
 model you would deploy to production.
 

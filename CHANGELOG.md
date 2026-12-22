@@ -58,6 +58,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `PredictResult.scoring_targets`. SDK 1.10.0 rounded them to 32 bits. Linear
   models change by about one part in ten million. Tree models can change
   more.
+- A warning gives the number of training rows that no fold names, for example
+  12 of 48 with `ShuffleSplit(1, train_size=0.5, test_size=0.25)`. The final
+  model does not learn from them, as in SDK 1.10.0, which said nothing.
 - Several models without a splitter or validation data have no winner. SDK
   1.10.0 ranked them on the test rows. Choose one with
   `result.export(..., source=row)`.

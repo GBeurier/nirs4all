@@ -240,7 +240,12 @@ def _cv_materialization(
     # A partial split may omit rows from every training and validation view.
     if all(len(train) + len(val) < len(pool) for train, val in folds):
         represented = fold_population(folds)
-        pool = [sample for sample in pool if sample in represented]
+        named = [sample for sample in pool if sample in represented]
+        left_out = len(set(pool).difference(named, excluded or ()))
+        if left_out:
+            warnings.warn(f"{left_out} of {len(pool)} training rows are in no fold, so the final model does not learn from them either. "
+                          "To keep them, use a splitter that names every training row, for example with a larger test_size.", stacklevel=2)
+        pool = named
     groups = _split_group_grain(splitter, spectro, pool)
     envelope = build_envelope(
         spectro, identity, sample_ints=pool, excluded_sample_ints=excluded or None,

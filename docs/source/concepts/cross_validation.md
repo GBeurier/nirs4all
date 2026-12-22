@@ -125,7 +125,9 @@ root is a non-linear function.
 After cross-validation has ranked all pipeline variants, the best variant is
 **refitted** on the entire training partition (all folds combined). This
 produces a single model that has seen all available training data -- the model
-you would deploy to production.
+you would deploy to production. Training rows that no fold names, as with
+`ShuffleSplit(1, train_size=0.5, test_size=0.25)`, stay out of this fit too, and
+a warning gives their number.
 
 ```
 Phase 1 -- Cross-Validation
