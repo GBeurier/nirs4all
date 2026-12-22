@@ -6,6 +6,7 @@ import copy
 import importlib
 import math
 from contextlib import ExitStack
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, cast
 
@@ -317,6 +318,7 @@ def _run_structural_tuning(pipeline: Any, dataset_input: Any, tuning: Any, *, ru
     """Run native conditional proposals and train only the selected native recipe."""
     from .resources import bind_execution_resources, current_execution_resources, reset_execution_resources
 
+    started_at = datetime.now(UTC)
     prepared = _prepare_structure(pipeline, dataset_input, tuning, run_options)
     native = importlib.import_module("dag_ml")
     if not callable(getattr(native, "resolve_host_hpo_structural_winner", None)):
@@ -492,7 +494,7 @@ def _run_structural_tuning(pipeline: Any, dataset_input: Any, tuning: Any, *, ru
         raise DagRunCancelled(f"structural search cancelled by {reason}; paired checkpoint saved for resume=True")
     if evidence.get("selected_params") is None:
         raise RuntimeError("structural search produced no successful candidate")
-    result = _train_selected_structure(prepared, evidence, pipeline, dataset_input, run_options)
+    result = _train_selected_structure(prepared, evidence, pipeline, dataset_input, run_options, started_at)
     selector = prepared["catalogue"]["selector_path"]
     trials = []
     for record in evidence["checkpoint"]["trials"]:
@@ -518,7 +520,7 @@ def _run_structural_tuning(pipeline: Any, dataset_input: Any, tuning: Any, *, ru
 
 def _train_selected_structure(
     prepared: dict[str, Any], evidence: dict[str, Any], pipeline: Any,
-    dataset_input: Any, run_options: dict[str, Any],
+    dataset_input: Any, run_options: dict[str, Any], started_at: datetime,
 ) -> Any:
     """Execute the signed native winner with the ordinary host artifact capture."""
     if prepared.get("methods_classification"):
@@ -669,7 +671,7 @@ def _train_selected_structure(
             header = describe_run(
                 result, pipeline, dataset, name=run_options.get("name", ""), project=run_options.get("project"),
                 report_naming=run_options.get("report_naming", "nirs"), parent_run_id=run_options.get("store_run_id"),
-                random_state=prepared["operator_seed"],
+                random_state=prepared["operator_seed"], started_at=started_at,
             )
             (publish if retain else publish_report)(workspace, inventory, result, header)
         return result

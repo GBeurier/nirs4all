@@ -25,6 +25,7 @@ import os
 import shutil
 import sys
 import tempfile
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
@@ -409,6 +410,7 @@ def run_via_dagml(
 
     configure_logging(verbose=verbose)
     logger = get_logger(__name__)
+    started_at = datetime.now(UTC)
     logger.info("Training pipeline with engine='dag-ml'")
 
     from .torch_estimator import prepare_torch_runtime
@@ -687,7 +689,7 @@ def run_via_dagml(
 
                 publisher = publish if retain_state else publish_report
                 header = describe_run(result, pipeline, spectro, name=name, project=project, report_naming=report_naming,
-                                      parent_run_id=parent_run_id, random_state=random_state,
+                                      parent_run_id=parent_run_id, random_state=random_state, started_at=started_at,
                                       tuning=_multimodal_tuning.tuning if _multimodal_tuning is not None else None)
                 publisher(workspace_path, native_inventory, result, header)
                 if parent_run_id is not None:

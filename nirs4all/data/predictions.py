@@ -10,7 +10,7 @@ import contextlib
 import json
 import warnings
 from collections.abc import Sequence
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, cast
 from uuid import uuid4
@@ -159,7 +159,7 @@ def _build_prediction_row(
         "trace_id": trace_id or "",
         "refit_context": refit_context,
         "target_processing": target_processing or "",
-        "created_at": datetime.now().isoformat(),
+        "created_at": datetime.now(UTC).isoformat(),
     }
 
 

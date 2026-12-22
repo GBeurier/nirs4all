@@ -155,6 +155,8 @@ class WorkspaceStore:
             groups[end["record_id"]].update(json.loads(end["payload_json"]))
         for group in groups.values():
             group["created_at"] = datetime.fromisoformat(group["created_at"])
+            if group["completed_at"] is not None:
+                group["completed_at"] = datetime.fromisoformat(group["completed_at"])
         return groups
 
     def _runs(self) -> dict[str, tuple[dict[str, Any], dict[str, Any]]]:
@@ -187,7 +189,6 @@ class WorkspaceStore:
     @staticmethod
     def _run(entry: dict[str, Any], run: dict[str, Any]) -> dict[str, Any]:
         rows = [item for chain in run["chains"] for item in chain["predictions"]]
-        stamps = [item["created_at"] for item in rows]
         summary = {
             "execution_engine": run["config"]["engine"], "num_predictions": len(rows),
             "native_score_set_available": True, **run["provenance"],
@@ -197,8 +198,9 @@ class WorkspaceStore:
             "parent_run_id": run.get("parent_run_id"), "status": "completed", "error": None,
             "config": {**run["config"], "has_refit": any(row["fold_id"] == "final" for row in rows)},
             "datasets": [run["dataset"]], "summary": summary,
-            "created_at": datetime.fromisoformat(run.get("created_at") or min(stamps)),
-            "completed_at": run.get("completed_at") or max(stamps),
+            "created_at": datetime.fromisoformat(run["created_at"]),
+            # A prediction timestamp cannot establish when its run completed.
+            "completed_at": datetime.fromisoformat(run["completed_at"]) if run.get("completed_at") else None,
         }
 
     def get_run(self, run_id: str) -> dict[str, Any] | None:

@@ -60,7 +60,7 @@ def _held_out_labels(dataset: Any, vocabulary: dict[str, Any]) -> list[str]:
 
 
 def describe_run(
-    result: RunResult, pipeline: Any, dataset: Any, *, name: str, project: str | None,
+    result: RunResult, pipeline: Any, dataset: Any, *, name: str, project: str | None, started_at: datetime,
     report_naming: str, parent_run_id: str | None, random_state: int | None, tuning: TuningResult | None = None,
 ) -> dict[str, Any]:
     """Keep authored steps and the original evaluation scope without embedding samples."""
@@ -96,7 +96,7 @@ def describe_run(
     return {
         **extra,
         "name": name, "project": project, "parent_run_id": parent_run_id,
-        "created_at": datetime.now(UTC).isoformat(),
+        "created_at": started_at.isoformat(), "completed_at": datetime.now(UTC).isoformat(),
         "config": {"engine": result.execution_engine, "pipeline": serialize_component(pipeline),
                    "report_naming": report_naming, "random_state": random_state},
         "dataset": {"name": dataset.name, "hash": dataset.content_hash(),
