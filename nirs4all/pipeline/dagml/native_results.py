@@ -647,6 +647,34 @@ def _residual_member_ids(replay: dict[str, Any], variant: str) -> list[str]:
     return [_artifact_id(node, variant) for node in nodes]
 
 
+def _separation_routing(column: str, partitions: dict[str, str]) -> dict[str, Any]:
+    """Expose the fitted column and ordered metadata values without loading models."""
+    return {"1": {"native_replay": "by_metadata_concat", "column": column,
+                  "partitions": list(partitions), "branch_count": len(partitions)}}
+
+
+def _separation_members(replay: dict[str, Any], variant: str | None = None) -> dict[str, str]:
+    """Bind distinct metadata values to their exact fitted partition models."""
+    from .node_runner import _artifact_id
+
+    column, members = replay.get("metadata_key"), replay.get("members")
+    if (replay.get("kind") != "by_metadata_concat" or replay.get("producer_node") != "merge:concat"
+            or not isinstance(column, str) or not column or not isinstance(members, list) or len(members) < 2):
+        raise ValueError("Invalid metadata separation replay")
+    bindings: dict[str, str] = {}
+    seen: set[str] = set()
+    for member in members:
+        value = member.get("value") if isinstance(member, dict) else None
+        artifact = member.get("artifact_id") if isinstance(member, dict) else None
+        node = _producer_node_from_artifact_id(artifact)
+        if (not isinstance(value, str) or value in bindings or not isinstance(artifact, str) or not node or node in seen
+                or (variant is not None and artifact != _artifact_id(node, variant))):
+            raise ValueError("Invalid metadata separation dependency")
+        bindings[value] = artifact
+        seen.add(node)
+    return bindings
+
+
 def _fusion_member_ids(replay: dict[str, Any], variant: str) -> list[str]:
     """Resolve the fitted producers of the compiled mean in declared order."""
     from .node_runner import _artifact_id
@@ -755,6 +783,7 @@ def write_workspace_experiment(
         raise ValueError("Malformed native workspace score reports")
     residual = replay is not None and "learner_producer_node" in replay
     fusion = replay is not None and "input_layout" in replay
+    separation = replay is not None and replay.get("kind") == "by_metadata_concat"
     refit_lineage = None
     if host_refit is None or "outputs" in host_refit:
         producer = None
@@ -781,7 +810,7 @@ def write_workspace_experiment(
                     and r.get("partition") in ("final", "test") and r.get("fold_id") is None}
         # A stack trained without a held-out partition can fit its terminal on
         # OOF inputs without producing any terminal in-sample predictions.
-        artifact_only = not variants and replay is not None and not (residual or fusion)
+        artifact_only = not variants and replay is not None and not (residual or fusion or separation)
         if artifact_only:
             variants = {r["variant_id"] for r in scores["reports"] if r.get("producer_node") == producer
                         and r.get("partition") == "validation" and r.get("variant_id")
@@ -794,7 +823,10 @@ def write_workspace_experiment(
         if artifact_only:
             refit_lineage = _captured_refit_lineage(result, producer, variant)
         artifact_ids = [a["artifact_id"] for a in artifacts]
-        if fusion and replay is not None:
+        if separation and replay is not None:
+            if sorted(artifact_ids) != sorted(_separation_members(replay, variant).values()):
+                raise ValueError("Incomplete or ambiguous metadata separation REFIT dependencies")
+        elif fusion and replay is not None:
             if sorted(artifact_ids) != sorted(_fusion_member_ids(replay, variant)):
                 raise ValueError("Incomplete or ambiguous fusion REFIT dependencies")
         elif residual and replay is not None:
@@ -806,7 +838,7 @@ def write_workspace_experiment(
         single = not result._dagml_variant_frames and (len(artifacts) == 1 or replay is not None) and not any(
             row.get("refit_context") == "full_train" for row in result.predictions._buffer
         )
-        rows = _workspace_rows(result, scores, producer if single else None, variant, prediction_join=residual or fusion)
+        rows = _workspace_rows(result, scores, producer if single else None, variant, prediction_join=residual or fusion or separation)
     except (AttributeError, KeyError, TypeError) as exc:
         raise ValueError("Malformed DAG prediction or score provenance") from exc
     run_id = result._dagml_results_dir.name if result._dagml_results_dir is not None else _mint_run_id()
@@ -827,7 +859,8 @@ def write_workspace_experiment(
     if refit_lineage is not None:
         header["refit_lineage"] = refit_lineage
     if replay is not None:
-        header["fusion_replay" if fusion else "residual_replay" if residual else "stacking_replay"] = replay
+        key = "separation_replay" if separation else "fusion_replay" if fusion else "residual_replay" if residual else "stacking_replay"
+        header[key] = replay
     with tempfile.TemporaryDirectory() as staging:
         dag_ml.write_native_results_v2(staging, header, scores, rows)
         nirs4all_core.save_experiment(staging, destination, run_id=run_id, winner_variant_id=variant)
@@ -1146,17 +1179,16 @@ def separation_replay_manifest(graph: dict[str, Any], metadata_key: str, artifac
     """
     if not artifacts:
         return None
-    model_nodes = [node for node in graph.get("nodes", []) if node.get("kind") == "model"]
+    model_nodes = {node["id"]: node for node in graph.get("nodes", []) if node.get("kind") == "model"}
     if len(model_nodes) < 2 or len(artifacts) < 2:
         return None
     members: list[dict[str, str]] = []
     seen_values: set[str] = set()
     for artifact in artifacts:
         artifact_id = str(artifact.get("artifact_id", ""))
-        matches = [node for node in model_nodes if artifact_id.startswith(f"artifact:{node['id']}:")]
-        if len(matches) != 1:
+        node = model_nodes.get(_producer_node_from_artifact_id(artifact_id))
+        if node is None:
             return None
-        node = matches[0]
         selector = ((node.get("metadata") or {}).get("dsl_branch_selector") or {}).get("metadata") or {}
         value = selector.get(metadata_key)
         if value is None:

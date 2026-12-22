@@ -30,7 +30,6 @@ from nirs4all.pipeline.dagml.envelope import build_envelope
 from nirs4all.pipeline.dagml.folds import FoldLocalFolds
 from nirs4all.pipeline.dagml.identity import mint_identity
 from nirs4all.pipeline.dagml.in_process_runner import in_process_enabled
-from tests import _legacy_oracle
 from tests._runner_guard import forbid_pipeline_runner
 
 from ._datasets import PARSER_FIXTURES, dataset_path
@@ -1124,13 +1123,14 @@ def test_public_run_engine_dagml_classification_cv_score_balanced_accuracy_legac
     monkeypatch.setenv("N4A_DAGML_INPROCESS", inprocess)
 
     pipeline = [KFold(n_splits=_N_SPLITS, shuffle=True, random_state=42), {"model": LogisticRegression(max_iter=500)}]
-    legacy = _legacy_oracle.run(pipeline, dataset_path("classification"), engine="legacy")
+    # Released SDK 1.10.0 on the identical frozen recipe and dataset.
+    historical_cv_best_score = 0.1406926406926407
     dagml = run_via_dagml(pipeline, dataset_path("classification"), workdir=tmp_path, dagml_cli=str(_DAGML_CLI), venv_python=sys.executable)
     assert any(d.get("engine") == "dag-ml" for d in dagml.per_dataset.values()), "the run must have executed on the dag-ml engine"
 
     # cv_best_score is the SELECTED model's CV ranking score = balanced_accuracy for classification on
     # BOTH engines; they must agree (the #60 metric-mismatch is closed).
-    assert abs(dagml.cv_best_score - legacy.cv_best_score) < 1e-3, (dagml.cv_best_score, legacy.cv_best_score)
+    assert abs(dagml.cv_best_score - historical_cv_best_score) < 1e-3, (dagml.cv_best_score, historical_cv_best_score)
 
 
 @pytest.mark.parametrize(
@@ -1178,13 +1178,14 @@ def test_public_run_engine_dagml_classification_sweep_selects_balanced_accuracy_
     assert dummy_acc > lda_acc and lda_bal > dummy_bal, (dummy_acc, lda_acc, dummy_bal, lda_bal)
 
     pipeline = [KFold(n_splits=_N_SPLITS, shuffle=True, random_state=42), {"model": {"_or_": [DummyClassifier(strategy="most_frequent"), LinearDiscriminantAnalysis()]}}]
-    legacy = _legacy_oracle.run(pipeline, dataset_path("classification"), engine="legacy")
+    # Released SDK 1.10.0 on the identical frozen recipe and dataset.
+    historical_cv_best_score = 0.19931179931179935
     dagml = run_via_dagml(pipeline, dataset_path("classification"), workdir=tmp_path, dagml_cli=str(_DAGML_CLI), venv_python=sys.executable)
     assert any(d.get("engine") == "dag-ml" for d in dagml.per_dataset.values()), "the run must have executed on the dag-ml engine"
 
     # dag-ml selected the balanced_accuracy winner (LDA, ~lda_bal) and matches legacy — NOT Dummy's
     # higher-accuracy / lower-balanced_accuracy variant (which would have surfaced ~dummy_bal).
-    assert abs(dagml.cv_best_score - legacy.cv_best_score) < 1e-3, (dagml.cv_best_score, legacy.cv_best_score)
+    assert abs(dagml.cv_best_score - historical_cv_best_score) < 1e-3, (dagml.cv_best_score, historical_cv_best_score)
     assert abs(dagml.cv_best_score - lda_bal) < 1e-3, (dagml.cv_best_score, lda_bal)
     assert abs(dagml.cv_best_score - dummy_bal) > 1e-2, "must NOT have selected the plain-accuracy winner"
 
@@ -1282,11 +1283,12 @@ def test_public_run_engine_dagml_exclude_default_legacy_parity() -> None:
         KFold(n_splits=_N_SPLITS, shuffle=True, random_state=42),
         {"model": PLSRegression(n_components=n_comp)},
     ]
-    legacy = _legacy_oracle.run(pipeline(), dataset_path("regression"), engine="legacy")
+    # Released SDK 1.10.0 on the identical frozen recipe and dataset.
+    historical_cv_best_score = 22.14981547111431
     dagml = nirs4all.run(pipeline(), dataset_path("regression"), engine="dag-ml")
 
     # Training exclusions must preserve full validation coverage.
-    assert abs(dagml.cv_best_score - legacy.cv_best_score) < 1e-3, (dagml.cv_best_score, legacy.cv_best_score)
+    assert abs(dagml.cv_best_score - historical_cv_best_score) < 1e-3, (dagml.cv_best_score, historical_cv_best_score)
 
     # best_rmse: the selected model's clean refit-on-kept test — both engines now agree
     # (RunResult._selected_metric anchors best_rmse on the selected model; the old legacy get_best quirk was removed).
@@ -1489,9 +1491,10 @@ def test_public_run_engine_dagml_exclude_sequential() -> None:
             {"model": PLSRegression(n_components=5)},
         ]
 
-    legacy = _legacy_oracle.run(pipeline(), dataset_path("regression"), engine="legacy")
+    # Released SDK 1.10.0 on the identical frozen recipe and dataset.
+    historical_cv_best_score = 22.690030757225955
     dagml = nirs4all.run(pipeline(), dataset_path("regression"), engine="dag-ml")
-    assert abs(dagml.cv_best_score - legacy.cv_best_score) < 1e-3, (dagml.cv_best_score, legacy.cv_best_score)
+    assert abs(dagml.cv_best_score - historical_cv_best_score) < 1e-3, (dagml.cv_best_score, historical_cv_best_score)
 
 
 def test_resolve_exclude_all_excluded_guard_keeps_one() -> None:
@@ -1529,7 +1532,7 @@ def test_resolve_exclude_all_excluded_guard_keeps_one() -> None:
 
 
 @pytest.mark.skipif(not _DAGML_CLI.exists(), reason=f"dag-ml-cli binary not built at {_DAGML_CLI}")
-def test_public_run_engine_dagml_separation_branch_by_metadata() -> None:
+def test_public_run_engine_dagml_separation_branch_by_metadata(tmp_path, monkeypatch) -> None:
     """A by_metadata separation branch + concat merge on engine="dag-ml" scores natively.
 
     The native path fans the branch into one model node per distinct `group` value (discovered from
@@ -1558,7 +1561,7 @@ def test_public_run_engine_dagml_separation_branch_by_metadata() -> None:
         {"branch": {"by_metadata": "group", "steps": [{"model": PLSRegression(n_components=n_comp)}]}},
         {"merge": "concat"},
     ]
-    result = nirs4all.run(pipeline, dataset_path("with_metadata"), engine="dag-ml")
+    result = nirs4all.run(pipeline, dataset_path("with_metadata"), engine="dag-ml", workspace_path=tmp_path)
 
     dataset = DatasetConfigs(dataset_path("with_metadata")).get_dataset_at(0)
     train = dataset.index_column("sample", {"partition": "train"})
@@ -1611,6 +1614,33 @@ def test_public_run_engine_dagml_separation_branch_by_metadata() -> None:
     test_keys = sorted(test_pred)
     test_baseline = float(np.sqrt(mean_squared_error([test_true[k] for k in test_keys], [test_pred[k] for k in test_keys])))
     assert abs(result.best_rmse - test_baseline) < 1e-3, (result.best_rmse, test_baseline)
+
+    from nirs4all_core import open_workspace
+
+    result.close()
+    with open_workspace(tmp_path) as project:
+        run, = project.runs()
+        assert run["model_retained"]
+        rows = project.query_predictions(run["run_id"])
+    for role, fold, reference in [("val", "avg", oof_pred), ("test", "final", test_pred)]:
+        row, = [r for r in rows if r["partition"] == role and r["fold_id"] == fold]
+        assert sorted(row["sample_indices"]) == sorted(reference)
+        np.testing.assert_allclose(np.ravel(row["y_pred"]), [reference[i] for i in row["sample_indices"]], atol=1e-3, rtol=0)
+
+    def forbid_fit(*args, **kwargs):
+        pytest.fail("A retained metadata partition must reuse its fitted predictor")
+
+    monkeypatch.setattr(PLSRegression, "fit", forbid_fit)
+    held = test_keys[::-1]
+    query = {"X": np.asarray(dataset.x({"sample": test_keys}, layout="2d"))[::-1],
+             "metadata": {"group": [group_of_test[i] for i in held]}}
+    with pytest.raises(ValueError, match="trust_host_state"):
+        nirs4all.predict(chain_id=run["run_id"], workspace_path=tmp_path, data=query)
+    replay = nirs4all.predict(chain_id=run["run_id"], workspace_path=tmp_path, data=query, trust_host_state=True)
+    np.testing.assert_allclose(np.ravel(replay.y_pred), [test_pred[i] for i in held], atol=1e-3, rtol=0)
+    query["metadata"]["group"][0] = "unknown"
+    with pytest.raises(ValueError, match="unknown 'group' partition values"):
+        nirs4all.predict(chain_id=run["run_id"], workspace_path=tmp_path, data=query, trust_host_state=True)
 
 
 def test_separation_branch_detection() -> None:
@@ -2608,10 +2638,12 @@ def test_feature_augmentation_then_concat_transform_matches_legacy_and_replays(t
     ]
     path = dataset_path("regression")
     native = nirs4all.run(pipeline, path, engine="dag-ml", save_artifacts=False, verbose=0)
-    legacy = _legacy_oracle.run(pipeline, path, engine="legacy", save_artifacts=False, verbose=0)
+    # Released SDK 1.10.0 on the identical frozen recipe and dataset.
+    historical_cv_best_score = 18.995698959923978
+    historical_best_rmse = 14.207296574090158
     assert native.execution_engine == "dag-ml"
-    assert native.cv_best_score == pytest.approx(legacy.cv_best_score, abs=1e-5)
-    assert native.best_rmse == pytest.approx(legacy.best_rmse, abs=1e-5)
+    assert native.cv_best_score == pytest.approx(historical_cv_best_score, abs=1e-5)
+    assert native.best_rmse == pytest.approx(historical_best_rmse, abs=1e-5)
 
     archive = native.export(tmp_path / f"feature_concat_{action}.n4a")
     dataset = DatasetConfigs(path).get_dataset_at(0)
@@ -3324,52 +3356,83 @@ def test_public_run_engine_dagml_named_dict_stacking_preserves_views_with_nested
         {"model": Ridge(alpha=0.9)},
     ]
 
-    native = nirs4all.run(pipeline, dataset_path("regression"), engine="dag-ml", verbose=0)
-    legacy = _legacy_oracle.run(pipeline, dataset_path("regression"), engine="legacy", verbose=0)
+    from ..pipeline._cold_replay import run_cold_replay
 
-    assert native._is_dagml_engine()  # noqa: SLF001
-    assert not legacy._is_dagml_engine()  # noqa: SLF001
-    legacy_cv = [row for row in legacy.predictions.filter_predictions() if str(row["fold_id"]) != "final"]
-    assert len(legacy_cv) == 45
-    assert legacy.num_predictions == len(legacy_cv) + 5
-    native_cv = [row for row in native.predictions.filter_predictions() if row["fold_id"] != "final"]
-    meta_cv = [row for row in native_cv if row["branch_name"] is None]
-    assert len(meta_cv) == 5
-    assert all(row["partition"] == "val" and row["train_score"] is None and row["test_score"] is None for row in meta_cv)
-    for branch in ("pls", "ridge"):
-        for partition in ("train", "val", "test"):
-            assert len([row for row in native_cv if row["branch_name"] == branch and row["partition"] == partition]) == 5
-    assert native.predictions.filter_predictions(fold_id="final", load_arrays=False)
-    from ._legacy_final_profile import assert_final_replay
+    train_data = DatasetConfigs(dataset_path("regression")).get_dataset_at(0)
+    cv_rmse, _, _, test_rmse, oof_points, heldout_points, heldout_ids = _sklearn_nested_stack(train_data, meta_alpha=0.9)
+    workspace = tmp_path / "named"
+    with nirs4all.run(pipeline, dataset_path("regression"), engine="dag-ml", verbose=0, workspace_path=workspace) as native:
+        assert native._is_dagml_engine()  # noqa: SLF001
+        native_cv = [row for row in native.predictions.filter_predictions() if row["fold_id"] != "final"]
+        meta_cv = [row for row in native_cv if row["branch_name"] is None]
+        assert len(meta_cv) == 5
+        assert all(row["partition"] == "val" and row["train_score"] is None and row["test_score"] is None for row in meta_cv)
+        for branch in ("pls", "ridge"):
+            for partition in ("train", "val", "test"):
+                assert len([row for row in native_cv if row["branch_name"] == branch and row["partition"] == partition]) == 5
+        assert native.predictions.filter_predictions(fold_id="final", load_arrays=False)
+        native_rows = native.predictions.filter_predictions(load_arrays=False)
+        assert sorted({str(row.get("fold_id")) for row in native_rows}) == ["0", "1", "2", "avg", "final", "w_avg"]
+        assert {row["branch_name"] for row in native_rows} == {"pls", "ridge", None}
+        meta = native.runs[-1]
+        assert meta.cv_best_score == pytest.approx(cv_rmse, abs=1e-3)
+        assert meta.best_rmse == pytest.approx(test_rmse, abs=1e-3)
+        meta_rows = meta.predictions.filter_predictions(load_arrays=True)
+        for row in meta_rows:
+            if row["partition"] == "val" and str(row["fold_id"]).isdigit():
+                ids = row["sample_indices"]
+                np.testing.assert_allclose(np.asarray(row["y_pred"]).ravel(), [oof_points[sample] for sample in ids], atol=1e-3, rtol=0)
+        final, = meta.predictions.filter_predictions(fold_id="final", partition="test", load_arrays=True)
+        assert final["sample_indices"] == heldout_ids
+        np.testing.assert_allclose(np.asarray(final["y_pred"]).ravel(), heldout_points, atol=1e-3, rtol=0)
+        archive = meta.export(tmp_path / "named-stack.n4a")
 
-    assert_final_replay(legacy, DatasetConfigs(dataset_path("regression")), tmp_path / "legacy-final-replay", 5)
-
-    native_rows = native.predictions.filter_predictions(load_arrays=False)
-    legacy_rows = legacy.predictions.filter_predictions(load_arrays=False)
-    assert sorted({str(row.get("fold_id")) for row in native_rows}) == ["0", "1", "2", "avg", "final", "w_avg"]
-    assert sorted({str(row.get("fold_id")) for row in legacy_cv}) == ["0", "1", "2", "avg", "w_avg"]
-    assert sorted({str(row.get("fold_id")) for row in legacy_rows}) == ["0", "1", "2", "avg", "final", "w_avg"]
-    assert {row["branch_name"] for row in native_rows} == {"pls", "ridge", None}
-    # Legacy's meta CV-only projection fitted a different, non-nested protocol.
-    # Its exact score is not a scientific oracle. Named/list syntax must instead
-    # share the same native nested ensemble (whose sklearn oracle is below).
+    # The syntax equivalence is separate from the independent sklearn reference.
     list_pipeline = [pipeline[0], {"branch": list(pipeline[1]["branch"].values())}, *pipeline[2:]]
-    ensemble = nirs4all.run(list_pipeline, dataset_path("regression"), engine="dag-ml", verbose=0)
-    meta = native.runs[-1]
-    for row in meta.predictions.filter_predictions(load_arrays=True):
-        matching = ensemble.predictions.filter_predictions(fold_id=row["fold_id"], partition=row["partition"], load_arrays=True)
-        assert len(matching) == 1
-        np.testing.assert_array_equal(row["y_pred"], matching[0]["y_pred"])
-    native.close()
-    legacy.close()
-    ensemble.close()
+    with nirs4all.run(list_pipeline, dataset_path("regression"), engine="dag-ml", verbose=0,
+                      workspace_path=tmp_path / "list") as ensemble:
+        for row in meta_rows:
+            matching = ensemble.predictions.filter_predictions(fold_id=row["fold_id"], partition=row["partition"], load_arrays=True)
+            assert len(matching) == 1
+            assert row["sample_indices"] == matching[0]["sample_indices"]
+            np.testing.assert_array_equal(row["y_pred"], matching[0]["y_pred"])
+
+    test_matrix = train_data.x_rows(heldout_ids, layout="2d")
+    inputs = tmp_path / "named-stack.npz"
+    np.savez(inputs, x=test_matrix, expected=heldout_points)
+    probe = r'''
+import pathlib, sys
+import numpy as np
+from sklearn.cross_decomposition import PLSRegression
+from sklearn.linear_model import Ridge
+from nirs4all.pipeline.bundle import BundleLoader
+
+workspace, inputs, archive = map(pathlib.Path, sys.argv[1:])
+workspace = workspace.resolve()
+
+def audit(event, args):
+    if event == "open" and isinstance(args[0], str):
+        path = pathlib.Path(args[0]).resolve()
+        if path == workspace or workspace in path.parents:
+            raise AssertionError("Cold stack replay accessed its training workspace")
+
+def no_fit(*args, **kwargs):
+    raise AssertionError("Cold stack replay attempted FIT")
+
+sys.addaudithook(audit)
+PLSRegression.fit = Ridge.fit = no_fit
+data = np.load(inputs)
+with BundleLoader(archive) as loader:
+    np.testing.assert_allclose(np.asarray(loader.predict(data["x"])).ravel(), data["expected"], rtol=1e-5, atol=1e-8)
+'''
+    completed = run_cold_replay(probe, [str(workspace), str(inputs), str(archive)], tmp_path)
+    assert completed.returncode == 0, completed.stdout + completed.stderr
 
 
 @pytest.mark.skipif(not _DAGML_CLI.exists(), reason=f"dag-ml-cli binary not built at {_DAGML_CLI}")
 def test_public_run_engine_dagml_stacking_branch() -> None:
     """Compare native nested stacking with independent sklearn fits, never val-on-val fitting."""
     from sklearn.linear_model import Ridge
-    from sklearn.metrics import mean_squared_error
 
     import nirs4all
 
@@ -3383,6 +3446,23 @@ def test_public_run_engine_dagml_stacking_branch() -> None:
     result = nirs4all.run(pipeline, dataset_path("regression"), engine="dag-ml")
 
     dataset = DatasetConfigs(dataset_path("regression")).get_dataset_at(0)
+    rmse_stack, rmse_pls, rmse_ridge, rmse_stack_test, *_ = _sklearn_nested_stack(
+        dataset, meta_alpha=meta_alpha, n_splits=n_splits, n_comp=n_comp, base_alpha=base_alpha,
+    )
+    # cv_best_score == the direct sklearn stacking OOF.
+    assert abs(result.cv_best_score - rmse_stack) < 1e-3, (result.cv_best_score, rmse_stack)
+    # And it DIFFERS from either base branch alone (the meta-model genuinely combines, not a passthrough).
+    assert abs(result.cv_best_score - rmse_pls) > 1e-3, (result.cv_best_score, rmse_pls)
+    assert abs(result.cv_best_score - rmse_ridge) > 1e-3, (result.cv_best_score, rmse_ridge)
+
+    assert abs(result.best_rmse - rmse_stack_test) < 1e-3, (result.best_rmse, rmse_stack_test)
+
+
+def _sklearn_nested_stack(dataset, *, meta_alpha, n_splits=3, n_comp=5, base_alpha=1.0):
+    """Derive native-scope CV and REFIT references with independent sklearn fits."""
+    from sklearn.linear_model import Ridge
+    from sklearn.metrics import mean_squared_error
+
     from nirs4all.pipeline.dagml.identity import mint_identity
 
     identity = mint_identity(dataset)
@@ -3432,7 +3512,8 @@ def test_public_run_engine_dagml_stacking_branch() -> None:
                 inner_model = factory().fit(x(inner_train), y(inner_train))
                 inner_oof.update(zip(inner_val, np.asarray(inner_model.predict(x(inner_val))).ravel(), strict=True))
             inner_features.append([inner_oof[sample] for sample in ordered_train])
-            outer_model = factory().fit(x(ordered_train), y(ordered_train))
+            # The outer base fit follows FoldSet order; only inner folds sort wire IDs.
+            outer_model = factory().fit(x(train_ints), y(train_ints))
             outer_features.append(np.asarray(outer_model.predict(x(val_ints))).ravel())
         mm = Ridge(alpha=meta_alpha).fit(np.column_stack(inner_features), y(ordered_train))
         p = mm.predict(np.column_stack(outer_features))
@@ -3444,12 +3525,6 @@ def test_public_run_engine_dagml_stacking_branch() -> None:
     rmse_pls = float(np.sqrt(mean_squared_error([truth[k] for k in keys], [pls_oof[k] for k in keys])))
     rmse_ridge = float(np.sqrt(mean_squared_error([truth[k] for k in keys], [ridge_oof[k] for k in keys])))
 
-    # cv_best_score == the direct sklearn stacking OOF.
-    assert abs(result.cv_best_score - rmse_stack) < 1e-3, (result.cv_best_score, rmse_stack)
-    # And it DIFFERS from either base branch alone (the meta-model genuinely combines, not a passthrough).
-    assert abs(result.cv_best_score - rmse_pls) > 1e-3, (result.cv_best_score, rmse_pls)
-    assert abs(result.cv_best_score - rmse_ridge) > 1e-3, (result.cv_best_score, rmse_ridge)
-
     # best_rmse == a DIRECT sklearn stacking TEST baseline. The meta-model is fit on the FULL Validation
     # OOF (sorted-key column order: PLS then Ridge, matching the meta-node's deterministic producer
     # order); the test meta-features come from each base model REFIT on the FULL train predicting test.
@@ -3459,7 +3534,7 @@ def test_public_run_engine_dagml_stacking_branch() -> None:
     ridge_test = np.asarray(Ridge(alpha=base_alpha).fit(x(train), y(train)).predict(x(test))).ravel()
     stack_test = np.asarray(meta.predict(np.column_stack([pls_test, ridge_test]))).ravel()
     rmse_stack_test = float(np.sqrt(mean_squared_error(y(test), stack_test)))
-    assert abs(result.best_rmse - rmse_stack_test) < 1e-3, (result.best_rmse, rmse_stack_test)
+    return rmse_stack, rmse_pls, rmse_ridge, rmse_stack_test, meta_oof, stack_test, test
 
 
 @pytest.mark.skipif(not _DAGML_CLI.exists(), reason=f"dag-ml-cli binary not built at {_DAGML_CLI}")

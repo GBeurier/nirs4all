@@ -2345,7 +2345,10 @@ def _run_separation_branch(pipeline: list[Any], branch_step: dict[str, Any], bra
     # (the node runner emits it with `fold_id=None`) into one full-universe test block under the merge
     # node. Both scores are the separation branch's, surfaced by `_scores_to_run_result`.
     if has_concat_merge:
-        result = _scores_to_run_result(outcome["scores"], spectro.name, _model_name(body_steps), metric, task_type, producer=_MERGE_NODE_ID, config_name=config_name, refit_artifacts=outcome["refit_artifacts"])
+        result = _scores_to_run_result(
+            outcome["scores"], spectro.name, _model_name(body_steps), metric, task_type, producer=_MERGE_NODE_ID,
+            config_name=config_name, refit_artifacts=outcome["refit_artifacts"], results_by_variant=results_by_variant, identity=identity,
+        )
     else:
         predictions = Predictions()
         for branch_index, model_id in enumerate(model_ids):

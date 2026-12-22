@@ -3181,25 +3181,18 @@ class RunResult:
             )
 
         separation = native_manifest.get("separation_replay")
-        if isinstance(separation, Mapping) and separation.get("kind") == "by_metadata_concat":
-            metadata_key = separation.get("metadata_key")
-            member_specs = separation.get("members")
-            if not isinstance(metadata_key, str) or not isinstance(member_specs, list) or len(member_specs) < 2:
+        if isinstance(separation, dict) and separation.get("kind") == "by_metadata_concat":
+            from nirs4all.pipeline.dagml.native_results import _separation_members, _separation_routing
+
+            partition_artifacts = _separation_members(separation)
+            metadata_key = separation["metadata_key"]
+            by_id = {artifact["artifact_id"]: artifact for artifact in artifacts}
+            if len(by_id) != len(artifacts) or set(partition_artifacts.values()) != set(by_id):
                 return None
-            by_id = {str(artifact.get("artifact_id")): artifact for artifact in artifacts}
-            separation_members: list[tuple[str, _DagmlExportedModel]] = []
-            used_ids: set[str] = set()
-            for spec in member_specs:
-                if not isinstance(spec, Mapping) or not isinstance(spec.get("value"), str):
-                    return None
-                artifact_id = str(spec.get("artifact_id"))
-                separation_artifact = by_id.get(artifact_id)
-                if separation_artifact is None or artifact_id in used_ids:
-                    return None
-                used_ids.add(artifact_id)
-                separation_members.append((spec["value"], _DagmlExportedModel(separation_artifact["estimator"], separation_artifact["y_transform"])))
-            if used_ids != set(by_id) or len({value for value, _ in separation_members}) != len(separation_members):
-                return None
+            separation_members = [
+                (value, _DagmlExportedModel(by_id[key]["estimator"], by_id[key]["y_transform"]))
+                for value, key in partition_artifacts.items()
+            ]
             model_label = model_names[0] if model_names else "dagml_native_metadata_concat"
             provenance = _dagml_native_bundle_provenance(
                 native_manifest,
@@ -3208,14 +3201,13 @@ class RunResult:
                 export_shape="by_metadata_concat",
                 retrain_lineage=getattr(self, "_retrain_lineage", None),
             )
-            provenance["partitioner_routing"] = {"1": {
-                "native_replay": "by_metadata_concat",
-                "column": metadata_key,
-                "partitions": [value for value, _ in separation_members],
-                "branch_count": len(separation_members),
-            }}
+            provenance["partitioner_routing"] = _separation_routing(metadata_key, partition_artifacts)
+            provenance["dagml_separation_replay"] = copy.deepcopy(dict(separation))
+            partitioned = _DagmlNativeMetadataConcatModel(metadata_key, separation_members)
+            if retain is not None:
+                retain(partitioned)
             return write_single_model_bundle(
-                _DagmlNativeMetadataConcatModel(metadata_key, separation_members),
+                partitioned,
                 output_path,
                 model_label=model_label,
                 pipeline_uid=str(native_manifest.get("run_id") or ""),

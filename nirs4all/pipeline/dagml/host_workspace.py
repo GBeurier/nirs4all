@@ -688,14 +688,15 @@ def measure_host_installation(path: Path, identity: dict[str, Any], providers: s
 
 def _composite_replay(manifest: dict[str, Any]) -> dict[str, Any] | None:
     """Identify the single composite output declared by the producing run."""
-    declared = [manifest[key] for key in ("stacking_replay", "residual_replay", "fusion_replay") if key in manifest]
+    declared = [manifest[key] for key in ("stacking_replay", "residual_replay", "fusion_replay", "separation_replay") if key in manifest]
     if not declared:
         return None
     if len(declared) != 1 or not isinstance(declared[0], dict) or not declared[0].get("producer_node"):
         raise ValueError("Missing or ambiguous captured replay descriptor")
     replay = declared[0]
     if (("learner_producer_node" in replay) != ("residual_replay" in manifest)
-            or ("input_layout" in replay) != ("fusion_replay" in manifest)):
+            or ("input_layout" in replay) != ("fusion_replay" in manifest)
+            or (replay.get("kind") == "by_metadata_concat") != ("separation_replay" in manifest)):
         raise ValueError("Inconsistent captured replay descriptor")
     return replay
 
@@ -768,7 +769,7 @@ def _check_archive(path: Path, run_id: str, producer: str, variant: str, *, repl
     """Check the inert SDK manifest before accepting or loading the fitted state."""
     from nirs4all import inspect_n4a
 
-    from .native_results import _fusion_member_ids, _residual_member_ids
+    from .native_results import _fusion_member_ids, _residual_member_ids, _separation_members, _separation_routing
     from .node_runner import _artifact_id
 
     inventory = inspect_n4a(path, include_host_json=True)
@@ -778,6 +779,16 @@ def _check_archive(path: Path, run_id: str, producer: str, variant: str, *, repl
         raise ValueError("Python REFIT archive does not identify this run and artifact")
     if replay is not None and replay.get("producer_node") != producer:
         raise ValueError("Python REFIT archive does not identify the measured producer")
+    if replay is not None and replay.get("kind") == "by_metadata_concat":
+        partitions = _separation_members(replay, variant)
+        if (manifest.get("dagml_native_export_shape") != "by_metadata_concat" or manifest.get("dagml_artifact_count") != len(partitions)
+                or manifest.get("dagml_separation_replay") != replay
+                or manifest.get("partitioner_routing") != _separation_routing(replay["metadata_key"], partitions)
+                or any(key in manifest for key in ("dagml_stacking_replay", "dagml_residual_replay", "dagml_fusion_replay"))):
+            raise ValueError("Python REFIT archive does not identify the captured metadata partitions")
+        return
+    if "dagml_separation_replay" in manifest:
+        raise ValueError("Unexpected metadata partitions in the Python REFIT archive")
     if replay is not None and "input_layout" in replay:
         members = _fusion_member_ids(replay, variant)
         shape = "by_source_fusion_mean" if replay["input_layout"] == "by_source" else "branch_fusion_mean"
@@ -849,6 +860,8 @@ def _terminal(result: RunResult) -> tuple[str, str, dict[str, Any] | None]:
         return replay["producer_node"], "controller:nirs4all.residual", replay
     if "input_layout" in replay:
         return replay["producer_node"], "controller:nirs4all.fusion", replay
+    if replay.get("kind") == "by_metadata_concat":
+        return replay["producer_node"], "controller:nirs4all.by_metadata", replay
     members = [{**a, "producer_node": _producer_node_from_artifact_id(a["artifact_id"])} for a in artifacts]
     if replay.get("schema_version") == 2:
         chain = _native_multi_stacking_artifacts(manifest, members)
