@@ -478,7 +478,9 @@ each fold's training rows, including transforms inside feature augmentation.
 This also applies to steps that learn without targets. A Methods role with
 only input width as state or a scikit-learn transformer with
 `requires_fit=False` can run once. An explicit `fit_on_all=True` applies
-during full training. Each CV fit still uses its training rows. Learned
+during full training. Each CV fit still uses its training rows. A step that
+learns from targets ignores `fit_on_all` and fits on the training rows only.
+Learned
 exclusion filters keep every validation row in the out-of-fold predictions.
 Only the training rows flagged by that fold's filter are removed from its fit.
 

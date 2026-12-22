@@ -119,6 +119,10 @@ class TransformerMixinController(OperatorController):
         estimator = getattr(operator, "estimator", None)
         if estimator is not None and TransformerMixinController._requires_y(estimator):
             return True
+        # A Pipeline, FeatureUnion or ColumnTransformer needs y when one of its members does.
+        members = [item for name in ("steps", "transformer_list", "transformers") for item in (getattr(operator, name, None) or [])]
+        if any(isinstance(item, tuple) and len(item) > 1 and TransformerMixinController._uses_y(item[1]) for item in members):
+            return True
         # sklearn's univariate selectors expose their supervised callback as
         # score_func.  Passing y is part of that callback contract even when a
         # particular sklearn release does not propagate requires_y through the
@@ -322,11 +326,10 @@ class TransformerMixinController(OperatorController):
         context: ExecutionContext,
         fit_on_all: bool,
     ) -> np.ndarray:
-        """Fetch and flatten target values used to fit a supervised transformer.
+        """Fetch the target values used to fit a supervised transformer.
 
         Selects targets from the full selector or the train partition depending
-        on ``fit_on_all``, collapses multi-target arrays to the first column,
-        and ravels the result.
+        on ``fit_on_all``. Every target column is kept.
 
         Args:
             dataset: Source dataset.
@@ -334,17 +337,15 @@ class TransformerMixinController(OperatorController):
             fit_on_all: Whether to fit on all data rather than train only.
 
         Returns:
-            1D array of target values for fitting.
+            1D array for one target, one column per target otherwise.
         """
         if fit_on_all:
             y_fit = dataset.y(context.selector, include_excluded=False)
         else:
             train_context = context.with_partition("train")
             y_fit = dataset.y(train_context.selector, include_excluded=False)
-        # Handle multi-target datasets: use first target column
-        if y_fit.ndim > 1:
-            y_fit = y_fit[:, 0]
-        return np.asarray(y_fit.ravel())
+        y_fit = np.asarray(y_fit)
+        return y_fit.ravel() if y_fit.ndim > 1 and y_fit.shape[1] == 1 else y_fit
 
     @staticmethod
     def _methods_transform_inputs(
@@ -419,6 +420,7 @@ class TransformerMixinController(OperatorController):
     ):
         """Execute transformer - handles normal, feature augmentation, and sample augmentation modes.
 
+        A transformer that learns from targets always fits on the training rows.
         Supports optional `fit_on_all` parameter in step configuration to fit the transformer
         on all data instead of just training data. This is useful for unsupervised preprocessing
         where you want the transformation to capture the full data distribution.
@@ -438,6 +440,9 @@ class TransformerMixinController(OperatorController):
         # Nested steps share this runtime. Only the fold's training partition
         # can fit a transform, even when the recipe requests all partitions.
         if getattr(runtime_context, "_cv_fitting", False) and runtime_context.phase != ExecutionPhase.REFIT:
+            fit_on_all = False
+        # Test targets never reach a fit: a transform that learns from y fits on the training rows.
+        if fit_on_all and self._uses_y(op):
             fit_on_all = False
         declared_inputs = step_info.original_step.get("fit_inputs", {}) if isinstance(step_info.original_step, dict) else {}
         role_inputs = _methods_fit_requirements(op)

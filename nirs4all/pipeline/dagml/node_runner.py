@@ -1284,12 +1284,22 @@ def _run_fitted_transform_node(
     metadata = node_lookup(task["node_plan"]["node_id"]).get("metadata") or {}
     if not metadata.get("nirs4all_fit_full_fold"):
         _filter_by_branch_view(view, sample_metadata)
-    if view["partition"] == "all_observations" or (task["phase"] == "REFIT" and metadata.get("nirs4all_fit_on_all")):
+    fit_on_all = view["partition"] == "all_observations" or (task["phase"] == "REFIT" and metadata.get("nirs4all_fit_on_all"))
+    if fit_on_all:
+        from nirs4all.controllers.transforms.transformer import TransformerMixinController
+
+        # Test targets never reach a fit. A transform that learns from y fits on
+        # the training rows, any other transform fits on all rows without y.
+        operator = route_graph_node(node_lookup(task["node_plan"]["node_id"]), variant_overrides=_variant_overrides(task, task["node_plan"]["node_id"]))
+        learns_from_y = not metadata.get("nirs4all_auto_transfer_preproc") and TransformerMixinController._uses_y(operator)
         dataset = resolver._dataset  # noqa: SLF001 - host data provider owns the all-observation cohort
         samples = [int(sample) for sample in dataset.index_column("sample", {})]
         origins = [int(origin) for origin in dataset.index_column("origin", {})]
         excluded = {int(sample) for sample in dataset.index_column("sample", {"excluded": True})}
         bases = [sample for sample, origin in zip(samples, origins, strict=True) if sample == origin and sample not in excluded]
+        if learns_from_y:
+            training = {int(sample) for sample in dataset.index_column("sample", {"partition": "train"})}
+            bases = [sample for sample in bases if sample in training]
         ids = [resolver._identity.to_wire(sample) for sample in bases]  # noqa: SLF001 - host wire identity
         if view.get("include_augmented"):
             train_samples = {int(sample) for sample in dataset.index_column("sample", {"partition": "train"})}
@@ -1328,10 +1338,10 @@ def _run_fitted_transform_node(
             transfer_masks[partition] = np.asarray([sample_id in partition_ids for sample_id in ids], dtype=bool)
         target_rows = [sample_id for sample_id, training in zip(ids, transfer_masks["train"], strict=True) if training]
     y_fit = None
-    if target_rows:
+    if target_rows and (not fit_on_all or learns_from_y or metadata.get("nirs4all_auto_transfer_preproc")):
         target_ids = resolver.target_sample_ids(target_rows)
         y_fit = np.asarray(resolver.resolve_targets(target_ids)["values"])
-        if y_fit.ndim > 1:
+        if y_fit.ndim > 1 and y_fit.shape[1] == 1:
             y_fit = y_fit[:, 0]
     node_id = task["node_plan"]["node_id"]
     current_axes = preceding.feature_axes if preceding is not None else _feature_axes(task)
