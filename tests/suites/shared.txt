@@ -253,6 +253,7 @@ tests/integration/api/test_structural_hpo_typed_modalities.py::test_fresh_instal
 tests/integration/api/test_structural_hpo_typed_modalities.py::test_zero_weight_is_not_a_modality_exclusion
 tests/integration/api/test_supervised_transform_targets.py
 tests/integration/api/test_text_targets.py
+tests/integration/api/test_top_aggregate_names.py
 tests/integration/api/test_training_only_stack_workspace.py::test_training_only_stack_keeps_real_oof_and_replays_its_retained_refit
 tests/integration/api/test_workspace_branch_checkpoints.py
 tests/integration/api/test_workspace_chain_summaries.py
@@ -583,6 +584,7 @@ tests/integration/parity/test_residual_target_preprocessing.py
 tests/integration/parity/test_rt_goldens.py::test_rt_error_wire_goldens_match_fixtures
 tests/integration/parity/test_rt_goldens.py::test_rt_result_success_matches_fixture
 tests/integration/parity/test_rt_goldens.py::test_runtime_goldens_validate_against_current_schemas
+tests/integration/parity/test_sdk_route_validity.py
 tests/integration/parity/test_stacking_fitted_reductions.py
 tests/integration/parity/test_step_na_policy.py
 tests/integration/parity/test_workspace_chain_snapshot.py
