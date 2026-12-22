@@ -104,6 +104,7 @@ tests/integration/api/test_methods_native_workspace.py
 tests/integration/api/test_methods_process.py
 tests/integration/api/test_mixed_checkpoints.py
 tests/integration/api/test_mixed_merge_training_scope.py
+tests/integration/api/test_model_name_of_a_selection.py
 tests/integration/api/test_model_scope.py::test_tuning_never_selects_on_the_predicted_outer_fold
 tests/integration/api/test_model_training_controls.py::test_full_training_without_splitter_applies_refit_controls_once
 tests/integration/api/test_model_training_controls.py::test_hpo_evaluates_actual_training_overrides_and_records_refit_precedence
@@ -207,13 +208,16 @@ tests/integration/api/test_portable_predictor_archive.py::test_untrusted_control
 tests/integration/api/test_ported_feature_counts.py
 tests/integration/api/test_ported_prediction_reuse.py
 tests/integration/api/test_predict_probabilities.py
+tests/integration/api/test_ranking_of_lists_and_metrics.py
 tests/integration/api/test_related_rows_stay_together.py
 tests/integration/api/test_repeated_classification_selection.py
 tests/integration/api/test_repeated_feature_augmentation.py
 tests/integration/api/test_repetition_selection_scope.py
 tests/integration/api/test_resampled_dag_stacking.py
+tests/integration/api/test_retrain_from_open_result.py
 tests/integration/api/test_separation_feature_join.py
 tests/integration/api/test_sequential_dag_models.py
+tests/integration/api/test_single_model_without_splitter.py
 tests/integration/api/test_single_precision_probabilities.py
 tests/integration/api/test_source_concat_public.py::test_joined_sources_keep_the_class_probabilities
 tests/integration/api/test_source_concat_public.py::test_merged_matrix_cannot_claim_source_local_inputs[_requires_source_blocks]
@@ -260,6 +264,7 @@ tests/integration/api/test_test_row_order.py
 tests/integration/api/test_text_targets.py
 tests/integration/api/test_top_aggregate_names.py
 tests/integration/api/test_training_only_stack_workspace.py::test_training_only_stack_keeps_real_oof_and_replays_its_retained_refit
+tests/integration/api/test_validation_rows_without_test_rows.py
 tests/integration/api/test_workspace_after_update.py
 tests/integration/api/test_workspace_branch_checkpoints.py
 tests/integration/api/test_workspace_chain_summaries.py
@@ -739,6 +744,7 @@ tests/unit/data/indexer/test_sample_filtering.py::TestMarkIncluded
 tests/unit/data/indexer/test_sample_filtering.py::TestXIndicesWithExclusion
 tests/unit/data/indexer/test_sample_filtering.py::TestYIndicesWithExclusion
 tests/unit/data/indexer/test_tag_filtering.py
+tests/unit/data/synthetic/test_edge_curvature_shape.py
 tests/unit/data/targets/test_converters.py
 tests/unit/data/targets/test_encoders.py
 tests/unit/data/targets/test_forced_regression.py
