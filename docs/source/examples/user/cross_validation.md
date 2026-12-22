@@ -202,6 +202,13 @@ result = nirs4all.run(
 )
 ```
 
+`groups` holds one label for each row of `X`. The dict form
+`{"X": X, "y": y, "groups": groups}` does the same. The labels become the
+metadata column `groups`, and every group splitter uses them. `KFold` and other
+splitters without groups do not: the run warns, and rows of one group can be on
+both sides of a fold. To keep the groups together with such a splitter, write
+`{"split": KFold(5), "group_by": "groups"}`.
+
 ### GroupShuffleSplit
 
 Random group-aware splits:

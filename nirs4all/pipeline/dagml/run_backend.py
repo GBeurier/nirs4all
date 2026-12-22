@@ -84,6 +84,7 @@ from .folds import (
     _repetition_groups_for_pool,
     lower_fold_file_holdout,
     use_attached_folds,
+    use_declared_groups,
     validate_repetition_holdout,
     validation_holdout_conflict,
     warn_about_split_options,
@@ -514,6 +515,8 @@ def run_via_dagml(
                 warnings.warn(f"The {len(declared_validation)} rows of the declared validation set are not used: {reason}", UserWarning, stacklevel=2)
             declared_validation = []
     pipeline = use_attached_folds(pipeline, spectro)
+    if isinstance(pipeline, list):
+        pipeline = [use_declared_groups(step, spectro) for step in pipeline]
     workspace_path = None
     native_inventory = None
     # A CV-only campaign publishes its measurements without a fitted

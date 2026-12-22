@@ -241,6 +241,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Folds, groups and tuning
 
+- **Recheck cross-validations on arrays passed with `groups`.** With
+  `{"X": X, "y": y, "groups": groups}`, SDK 1.10.0 dropped the groups without a
+  message. `KFold` then trained on rows of the groups that it validated: in one
+  example 48 of 54 validation rows, with an RMSECV of 2.50 where whole groups
+  give 14.22.
+  - *What changes.* The groups are now the metadata column `groups`.
+    `GroupKFold`, the other group splitters and `group_by: "groups"` use it.
+    SDK 1.10.0 refused these recipes, and also the documented form
+    `(X, y, {"groups": groups})`.
+  - *What stays.* `KFold` and other splitters without groups keep their folds,
+    as in scikit-learn. A warning now says that the groups are not used, and
+    names `GroupKFold` and `group_by`.
+  - `metadata` in the dict form is also kept when another key, such as
+    `sample_ids` or `repetition`, stands beside it. A dict that declares two
+    different `groups` is refused.
 - **Run again if you attached folds with `dataset.set_folds` and gave no
   splitter.** SDK 1.10.0 ignored these folds without a message, although its
   documentation recommends them. It fitted the model once and gave no

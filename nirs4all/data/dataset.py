@@ -90,6 +90,10 @@ class SpectroDataset:
         self._repetition: str | None = None
         self._identity_columns: dict[str, str] = {}
 
+        # Metadata column that holds the ``groups`` passed with in-memory arrays.
+        # Group splitters use it. Other splitters need ``group_by``.
+        self._groups_column: str | None = None
+
         # NaN tracking flag — set to True when the dataset may contain NaN
         # (e.g., loaded with na_policy="ignore" or after a transform introduces NaN).
         # Controllers check this flag to decide whether to run the runtime NaN guard.

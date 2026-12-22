@@ -8,11 +8,13 @@ re-materializes the byte-identical dataset (reloadable path vs. pickle).
 from __future__ import annotations
 
 import copy
+from collections.abc import Mapping
 from contextvars import ContextVar
 from pathlib import Path
 from typing import Any
 
 import numpy as np
+import pandas as pd
 import polars as pl
 
 from nirs4all.data.config import DatasetConfigs
@@ -79,16 +81,44 @@ def _materialize_dataset(dataset: Any) -> Any:
         normalized["train_x"] = normalized.pop("X")
         if "y" in normalized:
             normalized["train_y"] = normalized.pop("y")
-        return DatasetConfigs(normalized).get_dataset_at(0)
+        groups = normalized.pop("groups", None)
+        columns = _take_metadata_columns(normalized)
+        if groups is not None:
+            groups = np.asarray(groups).reshape(-1)
+            if "groups" in columns and columns["groups"].tolist() != groups.tolist():
+                raise ValueError("dataset declares two different 'groups': the key 'groups' and the metadata column 'groups'")
+            columns["groups"] = groups
+        if columns:
+            if "train_group" in normalized:
+                raise ValueError("dataset must not mix groups/metadata and train_group declarations")
+            # The loader keeps these columns aligned with X when it removes rows.
+            rows = {len(values) for values in columns.values()}
+            if len(rows) > 1:
+                raise ValueError("dataset metadata columns and groups must match X row count")
+            normalized["train_group"] = pd.DataFrame(columns)
+        spectro = DatasetConfigs(normalized).get_dataset_at(0)
+        spectro._groups_column = "groups" if groups is not None else None
+        return spectro
     return DatasetConfigs(dataset).get_dataset_at(0)
 
 
+def _take_metadata_columns(normalized: dict[str, Any]) -> dict[str, np.ndarray]:
+    """Remove the ``metadata`` mapping or DataFrame of an array dataset and return its columns."""
+    metadata = normalized.get("metadata")
+    if not isinstance(metadata, (Mapping, pd.DataFrame)):
+        return {}
+    del normalized["metadata"]
+    return {str(name): np.asarray(values).reshape(-1) for name, values in metadata.items()}
+
+
 def _wrap_in_memory_arrays(dataset: np.ndarray | tuple) -> Any:
-    """Build a ``SpectroDataset`` from a feature array or an ``(X, y[, partition_info])`` tuple.
+    """Build a ``SpectroDataset`` from a feature array or an ``(X, y[, info])`` tuple.
 
     A bare array supplies test rows for prediction. A tuple supplies training
-    rows unless its third element declares explicit partitions. In a tuple, a
-    list of arrays as ``X`` holds one array per source.
+    rows unless its third element declares explicit partitions. The key
+    ``groups`` of that element holds one label per row of ``X`` and becomes
+    the metadata column ``groups``. In a tuple, a list of arrays as ``X``
+    holds one array per source.
     """
     from nirs4all.data.dataset import SpectroDataset
 
@@ -108,22 +138,33 @@ def _wrap_in_memory_arrays(dataset: np.ndarray | tuple) -> Any:
         raise ValueError("X and y must have the same number of rows")
     partition_info = dataset[2] if len(dataset) > 2 else None
     if len(dataset) > 3 or not isinstance(partition_info, (dict, type(None))):
-        raise TypeError("A dataset tuple is (X, y) or (X, y, {'train': rows, 'test': rows}); use {'train_x', 'train_y', 'test_x', 'test_y'} for separate arrays")
+        raise TypeError("A dataset tuple is (X, y), (X, y, {'groups': labels}) or (X, y, {'train': rows, 'test': rows}); use {'train_x', 'train_y', 'test_x', 'test_y'} for separate arrays")
+    groups = None
+    if partition_info is not None and partition_info.get("groups") is not None:
+        partition_info = {name: rows for name, rows in partition_info.items() if name != "groups"} or None
+        groups = np.asarray(dataset[2]["groups"])
+        if groups.shape != (len(sources[0]),):
+            raise ValueError(f"'groups' must hold one label for each of the {len(sources[0])} rows of X, got shape {groups.shape}")
+    rows = np.arange(len(sources[0]))
     if partition_info is None:
         spectro.add_samples(x, indexes={"partition": "train"})
         if y is not None:
             spectro.add_targets(y)
     else:
-        _split_and_add_in_memory(spectro, sources, y, partition_info)
+        rows = _split_and_add_in_memory(spectro, sources, y, partition_info)
+    if groups is not None:
+        spectro.add_metadata(pd.DataFrame({"groups": groups[rows]}))
+        spectro._groups_column = "groups"
     return spectro
 
 
-def _split_and_add_in_memory(spectro: Any, sources: list[np.ndarray], y: np.ndarray | None, partition_info: dict[str, Any]) -> None:
+def _split_and_add_in_memory(spectro: Any, sources: list[np.ndarray], y: np.ndarray | None, partition_info: dict[str, Any]) -> np.ndarray:
     """Add features and targets using the same row selection for each partition.
 
     Integers select prefixes. Resolve masks, slices and negative indices in
     the original row space before assigning any new observation IDs. A lone
     train selector retains the suffix following its last selected source row.
+    Return the source rows in the order in which they were added.
     """
     source_rows = np.arange(len(sources[0]))
     partition_indices: dict[str, np.ndarray] = {}
@@ -156,6 +197,7 @@ def _split_and_add_in_memory(spectro: Any, sources: list[np.ndarray], y: np.ndar
             spectro.add_samples([source[indices_spec] for source in sources], indexes={"partition": partition_name})
             if y_partition is not None:
                 spectro.add_targets(y_partition)
+    return np.concatenate(list(partition_indices.values()))
 
 
 def _dataset_inputs(dataset: Any, spectro: Any, base_dir: Path) -> tuple[str, str | None]:

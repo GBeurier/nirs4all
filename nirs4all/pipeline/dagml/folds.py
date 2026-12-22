@@ -10,7 +10,7 @@ from __future__ import annotations
 import json
 import warnings
 from collections.abc import Iterable
-from dataclasses import fields
+from dataclasses import fields, replace
 from typing import Any, cast
 
 import numpy as np
@@ -349,6 +349,28 @@ def use_attached_folds(pipeline: Any, spectro: Any) -> Any:
     return [AttachedFoldsDagMlSplitStep(splitter="set_folds", folds=folds), *pipeline]
 
 
+def use_declared_groups(step: Any, spectro: Any) -> Any:
+    """Give the ``groups`` passed with in-memory arrays to a splitter that takes groups and names no column.
+
+    Any other step comes back unchanged.
+    """
+    from nirs4all.controllers.splitters.split import get_split_grouping_capability
+
+    from .steps import _dict_split_step, _is_split_step
+
+    column = getattr(spectro, "_groups_column", None)
+    if column is None or not _is_split_step(step):
+        return step
+    split = step if isinstance(step, DagMlSplitStep) else _dict_split_step(step) or DagMlSplitStep(splitter=step)
+    if split.group_by is not None or split.legacy_group is not None:
+        return step
+    if isinstance(split, FoldFileDagMlSplitStep) or get_split_grouping_capability(split.splitter).group_handling != "native":
+        return step
+    if isinstance(step, DagMlSplitStep):
+        return replace(step, group_by=column)
+    return {**(step if isinstance(step, dict) else {"split": step}), "group_by": column}
+
+
 def lower_fold_file_holdout(pipeline: list[Any], spectro: Any) -> tuple[list[Any], list[int] | None]:
     """Turn a lone file fold into the train/test partition used by legacy.
 
@@ -411,7 +433,7 @@ def validate_repetition_holdout(spectro: Any, train_ids: list[int] | None) -> No
 
 
 def warn_about_split_options(pipeline: Any, spectro: Any, train_ids: list[int] | None) -> None:
-    """Warn once per run about an ineffective option, missing labels, and ``group_by`` groups in both training and test."""
+    """Warn once per run about an ineffective option, unused or missing group labels, and ``group_by`` groups in both training and test."""
     from nirs4all.controllers.splitters.split import _freeze_group_value, _is_missing_label, _normalize_group_alias, _repetition_column, compute_effective_groups
 
     from .steps import _split_pipeline
@@ -421,6 +443,13 @@ def warn_about_split_options(pipeline: Any, spectro: Any, train_ids: list[int] |
         return
     train = train_ids if train_ids is not None else spectro.index_column("sample", {"partition": "train"})
     declared = _normalize_group_alias(splitter.group_by, splitter.legacy_group) if isinstance(splitter, DagMlSplitStep) else None
+    if getattr(spectro, "_groups_column", None) is not None and declared is None:
+        warnings.warn(
+            f"The 'groups' of the dataset are not used: {type(_splitter_operator(splitter)).__name__} takes no groups, so rows of one group can be in both "
+            "the training and the validation part of a fold. To keep each group in one part, use GroupKFold, or "
+            "{'split': splitter, 'group_by': 'groups'}.",
+            UserWarning, stacklevel=2,
+        )
     grouping = [_repetition_column(spectro), *([declared] if isinstance(declared, str) else declared or [])]
     for column in dict.fromkeys(name for name in grouping if name):
         labels = spectro._metadata.get_column(column, spectro.index_column("origin", {"sample": [int(sample) for sample in train]}))

@@ -172,7 +172,7 @@ def freeze_splitter(splitter: Any, pool: list[int], folds: list[tuple[list[int],
 
 
 def _share_model_folds(pipelines: list[list[Any]], spectro: Any) -> list[list[Any]]:
-    from .folds import _build_folds
+    from .folds import _build_folds, use_declared_groups
     from .run_backend import _strip_chart_steps, _unwrap_preprocessing_steps
 
     captured: dict[tuple[int, tuple[int, ...]], FrozenDagMlSplitStep] = {}
@@ -194,10 +194,10 @@ def _share_model_folds(pipelines: list[list[Any]], spectro: Any) -> list[list[An
         # Only checkpoints with the same X prefix may reuse the partition.
         geometry = _unwrap_preprocessing_steps(_strip_chart_steps(pipeline))
         _, splitter = _split_pipeline([step for step in geometry if not (isinstance(step, dict) and "exclude" in step and step.get("keep_in_oof") is True)])
-        wrapper = splitter if isinstance(splitter, DagMlSplitStep) else DagMlSplitStep(splitter=splitter)
+        wrapper = use_declared_groups(splitter if isinstance(splitter, DagMlSplitStep) else DagMlSplitStep(splitter=splitter), spectro)
         key = id(original), tuple(map(id, wrapper.distance_prefix))
         if key not in captured:
-            folds = _build_folds(splitter, spectro, pool, set())
+            folds = _build_folds(splitter if wrapper.group_by is None else wrapper, spectro, pool, set())
             captured[key] = freeze_splitter(wrapper, pool, folds)
         result.append([captured[key] if step is original else step for step in pipeline])
     return result
