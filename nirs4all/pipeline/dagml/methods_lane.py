@@ -461,7 +461,9 @@ def _native_dsl(dsl: dict[str, Any], steps: list[Any], envelope: dict[str, Any],
         allowed = controls.pop(_ALLOW_TRAINING_ROWS, False)
         if not controls:
             lowered.pop("metadata", None)
-        if "retains_training_rows" in _methods_descriptor(estimator)["capabilities"]:
+        descriptor = _methods_descriptor(estimator)
+        assert descriptor is not None
+        if "retains_training_rows" in descriptor["capabilities"]:
             if not allowed:
                 raise ValueError(
                     f"{estimator._method_id} keeps its training rows in the fitted model and in every exported archive. "

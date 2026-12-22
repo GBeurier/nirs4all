@@ -425,7 +425,7 @@ def _framework_provider_files(framework: str) -> dict[str, str]:
     else:
         import jax
 
-        if jax.config.jax_platforms != "cpu":
+        if getattr(jax.config, "jax_platforms", None) != "cpu":
             raise ValueError("Measured JAX requires JAX_PLATFORMS=cpu")
     sdk = Path(__file__).resolve().parents[2]
     for rel in (

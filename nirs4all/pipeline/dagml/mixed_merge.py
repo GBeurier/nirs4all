@@ -81,8 +81,10 @@ def run_mixed_merge(
     # Published order of a merge: original features, branch features, predictions. A mixed merge without
     # include_original keeps the order of its published results, with the predictions in front.
     predictions_last = features_first or original
-    stacking_only = features_first or original and "features" not in spec
+    stacking_only = features_first
     if original:
+        assert isinstance(spec, dict)
+        stacking_only = "features" not in spec
         spec = {"features": [], **{key: value for key, value in spec.items() if key != "include_original"}}
         if spec["predictions"] == "all":
             spec["predictions"] = list(range(len(branches)))
@@ -92,10 +94,12 @@ def run_mixed_merge(
     names = [name for name in branch_step["branch"] if isinstance(name, str) and not name.startswith("_")
              and name not in _DUPLICATION_BRANCH_CONFIG_KEYS] if isinstance(branch_step["branch"], dict) else []
 
+    n_branches = len(branches)
+
     def branch_id(value: Any) -> str:
         if isinstance(value, str) and value in names:
             value = names.index(value)
-        if type(value) is not int or not 0 <= value < len(branches):
+        if type(value) is not int or not 0 <= value < n_branches:
             raise DagMlUnsupported(f"Unknown mixed branch {value!r}")
         return f"branch_{value}"
 

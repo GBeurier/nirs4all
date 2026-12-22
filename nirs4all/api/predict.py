@@ -36,7 +36,7 @@ import os
 from collections.abc import Mapping
 from contextlib import nullcontext
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, TypeAlias, Union
+from typing import TYPE_CHECKING, Any, TypeAlias, Union, cast
 
 import numpy as np
 
@@ -528,7 +528,7 @@ def predict(
             )
 
         legacy_archive = isinstance(model, (str, Path)) and Path(model).suffix.lower() == ".n4a"
-        if legacy_archive and not Path(model).exists():
+        if legacy_archive and not Path(cast("str | Path", model)).exists():
             raise ModelFileNotFoundError("predict", model)
         raise RtError(
             "predict",

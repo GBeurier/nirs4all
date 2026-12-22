@@ -282,7 +282,7 @@ def scoped_inner_cv(config: dict[str, Any], resolver: Any, train_ids: list[str])
     dataset = resolver._dataset  # noqa: SLF001
     context = config.get("__dagml_inner_splitter")
     holdout = context is None or context.get("single_holdout", False)
-    if holdout:
+    if context is None or holdout:
         params = validate_host_finetune(config, internal=True)
         splitter = _holdout_splitter(params["engine"], params.get("seed", 0 if params["engine"] == "n4m" else 42))
         if context is not None:

@@ -67,6 +67,7 @@ def attach_categorical_scoring_context(result: PredictResult, artifact: dict[str
         if probabilities is not None:
             axis = result.__dict__.get("_prediction_class_axis")
             result.y_proba = _probability_columns(probabilities, axis, transformer)
+            assert axis is not None
             result.class_names = _class_names(axis)
         return result
     if probabilities is not None:
@@ -94,7 +95,7 @@ def _probability_columns(probabilities: dict[str, Any], axis: list[Any] | None, 
         raise ValueError("captured probability classes lie outside the fitted class axis") from exc
     if sorted(class_ids) != list(range(len(axis))):
         raise ValueError("captured probability classes must cover the complete fixed class axis once")
-    values = np.empty_like(probabilities["values"])
+    values: np.ndarray = np.empty_like(probabilities["values"])
     values[:, class_ids] = probabilities["values"]
     return values
 
