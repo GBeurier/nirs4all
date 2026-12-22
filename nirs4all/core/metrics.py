@@ -337,6 +337,7 @@ def prediction_scores(
     probabilities: np.ndarray | None = None,
     class_labels: Sequence[object] | None = None,
     multiclass: bool = False,
+    task_type: str | None = None,
 ) -> dict[str, float | None]:
     """Score paired SDK prediction arrays using the declared operand of each metric.
 
@@ -345,6 +346,8 @@ def prediction_scores(
     probability scores unavailable even for numeric binary labels. A class
     observed only in test truth contributes errors to label metrics. Such a
     cohort has no complete probability axis for a probability-based metric.
+    The results of a regression (``task_type="regression"``) have no class
+    metrics: these stay ``None``.
     """
     from nirs4all_core import classification_diagnostics
 
@@ -357,6 +360,8 @@ def prediction_scores(
         if canonical == "r2" and len(y_true) == 1:
             continue
         if canonical is not None and (operand := _OPERANDS[canonical]) is not None:
+            if task_type == "regression" and operand != "target_cells":
+                continue
             groups.setdefault(operand, {})[name] = canonical
     evaluation_labels = class_labels
     has_unseen_truth = False

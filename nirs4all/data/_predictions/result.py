@@ -279,7 +279,7 @@ class PredictionResult(dict):
             names = evaluator.get_available_metrics(task) if metrics is None else metrics
             scores = evaluator.prediction_scores(
                 truth, predicted, names, probabilities=row.get("y_proba"),
-                class_labels=labels, multiclass=task == "multiclass_classification",
+                class_labels=labels, multiclass=task == "multiclass_classification", task_type=task,
             )
             if metrics is None:
                 return {name: value for name, value in scores.items() if value is not None}

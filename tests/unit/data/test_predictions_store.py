@@ -286,6 +286,20 @@ class TestPredictionsTop:
             assert "rank_score" in r
             assert r["rank_score"] is not None
 
+    def test_class_metrics_of_a_regression_have_no_value(self):
+        """A display list with class metrics keeps the other scores, as in SDK 1.10.0."""
+        predictions = Predictions()
+        _add_sample_predictions(predictions, n=3)
+        row = predictions.filter_predictions(partition="val")[0]
+        rmse = float(np.sqrt(np.mean((row["y_true"] - row["y_pred"]) ** 2)))
+
+        shown = predictions.top(1, display_metrics=["rmse", "accuracy", "f1_macro"], display_partition="val", model_name="PLS_1")[0]
+
+        assert shown["rmse"] == pytest.approx(rmse)
+        assert shown["accuracy"] is None and shown["f1_macro"] is None
+        assert shown.eval_score(["rmse", "accuracy"]) == {"rmse": pytest.approx(rmse), "accuracy": None}
+        assert len(predictions.top(3, rank_metric="accuracy")) == 0
+
     def test_top_empty_returns_empty(self):
         """top() on empty predictions returns empty list."""
         preds = Predictions()

@@ -1189,7 +1189,7 @@ class Predictions:
                 if was_agg and agg_y_true is not None and agg_y_pred is not None:
                     return evaluator.prediction_scores(
                         agg_y_true, agg_y_pred, [metric], probabilities=agg_proba, class_labels=evaluator.prediction_classes(row),
-                        multiclass=row.get("task_type") == "multiclass_classification",
+                        multiclass=row.get("task_type") == "multiclass_classification", task_type=row.get("task_type"),
                     )[metric]
             # Fall through to non-aggregated path if aggregation fails
 
@@ -1216,7 +1216,7 @@ class Predictions:
         if y_true is not None and isinstance(y_true, np.ndarray) and y_true.size > 0 and y_pred is not None and isinstance(y_pred, np.ndarray) and y_pred.size > 0:
             return evaluator.prediction_scores(
                 y_true, y_pred, [metric], probabilities=row.get("y_proba"), class_labels=evaluator.prediction_classes(row),
-                multiclass=row.get("task_type") == "multiclass_classification",
+                multiclass=row.get("task_type") == "multiclass_classification", task_type=row.get("task_type"),
             )[metric]
         return None
 
@@ -2062,6 +2062,7 @@ class Predictions:
                     computed = evaluator.prediction_scores(
                         y_true, y_pred, metrics, probabilities=source.get("y_proba"), class_labels=evaluator.prediction_classes(source),
                         multiclass=source.get("task_type", entry.get("task_type")) == "multiclass_classification",
+                        task_type=source.get("task_type", entry.get("task_type")),
                     )
                     scores_str += f" [{p}]: "
                     scores_str += ", ".join(f"[{k}:{v:.4f}]" if v is not None else f"[{k}:N/A]" for k, v in computed.items())
@@ -2257,7 +2258,7 @@ class Predictions:
             if stored_metric and agg_y_true is not None and agg_y_pred is not None:
                 agg_score = evaluator.prediction_scores(
                     agg_y_true, agg_y_pred, [stored_metric], probabilities=agg_y_proba, class_labels=evaluator.prediction_classes(row),
-                    multiclass=row.get("task_type") == "multiclass_classification",
+                    multiclass=row.get("task_type") == "multiclass_classification", task_type=row.get("task_type"),
                 )[stored_metric]
                 enriched[f"{entry_partition}_score"] = agg_score
                 # A presentation query must not overwrite the producer's scores.
@@ -2319,7 +2320,7 @@ class Predictions:
         if missing and y_true is not None and np.size(y_true) and y_pred is not None and np.size(y_pred):
             computed = evaluator.prediction_scores(
                 y_true, y_pred, missing, probabilities=proba, class_labels=labels,
-                multiclass=row.get("task_type") == "multiclass_classification",
+                multiclass=row.get("task_type") == "multiclass_classification", task_type=row.get("task_type"),
             )
         for metric in display_metrics:
             enriched[metric] = stored.get(metric, computed.get(metric))
