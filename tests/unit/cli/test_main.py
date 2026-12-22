@@ -325,62 +325,30 @@ class TestCLISubcommandHelp:
         exit_code = invoke_cli(["workspace", "robustness", "evidence", "--help"])
         assert exit_code == 0
 
-    def test_workspace_robustness_evidence_outputs_prediction_readiness_json(self, monkeypatch, tmp_path, capsys):
+    def test_workspace_robustness_evidence_outputs_prediction_readiness_json(self, tmp_path, capsys):
         """CLI reports spectral/OOD replay readiness from stored prediction evidence."""
-        from nirs4all.data.predictions import Predictions
-        from nirs4all.pipeline.storage.workspace_store import WorkspaceStore
+        import nirs4all
 
         workspace = tmp_path / "workspace"
-        WorkspaceStore(workspace).close()
-        records = [
-            {
-                "id": "ready-pred",
-                "dataset_name": "wheat",
-                "model_name": "PLS",
-                "partition": "test",
-                "y_pred": np.asarray([1.0, 2.0]),
-                "X": np.asarray([[0.1, 0.2], [0.3, 0.4]]),
-                "result_metadata": {
-                    "robustness_evidence": {
-                        "X": "prediction_arrays.X",
-                        "predictor_bundle": "artifacts/pls.n4a",
-                        "publisher": "test",
-                    }
+        calibration = {
+            "dataset_backed": False, "kind": "predict_result", "requires_model_replay": False,
+            "route": "PredictResult", "version": 1,
+        }
+        tuning = {"score_data_role": "hpo_objective_only", "score_data_used": False, "source": "tuning.winner"}
+        ready = nirs4all.save_workspace_predict_result(
+            workspace, nirs4all.PredictResult(y_pred=np.array([1.0, 2.0]), model_name="PLS"),
+            dataset_name="wheat", X=np.array([[0.1, 0.2], [0.3, 0.4]]),
+            result_metadata={
+                "robustness_evidence": {
+                    "X": "prediction_arrays.X", "predictor_bundle": "artifacts/pls.n4a", "publisher": "test",
                 },
-                "calibration_replay_source": {
-                    "dataset_backed": False,
-                    "kind": "predict_result",
-                    "requires_model_replay": False,
-                    "route": "PredictResult",
-                    "version": 1,
-                },
-                "tuning_calibration_source": {
-                    "score_data_role": "hpo_objective_only",
-                    "score_data_used": False,
-                    "source": "tuning.winner",
-                },
+                "calibration_replay_source": calibration,
+                "tuning_calibration_source": tuning,
             },
-            {
-                "id": "missing-pred",
-                "dataset_name": "wheat",
-                "model_name": "PLS",
-                "partition": "test",
-                "y_pred": np.asarray([3.0]),
-            },
-        ]
-
-        class FakePredictions:
-            def to_dicts(self, load_arrays=True):
-                assert load_arrays is True
-                return list(records)
-
-        def fake_from_workspace(path, *, dataset_name=None, load_arrays=True):
-            assert Path(path) == workspace
-            assert dataset_name == "wheat"
-            assert load_arrays is True
-            return FakePredictions()
-
-        monkeypatch.setattr(Predictions, "from_workspace", staticmethod(fake_from_workspace))
+        )
+        missing = nirs4all.save_workspace_predict_result(
+            workspace, nirs4all.PredictResult(y_pred=np.array([3.0]), model_name="PLS"), dataset_name="wheat",
+        )
 
         exit_code = invoke_cli(["workspace", "robustness", "evidence", "--workspace", str(workspace), "--dataset", "wheat", "--json"])
         payload = json.loads(capsys.readouterr().out)
@@ -389,53 +357,34 @@ class TestCLISubcommandHelp:
         assert payload["count"] == 2
         assert payload["ready_count"] == 1
         by_id = {row["prediction_id"]: row for row in payload["predictions"]}
-        assert by_id["ready-pred"]["ready"] is True
-        assert by_id["ready-pred"]["publisher"] == "test"
-        assert by_id["ready-pred"]["calibration_replay_source"]["kind"] == "predict_result"
-        assert by_id["ready-pred"]["tuning_calibration_source"] == {
+        assert by_id[ready]["ready"] is True
+        assert by_id[ready]["publisher"] == "test"
+        assert by_id[ready]["calibration_replay_source"]["kind"] == "predict_result"
+        assert by_id[ready]["tuning_calibration_source"] == {
             "score_data_role": "hpo_objective_only",
             "score_data_used": False,
             "source": "tuning.winner",
         }
-        assert by_id["ready-pred"]["spectral_replay_evidence_status"]["status"] == "ready_for_spectral_replay"
-        assert by_id["missing-pred"]["ready"] is False
-        assert by_id["missing-pred"]["spectral_replay_evidence_status"]["missing"] == [
+        assert by_id[ready]["spectral_replay_evidence_status"]["status"] == "ready_for_spectral_replay"
+        assert by_id[missing]["ready"] is False
+        assert by_id[missing]["spectral_replay_evidence_status"]["missing"] == [
             "row_aligned_executable_X_or_spectra",
             "predictor_bundle",
         ]
 
-    def test_workspace_robustness_evidence_filters_ready_and_prediction_id(self, monkeypatch, tmp_path, capsys):
+    def test_workspace_robustness_evidence_filters_ready_and_prediction_id(self, tmp_path, capsys):
         """CLI evidence inspection can be narrowed to a single ready prediction."""
-        from nirs4all.data.predictions import Predictions
-        from nirs4all.pipeline.storage.workspace_store import WorkspaceStore
+        import nirs4all
 
         workspace = tmp_path / "workspace"
-        WorkspaceStore(workspace).close()
-        records = [
-            {
-                "id": "ready-pred",
-                "dataset_name": "wheat",
-                "model_name": "PLS",
-                "partition": "test",
-                "y_pred": np.asarray([1.0]),
-                "X": np.asarray([[0.1, 0.2]]),
-                "result_metadata": {"robustness_evidence": {"predictor_bundle": "artifacts/pls.n4a"}},
-            },
-            {
-                "id": "missing-pred",
-                "dataset_name": "wheat",
-                "model_name": "PLS",
-                "partition": "test",
-                "y_pred": np.asarray([3.0]),
-            },
-        ]
-
-        class FakePredictions:
-            def to_dicts(self, load_arrays=True):
-                assert load_arrays is True
-                return list(records)
-
-        monkeypatch.setattr(Predictions, "from_workspace", staticmethod(lambda *args, **kwargs: FakePredictions()))
+        ready = nirs4all.save_workspace_predict_result(
+            workspace, nirs4all.PredictResult(y_pred=np.array([1.0]), model_name="PLS"),
+            dataset_name="wheat", X=np.array([[0.1, 0.2]]),
+            result_metadata={"robustness_evidence": {"predictor_bundle": "artifacts/pls.n4a"}},
+        )
+        nirs4all.save_workspace_predict_result(
+            workspace, nirs4all.PredictResult(y_pred=np.array([3.0]), model_name="PLS"), dataset_name="wheat",
+        )
 
         exit_code = invoke_cli(
             [
@@ -445,7 +394,7 @@ class TestCLISubcommandHelp:
                 "--workspace",
                 str(workspace),
                 "--id",
-                "ready-pred",
+                ready,
                 "--ready-only",
                 "--json",
             ]
@@ -455,62 +404,28 @@ class TestCLISubcommandHelp:
         assert exit_code == 0
         assert payload["count"] == 1
         assert payload["ready_count"] == 1
-        assert payload["predictions"][0]["prediction_id"] == "ready-pred"
+        assert payload["predictions"][0]["prediction_id"] == ready
 
     def test_workspace_robustness_evidence_reads_prediction_sidecar_published_by_add_prediction(self, tmp_path, capsys):
-        """CLI evidence inspection sees real X/result_metadata sidecar rows."""
-        from nirs4all.data.predictions import Predictions
-        from nirs4all.pipeline.storage.workspace_store import WorkspaceStore
+        """CLI evidence inspection sees X and result metadata from the native publisher."""
+        import nirs4all
 
         workspace = tmp_path / "workspace"
-        store = WorkspaceStore(workspace)
-        run_id = store.begin_run(
-            "cli-sidecar-run",
-            config={"metric": "rmse"},
-            datasets=[{"name": "wheat"}],
+        prediction = nirs4all.PredictResult(
+            y_pred=np.array([1.1, 1.9]), model_name="PLSRegression",
+            sample_ids=["lot.10", "lot.20"], sample_indices=np.array([10, 20], dtype=np.int64),
         )
-        pipeline_id = store.begin_pipeline(
-            run_id=run_id,
-            name="0001_pls",
-            expanded_config=[{"model": "PLSRegression"}],
-            generator_choices=[],
-            dataset_name="wheat",
-            dataset_hash="abc123",
-        )
-        chain_id = store.save_chain(
-            pipeline_id=pipeline_id,
-            steps=[{"step_idx": 0, "operator_class": "PLSRegression", "params": {}, "artifact_id": None, "stateless": False}],
-            model_step_idx=0,
-            model_class="sklearn.cross_decomposition.PLSRegression",
-            preprocessings="SNV",
-            fold_strategy="final",
-            fold_artifacts={},
-            shared_artifacts={},
-        )
-        predictions = Predictions(store=store)
-        prediction_id = predictions.add_prediction(
-            dataset_name="wheat",
-            model_name="PLSRegression",
-            model_classname="sklearn.cross_decomposition.PLSRegression",
-            fold_id="final",
-            partition="test",
-            y_pred=np.asarray([1.1, 1.9], dtype=float),
-            X=np.asarray([[1.0, 10.0], [2.0, 20.0]], dtype=float),
+        prediction_id = nirs4all.save_workspace_predict_result(
+            workspace, prediction, dataset_name="wheat", model_classname="PLSRegression", metric="rmse",
+            X=np.array([[1.0, 10.0], [2.0, 20.0]]),
             result_metadata={
                 "robustness_evidence": {
                     "X": "prediction_arrays.X",
                     "predictor_bundle": "models/pls.n4a",
-                    "publisher": "nirs4all.predictions.add_prediction",
+                    "publisher": "nirs4all.save_workspace_predict_result",
                 }
             },
-            sample_indices=np.asarray([10, 20], dtype=np.int64),
-            metric="rmse",
-            task_type="regression",
-            n_samples=2,
-            n_features=2,
         )
-        predictions.flush(pipeline_id=pipeline_id, chain_id=chain_id)
-        store.close()
 
         exit_code = invoke_cli(
             [
@@ -532,7 +447,7 @@ class TestCLISubcommandHelp:
         assert payload["ready_count"] == 1
         row = payload["predictions"][0]
         assert row["prediction_id"] == prediction_id
-        assert row["publisher"] == "nirs4all.predictions.add_prediction"
+        assert row["publisher"] == "nirs4all.save_workspace_predict_result"
         assert row["spectral_replay_evidence_status"]["status"] == "ready_for_spectral_replay"
         assert row["spectral_replay_evidence_status"]["has_executable_X_or_spectra"] is True
         assert row["spectral_replay_evidence_status"]["predictor_bundle"] == "models/pls.n4a"

@@ -95,28 +95,43 @@ def test_operator_sweep_minimizes_classification_log_loss() -> None:
 def test_projection_keeps_task_metrics_and_native_variant_identity_without_rewriting_raw_scores() -> None:
     from copy import deepcopy
 
-    from nirs4all.pipeline.dagml.workspace_projection import _projection_group
-
     scores = {"reports": [
         {"partition": partition, "fold_id": fold, "variant_id": "variant:base", "producer_node": "model",
          "metrics": {"rmse": value, "rmse:y": value, "accuracy": 1.0, "accuracy:y": 1.0, "custom_metric": 3.0}}
         for partition, fold, value in [("validation", "fold0", 0.4), ("final", None, 0.1), ("test", None, 0.2)]
     ]}
+    scores["reports"].append({
+        **scores["reports"][0], "variant_id": "variant:other",
+        "metrics": {**scores["reports"][0]["metrics"], "rmse": 0.7, "rmse:y": 0.7},
+    })
     original = deepcopy(scores)
-    result = _scores_to_run_result(scores, "dataset", "Ridge", config_name="user_refit", producer="model")
-    rows = result.predictions.filter_predictions(load_arrays=True)
-    assert {row["config_name"] for row in rows} == {"user_refit", "user_refit_refit"}
-    assert {_projection_group(row, "dataset") for row in rows} == {("dataset", "user_refit", "variant:base", "model")}
-    for row in rows:
-        for block in row["scores"].values():
-            assert "accuracy" not in block and "accuracy:y" not in block
-            assert block["custom_metric"] == 3.0
-            assert block["rmse"] == block["rmse:y"]
-    assert scores == original
-    assert result._dagml_score_set is scores
-    # No native identity means no name-based merge, even for a familiar suffix.
-    assert _projection_group({"config_name": "user_refit"}, "dataset") != _projection_group({"config_name": "user"}, "dataset")
-    result.close()
+    with _scores_to_run_result(
+        scores, "dataset", "Ridge", config_name="user_refit", producer="model",
+        variant_config_names={"variant:base": "user_refit", "variant:other": "user_refit_refit"},
+    ) as result:
+        rows = result.predictions.filter_predictions(load_arrays=True)
+        assert {row["config_name"] for row in rows} == {"user_refit", "user_refit_refit"}
+        origins = [(row, row["result_metadata"]["dagml_projection"]) for row in rows]
+        primary = [(row, origin) for row, origin in origins if origin["variant_id"] == "variant:base"]
+        assert {row["partition"] for row, _ in primary} == {"train", "val", "test"}
+        assert {(row["dataset_name"], origin["config_name"], origin["variant_id"], origin["producer_node"]) for row, origin in primary} == {
+            ("dataset", "user_refit", "variant:base", "model"),
+        }
+        collision = [(row, origin) for row, origin in origins if row["config_name"] == "user_refit_refit"]
+        assert {origin["variant_id"] for _, origin in collision} == {"variant:base", "variant:other"}
+        assert len({row["id"] for row in rows}) == len(rows)
+        reports = {(item["variant_id"], item["partition"], item["fold_id"]): item for item in original["reports"]}
+        for row, origin in origins:
+            for partition, block in row["scores"].items():
+                link = origin["score_provenance"][partition]
+                assert link["variant_id"] == origin["variant_id"]
+                assert link["producer_node"] == "model"
+                report = reports[link["variant_id"], link["partition"], link.get("fold_id")]
+                assert "accuracy" not in block and "accuracy:y" not in block
+                assert block["custom_metric"] == 3.0
+                assert block["rmse"] == block["rmse:y"] == report["metrics"]["rmse"]
+        assert scores == original
+        assert result._dagml_score_set is scores
 
 
 def test_classification_projection_does_not_publish_regression_metrics() -> None:
