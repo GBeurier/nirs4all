@@ -1,52 +1,89 @@
-"""Tests for chain_replay module.
+"""Replay a retained Python REFIT through a verified native workspace handle."""
 
-Verifies that the ``replay_chain`` function correctly delegates to
-WorkspaceStore.replay_chain() and returns predicted values.
-"""
-
-from unittest.mock import MagicMock
+import hashlib
+from unittest.mock import patch
 
 import numpy as np
+import pytest
+from nirs4all_core import native_workspace, open_workspace
+from sklearn.linear_model import Ridge
+from sklearn.model_selection import KFold
 
-from nirs4all.pipeline.storage.chain_replay import replay_chain
+import nirs4all
+from nirs4all.pipeline.storage import WorkspaceStore, replay_chain
+
+
+@pytest.fixture
+def retained_chain(tmp_path):
+    project = tmp_path / "workspace"
+    native_workspace(project, "create", project_id="chain-replay")
+    x = np.random.default_rng(18).normal(size=(29, 5)).astype(np.float32)
+    y = (2 * x[:, 0] - x[:, 1] + np.sin(x[:, 3])).astype(np.float32)
+    with nirs4all.run(
+        [KFold(3), Ridge(alpha=0.25)], (x, y, {"train": 24}), engine="dag-ml",
+        workspace_path=project, save_artifacts=True, save_charts=False, verbose=0,
+    ) as result:
+        original, = [
+            row for row in result.predictions.to_dicts()
+            if row["partition"] == "test" and row["fold_id"] == "final"
+        ]
+    with open_workspace(project) as workspace:
+        pin = {"expected_workspace_id": workspace.workspace_id, "expected_revision": workspace.revision}
+    reference = Ridge(alpha=0.25).fit(x[:24], y[:24])
+    return project, original, x[24:], reference, pin
+
+
+def _snapshot(path):
+    return {entry.relative_to(path): entry.read_bytes() for entry in path.rglob("*") if entry.is_file()}
 
 
 class TestReplayChain:
-    """Tests for the replay_chain helper function."""
+    """Require explicit trust and the requested project revision."""
 
-    def test_delegates_to_store(self):
-        """replay_chain should call store.replay_chain with correct args."""
-        store = MagicMock()
-        expected = np.array([1.0, 2.0, 3.0])
-        store.replay_chain.return_value = expected
+    def test_delegates_to_store(self, retained_chain):
+        project, original, held_out, reference, pin = retained_chain
+        chain_id = original["chain_id"]
+        order = np.array([3, 0, 4])
+        before = _snapshot(project)
+        with WorkspaceStore.open_readonly(project) as store:
+            with patch("joblib.load", side_effect=AssertionError("unapproved replay reached hydration")):
+                with pytest.raises(ValueError, match="trust_host_state"):
+                    replay_chain(store, chain_id, held_out[order], **pin)
+                with pytest.raises(RuntimeError, match="workspace_identity_mismatch"):
+                    replay_chain(store, chain_id, held_out[order], trust_host_state=True, **{**pin, "expected_workspace_id": "foreign"})
+            with patch.object(Ridge, "fit", side_effect=AssertionError("workspace replay refitted Ridge")):
+                actual = replay_chain(store, chain_id, held_out[order], trust_host_state=True, **pin)
+            np.testing.assert_array_equal(actual, original["y_pred"][order])
+            np.testing.assert_allclose(actual, reference.predict(held_out[order]), rtol=0, atol=1e-6)
+            assert _snapshot(project) == before
 
-        X = np.random.randn(3, 10)
-        result = replay_chain(store, chain_id="abc123", X=X)
+            payload = "{}"
+            native_workspace(
+                project, "append_record", profile="example.replay-audit.v1", record_id="another-writer",
+                payload_json=payload, fingerprint=hashlib.sha256(payload.encode()).hexdigest(), **pin,
+            )
+            after = _snapshot(project)
+            with patch("joblib.load", side_effect=AssertionError("a stale replay reached hydration")):
+                with pytest.raises(RuntimeError, match="revision_conflict"):
+                    replay_chain(store, chain_id, held_out[order], trust_host_state=True, **pin)
+            assert _snapshot(project) == after
 
-        store.replay_chain.assert_called_once_with(
-            chain_id="abc123", X=X, wavelengths=None
-        )
-        np.testing.assert_array_equal(result, expected)
+    def test_passes_wavelengths(self, retained_chain):
+        project, original, held_out, _, pin = retained_chain
+        # The former override would change the feature contract of the retained fit.
+        wavelengths = np.linspace(400, 2500, held_out.shape[1])
+        before = _snapshot(project)
+        with WorkspaceStore.open_readonly(project) as store, patch(
+            "joblib.load", side_effect=AssertionError("wavelength override reached hydration"),
+        ):
+            with pytest.raises(ValueError, match="wavelength override"):
+                replay_chain(store, original["chain_id"], held_out[:1], wavelengths, trust_host_state=True, **pin)
+        assert _snapshot(project) == before
 
-    def test_passes_wavelengths(self):
-        """replay_chain should forward wavelengths to the store."""
-        store = MagicMock()
-        store.replay_chain.return_value = np.array([0.5])
-
-        X = np.random.randn(1, 5)
-        wl = np.linspace(400, 2500, 5)
-
-        replay_chain(store, chain_id="def456", X=X, wavelengths=wl)
-
-        call_kwargs = store.replay_chain.call_args
-        np.testing.assert_array_equal(call_kwargs.kwargs["wavelengths"], wl)
-
-    def test_returns_numpy_array(self):
-        """replay_chain should return a numpy array."""
-        store = MagicMock()
-        store.replay_chain.return_value = np.zeros(5)
-
-        result = replay_chain(store, chain_id="xyz", X=np.zeros((5, 10)))
-
+    def test_returns_numpy_array(self, retained_chain):
+        project, original, held_out, reference, pin = retained_chain
+        with WorkspaceStore.open_readonly(project) as store:
+            result = replay_chain(store, original["chain_id"], held_out, trust_host_state=True, **pin)
         assert isinstance(result, np.ndarray)
         assert result.shape == (5,)
+        np.testing.assert_allclose(result, reference.predict(held_out), rtol=0, atol=1e-6)

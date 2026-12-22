@@ -5,11 +5,17 @@ to WorkspaceStore.export_chain() for .n4a format export.
 """
 
 import hashlib
-from types import SimpleNamespace
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
+import numpy as np
 import pytest
+from nirs4all_core import native_workspace
+from sklearn.linear_model import Ridge
+from sklearn.model_selection import KFold
+from sklearn.pipeline import make_pipeline
+from sklearn.preprocessing import StandardScaler
 
+import nirs4all
 from nirs4all.pipeline.bundle.generator import BundleGenerator
 from nirs4all.pipeline.dagml.host_container import BUNDLE_MANIFEST_MEMBER, JOBLIB_CONTENT_TYPE, open_n4a_source
 from nirs4all.pipeline.storage.workspace_store import WorkspaceStore
@@ -48,73 +54,103 @@ class TestExportFromChain:
 
 
 @pytest.fixture
-def real_core():
-    core = pytest.importorskip("nirs4all_core")
-    if not callable(getattr(core, "open_n4a_file", None)) or not callable(getattr(core, "write_n4a_file", None)):
-        pytest.skip("installed nirs4all-core lacks the file-backed .n4a container API")
-    return core
-
-
-def _chain_store(tmp_path, *, stale: str | None = None):
-    """A store double exposing exactly what ``WorkspaceStore.export_chain`` reads; 12 shared sub-artifacts force the sub10/sub2 order trap."""
-    shared = [f"shared-{index}" for index in range(12)]
-    payloads = {artifact_id: f"fitted state of {artifact_id}".encode() for artifact_id in (*shared, "model-final", "model-fold0")}
-    paths = {}
-    for artifact_id, payload in payloads.items():
-        paths[artifact_id] = tmp_path / "store" / f"{artifact_id}.joblib"
-        paths[artifact_id].parent.mkdir(exist_ok=True)
-        paths[artifact_id].write_bytes(payload)
-    declared = {artifact_id: "sha256:" + hashlib.sha256(payload).hexdigest() for artifact_id, payload in payloads.items()}
-    if stale is not None:
-        declared[stale] = "sha256:" + "0" * 64
-    chain = {
-        "model_class": "PLSRegression", "model_step_idx": 3, "preprocessings": "SNV", "fold_strategy": "kfold", "pipeline_id": "pipe",
-        "steps": [{"step_idx": 1}], "fold_artifacts": {"fold_0": "model-fold0", "fold_final": "model-final"}, "shared_artifacts": {"1": shared},
-    }
-    store = SimpleNamespace(
-        _validate_chain_export=lambda chain_id: None, get_raw_input_predictor=lambda chain_id: None, get_chain=lambda chain_id: chain, get_pipeline=lambda pipeline_id: {"expanded_config": {"steps": ["snv"]}},
-        get_artifact_path=lambda artifact_id: paths[artifact_id], _artifact_declared_fingerprint=lambda artifact_id: declared[artifact_id],
-    )
-    return store, shared, payloads, paths
+def retained_project(tmp_path):
+    project = tmp_path / "workspace"
+    native_workspace(project, "create", project_id="chain-export")
+    x = np.random.default_rng(42).normal(size=(30, 5)).astype(np.float32)
+    y = (2 * x[:, 0] + np.sin(x[:, 1])).astype(np.float32)
+    with nirs4all.run(
+        [StandardScaler(), KFold(3), Ridge(alpha=2)], (x, y, {"train": 24}),
+        workspace_path=project, engine="dag-ml", save_artifacts=True, save_charts=False, verbose=0,
+    ) as fit:
+        chain_id = fit.best["chain_id"]
+    catalog = native_workspace(project, "list", read_only=True)
+    (entry,) = [row for row in catalog["result"]["runs"] if row["run_id"] == chain_id]
+    digest = entry["members"]["host_state"]["sha256"]
+    return project, chain_id, project / "objects" / digest, catalog, x, y
 
 
 class TestExportChainHostContainer:
-    """``WorkspaceStore.export_chain`` writes a Core host container from store file paths."""
+    """Copy the exact Core-verified REFIT archive from a real project."""
 
-    def test_declared_order_paths_and_bytes(self, tmp_path, real_core):
-        store, shared, payloads, _ = _chain_store(tmp_path)
-        out = WorkspaceStore.export_chain(store, "chain-1", tmp_path / "chain.n4a")
+    def test_declared_order_paths_and_bytes(self, tmp_path, retained_project):
+        project, chain_id, retained, catalog, x, y = retained_project
+        with patch("joblib.load", side_effect=AssertionError("export hydrated fitted state")):
+            with WorkspaceStore.open_readonly(project) as store:
+                chain = store.get_chain(chain_id)
+                assert chain is not None
+                assert chain["fold_artifacts"] == {"final": retained.name}
+                out = store.export_chain(chain_id, tmp_path / "chain.n4a")
 
-        expected = [BUNDLE_MANIFEST_MEMBER, "pipeline.json", "chain.json", *[f"artifacts/step_1_sub{index}.joblib" for index in range(12)], "artifacts/step_3_foldfinal.joblib"]
-        with open_n4a_source(out) as source:
-            container = source.require_host()
-            assert container.namelist() == expected
-            assert container.namelist() != sorted(container.namelist()), "declared order is not the physical sorted order"
-            for index, artifact_id in enumerate(shared):
-                assert container.read(f"artifacts/step_1_sub{index}.joblib") == payloads[artifact_id]
-            assert container.read("artifacts/step_3_foldfinal.joblib") == payloads["model-final"]
-            assert container.artifact("artifacts/step_3_foldfinal.joblib")["content_type"] == {"id": JOBLIB_CONTENT_TYPE, "version": 1}
-            manifest = container.bundle_manifest
-            assert manifest is not None and manifest["chain_id"] == "chain-1" and manifest["has_refit"] is True
-            assert manifest["fold_strategy"] == "single_refit" and manifest["model_step_index"] == 3
-            assert container.read_json("chain.json")["fold_artifacts"] == {"fold_final": "model-final"}
-            assert container.read_json("pipeline.json") == {"steps": ["snv"]}
+            assert out.read_bytes() == retained.read_bytes()
+            assert hashlib.sha256(out.read_bytes()).hexdigest() == retained.name
+            with open_n4a_source(retained) as original, open_n4a_source(out) as exported:
+                source, container = original.require_host(), exported.require_host()
+                model = "artifacts/step_1_foldfinal_Ridge.joblib"
+                expected = [BUNDLE_MANIFEST_MEMBER, "pipeline.json", "train_pipeline.json", model]
+                assert container.namelist() == source.namelist() == expected
+                assert container.namelist() != sorted(expected)
+                for name in expected:
+                    assert container.read(name) == source.read(name)
+                    assert container.digest(name) == source.digest(name)
+                assert container.artifact(model)["content_type"] == {"id": JOBLIB_CONTENT_TYPE, "version": 1}
+                provenance = container.bundle_manifest
+                assert provenance["source_type"] == "dagml_native"
+                assert provenance["fold_strategy"] == "single" and provenance["model_step_index"] == 1
+                assert provenance["artifact_integrity"] == {model: container.digest(model)}
+                assert container.read_json("pipeline.json") == {
+                    "steps": [{"model": {"class": "Ridge"}}], "model_step_index": 1,
+                }
+                assert container.read_json("train_pipeline.json")["steps"] == [
+                    f"{StandardScaler.__module__}.StandardScaler",
+                    {"class": f"{KFold.__module__}.KFold", "params": {"n_splits": 3}},
+                    {"class": f"{Ridge.__module__}.Ridge", "params": {"alpha": 2}},
+                ]
 
-    def test_a_stale_store_hash_is_refused_before_publication_and_keeps_the_destination(self, tmp_path, real_core):
-        store, *_ = _chain_store(tmp_path, stale="shared-3")
+        idx = [27, 24, 29, 25, 28, 26]
+        ids = ["scan.10", "scan.2", "scan.90", "scan.1", "scan.8", "scan.3"]
+        reference = make_pipeline(StandardScaler(), Ridge(alpha=2)).fit(x[:24], y[:24])
+        with patch.object(Ridge, "fit", side_effect=AssertionError("archive replay refitted the model")):
+            replay = nirs4all.predict(out, {"X": x[idx], "sample_ids": ids}, verbose=0)
+        assert replay.sample_ids == ids
+        np.testing.assert_allclose(np.ravel(replay.y_pred), reference.predict(x[idx]), rtol=0, atol=1e-6)
+        assert native_workspace(project, "list", read_only=True) == catalog
+
+    def test_a_stale_store_hash_is_refused_before_publication_and_keeps_the_destination(self, tmp_path, retained_project):
+        project, chain_id, retained, catalog, *_ = retained_project
         destination = tmp_path / "chain.n4a"
-        destination.write_bytes(b"previous valid destination")
+        previous = retained.read_bytes()
+        destination.write_bytes(previous)
         before = frozenset(path.name for path in tmp_path.iterdir())
-        with pytest.raises(ValueError, match="fingerprint"):
-            WorkspaceStore.export_chain(store, "chain-1", destination)
-        assert destination.read_bytes() == b"previous valid destination"
-        after = frozenset(path.name for path in tmp_path.iterdir())
-        assert after == before and {"chain.n4a", "store"} <= before, "the refused export left no staging entry and removed nothing"
 
-    def test_a_missing_artifact_file_is_refused_and_nothing_is_published(self, tmp_path, real_core):
-        store, _, _, paths = _chain_store(tmp_path)
-        paths["shared-5"].unlink()
+        with patch("joblib.load", side_effect=AssertionError("an invalid export hydrated the model")):
+            with WorkspaceStore.open_readonly(project) as stale:
+                wrong = "0" * 64
+                with pytest.raises(ValueError, match="retained experiment differs"):
+                    stale.export_chain(chain_id, destination, expected_experiment_sha256=wrong)
+                payload = "{}"
+                native_workspace(
+                    project, "append_record", profile="example.export-audit.v1", record_id="later",
+                    payload_json=payload, fingerprint=hashlib.sha256(payload.encode()).hexdigest(),
+                    expected_workspace_id=catalog["workspace_id"], expected_revision=catalog["revision"],
+                )
+                with pytest.raises(RuntimeError, match="revision_conflict"):
+                    stale.export_chain(chain_id, destination)
+            with WorkspaceStore.open_readonly(project) as fresh:
+                retained.write_bytes(previous[:-1] + bytes([previous[-1] ^ 1]))
+                with pytest.raises(RuntimeError, match="object_integrity"):
+                    fresh.export_chain(chain_id, destination)
+        assert destination.read_bytes() == previous
+        assert frozenset(path.name for path in tmp_path.iterdir()) == before
+
+    def test_a_missing_artifact_file_is_refused_and_nothing_is_published(self, tmp_path, retained_project):
+        project, chain_id, retained, _, *_ = retained_project
         destination = tmp_path / "chain.n4a"
-        with pytest.raises(FileNotFoundError, match="Artifact file missing"):
-            WorkspaceStore.export_chain(store, "chain-1", destination)
+        before = frozenset(path.name for path in tmp_path.iterdir())
+        with WorkspaceStore.open_readonly(project) as store:
+            retained.unlink()
+            with patch("joblib.load", side_effect=AssertionError("missing artifacts reached hydration")):
+                with pytest.raises(RuntimeError, match="No such file|object_integrity"):
+                    store.export_chain(chain_id, destination)
         assert not destination.exists()
+        assert frozenset(path.name for path in tmp_path.iterdir()) == before
