@@ -23,7 +23,6 @@ producing a real ``RunResult`` — i.e. the inner fallback redirected to Python-
 from __future__ import annotations
 
 # Historical scores below are exact SDK 1.10.0 measurements of the frozen recipes.
-
 import math
 import warnings
 from collections.abc import Callable

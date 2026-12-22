@@ -6,8 +6,6 @@ from unittest.mock import patch
 
 import numpy as np
 import pytest
-from nirs4all.operators.models.multimodal import MultimodalRegressor
-from nirs4all.workspace.store import WorkspaceStore
 from nirs4all_core import import_workspace, native_workspace, open_workspace
 from nirs4all_io import Dataset, MultimodalDataset, TensorSource
 from sklearn.linear_model import Ridge
@@ -15,6 +13,8 @@ from sklearn.model_selection import KFold
 from sklearn.preprocessing import StandardScaler
 
 import nirs4all
+from nirs4all.operators.models.multimodal import MultimodalRegressor
+from nirs4all.workspace.store import WorkspaceStore
 
 _COMPANION = "nirs4all.python.run.v1"
 
