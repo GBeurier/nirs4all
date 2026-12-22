@@ -195,7 +195,10 @@ workspace_operations! {
         artifact: PathBuf,
     },
     read "identity" => Identity {},
-    read "list" => List {},
+    read "list" => List {
+        #[serde(default)]
+        verify_objects: bool,
+    },
     read "query" => Query {
         run_id: String,
     },
@@ -736,6 +739,19 @@ fn list(db: &Connection) -> Result<Catalog> {
     })
 }
 
+fn verified_inventory(root: &Path, view: &Catalog) -> Result<(usize, u64)> {
+    let mut count = 0usize;
+    let mut bytes = 0u64;
+    visit_objects(root, view, |path, hash| {
+        bytes = bytes
+            .checked_add(verified_size(path, hash)?)
+            .ok_or("object_bytes_overflow")?;
+        count += 1;
+        Ok(())
+    })?;
+    Ok((count, bytes))
+}
+
 // Reserve the run ID permanently. Readers can continue streaming objects
 // from a previous snapshot after they release their SQLite transaction.
 fn remove_run(
@@ -934,15 +950,7 @@ pub fn execute(root: &Path, request: &str, library: Option<&Path>) -> Result<Val
         VerifyObjects {} => {
             let view = list(&db)?;
             drop(db);
-            let mut count = 0usize;
-            let mut bytes = 0u64;
-            visit_objects(root, &view, |path, hash| {
-                bytes = bytes
-                    .checked_add(verified_size(path, hash)?)
-                    .ok_or("object_bytes_overflow")?;
-                count += 1;
-                Ok(())
-            })?;
+            let (count, bytes) = verified_inventory(root, &view)?;
             json!({"object_count":count,"total_bytes":bytes})
         }
         Backup { destination } => {
@@ -1055,7 +1063,14 @@ pub fn execute(root: &Path, request: &str, library: Option<&Path>) -> Result<Val
             )?;
             Value::Null
         }
-        List {} => serde_json::to_value(list(&db)?)?,
+        List { verify_objects } => {
+            let view = list(&db)?;
+            drop(db);
+            if verify_objects {
+                verified_inventory(root, &view)?;
+            }
+            serde_json::to_value(view)?
+        }
         RuntimeInventory { installation } => {
             drop(db);
             installation.inventory()?
@@ -1317,6 +1332,11 @@ mod tests {
             assert!(call(list.clone(), invalid).is_err());
         }
         assert_eq!(call(list.clone(), json!(0)).unwrap()["revision"], 0);
+        let verified_list = json!({"name":"list","verify_objects":true});
+        assert_eq!(
+            call(verified_list.clone(), json!(0)).unwrap(),
+            call(list.clone(), json!(0)).unwrap()
+        );
         let verify = json!({"name":"verify_objects"});
         assert_eq!(
             call(verify.clone(), json!(0)).unwrap()["result"],
@@ -1331,6 +1351,7 @@ mod tests {
         let backup = temp.path().join("stale");
         for op in [
             list,
+            verified_list,
             verify,
             register("one"),
             json!({"name":"backup","destination":backup}),

@@ -195,10 +195,8 @@ def save_workspace(
 def open_workspace(path: str | Path, *, cli: str | Path | None = None) -> Workspace:
     """Inspect one verified local Core catalog without an execution runtime."""
     root = Path(path).absolute()
-    receipt = native_workspace(root, "list", read_only=True, cli=cli)
-    workspace = Workspace(root, receipt, cli)
-    workspace._read("verify_objects")
-    return workspace
+    receipt = native_workspace(root, "list", read_only=True, verify_objects=True, cli=cli)
+    return Workspace(root, receipt, cli)
 
 
 def import_workspace(

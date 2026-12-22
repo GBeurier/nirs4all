@@ -83,6 +83,34 @@ def test_closed_workspace_replays_without_sdk_or_refit(tmp_path, trained, monkey
         open_workspace(restored.path)
 
 
+def test_fresh_open_returns_verified_snapshot_even_if_a_writer_commits_before_return(tmp_path, monkeypatch):
+    from nirs4all_core import _workspace
+
+    root = tmp_path / "project"
+    native_workspace(root, "create", project_id="writer")
+    operations = []
+
+    def commit_after_catalog(path, operation, **options):
+        snapshot = native_workspace(path, operation, **options)
+        operations.append(operation)
+        if operation == "list":
+            native_workspace(path, "append_record", profile="note", record_id="one",
+                             fingerprint="v1", payload_json='{"name":"first"}')
+        return snapshot
+
+    with monkeypatch.context() as scoped:
+        scoped.setattr(_workspace, "native_workspace", commit_after_catalog)
+        pinned = open_workspace(root)
+    with pinned:
+        assert operations == ["list"]
+        assert pinned.revision == 0
+        with pytest.raises(RuntimeError, match="revision_conflict"):
+            pinned.records("note")
+    with open_workspace(root) as latest:
+        assert latest.revision == 1
+        assert [row["record_id"] for row in latest.records("note")] == ["one"]
+
+
 def test_handles_pin_identity_and_revision_before_writing_an_archive(tmp_path):
     root, archive = tmp_path / "project", tmp_path / "copy.n4w"
     with save_workspace([], root) as handle:
