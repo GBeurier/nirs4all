@@ -489,3 +489,59 @@ test('workspace reads exact opaque host records and verifies their catalog refer
   changed.catalog.records.push(summary);
   await assert.rejects(openWorkspace(indexBytesFor(changed), members), /Ambiguous workspace record/);
 });
+
+test('workspace record dataset references bind identity and retained bytes alongside a run', { skip: !recordsFixture }, async () => {
+  const { index, members } = snapshotInputs(recordsFixture);
+  const summary = index.catalog.records.find(record => record.record_id === 'linked');
+  const companion = JSON.parse(members[objectPath(summary.sha256)]);
+  const run = companion.references.find(reference => reference.kind === 'run');
+  assert.ok(run);
+  const datasetBytes = Buffer.from('{"input":"spectral coordinates 🌱"}');
+  const retained = retainObject(index, members, datasetBytes);
+  const dataset = { kind: 'dataset', dataset_id: 'spectres.ete', sha256: retained.sha256 };
+  const entry = { dataset_id: dataset.dataset_id, sha256: dataset.sha256, input_content_fingerprint: retained.sha256 };
+  (index.catalog.datasets ??= []).push(entry);
+
+  async function snapshot(reference, catalog = index) {
+    const changed = structuredClone(catalog);
+    const bytes = { ...members };
+    const envelope = { ...companion, references: [run, reference] };
+    const replacement = retainObject(changed, bytes, Buffer.from(JSON.stringify(envelope)));
+    Object.assign(changed.catalog.records.find(record => record.record_id === 'linked'),
+      replacement, { references: envelope.references });
+    return openWorkspace(indexBytesFor(changed), bytes);
+  }
+
+  const opened = await snapshot(dataset);
+  assert.deepEqual(opened.record(summary.profile, summary.record_id).references, [run, dataset]);
+  assert.deepEqual(opened.records(summary.profile, { limit: 1 })[0].references, [run, dataset]);
+  const exported = opened.export();
+  assert.deepEqual(exported.members[objectPath(dataset.sha256)], new Uint8Array(datasetBytes));
+  exported.members[objectPath(dataset.sha256)][0] ^= 1;
+  assert.deepEqual(opened.export().members[objectPath(dataset.sha256)], new Uint8Array(datasetBytes));
+
+  for (const reference of [
+    { ...dataset, dataset_id: 'missing' },
+    { ...dataset, sha256: run.sha256 },
+  ]) {
+    const wrong = await snapshot(reference);
+    assert.throws(() => wrong.record(summary.profile, summary.record_id), /reference differs from catalog/);
+  }
+  for (const field of ['artifact', 'path']) {
+    const pathReference = await snapshot({ ...dataset, [field]: '../private.json' });
+    assert.throws(() => pathReference.record(summary.profile, summary.record_id), /Invalid workspace record reference/);
+  }
+  const pathId = await snapshot({ ...dataset, dataset_id: '../private.json' });
+  assert.throws(() => pathId.record(summary.profile, summary.record_id), /Invalid workspace record reference/);
+  const duplicate = structuredClone(index);
+  duplicate.catalog.datasets.push(entry);
+  await assert.rejects(snapshot(dataset, duplicate), /Ambiguous workspace dataset/);
+
+  const fingerprintOnly = structuredClone(index);
+  delete fingerprintOnly.catalog.datasets.at(-1).sha256;
+  const unretained = await snapshot(dataset, fingerprintOnly);
+  assert.throws(() => unretained.record(summary.profile, summary.record_id), /reference differs from catalog/);
+
+  const corrupt = { ...members, [objectPath(dataset.sha256)]: Buffer.from('altered dataset') };
+  await assert.rejects(openWorkspace(indexBytesFor(index), corrupt), /Workspace member integrity mismatch/);
+});

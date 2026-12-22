@@ -15,10 +15,17 @@ export interface WorkspaceExperimentEvidence {
 
 export interface WorkspaceSnapshotCatalog extends Record<string, unknown> {
   readonly runs: ReadonlyArray<Readonly<Record<string, unknown>> & { readonly run_id: string; readonly profile: string }>;
+  readonly datasets?: ReadonlyArray<{
+    readonly dataset_id: string;
+    readonly input_content_fingerprint: string;
+    /** Digest of the retained bytes, absent for fingerprint-only datasets. */
+    readonly sha256?: string;
+  }>;
 }
 
 export type WorkspaceRecordReference =
   | { readonly kind: 'run'; readonly run_id: string; readonly sha256: string }
+  | { readonly kind: 'dataset'; readonly dataset_id: string; readonly sha256: string }
   | { readonly kind: 'record'; readonly profile: string; readonly record_id: string; readonly sha256: string };
 
 export interface WorkspaceRecord {

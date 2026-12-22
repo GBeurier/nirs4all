@@ -11,6 +11,12 @@ async function retainedIndex(indexBytes: Uint8Array, members: Record<string, Uin
   const evidence: WorkspaceExperimentEvidence = snapshot.resolve(runId);
   const recordPayloads: string[] = snapshot.records('example.report.v1', { offset: 1, limit: 2 })
     .map(record => record.payload_json);
+  const datasetIds: string[] = snapshot.records('example.report.v1').flatMap(record =>
+    (record.references ?? []).flatMap(reference => reference.kind === 'dataset' ? [reference.dataset_id] : [])
+  );
+  const firstDatasetDigest: string | undefined = snapshot.catalog.datasets?.[0]?.sha256;
+  void datasetIds;
+  void firstDatasetDigest;
   void identity;
   void profiles;
   void recordPayloads;

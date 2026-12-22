@@ -154,11 +154,19 @@ async function openSnapshotExperiment(record, inventory) {
 
 const recordKey = (profile, recordId) => JSON.stringify([profile, recordId]);
 
+function isDatasetId(value) {
+  return typeof value === 'string' && value.length > 0 && !/[^A-Za-z0-9._:-]/u.test(value);
+}
+
 function recordReferenceKey(reference) {
   if (!isObject(reference) || !isDigest(reference.sha256)) throw new TypeError('Invalid workspace record reference');
   if (reference.kind === 'run' && typeof reference.run_id === 'string' && reference.run_id
       && Object.keys(reference).length === 3) {
     return JSON.stringify(['run', reference.run_id, reference.sha256]);
+  }
+  if (reference.kind === 'dataset' && isDatasetId(reference.dataset_id)
+      && Object.keys(reference).length === 3) {
+    return JSON.stringify(['dataset', reference.dataset_id, reference.sha256]);
   }
   if (reference.kind === 'record' && typeof reference.profile === 'string' && reference.profile
       && typeof reference.record_id === 'string' && reference.record_id && Object.keys(reference).length === 4) {
@@ -180,6 +188,7 @@ export async function openWorkspace(indexBytes, members) {
       || (Object.hasOwn(index.catalog, 'experiment_variants') && !Array.isArray(index.catalog.experiment_variants))
       || (Object.hasOwn(index.catalog, 'removed_runs') && !Array.isArray(index.catalog.removed_runs))
       || (Object.hasOwn(index.catalog, 'records') && !Array.isArray(index.catalog.records))
+      || (Object.hasOwn(index.catalog, 'datasets') && !Array.isArray(index.catalog.datasets))
       || !isObject(index.files) || !Object.hasOwn(index.files, 'catalog.sqlite')) {
     throw new TypeError('Unsupported native workspace snapshot');
   }
@@ -264,6 +273,16 @@ export async function openWorkspace(indexBytes, members) {
     }
     removed.set(receipt.run_id, receipt);
   }
+  const datasets = new Map();
+  for (const summary of index.catalog.datasets ?? []) {
+    if (!isObject(summary) || !isDatasetId(summary.dataset_id)
+        || !isDigest(summary.input_content_fingerprint)
+        || (Object.hasOwn(summary, 'sha256') && !isDigest(summary.sha256))) {
+      throw new TypeError('Invalid workspace dataset summary');
+    }
+    if (datasets.has(summary.dataset_id)) throw new TypeError('Ambiguous workspace dataset');
+    datasets.set(summary.dataset_id, summary);
+  }
   const hostRecords = new Map();
   for (const summary of index.catalog.records ?? []) {
     if (!isObject(summary) || typeof summary.profile !== 'string' || !summary.profile
@@ -296,9 +315,14 @@ export async function openWorkspace(indexBytes, members) {
       // snapshot only retains the digests on the removal receipt.
       const retired = reference.kind === 'run' && removed.get(reference.run_id);
       if (retired && (retired.sha256 === reference.sha256 || retired.variant_sha256 === reference.sha256)) continue;
-      const matched = reference.kind === 'run'
-        ? [records.get(reference.run_id), variants.get(reference.run_id)].some(run => run?.sha256 === reference.sha256)
-        : hostRecords.get(recordKey(reference.profile, reference.record_id))?.sha256 === reference.sha256;
+      let matched;
+      if (reference.kind === 'run') {
+        matched = [records.get(reference.run_id), variants.get(reference.run_id)].some(run => run?.sha256 === reference.sha256);
+      } else if (reference.kind === 'dataset') {
+        matched = datasets.get(reference.dataset_id)?.sha256 === reference.sha256;
+      } else {
+        matched = hostRecords.get(recordKey(reference.profile, reference.record_id))?.sha256 === reference.sha256;
+      }
       if (!matched || !Object.hasOwn(inventory, `objects/${reference.sha256}`)) {
         throw new TypeError('Workspace record reference differs from catalog');
       }
