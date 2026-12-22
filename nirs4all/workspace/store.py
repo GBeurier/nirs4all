@@ -9,7 +9,10 @@ import warnings
 from collections.abc import Iterator, Mapping
 from copy import deepcopy
 from datetime import UTC, datetime
+from functools import wraps
+from inspect import isfunction, isgeneratorfunction
 from pathlib import Path
+from threading import RLock
 from typing import TYPE_CHECKING, Any, cast
 from uuid import uuid4
 
@@ -113,12 +116,29 @@ def _output_file(path: str | Path, suffix: str) -> Path:
     return path
 
 
+def _one_thread_at_a_time(cls: type) -> type:
+    """Give each public method the lock of its handle. A write replaces the reader that another thread may be using."""
+    def locked(method: Any) -> Any:
+        @wraps(method)
+        def call(self: Any, *args: Any, **kwargs: Any) -> Any:
+            with self._lock:
+                return method(self, *args, **kwargs)
+        return call
+
+    for name, method in list(vars(cls).items()):
+        if isfunction(method) and not isgeneratorfunction(method) and not name.startswith("_"):
+            setattr(cls, name, locked(method))
+    return cls
+
+
+@_one_thread_at_a_time
 class WorkspaceStore:
     """Inspect linked SDK runs without opening fitted objects or executing controllers."""
 
     def __init__(self, workspace_path: str | Path, *, read_only: bool = False, create: bool = True) -> None:
         """Open a pinned handle. Read-only and create=False require an existing project."""
         self.workspace_path = Path(workspace_path)
+        self._lock = RLock()
         self._read_only = read_only
         identity = (require_project if read_only or not create else ensure_project)(self.workspace_path)
         self._workspace_id = identity["workspace_id"]
@@ -591,7 +611,7 @@ class WorkspaceStore:
 
     def query_chain_summaries(
         self, run_id: _Filter = None, pipeline_id: _Filter = None, chain_id: _Filter = None,
-        dataset_name: _Filter = None, model_class: _Filter = None, metric: str | None = None, task_type: str | None = None,
+        dataset_name: _Filter = None, model_class: _Filter = None, metric: _Filter = None, task_type: str | None = None,
     ) -> pl.DataFrame:
         """Return one descriptive summary per output, without choosing a winner. An empty list is no filter."""
         run_id, pipeline_id, chain_id, dataset_name, model_class, metric = (
@@ -609,7 +629,7 @@ class WorkspaceStore:
 
     def count_chain_summaries(
         self, run_id: _Filter = None, pipeline_id: _Filter = None, chain_id: _Filter = None,
-        dataset_name: _Filter = None, model_class: _Filter = None, metric: str | None = None, task_type: str | None = None,
+        dataset_name: _Filter = None, model_class: _Filter = None, metric: _Filter = None, task_type: str | None = None,
     ) -> int:
         """Count descriptive chain summaries matching the reader's filters."""
         return self.query_chain_summaries(run_id, pipeline_id, chain_id, dataset_name, model_class, metric, task_type).height
@@ -664,7 +684,7 @@ class WorkspaceStore:
             raise ValueError("A ranking has one task type. Filter by run or dataset, and make one call for each task.")
         if len({(row["dataset_name"], row["dataset_hash"]) for row in candidates}) != 1:
             warnings.warn("This ranking lists results of several datasets. Their raw errors are not comparable. Filter by run or dataset.",
-                          UserWarning, stacklevel=3)
+                          UserWarning, stacklevel=4)
         if ascending is None:
             ascending = ranking_ascending(metrics.pop())
         sign = 1 if ascending else -1
@@ -832,10 +852,10 @@ class WorkspaceStore:
         return None
 
     def get_pipeline_log(self, pipeline_id: str) -> pl.DataFrame:
-        """Return recorded events only. Publication does not imply a training log."""
+        """Return recorded events only. Publication does not imply a training log. An unknown pipeline has no events."""
         for _, _, chain in self._chains(pipeline_id=pipeline_id):
             return _frame(chain.get("logs", []))
-        raise ValueError("Pipeline not found")
+        return pl.DataFrame()
 
     def list_pipelines(self, run_id: str | None = None, dataset_name: str | None = None) -> pl.DataFrame:
         """List newest SDK configurations first, breaking ties by ascending pipeline ID. The filters are exact values."""

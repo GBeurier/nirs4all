@@ -2,6 +2,7 @@
 
 import json
 from datetime import datetime
+from threading import Thread
 
 import numpy as np
 import polars as pl
@@ -88,6 +89,46 @@ def test_a_percent_sign_in_the_name_of_a_run_a_pipeline_or_a_removal_is_a_charac
         rows = store.query_predictions().height
         assert store.delete_dataset_predictions("%") == 0
         assert store.query_predictions().height == rows
+
+
+def test_two_threads_share_one_open_store(workspace):
+    """A write moves the handle to the new revision, while the other thread reads through it."""
+    errors = []
+
+    def write(store):
+        for index in range(10):
+            store.complete_run(store.begin_run(f"group {index}", config={}, datasets=[]), {})
+
+    def read(store):
+        for _ in range(20):
+            if store.query_predictions(dataset_name="corn").is_empty() or store.query_chain_summaries().height != 3:
+                errors.append("missing rows")
+
+    def guarded(work, store):
+        try:
+            work(store)
+        except Exception as error:
+            errors.append(error)
+
+    with WorkspaceStore(workspace) as store:
+        threads = [Thread(target=guarded, args=(work, store)) for work in (write, read)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+        assert errors == []
+        assert store.list_runs(limit=None).height == 13
+
+
+def test_a_warning_names_the_line_of_the_caller(workspace):
+    with WorkspaceStore.open_readonly(workspace) as store, pytest.warns(UserWarning, match="several datasets") as caught:
+        store.query_top_chains()
+    assert caught[0].filename == __file__
+
+
+def test_an_unknown_pipeline_has_no_log(workspace):
+    with WorkspaceStore.open_readonly(workspace) as store:
+        assert store.get_pipeline_log("missing").is_empty()
 
 
 def test_an_empty_list_in_a_chain_query_is_no_filter(workspace):
