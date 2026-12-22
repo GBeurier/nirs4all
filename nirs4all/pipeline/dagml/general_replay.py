@@ -209,18 +209,9 @@ def predict_captured_artifact(
             # The captured sklearn estimator already owns its fitted X-chain.
             # As in node_runner, transform nodes only transmit native handles.
             return _build_result(task, [], [], {})
-        _, requested_ids = _train_predict_ids(task)
-        ids = requested_ids
-        response_order = None
-        if named_input is None and requested_ids != storage_ids:
-            # DAG membership is canonical by ID. Evaluate a complete host batch
-            # in input order so renaming IDs cannot change float32 BLAS results.
-            # Named inputs keep the exact order of their bound native handles.
-            position_by_id = {sample_id: index for index, sample_id in enumerate(storage_ids)}
-            if len(requested_ids) != len(storage_ids) or set(requested_ids) != position_by_id.keys():
-                raise ValueError("PREDICT requested a different cohort from the captured model input")
-            ids = storage_ids
-            response_order = [position_by_id[sample_id] for sample_id in requested_ids]
+        # Evaluate in the canonical ID order, as 1.10.0 did. The float32 result of
+        # a row depends on its position in the batch, so another order changes it.
+        _, ids = _train_predict_ids(task)
         source_index = _source_index(model_node)
         options: dict[str, Any] = {}
         bound_views = fixed_views.bind_task(task) if fixed_views is not None else None
@@ -273,8 +264,8 @@ def predict_captured_artifact(
             raise ValueError("captured prediction width disagrees with training target names")
         block = {
             "prediction_id": f"pred:{model_id}:captured:PREDICT", "producer_node": model_id,
-            "partition": "final", "fold_id": None, "sample_ids": requested_ids,
-            "values": (values if response_order is None else values[response_order]).tolist(), "target_names": names,
+            "partition": "final", "fold_id": None, "sample_ids": ids,
+            "values": values.tolist(), "target_names": names,
         }
         probabilities: list[dict[str, Any]] = []
         if probability_classes is not None:
@@ -282,8 +273,6 @@ def predict_captured_artifact(
                 distribution = estimator.predict_proba_numeric(x, **options)
             else:
                 distribution = _probability_matrix(estimator, x, len(ids), **options)
-            if response_order is not None:
-                distribution = distribution[response_order]
             probabilities.append(_probability_block(block, _final_estimator(estimator), distribution.tolist()))
         result = _build_result(task, [block], [], {}, classification_probabilities=probabilities)
         if captured_domain is not None:

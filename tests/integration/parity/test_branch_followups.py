@@ -264,13 +264,13 @@ def test_branch_only_archive_replays_native_selected_refit(tmp_path) -> None:
     np.testing.assert_allclose(np.asarray(replayed.y_pred).ravel(), np.asarray(scored[0]["y_pred"]).ravel(), atol=1e-6)
     replayed_without_ids = nirs4all.predict(archive, features, engine="dag-ml")
     np.testing.assert_allclose(np.asarray(replayed_without_ids.y_pred).ravel(), np.asarray(scored[0]["y_pred"]).ravel(), atol=1e-6)
-    # Membership is sorted on the wire. Renaming a sample cannot change the
-    # position at which the fitted float32 model evaluates that observation.
+    # Rows are evaluated in the order of their IDs, as in 1.10.0. Renaming can
+    # therefore change the float32 rounding of a row, and nothing else.
     renamed_ids = [f"held-{i:03d}" for i in reversed(range(len(features)))]
     renamed = nirs4all.predict(archive, {"X": features, "sample_ids": renamed_ids}, engine="dag-ml")
     assert renamed.sample_ids == renamed_ids
-    np.testing.assert_array_equal(renamed.y_pred, replayed.y_pred)
-    np.testing.assert_array_equal(replayed_without_ids.y_pred, replayed.y_pred)
+    np.testing.assert_allclose(renamed.y_pred, replayed.y_pred, rtol=1e-6)
+    np.testing.assert_allclose(replayed_without_ids.y_pred, replayed.y_pred, rtol=1e-6)
 
 
 def test_stacking_meta_sibling_param_matches_explicit_estimator() -> None:
