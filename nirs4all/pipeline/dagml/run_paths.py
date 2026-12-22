@@ -3530,6 +3530,13 @@ def _stacking_inner_cv(
     }
 
 
+def _probability_columns(model: Any, task_type: str, spectro: Any, pool: list[int]) -> dict[str, str]:
+    """Two classes give one column, the probability of the second class. More classes give one column each."""
+    if task_type != "classification" or not model.use_proba or len(np.unique(_dataset_y_rows(spectro, pool))) > 2:
+        return {}
+    return {"stacking_column_projection": "binary_second_multiclass_first"}
+
+
 def _assemble_stacking_dsl(
     pipeline: list[Any], branches: list[list[Any]], meta_learner: Any, spectro: Any,
     identity: Any, pool: list[int], folds: list[tuple[list[int], list[int]]], envelope: dict[str, Any], *,
@@ -3608,8 +3615,7 @@ def _assemble_stacking_dsl(
                 "metadata": {
                     **meta_metadata,
                     "stacking_features": "ordered_v1",
-                    **({"stacking_column_projection": "binary_second_multiclass_first"}
-                       if task_type == "classification" and meta_wrapper is not None and meta_wrapper.use_proba else {}),
+                    **(_probability_columns(meta_wrapper, task_type, spectro, pool) if meta_wrapper is not None else {}),
                     "controller_id": _META_MODEL_CONTROLLER_ID,
                     "stacking_oof_execution": "nested_oof_v1",
                     "stacking_oof_refit_contract": {"policy": refit_policy},
@@ -3942,8 +3948,7 @@ def _run_stacking_branch(pipeline: list[Any], branches: list[list[Any]], meta_le
                 "metadata": {
                     **_stacking_model_metadata([step]),
                     "stacking_features": "ordered_v1",
-                    **({"stacking_column_projection": "binary_second_multiclass_first"}
-                       if task_type == "classification" and step["model"].use_proba else {}),
+                    **_probability_columns(step["model"], task_type, spectro, pool),
                     "controller_id": _META_MODEL_CONTROLLER_ID,
                     "stacking_oof_execution": "nested_oof_v1",
                     "stacking_oof_refit_contract": {"policy": "require_full_coverage"},

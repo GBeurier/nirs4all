@@ -277,7 +277,7 @@ pipeline = [
 ]
 ```
 
-With two classes, each base model gives the probability of the second class. With three classes or more, it gives the probability of the first class only. The other classes are not passed on, and the result depends on the class that comes first. Compare with `use_proba=False` in this case.
+With two classes, each base model gives one column, the probability of the second class. With three classes or more, it gives one column for each class. These are the columns of scikit-learn's `StackingClassifier`.
 
 `TestAggregation.WEIGHTED_MEAN` averages the outputs of the fold models. Use it with `use_proba=True` for classification: without it, it averages class numbers.
 

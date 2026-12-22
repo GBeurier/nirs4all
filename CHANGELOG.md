@@ -249,9 +249,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The documentation of `TestAggregation.MEAN` was wrong. The final
   meta-model reads base models refitted on all training rows, not the simple
   average of the fold models. Results do not change.
-- The documentation of `MetaModel(use_proba=True)` was wrong for three classes
-  or more. Each base model passes the probability of the first class only, not
-  of every class. Results do not change.
+- **Recheck `MetaModel(use_proba=True)` with three classes or more.** Each base
+  model now passes the probabilities of all its classes. SDK 1.10.0 passed the
+  first class only, so the result changed with the order of the class names. In
+  one example with three classes, the balanced accuracy on new samples rises
+  from 0.53 to 0.78, the value of scikit-learn's `StackingClassifier`. Two
+  classes do not change. An archive of an earlier version gives its former
+  predictions; train the model again to correct it.
 - **Recheck runs that place a supervised step before an `n4m` multi-block
   model**, if the step accepts a fit without targets. It received no target. It
   now receives the training targets, as before other models.

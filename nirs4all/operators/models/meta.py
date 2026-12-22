@@ -279,7 +279,7 @@ class MetaModel(BaseModelOperator):
             use_proba: For classification tasks, if True use class probabilities
                 as features instead of class predictions. For binary classification,
                 uses the probability of the second class. For multiclass, uses
-                the probability of the first class only. Default False.
+                the probabilities of all classes. Default False.
             stacking_config: Configuration for OOF reconstruction and multi-level
                 stacking. If None, uses default StackingConfig.
             selector: Optional SourceModelSelector instance for custom selection.
