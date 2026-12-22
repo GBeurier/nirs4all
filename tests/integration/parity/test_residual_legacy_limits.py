@@ -8,6 +8,7 @@ from sklearn.metrics import root_mean_squared_error
 from sklearn.model_selection import KFold
 
 import nirs4all
+from nirs4all.data import DatasetConfigs
 from nirs4all.data.dataset import SpectroDataset
 from nirs4all.operators.models.residual import ResidualModel
 from nirs4all.pipeline.dagml.rt import RtError
@@ -16,8 +17,20 @@ from nirs4all.workspace.store import WorkspaceStore
 from ._datasets import dataset_path
 
 
+def _text_labels() -> SpectroDataset:
+    dataset = SpectroDataset("grades")
+    dataset.add_samples(np.random.default_rng(7).normal(size=(24, 4)), {"partition": "train"})
+    dataset.add_targets(np.array(["low", "medium", "high"])[np.arange(24) % 3])
+    return dataset
+
+
 @pytest.mark.parity
-def test_residual_classification_is_refused_before_fit(tmp_path, monkeypatch):
+@pytest.mark.parametrize("dataset", [
+    # Without a declared task, its integers 8 to 18 are measured values for a regressor, and the model runs.
+    lambda: DatasetConfigs(dataset_path("classification"), task_type="multiclass_classification"),
+    _text_labels,
+], ids=["declared classes", "text labels"])
+def test_residual_classification_is_refused_before_fit(tmp_path, monkeypatch, dataset):
     pipeline = [
         KFold(2),
         {"model": ResidualModel(base=Ridge(), learner=Ridge(), gate=False)},
@@ -33,7 +46,7 @@ def test_residual_classification_is_refused_before_fit(tmp_path, monkeypatch):
     before = native_workspace(workspace, "list", read_only=True)
     with pytest.raises(RtError, match="ResidualModel requires a regression target") as error:
         nirs4all.run(
-            pipeline, dataset_path("classification"), engine="dag-ml", refit=False,
+            pipeline, dataset(), engine="dag-ml", refit=False,
             workspace_path=workspace, save_artifacts=False, save_charts=False, verbose=0,
         )
     assert error.value.cause == "unsupported_shape"

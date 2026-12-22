@@ -5,7 +5,7 @@ import pytest
 from nirs4all_core import native_workspace, open_workspace
 from sklearn.linear_model import Ridge
 from sklearn.model_selection import KFold
-from sklearn.pipeline import make_pipeline
+from sklearn.pipeline import FeatureUnion, make_pipeline
 from sklearn.preprocessing import MinMaxScaler, StandardScaler
 
 import nirs4all
@@ -30,7 +30,6 @@ def test_workspace_retains_only_the_validation_winning_producer(tmp_path, monkey
     early, late = 0.3, 40.0
     checkpoint, endpoint = {"model": Ridge(alpha=early)}, {"model": Ridge(alpha=late)}
     estimators = {}
-    refit_only = None
     if position == "before_duplication":
         pipeline = [splitter, checkpoint, branch, endpoint]
         estimators["model:checkpoint_before_branch"] = Ridge(alpha=early)
@@ -38,10 +37,11 @@ def test_workspace_retains_only_the_validation_winning_producer(tmp_path, monkey
             estimators[f"branch:{index}.node:1"] = make_pipeline(scaler(), Ridge(alpha=late))
     else:
         pipeline = [splitter, branch, checkpoint, {"merge": "features"}, endpoint]
-        refit_only = "branch:1.node:2"
         for index, scaler in enumerate((StandardScaler, MinMaxScaler)):
             estimators[f"branch:{index}.node:1"] = make_pipeline(scaler(), Ridge(alpha=early))
-            estimators[f"branch:{index}.node:2"] = make_pipeline(scaler(), Ridge(alpha=late))
+        # The last model is fitted once, on the features of both branches.
+        merged = FeatureUnion([("standard", StandardScaler()), ("minmax", MinMaxScaler())])
+        estimators["branch:2.node:1"] = make_pipeline(merged, Ridge(alpha=late))
 
     folds = list(splitter.split(train))
     fold_scores = {
@@ -50,7 +50,7 @@ def test_workspace_retains_only_the_validation_winning_producer(tmp_path, monkey
     }
     expected_cv = {producer: np.mean(scores) for producer, scores in fold_scores.items()}
     expected_points = {producer: model.fit(train, truth).predict(heldout) for producer, model in estimators.items()}
-    ranked = sorted((producer for producer in expected_cv if producer != refit_only), key=expected_cv.__getitem__)
+    ranked = sorted(expected_cv, key=expected_cv.__getitem__)
     winner = ranked[0]
     loser = max(expected_cv, key=expected_cv.__getitem__)
     assert np.min(np.diff([expected_cv[producer] for producer in ranked])) > 1e-3
@@ -81,12 +81,8 @@ def test_workspace_retains_only_the_validation_winning_producer(tmp_path, monkey
         finals = {}
         for row in summaries:
             producer = row["producer_node"]
-            if producer == refit_only:
-                assert row["cv_fold_count"] == 0
-                assert row["cv_val_score"] is None
-            else:
-                assert row["cv_fold_count"] == len(folds)
-                assert row["cv_val_score"] == pytest.approx(expected_cv[producer], abs=2e-6)
+            assert row["cv_fold_count"] == len(folds)
+            assert row["cv_val_score"] == pytest.approx(expected_cv[producer], abs=2e-6)
             assert row["final_test_score"] == pytest.approx(_rmse(test_truth, expected_points[producer]), abs=2e-6)
             chain = store.get_chain(row["chain_id"])
             assert chain is not None

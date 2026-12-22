@@ -269,7 +269,6 @@ def test_fixed_learned_late_uses_native_preflight_and_no_optimizer(monkeypatch: 
         np.testing.assert_array_equal(actual.y_pred.ravel(), np.asarray(names)[expected.argmax(axis=1)])
 
 
-@pytest.mark.xfail(strict=True, reason="needs DAG-ML and Core builds that return the class probabilities of a replay")
 @pytest.mark.parametrize("late", [False, True])
 def test_native_archive_returns_class_probabilities_on_new_rows(tmp_path: Path, late: bool) -> None:
     cohort, new = example.make_dataset(), example.make_dataset(29, prediction=True)

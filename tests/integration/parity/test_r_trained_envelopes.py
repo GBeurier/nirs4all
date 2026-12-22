@@ -30,7 +30,7 @@ pytestmark = [
     pytest.mark.methods,
     pytest.mark.skipif(
         _STORED is None,
-        reason=f"R envelopes not found at {_FIXTURE}: check out nirs4all-r beside nirs4all or set NIRS4ALL_R_TRAINED_PIPELINES",
+        reason=f"sibling nirs4all-r envelopes and schemas not checked out (no {_FIXTURE}): check out nirs4all-r beside nirs4all or set NIRS4ALL_R_TRAINED_PIPELINES",
     ),
 ]
 

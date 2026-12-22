@@ -41,7 +41,7 @@ def test_studio_lineage_is_exact_atomic_and_snapshot_bound(tmp_path: Path, monke
     by_id = {entry["run_id"]: entry["sha256"] for entry in catalog["result"]["runs"]}
 
     with patch("joblib.load", side_effect=AssertionError("Studio lineage inspection loaded a fitted model")):
-        with open_workspace(project) as pinned:
+        with open_workspace(project, snapshot=True) as pinned:
             assert pinned.records(STUDIO_LINEAGE_PROFILE) == []
             assert record_studio_run_provenance(project, [first], provenance) == {first: "studio.grain"}
             assert pinned.records(STUDIO_LINEAGE_PROFILE) == []
