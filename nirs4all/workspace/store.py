@@ -391,7 +391,7 @@ class WorkspaceStore:
             **{f"final_{role}_score": final.get(role, {}).get(metric) for role in ("train", "test")},
             **{key: chain.get(key) for key in ("chain_id", "pipeline_id", "model_name", "model_class", "model_step_idx",
                                                "preprocessings", "variant_id", "producer_node", "producer_port")},
-            "best_params": _json(chain.get("best_params")), "branch_path": _json(chain.get("branch_path")),
+            "best_params": _json(chain.get("best_params") or None), "branch_path": _json(chain.get("branch_path")),
             "target_domain_context": chain.get("target_domain_context"),
         }
 
@@ -666,7 +666,7 @@ class WorkspaceStore:
                       and host["requirement"]["node"] == chain["producer_node"]):
                     artifacts["final"] = host["sha256"]
             return {**summary, "fold_artifacts": artifacts,
-                    "shared_artifacts": {}, "best_params": deepcopy(chain.get("best_params"))}
+                    "shared_artifacts": {}, "best_params": deepcopy(chain.get("best_params")) or None}
         return None
 
     def _validate_chain_export(self, chain_id: str) -> None:

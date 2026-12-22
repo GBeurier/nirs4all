@@ -430,7 +430,7 @@ class TestAggregation:
             chain = store.get_chain(chain_id)
             pipeline = store.get_pipeline(chain["pipeline_id"])
             assert pipeline["original_template"][-1]["params"] == {"n_components": 10}
-            assert not json.loads(row["best_params"]) and not chain["best_params"]
+            assert row["best_params"] is None and chain["best_params"] is None
             (final,) = store.get_chain_predictions(chain_id, partition="test", fold_id="final").to_dicts()
             arrays = store.get_prediction(final["prediction_id"], load_arrays=True)
         transformer = StandardNormalVariate().fit(x[:30])
