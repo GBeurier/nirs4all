@@ -181,7 +181,7 @@ class TestPredictionsConnectionLifecycle:
                 assert row["result_metadata"]["workspace_run"] == by_id[row["id"]]["result_metadata"]["workspace_run"]
 
 
-    def test_from_file_reads_native_directory_but_refuses_database_file(self, native_project, monkeypatch):
+    def test_from_file_reads_native_directory_and_its_database_file(self, native_project, monkeypatch):
         result, _, _ = _native_run(native_project)
         with result:
             original = result.predictions.to_dicts()
@@ -194,15 +194,18 @@ class TestPredictionsConnectionLifecycle:
         _assert_closed(opened[0])
         assert _snapshot(native_project) == before
 
-        for filename in ("catalog.sqlite", "store.sqlite", "store.duckdb"):
-            candidate = native_project / filename
-            if filename != "catalog.sqlite":
-                candidate = native_project.parent / filename
-                candidate.write_bytes(b"retired database file")
-            contents = candidate.read_bytes()
-            with pytest.raises(UnsupportedWorkspace, match="A workspace must be a directory"):
+        # The database file stands for its workspace, as in SDK 1.10.0.
+        with Predictions.from_file(native_project / "catalog.sqlite") as preds:
+            _assert_arrays(original, preds.to_dicts())
+        assert _snapshot(native_project) == before
+
+        for filename, reason in (("store.sqlite", "SDK SQLite workspaces are unsupported"), ("store.duckdb", "DuckDB workspaces are unsupported")):
+            candidate = native_project.parent / Path(filename).suffix[1:] / filename
+            candidate.parent.mkdir()
+            candidate.write_bytes(b"retired database file")
+            with pytest.raises(UnsupportedWorkspace, match=reason):
                 Predictions.from_file(candidate, load_arrays=False)
-            assert candidate.read_bytes() == contents
+            assert candidate.read_bytes() == b"retired database file"
         assert _snapshot(native_project) == before
 
     def test_detached_prediction_count_agrees_with_pinned_reader(self, native_project, monkeypatch):

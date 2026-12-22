@@ -353,7 +353,7 @@ class Predictions:
         """Open predictions from a file with auto-detection.
 
         Args:
-            path: Native workspace directory or standalone Parquet file.
+            path: Native workspace directory, the database file inside it, or a standalone Parquet file.
             **kwargs: Forwarded to ``__init__`` (``dataset_name``,
                 ``load_arrays``).
 
