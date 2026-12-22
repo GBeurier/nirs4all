@@ -13,7 +13,14 @@ from typing import cast
 import numpy as np
 import polars as pl
 import pytest
+from nirs4all_core import native_workspace
+from sklearn.dummy import DummyRegressor
+from sklearn.linear_model import ElasticNet, Lasso, LinearRegression, Ridge
+from sklearn.metrics import mean_absolute_error, r2_score
+from sklearn.model_selection import KFold, cross_val_predict
 
+import nirs4all
+from nirs4all.data import SpectroDataset
 from nirs4all.data.predictions import Predictions
 from nirs4all.pipeline.storage.workspace_store import WorkspaceStore
 
@@ -99,6 +106,32 @@ def _add_sample_predictions(preds: Predictions, n: int = 10) -> list[str]:
         )
         ids.append(pred_id)
     return ids
+
+
+@pytest.fixture
+def native_project(tmp_path):
+    path = tmp_path / "workspace"
+    native_workspace(path, "create", project_id="prediction-store")
+    return path
+
+
+def _publish(path, model, *, retain=False):
+    x = np.random.default_rng(42).normal(size=(30, 4)).astype(np.float32)
+    y = (2 * x[:, 0] + np.sin(x[:, 1])).astype(np.float32)
+    data = SpectroDataset("wheat")
+    data.set_task_type("regression")
+    data.add_samples(x[:25], {"partition": "train"})
+    data.add_samples(x[25:], {"partition": "test"})
+    data.add_targets(y)
+    with nirs4all.run(
+        [KFold(5), model], data, engine="dag-ml", workspace_path=path,
+        save_artifacts=retain, save_charts=False, verbose=0,
+    ) as result:
+        return x, y, result.predictions.to_dicts()
+
+
+def _snapshot(path):
+    return {entry.relative_to(path): entry.read_bytes() for entry in path.rglob("*") if entry.is_file()}
 
 
 # ---------------------------------------------------------------------------
@@ -312,40 +345,23 @@ class TestPredictionsFilter:
 class TestPredictionsArraysRoundtrip:
     """Test array storage and retrieval through flush."""
 
-    def test_arrays_roundtrip(self, tmp_path):
-        """Save y_true/y_pred arrays, flush, verify via store."""
-        preds, store, pipeline_id, chain_id = _make_predictions_with_store(tmp_path)
-
-        y_true = np.array([1.0, 2.0, 3.0, 4.0, 5.0])
-        y_pred = np.array([1.1, 2.2, 2.8, 4.1, 5.3])
-
-        preds.add_prediction(
-            dataset_name="wheat",
-            model_name="PLS_10",
-            model_classname="PLSRegression",
-            fold_id=0,
-            partition="val",
-            y_true=y_true,
-            y_pred=y_pred,
-            val_score=0.15,
-            metric="rmse",
-            task_type="regression",
-            n_samples=5,
-            n_features=100,
-        )
-
-        preds.flush(pipeline_id=pipeline_id, chain_id=chain_id)
-
-        # Query from store to get the prediction ID
-        df = store.query_predictions()
-        assert df.height == 1
-        pred_id = df["prediction_id"][0]
-
-        # Load with arrays
-        loaded = store.get_prediction(pred_id, load_arrays=True)
+    def test_arrays_roundtrip(self, native_project):
+        x, y, public = _publish(native_project, Ridge())
+        (expected,) = [row for row in public if (row["partition"], str(row["fold_id"])) == ("val", "0")]
+        train, val = next(KFold(5).split(x[:25]))
+        independent = Ridge().fit(x[train], y[train]).predict(x[val])
+        with WorkspaceStore.open_readonly(native_project) as store:
+            (entry,) = store.query_predictions(partition="val", fold_id="0").to_dicts()
+            assert entry["prediction_id"] == expected["id"]
+            loaded = store.get_prediction(entry["prediction_id"], load_arrays=True)
         assert loaded is not None
-        np.testing.assert_array_almost_equal(loaded["y_true"], y_true)
-        np.testing.assert_array_almost_equal(loaded["y_pred"], y_pred)
+        np.testing.assert_array_equal(loaded["y_true"], expected["y_true"])
+        np.testing.assert_array_equal(loaded["y_pred"], expected["y_pred"])
+        np.testing.assert_array_equal(loaded["sample_indices"], val)
+        assert loaded["sample_ids"] == expected["metadata"]["physical_sample_id"]
+        np.testing.assert_array_equal(np.ravel(loaded["y_true"]), y[val])
+        np.testing.assert_allclose(np.ravel(loaded["y_pred"]), independent, rtol=0, atol=1e-6)
+
 
     def test_weights_roundtrip(self, tmp_path):
         """Save and load sample weights through flush."""
@@ -377,11 +393,8 @@ class TestPredictionsArraysRoundtrip:
         assert loaded is not None
         np.testing.assert_array_almost_equal(loaded["weights"], weights)
 
-    def test_spectral_replay_evidence_roundtrip_through_add_prediction(self, tmp_path):
-        """add_prediction publishes executable X and result_metadata to the array sidecar."""
-        preds, store, pipeline_id, chain_id = _make_predictions_with_store(tmp_path)
-
-        X = np.array([[1.0, 10.0], [2.0, 20.0]], dtype=float)
+    def test_spectral_replay_evidence_roundtrip_through_add_prediction(self, native_project):
+        x = np.array([[1.0, 10.0], [2.0, 20.0]], dtype=float)
         result_metadata = {
             "robustness_evidence": {
                 "X": "prediction_arrays.X",
@@ -389,36 +402,25 @@ class TestPredictionsArraysRoundtrip:
                 "publisher": "nirs4all.predictions.add_prediction",
             }
         }
-
-        prediction_id = preds.add_prediction(
-            dataset_name="wheat",
-            model_name="PLS_10",
-            model_classname="PLSRegression",
-            fold_id="final",
-            partition="test",
-            y_pred=np.array([1.1, 1.9], dtype=float),
-            X=X,
-            result_metadata=result_metadata,
-            sample_indices=np.array([10, 20], dtype=np.int64),
-            val_score=0.15,
-            metric="rmse",
-            task_type="regression",
-            n_samples=2,
-            n_features=2,
+        original = nirs4all.PredictResult(
+            y_pred=np.array([1.1, 1.9]), model_name="PLS_10",
+            sample_ids=["lot.10", "lot.20"], sample_indices=np.array([10, 20], dtype=np.int64),
         )
+        prediction_id = nirs4all.save_workspace_predict_result(
+            native_project, original, dataset_name="wheat", X=x,
+            result_metadata=result_metadata, model_classname="PLSRegression", metric="rmse",
+        )
+        loaded = nirs4all.load_workspace_predict_result(native_project, prediction_id)
+        (reloaded,) = nirs4all.load_workspace_predict_results(native_project, dataset_name="wheat")
+        for result in (loaded, reloaded):
+            np.testing.assert_array_equal(result.metadata["X"], x)
+            np.testing.assert_array_equal(result.y_pred, original.y_pred)
+            np.testing.assert_array_equal(result.sample_indices, [10, 20])
+            assert result.sample_ids == original.sample_ids
+            assert result.metadata["result_metadata"] == result_metadata
+            assert result.robustness_evidence == result_metadata["robustness_evidence"]
+            assert result.spectral_replay_evidence_status["status"] == "ready_for_spectral_replay"
 
-        preds.flush(pipeline_id=pipeline_id, chain_id=chain_id)
-        loaded = store.get_prediction(prediction_id, load_arrays=True)
-        assert loaded is not None
-        np.testing.assert_allclose(loaded["X"], X)
-        assert loaded["result_metadata"] == result_metadata
-
-        reloaded = Predictions.from_workspace(tmp_path / "workspace", load_arrays=True)
-        result = reloaded.get_predict_result_by_id(prediction_id)
-        assert result is not None
-        np.testing.assert_allclose(result.metadata["X"], X)
-        assert result.robustness_evidence == result_metadata["robustness_evidence"]
-        assert result.spectral_replay_evidence_status["status"] == "ready_for_spectral_replay"
 
     def test_merge_stores_copies_spectral_replay_sidecar_evidence(self, tmp_path):
         """merge_stores preserves X/spectra and result_metadata evidence."""
@@ -547,73 +549,41 @@ class TestResultBestScore:
 class TestFlushAndQueryStore:
     """End-to-end: buffer -> flush -> query store."""
 
-    def test_flush_and_query_top_predictions(self, tmp_path):
-        """Flush predictions and query top from store."""
-        preds, store, pipeline_id, chain_id = _make_predictions_with_store(tmp_path)
+    def test_flush_and_query_top_predictions(self, native_project):
+        alphas = (0.1, 1, 5, 25, 100)
+        models = {"branch": {str(alpha): [Ridge(alpha)] for alpha in alphas}}
+        x, y, _ = _publish(native_project, models)
+        scores = {}
+        for alpha in alphas:
+            points = cross_val_predict(Ridge(alpha), x[:25], y[:25], cv=KFold(5))
+            scores[str(alpha)] = float(np.sqrt(np.mean((points.astype(float) - y[:25]) ** 2)))
+        assert len(set(scores.values())) == 5
+        predicted_order = sorted(scores, key=scores.__getitem__)[:3]
+        with WorkspaceStore.open_readonly(native_project) as store:
+            rows = store.query_top_chains(metric="rmse", ascending=True, n=3).to_dicts()
+        assert len(rows) == 3
+        assert [row["branch_name"] for row in rows] == predicted_order
+        assert all(row["selection_basis"] == "oof" for row in rows)
+        for row in rows:
+            assert row["selection_val_score"] == pytest.approx(scores[row["branch_name"]], abs=1e-6)
 
-        for i in range(5):
-            preds.add_prediction(
-                dataset_name="wheat",
-                model_name=f"PLS_{i + 1}",
-                model_classname="PLSRegression",
-                fold_id=0,
-                partition="val",
-                y_true=np.array([1.0, 2.0, 3.0]),
-                y_pred=np.array([1.0, 2.0, 3.0]) + 0.1 * (i + 1),
-                val_score=0.1 * (i + 1),
-                test_score=0.12 * (i + 1),
-                metric="rmse",
-                task_type="regression",
-                n_samples=3,
-                n_features=100,
-            )
 
-        preds.flush(pipeline_id=pipeline_id, chain_id=chain_id)
-
-        # Query top 3 from store
-        top_df = store.top_predictions(n=3, metric="val_score", ascending=True, partition="val")
-        assert top_df.height == 3
-
-        # Best should have lowest val_score
-        best_score = top_df["val_score"][0]
-        assert best_score == pytest.approx(0.1, abs=0.01)
-
-    def test_flush_preserves_scores_dict(self, tmp_path):
-        """Flush preserves the scores JSON in the store."""
-        preds, store, pipeline_id, chain_id = _make_predictions_with_store(tmp_path)
-
-        scores = {
-            "val": {"rmse": 0.15, "r2": 0.85, "mae": 0.12},
-            "test": {"rmse": 0.18, "r2": 0.82, "mae": 0.14},
-        }
-
-        preds.add_prediction(
-            dataset_name="wheat",
-            model_name="PLS_10",
-            model_classname="PLSRegression",
-            fold_id=0,
-            partition="val",
-            y_true=np.array([1.0, 2.0]),
-            y_pred=np.array([1.1, 2.1]),
-            val_score=0.15,
-            scores=scores,
-            metric="rmse",
-            task_type="regression",
-            n_samples=2,
-            n_features=100,
-        )
-
-        preds.flush(pipeline_id=pipeline_id, chain_id=chain_id)
-
-        df = store.query_predictions()
-        pred_id = df["prediction_id"][0]
-        loaded = store.get_prediction(pred_id)
+    def test_flush_preserves_scores_dict(self, native_project):
+        x, y, public = _publish(native_project, Ridge())
+        (chosen,) = [row for row in public if (row["partition"], str(row["fold_id"])) == ("val", "0")]
+        with WorkspaceStore.open_readonly(native_project) as store:
+            loaded = store.get_prediction(chosen["id"])
         assert loaded is not None
-
-        loaded_scores = loaded["scores"]
-        assert loaded_scores["val"]["rmse"] == 0.15
-        assert loaded_scores["val"]["r2"] == 0.85
-        assert loaded_scores["test"]["mae"] == 0.14
+        scores = loaded["scores"]
+        assert scores == chosen["scores"]
+        train, val = next(KFold(5).split(x[:25]))
+        fit = Ridge().fit(x[train], y[train])
+        validation_points = fit.predict(x[val])
+        test_points = fit.predict(x[25:])
+        rmse = float(np.sqrt(np.mean((validation_points.astype(float) - y[val]) ** 2)))
+        assert scores["val"]["rmse"] == pytest.approx(rmse, abs=1e-6)
+        assert scores["val"]["r2"] == pytest.approx(r2_score(y[val], validation_points), abs=1e-6)
+        assert scores["test"]["mae"] == pytest.approx(mean_absolute_error(y[25:], test_points), abs=1e-6)
 
 
 # ---------------------------------------------------------------------------
@@ -703,18 +673,19 @@ class TestPredictionsFromWorkspacePath:
         assert len(report.errors) == 1
         assert not missing.exists()
 
-    def test_predictions_from_workspace_path(self, tmp_path):
-        """Predictions('/path/to/workspace') loads predictions."""
-        store = _make_store(tmp_path)
-        pipeline_id, chain_id = _setup_store_hierarchy(store)
-        _flush_predictions_to_store(store, pipeline_id, chain_id, n=5)
-        store.close()
+    def test_predictions_from_workspace_path(self, native_project):
+        models = (Ridge(), Lasso(0.1), ElasticNet(0.1), LinearRegression(), DummyRegressor())
+        recipe = {"branch": {str(i): [model] for i, model in enumerate(models)}}
+        _, _, original = _publish(native_project, recipe)
+        with Predictions(native_project) as predictions:
+            assert predictions.num_predictions == len(original)
+            assert set(predictions.get_models()) == {type(model).__name__ for model in models}
+            validation = predictions.filter_predictions(partition="val", fold_id="0")
+        assert len(validation) == 5
+        assert {row["id"] for row in validation} == {
+            row["id"] for row in original if (row["partition"], str(row["fold_id"])) == ("val", "0")
+        }
 
-        workspace_dir = tmp_path / "workspace"
-        preds = Predictions(workspace_dir)
-        assert preds.num_predictions == 5
-        assert len(preds.get_models()) == 5
-        preds.close()
 
     def test_predictions_from_sqlite_file(self, tmp_path):
         """Predictions.from_file('store.sqlite') works."""
@@ -796,11 +767,16 @@ class TestPredictionsFromParquet:
         np.testing.assert_array_almost_equal(entry["y_true"], [1.0, 2.0, 3.0])
 
     def test_auto_detect_parquet(self, tmp_path):
-        """Predictions('wheat.parquet') auto-detects portable mode."""
         path = self._write_portable_parquet(tmp_path, n=3)
         preds = Predictions(path)
+        # Portable rows are detached from their input file after construction.
+        path.unlink()
+        preds.close()
         assert preds.num_predictions == 3
-        assert preds._store is None
+        assert set(preds.get_models()) == {"PLS_1", "PLS_2", "PLS_3"}
+        for row in preds.filter_predictions():
+            np.testing.assert_array_almost_equal(row["y_true"], [1.0, 2.0, 3.0])
+
 
     def test_portable_mode_rejects_store_methods(self, tmp_path):
         """Store-requiring methods raise RuntimeError in portable mode."""
@@ -1065,19 +1041,31 @@ class TestQuerySQL:
 class TestContextManager:
     """Test context manager protocol."""
 
-    def test_context_manager(self, tmp_path):
-        """with Predictions(path) as p: loads data and releases store immediately."""
-        store = _make_store(tmp_path)
-        pipeline_id, chain_id = _setup_store_hierarchy(store)
-        _flush_predictions_to_store(store, pipeline_id, chain_id, n=3)
-        store.close()
+    def test_context_manager(self, native_project, tmp_path, monkeypatch):
+        _, _, original = _publish(native_project, Ridge(), retain=True)
+        before = _snapshot(native_project)
+        actual_open = WorkspaceStore.open_readonly
+        opened = []
 
-        workspace_dir = tmp_path / "workspace"
-        with Predictions(workspace_dir) as p:
-            assert p.num_predictions == 3
-            # Store is closed immediately after loading (Phase 0)
-            assert p._store is None
-            assert p._owns_store is False
+        def observe(cls, path):
+            store = actual_open(path)
+            opened.append(store)
+            return store
+
+        def forbid_hydration(*args, **kwargs):
+            pytest.fail("Reading predictions hydrated retained fitted state")
+
+        monkeypatch.setattr(WorkspaceStore, "open_readonly", classmethod(observe))
+        monkeypatch.setattr("joblib.load", forbid_hydration)
+        with Predictions(native_project) as preds:
+            assert preds.num_predictions == len(original)
+            assert len(opened) == 1
+            with pytest.raises(RuntimeError, match="workspace is closed"):
+                opened[0].query_chain_summaries()
+        assert _snapshot(native_project) == before
+        native_project.rename(tmp_path / "moved")
+        assert {row["id"] for row in preds.to_dicts()} == {row["id"] for row in original}
+
 
     def test_context_manager_no_store(self):
         """Context manager works in memory-only mode too."""
