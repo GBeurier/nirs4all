@@ -1,13 +1,11 @@
 """Public oracle for a sequential classifier followed by a MetaModel."""
 
-import json
-from pathlib import Path
-
 import numpy as np
 import pytest
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.linear_model import LogisticRegression
-from sklearn.model_selection import StratifiedKFold
+from sklearn.metrics import balanced_accuracy_score
+from sklearn.model_selection import StratifiedKFold, cross_val_predict
 
 from nirs4all.data.config import DatasetConfigs
 from nirs4all.operators.models import MetaModel
@@ -16,18 +14,10 @@ from nirs4all.operators.models.meta import TestAggregation as FoldAggregation
 
 from ._datasets import dataset_path
 
-_HISTORICAL = json.loads((Path(__file__).parent / "fixtures" / "sequential_metamodel_reference.json").read_text(encoding="utf-8"))
-
-
-@pytest.fixture
-def historical_cv_score(request: pytest.FixtureRequest) -> float:
-    """Read the exact isolated SDK 1.10.0 observation for this frozen node."""
-    return _HISTORICAL["cases"][request.node.name]["cv_best_score"]
-
 
 @pytest.mark.parametrize("mechanism", ["pyo3", "cli"])
 @pytest.mark.parametrize("use_proba", [False, True])
-def test_sequential_classification_metamodel_uses_native_oof(use_proba, mechanism, monkeypatch, historical_cv_score):
+def test_sequential_classification_metamodel_uses_native_oof(use_proba, mechanism, monkeypatch):
     import nirs4all
 
     if mechanism == "cli":
@@ -47,15 +37,17 @@ def test_sequential_classification_metamodel_uses_native_oof(use_proba, mechanis
         LogisticRegression(max_iter=300),
         {"model": MetaModel(model=LogisticRegression(max_iter=300), use_proba=use_proba)},
     ]
-    assert historical_cv_score == pytest.approx(0.9333333333333333)
 
     native = nirs4all.run(pipeline, (features, targets), engine="dag-ml", refit=False,
                          save_artifacts=False, save_charts=False, verbose=0)
     if not use_proba:
-        assert native.cv_best_score == pytest.approx(historical_cv_score, abs=1e-8)
+        # From one label column, the meta-model returns the label of its base model.
+        base = cross_val_predict(LogisticRegression(max_iter=300), features.astype(np.float32), targets, cv=pipeline[0])
+        assert native.cv_best_score == pytest.approx(balanced_accuracy_score(targets, base), abs=1e-8)
     else:
-        # Native nested OOF evaluation is stricter than legacy's reuse of the
-        # base CV predictions, so the validation score need not be identical.
+        # Direct scikit-learn fits on the same nested halves also give 0.7. The score differs
+        # from the label score above, so the probabilities do reach the meta-model.
+        # test_ported_b_stacking_nested_oof recomputes such stacks row by row.
         assert native.cv_best_score == pytest.approx(0.7)
         if mechanism == "pyo3":
             probability_blocks = [
@@ -82,7 +74,7 @@ def test_sequential_classification_metamodel_uses_native_oof(use_proba, mechanis
 
 
 @pytest.mark.parametrize("mechanism", ["pyo3", "cli"])
-def test_named_probability_source_metamodel_uses_native_oof(mechanism, monkeypatch, historical_cv_score):
+def test_named_probability_source_metamodel_uses_native_oof(mechanism, monkeypatch):
     import nirs4all
 
     if mechanism == "cli":
@@ -104,7 +96,6 @@ def test_named_probability_source_metamodel_uses_native_oof(mechanism, monkeypat
             source_models=["LogisticRegression"],
         )},
     ]
-    assert np.isfinite(historical_cv_score)
     native = nirs4all.run(
         pipeline, (features, targets), engine="dag-ml", refit=False,
         allow_fallback=False, save_artifacts=False, save_charts=False, verbose=0,
@@ -116,7 +107,7 @@ def test_named_probability_source_metamodel_uses_native_oof(mechanism, monkeypat
 
 @pytest.mark.parametrize("mechanism", ["pyo3", "cli"])
 @pytest.mark.parametrize("source_models", ["all", ["RandomForestClassifier"]])
-def test_multiple_probability_sources_feed_native_metamodel(mechanism, source_models, monkeypatch, historical_cv_score):
+def test_multiple_probability_sources_feed_native_metamodel(mechanism, source_models, monkeypatch):
     import nirs4all
 
     if mechanism == "cli":
@@ -139,7 +130,6 @@ def test_multiple_probability_sources_feed_native_metamodel(mechanism, source_mo
             source_models=source_models,
         )},
     ]
-    assert np.isfinite(historical_cv_score)
     native = nirs4all.run(
         pipeline, (features, targets), engine="dag-ml", refit=False,
         allow_fallback=False, save_artifacts=False, save_charts=False, verbose=0,
@@ -198,7 +188,7 @@ def test_named_probability_sources_replay_from_archive(tmp_path, mechanism, test
     (FoldAggregation.BEST_FOLD, FoldAggregation.WEIGHTED_MEAN),
 ])
 def test_third_named_meta_fold_aggregation_replays_paired_stacks(
-    tmp_path, mechanism, second_aggregation, third_aggregation, monkeypatch, historical_cv_score,
+    tmp_path, mechanism, second_aggregation, third_aggregation, monkeypatch,
 ):
     """A third meta stage replays its selected full CV stacks on both transports."""
     from sklearn.cross_decomposition import PLSRegression
@@ -226,7 +216,6 @@ def test_third_named_meta_fold_aggregation_replays_paired_stacks(
                              stacking_config=StackingConfig(test_aggregation=third_aggregation))},
     ]
     path = dataset_path("regression")
-    assert np.isfinite(historical_cv_score)
     native = nirs4all.run(pipeline, path, engine="dag-ml", allow_fallback=False,
                          workspace_path=tmp_path / "native", save_artifacts=True,
                          save_charts=False, verbose=0)
@@ -252,7 +241,7 @@ def test_third_named_meta_fold_aggregation_replays_paired_stacks(
 @pytest.mark.parametrize("mechanism", ["pyo3", "cli"])
 @pytest.mark.parametrize("first_sources", ["all", ["RandomForestClassifier", "LogisticRegression"]])
 @pytest.mark.parametrize("n_classes", [2, 3])
-def test_named_classifier_meta_probability_chain_replays_selected_class(tmp_path, mechanism, first_sources, n_classes, monkeypatch, historical_cv_score):
+def test_named_classifier_meta_probability_chain_replays_selected_class(tmp_path, mechanism, first_sources, n_classes, monkeypatch):
     """Downstream use_proba consumes legacy's selected upstream class column."""
     import nirs4all
     from nirs4all.pipeline.dagml.native_results import read_native_results
@@ -278,7 +267,6 @@ def test_named_classifier_meta_probability_chain_replays_selected_class(tmp_path
         {"model": MetaModel(LogisticRegression(max_iter=300), source_models=first_sources, use_proba=True, name="first")},
         {"model": MetaModel(LogisticRegression(max_iter=300), source_models=["first"], use_proba=True, name="second")},
     ]
-    assert np.isfinite(historical_cv_score)
     native = nirs4all.run(
         pipeline, (features, targets), engine="dag-ml", allow_fallback=False, refit=True,
         workspace_path=tmp_path / "native", save_artifacts=True, save_charts=False, verbose=0,
@@ -334,7 +322,7 @@ def test_named_classifier_meta_probability_chain_replays_selected_class(tmp_path
 @pytest.mark.parity
 @pytest.mark.parametrize("mechanism", ["pyo3", "cli"])
 @pytest.mark.parametrize("test_aggregation", [FoldAggregation.BEST_FOLD, FoldAggregation.WEIGHTED_MEAN])
-def test_second_named_meta_fold_aggregation_replays_paired_cv_stacks(tmp_path, mechanism, test_aggregation, monkeypatch, historical_cv_score):
+def test_second_named_meta_fold_aggregation_replays_paired_cv_stacks(tmp_path, mechanism, test_aggregation, monkeypatch):
     """Second-stage Test features replay each first meta with its own base fold estimators."""
     from sklearn.cross_decomposition import PLSRegression
     from sklearn.linear_model import Ridge
@@ -359,7 +347,6 @@ def test_second_named_meta_fold_aggregation_replays_paired_cv_stacks(tmp_path, m
                              stacking_config=StackingConfig(test_aggregation=test_aggregation))},
     ]
     path = dataset_path("regression")
-    assert np.isfinite(historical_cv_score)
     native = nirs4all.run(pipeline, path, engine="dag-ml", allow_fallback=False,
                          workspace_path=tmp_path / "native", save_artifacts=True,
                          save_charts=False, verbose=0)
@@ -401,7 +388,7 @@ def test_second_named_meta_fold_aggregation_replays_paired_cv_stacks(tmp_path, m
 @pytest.mark.parity
 @pytest.mark.parametrize("mechanism", ["pyo3", "cli"])
 @pytest.mark.parametrize("test_aggregation", [FoldAggregation.BEST_FOLD, FoldAggregation.WEIGHTED_MEAN])
-def test_second_named_classifier_probability_fold_aggregation_replays_paired_stacks(tmp_path, mechanism, test_aggregation, monkeypatch, historical_cv_score):
+def test_second_named_classifier_probability_fold_aggregation_replays_paired_stacks(tmp_path, mechanism, test_aggregation, monkeypatch):
     """A fold-selected classifier consumes the first meta's selected probability column."""
     import nirs4all
     from nirs4all.pipeline.dagml.native_results import read_native_results
@@ -422,7 +409,6 @@ def test_second_named_classifier_probability_fold_aggregation_replays_paired_sta
                              use_proba=True, stacking_config=StackingConfig(test_aggregation=test_aggregation))},
     ]
     path = dataset_path("binary")
-    assert np.isfinite(historical_cv_score)
     native = nirs4all.run(pipeline, path, engine="dag-ml", allow_fallback=False,
                          workspace_path=tmp_path / "native", save_artifacts=True,
                          save_charts=False, verbose=0)
@@ -462,7 +448,7 @@ def test_second_named_classifier_probability_fold_aggregation_replays_paired_sta
 @pytest.mark.parity
 @pytest.mark.parametrize("mechanism", ["pyo3", "cli"])
 @pytest.mark.parametrize("test_aggregation", [FoldAggregation.BEST_FOLD, FoldAggregation.WEIGHTED_MEAN])
-def test_multiclass_named_probability_fold_aggregation_scores_and_replays(tmp_path, mechanism, test_aggregation, monkeypatch, historical_cv_score):
+def test_multiclass_named_probability_fold_aggregation_scores_and_replays(tmp_path, mechanism, test_aggregation, monkeypatch):
     """Score all class probabilities while downstream stacking reads only the legacy first class."""
     import nirs4all
     from nirs4all.pipeline.dagml.native_results import read_native_results
@@ -494,7 +480,6 @@ def test_multiclass_named_probability_fold_aggregation_scores_and_replays(tmp_pa
         {"model": MetaModel(LogisticRegression(max_iter=300), name="second", source_models=["first"],
                              use_proba=True, stacking_config=StackingConfig(test_aggregation=test_aggregation))},
     ]
-    assert np.isfinite(historical_cv_score)
 
     native = nirs4all.run(pipeline, dataset, engine="dag-ml", allow_fallback=False,
                          workspace_path=tmp_path / "native", save_artifacts=True,
@@ -551,7 +536,7 @@ def test_multiclass_named_probability_fold_aggregation_scores_and_replays(tmp_pa
 @pytest.mark.parametrize("mechanism", ["pyo3", "cli"])
 @pytest.mark.parametrize("level_count", [2, 3])
 @pytest.mark.parametrize("regression_probability_flag", [False, True])
-def test_named_metamodel_chain_uses_native_nested_oof_and_archive(tmp_path, mechanism, level_count, regression_probability_flag, monkeypatch, historical_cv_score):
+def test_named_metamodel_chain_uses_native_nested_oof_and_archive(tmp_path, mechanism, level_count, regression_probability_flag, monkeypatch):
     """Both DAG transports retain each legacy named source and nested OOF scope."""
     from sklearn.cross_decomposition import PLSRegression
     from sklearn.datasets import make_regression
@@ -581,7 +566,6 @@ def test_named_metamodel_chain_uses_native_nested_oof_and_archive(tmp_path, mech
     ]
     if level_count == 3:
         pipeline.append({"model": MetaModel(Ridge(alpha=2), source_models=["second"], name="third")})
-    assert np.isfinite(historical_cv_score)
 
     native = nirs4all.run(
         pipeline, (features, targets), engine="dag-ml", allow_fallback=False, refit=True,
