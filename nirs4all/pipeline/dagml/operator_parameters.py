@@ -11,15 +11,42 @@ from __future__ import annotations
 
 import math
 from dataclasses import is_dataclass
+from inspect import isfunction
 from typing import Any
 
 import numpy as np
 
 _COMPONENT = "__nirs4all_constructor_component_v1__"
+_NUMPY_TYPES = {
+    np.dtype(scalar).name: scalar for scalar in (
+        np.bool_, np.int8, np.int16, np.int32, np.int64, np.uint8, np.uint16, np.uint32, np.uint64,
+        np.float16, np.float32, np.float64, np.complex64, np.complex128,
+    )
+}
+
+
+def _feature_score(name: Any) -> Any:
+    """Resolve only public scoring functions exported by sklearn.feature_selection."""
+    from sklearn import feature_selection
+
+    if isinstance(name, str) and name in feature_selection.__all__:
+        score = getattr(feature_selection, name)
+        if isfunction(score):
+            return score
+    raise ValueError("Unknown scikit-learn feature selection score")
 
 
 def encode_constructor_value(value: Any) -> Any:
     """Encode nested estimators while preserving ordinary parameter mappings."""
+    if isinstance(value, type) and issubclass(value, np.generic):
+        # Width-dependent char codes (e.g. C long) vary across platforms.
+        name = np.dtype(value).name
+        if _NUMPY_TYPES.get(name) is not value:
+            raise ValueError(f"Unsupported NumPy constructor type {name}")
+        return {_COMPONENT: {"kind": "numpy_scalar_type", "value": name}}
+    if (isfunction(value) and (value.__module__ or "").startswith("sklearn.feature_selection.")
+            and _feature_score(value.__name__) is value):
+        return {_COMPONENT: {"kind": "sklearn_feature_score", "value": value.__name__}}
     if isinstance(value, np.ndarray):
         return encode_constructor_value(value.tolist())
     if isinstance(value, np.generic):
@@ -55,6 +82,13 @@ def decode_constructor_value(value: Any) -> Any:
                 if payload["value"] not in ("nan", "inf", "-inf"):
                     raise ValueError("Malformed non-finite constructor float")
                 return float(payload["value"])
+            if payload["kind"] == "numpy_scalar_type":
+                name = payload["value"]
+                if isinstance(name, str) and name in _NUMPY_TYPES:
+                    return _NUMPY_TYPES[name]
+                raise ValueError("Unknown NumPy numeric scalar type")
+            if payload["kind"] == "sklearn_feature_score":
+                return _feature_score(payload["value"])
             if payload["kind"] == "component":
                 from nirs4all.pipeline.config.component_serialization import deserialize_component
 

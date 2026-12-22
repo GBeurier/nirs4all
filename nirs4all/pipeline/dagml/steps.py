@@ -114,18 +114,17 @@ def _params_losslessly_serializable(operator: Any) -> bool:
                 pending.extend(value.values())
             elif isinstance(value, (list, tuple)):
                 pending.extend(value)
+            elif isinstance(value, type):
+                json.dumps(encode_constructor_value(value), allow_nan=False)
             elif hasattr(value, "tolist") and type(value).__module__.startswith("numpy"):
                 pending.append(value.tolist())
-            elif isinstance(value, type):
-                if not _is_fqn_importable(value):
-                    return False
             elif callable(getattr(value, "get_params", None)):
                 if not _is_fqn_importable(value):
                     return False
                 pending.extend(value.get_params(deep=False).values())
             else:
-                json.dumps(value)
-        json.dumps(encode_constructor_value(params))
+                json.dumps(encode_constructor_value(value), allow_nan=False)
+        json.dumps(encode_constructor_value(params), allow_nan=False)
     except (TypeError, ValueError, ImportError, AttributeError):
         return False
     return True

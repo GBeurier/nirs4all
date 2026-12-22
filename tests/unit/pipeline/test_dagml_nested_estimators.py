@@ -6,16 +6,46 @@ import numpy as np
 import pytest
 from sklearn.base import clone
 from sklearn.ensemble import StackingClassifier, StackingRegressor, VotingRegressor
+from sklearn.feature_selection import SelectFdr, f_classif, f_regression
 from sklearn.linear_model import LinearRegression, LogisticRegression, Ridge
 from sklearn.model_selection import KFold
 from sklearn.multioutput import MultiOutputRegressor
 from sklearn.pipeline import Pipeline
-from sklearn.preprocessing import StandardScaler
+from sklearn.preprocessing import OneHotEncoder, StandardScaler
 
 from nirs4all.pipeline.dagml.operator_parameters import decode_constructor_value, encode_constructor_value
 from nirs4all.pipeline.dagml.operator_routing import route_operator
 from nirs4all.pipeline.dagml_bridge import _json_safe_params, _qualname
 from tests._runner_guard import forbid_pipeline_runner
+
+
+@pytest.mark.parametrize("op, key", [
+    (SelectFdr(), "score_func"),
+    (SelectFdr(score_func=f_regression), "score_func"),
+    (OneHotEncoder(), "dtype"),
+    (OneHotEncoder(dtype=np.float32), "dtype"),
+])
+def test_transform_parameters_preserve_public_score_and_numeric_type_identity(op, key):
+    params = json.loads(json.dumps(_json_safe_params(op), allow_nan=False))
+    restored = route_operator("transform", _qualname(op), params)
+    assert getattr(restored, key) is getattr(op, key)
+
+
+@pytest.mark.parametrize("reference, invalid", [(f_classif, "builtins.eval"), (np.float64, "O"), (np.float32, "float256")])
+def test_constructor_rejects_references_outside_declared_roles(reference, invalid):
+    encoded = encode_constructor_value(reference)
+    payload, = encoded.values()
+    payload["value"] = invalid
+    with pytest.raises(ValueError, match="Unknown"):
+        decode_constructor_value(encoded)
+
+
+@pytest.mark.parametrize("scalar", [np.int64, np.float32, np.bool_])
+def test_constructor_scalar_uses_platform_independent_width(scalar):
+    encoded = encode_constructor_value(scalar)
+    payload, = encoded.values()
+    assert payload["value"] == np.dtype(scalar).name
+    assert decode_constructor_value(encoded) is scalar
 
 
 @pytest.mark.parametrize("model", [
