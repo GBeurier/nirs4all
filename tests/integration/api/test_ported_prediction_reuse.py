@@ -133,9 +133,8 @@ def test_unsupported_retraining_is_refused_before_any_fit(options: dict[str, Any
         nirs4all.retrain(trained["archive"], (cohort["later_x"], cohort["later_y"]), engine="dag-ml", verbose=0, **options)
 
 
-def test_only_the_refit_of_a_model_can_be_replayed(cohort: dict[str, np.ndarray], tmp_path: Path) -> None:
-    """Every sequential model replays its own REFIT. Published 1.10.0 accepted a fold row but
-    answered with the REFIT model, so its predictions did not match the row. A fold row is now refused."""
+def test_every_row_of_a_model_replays_its_refit(cohort: dict[str, np.ndarray], tmp_path: Path) -> None:
+    """Fold models are not stored: the final model of the same configuration answers for a fold row, with a warning."""
     folds = RepeatedKFold(n_splits=2, n_repeats=1, random_state=42)
     steps: list[Any] = [MinMaxScaler(), SCALED_TARGET, folds, *({"model": PLSRegression(count), "name": f"PLS_{count}"} for count in (5, 8))]
     with nirs4all.run(steps, (cohort["x"], cohort["y"], {"train": TRAIN}), engine="dag-ml", workspace_path=tmp_path, save_charts=False, verbose=0) as result:
@@ -151,5 +150,5 @@ def test_only_the_refit_of_a_model_can_be_replayed(cohort: dict[str, np.ndarray]
         _same(replay(final[f"PLS_{count}"]), model.fit(cohort["x"][:TRAIN], cohort["y"][:TRAIN]).predict(cohort["unseen"]))
     for row in rows:
         if str(row["fold_id"]) in ("0", "1"):
-            with pytest.raises(ValueError, match="no retained workspace REFIT"):
-                replay(row)
+            with pytest.warns(UserWarning, match="comes from cross-validation"):
+                _same(replay(row), np.ravel(replay(final[row["model_name"]]).y_pred))

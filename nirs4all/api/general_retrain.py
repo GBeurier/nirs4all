@@ -28,11 +28,11 @@ def captured_training_spec(
     from nirs4all.pipeline.dagml.host_workspace import chain_locator, open_host_refit, workspace_selection
 
     locator = chain_locator(source) and bool(source.get("workspace_path"))
-    if trust_host_state and not locator and not workspace_selection(source, retrain=True):
+    if trust_host_state and not locator and not workspace_selection(source):
         raise ValueError("trust_host_state requires a Python workspace selection")
     if isinstance(source, dict):
         workspace, chain_id = source.get("workspace_path"), source.get("chain_id")
-        if locator or workspace_selection(source, retrain=True):
+        if locator or workspace_selection(source):
             if not isinstance(workspace, (str, Path)) or not isinstance(chain_id, str) or not chain_id:
                 raise ValueError("Selected prediction has no retained workspace REFIT")
             with open_host_refit(Path(workspace), chain_id, selection=None if locator else source, trust_host_state=trust_host_state, retrain=True) as loaded:

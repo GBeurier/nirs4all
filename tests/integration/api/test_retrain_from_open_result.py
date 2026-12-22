@@ -60,8 +60,12 @@ def test_every_row_of_the_winner_names_its_recipe(tmp_path: Path) -> None:
             assert _retrained_rmse(tmp_path, row) == pytest.approx(expected, abs=1e-5)
         with pytest.raises(ValueError, match="no retained workspace REFIT"):
             _retrained_rmse(tmp_path, loser)
+        # Fold models are not stored: the final model of the configuration answers.
+        final = Ridge(alpha=1.0).fit(X[OLD], Y[OLD]).predict(X[NEW])
+        with pytest.warns(UserWarning, match="comes from cross-validation"):
+            np.testing.assert_allclose(np.ravel(nirs4all.predict(winner, X[NEW]).y_pred), final, atol=1e-5)
         with pytest.raises(ValueError, match="no retained workspace REFIT"):
-            nirs4all.predict(winner, X[NEW])
+            nirs4all.predict(loser, X[NEW])
 
 
 def test_a_result_that_is_gone_still_gives_its_model(tmp_path: Path) -> None:

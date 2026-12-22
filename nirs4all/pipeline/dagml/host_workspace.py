@@ -1182,10 +1182,10 @@ def _attach_receipt(
             row["result_metadata"]["dagml_projection"]["output_binding_id"] = chain["output_binding_id"]
 
 
-def _is_retained_projection(entry: dict[str, Any], projection: dict[str, Any], output: str | None, *, retrain: bool = False) -> bool:
+def _is_retained_projection(entry: dict[str, Any], projection: dict[str, Any], output: str | None) -> bool:
     refit = entry.get("host_refit")
-    # A CV row of the winner names the recipe of the REFIT, which is all that a retrain needs.
-    if not refit or projection.get("role") not in (("refit", "crossval") if retrain else ("refit",)) or projection.get("output_binding_id") != output:
+    # A CV row of the winner names the configuration of the REFIT.
+    if not refit or projection.get("role") not in ("refit", "crossval") or projection.get("output_binding_id") != output:
         return False
     sources = projection.get("score_provenance") or {}
     if output is not None:
@@ -1193,14 +1193,14 @@ def _is_retained_projection(entry: dict[str, Any], projection: dict[str, Any], o
     return projection.get("variant_id") == refit.get("variant_id", entry["winner_variant_id"]) and any(
         link.get("producer_node") == refit["requirement"]["node"]
         and (output is None or link.get("producer_port") == refit["producer_port"])
-        for link in (sources.get(partition) or {} for partition in (("train", "test", "val") if retrain else ("train", "test")))
+        for link in (sources.get(partition) or {} for partition in ("train", "test", "val"))
     )
 
 
-def workspace_selection(source: Any, *, retrain: bool = False) -> bool:
+def workspace_selection(source: Any) -> bool:
     """Identify a Core-backed SDK selection without granting permission to load it.
 
-    A prediction needs the final row. A ``retrain`` also accepts a CV row of the winner.
+    Any row of a configuration names its final model. Fold models are not stored.
     """
     if not isinstance(source, dict):
         return False
@@ -1209,8 +1209,7 @@ def workspace_selection(source: Any, *, retrain: bool = False) -> bool:
         return False
     locator = metadata["workspace_run"]
     named = (metadata.get("dagml_projection") or {}).get("output_binding_id")
-    if (not isinstance(locator, dict) or not retrain and source.get("fold_id") != "final"
-            or not source.get("chain_id") or (not named and source["chain_id"] != locator.get("run_id"))):
+    if not isinstance(locator, dict) or not source.get("chain_id") or (not named and source["chain_id"] != locator.get("run_id")):
         raise ValueError("Selected prediction has no retained workspace REFIT")
     return True
 
@@ -1299,8 +1298,8 @@ def verified_host_refit(
         locator = {"workspace_id": receipt["workspace_id"], "run_id": run_id, "sha256": entry["sha256"]}
         if selection is not None:
             metadata = selection["result_metadata"]
-            if (metadata["workspace_run"] != locator or not retrain and selection.get("fold_id") != "final" or selection.get("chain_id") != chain_id
-                    or (named and not binding) or not _is_retained_projection(entry, metadata.get("dagml_projection") or {}, output, retrain=retrain)):
+            if (metadata["workspace_run"] != locator or selection.get("chain_id") != chain_id
+                    or (named and not binding) or not _is_retained_projection(entry, metadata.get("dagml_projection") or {}, output)):
                 raise ValueError("Selected prediction does not identify this retained workspace REFIT and experiment digest")
         experiment = open_experiment(root)
         if experiment.view["manifest"]["host_refit"] != refit:
@@ -1355,6 +1354,12 @@ def open_host_refit(
             raise ValueError("The stored model is not the one that this process wrote. Pass trust_host_state=True if you trust it")
         if experiment.output_binding_id is not None and not for_prediction:
             raise ValueError("A named workspace output supports prediction only")
+        if selection is not None and not retrain and str(selection.get("fold_id")).removesuffix("_agg") != "final":
+            warnings.warn(
+                f"The selected row comes from cross-validation (fold_id={selection.get('fold_id')!r}). "
+                "Fold models are not stored, so the final model of the same configuration answers.",
+                UserWarning, stacklevel=5,
+            )
         loaded = _read_general_archive(archive, expected_archive_fingerprint=fingerprint, live_model=live.model if live else None)
         loaded["workspace_source"] = experiment
         loaded["model_name"] = selection["model_name"] if selection is not None else _chain_model_name(path, run_id)
