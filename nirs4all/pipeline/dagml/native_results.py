@@ -524,7 +524,7 @@ def _workspace_rows(
         if len(result._dagml_refit_artifacts) == 1:
             (capture,) = result._dagml_refit_artifacts
             if capture["artifact_id"] == _artifact_id(producer, winner):
-                mixed = capture.get("mixed_producers")
+                mixed = capture.get("mixed_trained")
         for report in reports.values():
             if report["producer_node"] != producer:
                 if len(result._dagml_refit_artifacts) == 1:

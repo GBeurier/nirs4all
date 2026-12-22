@@ -350,7 +350,6 @@ def test_refused_merge_forms_match_recomputed_columns(name, cohort, tmp_path, mo
     _check_merge(REFUSED[name], cohort, tmp_path, monkeypatch)
 
 
-@pytest.mark.xfail(raises=RuntimeError, strict=True, reason="workspace publication rejects the unselected branch models after training; published 1.10.0 saves and replays this run")
 def test_mixed_merge_selecting_a_branch_model_can_be_saved(cohort, tmp_path, monkeypatch) -> None:
     _check_merge(MIXED_CANDIDATES["best"], cohort, tmp_path, monkeypatch)
 

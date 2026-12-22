@@ -37,7 +37,9 @@ def _mixed_refit(outcome: dict[str, Any], branches: list[dict[str, Any]], target
                 members[step["id"]] = _DagmlNativeStackingModel([members[src] for src in step["sources"]], members[step["id"]])
     final = artifacts[target]
     stack = _DagmlNativeStackingModel([members[node] for node in order], members[target])
-    return [{**final, "estimator": stack, "y_transform": None, "mixed_producers": order}]
+    # The scores of an unselected branch model belong to the same training as those of the selected ones.
+    trained = [step["id"] for branch in branches for step in branch["steps"] if step["kind"] in {"model", "merge_model"}]
+    return [{**final, "estimator": stack, "y_transform": None, "mixed_producers": order, "mixed_trained": trained}]
 
 
 def run_mixed_merge(
