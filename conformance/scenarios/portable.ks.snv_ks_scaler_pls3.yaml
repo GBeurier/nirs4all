@@ -7,11 +7,9 @@ origin:
   ref: nirs4all-core/tests/parity/workflows/kennard_stone.py::run_split_between (snv_ks_scaler_pls3)
   adaptation: >-
     Declared IDs: the IO record is the scenario dataset (R reads it through
-    nirs4all_dataset); data_dense is the same rows in the dense portable form for
-    hosts whose portable API takes only dense input (Octave).
+    nirs4all_dataset).
 route: portable
 data: data/snv_ks_scaler_pls3.record.json
-data_dense: data/snv_ks_scaler_pls3.dense.json
 operations: [fit]
 recipe:
   pipeline:

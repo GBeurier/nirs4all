@@ -228,7 +228,6 @@ def kennard_stone_40(root: Path, core: Path) -> None:
         y64 = labels.astype(np.float64)
         predicted = fit_predict(pls(3, False), features, y64, train, valid)
         write_data(root / f"data/{name}.record.json", record(x, labels, ids))
-        write_data(root / f"data/{name}.dense.json", dense(x, labels, ids))
         prov = provenance(
             "owner-composition",
             "nirs4all-core/tests/parity/workflows/kennard_stone.py::run_split_between",
@@ -263,7 +262,6 @@ def spxy(root: Path, core: Path) -> None:
 
     x, y, ids = permuted_calibration(core)
     write_data(root / "data/spxy_permuted.record.json", record(x, y, ids, reverse_source=True))
-    write_data(root / "data/spxy_permuted.dense.json", dense(x, y, ids))
     x64, y64 = x.astype(np.float64), y.astype(np.float64)
     for snv_first, scaler_first, name, frozen in (
         (False, False, "spxy_scaler_pls3", "553c9526e2edd43590fd2b004af0680a5df452038a1a6c852be4def389d7e88d"),
@@ -506,8 +504,12 @@ def tuning(root: Path, core: Path) -> None:
     heldout = copy.deepcopy(record)
     heldout["dataset"]["partitions"]["values"][-1] = "test"
     write_data(root / "data/workflow_dense_12x7.heldout.json", heldout)
-    data = record["dataset"]
-    ids = data["sample_ids"]
+    # The same rows under other names: sorting them gives other folds.
+    renamed = copy.deepcopy(record)
+    data = renamed["dataset"]
+    ids = [f"s{(5 * i + 7) % 12}" for i in range(12)]
+    renamed["origin_ids"] = data["sample_ids"] = data["sources"][0]["sample_ids"] = ids
+    write_data(root / "data/workflow_dense_12x7.renamed.json", renamed)
     raw = np.asarray(data["sources"][0]["array"]["values"], dtype=float)
     y = np.asarray(data["y"]["values"], dtype=float).ravel()
     probe = raw[[7, 2]].copy()
@@ -525,7 +527,7 @@ def tuning(root: Path, core: Path) -> None:
     # The proposal sequence is pinned by the native sampler at seed 91 (frozen in the driver).
     proposals = ((3, False), (3, False), (3, True), (2, True))
     frozen = (0.9486783985607619, 0.9486783985607619, 0.9494844150840375, 0.9198371463771471)
-    order = np.argsort(ids)  # unshuffled 2-fold over sorted IDs
+    order = np.arange(len(ids))  # two folds, dealt in dataset order
     out = {}
     for kind in ("n4m", "sklearn"):
         x = features(raw, kind)

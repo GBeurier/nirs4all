@@ -26,4 +26,6 @@ expect:
   outcome: run
   anchor: anchors/portable.registry.pca_svd_views.json
   variants: {param: n_components, atol: 1.0e-09}
-  cross_host: {fields: [], numeric_atol: 0.0}
+  # The browser build of Methods is another compilation of the same code. Its iterative
+  # decompositions differ from the native library in the last bits (5e-15 observed).
+  cross_host: {fields: [], numeric_atol: 1.0e-12}

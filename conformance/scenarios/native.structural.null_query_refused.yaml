@@ -20,4 +20,4 @@ expect:
     refused:
       default: "invalid type: null, expected f64"
       r: "X must be a non-empty finite numeric matrix"
-      octave: "Expected finite real numbers"
+      octave: "Finite numeric matrix required"

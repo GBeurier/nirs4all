@@ -116,18 +116,14 @@ impl Partition {
 }
 
 /// The partition a scenario expects. Folds come from the data (`declared`),
-/// from the default rule of the route (`interleaved` in dataset row order,
-/// `sorted_interleaved` in sample ID order), or from the anchor
+/// from the default rule (`interleaved`, in dataset row order), or from the anchor
 /// when a splitter chooses them (`anchor`).
 fn expected_partition(data: &Value, spec: &Value, anchor: &Value) -> Partition {
     let mut part = partition(data);
     match spec["folds"].as_str() {
-        Some(rule @ ("sorted_interleaved" | "interleaved")) => {
+        Some("interleaved") => {
             let mut rows: Vec<String> = strings(&data["dataset"]["sample_ids"]);
             rows.retain(|id| part.train.contains(id));
-            if rule == "sorted_interleaved" {
-                rows.sort();
-            }
             generated_folds(&mut part, &rows, spec["count"].as_u64().unwrap_or(2) as usize)
         }
         Some("anchor") => {
@@ -1212,10 +1208,8 @@ fn plan(scenario_path: &Path) -> Value {
         "recipe": scenario["recipe"],
         "data": absolute("data"),
         "query": absolute("query"),
-        // Optional inputs: the dense form of a record dataset for hosts whose
-        // portable API takes only dense input, operands, retraining data and an
-        // unchanged recipe file (JSON or YAML) passed by path.
-        "data_dense": absolute("data_dense"),
+        // Optional inputs: operands, retraining data and an unchanged recipe file
+        // (JSON or YAML) passed by path.
         "operands": absolute("operands"),
         // A DAG-ML FoldSet given by the user.
         "folds": absolute("folds"),

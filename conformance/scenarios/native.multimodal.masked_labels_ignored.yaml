@@ -27,7 +27,7 @@ expect:
   selection: {metric: rmse, objective: minimize, scope: oof, atol: 1.0e-10}
   oof: {atol: 1.0e-10}
   scores: {kind: regression, atol: 1.0e-12}
-  fit_scope: {folds: sorted_interleaved, count: 2, groups: origin}
+  fit_scope: {folds: interleaved, count: 2, groups: origin}
   fit_rows: {appended: 0}
   replay: {atol: 1.0e-10}
   cross_host:
