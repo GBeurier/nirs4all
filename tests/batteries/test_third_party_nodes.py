@@ -91,11 +91,11 @@ def _reference(node: Any, role: str, data: battery.Fixture, folds: list[tuple[np
 
     def predict(fit: np.ndarray, query: np.ndarray) -> np.ndarray:
         if role == "splitter":
-            return _downstream(data).fit(x[fit], data.y[fit]).predict(x[query])
+            return getattr(_downstream(data).fit(x[fit], data.y[fit]), output)(x[query])
         fitted = clone(node)
         if role == "transform":
             # As sklearn.pipeline.Pipeline: fit_transform on the training rows.
-            return _downstream(data).fit(_dense(fitted.fit_transform(x[fit], data.y[fit])), data.y[fit]).predict(_dense(fitted.transform(x[query])))
+            return getattr(_downstream(data).fit(_dense(fitted.fit_transform(x[fit], data.y[fit])), data.y[fit]), output)(_dense(fitted.transform(x[query])))
         return getattr(fitted.fit(x[fit], data.y[fit]), output)(x[query])
 
     return battery.Outcome(
@@ -132,6 +132,8 @@ def _check(node: Any, role: str, data: battery.Fixture, declared: dict[str, Any]
         # Some meta-estimators know this only once fitted.
         fitted = _quietly(lambda: clone(node).fit(data.x[data.train].astype(np.float32), data.y[data.train]))
         outputs += ["predict_proba"] if hasattr(fitted, "predict_proba") else []
+    elif "labels" in data.raw:
+        outputs.append("predict_proba")  # of the downstream LogisticRegression
     reference = {output: _quietly(lambda output=output: _reference(node, role, data, folds, output)) for output in outputs}
     with _quietly(lambda: battery.run(steps, stored)) as result:
         observed = {output: battery.pipeline_outcome(result, data, output) for output in outputs}

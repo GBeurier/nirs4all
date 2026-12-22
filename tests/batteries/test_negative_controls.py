@@ -107,6 +107,6 @@ def test_an_archive_with_another_state_is_detected(tmp_path: Path, replay: batte
     for name, source in (("same", data), ("other", other)):
         with battery.run(battery.pipeline(case, source), battery.dataset(case, source)) as result:
             archive = Path(result.export(tmp_path / f"{name}.n4a"))
-        replayed[name] = battery.by_id(data, data.test, replay.predict(archive, data.x[data.test]))
+        replayed[name] = battery.by_id(data, data.test, replay.predict(archive, data.x[data.test])["predict"])
     assert battery.differences(replayed["same"], expected) == []
     assert len(battery.differences(replayed["other"], expected)) == len(data.test)

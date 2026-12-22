@@ -19,7 +19,10 @@ def main() -> None:
         try:
             with np.load(request["inputs"]) as inputs:
                 x = inputs["x"]
-            result = nirs4all.predict(request["archive"], x)
+            # A replay evaluates its rows in the order of their IDs, and the order moves the last float32 digits:
+            # by 1e-7 for most models, by 7e-4 for Nystroem, whose kernel is singular in float32 on the fixture.
+            # Scikit-learn alone gives the same gaps. These IDs keep the row order of the run, so equality is exact.
+            result = nirs4all.predict(request["archive"], {"X": x, "sample_ids": [f"row{k:06d}" for k in range(len(x))]})
             arrays = {"predict": np.asarray(result.y_pred)}
             if result.y_proba is not None:
                 arrays |= {"predict_proba": result.y_proba, "classes": np.asarray(result.class_names)}
