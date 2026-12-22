@@ -354,6 +354,7 @@
   },
   "parser": {
     "reserved_keywords": [
+      "allow_training_rows_in_artifact",
       "fill_value",
       "finetune_params",
       "fit_inputs",
