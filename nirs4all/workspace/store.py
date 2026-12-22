@@ -154,6 +154,7 @@ class WorkspaceStore:
         for end in self._project.records(_END):
             groups[end["record_id"]].update(json.loads(end["payload_json"]))
         for group in groups.values():
+            group["project_id"] = group["config"].get("project_id")
             group["created_at"] = datetime.fromisoformat(group["created_at"])
             if group["completed_at"] is not None:
                 group["completed_at"] = datetime.fromisoformat(group["completed_at"])
@@ -206,7 +207,12 @@ class WorkspaceStore:
     def get_run(self, run_id: str) -> dict[str, Any] | None:
         """Return the authored recipe and dataset context without opening the model."""
         pair = self._runs().get(run_id)
-        return deepcopy(self._run(*pair)) if pair else self._groups().get(run_id)
+        if pair is None:
+            return self._groups().get(run_id)
+        run = self._run(*pair)
+        if run["project_id"] is None and run["parent_run_id"]:
+            run["project_id"] = self._groups()[run["parent_run_id"]]["project_id"]
+        return deepcopy(run)
 
     def run_detail(self, run_id: str) -> dict[str, Any] | None:
         """Return one run with its pipelines, in the order of the stored recipe."""

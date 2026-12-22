@@ -15,7 +15,10 @@ def test_existing_parent_run_retains_external_lifecycle(tmp_path):
     from nirs4all.pipeline.storage.workspace_store import WorkspaceStore
 
     with WorkspaceStore(tmp_path) as store:
-        parent = store.begin_run(name="Studio multi-pipeline", config={}, datasets=[])
+        parent = store.begin_run(name="Studio multi-pipeline", config={"project_id": "project-A"}, datasets=[])
+        assert store.get_run(parent)["project_id"] == "project-A"
+        assert store.list_runs(project_id="project-A")["run_id"].to_list() == [parent]
+        assert store.list_runs(project_id="project-B").is_empty()
     running = studio_run_detail_http_inputs_v1(tmp_path, parent)
     assert running["run_detail"]["status"] == "running"
     started = datetime.fromisoformat(running["run_detail"]["created_at"])
@@ -50,6 +53,10 @@ def test_existing_parent_run_retains_external_lifecycle(tmp_path):
     assert [row["pipeline_id"] for row in completed["pipeline_runtime"]] == [row["pipeline_id"] for row in completed["run_detail"]["pipelines"]]
     assert {row["native_result_refs"][0]["run_id"] for row in completed["pipeline_runtime"]} == set(children)
     assert completed["runtime_column_provenance"]["native_result_refs"] == "core"
+    with WorkspaceStore.open_readonly(tmp_path) as store:
+        assert store.list_runs(project_id="project-A")["run_id"].to_list() == [parent]
+        assert store.list_runs(project_id="project-B").is_empty()
+        assert all(store.get_run(key)["project_id"] == "project-A" for key in children)
 
 
 def test_bad_parent_is_rejected_before_operator_fit(tmp_path, monkeypatch):
