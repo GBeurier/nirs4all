@@ -267,6 +267,7 @@ tests/integration/api/test_workspace_retained_sweeps.py
 tests/integration/api/test_workspace_selected_producer.py
 tests/integration/api/test_workspace_source_fusion.py
 tests/integration/api/test_workspace_split_placement.py
+tests/integration/api/test_workspace_stacking_refit_scope.py
 tests/integration/api/test_workspace_storage_cutover.py
 tests/integration/api/test_workspace_target_validity.py
 tests/integration/api/test_workspace_unit_targets.py
@@ -570,6 +571,7 @@ tests/integration/pipeline/test_merge_strategies.py::TestSourceMergeUnifiedSynta
 tests/integration/pipeline/test_methods_grouped_splitters.py::test_methods_splitter_preserves_compound_groups[binned_strat_group_kfold-dag-ml]
 tests/integration/pipeline/test_methods_grouped_splitters.py::test_methods_splitter_preserves_compound_groups[spxy_g_fold-dag-ml]
 tests/integration/pipeline/test_mixed_augmentation_scope.py
+tests/integration/pipeline/test_native_merge_branches.py
 tests/integration/storage/test_fitted_class_votes.py
 tests/integration/storage/test_fitted_transform_replay.py
 tests/integration/storage/test_native_class_votes.py

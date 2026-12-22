@@ -97,6 +97,7 @@ def project_named_stacking(
     from .native_results import _producer_node_from_artifact_id
     from .result import _scores_to_run_result
     from .run_backend import _attach_export_spec
+    from .run_paths import _branch_step_ids
     from .steps import _model_name, _split_pipeline
 
     captures = outcome["refit_artifacts"]
@@ -118,12 +119,24 @@ def project_named_stacking(
     }
     views: list[tuple[str, str, int | None, str | None, list[Any]]] = []
     for index, branch in enumerate(branches):
-        # Graph order is lexical (branch:10 precedes branch:2), whereas names
-        # and branch bodies retain the user's insertion order.
-        producers = [producer for producer in base_model_ids if producer.startswith(f"branch:{index}.node:")]
-        if len(producers) != 1:
+        # Graph order is lexical (branch:10 precedes branch:2, node:10 precedes
+        # node:2), whereas names and branch bodies retain the user's insertion
+        # order. `_canonical_branch` numbers the body without split/None steps,
+        # so each producer id names exactly one authored step.
+        authored = _branch_step_ids(branch, index)
+        producers = [position for position, (node, _) in enumerate(authored) if node in base_model_ids]
+        declared = {producer for producer in base_model_ids if producer.startswith(f"branch:{index}.node:")}
+        if not producers or {authored[position][0] for position in producers} != declared:
+            raise ValueError(f"Named stacking branch {index} must identify its authored model producers")
+        if branch_meta_step is not None and len(producers) != 1:
+            # Only one base per branch is executable below a branch-local MetaModel.
             raise ValueError(f"Named stacking branch {index} must identify exactly one model producer")
-        views.append((producers[0], _model_name(branch), index, branch_names[index], [splitter, *branch]))
+        for position in producers:
+            node, model_step = authored[position]
+            # Sibling models never transform this model's input; its own
+            # export retains only the authored steps that precede it.
+            prefix = [step for other, step in authored[:position] if other not in base_model_ids]
+            views.append((node, _model_name([model_step]), index, branch_names[index], [splitter, *prefix, model_step]))
         if branch_meta_step is not None:
             views.append((f"branch:{index}.meta", _model_name([branch_meta_step]), index, branch_names[index],
                           [splitter, *branch, branch_meta_step]))

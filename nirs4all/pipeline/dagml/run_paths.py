@@ -2348,6 +2348,12 @@ def _canonical_branch_step(step: Any, node_id: str) -> dict[str, Any]:
     return {"kind": "transform", "id": node_id, "operator": {"class": compat["class"]}, "params": compat.get("params", {})}
 
 
+def _branch_step_ids(branch_body: list[Any], branch_index: int) -> list[tuple[str, Any]]:
+    """Keep authored steps paired with their lowered IDs through export."""
+    steps = _supported_body_steps([step for step in branch_body if not _is_split_step(step)])
+    return [(f"branch:{branch_index}.node:{index}", step) for index, step in enumerate(steps)]
+
+
 def _canonical_branch(branch_body: list[Any], branch_index: int) -> dict[str, Any]:
     """Lower one duplication sub-pipeline (a list of steps) to a canonical branch with unique node ids.
 
@@ -2355,10 +2361,9 @@ def _canonical_branch(branch_body: list[Any], branch_index: int) -> dict[str, An
     non-routable ops in the body raise a catchable :class:`DagMlUnsupported` — same coverage guarantee
     the top-level path gives, applied here so duplication / by_source / stacking branch bodies are safe.
     """
-    steps = _supported_body_steps([step for step in branch_body if not _is_split_step(step)])
     return {
         "id": f"branch_{branch_index}",
-        "steps": [_canonical_branch_step(step, f"branch:{branch_index}.node:{node_index}") for node_index, step in enumerate(steps)],
+        "steps": [_canonical_branch_step(step, node) for node, step in _branch_step_ids(branch_body, branch_index)],
     }
 
 
