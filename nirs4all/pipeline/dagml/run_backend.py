@@ -1160,7 +1160,7 @@ def _dispatch_run(
         for resolved_steps in _expand_operator_generators(configurations or list(pipeline)):
             independent = _detect_by_source_auto_models(resolved_steps, spectro.features_sources()) is not None
             if refit_top_k > 1 and not independent:
-                raise ValueError("A native workspace host experiment requires one local REFIT or named independent outputs")
+                providers.add("sdk-ranked-refits")
             # The terminal source merge declares separate named outputs. Each
             # branch model and preprocessing still needs runtime measurement.
             providers.update(check_host_pipeline(resolved_steps[:-1] if independent else resolved_steps, n_sources=spectro.features_sources()))

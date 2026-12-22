@@ -496,8 +496,8 @@ class WorkspaceStore:
                     "shared_artifacts": {}, "best_params": deepcopy(chain.get("best_params"))}
         return None
 
-    def _validate_chain_export(self, chain_id: str) -> str:
-        """Return the retained host artifact digest for this exact chain."""
+    def _validate_chain_export(self, chain_id: str) -> None:
+        """Check that the chain has its own retained host archive."""
         chain = self.get_chain(chain_id)
         if chain is None:
             raise KeyError(f"Chain not found: {chain_id}")
@@ -505,8 +505,7 @@ class WorkspaceStore:
         if digest is None:
             raise ValueError(f"Chain has no retained Python host REFIT: {chain_id}")
         if chain.get("output_binding_id") is not None:
-            raise ValueError("A named output shares its fitted archive. Export the independent output set from the run.")
-        return str(digest)
+            raise ValueError("A named output shares its fitted archive. Export the complete output set from the run.")
 
     def export_chain(
         self,
@@ -522,26 +521,35 @@ class WorkspaceStore:
         This operation does not load fitted state or check its executability in
         the current installation. The existing replay closure stays intact.
         """
-        from tempfile import TemporaryDirectory
-
-        from nirs4all_core import native_workspace
-
-        from nirs4all.pipeline.dagml.general_archive import copy_general_archive
-
         if format == "n4a.py":
             raise NotImplementedError("Retained Python host REFITs export as n4a archives")
         if format != "n4a":
             raise ValueError(f"Unsupported bundle format: {format}")
         if relation_replay_manifest is not None:
             raise NotImplementedError("Retained Python host REFIT exports preserve their original replay closure")
-        digest = self._validate_chain_export(chain_id)
-        entry, _ = self._runs()[chain_id]
+        self._validate_chain_export(chain_id)
+        return self.export_run_archive(chain_id, output_path, expected_experiment_sha256=expected_experiment_sha256)
+
+    def export_run_archive(
+        self, run_id: str, output_path: str | Path, *, expected_experiment_sha256: str | None = None,
+    ) -> Path:
+        """Copy the whole pinned host archive, keeping named REFIT bindings intact."""
+        from tempfile import TemporaryDirectory
+
+        from nirs4all_core import native_workspace
+
+        from nirs4all.pipeline.dagml.general_archive import copy_general_archive
+
+        entry, _ = self._runs()[run_id]
+        digest = (entry.get("host_refit") or {}).get("sha256")
+        if digest is None:
+            raise ValueError(f"Run has no retained Python host REFIT: {run_id}")
         if expected_experiment_sha256 is not None and entry["sha256"] != expected_experiment_sha256:
             raise ValueError("The retained experiment differs from the selected result")
         with TemporaryDirectory(prefix="n4a-chain-export-") as directory:
             experiment = Path(directory) / "experiment"
             native_workspace(
-                self.workspace_path, "export_run", read_only=True, run_id=chain_id,
+                self.workspace_path, "export_run", read_only=True, run_id=run_id,
                 expected_workspace_id=self._workspace_id, expected_revision=self._project.revision,
                 experiment_sha256=entry["sha256"], destination=str(experiment),
             )

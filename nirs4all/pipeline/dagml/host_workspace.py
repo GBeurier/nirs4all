@@ -580,6 +580,11 @@ def installation(providers: Iterable[str] = ()) -> dict[str, Any]:
         "host-archive": general_archive.__file__, "host-workspace": __file__, "bundle-loader": loader.__file__,
     }
     extensions = set(providers)
+    if "sdk-ranked-refits" in extensions:
+        from . import ranked_refit
+
+        files["sdk-ranked-refits"] = ranked_refit.__file__
+        extensions.remove("sdk-ranked-refits")
     if "sdk-multimodal" in extensions:
         from nirs4all.operators.models import multimodal
 
@@ -695,7 +700,7 @@ def _composite_replay(manifest: dict[str, Any]) -> dict[str, Any] | None:
     return replay
 
 
-def _named_outputs(path: Path, run_id: str, winner: str, lock: str) -> list[dict[str, Any]]:
+def _named_outputs(path: Path, run_id: str, winner: str, lock: str, *, ranked: bool = False) -> list[dict[str, Any]]:
     """Derive every retained output from the original native captures before hydration."""
     from nirs4all import __version__
 
@@ -706,6 +711,17 @@ def _named_outputs(path: Path, run_id: str, winner: str, lock: str) -> list[dict
     with open_n4a_source(path) as source:
         archive = source.require_host()
         manifest = archive.bundle_manifest or {}
+        if ranked:
+            from .ranked_refit import ranked_outputs
+
+            if manifest.get("dagml_run_id") != run_id or manifest.get("dagml_selected_variant_id") != winner:
+                raise ValueError("Python REFIT archive does not identify this ranked selection")
+            return [{
+                "output_binding_id": item["output_binding_id"], "artifact_id": item["artifact_id"],
+                "variant_id": item["variant_id"], "producer_port": item["producer_port"],
+                "controller_id": item["controller_id"], "controller_version": item["controller_version"],
+                "requirement": {"node": item["producer_node"], "runtime": "python", "lock_sha256": lock},
+            } for item in ranked_outputs(manifest)]
         topology = manifest.get("dagml_independent_output_topology") or {}
         if (manifest.get("source_type") != "dagml_native" or manifest.get("dagml_run_id") != run_id
                 or manifest.get("dagml_native_export_shape") != "independent_by_source_multi"
@@ -741,10 +757,10 @@ def _named_outputs(path: Path, run_id: str, winner: str, lock: str) -> list[dict
             raise ValueError("Independent source capture does not identify this selection")
         sidecars = {item["artifact_id"]: item for item in capture["sidecars"]}
         for item in topology["ranked_outputs"]:
-            ranked = capture["captures"][item["rank"] - 1]
-            binding, = [b for b in ranked["package"]["output_bindings"] if b["binding_id"] == item["output_id"]]
+            member = capture["captures"][item["rank"] - 1]
+            binding, = [b for b in member["package"]["output_bindings"] if b["binding_id"] == item["output_id"]]
             artifact = item["artifact_id"]
-            bind(ranked["package"], item, ranked["outcome"]["selected_variant_id"], binding, artifact, sidecars[artifact]["controller_id"])
+            bind(member["package"], item, member["outcome"]["selected_variant_id"], binding, artifact, sidecars[artifact]["controller_id"])
     return outputs
 
 
@@ -894,19 +910,25 @@ def publish(path: Path, measured: dict[str, Any], result: RunResult, header: dic
         with tempfile.TemporaryDirectory(prefix="n4a-host-refit-") as directory:
             root = Path(directory)
             retained: list[Any] = []
+            from .ranked_refit import CODEC as ranked_codec
+
+            ranked = len(result._dagml_ranked_variants) > 1
             named = bool(result._dagml_source_training_captures) or result._dagml_initial_full_refit_package is not None
             archive = result._dagml_native_export_bundle(root / "model.n4a", "n4a", independent_outputs=named, retain=retained.append)
             if archive is None or len(retained) != 1:
                 raise ValueError("Workspace publication requires a replayable terminal REFIT")
             with archive.open("rb") as stream:
                 digest = hashlib.file_digest(stream, "sha256").hexdigest()
-            descriptor: dict[str, Any] = {"codec": _CODEC, "sha256": digest}
+            descriptor: dict[str, Any] = {"codec": ranked_codec if ranked else _CODEC, "sha256": digest}
             lock = measured["result"]["lock_sha256"]
             replay = None
-            if named:
+            if named or ranked:
                 if result._dagml_results_dir is None or result._dagml_selected_variant_id is None:
-                    raise ValueError("Missing selected independent source experiment")
-                descriptor["outputs"] = _named_outputs(archive, result._dagml_results_dir.name, result._dagml_selected_variant_id, lock)
+                    raise ValueError("Missing selected native experiment for named outputs")
+                outputs = _named_outputs(archive, result._dagml_results_dir.name, result._dagml_selected_variant_id, lock, ranked=ranked)
+                if ranked and tuple(item["variant_id"] for item in outputs) != result._dagml_ranked_variants:
+                    raise ValueError("Captured REFITs do not match the ordered DAG selection")
+                descriptor["outputs"] = outputs
             else:
                 node, controller_id, replay = _terminal(result)
                 descriptor.update(controller_id=controller_id, controller_version=__version__,
@@ -920,7 +942,7 @@ def publish(path: Path, measured: dict[str, Any], result: RunResult, header: dic
             if providers:
                 header["provenance"]["python_providers"] = providers
             fields, chains = run_companion(result, header, run_id, entry, parent=measured.get("parent_reference"))
-            if not named:
+            if not named and not ranked:
                 _check_archive(archive, run_id, node, entry["winner_variant_id"], replay=replay)
             archive.rename(experiment / "host_state")
             current = native_workspace(path, "runtime_inventory", installation=installation(providers), read_only=True)
@@ -1056,11 +1078,18 @@ def verified_host_refit(
         if live is not None and refit.get("sha256") != live.archive_sha256:
             raise ValueError("Workspace archive does not match the live REFIT")
         named = refit.get("outputs")
-        if refit.get("codec") != _CODEC or (not named and refit.get("controller_version") != __version__):
+        from .ranked_refit import CODEC as ranked_codec
+
+        ranked = bool(named) and refit.get("codec") == ranked_codec
+        if (not ranked and refit.get("codec") != _CODEC) or (not named and refit.get("controller_version") != __version__):
             raise ValueError("Unsupported Python host REFIT codec or SDK version")
         if named:
             if retrain:
+                if ranked:
+                    raise ValueError("Train the original campaign to refit a ranked output")
                 raise ValueError("Train the original independent source recipe to refit a named output")
+            if ranked and output is None:
+                output = named[0]["output_binding_id"]
             if output is None:
                 raise ValueError("This workspace run has multiple named outputs. Pass output= to predict.")
             if not any(item["output_binding_id"] == output for item in named):
@@ -1089,7 +1118,7 @@ def verified_host_refit(
             raise ValueError("A captured composite REFIT supports prediction only. Train its original recipe for a new model.")
         if named:
             lock = named[0]["requirement"]["lock_sha256"]
-            if replay is not None or named != _named_outputs(archive, run_id, entry["winner_variant_id"], lock):
+            if replay is not None or named != _named_outputs(archive, run_id, entry["winner_variant_id"], lock, ranked=ranked):
                 raise ValueError("Named workspace outputs disagree with the original training captures")
         else:
             _check_archive(archive, run_id, refit["requirement"]["node"], entry["winner_variant_id"], replay=replay)
