@@ -2043,10 +2043,7 @@ impl MethodsEstimatorController {
             .then(|| task.fold_id.clone())
             .flatten();
         let producer_port = Some(prediction_port.to_string());
-        if self.role == N4mRole::Classifier
-            && matches!(task.phase, Phase::FitCv | Phase::Refit)
-            && method.info.capabilities.contains("predict_proba")
-        {
+        if self.role == N4mRole::Classifier && method.info.capabilities.contains("predict_proba") {
             let probabilities = operator_clock(|| estimator.predict_proba(context, x))
                 .map_err(|error| native_error("predict_proba", error))?;
             let classes = estimator
@@ -2069,7 +2066,7 @@ impl MethodsEstimatorController {
                         .collect(),
                 });
         }
-        if self.shared.prediction_names.is_none() {
+        if self.shared.prediction_names.is_none() && task.phase != Phase::Predict {
             if let Some(targets) = &rows.y {
                 scores.regression_targets.push(RegressionTargetBlock {
                     validity_masks: rows.y_validity_masks.clone(),
@@ -2087,11 +2084,11 @@ impl MethodsEstimatorController {
                         .collect(),
                     target_names: rows.target_names.clone(),
                 });
-            } else if task.phase != Phase::Predict {
+            } else {
                 return Err(DagMlError::RuntimeValidation(format!(
-                "native Methods model `{node_id}` {} requires targets for its {partition:?} rows",
-                task.phase.as_str()
-            )));
+                    "native Methods model `{node_id}` {} requires targets for its {partition:?} rows",
+                    task.phase.as_str()
+                )));
             }
         }
         scores.predictions.push(PredictionBlock {
