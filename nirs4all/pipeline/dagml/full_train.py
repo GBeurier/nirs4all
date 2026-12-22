@@ -711,6 +711,8 @@ def _project_full_train(
                 raise ValueError("full-training prediction/target identities disagree")
             y_pred = np.asarray(block["values"], dtype=float)
             y_true, target_metadata = _project_truth(block, target, task_type)
+            if "y_proba" in block:
+                target_metadata["class_labels"] = block["class_labels"]
             predictions.add_prediction(
                 dataset_name=dataset_name, config_name=config_name, model_name=current_name,
                 fold_id="final", refit_context="full_train", partition=partition,
@@ -726,6 +728,7 @@ def _project_full_train(
                 }},
                 y_pred=y_pred.ravel() if y_pred.shape[1] == 1 else y_pred,
                 y_true=y_true,
+                y_proba=block.get("y_proba"),
                 n_samples=len(ids),
             )
     result = RunResult(predictions=predictions, per_dataset={dataset_name: {

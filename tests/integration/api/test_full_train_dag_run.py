@@ -84,6 +84,16 @@ def test_full_training_classifier_uses_native_classification_scores():
     assert 0.0 <= result.best_score <= 1.0
     assert np.isnan(result.cv_best_score)
     assert "balanced_accuracy" in next(report for report in result._dagml_score_set["reports"] if report["partition"] == "test")["metrics"]
+    train = dataset.x({"partition": "train"}, layout="2d")
+    expected = make_pipeline(StandardScaler(), LogisticRegression()).fit(train, y[:24])
+    rows = result.predictions.filter_predictions(load_arrays=True)
+    assert {row["partition"] for row in rows} == {"train", "val", "test"}
+    for row in rows:
+        scope = "train" if row["partition"] == "train" else "test"
+        features = dataset.x({"partition": scope}, layout="2d")
+        projection = row["result_metadata"]["dagml_projection"]
+        np.testing.assert_array_equal(projection["class_labels"], expected.classes_)
+        np.testing.assert_allclose(row["y_proba"], expected.predict_proba(features), rtol=0, atol=1e-14)
 
 
 def test_full_training_preserves_storage_order_for_seeded_random_forest():
