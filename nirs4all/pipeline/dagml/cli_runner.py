@@ -50,9 +50,12 @@ def model_node_id(pipeline: list[Any], *, dsl_id: str = "nirs4all-pipeline") -> 
 
         dsl = pipeline_to_dsl(pipeline, dsl_id)
         graph = dag_ml.compile_pipeline_dsl_artifact_with_controllers(dsl, controller_manifests(dsl)).graph.to_dict()
-        return str(next(node["id"] for node in graph["nodes"] if node["kind"] == "model"))
-    plan = build_dagml_plan(pipeline, plan_id="plan:probe", dsl_id=dsl_id).to_dict()
-    return str(next(node["id"] for node in plan["graph_plan"]["graph"]["nodes"] if node["kind"] == "model"))
+    else:
+        graph = build_dagml_plan(pipeline, plan_id="plan:probe", dsl_id=dsl_id).to_dict()["graph_plan"]["graph"]
+    model = next((node["id"] for node in graph["nodes"] if node["kind"] == "model"), None)
+    if model is None:
+        raise ValueError("The pipeline has no model step. Add an estimator, for example {\"model\": Ridge()}.")
+    return str(model)
 
 
 def _binding_sources(envelope: dict[str, Any], source_id: str) -> list[str]:
