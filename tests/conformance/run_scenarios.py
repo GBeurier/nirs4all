@@ -17,29 +17,65 @@ import nirs4all_core
 import numpy as np
 
 import nirs4all
+from nirs4all.pipeline.config.component_serialization import deserialize_component
 
 HOST = "python"
 
 
-def fold_cv(plan: dict, work: Path) -> dict:
-    """Cross-validate on the rows of a given fold set, refit, export and predict."""
+def host_run(plan: dict, work: Path) -> dict:
+    """Give the recipe to `nirs4all.run`, then to `nirs4all.retrain` when the scenario asks for it.
+
+    The recipe is ``{"pipeline": [...], "run": {...}, "retrain": {...}}``: the two mappings hold
+    the options of the two calls. A form that only this SDK has needs no other code here.
+    """
+    recipe = deserialize_component(plan["recipe"])
     data = json.loads(Path(plan["data"]).read_text())
-    folds = json.loads(Path(plan["folds"]).read_text())["folds"]
-    ids = data["sample_ids"]
-    # The public split step reads a file of row numbers.
+    pipeline, folds = recipe["pipeline"], json.loads(Path(plan["folds"]).read_text())["folds"]
+    if not any(isinstance(step, dict) and "split" in step for step in pipeline):
+        pipeline = [fold_step(folds, data["sample_ids"], work), *pipeline]
+    quiet = {"verbose": 0, "save_charts": False, "plots_visible": False}
+    result = nirs4all.run(pipeline, arrays(data), workspace_path=work / f"{HOST}.workspace", **quiet, **recipe.get("run", {}))
+    fit = cross_validation(result, folds, data["sample_ids"])
+    replay = None
+    if "export" in plan["operations"]:
+        archive = work / f"{HOST}.n4a"
+        result.export(str(archive))
+        if "retrain" in plan["operations"]:
+            new = json.loads(Path(plan["retrain_data"]).read_text())
+            result = nirs4all.retrain(str(archive), arrays(new), **quiet, **recipe["retrain"])
+            archive = work / f"{HOST}.retrained.n4a"
+            result.export(str(archive))
+        replay = predict(archive, plan)
+    return {"status": "ok", "message": "", "fit": fit, "replay": replay}
+
+
+def arrays(data: dict):
+    """The public array form of the data: metadata columns, or test rows after the first `train_rows`."""
+    x, y = np.asarray(data["x"], dtype=float), np.asarray(data["y"], dtype=float)
+    if "metadata" in data:
+        return {"X": x, "y": y, "metadata": data["metadata"]}
+    return (x, y, {"train": data["train_rows"]}) if "train_rows" in data else (x, y)
+
+
+def fold_step(folds: list, ids: list, work: Path) -> dict:
+    """The public split step reads a file of row numbers."""
     rows = [
         {side: [ids.index(name) for name in fold[f"{key}_sample_ids"]] for side, key in (("train", "train"), ("val", "validation"))}
         for fold in folds
     ]
     split = work / f"{HOST}.folds.json"
     split.write_text(json.dumps(rows))
-    recipe = plan["recipe"]
-    result = nirs4all.run(
-        [{"split": str(split)}, {"model": {"class": f"n4m:{recipe['method_id']}", "params": recipe["params"]}}],
-        (np.asarray(data["x"], dtype=float), np.asarray(data["y"], dtype=float)),
-        verbose=0, save_artifacts=False, save_charts=False, plots_visible=False,
-    )
-    scored = {row["fold_id"]: row for row in result.predictions.filter_predictions() if row["partition"] == "val"}
+    return {"split": str(split)}
+
+
+def cross_validation(result, folds: list, ids: list) -> dict:
+    """The stored out-of-fold rows of the selected configuration."""
+    selected = result.cv_best["config_name"]
+    scored = {
+        row["fold_id"]: row
+        for row in result.predictions.filter_predictions()
+        if row["partition"] == "val" and row["config_name"] == selected
+    }
 
     def block(row: dict) -> dict:
         return {
@@ -47,18 +83,34 @@ def fold_cv(plan: dict, work: Path) -> dict:
             "values": np.ravel(row["y_pred"]).tolist(),
         }
 
-    fit = {
+    return {
         "folds": [{"fold_id": fold["fold_id"], **block(scored[str(index)])} for index, fold in enumerate(folds)],
         "average": block(scored["avg"]),
         "rmse": float(scored["avg"]["val_score"]),
     }
-    replay = None
+
+
+def predict(archive: Path, plan: dict) -> dict:
+    query = json.loads(Path(plan["query"]).read_text())
+    predicted = nirs4all.predict(str(archive), np.asarray(query["x"], dtype=float), verbose=0)
+    return {"sample_ids": query["sample_ids"], "values": np.ravel(predicted.y_pred).tolist()}
+
+
+def fold_cv(plan: dict, work: Path) -> dict:
+    """Cross-validate on the rows of a given fold set, refit, export and predict."""
+    data = json.loads(Path(plan["data"]).read_text())
+    folds = json.loads(Path(plan["folds"]).read_text())["folds"]
+    recipe = plan["recipe"]
+    result = nirs4all.run(
+        [fold_step(folds, data["sample_ids"], work), {"model": {"class": f"n4m:{recipe['method_id']}", "params": recipe["params"]}}],
+        arrays(data),
+        verbose=0, save_artifacts=False, save_charts=False, plots_visible=False,
+    )
+    fit, replay = cross_validation(result, folds, data["sample_ids"]), None
     if "predict" in plan["operations"]:
-        query = json.loads(Path(plan["query"]).read_text())
         archive = work / f"{HOST}.n4a"
         result.export(str(archive))
-        predicted = nirs4all.predict(str(archive), np.asarray(query["x"], dtype=float), verbose=0)
-        replay = {"sample_ids": query["sample_ids"], "values": np.ravel(predicted.y_pred).tolist()}
+        replay = predict(archive, plan)
     return {"status": "ok", "message": "", "fit": fit, "replay": replay}
 
 
@@ -66,6 +118,8 @@ def observe(plan: dict, work: Path) -> dict:
     route = plan["route"]
     if route == "fold-cv":
         return fold_cv(plan, work)
+    if route == "host":
+        return host_run(plan, work)
     data_text = Path(plan["data"]).read_text()
     operands = json.loads(Path(plan["operands"]).read_text()) if plan.get("operands") else None
     observation = {"status": "ok", "message": "", "fit": None, "replay": None}
