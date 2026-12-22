@@ -9,25 +9,31 @@ through the pipeline to the TabReportManager.
 import shutil
 import tempfile
 from collections.abc import Iterator
+from io import StringIO
 from pathlib import Path
 
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 import pytest
+from nirs4all_core import open_workspace
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.ensemble import RandomForestClassifier, RandomForestRegressor
+from sklearn.metrics import confusion_matrix
 from sklearn.model_selection import ShuffleSplit
+from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import MinMaxScaler, StandardScaler
 
+import nirs4all
 from nirs4all.data import DatasetConfigs
 from nirs4all.data.dataset import SpectroDataset
 from nirs4all.data.predictions import Predictions
 from nirs4all.pipeline import PipelineConfigs
 from nirs4all.pipeline.config.context import ExecutionContext
 from nirs4all.visualization.predictions import PredictionAnalyzer
-from tests._legacy_runner import PipelineRunner
-from tests.fixtures.data_generators import SyntheticNIRSDataGenerator, TestDataManager
+from nirs4all.visualization.reports import TabReportManager
+from tests.fixtures.data_generators import SyntheticNIRSDataGenerator
+from tests.fixtures.data_generators import TestDataManager as DataManager
 
 
 def _write_repeated_regression_dataset(base_path: Path, seed: int = 42) -> None:
@@ -112,9 +118,11 @@ def _write_repeated_classification_dataset(base_path: Path, seed: int = 123) -> 
     m_test.to_csv(base_path / "Mval.csv", index=False, sep=";")
 
 
-def _repeated_dataset_config(data_path: Path, task_type: str | None = None) -> DatasetConfigs:
+def _repeated_dataset_config(data_path: Path, task_type: str | None = None, *, aggregate: str | None = None) -> DatasetConfigs:
     """Build DatasetConfigs for repeated datasets with metadata files."""
     kwargs = {"repetition": "sample_id"}
+    if aggregate is not None:
+        kwargs["aggregate"] = aggregate
     if task_type is not None:
         kwargs["task_type"] = task_type
 
@@ -140,7 +148,7 @@ def _repeated_dataset_config(data_path: Path, task_type: str | None = None) -> D
 @pytest.fixture
 def repeated_regression(tmp_path: Path) -> Iterator[Path]:
     """Group each partition into repeated sample IDs with disjoint prefixes."""
-    manager = TestDataManager(base_temp_dir=str(tmp_path))
+    manager = DataManager(base_temp_dir=str(tmp_path))
     try:
         manager.create_regression_dataset("regression")
         folder = manager.get_temp_directory() / "regression"
@@ -209,8 +217,18 @@ class TestAggregationIntegration:
 
         pipeline_config = PipelineConfigs(pipeline, "test_agg_pipeline")
 
-        runner = PipelineRunner(save_artifacts=False, save_charts=False, verbose=0)
-        predictions, predictions_per_datasets = runner.run(pipeline_config, dataset_config)
+        with nirs4all.run(
+            pipeline_config, dataset_config, engine="dag-ml", save_artifacts=False, save_charts=False, verbose=0,
+        ) as result:
+            predictions = result.predictions
+
+        assert predictions.aggregate_column == "sample_id"
+        (raw,) = predictions.filter_predictions(partition="val", fold_id="0")
+        (grouped,) = predictions.filter_predictions(partition="val", fold_id="0_agg")
+        labels, truth, points = _group_means(raw)
+        assert len(labels) < len(raw["y_pred"])
+        np.testing.assert_allclose(np.ravel(grouped["y_true"]), truth, rtol=0, atol=1e-12)
+        np.testing.assert_allclose(np.ravel(grouped["y_pred"]), points, rtol=0, atol=1e-12)
 
         # Verify we got predictions
         assert predictions.num_predictions > 0
@@ -294,8 +312,18 @@ class TestAggregationIntegration:
 
         pipeline_config = PipelineConfigs(pipeline, "test_no_agg")
 
-        runner = PipelineRunner(save_artifacts=False, save_charts=False, verbose=0)
-        predictions, _ = runner.run(pipeline_config, dataset_config)
+        with nirs4all.run(
+            pipeline_config, dataset_config, engine="dag-ml", save_artifacts=False, save_charts=False, verbose=0,
+        ) as result:
+            predictions = result.predictions
+
+        assert predictions.aggregate_column is None
+        (raw,) = predictions.filter_predictions(partition="val", fold_id="0")
+        points, truth = (np.ravel(raw[key]) for key in ("y_pred", "y_true"))
+        assert len(points) == len(set(raw["metadata"]["physical_sample_id"]))
+        expected = np.sqrt(np.mean(np.square(points - truth)))
+        assert raw["val_score"] == pytest.approx(expected, abs=1e-12)
+        assert not predictions.filter_predictions(fold_id="0_agg")
 
         # Should work normally
         assert predictions.num_predictions > 0
@@ -336,7 +364,7 @@ class TestRepetitionAutoAggregation:
     """Test that setting repetition= auto-enables aggregation."""
 
     def test_repetition_only_enables_runner_last_aggregate(self, repeated_regression):
-        """Setting only repetition= should make runner.last_aggregate return the column name."""
+        """Setting repetition alone declares both the split and report column."""
 
         config = {
             "train_x": str(repeated_regression / "Xcal.csv.gz"),
@@ -355,11 +383,19 @@ class TestRepetitionAutoAggregation:
 
         pipeline_config = PipelineConfigs(pipeline, "test_rep_agg")
 
-        runner = PipelineRunner(save_artifacts=False, save_charts=False, verbose=0)
-        predictions, _ = runner.run(pipeline_config, dataset_config)
+        with nirs4all.run(
+            pipeline_config, dataset_config, engine="dag-ml", save_artifacts=False, save_charts=False, verbose=0,
+        ) as result:
+            predictions = result.predictions
 
-        # Core assertion: runner.last_aggregate should be set from repetition
-        assert runner.last_aggregate == "sample_id"
+        assert predictions.repetition_column == "sample_id"
+        assert predictions.aggregate_column == "sample_id"
+        (raw,) = predictions.filter_predictions(partition="val", fold_id="0")
+        (grouped,) = predictions.filter_predictions(partition="val", fold_id="0_agg")
+        _, expected_truth, expected_points = _group_means(raw)
+        assert len(expected_truth) < len(raw["y_true"])
+        np.testing.assert_allclose(np.ravel(grouped["y_true"]), expected_truth, rtol=0, atol=1e-12)
+        np.testing.assert_allclose(np.ravel(grouped["y_pred"]), expected_points, rtol=0, atol=1e-12)
         assert predictions.num_predictions > 0
 
     def test_repetition_config_dict_enables_aggregate(self, repeated_regression):
@@ -382,10 +418,19 @@ class TestRepetitionAutoAggregation:
 
         pipeline_config = PipelineConfigs(pipeline, "test_rep_dict_agg")
 
-        runner = PipelineRunner(save_artifacts=False, save_charts=False, verbose=0)
-        predictions, _ = runner.run(pipeline_config, dataset_config)
+        with nirs4all.run(
+            pipeline_config, dataset_config, engine="dag-ml", save_artifacts=False, save_charts=False, verbose=0,
+        ) as result:
+            predictions = result.predictions
 
-        assert runner.last_aggregate == "sample_id"
+        assert predictions.repetition_column == "sample_id"
+        assert predictions.aggregate_column == "sample_id"
+        (raw,) = predictions.filter_predictions(partition="val", fold_id="0")
+        (grouped,) = predictions.filter_predictions(partition="val", fold_id="0_agg")
+        _, expected_truth, expected_points = _group_means(raw)
+        assert len(expected_truth) < len(raw["y_true"])
+        np.testing.assert_allclose(np.ravel(grouped["y_true"]), expected_truth, rtol=0, atol=1e-12)
+        np.testing.assert_allclose(np.ravel(grouped["y_pred"]), expected_points, rtol=0, atol=1e-12)
 
     def test_repetition_with_explicit_aggregate_override(self, repeated_regression):
         """Explicit aggregate should override the auto-aggregate from repetition."""
@@ -410,11 +455,24 @@ class TestRepetitionAutoAggregation:
 
         pipeline_config = PipelineConfigs(pipeline, "test_rep_explicit_agg")
 
-        runner = PipelineRunner(save_artifacts=False, save_charts=False, verbose=0)
-        predictions, _ = runner.run(pipeline_config, dataset_config)
+        with nirs4all.run(
+            pipeline_config, dataset_config, engine="dag-ml", save_artifacts=False, save_charts=False, verbose=0,
+        ) as result:
+            predictions = result.predictions
 
-        # aggregate=True overrides the auto-set from repetition
-        assert runner.last_aggregate == "y"
+        # The report override leaves the repetition constraint intact.
+        assert predictions.repetition_column == "sample_id"
+        assert predictions.aggregate_column == "y"
+        (raw,) = predictions.filter_predictions(partition="val", fold_id="0")
+        (grouped,) = predictions.top(
+            1, fold_id="0", score_scope="folds", rank_metric="rmse",
+            display_partition="val", by_repetition="y",
+        )
+        expected_ids = np.unique(np.ravel(raw["y_true"]))
+        points = np.ravel(raw["y_pred"])
+        expected_points = [points[np.ravel(raw["y_true"]) == key].mean() for key in expected_ids]
+        np.testing.assert_array_equal(np.ravel(grouped["y_true"]), expected_ids)
+        np.testing.assert_allclose(np.ravel(grouped["y_pred"]), expected_points, rtol=0, atol=1e-12)
 
 
 class TestAggregationReporting:
@@ -450,12 +508,34 @@ class TestAggregationReporting:
 
         pipeline_config = PipelineConfigs(pipeline, "test_agg_report")
 
-        # Run with verbose to capture output
-        runner = PipelineRunner(save_artifacts=False, save_charts=False, verbose=1)
-        predictions, _ = runner.run(pipeline_config, dataset_config)
-
-        # Verify predictions exist
+        with nirs4all.run(
+            pipeline_config, dataset_config, engine="dag-ml", workspace_path=tmp_path / "workspace",
+            save_artifacts=False, save_charts=False, verbose=1,
+        ) as result:
+            predictions = result.predictions
         assert predictions.num_predictions > 0
+        with Predictions.from_workspace(tmp_path / "workspace") as reopened:
+            assert reopened.aggregate_column == predictions.aggregate_column
+            (cold,) = reopened.filter_predictions(partition="val", fold_id="0")
+        (validation,) = predictions.filter_predictions(partition="val", fold_id="0")
+        assert cold["id"] == validation["id"]
+        np.testing.assert_array_equal(cold["y_pred"], validation["y_pred"])
+        report, csv = TabReportManager.generate_best_score_tab_report(
+            {"val": cold}, aggregate=predictions.aggregate_column,
+        )
+        assert predictions.aggregate_column == "y"
+        assert "Cros Val*" in report
+        table = pd.read_csv(StringIO(csv), keep_default_na=False).set_index("Unnamed: 0")
+        assert list(table.index) == ["Cros Val", "Cros Val*"]
+        truth = np.ravel(cold["y_true"])
+        points = np.ravel(cold["y_pred"])
+        labels = np.unique(truth)
+        expected = np.asarray([points[truth == label].mean() for label in labels])
+        rmse = float(np.sqrt(np.mean((labels - expected) ** 2)))
+        assert table.loc["Cros Val*", "Aggregated"] == "y"
+        assert table.loc["Cros Val*", "Nsample"] == len(labels)
+        assert table.loc["Cros Val*", "RMSE"] == pytest.approx(rmse, abs=5e-4)
+
 
     def test_aggregated_predictions_have_fewer_samples(self):
         """Test that aggregated predictions have fewer samples than raw predictions."""
@@ -480,13 +560,14 @@ class TestAggregationReporting:
 class TestAnalyzerCustomAggregationCharts:
     """Verify analyzer charts use custom aggregation columns end-to-end."""
 
-    def test_regression_plots_render_raw_and_custom_aggregated_variants(self, tmp_path):
+    @pytest.mark.parametrize("reopen", [False, True])
+    def test_regression_plots_render_raw_and_custom_aggregated_variants(self, tmp_path, reopen):
         """Regression chart families should build raw + custom aggregated plots."""
         data_path = tmp_path / "regression_custom_agg"
         data_path.mkdir()
         _write_repeated_regression_dataset(data_path)
 
-        dataset_config = _repeated_dataset_config(data_path)
+        dataset_config = _repeated_dataset_config(data_path, aggregate="lot_id" if reopen else None)
         pipeline = [
             MinMaxScaler(),
             ShuffleSplit(n_splits=2, test_size=0.25, random_state=42),
@@ -495,13 +576,25 @@ class TestAnalyzerCustomAggregationCharts:
             {"model": RandomForestRegressor(n_estimators=10, random_state=42)},
         ]
 
-        runner = PipelineRunner(save_artifacts=False, save_charts=False, verbose=0)
-        predictions, _ = runner.run(PipelineConfigs(pipeline, "test_chart_custom_agg_reg"), dataset_config)
-        analyzer = PredictionAnalyzer(predictions)
+        project = tmp_path / "workspace"
+        with nirs4all.run(
+            PipelineConfigs(pipeline, "test_chart_custom_agg_reg"), dataset_config, engine="dag-ml",
+            workspace_path=project, save_artifacts=False, save_charts=False, verbose=0,
+        ) as result:
+            live = result.predictions
+        with Predictions.from_workspace(project) as cold:
+            assert {row["id"] for row in cold.to_dicts()} == {row["id"] for row in live.to_dicts()}
+            if not reopen:
+                assert all("lot_id" not in row["metadata"] for row in cold.to_dicts())
+            predictions = cold if reopen else live
+            analyzer = PredictionAnalyzer(predictions)
 
         figures = []
         try:
-            top_k = analyzer.plot_top_k(k=2, aggregate="lot_id")
+            view = {"display_partition": "test", "score_scope": "refit"}
+            raw_top_k = analyzer.plot_top_k(k=2, aggregate=False, **view)
+            figures.extend(raw_top_k if isinstance(raw_top_k, list) else [raw_top_k])
+            top_k = analyzer.plot_top_k(k=2, aggregate="lot_id", **view)
             histogram = analyzer.plot_histogram(display_metric="rmse", aggregate="lot_id")
             heatmap = analyzer.plot_heatmap("partition", "model_name", rank_metric="rmse", display_metric="rmse", aggregate="lot_id")
             candlestick = analyzer.plot_candlestick("model_name", display_metric="rmse", aggregate="lot_id")
@@ -517,21 +610,50 @@ class TestAnalyzerCustomAggregationCharts:
             assert not isinstance(candlestick, list)
 
             assert "lot_id" in top_k._suptitle.get_text()
-            assert "not applied" not in top_k._suptitle.get_text()
             assert "lot_id" in histogram.axes[0].get_title()
             assert "lot_id" in heatmap.axes[0].get_title()
             assert "lot_id" in candlestick.axes[0].get_title()
+            assert not isinstance(raw_top_k, list)
+            candidates = predictions.filter_predictions(partition="test", fold_id="final")
+            physical_lots = pd.read_csv(data_path / "Mval.csv", sep=";")["lot_id"].to_numpy()
+            expected = []
+            for row in candidates:
+                idx = np.asarray(row["sample_indices"]) - 36
+                assert sorted(idx) == list(range(12))
+                lots = physical_lots[idx]
+                keys = np.unique(lots)
+                truth, points = (np.ravel(row[field]) for field in ("y_true", "y_pred"))
+                raw = np.column_stack((truth, points))
+                grouped = np.array([raw[lots == key].mean(axis=0) for key in keys])
+                expected.append((row["model_name"], raw, grouped))
+            for figure, aggregated in ((raw_top_k, False), (top_k, True)):
+                axes = [ax for ax in figure.axes if ax.get_ylabel() == "Predicted Values"]
+                assert len(axes) == 2
+                for ax in axes:
+                    (artist,) = ax.collections
+                    observed = np.asarray(artist.get_offsets())
+                    name = ax.get_title().splitlines()[0]
+                    assert observed.shape == ((2 if aggregated else 12), 2)
+                    assert any(
+                        name == model and np.allclose(observed, grouped if aggregated else raw, rtol=0, atol=1e-10)
+                        for model, raw, grouped in expected
+                    )
+            assert "not applied" not in top_k._suptitle.get_text()
+            for row in candidates:
+                idx = np.asarray(row["sample_indices"]) - 36
+                np.testing.assert_array_equal(row["metadata"]["lot_id"], physical_lots[idx])
         finally:
             for fig in figures:
                 plt.close(fig)
 
-    def test_classification_confusion_matrix_renders_custom_aggregated_variant(self, tmp_path):
+    @pytest.mark.parametrize("reopen", [False, True])
+    def test_classification_confusion_matrix_renders_custom_aggregated_variant(self, tmp_path, reopen):
         """Confusion-matrix plots should also honor custom aggregation columns."""
         data_path = tmp_path / "classification_custom_agg"
         data_path.mkdir()
         _write_repeated_classification_dataset(data_path)
 
-        dataset_config = _repeated_dataset_config(data_path, task_type="multiclass_classification")
+        dataset_config = _repeated_dataset_config(data_path, task_type="multiclass_classification", aggregate="lot_id" if reopen else None)
         pipeline = [
             StandardScaler(),
             ShuffleSplit(n_splits=2, test_size=0.25, random_state=42),
@@ -539,9 +661,18 @@ class TestAnalyzerCustomAggregationCharts:
             {"model": RandomForestClassifier(max_depth=10, random_state=42)},
         ]
 
-        runner = PipelineRunner(save_artifacts=False, save_charts=False, verbose=0)
-        predictions, _ = runner.run(PipelineConfigs(pipeline, "test_chart_custom_agg_clf"), dataset_config)
-        analyzer = PredictionAnalyzer(predictions)
+        project = tmp_path / "workspace"
+        with nirs4all.run(
+            PipelineConfigs(pipeline, "test_chart_custom_agg_clf"), dataset_config, engine="dag-ml",
+            workspace_path=project, save_artifacts=False, save_charts=False, verbose=0,
+        ) as result:
+            live = result.predictions
+        with Predictions.from_workspace(project) as cold:
+            assert {row["id"] for row in cold.to_dicts()} == {row["id"] for row in live.to_dicts()}
+            if not reopen:
+                assert all("lot_id" not in row["metadata"] for row in cold.to_dicts())
+            predictions = cold if reopen else live
+            analyzer = PredictionAnalyzer(predictions)
 
         figures = []
         try:
@@ -550,9 +681,48 @@ class TestAnalyzerCustomAggregationCharts:
 
             assert not isinstance(confusion, list)
             assert "lot_id" in confusion._suptitle.get_text()
+            raw_figure = analyzer.plot_confusion_matrix(k=2, aggregate=False)
+            figures.extend(raw_figure if isinstance(raw_figure, list) else [raw_figure])
+            assert not isinstance(raw_figure, list)
+            physical_lots = pd.read_csv(data_path / "Mval.csv", sep=";")["lot_id"].to_numpy()
+            expected = []
+            for row in predictions.filter_predictions(partition="test", fold_id="final"):
+                idx = np.asarray(row["sample_indices"]) - 36
+                assert sorted(idx) == list(range(18))
+                lots = physical_lots[idx]
+                keys = np.unique(lots)
+                truth, points = (np.ravel(row[field]) for field in ("y_true", "y_pred"))
+                probabilities = np.asarray(row["y_proba"])
+                classes = row["result_metadata"]["dagml_projection"]["classification_axis"]["class_labels"]
+                assert np.all(truth == 2) and len(classes) == probabilities.shape[1] == 2
+                grouped_truth = np.asarray([truth[lots == key][0] for key in keys])
+                grouped_points = np.asarray([classes[probabilities[lots == key].mean(axis=0).argmax()] for key in keys])
+                expected.append((confusion_matrix(truth, points), confusion_matrix(grouped_truth, grouped_points)))
+            for figure, aggregated in ((raw_figure, False), (confusion, True)):
+                matrices = [np.asarray(image.get_array()) for ax in figure.axes if ax.get_ylabel() == "True label" for image in ax.images]
+                assert matrices
+                for matrix in matrices:
+                    assert int(matrix.sum()) == (3 if aggregated else 18)
+                    assert any(np.array_equal(matrix, pair[int(aggregated)]) for pair in expected)
         finally:
             for fig in figures:
                 plt.close(fig)
+
+
+def _group_means(raw):
+    labels = np.asarray(raw["metadata"]["sample_id"])
+    keys = np.unique(labels)
+    truth, points = (np.ravel(raw[field]) for field in ("y_true", "y_pred"))
+    return keys, np.asarray([truth[labels == key].mean() for key in keys]), np.asarray([points[labels == key].mean() for key in keys])
+
+
+def _expected_pls_refit(data_path):
+    train_x, train_y, test_x = (
+        pd.read_csv(data_path / f"{name}.csv.gz", header=None, sep=";").to_numpy(dtype=np.float32)
+        for name in ("Xcal", "Ycal", "Xval")
+    )
+    estimator = make_pipeline(MinMaxScaler(), PLSRegression(n_components=3))
+    return np.ravel(estimator.fit(train_x, train_y).predict(test_x))
 
 
 class TestAggregationEndToEnd:
@@ -637,8 +807,10 @@ class TestAggregationEndToEnd:
         dataset_config = self._make_dataset_config(data_path)
         pipeline_config = self._make_pipeline_config()
 
-        runner = PipelineRunner(save_artifacts=False, save_charts=False, verbose=0)
-        predictions, _ = runner.run(pipeline_config, dataset_config)
+        with nirs4all.run(
+            pipeline_config, dataset_config, engine="dag-ml", save_artifacts=False, save_charts=False, verbose=0,
+        ) as result:
+            predictions = result.predictions
 
         top_raw = predictions.top(1, rank_metric='rmse', score_scope='refit', by_repetition=False)
         top_agg = predictions.top(1, rank_metric='rmse', score_scope='refit', by_repetition='sample_id')
@@ -658,21 +830,28 @@ class TestAggregationEndToEnd:
         )
         assert top_agg[0].get('aggregated', False), "Result must be marked as aggregated"
 
-        # Also verify CV entries get updated val_score when queried directly
-        top_cv_raw = predictions.top(1, rank_metric='rmse', rank_partition='val',
-                                      score_scope='folds', by_repetition=False)
-        top_cv_agg = predictions.top(1, rank_metric='rmse', rank_partition='val',
-                                      score_scope='folds', by_repetition='sample_id')
-        if len(top_cv_raw) > 0 and len(top_cv_agg) > 0:
-            cv_raw = top_cv_raw[0]
-            cv_agg = top_cv_agg[0]
-            if cv_raw.get('partition') == 'val' and cv_agg.get('partition') == 'val':
-                raw_val = cv_raw.get('val_score')
-                agg_val = cv_agg.get('val_score')
-                if raw_val is not None and agg_val is not None:
-                    assert agg_val != raw_val, (
-                        f"CV aggregated val_score ({agg_val}) must differ from raw ({raw_val})."
-                    )
+        raw, grouped = top_raw[0], top_agg[0]
+        assert grouped["id"] == raw["id"]
+        positions = np.asarray(raw["sample_indices"])
+        assert len(set(raw["metadata"]["physical_sample_id"])) == len(positions) == 20
+        expected = _expected_pls_refit(data_path)[positions - 60]
+        np.testing.assert_allclose(np.ravel(raw["y_pred"]), expected, rtol=0, atol=1e-6)
+        _, truth, points = _group_means(raw)
+        np.testing.assert_allclose(np.ravel(grouped["y_pred"]), points, rtol=0, atol=1e-12)
+        np.testing.assert_allclose(np.ravel(grouped["y_true"]), truth, rtol=0, atol=1e-12)
+        assert raw_test == pytest.approx(np.sqrt(np.mean((np.ravel(raw["y_true"]) - expected) ** 2)), abs=1e-6)
+        assert agg_test == pytest.approx(np.sqrt(np.mean((truth - points) ** 2)), abs=1e-12)
+
+        (fold,) = predictions.filter_predictions(partition="val", fold_id="0")
+        (grouped_fold,) = predictions.top(
+            1, rank_metric="rmse", rank_partition="val", display_partition="val", fold_id="0",
+            score_scope="folds", by_repetition="sample_id",
+        )
+        _, fold_truth, fold_points = _group_means(fold)
+        assert grouped_fold["id"] == fold["id"]
+        expected_score = np.sqrt(np.mean((fold_truth - fold_points) ** 2))
+        assert not np.isclose(expected_score, fold["val_score"], atol=1e-8, rtol=0)
+        assert grouped_fold["val_score"] == pytest.approx(expected_score, abs=1e-12)
 
     def test_aggregated_result_has_fewer_samples(self, repetition_data):
         """Aggregated y_pred must have fewer elements than raw y_pred."""
@@ -681,8 +860,10 @@ class TestAggregationEndToEnd:
         dataset_config = self._make_dataset_config(data_path)
         pipeline_config = self._make_pipeline_config()
 
-        runner = PipelineRunner(save_artifacts=False, save_charts=False, verbose=0)
-        predictions, _ = runner.run(pipeline_config, dataset_config)
+        with nirs4all.run(
+            pipeline_config, dataset_config, engine="dag-ml", save_artifacts=False, save_charts=False, verbose=0,
+        ) as result:
+            predictions = result.predictions
 
         top_raw = predictions.top(1, rank_metric='rmse', score_scope='refit', by_repetition=False)
         top_agg = predictions.top(1, rank_metric='rmse', score_scope='refit', by_repetition='sample_id')
@@ -697,7 +878,11 @@ class TestAggregationEndToEnd:
             f"than raw ({len(raw_y_pred)})"
         )
         # With n_reps repetitions, aggregated count should be raw / n_reps
-        assert len(agg_y_pred) == len(raw_y_pred) // n_reps
+        assert len(agg_y_pred) == len(raw_y_pred) // n_reps == 5
+        keys, truth, points = _group_means(top_raw[0])
+        assert keys.tolist() == ["T000", "T001", "T002", "T003", "T004"]
+        np.testing.assert_allclose(np.ravel(agg_y_pred), points, rtol=0, atol=1e-12)
+        np.testing.assert_allclose(np.ravel(top_agg[0]["y_true"]), truth, rtol=0, atol=1e-12)
 
     def test_store_reload_preserves_aggregation(self, repetition_data, tmp_path):
         """Aggregation must work after reloading predictions from the store."""
@@ -709,11 +894,11 @@ class TestAggregationEndToEnd:
         dataset_config = self._make_dataset_config(data_path)
         pipeline_config = self._make_pipeline_config()
 
-        runner = PipelineRunner(
+        with nirs4all.run(
+            pipeline_config, dataset_config, engine="dag-ml", workspace_path=ws_path,
             save_artifacts=False, save_charts=False, verbose=0,
-            workspace_path=str(ws_path),
-        )
-        predictions, _ = runner.run(pipeline_config, dataset_config)
+        ) as result:
+            predictions = result.predictions
 
         # Get aggregated score from in-memory predictions (test-partition entry)
         top_agg_mem = predictions.top(1, rank_metric='rmse', by_repetition='sample_id')
@@ -721,11 +906,9 @@ class TestAggregationEndToEnd:
         agg_test_mem = top_agg_mem[0].get('test_score')
         assert agg_test_mem is not None and np.isfinite(agg_test_mem)
 
-        # Reload predictions from the store
-        store_path = ws_path / "store.sqlite"
-        assert store_path.exists(), f"Store not found at {store_path}"
-
-        reloaded = Predictions(db_path=str(store_path))
+        assert (ws_path / "catalog.sqlite").is_file()
+        assert not (ws_path / "store.sqlite").exists()
+        reloaded = Predictions.from_workspace(ws_path)
 
         top_agg_reload = reloaded.top(1, rank_metric='rmse', by_repetition='sample_id')
         assert len(top_agg_reload) > 0, "Reloaded aggregated top() returned empty"
@@ -736,11 +919,14 @@ class TestAggregationEndToEnd:
         )
         assert top_agg_reload[0].get('aggregated', False), "Reloaded result must be marked as aggregated"
 
-        # Scores should match between in-memory and reloaded
-        assert abs(agg_test_mem - agg_test_reload) < 1e-6, (
-            f"Reloaded aggregated score ({agg_test_reload}) differs from "
-            f"in-memory ({agg_test_mem})"
-        )
+        assert abs(agg_test_mem - agg_test_reload) < 1e-6
+        np.testing.assert_array_equal(top_agg_mem[0]["y_pred"], top_agg_reload[0]["y_pred"])
+        np.testing.assert_array_equal(top_agg_mem[0]["y_true"], top_agg_reload[0]["y_true"])
+        assert top_agg_mem[0]["id"] == top_agg_reload[0]["id"]
+        with open_workspace(ws_path) as workspace:
+            (entry,) = workspace.runs()
+            manifest = workspace.experiment(entry["run_id"]).view["manifest"]
+            assert "independent_units" not in manifest
 
     def test_store_reload_preserves_repetition_context_for_aggregate_true(self, repetition_data, tmp_path):
         """PredictionAnalyzer should resolve aggregate=True from repetition context after reload."""
@@ -752,13 +938,11 @@ class TestAggregationEndToEnd:
         dataset_config = self._make_dataset_config(data_path)
         pipeline_config = self._make_pipeline_config()
 
-        runner = PipelineRunner(
-            save_artifacts=False,
-            save_charts=False,
-            verbose=0,
-            workspace_path=str(ws_path),
-        )
-        predictions, _ = runner.run(pipeline_config, dataset_config)
+        with nirs4all.run(
+            pipeline_config, dataset_config, engine="dag-ml", workspace_path=ws_path,
+            save_artifacts=False, save_charts=False, verbose=0,
+        ) as result:
+            predictions = result.predictions
 
         live_analyzer = PredictionAnalyzer(predictions)
         live_fig = live_analyzer.plot_top_k(k=2, rank_metric="rmse", aggregate=True)
@@ -792,13 +976,11 @@ class TestAggregationEndToEnd:
         dataset_config = self._make_dataset_config(data_path)
         pipeline_config = self._make_pipeline_config()
 
-        runner = PipelineRunner(
-            save_artifacts=False,
-            save_charts=False,
-            verbose=0,
-            workspace_path=str(ws_path),
-        )
-        _predictions, _ = runner.run(pipeline_config, dataset_config)
+        with nirs4all.run(
+            pipeline_config, dataset_config, engine="dag-ml", workspace_path=ws_path,
+            save_artifacts=False, save_charts=False, verbose=0,
+        ):
+            pass
 
         reloaded = Predictions.from_workspace(ws_path)
         # Simulate a fresh install / portable context where aggregate metadata
@@ -839,15 +1021,15 @@ class TestAggregationEndToEnd:
             "test_e2e_agg_same_name_variants",
         )
 
-        runner = PipelineRunner(
-            save_artifacts=False,
-            save_charts=False,
-            verbose=0,
-            workspace_path=str(ws_path),
-        )
-        runner.run(pipeline_config, dataset_config)
-
+        with nirs4all.run(
+            pipeline_config, dataset_config, engine="dag-ml", workspace_path=ws_path,
+            save_artifacts=False, save_charts=False, verbose=0,
+        ) as result:
+            live = result.predictions.to_dicts()
         reloaded = Predictions.from_workspace(ws_path)
+        assert {row["id"]: row["step_idx"] for row in reloaded.to_dicts()} == {
+            row["id"]: row["step_idx"] for row in live
+        }
         final_rows = reloaded.iter_entries("final")
         final_agg_rows = reloaded.iter_entries("final_agg")
         expected_steps = {3, 4, 5}
@@ -863,6 +1045,23 @@ class TestAggregationEndToEnd:
             (row["step_idx"], row["chain_id"])
             for row in final_agg_rows
         }
+
+        x, y, held_out = (
+            pd.read_csv(data_path / f"{name}.csv.gz", header=None, sep=";").to_numpy(dtype=np.float32)
+            for name in ("Xcal", "Ycal", "Xval")
+        )
+        finals = {(row["step_idx"], row["partition"]): row for row in final_rows}
+        assert len({row["chain_id"] for row in final_rows}) == 3
+        for step, components in ((3, 3), (4, 5), (5, 10)):
+            raw = finals[step, "test"]
+            indices = np.asarray(raw["sample_indices"]) - len(x)
+            expected = np.ravel(make_pipeline(MinMaxScaler(), PLSRegression(components)).fit(x, y).predict(held_out))
+            np.testing.assert_allclose(np.ravel(raw["y_pred"]), expected[indices], rtol=0, atol=1e-6)
+            (twin,) = [row for row in final_agg_rows if (row["step_idx"], row["partition"]) == (step, "test")]
+            assert twin["result_metadata"]["aggregate_evidence"]["source_prediction_id"] == raw["id"]
+            _, truth, points = _group_means(raw)
+            np.testing.assert_allclose(np.ravel(twin["y_true"]), truth, rtol=0, atol=1e-12)
+            np.testing.assert_allclose(np.ravel(twin["y_pred"]), points, rtol=0, atol=1e-12)
 
         matched = reloaded.top(
             1,
@@ -890,41 +1089,26 @@ class TestAggregationEndToEnd:
         dataset_config = self._make_dataset_config(data_path)
         pipeline_config = self._make_pipeline_config()
 
-        runner = PipelineRunner(save_artifacts=False, save_charts=False, verbose=0)
-        predictions, _ = runner.run(pipeline_config, dataset_config)
+        with nirs4all.run(
+            pipeline_config, dataset_config, engine="dag-ml", save_artifacts=False, save_charts=False, verbose=0,
+        ) as result:
+            predictions = result.predictions
 
-        # Check each individual CV fold (fold_id = 0, 1, 2)
-        for fold_id in ["0", "1", "2"]:
-            # Get val-partition entry for this fold
-            val_entries = predictions.filter_predictions(
-                partition="val", fold_id=fold_id
-            )
-            train_entries = predictions.filter_predictions(
-                partition="train", fold_id=fold_id
-            )
-
-            if not val_entries or not train_entries:
-                continue
-
-            val_meta = val_entries[0].get("metadata", {})
-            train_meta = train_entries[0].get("metadata", {})
-
-            val_sample_ids = set(val_meta.get("sample_id", []))
-            train_sample_ids = set(train_meta.get("sample_id", []))
-
-            assert len(val_sample_ids) > 0, f"Fold {fold_id}: no val sample_ids"
-            assert len(train_sample_ids) > 0, f"Fold {fold_id}: no train sample_ids"
-
-            overlap = val_sample_ids & train_sample_ids
-            assert len(overlap) == 0, (
-                f"Fold {fold_id}: data leakage! {len(overlap)} sample(s) appear in "
-                f"both train and val: {overlap}"
-            )
-
-            # Also verify each sample_id appears exactly n_reps times in its partition
-            val_ids = val_meta.get("sample_id", [])
-            for sid in val_sample_ids:
-                count = val_ids.count(sid) if isinstance(val_ids, list) else np.sum(np.array(val_ids) == sid)
-                assert count == n_reps, (
-                    f"Fold {fold_id}: sample '{sid}' has {count} reps in val, expected {n_reps}"
-                )
+        labels = pd.read_csv(data_path / "Mcal.csv", sep=";")["sample_id"].to_numpy()
+        specimens = np.asarray(list(dict.fromkeys(labels)))
+        assert len(specimens) == n_train
+        folds = ShuffleSplit(n_splits=3, test_size=0.25, random_state=42).split(specimens)
+        for index, (train, validation) in enumerate(folds):
+            (train_row,) = predictions.filter_predictions(partition="train", fold_id=str(index))
+            (val_row,) = predictions.filter_predictions(partition="val", fold_id=str(index))
+            train_ids = np.asarray(train_row["metadata"]["sample_id"])
+            val_ids = np.asarray(val_row["metadata"]["sample_id"])
+            assert set(train_ids) == set(specimens[train])
+            assert set(val_ids) == set(specimens[validation])
+            assert set(train_ids).isdisjoint(val_ids)
+            assert all(np.sum(train_ids == sid) == n_reps for sid in specimens[train])
+            assert all(np.sum(val_ids == sid) == n_reps for sid in specimens[validation])
+            for row, expected_ids in ((train_row, train_ids), (val_row, val_ids)):
+                positions = np.asarray(row["sample_indices"])
+                np.testing.assert_array_equal(labels[positions], expected_ids)
+                assert len(set(row["metadata"]["physical_sample_id"])) == len(positions)

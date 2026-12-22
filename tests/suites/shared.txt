@@ -543,6 +543,8 @@ tests/integration/parity/test_rt_goldens.py::test_runtime_goldens_validate_again
 tests/integration/parity/test_stacking_fitted_reductions.py
 tests/integration/parity/test_step_na_policy.py
 tests/integration/parity/test_workspace_chain_snapshot.py
+tests/integration/pipeline/test_aggregation_integration.py::TestAggregationEndToEnd
+tests/integration/pipeline/test_aggregation_integration.py::TestRepetitionAutoAggregation
 tests/integration/pipeline/test_exclude_migration.py::TestExcludeBasicFunctionality
 tests/integration/pipeline/test_exclude_migration.py::TestExcludeCascadeToAugmented
 tests/integration/pipeline/test_exclude_migration.py::TestExcludeWithCrossValidation

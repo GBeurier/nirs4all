@@ -82,7 +82,6 @@ tests/integration/parity/test_parity_baseline.py::test_every_runnable_case_has_c
 tests/integration/parity/test_r2_dagml_shadow_default.py
 tests/integration/parity/test_rt_fallback_strict.py
 tests/integration/parity/test_rt_goldens.py::test_rt_result_legacy_fallback_matches_fixture
-tests/integration/pipeline/test_aggregation_integration.py
 tests/integration/pipeline/test_basic_pipeline.py
 tests/integration/pipeline/test_branch_artifacts.py
 tests/integration/pipeline/test_branch_generator_integration.py
