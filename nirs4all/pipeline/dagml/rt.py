@@ -139,7 +139,8 @@ class RtError(Exception):
         * :class:`~nirs4all.pipeline.dagml.errors.DagMlUnavailable` → ``cause="unavailable_backend"``
           (neither dag-ml execution mechanism is installed — the wheel is missing the native backend).
         * :class:`~nirs4all.pipeline.dagml.errors.DagMlUnsupported` / any other ``NotImplementedError``
-          → ``cause="unsupported_shape"`` (a pipeline shape the dag-ml path does not yet cover).
+          → :class:`UnsupportedShapeError`, ``cause="unsupported_shape"`` (a pipeline shape the dag-ml path
+          does not yet cover).
         * ``dag_ml.DagMlValidationError`` → :class:`RtValidationError`, ``cause="invalid_request"``
           (DAG-ML refused the pipeline or its data).
 
@@ -165,7 +166,7 @@ class RtError(Exception):
                 mitigation="Correct the pipeline, the splitter or the data that the message names.",
             )
         # DagMlUnsupported is a NotImplementedError subclass; both land here as an unsupported SHAPE.
-        return cls(
+        return UnsupportedShapeError(
             verb,
             "unsupported_shape",
             f"engine='dag-ml' does not support this pipeline shape: {exc}",
@@ -186,6 +187,14 @@ class ModelFileNotFoundError(RtError, FileNotFoundError, ValueError):
             mitigation="check the path of the model file",
             unsupported_capability="legacy_archive_conversion_required", portable_level="legacy",
         )
+
+
+class UnsupportedShapeError(RtError, ValueError):
+    """The pipeline has a shape that DAG-ML does not run.
+
+    SDK 1.10.0 raised :class:`RtError`, and ``ValueError`` when the workspace
+    was already a Core project. Code that catches one of them still works.
+    """
 
 
 class RtValidationError(RtError, dag_ml.DagMlValidationError):

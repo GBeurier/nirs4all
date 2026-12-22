@@ -130,6 +130,7 @@ def test_rterror_classifies_unsupported_shape() -> None:
         err = RtError.from_dagml_error(exc, verb="run")
         assert err.cause == "unsupported_shape"
         assert err.mitigation
+        assert isinstance(err, ValueError)  # the class of SDK 1.10.0 for a run in a Core project
 
 
 def test_rterror_is_raisable_but_not_a_fallback_signal() -> None:
