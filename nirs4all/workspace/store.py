@@ -254,13 +254,18 @@ class WorkspaceStore:
         )
         self._reopen()
 
-    def begin_run(self, name: str, config: dict[str, Any], datasets: list[dict[str, Any]]) -> str:
-        """Create a group whose completion is controlled by its caller, independently of child fits."""
+    def begin_run(
+        self, name: str, config: dict[str, Any], datasets: list[dict[str, Any]], *, created_at: datetime | None = None,
+    ) -> str:
+        """Create a group whose completion is controlled by its caller, independently of child fits.
+
+        ``created_at`` is the start of the first child, if it was trained before the group was created.
+        """
         self._require_writable()
         key = str(uuid4())
         publish_at_current_revision(self.workspace_path, "append_record", expected_workspace_id=self._workspace_id, **_record(_GROUP, key, {
             "run_id": key, "name": name, "config": config, "datasets": datasets, "status": "running",
-            "created_at": datetime.now(UTC).isoformat(), "completed_at": None, "summary": None, "error": None,
+            "created_at": (created_at or datetime.now(UTC)).isoformat(), "completed_at": None, "summary": None, "error": None,
         }, []))
         self._reopen()
         return key

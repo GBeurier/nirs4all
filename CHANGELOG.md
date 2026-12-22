@@ -653,6 +653,9 @@ SDK 1.10.0 refused these recipes before the first fit.
 - The `n4a.py` script export format is removed. `export` refuses other formats
   with a message that names `.n4a`.
 - Runs without a splitter now report `n_features`.
+- Branches without a merge are one run, as in SDK 1.10.0, with one chain for
+  each branch. `WorkspaceStore.list_pipelines` now gives one pipeline for each
+  branch, with the recipe of that branch. The recipe of the run has all of them.
 - Several processes can train in one workspace at the same time, and every
   run is stored. A reader keeps the revision that it opened while another
   process writes.

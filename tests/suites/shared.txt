@@ -273,6 +273,7 @@ tests/integration/api/test_training_only_stack_workspace.py::test_training_only_
 tests/integration/api/test_validation_rows_without_test_rows.py
 tests/integration/api/test_workspace_after_update.py
 tests/integration/api/test_workspace_branch_checkpoints.py
+tests/integration/api/test_workspace_branch_runs.py
 tests/integration/api/test_workspace_chain_summaries.py
 tests/integration/api/test_workspace_classifier_replay.py
 tests/integration/api/test_workspace_composite_refit.py

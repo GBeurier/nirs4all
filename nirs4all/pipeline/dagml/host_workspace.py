@@ -10,6 +10,7 @@ import tempfile
 import warnings
 from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
+from contextvars import Context
 from copy import deepcopy
 from dataclasses import dataclass
 from pathlib import Path
@@ -1158,6 +1159,29 @@ def publish(path: Path, measured: dict[str, Any], result: RunResult, header: dic
     _live[live.key] = live
     for chain_id, _ in output_chains:
         _live[live.key[0], live.key[1], chain_id] = live
+
+
+@dataclass
+class HostPublication:
+    """A completed result that can wait for the other outputs of its recipe before the workspace stores it."""
+
+    publish: Callable[..., None]
+    path: Path
+    measured: dict[str, Any]
+    result: RunResult
+    header: dict[str, Any]
+    inputs: bytes | None
+    context: Context  # It holds the cancellation callback of the training.
+
+    def store(self, parent: dict[str, Any] | None = None) -> None:
+        """Write the result, as a member of the open run group ``parent`` if one is given."""
+        if parent is not None:
+            self.measured["parent_reference"] = parent
+            self.header["parent_run_id"] = parent["record_id"]
+        self.context.run(self.publish, self.path, self.measured, self.result, self.header, inputs=self.inputs)
+        if self.header["parent_run_id"] is not None:
+            for metadata in self.result.per_dataset.values():
+                metadata.update(native_run_id=metadata["run_id"], run_id=self.header["parent_run_id"])
 
 
 def _attach_receipt(

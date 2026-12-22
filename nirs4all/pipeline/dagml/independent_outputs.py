@@ -5,6 +5,7 @@ from __future__ import annotations
 import copy
 import math
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -18,6 +19,7 @@ from .steps import FrozenDagMlSplitStep, _is_split_step
 if TYPE_CHECKING:
     from nirs4all.api.result import RunResult
 
+    from .host_workspace import HostPublication
     from .public_batch import DagMLBatchResult
 
 
@@ -168,11 +170,59 @@ def _select_endpoints(batch: DagMLBatchResult, endpoints: list[int], recipes: li
     return selected
 
 
-def run_outputs(outputs: list[Output], dataset: Any, options: dict[str, Any]) -> DagMLBatchResult:
+def _store_as_one_run(waiting: list[HostPublication], batch: DagMLBatchResult, pipeline: list[Any]) -> None:
+    """Store the outputs of one recipe as the members of one run, or nothing when one of them cannot be stored."""
+    from nirs4all.pipeline.config.component_serialization import serialize_component
+    from nirs4all.workspace.store import WorkspaceStore
+
+    from .methods_lane import merge_lane_records, result_lane_record
+    from .native_workspace_projection import keep_result
+
+    path, header = waiting[0].path, waiting[0].header
+    with keep_result(path, batch):
+        if header["parent_run_id"] is not None:  # The caller owns the run and finishes it.
+            for publication in waiting:
+                publication.store()
+        else:
+            score = batch.cv_best_score
+            config = {
+                "engine": header["config"]["engine"], "pipeline": serialize_component(pipeline),
+                "report_naming": header["config"]["report_naming"], "random_state": header["config"]["random_state"],
+                "has_refit": any(row["fold_id"] == "final" for row in batch.predictions._buffer),
+                **({"project_id": header["project"]} if header["project"] is not None else {}),
+            }
+            summary = {
+                "execution_engine": header["config"]["engine"], "num_predictions": batch.num_predictions, "native_score_set_available": True,
+                "cv_best_score": score if math.isfinite(score) else None,
+                "execution_lane": merge_lane_records([result_lane_record(child) for child in batch.runs])["lane"],
+                "evaluation": {name: info["evaluation"] for name, info in batch.per_dataset.items() if "evaluation" in info},
+            }
+            with WorkspaceStore(path) as store:
+                run_id = store.begin_run(header["name"], config, [header["dataset"]], created_at=datetime.fromisoformat(header["created_at"]))
+                try:
+                    parent = store.running_group(run_id)
+                    for publication in waiting:
+                        publication.store(parent)
+                    store.complete_run(run_id, summary)
+                except BaseException as exc:
+                    try:
+                        store.fail_run(run_id, f"{type(exc).__name__}: {exc}")
+                        store.delete_run(run_id)
+                    except (RuntimeError, ValueError, OSError) as cleanup:
+                        exc.add_note(f"The workspace still lists the incomplete run {run_id}: {cleanup}")
+                    raise
+    batch._workspace_path = path
+    stored, = waiting[0].result.per_dataset.values()
+    for info in batch.per_dataset.values():
+        info.update({key: stored[key] for key in ("run_id", "native_run_id", "workspace_path", "workspace_id", "workspace_revision", "workspace_schema")})
+
+
+def run_outputs(outputs: list[Output], pipeline: list[Any], dataset: Any, options: dict[str, Any]) -> DagMLBatchResult:
     """Compose the SDK's named outputs without coalescing any child ScoreSets."""
     from nirs4all.workspace import get_active_workspace
 
     from .dataset import _materialize_dataset
+    from .native_workspace_projection import NativeWorkspacePublicationError
     from .public_batch import DagMLBatchResult
     from .run_backend import run_via_dagml
 
@@ -185,6 +235,7 @@ def run_outputs(outputs: list[Output], dataset: Any, options: dict[str, Any]) ->
         init_global_random_state(options["random_state"])
     recipes = share_model_folds([output.steps for output in outputs], spectro)
     children: list[RunResult] = []
+    waiting: list[HostPublication] = []
     try:
         for i, (output, recipe) in enumerate(zip(outputs, recipes, strict=True)):
             child = dict(options)
@@ -203,7 +254,7 @@ def run_outputs(outputs: list[Output], dataset: Any, options: dict[str, Any]) ->
             isolated = any(_is_augmentation_step(step) or _is_exclude_step(step) for step in recipe)
             # As in 1.10.0, an unseeded model of a named branch draws after the branch before it. Each model of a list starts again.
             children.append(run_via_dagml(recipe, copy.deepcopy(spectro) if isolated else spectro, output=output,
-                                          _random_numbers_continue=named, **child))
+                                          _random_numbers_continue=named, _waiting=waiting, **child))
         batch = DagMLBatchResult(children)
         for info in batch.per_dataset.values():
             info.pop("output_role", None)
@@ -222,9 +273,13 @@ def run_outputs(outputs: list[Output], dataset: Any, options: dict[str, Any]) ->
                         selected_branch_id=selected_output.branch_id,
                         selected_branch=selected_output.branch_name,
                     )
+        if waiting:
+            _store_as_one_run(waiting, batch, pipeline)
         if options.get("session") is not None:
-            options["session"]._last_result = batch
+            options["session"]._adopt_dagml_result(batch, dataset)
         return batch
+    except NativeWorkspacePublicationError:
+        raise  # The error holds the complete result.
     except BaseException:
         for result in children:
             result.close()

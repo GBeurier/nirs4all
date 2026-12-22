@@ -302,7 +302,7 @@ def run_dagml_public(pipeline: Any, dataset: Any, *, _model_steps: tuple[int, ..
         if outputs:
             if outputs[0].branch_id is not None:
                 child_options = {**child_options, "_several_candidates": True}
-            return run_outputs(outputs, single_dataset, child_options)
+            return run_outputs(outputs, runtime, single_dataset, child_options)
         successive = sequential_model_checkpoints(runtime)
         if successive is None:
             return run_via_dagml(single_pipeline, single_dataset, **child_options)

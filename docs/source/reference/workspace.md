@@ -298,6 +298,13 @@ with open_workspace(project) as workspace:
             print(report["partition"], report.get("fold_id"), units["predictions"]["unit_ids"], report["metrics"])
 ```
 
+### Branches without a merge
+
+A recipe that ends with named branches is one run. `list_runs` shows it once,
+with the whole recipe, and `delete_run` removes all its branches. Each branch
+has its own pipeline and chain in that run, so you can predict with any of them
+by its `chain_id`. If a branch fails, the workspace stores none of them.
+
 ### Select an independent source output
 
 A `by_source` branch with a fitted model per source followed by

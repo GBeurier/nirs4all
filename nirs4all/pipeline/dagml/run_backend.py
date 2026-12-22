@@ -20,6 +20,7 @@ materialization, exclude/tag resolution, fold construction, score mapping, and t
 
 from __future__ import annotations
 
+import contextvars
 import copy
 import os
 import shutil
@@ -126,6 +127,7 @@ from .steps import _expand_operator_generators, _is_split_step
 if TYPE_CHECKING:
     from nirs4all.pipeline.config.pipeline_config import PipelineConfigs
 
+    from .host_workspace import HostPublication
     from .independent_outputs import Output
     from .multimodal_tuning import CompletedMultimodalTuning
 
@@ -381,6 +383,7 @@ def run_via_dagml(
     _folds_choose: bool = False,
     _multimodal_tuning: CompletedMultimodalTuning | None = None,
     _random_numbers_continue: bool = False,
+    _waiting: list[HostPublication] | None = None,
 ) -> RunResult:
     """Execute a general pipeline and project its scored results.
 
@@ -774,10 +777,9 @@ def run_via_dagml(
             assert workspace_path is not None
             with keep_result(workspace_path, result):
                 if methods_model is None:
-                    from .host_workspace import publish, publish_report
+                    from .host_workspace import HostPublication, publish, publish_report
                     from .workspace_record import describe_run
 
-                    publisher = publish if retain_state else publish_report
                     header = describe_run(result, pipeline, spectro, name=name, project=project, report_naming=report_naming,
                                           parent_run_id=parent_run_id, random_state=random_state, started_at=started_at, resolved_recipes=resolved_recipes,
                                           tuning=_multimodal_tuning.tuning if _multimodal_tuning is not None else None)
@@ -786,15 +788,17 @@ def run_via_dagml(
 
                         if isinstance(spectro, MultimodalSpectroDataset):
                             header["dataset"]["input_format"] = "io_multimodal"
-                    publisher(workspace_path, native_inventory, result, header, inputs=inputs)
-                    if parent_run_id is not None:
-                        for metadata in result.per_dataset.values():
-                            metadata.update(native_run_id=metadata["run_id"], run_id=parent_run_id)
+                    publication = HostPublication(publish if retain_state else publish_report, workspace_path, native_inventory, result, header,
+                                                  inputs, contextvars.copy_context())
+                    if _waiting is None:
+                        publication.store()
+                    else:
+                        _waiting.append(publication)
                 elif isinstance(result, MethodsMultimodalRunResult):
                     publish_native_workspace_result(workspace_path, native_inventory, result)
                 else:
                     raise RuntimeError("Expected a complete Methods multimodal result for native workspace publication")
-        if session is not None:
+        if session is not None and output is None:
             session._adopt_dagml_result(result, dataset)
         from nirs4all.visualization.naming import get_metric_names
 
