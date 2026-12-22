@@ -23,8 +23,10 @@ from typing import Any
 
 import numpy as np
 
+from nirs4all.data._features.axis import feature_index_axis
+
 from .explain_export import affine_coefficients, export_tree_ensemble, is_tree_ensemble
-from .explanation_envelope import build_explanation_v1, describe_groups, feature_index_axis
+from .explanation_envelope import build_explanation_v1, describe_groups
 
 #: Options that only the Methods backend accepts.
 METHODS_OPTIONS = frozenset({"baseline", "group_width", "group_ranges", "n_permutations", "n_coalitions", "seed", "attribution_space"})

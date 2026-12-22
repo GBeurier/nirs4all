@@ -12,11 +12,12 @@ from uuid import uuid4
 
 import numpy as np
 
+from nirs4all.data._features.axis import feature_index_axis, recorded_axis
 from nirs4all.pipeline.dagml.dataset import _materialize_dataset
 from nirs4all.pipeline.dagml.general_archive import load_general_archive
 from nirs4all.pipeline.explain_lineage import derive_relation_explain_lineage
 
-from .explanation_envelope import build_explanation_v1, describe_groups, feature_index_axis, recorded_axis
+from .explanation_envelope import build_explanation_v1, describe_groups
 from .result import ExplainResult, RunResult
 
 
