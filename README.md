@@ -45,7 +45,7 @@ other nirs4all repositories accept every patch of one tested minor series. R
 can express an upper bound only by repeating a package entry, so `DESCRIPTION`
 declares lower bounds only (`n4m (>= 1.10.0)`, `dagml (>= 0.13.0)`,
 `dagmldata (>= 0.3.0)`, `nirs4allformats (>= 0.5.0)`, and
-`nirs4allio (>= 0.7.0)`). The tested R Formats and IO series are 0.5 and 0.7.
+`nirs4allio (>= 0.8.0)`). The tested R Formats and IO series are 0.5 and 0.8.
 See [NEWS](NEWS.md) for the exact qualification cohort.
 Moving to a new minor series requires explicit qualification and a consumer
 decision recorded in `NEWS.md`. The exact cohort an installation receives comes from the
@@ -275,7 +275,7 @@ explicitly serialized fit state.
 This development branch requires `n4m >= 1.0.21.9003` for SPA.
 
 Install the optional `nirs4allformats` (0.5.0 or later in the 0.5 series)
-and `nirs4allio` (0.7.0 or later in the 0.7 series) packages to use
+and `nirs4allio` (0.8.0 or later in the 0.8 series) packages to use
 `nirs4all_from_formats()`. The reader and adapter preserve sample IDs,
 spectral axes, units and signal types for homogeneous one-dimensional signals.
 

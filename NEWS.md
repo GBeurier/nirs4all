@@ -9,8 +9,8 @@
   `nirs4allio` packages. Install both before converting spectral files or
   decoded Formats datasets. IO now validates and assembles the rectangular
   data with the same R matrix, target, sample identities, axes and provenance.
-- This route targets Formats R 0.5 (minimum 0.5.0) and IO R 0.7 (minimum
-  0.7.0). Missing categorical labels, including an explicit missing factor
+- This route targets Formats R 0.5 (minimum 0.5.0) and IO R 0.8 (minimum
+  0.8.0). Missing categorical labels, including an explicit missing factor
   level, are refused.
 - The default CV planner requires DAG-ML 0.13 (R package and CLI). Its
   interleaved assignments preserve the input order. For grouped CV, R sends
