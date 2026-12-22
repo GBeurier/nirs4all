@@ -67,8 +67,10 @@ def main(repository: str, *reports: str) -> None:
             rows.append(("scikit-learn", name + (f".{fixture}" if fixture else ""), role, *status(outcome, None, entry.get("refusal"), None, entry.get("tolerance"))))
     for role, section in third["scikit-learn"].items():
         rows += [("scikit-learn", name, role, "not applicable", reason) for name, reason in section["not_applicable"].items()]
-    for name, entry in third["boosters"].items():
-        rows.append((entry["module"], name, entry["role"], *status(ran[f"test_booster[{name}]"], None, None, None, None)))
+    for name, entry in third["libraries"].items():
+        rows.append((entry["module"], name, entry["role"], *status(ran[f"test_library[{name}]"], None, None, None, None)))
+    for role, fixture in (("regressor", "regression"), ("classifier", "classification_binary"), ("classifier", "classification_multiclass")):
+        rows.append(("autogluon", f"TabularPredictor.{fixture}", role, *status(ran[f"test_autogluon[{role}-{fixture}]"], None, None, None, None)))
     torch = {"atol": 0, "rtol": 1e-5, "reason": "float32 sums over a shuffled batch"}
     rows.append(("torch", "sequential module", "regressor", *status(ran["test_torch_module"], None, None, None, torch)))
     rows.sort(key=lambda row: (row[0] != "methods", row[0], row[2], row[1]))
