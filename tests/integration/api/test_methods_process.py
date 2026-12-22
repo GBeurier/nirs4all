@@ -45,8 +45,23 @@ def test_u07_cli_training_and_cold_replay(tmp_path: Path) -> None:
         assert result["outcome"][field] == expected[field]
     package = result["portable_package"]
     assert package["fitted_artifact_mode"] == "portable_required"
-    assert package["execution_bundle"]["raw_artifact_payloads"] == capture["package"]["execution_bundle"]["raw_artifact_payloads"]
-    assert [binding["load_mode"] for binding in package["artifact_bindings"]] == ["native_portable"]
+    # Each execution owns its artifact ID through its distinct DAG run ID.
+    # Resolve each RAW payload through the selected REFIT record and binding
+    # before checking that the independent executions captured identical state.
+    assert result["outcome"]["run_id"] != expected["run_id"]
+    states = []
+    for owner_package, owner_outcome in ((package, result["outcome"]), (capture["package"], expected)):
+        bundle = owner_package["execution_bundle"]
+        record, = bundle["refit_artifacts"]
+        assert [record] == owner_outcome["execution_bundle"]["refit_artifacts"]
+        artifact = record["artifact"]
+        artifact_id = artifact["id"]
+        assert owner_package["artifact_bindings"] == [{"artifact_id": artifact_id, "load_mode": "native_portable"}]
+        assert set(bundle["raw_artifact_payloads"]) == {artifact_id}
+        scope = {key: value for key, value in record.items() if key != "artifact"}
+        metadata = {key: value for key, value in artifact.items() if key != "id"}
+        states.append((scope, metadata, bundle["raw_artifact_payloads"][artifact_id]))
+    assert states[0] == states[1]
     audit = json.loads((training / "lifecycle.json").read_text())
     test_ids = next(iter(capture["training_inputs"]["data_envelopes"].values()))["predict_cohort"]["physical_sample_ids"]
     fits = [event for event in audit if event["operation"] == "fit"]
