@@ -1604,16 +1604,6 @@ pub(crate) fn seal_training_facets(seal: TrainingSeal<'_>) -> ActionResult<Nativ
     })
 }
 
-/// Every row of the supplied dataset, in its order, as IO audited it.
-fn input_sample_ids(dataset: &DatasetPackage) -> Result<Option<Vec<String>>, String> {
-    dataset
-        .audits
-        .iter()
-        .find_map(|audit| audit.get("input_sample_ids"))
-        .map(|value| serde_json::from_value(value.clone()).map_err(|e| e.to_string()))
-        .transpose()
-}
-
 /// IO audit order restricted to the training relations: declared-fold index domain.
 fn training_input_sample_ids(
     dataset: &DatasetPackage,
@@ -1624,10 +1614,19 @@ fn training_input_sample_ids(
         .iter()
         .map(|record| record.sample_id.as_str())
         .collect();
-    Ok(input_sample_ids(dataset)?.map(|mut ids| {
-        ids.retain(|id| train_ids.contains(id.as_str()));
-        ids
-    }))
+    dataset
+        .audits
+        .iter()
+        .find_map(|audit| audit.get("input_sample_ids"))
+        .map(|value| {
+            let ids: Vec<String> =
+                serde_json::from_value(value.clone()).map_err(|e| e.to_string())?;
+            Ok(ids
+                .into_iter()
+                .filter(|id| train_ids.contains(id.as_str()))
+                .collect())
+        })
+        .transpose()
 }
 
 /// IO identities and declared folds of the selected training source, read
@@ -1651,7 +1650,7 @@ pub(crate) fn provider_linear_facts(
     dataset: &DatasetPackage,
     provider: &DatasetPackageMethodsProvider,
 ) -> Result<NativeLinearPipelineFacts, String> {
-    let training_sample_ids = training_input_sample_ids(dataset, provider.relations())?;
+    let input_sample_ids = training_input_sample_ids(dataset, provider.relations())?;
     let mixed = provider
         .provider
         .envelope()
@@ -1661,7 +1660,7 @@ pub(crate) fn provider_linear_facts(
     if mixed && !dataset.folds.is_empty() {
         // IO fold positions are train-relative in audit order. Check their
         // provenance once here, mapping observation IDs through the relations.
-        let ids = training_sample_ids
+        let ids = input_sample_ids
             .as_ref()
             .ok_or("Mixed native folds require IO input sample order")?;
         let samples_by_observation: BTreeMap<_, _> = provider
@@ -1712,7 +1711,7 @@ pub(crate) fn provider_linear_facts(
         feature_set_id: provider.provider.feature_set_id().to_string(),
         source_id: provider.source_id().to_string(),
         target_names: provider.provider.target_names().to_vec(),
-        input_sample_ids: input_sample_ids(dataset)?,
+        input_sample_ids,
         declared_folds: dataset.folds.clone(),
     })
 }
@@ -2321,7 +2320,7 @@ fn plan_portable_training(
         bundle_id: format!("bundle:{run_id}"),
         sample_ids,
         target_names: provider.provider.target_names().to_vec(),
-        warnings: provider.unused_row_warnings(),
+        warnings: provider.unused_input_warnings(),
         x: matrices.x,
         y: matrices.y,
         request,

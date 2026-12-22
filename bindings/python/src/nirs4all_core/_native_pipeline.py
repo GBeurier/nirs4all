@@ -129,16 +129,12 @@ def run_pipeline(
 
     Provide either a pipeline with ``steps`` and ``candidates``, or a stack with
     ``method_id``, ordered ``bases``, ``inner_folds`` and ``ridge_lambda``.
-    ``operands`` supplies fit inputs declared by the selected recipe. An operand
-    that no step reads is refused.
+    ``operands`` supplies fit inputs declared by the selected recipe.
 
-    Splitters and fits see the training rows in dataset order. Rows of the
-    ``test`` partition are predicted and scored by each fold model and by the
-    refitted model, and never enter a fit or the selection. In a stack, only the
-    base models score them in each fold. Test rows stay unused when a target has
-    no test label, or in a stack when any test label is missing. Rows of the
-    ``predict`` partition are not used either. The outcome's ``warnings`` count
-    the unused rows.
+    Default folds and splitters see the training rows sorted by sample ID.
+    Rows of the ``test`` and ``predict`` partitions are not used: pass them to
+    ``predict``. The outcome's ``warnings`` count these rows and name the
+    operands that no step reads.
     """
     if (pipeline is None) == (stack is None):
         raise ValueError("Provide exactly one pipeline or stack recipe")

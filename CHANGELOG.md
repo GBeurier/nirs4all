@@ -6,27 +6,26 @@
   Inspection of run history, scores and typed records does not load fitted
   host objects. See [native workspaces](docs/native_workspace.md) for
   revision checks and the requirements for prediction.
-- A project opened with `open_workspace` stays readable while another process
-  writes to it: you keep seeing the state you opened. Reads take the new
-  request field `at_revision` for this, `atRevision` in JavaScript. They fail
-  with `revision_conflict` once a run was removed since. Writes, `export` and
-  backups still need the current revision.
+- Workspace reads accept the new request field `at_revision` (`atRevision` in
+  JavaScript). They return the project as it was at that revision, also after
+  later writes, and fail with `revision_conflict` once a run was removed since.
+  In Python, `open_workspace(path, snapshot=True)` uses it for every read.
+  Without it, a handle still refuses to read after another process wrote.
 - `verify_installations` accepts `report_changes` and lists what differs from
   the installation that trained a run. A host can then open a model after an
   update. `import_host_experiment` accepts `inventories` for this. See
   [native workspaces](docs/native_workspace.md).
+- A project stores the training of a stack when a target is missing. It refused
+  the prediction of that row with `unscored_prediction_producer_mismatch`.
 - Native Methods estimators and mixed host operators now predict separately
   attested test rows with each fold model, including after feature joins.
   Rust integrations must update `FeatureStore::invoke_host` and
   `HostTransform` for the separate validation and test matrices.
   [Methods runtime](docs/METHODS_RUNTIME.md) describes the callback contract.
-- Native pipelines and stacks use the rows in the order of your dataset.
-  Splitters, default folds and fits received them sorted by sample
-  ID, so `kmeans`, `split_splitter`, `kbins_stratified` and
-  `binned_strat_group_kfold` could draw other folds than a direct Methods
-  call, and `sample_indices` named the wrong row. When the IDs are not in
-  sorted order, folds, scores and request fingerprints change. Run those
-  pipelines again. Declared `fold_ids` keep the same folds.
+- `sample_indices` in native pipeline and stack results number the training
+  rows in the order of your dataset. They named the wrong row when the sample
+  IDs were not in sorted order. The request fingerprint of such a dataset
+  changes. Folds, predictions and scores do not.
 - Rows of one independent unit or origin stay together in every fold, also when
   you declare `groups`. Only the groups were kept together, so replicates of
   one specimen in two groups could be in training and in validation, and the
@@ -35,24 +34,11 @@
   together, and refuse other folds. `run` and `tune` take no folds and refuse
   such data. If your dataset declares `groups` together with
   `independent_unit_ids` or repeated `origin_ids`, run it again.
-- Native pipelines and stacks predict and score rows of the `test`
-  partition with each fold model and with the refitted model. For a stack,
-  the fold scores cover the base models only. These rows never enter a fit,
-  a fold or the selection. Results list them as `test` scores and test
-  averages. Test rows stay unused when a target has no test label, or in a
-  stack when any test label is missing. Rows of the `predict` partition are
-  not used during training. A warning in the result counts the unused rows.
-- Native pipelines and stacks refuse an operand that no step reads, such as
-  a weight column without `fit_inputs`. The model was fitted without it and
-- `produceN4aNative`, `retrainN4aNative` and `predictN4aNative` run the same
-  controllers as the native hosts. They now accept classifiers, augmenters,
-  splitters, sample filters, declared `fit_inputs`, models that keep training
-  rows when the step allows it, `native_target_index` and partly masked
-  targets. Archives keep their format. The option `dagMl` is still accepted,
-  but the actions no longer use it.
-  the result did not say so.
-- In Python, `run_portable_pipeline` and `parse_execution_plan` use your edits
-  of the `pipeline` of a loaded definition. They ran the original document.
+- Native pipelines and stacks report inputs that they do not use, in the
+  `warnings` of the result: the number of `test` and `predict` rows, and the
+  operands that no step reads, such as a weight column without `fit_inputs`.
+- In Python, `run_portable_pipeline` and `parse_execution_plan` warn when you
+  edited a loaded definition. As before, they run the original document.
 - Python `validation_diagnostics` aligns fold probabilities by class label
   when folds saw different classes. It paired them by position before.
 - Replaying a classifier on new rows without labels now returns its class
@@ -62,6 +48,12 @@
   the labels and there are no probabilities, as in 0.10.0.
 - `produceN4aNative` and `retrainN4aNative` return `warnings` that count the
   `test` and `predict` rows left out of the training results.
+- `produceN4aNative`, `retrainN4aNative` and `predictN4aNative` run the same
+  controllers as the native hosts. They now accept classifiers, augmenters,
+  splitters, sample filters, declared `fit_inputs`, models that keep training
+  rows when the step allows it, `native_target_index` and partly masked
+  targets. Archives keep their format. The option `dagMl` is still accepted,
+  but the actions no longer use it.
 - A native recipe can name a paired reference source with
   `fit_inputs: {"target_source": 1}`, the position of the second source of the
   dataset. Instrument-transfer steps then read their reference spectra from the

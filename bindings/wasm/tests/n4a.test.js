@@ -55,6 +55,6 @@ test('train and retrain plans type whole doubles by their Methods declarations',
   const partial = JSON.parse(new TextDecoder().decode(record));
   partial.dataset.partitions = { dtype: '<U7', shape: [12], values: ids.map((_, i) => (i > 9 ? 'test' : i > 8 ? 'predict' : 'train')) };
   const { warnings } = await produceN4aNative(new TextEncoder().encode(JSON.stringify(partial)), { ...options, sourceId: 'spectra', recipe: text('4') });
-  assert.deepEqual(warnings, ['not predicted during training: 2 rows of the `test` partition',
-    'not predicted during training: 1 rows of the `predict` partition']);
+  assert.deepEqual(warnings, ['not predicted during training: 1 rows of the `predict` partition',
+    'not predicted during training: 2 rows of the `test` partition']);
 });

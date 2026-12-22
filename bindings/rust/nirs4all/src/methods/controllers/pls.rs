@@ -861,17 +861,17 @@ mod pls_controller {
             &self,
             task: &NodeTask,
             output: RidgePredictionOutput,
-            scored: Option<&dag_ml_core::runtime::NumericView>,
+            targets: Option<&dag_ml_core::runtime::NumericMatrix>,
             artifact: Option<(ArtifactRef, HandleRef)>,
         ) -> Result<NodeResult> {
-            let regression_targets = if let Some((rows, targets)) =
-                scored.and_then(|rows| Some((rows, rows.y.as_ref()?)))
-            {
+            let regression_targets = if task.phase == Phase::FitCv {
+                let targets = targets.ok_or_else(|| {
+                    DagMlError::RuntimeValidation(
+                        "portable Methods Ridge FIT_CV requires validation targets".to_string(),
+                    )
+                })?;
                 vec![RegressionTargetBlock {
-                    validity_masks: rows
-                        .y_validity_masks
-                        .clone()
-                        .filter(|masks| masks.iter().flatten().any(|observed| !observed)),
+                    validity_masks: None,
                     level: PredictionLevel::Sample,
                     unit_ids: output
                         .sample_ids
@@ -1082,10 +1082,7 @@ mod pls_controller {
             // `merge_model` has prediction ports plus the canonical original-data
             // port.  Ridge uses this view only to attest sample identity and
             // targets; its feature matrix is exclusively the declared OOF inputs.
-            let mut request = MethodsPlsController::request(task, provider, "x_original", false)?;
-            if task.phase == Phase::Refit && request.binding.view_policy.include_refit_test_view {
-                request.prediction_view = task.data_views.get("data:x_original:test").cloned();
-            }
+            let request = MethodsPlsController::request(task, provider, "x_original", false)?;
             provider.preflight_numeric_view(&request)?;
             let data = provider.numeric_view(&request)?;
             data.validate_for(&request)?;
@@ -1130,6 +1127,11 @@ mod pls_controller {
                             "portable Methods Ridge FIT_CV requires fitting targets".to_string(),
                         )
                     })?;
+                    let validation_targets = prediction.y.as_ref().ok_or_else(|| {
+                        DagMlError::RuntimeValidation(
+                            "portable Methods Ridge FIT_CV requires validation targets".to_string(),
+                        )
+                    })?;
                     let (context, model) = Self::fit(task, &fit_features, targets)?;
                     let values = Self::predict(&context, &model, &validation_features)?;
                     Self::result(
@@ -1141,7 +1143,7 @@ mod pls_controller {
                             values,
                             partition: PredictionPartition::Validation,
                         },
-                        Some(prediction),
+                        Some(validation_targets),
                         None,
                     )
                 }
@@ -1154,31 +1156,27 @@ mod pls_controller {
                         )
                     })?;
                     let (context, model) = Self::fit(task, &fit_features, targets)?;
-                    let held_out = data.prediction.as_ref();
-                    let (output_ids, values, partition) = if let Some(refit) =
-                        deliveries.get(&Refit)
-                    {
-                        let output_ids = match held_out {
-                            Some(rows) => &rows.sample_ids,
-                            None => &refit.values().next().expect("nonempty delivery").sample_ids,
+                    let (output_ids, values, partition) =
+                        if let Some(refit) = deliveries.get(&Refit) {
+                            let output_ids =
+                                &refit.values().next().expect("nonempty delivery").sample_ids;
+                            let features = dense_stacking_matrix(node, Refit, refit, output_ids)?;
+                            (
+                                output_ids.clone(),
+                                Self::predict(&context, &model, &features)?,
+                                PredictionPartition::Test,
+                            )
+                        } else {
+                            // A normal native full refit has no held-out test
+                            // cohort.  Reuse the OOF feature rows only to expose
+                            // the final model's training-universe output; they are
+                            // never delivered back into FIT_CV or as a test input.
+                            (
+                                data.fit.sample_ids.clone(),
+                                Self::predict(&context, &model, &fit_features)?,
+                                PredictionPartition::Final,
+                            )
                         };
-                        let features = dense_stacking_matrix(node, Refit, refit, output_ids)?;
-                        (
-                            output_ids.clone(),
-                            Self::predict(&context, &model, &features)?,
-                            PredictionPartition::Test,
-                        )
-                    } else {
-                        // A normal native full refit has no held-out test
-                        // cohort.  Reuse the OOF feature rows only to expose
-                        // the final model's training-universe output; they are
-                        // never delivered back into FIT_CV or as a test input.
-                        (
-                            data.fit.sample_ids.clone(),
-                            Self::predict(&context, &model, &fit_features)?,
-                            PredictionPartition::Final,
-                        )
-                    };
                     let bytes = model.export_n4mm().map_err(|error| {
                         MethodsPlsController::native_error("ridge_export_n4mm", error)
                     })?;
@@ -1225,7 +1223,7 @@ mod pls_controller {
                             values,
                             partition,
                         },
-                        held_out,
+                        None,
                         Some((artifact, handle)),
                     )
                 }

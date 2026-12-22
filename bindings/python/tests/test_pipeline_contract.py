@@ -1,5 +1,6 @@
 import json
 import unittest
+import warnings
 from pathlib import Path
 
 import nirs4all_core as n4core
@@ -124,6 +125,21 @@ class PipelineContractTests(unittest.TestCase):
         self.assertEqual(from_list.pipeline, definition.pipeline)
         self.assertEqual(from_steps.name, "pipeline")
         self.assertEqual(from_list.name, "pipeline")
+
+    def test_an_edit_of_the_display_is_reported_and_the_document_runs(self) -> None:
+        steps = [{"_comment": "note"}, {"class": "n4m.SNV"}, {"model": {"class": "n4m.PLS", "params": {"n_components": 2}}}]
+        for source in ({"pipeline": steps}, {"steps": steps}, steps, json.dumps({"pipeline": steps})):
+            with self.subTest(source=source):
+                definition = n4core.load_pipeline_definition(source)
+                with warnings.catch_warnings():
+                    warnings.simplefilter("error")
+                    original = n4core.parse_execution_plan(definition)
+                definition.pipeline[1]["model"]["params"]["n_components"] = 4
+                with self.assertWarnsRegex(UserWarning, "original document runs") as caught:
+                    self.assertEqual(n4core.parse_execution_plan(definition), original)
+                self.assertEqual(Path(caught.filename).name, Path(__file__).name)
+                edited = n4core.parse_execution_plan({"pipeline": definition.pipeline})
+                self.assertNotEqual(edited["nComponents"], original["nComponents"])
 
     def test_unsupported_operator_is_rejected(self) -> None:
         with self.assertRaisesRegex(ValueError, "sklearn.ensemble.RandomForestRegressor"):

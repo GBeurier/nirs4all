@@ -20,30 +20,27 @@ def _new_path(path: str | Path) -> Path:
 
 
 class Workspace:
-    """Read one local project at the revision where it was opened.
-
-    Later writes stay invisible: reopen to see them. Reads fail with
-    ``revision_conflict`` once a run was removed, and ``export`` fails after
-    any write, because it copies the whole project.
+    """Pin one local project revision. Reopen after writing to the catalog.
 
     A backup retains the original workspace identity. The pin is a local
     concurrency precondition, not an identity for the contents of two copies.
     """
 
-    def __init__(self, path: Path, receipt: dict[str, Any], cli: str | Path | None):
+    def __init__(self, path: Path, receipt: dict[str, Any], cli: str | Path | None, snapshot: bool = False):
         self.path = path
         self.workspace_id: str = receipt["workspace_id"]
         self.project_id: str = receipt["project_id"]
         self.revision: int = receipt["revision"]
         self._catalog = receipt["result"]
         self._cli = cli
+        self._revision_field = "at_revision" if snapshot else "expected_revision"
         self._exports: tempfile.TemporaryDirectory[str] | None = None
         self.closed = False
 
     def _pin(self) -> dict[str, Any]:
         if self.closed:
             raise RuntimeError("workspace is closed")
-        return {"at_revision": self.revision, "expected_workspace_id": self.workspace_id}
+        return {self._revision_field: self.revision, "expected_workspace_id": self.workspace_id}
 
     def _read(self, operation: str, **fields: Any) -> dict[str, Any]:
         return native_workspace(self.path, operation, read_only=True, cli=self._cli, **self._pin(), **fields)
@@ -197,11 +194,16 @@ def save_workspace(
     return open_workspace(target, cli=cli)
 
 
-def open_workspace(path: str | Path, *, cli: str | Path | None = None) -> Workspace:
-    """Inspect one verified local Core catalog without an execution runtime."""
+def open_workspace(path: str | Path, *, cli: str | Path | None = None, snapshot: bool = False) -> Workspace:
+    """Inspect one verified local Core catalog without an execution runtime.
+
+    Every read fails with ``revision_conflict`` once another process wrote.
+    With ``snapshot=True`` reads keep returning the opened state, until a run
+    is removed. ``export`` needs the current revision in both cases.
+    """
     root = Path(path).absolute()
     receipt = native_workspace(root, "list", read_only=True, verify_objects=True, cli=cli)
-    return Workspace(root, receipt, cli)
+    return Workspace(root, receipt, cli, snapshot)
 
 
 def import_workspace(

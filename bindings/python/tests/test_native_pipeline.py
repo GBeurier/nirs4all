@@ -354,10 +354,9 @@ class NativePipelineTest(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "no observed training target"):
             run_pipeline(bad, selected)
 
-    def test_splitters_get_the_dataset_row_order(self):
-        """Every splitter must return the folds of a direct Methods call.
-
-        Sample IDs sort differently from the rows, so any reordering shows.
+    def test_splitters_get_the_rows_sorted_by_sample_id(self):
+        """Every splitter returns the folds of a direct Methods call on the rows
+        sorted by sample ID, as in Core 0.10. The dataset has another order.
         """
         from n4m import roles
 
@@ -366,7 +365,8 @@ class NativePipelineTest(unittest.TestCase):
         x, y = rng.normal(size=(rows, 5)), rng.normal(size=rows)
         ids = [f"s{i}" for i in rng.permutation(rows)]
         groups = rng.permutation(np.repeat(np.arange(8), 3))
-        position = {name: i for i, name in enumerate(ids)}
+        order = np.argsort(ids)
+        position = {ids[row]: i for i, row in enumerate(order)}
         splitters = [m for m in roles.manifest()["methods"] if "splitter" in m["roles"]]
         self.assertGreaterEqual(len(splitters), 9)
         for method in splitters:
@@ -395,62 +395,34 @@ class NativePipelineTest(unittest.TestCase):
             with self.subTest(method["method_id"]):
                 fitted = run_pipeline(data, {"steps": [step, *recipe()["steps"]], "candidates": [{}]})
                 direct = roles.method_class(method["method_id"])(**params)
-                target = y if method["inputs"]["y"] != "none" else None
+                target = y[order] if method["inputs"]["y"] != "none" else None
                 expected = [
                     (set(train.tolist()), set(test.tolist()))
-                    for train, test in direct.split(x, target, groups if grouped else None)
+                    for train, test in direct.split(x[order], target, groups[order] if grouped else None)
                 ]
                 actual = [
                     tuple({position[name] for name in fold[key]} for key in ("train_sample_ids", "validation_sample_ids"))
                     for fold in fitted.outcome["effective_plan"]["fold_set"]["folds"]
                 ]
                 self.assertEqual(actual, expected)
+                self.assertEqual(
+                    fitted.outcome["effective_plan"]["campaign"]["metadata"]["input_sample_ids"], ids
+                )
 
-    def test_declared_test_rows_are_predicted_scored_and_never_fitted(self):
-        data = fixture()
-        held_out = [1, 7]
-        for row in held_out:
-            data["dataset"]["partitions"]["values"][row] = "test"
-        ids = data["dataset"]["sample_ids"]
-        x = np.asarray(data["dataset"]["sources"][0]["array"]["values"])
-        y = np.asarray(data["dataset"]["y"]["values"])
-        outcome = run_pipeline(data, recipe()).outcome
-        plan = outcome["effective_plan"]
-        self.assertEqual(plan["campaign"]["metadata"]["input_sample_ids"], ids)
-
-        def oracle(rows):
-            alpha = [0.1, 1.0][next(
-                i for i, variant in enumerate(plan["variants"])
-                if variant["variant_id"] == outcome["selected_variant_id"]
-            )]
-            return make_pipeline(StandardScaler(), Ridge(alpha=alpha)).fit(x[rows], y[rows]).predict(x[held_out])
-
-        rows = {None: [i for i in range(len(ids)) if i not in held_out]}
-        for fold in plan["fold_set"]["folds"]:
-            rows[fold["fold_id"]] = [ids.index(name) for name in fold["train_sample_ids"]]
-        scores = {
-            report["fold_id"]: report["metrics"]["rmse"]
-            for report in outcome["score_set"]["reports"] if report["partition"] == "test"
-        }
-        for fold, fitted in rows.items():
-            self.assertFalse(set(fitted) & set(held_out))
-            self.assertAlmostEqual(scores[fold], np.sqrt(np.mean((oracle(fitted) - y[held_out]) ** 2)), places=10)
-        average, = [
-            block for block in outcome["ensemble_averages"]
-            if block["predictions"]["partition"] == "test" and block["predictions"]["fold_id"] == "avg"
-        ]
-        self.assertEqual([unit["id"] for unit in average["predictions"]["unit_ids"]], [ids[i] for i in held_out])
-        np.testing.assert_allclose(
-            np.ravel(average["predictions"]["values"]),
-            np.mean([oracle(fitted) for fold, fitted in rows.items() if fold is not None], axis=0),
-            atol=1e-10,
-        )
-
-    def test_unlabelled_test_rows_leave_the_training_unchanged(self):
+    def test_rows_outside_the_train_partition_are_reported_and_never_used(self):
+        """Values and labels of the other rows do not change the training."""
         data = fixture()
         data["dataset"]["partitions"]["dtype"] = "<U7"
-        for row, partition in ((1, "test"), (7, "test"), (4, "predict")):
+        others = {1: "test", 7: "test", 4: "predict"}
+        for row, partition in others.items():
             data["dataset"]["partitions"]["values"][row] = partition
+        changed = copy.deepcopy(data)
+        changed["dataset"]["target_mask"] = {
+            "dtype": "bool", "shape": [12], "values": [row != 7 for row in range(12)]
+        }
+        changed["dataset"]["y"]["values"][1] = 4096.0
+        for row in others:
+            changed["dataset"]["sources"][0]["array"]["values"][row][0] = -512.0
         base = recipe()["steps"][-1]
         stack = {
             "method_id": "aom_pop.linear_ridge_stack",
@@ -461,33 +433,30 @@ class NativePipelineTest(unittest.TestCase):
             "inner_folds": 2,
             "ridge_lambda": 0.25,
         }
-        for name, options, missing in (
-            ("pipeline", {"pipeline": recipe()}, (1, 7)),
-            ("stack", {"stack": stack}, (7,)),
-        ):
+        for name, options in (("pipeline", {"pipeline": recipe()}), ("stack", {"stack": stack})):
             with self.subTest(name):
-                labelled = run_pipeline(data, **options).outcome
-                partial = copy.deepcopy(data)
-                partial["dataset"]["target_mask"] = {
-                    "dtype": "bool", "shape": [12], "values": [row not in missing for row in range(12)]
-                }
-                outcome = run_pipeline(partial, **options).outcome
-                self.assertEqual(
-                    outcome["warnings"],
-                    [
-                        "not predicted during training: 1 rows of the `predict` partition",
-                        "not predicted during training: 2 rows of the `test` partition",
-                    ],
-                )
-                self.assertNotIn("test", {report["partition"] for report in outcome["score_set"]["reports"]})
-                self.assertEqual(outcome["oof_averages"], labelled["oof_averages"])
-                self.assertEqual(outcome["selected_variant_id"], labelled["selected_variant_id"])
+                first, second = (run_pipeline(record, **options).outcome for record in (data, changed))
+                for outcome in (first, second):
+                    self.assertEqual(
+                        outcome["warnings"],
+                        [
+                            "not predicted during training: 1 rows of the `predict` partition",
+                            "not predicted during training: 2 rows of the `test` partition",
+                        ],
+                    )
+                    self.assertNotIn("test", {row["partition"] for row in outcome["score_set"]["reports"]})
+                self.assertEqual(first["oof_averages"], second["oof_averages"])
+                self.assertEqual(first["selected_variant_id"], second["selected_variant_id"])
 
-    def test_an_operand_that_no_step_reads_is_refused(self):
+    def test_an_operand_that_no_step_reads_is_reported(self):
         data = fixture()
-        weights = {name: 1.0 for name in data["dataset"]["sample_ids"]}
-        with self.assertRaisesRegex(RuntimeError, r"operands metadata\.reliability; reference them"):
-            run_pipeline(data, recipe(), operands={"metadata": {"reliability": weights}})
+        weights = {name: 1.0 + i for i, name in enumerate(data["dataset"]["sample_ids"])}
+        plain = run_pipeline(data, recipe()).outcome
+        outcome = run_pipeline(data, recipe(), operands={"metadata": {"reliability": weights}}).outcome
+        self.assertEqual(
+            outcome["warnings"], ["not used by any pipeline step: operands metadata.reliability"]
+        )
+        self.assertEqual(outcome["oof_averages"], plain["oof_averages"])
 
 
 if __name__ == "__main__":

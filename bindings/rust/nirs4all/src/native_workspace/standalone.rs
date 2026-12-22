@@ -71,6 +71,10 @@ struct ExperimentOutput {
 impl ExperimentOutput {
     /// Bind the output to the primary measured final row of the selected
     /// variant, and keep the declared rows outside every measured identity.
+    /// DAG-ML does not score the refit of a stack on its training rows. The
+    /// fold rows of the same variant then stand in for that row. With a single
+    /// split they name only some of the training samples, and the overlap
+    /// check covers only the samples that a stored row names.
     fn admit(
         &self,
         native: &NativeResultsView,
@@ -111,6 +115,7 @@ impl ExperimentOutput {
             return Err("unscored_prediction_requires_linked_results".into());
         }
         let mut refit = Vec::new();
+        let mut folds = Vec::new();
         let mut measured = BTreeSet::new();
         let mut covered = BTreeSet::new();
         for row in &native.predictions {
@@ -142,31 +147,57 @@ impl ExperimentOutput {
                 return Err("unscored_prediction_measurement_ids_required".into());
             }
             covered.insert(report);
-            if row.fold_id == "final"
-                && row.variant_id == self.variant_id
-                && report.fold_id.is_none()
-                && report
+            if row.variant_id != self.variant_id
+                || report
                     .variant_id
                     .as_ref()
-                    .is_some_and(|id| id.as_str() == self.variant_id)
-                && matches!(
-                    (row.partition.as_str(), &report.partition),
-                    ("train", Final) | ("test", Test)
-                )
+                    .is_none_or(|id| id.as_str() != self.variant_id)
             {
-                refit.push((row, report));
+                continue;
+            }
+            match (row.partition.as_str(), &report.partition) {
+                ("train", Final) | ("test", Test)
+                    if row.fold_id == "final" && report.fold_id.is_none() =>
+                {
+                    refit.push((row, report));
+                }
+                ("val", Validation) => folds.push((row, report)),
+                _ => {}
             }
         }
+        let scores = ScoreSet::deserialize(&native.score_set)?;
         // The selected training population is needed even when a final test
         // row exists. A test row alone says nothing about the fitted samples.
         if !refit.iter().any(|(row, _)| row.partition == "train") {
-            return Err("unscored_prediction_producer_mismatch".into());
+            // A run without a refit has no final output. In a stack, the
+            // base models have the reports of the refit.
+            let mut variant_was_refit = false;
+            let mut output_was_scored = false;
+            for report in &scores.reports {
+                if report.fold_id.is_none()
+                    && matches!(report.partition, Final | Test)
+                    && report
+                        .variant_id
+                        .as_ref()
+                        .is_some_and(|id| id.as_str() == self.variant_id)
+                {
+                    variant_was_refit = true;
+                    output_was_scored |= report.partition == Final
+                        && report.producer_node.as_str() == self.producer_node
+                        && report.producer_port == self.producer_port;
+                }
+            }
+            if !variant_was_refit || output_was_scored || folds.is_empty() {
+                return Err("unscored_prediction_producer_mismatch".into());
+            }
+            if refit.is_empty() {
+                refit = folds;
+            }
         }
         // The owner results reader validates every projected link. A caller
         // can still omit a projection entirely. Require the array projection
         // of each direct sample measurement on this output across variants.
         // Train-pool reports and score-only summaries are not direct rows.
-        let scores = ScoreSet::deserialize(&native.score_set)?;
         if scores.reports.iter().any(|report| {
             report.producer_node.as_str() == self.producer_node
                 && report.producer_port == self.producer_port
@@ -198,7 +229,16 @@ impl ExperimentOutput {
                     .iter()
                     .find(|report| report.key() == *key)
                     .ok_or("unscored_prediction_producer_mismatch")?;
-                if report.target_domain.as_ref() != domain {
+                // Without a measured refit there are only folds. Each fold fits
+                // its own bins from the same recipe.
+                let fitted = report.target_domain.as_ref();
+                let same_domain = if key.partition == Validation {
+                    fitted.map(|fold| &fold.recipe_fingerprint)
+                        == domain.map(|refit| &refit.recipe_fingerprint)
+                } else {
+                    fitted == domain
+                };
+                if !same_domain {
                     return Err("unscored_prediction_domain_mismatch".into());
                 }
                 let fixed = native.classification_vocabulary(row)?;

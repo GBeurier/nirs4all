@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import warnings
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -43,10 +44,27 @@ def parse_execution_plan(
     source: str | Path | dict[str, Any] | list[Any] | PipelineDefinition,
 ) -> dict[str, Any]:
     """Return the owner's no-fit admission, retaining complete recipe parameters."""
-    return _owner_call(
-        "portable-pipeline-plan",
-        {"schema_version": 1, "definition": _definition(source).as_dict()},
-    )
+    return _admit(_definition(source))
+
+
+def _admit(definition: PipelineDefinition) -> dict[str, Any]:
+    plan = _owner_call("portable-pipeline-plan", {"schema_version": 1, "definition": definition.as_dict()})
+    _warn_edited(definition)
+    return plan
+
+
+def _warn_edited(definition: PipelineDefinition) -> None:
+    if definition.source is None:
+        return
+    loaded = load_pipeline_definition(definition.source)
+    for name in ("name", "description", "random_state", "pipeline"):
+        # The text form also tells 4 from 4.0 and 1 from True.
+        if repr(getattr(definition, name)) != repr(getattr(loaded, name)):
+            warnings.warn(
+                f"The edited field {name} is not used: the original document runs. "
+                "Edit the document, or pass {'pipeline': definition.pipeline}.",
+                stacklevel=4,  # the caller of the public function
+            )
 
 
 def _json_value(value: Any) -> Any:
@@ -92,7 +110,7 @@ def run_portable_pipeline(
     """
     definition = _definition(source)
     # Keep recipe refusals ahead of dataset conversion and library discovery.
-    parse_execution_plan(definition)
+    _admit(definition)
     try:
         library = _library(
             os.environ.get("N4M_LIBRARY_PATH") or os.environ.get("N4M_LIB_PATH") or os.environ.get("PLS4ALL_LIB_PATH")

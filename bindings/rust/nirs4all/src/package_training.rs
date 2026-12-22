@@ -79,7 +79,7 @@ pub(crate) fn execute_dataset_package_methods_training(
         relations: provider.relations(),
         training_influence: &influence,
         artifact_store: artifacts,
-        warnings: provider.unused_row_warnings(),
+        warnings: provider.unused_input_warnings(),
         diagnostics: BTreeMap::new(),
     })
     .map_err(|error| error.to_string())

@@ -88,20 +88,6 @@ class PipelineDocumentTests(unittest.TestCase):
                 if suffix == ".json":
                     self.assertEqual(inline.as_dict(), json.loads(text))
 
-    def test_an_edit_of_a_loaded_pipeline_reaches_the_owner(self):
-        steps = [{"_comment": "note"}, {"class": "n4m.SNV"}, {"model": {"class": "n4m.PLS", "params": {"n_components": 2}}}]
-        edited = [{"class": "n4m.SNV"}, {"model": {"class": "n4m.PLS", "params": {"n_components": 4}}}]
-        for source, expected in (
-            ({"pipeline": steps, "target": {"name": "y"}}, {"pipeline": edited, "target": {"name": "y"}}),
-            ({"steps": steps}, {"steps": edited}),
-            (steps, edited),
-            (json.dumps({"pipeline": steps}), {"pipeline": edited}),
-        ):
-            with self.subTest(source=source):
-                definition = n4core.load_pipeline_definition(source)
-                definition.pipeline[1]["model"]["params"]["n_components"] = 4
-                self.assertEqual(definition.as_dict(), expected)
-
     def test_manual_definition_keeps_the_existing_serialized_shape(self):
         definition = n4core.PipelineDefinition("manual", "", 17, [{"class": "n4m.SNV"}])
         self.assertEqual(

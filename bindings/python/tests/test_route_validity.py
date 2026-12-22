@@ -420,6 +420,29 @@ def test_row_order_and_identity_names_do_not_change_declared_folds():
     np.testing.assert_allclose(moved_cold, cold[order], rtol=1e-11, atol=1e-11)
 
 
+@pytest.mark.parametrize("splitter, renamed_rmse, sorted_rmse", [
+    (None, 0.702538887154, 0.592908388039), ("kbins_stratified", 0.609457150269, 0.527644092194)])
+def test_undeclared_folds_follow_the_sorted_sample_names(splitter, renamed_rmse, sorted_rmse):
+    """The scores were computed with the published nirs4all-core 0.10.0.
+
+    Default folds and seeded splitters read the rows by sorted name, so renaming the rows gives other folds.
+    """
+    r = np.random.default_rng(5)
+    x = r.normal(size=(24, 6))
+    y = x @ r.normal(size=6) + r.normal(size=24) * 0.5
+    recipe = copy.deepcopy(RECIPE)
+    if splitter:
+        recipe["steps"].insert(0, {"method_id": f"splitters.{splitter}", "role": "splitter",
+                                   "params": {"test_size": 0.25, "seed": 3}})
+    names = [f"s{i:02d}" for i in range(24)]
+    for ids, expected in ((names, sorted_rmse), ([names[i] for i in r.permutation(24)], renamed_rmse)):
+        outcome = core.run_pipeline(record(x, y, ids), recipe).outcome
+        assert close(cv_rmse(outcome), [expected], 1e-10)
+        if splitter is None:
+            ranked = sorted(ids)
+            assert [set(held) for _, held in fold_sides(outcome)] == [set(ranked[0::2]), set(ranked[1::2])]
+
+
 def test_equal_candidates_keep_the_best_score():
     """The documented grid rule only fixes which of the equal candidates is reported."""
     case = linear_case(4)

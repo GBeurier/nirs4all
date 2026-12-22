@@ -137,8 +137,9 @@ Two optional fields next to `operation` select a revision:
   refuses the field for writes, `backup` and `pack`, and together with
   `expected_revision`. Core builds before 0.11 do not have it.
 
-The Python `open_workspace` handle reads with `at_revision`, so another
-process can write while you read. In JavaScript, pass `atRevision` to
+The Python `open_workspace` handle requires its own revision for each read.
+`open_workspace(path, snapshot=True)` reads with `at_revision` instead, so
+another process can write while you read. In JavaScript, pass `atRevision` to
 `nativeWorkspace` or `openWorkspaceExperiment`.
 
 | Operation | Fields and semantics |
@@ -276,6 +277,14 @@ returns the original revision. Attaching a new record to an existing run
 uses the next revision. Failure to
 resolve any reference leaves neither new entry visible. Without a companion
 the result is null and the revision identifies the run entry.
+
+The same requests accept `unscored_prediction`, for rows whose target is
+missing. It names the output of the refitted model by `producer_node` and
+`producer_port`. Core refuses another output, a run without a refit, and a
+sample that a stored row already names. DAG-ML does not score the refit of
+a stack on its training rows. With a single split, the fold rows name only
+some of the training samples, so Core cannot detect an overlap with the
+others.
 
 Use Core 0.11 or later for a new project or a project containing host
 records. The private catalog layout in new projects permits a run and a

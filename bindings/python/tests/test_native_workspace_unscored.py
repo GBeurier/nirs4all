@@ -387,3 +387,86 @@ def test_unscored_checks_other_output_identities_when_present(tmp_path, experime
         with pytest.raises(RuntimeError, match="unscored_prediction_sample_overlap"):
             _import(project, changed, changed["supplement"])
         assert _list(project) == before
+
+
+def _run_without_final_training_row(root, *, stack=True, test_rows=False, splits=3):
+    """Export a stack, whose refit DAG-ML does not score on the training rows, or a Ridge without a refit."""
+    import nirs4all as sdk
+    import numpy as np
+    from sklearn.linear_model import Ridge
+    from sklearn.model_selection import KFold, ShuffleSplit
+
+    root.mkdir()
+    rng = np.random.default_rng(42)
+    X = rng.normal(size=(24, 3)).astype(np.float32)
+    y = (X[:, 0] + X[:, 1] ** 2).astype(np.float32)
+    data = (X, y, {"train": 18}) if test_rows else (X, y)
+    splitter = KFold(splits) if splits > 1 else ShuffleSplit(1, test_size=0.25, random_state=0)
+    base = [{"branch": [[Ridge()], [Ridge(10.0)]]}, {"merge": "predictions"}] if stack else []
+    steps = [splitter, *base, Ridge()]
+    with sdk.run(steps, data, workspace_path=root / "original", engine="dag-ml", save_artifacts=False,
+                 save_charts=False, verbose=0, refit=stack):
+        (entry,) = native_workspace(root / "original", "list", read_only=True)["result"]["runs"]
+    run_id, artifact = entry["run_id"], root / "experiment"
+    native_workspace(root / "original", "export_run", read_only=True, run_id=run_id, destination=str(artifact))
+    view = json.loads((artifact / "result_view.json").read_bytes())
+    folds = [row for row in view["predictions"] if row["partition"] == "val" and row["fold_id"] == "0"]
+    # The stack, or the Ridge without a refit, has no report on the final training rows.
+    scored = {r["producer_node"] for r in view["score_set"]["reports"] if r["partition"] == "final"}
+    (row,) = [row for row in folds if row["score_links"]["val"]["report"]["producer_node"] not in scored]
+    report = row["score_links"]["val"]["report"]
+    return {
+        "artifact": str(artifact),
+        "run_id": run_id,
+        "digest": hashlib.sha256((artifact / "experiment.json").read_bytes()).hexdigest(),
+        "retained": False,
+        "variant_id": row["variant_id"],
+        "base_nodes": sorted(scored),
+        "observed_id": row["sample_ids"][0],
+        "supplement": {
+            "prediction_id": "unscored.stack",
+            "producer_node": report["producer_node"],
+            "producer_port": report.get("producer_port"),
+            "prediction": {"schema_version": 1, "points": [[0.5]], "sample_labels": ["lot.Z"],
+                           "target_names": row["target_names"]},
+        },
+    }
+
+
+@pytest.mark.parametrize("case", [{"test_rows": True}, {}, {"splits": 1}], ids=["test-rows", "folds-only", "single-split"])
+def test_a_stack_with_a_missing_target_is_stored(tmp_path, case):
+    pytest.importorskip("nirs4all")
+    experiment = _run_without_final_training_row(tmp_path / "run", **case)
+    supplement, project = experiment["supplement"], _project(tmp_path)
+    before = _list(project)
+
+    def refused(value, reason):
+        with pytest.raises(RuntimeError, match=reason):
+            _import(project, experiment, value)
+        assert _list(project) == before
+
+    points = supplement["prediction"]
+    for node in ("model:other", *experiment["base_nodes"]):
+        refused({**supplement, "producer_node": node}, "unscored_prediction_producer_mismatch")
+    refused({**supplement, "producer_port": "other:port"}, "unscored_prediction_producer_mismatch")
+    refused({**supplement, "prediction": {**points, "sample_labels": [experiment["observed_id"]]}},
+            "unscored_prediction_sample_overlap")
+    refused({**supplement, "prediction": {**points, "target_names": ["other-target"]}},
+            "unscored_prediction_target_mismatch")
+
+    assert _import(project, experiment, supplement)["revision"] == 1
+    (stored,) = _list(project)["result"]["predictions"]
+    assert stored["experiment_output"]["producer_node"] == supplement["producer_node"]
+    read = native_workspace(project, "read_prediction", read_only=True, prediction_id="unscored.stack")["result"]
+    assert read["prediction"]["points"] == [[0.5]]
+    assert read["prediction"]["sample_labels"] == ["lot.Z"]
+
+
+def test_a_run_without_a_refit_has_no_final_output_to_store(tmp_path):
+    pytest.importorskip("nirs4all")
+    experiment = _run_without_final_training_row(tmp_path / "run", stack=False)
+    project = _project(tmp_path)
+    before = _list(project)
+    with pytest.raises(RuntimeError, match="unscored_prediction_producer_mismatch"):
+        _import(project, experiment, experiment["supplement"])
+    assert _list(project) == before

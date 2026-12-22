@@ -155,12 +155,12 @@ impl NativePipelineRecipe {
         Ok(declared.pop_first())
     }
 
-    /// Refuse host operands that no step or candidate reads: a fit that drops
+    /// Name the host operands that no step or candidate reads. A fit without
     /// the caller's weights or groups looks like one that used them.
-    pub(crate) fn refuse_unused_operands(
+    pub(crate) fn unused_operands(
         &self,
         supplied: &super::MethodsDatasetOperands,
-    ) -> Result<(), String> {
+    ) -> Result<Vec<String>, String> {
         use super::{AxisRef, Columns, FitDeclarations, RowOperand};
         fn column<T>(operand: &Option<RowOperand<T>>) -> Option<&str> {
             match operand {
@@ -193,7 +193,7 @@ impl NativePipelineRecipe {
                 used.insert("axis".into());
             }
         }
-        let unused = supplied
+        Ok(supplied
             .metadata
             .keys()
             .map(|name| format!("metadata.{name}"))
@@ -206,14 +206,7 @@ impl NativePipelineRecipe {
             .chain((!supplied.feature_groups.is_empty()).then(|| "feature_groups".into()))
             .chain(supplied.axis.is_some().then(|| "axis".into()))
             .filter(|name| !used.contains(name))
-            .collect::<Vec<_>>();
-        if !unused.is_empty() {
-            return Err(format!(
-                "no pipeline step reads the supplied operands {}; reference them in a step's fit_inputs or remove them",
-                unused.join(", ")
-            ));
-        }
-        Ok(())
+            .collect())
     }
 
     /// Resolve every effective candidate before DAG scheduling or any native fit.
@@ -315,7 +308,7 @@ impl NativePipelineRecipe {
 ///
 /// The caller must supply the exact converted provider envelope and relations,
 /// including any target-mask content identity. The caller retains IO task/role,
-/// source and target-mask validation. Relation order is the caller's row order;
+/// source and target-mask validation. Relation order is provider order;
 /// target order is IO order. No feature or target buffers are carried here.
 #[derive(Clone, Debug)]
 pub struct NativeLinearPipelineFacts {
@@ -324,9 +317,9 @@ pub struct NativeLinearPipelineFacts {
     pub feature_set_id: String,
     pub source_id: String,
     pub target_names: Vec<String>,
-    /// Every row of the caller's dataset in its order, from the first
+    /// The training rows in the caller's order, from the first
     /// `input_sample_ids` audit; `None` uses relation order. Declared fold
-    /// indices address the training rows among them.
+    /// indices and result rows are numbered by it.
     pub input_sample_ids: Option<Vec<String>>,
     /// IO-declared (train, validation) indices; retain their exact order.
     pub declared_folds: Vec<(Vec<i64>, Vec<i64>)>,
@@ -643,10 +636,6 @@ pub(crate) fn lower_native_pipeline(
     request["campaign"]["metadata"]["native_pipeline_recipe"] = json!(recipe);
     // Result rows are numbered by this order, so it must be the caller's.
     request["campaign"]["metadata"]["input_sample_ids"] = json!(input_sample_ids);
-    if let Some(cohort) = &facts.envelope.predict_cohort {
-        request["campaign"]["metadata"]["external_test_cohort_fingerprint"] =
-            json!(cohort.cohort_fingerprint);
-    }
     for candidate in &recipe.candidates {
         if candidate.contains_key("method_id")
             || candidate.contains_key("unsafe_flags")
@@ -729,7 +718,7 @@ pub(crate) fn base_regression_training_request(
         .relation_fingerprint
         .clone()
         .ok_or("canonical PLS requires a relation fingerprint")?;
-    let mut binding: DataBinding = serde_json::from_value(serde_json::json!({
+    let binding: DataBinding = serde_json::from_value(serde_json::json!({
         "node_id": "model:pls",
         "input_name": "x",
         "request_id": "io:canonical-raw-pls",
@@ -751,7 +740,6 @@ pub(crate) fn base_regression_training_request(
         "metadata": {}
     }))
     .map_err(|error| error.to_string())?;
-    binding.view_policy.include_refit_test_view = envelope.predict_cohort.is_some();
     let data_identities = if facts.target_names.is_empty() {
         Vec::new()
     } else {
