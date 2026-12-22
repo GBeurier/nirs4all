@@ -113,6 +113,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   rows only. A tuple that declares `val` needs an explicit `test` selector to
   retain any additional rows for testing.
 
+### Branches by metadata
+
+- **Recheck recipes with a transform in a `by_metadata` branch and the model
+  after `{"merge": "concat"}`.** Each group now fits its transform on its own
+  training rows. SDK 1.10.0 fitted every transform on the rows of all groups.
+  On three sites with different offsets and scales, `StandardScaler` per site
+  before a ridge regression changes from an RMSECV of 2.149 to 0.437, and
+  from 2.462 to 0.506 on the test rows, the values of scikit-learn with one
+  scaler per site.
+  - *Who is affected.* Transforms that learn from the training rows, such as
+    scalers, MSC and PCA. Row-wise steps such as SNV keep their results, and
+    so do branches that also hold the model.
+  - *What to do.* Train again. A file trained before keeps its transforms.
+  - *What is refused.* Folds without training rows for a group. The transform
+    has nothing to learn there, and the message names the fold and the group.
+    A row-wise step still runs.
+
 ### Loading files
 
 - **`target_column` works.** The documentation shows it in five places, but SDK

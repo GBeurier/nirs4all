@@ -89,6 +89,18 @@ def _scaled(step: Any) -> Preparation:
     return prepare
 
 
+def _scaled_per_group(step: Any) -> Preparation:
+    """One transform per value of the metadata column, learned on the fit rows of that value only."""
+    def prepare(fit: np.ndarray, query: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        scaled = np.empty(X.shape)
+        for group in (0, 1):  # the column holds a, b, a, b...
+            rows = np.arange(_ROWS) % 2 == group
+            scaled[rows] = clone(step).fit(X[fit[fit % 2 == group]]).transform(X[rows])
+        return scaled[fit], scaled[query]
+
+    return prepare
+
+
 def _scaled_sources(*steps: Any) -> Preparation:
     def prepare(fit: np.ndarray, query: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         fitted = [clone(step).fit(block[fit]) for step, block in zip(steps, _SOURCES, strict=True)]
@@ -239,7 +251,7 @@ _COMPOSITIONS: dict[str, tuple[list[Any], ResidualModel, dict[str, Any]]] = {
     "merged_branch_features": (_branches("features"), _operator(), {"prepare": _scaled(_BOTH_SCALERS)}),
     "selected_branch_features": (_branches({"features": [1]}), _operator(), {"prepare": _scaled(MinMaxScaler())}),
     "metadata_concat": ([{"branch": {"by_metadata": "group", "steps": [StandardScaler()]}}, {"merge": "concat"}], _operator(),
-                        {"prepare": _scaled(StandardScaler())}),
+                        {"prepare": _scaled_per_group(StandardScaler())}),
     "branch_predictions": (_model_branches("predictions"), _operator(), {"prepare": _joined_predictions(*_BRANCH_MODELS)}),
     "branch_predictions_automatic_gate": (_model_branches("predictions"), _operator(gate="auto"), {"prepare": _joined_predictions(*_BRANCH_MODELS)}),
     # Published 1.10.0 trained both stages on predictions of rows that the branch models had learned.

@@ -1,4 +1,4 @@
-"""One estimator consumes metadata-routed features, fitted on each full training fold."""
+"""One estimator learns features that each site prepared from its own training rows."""
 
 from collections import Counter, defaultdict
 from pathlib import Path
@@ -8,7 +8,7 @@ import numpy as np
 import pytest
 from dag_ml import DagMlRuntimeError
 from sklearn.linear_model import Ridge
-from sklearn.model_selection import ShuffleSplit
+from sklearn.model_selection import KFold, ShuffleSplit
 from sklearn.preprocessing import StandardScaler
 
 import nirs4all
@@ -41,12 +41,13 @@ def test_metadata_feature_join_fits_each_fold_and_replays_by_identity(tmp_path: 
     splitter = ShuffleSplit(n_splits=3, test_size=0.4, random_state=12)
     folds = list(splitter.split(X[train]))
 
-    # Membership chooses a transform only after both scalers have learned the full fold.
+    # Each scaler learns the training rows of its own site. The model learns all of them together.
+    with_std = {"east": True, "west": not keyed}
+
     def oracle(fit_ids: np.ndarray) -> np.ndarray:
-        scaled = StandardScaler().fit(X[fit_ids]).transform(X)
-        if keyed:
-            west = sites == "west"
-            scaled[west] = StandardScaler(with_std=False).fit(X[fit_ids]).transform(X[west])
+        scaled = np.empty_like(X)
+        for site, std in with_std.items():
+            scaled[sites == site] = StandardScaler(with_std=std).fit(X[fit_ids[sites[fit_ids] == site]]).transform(X[sites == site])
         return np.asarray(Ridge().fit(scaled[fit_ids], y[fit_ids]).predict(scaled))
 
     reference = [oracle(fit_ids) for fit_ids, _ in folds]
@@ -68,7 +69,7 @@ def test_metadata_feature_join_fits_each_fold_and_replays_by_identity(tmp_path: 
     with result:
         if mechanism == "in_process":
             scopes = [ids for ids, _ in folds] + [train]
-            assert Counter(fits) == Counter((std, tuple(sorted(ids))) for ids in scopes for std in (True, not keyed))
+            assert Counter(fits) == Counter((std, tuple(sorted(ids[sites[ids] == site]))) for ids in scopes for site, std in with_std.items())
         rows = {(row["fold_id"], row["partition"]): row for row in result.predictions.to_dicts()}
         held_out: dict[int, list[float]] = defaultdict(list)
 
@@ -95,8 +96,9 @@ def test_metadata_feature_join_fits_each_fold_and_replays_by_identity(tmp_path: 
         assert result._dagml_refit_artifacts and len(result._dagml_refit_artifacts) == 1
         branches = result._dagml_refit_artifacts[0]["estimator"].chain.branches
         assert len(branches) == 2
-        for _, chain in branches:
-            np.testing.assert_allclose(chain.steps[0].mean_, X[train].mean(axis=0, dtype=np.float64))
+        for selector, chain in branches:
+            own = train[sites[train] == selector["metadata"]["site"]]
+            np.testing.assert_allclose(chain.steps[0].mean_, X[own].mean(axis=0, dtype=np.float64))
         result.export(archive)
 
     def forbid_fit(*args: Any, **kwargs: Any) -> None:
@@ -132,10 +134,11 @@ def test_split_design_uses_metadata_chain_only_before_split(tmp_path: Path, afte
 
     def design(ids: np.ndarray) -> np.ndarray:
         block = X[:24].astype(float)
-        scaled = StandardScaler().fit(block[ids]).transform(block)
-        west = sites[:24] == "west"
-        scaled[west] = StandardScaler(with_mean=False).fit(block[ids]).transform(block[west])
-        return np.asarray(scaled)
+        scaled = np.empty_like(block)
+        for site, scaler in (("east", StandardScaler()), ("west", StandardScaler(with_mean=False))):
+            rows = sites[:24] == site
+            scaled[rows] = scaler.fit(block[ids[sites[ids] == site]]).transform(block[rows])
+        return scaled
 
     before_geometry = X[:24].astype(float)
     after_geometry = design(np.arange(24))
@@ -179,3 +182,59 @@ def test_single_training_site_keeps_its_replay_contract(tmp_path: Path) -> None:
     np.testing.assert_allclose(np.ravel(replay.y_pred), reference, atol=1e-5)
     with pytest.raises((ValueError, DagMlRuntimeError), match="no branch|unknown.*site"):
         nirs4all.predict(archive, {"X": X[20:], "metadata": {"site": ["west"] * 4}})
+
+
+def _site_offsets(sites: np.ndarray, n_train: int) -> tuple[SpectroDataset, np.ndarray, np.ndarray]:
+    """Spectra with one offset and one scale per site, as with two instruments."""
+    rng = np.random.default_rng(3)
+    signal = rng.normal(size=(len(sites), 4))
+    west = (sites == "west")[:, None]
+    X = np.where(west, 8 * signal + 40, signal).astype(np.float32)
+    y = signal @ [1.0, -2.0, 0.5, 0.0]
+    data = SpectroDataset("two-instruments")
+    data.add_samples(X, {"partition": ["train"] * n_train + ["test"] * (len(sites) - n_train)})
+    data.add_targets(y)
+    data.add_metadata(sites[:, None], headers=["site"])
+    return data, X, y
+
+
+def test_a_scaler_per_site_removes_the_difference_between_sites(tmp_path: Path) -> None:
+    """SDK 1.10.0 fitted both scalers on both sites, so the sites kept their offset."""
+    sites = np.tile(["west", "east"], 30)
+    data, X, y = _site_offsets(sites, 48)
+    pipeline = [KFold(4), {"branch": {"by_metadata": "site", "steps": [StandardScaler()]}}, {"merge": "concat"}, {"model": Ridge()}]
+
+    def predict(fit_ids: np.ndarray, rows: np.ndarray, own: bool) -> np.ndarray:
+        scaled = np.empty(X.shape)
+        for site in ("west", "east"):
+            learned = fit_ids[sites[fit_ids] == site] if own else fit_ids
+            scaled[sites == site] = StandardScaler().fit(X[learned]).transform(X[sites == site])
+        return np.asarray(Ridge().fit(scaled[fit_ids], y[fit_ids]).predict(scaled[rows]))
+
+    def errors(own: bool) -> tuple[float, float]:
+        train, test = np.arange(48), np.arange(48, 60)
+        held_out = np.concatenate([predict(fit_ids, rows, own) for fit_ids, rows in KFold(4).split(train)])
+        return float(np.sqrt(np.mean((held_out - y[train]) ** 2))), float(np.sqrt(np.mean((predict(train, test, own) - y[test]) ** 2)))
+
+    with nirs4all.run(pipeline, data, workspace_path=tmp_path, save_charts=False, verbose=0) as result:
+        assert (result.cv_best_score, result.best_score) == pytest.approx(errors(own=True), abs=1e-5)
+    assert errors(own=False)[0] > 1.5 * errors(own=True)[0]
+
+
+def test_a_site_without_training_rows_in_a_fold(tmp_path: Path) -> None:
+    """A row-wise step still runs for that site. A scaler has nothing to learn and says so."""
+    from nirs4all.operators.transforms import StandardNormalVariate
+
+    sites = np.array(["west"] * 12 + ["east"] * 24 + ["west", "east"] * 3)
+    data, X, y = _site_offsets(sites, 36)
+
+    def recipe(step: Any) -> list[Any]:
+        return [KFold(3), {"branch": {"by_metadata": "site", "steps": [step]}}, {"merge": "concat"}, {"model": Ridge()}]
+
+    centered = X.astype(float) - X.mean(axis=1, keepdims=True, dtype=float)
+    rowwise = centered / X.std(axis=1, keepdims=True, dtype=float)
+    held_out = np.concatenate([Ridge().fit(rowwise[fit], y[fit]).predict(rowwise[rows]) for fit, rows in KFold(3).split(np.arange(36))])
+    with nirs4all.run(recipe(StandardNormalVariate()), data, workspace_path=tmp_path / "rowwise", save_charts=False, verbose=0) as result:
+        assert result.cv_best_score == pytest.approx(np.sqrt(np.mean((held_out - y[:36]) ** 2)), rel=1e-4)
+    with pytest.raises((ValueError, DagMlRuntimeError), match="StandardScaler learns from the training rows of each group.*site='west'"):
+        nirs4all.run(recipe(StandardScaler()), data, workspace_path=tmp_path / "scaler", save_charts=False, verbose=0)

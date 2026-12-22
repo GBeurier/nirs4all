@@ -50,17 +50,20 @@ def test_fold_and_refit_populations_survive_validation_perturbation(monkeypatch,
         with result:
             assert result._dagml_score_set
         expected = []
-        for ids in [*(a for a, _ in folds), train]:
+        scopes = [*(a for a, _ in folds), train]
+        if separate:  # each group learns its own rows: a, b, a, b...
+            scopes = [ids[ids % 2 == group] for ids in scopes for group in (0, 1)]
+        for ids in scopes:
             raw = X[ids, 0].astype(np.float32)
             expected.append(tuple(sorted(zip(raw, y[ids], strict=True))))
             scaled = ((raw - raw.mean(dtype=float)) / raw.std(dtype=float)).astype(np.float32)
             expected.append(tuple(sorted(zip(scaled, y[ids], strict=True))))
         # Ignore execution order. Compare target-feature pairs within each fit population.
-        assert len(fits) == len(expected) * (2 if separate else 1)
+        assert len(fits) == len(expected)
         assert Counter(tuple(target for _, target in rows) for rows in fits) == Counter(
-            tuple(target for _, target in rows) for rows in expected * (2 if separate else 1)
+            tuple(target for _, target in rows) for rows in expected
         )
-        for observed, reference in zip(sorted(fits), sorted(expected * (2 if separate else 1)), strict=True):
+        for observed, reference in zip(sorted(fits), sorted(expected), strict=True):
             np.testing.assert_allclose(observed, reference, rtol=2e-6, atol=2e-6)
 
 

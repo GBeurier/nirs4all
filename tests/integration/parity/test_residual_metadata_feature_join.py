@@ -43,10 +43,12 @@ def test_residual_after_metadata_feature_join_refits_and_replays(tmp_path, monke
     assert artifacts["controller:nirs4all.residual_learner"]["estimator"].metadata_key == "group"
     archive = native.export(tmp_path / "residual_metadata_concat.n4a")
     dataset = DatasetConfigs(source).get_dataset_at(0)
-    full_train_mean = np.asarray(dataset.x({"partition": "train"}, layout="2d")).mean(axis=0)
+    x_train = np.asarray(dataset.x({"partition": "train"}, layout="2d"))
+    train_groups = np.asarray(dataset.metadata_column("group", {"partition": "train"})).astype(str)
     for artifact in artifacts.values():
-        for _, chain in artifact["estimator"].chain.branches:
-            np.testing.assert_allclose(chain.steps[0].mean_, full_train_mean, rtol=1e-5, atol=1e-5)
+        for selector, chain in artifact["estimator"].chain.branches:
+            own_mean = x_train[train_groups == selector["metadata"]["group"]].mean(axis=0)
+            np.testing.assert_allclose(chain.steps[0].mean_, own_mean, rtol=1e-5, atol=1e-5)
     features = dataset.x({"partition": "test"}, layout="2d")
     metadata = dataset.metadata_column("group", {"partition": "test"})
     replay = nirs4all.predict(archive, {"X": features, "metadata": {"group": metadata}})

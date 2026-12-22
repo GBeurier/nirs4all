@@ -60,7 +60,7 @@ def _distance_transform(step: Any, features: np.ndarray) -> np.ndarray:
 
 
 def _metadata_split_features(criterion: dict[str, Any], features: np.ndarray, spectro: Any, pool: list[int]) -> np.ndarray:
-    """Apply X-only design transforms on calibration rows, then select outputs in pool order."""
+    """Apply the X-only transforms of each metadata value to its own calibration rows, in pool order."""
     from .identity import mint_identity
     from .run_paths import _branch_metadata, _separation_preproc_steps_for_branch
 
@@ -69,19 +69,19 @@ def _metadata_split_features(criterion: dict[str, Any], features: np.ndarray, sp
     labels = np.asarray([metadata[key][int(sample)] for sample in pool])
     output = None
     for value in dict.fromkeys(labels):
-        transformed = features
+        selected = labels == value
+        transformed = features[selected]
         for operator in _separation_preproc_steps_for_branch(criterion["steps"], value):
             transformed = _distance_transform(operator, transformed)
-            if transformed.ndim != 2 or len(transformed) != len(pool):
+            if transformed.ndim != 2 or len(transformed) != np.count_nonzero(selected):
                 raise DagMlUnsupported("Split preprocessing must preserve calibration rows")
         if output is None:
-            output = np.empty_like(transformed)
-        elif transformed.shape != output.shape:
+            output = np.empty((len(pool), transformed.shape[1]), dtype=transformed.dtype)
+        elif transformed.shape[1] != output.shape[1]:
             raise DagMlUnsupported("Split preprocessing branches require matching feature widths")
         elif not np.can_cast(transformed.dtype, output.dtype):
             output = output.astype(np.result_type(transformed, output))
-        selected = labels == value
-        output[selected] = transformed[selected]
+        output[selected] = transformed
     if output is None:
         raise DagMlUnsupported("Split preprocessing requires calibration rows")
     return output

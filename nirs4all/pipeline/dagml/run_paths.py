@@ -2829,7 +2829,7 @@ def _lower_filter_preprocessing(pipeline: list[Any], branch: dict[str, Any], bod
 
 
 def _metadata_feature_steps(key: str, body: Any, values: list[str] | None = None) -> list[dict[str, Any]]:
-    """Learn every chain on the training fold. Metadata only selects which output each row uses."""
+    """Fit one chain per metadata value, on the training rows of that value only."""
     branches = []
     for index, value in enumerate(values if values is not None else [None]):
         steps = _supported_body_steps(body) if value is None else _separation_preproc_steps_for_branch(body, value)
@@ -2844,12 +2844,11 @@ def _metadata_feature_steps(key: str, body: Any, values: list[str] | None = None
         for step in branch["steps"]:
             if step["kind"] != "transform":
                 raise DagMlUnsupported("metadata feature join accepts only X transforms")
-            step["metadata"] = {**step.get("metadata", {}), "nirs4all_fit_full_fold": True}
         if value is not None:
             branch["selector"] = {"metadata": {key: value}}
         branches.append(branch)
     return [
-        {"kind": "branch", "id": "branch:metadata", "mode": "by_metadata",
+        {"kind": "branch", "mode": "by_metadata",
          "selector": {"metadata_key": key}, "branches": branches,
          "metadata": {"auto_separate": values is None}},
         {"kind": "merge", "id": "merge:concat", "merge_mode": "concat",
