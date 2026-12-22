@@ -3,11 +3,42 @@
 from __future__ import annotations
 
 import importlib.util
+import json
 from pathlib import Path
+from typing import Any
 
 import numpy as np
+from nirs4all_core import open_workspace
 
 import nirs4all
+
+
+def _assert_native_history(
+    path: Path, output: dict[str, Any], *, conformal_id: str, robustness_id: str,
+) -> None:
+    tuning = output["result"].run.tuning_result
+    calibration = output["restored_conformal"]
+    robustness = output["robustness_report"]
+    expected = (
+        ("tuning", output["result"].run.tuning_id, tuning, nirs4all.load_workspace_tuning_result,
+         {"tuning_fingerprint": tuning.tuning.fingerprint, "score_scope": "original_objective"}),
+        ("conformal", conformal_id, calibration, nirs4all.load_workspace_calibrated_result,
+         {"artifact_fingerprint": calibration.artifact.fingerprint}),
+        ("robustness", robustness_id, robustness, nirs4all.load_workspace_robustness_report,
+         {"mode": robustness.mode, "scenario_count": len(robustness.scenarios)}),
+    )
+    assert not (path / "store.sqlite").exists()
+    with open_workspace(path) as workspace:
+        for kind, record_id, result, load, provenance in expected:
+            profile = f"nirs4all.python.{kind}-result.v1"
+            record = workspace.record(profile, record_id)
+            assert record is not None
+            assert (record["profile"], record["record_id"], record["fingerprint"]) == (profile, record_id, result.fingerprint)
+            assert workspace.records(profile) == [record]
+            document = json.loads(record["payload_json"])
+            assert document["provenance"] == provenance
+            assert document["result"] == result.to_dict()
+            assert load(path, result.fingerprint).to_dict() == result.to_dict()
 
 
 def test_u09_native_tuning_conformal_example_roundtrips_workspace(tmp_path: Path) -> None:
@@ -50,7 +81,7 @@ def test_u09_native_tuning_conformal_example_roundtrips_workspace(tmp_path: Path
         "cal-004",
     )
     assert output["typed_direct_calibration"].sample_ids == ("typed-pred-001",)
-    assert (tmp_path / "workspace" / "store.sqlite").is_file()
+    _assert_native_history(tmp_path / "workspace", output, conformal_id="u09-conformal", robustness_id="u09-robustness")
 
 
 def test_u10_native_pls_conformal_robustness_example_roundtrips_workspace(tmp_path: Path) -> None:
@@ -81,4 +112,4 @@ def test_u10_native_pls_conformal_robustness_example_roundtrips_workspace(tmp_pa
     assert output["robustness_report"].summary_artifact()["format"] == "nirs4all.robustness.summary"
     assert output["robustness_artifacts"].joinpath("manifest.json").is_file()
     assert output["robustness_artifacts"].joinpath("summary.json").is_file()
-    assert (tmp_path / "pls-workspace" / "store.sqlite").is_file()
+    _assert_native_history(tmp_path / "pls-workspace", output, conformal_id="u10-pls-conformal", robustness_id="u10-pls-robustness")
