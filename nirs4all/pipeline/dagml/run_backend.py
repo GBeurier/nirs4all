@@ -311,11 +311,14 @@ def preflight_dagml_backend(cli: str, *, generated_views: bool = False) -> None:
 def _normalize_public_pipeline_input(pipeline: Any) -> Any:
     """Load the documented file and mapping forms into their step list."""
     from nirs4all.pipeline import PipelineConfigs
+    from nirs4all.pipeline.config.step_options import warn_unused_step_keys
 
     def reject_ambiguous_wrapper(definition: Any) -> None:
         if isinstance(definition, dict) and "steps" in definition and "pipeline" in definition:
             raise ValueError("pipeline mappings must use either 'steps' or 'pipeline', not both")
 
+    if isinstance(pipeline, PipelineConfigs):
+        warn_unused_step_keys(pipeline.original_template)
     if isinstance(pipeline, PipelineConfigs) and len(pipeline.steps) == 1:
         return pipeline.steps[0]
     if isinstance(pipeline, (Path, str)):
@@ -327,10 +330,12 @@ def _normalize_public_pipeline_input(pipeline: Any) -> Any:
             else serialized
         )
         reject_ambiguous_wrapper(yaml.safe_load(source))
+        warn_unused_step_keys(steps)
         return steps
     if isinstance(pipeline, dict) and ("steps" in pipeline or "pipeline" in pipeline):
         reject_ambiguous_wrapper(pipeline)
-        return PipelineConfigs._load_steps(pipeline)
+        pipeline = PipelineConfigs._load_steps(pipeline)
+    warn_unused_step_keys(pipeline)
     return pipeline
 
 

@@ -113,6 +113,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   one result per branch. Its scores do not change.
 - `{"branch": {"by_source": True, ...}}` followed by `{"merge": "concat"}`
   now reports the class probabilities.
+- A key that a step does not read now gives a warning, with the accepted
+  keys. The recipe still runs as if the key were absent, as in SDK 1.10.0,
+  which gave no message. **Recheck the recipes that warn.** Frequent cases:
+  - `{"model": Ridge(), "params": {"alpha": 10}}` trains the default model.
+    Write `model_params`.
+  - `feature_augmentation` reads `action`, not `mode`.
+  - `fit_on_all` or `steps` beside `model`, `fill_value` without `na_policy`,
+    and `parallel` or `n_jobs` beside `branch` have no effect.
+  - Of two step keywords in one step, such as
+    `{"y_processing": ..., "exclude": ...}`, only one runs. Write one step for
+    each.
 - After `finetune_params`, `best_params` gives the selected values on the
   rows of the final model. It was empty. The other rows stay empty.
 - An `n4m.roles` model is refused before the run when a stack reads its

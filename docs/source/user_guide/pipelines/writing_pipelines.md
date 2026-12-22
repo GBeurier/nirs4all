@@ -592,6 +592,9 @@ pipeline = [
 - `model_params`: Parameters passed to the **model builder function** (architecture)
 - `train_params`: Parameters for the **training loop** (epochs, batch size, optimizer settings)
 
+Write `model_params`, not `params`. A key that a step does not read has no
+effect: the run gives a warning that names the key and lists the accepted ones.
+
 **Serializes to**:
 ```json
 {
