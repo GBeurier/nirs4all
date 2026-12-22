@@ -182,6 +182,7 @@ tests/integration/cli/test_native_workspace_commands.py
 tests/integration/cli/test_native_workspace_history.py
 tests/integration/data/test_dataset_with_context.py
 tests/integration/data/test_exclude_integration.py
+tests/integration/examples/test_documentation_pages.py
 tests/integration/examples/test_plot_flags_smoke.py
 tests/integration/explainability/test_ported_hidden_figures.py
 tests/integration/explainability/test_ported_shap_binning.py
