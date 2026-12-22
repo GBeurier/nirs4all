@@ -1,7 +1,7 @@
 // User choices are compiled and signed by DAG-ML; Methods owns each fit.
 import { loadDagMl, loadMethodsWasm } from './index.js';
 import { loadArchiveV2Native, readPortableArchiveV2, writeNativePredictorPackage, replayMethodsArchiveV2 } from './archive-v2.js';
-import { trainingResultView } from './result-view.js';
+import { nativeResultView } from './result-view.js';
 import { ownerAsync } from './host-options.js';
 
 const json = JSON.stringify;
@@ -173,7 +173,7 @@ async function runWorkflow(value, options) {
     const encoder = new TextEncoder();
     const archive = await writeNativePredictorPackage(`archive:${runId}`, encoder.encode(capture.training_outcome_json), encoder.encode(capture.portable_predictor_package_json));
     return new Workflow(archive, JSON.parse(capture.training_outcome_json), { sourceId, components: [...components], preprocessing, seed, folds, inputSampleIds: [...dense.sample_ids] },
-      'wasm_role_pipeline', trainingResultView(capture.training_outcome_json, await loadArchiveV2Native()));
+      'wasm_role_pipeline', nativeResultView(capture.training_outcome_json, await loadArchiveV2Native()));
   } finally { nativeController.close(); }
 }
 
@@ -288,7 +288,7 @@ export async function load(value, options = {}) {
   if (!rawArchive && (json(ordered(record.outcome)) !== json(ordered(actualOutcome)) || json(ordered(record.config)) !== json(ordered(actualConfig)))) {
     throw new TypeError('Workflow outcome or configuration differs from its native archive');
   }
-  return new Workflow(archive, actualOutcome, actualConfig, profile, trainingResultView(outcomeJson, await loadArchiveV2Native()));
+  return new Workflow(archive, actualOutcome, actualConfig, profile, nativeResultView(outcomeJson, await loadArchiveV2Native()));
 }
 
 export { sourceSchema as workflowSourceSchema, controller as workflowController,

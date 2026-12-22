@@ -2,9 +2,25 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
-import { openExperiment } from '../src/result-view.js';
+import { openExperiment, trainingResultView } from '../src/result-view.js';
 
 const fixture = process.env.NIRS4ALL_EXPERIMENT_FIXTURE;
+
+test('dense training views distinguish measured zero from masked storage', () => {
+  const ids = ['one', 'two'];
+  const truth = { values: [[0], [3]], validity_masks: [[true], [true]] };
+  const outcome = {
+    run_id: 'run', selected_variant_id: 'winner', score_set: { reports: [] },
+    effective_plan: { id: 'plan', fold_set: { sample_ids: ids }, campaign: { metadata: { input_sample_ids: ids } } },
+    oof_averages: [{
+      predictions: { sample_ids: ids, values: [[1], [2]], target_names: ['y'], partition: 'validation', producer_node: 'model' },
+      y_true: truth,
+    }],
+  };
+  assert.deepEqual(trainingResultView(outcome).predictions()[0].y_true, [0, 3]);
+  truth.validity_masks[0][0] = false;
+  assert.throws(() => trainingResultView(outcome), /cannot represent masked targets/);
+});
 
 async function inputs() {
   const index = new Uint8Array(await readFile(resolve(fixture, 'experiment.json')));
@@ -120,4 +136,31 @@ test('exact member tampering is rejected before querying', { skip: !fixture }, a
   const { index, members } = await inputs();
   members['results/predictions.parquet'][0] ^= 1;
   await assert.rejects(openExperiment(index, members), /hash mismatch/);
+});
+
+test('training projection uses signed original order and refuses caller permutations', { skip: !fixture }, async () => {
+  const { execFileSync } = await import('node:child_process');
+  const { mkdtemp, rm } = await import('node:fs/promises');
+  const { tmpdir } = await import('node:os');
+  assert.ok(process.env.NIRS4ALL_CORE_CLI && process.env.NIRS4ALL_MODEL_FIXTURE);
+  const directory = await mkdtemp(resolve(tmpdir(), 'nirs4all-signed-result-order-'));
+  try {
+    const output = resolve(directory, 'loaded.json');
+    execFileSync(process.env.NIRS4ALL_CORE_CLI, ['workflow-load', '--archive', process.env.NIRS4ALL_MODEL_FIXTURE, '--output', output]);
+    const outcome = JSON.parse(await readFile(output, 'utf8')).training_outcome;
+    const signed = outcome.effective_plan.campaign.metadata.input_sample_ids;
+    assert.notDeepEqual(signed, [...signed].sort(), 'Fixture must exercise s1/s10 public-order hazard');
+    const view = trainingResultView(outcome);
+    for (const row of view.predictions()) {
+      assert.deepEqual(row.sample_indices, row.sample_ids.map(id => signed.indexOf(id)));
+    }
+    assert.deepEqual(trainingResultView(outcome, signed).predictions(), view.predictions());
+    assert.throws(() => trainingResultView(outcome, [...signed].reverse()), /signed input sample order/);
+    const missing = structuredClone(outcome);
+    delete missing.effective_plan.campaign.metadata.input_sample_ids;
+    assert.throws(() => trainingResultView(missing), /Signed input sample identities/);
+    assert.throws(() => trainingResultView(missing, signed), /Signed input sample identities/);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
 });

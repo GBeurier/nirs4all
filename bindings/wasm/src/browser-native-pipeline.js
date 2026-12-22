@@ -3,7 +3,7 @@
 import { N4mRolePipeline } from './n4m-roles.js';
 import { loadMethodsWasm } from './index.js';
 import { loadArchiveV2Native } from './archive-v2.js';
-import { trainingResultView } from './result-view.js';
+import { nativeResultView } from './result-view.js';
 import { workflowHashes } from './workflow.js';
 import { exactJson, parseExact } from './methods/browser-operations.mjs';
 
@@ -89,7 +89,7 @@ export async function loadBrowserPipeline(text) {
     throw new TypeError('Native pipeline loading requires exact JSON text to preserve uint64 values');
   const native = await loadArchiveV2Native();
   const fragments = JSON.parse(native.native_pipeline_fragments_json(text));
-  return new BrowserNativePipeline(models, text, fragments, trainingResultView(fragments.training_outcome_json, native));
+  return new BrowserNativePipeline(models, text, fragments, nativeResultView(fragments.training_outcome_json, native));
 }
 
 export async function predictBrowserPipeline(model, value, options = {}) {

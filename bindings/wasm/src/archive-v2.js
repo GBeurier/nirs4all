@@ -1,5 +1,5 @@
 import { loadMethodsWasm } from './index.js';
-import { trainingResultView } from './result-view.js';
+import { nativeResultView } from './result-view.js';
 
 let archiveNativePromise = null;
 
@@ -71,7 +71,7 @@ export async function readPortableArchiveV2(archiveBytes, options = {}) {
 /** Reports and predictions of the training outcome that an archive retains. */
 export async function archivedResultView(archiveBytes) {
   const { trainingOutcome } = await readPortableArchiveV2(archiveBytes);
-  return trainingResultView(new TextDecoder('utf-8', { fatal: true }).decode(trainingOutcome), await loadArchiveV2Native());
+  return nativeResultView(new TextDecoder('utf-8', { fatal: true }).decode(trainingOutcome), await loadArchiveV2Native());
 }
 
 /**

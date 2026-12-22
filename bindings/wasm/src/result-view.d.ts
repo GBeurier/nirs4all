@@ -132,4 +132,6 @@ export interface TrainingResultView {
 }
 
 /** Query the exact outcome text of a native run or archive through the loaded Core module. */
-export function trainingResultView(outcomeJson: string, native: { project_training_predictions_json(outcome: string, dataset: string, taskType: string): string }): TrainingResultView;
+export function nativeResultView(outcomeJson: string, native: { project_training_predictions_json(outcome: string, dataset: string, taskType: string): string }): TrainingResultView;
+/** Project an outcome already validated by native workflow execution/loading. */
+export function trainingResultView(outcome: Record<string, unknown>, inputSampleIds?: readonly string[]): TrainingResultView;
