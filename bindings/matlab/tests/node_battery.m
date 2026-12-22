@@ -86,8 +86,10 @@ else   % unscored operation: its refit block carries the fitted state
     blocks = asCells(model.blocks); fitted = blocks{end}.fitted; %#ok<NASGU>
 end
 save('-v7', [prefix '.mat'], 'xTest', 'idsTest', 'fitted');
+% The archive takes no operands: its recipe and its record hold all fit inputs.
+[recordText, recipe] = pipelineCase(node, item, data, downstream, true);
 writeText([prefix '.train.json'], recordText);
-writeText([prefix '.test.json'], record(data, data.test, 'predict', false, false));
+writeText([prefix '.test.json'], record(data, data.test, 'predict', false, false, false));
 try
     nirs4all.n4aProduce([prefix '.train.json'], recipe, [prefix '.n4a']);
 catch err
@@ -260,7 +262,9 @@ end
 
 % --------------------------------------------------- the SDK pipeline
 
-function [text, recipe, options] = pipelineCase(node, item, data, downstream)
+function [text, recipe, options] = pipelineCase(node, item, data, downstream, archive)
+% With ARCHIVE, the fit inputs are in the recipe or in the record, not in operands.
+if nargin < 5, archive = false; end
 roles = asCells(node.roles); options = {}; operands = struct();
 switch item.role
     case 'transform', role = 'transformer'; if any(strcmp('selector', roles)), role = 'selector'; end
@@ -282,10 +286,13 @@ for i = 1:numel(names)
         case 'sample_weight'
             bound.sample_weight = struct('metadata', 'weight');
             operands.metadata.weight = containers.Map(data.ids(data.train), data.weight(data.train));
+            if archive, bound.sample_weight = struct('values', operands.metadata.weight); end
         case 'feature_groups'
             bound.feature_groups = struct('source', true);
             operands.feature_groups = containers.Map(keys, data.featureGroups);
+            if archive, bound.feature_groups = struct('features', operands.feature_groups); end
         case 'target_domain'
+            if archive, bound.target_source = 1; continue; end
             bound.target_domain = 'standards'; rows = containers.Map();
             for r = data.train(end:-1:1).', rows(data.ids{r}) = data.xTarget(r, :); end
             operands.domains.standards = struct('mode', 'paired', 'feature_ids', {keys}, 'rows', rows);
@@ -299,7 +306,8 @@ end
 recipe = struct('steps', {steps}, 'candidates', {{struct()}});
 if ~isempty(fieldnames(operands)), options = {'operands', operands}; end
 if isfield(data, 'survival'), options = [options, {'predictionNames', {'risk'}}]; end
-text = record(data, data.train, 'train', ~strcmp(item.role, 'splitter'), isfield(item.inputs, 'groups'));
+text = record(data, data.train, 'train', ~strcmp(item.role, 'splitter'), isfield(item.inputs, 'groups'), ...
+    archive && isfield(item.inputs, 'target_domain'));
 end
 
 function params = pipelineParameters(node, item)
@@ -314,7 +322,7 @@ for i = 1:numel(declared)
 end
 end
 
-function text = record(data, rows, partition, withFolds, withGroups)
+function text = record(data, rows, partition, withFolds, withGroups, withReference)
 n = numel(rows); ids = data.ids(rows); names = {'response'};
 folds = repmat({NaN}, n, 1);
 if withFolds, folds = arrayfun(@(k) sprintf('fold.%d', k), data.fold(rows), 'UniformOutput', false); end
@@ -332,10 +340,15 @@ source = struct('name', 'spectra', 'sample_ids', {ids}, 'representation_id', 'si
     'axes', {{'sample', 'wavelength'}}, 'feature_names', {data.featureNames}, ...
     'axis_units', struct('wavelength', 'nm'), 'axis_coordinates', struct('wavelength', data.axis(:).'), ...
     'array', struct('dtype', 'float64', 'shape', [n size(data.x, 2)], 'values', data.x(rows, :)));
+sources = {source};
+if withReference   % the reference instrument, with its rows in reverse order
+    order = n:-1:1; source.name = 'reference'; source.sample_ids = ids(order);
+    source.array.values = data.xTarget(rows(order), :); sources{2} = source;
+end
 groups = NaN;
 if withGroups, groups = struct('dtype', 'int64', 'shape', {{n}}, 'values', data.groups(rows)); end
 dataset = struct('schema', 'nirs4all.multimodal-dataset', 'schema_version', 1, 'name', 'battery', ...
-    'task_type', task, 'sample_ids', {ids}, 'sources', {{source}}, 'target_names', {names}, 'y', y, ...
+    'task_type', task, 'sample_ids', {ids}, 'sources', {sources}, 'target_names', {names}, 'y', y, ...
     'groups', groups, 'partitions', struct('dtype', '<U7', 'shape', {{n}}, 'values', {repmat({partition}, n, 1)}));
 text = nirs4all.nativeJSON(struct('schema', 'nirs4all.dataset.v1', 'schema_version', 1, ...
     'origin_ids', {ids}, 'fold_ids', {folds}, 'dataset', dataset), true);

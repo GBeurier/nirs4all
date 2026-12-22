@@ -32,18 +32,6 @@
       "message": "the out-of-fold sample IDs differ",
       "kind": "defect",
       "reason": "The pipeline gives the splitter the rows sorted by sample ID, not in dataset order, so a splitter that depends on the row order draws other folds."
-    },
-    "preprocessing.resampling.resampler#transform": {
-      "stage": "replay",
-      "message": "missing source axis",
-      "kind": "defect",
-      "reason": "The node reads the wavelengths when it is applied, and the cold replay of Core has no axis: pipeline-predict cannot receive one and n4a-predict drops the one of the IO record."
-    },
-    "preprocessing.resampling.resampler#transform.active": {
-      "stage": "replay",
-      "message": "missing source axis",
-      "kind": "defect",
-      "reason": "The node reads the wavelengths when it is applied, and the cold replay of Core has no axis: pipeline-predict cannot receive one and n4a-predict drops the one of the IO record."
     }
   },
   "tolerances": {
