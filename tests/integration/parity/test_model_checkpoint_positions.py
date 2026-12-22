@@ -192,7 +192,7 @@ def test_shared_branch_terminal_fits_and_replays_its_own_preprocessing(tmp_path,
             assert len(oof) == 28 and any(len(values) > 1 for values in oof.values())
             scores[name] = np.sqrt(np.mean([(y[sample] - np.mean(values)) ** 2 for sample, values in oof.items()]))
             average, = [r for r in rows if r["branch_name"] == name and r["partition"] == "val" and r["fold_id"] == "avg"]
-            assert average["val_score"] == pytest.approx(scores[name], abs=2e-5)
+            assert average["val_score"] == pytest.approx(scores[name], abs=1e-5)
             final, = [r for r in rows if r["branch_name"] == name and r["partition"] == "test" and r["fold_id"] == "final"]
             np.testing.assert_array_equal(final["sample_indices"], np.arange(80, 100))
             expected = make_pipeline(transform(), Ridge(alpha=1.0)).fit(x[:80], y[:80]).predict(x[80:])

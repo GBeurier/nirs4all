@@ -365,7 +365,7 @@ def test_measured_autogluon_refuses_the_report_only_double(tmp_path, regression_
         try:
             version(package)
         except PackageNotFoundError:
-            pytest.skip(f"{package} is required to exercise the measured installation check")
+            pytest.skip(f"optional dependency not installed: {package} is required for the measured installation check")
     import nirs4all
     from nirs4all.pipeline.dagml.host_workspace import check_host_pipeline
 

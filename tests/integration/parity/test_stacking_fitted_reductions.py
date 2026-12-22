@@ -197,7 +197,7 @@ def test_second_named_meta_replays_first_meta_fold_feature_order(tmp_path: Path,
                 for order in permutations(base, 2)
             }
             order, = [order for order, values in possibilities.items()
-                      if np.allclose(values[row_indices], native_values, rtol=2e-6, atol=1e-6)]
+                      if np.allclose(values[row_indices], native_values, rtol=1e-6, atol=1e-6)]
             fold_order[fold] = order
             fold_predictions[fold] = possibilities[order]
             full_refit_order_predictions[fold] = possibilities[refit_order]
