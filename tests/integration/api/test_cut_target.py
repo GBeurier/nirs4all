@@ -7,6 +7,7 @@ import pytest
 from n4m import roles
 from sklearn.linear_model import LogisticRegression
 from sklearn.model_selection import KFold
+from sklearn.naive_bayes import GaussianNB
 from sklearn.preprocessing import KBinsDiscretizer
 
 import nirs4all
@@ -60,3 +61,10 @@ def test_bins_learned_in_each_fold_say_that_they_have_no_probabilities(tmp_path:
     assert prediction.y_proba is None
     classes = _learned().fit_transform(CONTENT[:90, None]).ravel()
     np.testing.assert_array_equal(np.ravel(prediction.y_pred), LogisticRegression().fit(X[:90], classes).predict(X[90:]))
+
+
+def test_stack_on_a_cut_target_names_the_cut_target() -> None:
+    """1.10.0 refused this stack too, as a "richer stacking shape"."""
+    stack = [{"branch": [[{"model": GaussianNB()}], [{"model": LogisticRegression()}]]}, {"merge": "predictions"}, {"model": GaussianNB()}]
+    with pytest.raises(Exception, match="a stack cannot learn a target that y_processing cuts into classes"):
+        nirs4all.run([{"y_processing": roles.RangeDiscretizer(edges=[9.0, 11.0])}, FOLDS, *stack], _dataset(), verbose=0, save_charts=False)

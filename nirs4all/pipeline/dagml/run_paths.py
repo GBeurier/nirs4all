@@ -3937,6 +3937,15 @@ def _run_stacking_branch(pipeline: list[Any], branches: list[list[Any]], meta_le
     its captured REFIT artifacts. Resampled outer folds use a separately declared partitioned inner
     OOF preparation for the meta REFIT; that evidence never enters outer CV scoring.
     """
+    from .target_capture import _contains_target_binning
+
+    if task_type == "classification" and any(
+        _contains_target_binning(step["y_processing"]) for step in pipeline if isinstance(step, dict) and "y_processing" in step
+    ):
+        raise DagMlUnsupported(
+            "a stack cannot learn a target that y_processing cuts into classes. "
+            "Cut the target before the run and give the classes as targets of the dataset"
+        )
     _, splitter = _split_pipeline(pipeline)
     if splitter is None:
         raise DagMlUnsupported("engine='dag-ml' requires a cross-validator step (e.g. KFold) in the pipeline")

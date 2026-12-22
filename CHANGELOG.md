@@ -516,6 +516,8 @@ SDK 1.10.0 refused these recipes before the first fit.
   `nirs4all.predict` returns them from an archive too. Bins that each fold
   learns (`KBinsDiscretizer` with `KFold`) give no probabilities, and a
   warning says so.
+- A stack on a target that `y_processing` cuts into classes stays refused. The
+  message now gives this cause.
 
 ### Classifiers and networks
 
