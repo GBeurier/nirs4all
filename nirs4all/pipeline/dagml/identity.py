@@ -1,11 +1,8 @@
 """Stable sample identity for the nirs4all → dag-ml(-data) bridge.
 
-``SpectroDataset``'s only identity is the integer ``sample`` column. It equals the
-positional row at load time and is renumbered ``0..N-1`` on every re-parse, so it is the
-correct *in-memory* join key but an unacceptable *cross-run wire id* — dag-ml is
-identity-keyed and refuses row-position joins. This module mints a content-derived
-stable wire id per sample and keeps the bidirectional map the resolver uses to answer a
-dag-ml view (which speaks wire ids) with the right ``SpectroDataset`` rows.
+The integer ``sample`` column is an internal storage key. Preserve the declared
+row identity from IO when available. Otherwise mint a content-derived ID.
+The resolver uses the bidirectional map to look up DAG rows by ID.
 
 Wire ids use ``.`` separators: dag-ml-data ids validate as ``[A-Za-z0-9_.-]`` (≤128
 bytes) and **reject** ``:`` (that is dag-ml's graph-id style, not a data id).
@@ -23,6 +20,7 @@ from __future__ import annotations
 import re
 from collections.abc import Mapping, Sequence, Set
 from dataclasses import dataclass, field
+from numbers import Integral
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -87,9 +85,8 @@ class IdentityMap:
 def mint_identity(dataset: SpectroDataset, *, sample_ids: Sequence[str] | None = None) -> IdentityMap:
     """Mint the stable identity map for ``dataset``.
 
-    The per-dataset ``content_hash()`` (64-hex, stable across calls, invalidated on
-    feature mutation) anchors every wire id, so ids are reproducible from content and
-    never from row position. Samples a run holds out for a missing target
+    The per-dataset ``content_hash()`` anchors generated IDs. Declared row IDs
+    survive feature transformations. Samples a run holds out for a missing target
     (:func:`~nirs4all.pipeline.dagml.target_missing.isolate_target_missing`)
     keep their ids and are carried as ``target_missing`` for fold-set declaration.
     Dense replay can supply explicit ``sample_ids`` in row order before creating
@@ -104,8 +101,23 @@ def mint_identity(dataset: SpectroDataset, *, sample_ids: Sequence[str] | None =
     from nirs4all.data.multimodal import MultimodalSpectroDataset
 
     explicit_ids = dataset.sample_ids if isinstance(dataset, MultimodalSpectroDataset) else None
+    declared: dict[int, str] = {}
+    if not isinstance(dataset, MultimodalSpectroDataset) and dataset.identity_columns:
+        roles = dataset.identity_columns
+        role = "observation_id" if "observation_id" in roles else "sample_id"
+        base = [sample for sample, origin in zip(samples, origins, strict=True) if sample == origin]
+        for key in roles:
+            for sample, value in zip(base, dataset.identity_values(key, base), strict=True):
+                if isinstance(value, Integral) and not isinstance(value, bool):
+                    value = str(value)
+                if not isinstance(value, str) or not _ID_RE.fullmatch(value):
+                    raise ValueError(f"Invalid declared identity in {key} at storage row {sample}")
+                if key == role:
+                    declared[sample] = value
+        if len(set(declared.values())) != len(declared):
+            raise ValueError(f"Declared {role} identity must be unique for each observation")
     if sample_ids is not None:
-        if explicit_ids is not None:
+        if explicit_ids is not None or declared:
             raise ValueError("sample_ids cannot override identities already carried by a dataset")
         if isinstance(sample_ids, (str, bytes, Mapping, Set)):
             raise ValueError("sample_ids must be an ordered sequence of row IDs")
@@ -122,12 +134,16 @@ def mint_identity(dataset: SpectroDataset, *, sample_ids: Sequence[str] | None =
     def wire_id(sample: int) -> str:
         if explicit_ids is not None:
             return validate_data_id(explicit_ids[sample])
+        if sample in declared:
+            return declared[sample]
         return validate_data_id(observed.get(sample, f"{fingerprint}.s{sample}"))
 
     for sample_int, origin_int in zip(samples, origins, strict=True):
         observation_id = wire_id(sample_int)
         sample_id = observation_id if sample_int == origin_int else wire_id(origin_int)
         identities.append(SampleIdentity(sample_int, origin_int, observation_id, sample_id, sample_int != origin_int))
+    if declared and len({row.observation_id for row in identities}) != len(identities):
+        raise ValueError("Declared identity collides with an augmented observation")
     return IdentityMap(
         fingerprint=fingerprint,
         identities=tuple(identities),

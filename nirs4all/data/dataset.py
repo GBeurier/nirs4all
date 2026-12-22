@@ -88,6 +88,7 @@ class SpectroDataset:
         # Repetition column - identifies sample repetitions (multiple spectra per sample)
         # This is the primary way to specify grouping for splits and score aggregation
         self._repetition: str | None = None
+        self._identity_columns: dict[str, str] = {}
 
         # NaN tracking flag — set to True when the dataset may contain NaN
         # (e.g., loaded with na_policy="ignore" or after a transform introduces NaN).
@@ -755,6 +756,27 @@ class SpectroDataset:
     # ========== Aggregation Settings ==========
 
     @property
+    def identity_columns(self) -> dict[str, str]:
+        """Return the declared IO identity roles and their resolved metadata columns."""
+        return self._identity_columns.copy()
+
+    def set_identity_columns(
+        self, *, sample_id: str | None = None, observation_id: str | None = None,
+        group_id: str | None = None, repetition_id: str | None = None,
+    ) -> None:
+        """Bind identity roles to existing metadata columns after materialization."""
+        roles = {"sample_id": sample_id, "observation_id": observation_id, "group_id": group_id, "repetition_id": repetition_id}
+        columns = {role: column for role, column in roles.items() if column is not None}
+        for role, column in columns.items():
+            if not isinstance(column, str) or not column or column not in self.metadata_columns:
+                raise ValueError(f"Unknown metadata column {column!r} for identity role {role}")
+        self._identity_columns = columns
+
+    def identity_values(self, role: str, origins: list[int]) -> np.ndarray:
+        """Read identity metadata for explicit storage origins, including excluded rows."""
+        return self._metadata.get_column(self._identity_columns[role], np.asarray(origins, dtype=np.int64))
+
+    @property
     def repetition(self) -> str | None:
         """
         Get the column name identifying sample repetitions.
@@ -771,7 +793,13 @@ class SpectroDataset:
             >>> dataset.repetition
             'Sample_ID'  # Splits will automatically group by this column
         """
-        return self._repetition
+        if self._repetition is not None:
+            return self._repetition
+        # A scan label (repetition_id) identifies a measurement within a specimen.
+        # Only the specimen key may bind multiple observation rows together.
+        if "observation_id" in self._identity_columns and self._identity_columns.get("sample_id") != self._identity_columns["observation_id"]:
+            return self._identity_columns.get("sample_id")
+        return None
 
     def set_repetition(self, column: str | None) -> None:
         """
@@ -1049,10 +1077,17 @@ class SpectroDataset:
     def _reshape_groups(self, config: "RepetitionConfig") -> tuple[dict[Any, list[int]], int]:
         """Keep storage IDs aligned across features, targets, metadata and partitions."""
         column = config.resolve_column(self.aggregate)
+        if self._identity_columns and column != self._identity_columns.get("sample_id"):
+            raise ValueError("Repetition fusion must use the declared sample_id column")
         if len(self._indexer.x_indices({}, include_augmented=False, include_excluded=True)) != self.num_samples:
             raise ValueError("Reshape physical repetitions before data augmentation")
         rows = self._indexer.x_indices({}, include_augmented=False)
         groups = self._get_sample_groups(column, storage_rows=rows)
+        if "group_id" in self._identity_columns:
+            labels = self.identity_values("group_id", rows.tolist())
+            group_by_row = dict(zip(rows, labels, strict=True))
+            if any(len({group_by_row[i] for i in indices}) > 1 for indices in groups.values()):
+                raise ValueError("Repetition fusion cannot collapse a specimen with different declared group IDs")
         return self._validate_repetition_groups(groups, config)
 
     def _validate_repetition_groups(
@@ -1384,8 +1419,10 @@ class SpectroDataset:
         self._signal_types = [SignalType.AUTO] * n_sources
         self._signal_type_forced = [False] * n_sources
 
-        # Preserve repetition setting
-        # (self._repetition remains unchanged as it refers to a metadata column)
+        # A fused row identifies the specimen. The first scan's observation
+        # and repetition labels no longer describe the resulting feature row.
+        self._identity_columns.pop("observation_id", None)
+        self._identity_columns.pop("repetition_id", None)
 
         # Clear folds (CV needs to be re-run on new sample count)
         self._folds = []
