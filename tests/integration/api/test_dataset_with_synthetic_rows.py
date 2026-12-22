@@ -74,6 +74,19 @@ def test_synthetic_rows_train_without_a_splitter(tmp_path) -> None:
         np.testing.assert_allclose(_final(result), _direct(np.arange(TRAIN), np.arange(TRAIN, TOTAL), 2), rtol=0, atol=2e-6)
 
 
+def test_declared_validation_rows_beside_synthetic_rows_are_left_out_with_a_warning(tmp_path) -> None:
+    """The validation rows neither train nor choose. SDK 1.10.0 stopped with an error of the engine."""
+    recipe = [StandardScaler(), {"model": Ridge()}]
+    with (
+        pytest.warns(UserWarning, match="The 6 rows of the declared validation set are not used"),
+        nirs4all.run(recipe, _dataset(validation=True), workspace_path=tmp_path, save_charts=False, verbose=0) as result,
+    ):
+        expected = _direct(np.arange(24), np.arange(TRAIN, TOTAL), 2)
+        np.testing.assert_allclose(_final(result), expected, rtol=0, atol=2e-6)
+        assert result.best_rmse == pytest.approx(np.sqrt(np.mean((expected - Y[TRAIN:]) ** 2)), abs=2e-6)
+        assert not any(set(range(24, TRAIN)) & set(row["sample_indices"]) for row in result.predictions.filter_predictions(load_arrays=False))
+
+
 def test_successive_models_share_folds_of_observed_rows(tmp_path) -> None:
     recipe = [KFold(3), StandardScaler(), {"model": Ridge(), "name": "weak"}, {"model": Ridge(20.0), "name": "strong"}]
     with nirs4all.run(recipe, _dataset(), workspace_path=tmp_path, save_charts=False, verbose=0) as result:
@@ -86,9 +99,8 @@ def test_successive_models_share_folds_of_observed_rows(tmp_path) -> None:
 @pytest.mark.parametrize("dataset, recipe, message", [
     ({"selector": {}}, [KFold(3)], "can only train a model"),
     ({"processing": "noise"}, [KFold(3)], "values for the synthetic rows only"),
-    ({"validation": True}, [], "fixed observation cohort"),
     ({}, [{"sample_augmentation": {"transformers": [StandardScaler()], "count": 1}}, KFold(3)], "already holds synthetic rows"),
-], ids=["other-partitions", "new-processing", "declared-validation", "fitted-augmenter"])
+], ids=["other-partitions", "new-processing", "fitted-augmenter"])
 def test_unsupported_synthetic_rows_are_refused_before_training(tmp_path, monkeypatch, dataset, recipe, message) -> None:
     monkeypatch.setattr(Ridge, "fit", lambda *args, **kwargs: pytest.fail("unexpected model fit"))
     with pytest.raises(RtError, match=message):
