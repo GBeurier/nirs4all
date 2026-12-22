@@ -47,14 +47,14 @@ def encode_constructor_value(value: Any) -> Any:
     if (isfunction(value) and (value.__module__ or "").startswith("sklearn.feature_selection.")
             and _feature_score(value.__name__) is value):
         return {_COMPONENT: {"kind": "sklearn_feature_score", "value": value.__name__}}
-    if isinstance(value, np.ndarray):
+    if isinstance(value, np.ndarray) and value.dtype.kind not in "biuf":
         return encode_constructor_value(value.tolist())
     if isinstance(value, np.generic):
         return encode_constructor_value(value.item())
     if isinstance(value, float) and not math.isfinite(value):
         return {_COMPONENT: {"kind": "float", "value": repr(value)}}
     if not isinstance(value, type) and (
-        callable(getattr(value, "get_params", None)) or is_dataclass(value)
+        isinstance(value, np.ndarray) or callable(getattr(value, "get_params", None)) or is_dataclass(value)
     ):
         from nirs4all.pipeline.config.component_serialization import serialize_component
 

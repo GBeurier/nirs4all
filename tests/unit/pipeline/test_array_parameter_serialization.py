@@ -5,8 +5,8 @@ import pytest
 from sklearn.decomposition import SparseCoder
 from sklearn.linear_model import Ridge
 
+import nirs4all
 from nirs4all.pipeline.config.component_serialization import deserialize_component, serialize_component
-from tests import _legacy_oracle
 
 
 @pytest.mark.parametrize("dtype", [np.float32, np.float64, np.int32, np.bool_])
@@ -25,19 +25,36 @@ def test_old_list_configs_still_deserialize_with_array_type_hint():
     np.testing.assert_array_equal(restored, np.eye(2))
 
 
-def test_sparse_coder_instance_survives_pipeline_serialization_and_replay(tmp_path):
-    from nirs4all.pipeline.storage import WorkspaceStore
-
-    X = np.random.default_rng(90).normal(size=(32, 4))
-    y = X[:, 0] + X[:, 1] * .2
+def test_sparse_coder_instance_survives_pipeline_serialization_and_replay(tmp_path, monkeypatch):
+    x = np.random.default_rng(90).normal(size=(32, 4))
+    y = x[:, 0] + x[:, 1] * .2
     coder = SparseCoder(dictionary=np.eye(4), transform_n_nonzero_coefs=2)
     restored = deserialize_component(json.loads(json.dumps(serialize_component(coder))), strict_imports=True)
-    expected = coder.transform(X)
-    np.testing.assert_allclose(restored.transform(X), expected)
+    assert isinstance(restored.dictionary, np.ndarray) and restored.dictionary.dtype == coder.dictionary.dtype
+    np.testing.assert_array_equal(restored.dictionary, coder.dictionary)
+    expected = coder.transform(x)
+    np.testing.assert_allclose(restored.transform(x), expected)
     model = Ridge().fit(expected, y)
-    with _legacy_oracle.run([coder, Ridge()], (X, y), engine="legacy", workspace_path=tmp_path,
-                     verbose=0, save_charts=False, refit=False) as result:
-        row = result.predictions.filter_predictions(partition="train", load_arrays=True)[0]
-        np.testing.assert_allclose(np.asarray(row["y_pred"]).ravel(), model.predict(expected), atol=1e-5)
-    with WorkspaceStore.open_readonly(tmp_path) as store:
-        np.testing.assert_allclose(store.replay_chain(row["chain_id"], X), model.predict(expected), atol=1e-5)
+    pipeline = deserialize_component(json.loads(json.dumps(serialize_component([coder, Ridge()]))), strict_imports=True)
+    with nirs4all.run(
+        pipeline, (x, y), engine="dag-ml", workspace_path=tmp_path / "project",
+        verbose=0, save_charts=False, save_artifacts=True,
+    ) as result:
+        (row,) = result.predictions.filter_predictions(partition="train", fold_id="final", load_arrays=True)
+        indices = np.asarray(row["sample_indices"])
+        np.testing.assert_array_equal(np.sort(indices), np.arange(len(x)))
+        np.testing.assert_allclose(np.ravel(row["y_pred"]), model.predict(expected)[indices], atol=1e-5)
+        chain_id = row["chain_id"]
+
+    def no_fit(*args, **kwargs):
+        raise AssertionError("Cold SparseCoder replay attempted to fit")
+
+    monkeypatch.setattr(Ridge, "fit", no_fit)
+    order = np.arange(len(x))[::-1]
+    ids = [f"probe.{index}" for index in order]
+    cold = nirs4all.predict(
+        data={"X": x[order], "sample_ids": ids}, chain_id=chain_id, workspace_path=tmp_path / "project",
+        trust_host_state=True, verbose=0,
+    )
+    assert cold.sample_ids == ids
+    np.testing.assert_allclose(np.ravel(cold.y_pred), model.predict(expected)[order], atol=1e-5)

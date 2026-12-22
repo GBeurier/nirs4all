@@ -40,6 +40,19 @@ def test_constructor_rejects_references_outside_declared_roles(reference, invali
         decode_constructor_value(encoded)
 
 
+@pytest.mark.parametrize("values", [
+    np.arange(12, dtype=np.float32).reshape(4, 3).T,
+    np.array([2**53 + 1, -(2**53 + 1)], dtype=np.int64),
+    np.array([np.nan, np.inf, -np.inf]),
+    np.array([[True], [False]]),
+])
+def test_numeric_constructor_arrays_keep_dtype_shape_and_values(values):
+    encoded = encode_constructor_value({"dictionary": values, "plain": [[1, 2]]})
+    restored = decode_constructor_value(json.loads(json.dumps(encoded, allow_nan=False)))
+    np.testing.assert_array_equal(restored["dictionary"], values, strict=True)
+    assert restored["plain"] == [[1, 2]]
+
+
 @pytest.mark.parametrize("scalar", [np.int64, np.float32, np.bool_])
 def test_constructor_scalar_uses_platform_independent_width(scalar):
     encoded = encode_constructor_value(scalar)
