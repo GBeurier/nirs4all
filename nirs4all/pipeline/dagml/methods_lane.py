@@ -147,7 +147,7 @@ def _bind_channels(steps: list[Any], dsl: dict[str, Any]) -> tuple[list[Any], di
             if "model" in declared or "y_processing" in declared:
                 bound.append(next(originals))
             else:
-                bound.append(_instantiate_operation(declared))
+                bound.append(_instantiate_operation({**node["operator"], "params": node["params"]}))
             continue
         branches = []
         for number, operation in enumerate(declared["params"]["operations"]):

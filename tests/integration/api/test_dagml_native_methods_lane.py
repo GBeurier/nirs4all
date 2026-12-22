@@ -223,26 +223,52 @@ def test_mixed_edges_fit_and_replay_once_per_controller(spectra, monkeypatch, tm
     np.testing.assert_allclose(np.ravel(nirs4all.predict(archive, test_x).y_pred), reference.predict(test_x).ravel(), rtol=TOLERANCE, atol=TOLERANCE)
 
 
-@pytest.mark.parametrize("narrow_host_output", [False, True])
-def test_mixed_cold_replay_preserves_feature_edge_precision(spectra, monkeypatch, tmp_path, narrow_host_output):
+@pytest.mark.parametrize("narrowing", [
+    pytest.param("none", id="False"),
+    pytest.param("custom", id="True"),
+    "discretizer",
+])
+def test_mixed_cold_replay_preserves_feature_edge_precision(spectra, monkeypatch, tmp_path, narrowing):
     from sklearn.linear_model import Ridge
-    from sklearn.preprocessing import MinMaxScaler
+    from sklearn.preprocessing import KBinsDiscretizer, MinMaxScaler
 
     x, y, *_ = spectra
     x = x.astype(np.float32)
-    if narrow_host_output:
+    if narrowing == "discretizer":
+        # A measured transform that emits f32 must exercise the workspace path too.
+        transforms = [KBinsDiscretizer(n_bins=7, encode="ordinal", strategy="uniform", dtype=np.float32), MinMaxScaler()]
+    elif narrowing == "custom":
         # A leading conversion alone cannot restore the native edge after this step.
         transforms = [_NarrowHostTransform(), MinMaxScaler()]
     else:
         transforms = [MinMaxScaler()]
     pipeline = [*transforms, roles.FirstDerivative(), KFold(3), {"model": Ridge()}]
     workspace = tmp_path / "workspace"
+    if narrowing == "custom":
+        # A caller-defined transform can run and be exported by the live host,
+        # but cannot enter the measured native workspace serializer.
+        def forbid_fit(*args, **kwargs):
+            pytest.fail("The unmeasured transform reached model fit")
+
+        with monkeypatch.context() as refusal:
+            refusal.setattr(Ridge, "fit", forbid_fit)
+            with pytest.raises(ValueError, match="native workspace host experiment requires transforms"):
+                run(pipeline, (x, y, {"train": 45}), refusal,
+                    native_lane=True, save_artifacts=True, workspace_path=workspace)
+        from nirs4all_core import open_workspace
+
+        if (workspace / "catalog.sqlite").exists():
+            with open_workspace(workspace) as reopened:
+                assert not reopened.runs()
+
+    options = {} if narrowing == "custom" else {"save_artifacts": True, "workspace_path": workspace}
     result = run(
         pipeline, (x, y, {"train": 45}), monkeypatch,
-        native_lane=True, save_artifacts=True, workspace_path=workspace,
+        native_lane=True, **options,
     )
     assert result.execution_lane == "mixed"
     final = result.best_final
+    np.testing.assert_array_equal(final["sample_indices"], np.arange(45, 60))
     archive = result.export(tmp_path / "mixed.n4a")
     probe = tmp_path / "holdout.npz"
     np.savez(probe, x=x[45:], expected=np.asarray(final["y_pred"]).ravel())
@@ -251,15 +277,23 @@ def test_mixed_cold_replay_preserves_feature_edge_precision(spectra, monkeypatch
 import sys
 import numpy as np
 import nirs4all
+from sklearn.linear_model import Ridge
 
+def forbid_fit(*args, **kwargs):
+    raise AssertionError("Cold replay attempted a new estimator fit")
+
+Ridge.fit = forbid_fit
 workspace, chain_id, archive, probe, tolerance = sys.argv[1:]
+requests = [{"model": archive}]
+if chain_id:
+    requests.append({"chain_id": chain_id, "workspace_path": workspace, "trust_host_state": True})
 with np.load(probe) as data:
-    for model in ({"chain_id": chain_id, "workspace_path": workspace}, {"model": archive}):
+    for model in requests:
         prediction = nirs4all.predict(data=data["x"], **model)
         assert prediction.metadata["training_performed"] is False
         assert prediction.metadata["artifact_integrity_verified"] is True
         np.testing.assert_allclose(prediction.flatten(), data["expected"], atol=float(tolerance), rtol=float(tolerance))
-""", str(workspace), final["chain_id"], str(archive), str(probe), str(TOLERANCE)],
+""", str(workspace), "" if narrowing == "custom" else final["chain_id"], str(archive), str(probe), str(TOLERANCE)],
         cwd=Path(__file__).resolve().parents[3],
         check=True,
     )
