@@ -1078,6 +1078,39 @@ class TestAggregationEndToEnd:
         assert matched[0]["step_idx"] == 3
         assert matched[0].get("aggregated", False)
 
+    @pytest.mark.parametrize("fusion", ["rep_to_pp", "rep_to_sources"])
+    def test_fused_reports_keep_specimen_labels_after_reopening(self, tmp_path, repetition_data, fusion):
+        from nirs4all.pipeline.dagml.identity import mint_identity
+
+        data_path, n_train, n_test, n_reps = repetition_data
+        dataset = self._make_dataset_config(data_path).get_dataset_at(0)
+        raw = mint_identity(dataset)
+        scan_ids = {raw.to_wire(i) for i in range((n_train + n_test) * n_reps)}
+        labels = [f"S{i:03d}" for i in range(n_train)] + [f"T{i:03d}" for i in range(n_test)]
+        truth = np.concatenate([
+            np.loadtxt(data_path / f"Y{partition}.csv.gz", delimiter=";")[::n_reps] for partition in ("cal", "val")
+        ])
+        splitter = ShuffleSplit(n_splits=2, test_size=0.1, random_state=42)
+        pipeline = [{fusion: "sample_id"}, StandardScaler(), splitter, {"model": PLSRegression(n_components=3)}]
+        project = tmp_path / "workspace"
+        with nirs4all.run(pipeline, dataset, workspace_path=project, save_artifacts=False, save_charts=False, verbose=0) as result:
+            live = result.predictions
+
+        with Predictions.from_workspace(project) as cold:
+            for fold, (train, validation) in enumerate(splitter.split(np.arange(n_train))):
+                for partition, positions in (("train", train), ("val", validation), ("test", np.arange(n_train, n_train + n_test))):
+                    observations = []
+                    for predictions in (live, cold):
+                        (row,) = predictions.filter_predictions(partition=partition, fold_id=str(fold))
+                        ids = np.asarray(row["sample_indices"])
+                        np.testing.assert_array_equal(np.sort(ids), np.sort(positions))
+                        np.testing.assert_array_equal(row["metadata"]["sample_id"], np.asarray(labels)[ids])
+                        np.testing.assert_allclose(np.ravel(row["y_true"]), truth[ids], rtol=1e-7, atol=0)
+                        physical = list(row["metadata"]["physical_sample_id"])
+                        assert len(set(physical)) == len(positions) and scan_ids.isdisjoint(physical)
+                        observations.append(dict(zip(ids, physical, strict=True)))
+                    assert observations[0] == observations[1]
+
     def test_repetition_no_leakage_across_folds(self, repetition_data):
         """All repetitions of the same sample must stay in the same CV fold.
 

@@ -798,7 +798,8 @@ def _attach_repetition_prediction_context(result: RunResult, spectro: Any) -> No
     if not columns:
         return
     # Match the metadata accessor's inclusion policy, so excluded rows cannot shift labels.
-    observations = spectro._indexer.x_indices({})
+    identity = mint_identity(spectro)
+    observations = [identity.to_wire(int(index)) for index in spectro._indexer.x_indices({})]
     for column, values in spectro.metadata({}, columns=columns).to_dict(as_series=False).items():
         # A report may group by an additional key such as lot or site after
         # fitting. Keep complete repeated scalar labels, never arbitrary payloads.
@@ -810,10 +811,13 @@ def _attach_repetition_prediction_context(result: RunResult, spectro: Any) -> No
             continue
         by_id = dict(zip(observations, values, strict=True))
         for row in predictions.iter_entries():
-            ids = row.get("sample_indices")
+            ids = row.get("metadata", {}).get("physical_sample_id")
             if ids is None or not len(ids):
                 continue
-            labels = [by_id[i] for i in ids]
+            try:
+                labels = [by_id[i] for i in ids]
+            except KeyError as exc:
+                raise ValueError("Prediction observation is absent from the reporting cohort") from exc
             if column in row["metadata"]:
                 # The DAG wire IDs already occupy physical_sample_id. Keep
                 # them intact for archive/replay and retain the dataset's
@@ -1006,6 +1010,18 @@ def _reshape_for_rep_fusion(rep_step: dict[str, Any], spectro: Any) -> None:
         config = RepetitionConfig.from_step_value(rep_step["rep_to_pp"])
         spectro.reshape_reps_to_preprocessings(config)
     spectro._repetition = None  # noqa: SLF001 - the rep grouping was consumed by the reshape
+    # Stacking scans as processings can preserve every byte of the input
+    # buffer. A fused sample is still a different observation from a scan.
+    prefix = f"{spectro.content_hash()}.fused{spectro.num_samples}"
+    spectro._dagml_observed_ids = {sample: f"{prefix}.s{sample}" for sample in spectro.index_column("sample")}
+
+
+def _report_fused_samples(result: RunResult, reshaped: Any) -> RunResult:
+    """Resolve report groups while the fitted sample grain is available."""
+    if reshaped.aggregate:
+        _attach_repetition_prediction_context(result, reshaped)
+        _add_explicit_aggregate_twins(result, reshaped)
+    return result
 
 
 def _run_rep_fusion(
@@ -1042,11 +1058,12 @@ def _run_rep_fusion(
         path = run_dir / "reshaped_dataset.pkl"
         path.write_bytes(pickle.dumps(reshaped))
         dataset_pickle = str(path)
-    return _run_operator_variants(
+    result = _run_operator_variants(
         variants, reshaped, dataset_arg, cli, venv_python, run_dir, metric, task_type,
         config_name, variant_config_names or [], is_classification,
         dataset_pickle=dataset_pickle, random_state=random_state, refit=refit,
     )
+    return _report_fused_samples(result, reshaped)
 
 
 def _apply_sample_augmentation(aug_step: dict[str, Any], spectro: Any, context: Any | None = None) -> None:
@@ -3115,12 +3132,13 @@ def _run_rep_to_sources_by_source(
     pickle_path.write_bytes(pickle.dumps(reshaped))
     source_bodies = dict.fromkeys(_source_names(reshaped, n_sources), branch_body)
     body_pipeline = [step for step in pipeline if step is not rep_step]
-    return _run_by_source_auto_models(
+    result = _run_by_source_auto_models(
         body_pipeline, source_bodies, [], n_sources, reshaped, dataset_arg, cli,
         venv_python, run_dir / "source_models", metric, task_type,
         dataset_pickle=str(pickle_path), config_name=config_name,
         random_state=random_state,
     )
+    return _report_fused_samples(result, reshaped)
 
 
 def _run_by_source_auto_models(
