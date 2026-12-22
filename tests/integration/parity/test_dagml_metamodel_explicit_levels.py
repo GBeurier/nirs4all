@@ -1,5 +1,8 @@
 """Explicit MetaModel levels and raised depth limits on the native path."""
 
+import json
+from pathlib import Path
+
 import numpy as np
 import pytest
 from sklearn.datasets import make_regression
@@ -11,7 +14,6 @@ from nirs4all.data.config import DatasetConfigs
 from nirs4all.operators.models.meta import MetaModel, StackingConfig, StackingLevel
 from nirs4all.pipeline.dagml.detect import _detect_named_multi_level_metamodel
 from nirs4all.pipeline.dagml.native_results import read_native_results
-from tests import _legacy_oracle
 
 from ._datasets import dataset_path
 
@@ -42,13 +44,9 @@ def test_explicit_levels_with_raised_depth_limit_run_and_replay(tmp_path, monkey
     assert _detect_named_multi_level_metamodel(pipeline) is not None
     assert _detect_named_multi_level_metamodel(_pipeline(second_limit=1)) is None
     path = dataset_path("regression")
-    legacy = _legacy_oracle.run(pipeline, path, engine="legacy", refit=False,
-                          workspace_path=tmp_path / "legacy", save_artifacts=False, save_charts=False, verbose=0)
     native = nirs4all.run(pipeline, path, engine="dag-ml", allow_fallback=False, refit=True,
                           workspace_path=tmp_path / "native", save_artifacts=True, save_charts=False, verbose=0)
     try:
-        assert np.isfinite(legacy.cv_best_score)
-        assert {row["model_name"] for row in legacy.predictions._buffer if row["partition"] == "val"} >= {"first", "second"}
         assert native.execution_engine == "dag-ml"
         assert np.isfinite(native.cv_best_score)
         producers = {report["producer_node"] for report in native._dagml_score_set["reports"]}
@@ -63,7 +61,6 @@ def test_explicit_levels_with_raised_depth_limit_run_and_replay(tmp_path, monkey
         replay = np.asarray(nirs4all.predict(archive, x_test).y_pred).ravel()
         np.testing.assert_allclose(replay, np.asarray(final[0]["y_pred"]).ravel(), rtol=1e-5, atol=3e-4)
     finally:
-        legacy.close()
         native.close()
 
 
@@ -90,26 +87,19 @@ def test_four_automatic_meta_levels_with_raised_limit_replay(tmp_path, monkeypat
         previous = name
 
     assert _detect_named_multi_level_metamodel(pipeline) is not None
-    legacy = _legacy_oracle.run(pipeline, (features, targets), engine="legacy", allow_fallback=False,
-                          refit=False, workspace_path=tmp_path / "legacy", save_artifacts=False,
-                          save_charts=False, verbose=0)
     native = nirs4all.run(pipeline, (features, targets), engine="dag-ml", allow_fallback=False,
                           refit=True, workspace_path=tmp_path / "native", save_artifacts=True,
                           save_charts=False, verbose=0)
     try:
-        assert np.isfinite(legacy.cv_best_score)
-        assert {row["model_name"] for row in legacy.predictions._buffer if row["partition"] == "val"} >= {
-            "meta1", "meta2", "meta3", "meta4",
-        }
         assert native.execution_engine == "dag-ml"
         assert np.isfinite(native.cv_best_score)
         stages = read_native_results(native._dagml_results_dir)["manifest"]["stacking_replay"]["stages"]
         assert len(stages) == 4
         archive = native.export(tmp_path / "four_levels.n4a")
         replay = np.asarray(nirs4all.predict(archive, features[:5]).y_pred).ravel()
+        assert replay.shape == (5,)
         assert np.all(np.isfinite(replay))
     finally:
-        legacy.close()
         native.close()
 
 
@@ -127,39 +117,20 @@ def test_ten_levels_need_more_rows_for_native_nested_oof(tmp_path, monkeypatch):
         previous = name
 
     assert _detect_named_multi_level_metamodel(pipeline) is not None
-    legacy = _legacy_oracle.run(pipeline, (features, targets), engine="legacy", allow_fallback=False,
-                          refit=False, workspace_path=tmp_path / "legacy", save_artifacts=False,
-                          save_charts=False, verbose=0)
-
-    def fold_zero_prediction(result, model_name):
-        row = next(row for row in result.predictions.filter_predictions(model_name=model_name, load_arrays=True)
-                   if row["partition"] == "val" and row["fold_id"] == "0")
-        return np.asarray(row["y_pred"]).ravel()
-
-    try:
-        assert np.isfinite(legacy.cv_best_score)
-        assert {row["model_name"] for row in legacy.predictions._buffer if row["partition"] == "val"} >= {
-            f"meta{level}" for level in range(1, 11)
-        }
-        base_prediction = fold_zero_prediction(legacy, "Ridge")
-        meta_prediction = fold_zero_prediction(legacy, "meta1")
-    finally:
-        legacy.close()
-
-    # Perturb one label in fold 0's validation rows. The base model's fold-0
-    # predictions stay fixed; the legacy meta model's change, proving that
-    # its training features depend on an outer-validation label.
+    fixture = Path(__file__).with_name("fixtures") / "legacy-ten-level-fold0.json"
+    historical = json.loads(fixture.read_text(encoding="utf-8"))
+    assert set(historical["validation_models"]) >= {f"meta{level}" for level in range(1, 11)}
+    before, after = (scope["rows"] for scope in historical["scopes"])
     validation_rows = next(KFold(2, shuffle=True, random_state=9).split(features))[1]
-    perturbed_targets = targets.copy()
-    perturbed_targets[validation_rows[0]] += 1000
-    perturbed = _legacy_oracle.run(pipeline, (features, perturbed_targets), engine="legacy", allow_fallback=False,
-                            refit=False, workspace_path=tmp_path / "perturbed", save_artifacts=False,
-                            save_charts=False, verbose=0)
-    try:
-        np.testing.assert_allclose(fold_zero_prediction(perturbed, "Ridge"), base_prediction, rtol=0, atol=0)
-        assert np.max(np.abs(fold_zero_prediction(perturbed, "meta1") - meta_prediction)) > 1
-    finally:
-        perturbed.close()
+    for rows in (before, after):
+        for row in rows.values():
+            assert row["sample_indices"] == validation_rows.tolist()
+            assert np.asarray(row["y_pred"]).shape == validation_rows.shape
+            assert np.isfinite(row["y_pred"]).all()
+    # The historical run perturbed one outer validation target by +1000.
+    # Its base predictions stayed fixed and the fitted meta predictions moved.
+    np.testing.assert_allclose(after["Ridge"]["y_pred"], before["Ridge"]["y_pred"], rtol=0, atol=0)
+    assert np.max(np.abs(np.asarray(after["meta1"]["y_pred"]) - before["meta1"]["y_pred"])) > 1
 
     with pytest.raises(Exception, match=r"KFold n_splits=2 exceeds sample count 1"):
         nirs4all.run(pipeline, (features, targets), engine="dag-ml", allow_fallback=False,

@@ -21,7 +21,6 @@ from nirs4all.pipeline.dagml.detect import (
     _detect_proba_mean_stacking_branch,
     _detect_sequential_metamodel,
 )
-from tests import _legacy_oracle
 
 from ._datasets import dataset_path
 from ._oracle import assert_finite_validation
@@ -76,51 +75,65 @@ def _expected_branch_stacking_oof(mode):
     return expected, float(np.sqrt(np.mean((y - expected) ** 2)))
 
 
-def test_legacy_all_previous_selector_fails_during_set_serialization():
+def test_all_previous_selector_fails_closed_and_default_lowers(tmp_path, monkeypatch):
+    from nirs4all.pipeline.dagml.rt import RtError
+
+    monkeypatch.setenv("N4A_DAGML_INPROCESS", "1")
     pipeline = [
         KFold(2, shuffle=True, random_state=42),
         Ridge(alpha=10),
         {"model": MetaModel(Ridge(alpha=1), selector=AllPreviousModelsSelector())},
     ]
     assert _detect_sequential_metamodel(pipeline) is None
-    with pytest.raises(AttributeError, match="__dict__"):
-        _legacy_oracle.run(pipeline, _data(), engine="legacy", refit=False,
-                     save_artifacts=False, save_charts=False, verbose=0)
+    with pytest.raises(RtError, match="sequential MetaModel requires a supported native OOF feature contract") as rejected:
+        nirs4all.run(pipeline, _data(), allow_fallback=False, refit=False,
+                    workspace_path=tmp_path / "unsupported", save_artifacts=False, save_charts=False, verbose=0)
+    assert rejected.value.cause == "unsupported_shape"
+
+    pipeline[-1] = {"model": MetaModel(Ridge(alpha=1))}
+    with nirs4all.run(pipeline, _data(), allow_fallback=False, refit=False,
+                      workspace_path=tmp_path / "default", save_artifacts=False, save_charts=False, verbose=0) as result:
+        assert result.execution_engine == "dag-ml"
+        assert np.isfinite(result.cv_best_score)
+        folds = [row for row in result.predictions.filter_predictions(partition="val")
+                 if row["fold_id"] in {"0", "1"}]
+        assert len(folds) == 2
+        assert sorted(sample for row in folds for sample in row["sample_indices"]) == list(range(48))
+        assert all(np.isfinite(row["y_pred"]).all() for row in folds)
 
 
-def test_legacy_meta_finetune_trials_are_infinite_for_nested_model_param(monkeypatch):
-    import optuna
+def test_native_meta_finetune_binds_nested_model_parameter(tmp_path, monkeypatch):
+    from nirs4all.pipeline.dagml.general_archive import load_general_archive
 
-    from nirs4all.controllers.models.meta_model import MetaModelController
-
-    studies = []
-    original_optimize = optuna.study.Study.optimize
-
-    def capture_optimize(study, *args, **kwargs):
-        outcome = original_optimize(study, *args, **kwargs)
-        studies.append(study)
-        return outcome
-
-    monkeypatch.setattr(optuna.study.Study, "optimize", capture_optimize)
+    monkeypatch.setenv("N4A_DAGML_INPROCESS", "1")
+    space = {"model__alpha": [0.1, 0.2], "n_trials": 2, "sampler": "grid"}
     pipeline = [
         KFold(2, shuffle=True, random_state=42),
         Ridge(alpha=10),
-        {"model": MetaModel(Ridge(alpha=7), finetune_space={
-            "model__alpha": [0.1, 0.2], "n_trials": 2, "sampler": "grid",
-        })},
+        {"model": MetaModel(Ridge(alpha=7), finetune_space=space)},
     ]
     data = make_regression(n_samples=40, n_features=5, noise=0.1, random_state=42)
-    legacy = _legacy_oracle.run(pipeline, data, engine="legacy", refit=False,
-                          save_artifacts=False, save_charts=False, verbose=0)
-    assert np.isfinite(legacy.cv_best_score)
-    assert len(studies) == 1
-    assert len(studies[0].trials) == 2
-    assert all(trial.value == float("inf") for trial in studies[0].trials)
-    assert {trial.params["model__alpha"] for trial in studies[0].trials} == {0.1, 0.2}
-    with pytest.raises(ValueError, match="Invalid parameter 'model'"):
-        MetaModelController()._get_model_instance(
-            None, {"model_instance": MetaModel(Ridge(alpha=7))}, force_params={"model": {"alpha": 0.1}},
-        )
+    with nirs4all.run(pipeline, data, refit=True, allow_fallback=False,
+                      workspace_path=tmp_path / "native", save_artifacts=False, save_charts=False, verbose=0) as result:
+        assert result.execution_engine == "dag-ml"
+        assert np.isfinite(result.cv_best_score)
+        archive = result.export(tmp_path / "meta_search.n4a")
+        searches = load_general_archive(archive)["manifest"]["host_hpo"]["searches"]
+        assert [search["scope"]["phase"] for search in searches] == ["FIT_CV", "FIT_CV", "REFIT"]
+        for search in searches:
+            trials = search["trials"]
+            assert len(trials) == 2
+            assert {trial["params"]["alpha"] for trial in trials} == {0.1, 0.2}
+            assert all(np.isfinite(trial["score"]) for trial in trials)
+            winner = min(trials, key=lambda trial: (trial["score"], trial["trial_index"]))
+            assert search["selected_params"] == winner["params"]
+            assert search["evaluation"]["outer_validation_used"] is False
+            assert search["evaluation"]["test_used"] is False
+
+    pipeline[-1] = {"model": MetaModel(Ridge(alpha=7), finetune_space={"model__model__alpha": [0.1, 0.2], "n_trials": 2})}
+    with pytest.raises(ValueError, match="Unknown MetaModel finetune_space key.*model__model__alpha"):
+        nirs4all.run(pipeline, data, refit=True, allow_fallback=False,
+                     workspace_path=tmp_path / "invalid", save_artifacts=False, save_charts=False, verbose=0)
 
 
 def test_selector_ledger_records_legacy_limits():
@@ -389,31 +402,37 @@ def test_sequential_fold_test_features_and_archive_replay(tmp_path, monkeypatch,
         native.close()
 
 
-def test_legacy_weighted_test_aggregation_uses_inverse_rmse_average():
+def test_native_weighted_test_aggregation_uses_inverse_rmse_average(tmp_path, monkeypatch):
+    monkeypatch.setenv("N4A_DAGML_INPROCESS", "1")
+    splitter = KFold(3, shuffle=True, random_state=42)
     pipeline = [
-        KFold(3, shuffle=True, random_state=42),
+        splitter,
         PLSRegression(n_components=2),
         Ridge(alpha=10000),
         {"model": MetaModel(Ridge(alpha=1), stacking_config=StackingConfig(
             test_aggregation=FoldAggregation.WEIGHTED_MEAN,
         ))},
     ]
-    legacy = _legacy_oracle.run(pipeline, dataset_path("regression"), engine="legacy", refit=False,
-                          save_artifacts=False, save_charts=False, verbose=0)
-    try:
-        rows = [row for row in legacy.predictions._buffer
-                if row.get("model_name") == "PLSRegression" and row.get("partition") == "test"]
-        folds = sorted((row for row in rows if str(row.get("fold_id", "")).isdigit()),
-                       key=lambda row: int(row["fold_id"]))
-        aggregate = next(row for row in rows if row.get("fold_id") == "w_avg")
-        assert len(folds) == 3
-        errors = np.asarray([row["val_score"] for row in folds], dtype=float)
-        predictions = np.asarray([row["y_pred"] for row in folds], dtype=float)
-        np.testing.assert_allclose(np.asarray(aggregate["y_pred"]), np.average(predictions, axis=0, weights=1.0 / errors))
-        assert not np.allclose(np.asarray(aggregate["y_pred"]),
-                               np.average(predictions, axis=0, weights=errors))
-    finally:
-        legacy.close()
+    path = dataset_path("regression")
+    dataset = DatasetConfigs(path).get_dataset_at(0)
+    x_train = np.asarray(dataset.x({"partition": "train"}, layout="2d"))
+    y_train = np.asarray(dataset.y({"partition": "train"})).ravel()
+    x_test = np.asarray(dataset.x({"partition": "test"}, layout="2d"))
+    with nirs4all.run(pipeline, path, allow_fallback=False, refit=True,
+                      workspace_path=tmp_path / "native", save_artifacts=False, save_charts=False, verbose=0) as result:
+        assert result.execution_engine == "dag-ml"
+        (base,) = [artifact["estimator"] for artifact in result._dagml_refit_artifacts
+                   if hasattr(artifact["estimator"], "fold_estimators")
+                   and all(isinstance(model, PLSRegression) for model in artifact["estimator"].fold_estimators.values())]
+        assert len(base.fold_estimators) == 3
+        errors, points = [], []
+        for train, validation in splitter.split(x_train):
+            pls = PLSRegression(n_components=2).fit(x_train[train], y_train[train])
+            errors.append(np.sqrt(np.mean((pls.predict(x_train[validation]).ravel() - y_train[validation]) ** 2)))
+            points.append(pls.predict(x_test).ravel())
+        predicted = np.asarray(base.predict(x_test)).ravel()
+        np.testing.assert_allclose(predicted, np.average(points, axis=0, weights=1 / np.asarray(errors)))
+        assert not np.allclose(predicted, np.average(points, axis=0, weights=errors))
 
 
 def test_branch_numeric_prediction_aggregation(tmp_path):
