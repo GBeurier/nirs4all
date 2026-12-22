@@ -10,7 +10,7 @@ import platform
 import warnings
 from typing import Any, cast
 
-from packaging.version import Version
+from packaging.version import InvalidVersion, Version
 
 from nirs4all.data.multimodal import MultimodalSpectroDataset
 
@@ -592,8 +592,12 @@ def validate_dependencies(manifest: dict[str, Any]) -> None:
     for package, row in report["packages"].items():
         if row["matches"]:
             continue
-        if row["installed"] is None or Version(row["installed"]) < Version(row["required"]):
-            reason = "the package is missing" if row["installed"] is None else f"installed version is {row['installed']}"
+        reason = "the package is missing" if row["installed"] is None else f"installed version is {row['installed']}"
+        try:
+            older = row["installed"] is None or Version(row["installed"]) < Version(row["required"])
+        except InvalidVersion:  # versions without an order: only the same one is accepted
+            raise ImportError(f"multimodal archive requires {package}=={row['required']}; {reason}") from None
+        if older:
             raise ImportError(f"multimodal archive requires {package}>={row['required']}; {reason}")
         if not package.startswith(("nirs4all", "dag-ml")):
             changed.append(f"{package} {row['required']} -> {row['installed']}")

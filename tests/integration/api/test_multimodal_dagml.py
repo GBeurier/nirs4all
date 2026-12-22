@@ -344,7 +344,7 @@ def test_intermediate_mbpls_receives_four_encoded_blocks_and_replays_without_fit
     np.testing.assert_allclose(replay.y_pred.reshape(-1), expected.reshape(-1), rtol=1e-9, atol=1e-9)
 
 
-@pytest.mark.parametrize("damage", ["dependency_version", "model_payload"])
+@pytest.mark.parametrize("damage", ["dependency_version", "version_without_order", "model_payload"])
 def test_multimodal_archive_refuses_incompatibility_before_deserializing(
     damage: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str],
 ) -> None:
@@ -363,12 +363,13 @@ def test_multimodal_archive_refuses_incompatibility_before_deserializing(
     assert set(contract["input_schema"]) == {"nir", "image", "series", "metadata"}
     assert all(source["shape"][0] is None for source in contract["input_schema"].values())
     assert {"nirs4all", "nirs4all-io", "dag-ml", "dag-ml-data", "numpy", "scikit-learn", "joblib"} <= set(contract["dependencies"])
-    if damage == "dependency_version":
-        contract["dependencies"]["numpy"] = "999.0"
+    if damage != "model_payload":
+        required = "999.0" if damage == "dependency_version" else "0.0.0-incompatible"
+        contract["dependencies"]["numpy"] = required
         contract["dependencies"]["zz-missing-nirs4all-fixture"] = "1.0"
         member, payload = BUNDLE_MANIFEST_MEMBER, json.dumps(manifest).encode()
         expected_error: type[Exception] = ImportError
-        message = "requires numpy>=999.0"
+        message = "requires numpy>=999.0" if damage == "dependency_version" else "requires numpy==0.0.0-incompatible"
     else:
         # Reseal only the container inventory; the bundle manifest keeps the original model digest.
         member, payload = artifact_name, artifact + b"corrupted-model-payload"
@@ -380,7 +381,7 @@ def test_multimodal_archive_refuses_incompatibility_before_deserializing(
         pytest.fail("incompatible or corrupted archive reached joblib.load")
 
     monkeypatch.setattr(joblib, "load", forbidden)
-    if damage == "dependency_version":
+    if damage != "model_payload":
         capsys.readouterr()
         for path, match in [(archive, True), (damaged, False)]:
             monkeypatch.setattr(sys, "argv", ["nirs4all", "artifacts", "requirements", str(path)])
