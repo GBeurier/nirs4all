@@ -11,6 +11,7 @@ from sklearn.linear_model import Ridge
 from sklearn.model_selection import KFold
 from sklearn.preprocessing import StandardScaler
 
+import nirs4all
 from nirs4all.controllers.data.branch import BranchController
 from nirs4all.controllers.data.merge import MergeController, detect_disjoint_branches
 from nirs4all.controllers.transforms.transformer import TransformerMixinController
@@ -20,6 +21,7 @@ from nirs4all.operators.data.merge import MergeConfig
 from nirs4all.pipeline.config.context import ExecutionContext, RuntimeContext
 from nirs4all.pipeline.steps.step_runner import StepRunner
 from nirs4all.pipeline.storage.artifacts.artifact_registry import ArtifactRegistry
+from nirs4all.workspace.store import WorkspaceStore
 from tests import _legacy_oracle
 from tests._legacy_executor import PipelineExecutor
 
@@ -226,6 +228,71 @@ def test_tuple_preprocessing_artifacts_predict_and_export(tmp_path, preprocessin
         np.testing.assert_allclose(replayed.y_pred.ravel(), expected.ravel(), rtol=1e-5, atol=1e-6)
 
 
+def _assert_native_selector_evidence(tmp_path, steps, dataset, selector, *, refit):
+    """Check training-scope selector fits and use physical identities for every comparison."""
+    from sklearn.base import clone
+    from sklearn.pipeline import make_pipeline
+
+    train_x, test_x = (dataset.x({"partition": part}) for part in ("train", "test"))
+    train_y, test_y = (dataset.y({"partition": part}).ravel() for part in ("train", "test"))
+    train_ids = [f"scan.{100 + 7 * i}" for i in range(len(train_x))]
+    test_ids = [f"held.{100 + 3 * i}" for i in range(len(test_x))]
+    dataset.add_metadata(np.asarray(train_ids + test_ids)[:, None], headers=["observation"])
+    dataset.set_identity_columns(observation_id="observation")
+
+    project = tmp_path / "workspace"
+    with nirs4all.run(steps, dataset, workspace_path=project, refit=refit, save_artifacts=refit,
+                      save_charts=False, verbose=0) as result:
+        chain_id = result.best["chain_id"]
+        if refit:
+            archive = result.export(tmp_path / "supervised.n4a")
+
+    def fit(indices):
+        return make_pipeline(StandardScaler(), clone(selector), StandardScaler(), Ridge()).fit(train_x[indices], train_y[indices])
+
+    with WorkspaceStore.open_readonly(project) as workspace:
+        (summary,) = workspace.query_chain_summaries(chain_id=chain_id).to_dicts()
+        assert summary["cv_fold_count"] == 3
+        records = list(workspace.iter_prediction_records(run_id=summary["native_run_id"]))
+        real_folds = {row["fold_id"]: row for row in records if row["partition"] == "val" and row["fold_id"].isdigit()}
+        assert set(real_folds) == {"0", "1", "2"}
+        seen = set()
+        expected_held_out = []
+        for fold, (fit_positions, val_positions) in enumerate(KFold(3).split(train_x)):
+            row = real_folds[str(fold)]
+            model = fit(fit_positions)
+            oracle = dict(zip((train_ids[i] for i in val_positions), model.predict(train_x[val_positions]), strict=True))
+            expected_held_out.append(model.predict(test_x))
+            assert set(row["sample_ids"]) == set(oracle)
+            assert not seen.intersection(oracle)
+            seen.update(oracle)
+            np.testing.assert_array_equal(row["y_true"].ravel(), [train_y[train_ids.index(key)] for key in row["sample_ids"]])
+            np.testing.assert_allclose(row["y_pred"].ravel(), [oracle[key] for key in row["sample_ids"]], rtol=1e-5, atol=1e-6)
+        assert seen == set(train_ids)
+        if not refit:
+            assert not any(row["fold_id"] == "final" for row in records)
+            average, = (row for row in records if (row["partition"], row["fold_id"]) == ("test", "avg"))
+            assert average["sample_ids"] == test_ids
+            np.testing.assert_array_equal(average["y_true"].ravel(), test_y)
+            np.testing.assert_allclose(average["y_pred"].ravel(), np.mean(expected_held_out, axis=0), rtol=1e-5, atol=1e-6)
+            return
+        final, = (row for row in records if (row["partition"], row["fold_id"]) == ("test", "final"))
+        assert final["sample_ids"] == test_ids
+        np.testing.assert_array_equal(final["y_true"].ravel(), test_y)
+        expected = fit(np.arange(len(train_x))).predict(test_x)
+        np.testing.assert_allclose(final["y_pred"].ravel(), expected, rtol=1e-5, atol=1e-6)
+
+    order = np.arange(len(test_x))[::-1]
+    ids = [test_ids[i] for i in order]
+    data = {"X": test_x[order], "sample_ids": ids}
+    cold = nirs4all.predict(chain_id=chain_id, workspace_path=project, data=data, trust_host_state=True, verbose=0)
+    replayed = nirs4all.predict(archive, data, verbose=0)
+    for output in (cold, replayed):
+        assert output.sample_ids == ids
+        np.testing.assert_allclose(output.y_pred.ravel(), expected[order], rtol=1e-5, atol=1e-6)
+    np.testing.assert_array_equal(replayed.y_pred, cold.y_pred)
+
+
 @pytest.mark.parametrize("nested", [False, True])
 @pytest.mark.parametrize("refit", [False, True])
 @pytest.mark.parametrize("selector_kind", ["select_k_best", "mcuve"])
@@ -245,6 +312,9 @@ def test_supervised_cv_is_fold_local_and_replays(tmp_path, refit, selector_kind,
     dataset.add_samples(X[:36], {"partition": "train"})
     dataset.add_samples(X[36:], {"partition": "test"})
     dataset.add_targets(y)
+    if refit and not nested:
+        _assert_native_selector_evidence(tmp_path, steps, dataset, selector, refit=True)
+        return
     expected_test = []
     expected_oof = np.zeros(36)
     from sklearn.base import clone
@@ -282,12 +352,34 @@ def test_supervised_cv_is_fold_local_and_replays(tmp_path, refit, selector_kind,
 
 def test_supervised_cv_without_test_partition(tmp_path):
     from sklearn.feature_selection import SelectKBest, f_regression
+    from sklearn.pipeline import make_pipeline
 
     dataset = _dataset(n_train=24, n_test=0, n_features=12)
-    with _legacy_oracle.run([SelectKBest(f_regression, k=3), KFold(3), Ridge()], dataset, engine="legacy",
-                      workspace_path=tmp_path, refit=False, verbose=0, save_charts=False) as result:
+    x, y = dataset.x({}), dataset.y({}).ravel()
+    ids = [f"train.{i:02d}" for i in range(len(x))]
+    dataset.add_metadata(np.asarray(ids)[:, None], headers=["observation"])
+    dataset.set_identity_columns(observation_id="observation")
+    with nirs4all.run(
+        [SelectKBest(f_regression, k=3), KFold(3), Ridge()], dataset,
+        workspace_path=tmp_path, refit=False, verbose=0, save_charts=False, save_artifacts=False,
+    ) as result:
         rows = result.predictions.filter_predictions(partition="val", fold_id="avg", load_arrays=True)
         assert len(rows) == 1 and len(rows[0]["y_pred"]) == 24
+
+    oracle = {}
+    for train, val in KFold(3).split(x):
+        model = make_pipeline(SelectKBest(f_regression, k=3), Ridge()).fit(x[train], y[train])
+        oracle.update(zip((ids[i] for i in val), model.predict(x[val]), strict=True))
+    with WorkspaceStore.open_readonly(tmp_path) as store:
+        records = list(store.iter_prediction_records())
+        cold, = (r for r in records if (r["partition"], r["fold_id"]) == ("val", "avg"))
+    assert not any(row["partition"] == "test" for row in records)
+    assert cold["prediction_id"] == rows[0]["id"]
+    assert cold["sample_ids"] == rows[0]["metadata"]["physical_sample_id"]
+    assert len(set(cold["sample_ids"])) == len(ids)
+    assert set(cold["sample_ids"]) == set(oracle)
+    np.testing.assert_array_equal(cold["y_true"].ravel(), [y[ids.index(key)] for key in cold["sample_ids"]])
+    np.testing.assert_allclose(cold["y_pred"].ravel(), [oracle[key] for key in cold["sample_ids"]], rtol=1e-5, atol=1e-6)
 
 
 def test_supervised_cv_meta_model_preserves_oof_features(tmp_path):
@@ -307,3 +399,65 @@ def test_supervised_cv_meta_model_preserves_oof_features(tmp_path):
         for record, (train, val) in zip(meta, KFold(3).split(features), strict=True):
             expected = Ridge().fit(features[train], y[train]).predict(features[val])
             np.testing.assert_allclose(record["y_pred"].ravel(), expected, rtol=1e-5, atol=1e-6)
+
+
+def test_native_supervised_selector_stack_uses_inner_fit_cohorts(tmp_path):
+    """Estimate each outer fold with freshly fitted inner selectors, by physical ID."""
+    from sklearn.feature_selection import SelectKBest, f_regression
+    from sklearn.pipeline import make_pipeline
+
+    from nirs4all.operators.models.meta import MetaModel
+
+    dataset = _dataset(n_train=36, n_test=6, n_features=12)
+    train_x, train_y = dataset.x({"partition": "train"}), dataset.y({"partition": "train"}).ravel()
+    ids = [f"scan.{(i * 13 + 19) % 97:02d}" for i in range(42)]
+    dataset.add_metadata(np.asarray(ids)[:, None], headers=["observation"])
+    dataset.set_identity_columns(observation_id="observation")
+
+    project = tmp_path / "stack"
+    with nirs4all.run(
+        [KFold(3), {"model": make_pipeline(SelectKBest(f_regression, k=3), Ridge())}, {"model": MetaModel(Ridge())}],
+        dataset,
+        workspace_path=project, refit=False, verbose=0, save_charts=False, save_artifacts=False,
+    ) as result:
+        validation = result.predictions.filter_predictions(partition="val", load_arrays=True)
+        meta = {r["fold_id"]: r for r in validation if "MetaModel" in r["model_name"] and str(r["fold_id"]).isdigit()}
+        assert set(meta) == {"0", "1", "2"}
+
+    def fit_base(rows):
+        return make_pipeline(SelectKBest(f_regression, k=3), Ridge()).fit(train_x[rows], train_y[rows])
+
+    with WorkspaceStore.open_readonly(project) as workspace:
+        records = {row["prediction_id"]: row for row in workspace.iter_prediction_records()}
+        all_seen = set()
+        for fold, (outer_fit, outer_val) in enumerate(KFold(3).split(train_x)):
+            ordered = np.asarray(sorted(outer_fit, key=lambda i: ids[i]))
+            oof = np.empty(len(ordered))
+            for inner in range(2):
+                valid = np.arange(len(ordered)) % 2 == inner
+                oof[valid] = fit_base(ordered[~valid]).predict(train_x[ordered[valid]])
+            regressor = Ridge().fit(oof[:, None], train_y[ordered])
+            expected = regressor.predict(fit_base(outer_fit).predict(train_x[outer_val])[:, None])
+            by_id = dict(zip((ids[i] for i in outer_val), expected, strict=True))
+            row = records[meta[str(fold)]["id"]]
+            assert row["sample_ids"] == meta[str(fold)]["metadata"]["physical_sample_id"]
+            assert set(row["sample_ids"]) == set(by_id)
+            assert not all_seen.intersection(by_id)
+            all_seen.update(by_id)
+            np.testing.assert_array_equal(row["y_true"].ravel(), [train_y[ids.index(sample)] for sample in row["sample_ids"]])
+            np.testing.assert_allclose(row["y_pred"].ravel(), [by_id[sample] for sample in row["sample_ids"]], rtol=1e-5, atol=1e-6)
+        assert all_seen == set(ids[:36])
+
+
+
+@pytest.mark.parametrize("selector_kind", ["select_k_best", "mcuve"])
+def test_native_supervised_cv_ensemble_uses_only_fold_models(tmp_path, selector_kind):
+    """The measured held-out average survives reopen even without a retained CV estimator."""
+    from sklearn.feature_selection import SelectKBest, f_regression
+
+    dataset = _dataset(n_train=36, n_test=12, n_features=80)
+    selector = (SelectKBest(f_regression, k=5) if selector_kind == "select_k_best" else
+                roles.UVE(n_components=2, n_runs=12, noise_seed=17, resampling="monte_carlo", ratio=0.8,
+                          threshold_percentile=99, min_features=2))
+    steps = [StandardScaler(), selector, StandardScaler(), KFold(3), Ridge()]
+    _assert_native_selector_evidence(tmp_path, steps, dataset, selector, refit=False)
