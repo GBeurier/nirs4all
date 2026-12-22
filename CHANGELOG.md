@@ -8,9 +8,9 @@
   revision checks and the requirements for prediction.
 - A project opened with `open_workspace` stays readable while another process
   writes to it: you keep seeing the state you opened. Reads take the new
-  request field `at_revision` for this. They fail with `revision_conflict`
-  once a run was removed since. Writes, `export` and backups still need the
-  current revision.
+  request field `at_revision` for this, `atRevision` in JavaScript. They fail
+  with `revision_conflict` once a run was removed since. Writes, `export` and
+  backups still need the current revision.
 - Native Methods estimators and mixed host operators now predict separately
   attested test rows with each fold model, including after feature joins.
   Rust integrations must update `FeatureStore::invoke_host` and
