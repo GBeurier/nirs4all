@@ -57,6 +57,17 @@ def _estimator_classname(estimator: Any) -> str:
     return f"{cls.__module__}.{cls.__qualname__}"
 
 
+def _no_completed_trial(tuning_result: Any) -> str | None:
+    """Describe a search without any completed trial. Its best value is a placeholder."""
+
+    trials = tuning_result.trials
+    if any(trial.state == "COMPLETE" for trial in trials):
+        return None
+    errors = [(trial.number, trial.diagnostics["error"]) for trial in trials if trial.diagnostics.get("error")]
+    first = f" Trial {errors[0][0]}: {errors[0][1]}" if errors else ""
+    return f"None of the {len(trials)} tuning trials completed, so there are no best parameters and no fitted model.{first}"
+
+
 def _winner_score(y_true: Any | None, y_pred: Any, metric: str, given: float) -> float:
     """Return the score of the projected predictions, or the given one if it cannot be computed."""
 
@@ -170,6 +181,11 @@ def project_objective_tuning_to_run_result(
 
     if not isinstance(result, ObjectiveTuningRunResult):
         raise TypeError("project_objective_tuning_to_run_result expects an ObjectiveTuningRunResult")
+    failure = _no_completed_trial(result.tuning_result)
+    if failure is not None:
+        if winner_x is not None:
+            raise ValueError(failure)
+        warnings.warn(failure, UserWarning, stacklevel=2)
     predictions = Predictions()
     if winner_x is not None:
         predictions = _winner_predictions(

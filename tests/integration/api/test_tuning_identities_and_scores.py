@@ -103,3 +103,15 @@ def test_winner_score_is_the_metric_of_the_winner_predictions(tmp_path: Path) ->
 def test_winner_score_without_true_values_is_the_given_one(tmp_path: Path) -> None:
     result = _tune([{"model": Ridge()}], "alpha", [0.5], tmp_path, (X[TRAIN], Y[TRAIN]), score=0.3)
     assert result.best_score == 0.3
+
+
+def test_search_without_a_completed_trial_says_so(tmp_path: Path) -> None:
+    for alpha in (-1.0, -2.0):
+        with pytest.raises(ValueError, match="alpha"):
+            Ridge(alpha=alpha).fit(X[TRAIN], Y[TRAIN])
+    with pytest.warns(UserWarning, match=r"None of the 2 tuning trials completed.*alpha"):
+        result = _tune([{"model": Ridge()}], "alpha", [-1.0, -2.0], tmp_path / "search", (X[TRAIN], Y[TRAIN]))
+    assert result.tuning_best_params == {}
+    assert {trial.state for trial in result.tuning_result.trials} == {"FAIL"}
+    with pytest.raises(ValueError, match="None of the 2 tuning trials completed"):
+        _tune([{"model": Ridge()}], "alpha", [-1.0, -2.0], tmp_path / "winner", (X[TRAIN], Y[TRAIN]), y_true=Y[HELD_OUT], score=0.3)

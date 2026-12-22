@@ -155,9 +155,9 @@ and from `y_true`. If the `score` that you give differs, a warning shows both va
 Identifiers in the training dataset, as in `(X, y, sample_ids, groups)`, are given to
 the `fit` method of a model that accepts them. Other models, such as those of
 scikit-learn, are fitted without them. `GridSearchCV` receives the groups for its splitter.
-A run in which every trial failed can end
-without an error: read `state` and `diagnostics["error"]` of
-`result.tuning_result.trials`.
+A run in which every trial failed returns a result
+without best parameters, and a warning shows the first error. The others are in
+`diagnostics["error"]` of `result.tuning_result.trials`. With a `winner`, such a run is refused.
 
 With `sampler="grid"`, the trial of `force_params` counts in `n_trials` and its point is
 computed again by the grid. Do not use both with a budget equal to the size of the grid.
